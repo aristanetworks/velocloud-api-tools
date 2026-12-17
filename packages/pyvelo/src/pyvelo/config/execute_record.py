@@ -19,14 +19,13 @@ from pyvelo.config.execute_context import (
     life_of,
     new_resources,
 )
-from pyvelo.config.flatten import FieldPath, Flat, flatten, starts_with, within
+from pyvelo.config.flatten import FieldPath, Flat, flatten, overlaps, within
 from pyvelo.config.lifecycle import LifecycleError, possible
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.operations import is_create, is_delete, is_rename
 from pyvelo.config.plan import resource_order
-from pyvelo.config.read import Observation, Seen, observed_flat
+from pyvelo.config.read import Observation, Seen, building_of, observed_flat
 from pyvelo.config.state import (
-    Building,
     StateStore,
     forget,
     state_after,
@@ -175,8 +174,7 @@ def record_step(
         _record_renaming(key, context, store)
     for other in sorted(new_resources(context), key=resource_order):
         if other in observations and not (last and other == key):
-            reading = observed_flat(observations[other]).leaves
-            store.write_building(other, Building(reading))
+            store.write_building(other, building_of(observations[other]))
     changes: tuple[FieldChange, ...]
     match write:
         case StoreWrite.RECORD_CHANGES:
@@ -256,9 +254,7 @@ def _unshown(
     return tuple(
         replace(c, desired=_kept(c, stored))
         for c in applied
-        if any(
-            starts_with(c.path, other) or starts_with(other, c.path) for other in open_
-        )
+        if any(overlaps(c.path, other) for other in open_)
     )
 
 

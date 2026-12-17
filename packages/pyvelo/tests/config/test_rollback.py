@@ -19,6 +19,7 @@ from execute_helpers import (
 )
 from fake_vco import CLONE, UPDATE, FakeVco
 from fake_vco_renames import RENAME_PROFILE
+from fake_vco_ui import ui_rename_profile
 from pyvelo.config.load import Documents
 from pyvelo.config.model.common import NAME
 from pyvelo.config.run import roll_back
@@ -78,7 +79,7 @@ async def test_rolling_back_a_rename_made_in_the_vco_renames_it_back_by_its_id(
 ) -> None:
     fake, state = await u1_applied(tmp_path)
     ids = ids_of(state)
-    fake.store.configurations[ids[SPOKE]]["name"] = "spoke-elsewhere"
+    ui_rename_profile(fake.store, ids[SPOKE], "spoke-elsewhere")
     sent, written = len(fake.calls), len(writes(fake))
     report = await rolled(fake, DOCS, state, Named(SPOKE, NAME))
     assert report.ok
@@ -155,7 +156,7 @@ async def test_a_refused_selection_writes_nothing(tmp_path: Path) -> None:
 
 async def renamed_while_built(root: Path) -> tuple[FakeVco, int]:
     fake, made = await stopped_while_building_spoke(root)
-    fake.store.configurations[made]["name"] = "spoke-elsewhere"
+    ui_rename_profile(fake.store, made, "spoke-elsewhere")
     return fake, made
 
 

@@ -83,7 +83,7 @@ async def adopt(  # noqa: PLR0913 (the run's inputs, the files' folder, a test k
     )
     if isinstance(found, RunReport):
         return found
-    plan, picked = found
+    plan, picked = found.plan, found.chosen
     comparisons = {comparison.key: comparison for comparison in plan.resources}
     moved = _renames(plan, picked)
     checked: list[_Checked] = []

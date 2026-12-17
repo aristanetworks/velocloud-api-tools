@@ -25,13 +25,16 @@ NOT_OURS: Final = (
 _FIXED = "fixed after creation; only the VCO changes it, then the files follow"
 _FIXED_CHANGED = "a field fixed after creation changed; nothing is written"
 _MISSING = "deleted in the VCO; retire it in target.yaml or restore it"
-VCO_CHANGED: Final = "changed in the VCO since the last apply; adopt or roll back first"
+RETIRED_CHANGED: Final = (
+    "changed in the VCO since the last apply; roll back to delete it, or restore its"
+    " file to keep it"
+)
 _HELD_DELETE = "holds what the files cannot state; deleting it is refused"
 _ABANDONED = "created by an unfinished run and no longer in the files; deleted"
 NOT_RETIRED: Final = (
     "no longer in the files; to delete it, list it under retire in target.yaml"
 )
-RENAMED_OUTSIDE: Final = "renamed outside the run to {!r}"
+RENAMED_OUTSIDE: Final = "renamed outside the run to {}"
 _RENAMED_RETIRED = f"{RENAMED_OUTSIDE}; retired, so deleted"
 
 
@@ -187,7 +190,7 @@ def _action(
         if holds:
             return Action.REFUSE, _HELD_DELETE
         held = outcomes & _HELD
-        return (Action.REFUSE, VCO_CHANGED) if held else (Action.REMOVE, None)
+        return (Action.REFUSE, RETIRED_CHANGED) if held else (Action.REMOVE, None)
     if observed is None:
         return Action.CREATE, None
     action = _written(outcomes)

@@ -16,6 +16,7 @@ from execute_helpers import (
     writes,
 )
 from fake_vco import CLONE, FakeVco
+from fake_vco_ui import ui_rename_profile
 from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.schemas.enterprise import (
     DeleteObjectGroup,
@@ -139,7 +140,7 @@ async def test_a_profile_renamed_outside_while_being_built_is_guarded(
     first = await run(fake, DOCS, tmp_path, limit=11)
     assert not first.ok
     made = FolderStore(tmp_path, "lab").load().ids[SPOKE]
-    fake.store.configurations[made]["name"] = "spoke-elsewhere"
+    ui_rename_profile(fake.store, made, "spoke-elsewhere")
     sent = len(writes(fake))
     report = await run(fake, DOCS, tmp_path)
     assert [g.key for g in report.guarded if g.needs is None] == [SPOKE]
@@ -260,7 +261,7 @@ async def test_a_recorded_profile_renamed_outside_is_not_named_as_unmanaged(
 ) -> None:
     fake, root = await u1_applied(tmp_path)
     made = FolderStore(root, "lab").load().ids[SPOKE]
-    fake.store.configurations[made]["name"] = "spoke-elsewhere"
+    ui_rename_profile(fake.store, made, "spoke-elsewhere")
     spoke = DOCS.profiles[SPOKE.name]
     segment = spoke.segments[GLOBAL_SEGMENT].model_copy(update={"firewall": ()})
     unruled = spoke.model_copy(update={"segments": {GLOBAL_SEGMENT: segment}})
@@ -303,7 +304,7 @@ async def test_a_retired_edge_renamed_outside_is_deleted_and_its_rename_shown(
     (removed,) = [c for c in report.plan.resources if c.key == SPOKE_2]
     text = render_plan(Plan((removed,))).splitlines()
     assert text[0] == (
-        "remove Edge ut1-spoke-2: renamed outside the run to 'spoke-elsewhere';"
+        "remove Edge ut1-spoke-2: renamed outside the run to spoke-elsewhere;"
         " retired, so deleted"
     )
     assert '  - name (was "spoke-elsewhere")' in text
@@ -316,7 +317,7 @@ async def test_a_retired_profile_renamed_outside_is_deleted(tmp_path: Path) -> N
     fake, state = await u1_applied(tmp_path)
     assert (await run(fake, retiring(DOCS, *SPOKE_EDGES), state)).ok
     made = FolderStore(state, "lab").load().ids[SPOKE]
-    fake.store.configurations[made]["name"] = "spoke-elsewhere"
+    ui_rename_profile(fake.store, made, "spoke-elsewhere")
     docs = retiring(DOCS, SPOKE, *SPOKE_EDGES)
     report = await run(fake, docs, state)
     assert report.ok
@@ -329,7 +330,7 @@ async def test_retiring_a_profile_renamed_outside_with_its_edges_deletes_them(
 ) -> None:
     fake, state = await u1_applied(tmp_path)
     made = FolderStore(state, "lab").load().ids[SPOKE]
-    fake.store.configurations[made]["name"] = "spoke-elsewhere"
+    ui_rename_profile(fake.store, made, "spoke-elsewhere")
     docs = retiring(DOCS, SPOKE, *SPOKE_EDGES)
     report = await run(fake, docs, state)
     assert report.ok

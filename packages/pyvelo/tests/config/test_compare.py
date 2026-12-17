@@ -6,7 +6,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 from pyvelo.config.compare import (
     NOT_RETIRED,
-    VCO_CHANGED,
+    RETIRED_CHANGED,
     Action,
     FieldChange,
     FieldOutcome,
@@ -193,7 +193,7 @@ def test_remove_is_refused_while_the_vco_holds_changes() -> None:
             FieldChange(("c",), FieldOutcome.APPLY, 1, ABSENT, 1),
         ),
         LIFE,
-        VCO_CHANGED,
+        RETIRED_CHANGED,
     )
 
 
@@ -536,7 +536,7 @@ def test_a_dropped_resource_gone_from_the_vco_is_forgotten_unlisted() -> None:
     assert result.action is Action.FORGET
 
 
-RENAMED_RETIRED: Final = "renamed outside the run to 'elsewhere'; retired, so deleted"
+RENAMED_RETIRED: Final = "renamed outside the run to elsewhere; retired, so deleted"
 APPLIED: Final = Flat({("name",): "old", ("a",): 1}, frozenset())
 EDITED: Final = Flat({("name",): "old", ("a",): 2}, frozenset())
 RENAMED: Final = Flat({("name",): "elsewhere", ("a",): 1}, frozenset())
@@ -547,12 +547,12 @@ REMOVALS: Final = (
     ("Profile", APPLIED, False, Action.REFUSE, NOT_RETIRED),
     ("Edge", APPLIED, False, Action.REFUSE, NOT_RETIRED),
     ("AddressGroup", APPLIED, False, Action.REMOVE, None),
-    ("Profile", EDITED, True, Action.REFUSE, VCO_CHANGED),
+    ("Profile", EDITED, True, Action.REFUSE, RETIRED_CHANGED),
     ("Profile", RENAMED, True, Action.REMOVE, RENAMED_RETIRED),
     ("Edge", RENAMED, True, Action.REMOVE, RENAMED_RETIRED),
     ("Edge", RENAMED, False, Action.REFUSE, NOT_RETIRED),
-    ("Edge", RENAMED_EDITED, True, Action.REFUSE, VCO_CHANGED),
-    ("AddressGroup", RENAMED, False, Action.REFUSE, VCO_CHANGED),
+    ("Edge", RENAMED_EDITED, True, Action.REFUSE, RETIRED_CHANGED),
+    ("AddressGroup", RENAMED, False, Action.REFUSE, RETIRED_CHANGED),
 )
 
 

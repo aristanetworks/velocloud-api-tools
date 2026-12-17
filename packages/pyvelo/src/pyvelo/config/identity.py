@@ -71,14 +71,18 @@ def _record_of(wire: Wire) -> Mapping[str, Json]:
     return wire if isinstance(wire, dict) else wire.record
 
 
-def wire_by_id(kind: Kind, snapshot: Snapshot, number: int) -> Wire | None:
-    """The wire *snapshot* holds of *kind* with VCO ID *number*, or None."""
-    wires = wires_of(kind, snapshot).values()
-    return next((w for w in wires if vco_id(_record_of(w)) == number), None)
-
-
 def _rows(kind: Kind, snapshot: Snapshot) -> Mapping[str, Mapping[str, Json]]:
     return {name: _record_of(wire) for name, wire in wires_of(kind, snapshot).items()}
+
+
+def _name_with_id(rows: Mapping[str, Mapping[str, Json]], number: int) -> str | None:
+    return next((name for name, row in rows.items() if vco_id(row) == number), None)
+
+
+def wire_by_id(kind: Kind, snapshot: Snapshot, number: int) -> Wire | None:
+    """The wire *snapshot* holds of *kind* with VCO ID *number*, or None."""
+    name = _name_with_id(_rows(kind, snapshot), number)
+    return None if name is None else wires_of(kind, snapshot)[name]
 
 
 def ids_by_name(kind: Kind, snapshot: Snapshot) -> dict[str, int]:
@@ -105,10 +109,8 @@ def _locate(
     if row is not None:
         name = vco_name(row)
         return Found(name) if name == key.name else Renamed(key.name, name)
-    for name, other in rows.items():
-        if vco_id(other) == recorded:
-            return Renamed(key.name, name)
-    return Missing()
+    name = _name_with_id(rows, recorded)
+    return Missing() if name is None else Renamed(key.name, name)
 
 
 def locate(

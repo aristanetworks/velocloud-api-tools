@@ -4,36 +4,39 @@ selection = resources and fields as the user names them, or all the report lists
 chosen = a selection resolved against a plan: fields to settle, guarded resources.
 """
 
-import re
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from types import MappingProxyType
 from typing import Final, Literal, override
 
-from pyvelo.config.compare import VCO_CHANGED, Action, FieldOutcome, ResourceComparison
+from pyvelo.config.compare import (
+    RENAMED_OUTSIDE,
+    RETIRED_CHANGED,
+    Action,
+    FieldOutcome,
+    ResourceComparison,
+)
 from pyvelo.config.drift_report import OUTSIDE, guard_reason
 from pyvelo.config.flatten import (
     FieldPath,
+    overlaps,
     parse_path,
     render_path,
     starts_with,
 )
 from pyvelo.config.guard import Guarded
 from pyvelo.config.load import Documents
-from pyvelo.config.model import RESOURCES, ResourceKey, kind_named
+from pyvelo.config.model import KIND_WORDS, RESOURCES, ResourceKey, kind_named
 from pyvelo.config.model_path import PathRefused, model_steps
 from pyvelo.config.ownership import Kind
 from pyvelo.config.plan import Plan
 
 type Verb = Literal["adopt", "rollback"]
-type Selection = tuple[Named, ...] | Literal["--all"]
+type Everything = Literal["--all"]
+type Selection = tuple[Named, ...] | Everything
 
-EVERYTHING: Final = "--all"
-_WORDS: Final[Mapping[str, Kind]] = {
-    re.sub(r"(?<=[a-z])(?=[A-Z])", "-", kind).lower(): kind for kind in RESOURCES
-}
-"""Each kind as a selection's lowercase word: profile, edge, address-group."""
+EVERYTHING: Final[Everything] = "--all"
 _GUARDED: Final = (
     "being built and changed outside the run; roll it back or undo the edit in the VCO"
 )
@@ -114,7 +117,7 @@ def parse_selection(
 
 
 def _kind_of(word: str) -> Kind | None:
-    return _WORDS.get(word) or kind_named(word)
+    return KIND_WORDS.get(word) or kind_named(word)
 
 
 def _starts(word: str, by_file: Mapping[PurePosixPath, ResourceKey]) -> bool:
@@ -141,7 +144,7 @@ def _resource(
         return key, at + 1
     kind = _kind_of(word)
     if kind is None:
-        kinds = ", ".join(_WORDS)
+        kinds = ", ".join(KIND_WORDS)
         problem = f"{word!r} is neither a kind ({kinds}) nor a file of the files"
         raise SelectionRefused((problem,))
     if at + 1 == len(words):
@@ -204,11 +207,12 @@ def _guarded(one: Named, verb: Verb, guard: Guarded) -> str | Guarded:
     """*guard* when *one* names its outside edits, or why it settles nothing."""
     if guard.needs is not None:
         return f"{one.key.label}: {guard_reason(guard)}; nothing to {verb}"
-    if not any(_related(p, one.path) for p in guard.paths):
+    if not any(overlaps(p, one.path) for p in guard.paths):
         return _nothing(one, verb)
     if guard.renamed_to is not None:
-        renamed = f"renamed outside the run to {guard.renamed_to} while being built"
-        return f"{one.key.label}: {renamed}; {_RENAMED_WHILE_BUILT[verb]}"
+        renamed = RENAMED_OUTSIDE.format(guard.renamed_to)
+        advice = _RENAMED_WHILE_BUILT[verb]
+        return f"{one.key.label}: {renamed} while being built; {advice}"
     return f"{one.key.label}: {_GUARDED}" if verb == "adopt" else guard
 
 
@@ -218,7 +222,7 @@ def _compared(
     """The drifted and conflicting paths *one* names, or why it settles nothing."""
     if comparison is None:
         return _nothing(one, verb)
-    if comparison.action is Action.REFUSE and comparison.reason != VCO_CHANGED:
+    if comparison.action is Action.REFUSE and comparison.reason != RETIRED_CHANGED:
         return f"{one.key.label}: {comparison.reason}; nothing to {verb}"
     outside = [c.path for c in comparison.changes if c.outcome in OUTSIDE]
     whole = next(
@@ -248,17 +252,13 @@ def _unread(one: Named, verb: Verb, comparison: ResourceComparison) -> str:
         (
             c
             for c in comparison.changes
-            if c.outcome is FieldOutcome.HELD and _related(c.path, one.path)
+            if c.outcome is FieldOutcome.HELD and overlaps(c.path, one.path)
         ),
         None,
     )
     if held is None:
         return _nothing(one, verb)
     return f"{one.label}: cannot be read: {held.reason}; nothing to {verb}"
-
-
-def _related(path: FieldPath, other: FieldPath) -> bool:
-    return starts_with(path, other) or starts_with(other, path)
 
 
 def _with_orders(kind: Kind, paths: Sequence[FieldPath]) -> Iterator[FieldPath]:

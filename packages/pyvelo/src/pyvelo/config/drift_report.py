@@ -8,7 +8,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import Final, NamedTuple
 
-from pyvelo.config.compare import FieldChange, FieldOutcome
+from pyvelo.config.compare import RENAMED_OUTSIDE, FieldChange, FieldOutcome
 from pyvelo.config.flatten import render_path, render_value
 from pyvelo.config.guard import Guarded
 from pyvelo.config.model import ResourceKey
@@ -37,26 +37,26 @@ def guard_reason(guard: Guarded) -> str:
     paths = [render_path(p) for p in guard.paths if p != NAME]
     if guard.renamed_to is None:
         return _GUARDED.format(", ".join(paths))
-    renamed = f"renamed outside the run to {_shown(guard.renamed_to)}; not overwritten"
+    renamed = f"{RENAMED_OUTSIDE.format(guard.renamed_to)}; not overwritten"
     return renamed if not paths else f"{renamed}; {_GUARDED.format(', '.join(paths))}"
 
 
-class Drifted(NamedTuple):
+class _Drifted(NamedTuple):
     """A field changed outside the run, as drift or as a conflict."""
 
     key: ResourceKey
     change: FieldChange
 
 
-def drifted(plan: Plan | None) -> tuple[Drifted, ...]:
+def drifted(plan: Plan | None) -> tuple[_Drifted, ...]:
     """Every drifted or conflicting field in *plan*, in its order."""
     resources = () if plan is None else plan.resources
     return tuple(
-        Drifted(r.key, c) for r in resources for c in r.changes if c.outcome in OUTSIDE
+        _Drifted(r.key, c) for r in resources for c in r.changes if c.outcome in OUTSIDE
     )
 
 
-def drift_line(drift: Drifted, files: Mapping[ResourceKey, PurePosixPath]) -> str:
+def _drift_line(drift: _Drifted, files: Mapping[ResourceKey, PurePosixPath]) -> str:
     """*drift* as its owning file (or resource), field, module and three values."""
     key, change = drift
     file = files.get(key)
@@ -84,4 +84,4 @@ def drift_lines(
 ) -> Iterator[str]:
     """A line per guarded resource, then one per drifted or conflicting field."""
     yield from (f"{g.key.label}: {guard_reason(g)}" for g in guarded)
-    yield from (drift_line(d, files) for d in drifted(plan))
+    yield from (_drift_line(d, files) for d in drifted(plan))

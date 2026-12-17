@@ -96,7 +96,8 @@ class Lives:
     by_key: Mapping[ResourceKey, Life]
     compared: Mapping[ResourceKey, Life]
     """Each life as the plan compares it: with no guard verdict and no wait."""
-    blocked: tuple[Guarded, ...]
+    guarded: tuple[Guarded, ...]
+    """Resources being built and changed outside the run, and those waiting on them."""
     fresh: Mapping[ResourceKey, Building]
     refused: tuple[Refusal | NameTaken, ...]
 

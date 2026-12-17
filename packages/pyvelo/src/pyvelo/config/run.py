@@ -69,7 +69,7 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
         None,
         planned.claims,
         executed,
-        planned.held,
+        planned.guarded,
         unverified,
         stuck,
         planned.renames,
@@ -100,7 +100,6 @@ async def roll_back(  # noqa: PLR0913 (the run's inputs, what it rolls back, tes
     )
     if isinstance(found, RunReport):
         return found
-    _, picked = found
     store = FolderStore(root, documents.target.name)
     return await apply(
         documents,
@@ -109,5 +108,5 @@ async def roll_back(  # noqa: PLR0913 (the run's inputs, what it rolls back, tes
         commit=commit,
         limit=limit,
         version=version,
-        rolled_back=picked,
+        rolled_back=found.chosen,
     )

@@ -33,6 +33,7 @@ from pyvelo.config.model.profile import Segment
 from pyvelo.config.operations import Operation
 from pyvelo.config.plan import resource_order
 from pyvelo.config.snapshot import EdgeWire, ProfileWire, Snapshot, vco_name
+from pyvelo.config.state import Building, Sending
 from pyvelo.core.json import Json
 
 NOT_READ: Final = "not read yet"
@@ -212,6 +213,14 @@ def observed_flat(observation: Observation) -> Flat:
         {p: v for p, v in flat.leaves.items() if not within(p, held)},
         frozenset(p for p in flat.fixed if not within(p, held)),
     )
+
+
+def building_of(
+    observation: Observation | None, sending: Sending | None = None
+) -> Building:
+    """A building file of *observation*'s leaves, empty when it was not read."""
+    leaves = {} if observation is None else observed_flat(observation).leaves
+    return Building(leaves, sending)
 
 
 type Holds = Mapping[ResourceKey, Mapping[FieldPath, str]]
