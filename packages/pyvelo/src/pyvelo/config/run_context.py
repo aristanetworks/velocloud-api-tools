@@ -82,10 +82,11 @@ def context_of(  # noqa: PLR0913 (the parts of a run's context)
     planned: Plan,
     steps: Sequence[Step],
     version: Callable[[], str],
+    renaming: dict[ResourceKey, PendingRename],
     observations: Seen | None = None,
     complete: bool = False,
 ) -> Prepared:
-    """The context *steps* run in, from what was observed and stored."""
+    """The context *steps* run in; it shares *renaming* with the run's reader."""
     seen = read_snapshot(snapshot) if observations is None else observations
     observed = observed_flats(seen)
     fill = release_fill(snapshot)
@@ -114,6 +115,7 @@ def context_of(  # noqa: PLR0913 (the parts of a run's context)
         scheduled=frozenset(s.resource for s in steps),
         decisions=decided,
         fill=fill,
+        renaming=renaming,
     )
     return Prepared(
         context, compliance(snapshot.release, decided, lacking, holds, fill=fill)

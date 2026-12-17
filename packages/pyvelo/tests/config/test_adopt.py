@@ -26,7 +26,7 @@ from pyvelo.config.model.policy import BusinessPolicyRule
 from pyvelo.config.model.profile import FirewallRule, Vlan
 from pyvelo.config.run_report import RunReport, render_report
 from pyvelo.config.selection import Named, SelectionRefused
-from pyvelo.config.yaml_write import WriteRefused, write_yaml
+from pyvelo.config.yaml_write import WriteRefused
 from pyvelo.core.json import ABSENT, Json, Value, is_dict
 from schedule_documents import DOCS, retiring, with_guest_lease
 from schedule_helpers import (
@@ -42,6 +42,7 @@ from schedule_helpers import (
     renamed,
     write,
 )
+from yaml_files import write_yaml
 
 ADDRESS: Final = ("vlans", "corp", "address")
 LEASE: Final = ("vlans", "guest", "dhcp", "lease")

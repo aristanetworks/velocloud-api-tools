@@ -12,9 +12,9 @@ from typing import Final, Literal, override
 
 from pyvelo.config.compare import (
     RENAMED_OUTSIDE,
-    RETIRED_CHANGED,
     Action,
     FieldOutcome,
+    RefusalKind,
     ResourceComparison,
 )
 from pyvelo.config.drift_report import OUTSIDE, guard_reason
@@ -47,15 +47,15 @@ _RENAMED_WHILE_BUILT: Final[Mapping[Verb, str]] = {
 }
 
 
-@dataclass(unsafe_hash=True)
 class SelectionRefused(Exception):  # noqa: N818 (a refusal, not a failure)
     """A selection a verb cannot act on, with each part it refuses."""
 
     problems: tuple[str, ...]
 
-    def __post_init__(self) -> None:
-        """Keep the problems as the exception's arguments, so it pickles."""
-        super().__init__(self.problems)
+    def __init__(self, problems: tuple[str, ...]) -> None:
+        """Keep *problems*, also as the only argument, so the error pickles."""
+        super().__init__(problems)
+        self.problems = problems
 
     @override
     def __str__(self) -> str:
@@ -91,11 +91,14 @@ NOTHING_CHOSEN: Final = Chosen(MappingProxyType({}), ())
 
 
 def parse_selection(
-    words: Sequence[str], files: Mapping[ResourceKey, PurePosixPath]
+    words: Sequence[str],
+    files: Mapping[ResourceKey, PurePosixPath],
+    *,
+    everything: bool = False,
 ) -> Selection:
     """`<kind> <name> [field path]` or `<file> [field path]`, repeated, or `--all`."""
-    if EVERYTHING in words:
-        if len(words) > 1:
+    if everything:
+        if words:
             raise SelectionRefused((f"{EVERYTHING} names everything; name no more",))
         return EVERYTHING
     if not words:
@@ -163,7 +166,9 @@ def chosen(
     """What *selection* settles in *plan* and *guarded*; raises SelectionRefused."""
     comparisons = {c.key: c for c in plan.resources}
     guards = {g.key: g for g in guarded}
-    named = selection if isinstance(selection, tuple) else _everything(plan, guarded)
+    named = (
+        selection if isinstance(selection, tuple) else _everything(plan, guarded, verb)
+    )
     if not named:
         raise SelectionRefused((f"nothing drifted or conflicts; nothing to {verb}",))
     fields: dict[ResourceKey, frozenset[FieldPath]] = {}
@@ -188,9 +193,13 @@ def chosen(
     return Chosen(fields, tuple(found.values()))
 
 
-def _everything(plan: Plan, guarded: Sequence[Guarded]) -> tuple[Named, ...]:
+def _everything(
+    plan: Plan, guarded: Sequence[Guarded], verb: Verb
+) -> tuple[Named, ...]:
+    """What `--all` names; adopt leaves out guarded resources, never settling them."""
+    settled = () if verb == "adopt" else guarded
     return (
-        *(Named(g.key) for g in guarded if g.needs is None),
+        *(Named(g.key) for g in settled if g.needs is None),
         *(
             Named(c.key)
             for c in plan.resources
@@ -222,7 +231,8 @@ def _compared(
     """The drifted and conflicting paths *one* names, or why it settles nothing."""
     if comparison is None:
         return _nothing(one, verb)
-    if comparison.action is Action.REFUSE and comparison.reason != RETIRED_CHANGED:
+    refused = comparison.refusal is not RefusalKind.RETIRED_CHANGED
+    if comparison.action is Action.REFUSE and refused:
         return f"{one.key.label}: {comparison.reason}; nothing to {verb}"
     outside = [c.path for c in comparison.changes if c.outcome in OUTSIDE]
     whole = next(

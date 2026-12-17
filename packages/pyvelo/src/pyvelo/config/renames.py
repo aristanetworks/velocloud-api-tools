@@ -64,7 +64,9 @@ def _located_problem(
     if isinstance(found, Renamed) and found.new != new.name:
         return (
             f"{old.label}: renamed to {found.new!r} in the VCO and to {new.name!r}"
-            " in the files; adopt or roll back first"
+            f" in the files; to keep {found.new!r}, rename the file to"
+            f" {found.new}.yaml with name: {found.new} (keep renamed_from); to keep"
+            f" {new.name!r}, rename it back to {old.name!r} in the VCO"
         )
     if at_new is not None and found != Renamed(old.name, new.name):
         return f"{new.label} already exists in the VCO under another ID"

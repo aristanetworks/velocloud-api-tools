@@ -10,10 +10,10 @@ from execute_helpers import (
 )
 from fake_vco_ui import ui_rename_profile
 from pyvelo.config.compare import (
-    NOT_OURS,
     Action,
     FieldChange,
     FieldOutcome,
+    RefusalKind,
     ResourceComparison,
 )
 from pyvelo.config.flatten import FieldPath
@@ -58,7 +58,7 @@ def change(path: FieldPath, outcome: FieldOutcome) -> FieldChange:
 def comparison(
     key: ResourceKey, *changes: FieldChange, action: Action = Action.DRIFT
 ) -> ResourceComparison:
-    reason = NOT_OURS if action is Action.REFUSE else None
+    reason = RefusalKind.NOT_OURS if action is Action.REFUSE else None
     return ResourceComparison(key, action, changes, Life.RECORDED, reason)
 
 
@@ -86,14 +86,19 @@ def settle(
     return chosen(selection, verb=verb, plan=plan, guarded=guarded, documents=DOCS)
 
 
-def refusal(selection: Selection, verb: Verb = "rollback", plan: Plan = PLAN) -> str:
+def refusal(
+    selection: Selection,
+    verb: Verb = "rollback",
+    plan: Plan = PLAN,
+    guarded: tuple[Guarded, ...] = (),
+) -> str:
     with pytest.raises(SelectionRefused) as refused:
-        _ = settle(selection, verb, plan)
+        _ = settle(selection, verb, plan, guarded)
     return str(refused.value)
 
 
-def parse(*words: str) -> Selection:
-    return parse_selection(words, DOCS.files)
+def parse(*words: str, everything: bool = False) -> Selection:
+    return parse_selection(words, DOCS.files, everything=everything)
 
 
 def test_a_selection_is_parsed_as_the_report_names_resources_and_fields() -> None:
@@ -105,7 +110,7 @@ def test_a_selection_is_parsed_as_the_report_names_resources_and_fields() -> Non
         Named(SPOKE, ("segments", "Global Segment")),
     )
     assert parse("address-group", "ut1-dc-servers") == (Named(GROUP),)
-    assert parse("--all") == EVERYTHING
+    assert parse(everything=True) == EVERYTHING
 
 
 def test_a_selection_may_lead_with_a_report_lines_file() -> None:
@@ -120,11 +125,16 @@ def test_a_selection_may_lead_with_a_report_lines_file() -> None:
     assert parse("edges/ut1-spoke-1.yaml", "profile") == (Named(SPOKE_1, ("profile",)),)
 
 
+def test_all_with_a_resource_named_is_refused() -> None:
+    with pytest.raises(SelectionRefused) as refused:
+        _ = parse("edge", "x", everything=True)
+    assert str(refused.value) == "refused: --all names everything; name no more"
+
+
 @pytest.mark.parametrize(
     ("words", "expected"),
     [
         ((), "refused: name a resource, a field of one, or --all"),
-        (("--all", "edge", "x"), "refused: --all names everything; name no more"),
         (
             ("edges", "x"),
             (
@@ -186,7 +196,7 @@ def test_a_selection_naming_nothing_to_settle_is_refused_naming_each() -> None:
         " rollback\n"
         "refused: Profile ut1-spoke dns.servers: cannot be read: held: unreadable;"
         " nothing to rollback\n"
-        f"refused: Edge stranger: {NOT_OURS}; nothing to rollback\n"
+        f"refused: Edge stranger: {RefusalKind.NOT_OURS}; nothing to rollback\n"
         "refused: Edge ut1-spoke-1: no drift or conflict to rollback"
     )
 
@@ -196,6 +206,18 @@ def test_all_takes_every_drift_and_conflict_and_refuses_when_there_is_none() -> 
     assert settle(EVERYTHING, plan=drifted) == settle((Named(SPOKE),))
     assert refusal(EVERYTHING, "adopt", plan=Plan(())) == (
         "refused: nothing drifted or conflicts; nothing to adopt"
+    )
+
+
+def test_all_leaves_guarded_resources_out_of_adopt_and_in_roll_back() -> None:
+    drifted = Plan(PLAN.resources[:1])
+    guard = Guarded(SPOKE_1, (ADDRESS,))
+    fields = settle((Named(SPOKE),)).fields
+    assert settle(EVERYTHING, "adopt", drifted, (guard,)) == Chosen(fields, ())
+    assert settle(EVERYTHING, "rollback", drifted, (guard,)) == Chosen(fields, (guard,))
+    assert refusal((Named(SPOKE_1),), "adopt", drifted, (guard,)) == (
+        "refused: Edge ut1-spoke-1: being built and changed outside the run; roll it"
+        " back or undo the edit in the VCO"
     )
 
 

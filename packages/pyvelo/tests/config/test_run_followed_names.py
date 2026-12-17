@@ -102,9 +102,20 @@ async def test_a_rename_outside_that_differs_from_the_files_rename_is_refused(
     report = await run(fake, with_group(GROUP_ONLY, GROUP_X.name, GROUP.name), tmp_path)
     assert report.refused == (
         "AddressGroup ut1-dc-servers: renamed to 'elsewhere' in the VCO and to"
-        " 'ut1-dc-x' in the files; adopt or roll back first"
+        " 'ut1-dc-x' in the files; to keep 'elsewhere', rename the file to"
+        " elsewhere.yaml with name: elsewhere (keep renamed_from); to keep"
+        " 'ut1-dc-x', rename it back to 'ut1-dc-servers' in the VCO"
     )
     assert writes(fake) == sent
+
+
+async def test_keeping_the_vco_name_as_the_double_rename_refusal_advises_runs(
+    tmp_path: Path,
+) -> None:
+    fake, _ = await group_applied(tmp_path)
+    await rename_group(fake, "elsewhere")
+    report = await run(fake, with_group(GROUP_ONLY, "elsewhere", GROUP.name), tmp_path)
+    assert report.ok
 
 
 async def test_an_adopted_rename_converges_with_a_write_that_names_the_object(

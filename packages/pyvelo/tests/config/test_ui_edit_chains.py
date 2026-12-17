@@ -174,8 +174,8 @@ def test_a_ui_profile_rename_is_adopted_then_rolled_back(
     assert chain.unwritten("drift") == (
         5,
         (
-            "profiles/ut1-spoke.yaml name: renamed outside the run from ut1-spoke to"
-            " spoke-elsewhere\n"
+            "profiles/ut1-spoke.yaml name: renamed outside the run to"
+            " spoke-elsewhere, was ut1-spoke\n"
         ),
     )
     assert chain.unwritten("adopt", "profile", SPOKE.name, "name") == (

@@ -6,13 +6,13 @@ import json
 import sys
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Final
+from typing import Final, NamedTuple
 
 from pyvelo.client import VcoClient
 from pyvelo.client.credentials import get_vco_credentials
 from pyvelo.client.exceptions import VcoCredentialsError
 from pyvelo.client.protocol import VcoClientProtocol
-from pyvelo.config.adopt import Adopted, adopt
+from pyvelo.config.adopt import adopt
 from pyvelo.config.compliance import observed_compliance, render_compliance
 from pyvelo.config.drift_report import drift_lines
 from pyvelo.config.flatten import render_path
@@ -25,7 +25,12 @@ from pyvelo.config.problems import DocumentError
 from pyvelo.config.read import read_snapshot, render_observations
 from pyvelo.config.run import apply, roll_back
 from pyvelo.config.run_report import RunReport, render_report
-from pyvelo.config.selection import EVERYTHING, SelectionRefused, parse_selection
+from pyvelo.config.selection import (
+    EVERYTHING,
+    Selection,
+    SelectionRefused,
+    parse_selection,
+)
 from pyvelo.config.snapshot import Snapshot
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.validate import check
@@ -43,9 +48,17 @@ def _selecting(verb: argparse.ArgumentParser) -> None:
     verb.add_argument("--state", type=Path, required=True)
 
 
-def _selected_words(args: argparse.Namespace) -> list[str]:
-    what: list[str] = args.what
-    return [EVERYTHING, *what] if args.all else what
+class _Named(NamedTuple):
+    """The resources and fields a command line names, or whether it says `--all`."""
+
+    words: Sequence[str]
+    everything: bool
+
+
+def _named(args: argparse.Namespace) -> _Named:
+    words: list[str] = args.what
+    everything: bool = args.all
+    return _Named(words, everything=everything)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -152,47 +165,67 @@ def _apply(
     )
 
 
-def _rollback(
+def _settled[T](
     documents: Documents,
-    state: Path,
-    words: Sequence[str],
-    commit: str,
+    named: _Named,
     client: VcoClientProtocol | None,
-) -> int:
+    act: Callable[[VcoClientProtocol, Selection], Awaitable[T]],
+    *,
+    read_only: bool,
+) -> T | int:
+    """*act*'s result on the selection *named*, or the exit status refusing it."""
     try:
-        selection = parse_selection(words, documents.files)
-        report = _reached(
-            client,
-            lambda vco: roll_back(documents, vco, state, selection, commit=commit),
-            read_only=False,
+        selection = parse_selection(
+            named.words, documents.files, everything=named.everything
         )
-    except SelectionRefused as refused:
-        sys.stdout.write(f"{refused}\n")
-        return _REFUSED
-    return _reported(report)
-
-
-def _adopt(
-    documents: Documents,
-    directory: Path,
-    state: Path,
-    words: Sequence[str],
-    client: VcoClientProtocol | None,
-) -> int:
-    try:
-        selection = parse_selection(words, documents.files)
-        result = _reached(
-            client,
-            lambda vco: adopt(documents, vco, state, selection, directory=directory),
-            read_only=True,
-        )
+        result = _reached(client, lambda vco: act(vco, selection), read_only=read_only)
     except SelectionRefused as refused:
         sys.stdout.write(f"{refused}\n")
         return _REFUSED
     except WriteRefused as refused:
         sys.stdout.write(f"refused: {refused}\n")
         return _REFUSED
-    if not isinstance(result, Adopted):
+    return 1 if result is None else result
+
+
+def _rollback(
+    documents: Documents,
+    state: Path,
+    named: _Named,
+    commit: str,
+    client: VcoClientProtocol | None,
+) -> int:
+    report = _settled(
+        documents,
+        named,
+        client,
+        lambda vco, selection: roll_back(
+            documents, vco, state, selection, commit=commit
+        ),
+        read_only=False,
+    )
+    return report if isinstance(report, int) else _reported(report)
+
+
+def _adopt(
+    documents: Documents,
+    directory: Path,
+    state: Path,
+    named: _Named,
+    client: VcoClientProtocol | None,
+) -> int:
+    result = _settled(
+        documents,
+        named,
+        client,
+        lambda vco, selection: adopt(
+            documents, vco, state, selection, directory=directory
+        ),
+        read_only=True,
+    )
+    if isinstance(result, int):
+        return result
+    if isinstance(result, RunReport):
         return _reported(result)
     if not result.files:
         sys.stdout.write("adopted nothing: the files already state the VCO's values\n")
@@ -238,18 +271,10 @@ def main(
         "apply": lambda: _apply(documents, args.state, args.commit, client),
         "drift": lambda: _drift(documents, args.state, client),
         "rollback": lambda: _rollback(
-            documents,
-            args.state,
-            _selected_words(args),
-            args.commit,
-            client,
+            documents, args.state, _named(args), args.commit, client
         ),
         "adopt": lambda: _adopt(
-            documents,
-            args.directory,
-            args.state,
-            _selected_words(args),
-            client,
+            documents, args.directory, args.state, _named(args), client
         ),
         "plan": lambda: _print_plan(documents),
     }

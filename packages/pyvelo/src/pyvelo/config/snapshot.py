@@ -74,11 +74,7 @@ class Snapshot:
     release: str | None = None
     """The VCO's release, such as ``7.0.1.2``, when read from a VCO."""
     raw: "Snapshot | None" = None
-    """The read itself, when this snapshot follows renames made in the VCO.
-
-    Only `identity.followed` sets it; a `replace` of a followed snapshot keeps the
-    old read, so derive a changed snapshot from the read and follow it again.
-    """
+    """The read before `identity.followed` followed renames; a `replace` keeps it."""
 
     @property
     def as_read(self) -> "Snapshot":

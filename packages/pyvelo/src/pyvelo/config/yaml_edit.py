@@ -13,7 +13,7 @@ from pyvelo.config.model_path import (
     item_keys,
     model_steps,
 )
-from pyvelo.config.ownership import Granular, KeyedMap, Ordered, Set
+from pyvelo.config.ownership import Ordered, Set
 from pyvelo.config.yaml_comments import Container, Key, Owner, line_span
 from pyvelo.config.yaml_nodes import (
     Emptied,
@@ -64,10 +64,9 @@ def _apply(
         if child is None:
             if isinstance(value, Absent):
                 return None
-            empty: Json = {} if isinstance(step.shape, Granular | KeyedMap) else []
             mapping = _mapping(container, step.segment, path)
             flow = isinstance(step.shape, Set)
-            child = put_entry(mapping, step.segment, empty, flow=flow)
+            child = put_entry(mapping, step.segment, step.empty, flow=flow)
         if not isinstance(child, dict | list):
             raise PathRefused(path, f"the file holds a scalar at {step.segment!r}")
         owner, container = (container, step.segment), child

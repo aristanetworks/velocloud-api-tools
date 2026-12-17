@@ -5,8 +5,10 @@ import stat
 import tempfile
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from contextlib import ExitStack
 from io import StringIO
 from pathlib import Path, PurePosixPath
+from typing import NamedTuple
 
 from pydantic import BaseModel, ValidationError
 from ruamel.yaml import YAML
@@ -47,53 +49,74 @@ def _yaml() -> YAML:
     return yaml
 
 
-def edited_text(
-    text: str, model: type[BaseModel], edits: Mapping[FieldPath, Value]
-) -> str:
-    """*text* with *edits* made; comments, quotes and flow style elsewhere kept."""
-    yaml = _yaml()
+class Written(NamedTuple):
+    """A YAML file as read: its text and its document."""
+
+    file: Path
+    text: str
+    document: dict[str, Json]
+
+
+class Replacement(NamedTuple):
+    """A file's new text, and where it goes: the file itself or its new path."""
+
+    file: Path
+    text: str
+    destination: Path
+
+
+def _root(yaml: YAML, text: str) -> dict[str, object]:
     root: object = yaml.load(text)
     if not isinstance(root, dict):
         raise PathRefused((), "the document is not a mapping")
-    apply_edits(root, model, edits)
+    return root
+
+
+def _dumped(yaml: YAML, root: dict[str, object]) -> str:
     stream = StringIO()
     yaml.dump(root, stream)
     return stream.getvalue()
 
 
-def write_yaml(
-    file: Path, model: type[BaseModel], edits: Mapping[FieldPath, Value]
-) -> None:
-    """Make *edits* in *file*; raises WriteRefused unless it reads back as intended."""
-    replace_text(file, checked_text(file, model, edits))
+def edited_text(
+    text: str, model: type[BaseModel], edits: Mapping[FieldPath, Value]
+) -> str:
+    """*text* with *edits* made; comments, quotes and flow style elsewhere kept."""
+    yaml = _yaml()
+    root = _root(yaml, text)
+    apply_edits(root, model, edits)
+    return _dumped(yaml, root)
 
 
-def read_document(file: Path) -> dict[str, Json]:
-    """*file*'s document as written; raises WriteRefused if it does not load."""
-    return _as_written(file.read_text(encoding="utf-8"), file)
+def read_written(file: Path) -> Written:
+    """*file* as written; raises WriteRefused if it does not load."""
+    text = file.read_text(encoding="utf-8")
+    return Written(file, text, _as_written(text, file))
 
 
 def checked_text(
-    file: Path, model: type[BaseModel], edits: Mapping[FieldPath, Value]
+    written: Written, model: type[BaseModel], edits: Mapping[FieldPath, Value]
 ) -> str:
-    """*file*'s text with *edits* made; raises WriteRefused unless it reads back so.
+    """*written*'s text with *edits* made; raises WriteRefused unless it reads back so.
 
     The edited text is read with the strict loader and *model*. It is returned
     only when every leaf holds the file's value with *edits* made, and no comment
     line outside the edited nodes is lost.
     """
-    text = file.read_text(encoding="utf-8")
+    file, text, as_written = written
     paths = tuple(edits)
-    as_written = _as_written(text, file)
     before = flatten(_validated(file, model, as_written, (), "as written")).leaves
-    if _comment_lines(edited_text(text, model, {})) != _comment_lines(text):
+    yaml = _yaml()
+    root = _root(yaml, text)
+    if _comment_lines(_dumped(yaml, root)) != _comment_lines(text):
         raise WriteRefused(file, paths, _DROPS)
     try:
-        new_text = edited_text(text, model, edits)
-        kept = _comment_lines(text, outside=_spans(text, model, edits))
+        kept = _comment_lines(text, outside=edited_spans(root, model, edits))
+        apply_edits(root, model, edits)
         wanted = intended(model, as_written, edits)
     except PathRefused as error:
         raise WriteRefused(file, (error.path,), error.reason) from error
+    new_text = _dumped(yaml, root)
     if Counter(kept) - Counter(_comment_lines(new_text)):
         raise WriteRefused(file, paths, _DROPS)
     after = _validated(file, model, _read_back(new_text, file), paths, "with the edits")
@@ -104,31 +127,33 @@ def checked_text(
     return new_text
 
 
-def replace_text(file: Path, text: str, *, moved_to: Path | None = None) -> None:
-    """Replace *file* with *text* by way of a temporary file, keeping its mode.
+def replace_files(replacements: Sequence[Replacement]) -> None:
+    """Write each new text to its destination, keeping its file's mode.
 
-    With *moved_to*, the text is written there and *file* is then removed.
+    Every text is first written to a temporary file beside its destination; a
+    failure there leaves every file as it was. Each is then renamed onto its
+    destination, and a moved file's old path removed; a failure in that second
+    pass leaves the files before it replaced. No temporary file is left.
     """
-    target = file if moved_to is None else moved_to
-    descriptor, name = tempfile.mkstemp(dir=target.parent, prefix=".", suffix=".tmp")
+    with ExitStack() as cleanup:
+        temporaries = [_temporary(one, cleanup) for one in replacements]
+        for one, temporary in zip(replacements, temporaries, strict=True):
+            temporary.replace(one.destination)
+            # On a case-insensitive file system, a move changing only case is one file.
+            if one.file.exists() and not one.file.samefile(one.destination):
+                one.file.unlink()
+
+
+def _temporary(one: Replacement, cleanup: ExitStack) -> Path:
+    descriptor, name = tempfile.mkstemp(
+        dir=one.destination.parent, prefix=".", suffix=".tmp"
+    )
     temporary = Path(name)
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            stream.write(text)
-        temporary.chmod(stat.S_IMODE(file.stat().st_mode))
-        temporary.replace(target)
-    finally:
-        temporary.unlink(missing_ok=True)
-    # On a case-insensitive file system a move that changes only case is one file.
-    if file.exists() and not file.samefile(target):
-        file.unlink()
-
-
-def _spans(
-    text: str, model: type[BaseModel], edits: Mapping[FieldPath, Value]
-) -> list[range]:
-    root: object = _yaml().load(text)
-    return edited_spans(root, model, edits) if isinstance(root, dict) else []
+    _ = cleanup.callback(temporary.unlink, missing_ok=True)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+        stream.write(one.text)
+    temporary.chmod(stat.S_IMODE(one.file.stat().st_mode))
+    return temporary
 
 
 def _comment_lines(text: str, outside: Sequence[range] = ()) -> list[str]:

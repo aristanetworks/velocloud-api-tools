@@ -55,8 +55,8 @@ def test_drift_prints_each_outside_change_and_writes_nothing(
     stored = store_text(state)
     assert main(["drift", *common], client=fake.client()) == 5
     assert capsys.readouterr().out == (
-        f"{GROUP_FILE} name: renamed outside the run from ut1-dc-servers to"
-        " elsewhere\n"
+        f"{GROUP_FILE} name: renamed outside the run to elsewhere, was"
+        " ut1-dc-servers\n"
         f'{GROUP_FILE} prefixes["10.7.0.0/16"] (object): last applied and files'
         " absent, VCO true\n"
         f'{GROUP_FILE} prefixes["10.99.0.0/16"] (object): last applied and files'

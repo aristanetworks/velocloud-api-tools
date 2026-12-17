@@ -97,21 +97,16 @@ def with_references_renamed(
         return dict(edits)
     references = adopted_edits(model, document, renamed_leaves(value, moved))
     final = _edited_document(model, document, references)
+    steps = {path: model_steps(model, path) for path in edits}
+    subtrees = [path for path in edits if not is_order(steps[path], edits[path])]
     merged = dict(edits)
     for path, renamed in references.items():
-        holder = next((q for q in edits if _holds(model, q, edits[q], path)), None)
+        holder = next((q for q in subtrees if starts_with(path, q)), None)
         if holder is None:
             merged[path] = renamed
         else:
-            merged[holder] = node_at(final, model_steps(model, holder))
+            merged[holder] = node_at(final, steps[holder])
     return merged
-
-
-def _holds(
-    model: type[BaseModel], edited: FieldPath, value: Value, path: FieldPath
-) -> bool:
-    """Whether the subtree edit at *edited* holds *path*; an order edit holds none."""
-    return starts_with(path, edited) and not is_order(model_steps(model, edited), value)
 
 
 def unlike(

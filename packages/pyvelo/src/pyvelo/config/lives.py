@@ -6,7 +6,7 @@ located = where a resource's object is: under its name, renamed, replaced, missi
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 
-from pyvelo.config.compare import NOT_OURS
+from pyvelo.config.compare import RefusalKind
 from pyvelo.config.guard import Guarded, blocked, guarded, refreshed
 from pyvelo.config.identity import (
     Found,
@@ -64,7 +64,7 @@ class NameTaken:
     def render(self) -> str:
         """The refusal as the run prints it."""
         if not self.outside:
-            return f"refused: {self.key.label}: {NOT_OURS}"
+            return f"refused: {self.key.label}: {RefusalKind.NOT_OURS}"
         return (
             f"{self.key.label}: the VCO shows {self.holder.label} (ID {self.number})"
             f" under this name; undo its rename in the VCO, or rename {self.key.name}"

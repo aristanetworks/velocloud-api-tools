@@ -21,7 +21,7 @@ from pyvelo.config.ownership import (
     Set,
     Shape,
 )
-from pyvelo.core.json import Absent, Value, is_dict
+from pyvelo.core.json import Absent, Json, Value, is_dict
 
 type Role = Literal["field", "entry", "member", "item"]
 
@@ -35,6 +35,11 @@ class PathStep:
     """A model field, a keyed-map entry, a set member, or an ordered-list item."""
     shape: Shape
     """The shape of the node the segment names; members and items are whole."""
+
+    @property
+    def empty(self) -> Json:
+        """A new empty node of this step's shape: a mapping or a list."""
+        return {} if isinstance(self.shape, Granular | KeyedMap) else []
 
 
 class PathRefused(ValueError):  # noqa: N818 (a refusal, not a failure)

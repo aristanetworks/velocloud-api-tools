@@ -16,10 +16,11 @@ from pyvelo.config.model_path import PathStep, model_steps
 from pyvelo.config.ownership import Ordered
 from pyvelo.config.yaml import load_yaml
 from pyvelo.config.yaml_nodes import node
-from pyvelo.config.yaml_write import WriteRefused, edited_text, write_yaml
+from pyvelo.config.yaml_write import WriteRefused, edited_text
 from pyvelo.core.json import ABSENT, Json, Value, is_dict, same_json
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
+from yaml_files import write_yaml
 
 _COMMENT = re.compile(r"# ([ef]\d+)$", re.MULTILINE)
 _FILE = "doc.yaml"

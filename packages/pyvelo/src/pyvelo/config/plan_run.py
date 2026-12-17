@@ -6,7 +6,7 @@ import time
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import NamedTuple
+from typing import Final, NamedTuple
 
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.config.completion import CompletionError
@@ -42,7 +42,7 @@ from pyvelo.config.snapshot import Snapshot
 from pyvelo.config.state import Building, State, StateError, StateStore, forget
 from pyvelo.config.state_folder import FolderStore
 
-_NO_CLAIMS = Claims({}, frozenset())
+_NO_CLAIMS: Final = Claims({}, frozenset())
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,6 +194,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
             planned=planned,
             steps=scheduled.steps,
             version=version,
+            renaming=renaming,
             observations=seen,
             complete=complete,
         )
@@ -203,7 +204,6 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
         )
     for key, building in rebuilt.items():
         store.write_building(key, building)
-    prepared.context.renaming = renaming
     renaming.update(sending)
     return Planned(planned, scheduled, prepared, made, guarded, renames, found)
 

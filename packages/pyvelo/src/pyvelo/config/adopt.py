@@ -1,9 +1,7 @@
 """Adopt: write the VCO's values at the fields a selection names into the files.
 
-Adopt sends nothing to the VCO and writes no state: the next apply reads the files
-equal to the VCO at those fields, and records it. A rename made in the VCO moves
-the resource's file to the new name with `renamed_from: <recorded name>`, and
-rewrites every reference to it in the files; the next apply re-keys the state.
+Adopt sends nothing to the VCO and writes no state. A rename made in the VCO moves
+the file to the new name with `renamed_from` and rewrites references to it.
 """
 
 from collections.abc import Callable
@@ -32,10 +30,11 @@ from pyvelo.config.renames import Moved, renamed_value
 from pyvelo.config.run_report import RunReport
 from pyvelo.config.selection import Chosen, Selection
 from pyvelo.config.yaml_write import (
+    Replacement,
     WriteRefused,
     checked_text,
-    read_document,
-    replace_text,
+    read_written,
+    replace_files,
 )
 from pyvelo.core.json import Json, Value
 
@@ -74,9 +73,10 @@ async def adopt(  # noqa: PLR0913 (the run's inputs, the files' folder, a test k
     The selection is checked against a plan of *documents* (loaded from
     *directory*) and the state under *root* that writes nothing; a selection it
     refuses raises `SelectionRefused`, and a run refused before planning is
-    returned. Every file is checked before any is replaced or moved: a file the
-    writer cannot edit safely raises `WriteRefused` and leaves all of them as
-    they were.
+    returned. Every file is checked and its new text written beside it before
+    any is replaced or moved: `WriteRefused`, or a failure writing those texts,
+    leaves every file as it was. A failure while replacing can leave the files
+    before it replaced.
     """
     found = await selected(
         documents, client, root, selection, verb="adopt", version=version
@@ -92,7 +92,8 @@ async def adopt(  # noqa: PLR0913 (the run's inputs, the files' folder, a test k
         if not paths and renamed_value(resource, moved) is resource:
             continue
         model, file = RESOURCES[key.kind], documents.files[key]
-        stated = read_document(directory / file)
+        written = read_written(directory / file)
+        stated = written.document
         edits = (
             _field_edits(model, stated, comparisons[key], paths, directory / file)
             if paths
@@ -102,12 +103,15 @@ async def adopt(  # noqa: PLR0913 (the run's inputs, the files' folder, a test k
             edits[RENAMED_FROM] = key.name
         edits = with_references_renamed(model, stated, edits, moved)
         if edits:
-            text = checked_text(directory / file, model, edits)
+            text = checked_text(written, model, edits)
             destination = _destination(directory, file, moved.get(key))
             checked.append(_Checked(file, destination, text, tuple(edits)))
-    for one in checked:
-        target = directory / one.destination
-        replace_text(directory / one.file, one.text, moved_to=target)
+    replace_files(
+        [
+            Replacement(directory / one.file, one.text, directory / one.destination)
+            for one in checked
+        ]
+    )
     return Adopted(
         MappingProxyType({one.destination: one.paths for one in checked}),
         MappingProxyType(

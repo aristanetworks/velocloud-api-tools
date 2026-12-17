@@ -5,11 +5,10 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 from pyvelo.config.compare import (
-    NOT_RETIRED,
-    RETIRED_CHANGED,
     Action,
     FieldChange,
     FieldOutcome,
+    RefusalKind,
     ResourceComparison,
     compare_field,
     compare_resource,
@@ -193,7 +192,7 @@ def test_remove_is_refused_while_the_vco_holds_changes() -> None:
             FieldChange(("c",), FieldOutcome.APPLY, 1, ABSENT, 1),
         ),
         LIFE,
-        RETIRED_CHANGED,
+        RefusalKind.RETIRED_CHANGED,
     )
 
 
@@ -544,15 +543,15 @@ RENAMED_EDITED: Final = Flat({("name",): "elsewhere", ("a",): 2}, frozenset())
 REMOVALS: Final = (
     ("Profile", APPLIED, True, Action.REMOVE, None),
     ("Edge", APPLIED, True, Action.REMOVE, None),
-    ("Profile", APPLIED, False, Action.REFUSE, NOT_RETIRED),
-    ("Edge", APPLIED, False, Action.REFUSE, NOT_RETIRED),
+    ("Profile", APPLIED, False, Action.REFUSE, RefusalKind.NOT_RETIRED),
+    ("Edge", APPLIED, False, Action.REFUSE, RefusalKind.NOT_RETIRED),
     ("AddressGroup", APPLIED, False, Action.REMOVE, None),
-    ("Profile", EDITED, True, Action.REFUSE, RETIRED_CHANGED),
+    ("Profile", EDITED, True, Action.REFUSE, RefusalKind.RETIRED_CHANGED),
     ("Profile", RENAMED, True, Action.REMOVE, RENAMED_RETIRED),
     ("Edge", RENAMED, True, Action.REMOVE, RENAMED_RETIRED),
-    ("Edge", RENAMED, False, Action.REFUSE, NOT_RETIRED),
-    ("Edge", RENAMED_EDITED, True, Action.REFUSE, RETIRED_CHANGED),
-    ("AddressGroup", RENAMED, False, Action.REFUSE, RETIRED_CHANGED),
+    ("Edge", RENAMED, False, Action.REFUSE, RefusalKind.NOT_RETIRED),
+    ("Edge", RENAMED_EDITED, True, Action.REFUSE, RefusalKind.RETIRED_CHANGED),
+    ("AddressGroup", RENAMED, False, Action.REFUSE, RefusalKind.RETIRED_CHANGED),
 )
 
 
@@ -570,3 +569,4 @@ def test_a_removing_resource_is_deleted_as_its_kind_and_the_retire_list_say(
         retired=retired,
     )
     assert (found.action, found.reason) == (action, reason)
+    assert found.refusal is (reason if action is Action.REFUSE else None)
