@@ -45,7 +45,7 @@ def is_union(tp: object) -> bool:
     return get_origin(tp) in (Union, UnionType)  # pyright: ignore[reportDeprecated]
 
 
-def _none_to_missing(v: Any) -> Any:
+def _none_to_missing(v: object) -> object:
     return MISSING if v is None else v
 
 
@@ -68,6 +68,14 @@ CoerceInt = BeforeValidator(_coerce_int)
 
 
 NoneIsMissing = BeforeValidator(_none_to_missing)
+
+
+def _none_to_zero(v: object) -> object:
+    return 0 if v is None else v
+
+
+NoneIsZero = BeforeValidator(_none_to_zero)
+"""A null flag reads as 0, for flags the VCO sometimes stores as null."""
 
 
 # ---------------------------------------------------------------------------
