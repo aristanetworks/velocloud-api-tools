@@ -6,7 +6,6 @@ from pydantic import BaseModel
 
 from pyvelo.config.flatten import FieldPath, starts_with
 from pyvelo.config.model_path import PathStep, is_order, item_keys, model_steps
-from pyvelo.config.ownership import Granular, KeyedMap
 from pyvelo.core.json import (
     ABSENT,
     Absent,
@@ -73,8 +72,11 @@ def _set(document: dict[str, Json], steps: Sequence[PathStep], value: Value) -> 
     for step in steps[:-1]:
         if not is_dict(node):
             return
-        empty: Json = {} if isinstance(step.shape, Granular | KeyedMap) else []
-        node = node.setdefault(step.segment, empty)
+        if step.segment not in node:
+            if isinstance(value, Absent):
+                return
+            node[step.segment] = step.empty
+        node = node[step.segment]
     last = steps[-1]
     if is_dict(node):
         if isinstance(value, Absent):

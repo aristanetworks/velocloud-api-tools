@@ -7,8 +7,18 @@ from pyvelo.config import yaml_edit, yaml_write
 from pyvelo.config.flatten import FieldPath
 from pyvelo.config.load import folder_of
 from pyvelo.config.model import RESOURCES, Profile, Target
-from pyvelo.config.yaml_write import WriteRefused, edited_text, write_yaml
+from pyvelo.config.yaml_comments import take_before
+from pyvelo.config.yaml_write import (
+    Replacement,
+    WriteRefused,
+    checked_text,
+    edited_text,
+    read_written,
+    replace_files,
+)
 from pyvelo.core.json import ABSENT, Json, Value
+from ruamel.yaml.comments import CommentedMap
+from yaml_files import write_yaml
 
 _CONFIG = Path(__file__).parent
 _COMMITTED = sorted(
@@ -112,6 +122,18 @@ def test_missing_parents_are_created() -> None:
     assert "    vpn:\n      conditional_backhaul: true\n" in text
 
 
+@pytest.mark.parametrize(
+    "path",
+    [("vlans", "voice", "vlan_id"), ("segments", "Other", "firewall", "x")],
+)
+def test_deleting_under_a_missing_parent_changes_nothing(
+    tmp_path: Path, path: FieldPath
+) -> None:
+    file = tmp_path / "p.yaml"
+    file.write_text(_PROFILE, encoding="utf-8")
+    assert checked_text(read_written(file), Profile, {path: ABSENT}) == _PROFILE
+
+
 def test_a_new_ordered_item_is_placed_by_the_order() -> None:
     item: Json = {
         "name": "z",
@@ -189,6 +211,22 @@ def test_a_write_replaces_the_file_and_leaves_no_temporary_file(tmp_path: Path) 
     assert [p.name for p in tmp_path.iterdir()] == ["p.yaml"]
 
 
+def test_a_failure_before_any_file_is_replaced_leaves_every_file_as_it_was(
+    tmp_path: Path,
+) -> None:
+    first, missing = tmp_path / "a.yaml", tmp_path / "b.yaml"
+    first.write_text(_PROFILE, encoding="utf-8")
+    with pytest.raises(FileNotFoundError):
+        replace_files(
+            [
+                Replacement(first, "kind: Profile\n", first),
+                Replacement(missing, "kind: Profile\n", tmp_path / "c.yaml"),
+            ]
+        )
+    assert first.read_text(encoding="utf-8") == _PROFILE
+    assert [p.name for p in tmp_path.iterdir()] == ["a.yaml"]
+
+
 def test_edits_that_leave_an_invalid_document_are_refused(tmp_path: Path) -> None:
     file = tmp_path / "p.yaml"
     file.write_text(_PROFILE, encoding="utf-8")
@@ -205,11 +243,13 @@ def test_a_written_file_that_reads_back_otherwise_is_refused(
 ) -> None:
     file = tmp_path / "p.yaml"
     file.write_text(_PROFILE, encoding="utf-8")
-    monkeypatch.setattr(
-        yaml_write,
-        "edited_text",
-        lambda text, *_: text.replace("vlan_id: 20", "vlan_id: 22"),
-    )
+
+    def elsewhere(root: dict[str, object], *_: object) -> None:
+        vlans = root["vlans"]
+        assert isinstance(vlans, CommentedMap)
+        vlans["guest"]["vlan_id"] = 22
+
+    monkeypatch.setattr(yaml_write, "apply_edits", elsewhere)
     with pytest.raises(WriteRefused) as caught:
         write_yaml(file, Profile, {("vlans", "guest", "vlan_id"): 21})
     assert caught.value.paths == (("vlans", "guest", "vlan_id"),)
@@ -247,15 +287,17 @@ def test_an_edit_that_drops_a_comment_outside_the_edited_nodes_is_refused(
 ) -> None:
     file = tmp_path / "p.yaml"
     file.write_text(_PROFILE, encoding="utf-8")
-    edit = edited_text
+    apply_edits = yaml_edit.apply_edits
 
     def dropping(
-        text: str, model: type[BaseModel], edits: Mapping[FieldPath, Value]
-    ) -> str:
-        result = edit(text, model, edits)
-        return result.replace("  # guests\n", "") if edits else result
+        root: dict[str, object],
+        model: type[BaseModel],
+        edits: Mapping[FieldPath, Value],
+    ) -> None:
+        apply_edits(root, model, edits)
+        _ = take_before(root["vlans"], "guest")
 
-    monkeypatch.setattr(yaml_write, "edited_text", dropping)
+    monkeypatch.setattr(yaml_write, "apply_edits", dropping)
     with pytest.raises(WriteRefused, match="drop a comment line"):
         write_yaml(file, Profile, {("vlans", "corp", "vlan_id"): 11})
     assert file.read_text(encoding="utf-8") == _PROFILE

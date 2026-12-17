@@ -1,7 +1,4 @@
-"""A UI VLAN address save and a UI profile rename, as the captured UI edits show.
-
-edit = one changed place of a save: path (VLAN rows by VLAN ID), value or ABSENT.
-"""
+"""edit = one changed place of a UI save: a path (VLAN rows by ID), value or ABSENT."""
 
 import copy
 import functools
