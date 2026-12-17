@@ -5,8 +5,8 @@ from collections.abc import Mapping, Sequence
 from pydantic import BaseModel
 
 from pyvelo.config.flatten import FieldPath, starts_with
-from pyvelo.config.model_path import PathStep, is_order, model_steps
-from pyvelo.config.ownership import Granular, KeyedMap, Ordered
+from pyvelo.config.model_path import PathStep, is_order, item_keys, model_steps
+from pyvelo.config.ownership import Granular, KeyedMap
 from pyvelo.core.json import (
     ABSENT,
     Absent,
@@ -82,10 +82,24 @@ def _set(document: dict[str, Json], steps: Sequence[PathStep], value: Value) -> 
         else:
             node[last.segment] = value
     elif is_list(node):
-        shape = steps[-2].shape
-        key = shape.key if isinstance(shape, Ordered) else ""
-        names = [str(i.get(key)) if is_dict(i) else str(i) for i in node]
+        names = item_keys(node, steps[-2].shape)
         if last.segment in names:
             del node[names.index(last.segment)]
         if not isinstance(value, Absent):
             node.append(last.segment if last.role == "member" else value)
+
+
+def node_at(document: Value, steps: Sequence[PathStep]) -> Value:
+    """The node at *steps* in *document*: true for a set member there, or ABSENT."""
+    node = document
+    for at, step in enumerate(steps):
+        if is_dict(node) and step.role in {"field", "entry"}:
+            node = node.get(step.segment, ABSENT)
+        elif is_list(node) and step.role in {"member", "item"}:
+            names = item_keys(node, steps[at - 1].shape)
+            if step.segment not in names:
+                return ABSENT
+            node = True if step.role == "member" else node[names.index(step.segment)]
+        else:
+            return ABSENT
+    return node

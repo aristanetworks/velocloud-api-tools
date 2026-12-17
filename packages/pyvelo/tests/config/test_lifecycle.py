@@ -493,8 +493,29 @@ ROLL_BACKS: Final = (
 )
 
 
+ADOPTS: Final = (
+    (
+        "adopting drift writes the VCO's value into the files",
+        "test_adopt",
+        "test_adopting_drift_writes_the_vcos_value_into_the_files",
+    ),
+    (
+        "adopting a conflict writes the VCO's value over the files' own change",
+        "test_adopt",
+        "test_adopting_a_conflict_writes_the_vcos_value_over_the_files_change",
+    ),
+)
+
+
 def test_every_test_named_for_a_life_or_a_followed_rename_exists() -> None:
     here = Path(__file__).parent
-    named = (*RESUMES, *FOLLOWED_RENAMES, *PLANNING_ONLY, *SELECTIONS, *ROLL_BACKS)
+    named = (
+        *RESUMES,
+        *FOLLOWED_RENAMES,
+        *PLANNING_ONLY,
+        *SELECTIONS,
+        *ROLL_BACKS,
+        *ADOPTS,
+    )
     for _, module, name in named:
         assert f"def {name}(" in (here / f"{module}.py").read_text()

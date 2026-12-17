@@ -30,7 +30,13 @@ from pyvelo.config.run_report import RunReport
 from pyvelo.config.safety import ScheduleRefused
 from pyvelo.config.schedule import Schedule, schedule
 from pyvelo.config.schedule_io import plan_from
-from pyvelo.config.selection import NOTHING_CHOSEN, Chosen
+from pyvelo.config.selection import (
+    NOTHING_CHOSEN,
+    Chosen,
+    Selection,
+    Verb,
+    chosen,
+)
 from pyvelo.config.snapshot import Snapshot
 from pyvelo.config.state import Building, State, StateError, StateStore, forget
 from pyvelo.config.state_folder import FolderStore
@@ -221,3 +227,27 @@ async def plan_unwritten(
             version=version,
             complete=complete,
         )
+
+
+async def selected(  # noqa: PLR0913 (the run's inputs, what is named and by which verb)
+    documents: Documents,
+    client: VcoClientProtocol,
+    root: Path,
+    selection: Selection,
+    *,
+    verb: Verb,
+    version: Callable[[], str] = unix_ms,
+) -> tuple[Plan, Chosen] | RunReport:
+    """*selection* resolved against a plan that writes no state under *root*.
+
+    A selection the plan refuses raises `SelectionRefused`; a run refused before
+    planning is returned.
+    """
+    planned = await plan_unwritten(documents, client, root, version=version)
+    if planned.plan is None:
+        return planned
+    guarded = planned.held if isinstance(planned, Planned) else planned.guarded
+    picked = chosen(
+        selection, verb=verb, plan=planned.plan, guarded=guarded, documents=documents
+    )
+    return planned.plan, picked

@@ -1,4 +1,4 @@
-"""Command line: `plan`, `observe`, `apply`, `drift` and `rollback` on DIR; `schema`."""
+"""Command line: `plan`, `observe`, `apply`, `drift`, `rollback`, `adopt`; `schema`."""
 
 import argparse
 import asyncio
@@ -12,8 +12,10 @@ from pyvelo.client import VcoClient
 from pyvelo.client.credentials import get_vco_credentials
 from pyvelo.client.exceptions import VcoCredentialsError
 from pyvelo.client.protocol import VcoClientProtocol
+from pyvelo.config.adopt import Adopted, adopt
 from pyvelo.config.compliance import observed_compliance, render_compliance
 from pyvelo.config.drift_report import drift_lines
+from pyvelo.config.flatten import render_path
 from pyvelo.config.load import Documents, load_documents
 from pyvelo.config.model import json_schemas
 from pyvelo.config.observe import ObserveError, observe
@@ -27,6 +29,7 @@ from pyvelo.config.selection import EVERYTHING, SelectionRefused, parse_selectio
 from pyvelo.config.snapshot import Snapshot
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.validate import check
+from pyvelo.config.yaml_write import WriteRefused
 
 _REFUSED: Final = 3
 _HELD: Final = 4
@@ -59,6 +62,13 @@ def _parser() -> argparse.ArgumentParser:
     rollback.add_argument("--all", action="store_true")
     rollback.add_argument("--state", type=Path, required=True)
     rollback.add_argument("--commit", required=True)
+    adopted = commands.add_parser(
+        "adopt", help="write the VCO's values at the changes named, or --all, into DIR"
+    )
+    adopted.add_argument("directory", type=Path)
+    adopted.add_argument("what", nargs="*")
+    adopted.add_argument("--all", action="store_true")
+    adopted.add_argument("--state", type=Path, required=True)
     schema = commands.add_parser("schema", help="print the JSON Schema of a kind")
     schema.add_argument("kind", choices=sorted(json_schemas()))
     return parser
@@ -156,6 +166,36 @@ def _rollback(
     return _reported(report)
 
 
+def _adopt(
+    documents: Documents,
+    directory: Path,
+    state: Path,
+    words: Sequence[str],
+    client: VcoClientProtocol | None,
+) -> int:
+    try:
+        selection = parse_selection(words, documents.files)
+        result = _reached(
+            client,
+            lambda vco: adopt(documents, vco, state, selection, directory=directory),
+            read_only=True,
+        )
+    except SelectionRefused as refused:
+        sys.stdout.write(f"{refused}\n")
+        return _REFUSED
+    except WriteRefused as refused:
+        sys.stdout.write(f"refused: {refused}\n")
+        return _REFUSED
+    if not isinstance(result, Adopted):
+        return _reported(result)
+    if not result.files:
+        sys.stdout.write("adopted nothing: the files already state the VCO's values\n")
+    for file, paths in result.files.items():
+        fields = ", ".join(render_path(path) for path in paths)
+        sys.stdout.write(f"adopted {file}: {fields}\n")
+    return 0
+
+
 def _drift(documents: Documents, state: Path, client: VcoClientProtocol | None) -> int:
     planned = _reached(
         client, lambda vco: plan_unwritten(documents, vco, state), read_only=True
@@ -197,6 +237,13 @@ def main(
             args.state,
             [EVERYTHING, *args.what] if args.all else args.what,
             args.commit,
+            client,
+        ),
+        "adopt": lambda: _adopt(
+            documents,
+            args.directory,
+            args.state,
+            [EVERYTHING, *args.what] if args.all else args.what,
             client,
         ),
         "plan": lambda: _print_plan(documents),

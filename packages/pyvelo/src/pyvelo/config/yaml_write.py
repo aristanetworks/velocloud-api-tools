@@ -64,12 +64,23 @@ def edited_text(
 def write_yaml(
     file: Path, model: type[BaseModel], edits: Mapping[FieldPath, Value]
 ) -> None:
-    """Make *edits* in *file*; raises WriteRefused unless it reads back as intended.
+    """Make *edits* in *file*; raises WriteRefused unless it reads back as intended."""
+    replace_text(file, checked_text(file, model, edits))
 
-    The edited text goes to a temporary file in the same folder, which is read
-    with the strict loader and *model*. It replaces *file* only when every leaf
-    holds the file's value with *edits* made, and no comment line outside the
-    edited nodes is lost.
+
+def read_document(file: Path) -> dict[str, Json]:
+    """*file*'s document as written; raises WriteRefused if it does not load."""
+    return _as_written(file.read_text(encoding="utf-8"), file)
+
+
+def checked_text(
+    file: Path, model: type[BaseModel], edits: Mapping[FieldPath, Value]
+) -> str:
+    """*file*'s text with *edits* made; raises WriteRefused unless it reads back so.
+
+    The edited text is read with the strict loader and *model*. It is returned
+    only when every leaf holds the file's value with *edits* made, and no comment
+    line outside the edited nodes is lost.
     """
     text = file.read_text(encoding="utf-8")
     paths = tuple(edits)
@@ -85,17 +96,21 @@ def write_yaml(
         raise WriteRefused(file, (error.path,), error.reason) from error
     if Counter(kept) - Counter(_comment_lines(new_text)):
         raise WriteRefused(file, paths, _DROPS)
+    after = _validated(file, model, _read_back(new_text, file), paths, "with the edits")
+    expected = flatten(_validated(file, model, wanted, paths, "with the edits"))
+    wrong = misplaced(model, before, expected.leaves, flatten(after).leaves, edits)
+    if wrong:
+        raise WriteRefused(file, wrong, "the written file reads back otherwise")
+    return new_text
+
+
+def replace_text(file: Path, text: str) -> None:
+    """Replace *file* with *text* by way of a temporary file, keeping its mode."""
     descriptor, name = tempfile.mkstemp(dir=file.parent, prefix=".", suffix=".tmp")
     temporary = Path(name)
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            stream.write(new_text)
-        read_back = _read_back(temporary, file)
-        after = _validated(file, model, read_back, paths, "with the edits")
-        expected = flatten(_validated(file, model, wanted, paths, "with the edits"))
-        wrong = misplaced(model, before, expected.leaves, flatten(after).leaves, edits)
-        if wrong:
-            raise WriteRefused(file, wrong, "the written file reads back otherwise")
+            stream.write(text)
         temporary.chmod(stat.S_IMODE(file.stat().st_mode))
         temporary.replace(file)
     finally:
@@ -127,9 +142,9 @@ def _as_written(text: str, file: Path) -> dict[str, Json]:
     return document
 
 
-def _read_back(written: Path, file: Path) -> object:
+def _read_back(text: str, file: Path) -> object:
     try:
-        return load_yaml(written.read_text(encoding="utf-8"), PurePosixPath(file.name))
+        return load_yaml(text, PurePosixPath(file.name))
     except DocumentError as error:
         reason = f"the written file does not load: {error}"
         raise WriteRefused(file, (), reason) from error

@@ -3,6 +3,7 @@ from typing import Final
 
 import pytest
 from execute_helpers import (
+    built_then_edited,
     converged,
     device_settings_row,
     edit_corp_address,
@@ -98,14 +99,6 @@ async def test_rolling_back_a_retired_resource_changed_in_the_vco_deletes_it(
     assert made not in fake.store.edges
     assert SPOKE_2 not in ids_of(state)
     assert await converged(fake, docs, state)
-
-
-async def built_then_edited(root: Path) -> tuple[FakeVco, int]:
-    fake, made = await stopped_while_building_spoke(root)
-    first_network(fake, made)["dhcp"]["leaseTimeSeconds"] = 3600
-    report = await run(fake, DOCS, root)
-    assert [g.key for g in report.guarded if g.needs is None] == [SPOKE]
-    return fake, made
 
 
 async def test_rolling_back_a_guarded_resource_builds_it_from_the_files(

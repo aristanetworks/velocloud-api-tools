@@ -4,7 +4,13 @@ from pathlib import Path
 from typing import Final
 
 import pytest
-from execute_helpers import GROUP_FILE, group_row, shorten_guest_lease, store_text
+from execute_helpers import (
+    GROUP_FILE,
+    group_row,
+    shorten_guest_lease,
+    store_text,
+    writes,
+)
 from fake_vco import FakeVco
 from pyvelo.client.schemas.enterprise import UpdateObjectGroup
 from pyvelo.config.__main__ import main
@@ -22,11 +28,11 @@ def group_folder(root: Path) -> Path:
     return folder
 
 
-async def edit_group(fake: FakeVco) -> None:
+async def edit_group(fake: FakeVco, name: str = "elsewhere") -> None:
     number, data = await group_row(fake, "ut1-dc-servers")
     edited = [{**data[0], "ip": "10.7.0.0"}, *data[1:]]
     _ = await fake.client().update_object_group(
-        UpdateObjectGroup(id_=number, name="elsewhere", data=edited, enterprise_id=1)
+        UpdateObjectGroup(id_=number, name=name, data=edited, enterprise_id=1)
     )
 
 
@@ -110,4 +116,34 @@ def test_rollback_writes_the_files_back_over_the_vco_changes_named(
     assert main(every, client=fake.client()) == 3
     assert capsys.readouterr().out == (
         "refused: nothing drifted or conflicts; nothing to rollback\n"
+    )
+
+
+def test_adopt_writes_the_vco_changes_named_into_the_files_and_sends_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake, folder, state = FakeVco(), group_folder(tmp_path), tmp_path / "state"
+    common = [str(folder), "--state", str(state)]
+    assert main(["apply", *common, "--commit", "c1"], client=fake.client()) == 0
+    asyncio.run(edit_group(fake, "ut1-dc-servers"))
+    _ = capsys.readouterr()
+    sent = len(writes(fake))
+    assert main(["adopt", *common, "--all"], client=fake.client()) == 0
+    assert capsys.readouterr().out == (
+        f'adopted {GROUP_FILE}: prefixes["10.7.0.0/16"], prefixes["10.99.0.0/16"]\n'
+    )
+    assert (folder / GROUP_FILE).read_text() == (
+        "kind: AddressGroup\nname: ut1-dc-servers\nprefixes: [10.7.0.0/16]\n"
+    )
+    assert len(writes(fake)) == sent
+    assert main(["apply", *common, "--commit", "c2"], client=fake.client()) == 0
+    assert len(writes(fake)) == sent
+    _ = capsys.readouterr()
+    assert main(["drift", *common], client=fake.client()) == 0
+    assert capsys.readouterr().out == ""
+    asyncio.run(edit_group(fake))
+    assert main(["adopt", *common, "--all"], client=fake.client()) == 3
+    assert capsys.readouterr().out == (
+        "refused: AddressGroup ut1-dc-servers: renamed in the VCO; adopting a rename"
+        " is not supported yet\n"
     )
