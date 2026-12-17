@@ -4,10 +4,10 @@ from collections.abc import Mapping
 from dataclasses import replace
 from typing import NamedTuple
 
-from pyvelo.config.execute_context import Renaming
+from pyvelo.config.execute_context import PendingRename
 from pyvelo.config.execute_record import record_rename
 from pyvelo.config.flatten import Flat
-from pyvelo.config.identity import Renamed, followed, locate_all
+from pyvelo.config.identity import followed
 from pyvelo.config.load import Documents
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.plan import resource_order
@@ -15,6 +15,7 @@ from pyvelo.config.read import Seen
 from pyvelo.config.renames import (
     Moved,
     Renames,
+    moved_key,
     rekeyed,
     renamed_flat,
     renamed_observation,
@@ -50,11 +51,10 @@ def resolved(
     found = resolve(documents, state, snapshot)
     if isinstance(found, tuple):
         raise RenameError("\n".join(found))
-    located = locate_all(found.moved, snapshot, state.ids)
     previous = dict(state.previous)
     for old in sorted(found.moved, key=resource_order):
         new = found.moved[old]
-        if located[old] == Renamed(old.name, new.name):
+        if new in found.shown:
             moved = {old: new}
             referrers = _referrers(previous, moved)
             record_rename(store, old, new, referrers)
@@ -69,7 +69,7 @@ class Rekeyed(NamedTuple):
     seen: Seen
     snapshot: Snapshot
     """The snapshot read, plus each object still to rename under its new name too."""
-    renaming: dict[ResourceKey, Renaming]
+    renaming: dict[ResourceKey, PendingRename]
 
 
 def rekeyed_run(
@@ -78,9 +78,11 @@ def rekeyed_run(
     """*state*, *seen* and *snapshot* with *renames* made, and the renames to send."""
     moved = renames.moved
     renaming = {
-        new: Renaming(
+        new: PendingRename(
             old,
-            frozenset(moved.get(k, k) for k in _referrers(state.previous, {old: new})),
+            frozenset(
+                moved_key(k, moved) for k in _referrers(state.previous, {old: new})
+            ),
         )
         for old, new in moved.items()
         if old in state.ids
@@ -95,7 +97,7 @@ def rekeyed_run(
         },
         building=rekeyed(state.building, moved),
         completed={
-            ModuleKey(moved.get(m.resource, m.resource), m.module): done
+            ModuleKey(moved_key(m.resource, moved), m.module): done
             for m, done in state.completed.items()
         },
     )

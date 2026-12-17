@@ -29,7 +29,7 @@ from pyvelo.config.state import ModuleKey
 from pyvelo.wire.fills import Fill
 
 
-class Renaming(NamedTuple):
+class PendingRename(NamedTuple):
     """A rename the run sends: the old key, and the recorded resources naming it."""
 
     old: ResourceKey
@@ -62,8 +62,8 @@ class Context:
     """The UTC date a completion is recorded on."""
     written: set[ModuleKey] = field(default_factory=set[ModuleKey])
     """The filled modules whose writes verified this run."""
-    renaming: dict[ResourceKey, Renaming] = field(
-        default_factory=dict[ResourceKey, Renaming]
+    renaming: dict[ResourceKey, PendingRename] = field(
+        default_factory=dict[ResourceKey, PendingRename]
     )
     """The renames still to verify, by the new key."""
 

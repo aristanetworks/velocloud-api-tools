@@ -11,7 +11,7 @@ from dataclasses import dataclass, replace
 from pydantic import BaseModel
 
 from pyvelo.config.flatten import Flat, flatten
-from pyvelo.config.identity import Renamed, Replaced, locate_all
+from pyvelo.config.identity import Located, Missing, Renamed, Replaced, locate_all
 from pyvelo.config.load import Documents
 from pyvelo.config.markers import with_refs
 from pyvelo.config.model import ResourceKey
@@ -35,12 +35,39 @@ class Renames:
     """Each renamed resource's old key, to the new key the files state it under."""
     done: frozenset[ResourceKey]
     """The new keys whose `renamed_from` the state already holds."""
+    shown: frozenset[ResourceKey] = frozenset()
+    """The moved resources' new keys that the VCO already shows."""
+
+
+def moved_key(key: ResourceKey, moved: Moved) -> ResourceKey:
+    """*key*, or its new key when it is moved."""
+    return moved.get(key, key)
 
 
 def _renaming(documents: Documents) -> Iterator[tuple[ResourceKey, ResourceKey]]:
     for key, resource in documents.resources():
         if resource.renamed_from is not None:
             yield key, ResourceKey(key.kind, resource.renamed_from)
+
+
+def _located_problem(
+    old: ResourceKey, new: ResourceKey, found: Located, at_new: Located
+) -> str | None:
+    """Why the VCO objects under *old*'s ID and *new*'s name refuse the rename."""
+    if isinstance(found, Missing):
+        return (
+            f"renamed_from names {old.label}, which is gone from the VCO;"
+            f" restore it, or drop renamed_from to create {new.name}"
+        )
+    if isinstance(found, Replaced):
+        return (
+            f"{old.label}: replaced outside the run: its ID line holds"
+            f" {found.recorded}, but the VCO object with its name has ID"
+            f" {found.found}; restore the object before renaming it"
+        )
+    if at_new is not None and found != Renamed(old.name, new.name):
+        return f"{new.label} already exists in the VCO under another ID"
+    return None
 
 
 def resolve(
@@ -59,7 +86,6 @@ def resolve(
     done: set[ResourceKey] = set()
     refused: list[str] = []
     for new, old in pairs:
-        found = located[old]
         if new in state.pending:
             refused.append(f"finish building {new.label} before renaming onto it")
         elif new in state.previous and old not in state.ids:
@@ -74,17 +100,18 @@ def resolve(
             refused.append(
                 f"{new.label} is applied, so it cannot be renamed from {old.name}"
             )
-        elif isinstance(found, Replaced):
-            refused.append(
-                f"{old.label}: replaced outside the run: its ID line holds"
-                f" {found.recorded}, but the VCO object with its name has ID"
-                f" {found.found}; restore the object before renaming it"
-            )
-        elif located[new] is not None and found != Renamed(old.name, new.name):
-            refused.append(f"{new.label} already exists in the VCO under another ID")
+        elif (
+            problem := _located_problem(old, new, located[old], located[new])
+        ) is not None:
+            refused.append(problem)
         else:
             moved[old] = new
-    return tuple(refused) if refused else Renames(moved, frozenset(done))
+    shown = {
+        new for old, new in moved.items() if located[old] == Renamed(old.name, new.name)
+    }
+    return (
+        tuple(refused) if refused else Renames(moved, frozenset(done), frozenset(shown))
+    )
 
 
 def renamed_value[M: BaseModel](value: M, moved: Moved) -> M:
@@ -93,11 +120,9 @@ def renamed_value[M: BaseModel](value: M, moved: Moved) -> M:
 
 
 def _rekeyed_operation(operation: Operation, moved: Moved) -> Operation:
-    operation = replace(
-        operation, resource=moved.get(operation.resource, operation.resource)
-    )
+    operation = replace(operation, resource=moved_key(operation.resource, moved))
     if is_hub_role(operation):
-        return replace(operation, hub=moved.get(operation.hub, operation.hub))
+        return replace(operation, hub=moved_key(operation.hub, moved))
     return operation
 
 

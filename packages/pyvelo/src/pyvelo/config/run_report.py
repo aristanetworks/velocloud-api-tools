@@ -161,16 +161,17 @@ def _claim_lines(made: Claims) -> Iterator[str]:
 
 
 def _rename_lines(report: RunReport) -> Iterator[str]:
-    renames, executed = report.renames, report.executed
-    if renames is None or executed is None or report.schedule is None:
+    renames, executed, scheduled = report.renames, report.executed, report.schedule
+    if renames is None:
         return
-    unsent = {
+    steps = () if executed is None or scheduled is None else scheduled.steps
+    made = renames.shown | {
         s.resource
-        for s in report.schedule.steps[executed.done :]
+        for s in steps[: 0 if executed is None else executed.done]
         if isinstance(s, Call) and is_rename(s.operation)
     }
     for old in sorted(renames.moved, key=resource_order):
-        if (new := renames.moved[old]) not in unsent:
+        if (new := renames.moved[old]) in made:
             yield f"renamed {old.label} to {new.name}"
     for new in sorted(renames.done, key=resource_order):
         yield f"renamed_from on {new.label} is applied and can be removed"

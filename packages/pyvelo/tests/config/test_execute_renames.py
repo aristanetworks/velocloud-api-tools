@@ -191,10 +191,99 @@ async def test_a_lost_rename_answer_is_finished_on_resume(tmp_path: Path) -> Non
     assert resumed.ok
     assert fake.count(RENAME_PROFILE) == 1
     assert writes(fake)[sent:] == [RENAME_PROFILE]
-    ids = stored(state).ids
-    assert SPOKE_X in ids
-    assert SPOKE not in ids
+    after = stored(state)
+    assert SPOKE_X in after.ids
+    assert SPOKE not in after.ids
+    for edge in (SPOKE_1, SPOKE_2):
+        assert SPOKE_X.name in names_in(after.previous[edge])
+        assert SPOKE.name not in names_in(after.previous[edge])
+    assert "renamed Profile ut1-spoke to ut1-spoke-x\n" in render_report(resumed)
     assert await converged(fake, docs, state)
+
+
+async def test_a_rename_the_vco_shows_is_recorded_when_the_run_refuses(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    files = copy_hub_and_spokes(tmp_path)
+    docs, sent = spoke_renamed(files), len(writes(fake))
+    fake.lose_next(RENAME_PROFILE)
+    assert (await run(fake, docs, state)).executed is not None
+    drop(files, f"edges/{SPOKE_2.name}.yaml")
+    refused = await run(fake, load(files), state)
+    assert refused.refused is not None
+    assert writes(fake)[sent:] == [RENAME_PROFILE]
+    after = stored(state)
+    assert SPOKE_X in after.ids
+    assert SPOKE not in after.ids
+    assert SPOKE_X.name in names_in(after.previous[SPOKE_1])
+    resumed = await run(fake, docs, state)
+    assert resumed.ok
+    assert writes(fake)[sent:] == [RENAME_PROFILE]
+    assert await converged(fake, docs, state)
+
+
+async def test_a_rename_not_reached_is_not_reported(tmp_path: Path) -> None:
+    fake, state = await u1_applied(tmp_path)
+    docs = spoke_renamed(copy_hub_and_spokes(tmp_path))
+    before = stored(state)
+    report = await run(fake, docs, state, limit=0)
+    assert report.executed is not None
+    assert report.executed.done == 0
+    assert "renamed Profile" not in render_report(report)
+    assert fake.count(RENAME_PROFILE) == 0
+    assert stored(state) == before
+
+
+async def test_a_referrer_awaiting_its_own_rename_keeps_its_old_key(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    files = copy_hub_and_spokes(tmp_path)
+    hub_renamed(files)
+    docs = spoke_renamed(files)
+    first = await run(fake, docs, state, limit=1)
+    assert first.executed is not None
+    assert first.executed.done == 1
+    assert (fake.count(RENAME_EDGE), fake.count(RENAME_PROFILE)) == (1, 0)
+    after = stored(state)
+    assert {CORE_1, SPOKE} <= after.ids.keys()
+    assert SPOKE_X not in after.ids
+    assert SPOKE_X not in after.previous
+    assert CORE_1.name in names_in(after.previous[SPOKE])
+    assert "renamed Edge ut1-hub-1 to ut1-core-1\n" in render_report(first)
+    assert "renamed Profile" not in render_report(first)
+    assert (await run(fake, docs, state)).ok
+    assert (fake.count(RENAME_EDGE), fake.count(RENAME_PROFILE)) == (1, 1)
+    assert CORE_1.name in names_in(stored(state).previous[SPOKE_X])
+    assert await converged(fake, docs, state)
+
+
+async def test_a_rename_of_an_object_gone_from_the_vco_is_refused(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    group = next(
+        n
+        for n, o in fake.store.objects.items()
+        if o["type"] == "address_group" and o["name"] == GROUP.name
+    )
+    del fake.store.objects[group]
+    files = copy_hub_and_spokes(tmp_path)
+    renamed(files, GROUP, GROUP_X)
+    edit(
+        files,
+        "profiles/ut1-spoke.yaml",
+        "address_group: ut1-dc-servers}",
+        "address_group: ut1-dc-x}",
+    )
+    sent = len(writes(fake))
+    report = await run(fake, load(files), state)
+    assert report.refused == (
+        "renamed_from names AddressGroup ut1-dc-servers, which is gone from the VCO;"
+        " restore it, or drop renamed_from to create ut1-dc-x"
+    )
+    assert len(writes(fake)) == sent
 
 
 async def test_a_crash_after_the_store_rename_converges(
