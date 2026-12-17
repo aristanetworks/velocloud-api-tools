@@ -7,11 +7,13 @@ read = how the VCO's object was found: by its recorded ID, or by name with no ID
 """
 
 from collections.abc import Callable, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final, Literal
 
 from pyvelo.config.compare import ResourceComparison
+from pyvelo.config.flatten import FieldPath
 from pyvelo.config.life import ON_RECORD, UNDER_CONSTRUCTION, Life
 from pyvelo.config.model import ResourceKey
 
@@ -170,9 +172,15 @@ class Refusal:
         )
 
 
-def scheduled_life(life: Life, *, held: bool, stepped: bool) -> Life:
-    """*life* once scheduled; *held* = a change the files make is held unread."""
-    return Life.STUCK if life in ON_RECORD and held and not stepped else life
+def scheduled_life(
+    life: Life, *, held: AbstractSet[FieldPath], stepped: AbstractSet[FieldPath]
+) -> Life:
+    """*life* once scheduled: stuck when a field in *held* has no step in *stepped*.
+
+    *held* = the fields of the changes the files make that a hold keeps unwritten;
+    *stepped* = the fields the resource's steps write.
+    """
+    return Life.STUCK if life in ON_RECORD and not held <= stepped else life
 
 
 def planned_life(comparison: ResourceComparison | None, *, recorded: bool) -> Life:

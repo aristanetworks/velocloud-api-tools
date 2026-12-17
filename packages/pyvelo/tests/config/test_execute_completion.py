@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from typing import Any, Final
@@ -354,6 +355,30 @@ async def test_a_completing_run_lists_a_held_module_and_completes_the_rest(
     assert writes(fake) == [UPDATE]
     assert lacking(fake, HUB.name, "QOS") == (("qoe",),)
     assert ModuleKey(HUB, "QOS") not in completed_in(tmp_path)
+
+
+async def test_a_profile_is_stuck_behind_a_held_module_while_another_is_written(
+    tmp_path: Path,
+) -> None:
+    fake = FakeVco(SPOKE_EDGES_STAGE)
+    fake.store.other_writer(
+        module_row(fake, SPOKE.name, "QOS")["id"],
+        lambda row: unreadable_default_rule(row["data"]["segments"][0]),
+    )
+    await record_all(fake, U1, FolderStore(tmp_path, DOCS.target.name))
+    spoke = with_guest_lease(U1.profiles[SPOKE.name], 8)
+    stated = spoke.segments[GLOBAL_SEGMENT]
+    rules = tuple(r for r in stated.business_policy if r.name != "Gaming")
+    segment = stated.model_copy(update={"business_policy": rules})
+    report = await run(
+        fake, with_profile(U1, with_global_segment(spoke, segment)), tmp_path
+    )
+    assert report.schedule is not None
+    assert Write(SPOKE, "deviceSettings", (), "build") in [
+        replace(s, changes=()) for s in report.schedule.steps if isinstance(s, Write)
+    ]
+    assert [s.key for s in report.stuck] == [SPOKE]
+    assert not report.ok
 
 
 async def test_a_completing_run_still_reports_a_profile_stuck_behind_a_held_module(
