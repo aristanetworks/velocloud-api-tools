@@ -3,12 +3,14 @@ import datetime as dt
 import importlib
 import pkgutil
 from pathlib import Path
-from typing import Any, cast
+from types import ModuleType
+from typing import Any
 
 import pytest
 from pydantic import MISSING, BaseModel
 from pyvelo.client import operations
 from pyvelo.client.enums.metrics import BasicMetricViewBy
+from pyvelo.client.operations import vco_method_of
 from pyvelo.client.schemas.metrics import (
     EdgeAppMetricsItem,
     EdgeDeviceMetricsItem,
@@ -43,13 +45,26 @@ def _method_results() -> dict[str, tuple[str, type[BaseModel]]]:
             kind = _LIST_CALLS.get(call.func.attr, call.func.attr)
             if not call.func.attr.startswith(("portal", "paged")) or len(call.args) < 3:
                 continue
-            method, model = call.args[0], call.args[2]
-            if not (isinstance(method, ast.Constant) and isinstance(model, ast.Name)):
+            method, model = _method_name(module, call.args[0]), call.args[2]
+            if method is None or not isinstance(model, ast.Name):
                 continue
             result_type = getattr(module, model.id, None)
             if isinstance(result_type, type) and issubclass(result_type, BaseModel):
-                found[cast("str", method.value)] = (kind, result_type)
+                found[method] = (kind, result_type)
     return found
+
+
+def _method_name(module: ModuleType, node: ast.expr) -> str | None:
+    match node:
+        case ast.Constant(value=str(method)):
+            return method
+        case ast.Call(
+            func=ast.Name(id="vco_method_of"),
+            args=[ast.Attribute(value=ast.Name(id=owner), attr=operation)],
+        ):
+            return vco_method_of(getattr(getattr(module, owner), operation))
+        case _:
+            return None
 
 
 def _result(name: str) -> Any:

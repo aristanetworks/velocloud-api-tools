@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, Final, Protocol, overload
 
 from pydantic import MISSING, RootModel
 
+from pyvelo.client._client_protocol import VcoClientBaseProtocol
 from pyvelo.client.enums import UserType
 from pyvelo.client.enums.edge import EdgeField, GetEdgesWith
 from pyvelo.client.exceptions import (
@@ -30,6 +31,8 @@ from pyvelo.client.operations._tagging import (
     PM_QOE,
     SECURITY,
     domain_tag,
+    vco_method,
+    vco_method_of,
 )
 from pyvelo.client.schemas.configuration import (
     EnterpriseConfigurationProfile,
@@ -161,7 +164,6 @@ from pyvelo.core import InsertionConfirmation, RowsModifiedConfirmation
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from pyvelo.client._client_protocol import VcoClientBaseProtocol
     from pyvelo.client.filters.spec import FilterSpec
     from pyvelo.client.filters.translate import Split
     from pyvelo.client.paged import Paged
@@ -214,12 +216,14 @@ class EnterpriseMixin(Protocol):
     # --- enterprise/ endpoints ---
 
     @domain_tag(EDGE, PM_QOE, PM_HEALTH, CONFIG, SECURITY)
+    @vco_method("enterprise/getEnterpriseEdges")
     def get_enterprise_edges(
         self: VcoClientBaseProtocol,
         request: GetEnterpriseEdges,
         *,
         filters: Filter | None = None,
         sort: Sort | None = None,
+        quick_search: str | None = None,
     ) -> Paged[GetEnterpriseEdgesItem]:
         """List the enterprise's Edge appliances with optional detail includes.
 
@@ -228,19 +232,21 @@ class EnterpriseMixin(Protocol):
         WAN links, licenses or the assigned profile. Without an ``edge_state``
         condition the read skips never-activated edges; pass ``EVERY_EDGE_STATE`` to
         read them all. The VCO applies what it can of *filters* and *sort*; pyvelo
-        applies the rest and records the split as the read's ``filter_report``.
+        applies the rest and records the split as the read's ``filter_report``, with
+        *quick_search*, which is matched literally.
         """
         spec = GetEnterpriseEdges.filterable
-        plan = split(filters, spec, None, sort=sort)
+        plan = split(filters, spec, None, sort=sort, quick_search=quick_search)
         return plan.apply(
             self.paged(
-                "enterprise/getEnterpriseEdges",
+                vco_method_of(_EnterpriseClient.get_enterprise_edges),
                 _edge_request(request, plan, spec),
                 GetEnterpriseEdgesItem,
             )
         )
 
     @domain_tag(EDGE, PM_QOE, PM_HEALTH, CONFIG, SECURITY)
+    @vco_method(vco_method_of(get_enterprise_edges))
     def get_enterprise_edge_links(
         self: VcoClientBaseProtocol,
         request: GetEnterpriseEdges,
@@ -262,25 +268,43 @@ class EnterpriseMixin(Protocol):
         plan = split(filters, EDGE_LINK_FILTERS, None, sort=sort)
         return plan.apply(
             self.paged(
-                "enterprise/getEnterpriseEdges",
+                vco_method_of(_EnterpriseClient.get_enterprise_edge_links),
                 _edge_request(request, plan, EDGE_LINK_FILTERS),
                 GetEnterpriseEdgesItem,
             ).flat_map(EnterpriseEdgeLink.of_edge)
         )
 
     @domain_tag(EDGE, PM_QOE, PM_HEALTH, CONFIG, SECURITY)
+    @vco_method("enterprise/getEnterpriseEdgeList")
     def get_enterprise_edge_list(
         self: VcoClientBaseProtocol,
         request: GetEnterpriseEdgeList,
+        *,
+        filters: Filter | None = None,
+        sort: Sort | None = None,
+        quick_search: str | None = None,
     ) -> Paged[GetEnterpriseEdgeListItem]:
         """List Edge appliances using the UI-oriented edge-list endpoint.
 
         This endpoint supports a broader ``with_`` enum than
         ``enterprise/getEnterpriseEdges`` and returns pruned edge objects intended
-        for inventory-style lists.
+        for inventory-style lists. The VCO applies what it can of *filters* and
+        *sort*, ``id`` breaking ties; pyvelo applies the rest and records the split as
+        the read's ``filter_report``, with *quick_search*, which is matched literally.
         """
-        return self.paged(
-            "enterprise/getEnterpriseEdgeList", request, GetEnterpriseEdgeListItem
+        plan = split(
+            filters,
+            GetEnterpriseEdgeList.filterable,
+            None,
+            sort=sort,
+            quick_search=quick_search,
+        )
+        return plan.apply(
+            self.paged(
+                vco_method_of(_EnterpriseClient.get_enterprise_edge_list),
+                plan.request(request),
+                GetEnterpriseEdgeListItem,
+            )
         )
 
     @domain_tag(EDGE, CONFIG)
@@ -527,6 +551,7 @@ class EnterpriseMixin(Protocol):
         )
 
     @domain_tag(CONFIG)
+    @vco_method("enterprise/getEnterpriseNetworkSegments")
     async def get_enterprise_network_segments(
         self: VcoClientBaseProtocol,
         request: GetEnterpriseNetworkSegments,
@@ -545,7 +570,7 @@ class EnterpriseMixin(Protocol):
             Array of network segment definitions including segment ID, name, and type
         """
         return await self.portal_list(
-            "enterprise/getEnterpriseNetworkSegments",
+            vco_method_of(_EnterpriseClient.get_enterprise_network_segments),
             request,
             NetworkSegment,
         )
@@ -614,6 +639,7 @@ class EnterpriseMixin(Protocol):
         )
 
     @domain_tag(ADMIN, COMMON)
+    @vco_method("enterprise/getEnterprise")
     async def get_enterprise(
         self: VcoClientBaseProtocol,
         request: GetEnterprise,
@@ -631,7 +657,7 @@ class EnterpriseMixin(Protocol):
             pool, operator profile, and optional enterpriseProxy relationship
         """
         return await self.portal(
-            "enterprise/getEnterprise",
+            vco_method_of(_EnterpriseClient.get_enterprise),
             request,
             EnterpriseResult,
         )
@@ -1338,3 +1364,7 @@ class EnterpriseMixin(Protocol):
         return await self.portal(
             "enterprise/disableClusterForBackHaul", request, EnterpriseServiceBase
         )
+
+
+class _EnterpriseClient(VcoClientBaseProtocol, EnterpriseMixin, Protocol):
+    """The transport and the enterprise operations, together."""

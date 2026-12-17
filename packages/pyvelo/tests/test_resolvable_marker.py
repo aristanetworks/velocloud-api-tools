@@ -242,7 +242,7 @@ def test_a_model_with_resolvable_fields_pickles_and_copies() -> None:
 UserId = NewType("UserId", int)
 
 
-class Colour(enum.StrEnum):
+class Color(enum.StrEnum):
     RED = "red"
 
 
@@ -251,7 +251,7 @@ class ThingIdentity:
     name: str
     id: int
     code: UserId
-    colour: Colour
+    color: Color
     kind: Literal["a", "b"]
     flag: bool
     maybe: int | None
@@ -268,7 +268,7 @@ def holder(annotation: object) -> type[VcoModel]:
 
 SOUND = {
     "str over a Literal": Annotated[str, Resolvable(HubIdentity, lambda i: i.type_)],
-    "str over a StrEnum": Annotated[str, Resolvable(ThingIdentity, lambda i: i.colour)],
+    "str over a StrEnum": Annotated[str, Resolvable(ThingIdentity, lambda i: i.color)],
     "int over a bool": Annotated[int, Resolvable(ThingIdentity, lambda i: i.flag)],
     "Any": Annotated[Any, Resolvable(ThingIdentity, lambda i: i.id)],
     "object": Annotated[object, Resolvable(ThingIdentity, lambda i: i.id)],

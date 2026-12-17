@@ -1,0 +1,76 @@
+"""Typed read inputs: which entity each ID argument of a ``FrameReader`` read names."""
+
+from __future__ import annotations
+
+import types
+import typing
+import uuid
+from dataclasses import dataclass
+from typing import Annotated, get_args, get_origin
+
+from pyvelo.client.schemas.metrics import LinkPair
+from pyvelo.client.schemas.monitoring import NniIdentifier
+
+if typing.TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from pyvelo.frames.meta import FrameEntity
+
+
+@dataclass(frozen=True)
+class Identifies:
+    """Annotated marker: the argument holds IDs of *entity*."""
+
+    entity: FrameEntity
+
+
+@dataclass(frozen=True)
+class ReadInput:
+    """The entity an argument names, and whether it takes a list of them."""
+
+    entity: FrameEntity
+    many: bool
+
+
+type EdgeRef = Annotated[int, Identifies("edge")]
+type GatewayRef = Annotated[int, Identifies("gateway")]
+type LinkRef = Annotated[int, Identifies("link")]
+type PeerRef = Annotated[uuid.UUID, Identifies("peer")]
+type NsdRef = Annotated[uuid.UUID, Identifies("nsd")]
+type EdgeLogicalIdRef = Annotated[str, Identifies("edge")]
+type PathRef = Annotated[LinkPair, Identifies("path")]
+type NniRef = Annotated[NniIdentifier, Identifies("nni")]
+
+
+def _read_input(annotation: object) -> ReadInput | None:
+    if isinstance(annotation, typing.TypeAliasType):
+        return _read_input(annotation.__value__)
+    origin = get_origin(annotation)
+    if origin is Annotated:
+        for marker in get_args(annotation)[1:]:
+            if isinstance(marker, Identifies):
+                return ReadInput(marker.entity, many=False)
+        return None
+    if origin is list:
+        (item,) = get_args(annotation)
+        inner = _read_input(item)
+        return None if inner is None else ReadInput(inner.entity, many=True)
+    if origin is types.UnionType:
+        found = [
+            read_input
+            for member in get_args(annotation)
+            if (read_input := _read_input(member)) is not None
+        ]
+        return found[0] if found else None
+    return None
+
+
+def read_inputs(method: Callable[..., object]) -> dict[str, ReadInput]:
+    """The parameters of *method* that carry an ``Identifies`` marker, by name."""
+    hints = typing.get_type_hints(method, include_extras=True)
+    inputs: dict[str, ReadInput] = {}
+    for name, annotation in hints.items():
+        read_input = _read_input(annotation)
+        if read_input is not None:
+            inputs[name] = read_input
+    return inputs

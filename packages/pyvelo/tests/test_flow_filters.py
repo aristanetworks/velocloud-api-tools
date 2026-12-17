@@ -7,6 +7,7 @@ import pytest
 from pydantic import BaseModel, ValidationError
 from pyvelo.client import FilterError
 from pyvelo.client.enums.metrics import AppMetric, DestAttribute
+from pyvelo.client.filters.report import QuickSearchReport
 from pyvelo.client.filters.spec import FilterSpec, Param, Server
 from pyvelo.client.filters.translate import split
 from pyvelo.client.filters.wire import FLAT_OPS, FlatWire
@@ -15,14 +16,9 @@ from pyvelo.client.schemas.flow_filter_spec import RANKS
 from pyvelo.core import ApiInterval, VcoModel
 from pyvelo.core.filters import All, Any_, Condition, F, Filter, S, Sort
 from pyvelo.core.identity import EdgeIdentity, ResolutionError
+from pyvelo.testing import MockVcoClientFactory
 
-from ._type_support import (
-    JsonObject,
-    JsonValue,
-    MockVcoClientFactory,
-    paged_rows_handler,
-    recorder,
-)
+from ._type_support import JsonObject, JsonValue, paged_rows_handler, recorder
 
 INTERVAL = ApiInterval(
     start=datetime(2026, 12, 1, tzinfo=UTC), end=datetime(2026, 12, 2, tzinfo=UTC)
@@ -399,3 +395,20 @@ def test_two_fields_on_one_vco_field_are_not_sent_as_one_or() -> None:
         _ = split(
             (F.edge_id == 7) & (F.edge_logical_id == str(EDGE_LOGICAL)), ENTERPRISE, ids
         )
+
+
+async def test_visibility_quick_search_is_sent_and_reported(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    sent: list[JsonObject] = []
+    client = await mock_vco_client(paged_rows_handler(sent, []))
+    found = client.get_edge_flow_visibility_metrics(
+        m.GetEdgeFlowVisibilityMetrics(edge_id=1, interval=INTERVAL),
+        quick_search="10.0",
+    )
+    _ = await found
+    assert sent[0]["quickSearch"] == "10.0"
+    assert found.filter_report is not None
+    quick = m.GetEdgeFlowVisibilityMetrics.filterable.quick_search
+    assert quick is not None
+    assert found.filter_report.quick_search == QuickSearchReport("10.0", quick.fields)

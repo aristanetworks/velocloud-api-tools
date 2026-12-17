@@ -1,4 +1,4 @@
-"""The tunnelling, tunnel mode, routing policy and provider types of services."""
+"""The tunneling, tunnel mode, routing policy and provider types of services."""
 
 from typing import Literal
 

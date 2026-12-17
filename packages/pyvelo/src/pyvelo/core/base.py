@@ -401,13 +401,13 @@ class Tinyint(IntEnum):
     ONE = 1
 
 
-_EPOCH = dt.datetime.fromtimestamp(0, dt.UTC)
+EPOCH: Final[dt.datetime] = dt.datetime.fromtimestamp(0, dt.UTC)
 
 
 def check_time_is_never(timestamp: object) -> object:
     """Map VCO's "never" timestamp (``0000-00-00 00:00:00``) to the Unix epoch."""
     if isinstance(timestamp, str) and timestamp.startswith("0000-00-00 00:00:00"):
-        return _EPOCH
+        return EPOCH
 
     # VCO's shared js_date_formats schema also accepts the JavaScript/HTTP
     # representation, for example "Thu Sep 10 2026 21:40:51 GMT+0000 (UTC)".

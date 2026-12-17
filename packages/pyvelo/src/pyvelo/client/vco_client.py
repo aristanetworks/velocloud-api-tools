@@ -57,11 +57,11 @@ class VcoClient(VcoClientProtocol):
         """A client of the VCO at *vco_fqdn*, signed in with the API *token*.
 
         *max_concurrent_requests* caps the requests in flight, and
-        *max_requests_per_window* the requests sent in each 5-second window;
-        ``None`` sets no cap. A request answered 429 is sent again up to
-        *max_retries* times, after its ``Retry-After`` or a growing delay.
-        *exchange_hook* sees each request and response, and *request_observer*
-        is given a ``RequestObservation`` of each request. A *read_only* client
+        *max_requests_per_window* the requests sent in each 5-second window; ``None``
+        sets no cap. A request answered 429 is sent again up to *max_retries* times,
+        after its ``Retry-After`` or a growing delay. *exchange_hook* sees each request
+        and response. *request_observer* gets a ``RequestObservation`` of each request,
+        synchronously, in the context of the task that made it. A *read_only* client
         raises ``VcoReadOnlyError`` before it sends a method that can change state.
         """
         self._vco_fqdn: str = vco_fqdn
@@ -240,7 +240,7 @@ class VcoClient(VcoClientProtocol):
 
             raise RuntimeError("Unreachable")  # pragma: no cover
         except asyncio.CancelledError:
-            outcome = "cancelled"
+            outcome = "canceled"
             raise
         finally:
             if self._request_observer is not None:

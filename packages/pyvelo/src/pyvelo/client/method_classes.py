@@ -89,8 +89,6 @@ READ_METHODS: Final[frozenset[str]] = frozenset(
         "event/getEnterpriseEventsList",
         "event/getOperatorEventsList",
         "event/getProxyEventsList",
-        "firewall/getEnterpriseFirewallLogs",
-        "firewall/getEnterpriseFirewallLogsList",
         "firewall/getEnterpriseFirewallRules",
         "firewall/getMaliciousIpCategories",
         "firewall/getUrlFilteringCategories",

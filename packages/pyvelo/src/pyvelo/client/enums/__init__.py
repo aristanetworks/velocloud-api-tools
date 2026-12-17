@@ -66,7 +66,6 @@ from .event import (
     EventSeverity,
     EventType,
 )
-from .firewall import GetFirewallLogsWith
 from .gateway import GatewayServiceState, GetMigrationGatewaysWith
 from .link_quality import (
     EnhancementAction,
@@ -228,7 +227,6 @@ __all__ = [
     "GetEnterpriseProxyWith",
     "GetEnterpriseSecurityObjectsWith",
     "GetEnterpriseWith",
-    "GetFirewallLogsWith",
     "GetMigrationGatewaysWith",
     "GetNetworkConfigurationsWith",
     "GetNetworkEnterprisesWith",

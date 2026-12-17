@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from decimal import Decimal
-from typing import TYPE_CHECKING, Any, ClassVar, Final, cast, override
+from typing import TYPE_CHECKING, Any, ClassVar, Final, Literal, cast, override
 
 import polars as pl
 import pyarrow as pa
@@ -13,14 +13,13 @@ from pydantic_core import to_jsonable_python
 
 from pyvelo.core.filters import Filter, parse_filter
 from pyvelo.frames._filter import filter_expr
+from pyvelo.frames.display_names import with_stat_display
 from pyvelo.frames.meta import (
     IRREGULAR,
     PRUNED,
     Agg,
     ColumnMeta,
-    Display,
     FrameMeta,
-    Stat,
 )
 
 if TYPE_CHECKING:
@@ -28,6 +27,8 @@ if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
 
 _META_KEY: Final = b"pyvelo"
+
+type _Func = Literal["sum", "mean", "min", "max"]
 
 
 class GroupByProxy:
@@ -64,13 +65,14 @@ class GroupByProxy:
         agg_exprs: list[pl.Expr] = list(exprs)
         if count:
             agg_exprs.append(pl.len().alias(count))
-        functions: list[tuple[str, str]] = []
-        for label, func in [
+        functions: list[tuple[str, _Func]] = []
+        pairs: list[tuple[str | list[str] | None, _Func]] = [
             (sum_, "sum"),
             (mean, "mean"),
             (min_, "min"),
             (max_, "max"),
-        ]:
+        ]
+        for label, func in pairs:
             if label is None:
                 continue
             cols = [label] if isinstance(label, str) else label
@@ -99,27 +101,26 @@ class GroupByProxy:
         )
 
 
-_FUNCTION_AGG: Final[dict[str, Agg]] = {"min": "min", "max": "max", "mean": "none"}
+_FUNCTION_AGG: Final[dict[_Func, Agg]] = {"min": "min", "max": "max", "mean": "none"}
 
 
-def _function_meta(source: ColumnMeta, func: str) -> ColumnMeta:
+def _function_meta(source: ColumnMeta, func: _Func) -> ColumnMeta:
     agg: Agg = (
         ("sum" if source.agg == "sum" and source.defined_at is None else "none")
         if func == "sum"
         else _FUNCTION_AGG[func]
     )
-    return ColumnMeta(
+    meta = ColumnMeta(
         name=f"{source.name}_{func}",
         role="measure",
         unit=source.unit,
-        stat=cast("Stat", func),
+        stat=func,
         agg=agg,
         metric=source.metric,
         facets=source.facets,
-        display=None
-        if source.display is None
-        else Display(name=f"{source.display.name} · {func}"),
+        display=source.display,
     )
+    return meta if source.display is None else with_stat_display(meta)
 
 
 def _grouped_meta(
@@ -146,7 +147,7 @@ def _grouped_meta(
     warnings = [w for w in meta.warnings if w != PRUNED]
     if kind == "series" and "ts" not in key_set:
         kind, bucket_s = "totals", None
-    elif kind == "events":
+    elif kind in ("events", "firewall_log"):
         if "ts" in key_set:
             kind = "series"
             warnings.append(IRREGULAR)
@@ -171,6 +172,7 @@ def _grouped_meta(
             "vantage": vantage,
             "warnings": warnings,
             "others": None,
+            "reply_form": None,
             "columns": columns,
         }
     )

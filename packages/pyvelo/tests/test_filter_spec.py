@@ -572,6 +572,11 @@ def test_a_vco_only_field_the_vco_alone_cannot_filter_is_refused(
         )
 
 
+def test_a_root_only_field_not_filtered_by_the_vco_is_refused() -> None:
+    with pytest.raises(FilterError, match="root_only"):
+        _ = Field("name", Text, client("name"), root_only=True)
+
+
 def test_a_vco_only_field_taking_an_operator_the_wire_drops_is_refused() -> None:
     field_ = Field("name", Text, server("name"), ops=EQUALITY_OPS, vco_only=True)
     with pytest.raises(FilterError, match=r"takes '!=', 'not_in', which this read"):

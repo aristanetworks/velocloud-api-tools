@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, cast, final
 
@@ -7,8 +8,7 @@ import pytest
 from pyvelo.client.filters.report import Reported
 from pyvelo.client.schemas.metrics import EdgeDestMetricsItem, EdgeDestSeriesItem
 from pyvelo.core import ApiInterval
-from pyvelo.frames._helpers import items_to_frame
-from pyvelo.frames._series import denormalize_timeseries
+from pyvelo.frames._helpers import others_meta, without_synthetic_other
 from pyvelo.frames.enums import FlowGroupBy
 from pyvelo.frames.reader import FrameReader
 
@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.client.schemas.metrics import GetEdgeDestMetrics, GetEdgeDestSeries
 
-FIELDS = ["name", "bytes_rx", "flow_count"]
+MEASURES = ["bytes_rx", "flow_count"]
 SYNTHETIC = {"name": "other", "count": 14, "metrics": {"bytesRx": 9}}
 SERIES = [{"metric": "bytesRx", "start_time": 0, "tick_interval": 300000, "data": [1]}]
 
@@ -30,38 +30,22 @@ def interval() -> ApiInterval:
 
 def test_last_synthetic_row_dropped() -> None:
     items = [{"name": "a", "bytes_rx": 1, "flow_count": 1}, SYNTHETIC]
-    assert items_to_frame(items, FIELDS).to_polars()["name"].to_list() == ["a"]
+    assert [i["name"] for i in without_synthetic_other(items, MEASURES)] == ["a"]
 
 
 def test_synthetic_shape_not_last_kept() -> None:
     items = [SYNTHETIC, {"name": "a", "bytes_rx": 1, "flow_count": 1}]
-    assert len(items_to_frame(items, FIELDS).to_polars()) == 2
+    assert len(without_synthetic_other(items, MEASURES)) == 2
 
 
 def test_last_real_other_with_values_kept() -> None:
     items = [{"name": "other", "bytes_rx": 5, "flow_count": 1}]
-    assert len(items_to_frame(items, FIELDS).to_polars()) == 1
+    assert len(without_synthetic_other(items, MEASURES)) == 1
 
 
 def test_capitalised_other_kept() -> None:
     items = [{"name": "Other"}]
-    assert len(items_to_frame(items, FIELDS).to_polars()) == 1
-
-
-def test_series_last_other_dropped_only_when_asked() -> None:
-    items = [{"name": "a", "series": SERIES}, {"name": "other", "series": SERIES}]
-    dropped = denormalize_timeseries(items, "name", drop_synthetic_other=True)
-    assert set(dropped.to_polars()["name"]) == {"a"}
-    assert set(denormalize_timeseries(items, "name").to_polars()["name"]) == {
-        "a",
-        "other",
-    }
-
-
-def test_series_other_not_last_kept() -> None:
-    items = [{"name": "other", "series": SERIES}, {"name": "a", "series": SERIES}]
-    frame = denormalize_timeseries(items, "name", drop_synthetic_other=True)
-    assert set(frame.to_polars()["name"]) == {"other", "a"}
+    assert len(without_synthetic_other(items, MEASURES)) == 1
 
 
 @final
@@ -107,3 +91,14 @@ async def test_flow_series_drop_last_other(interval: ApiInterval) -> None:
     assert set(frame.to_polars()["dest_domain"]) == {"x.example"}
     assert frame.meta is not None
     assert frame.meta.others is None
+
+
+@dataclass(frozen=True)
+class _Other:
+    count: int
+    metrics: dict[str, float]
+
+
+def test_others_keep_fractional_metric_values() -> None:
+    other = _Other(3, {"bestLossPct": 0.75, "bytesRx": 9})
+    assert others_meta(other) == {"count": 3, "best_loss_pct": 0.75, "bytes_rx": 9}

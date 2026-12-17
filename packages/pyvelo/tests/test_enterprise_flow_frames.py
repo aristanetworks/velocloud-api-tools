@@ -13,9 +13,9 @@ from pyvelo.frames._time import INTERVAL_ALIGNED, align_interval
 from pyvelo.frames.frame import Frame
 from pyvelo.frames.meta import VANTAGE_UNKNOWN, FrameMeta, Source, Vantage
 from pyvelo.frames.reader import FrameReader
+from pyvelo.testing import MockVcoClientFactory
 
 from ._replay import Replay, recording, recording_document, recording_names
-from ._type_support import MockVcoClientFactory
 
 FOLDER = "flows_events"
 METHOD = "metrics/getEnterpriseFlowMetrics"
@@ -105,7 +105,7 @@ async def test_by_edge_resolves_logical_ids(
 async def test_unresolved_edge_keeps_row(mock_vco_client: MockVcoClientFactory) -> None:
     replay = Replay({EDGES: "edges"}, folder=FOLDER)
     reader = FrameReader(await mock_vco_client(replay.handler), enterprise_id=1)
-    names = await reader._names(ids=True)  # pyright: ignore[reportPrivateUsage]
+    names = await reader._names("edges_links")  # pyright: ignore[reportPrivateUsage]
     item = EnterpriseFlowMetricsItem.model_validate(
         {"name": UNKNOWN_EDGE, "edgeLogicalId": UNKNOWN_EDGE, "bytesRx": 5}
     )

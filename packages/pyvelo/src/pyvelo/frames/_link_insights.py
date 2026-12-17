@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Final, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Final, Literal, Protocol, TypeIs
 
 import polars as pl
 
@@ -14,6 +14,7 @@ from pyvelo.client.enums.monitoring import (
     LinkInsightsWanLinkType,
 )
 from pyvelo.core import value_or
+from pyvelo.frames._edge import EDGE_IDENTITY
 from pyvelo.frames._helpers import cells, field
 from pyvelo.frames._inventory import attr, plain
 from pyvelo.frames._names import (
@@ -22,11 +23,8 @@ from pyvelo.frames._names import (
     link_by_internal_id,
     link_missing,
 )
-from pyvelo.frames.columns import UTC_TIMESTAMP, Col, declared_frame
+from pyvelo.frames.columns import UTC_TIMESTAMP, Col, Output, declared_frame
 from pyvelo.frames.id_columns import (
-    EDGE_ID,
-    EDGE_LOGICAL_ID,
-    EDGE_NAME,
     ENTERPRISE_ID,
     INTERFACE,
     ISP,
@@ -35,7 +33,13 @@ from pyvelo.frames.id_columns import (
     LINK_LOGICAL_ID,
     LINK_NAME,
 )
-from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, ColumnMeta, Facets, Vantage
+from pyvelo.frames.meta import (
+    ENTITY_KEYS,
+    INTERVAL_AS_REQUESTED,
+    ColumnMeta,
+    Facets,
+    Vantage,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -57,6 +61,7 @@ if TYPE_CHECKING:
     from pyvelo.frames.meta import (
         AppliedFilter,
         Direction,
+        FrameEntity,
         Severity,
         Source,
         Stage,
@@ -146,10 +151,7 @@ WAN_LINK_MODE: Final = attr(
 RANK: Final = attr("rank", pl.Int64, "The row's place in the VCO's order, from 1.")
 
 LINK_IDENTITY_COLUMNS: Final[tuple[Col, ...]] = (
-    ENTERPRISE_ID,
-    EDGE_ID,
-    EDGE_NAME,
-    EDGE_LOGICAL_ID,
+    *EDGE_IDENTITY,
     LINK_ID,
     LINK_NAME,
     LINK_LOGICAL_ID,
@@ -174,32 +176,6 @@ LINK_GRAIN: Final[tuple[str, ...]] = (
     "wan_link_mode",
 )
 
-_VIEW_COLUMNS: Final[Mapping[DegradationViewBy, tuple[Col, ...]]] = {
-    DegradationViewBy.LINK: LINK_IDENTITY_COLUMNS,
-    DegradationViewBy.EDGE: (ENTERPRISE_ID, EDGE_ID, EDGE_NAME, EDGE_LOGICAL_ID),
-    DegradationViewBy.ISP: (ENTERPRISE_ID, ISP),
-}
-_VIEW_GRAIN: Final[Mapping[DegradationViewBy, tuple[str, ...]]] = {
-    DegradationViewBy.LINK: LINK_GRAIN,
-    DegradationViewBy.EDGE: (
-        "enterprise_id",
-        "edge_id",
-        "edge_logical_id",
-        "edge_name",
-    ),
-    DegradationViewBy.ISP: ("enterprise_id", "isp"),
-}
-VIEW_KEY: Final[Mapping[DegradationViewBy, str]] = {
-    DegradationViewBy.LINK: "link_internal_id",
-    DegradationViewBy.EDGE: "edge_logical_id",
-    DegradationViewBy.ISP: "isp",
-}
-_VIEW_NAME: Final[Mapping[DegradationViewBy, str]] = {
-    DegradationViewBy.LINK: "link_name",
-    DegradationViewBy.EDGE: "edge_name",
-    DegradationViewBy.ISP: "isp",
-}
-
 NUM_LINKS: Final = _count("num_links", "Links in the row's entity.", stat="count")
 NUM_EDGES: Final = _count("num_edges", "Edges in the row's entity.", stat="count")
 NUM_DEGRADED_LINKS: Final = _count(
@@ -222,24 +198,74 @@ TOTAL_FLAPS: Final = _count(
     "total_flaps", "Times the row's links went down and up again.", stat="sum"
 )
 
-_DEGRADATION_COUNTS: Final[Mapping[DegradationViewBy, tuple[Col, ...]]] = {
-    DegradationViewBy.LINK: (),
-    DegradationViewBy.EDGE: (NUM_LINKS, NUM_DEGRADED_LINKS),
-    DegradationViewBy.ISP: (
-        NUM_LINKS,
-        NUM_EDGES,
-        NUM_DEGRADED_LINKS,
-        NUM_DEGRADED_EDGES,
+
+@dataclass(frozen=True)
+class InsightsView:
+    """What one link insights view (by link, edge or ISP) is made of."""
+
+    key_column: str
+    """The column that identifies a row and filters it."""
+    name_column: str
+    """The column that names a row, which the VCO's trailing "Others" row carries."""
+    label_columns: tuple[str, ...]
+    """The columns that label a row in a series."""
+    identity_columns: tuple[Col, ...]
+    """The columns that identify an entity in a summary row."""
+    grain: tuple[str, ...]
+    """The columns that together make a row unique."""
+    entity: FrameEntity
+    """The kind of entity a row describes."""
+    degradation_counts: tuple[Col, ...]
+    """The link count columns a degradation summary row carries."""
+    flap_counts: tuple[Col, ...]
+    """The link count columns a flap summary row carries."""
+    resolves_ids: bool
+    """Whether rows name links or edges that pyvelo resolves to IDs."""
+
+
+VIEWS: Final[Mapping[DegradationViewBy, InsightsView]] = {
+    DegradationViewBy.LINK: InsightsView(
+        key_column="link_internal_id",
+        name_column="link_name",
+        label_columns=("edge_name", "link_name"),
+        identity_columns=LINK_IDENTITY_COLUMNS,
+        grain=LINK_GRAIN,
+        entity="link",
+        degradation_counts=(),
+        flap_counts=(),
+        resolves_ids=True,
     ),
-}
-_FLAP_COUNTS: Final[Mapping[DegradationViewBy, tuple[Col, ...]]] = {
-    DegradationViewBy.LINK: (),
-    DegradationViewBy.EDGE: (NUM_LINKS, NUM_FLAPPING_LINKS),
-    DegradationViewBy.ISP: (
-        NUM_LINKS,
-        NUM_EDGES,
-        NUM_FLAPPING_LINKS,
-        NUM_FLAPPING_EDGES,
+    DegradationViewBy.EDGE: InsightsView(
+        key_column="edge_logical_id",
+        name_column="edge_name",
+        label_columns=("edge_name",),
+        identity_columns=EDGE_IDENTITY,
+        grain=("enterprise_id", "edge_id", "edge_logical_id", "edge_name"),
+        entity="edge",
+        degradation_counts=(NUM_LINKS, NUM_DEGRADED_LINKS),
+        flap_counts=(NUM_LINKS, NUM_FLAPPING_LINKS),
+        resolves_ids=True,
+    ),
+    DegradationViewBy.ISP: InsightsView(
+        key_column="isp",
+        name_column="isp",
+        label_columns=("isp",),
+        identity_columns=(ENTERPRISE_ID, ISP),
+        grain=("enterprise_id", "isp"),
+        entity="isp",
+        degradation_counts=(
+            NUM_LINKS,
+            NUM_EDGES,
+            NUM_DEGRADED_LINKS,
+            NUM_DEGRADED_EDGES,
+        ),
+        flap_counts=(
+            NUM_LINKS,
+            NUM_EDGES,
+            NUM_FLAPPING_LINKS,
+            NUM_FLAPPING_EDGES,
+        ),
+        resolves_ids=False,
     ),
 }
 _FLAP_DETAIL: Final = (NUM_LINKS, NUM_EDGES, NUM_FLAPPING_LINKS, NUM_FLAPPING_EDGES)
@@ -439,7 +465,7 @@ def _split_others[I: InsightsItem](
     last = items[-1]
     flag = is_other(last)
     if flag is None:
-        flag = plain(getattr(last, _VIEW_NAME[view])) == OTHERS_NAME
+        flag = plain(getattr(last, VIEWS[view].name_column)) == OTHERS_NAME
     return (items[:-1], last) if flag else (items, None)
 
 
@@ -469,10 +495,45 @@ class SummaryRows:
     """A summary's rows and what a frame over them needs, before any frame is built."""
 
     rows: tuple[dict[str, object], ...]
-    columns: tuple[Col, ...]
+    output: Output
     grain: tuple[str, ...]
     warnings: tuple[str, ...]
     others: dict[str, JsonValue] | None
+
+
+type ResolvedView = Literal[DegradationViewBy.LINK, DegradationViewBy.EDGE]
+
+
+def resolves_ids(view: DegradationViewBy) -> TypeIs[ResolvedView]:
+    """Whether rows by *view* name links or edges that pyvelo resolves to IDs."""
+    return VIEWS[view].resolves_ids
+
+
+RESOLVED_VIEWS: Final[frozenset[ResolvedView]] = frozenset(
+    view for view in VIEWS if resolves_ids(view)
+)
+
+
+DEGRADATION_MEASURES: Final = tuple(
+    c for stage in STAGES for c in DEGRADATION_COLUMNS[stage]
+)
+
+
+def _summary_output(
+    view: DegradationViewBy, counts: Sequence[Col], measures: Sequence[Col]
+) -> Output:
+    facts = VIEWS[view]
+    return Output(facts.entity, (*facts.identity_columns, RANK, *counts, *measures))
+
+
+def degradation_summary(view: DegradationViewBy) -> Output:
+    """The output of a degradation summary by *view* with every stage."""
+    return _summary_output(view, VIEWS[view].degradation_counts, DEGRADATION_MEASURES)
+
+
+def flap_summary(view: DegradationViewBy) -> Output:
+    """The output of a link flap summary by *view*."""
+    return _summary_output(view, VIEWS[view].flap_counts, (TOTAL_FLAPS,))
 
 
 def _summary_rows[I: InsightsItem](
@@ -482,38 +543,35 @@ def _summary_rows[I: InsightsItem](
     summary: _Summary[I],
 ) -> SummaryRows:
     kept, other = _split_others(items, view, summary.is_other)
-    resolution = InsightsResolution(None if view is DegradationViewBy.ISP else ctx.ids)
+    resolution = InsightsResolution(ctx.ids if resolves_ids(view) else None)
     rows: list[dict[str, object]] = []
     for rank, item in enumerate(kept, start=1):
         counts, measured = summary.values(item)
         identity = _view_identity_row(item, view, ctx.enterprise_id, resolution)
-        rows.append({**identity, "rank": rank, **counts, **measured})
+        shown = {c.name: counts.get(c.name) for c in summary.counts}
+        rows.append({**identity, RANK.name: rank, **shown, **measured})
     warnings = list(resolution.warnings)
-    if view is not DegradationViewBy.ISP:
+    if resolves_ids(view):
         warnings += split_warnings(rows, view.value)
     others = None
     if other is not None:
         counts, measured = summary.values(other)
         others = _others(measured, counts, summary.measures)
-    columns = (*_VIEW_COLUMNS[view], RANK, *summary.counts, *summary.measures)
     return SummaryRows(
         rows=tuple(rows),
-        columns=columns,
-        grain=tuple(_VIEW_GRAIN[view]),
+        output=_summary_output(view, summary.counts, summary.measures),
+        grain=VIEWS[view].grain,
         warnings=tuple(warnings),
         others=others,
     )
 
 
-def summary_frame(
-    summary: SummaryRows, view: DegradationViewBy, ctx: InsightsContext
-) -> Frame:
+def summary_frame(summary: SummaryRows, ctx: InsightsContext) -> Frame:
     """The totals frame of a summary's rows."""
     return insights_frame(
         summary.rows,
-        summary.columns,
+        summary.output,
         ctx,
-        entity=view.value,
         grain=list(summary.grain),
         warnings=summary.warnings,
         others=summary.others,
@@ -522,17 +580,18 @@ def summary_frame(
 
 def insights_frame(
     rows: Sequence[Mapping[str, object]],
-    columns: Sequence[Col],
+    output: Output,
     ctx: InsightsContext,
     *,
     warnings: Sequence[str] = (),
     **meta: Any,
 ) -> Frame:
-    """A totals frame over the requested interval, which the VCO never echoes."""
+    """A totals frame of *output* over the requested interval, never echoed."""
     return declared_frame(
         rows,
-        columns,
+        output.columns,
         kind="totals",
+        entity=output.entity,
         enterprise_id=ctx.enterprise_id,
         interval_start=ctx.interval_start,
         interval_end=ctx.interval_end,
@@ -544,6 +603,7 @@ def insights_frame(
 
 
 _ENTITIES: Final = ("links", "edges", "isps")
+OVERVIEW: Final = Output("enterprise", OVERVIEW_COLUMNS)
 
 
 def overview_frame(
@@ -564,7 +624,7 @@ def overview_frame(
         **degradation_values("after", result.degradation_after),
     }
     return insights_frame(
-        [row], OVERVIEW_COLUMNS, ctx, entity="enterprise", grain=["enterprise_id"]
+        [row], OVERVIEW, ctx, grain=list(ENTITY_KEYS[OVERVIEW.entity])
     )
 
 
@@ -579,10 +639,8 @@ def _summary_degradation(
     )
     if before is None and after is None:
         return degradation_values(stages[0], degradation) if len(stages) == 1 else {}
-    return {
-        **degradation_values("before", before),
-        **degradation_values("after", after),
-    }
+    nested = {"before": before, "after": after}
+    return {k: v for s in stages for k, v in degradation_values(s, nested[s]).items()}
 
 
 def _detail_counts(detail: Mapping[str, object] | None) -> dict[str, object]:
@@ -613,7 +671,7 @@ def degradation_summary_rows(
         view_by,
         ctx,
         _Summary(
-            counts=_DEGRADATION_COUNTS[view_by],
+            counts=VIEWS[view_by].degradation_counts,
             measures=[c for s in ordered for c in DEGRADATION_COLUMNS[s]],
             is_other=lambda _: None,
             values=values,
@@ -629,7 +687,7 @@ def degradation_summary_frame(
 ) -> Frame:
     """One row per VCO item, in VCO order, with the degradation of *stages*."""
     rows = degradation_summary_rows(result, view_by, stages, ctx)
-    return summary_frame(rows, view_by, ctx)
+    return summary_frame(rows, ctx)
 
 
 def flap_summary_rows(
@@ -650,7 +708,7 @@ def flap_summary_rows(
         view_by,
         ctx,
         _Summary(
-            counts=_FLAP_COUNTS[view_by],
+            counts=VIEWS[view_by].flap_counts,
             measures=[TOTAL_FLAPS],
             is_other=lambda item: value_or(item.is_other, None),
             values=values,
@@ -664,7 +722,7 @@ def flap_summary_frame(
     ctx: InsightsContext,
 ) -> Frame:
     """One row per VCO item, in VCO order, with its flap count."""
-    return summary_frame(flap_summary_rows(result, view_by, ctx), view_by, ctx)
+    return summary_frame(flap_summary_rows(result, view_by, ctx), ctx)
 
 
 _LINK_KEY: Final = ["enterprise_id", "edge_id", "link_id"]
@@ -760,6 +818,8 @@ DETAILS_COLUMNS: Final[tuple[Col, ...]] = (
 )
 
 
+DETAILS: Final = Output("link", DETAILS_COLUMNS)
+
 _LINK_LEVEL_FIELDS: Final = (
     "uptime_pct",
     "seconds_up",
@@ -802,9 +862,8 @@ def details_frame(
     rows = [_details_row(item, ctx.enterprise_id, resolution) for item in items]
     return insights_frame(
         rows,
-        DETAILS_COLUMNS,
+        DETAILS,
         ctx,
-        entity="link",
         grain=_DETAILS_GRAIN,
         vantage=Vantage(entity="edge", column="edge_id"),
         warnings=[

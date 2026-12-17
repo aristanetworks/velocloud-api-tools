@@ -3,17 +3,21 @@
 Where the VCO has one method per grouping or statistic, one call here takes
 the choice as a parameter (``FlowGroupBy``, ``FirewallType``,
 ``EnterpriseFirewallType``). A ``_metrics`` call totals the interval; a
-``_series`` call gives a row per sample. Flow and QoE series and events stamp
-rows in ``ts``; the other series keep ``timestamp``.
+``_series`` call, and ``get_nsd_tunnel_metrics``, give a row per sample, stamped
+in ``ts``.
 """
 
 from __future__ import annotations
 
+# ruff: noqa: TC001, TC003  # get_type_hints on the reads resolves every annotation name
 import asyncio
 import dataclasses
+import inspect
 import typing
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from datetime import timedelta
 from enum import StrEnum
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Final
 
 from pydantic import MISSING
 
@@ -31,27 +35,33 @@ from pyvelo.client.enums.metrics import (
     SdwanPeerPathMetric,
     StatusMetric,
 )
-from pyvelo.client.enums.monitoring import DegradationViewBy
+from pyvelo.client.enums.monitoring import DegradationViewBy, DegradationWith
 from pyvelo.client.enums.profiles import GetEnterpriseConfigurationsWith
-from pyvelo.client.filters.spec import IdOf
+from pyvelo.client.filters.report import report_or_none
+from pyvelo.client.filters.spec import FilterSpec, IdOf
+from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import EnterpriseConfigurationProfile
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
 from pyvelo.client.schemas.event import GetEnterpriseEvents
+from pyvelo.client.schemas.firewall_log import GetFirewallLogs
 from pyvelo.client.schemas.link_quality import GetLinkQualityEvents
 from pyvelo.client.schemas.metrics import (
-    EdgeLinkMetricsItem,
+    GetAggregateEdgeLinkMetrics,
     GetEdgeLinkMetrics,
     GetEdgeLinkSeries,
     GetEdgeNetworkInterfaceMetrics,
     GetEdgeNetworkInterfaceSeries,
     GetEdgeSdwanPeerPathMetrics,
     GetEdgeSdwanPeerPathSeries,
+    GetEdgeStatusMetrics,
+    GetEdgeStatusSeries,
     GetEnterpriseFlowMetrics,
     GetGatewayStatusMetrics,
     GetGatewayStatusSeries,
     GetNsdEdgeTunnelStats,
     GetNsdTunnelStats,
-    LinkPair,
+    NsdEdgeTunnelStatsResultItem,
+    NsdTunnelStatsResultItem,
 )
 from pyvelo.client.schemas.monitoring import (
     GetEnterpriseNniMetrics,
@@ -61,13 +71,15 @@ from pyvelo.client.schemas.monitoring import (
     GetLinkFlapSummary,
     GetLinkInsightsOverview,
     LinkInsightsInterval,
-    NniIdentifier,
 )
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
-from pyvelo.core.base import missing_if_none
-from pyvelo.core.filters import FieldRef, iter_conditions
-from pyvelo.frames._buckets import bucket_grid
-from pyvelo.frames._collect import cut_warnings
+from pyvelo.core import ApiInterval, value_or
+from pyvelo.core.base import ApiFilterTree, missing_if_none
+from pyvelo.core.filters import FieldRef, Filter, Scalar, Sort, iter_conditions
+from pyvelo.core.identity import ProfileIdentity
+from pyvelo.frames._buckets import Bucket, bucket_grid
+from pyvelo.frames._collect import applied_filter, cut_warnings
+from pyvelo.frames._edge import EdgeReadContext, edge_cells
 from pyvelo.frames._events import events_frame
 from pyvelo.frames._firewall import (
     RankedRead,
@@ -77,6 +89,11 @@ from pyvelo.frames._firewall import (
     enterprise_ranked,
     refuse_unsent,
     totals,
+)
+from pyvelo.frames._firewall_log import (
+    OLDEST_KEPT,
+    firewall_log_frame,
+    reply_form,
 )
 from pyvelo.frames._flow import (
     ENTERPRISE_NAMES,
@@ -91,35 +108,38 @@ from pyvelo.frames._flow import (
     read_enterprise_flow_metrics,
 )
 from pyvelo.frames._health import (
-    get_edge_health_metrics as _health_metrics,
+    EDGE_HEALTH,
+    GATEWAY_HEALTH,
+    HealthContext,
+    health_series_frame,
+    health_totals_frame,
 )
-from pyvelo.frames._health import (
-    get_edge_health_series as _health_series,
-)
-from pyvelo.frames._helpers import (
-    camel_to_snake,
-    get_field,
-    items_to_frame,
-    metric_columns,
-)
+from pyvelo.frames._interface import interface_series_frame, interface_totals_frame
 from pyvelo.frames._inventory import (
     EDGE_FIELDS,
     LINK_EDGE_FIELDS,
     collect_link_rows,
     edges_frame,
     links_frame,
+    read_edge_profiles,
     snapshot_time,
 )
-from pyvelo.frames._link import get_aggregate_link_metrics as _aggregate_link_metrics
+from pyvelo.frames._link import (
+    aggregate_link_frame,
+    edge_link_series_frame,
+    edge_link_totals_frame,
+)
 from pyvelo.frames._link_insights import (
     DEGRADATION_COLUMNS,
     STAGES,
-    VIEW_KEY,
+    VIEWS,
     InsightsContext,
+    SummaryRows,
     degradation_summary_rows,
     details_frame,
     flap_summary_rows,
     overview_frame,
+    resolves_ids,
     summary_frame,
 )
 from pyvelo.frames._link_insights_series import (
@@ -131,50 +151,85 @@ from pyvelo.frames._link_insights_series import (
 )
 from pyvelo.frames._names import (
     Lazy,
+    NameLookup,
     Names,
     load_applications,
     load_ids,
     load_segments,
     wanted,
 )
+from pyvelo.frames._nni import nni_series_frame, nni_totals_frame
+from pyvelo.frames._nsd import nsd_metrics, nsd_series_frame
+from pyvelo.frames._path import path_series_frame, path_totals_frame
 from pyvelo.frames._qoe import QoeContext, qoe_frame
-from pyvelo.frames._series import (
-    denormalize_flat_series,
-    denormalize_peer_path_series,
-    denormalize_timeseries,
-)
 from pyvelo.frames._time import align_interval, utc_now
-from pyvelo.frames.enums import EnterpriseFirewallType
+from pyvelo.frames.declarations import (
+    AGGREGATE_LINK_METRICS,
+    COLLECT_EDGES,
+    COLLECT_EVENTS,
+    COLLECT_FIREWALL_LOGS,
+    COLLECT_LINK_DEGRADATION_DETAILS,
+    COLLECT_LINKS,
+    EDGE_FIREWALL_METRICS,
+    EDGE_FIREWALL_SERIES,
+    EDGE_FLOW_METRICS,
+    EDGE_FLOW_SERIES,
+    EDGE_HEALTH_METRICS,
+    EDGE_HEALTH_SERIES,
+    EDGE_INTERFACE_METRICS,
+    EDGE_INTERFACE_SERIES,
+    EDGE_LINK_METRICS,
+    EDGE_LINK_SERIES,
+    EDGE_PATH_METRICS,
+    EDGE_PATH_SERIES,
+    EDGE_QOE_SERIES,
+    ENTERPRISE_FIREWALL_METRICS,
+    ENTERPRISE_FLOW_METRICS,
+    GATEWAY_HEALTH_METRICS,
+    GATEWAY_HEALTH_SERIES,
+    LINK_DEGRADATION_SERIES,
+    LINK_DEGRADATION_SUMMARY,
+    LINK_FLAP_SERIES,
+    LINK_FLAP_SUMMARY,
+    LINK_INSIGHTS_OVERVIEW,
+    NNI_METRICS,
+    NNI_SERIES,
+    NSD_TUNNEL_METRICS,
+    AnyReadDecl,
+    declaration_of,
+    declared,
+)
+from pyvelo.frames.enums import (
+    EnterpriseFirewallType,
+    FirewallType,
+    FlowGroupBy,
+    FlowMetric,
+)
 from pyvelo.frames.frame import Frame
-from pyvelo.frames.meta import AppliedFilter, Source, Vantage, source_params
-
-if typing.TYPE_CHECKING:
-    import uuid
-    from collections.abc import Awaitable, Callable
-    from datetime import timedelta
-
-    from pyvelo.client.enums.monitoring import DegradationWith
-    from pyvelo.client.filters.report import FilterReport
-    from pyvelo.client.filters.spec import FilterSpec
-    from pyvelo.client.paged import Collected
-    from pyvelo.client.protocol import VcoClientProtocol
-    from pyvelo.core import ApiInterval
-    from pyvelo.core.base import ApiFilterTree
-    from pyvelo.core.filters import Filter, Scalar, Sort
-    from pyvelo.frames._buckets import Bucket
-    from pyvelo.frames._link_insights import SummaryRows
-    from pyvelo.frames.enums import FirewallType, FlowGroupBy, FlowMetric
-    from pyvelo.frames.meta import Stage
-    from pyvelo.resolvers.application import ApplicationResolver
-    from pyvelo.resolvers.base import ResolverRegistry
-    from pyvelo.resolvers.segment import SegmentResolver
+from pyvelo.frames.id_columns import GATEWAY_ID
+from pyvelo.frames.meta import (
+    Source,
+    Stage,
+    Vantage,
+    source_params,
+)
+from pyvelo.frames.refs import (
+    EdgeLogicalIdRef,
+    EdgeRef,
+    GatewayRef,
+    LinkRef,
+    NniRef,
+    NsdRef,
+    PathRef,
+    PeerRef,
+)
+from pyvelo.resolvers.application import ApplicationResolver
+from pyvelo.resolvers.base import ResolverRegistry
+from pyvelo.resolvers.segment import SegmentResolver
 
 
-_LINK_DEFAULT = [
-    metric
-    for metric in LinkMetric
-    if camel_to_snake(metric.value) in EdgeLinkMetricsItem.model_fields
-]
+def _source(method: str, **params: object) -> Source:
+    return Source(method=method, params=source_params(**params))
 
 
 def _insights_interval(interval: ApiInterval) -> LinkInsightsInterval:
@@ -206,24 +261,6 @@ def _takes_ids[W](filters: Filter | None, spec: FilterSpec[W]) -> bool:
         return False
     types = [spec.field(c.field).type for c in iter_conditions(filters)]
     return any(isinstance(type_, IdOf) for type_ in types)
-
-
-def _applied_filter[T](
-    report: FilterReport | None, collected: Collected[T] | None = None
-) -> AppliedFilter | None:
-    """The frame's record of *report*, with how far *collected* read."""
-    if report is None:
-        return None
-    return AppliedFilter(
-        sent=list(report.sent),
-        local=list(report.local),
-        sort_sent=list(report.sort_sent),
-        sort_local=list(report.sort_local),
-        widened=list(report.widened),
-        scanned=None if collected is None else collected.scanned,
-        matched=None if collected is None else collected.matched,
-        truncated_reason=None if collected is None else collected.reason,
-    )
 
 
 class FrameReader:
@@ -268,13 +305,12 @@ class FrameReader:
     async def _ids(self) -> ResolverRegistry:
         return await self._ids_cache.get()
 
-    async def _names(
-        self, *, ids: bool = False, apps: bool = False, segments: bool = False
-    ) -> Names:
+    async def _names(self, *lookups: NameLookup, when: bool = True) -> Names:
+        chosen = frozenset(lookups) if when else frozenset[NameLookup]()
         loaded_ids, loaded_apps, loaded_segments = await asyncio.gather(
-            wanted(self._ids_cache, want=ids),
-            wanted(self._apps, want=apps),
-            wanted(self._segments, want=segments),
+            wanted(self._ids_cache, want="edges_links" in chosen),
+            wanted(self._apps, want="apps" in chosen),
+            wanted(self._segments, want="segments" in chosen),
         )
         return Names(ids=loaded_ids, apps=loaded_apps, segments=loaded_segments)
 
@@ -283,12 +319,9 @@ class FrameReader:
     # -----------------------------------------------------------------------
 
     def _flow_context(
-        self, method: str, edge_id: int, interval: ApiInterval, **params: object
+        self, method: str, edge_id: EdgeRef, interval: ApiInterval, **params: object
     ) -> FlowContext:
-        source = Source(
-            method=method,
-            params=source_params(edge_id=edge_id, interval=interval, **params),
-        )
+        source = _source(method, edge_id=edge_id, interval=interval, **params)
         return FlowContext(
             enterprise_id=self._enterprise_id,
             edge_id=edge_id,
@@ -297,9 +330,10 @@ class FrameReader:
             vantage=Vantage(entity="edge", id=edge_id),
         )
 
+    @declared(EDGE_FLOW_METRICS)
     async def get_edge_flow_metrics(  # noqa: PLR0913 (one argument per VCO request field)
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         group_by: FlowGroupBy,
         *,
@@ -338,15 +372,16 @@ class FrameReader:
             metrics=metrics,
             filters=filters,
         )
-        ctx = dataclasses.replace(ctx, filters=_applied_filter(read.filter_report))
-        names = await self._names(**FLOW_NAMES.get(group_by, {}))
+        ctx = dataclasses.replace(ctx, filters=applied_filter(read.filter_report))
+        names = await self._names(*FLOW_NAMES.get(group_by, ()))
         return edge_flow_totals_frame(
             read.result, group_by, metrics, ctx=ctx, names=names
         )
 
+    @declared(EDGE_FLOW_SERIES)
     async def get_edge_flow_series(  # noqa: PLR0913 (one argument per VCO request field)
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         group_by: FlowGroupBy,
         *,
@@ -394,9 +429,9 @@ class FrameReader:
             filters=filters,
         )
         ctx = dataclasses.replace(
-            ctx, interval=sent, filters=_applied_filter(read.filter_report)
+            ctx, interval=sent, filters=applied_filter(read.filter_report)
         )
-        names = await self._names(**FLOW_NAMES.get(group_by, {}))
+        names = await self._names(*FLOW_NAMES.get(group_by, ()))
         return edge_flow_series_frame(
             read.result, group_by, metrics, ctx=ctx, names=names, expected_steps=steps
         )
@@ -405,6 +440,7 @@ class FrameReader:
     # Group 2: Enterprise Flow
     # -----------------------------------------------------------------------
 
+    @declared(ENTERPRISE_FLOW_METRICS)
     async def get_enterprise_flow_metrics(  # noqa: PLR0913 (one argument per VCO request field)
         self,
         interval: ApiInterval,
@@ -429,17 +465,15 @@ class FrameReader:
             enterprise_id=self._enterprise_id,
             edge_id=None,
             interval=aligned,
-            source=Source(
-                method="get_enterprise_flow_metrics",
-                params=source_params(
-                    interval=interval,
-                    view_by=view_by,
-                    filters=filters,
-                    limit=limit,
-                    sort=sort,
-                    metrics=metrics,
-                    exclude_edge_hubs=exclude_edge_hubs,
-                ),
+            source=_source(
+                "get_enterprise_flow_metrics",
+                interval=interval,
+                view_by=view_by,
+                filters=filters,
+                limit=limit,
+                sort=sort,
+                metrics=metrics,
+                exclude_edge_hubs=exclude_edge_hubs,
             ),
             vantage=enterprise_vantage(view_by, self._enterprise_id),
         )
@@ -457,8 +491,8 @@ class FrameReader:
             metrics=metrics,
             exclude_edge_hubs=exclude_edge_hubs,
         )
-        ctx = dataclasses.replace(ctx, filters=_applied_filter(read.filter_report))
-        names = await self._names(**ENTERPRISE_NAMES.get(view_by, {}))
+        ctx = dataclasses.replace(ctx, filters=applied_filter(read.filter_report))
+        names = await self._names(*ENTERPRISE_NAMES.get(view_by, ()))
         return enterprise_flow_frame(
             read.result, view_by, metrics, ctx=ctx, names=names
         )
@@ -467,15 +501,14 @@ class FrameReader:
     # Group 3: Edge Link (keep separate)
     # -----------------------------------------------------------------------
 
-    async def get_edge_link_metrics(  # noqa: PLR0913 (existing: split it when it next changes)
+    @declared(EDGE_LINK_METRICS)
+    async def get_edge_link_metrics(
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         *,
         metrics: list[LinkMetric] | None = None,
-        limit: int | None = None,
-        sort: LinkMetric | None = None,
-        links: list[int] | None = None,
+        links: list[LinkRef] | None = None,
     ) -> Frame:
         """An edge's link totals over *interval*, one row per WAN link."""
         request = GetEdgeLinkMetrics(
@@ -483,65 +516,70 @@ class FrameReader:
             interval=interval,
             enterprise_id=self._enterprise_or_missing,
             metrics=metrics or MISSING,
-            limit=missing_if_none(limit),
-            sort=sort or MISSING,
             links=links or MISSING,
         )
         result = await self._client.get_edge_link_metrics(request)
-        return items_to_frame(
-            result, ["link_id", "name", *metric_columns(metrics or _LINK_DEFAULT)]
+        ctx = self._edge_context(
+            "get_edge_link_metrics",
+            edge_id,
+            interval,
+            metrics=metrics,
+            links=links,
+        )
+        return edge_link_totals_frame(
+            result,
+            metrics,
+            ctx=ctx,
+            names=await self._names("edges_links", when=bool(result)),
         )
 
-    async def get_edge_link_series(  # noqa: PLR0913 (existing: split it when it next changes)
+    @declared(EDGE_LINK_SERIES)
+    async def get_edge_link_series(
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         *,
         metrics: list[LinkMetric] | None = None,
-        limit: int | None = None,
-        sort: LinkMetric | None = None,
-        links: list[int] | None = None,
+        links: list[LinkRef] | None = None,
     ) -> Frame:
-        """An edge's traffic series over *interval*, one row per WAN link and sample.
-
-        ``link_name`` is the VCO's own value.
-        """
+        """An edge's link series over *interval*, one row per WAN link and sample."""
         request = GetEdgeLinkSeries(
             edge_id=edge_id,
             interval=interval,
             enterprise_id=self._enterprise_or_missing,
             metrics=metrics or MISSING,
-            limit=missing_if_none(limit),
-            sort=sort or MISSING,
             links=links or MISSING,
         )
         result = await self._client.get_edge_link_series(request)
-        items: list[dict[str, Any]] = []
-        for item in result:
-            link = item.link if item.link is not MISSING else None
-            if link is not None:
-                display = (
-                    link.display_name if link.display_name is not MISSING else None
-                )
-                isp = link.isp if link.isp is not MISSING else None
-                name = display or isp or str(item.link_id)
-            else:
-                name = str(item.link_id)
-            entry: dict[str, Any] = {
-                "name": name,
-                "series": (
-                    list(item.series)
-                    if item.series is not MISSING and item.series
-                    else []
-                ),
-            }
-            items.append(entry)
-        return denormalize_timeseries(items, "link_name")
+        ctx = self._edge_context(
+            "get_edge_link_series",
+            edge_id,
+            interval,
+            metrics=metrics,
+            links=links,
+        )
+        return edge_link_series_frame(
+            result,
+            metrics,
+            ctx=ctx,
+            names=await self._names("edges_links", when=bool(result)),
+        )
+
+    def _edge_context(
+        self, method: str, edge_id: EdgeRef, interval: ApiInterval, **params: object
+    ) -> EdgeReadContext:
+        return EdgeReadContext(
+            enterprise_id=self._enterprise_id,
+            edge_id=edge_id,
+            interval=interval,
+            source=_source(method, edge_id=edge_id, interval=interval, **params),
+        )
 
     # -----------------------------------------------------------------------
-    # Group 4: Aggregate Link (keep as-is)
+    # Group 4: Aggregate Link
     # -----------------------------------------------------------------------
 
+    @declared(AGGREGATE_LINK_METRICS)
     async def get_aggregate_link_metrics(
         self,
         interval: ApiInterval,
@@ -550,25 +588,36 @@ class FrameReader:
     ) -> Frame:
         """The enterprise's link metrics over *interval*, one row per link.
 
-        Each row has the link's identity fields beside its metrics, the nested link
-        as ``link``, and the whole VCO item as JSON in ``details``. A link that
-        belongs to another enterprise, or whose two link IDs differ, raises
-        ``VcoOperationError``.
+        Each row carries the link's identity and listed states beside its metrics. A
+        link that belongs to another enterprise, or whose two link IDs differ,
+        raises ``VcoOperationError``.
         """
-        return await _aggregate_link_metrics(
-            self._client,
-            interval,
+        request = GetAggregateEdgeLinkMetrics(
+            enterprises=(
+                [self._enterprise_id] if self._enterprise_id is not None else MISSING
+            ),
+            interval=interval,
+            metrics=metrics or MISSING,
+        )
+        items = await self._client.get_aggregate_edge_link_metrics(request)
+        return aggregate_link_frame(
+            items,
+            metrics,
             enterprise_id=self._enterprise_id,
-            metrics=metrics,
+            interval=interval,
+            source=_source(
+                "get_aggregate_link_metrics", interval=interval, metrics=metrics
+            ),
         )
 
     # -----------------------------------------------------------------------
     # Group 5: Edge Network Interface (keep separate)
     # -----------------------------------------------------------------------
 
+    @declared(EDGE_INTERFACE_METRICS)
     async def get_edge_interface_metrics(
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         *,
         metrics: list[NetworkInterfaceMetric] | None = None,
@@ -581,25 +630,20 @@ class FrameReader:
             metrics=metrics or MISSING,
         )
         result = await self._client.get_edge_network_interface_metrics(request)
-        return items_to_frame(
+        ctx = self._edge_context(
+            "get_edge_interface_metrics", edge_id, interval, metrics=metrics
+        )
+        return interface_totals_frame(
             result,
-            [
-                "name",
-                "interface",
-                "bytes_in",
-                "bytes_out",
-                "packets_in",
-                "packets_out",
-                "errors_in",
-                "errors_out",
-                "drops_in",
-                "drops_out",
-            ],
+            metrics,
+            ctx=ctx,
+            names=await self._names("edges_links", when=bool(result)),
         )
 
+    @declared(EDGE_INTERFACE_SERIES)
     async def get_edge_interface_series(
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         *,
         metrics: list[NetworkInterfaceMetric] | None = None,
@@ -614,152 +658,165 @@ class FrameReader:
             max_samples=missing_if_none(max_samples),
         )
         result = await self._client.get_edge_network_interface_series(request)
-        return denormalize_timeseries(list(result), "name")
+        ctx = self._edge_context(
+            "get_edge_interface_series",
+            edge_id,
+            interval,
+            metrics=metrics,
+            max_samples=max_samples,
+        )
+        return interface_series_frame(
+            result,
+            metrics,
+            ctx=ctx,
+            names=await self._names("edges_links", when=bool(result)),
+        )
 
     # -----------------------------------------------------------------------
     # Group 6: Edge Peer Path (keep separate)
     # -----------------------------------------------------------------------
 
+    @declared(EDGE_PATH_METRICS)
     async def get_edge_path_metrics(
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
-        peer_logical_id: uuid.UUID,
+        peer_logical_id: PeerRef,
         *,
         metrics: list[SdwanPeerPathMetric] | None = None,
     ) -> Frame:
-        """The SD-WAN paths from an edge to the peer *peer_logical_id*, a row each.
-
-        Each row has the path's status, its source and destination links, and a column
-        per metric of *metrics* (every ``SdwanPeerPathMetric`` when it is None).
-        """
+        """An edge's SD-WAN paths to the peer *peer_logical_id*, a row per path."""
+        requested = metrics or list(SdwanPeerPathMetric)
         request = GetEdgeSdwanPeerPathMetrics(
             edge_id=edge_id,
             interval=interval,
             enterprise_id=self._enterprise_or_missing,
             peer_logical_id=peer_logical_id,
-            metrics=metrics or list(SdwanPeerPathMetric),
+            metrics=requested,
         )
         result = await self._client.get_edge_sdwan_peer_path_metrics(request)
-        rows: list[dict[str, Any]] = []
-        for item in result:
-            row: dict[str, Any] = {"status": str(item.status)}
-            if item.source:
-                row["src_link_logical_id"] = get_field(item.source, "link_logical_id")
-                row["src_link_name"] = get_field(item.source, "link_name")
-            if item.destination:
-                row["dst_link_logical_id"] = get_field(
-                    item.destination, "link_logical_id"
-                )
-                row["dst_link_name"] = get_field(item.destination, "link_name")
-            if item.metrics and item.metrics is not MISSING:
-                for k, v in item.metrics.items():
-                    row[str(k)] = v
-            rows.append(row)
+        ctx = self._edge_context(
+            "get_edge_path_metrics",
+            edge_id,
+            interval,
+            peer_logical_id=peer_logical_id,
+            metrics=metrics,
+        )
+        return path_totals_frame(
+            result,
+            requested,
+            peer_logical_id=peer_logical_id,
+            ctx=ctx,
+            names=await self._names("edges_links", when=bool(result)),
+        )
 
-        metric_cols = [m.value for m in (metrics or list(SdwanPeerPathMetric))]
-        columns = [
-            "status",
-            "src_link_logical_id",
-            "src_link_name",
-            "dst_link_logical_id",
-            "dst_link_name",
-            *metric_cols,
-        ]
-        return Frame(columns=columns, rows=rows)
-
-    async def get_edge_path_series(  # noqa: PLR0913 (existing: split it when it next changes)
+    @declared(EDGE_PATH_SERIES)
+    async def get_edge_path_series(  # noqa: PLR0913 (one argument per VCO request field)
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
-        peer_logical_id: uuid.UUID,
-        paths: list[LinkPair],
+        peer_logical_id: PeerRef,
+        paths: list[PathRef],
         *,
         view_by: PathSeriesViewBy | None = None,
         metrics: list[SdwanPeerPathMetric] | None = None,
         max_samples: int | None = None,
     ) -> Frame:
-        """The series of *paths* from an edge to the peer *peer_logical_id*.
-
-        The rows are grouped by *view_by*, by path when it is None.
-
-        The ``path`` label identifies the two endpoints using the first available
-        link ID, link name, device ID, or device name for each endpoint. The
-        label uses ``?`` for an unidentified endpoint and is null if both are
-        unidentified.
-        Link columns are ``src_link_name``, ``src_link_logical_id``,
-        ``dst_link_name``, and ``dst_link_logical_id``. Device columns are
-        ``src_device_name``, ``src_device_logical_id``, ``dst_device_name``, and
-        ``dst_device_logical_id``. Logical IDs are UUID strings. Missing fields
-        are null.
-        """
+        """Series of *paths* to a peer, a row per path (or per peer) and sample."""
+        view = view_by or PathSeriesViewBy.PATH
+        requested = metrics or list(SdwanPeerPathMetric)
         request = GetEdgeSdwanPeerPathSeries(
             edge_id=edge_id,
             interval=interval,
             enterprise_id=self._enterprise_or_missing,
             peer_logical_id=peer_logical_id,
             paths=paths,
-            metrics=metrics or list(SdwanPeerPathMetric),
-            view_by=view_by or PathSeriesViewBy.PATH,
+            metrics=requested,
+            view_by=view,
             max_samples=missing_if_none(max_samples),
         )
         result = await self._client.get_edge_sdwan_peer_path_series(request)
-        return denormalize_peer_path_series(result)
+        ctx = self._edge_context(
+            "get_edge_path_series",
+            edge_id,
+            interval,
+            peer_logical_id=peer_logical_id,
+            paths=paths,
+            view_by=view_by,
+            metrics=metrics,
+            max_samples=max_samples,
+        )
+        return path_series_frame(
+            result,
+            requested,
+            view,
+            peer_logical_id=peer_logical_id,
+            ctx=ctx,
+            names=await self._names("edges_links", when=bool(result)),
+        )
 
     # -----------------------------------------------------------------------
     # Group 7: NSD Tunnel (2 → 1)
     # -----------------------------------------------------------------------
 
+    @declared(NSD_TUNNEL_METRICS)
     async def get_nsd_tunnel_metrics(
         self,
-        nsd_logical_id: uuid.UUID,
+        nsd_logical_id: NsdRef,
         interval: ApiInterval,
         *,
-        edge_id: int | None = None,
+        edge_id: EdgeRef | None = None,
         metrics: list[NsdTunnelStatsMetric] | None = None,
     ) -> Frame:
-        """The tunnel series of the non-SD-WAN destination *nsd_logical_id*.
-
-        With *edge_id*, only that edge's tunnels. The ``tunnel`` column is the
-        tunnel's public IP; a tunnel with no series gives no rows.
-        """
-        metric_list = metrics or MISSING
-        enterprise_id = self._enterprise_or_missing
-
+        """NSD *nsd_logical_id*'s tunnel series, from its gateways or edge *edge_id*."""
+        sent = nsd_metrics(metrics, edge=edge_id is not None)
+        result: Sequence[NsdTunnelStatsResultItem | NsdEdgeTunnelStatsResultItem]
         if edge_id is not None:
-            request = GetNsdEdgeTunnelStats(
-                enterprise_id=enterprise_id,
-                nsd_logical_id=nsd_logical_id,
-                edge_id=edge_id,
-                interval=interval,
-                metrics=metric_list,
+            result = await self._client.get_nsd_edge_tunnel_stats(
+                GetNsdEdgeTunnelStats(
+                    enterprise_id=self._enterprise_or_missing,
+                    nsd_logical_id=nsd_logical_id,
+                    edge_id=edge_id,
+                    interval=interval,
+                    metrics=sent,
+                )
             )
-            result = await self._client.get_nsd_edge_tunnel_stats(request)
         else:
-            request = GetNsdTunnelStats(
-                enterprise_id=enterprise_id,
+            result = await self._client.get_nsd_tunnel_stats(
+                GetNsdTunnelStats(
+                    enterprise_id=self._enterprise_or_missing,
+                    nsd_logical_id=nsd_logical_id,
+                    interval=interval,
+                    metrics=sent,
+                )
+            )
+        return nsd_series_frame(
+            result,
+            sent,
+            nsd_logical_id=nsd_logical_id,
+            edge_id=edge_id,
+            enterprise_id=self._enterprise_id,
+            interval=interval,
+            source=_source(
+                "get_nsd_tunnel_metrics",
                 nsd_logical_id=nsd_logical_id,
                 interval=interval,
-                metrics=metric_list,
-            )
-            result = await self._client.get_nsd_tunnel_stats(request)
-
-        tunnels: list[dict[str, Any]] = []
-        for item in result:
-            public_ip = get_field(item, "dc_public_ip") or get_field(
-                item, "nvs_public_ip"
-            )
-            if series := get_field(item, "series"):
-                tunnels.append({"name": public_ip or "", "series": series})
-        return denormalize_timeseries(tunnels, "tunnel")
+                edge_id=edge_id,
+                metrics=metrics,
+            ),
+            names=await self._names(
+                "edges_links", when=edge_id is not None and bool(result)
+            ),
+        )
 
     # -----------------------------------------------------------------------
     # Group 8: Edge Firewall (5 → 2)
     # -----------------------------------------------------------------------
 
+    @declared(EDGE_FIREWALL_METRICS)
     async def get_edge_firewall_metrics(  # noqa: PLR0913 (one argument per VCO request field)
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         type_: FirewallType,
         view_by: str,
@@ -776,17 +833,15 @@ class FrameReader:
         the frame reports both.
         """
         refuse_unsent(type_, filters=filters)
-        source = Source(
-            method="get_edge_firewall_metrics",
-            params=source_params(
-                edge_id=edge_id,
-                interval=interval,
-                type_=type_,
-                view_by=view_by,
-                filters=filters,
-                limit=limit,
-                sort=sort,
-            ),
+        source = _source(
+            "get_edge_firewall_metrics",
+            edge_id=edge_id,
+            interval=interval,
+            type_=type_,
+            view_by=view_by,
+            filters=filters,
+            limit=limit,
+            sort=sort,
         )
         ranked = edge_ranked(
             type_,
@@ -813,22 +868,23 @@ class FrameReader:
         )
         sent_at = utc_now()
         read = await ranked.read(self._client, filters=filters, ids=ids, sort=sort)
-        applied = _applied_filter(read.filter_report)
+        applied = applied_filter(read.filter_report)
         meta = totals(self._enterprise_id, interval, sent_at, source, applied)
         return ranked.frame(read.result, meta)
 
+    @declared(EDGE_FIREWALL_SERIES)
     async def get_edge_firewall_series(
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         max_samples: int,
     ) -> Frame:
         """An edge's IDPS series over *interval*, by threat impact."""
-        source = Source(
-            method="get_edge_firewall_series",
-            params=source_params(
-                edge_id=edge_id, interval=interval, max_samples=max_samples
-            ),
+        source = _source(
+            "get_edge_firewall_series",
+            edge_id=edge_id,
+            interval=interval,
+            max_samples=max_samples,
         )
         return await edge_idps_series_frame(
             self._client,
@@ -843,6 +899,7 @@ class FrameReader:
     # Group 9: Enterprise Firewall (6 → 1)
     # -----------------------------------------------------------------------
 
+    @declared(ENTERPRISE_FIREWALL_METRICS)
     async def get_enterprise_firewall_metrics(  # noqa: PLR0913 (one argument per VCO request field)
         self,
         interval: ApiInterval,
@@ -852,7 +909,7 @@ class FrameReader:
         filters: Filter | None = None,
         limit: int | None = None,
         sort: Sort | None = None,
-        edge_logical_ids: list[str] | None = None,
+        edge_logical_ids: list[EdgeLogicalIdRef] | None = None,
         with_: list[str] | None = None,
     ) -> Frame:
         """The enterprise's firewall statistics of *type* over *interval*.
@@ -874,18 +931,16 @@ class FrameReader:
             view_by=view_by,
             limit=limit,
         )
-        source = Source(
-            method="get_enterprise_firewall_metrics",
-            params=source_params(
-                interval=interval,
-                type_=type_,
-                view_by=view_by,
-                filters=filters,
-                limit=limit,
-                sort=sort,
-                edge_logical_ids=edge_logical_ids,
-                with_=with_,
-            ),
+        source = _source(
+            "get_enterprise_firewall_metrics",
+            interval=interval,
+            type_=type_,
+            view_by=view_by,
+            filters=filters,
+            limit=limit,
+            sort=sort,
+            edge_logical_ids=edge_logical_ids,
+            with_=with_,
         )
         if type_ is EnterpriseFirewallType.EDGE_COUNT:
             return await edge_count_frame(
@@ -909,114 +964,143 @@ class FrameReader:
     # Group 10: Edge Health (3 → 2)
     # -----------------------------------------------------------------------
 
+    async def _edge_health_context(
+        self,
+        method: str,
+        edge_id: EdgeRef,
+        interval: ApiInterval,
+        *,
+        resolve: bool = True,
+        **params: object,
+    ) -> HealthContext:
+        names = await self._names("edges_links", when=resolve)
+        return HealthContext(
+            subject=EDGE_HEALTH,
+            cells=edge_cells(self._enterprise_id, edge_id, names),
+            enterprise_id=self._enterprise_id,
+            interval=interval,
+            source=_source(method, edge_id=edge_id, interval=interval, **params),
+            warnings=names.warnings,
+        )
+
+    @declared(EDGE_HEALTH_METRICS)
     async def get_edge_health_metrics(
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         *,
         metrics: list[StatusMetric] | None = None,
     ) -> Frame:
-        """An edge's status metrics over *interval*; *metrics* picks the columns."""
-        return await _health_metrics(
-            self._client,
-            edge_id,
-            interval,
-            enterprise_id=self._enterprise_id,
-            metrics=metrics,
+        """An edge's min, max and mean per health metric over *interval*, one row."""
+        requested = metrics or list(StatusMetric)
+        request = GetEdgeStatusMetrics(
+            edge_id=edge_id,
+            interval=interval,
+            enterprise_id=self._enterprise_or_missing,
+            metrics=requested,
         )
+        result = await self._client.get_edge_status_metrics(request)
+        ctx = await self._edge_health_context(
+            "get_edge_health_metrics", edge_id, interval, metrics=metrics
+        )
+        return health_totals_frame(result, requested, ctx)
 
+    @declared(EDGE_HEALTH_SERIES)
     async def get_edge_health_series(
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         *,
         metrics: list[StatusMetric] | None = None,
     ) -> Frame:
-        """An edge's status series over *interval*; *metrics* picks the columns."""
-        return await _health_series(
-            self._client,
+        """An edge's health samples over *interval*, one row per stored sample."""
+        requested = metrics or list(StatusMetric)
+        request = GetEdgeStatusSeries(
+            edge_id=edge_id,
+            interval=interval,
+            enterprise_id=self._enterprise_or_missing,
+            metrics=requested,
+        )
+        result = await self._client.get_edge_status_series(request)
+        ctx = await self._edge_health_context(
+            "get_edge_health_series",
             edge_id,
             interval,
-            enterprise_id=self._enterprise_id,
+            resolve=bool(value_or(result.series, [])),
             metrics=metrics,
         )
+        return health_series_frame(value_or(result.series, []), requested, ctx)
 
     # -----------------------------------------------------------------------
-    # Group 11: Gateway Health (keep as-is)
+    # Group 11: Gateway Health
     # -----------------------------------------------------------------------
 
+    @staticmethod
+    def _gateway_health_context(
+        method: str, gateway_id: GatewayRef, interval: ApiInterval, **params: object
+    ) -> HealthContext:
+        return HealthContext(
+            subject=GATEWAY_HEALTH,
+            cells={GATEWAY_ID.name: gateway_id},
+            enterprise_id=None,
+            interval=interval,
+            source=_source(method, gateway_id=gateway_id, interval=interval, **params),
+        )
+
+    @declared(GATEWAY_HEALTH_METRICS)
     async def get_gateway_health_metrics(
         self,
-        gateway_id: int,
+        gateway_id: GatewayRef,
         interval: ApiInterval,
         *,
         metrics: list[GatewayStatusMetric] | None = None,
     ) -> Frame:
-        """A gateway's status metrics over *interval*, as one row.
-
-        A metric the VCO does not give is null.
-        """
+        """A gateway's min, max and mean per health metric over *interval*, one row."""
+        requested = metrics or list(GatewayStatusMetric)
         request = GetGatewayStatusMetrics(
             gateway_id=gateway_id,
             interval=interval,
-            metrics=metrics or MISSING,
+            metrics=requested,
         )
         result = await self._client.get_gateway_status_metrics(request)
-        row: dict[str, Any] = {}
-        for field in (
-            "tunnel_count",
-            "tunnel_count_v6",
-            "cpu_pct",
-            "memory_pct",
-            "flow_count",
-            "handoff_queue_drops",
-            "connected_edges",
-        ):
-            val = getattr(result, field, None)
-            if val is not MISSING:
-                row[field] = val
-            else:
-                row[field] = None
-        columns = list(row.keys())
-        return Frame(columns=columns, rows=[row])
+        ctx = self._gateway_health_context(
+            "get_gateway_health_metrics", gateway_id, interval, metrics=metrics
+        )
+        return health_totals_frame(result, requested, ctx)
 
+    @declared(GATEWAY_HEALTH_SERIES)
     async def get_gateway_health_series(
         self,
-        gateway_id: int,
+        gateway_id: GatewayRef,
         interval: ApiInterval,
         *,
         metrics: list[GatewayStatusMetric] | None = None,
     ) -> Frame:
-        """A gateway's status series over *interval*, one row per sample."""
+        """A gateway's health samples over *interval*, one row per stored sample."""
+        requested = metrics or list(GatewayStatusMetric)
         request = GetGatewayStatusSeries(
             gateway_id=gateway_id,
             interval=interval,
-            metrics=metrics or MISSING,
+            metrics=requested,
         )
         result = await self._client.get_gateway_status_series(request)
-        points = result.series if result.series is not MISSING and result.series else []
-        gw_fields = [
-            "cpu_pct",
-            "memory_pct",
-            "flow_count",
-            "tunnel_count",
-            "tunnel_count_v6",
-            "handoff_queue_drops",
-            "connected_edges",
-        ]
-        return denormalize_flat_series(list(points), gw_fields)
+        ctx = self._gateway_health_context(
+            "get_gateway_health_series", gateway_id, interval, metrics=metrics
+        )
+        return health_series_frame(value_or(result.series, []), requested, ctx)
 
     # -----------------------------------------------------------------------
     # Group 12: QoE
     # -----------------------------------------------------------------------
 
+    @declared(EDGE_QOE_SERIES)
     async def get_edge_qoe_series(  # noqa: PLR0913 (one argument per VCO request field)
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         *,
         max_samples: int | None = None,
-        links: list[int] | None = None,
+        links: list[LinkRef] | None = None,
         minutes_per_sample: int | None = None,
         individual_scores: bool | None = None,
     ) -> Frame:
@@ -1042,54 +1126,50 @@ class FrameReader:
             enterprise_id=self._enterprise_id,
             edge_id=edge_id,
             interval=interval,
-            source=Source(
-                method="get_edge_qoe_series",
-                params=source_params(
-                    edge_id=edge_id,
-                    interval=interval,
-                    max_samples=max_samples,
-                    links=links,
-                    minutes_per_sample=minutes_per_sample,
-                    individual_scores=individual_scores,
-                ),
+            source=_source(
+                "get_edge_qoe_series",
+                edge_id=edge_id,
+                interval=interval,
+                max_samples=max_samples,
+                links=links,
+                minutes_per_sample=minutes_per_sample,
+                individual_scores=individual_scores,
             ),
         )
         entries = result.link_entries
-        names = await self._names(ids=bool(entries))
+        names = await self._names("edges_links", when=bool(entries))
         return qoe_frame(
             entries, ctx=ctx, names=names, individual_scores=bool(individual_scores)
         )
 
     # -----------------------------------------------------------------------
-    # Group 13: NNI (keep as-is)
+    # Group 13: NNI
     # -----------------------------------------------------------------------
 
+    @declared(NNI_METRICS)
     async def get_nni_metrics(
         self,
         interval: ApiInterval,
         *,
         metrics: list[NniMetric] | None = None,
     ) -> Frame:
-        """The enterprise's NNI counters over *interval*, one row per gateway NNI."""
+        """NNI counts over *interval*, one row per gateway, segment and VNI."""
         request = GetEnterpriseNniMetrics(
             enterprise_id=self._enterprise_or_missing,
             interval=interval,
             metrics=metrics or MISSING,
         )
-        result = await self._client.get_enterprise_nni_metrics(request)
-        return items_to_frame(
-            result,
-            [
-                "gateway_id",
-                "gateway_name",
-                "nni_id",
-                "bytes_rx",
-                "bytes_tx",
-                "packets_rx",
-                "packets_tx",
-            ],
+        items = await self._client.get_enterprise_nni_metrics(request)
+        return nni_totals_frame(
+            items,
+            metrics,
+            enterprise_id=self._enterprise_id,
+            interval=interval,
+            source=_source("get_nni_metrics", interval=interval, metrics=metrics),
+            names=await self._names("segments", when=bool(items)),
         )
 
+    @declared(NNI_SERIES)
     async def get_nni_series(
         self,
         interval: ApiInterval,
@@ -1097,12 +1177,9 @@ class FrameReader:
         metrics: list[NniMetric] | None = None,
         limit: int | None = None,
         sort: NniMetric | None = None,
-        nnis: list[NniIdentifier] | None = None,
+        nnis: list[NniRef] | None = None,
     ) -> Frame:
-        """The enterprise's NNI series, one row per gateway NNI and sample.
-
-        *sort* orders the NNIs and *nnis* limits the series to those NNIs.
-        """
+        """NNI counts over *interval*, one row per gateway, segment and sample."""
         request = GetEnterpriseNniSeries(
             enterprise_id=self._enterprise_or_missing,
             interval=interval,
@@ -1111,36 +1188,28 @@ class FrameReader:
             sort=sort or MISSING,
             nnis=nnis or MISSING,
         )
-        result = await self._client.get_enterprise_nni_series(request)
-
-        rows: list[dict[str, Any]] = []
-        for item in result:
-            gw_name = get_field(item, "gateway_name")
-            nni_id = get_field(item, "nni_id")
-            series = get_field(item, "series")
-            if not series:
-                continue
-            for point in series:
-                row: dict[str, Any] = {
-                    "gateway_name": gw_name,
-                    "nni_id": nni_id,
-                }
-                if isinstance(point, dict):
-                    row.update(point)
-                rows.append(row)
-
-        if rows:
-            all_cols: dict[str, None] = {}
-            for r in rows:
-                for k in r:
-                    all_cols[k] = None
-            return Frame(columns=list(all_cols), rows=rows)
-        return Frame(columns=["gateway_name", "nni_id"], rows=[])
+        items = await self._client.get_enterprise_nni_series(request)
+        return nni_series_frame(
+            items,
+            metrics,
+            enterprise_id=self._enterprise_id,
+            interval=interval,
+            source=_source(
+                "get_nni_series",
+                interval=interval,
+                metrics=metrics,
+                limit=limit,
+                sort=sort,
+                nnis=nnis,
+            ),
+            names=await self._names("segments", when=bool(items)),
+        )
 
     # -----------------------------------------------------------------------
     # Group 14: Event Collection
     # -----------------------------------------------------------------------
 
+    @declared(COLLECT_EVENTS)
     async def collect_events(
         self,
         interval: ApiInterval,
@@ -1154,11 +1223,12 @@ class FrameReader:
         What the VCO cannot filter or sort pyvelo does here, within the read's scan
         budget. A read cut by *max_items* or the scan budget adds a warning.
         """
-        source = Source(
-            method="collect_events",
-            params=source_params(
-                interval=interval, filters=filters, sort=sort, max_items=max_items
-            ),
+        source = _source(
+            "collect_events",
+            interval=interval,
+            filters=filters,
+            sort=sort,
+            max_items=max_items,
         )
         request = GetEnterpriseEvents(
             enterprise_id=self._enterprise_or_missing,
@@ -1172,29 +1242,72 @@ class FrameReader:
             interval=interval,
             source=source,
             warnings=cut_warnings(collected, max_items),
-            filters=_applied_filter(paged.filter_report, collected),
+            filters=applied_filter(paged.filter_report, collected),
+        )
+
+    @declared(COLLECT_FIREWALL_LOGS)
+    async def collect_firewall_logs(
+        self,
+        interval: ApiInterval,
+        *,
+        filters: Filter | None = None,
+        max_items: int = 10_000,
+    ) -> Frame:
+        """Up to *max_items* firewall log entries over *interval*, newest first."""
+        source = _source(
+            "collect_firewall_logs",
+            interval=interval,
+            filters=filters,
+            max_items=max_items,
+        )
+        request = GetFirewallLogs(
+            enterprise_id=self._enterprise_or_missing, interval=interval
+        )
+        paged = self._client.get_firewall_logs(request, filters=filters)
+        collected = await paged.collect(max_items)
+        report = paged.filter_report
+        warnings = cut_warnings(collected, max_items)
+        cut = collected.reason in ("max_items", "scan_budget")
+        if cut and reply_form(report) == "row":
+            warnings.append(OLDEST_KEPT)
+        bare = None if report is None else report_or_none(report._replace(notes=()))
+        return firewall_log_frame(
+            collected.items,
+            interval=interval,
+            filters=applied_filter(bare, collected),
+            report=report,
+            warnings=warnings,
+            source=source,
+            enterprise_id=self._enterprise_id,
         )
 
     # -----------------------------------------------------------------------
     # Group 15: Edge Collection
     # -----------------------------------------------------------------------
 
+    @declared(COLLECT_EDGES)
     async def collect_edges(
         self,
         *,
         filters: Filter | None = None,
         sort: Sort | None = None,
         max_items: int = 10_000,
+        with_profile: bool = False,
     ) -> Frame:
         """One row per edge; one VCO call per page of edges.
 
         Never-activated edges are skipped unless *filters* names ``edge_state``.
         What the VCO cannot filter or sort pyvelo does here, within the read's scan
         budget; a sort pyvelo applies raises ``VcoScanBudgetError`` on a budget stop.
+        *with_profile* adds ``profile_id`` and ``profile_name``, read with one more
+        call per 200 edges; an edge the VCO gives no profile has nulls and a warning.
         """
-        source = Source(
-            method="collect_edges",
-            params=source_params(filters=filters, sort=sort, max_items=max_items),
+        source = _source(
+            "collect_edges",
+            filters=filters,
+            sort=sort,
+            max_items=max_items,
+            with_profile=with_profile,
         )
         request = GetEnterpriseEdges(
             enterprise_id=self._enterprise_or_missing,
@@ -1204,15 +1317,26 @@ class FrameReader:
         as_of = snapshot_time()
         paged = self._client.get_enterprise_edges(request, filters=filters, sort=sort)
         collected = await paged.collect(max_items)
+        profiles: dict[int, ProfileIdentity] = {}
+        if with_profile:
+            edge_ids = [
+                i for e in collected.items if (i := value_or(e.id_, None)) is not None
+            ]
+            profiles = await read_edge_profiles(
+                self._client, self._enterprise_id, edge_ids
+            )
         return edges_frame(
             collected.items,
             reader_enterprise_id=self._enterprise_id,
             as_of=as_of,
             source=source,
             warnings=cut_warnings(collected, max_items),
-            filters=_applied_filter(paged.filter_report, collected),
+            filters=applied_filter(paged.filter_report, collected),
+            with_profile=with_profile,
+            profiles=profiles,
         )
 
+    @declared(COLLECT_LINKS)
     async def collect_links(
         self,
         *,
@@ -1224,9 +1348,8 @@ class FrameReader:
 
         The filters and sorts are those of ``collect_edges``, plus the link fields.
         """
-        source = Source(
-            method="collect_links",
-            params=source_params(filters=filters, sort=sort, max_items=max_items),
+        source = _source(
+            "collect_links", filters=filters, sort=sort, max_items=max_items
         )
         request = GetEnterpriseEdges(
             enterprise_id=self._enterprise_or_missing,
@@ -1244,7 +1367,7 @@ class FrameReader:
             as_of=as_of,
             source=source,
             warnings=read.warnings,
-            filters=_applied_filter(links.filter_report, read.collected),
+            filters=applied_filter(links.filter_report, read.collected),
         )
 
     # -----------------------------------------------------------------------
@@ -1332,6 +1455,7 @@ class FrameReader:
         )
         return ctx, ids
 
+    @declared(LINK_INSIGHTS_OVERVIEW)
     async def get_link_insights_overview(
         self, interval: ApiInterval, *, filters: Filter | None = None
     ) -> Frame:
@@ -1342,9 +1466,8 @@ class FrameReader:
         pyvelo IDs.
         """
         window = _insights_interval(interval)
-        source = Source(
-            method="get_link_insights_overview",
-            params=source_params(interval=interval, filters=filters),
+        source = _source(
+            "get_link_insights_overview", interval=interval, filters=filters
         )
         request = GetLinkInsightsOverview(
             enterprise_id=self._enterprise_or_missing,
@@ -1355,7 +1478,7 @@ class FrameReader:
         read = await self._client.get_link_insights_overview(
             request, filters=filters, ids=lookup
         )
-        ctx = dataclasses.replace(ctx, filters=_applied_filter(read.filter_report))
+        ctx = dataclasses.replace(ctx, filters=applied_filter(read.filter_report))
         return overview_frame(read.result, ctx)
 
     async def _degradation_rows(  # noqa: PLR0913 (the summary request)
@@ -1380,12 +1503,12 @@ class FrameReader:
             source,
             filters,
             GetLinkDegradationSummary.filterable,
-            resolve=view_by is not DegradationViewBy.ISP,
+            resolve=resolves_ids(view_by),
         )
         read = await self._client.get_link_degradation_summary(
             request, filters=filters, ids=lookup
         )
-        ctx = dataclasses.replace(ctx, filters=_applied_filter(read.filter_report))
+        ctx = dataclasses.replace(ctx, filters=applied_filter(read.filter_report))
         rows = degradation_summary_rows(read.result, view_by, _stages(with_), ctx)
         return rows, ctx
 
@@ -1409,14 +1532,15 @@ class FrameReader:
             source,
             filters,
             GetLinkFlapSummary.filterable,
-            resolve=view_by is not DegradationViewBy.ISP,
+            resolve=resolves_ids(view_by),
         )
         read = await self._client.get_link_flap_summary(
             request, filters=filters, ids=lookup
         )
-        ctx = dataclasses.replace(ctx, filters=_applied_filter(read.filter_report))
+        ctx = dataclasses.replace(ctx, filters=applied_filter(read.filter_report))
         return flap_summary_rows(read.result, view_by, ctx), ctx
 
+    @declared(LINK_DEGRADATION_SUMMARY)
     async def get_link_degradation_summary(
         self,
         interval: ApiInterval,
@@ -1436,21 +1560,20 @@ class FrameReader:
         """
         view_by = DegradationViewBy(view_by)
         window = _insights_interval(interval)
-        source = Source(
-            method="get_link_degradation_summary",
-            params=source_params(
-                interval=interval,
-                view_by=view_by,
-                limit=limit,
-                with_=with_,
-                filters=filters,
-            ),
+        source = _source(
+            "get_link_degradation_summary",
+            interval=interval,
+            view_by=view_by,
+            limit=limit,
+            with_=with_,
+            filters=filters,
         )
         rows, ctx = await self._degradation_rows(
             window, view_by, limit=limit, with_=with_, filters=filters, source=source
         )
-        return summary_frame(rows, view_by, ctx)
+        return summary_frame(rows, ctx)
 
+    @declared(LINK_FLAP_SUMMARY)
     async def get_link_flap_summary(
         self,
         interval: ApiInterval,
@@ -1467,16 +1590,17 @@ class FrameReader:
         """
         view_by = DegradationViewBy(view_by)
         window = _insights_interval(interval)
-        source = Source(
-            method="get_link_flap_summary",
-            params=source_params(
-                interval=interval, view_by=view_by, limit=limit, filters=filters
-            ),
+        source = _source(
+            "get_link_flap_summary",
+            interval=interval,
+            view_by=view_by,
+            limit=limit,
+            filters=filters,
         )
         rows, ctx = await self._flap_rows(
             window, view_by, limit=limit, filters=filters, source=source
         )
-        return summary_frame(rows, view_by, ctx)
+        return summary_frame(rows, ctx)
 
     async def _series(  # noqa: PLR0913 (the request, the reader and the grid)
         self,
@@ -1499,7 +1623,7 @@ class FrameReader:
         found: list[tuple[Bucket, SummaryRows]] = []
         if keys:
             values: list[Scalar] = [*keys]
-            condition = FieldRef(VIEW_KEY[view_by]).in_(values)
+            condition = FieldRef(VIEWS[view_by].key_column).in_(values)
             narrowed = condition if filters is None else filters & condition
             gate = asyncio.Semaphore(SERIES_IN_FLIGHT)
 
@@ -1525,6 +1649,7 @@ class FrameReader:
             ctx=ctx,
         )
 
+    @declared(LINK_DEGRADATION_SERIES)
     async def get_link_degradation_series(  # noqa: PLR0913 (the series request)
         self,
         interval: ApiInterval,
@@ -1548,17 +1673,15 @@ class FrameReader:
         whole read.
         """
         view_by = DegradationViewBy(view_by)
-        source = Source(
-            method="get_link_degradation_series",
-            params=source_params(
-                interval=interval,
-                view_by=view_by,
-                bucket=bucket,
-                limit=limit,
-                with_=with_,
-                filters=filters,
-                tz=tz,
-            ),
+        source = _source(
+            "get_link_degradation_series",
+            interval=interval,
+            view_by=view_by,
+            bucket=bucket,
+            limit=limit,
+            with_=with_,
+            filters=filters,
+            tz=tz,
         )
 
         async def read(
@@ -1589,6 +1712,7 @@ class FrameReader:
             zero_columns=zero,
         )
 
+    @declared(LINK_FLAP_SERIES)
     async def get_link_flap_series(  # noqa: PLR0913 (the series request)
         self,
         interval: ApiInterval,
@@ -1610,16 +1734,14 @@ class FrameReader:
         (``bucket_end``). Any failed call fails the whole read.
         """
         view_by = DegradationViewBy(view_by)
-        source = Source(
-            method="get_link_flap_series",
-            params=source_params(
-                interval=interval,
-                view_by=view_by,
-                bucket=bucket,
-                limit=limit,
-                filters=filters,
-                tz=tz,
-            ),
+        source = _source(
+            "get_link_flap_series",
+            interval=interval,
+            view_by=view_by,
+            bucket=bucket,
+            limit=limit,
+            filters=filters,
+            tz=tz,
         )
 
         async def read(
@@ -1642,6 +1764,7 @@ class FrameReader:
             zero_columns=frozenset({"total_flaps"}),
         )
 
+    @declared(COLLECT_LINK_DEGRADATION_DETAILS)
     async def collect_link_degradation_details(
         self,
         interval: ApiInterval,
@@ -1659,31 +1782,35 @@ class FrameReader:
         which raises ``VcoScanBudgetError`` instead of returning a partial order.
         """
         window = _insights_interval(interval)
-        source = Source(
-            method="collect_link_degradation_details",
-            params=source_params(
-                interval=interval,
-                filters=filters,
-                sort=sort,
-                quick_search=quick_search,
-                max_items=max_items,
-            ),
+        source = _source(
+            "collect_link_degradation_details",
+            interval=interval,
+            filters=filters,
+            sort=sort,
+            quick_search=quick_search,
+            max_items=max_items,
         )
         request = GetLinkDegradationDetails(
             enterprise_id=self._enterprise_or_missing,
             interval=window,
-            quick_search=MISSING if quick_search is None else quick_search,
         )
         ctx, lookup = await self._insights(
             window, source, filters, GetLinkDegradationDetails.filterable, resolve=True
         )
         paged = self._client.get_link_degradation_details(
-            request, filters=filters, ids=lookup, sort=sort
+            request, filters=filters, ids=lookup, sort=sort, quick_search=quick_search
         )
         collected = await paged.collect(max_items)
         ctx = dataclasses.replace(
-            ctx, filters=_applied_filter(paged.filter_report, collected)
+            ctx, filters=applied_filter(paged.filter_report, collected)
         )
         return details_frame(
             collected.items, ctx, warnings=cut_warnings(collected, max_items)
         )
+
+
+READS: Final[Mapping[str, AnyReadDecl]] = {
+    name: decl
+    for name, member in inspect.getmembers(FrameReader, inspect.isfunction)
+    if (decl := declaration_of(member)) is not None
+}

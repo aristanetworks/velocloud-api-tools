@@ -10,7 +10,8 @@ Terms used by every frame:
 - kind: series (a row per entity and time bucket, ``ts`` the bucket start),
   totals (a row per entity over the whole interval), events (a row per event,
   ``ts`` its time), snapshot (a row per entity's current state, read at
-  ``as_of``).
+  ``as_of``), firewall_log (a row per firewall log entry, ``ts`` its time,
+  newest first).
 
 Column roles:
 
@@ -18,7 +19,7 @@ Column roles:
 - label: another name for an entity (``edge_name``, ``edge_logical_id``).
 - time: the timestamp that places a row in time (``ts``).
 - dimension: a value the VCO breaks an entity's rows down by, not an entity
-  itself (``traffic_type``); part of the grain.
+  itself (``traffic_type``); part of the grain of a series or totals frame.
 - measure: a number measured or counted (``bytes_rx``, ``latency_ms``).
 - attribute: any other property of the entity (``model_number``,
   ``last_contact``); never rolled up.
@@ -43,7 +44,7 @@ Presentation:
   to read the values.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any, Final, Literal, Self
 
@@ -59,14 +60,35 @@ from pydantic import (
 from pydantic_core import to_jsonable_python
 
 from pyvelo.client.paged import TruncationReason
+from pyvelo.client.schemas.search import ReplyForm
 from pyvelo.core.filters import Filter, SortKey
+from pyvelo.core.identity import (
+    ApplicationIdentity,
+    EdgeIdentity,
+    EnterpriseIdentity,
+    GatewayIdentity,
+    LinkIdentity,
+    ProfileIdentity,
+    SegmentIdentity,
+)
 
 FRAME_FORMAT: Final = "pyvelo.frame/1"
 
-type Kind = Literal["series", "totals", "events", "snapshot"]
+type Kind = Literal["series", "totals", "events", "snapshot", "firewall_log"]
 type Role = Literal["id", "label", "time", "dimension", "measure", "attribute"]
 type Unit = Literal[
-    "ms", "s", "min", "pct", "bytes", "bps", "kbps", "packets", "count", "score", "dbm"
+    "ms",
+    "s",
+    "min",
+    "pct",
+    "bytes",
+    "bps",
+    "kbps",
+    "packets",
+    "count",
+    "score",
+    "dbm",
+    "celsius",
 ]
 type Stat = Literal["sum", "mean", "max", "min", "p95", "count", "last"]
 type Agg = Literal["sum", "mean", "max", "min", "last", "none"]
@@ -74,8 +96,101 @@ type Direction = Literal["rx", "tx"]
 type Stage = Literal["before", "after"]
 type Severity = Literal["fair", "critical", "total"]
 type VantageEntity = Literal["edge", "gateway", "enterprise"]
+type FrameEntity = Literal[
+    "enterprise",
+    "edge",
+    "gateway",
+    "link",
+    "interface",
+    "path",
+    "peer",
+    "nsd_tunnel",
+    "segment",
+    "nni",
+    "app",
+    "isp",
+    "app_category",
+    "source_ip",
+    "dest_ip",
+    "dest_fqdn",
+    "dest_domain",
+    "dest_port",
+    "event",
+    "profile",
+    "site",
+    "nsd",
+    "firewall_idps",
+    "firewall_url_category",
+    "firewall_malicious_ip",
+    "firewall_url_reputation",
+    "firewall_log_entry",
+    "group",
+]
 
-_NO_SUM_UNITS: Final = frozenset({"ms", "pct", "bps", "kbps", "score", "dbm"})
+ENTITY_KEYS: Final[Mapping[FrameEntity, tuple[str, ...]]] = {
+    "enterprise": ("enterprise_id",),
+    "edge": ("enterprise_id", "edge_id"),
+    "gateway": ("gateway_id",),
+    "link": ("enterprise_id", "edge_id", "link_id"),
+    "interface": ("enterprise_id", "edge_id", "interface_name"),
+    "path": (
+        "enterprise_id",
+        "edge_id",
+        "peer_logical_id",
+        "src_link_logical_id",
+        "dst_link_logical_id",
+    ),
+    "peer": ("enterprise_id", "edge_id", "peer_logical_id"),
+    "nsd_tunnel": ("enterprise_id", "nsd_logical_id", "nsd_public_ip"),
+    "segment": ("enterprise_id", "segment_id"),
+    "nni": ("enterprise_id", "gateway_logical_id", "segment_logical_id"),
+    "app": ("enterprise_id", "edge_id", "app_id"),
+    "isp": ("enterprise_id", "isp"),
+    "app_category": ("enterprise_id", "app_category_id"),
+    "source_ip": ("enterprise_id", "source_ip"),
+    "dest_ip": ("enterprise_id", "dest_ip"),
+    "dest_fqdn": ("enterprise_id", "dest_fqdn"),
+    "dest_domain": ("enterprise_id", "dest_domain"),
+    "dest_port": ("enterprise_id", "dest_port"),
+    "event": ("event_logical_id",),
+    "profile": ("enterprise_id", "profile_id"),
+    "site": ("enterprise_id", "site_id"),
+    "nsd": ("enterprise_id", "nsd_logical_id"),
+    "firewall_idps": ("name", "edge_logical_id"),
+    "firewall_url_category": ("name", "edge_logical_id"),
+    "firewall_malicious_ip": ("name", "edge_logical_id"),
+    "firewall_url_reputation": ("name", "edge_logical_id"),
+    "firewall_log_entry": (),
+    "group": (),
+}
+
+PEER_KINDS: Final[Mapping[FrameEntity, tuple[FrameEntity, ...]]] = {
+    "peer": ("edge", "gateway")
+}
+
+type _FramedIdentity = (
+    EdgeIdentity
+    | LinkIdentity
+    | GatewayIdentity
+    | ProfileIdentity
+    | SegmentIdentity
+    | EnterpriseIdentity
+    | ApplicationIdentity
+)
+
+IDENTITY_ENTITY: Final[Mapping[type[_FramedIdentity], FrameEntity]] = {
+    EdgeIdentity: "edge",
+    LinkIdentity: "link",
+    GatewayIdentity: "gateway",
+    ProfileIdentity: "profile",
+    SegmentIdentity: "segment",
+    EnterpriseIdentity: "enterprise",
+    ApplicationIdentity: "app",
+}
+
+_NO_SUM_UNITS: Final = frozenset(
+    {"ms", "pct", "bps", "kbps", "score", "dbm", "celsius"}
+)
 PRUNED: Final = "pruned"
 IRREGULAR: Final = "irregular"
 INTERVAL_AS_REQUESTED: Final = "interval as requested"
@@ -126,6 +241,8 @@ class ColumnMeta(BaseModel, frozen=True, use_attribute_docstrings=True):
     """Which value of the metric this column holds."""
     defined_at: list[str] | None = None
     """Coarser grain the value belongs to; the frame repeats it on finer rows."""
+    refers_to: FrameEntity | None = None
+    """The entity an id or label column names; null when it names none."""
     description: str | None = None
     """One-line meaning of the column."""
     display: Display | None = None
@@ -170,6 +287,15 @@ class Source(BaseModel, frozen=True, use_attribute_docstrings=True):
     """Its arguments as given, JSON-able, enough to re-run the call."""
 
 
+class AppliedSearch(BaseModel, frozen=True, use_attribute_docstrings=True):
+    """A quick search a frame's read applied."""
+
+    text: str
+    """The search text as the caller gave it."""
+    fields: list[str]
+    """Request fields the VCO searched."""
+
+
 class AppliedFilter(BaseModel, frozen=True, use_attribute_docstrings=True):
     """Where a frame's filter and sort were applied, and how far the read got."""
 
@@ -182,13 +308,15 @@ class AppliedFilter(BaseModel, frozen=True, use_attribute_docstrings=True):
     matched: int | None = None
     """Rows kept, on a paged read."""
     truncated_reason: TruncationReason | None = None
-    """Why a paged read stopped before its last row; null when it read them all."""
+    """Why a paged read did not return every row; null when it did."""
     sort_sent: list[SortKey] = []
     """Sort keys the VCO applied, in order."""
     sort_local: list[SortKey] = []
     """Sort keys pyvelo applied after the VCO's, in order."""
     widened: list[Filter] = []
     """Conditions sent beside the filter to lift rows the VCO drops when filtered."""
+    quick_search: AppliedSearch | None = None
+    """The quick search sent beside the filter; null when the read had none."""
 
     @model_serializer(mode="wrap")
     def _drop_unread(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
@@ -198,6 +326,8 @@ class AppliedFilter(BaseModel, frozen=True, use_attribute_docstrings=True):
                 _ = dumped.pop(name, None)
         if not self.widened:
             _ = dumped.pop("widened", None)
+        if self.quick_search is None:
+            _ = dumped.pop("quick_search", None)
         return dumped
 
 
@@ -207,8 +337,8 @@ class FrameMeta(BaseModel, frozen=True, use_attribute_docstrings=True):
     format: Literal["pyvelo.frame/1"] = FRAME_FORMAT
     """Metadata format version."""
     kind: Kind
-    """Row per bucket (series), interval (totals), event (events) or now (snapshot)."""
-    entity: str
+    """Series, totals, events, firewall_log or snapshot; see the module legend."""
+    entity: FrameEntity
     """What one row describes, apart from time."""
     grain: list[str]
     """Columns that together are unique per row."""
@@ -230,6 +360,8 @@ class FrameMeta(BaseModel, frozen=True, use_attribute_docstrings=True):
     """Caveats about the rows, such as truncation or unresolved IDs."""
     others: dict[str, JsonValue] | None = None
     """The VCO's aggregate others row, kept out of the rows."""
+    reply_form: ReplyForm | None = None
+    """Which search reply form served a firewall log's rows; null on other frames."""
     filters: AppliedFilter | None = None
     """Where the caller's filter and sort were applied; null when neither was given."""
     columns: list[ColumnMeta]
@@ -262,6 +394,8 @@ class FrameMeta(BaseModel, frozen=True, use_attribute_docstrings=True):
         return self
 
     def _check_kind(self, names: list[str]) -> None:
+        if self.reply_form is not None and self.kind != "firewall_log":
+            raise ValueError("a reply form belongs to a firewall_log frame")
         has_ts = "ts" in names
         has_interval = self.interval_start is not None and self.interval_end is not None
         match self.kind:
@@ -285,6 +419,15 @@ class FrameMeta(BaseModel, frozen=True, use_attribute_docstrings=True):
                 ok = (
                     self.grain in (["event_logical_id"], [])
                     and has_ts
+                    and has_interval
+                    and self.bucket_s is None
+                    and self.as_of is None
+                )
+            case "firewall_log":
+                ok = (
+                    has_ts
+                    and self.column("ts").role == "time"
+                    and self.grain == []
                     and has_interval
                     and self.bucket_s is None
                     and self.as_of is None

@@ -11,9 +11,9 @@ from pyvelo.frames._time import IRREGULAR
 from pyvelo.frames.frame import Frame
 from pyvelo.frames.meta import FrameMeta, Vantage
 from pyvelo.frames.reader import FrameReader
+from pyvelo.testing import MockVcoClientFactory
 
 from ._replay import Replay, recording, recording_document
-from ._type_support import MockVcoClientFactory
 
 FOLDER = "flows_events"
 QOE = "linkQualityEvent/getLinkQualityEvents"

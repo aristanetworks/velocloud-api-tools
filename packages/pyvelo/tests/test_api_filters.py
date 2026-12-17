@@ -1,231 +1,134 @@
-"""Tests for edge filter auto-wrapping and typed validation on GetEnterpriseEdgeList.
+import importlib
+import pkgutil
+from typing import TYPE_CHECKING, Any
 
-The VCO /portal/ backend rejects bare single-filter payloads with
-``filters.and is not iterable`` — it requires a top-level and/or group.
-EdgeGroupFilters auto-wraps bare filters via a BeforeValidator so callers
-can stay concise without leaking the backend's wire requirement.
-"""
-
-from pydantic import MISSING
-from pyvelo.client.schemas.edge_filters import (
-    EdgeActivationStateFilter,
-    EdgeFiltersAnd,
-    EdgeFiltersOr,
-    EdgeHaStateFilter,
-    EdgeStateFilter,
-    EdgeStringValueFilter,
-)
-from pyvelo.client.schemas.enterprise import (
-    GetEnterpriseEdgeList,
-    GetEnterpriseEdges,
+import pytest
+from pydantic import BaseModel
+from pyvelo.client import schemas
+from pyvelo.client.schemas.enterprise import GetEnterpriseEdgeList, GetEnterpriseEdges
+from pyvelo.client.schemas.event import (
+    GetEnterpriseEvents,
+    GetOperatorEventsList,
+    GetProxyEventsList,
 )
 from pyvelo.client.schemas.metrics import GetEdgeFlowVisibilityMetrics
+from pyvelo.client.schemas.monitoring import GetLinkDegradationDetails
+from pyvelo.client.schemas.software_update import (
+    GetFirmwareUpdatesList,
+    GetSoftwareUpdatesList,
+)
 
-from ._type_support import require_present
-
-
-class TestEdgeGroupFiltersBareWrap:
-    def test_bare_dict_is_wrapped_into_and(self) -> None:
-        req = GetEnterpriseEdgeList.model_validate(
-            {"filters": {"field": "edgeState", "operator": "is", "value": "CONNECTED"}}
-        )
-        assert isinstance(req.filters, EdgeFiltersAnd)
-        assert len(req.filters.and_) == 1
-        assert isinstance(req.filters.and_[0], EdgeStateFilter)
-        assert req.filters.and_[0].field == "edgeState"
-        assert req.filters.and_[0].operator == "is"
-        assert req.filters.and_[0].value == "CONNECTED"
-
-    def test_bare_dict_with_field_alias_is_wrapped(self) -> None:
-        req = GetEnterpriseEdgeList.model_validate(
-            {"filters": {"fieldName": "edgeState", "op": "is", "value": "CONNECTED"}}
-        )
-        assert isinstance(req.filters, EdgeFiltersAnd)
-        assert isinstance(req.filters.and_[0], EdgeStateFilter)
-        assert req.filters.and_[0].field == "edgeState"
-
-    def test_bare_filter_instance_is_wrapped(self) -> None:
-        req = GetEnterpriseEdgeList.model_validate(
-            {
-                "filters": EdgeStateFilter.model_validate(
-                    {"field": "edgeState", "operator": "is", "value": "CONNECTED"}
-                )
-            }
-        )
-        assert isinstance(req.filters, EdgeFiltersAnd)
-        assert isinstance(req.filters.and_[0], EdgeStateFilter)
-        assert req.filters.and_[0].field == "edgeState"
-
-    def test_and_group_passes_through(self) -> None:
-        req = GetEnterpriseEdgeList.model_validate(
-            {
-                "filters": {
-                    "and": [
-                        {"field": "edgeState", "operator": "is", "value": "CONNECTED"}
-                    ]
-                }
-            }
-        )
-        assert isinstance(req.filters, EdgeFiltersAnd)
-        assert isinstance(req.filters.and_[0], EdgeStateFilter)
-        assert req.filters.and_[0].field == "edgeState"
-
-    def test_or_group_passes_through(self) -> None:
-        req = GetEnterpriseEdgeList.model_validate(
-            {
-                "filters": {
-                    "or": [
-                        {"field": "edgeState", "operator": "is", "value": "CONNECTED"},
-                        {"field": "edgeState", "operator": "is", "value": "DEGRADED"},
-                    ]
-                }
-            }
-        )
-        assert isinstance(req.filters, EdgeFiltersOr)
-        assert len(req.filters.or_) == 2
-
-    def test_missing_filters_stays_missing(self) -> None:
-        req = GetEnterpriseEdgeList.model_validate({})
-        assert req.filters is MISSING
-
-    def test_wrapped_serializes_with_and_key(self) -> None:
-        req = GetEnterpriseEdgeList.model_validate(
-            {"filters": {"field": "edgeState", "operator": "is", "value": "CONNECTED"}}
-        )
-        dumped = req.model_dump(by_alias=True, exclude_unset=False)
-        assert "and" in dumped["filters"]
-        assert dumped["filters"]["and"][0]["field"] == "edgeState"
+if TYPE_CHECKING:
+    from pyvelo.client.filters.spec import FilterSpec
 
 
-class TestEdgeFilterFieldDiscrimination:
-    def test_activation_state_filter(self) -> None:
-        req = GetEnterpriseEdgeList.model_validate(
-            {
-                "filters": {
-                    "and": [
-                        {
-                            "field": "activationState",
-                            "operator": "in",
-                            "value": ["ACTIVATED", "PENDING"],
-                        }
-                    ]
-                }
-            }
-        )
-        filters = require_present(req.filters)
-        assert isinstance(filters, EdgeFiltersAnd)
-        f = filters.and_[0]
-        assert isinstance(f, EdgeActivationStateFilter)
-        assert f.field == "activationState"
+def _quick_search_request_types() -> list[type[BaseModel]]:
+    found: dict[type[BaseModel], None] = {}
+    for module_info in pkgutil.iter_modules(schemas.__path__, f"{schemas.__name__}."):
+        module = importlib.import_module(module_info.name)
+        for value in vars(module).values():
+            if not (isinstance(value, type) and issubclass(value, BaseModel)):
+                continue
+            spec: FilterSpec[Any] | None = getattr(value, "filterable", None)
+            if spec is not None and spec.quick_search is not None:
+                found[value] = None
+    return list(found)
 
-    def test_string_field_filter(self) -> None:
-        req = GetEnterpriseEdgeList.model_validate(
-            {
-                "filters": {
-                    "and": [
-                        {
-                            "field": "name",
-                            "operator": "contains",
-                            "value": "branch",
-                        }
-                    ]
-                }
-            }
-        )
-        filters = require_present(req.filters)
-        assert isinstance(filters, EdgeFiltersAnd)
-        f = filters.and_[0]
-        assert isinstance(f, EdgeStringValueFilter)
-        assert f.field == "name"
-        assert f.operator == "contains"
 
-    def test_ha_state_filter(self) -> None:
-        req = GetEnterpriseEdgeList.model_validate(
-            {
-                "filters": {
-                    "and": [
-                        {
-                            "field": "haState",
-                            "operator": "is",
-                            "value": "FAILED",
-                        }
-                    ]
-                }
-            }
-        )
-        filters = require_present(req.filters)
-        assert isinstance(filters, EdgeFiltersAnd)
-        f = filters.and_[0]
-        assert isinstance(f, EdgeHaStateFilter)
-        assert f.field == "haState"
-        assert f.value == "FAILED"
+QUICK_SEARCH_REQUESTS = _quick_search_request_types()
 
-    def test_ha_state_filter_in_operator(self) -> None:
-        req = GetEnterpriseEdgeList.model_validate(
-            {
-                "filters": {
-                    "and": [
-                        {
-                            "field": "haState",
-                            "operator": "in",
-                            "value": ["READY", "FAILED"],
-                        }
-                    ]
-                }
-            }
-        )
-        filters = require_present(req.filters)
-        assert isinstance(filters, EdgeFiltersAnd)
-        f = filters.and_[0]
-        assert isinstance(f, EdgeHaStateFilter)
-        assert f.operator == "in"
-        assert f.value == ["READY", "FAILED"]
 
-    def test_ha_state_filter_on_edge_list(self) -> None:
-        """Reproduce the exact input from the reported bug."""
-        req = GetEnterpriseEdgeList.model_validate(
-            {
-                "limit": 20,
-                "enterpriseId": 2653,
-                "filters": {
-                    "and_": [
-                        {
-                            "value": "FAILED",
-                            "operator": "is",
-                            "field": "haState",
-                        }
-                    ]
-                },
-            }
-        )
-        assert isinstance(req.filters, EdgeFiltersAnd)
-        filters = require_present(req.filters)
-        assert isinstance(filters, EdgeFiltersAnd)
-        f = filters.and_[0]
-        assert isinstance(f, EdgeHaStateFilter)
-        assert f.value == "FAILED"
+def test_quick_search_requests_are_found() -> None:
+    assert QUICK_SEARCH_REQUESTS
 
-    def test_mixed_fields_in_and_group(self) -> None:
-        req = GetEnterpriseEdgeList.model_validate(
-            {
-                "filters": {
-                    "and": [
-                        {"field": "edgeState", "operator": "is", "value": "CONNECTED"},
-                        {"field": "name", "operator": "startsWith", "value": "dc-"},
-                        {
-                            "field": "activationState",
-                            "operator": "is",
-                            "value": "ACTIVATED",
-                        },
-                    ]
-                }
-            }
-        )
-        filters = require_present(req.filters)
-        assert isinstance(filters, EdgeFiltersAnd)
-        assert isinstance(filters.and_[0], EdgeStateFilter)
-        assert isinstance(filters.and_[1], EdgeStringValueFilter)
-        assert isinstance(filters.and_[2], EdgeActivationStateFilter)
+
+@pytest.mark.parametrize("request_type", QUICK_SEARCH_REQUESTS)
+def test_quick_search_is_not_in_the_request_schema(
+    request_type: type[BaseModel],
+) -> None:
+    properties = request_type.model_json_schema(by_alias=True)["properties"]
+
+    assert "quickSearch" not in properties
+
+
+_UPDATE_FIELDS = (
+    "name",
+    "version",
+    "build_number",
+    "device_family",
+    "bastion_state",
+    "file_name",
+)
+_SEARCHED_FIELDS: dict[type[BaseModel], tuple[str, ...]] = {
+    GetEnterpriseEdges: (
+        "name",
+        "model_number",
+        "build_number",
+        "software_version",
+        "serial_number",
+        "logical_id",
+    ),
+    GetEnterpriseEdgeList: (
+        "edge_name",
+        "description",
+        "build_number",
+        "software_version",
+        "factory_software_version",
+        "factory_build_number",
+        "platform_firmware_version",
+        "platform_build_number",
+        "modem_firmware_version",
+        "modem_build_number",
+        "serial_number",
+        "ha_serial_number",
+        "custom_info",
+        "profile",
+        "operator_profile",
+        "analytics_mode",
+    ),
+    GetEnterpriseEvents: (
+        "event",
+        "severity",
+        "username",
+        "detail",
+        "segment_name",
+        "message",
+        "edge_name",
+    ),
+    GetOperatorEventsList: ("event", "gateway_name", "username", "severity", "message"),
+    GetProxyEventsList: (
+        "event",
+        "severity",
+        "enterprise_name",
+        "username",
+        "gateway_name",
+        "message",
+    ),
+    GetEdgeFlowVisibilityMetrics: ("source_ip", "dest_ip", "dest_fqdn", "dest_domain"),
+    GetLinkDegradationDetails: (
+        "link_name",
+        "edge_name",
+        "interface",
+        "link_ip_address",
+        "isp",
+        "wan_link_type",
+        "wan_link_mode",
+        "traffic_type",
+    ),
+    GetSoftwareUpdatesList: _UPDATE_FIELDS,
+    GetFirmwareUpdatesList: (*_UPDATE_FIELDS, "update_type"),
+}
+
+
+def test_every_searchable_read_is_in_the_table() -> None:
+    assert set(_SEARCHED_FIELDS) == set(QUICK_SEARCH_REQUESTS)
+
+
+@pytest.mark.parametrize("request_type", _SEARCHED_FIELDS)
+def test_each_read_searches_its_declared_fields(request_type: type[BaseModel]) -> None:
+    spec: FilterSpec[Any] = getattr(request_type, "filterable")  # noqa: B009
+    assert spec.quick_search is not None
+    assert spec.quick_search.fields == _SEARCHED_FIELDS[request_type]
 
 
 class TestPageSize:

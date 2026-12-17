@@ -1,4 +1,4 @@
-"""What ``enterprise/getEnterpriseEdges`` filters and sorts on.
+"""What enterprise/getEnterpriseEdges and getEnterpriseEdgeList filter and sort on.
 
 | rule | meaning |
 | --- | --- |
@@ -9,6 +9,10 @@
 | text ``==``, ``in``, ``contains`` | the VCO ignores case; pyvelo's text tests do too |
 | text ``==`` and ``in`` | the VCO reads no LIKE wildcards in them |
 | edge links | each edge field as ``edge.<path>`` of a link item, plus ``link_*`` |
+| edge list | ``getEnterpriseEdgeList``: only operators seen honored on a live VCO |
+| edge list ``ha_state`` | filtered and sorted by pyvelo, as on the edges read |
+| joined | ``profile``, ``operator_profile``, ``analytics_mode``: top level only |
+| joined sort | only ``analytics_mode`` sorts |
 """
 
 from dataclasses import replace
@@ -19,6 +23,7 @@ from pyvelo.client.enums.edge import (
     EdgeServiceState,
     EdgeState,
     HaState,
+    LinkEffectiveState,
     LinkMode,
     LinkNetworkType,
     LinkState,
@@ -33,10 +38,21 @@ from pyvelo.client.filters.spec import (
     server,
 )
 from pyvelo.client.filters.wire import SortItem
-from pyvelo.core.filters import EQUALITY_OPS, Condition, F, Filter, Op
+from pyvelo.core.filters import EQUALITY_OPS, NULL_OPS, Condition, F, Filter, Op
 
 _DATE_OPS: Final[frozenset[Op]] = frozenset(
     {">=", "<=", "between", "is_null", "is_not_null"}
+)
+_CONTAINS: Final[frozenset[Op]] = frozenset({"contains"})
+_IS_OR_CONTAINS: Final[frozenset[Op]] = frozenset({"==", "contains"})
+_IS_OR_NOT: Final[frozenset[Op]] = frozenset({"==", "!="})
+_NAME_OPS: Final[frozenset[Op]] = EQUALITY_OPS | frozenset[Op](
+    {"contains", "not_contains", "starts_with", "ends_with"}
+)
+_RANGE: Final[frozenset[Op]] = frozenset({"==", ">=", "<="})
+_RANGE_DATE: Final[frozenset[Op]] = _RANGE | frozenset[Op]({"between"})
+_JOINED_OPS: Final[frozenset[Op]] = frozenset(
+    {"==", "contains", "starts_with", "is_null"}
 )
 
 EDGE_FILTER_FIELDS: Final[tuple[Field, ...]] = (
@@ -107,18 +123,114 @@ EVERY_EDGE_STATE: Final[Filter] = (F.edge_state == EdgeState.NEVER_ACTIVATED.val
 )
 
 
+def _text(name: str, vco_name: str, ops: frozenset[Op] = _IS_OR_CONTAINS) -> Field:
+    return Field(name, Text, server(vco_name), ops=ops, sort="server")
+
+
+def _joined(name: str, vco_name: str, *, sort: bool = False) -> Field:
+    return Field(
+        name,
+        Text,
+        server(vco_name),
+        ops=_JOINED_OPS,
+        sort="server" if sort else None,
+        vco_only=True,
+        root_only=True,
+    )
+
+
+_EDGE: Final = {field.name: field for field in EDGE_FILTER_FIELDS}
+
+EDGE_LIST_FILTER_FIELDS: Final[tuple[Field, ...]] = (
+    replace(_EDGE["edge_name"], ops=_NAME_OPS),
+    Field(
+        "description",
+        Text,
+        server("description"),
+        ops=_IS_OR_CONTAINS | NULL_OPS,
+    ),
+    _text("build_number", "buildNumber"),
+    _text("software_version", "softwareVersion", _CONTAINS),
+    _text("factory_software_version", "factorySoftwareVersion", _CONTAINS),
+    _text("factory_build_number", "factoryBuildNumber"),
+    _text("platform_firmware_version", "platformFirmwareVersion"),
+    _text("platform_build_number", "platformBuildNumber"),
+    _text("modem_firmware_version", "modemFirmwareVersion"),
+    _text("modem_build_number", "modemBuildNumber"),
+    _text("serial_number", "serialNumber"),
+    _text("ha_serial_number", "haSerialNumber", _IS_OR_CONTAINS | NULL_OPS),
+    _text("custom_info", "customInfo", NULL_OPS),
+    _joined("profile", "profile"),
+    _joined("operator_profile", "operatorProfile"),
+    _joined("analytics_mode", "analyticsMode", sort=True),
+    replace(_EDGE["edge_id"], ops=_RANGE),
+    replace(_EDGE["created"], ops=_RANGE_DATE),
+    replace(_EDGE["software_updated"], ops=_RANGE_DATE | frozenset[Op]({"is_null"})),
+    replace(_EDGE["activation_state"], ops=_IS_OR_NOT),
+    replace(_EDGE["model_number"], ops=_IS_OR_NOT),
+    replace(_EDGE["edge_state"], ops=_IS_OR_NOT),
+    Field(
+        "link_status",
+        EnumOf(LinkEffectiveState),
+        server("linkStatus"),
+        ops=_IS_OR_NOT,
+        vco_only=True,
+    ),
+    Field(
+        "activation_time",
+        Date,
+        client("activation_time"),
+        sort="server",
+        sort_name="activationTime",
+    ),
+    _EDGE["ha_state"],
+    Field(
+        "edge_logical_id",
+        Text,
+        client("logical_id"),
+        ops=EQUALITY_OPS,
+        sort="server",
+        sort_name="logicalId",
+    ),
+)
+
+
+EdgeSortKey = Literal[
+    "id",
+    "name",
+    "edgeState",
+    "activationState",
+    "modelNumber",
+    "softwareVersion",
+    "buildNumber",
+    "serialNumber",
+    "created",
+    "softwareUpdated",
+]
+
+
 class EdgeSortItem(SortItem):
     """One ``sortBy`` key of ``enterprise/getEnterpriseEdges``."""
 
-    attribute: Literal[
-        "id",
-        "name",
-        "edgeState",
-        "activationState",
-        "modelNumber",
-        "softwareVersion",
-        "buildNumber",
-        "serialNumber",
-        "created",
-        "softwareUpdated",
-    ]
+    attribute: EdgeSortKey
+
+
+class EdgeListSortItem(SortItem):
+    """One ``sortBy`` key of ``enterprise/getEnterpriseEdgeList``."""
+
+    attribute: (
+        EdgeSortKey
+        | Literal[
+            "factorySoftwareVersion",
+            "factoryBuildNumber",
+            "platformFirmwareVersion",
+            "platformBuildNumber",
+            "modemFirmwareVersion",
+            "modemBuildNumber",
+            "haSerialNumber",
+            "customInfo",
+            "activationTime",
+            "logicalId",
+            "analyticsMode",
+        ]
+    )

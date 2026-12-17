@@ -12,8 +12,9 @@ from pyvelo.client.schemas.edge import (
     SetSecureDeviceSecretsOption,
     UpdateEdgeAttributes,
 )
+from pyvelo.testing import MockVcoClientFactory
 
-from ._type_support import MockVcoClientFactory, parse_json_object
+from ._type_support import parse_json_object
 
 SECRETS = "edge/setSecureDeviceSecretsOption"
 PROFILE = "edge/setEdgeEnterpriseConfiguration"

@@ -25,9 +25,10 @@ from pyvelo.client.schemas.monitoring import (
 )
 from pyvelo.core import PaginatedResult
 from pyvelo.core.filters import F
+from pyvelo.testing import MockVcoClientFactory
 
 from ._replay import Replay, missing_paths, recording, recording_names
-from ._type_support import JsonObject, MockVcoClientFactory, parse_json_object
+from ._type_support import JsonObject, parse_json_object
 
 _INTERVAL = {"start": "2026-08-01T00:00:00Z", "end": "2026-08-02T00:00:00Z"}
 _ISP_FILTER = {"field": "isp", "operator": "is", "value": "A"}

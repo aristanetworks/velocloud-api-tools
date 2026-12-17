@@ -12,7 +12,11 @@ import pytest
 from pydantic import MISSING, BaseModel, ValidationError
 from pyvelo.client import FilterError
 from pyvelo.client.filters import translate as translate_module
-from pyvelo.client.filters.report import FilterReport
+from pyvelo.client.filters.report import (
+    FilterReport,
+    QuickSearchReport,
+    report_or_none,
+)
 from pyvelo.client.filters.spec import (
     Date,
     EnumOf,
@@ -21,6 +25,7 @@ from pyvelo.client.filters.spec import (
     IdOf,
     Integer,
     Number,
+    QuickSearch,
     Text,
     Widen,
     client,
@@ -47,7 +52,7 @@ from pyvelo.client.schemas.enterprise import (
     GetEnterpriseEdges,
     GetEnterpriseEdgesItem,
 )
-from pyvelo.client.schemas.event import GetEnterpriseEvents
+from pyvelo.client.schemas.event import GetEnterpriseAlertsList, GetEnterpriseEvents
 from pyvelo.client.schemas.route_table_filter_spec import ROUTE_TABLE_WIRE
 from pyvelo.core.base import ApiFilterTree, PaginatedVcoModel, VcoModel
 from pyvelo.core.filters import EQUALITY_OPS, Condition, F, Filter, S, SortKey
@@ -1087,3 +1092,143 @@ def test_a_sort_given_as_one_key_is_refused_with_its_list_form() -> None:
 def test_a_sort_given_as_text_is_refused_with_the_list_form() -> None:
     with pytest.raises(FilterError, match=r"not the text 'score': give \[S\.<field>"):
         _ = split(None, _spec(), None, sort="score")  # pyright: ignore[reportArgumentType]  # text, not keys
+
+
+_QUICK_SPEC = dataclasses.replace(
+    GetEnterpriseEdges.filterable,
+    quick_search=QuickSearch(("name", "serial_number"), "escape"),
+)
+
+
+def test_quick_search_is_escaped_and_reported() -> None:
+    plan = split(None, _QUICK_SPEC, None, quick_search="50%_off\\x")
+    assert plan.quick_search == "50\\%\\_off\\\\x"
+    assert plan.report.quick_search == QuickSearchReport(
+        "50%_off\\x", ("name", "serial_number")
+    )
+    assert report_or_none(plan.report) is not None
+
+
+def test_quick_search_reaches_the_request() -> None:
+    plan = split(None, _QUICK_SPEC, None, quick_search="edge")
+    assert plan.request(GetEnterpriseEdges(enterprise_id=1)).quick_search == "edge"
+
+
+@pytest.mark.parametrize("text", ["", "   "])
+def test_blank_quick_search_is_refused(text: str) -> None:
+    with pytest.raises(FilterError, match="quick_search"):
+        _ = split(None, _QUICK_SPEC, None, quick_search=text)
+
+
+def test_quick_search_on_a_read_without_it_is_refused() -> None:
+    with pytest.raises(FilterError, match="no quick search"):
+        _ = split(None, GetEnterpriseAlertsList.filterable, None, quick_search="x")
+
+
+def test_native_literal_is_sent_as_given_and_capped() -> None:
+    spec = dataclasses.replace(
+        _QUICK_SPEC, quick_search=QuickSearch(("name",), "native", max_length=255)
+    )
+    assert split(None, spec, None, quick_search="a_b").quick_search == "a_b"
+    with pytest.raises(FilterError, match="255"):
+        _ = split(None, spec, None, quick_search="x" * 256)
+
+
+def test_a_request_that_sets_quick_search_is_refused() -> None:
+    plan = split(None, _QUICK_SPEC, None, quick_search="edge")
+    with pytest.raises(FilterError, match="quick_search"):
+        _ = plan.request(GetEnterpriseEdges(enterprise_id=1, quick_search="other"))
+
+
+def test_a_request_that_sets_quick_search_on_a_read_without_it_is_refused() -> None:
+    spec = dataclasses.replace(_QUICK_SPEC, quick_search=None)
+    plan = split(None, spec, None)
+    with pytest.raises(FilterError, match="no quick search"):
+        _ = plan.request(GetEnterpriseEdges(enterprise_id=1, quick_search="x"))
+
+
+def test_a_quick_search_that_is_not_text_is_refused() -> None:
+    with pytest.raises(FilterError, match="quick_search"):
+        _ = split(None, _QUICK_SPEC, None, quick_search=5)  # pyright: ignore[reportArgumentType]  # not text
+
+
+def test_quick_search_has_its_own_schema_and_leaves_the_filter_schema_alone() -> None:
+    spec = dataclasses.replace(
+        _QUICK_SPEC, quick_search=QuickSearch(("name", "serial_number"), "native", 255)
+    )
+    assert GetEnterpriseAlertsList.filterable.quick_search_schema() is None
+    assert spec.quick_search_schema() == {
+        "type": "string",
+        "minLength": 1,
+        "description": "Text to find in name, serial_number",
+        "maxLength": 255,
+    }
+    assert spec.json_schema() == GetEnterpriseEdges.filterable.json_schema()
+
+
+def test_escaped_quick_search_is_capped_as_sent() -> None:
+    spec = dataclasses.replace(
+        _QUICK_SPEC, quick_search=QuickSearch(("name",), "escape", max_length=5)
+    )
+    assert split(None, spec, None, quick_search="abc").quick_search == "abc"
+    with pytest.raises(FilterError, match="as sent"):
+        _ = split(None, spec, None, quick_search="abc__")
+
+
+class _RootOnlyItem(BaseModel):
+    profile: str = ""
+    name: str = ""
+    note: str = ""
+
+
+_ROOT_ONLY_SPEC = FilterSpec(
+    (
+        Field("profile", Text, server("profile"), root_only=True, item="profile"),
+        Field("name", Text, server("name"), item="name"),
+        Field("note", Text, client("note")),
+    ),
+    EDGES_WIRE,
+    item_type=_RootOnlyItem,
+)
+
+
+def test_root_only_field_at_the_root_is_sent() -> None:
+    plan = split((F.profile == "p") & (F.name == "e"), _ROOT_ONLY_SPEC, None)
+    assert plan.server is not None
+
+
+def test_root_only_field_alone_is_sent() -> None:
+    assert split(F.profile == "p", _ROOT_ONLY_SPEC, None).server is not None
+
+
+def test_root_only_field_in_a_nested_group_is_refused() -> None:
+    with pytest.raises(FilterError, match=r"profile.*top level") as error:
+        _ = split((F.profile == "p") | (F.name == "e"), _ROOT_ONLY_SPEC, None)
+    assert "refuses the call" in str(error.value)
+
+
+def test_root_only_field_in_a_group_under_the_root_is_refused() -> None:
+    nested = (F.name == "e") & ((F.profile == "p") | (F.name == "f"))
+    with pytest.raises(FilterError, match=r"profile.*top level"):
+        _ = split(nested, _ROOT_ONLY_SPEC, None)
+
+
+def test_root_only_field_in_a_nested_all_is_flattened_to_the_root() -> None:
+    nested = (F.name == "e") & ((F.profile == "p") & (F.name == "f"))
+    plan = split(nested, _ROOT_ONLY_SPEC, None)
+    assert plan.report.sent == (F.name == "e", F.profile == "p", F.name == "f")
+    assert plan.server is not None
+    assert plan.server.model_dump(by_alias=True) == {
+        "and": [
+            {"field": "name", "operator": "is", "value": "e"},
+            {"field": "profile", "operator": "is", "value": "p"},
+            {"field": "name", "operator": "is", "value": "f"},
+        ]
+    }
+
+
+def test_root_only_field_in_a_group_left_to_pyvelo_is_not_refused() -> None:
+    group = (F.profile == "p") | (F.note == "n")
+    plan = split(group, _ROOT_ONLY_SPEC, None)
+    assert plan.server is None
+    assert plan.client is not None

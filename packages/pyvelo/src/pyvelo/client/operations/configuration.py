@@ -10,6 +10,7 @@ from pydantic import (
     RootModel,
 )
 
+from pyvelo.client._client_protocol import VcoClientBaseProtocol
 from pyvelo.client.exceptions import (
     ConfigConflictError,
     VcoHttpError,
@@ -18,7 +19,13 @@ from pyvelo.client.exceptions import (
     is_precondition_failure,
     is_version_conflict,
 )
-from pyvelo.client.operations._tagging import CONFIG, PM_FLOW, domain_tag
+from pyvelo.client.operations._tagging import (
+    CONFIG,
+    PM_FLOW,
+    domain_tag,
+    vco_method,
+    vco_method_of,
+)
 from pyvelo.client.schemas.configuration import (
     AnyConfigurationModule,
     ConfigurationModuleList,
@@ -48,8 +55,6 @@ from pyvelo.core import RowsModifiedConfirmation, VcoModel
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-
-    from pyvelo.client._client_protocol import VcoClientBaseProtocol
 
 
 _REFS_NOT_LOADED: dict[str, object] = {"refs_loaded": False}
@@ -335,6 +340,7 @@ class ConfigurationMixin(Protocol):
         )
 
     @domain_tag(CONFIG, PM_FLOW)
+    @vco_method("configuration/getApplications")
     async def get_applications(
         self: VcoClientBaseProtocol, request: GetRoutableApplications
     ) -> GetAllApplicationsResult:
@@ -344,7 +350,11 @@ class ConfigurationMixin(Protocol):
             Object with separate sections for routable and all application details
         """
         return await self.portal(
-            "configuration/getApplications",
+            vco_method_of(_ConfiguringClient.get_applications),
             request,
             GetAllApplicationsResult,
         )
+
+
+class _ConfiguringClient(VcoClientBaseProtocol, ConfigurationMixin, Protocol):
+    """The transport and the configuration operations, together."""

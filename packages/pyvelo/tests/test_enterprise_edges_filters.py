@@ -6,14 +6,16 @@ import pytest
 from pydantic import ValidationError
 from pyvelo.client import FilterError
 from pyvelo.client.enums.edge import EdgeField, EdgeServiceState
+from pyvelo.client.filters.report import QuickSearchReport
 from pyvelo.client.filters.spec import Server
 from pyvelo.client.filters.translate import sort_split, split
 from pyvelo.client.schemas.edge_filter_spec import EVERY_EDGE_STATE, EdgeSortItem
-from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
+from pyvelo.client.schemas.enterprise import EDGE_LINK_FILTERS, GetEnterpriseEdges
 from pyvelo.client.vco_client import VcoClient
 from pyvelo.core.filters import F, Filter, S
+from pyvelo.testing import MockVcoClientFactory
 
-from ._type_support import JsonObject, MockVcoClientFactory, parse_json_object
+from ._type_support import JsonObject, parse_json_object
 
 _MAX_CALLS = 5
 
@@ -296,3 +298,32 @@ def test_every_server_sort_name_is_an_edge_sort_attribute() -> None:
     }
     assert names == set(get_args(EdgeSortItem.model_fields["attribute"].annotation))
     assert GetEnterpriseEdges.filterable.max_sort_keys == len(names)
+
+
+async def test_quick_search_is_sent_escaped_and_reported_as_given(
+    client: VcoClient, sent: list[dict[str, Any]]
+) -> None:
+    paged = client.get_enterprise_edges(
+        GetEnterpriseEdges(enterprise_id=1), quick_search="50%_hub"
+    )
+    _ = await paged
+    assert sent[0]["quickSearch"] == "50\\%\\_hub"
+    assert paged.filter_report is not None
+    quick = GetEnterpriseEdges.filterable.quick_search
+    assert quick is not None
+    assert paged.filter_report.quick_search == QuickSearchReport(
+        "50%_hub", quick.fields
+    )
+
+
+async def test_a_request_that_sets_quick_search_is_refused(client: VcoClient) -> None:
+    with pytest.raises(FilterError, match="quick_search"):
+        _ = await client.get_enterprise_edges(
+            GetEnterpriseEdges(enterprise_id=1, quick_search="x")
+        )
+
+
+def test_edge_links_have_no_quick_search() -> None:
+    assert EDGE_LINK_FILTERS.quick_search_schema() is None
+    with pytest.raises(FilterError, match="quick search"):
+        _ = split(None, EDGE_LINK_FILTERS, None, quick_search="x")

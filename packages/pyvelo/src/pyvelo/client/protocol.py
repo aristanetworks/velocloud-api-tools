@@ -4,14 +4,15 @@
 HTTP status, JSON-RPC error and result. ``VcoClient`` subclasses it to add
 retries, rate limiting and concurrency control. An ``ExchangeHook`` sees each
 request and response, as ``Exchange``; ``make_file_dump_hook`` writes them to
-files.
+files. ``search`` reads one page of the REST search API with GET.
 """
 
 import asyncio
 import json
 import re
 import tempfile
-from collections.abc import AsyncGenerator, Callable, Sequence
+import uuid
+from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from contextlib import suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -58,6 +59,7 @@ from pyvelo.client.operations.software_update import SoftwareUpdateMixin
 from pyvelo.client.operations.system import SystemMixin
 from pyvelo.client.operations.websocket import RemoteDiagnosticsMixin
 from pyvelo.client.paged import Paged
+from pyvelo.client.schemas.search import SearchReply
 from pyvelo.core import (
     JsonRpcRequest,
     JsonRpcResponse,
@@ -345,6 +347,26 @@ class VcoClientProtocol(
             self._notify_exchange(content, response, result_type=result_type)
             raise VcoHttpError(response.status_code, response.text)
 
+    def _validated[M: BaseModel](
+        self,
+        model: type[M],
+        content: str,
+        response: httpx2.Response,
+        *,
+        result_type: type,
+        context: dict[str, Any] | None = None,
+    ) -> M:
+        """*response* validated as *model*; the exchange hook sees it either way."""
+        try:
+            validated = model.model_validate_json(response.content, context=context)
+        except ValidationError as exc:
+            self._notify_exchange(
+                content, response, result_type=result_type, validation_error=exc
+            )
+            raise
+        self._notify_exchange(content, response, result_type=result_type)
+        return validated
+
     def _check_rpc_result[T](self, method: str, response: JsonRpcResponse[T]) -> T:
         """Raise on JSON-RPC error or empty result, otherwise return the result."""
         if response.error is not None:
@@ -428,14 +450,9 @@ class VcoClientProtocol(
             response = await self._send_portal_request(content, item_type)
 
             self._check_http_status(response, content, item_type)
-            try:
-                validated_response = response_type.model_validate_json(response.content)
-            except ValidationError as exc:
-                self._notify_exchange(
-                    content, response, result_type=item_type, validation_error=exc
-                )
-                raise
-            self._notify_exchange(content, response, result_type=item_type)
+            validated_response = self._validated(
+                response_type, content, response, result_type=item_type
+            )
             result = self._check_rpc_result(method, validated_response)
 
             meta = result.metadata
@@ -500,19 +517,33 @@ class VcoClientProtocol(
         response = await self._send_portal_request(content, result_type)
 
         self._check_http_status(response, content, result_type)
-        response_type = JsonRpcResponse[result_type]
-
-        try:
-            validated_response = response_type.model_validate_json(
-                response.content, context=validation_context
-            )
-        except ValidationError as exc:
-            self._notify_exchange(
-                content, response, result_type=result_type, validation_error=exc
-            )
-            raise
-        self._notify_exchange(content, response, result_type=result_type)
+        validated_response = self._validated(
+            JsonRpcResponse[result_type],
+            content,
+            response,
+            result_type=result_type,
+            context=validation_context,
+        )
         return self._check_rpc_result(method, validated_response)
+
+    async def search(
+        self,
+        resource: str,
+        enterprise_logical_id: uuid.UUID,
+        params: Mapping[str, str],
+    ) -> SearchReply:
+        """One page of the search API's *resource*, read with GET and *params*.
+
+        A status that is not 2xx raises ``VcoHttpError`` with the VCO's message.
+        """
+        content = json.dumps({"method": f"search/{resource}", "params": dict(params)})
+        response = await self._send_request(
+            "GET",
+            f"/api/search/v1/enterprises/{enterprise_logical_id}/{resource}",
+            params=dict(params),
+        )
+        self._check_http_status(response, content, SearchReply)
+        return self._validated(SearchReply, content, response, result_type=SearchReply)
 
     async def portal_list[T: BaseModel](
         self,
@@ -553,16 +584,12 @@ class VcoClientProtocol(
             self._notify_exchange(content, response, result_type=item_type)
             return self._check_rpc_result(method, list_response)
 
-        try:
-            pag_response = JsonRpcResponse[
-                PaginatedResult[item_type]
-            ].model_validate_json(response.content)
-        except ValidationError as exc:
-            self._notify_exchange(
-                content, response, result_type=item_type, validation_error=exc
-            )
-            raise
-        self._notify_exchange(content, response, result_type=item_type)
+        pag_response = self._validated(
+            JsonRpcResponse[PaginatedResult[item_type]],
+            content,
+            response,
+            result_type=item_type,
+        )
         page = self._check_rpc_result(method, pag_response)
 
         if page.metadata.more:

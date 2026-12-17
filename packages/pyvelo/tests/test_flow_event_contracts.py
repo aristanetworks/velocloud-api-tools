@@ -12,10 +12,10 @@ from pyvelo.core import ApiInterval
 from pyvelo.frames.enums import FlowGroupBy
 from pyvelo.frames.frame import Frame
 from pyvelo.frames.reader import FrameReader
+from pyvelo.testing import MockVcoClientFactory
 
 from ._display import check_golden, display_names
 from ._replay import Replay, recording_document, recording_names
-from ._type_support import MockVcoClientFactory
 
 FOLDER = "flows_events"
 EDGES = "enterprise/getEnterpriseEdges"

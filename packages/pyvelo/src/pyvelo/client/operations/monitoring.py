@@ -10,11 +10,19 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from pydantic import MISSING, RootModel, ValidationError
 
+from pyvelo.client._client_protocol import VcoClientBaseProtocol
 from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.filters.report import Reported, report_or_none
 from pyvelo.client.filters.spec import FilterError, listed
 from pyvelo.client.filters.translate import split
-from pyvelo.client.operations._tagging import EVENTS, PM_HEALTH, PM_QOE, domain_tag
+from pyvelo.client.operations._tagging import (
+    EVENTS,
+    PM_HEALTH,
+    PM_QOE,
+    domain_tag,
+    vco_method,
+    vco_method_of,
+)
 from pyvelo.client.schemas.link_quality import (
     GetLinkQualityEvents,
     GetLinkQualityEventsResult,
@@ -74,7 +82,6 @@ from pyvelo.core.filters import iter_conditions
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from pyvelo.client._client_protocol import VcoClientBaseProtocol
     from pyvelo.client.filters.report import FilterReport
     from pyvelo.client.paged import Paged
     from pyvelo.client.schemas.monitoring import LinkInsightsRequest
@@ -83,10 +90,13 @@ if TYPE_CHECKING:
 
 
 def _filtered[R: LinkInsightsRequest](
-    request: R, filters: Filter | None, ids: IdentityLookup | None
+    request: R,
+    filters: Filter | None,
+    ids: IdentityLookup | None,
+    quick_search: str | None = None,
 ) -> tuple[R, FilterReport | None]:
     """*request* with the VCO's part of *filters* (all of it), and where it went."""
-    parts = split(filters, type(request).filterable, ids)
+    parts = split(filters, type(request).filterable, ids, quick_search=quick_search)
     return parts.request(request), report_or_none(parts.report)
 
 
@@ -414,6 +424,7 @@ class MonitoringMixin(Protocol):
         )
 
     @domain_tag(PM_HEALTH)
+    @vco_method("monitoring/getEnterpriseNniMetrics")
     async def get_enterprise_nni_metrics(
         self: VcoClientBaseProtocol, request: GetEnterpriseNniMetrics
     ) -> Sequence[GetEnterpriseNniMetricsResultItem]:
@@ -435,12 +446,13 @@ class MonitoringMixin(Protocol):
             over the specified interval
         """
         return await self.portal_list(
-            "monitoring/getEnterpriseNniMetrics",
+            vco_method_of(_MonitoringClient.get_enterprise_nni_metrics),
             request,
             GetEnterpriseNniMetricsResultItem,
         )
 
     @domain_tag(PM_HEALTH)
+    @vco_method("monitoring/getEnterpriseNniSeries")
     async def get_enterprise_nni_series(
         self: VcoClientBaseProtocol, request: GetEnterpriseNniSeries
     ) -> Sequence[GetEnterpriseNniSeriesResultItem]:
@@ -462,7 +474,7 @@ class MonitoringMixin(Protocol):
             partner gateway NNI connection
         """
         return await self.portal_list(
-            "monitoring/getEnterpriseNniSeries",
+            vco_method_of(_MonitoringClient.get_enterprise_nni_series),
             request,
             GetEnterpriseNniSeriesResultItem,
         )
@@ -518,6 +530,7 @@ class MonitoringMixin(Protocol):
         ).map(lambda item: item.root)
 
     @domain_tag(PM_QOE)
+    @vco_method("monitoring/getAggregateEdgeLinkMetrics")
     async def get_aggregate_edge_link_metrics(
         self: VcoClientBaseProtocol, request: GetAggregateEdgeLinkMetrics
     ) -> Sequence[AggregateEdgeLinkMetricsItem]:
@@ -536,7 +549,7 @@ class MonitoringMixin(Protocol):
             all edges
         """
         return await self.portal_list(
-            "monitoring/getAggregateEdgeLinkMetrics",
+            vco_method_of(_MonitoringClient.get_aggregate_edge_link_metrics),
             request,
             AggregateEdgeLinkMetricsItem,
         )
@@ -567,6 +580,7 @@ class MonitoringMixin(Protocol):
     # --- Link Insights endpoints (VCO 7.0+) ---
 
     @domain_tag(PM_QOE)
+    @vco_method("monitoring/getLinkInsightsOverviewInfo")
     async def get_link_insights_overview(
         self: VcoClientBaseProtocol,
         request: GetLinkInsightsOverview,
@@ -584,13 +598,14 @@ class MonitoringMixin(Protocol):
         """
         filtered, report = _filtered(request, filters, ids)
         result = await self.portal(
-            "monitoring/getLinkInsightsOverviewInfo",
+            vco_method_of(_MonitoringClient.get_link_insights_overview),
             filtered,
             GetLinkInsightsOverviewResult,
         )
         return Reported(result, report)
 
     @domain_tag(PM_QOE)
+    @vco_method("monitoring/getLinkFlapSummary")
     async def get_link_flap_summary(
         self: VcoClientBaseProtocol,
         request: GetLinkFlapSummary,
@@ -608,11 +623,14 @@ class MonitoringMixin(Protocol):
         """
         filtered, report = _filtered(request, filters, ids)
         result = await self.portal(
-            "monitoring/getLinkFlapSummary", filtered, GetLinkFlapSummaryResult
+            vco_method_of(_MonitoringClient.get_link_flap_summary),
+            filtered,
+            GetLinkFlapSummaryResult,
         )
         return Reported(result, report)
 
     @domain_tag(PM_QOE)
+    @vco_method("monitoring/getLinkDegradationSummary")
     async def get_link_degradation_summary(
         self: VcoClientBaseProtocol,
         request: GetLinkDegradationSummary,
@@ -630,13 +648,14 @@ class MonitoringMixin(Protocol):
         """
         filtered, report = _filtered(request, filters, ids)
         result = await self.portal(
-            "monitoring/getLinkDegradationSummary",
+            vco_method_of(_MonitoringClient.get_link_degradation_summary),
             filtered,
             GetLinkDegradationSummaryResult,
         )
         return Reported(result, report)
 
     @domain_tag(PM_QOE)
+    @vco_method("monitoring/getLinkDegradationDetails")
     def get_link_degradation_details(
         self: VcoClientBaseProtocol,
         request: GetLinkDegradationDetails,
@@ -644,6 +663,7 @@ class MonitoringMixin(Protocol):
         filters: Filter | None = None,
         ids: IdentityLookup | None = None,
         sort: Sort | None = None,
+        quick_search: str | None = None,
     ) -> Paged[DegradationDetailItem]:
         """Retrieve per-link degradation details with uptime, QoE, and flap counts.
 
@@ -653,7 +673,7 @@ class MonitoringMixin(Protocol):
         ``count_link_degradation_details``. The VCO applies what it can of *filters*
         and *sort*; pyvelo applies the rest within the scan budget and records the
         split as the read's ``filter_report``. *ids* resolves ``edge_id`` and
-        ``link_id``.
+        ``link_id``. *quick_search* is sent as given and recorded in the report.
         """
         if request.count is not MISSING:
             raise ValueError(
@@ -663,10 +683,12 @@ class MonitoringMixin(Protocol):
             raise ValueError(
                 "prev_page_link is not read by a paged read, which pages forward"
             )
-        plan = split(filters, type(request).filterable, ids, sort=sort)
+        plan = split(
+            filters, type(request).filterable, ids, sort=sort, quick_search=quick_search
+        )
         return plan.apply(
             self.paged(
-                "monitoring/getLinkDegradationDetails",
+                vco_method_of(_MonitoringClient.get_link_degradation_details),
                 plan.request(request),
                 DegradationDetailItem,
             )
@@ -679,9 +701,10 @@ class MonitoringMixin(Protocol):
         *,
         filters: Filter | None = None,
         ids: IdentityLookup | None = None,
+        quick_search: str | None = None,
     ) -> int:
         """The links ``get_link_degradation_details`` reads, given the same filters."""
-        filtered, report = _filtered(request, filters, ids)
+        filtered, report = _filtered(request, filters, ids, quick_search)
         if report is not None and report.local:
             raise FilterError(
                 f"a count is the VCO's own total, which pyvelo cannot narrow: "
@@ -709,6 +732,7 @@ class MonitoringMixin(Protocol):
     # --- linkQualityEvent/ endpoints ---
 
     @domain_tag(PM_QOE)
+    @vco_method("linkQualityEvent/getLinkQualityEvents")
     async def get_link_quality_events(
         self: VcoClientBaseProtocol, request: GetLinkQualityEvents
     ) -> GetLinkQualityEventsResult:
@@ -751,10 +775,14 @@ class MonitoringMixin(Protocol):
         """
         try:
             return await self.portal(
-                "linkQualityEvent/getLinkQualityEvents",
+                vco_method_of(_MonitoringClient.get_link_quality_events),
                 request,
                 GetLinkQualityEventsResult,
             )
         except ValidationError:
             # VCO returns an empty list [] when no link quality data exists
             return GetLinkQualityEventsResult()
+
+
+class _MonitoringClient(VcoClientBaseProtocol, MonitoringMixin, Protocol):
+    """The transport and the monitoring operations, together."""

@@ -25,8 +25,7 @@ from pyvelo.client.schemas.enterprise import (
     EdgeHubService,
     GetEnterpriseServices,
 )
-
-from ._type_support import MockVcoClientFactory
+from pyvelo.testing import MockVcoClientFactory
 
 EDGE_ARGS: dict[str, Any] = {
     "id_": 31,

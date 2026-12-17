@@ -44,8 +44,8 @@ from pyvelo.client.enums.enterprise import (
     SecurityObjectType,
 )
 from pyvelo.client.filters.request import FilterableRequest
-from pyvelo.client.filters.spec import FilterSpec
-from pyvelo.client.filters.wire import EDGES_WIRE
+from pyvelo.client.filters.spec import FilterSpec, QuickSearch
+from pyvelo.client.filters.wire import EDGE_LIST_WIRE, EDGES_WIRE
 from pyvelo.client.models.enterprise import (
     AddressGroupEntry,
     CloudSecurityServiceData,
@@ -90,9 +90,10 @@ from pyvelo.client.schemas.edge_filter_spec import (
     EDGE_DEFAULTS,
     EDGE_FILTER_FIELDS,
     EDGE_LINK_FILTER_FIELDS,
+    EDGE_LIST_FILTER_FIELDS,
+    EdgeListSortItem,
     EdgeSortItem,
 )
-from pyvelo.client.schemas.edge_filters import EdgeGroupFilters
 from pyvelo.client.schemas.enterprise_proxy import EnterpriseProxyResult
 from pyvelo.client.schemas.route_table_filter_spec import (
     EVERY_IP_VERSION,
@@ -110,6 +111,7 @@ from pyvelo.core import (
 )
 from pyvelo.core.base import ApiFilterTree, JsonObject
 from pyvelo.core.fields import Resolvable
+from pyvelo.core.filters import S
 from pyvelo.core.identity import (
     EdgeIdentity,
     GatewayIdentity,
@@ -144,7 +146,7 @@ class GetEnterpriseEdges(FilterableRequest, PaginatedVcoModel):
     prev_page_link: str | MISSING = MISSING
     sort_by: SkipJsonSchema[list[EdgeSortItem] | MISSING] = MISSING
     count: Annotated[bool | MISSING, Alias("_count")] = MISSING
-    quick_search: Any | MISSING = MISSING
+    quick_search: SkipJsonSchema[str | MISSING] = MISSING
     fields_needed: list[EdgeField] | MISSING = MISSING
     filters: SkipJsonSchema[ApiFilterTree | MISSING] = MISSING
     filter_spec: Annotated[bool, Alias("_filterSpec")] = True
@@ -158,6 +160,17 @@ class GetEnterpriseEdges(FilterableRequest, PaginatedVcoModel):
         negation_keeps_null=True,
         item_type=GetEnterpriseEdgesItem,
         sort_item=EdgeSortItem.of,
+        quick_search=QuickSearch(
+            (
+                "name",
+                "model_number",
+                "build_number",
+                "software_version",
+                "serial_number",
+                "logical_id",
+            ),
+            "escape",
+        ),
     )
 
 
@@ -180,10 +193,16 @@ EDGE_LINK_FILTERS: Final[FilterSpec[ApiFilterTree]] = dataclasses.replace(
     GetEnterpriseEdges.filterable,
     fields=EDGE_LINK_FILTER_FIELDS,
     item_type=EnterpriseEdgeLink,
+    quick_search=None,
 )
 
 
-class GetEnterpriseEdgeList(PaginatedVcoModel):
+class GetEnterpriseEdgeListItem(GetEnterpriseEdgesItem):
+    is_assigned_gateway_quiesced: bool | None | MISSING = MISSING
+    wan_links: JsonObject | None | MISSING = MISSING
+
+
+class GetEnterpriseEdgeList(FilterableRequest, PaginatedVcoModel):
     enterprise_id: Annotated[int | MISSING, NoneIsMissing] = Field(
         default=MISSING, ge=1
     )
@@ -193,16 +212,42 @@ class GetEnterpriseEdgeList(PaginatedVcoModel):
     limit: int = 200
     next_page_link: str | MISSING = MISSING
     prev_page_link: str | MISSING = MISSING
-    sort_by: Any | MISSING = MISSING
+    sort_by: SkipJsonSchema[list[EdgeListSortItem] | MISSING] = MISSING
     count: Annotated[bool | MISSING, Alias("_count")] = MISSING
-    quick_search: Any | MISSING = MISSING
-    filters: EdgeGroupFilters | MISSING = MISSING
+    quick_search: SkipJsonSchema[str | MISSING] = MISSING
+    filters: SkipJsonSchema[ApiFilterTree | MISSING] = MISSING
     filter_spec: Annotated[bool, Alias("_filterSpec")] = True
 
-
-class GetEnterpriseEdgeListItem(GetEnterpriseEdgesItem):
-    is_assigned_gateway_quiesced: bool | None | MISSING = MISSING
-    wan_links: JsonObject | None | MISSING = MISSING
+    filterable: ClassVar[FilterSpec[ApiFilterTree]] = FilterSpec(
+        EDGE_LIST_FILTER_FIELDS,
+        EDGE_LIST_WIRE,
+        max_sort_keys=10,
+        text_equality_ignores_case=True,
+        item_type=GetEnterpriseEdgeListItem,
+        sort_item=EdgeListSortItem.of,
+        tie_key=S.edge_id.asc(),
+        quick_search=QuickSearch(
+            (
+                "edge_name",
+                "description",
+                "build_number",
+                "software_version",
+                "factory_software_version",
+                "factory_build_number",
+                "platform_firmware_version",
+                "platform_build_number",
+                "modem_firmware_version",
+                "modem_build_number",
+                "serial_number",
+                "ha_serial_number",
+                "custom_info",
+                "profile",
+                "operator_profile",
+                "analytics_mode",
+            ),
+            "escape",
+        ),
+    )
 
 
 class PrivateNetworkData(VcoModel):

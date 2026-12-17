@@ -27,12 +27,9 @@ from pyvelo.client.schemas import metrics as m
 from pyvelo.core import ApiInterval
 from pyvelo.core.filters import F, Filter, S, Sort
 from pyvelo.core.identity import EdgeIdentity, ResolutionError
+from pyvelo.testing import MockVcoClientFactory
 
-from ._type_support import (
-    JsonObject,
-    MockVcoClientFactory,
-    recorder,
-)
+from ._type_support import JsonObject, recorder
 
 INTERVAL = ApiInterval(
     start=datetime(2026, 12, 1, tzinfo=UTC), end=datetime(2026, 12, 2, tzinfo=UTC)
