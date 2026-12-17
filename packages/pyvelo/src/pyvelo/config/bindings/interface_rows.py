@@ -20,10 +20,11 @@ TYPICAL_ROUTED: Final[dict[str, Json]] = {
     "disableV6": True,
     "encryptOverlay": True,
     "overlayPreference": "IPv4",
-    "pingResponse": True,
     "vlanId": None,
 }
 IF_PRESENT_ROUTED: Final[dict[str, Json]] = {
+    # The VCO UI shows a routed port's absent pingResponse as on, unlike a VLAN's.
+    "pingResponse": True,
     "dnsProxy": False,
     "trusted": False,
     "rpf": "SPECIFIC",
