@@ -8,7 +8,7 @@ import polars as pl
 
 from pyvelo.frames._inventory import attr, plain
 from pyvelo.frames._time import interval_end
-from pyvelo.frames.columns import UTC_TIMESTAMP, Col, declared_frame
+from pyvelo.frames.columns import UTC_TIMESTAMP, Col, Output, declared_frame
 from pyvelo.frames.id_columns import (
     EDGE_ID,
     EDGE_NAME,
@@ -61,6 +61,9 @@ EVENT_COLUMNS: Final[tuple[Col, ...]] = (
 )
 
 
+EVENTS: Final = Output("event", EVENT_COLUMNS)
+
+
 def _text(value: object) -> object:
     return None if value == "" else plain(value)
 
@@ -100,10 +103,10 @@ def events_frame(  # noqa: PLR0913 (one keyword per frame field)
     end = interval_end(interval)
     return declared_frame(
         [_event_row(item, enterprise_id) for item in items],
-        EVENT_COLUMNS,
+        EVENTS.columns,
         kind="events",
-        entity="event",
-        grain=list(ENTITY_KEYS["event"]),
+        entity=EVENTS.entity,
+        grain=list(ENTITY_KEYS[EVENTS.entity]),
         enterprise_id=enterprise_id,
         interval_start=interval.start,
         interval_end=end,

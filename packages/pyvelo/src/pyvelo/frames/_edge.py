@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Final
 from pyvelo.frames._helpers import field
 from pyvelo.frames._inventory import plain
 from pyvelo.frames._metric_series import metric_series_frame
-from pyvelo.frames.columns import Col, totals_frame
+from pyvelo.frames.columns import Col, Output, totals_frame
 from pyvelo.frames.id_columns import (
     EDGE_ID,
     EDGE_LOGICAL_ID,
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from pyvelo.frames._metric_series import MetricSeries
     from pyvelo.frames._names import Names
     from pyvelo.frames.frame import Frame
-    from pyvelo.frames.meta import FrameEntity, Source
+    from pyvelo.frames.meta import Source
 
 
 @dataclass(frozen=True)
@@ -83,20 +83,18 @@ def link_cells(link: LinkIdentity | None) -> dict[str, object]:
     }
 
 
-def edge_totals_frame(  # noqa: PLR0913 (the parts of one frame)
+def edge_totals_frame(
     rows: Sequence[Mapping[str, object]],
-    columns: Sequence[Col],
+    output: Output,
     *,
-    entity: FrameEntity,
     ctx: EdgeReadContext,
     names: Names,
     others: dict[str, object] | None = None,
 ) -> Frame:
-    """A totals frame of *entity* rows seen from the edge over the asked interval."""
+    """A totals frame of *output* seen from the edge over the asked interval."""
     return totals_frame(
         rows,
-        columns,
-        entity=entity,
+        output,
         enterprise_id=ctx.enterprise_id,
         source=ctx.source,
         interval=ctx.interval,
@@ -106,21 +104,19 @@ def edge_totals_frame(  # noqa: PLR0913 (the parts of one frame)
     )
 
 
-def edge_series_frame(  # noqa: PLR0913 (the parts of one frame)
+def edge_series_frame(
     entries: Sequence[tuple[Mapping[str, object], Sequence[MetricSeries]]],
-    identity: Sequence[Col],
+    output: Output,
     measures: Sequence[Col],
     *,
-    entity: FrameEntity,
     ctx: EdgeReadContext,
     names: Names,
 ) -> Frame:
-    """A series frame of *entity* rows per sample time, seen from the edge."""
+    """A series frame of *output*, a row per sample time, seen from the edge."""
     return metric_series_frame(
         entries,
-        identity,
+        output,
         measures,
-        entity=entity,
         enterprise_id=ctx.enterprise_id,
         source=ctx.source,
         vantage=ctx.vantage,

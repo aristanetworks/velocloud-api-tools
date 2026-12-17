@@ -51,7 +51,7 @@ from pyvelo.frames._time import (
     sample_grid,
     series_span,
 )
-from pyvelo.frames.columns import TS, declared_frame
+from pyvelo.frames.columns import TS, Output, declared_frame
 from pyvelo.frames.enums import FlowGroupBy, FlowMetric
 from pyvelo.frames.id_columns import EDGE_ID, ENTERPRISE_ID
 from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, VANTAGE_UNKNOWN, Vantage
@@ -65,7 +65,7 @@ if TYPE_CHECKING:
     from pyvelo.core.base import IdentityLookup
     from pyvelo.core.filters import Filter, Sort
     from pyvelo.frames._flow_columns import FlowGroup
-    from pyvelo.frames._names import Names
+    from pyvelo.frames._names import NameLookup, Names
     from pyvelo.frames._time import AlignedInterval
     from pyvelo.frames.columns import Col
     from pyvelo.frames.frame import Frame
@@ -82,26 +82,29 @@ _METRIC_ENUM_MAP: Final[Mapping[FlowGroupBy, type[StrEnum]]] = {
     FlowGroupBy.APP_LINK: AppLinkMetric,
 }
 
-_DEST_ATTR_MAP: Final[Mapping[FlowGroupBy, DestAttribute]] = {
+DEST_ATTRIBUTE: Final[Mapping[FlowGroupBy, DestAttribute]] = {
     FlowGroupBy.DEST_IP: DestAttribute.DEST_IP,
     FlowGroupBy.DEST_FQDN: DestAttribute.DEST_FQDN,
     FlowGroupBy.DEST_DOMAIN: DestAttribute.DEST_DOMAIN,
 }
 
-FLOW_NAMES: Final[Mapping[FlowGroupBy, Mapping[str, bool]]] = {
-    FlowGroupBy.APP: {"apps": True},
-    FlowGroupBy.CATEGORY: {"apps": True},
-    FlowGroupBy.SEGMENT: {"segments": True},
-    FlowGroupBy.APP_LINK: {"ids": True},
+FLOW_NAMES: Final[Mapping[FlowGroupBy, tuple[NameLookup, ...]]] = {
+    FlowGroupBy.APP: ("apps",),
+    FlowGroupBy.CATEGORY: ("apps",),
+    FlowGroupBy.SEGMENT: ("segments",),
+    FlowGroupBy.APP_LINK: ("edges_links",),
 }
 
-ENTERPRISE_NAMES: Final[Mapping[BasicMetricViewBy, Mapping[str, bool]]] = {
-    BasicMetricViewBy.APPLICATION: {"apps": True},
-    BasicMetricViewBy.CATEGORY: {"apps": True},
-    BasicMetricViewBy.SEGMENT_ID: {"segments": True},
-    BasicMetricViewBy.EDGE_LOGICAL_ID: {"ids": True},
-    BasicMetricViewBy.LINK_ID: {"ids": True},
+ENTERPRISE_NAMES: Final[Mapping[BasicMetricViewBy, tuple[NameLookup, ...]]] = {
+    BasicMetricViewBy.APPLICATION: ("apps",),
+    BasicMetricViewBy.CATEGORY: ("apps",),
+    BasicMetricViewBy.SEGMENT_ID: ("segments",),
+    BasicMetricViewBy.EDGE_LOGICAL_ID: ("edges_links",),
+    BasicMetricViewBy.LINK_ID: ("edges_links",),
 }
+
+EDGE_FLOW_PARENTS: Final = (ENTERPRISE_ID, EDGE_ID)
+ENTERPRISE_FLOW_PARENTS: Final = (ENTERPRISE_ID,)
 
 _BY_EDGE: Final = frozenset(
     {BasicMetricViewBy.EDGE_LOGICAL_ID, BasicMetricViewBy.LINK_ID}
@@ -173,7 +176,7 @@ async def _totals_items(
             )
         case FlowGroupBy.DEST_IP | FlowGroupBy.DEST_FQDN | FlowGroupBy.DEST_DOMAIN:
             return await client.get_edge_dest_metrics(
-                GetEdgeDestMetrics(**ranked, attribute=_DEST_ATTR_MAP[group_by]),
+                GetEdgeDestMetrics(**ranked, attribute=DEST_ATTRIBUTE[group_by]),
                 filters=filters,
                 sort=sort,
             )
@@ -256,7 +259,7 @@ async def read_enterprise_flow_metrics(  # noqa: PLR0913 (one argument per VCO r
 def _refuse_series_ignored(
     group_by: FlowGroupBy, *, metrics: list[FlowMetric] | None
 ) -> None:
-    if group_by in _DEST_ATTR_MAP:
+    if group_by in DEST_ATTRIBUTE:
         _refuse_ignored(group_by, {"metrics": metrics})
 
 
@@ -283,7 +286,7 @@ async def _series_items(
         case FlowGroupBy.DEST_IP | FlowGroupBy.DEST_FQDN | FlowGroupBy.DEST_DOMAIN:
             fields = {k: v for k, v in sampled.items() if k != "metrics"}
             return await client.get_edge_dest_series(
-                GetEdgeDestSeries(**fields, attribute=_DEST_ATTR_MAP[group_by]),
+                GetEdgeDestSeries(**fields, attribute=DEST_ATTRIBUTE[group_by]),
                 filters=filters,
                 sort=sort,
             )
@@ -330,8 +333,16 @@ async def read_edge_flow_series(  # noqa: PLR0913 (one argument per VCO request 
     return items, interval, steps
 
 
-def _parents(ctx: FlowContext) -> list[Col]:
-    return [ENTERPRISE_ID] if ctx.edge_id is None else [ENTERPRISE_ID, EDGE_ID]
+def _parents(ctx: FlowContext) -> tuple[Col, ...]:
+    return ENTERPRISE_FLOW_PARENTS if ctx.edge_id is None else EDGE_FLOW_PARENTS
+
+
+def flow_output(
+    group: FlowGroup, parents: Sequence[Col], measures: Sequence[Col], *, series: bool
+) -> Output:
+    """The output of a flow frame of *group* under *parents*, with *measures*."""
+    time = [TS] if series else []
+    return Output(group.entity, (*parents, *group.columns, *time, *measures))
 
 
 def _base(ctx: FlowContext) -> dict[str, object]:
@@ -349,8 +360,8 @@ def _flow_frame(  # noqa: PLR0913 (the parts of one frame)
     series: bool,
     **meta: Any,
 ) -> Frame:
-    time = [TS] if series else []
     parents = _parents(ctx)
+    output = flow_output(group, parents, measures, series=series)
     warnings: list[str] = meta.pop("warnings")
     if ctx.interval.changed:
         warnings.append(ctx.interval.granularity.note)
@@ -358,10 +369,10 @@ def _flow_frame(  # noqa: PLR0913 (the parts of one frame)
         warnings.append(VANTAGE_UNKNOWN)
     return declared_frame(
         rows,
-        [*parents, *group.columns, *time, *measures],
+        output.columns,
         kind="series" if series else "totals",
-        entity=group.entity,
-        grain=[*(c.name for c in parents), *group.keys, *(c.name for c in time)],
+        entity=output.entity,
+        grain=[*(c.name for c in parents), *group.keys, *([TS.name] if series else [])],
         enterprise_id=ctx.enterprise_id,
         source=ctx.source,
         vantage=ctx.vantage,

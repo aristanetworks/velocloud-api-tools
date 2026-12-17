@@ -33,6 +33,14 @@ class Col:
         return self.meta.name
 
 
+@dataclass(frozen=True, slots=True)
+class Output:
+    """What a frame's rows describe and every column the frame can carry."""
+
+    entity: FrameEntity
+    columns: tuple[Col, ...]
+
+
 UTC_TIMESTAMP: Final = pl.Datetime("us", "UTC")
 TS: Final = Col(
     ColumnMeta(
@@ -70,9 +78,8 @@ def declared_frame(
 
 def totals_frame(  # noqa: PLR0913 (the parts of one frame)
     rows: Sequence[Mapping[str, object]],
-    columns: Sequence[Col],
+    output: Output,
     *,
-    entity: FrameEntity,
     enterprise_id: int | None,
     source: Source,
     interval: ApiInterval,
@@ -81,13 +88,13 @@ def totals_frame(  # noqa: PLR0913 (the parts of one frame)
     warnings: Sequence[str] = (),
     others: dict[str, object] | None = None,
 ) -> Frame:
-    """A totals frame over the asked interval, keyed by *grain* or *entity*'s keys."""
+    """A totals frame of *output* over the asked interval, keyed by *grain*."""
     return declared_frame(
         rows,
-        columns,
+        output.columns,
         kind="totals",
-        entity=entity,
-        grain=list(ENTITY_KEYS[entity] if grain is None else grain),
+        entity=output.entity,
+        grain=list(ENTITY_KEYS[output.entity] if grain is None else grain),
         enterprise_id=enterprise_id,
         source=source,
         vantage=vantage,

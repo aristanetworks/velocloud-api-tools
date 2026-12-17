@@ -23,7 +23,8 @@ from pyvelo.frames._helpers import (
     split_direction,
 )
 from pyvelo.frames._inventory import attr, plain
-from pyvelo.frames.columns import Col
+from pyvelo.frames._metric_series import series_output
+from pyvelo.frames.columns import Col, Output
 from pyvelo.frames.id_columns import INTERFACE_NAME
 from pyvelo.frames.meta import ColumnMeta, Facets
 
@@ -89,6 +90,16 @@ def interface_measures(metrics: Sequence[NetworkInterfaceMetric] | None) -> list
     ]
 
 
+def interface_totals(measures: Sequence[Col]) -> Output:
+    """The output of an edge's interface totals with *measures*."""
+    return Output("interface", (*INTERFACE_IDENTITY, INTERFACE_TYPE, *measures))
+
+
+def interface_series(measures: Sequence[Col]) -> Output:
+    """The output of an edge's interface series with *measures*."""
+    return series_output("interface", INTERFACE_IDENTITY, measures)
+
+
 def _identity(
     name: str | None, ctx: EdgeReadContext, names: Names
 ) -> dict[str, object]:
@@ -115,8 +126,7 @@ def interface_totals_frame(
     ]
     return edge_totals_frame(
         rows,
-        [*INTERFACE_IDENTITY, INTERFACE_TYPE, *measures],
-        entity="interface",
+        interface_totals(measures),
         ctx=ctx,
         names=names,
     )
@@ -136,5 +146,5 @@ def interface_series_frame(
         for item in items
     ]
     return edge_series_frame(
-        entries, INTERFACE_IDENTITY, measures, entity="interface", ctx=ctx, names=names
+        entries, interface_series(measures), measures, ctx=ctx, names=names
     )

@@ -155,7 +155,7 @@ def test_summary_rows_match_the_summary_frame(summary: _Summary) -> None:
     rows_of, frame_of = summary
     ctx = _ctx(_recorded_ids())
     rows, frame = rows_of(ctx), frame_of(ctx)
-    assert [c.name for c in rows.columns] == frame.columns
+    assert [c.name for c in rows.output.columns] == frame.columns
     assert [{n: r.get(n) for n in frame.columns} for r in rows.rows] == frame.rows
     assert rows.others == _meta(frame).others
     assert rows.others is not None

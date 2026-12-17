@@ -30,6 +30,7 @@ from pyvelo.client.enums.monitoring import (
     DegradationWith,
 )
 from pyvelo.client.schemas.monitoring import DegradationDetailsSortItem
+from pyvelo.frames.declarations import ReadDecl
 from pyvelo.frames.enums import (
     EnterpriseFirewallType,
     FirewallType,
@@ -56,10 +57,11 @@ from pyvelo.frames.meta import (
     VantageEntity,
     source_params,
 )
-from pyvelo.frames.reader import FrameReader
+from pyvelo.frames.reader import READS, FrameReader
 
 __all__ = [
     "FRAME_FORMAT",
+    "READS",
     "ActivationState",
     "Agg",
     "ColumnMeta",
@@ -85,6 +87,7 @@ __all__ = [
     "FrameReader",
     "HaState",
     "Kind",
+    "ReadDecl",
     "Role",
     "Severity",
     "SortDirection",

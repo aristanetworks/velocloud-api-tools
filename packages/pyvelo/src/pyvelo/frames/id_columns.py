@@ -175,3 +175,7 @@ DEST_PORT: Final = Col(
     ),
     pl.Int64,
 )
+
+SHARED_COLUMNS: Final[tuple[Col, ...]] = tuple(
+    value for value in globals().values() if isinstance(value, Col)
+)

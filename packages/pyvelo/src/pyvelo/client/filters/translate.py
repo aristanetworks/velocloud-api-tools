@@ -98,7 +98,7 @@ type SortKeyFn = Callable[[object], tuple[object, ...]]
 type _Value = Scalar | datetime
 type _Expected = _Value | Sequence[_Value] | frozenset[_Value] | None
 
-_PARAM_OPS: Final[frozenset[Op]] = frozenset({"==", "in"})
+PARAM_OPS: Final[frozenset[Op]] = frozenset({"==", "in"})
 _DIRS: Final[dict[str, SortDir]] = {"asc": "ASC", "desc": "DESC"}
 
 
@@ -369,7 +369,7 @@ def _partition(
             where = spec.field(child.field).where
             if (
                 isinstance(where, Param)
-                and child.op in _PARAM_OPS
+                and child.op in PARAM_OPS
                 and where.request_field not in parts.params
             ):
                 parts.params[where.request_field] = child
