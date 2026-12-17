@@ -7,8 +7,16 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Protocol
 
+from pyvelo.client._client_protocol import VcoClientBaseProtocol
 from pyvelo.client.filters.translate import split
-from pyvelo.client.operations._tagging import EDGE, EVENTS, PM_QOE, domain_tag
+from pyvelo.client.operations._tagging import (
+    EDGE,
+    EVENTS,
+    PM_QOE,
+    domain_tag,
+    vco_method,
+    vco_method_of,
+)
 from pyvelo.client.schemas.event import (
     GetEnterpriseEvents,
     GetEnterpriseEventsItem,
@@ -19,7 +27,6 @@ from pyvelo.client.schemas.event import (
 )
 
 if TYPE_CHECKING:
-    from pyvelo.client._client_protocol import VcoClientBaseProtocol
     from pyvelo.client.paged import Paged
     from pyvelo.core.filters import Filter, Sort
 
@@ -28,6 +35,7 @@ class EventMixin(Protocol):
     """Operations for event/ API endpoints."""
 
     @domain_tag(EVENTS, PM_QOE, EDGE)
+    @vco_method("event/getEnterpriseEventsList")
     def get_enterprise_events(
         self: VcoClientBaseProtocol,
         request: GetEnterpriseEvents,
@@ -51,7 +59,7 @@ class EventMixin(Protocol):
         )
         return plan.apply(
             self.paged(
-                "event/getEnterpriseEventsList",
+                vco_method_of(_EventClient.get_enterprise_events),
                 plan.request(request),
                 GetEnterpriseEventsItem,
             )
@@ -110,3 +118,7 @@ class EventMixin(Protocol):
                 "event/getProxyEventsList", plan.request(request), ProxyEventItem
             )
         )
+
+
+class _EventClient(VcoClientBaseProtocol, EventMixin, Protocol):
+    """The transport and the event operations, together."""

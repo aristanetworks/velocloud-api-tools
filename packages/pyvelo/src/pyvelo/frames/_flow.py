@@ -17,6 +17,8 @@ from pyvelo.client.enums.metrics import (
     DeviceMetric,
     SegmentMetric,
 )
+from pyvelo.client.operations import vco_method_of
+from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.metrics import (
     GetEdgeAppLinkMetrics,
     GetEdgeAppLinkSeries,
@@ -64,7 +66,6 @@ if TYPE_CHECKING:
 
     from pyvelo.client.filters.report import Reported
     from pyvelo.client.filters.request import FilterableRequest
-    from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.client.schemas.metrics import EdgeFlowFilter
     from pyvelo.core.base import IdentityLookup
     from pyvelo.core.filters import Filter, Sort
@@ -189,7 +190,7 @@ def _sent_as[R: FilterableRequest](
 
 def _dest_totals(attribute: DestAttribute) -> FlowCall:
     return VcoCall(
-        "metrics/getEdgeDestMetrics",
+        vco_method_of(VcoClientProtocol.get_edge_dest_metrics),
         dest_filterable(attribute),
         lambda c, fields, filters, sort: c.get_edge_dest_metrics(
             GetEdgeDestMetrics(**fields, attribute=attribute),
@@ -213,26 +214,28 @@ def _app_link_totals(
 
 EDGE_FLOW_TOTALS_CALLS: Final[Mapping[FlowGroupBy, FlowCall]] = {
     FlowGroupBy.APP: _sent_as(
-        "metrics/getEdgeAppMetrics", GetEdgeAppMetrics, lambda c: c.get_edge_app_metrics
+        vco_method_of(VcoClientProtocol.get_edge_app_metrics),
+        GetEdgeAppMetrics,
+        lambda c: c.get_edge_app_metrics,
     ),
     FlowGroupBy.SOURCE: _sent_as(
-        "metrics/getEdgeDeviceMetrics",
+        vco_method_of(VcoClientProtocol.get_edge_device_metrics),
         GetEdgeDeviceMetrics,
         lambda c: c.get_edge_device_metrics,
     ),
     FlowGroupBy.CATEGORY: _sent_as(
-        "metrics/getEdgeCategoryMetrics",
+        vco_method_of(VcoClientProtocol.get_edge_category_metrics),
         GetEdgeCategoryMetrics,
         lambda c: c.get_edge_category_metrics,
     ),
     **{g: _dest_totals(a) for g, a in DEST_ATTRIBUTE.items()},
     FlowGroupBy.SEGMENT: _sent_as(
-        "metrics/getEdgeSegmentMetrics",
+        vco_method_of(VcoClientProtocol.get_edge_segment_metrics),
         GetEdgeSegmentMetrics,
         lambda c: c.get_edge_segment_metrics,
     ),
     FlowGroupBy.APP_LINK: VcoCall(
-        "metrics/getEdgeAppLinkMetrics",
+        vco_method_of(VcoClientProtocol.get_edge_app_link_metrics),
         GetEdgeAppLinkMetrics.filterable,
         _app_link_totals,
     ),
@@ -331,7 +334,11 @@ def _dest_series(attribute: DestAttribute) -> FlowCall:
             GetEdgeDestSeries(**fields, attribute=attribute), filters=filters, sort=sort
         )
 
-    return VcoCall("metrics/getEdgeDestSeries", dest_filterable(attribute), send)
+    return VcoCall(
+        vco_method_of(VcoClientProtocol.get_edge_dest_series),
+        dest_filterable(attribute),
+        send,
+    )
 
 
 def _app_link_series(
@@ -350,26 +357,28 @@ def _app_link_series(
 
 EDGE_FLOW_SERIES_CALLS: Final[Mapping[FlowGroupBy, FlowCall]] = {
     FlowGroupBy.APP: _sent_as(
-        "metrics/getEdgeAppSeries", GetEdgeAppSeries, lambda c: c.get_edge_app_series
+        vco_method_of(VcoClientProtocol.get_edge_app_series),
+        GetEdgeAppSeries,
+        lambda c: c.get_edge_app_series,
     ),
     FlowGroupBy.SOURCE: _sent_as(
-        "metrics/getEdgeDeviceSeries",
+        vco_method_of(VcoClientProtocol.get_edge_device_series),
         GetEdgeDeviceSeries,
         lambda c: c.get_edge_device_series,
     ),
     FlowGroupBy.CATEGORY: _sent_as(
-        "metrics/getEdgeCategorySeries",
+        vco_method_of(VcoClientProtocol.get_edge_category_series),
         GetEdgeCategorySeries,
         lambda c: c.get_edge_category_series,
     ),
     **{g: _dest_series(a) for g, a in DEST_ATTRIBUTE.items()},
     FlowGroupBy.SEGMENT: _sent_as(
-        "metrics/getEdgeSegmentSeries",
+        vco_method_of(VcoClientProtocol.get_edge_segment_series),
         GetEdgeSegmentSeries,
         lambda c: c.get_edge_segment_series,
     ),
     FlowGroupBy.APP_LINK: VcoCall(
-        "metrics/getEdgeAppLinkSeries",
+        vco_method_of(VcoClientProtocol.get_edge_app_link_series),
         GetEdgeAppLinkSeries.filterable,
         _app_link_series,
     ),

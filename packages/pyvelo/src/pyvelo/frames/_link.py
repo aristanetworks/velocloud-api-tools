@@ -8,6 +8,8 @@ import polars as pl
 
 from pyvelo.client.enums.metrics import AggregateEdgeLinkMetric, LinkMetric
 from pyvelo.client.exceptions import VcoOperationError
+from pyvelo.client.operations import vco_method_of
+from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.metrics import (
     AggregateEdgeLinkMetricsLink,
     EdgeLinkMetricsLink,
@@ -305,7 +307,7 @@ def edge_link_series_frame(
     )
 
 
-_OPERATION = "monitoring/getAggregateEdgeLinkMetrics"
+_METHOD: Final = vco_method_of(VcoClientProtocol.get_aggregate_edge_link_metrics)
 EDGE_STATE: Final = attr(
     "edge_state",
     pl.Utf8,
@@ -341,12 +343,10 @@ def _aggregate_identity(
     where = value_or(item.link, None) or AggregateEdgeLinkMetricsLink()
     row_enterprise = value_or(where.enterprise_id, None)
     if enterprise_id is not None and row_enterprise not in (None, enterprise_id):
-        raise VcoOperationError(
-            _OPERATION, "Returned link belongs to another enterprise"
-        )
+        raise VcoOperationError(_METHOD, "Returned link belongs to another enterprise")
     link_id, nested_id = value_or(item.link_id, None), value_or(where.link_id, None)
     if link_id is not None and nested_id is not None and link_id != nested_id:
-        raise VcoOperationError(_OPERATION, "Returned link identifiers conflict")
+        raise VcoOperationError(_METHOD, "Returned link identifiers conflict")
     logical_id = value_or(item.link_logical_id, None) or value_or(
         where.link_logical_id, None
     )

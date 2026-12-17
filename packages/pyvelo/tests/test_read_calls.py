@@ -15,6 +15,8 @@ from pyvelo.client.enums.metrics import (
     FirewallUrlCategoryViewBy,
     FirewallUrlReputationViewBy,
 )
+from pyvelo.client.operations import vco_method_of
+from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.core import ApiInterval
 from pyvelo.frames.declarations import AnyReadDecl, ByPresence, ByValue
 from pyvelo.frames.enums import FirewallType
@@ -79,11 +81,12 @@ ARGUMENTS: dict[str, dict[str, object]] = {
     "collect_link_degradation_details": {"interval": INTERVAL},
 }
 LOOKUP_METHODS = frozenset(
-    {
-        "enterprise/getEnterpriseEdges",
-        "configuration/getApplications",
-        "enterprise/getEnterpriseNetworkSegments",
-    }
+    vco_method_of(operation)
+    for operation in (
+        VcoClientProtocol.get_enterprise_edges,
+        VcoClientProtocol.get_applications,
+        VcoClientProtocol.get_enterprise_network_segments,
+    )
 )
 
 
