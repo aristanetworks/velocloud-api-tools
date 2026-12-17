@@ -9,7 +9,7 @@ from pyvelo.config.bindings.base import Binding, Names, Read, Unrepresentable
 from pyvelo.config.bindings.helpers import cidr, expect, typed
 from pyvelo.config.snapshot import EdgeWire, vco_name
 from pyvelo.core.json import Json, is_dict, is_list
-from pyvelo.wire.families import FAMILIES, family_of
+from pyvelo.wire.families import FAMILIES, family_of, ignored
 
 
 class _Licence(TypedDict):
@@ -42,6 +42,31 @@ def edge_family(wire: EdgeWire) -> Read[str]:
     if family not in FAMILIES:
         return Unrepresentable(f"modelNumber {model!r} is no known family")
     return family
+
+
+def ignored_family(wire: EdgeWire) -> Unrepresentable | None:
+    """Why the edge cannot be read: pyvelo ignores its device family."""
+    family = edge_family(wire)
+    if isinstance(family, Unrepresentable) or (reason := ignored(family)) is None:
+        return None
+    return Unrepresentable(f"{family} is not supported: {reason}")
+
+
+def ignored_family_edges(names: Names) -> Unrepresentable | None:
+    """Why no profile can be read: the enterprise has edges of an ignored family."""
+    by_family: dict[str, list[str]] = {}
+    for edge, family in sorted(names.edge_families.items()):
+        if ignored(family) is not None:
+            by_family.setdefault(family, []).append(edge)
+    if not by_family:
+        return None
+    family, edges = min(by_family.items())
+    return Unrepresentable(
+        f"the enterprise has {len(edges)} {family} edge{'s' if len(edges) > 1 else ''}"
+        f" ({', '.join(map(repr, edges))}); pyvelo does not manage profiles where"
+        f" {family} edges exist, because it ignores a profile's {family} block:"
+        f" {ignored(family)}"
+    )
 
 
 def _identity(wire: EdgeWire) -> Read[_Identity]:

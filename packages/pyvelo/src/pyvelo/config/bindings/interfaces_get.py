@@ -16,7 +16,7 @@ from pyvelo.config.model.common import lan_ports
 from pyvelo.config.model.profile import Disabled, Interface, ModelSettings
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.core.json import Json, is_dict
-from pyvelo.wire.families import FAMILIES, also_stored, ports
+from pyvelo.wire.families import FAMILIES, also_stored, ignored, ports
 
 type _Reader = Callable[[str, dict[str, Json], RowContext], Read[Interface]]
 
@@ -65,6 +65,8 @@ def _models(wire: ProfileWire, names: Names) -> Read[dict[str, ModelSettings]]:
     at = RowContext(vlan_names(wire), segment_ids(wire))
     found: dict[str, ModelSettings] = {}
     for family, block in sorted(blocks.items()):
+        if ignored(family) is not None:
+            continue
         settings = _family(family, block if is_dict(block) else {}, at)
         if isinstance(settings, Unrepresentable):
             return settings

@@ -32,6 +32,7 @@ from pyvelo.config.snapshot import (
     ProfileWire,
     Snapshot,
     edge_from_stack,
+    families_by_name,
     modules_by_name,
     names_by_logical_id,
     object_rows,
@@ -196,6 +197,7 @@ async def observe(  # noqa: PLR0913 (the reads' inputs and the two read once per
         application_categories={a.id_: a.class_ for a in catalogue.applications},
         edge_names=names_by_logical_id(listed_edges),
         address_group_names=names_by_logical_id(groups),
+        edge_families=families_by_name(listed_edges),
         enterprise_id=own,
         release=release,
     )

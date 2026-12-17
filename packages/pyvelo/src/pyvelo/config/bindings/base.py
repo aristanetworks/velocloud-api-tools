@@ -51,6 +51,7 @@ class Names:
     categories: Mapping[int, str]
     application_categories: Mapping[int, int]
     hub_roles: Mapping[str, Mapping[str, Json]]
+    edge_families: Mapping[str, str]
 
     @classmethod
     def of(cls, snapshot: Snapshot) -> Self:
@@ -68,6 +69,7 @@ class Names:
                 and is_dict(data := row.get("data"))
                 and is_dict(roles := data.get("roles"))
             },
+            edge_families=snapshot.edge_families,
         )
 
 

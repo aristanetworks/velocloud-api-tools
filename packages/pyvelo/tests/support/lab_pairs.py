@@ -15,7 +15,6 @@ from pyvelo.config.snapshot import EdgeWire, ProfileWire
 from schedule_helpers import GROUP, HUB, SPOKE, SPOKE_2
 
 PRUNED: Final = (
-    "edge1000",
     "edge1000qat",
     "edge3X00",
     "edge500",

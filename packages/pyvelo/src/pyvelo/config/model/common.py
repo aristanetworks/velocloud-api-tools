@@ -22,7 +22,7 @@ from pydantic_core import PydanticCustomError
 
 from pyvelo.config.flatten import FieldPath, render_path
 from pyvelo.config.ownership import Kind, Ref, Set
-from pyvelo.wire.families import FAMILIES, Port, ports
+from pyvelo.wire.families import SUPPORTED_FAMILIES, Port, ignored, ports
 
 _NAME: Final = r"^[A-Za-z0-9][A-Za-z0-9 ._-]*$"
 _RULE_NAME: Final = r"^[A-Za-z0-9][A-Za-z0-9 ._/-]*$"
@@ -46,10 +46,12 @@ class UserModel(BaseModel):
 
 
 def _family(value: str) -> str:
-    if value not in FAMILIES:
+    if (reason := ignored(value)) is not None:
+        raise ValueError(f"{value} is not supported: {reason}")
+    if value not in SUPPORTED_FAMILIES:
         raise ValueError(
             f"unknown device family {value!r};"
-            f" write one of {', '.join(sorted(FAMILIES))}"
+            f" write one of {', '.join(sorted(SUPPORTED_FAMILIES))}"
         )
     return value
 
@@ -101,7 +103,7 @@ type SegmentName = Name
 type Family = Annotated[
     str,
     AfterValidator(_family),
-    WithJsonSchema({"type": "string", "enum": sorted(FAMILIES)}),
+    WithJsonSchema({"type": "string", "enum": sorted(SUPPORTED_FAMILIES)}),
 ]
 type Asn = Annotated[int, Field(ge=1, le=4294967295)]
 type VlanId = Annotated[int, Field(ge=1, le=4094)]
