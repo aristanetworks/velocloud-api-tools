@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, Final, NamedTuple
 
 from fake_vco import FakeVco
+from fake_vco_seed import Row
 from lab_replay import is_write
 from lab_stages import SPOKE_EDGES_STAGE, snapshot
 from lab_vco import RELEASE
@@ -232,6 +233,23 @@ async def rename_group(fake: FakeVco, new: str) -> None:
 
 
 GROUP_X: Final = ResourceKey("AddressGroup", "ut1-dc-x")
+GROUP_FILE: Final = "objects/address-groups/ut1-dc-servers.yaml"
+
+
+def device_settings_row(fake: FakeVco, configuration: int) -> Row:
+    (settings,) = (
+        row
+        for row in fake.store.rows.values()
+        if row["configurationId"] == configuration and row["name"] == "deviceSettings"
+    )
+    return settings
+
+
+def shorten_guest_lease(fake: FakeVco, configuration: int) -> None:
+    settings = device_settings_row(fake, configuration)
+    for network in settings["data"]["lan"]["networks"]:
+        if network["name"] == "guest":
+            network["dhcp"]["leaseTimeSeconds"] = 3600
 
 
 def ids_of(root: Path) -> dict[ResourceKey, int]:

@@ -8,15 +8,13 @@ from pathlib import Path, PurePosixPath
 from typing import NamedTuple, final
 
 from pyvelo.config.flatten import FieldPath, parse_path, render_path
-from pyvelo.config.model import RESOURCES, ResourceKey
-from pyvelo.config.ownership import Kind
+from pyvelo.config.model import ResourceKey, kind_named
 from pyvelo.config.problems import DocumentError
 from pyvelo.config.state import Completion, ModuleKey, Sending, StateError
 from pyvelo.config.yaml import load_yaml
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.wire.fills import is_filled_module
 
-_KINDS: dict[str, Kind] = {kind: kind for kind in RESOURCES}
 _UNSAFE = re.compile("[\x7f-\x9f\u2028\u2029]")
 _PLAIN = re.compile("[A-Za-z_][^:#\x00-\x1f\x7f-\x9f\u2028\u2029]*")
 _PLAIN_COMPLETION = re.compile(r"[0-9][0-9A-Za-z.]* [0-9]{4}-[0-9]{2}-[0-9]{2}")
@@ -141,7 +139,7 @@ def _resource_key(label: str) -> ResourceKey:
     kind, _, name = label.partition(" ")
     if not name:
         raise BadLineError(label, f"expected a kind and a name in {label!r}")
-    known = _KINDS.get(kind)
+    known = kind_named(kind)
     if known is None:
         raise BadLineError(label, f"unknown kind {kind!r}")
     return ResourceKey(known, name)

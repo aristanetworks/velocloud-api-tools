@@ -21,6 +21,7 @@ __all__ = [
     "Target",
     "Wanted",
     "json_schemas",
+    "kind_named",
     "segments_of",
 ]
 
@@ -33,6 +34,12 @@ RESOURCES: Final[Mapping[Kind, type[AddressGroup] | type[Profile] | type[Edge]]]
     "Edge": Edge,
 }
 """Each kind's model, in the order plans list them."""
+_KINDS: Final[Mapping[str, Kind]] = {kind: kind for kind in RESOURCES}
+
+
+def kind_named(text: str) -> Kind | None:
+    """The kind *text* spells as files and labels write it (`AddressGroup`), if any."""
+    return _KINDS.get(text)
 
 
 def segments_of(resource: Resource) -> Mapping[str, Segment | EdgeSegment]:

@@ -14,6 +14,7 @@ from pyvelo.config.compliance import (
     release_fill,
 )
 from pyvelo.config.defaults import with_defaults
+from pyvelo.config.drift_report import guard_reason
 from pyvelo.config.execute_context import Context, PendingRename
 from pyvelo.config.guard import Guarded
 from pyvelo.config.identity import followed
@@ -29,7 +30,6 @@ from pyvelo.config.read import (
     read_snapshot,
 )
 from pyvelo.config.renames import rekeyed
-from pyvelo.config.run_report import guard_reason
 from pyvelo.config.snapshot import Snapshot
 from pyvelo.config.state import State, StateStore
 from pyvelo.config.steps import Step
