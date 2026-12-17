@@ -3,13 +3,15 @@
 import shutil
 import tempfile
 import time
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Final
 
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.config.completion import CompletionError
 from pyvelo.config.execute_context import Context, PendingRename
+from pyvelo.config.flatten import FieldPath, Flat
 from pyvelo.config.guard import Guarded
 from pyvelo.config.identity import ids_by_name, locate_all
 from pyvelo.config.life import Life
@@ -20,7 +22,7 @@ from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.config.observe import ObserveError, read_catalogue, read_release
 from pyvelo.config.pending import Claims, claims
 from pyvelo.config.plan import Plan
-from pyvelo.config.read import Seen, observed_flat, read_snapshot
+from pyvelo.config.read import Seen, observed_flat, observed_flats, read_snapshot
 from pyvelo.config.referrers import foreign_references
 from pyvelo.config.renames import Renames
 from pyvelo.config.run_context import Prepared, context_of, narrowed, reader
@@ -29,11 +31,13 @@ from pyvelo.config.run_report import RunReport
 from pyvelo.config.safety import ScheduleRefused
 from pyvelo.config.schedule import Schedule, schedule
 from pyvelo.config.schedule_io import plan_from
+from pyvelo.config.selection import Chosen
 from pyvelo.config.snapshot import Snapshot
 from pyvelo.config.state import Building, State, StateError, StateStore, forget
 from pyvelo.config.state_folder import FolderStore
 
 _NO_CLAIMS = Claims({}, frozenset())
+NOTHING_ROLLED_BACK: Final = Chosen({}, ())
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,15 +95,47 @@ def _forget_gone(
             forget(store, key)
 
 
-async def plan_run(
+def _rebuilt(state: State, seen: Seen, store: StateStore, chosen: Chosen) -> State:
+    """*state* with each chosen guarded resource's reading as its building file."""
+    observed = observed_flats(seen)
+    building = dict(state.building)
+    for guard in chosen.guarded:
+        found = observed.get(guard.key)
+        building[guard.key] = Building({} if found is None else found.leaves)
+        store.write_building(guard.key, building[guard.key])
+    return replace(state, building=building)
+
+
+def _rolled_back(
+    previous: Mapping[ResourceKey, Flat],
+    seen: Seen,
+    fields: Mapping[ResourceKey, frozenset[FieldPath]],
+) -> dict[ResourceKey, Flat]:
+    """*previous* with the VCO's value at each of *fields*: those fields then APPLY."""
+    observed = observed_flats(seen)
+    taken = dict(previous)
+    for key, paths in fields.items():
+        found = observed[key].leaves
+        leaves = {p: v for p, v in previous[key].leaves.items() if p not in paths}
+        leaves |= {p: found[p] for p in paths if p in found}
+        taken[key] = Flat(leaves, previous[key].fixed)
+    return taken
+
+
+async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     documents: Documents,
     client: VcoClientProtocol,
     store: StateStore,
     *,
     version: Callable[[], str],
     complete: bool = False,
+    rolled_back: Chosen = NOTHING_ROLLED_BACK,
 ) -> Planned | RunReport:
-    """Plan a run of *documents*, or the report that refuses it."""
+    """Plan a run of *documents*, or the report that refuses it.
+
+    *rolled_back* takes the VCO's value as last applied at its fields, and each of
+    its guarded resources' readings as their building files, before planning.
+    """
     try:
         state = store.load()
     except StateError as error:
@@ -127,6 +163,7 @@ async def plan_run(
         state, seen, snapshot, sending = rekeyed_run(
             renames, store.load(), seen, snapshot
         )
+        state = _rebuilt(state, seen, store, rolled_back)
         found = lives(state, documents, seen, snapshot)
     except (RenameError, LifecycleError) as error:
         return RunReport(None, None, str(error), made, None)
@@ -137,9 +174,8 @@ async def plan_run(
         store.write_building(key, reading)
     held = found.blocked
     desired, seen = narrowed(documents, seen, held, state.ids)
-    planned = plan_from(
-        desired, state.previous, seen, state.engine_created, found.compared
-    )
+    previous = _rolled_back(state.previous, seen, rolled_back.fields)
+    planned = plan_from(desired, previous, seen, state.engine_created, found.compared)
     stated = {key for key, _ in documents.resources()}
     managed = stated | {*state.ids, *renames.moved}
     try:

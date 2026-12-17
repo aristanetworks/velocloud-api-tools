@@ -459,7 +459,42 @@ SELECTIONS: Final = (
 )
 
 
+ROLL_BACKS: Final = (
+    (
+        "rolling back a guarded resource builds it from the files",
+        "test_rollback",
+        "test_rolling_back_a_guarded_resource_builds_it_from_the_files",
+    ),
+    (
+        "rolling back drift writes the files' value back",
+        "test_rollback",
+        "test_rolling_back_drift_writes_the_files_value_back",
+    ),
+    (
+        "rolling back a rename made in the VCO renames it back by its ID",
+        "test_rollback",
+        "test_rolling_back_a_rename_made_in_the_vco_renames_it_back_by_its_id",
+    ),
+    (
+        "rolling back a conflict applies the files' value",
+        "test_rollback",
+        "test_rolling_back_a_conflict_applies_the_files_value",
+    ),
+    (
+        "rolling back a retired resource changed in the VCO deletes it",
+        "test_rollback",
+        "test_rolling_back_a_retired_resource_changed_in_the_vco_deletes_it",
+    ),
+    (
+        "rolling back a resource renamed while being built renames it back",
+        "test_rollback",
+        "test_rolling_back_a_resource_renamed_while_built_renames_it_back",
+    ),
+)
+
+
 def test_every_test_named_for_a_life_or_a_followed_rename_exists() -> None:
     here = Path(__file__).parent
-    for _, module, name in (*RESUMES, *FOLLOWED_RENAMES, *PLANNING_ONLY, *SELECTIONS):
+    named = (*RESUMES, *FOLLOWED_RENAMES, *PLANNING_ONLY, *SELECTIONS, *ROLL_BACKS)
+    for _, module, name in named:
         assert f"def {name}(" in (here / f"{module}.py").read_text()

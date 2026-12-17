@@ -152,6 +152,8 @@ def record_rename(
 
 
 def _record_renaming(key: ResourceKey, context: Context, store: StateStore) -> None:
+    if key not in context.renaming:
+        return
     renaming = context.renaming.pop(key)
     referrers = {
         context.renaming[k].old if k in context.renaming else k: context.previous[k]
