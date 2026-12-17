@@ -9,9 +9,12 @@ in ``ts``.
 
 from __future__ import annotations
 
+# ruff: noqa: TC001, TC003  # get_type_hints on the reads resolves every annotation name
 import asyncio
 import dataclasses
 import typing
+from collections.abc import Awaitable, Callable, Sequence
+from datetime import timedelta
 from enum import StrEnum
 from typing import Any, ClassVar
 
@@ -31,10 +34,11 @@ from pyvelo.client.enums.metrics import (
     SdwanPeerPathMetric,
     StatusMetric,
 )
-from pyvelo.client.enums.monitoring import DegradationViewBy
+from pyvelo.client.enums.monitoring import DegradationViewBy, DegradationWith
 from pyvelo.client.enums.profiles import GetEnterpriseConfigurationsWith
 from pyvelo.client.filters.report import report_or_none
-from pyvelo.client.filters.spec import IdOf
+from pyvelo.client.filters.spec import FilterSpec, IdOf
+from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import EnterpriseConfigurationProfile
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
 from pyvelo.client.schemas.event import GetEnterpriseEvents
@@ -55,7 +59,8 @@ from pyvelo.client.schemas.metrics import (
     GetGatewayStatusSeries,
     GetNsdEdgeTunnelStats,
     GetNsdTunnelStats,
-    LinkPair,
+    NsdEdgeTunnelStatsResultItem,
+    NsdTunnelStatsResultItem,
 )
 from pyvelo.client.schemas.monitoring import (
     GetEnterpriseNniMetrics,
@@ -65,13 +70,12 @@ from pyvelo.client.schemas.monitoring import (
     GetLinkFlapSummary,
     GetLinkInsightsOverview,
     LinkInsightsInterval,
-    NniIdentifier,
 )
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
-from pyvelo.core import value_or
-from pyvelo.core.base import missing_if_none
-from pyvelo.core.filters import FieldRef, iter_conditions
-from pyvelo.frames._buckets import bucket_grid
+from pyvelo.core import ApiInterval, value_or
+from pyvelo.core.base import ApiFilterTree, missing_if_none
+from pyvelo.core.filters import FieldRef, Filter, Scalar, Sort, iter_conditions
+from pyvelo.frames._buckets import Bucket, bucket_grid
 from pyvelo.frames._collect import applied_filter, cut_warnings
 from pyvelo.frames._edge import EDGE_IDENTITY, EdgeReadContext, edge_cells
 from pyvelo.frames._events import events_frame
@@ -126,6 +130,7 @@ from pyvelo.frames._link_insights import (
     STAGES,
     VIEW_KEY,
     InsightsContext,
+    SummaryRows,
     degradation_summary_rows,
     details_frame,
     flap_summary_rows,
@@ -152,37 +157,33 @@ from pyvelo.frames._nsd import nsd_metrics, nsd_series_frame
 from pyvelo.frames._path import path_series_frame, path_totals_frame
 from pyvelo.frames._qoe import QoeContext, qoe_frame
 from pyvelo.frames._time import align_interval, utc_now
-from pyvelo.frames.enums import EnterpriseFirewallType
+from pyvelo.frames.enums import (
+    EnterpriseFirewallType,
+    FirewallType,
+    FlowGroupBy,
+    FlowMetric,
+)
 from pyvelo.frames.frame import Frame
 from pyvelo.frames.id_columns import GATEWAY_ID
 from pyvelo.frames.meta import (
     Source,
+    Stage,
     Vantage,
     source_params,
 )
-
-if typing.TYPE_CHECKING:
-    import uuid
-    from collections.abc import Awaitable, Callable, Sequence
-    from datetime import timedelta
-
-    from pyvelo.client.enums.monitoring import DegradationWith
-    from pyvelo.client.filters.spec import FilterSpec
-    from pyvelo.client.protocol import VcoClientProtocol
-    from pyvelo.client.schemas.metrics import (
-        NsdEdgeTunnelStatsResultItem,
-        NsdTunnelStatsResultItem,
-    )
-    from pyvelo.core import ApiInterval
-    from pyvelo.core.base import ApiFilterTree
-    from pyvelo.core.filters import Filter, Scalar, Sort
-    from pyvelo.frames._buckets import Bucket
-    from pyvelo.frames._link_insights import SummaryRows
-    from pyvelo.frames.enums import FirewallType, FlowGroupBy, FlowMetric
-    from pyvelo.frames.meta import Stage
-    from pyvelo.resolvers.application import ApplicationResolver
-    from pyvelo.resolvers.base import ResolverRegistry
-    from pyvelo.resolvers.segment import SegmentResolver
+from pyvelo.frames.refs import (
+    EdgeLogicalIdRef,
+    EdgeRef,
+    GatewayRef,
+    LinkRef,
+    NniRef,
+    NsdRef,
+    PathRef,
+    PeerRef,
+)
+from pyvelo.resolvers.application import ApplicationResolver
+from pyvelo.resolvers.base import ResolverRegistry
+from pyvelo.resolvers.segment import SegmentResolver
 
 
 def _source(method: str, **params: object) -> Source:
@@ -277,7 +278,7 @@ class FrameReader:
     # -----------------------------------------------------------------------
 
     def _flow_context(
-        self, method: str, edge_id: int, interval: ApiInterval, **params: object
+        self, method: str, edge_id: EdgeRef, interval: ApiInterval, **params: object
     ) -> FlowContext:
         source = _source(method, edge_id=edge_id, interval=interval, **params)
         return FlowContext(
@@ -290,7 +291,7 @@ class FrameReader:
 
     async def get_edge_flow_metrics(  # noqa: PLR0913 (one argument per VCO request field)
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         group_by: FlowGroupBy,
         *,
@@ -337,7 +338,7 @@ class FrameReader:
 
     async def get_edge_flow_series(  # noqa: PLR0913 (one argument per VCO request field)
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         group_by: FlowGroupBy,
         *,
@@ -458,11 +459,11 @@ class FrameReader:
 
     async def get_edge_link_metrics(
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         *,
         metrics: list[LinkMetric] | None = None,
-        links: list[int] | None = None,
+        links: list[LinkRef] | None = None,
     ) -> Frame:
         """An edge's link totals over *interval*, one row per WAN link."""
         request = GetEdgeLinkMetrics(
@@ -486,11 +487,11 @@ class FrameReader:
 
     async def get_edge_link_series(
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         *,
         metrics: list[LinkMetric] | None = None,
-        links: list[int] | None = None,
+        links: list[LinkRef] | None = None,
     ) -> Frame:
         """An edge's link series over *interval*, one row per WAN link and sample."""
         request = GetEdgeLinkSeries(
@@ -513,7 +514,7 @@ class FrameReader:
         )
 
     def _edge_context(
-        self, method: str, edge_id: int, interval: ApiInterval, **params: object
+        self, method: str, edge_id: EdgeRef, interval: ApiInterval, **params: object
     ) -> EdgeReadContext:
         return EdgeReadContext(
             enterprise_id=self._enterprise_id,
@@ -562,7 +563,7 @@ class FrameReader:
 
     async def get_edge_interface_metrics(
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         *,
         metrics: list[NetworkInterfaceMetric] | None = None,
@@ -584,7 +585,7 @@ class FrameReader:
 
     async def get_edge_interface_series(
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         *,
         metrics: list[NetworkInterfaceMetric] | None = None,
@@ -616,9 +617,9 @@ class FrameReader:
 
     async def get_edge_path_metrics(
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
-        peer_logical_id: uuid.UUID,
+        peer_logical_id: PeerRef,
         *,
         metrics: list[SdwanPeerPathMetric] | None = None,
     ) -> Frame:
@@ -649,10 +650,10 @@ class FrameReader:
 
     async def get_edge_path_series(  # noqa: PLR0913 (one argument per VCO request field)
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
-        peer_logical_id: uuid.UUID,
-        paths: list[LinkPair],
+        peer_logical_id: PeerRef,
+        paths: list[PathRef],
         *,
         view_by: PathSeriesViewBy | None = None,
         metrics: list[SdwanPeerPathMetric] | None = None,
@@ -697,10 +698,10 @@ class FrameReader:
 
     async def get_nsd_tunnel_metrics(
         self,
-        nsd_logical_id: uuid.UUID,
+        nsd_logical_id: NsdRef,
         interval: ApiInterval,
         *,
-        edge_id: int | None = None,
+        edge_id: EdgeRef | None = None,
         metrics: list[NsdTunnelStatsMetric] | None = None,
     ) -> Frame:
         """NSD *nsd_logical_id*'s tunnel series, from its gateways or edge *edge_id*."""
@@ -748,7 +749,7 @@ class FrameReader:
 
     async def get_edge_firewall_metrics(  # noqa: PLR0913 (one argument per VCO request field)
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         type_: FirewallType,
         view_by: str,
@@ -806,7 +807,7 @@ class FrameReader:
 
     async def get_edge_firewall_series(
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         max_samples: int,
     ) -> Frame:
@@ -839,7 +840,7 @@ class FrameReader:
         filters: Filter | None = None,
         limit: int | None = None,
         sort: Sort | None = None,
-        edge_logical_ids: list[str] | None = None,
+        edge_logical_ids: list[EdgeLogicalIdRef] | None = None,
         with_: list[str] | None = None,
     ) -> Frame:
         """The enterprise's firewall statistics of *type* over *interval*.
@@ -897,7 +898,7 @@ class FrameReader:
     async def _edge_health_context(
         self,
         method: str,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         *,
         ids: bool = True,
@@ -916,7 +917,7 @@ class FrameReader:
 
     async def get_edge_health_metrics(
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         *,
         metrics: list[StatusMetric] | None = None,
@@ -937,7 +938,7 @@ class FrameReader:
 
     async def get_edge_health_series(
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         *,
         metrics: list[StatusMetric] | None = None,
@@ -966,7 +967,7 @@ class FrameReader:
 
     @staticmethod
     def _gateway_health_context(
-        method: str, gateway_id: int, interval: ApiInterval, **params: object
+        method: str, gateway_id: GatewayRef, interval: ApiInterval, **params: object
     ) -> HealthContext:
         return HealthContext(
             entity="gateway",
@@ -979,7 +980,7 @@ class FrameReader:
 
     async def get_gateway_health_metrics(
         self,
-        gateway_id: int,
+        gateway_id: GatewayRef,
         interval: ApiInterval,
         *,
         metrics: list[GatewayStatusMetric] | None = None,
@@ -999,7 +1000,7 @@ class FrameReader:
 
     async def get_gateway_health_series(
         self,
-        gateway_id: int,
+        gateway_id: GatewayRef,
         interval: ApiInterval,
         *,
         metrics: list[GatewayStatusMetric] | None = None,
@@ -1023,11 +1024,11 @@ class FrameReader:
 
     async def get_edge_qoe_series(  # noqa: PLR0913 (one argument per VCO request field)
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         *,
         max_samples: int | None = None,
-        links: list[int] | None = None,
+        links: list[LinkRef] | None = None,
         minutes_per_sample: int | None = None,
         individual_scores: bool | None = None,
     ) -> Frame:
@@ -1102,7 +1103,7 @@ class FrameReader:
         metrics: list[NniMetric] | None = None,
         limit: int | None = None,
         sort: NniMetric | None = None,
-        nnis: list[NniIdentifier] | None = None,
+        nnis: list[NniRef] | None = None,
     ) -> Frame:
         """NNI counts over *interval*, one row per gateway, segment and sample."""
         request = GetEnterpriseNniSeries(
