@@ -1,8 +1,8 @@
 """Shared testing helpers for pyvelo and downstream packages.
 
 Importable from any test suite that depends on pyvelo. Exposes minimal
-fakes (``FakeSegment``, ``FakeEdge``), a JSON-RPC envelope builder, a
-``mock_vco_client`` factory backed by ``httpx2.MockTransport``, and
+fakes (``FakeSegment``, ``FakeEdge``), a JSON-RPC envelope builder,
+``MockVcoClientFactory``, which builds a client over ``httpx2.MockTransport``, and
 ``ModuleStore``, a fake VCO that holds configuration module rows and serves
 their reads and writes to a client built over it. For the configuration
 pipeline there is ``MockVcoClient``, a client that holds such a store, and the
@@ -17,12 +17,12 @@ from pyvelo.testing.fixtures import (
     FakeEdge,
     FakeSegment,
     FakeSegmentData,
+    MockVcoClientFactory,
     make_jsonrpc_response,
     make_module_json,
     make_network_service_resolver,
     make_segment_resolver,
     make_transport,
-    mock_vco_client_factory,
     network_segment_wire,
 )
 from pyvelo.testing.mock_client import (
@@ -45,6 +45,7 @@ __all__ = [
     "FakeSegment",
     "FakeSegmentData",
     "MockVcoClient",
+    "MockVcoClientFactory",
     "ModuleStore",
     "RpcError",
     "StoreHook",
@@ -57,7 +58,6 @@ __all__ = [
     "make_network_service_resolver",
     "make_segment_resolver",
     "make_transport",
-    "mock_vco_client_factory",
     "module_row",
     "network_segment_wire",
     "store_of",

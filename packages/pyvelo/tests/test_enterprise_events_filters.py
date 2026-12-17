@@ -7,13 +7,9 @@ from pyvelo.client.filters.translate import split
 from pyvelo.client.schemas.event import GetEnterpriseEvents
 from pyvelo.client.vco_client import VcoClient
 from pyvelo.core.filters import F, S
+from pyvelo.testing import MockVcoClientFactory
 
-from ._type_support import (
-    JsonObject,
-    JsonValue,
-    MockVcoClientFactory,
-    paged_rows_handler,
-)
+from ._type_support import JsonObject, JsonValue, paged_rows_handler
 
 
 def _row(id_: int, **overrides: JsonValue) -> JsonObject:

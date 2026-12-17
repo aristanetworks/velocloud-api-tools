@@ -25,9 +25,8 @@ from pyvelo.config import add
 from pyvelo.core import ConfigContext, Edge, Profile
 from pyvelo.core.effective import Origin, effective_view
 from pyvelo.core.layers import Effective
-from pyvelo.testing import store_of
+from pyvelo.testing import MockVcoClientFactory, store_of
 
-from ._type_support import MockVcoClientFactory
 from .write_helpers import fw
 
 EDGE = ConfigContext.EDGE

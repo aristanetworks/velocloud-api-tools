@@ -55,7 +55,13 @@ from pyvelo.core.response_check import (
     ServerChange,
     check_response,
 )
-from pyvelo.testing import ModuleStore, as_stored, make_module_json, store_of
+from pyvelo.testing import (
+    MockVcoClientFactory,
+    ModuleStore,
+    as_stored,
+    make_module_json,
+    store_of,
+)
 from refs_helpers import (
     BACKUP,
     CONFIG,
@@ -81,7 +87,6 @@ from refs_helpers import (
     unset_provider_module,
 )
 
-from ._type_support import MockVcoClientFactory
 from .write_helpers import fw
 
 

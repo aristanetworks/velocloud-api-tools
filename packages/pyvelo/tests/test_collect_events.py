@@ -24,18 +24,14 @@ from pyvelo.frames.frame import Frame
 from pyvelo.frames.reader import FrameReader
 
 from ._replay import Replay, recording, recording_document
-from ._type_support import (
-    CALLER_TAG,
-    CallerTagObserver,
-    MockPaginatedClient,
-    MockVcoClientFactory,
-)
+from ._type_support import CALLER_TAG, CallerTagObserver, MockPaginatedClient
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
     from pyvelo.frames.meta import FrameMeta
+    from pyvelo.testing import MockVcoClientFactory
 
 
 _IDS = itertools.count(1)

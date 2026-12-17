@@ -35,9 +35,9 @@ from pyvelo.client.schemas.configuration import (
     UpdateConfigurationModule,
 )
 from pyvelo.core import ConfigContext
-from pyvelo.testing import ModuleStore, make_module_json
+from pyvelo.testing import MockVcoClientFactory, ModuleStore, make_module_json
 
-from ._type_support import JsonObject, JsonRpcResponseFactory, MockVcoClientFactory
+from ._type_support import JsonObject, JsonRpcResponseFactory
 
 UNKNOWN_MODULE_ERROR: JsonObject = {
     "code": -32003,

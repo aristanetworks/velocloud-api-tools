@@ -60,9 +60,15 @@ from pyvelo.core.names import named_value
 from pyvelo.core.response_check import PlannedChange, ServerChange
 from pyvelo.core.secrets import declares_secret
 from pyvelo.core.show import shown, shown_together
-from pyvelo.testing import ModuleStore, as_stored, make_module_json, store_of
+from pyvelo.testing import (
+    MockVcoClientFactory,
+    ModuleStore,
+    as_stored,
+    make_module_json,
+    store_of,
+)
 
-from ._type_support import MockVcoClientFactory, require_present
+from ._type_support import require_present
 
 OLD, NEW, OTHER = "OLD-md5-made-up", "NEW-md5-made-up", "THIRD-md5-made-up"
 ROOTS = (

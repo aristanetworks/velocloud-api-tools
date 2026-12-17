@@ -10,8 +10,9 @@ from pyvelo.client.filters.translate import split
 from pyvelo.client.paged import Paged
 from pyvelo.client.schemas.event import GetOperatorEventsList, GetProxyEventsList
 from pyvelo.core.filters import F, Filter, S, Sort
+from pyvelo.testing import MockVcoClientFactory
 
-from ._type_support import JsonObject, MockVcoClientFactory, parse_json_object
+from ._type_support import JsonObject, parse_json_object
 
 NEWEST_FIRST = [{"attribute": "eventTime", "type": "DESC"}]
 

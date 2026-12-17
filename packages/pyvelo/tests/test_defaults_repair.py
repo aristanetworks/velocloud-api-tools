@@ -25,11 +25,9 @@ from pyvelo.client.module_write import MissingDefaults, plan_module
 from pyvelo.client.schemas.configuration import QosConfigurationModule
 from pyvelo.core import ConfigContext, Edge, Profile
 from pyvelo.core.rebase import Key, Path
-from pyvelo.testing import make_module_json, store_of
+from pyvelo.testing import MockVcoClientFactory, make_module_json, store_of
 from refs_helpers import QOS_ID
 from segment_helpers import GLOBAL, GUEST, ds_entry, identity, profile_rows, qos_entry
-
-from ._type_support import MockVcoClientFactory
 
 if TYPE_CHECKING:
     from pyvelo.client.models.configuration.qos.rule import QosRule

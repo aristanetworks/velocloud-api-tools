@@ -23,14 +23,9 @@ from pyvelo.core import (
     PaginatedVcoModel,
     VcoModel,
 )
-from pyvelo.testing import make_transport
+from pyvelo.testing import MockVcoClientFactory, make_transport
 
-from ._type_support import (
-    JsonObject,
-    JsonRpcResponseFactory,
-    MockVcoClientFactory,
-    parse_json_object,
-)
+from ._type_support import JsonObject, JsonRpcResponseFactory, parse_json_object
 
 
 def _capped(

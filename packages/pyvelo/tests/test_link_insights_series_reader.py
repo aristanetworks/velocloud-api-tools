@@ -20,9 +20,10 @@ from pyvelo.frames._link_insights_series import NARROWED, ZERO_FILLED
 from pyvelo.frames.frame import Frame
 from pyvelo.frames.meta import FrameMeta
 from pyvelo.frames.reader import FrameReader
+from pyvelo.testing import MockVcoClientFactory
 
 from ._display import check_golden
-from ._type_support import CALLER_TAG, CallerTagObserver, MockVcoClientFactory
+from ._type_support import CALLER_TAG, CallerTagObserver
 
 T0 = datetime(2026, 11, 1, tzinfo=UTC)
 DAY = timedelta(days=1)

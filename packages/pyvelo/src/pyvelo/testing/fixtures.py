@@ -268,14 +268,11 @@ async def make_hub_resolver(
     return resolver
 
 
-def mock_vco_client_factory() -> Callable[..., Any]:
-    """Return an async factory that builds a ``VcoClient`` over a MockTransport.
+class MockVcoClientFactory:
+    """Builds a ``VcoClient`` whose requests are answered by *handler*."""
 
-    Matches the call signature used by the legacy ``mock_vco_client`` fixture
-    in both packages' conftests.
-    """
-
-    async def _factory(  # noqa: PLR0913 (mirrors the VcoClient options)
+    async def __call__(  # noqa: PLR0913 (mirrors the VcoClient options)
+        self,
         handler: Callable[[httpx2.Request], httpx2.Response],
         *,
         max_retries: int = 5,
@@ -284,6 +281,7 @@ def mock_vco_client_factory() -> Callable[..., Any]:
         read_only: bool = False,
         request_observer: RequestObserver | None = None,
     ) -> VcoClient:
+        """A client of a fake VCO that answers each request with *handler*."""
         return VcoClient(
             "test.velocloud.net",
             "test-token",
@@ -294,5 +292,3 @@ def mock_vco_client_factory() -> Callable[..., Any]:
             read_only=read_only,
             request_observer=request_observer,
         )
-
-    return _factory

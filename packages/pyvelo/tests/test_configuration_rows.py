@@ -17,10 +17,9 @@ from pyvelo.client.schemas.configuration import (
     GetConfiguration,
     GetConfigurationModules,
 )
-from pyvelo.testing import ModuleStore, make_module_json
+from pyvelo.testing import MockVcoClientFactory, ModuleStore, make_module_json
 from refs_helpers import CONFIG, DS_ID, unset_provider_module
 
-from ._type_support import MockVcoClientFactory
 from .test_version_read import a_store_holding, methods
 
 BROKEN_ID = DS_ID + 50

@@ -23,12 +23,10 @@ from pyvelo.client.schemas.enterprise import (
     EnterpriseServiceBase,
     GetEnterpriseEdgeList,
 )
-from pyvelo.testing import make_module_json
+from pyvelo.testing import MockVcoClientFactory, make_module_json
 from pyvelo.testing.module_store import ModuleStore, RpcError
 from refs_helpers import CONFIG, DS_ID
 from segment_helpers import GLOBAL
-
-from ._type_support import MockVcoClientFactory
 
 EDGE_CONFIG = 200
 EDGE_QOS_ID = 21

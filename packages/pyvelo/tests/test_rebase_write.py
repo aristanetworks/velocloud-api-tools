@@ -32,7 +32,7 @@ from pyvelo.client.schemas.configuration import (
     QosConfigurationModule,
 )
 from pyvelo.core import Profile
-from pyvelo.testing import ModuleStore, make_module_json, store_of
+from pyvelo.testing import MockVcoClientFactory, ModuleStore, make_module_json, store_of
 from refs_helpers import (
     CONFIG,
     QOS_ID,
@@ -41,8 +41,6 @@ from refs_helpers import (
     store_with_services,
     unset_provider_module,
 )
-
-from ._type_support import MockVcoClientFactory
 
 if TYPE_CHECKING:
     from pyvelo.client.module_check import ModuleWrite

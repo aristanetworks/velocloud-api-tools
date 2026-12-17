@@ -29,8 +29,9 @@ from pyvelo.client.schemas.software_update import (
     GetSoftwareUpdatesList,
 )
 from pyvelo.core import ApiInterval
+from pyvelo.testing import MockVcoClientFactory
 
-from ._type_support import JsonObject, MockVcoClientFactory, parse_json_object
+from ._type_support import JsonObject, parse_json_object
 from .test_edge_flow_visibility import SUMMARY_ROW, flow_row
 
 INTERVAL = ApiInterval.model_validate(

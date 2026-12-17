@@ -12,11 +12,11 @@ from pyvelo.client.schemas.event import GetEnterpriseAlertsList
 from pyvelo.client.vco_client import VcoClient
 from pyvelo.core import ApiInterval
 from pyvelo.core.filters import All, Condition, F, Op, S, Scalar
+from pyvelo.testing import MockVcoClientFactory
 
 from ._type_support import (
     JsonObject,
     JsonValue,
-    MockVcoClientFactory,
     json_list,
     json_object,
     paged_rows_handler,

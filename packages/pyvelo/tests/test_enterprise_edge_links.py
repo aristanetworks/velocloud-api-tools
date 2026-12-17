@@ -9,8 +9,9 @@ from pyvelo.client.schemas import EnterpriseEdgeLink
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
 from pyvelo.client.vco_client import VcoClient
 from pyvelo.core.filters import F, S
+from pyvelo.testing import MockVcoClientFactory
 
-from ._type_support import JsonObject, MockVcoClientFactory, parse_json_object
+from ._type_support import JsonObject, parse_json_object
 
 
 def _edge(id_: int, links: list[dict[str, Any]] | None) -> dict[str, Any]:

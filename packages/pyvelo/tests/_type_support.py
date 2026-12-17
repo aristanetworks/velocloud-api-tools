@@ -16,7 +16,7 @@ from pyvelo.core import PaginatedResult, PaginationMetadata
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 
-    from pyvelo.client import RequestObservation, RequestObserver, VcoClient
+    from pyvelo.client import RequestObservation
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.client.schemas.enterprise import (
         EnterpriseEdgeLink,
@@ -79,19 +79,6 @@ class JsonRpcResponseFactory(Protocol):
         error: JsonObject | None = None,
         id_: int = 1,
     ) -> JsonObject: ...
-
-
-class MockVcoClientFactory(Protocol):
-    def __call__(  # noqa: PLR0913 (mirrors the VcoClient options)
-        self,
-        handler: Callable[[httpx2.Request], httpx2.Response],
-        *,
-        max_retries: int = 5,
-        max_concurrent_requests: int | None = None,
-        max_requests_per_window: int | None = None,
-        read_only: bool = False,
-        request_observer: RequestObserver | None = None,
-    ) -> Awaitable[VcoClient]: ...
 
 
 class SegmentResolverFactory(Protocol):

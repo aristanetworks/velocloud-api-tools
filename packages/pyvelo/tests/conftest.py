@@ -11,18 +11,13 @@ from pyvelo.testing import (
     FakeEdge,
     FakeSegment,
     FakeSegmentData,
+    MockVcoClientFactory,
     make_jsonrpc_response,
     make_transport,
-    mock_vco_client_factory,
 )
 from pyvelo.testing import make_segment_resolver as _make_segment_resolver
 
-from ._type_support import (
-    JsonObject,
-    JsonRpcResponseFactory,
-    MockVcoClientFactory,
-    SegmentResolverFactory,
-)
+from ._type_support import JsonObject, JsonRpcResponseFactory, SegmentResolverFactory
 
 __all__ = [
     "FakeEdge",
@@ -77,4 +72,4 @@ def make_segment_resolver() -> SegmentResolverFactory:
 @pytest.fixture
 async def mock_vco_client() -> MockVcoClientFactory:
     """Factory that creates a VcoClient backed by a MockTransport."""
-    return cast("MockVcoClientFactory", mock_vco_client_factory())
+    return MockVcoClientFactory()

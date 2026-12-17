@@ -9,8 +9,9 @@ from pyvelo.client.schemas.metrics import (
     GetEdgeFlowVisibilityMetrics,
 )
 from pyvelo.core import ApiInterval
+from pyvelo.testing import MockVcoClientFactory
 
-from ._type_support import JsonObject, MockVcoClientFactory, parse_json_object
+from ._type_support import JsonObject, parse_json_object
 
 INTERVAL = ApiInterval.model_validate(
     {"start": 1_717_200_000_000, "end": 1_717_203_600_000}

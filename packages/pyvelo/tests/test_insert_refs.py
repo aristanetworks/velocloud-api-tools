@@ -25,7 +25,7 @@ from pyvelo.client.schemas.configuration import (
 from pyvelo.core import Edge, OwnsRef
 from pyvelo.core.fields import KeyField
 from pyvelo.core.identity import NetworkServiceIdentity, SegmentIdentity
-from pyvelo.testing import ModuleStore, store_of
+from pyvelo.testing import MockVcoClientFactory, ModuleStore, store_of
 from refs_helpers import (
     CONFIG,
     DNS_A,
@@ -35,8 +35,6 @@ from refs_helpers import (
     store_with_services,
     table_registry,
 )
-
-from ._type_support import MockVcoClientFactory
 
 INSERT = "configuration/insertConfigurationModule"
 GET = "configuration/getConfiguration"

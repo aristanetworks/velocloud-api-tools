@@ -16,8 +16,7 @@ from ._replay import Replay
 
 if TYPE_CHECKING:
     from pyvelo.client.protocol import VcoClientProtocol
-
-    from ._type_support import MockVcoClientFactory
+    from pyvelo.testing import MockVcoClientFactory
 
 DESTINATIONS = (FlowGroupBy.DEST_IP, FlowGroupBy.DEST_FQDN, FlowGroupBy.DEST_DOMAIN)
 SERIES_GROUPS = (
