@@ -47,6 +47,8 @@ class Context:
     """D with defaults, as the plan compared it."""
     plan: Plan
     previous: dict[ResourceKey, Flat]
+    stored: Mapping[ResourceKey, Flat]
+    """The last applied state as the run found it, before any step recorded."""
     version: Callable[[], str]
     holds: Holds
     """The paths the plan's reading held, by resource."""

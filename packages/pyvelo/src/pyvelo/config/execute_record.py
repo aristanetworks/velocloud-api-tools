@@ -41,7 +41,7 @@ from pyvelo.config.store_writes import (
     before_send,
     unstepped,
 )
-from pyvelo.core.json import ABSENT
+from pyvelo.core.json import ABSENT, Value
 
 _SETTLED: Final = frozenset({FieldOutcome.CONVERGED, FieldOutcome.RELEASED})
 
@@ -223,6 +223,11 @@ def _settled(
     }
 
 
+def _kept(change: FieldChange, stored: Flat | None) -> Value:
+    """The last applied value at *change*'s path as the run found it stored."""
+    return change.previous if stored is None else stored.leaves.get(change.path, ABSENT)
+
+
 def _unshown(
     key: ResourceKey,
     comparison: ResourceComparison | None,
@@ -247,8 +252,9 @@ def _unshown(
             held=found.held,
         )
         open_ = [c.path for c in again.changes if c.outcome not in _SETTLED]
+    stored = context.stored.get(key)
     return tuple(
-        replace(c, desired=c.previous)
+        replace(c, desired=_kept(c, stored))
         for c in applied
         if any(
             starts_with(c.path, other) or starts_with(other, c.path) for other in open_
