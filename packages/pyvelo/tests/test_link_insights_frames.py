@@ -2,7 +2,7 @@ import uuid
 from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, cast, get_args
 
 import polars as pl
 import pytest
@@ -18,9 +18,10 @@ from pyvelo.frames._link_insights import (
     COUNT_COLUMNS,
     DEGRADATION_COLUMNS,
     OTHERS_NAME,
-    VIEW_KEY,
+    VIEWS,
     ZERO_UUID,
     InsightsContext,
+    ResolvedView,
     SummaryRows,
     degradation_summary_frame,
     degradation_summary_rows,
@@ -164,7 +165,7 @@ def test_summary_rows_match_the_summary_frame(summary: _Summary) -> None:
 
 
 def test_view_keys_and_count_columns() -> None:
-    assert VIEW_KEY == {
+    assert {v: facts.key_column for v, facts in VIEWS.items()} == {
         LINK: "link_internal_id",
         EDGE: "edge_logical_id",
         ISP: "isp",
@@ -239,6 +240,11 @@ def test_degradation_edge_view_warns_on_split_edges() -> None:
             "name changed within the interval"
         )
     ]
+
+
+def test_views_that_resolve_ids_are_the_resolved_view_type() -> None:
+    flagged = {view for view, record in VIEWS.items() if record.resolves_ids}
+    assert flagged == set(get_args(ResolvedView.__value__))
 
 
 def test_degradation_link_view_resolves_ids() -> None:

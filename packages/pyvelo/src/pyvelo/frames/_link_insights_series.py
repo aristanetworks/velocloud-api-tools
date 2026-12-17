@@ -5,12 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, NamedTuple
 
-from pyvelo.client.enums.monitoring import DegradationViewBy
 from pyvelo.frames._buckets import INTERVAL_CUT, INTERVAL_WIDENED
 from pyvelo.frames._inventory import attr
 from pyvelo.frames._link_insights import (
     COUNT_COLUMNS,
-    VIEW_KEY,
+    VIEWS,
     ZERO_UUID,
 )
 from pyvelo.frames.columns import UTC_TIMESTAMP, Col, Output, declared_frame
@@ -19,6 +18,7 @@ from pyvelo.frames.meta import ColumnMeta
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
+    from pyvelo.client.enums.monitoring import DegradationViewBy
     from pyvelo.frames._buckets import Bucket, BucketGrid
     from pyvelo.frames._link_insights import InsightsContext, SummaryRows
     from pyvelo.frames.frame import Frame
@@ -41,12 +41,6 @@ BUCKET_END: Final = attr(
     " at the interval's edges and on DST days.",
 )
 
-_LABELS: Final[Mapping[DegradationViewBy, tuple[str, ...]]] = {
-    DegradationViewBy.LINK: ("edge_name", "link_name"),
-    DegradationViewBy.EDGE: ("edge_name",),
-    DegradationViewBy.ISP: ("isp",),
-}
-
 __all__ = [
     "BUCKET_END",
     "BUCKET_ROW_LIMIT",
@@ -64,7 +58,9 @@ __all__ = [
 
 
 def _labels(row: Mapping[str, object], view: DegradationViewBy) -> str:
-    names = [str(row[c]) for c in _LABELS[view] if row.get(c) not in (None, "")]
+    names = [
+        str(row[c]) for c in VIEWS[view].label_columns if row.get(c) not in (None, "")
+    ]
     return "/".join(names) or "(unnamed)"
 
 
@@ -83,7 +79,7 @@ class ChosenItems:
 
 def chosen_items(ranking: SummaryRows, view: DegradationViewBy) -> ChosenItems:
     """The ranking's first row per distinct filter key, in order."""
-    key = VIEW_KEY[view]
+    key = VIEWS[view].key_column
     rows: dict[str, Mapping[str, object]] = {}
     warnings: list[str] = []
     for row in ranking.rows:
@@ -182,7 +178,7 @@ def series_frame(  # noqa: PLR0913 (the ranking, the buckets and the request)
     ctx: InsightsContext,
 ) -> Frame:
     """One row per bucket and chosen item, zero-filled where the VCO sent none."""
-    key = VIEW_KEY[view]
+    key = VIEWS[view].key_column
     rows: list[dict[str, object]] = []
     bucket_warnings: list[str] = []
     limit_warnings: list[str] = []

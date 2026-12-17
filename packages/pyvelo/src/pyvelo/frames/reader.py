@@ -133,7 +133,7 @@ from pyvelo.frames._link import (
 from pyvelo.frames._link_insights import (
     DEGRADATION_COLUMNS,
     STAGES,
-    VIEW_KEY,
+    VIEWS,
     InsightsContext,
     SummaryRows,
     degradation_summary_rows,
@@ -1622,7 +1622,7 @@ class FrameReader:
         found: list[tuple[Bucket, SummaryRows]] = []
         if keys:
             values: list[Scalar] = [*keys]
-            condition = FieldRef(VIEW_KEY[view_by]).in_(values)
+            condition = FieldRef(VIEWS[view_by].key_column).in_(values)
             narrowed = condition if filters is None else filters & condition
             gate = asyncio.Semaphore(SERIES_IN_FLIGHT)
 
