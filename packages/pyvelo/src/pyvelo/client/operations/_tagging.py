@@ -1,4 +1,4 @@
-"""Domain tagging for VCO API operations.
+"""Domain tagging for VCO API operations, and the VCO method an operation sends.
 
 Tags are stored as a ``set[str]`` on the function attribute
 ``__pyvelo_domain_tags__`` and read by pyvelo-mcp during tool discovery.
@@ -8,7 +8,7 @@ Tags are stored as a ``set[str]`` on the function attribute
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Protocol, cast
+from typing import Final, Protocol, cast
 
 # ---------------------------------------------------------------------------
 # Domain tag constants
@@ -53,3 +53,24 @@ def domain_tag[F: Callable[..., object]](*tags: str) -> Callable[[F], F]:
 def get_domain_tags(fn: Callable[..., object]) -> set[str] | None:
     """Read domain tags from a decorated function, or None if untagged."""
     return cast("set[str] | None", getattr(fn, "__pyvelo_domain_tags__", None))
+
+
+_VCO_METHOD: Final = "__pyvelo_vco_method__"
+
+
+def vco_method[**P, R](name: str) -> Callable[[Callable[P, R]], Callable[P, R]]:
+    """Declare *name*, as ``group/method``, as the VCO method the operation sends."""
+
+    def decorator(operation: Callable[P, R]) -> Callable[P, R]:
+        setattr(operation, _VCO_METHOD, name)
+        return operation
+
+    return decorator
+
+
+def vco_method_of(operation: Callable[..., object]) -> str:
+    """The VCO method *operation* sends, as its ``vco_method`` declares."""
+    name: object = getattr(operation, _VCO_METHOD, None)
+    if not isinstance(name, str):
+        raise TypeError(f"{operation!r} declares no VCO method")
+    return name

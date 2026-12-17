@@ -160,6 +160,18 @@ _OPERATIONS_DIR = (
 )
 
 
+def _declared_methods(source_path: Path) -> list[tuple[str, str, int]]:
+    return [
+        ("declared", node.args[0].value, node.lineno)
+        for node in ast.walk(ast.parse(source_path.read_text()))
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "vco_method"
+        and isinstance(node.args[0], ast.Constant)
+        and isinstance(node.args[0].value, str)
+    ]
+
+
 def _extract_api_calls(source_path: Path) -> list[tuple[str, str, int]]:
     """Extract (call_type, method_string, lineno) from portal()/rest() calls.
 
@@ -219,13 +231,16 @@ def _collect_all_api_calls() -> list[tuple[str, str, str, int]]:
     for py_file in sorted(_OPERATIONS_DIR.rglob("*.py")):
         if py_file.name.startswith("_"):
             continue
-        for call_type, method_str, lineno in _extract_api_calls(py_file):
+        found = [*_extract_api_calls(py_file), *_declared_methods(py_file)]
+        for call_type, method_str, lineno in found:
             rel = py_file.relative_to(_OPERATIONS_DIR)
             results.append((str(rel), call_type, method_str, lineno))
     return results
 
 
 _ALL_API_CALLS = _collect_all_api_calls()
+
+_GROUP_METHOD_CALLS = frozenset({"portal", "declared"})
 
 
 class TestPortalMethodNames:
@@ -237,14 +252,14 @@ class TestPortalMethodNames:
 
     @pytest.mark.parametrize(
         ("file", "call_type", "method_str", "lineno"),
-        [c for c in _ALL_API_CALLS if c[1] == "portal"],
-        ids=[f"{c[0]}:{c[3]}" for c in _ALL_API_CALLS if c[1] == "portal"],
+        [c for c in _ALL_API_CALLS if c[1] in _GROUP_METHOD_CALLS],
+        ids=[f"{c[0]}:{c[3]}" for c in _ALL_API_CALLS if c[1] in _GROUP_METHOD_CALLS],
     )
     def test_portal_method_format(
         self, file: str, call_type: str, method_str: str, lineno: int
     ) -> None:
         """Portal method strings should follow 'domain/methodName' format."""
-        assert call_type == "portal"
+        assert call_type in _GROUP_METHOD_CALLS
         parts = method_str.split("/")
         assert len(parts) == 2, (
             f"{file}:{lineno}: portal method '{method_str}' "

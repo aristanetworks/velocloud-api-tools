@@ -22,6 +22,7 @@ from pydantic import (
     ValidationError,
 )
 
+from pyvelo.client._client_protocol import VcoClientBaseProtocol
 from pyvelo.client.enums.configuration import (
     python_module_name,
 )
@@ -55,7 +56,13 @@ from pyvelo.client.module_write import (
     rebase_onto,
     update_request,
 )
-from pyvelo.client.operations._tagging import CONFIG, PM_FLOW, domain_tag
+from pyvelo.client.operations._tagging import (
+    CONFIG,
+    PM_FLOW,
+    domain_tag,
+    vco_method,
+    vco_method_of,
+)
 from pyvelo.client.schemas.configuration import (
     AnyConfigurationModule,
     AnyStoredModule,
@@ -86,7 +93,6 @@ from pyvelo.core import ConfigContext, RowsModifiedConfirmation, VcoModel
 from pyvelo.core.layers import Edge, Profile, layer_for
 
 if TYPE_CHECKING:
-    from pyvelo.client._client_protocol import VcoClientBaseProtocol
     from pyvelo.core.base import IdentityLookup
     from pyvelo.core.response_check import ServerChange
 
@@ -1417,6 +1423,7 @@ class ConfigurationMixin(Protocol):
         )
 
     @domain_tag(CONFIG, PM_FLOW)
+    @vco_method("configuration/getApplications")
     async def get_applications(
         self: VcoClientBaseProtocol, request: GetRoutableApplications
     ) -> GetAllApplicationsResult:
@@ -1426,19 +1433,17 @@ class ConfigurationMixin(Protocol):
             Object with separate sections for routable and all application details
         """
         return await self.portal(
-            "configuration/getApplications",
+            vco_method_of(_ConfiguringClient.get_applications),
             request,
             GetAllApplicationsResult,
         )
 
 
-if TYPE_CHECKING:
+class _ConfiguringClient(VcoClientBaseProtocol, ConfigurationMixin, Protocol):
+    """The transport and the configuration operations, together.
 
-    class _ConfiguringClient(VcoClientBaseProtocol, ConfigurationMixin, Protocol):
-        """The transport and the configuration operations, together.
-
-        The ``self`` of a configuration operation that calls another one on
-        it: ``write_module`` sends its insert or update through
-        ``insert_configuration_module`` and ``update_configuration_module``,
-        and ``update_module`` writes through ``write_module``.
-        """
+    The ``self`` of a configuration operation that calls another one on
+    it: ``write_module`` sends its insert or update through
+    ``insert_configuration_module`` and ``update_configuration_module``,
+    and ``update_module`` writes through ``write_module``.
+    """

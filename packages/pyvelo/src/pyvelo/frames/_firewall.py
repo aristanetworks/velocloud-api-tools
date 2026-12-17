@@ -25,6 +25,8 @@ from pyvelo.client.enums.metrics import (
     FirewallUrlReputationMetric,
     FirewallUrlReputationViewBy,
 )
+from pyvelo.client.operations import vco_method_of
+from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.metrics import (
     FirewallEdgeSummaryMetricsItem,
     FirewallFilter,
@@ -71,7 +73,6 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from pyvelo.client.filters.report import Reported
-    from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.core import ApiInterval
     from pyvelo.core.base import IdentityLookup
     from pyvelo.core.filters import Filter, Sort
@@ -353,49 +354,49 @@ type FirewallCall = VcoCall[
 
 ENTERPRISE_FIREWALL_CALLS: Final[Mapping[EnterpriseFirewallType, FirewallCall]] = {
     EnterpriseFirewallType.IDPS: VcoCall(
-        "metrics/getEnterpriseFirewallIdpsMetrics",
+        vco_method_of(VcoClientProtocol.get_enterprise_firewall_idps_metrics),
         GetEnterpriseFirewallIdpsMetrics.filterable,
         lambda c: c.get_enterprise_firewall_idps_metrics,
     ),
     EnterpriseFirewallType.URL_CATEGORY: VcoCall(
-        "metrics/getEnterpriseFirewallUrlCategoryMetrics",
+        vco_method_of(VcoClientProtocol.get_enterprise_firewall_url_category_metrics),
         GetEnterpriseFirewallUrlCategoryMetrics.filterable,
         lambda c: c.get_enterprise_firewall_url_category_metrics,
     ),
     EnterpriseFirewallType.MALICIOUS_IP: VcoCall(
-        "metrics/getEnterpriseFirewallMaliciousIpMetrics",
+        vco_method_of(VcoClientProtocol.get_enterprise_firewall_malicious_ip_metrics),
         GetEnterpriseFirewallMaliciousIpMetrics.filterable,
         lambda c: c.get_enterprise_firewall_malicious_ip_metrics,
     ),
     EnterpriseFirewallType.URL_REPUTATION: VcoCall(
-        "metrics/getEnterpriseFirewallUrlReputationMetrics",
+        vco_method_of(VcoClientProtocol.get_enterprise_firewall_url_reputation_metrics),
         GetEnterpriseFirewallUrlReputationMetrics.filterable,
         lambda c: c.get_enterprise_firewall_url_reputation_metrics,
     ),
     EnterpriseFirewallType.EDGE_SUMMARY: VcoCall(
-        "metrics/getEnterpriseFirewallEdgeSummaryMetrics",
+        vco_method_of(VcoClientProtocol.get_enterprise_firewall_edge_summary_metrics),
         GetEnterpriseFirewallEdgeSummaryMetrics.filterable,
         lambda c: c.get_enterprise_firewall_edge_summary_metrics,
     ),
 }
 EDGE_FIREWALL_CALLS: Final[Mapping[FirewallType, FirewallCall]] = {
     FirewallType.IDPS: VcoCall(
-        "metrics/getEdgeFirewallIdpsMetrics",
+        vco_method_of(VcoClientProtocol.get_edge_firewall_idps_metrics),
         GetEdgeFirewallIdpsMetrics.filterable,
         lambda c: c.get_edge_firewall_idps_metrics,
     ),
     FirewallType.URL_CATEGORY: VcoCall(
-        "metrics/getEdgeFirewallUrlCategoryMetrics",
+        vco_method_of(VcoClientProtocol.get_edge_firewall_url_category_metrics),
         GetEdgeFirewallUrlCategoryMetrics.filterable,
         lambda c: c.get_edge_firewall_url_category_metrics,
     ),
     FirewallType.MALICIOUS_IP: VcoCall(
-        "metrics/getEdgeFirewallMaliciousIpMetrics",
+        vco_method_of(VcoClientProtocol.get_edge_firewall_malicious_ip_metrics),
         GetEdgeFirewallMaliciousIpMetrics.filterable,
         lambda c: c.get_edge_firewall_malicious_ip_metrics,
     ),
     FirewallType.URL_REPUTATION: VcoCall(
-        "metrics/getEdgeFirewallUrlReputationMetrics",
+        vco_method_of(VcoClientProtocol.get_edge_firewall_url_reputation_metrics),
         GetEdgeFirewallUrlReputationMetrics.filterable,
         lambda c: c.get_edge_firewall_url_reputation_metrics,
     ),

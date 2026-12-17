@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from pydantic import MISSING
 
+from pyvelo.client._client_protocol import VcoClientBaseProtocol
 from pyvelo.client.exceptions import VcoEmptyResultError
 from pyvelo.client.filters.report import Reported, report_or_none
 from pyvelo.client.filters.spec import FilterError
@@ -20,6 +21,8 @@ from pyvelo.client.operations._tagging import (
     PM_QOE,
     SECURITY,
     domain_tag,
+    vco_method,
+    vco_method_of,
 )
 from pyvelo.client.schemas.metrics import (
     EdgeAppLinkMetricsItem,
@@ -98,7 +101,6 @@ from pyvelo.client.schemas.metrics import (
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Sequence
 
-    from pyvelo.client._client_protocol import VcoClientBaseProtocol
     from pyvelo.client.filters.report import FilterReport
     from pyvelo.client.filters.request import FilterableRequest
     from pyvelo.client.filters.translate import Split
@@ -135,6 +137,7 @@ class MetricsMixin(Protocol):
     """Operations for metrics/ API endpoints."""
 
     @domain_tag(PM_QOE)
+    @vco_method("metrics/getEdgeSDWANPeerPathMetrics")
     async def get_edge_sdwan_peer_path_metrics(
         self: VcoClientBaseProtocol, request: GetEdgeSdwanPeerPathMetrics
     ) -> Sequence[SdwanEdgePeerPathMetricsItem]:
@@ -152,12 +155,13 @@ class MetricsMixin(Protocol):
             Array of peer path metric summaries grouped by peer and path
         """
         return await self.portal_list(
-            "metrics/getEdgeSDWANPeerPathMetrics",
+            vco_method_of(_MetricsClient.get_edge_sdwan_peer_path_metrics),
             request,
             SdwanEdgePeerPathMetricsItem,
         )
 
     @domain_tag(PM_QOE)
+    @vco_method("metrics/getEdgeSDWANPeerPathSeries")
     async def get_edge_sdwan_peer_path_series(
         self: VcoClientBaseProtocol, request: GetEdgeSdwanPeerPathSeries
     ) -> Sequence[SdwanEdgePeerPathSeriesItem]:
@@ -174,12 +178,13 @@ class MetricsMixin(Protocol):
             data arrays with timestamps and tick intervals
         """
         return await self.portal_list(
-            "metrics/getEdgeSDWANPeerPathSeries",
+            vco_method_of(_MetricsClient.get_edge_sdwan_peer_path_series),
             request,
             SdwanEdgePeerPathSeriesItem,
         )
 
     @domain_tag(PM_FLOW)
+    @vco_method("metrics/getEnterpriseFlowMetrics")
     async def get_enterprise_flow_metrics(
         self: VcoClientBaseProtocol,
         request: GetEnterpriseFlowMetrics,
@@ -207,7 +212,7 @@ class MetricsMixin(Protocol):
         plan = split(filters, GetEnterpriseFlowMetrics.filterable, ids, sort=sort)
         return await _reported(
             self.portal_list(
-                "metrics/getEnterpriseFlowMetrics",
+                vco_method_of(_MetricsClient.get_enterprise_flow_metrics),
                 plan.request(request),
                 EnterpriseFlowMetricsItem,
             ),
@@ -215,6 +220,7 @@ class MetricsMixin(Protocol):
         )
 
     @domain_tag(PM_FLOW)
+    @vco_method("metrics/getEdgeAppMetrics")
     async def get_edge_app_metrics(
         self: VcoClientBaseProtocol,
         request: GetEdgeAppMetrics,
@@ -238,12 +244,15 @@ class MetricsMixin(Protocol):
         plan = split(filters, GetEdgeAppMetrics.filterable, ids, sort=sort)
         return await _reported(
             self.portal_list(
-                "metrics/getEdgeAppMetrics", plan.request(request), EdgeAppMetricsItem
+                vco_method_of(_MetricsClient.get_edge_app_metrics),
+                plan.request(request),
+                EdgeAppMetricsItem,
             ),
             plan.report,
         )
 
     @domain_tag(PM_FLOW)
+    @vco_method("metrics/getEdgeDeviceMetrics")
     async def get_edge_device_metrics(
         self: VcoClientBaseProtocol,
         request: GetEdgeDeviceMetrics,
@@ -267,7 +276,7 @@ class MetricsMixin(Protocol):
         plan = split(filters, GetEdgeDeviceMetrics.filterable, ids, sort=sort)
         return await _reported(
             self.portal_list(
-                "metrics/getEdgeDeviceMetrics",
+                vco_method_of(_MetricsClient.get_edge_device_metrics),
                 plan.request(request),
                 EdgeDeviceMetricsItem,
             ),
@@ -275,6 +284,7 @@ class MetricsMixin(Protocol):
         )
 
     @domain_tag(PM_HEALTH)
+    @vco_method("metrics/getEdgeStatusMetrics")
     async def get_edge_status_metrics(
         self: VcoClientBaseProtocol, request: GetEdgeStatusMetrics
     ) -> EdgeStatusMetricsResult:
@@ -289,10 +299,13 @@ class MetricsMixin(Protocol):
             cpuPct, memoryPct, flowCount)
         """
         return await self.portal(
-            "metrics/getEdgeStatusMetrics", request, EdgeStatusMetricsResult
+            vco_method_of(_MetricsClient.get_edge_status_metrics),
+            request,
+            EdgeStatusMetricsResult,
         )
 
     @domain_tag(PM_QOE)
+    @vco_method("metrics/getEdgeLinkMetrics")
     async def get_edge_link_metrics(
         self: VcoClientBaseProtocol, request: GetEdgeLinkMetrics
     ) -> Sequence[EdgeLinkMetricsItem]:
@@ -306,7 +319,9 @@ class MetricsMixin(Protocol):
             Array of link metrics objects, one per WAN link
         """
         return await self.portal_list(
-            "metrics/getEdgeLinkMetrics", request, EdgeLinkMetricsItem
+            vco_method_of(_MetricsClient.get_edge_link_metrics),
+            request,
+            EdgeLinkMetricsItem,
         )
 
     @domain_tag(PM_FLOW)
@@ -345,6 +360,7 @@ class MetricsMixin(Protocol):
         )
 
     @domain_tag(PM_QOE)
+    @vco_method("metrics/getEdgeLinkSeries")
     async def get_edge_link_series(
         self: VcoClientBaseProtocol, request: GetEdgeLinkSeries
     ) -> Sequence[EdgeLinkSeriesItem]:
@@ -358,10 +374,13 @@ class MetricsMixin(Protocol):
             Array of link time-series objects, one per WAN link
         """
         return await self.portal_list(
-            "metrics/getEdgeLinkSeries", request, EdgeLinkSeriesItem
+            vco_method_of(_MetricsClient.get_edge_link_series),
+            request,
+            EdgeLinkSeriesItem,
         )
 
     @domain_tag(PM_HEALTH)
+    @vco_method("metrics/getEdgeStatusSeries")
     async def get_edge_status_series(
         self: VcoClientBaseProtocol, request: GetEdgeStatusSeries
     ) -> EdgeStatusSeriesResult:
@@ -376,10 +395,13 @@ class MetricsMixin(Protocol):
             Array of healthStats time series data points
         """
         return await self.portal(
-            "metrics/getEdgeStatusSeries", request, EdgeStatusSeriesResult
+            vco_method_of(_MetricsClient.get_edge_status_series),
+            request,
+            EdgeStatusSeriesResult,
         )
 
     @domain_tag(PM_FLOW)
+    @vco_method("metrics/getEdgeAppSeries")
     async def get_edge_app_series(
         self: VcoClientBaseProtocol,
         request: GetEdgeAppSeries,
@@ -403,12 +425,15 @@ class MetricsMixin(Protocol):
         plan = split(filters, GetEdgeAppSeries.filterable, ids, sort=sort)
         return await _reported(
             self.portal_list(
-                "metrics/getEdgeAppSeries", _series(plan, request), EdgeAppSeriesItem
+                vco_method_of(_MetricsClient.get_edge_app_series),
+                _series(plan, request),
+                EdgeAppSeriesItem,
             ),
             plan.report,
         )
 
     @domain_tag(PM_FLOW)
+    @vco_method("metrics/getEdgeCategoryMetrics")
     async def get_edge_category_metrics(
         self: VcoClientBaseProtocol,
         request: GetEdgeCategoryMetrics,
@@ -433,7 +458,7 @@ class MetricsMixin(Protocol):
         plan = split(filters, GetEdgeCategoryMetrics.filterable, ids, sort=sort)
         return await _reported(
             self.portal_list(
-                "metrics/getEdgeCategoryMetrics",
+                vco_method_of(_MetricsClient.get_edge_category_metrics),
                 plan.request(request),
                 EdgeCategoryMetricsItem,
             ),
@@ -441,6 +466,7 @@ class MetricsMixin(Protocol):
         )
 
     @domain_tag(PM_FLOW)
+    @vco_method("metrics/getEdgeDestMetrics")
     async def get_edge_dest_metrics(
         self: VcoClientBaseProtocol,
         request: GetEdgeDestMetrics,
@@ -465,12 +491,15 @@ class MetricsMixin(Protocol):
         plan = split(filters, dest_filterable(request.attribute), ids, sort=sort)
         return await _reported(
             self.portal_list(
-                "metrics/getEdgeDestMetrics", plan.request(request), EdgeDestMetricsItem
+                vco_method_of(_MetricsClient.get_edge_dest_metrics),
+                plan.request(request),
+                EdgeDestMetricsItem,
             ),
             plan.report,
         )
 
     @domain_tag(PM_FLOW)
+    @vco_method("metrics/getEdgeSegmentMetrics")
     async def get_edge_segment_metrics(
         self: VcoClientBaseProtocol,
         request: GetEdgeSegmentMetrics,
@@ -495,7 +524,7 @@ class MetricsMixin(Protocol):
         plan = split(filters, GetEdgeSegmentMetrics.filterable, ids, sort=sort)
         return await _reported(
             self.portal_list(
-                "metrics/getEdgeSegmentMetrics",
+                vco_method_of(_MetricsClient.get_edge_segment_metrics),
                 plan.request(request),
                 EdgeSegmentMetricsItem,
             ),
@@ -503,6 +532,7 @@ class MetricsMixin(Protocol):
         )
 
     @domain_tag(PM_HEALTH)
+    @vco_method("metrics/getEdgeNetworkInterfaceMetrics")
     async def get_edge_network_interface_metrics(
         self: VcoClientBaseProtocol, request: GetEdgeNetworkInterfaceMetrics
     ) -> Sequence[EdgeNetworkInterfaceMetricsItem]:
@@ -516,12 +546,13 @@ class MetricsMixin(Protocol):
             Array of network interface metric objects
         """
         return await self.portal_list(
-            "metrics/getEdgeNetworkInterfaceMetrics",
+            vco_method_of(_MetricsClient.get_edge_network_interface_metrics),
             request,
             EdgeNetworkInterfaceMetricsItem,
         )
 
     @domain_tag(PM_HEALTH)
+    @vco_method("metrics/getEdgeNetworkInterfaceSeries")
     async def get_edge_network_interface_series(
         self: VcoClientBaseProtocol, request: GetEdgeNetworkInterfaceSeries
     ) -> Sequence[EdgeNetworkInterfaceSeriesItem]:
@@ -535,12 +566,13 @@ class MetricsMixin(Protocol):
             Array of per-interface time series objects
         """
         return await self.portal_list(
-            "metrics/getEdgeNetworkInterfaceSeries",
+            vco_method_of(_MetricsClient.get_edge_network_interface_series),
             request,
             EdgeNetworkInterfaceSeriesItem,
         )
 
     @domain_tag(PM_FLOW)
+    @vco_method("metrics/getEdgeAppLinkMetrics")
     async def get_edge_app_link_metrics(
         self: VcoClientBaseProtocol,
         request: GetEdgeAppLinkMetrics,
@@ -564,7 +596,7 @@ class MetricsMixin(Protocol):
         plan = split(filters, GetEdgeAppLinkMetrics.filterable, ids, sort=sort)
         return await _reported(
             self.portal_list(
-                "metrics/getEdgeAppLinkMetrics",
+                vco_method_of(_MetricsClient.get_edge_app_link_metrics),
                 plan.request(request),
                 EdgeAppLinkMetricsItem,
             ),
@@ -572,6 +604,7 @@ class MetricsMixin(Protocol):
         )
 
     @domain_tag(PM_FLOW)
+    @vco_method("metrics/getEdgeAppLinkSeries")
     async def get_edge_app_link_series(
         self: VcoClientBaseProtocol,
         request: GetEdgeAppLinkSeries,
@@ -594,7 +627,7 @@ class MetricsMixin(Protocol):
         plan = split(filters, GetEdgeAppLinkSeries.filterable, ids, sort=sort)
         return await _reported(
             self.portal_list(
-                "metrics/getEdgeAppLinkSeries",
+                vco_method_of(_MetricsClient.get_edge_app_link_series),
                 _series(plan, request),
                 EdgeAppLinkSeriesItem,
             ),
@@ -602,6 +635,7 @@ class MetricsMixin(Protocol):
         )
 
     @domain_tag(PM_FLOW)
+    @vco_method("metrics/getEdgeCategorySeries")
     async def get_edge_category_series(
         self: VcoClientBaseProtocol,
         request: GetEdgeCategorySeries,
@@ -626,7 +660,7 @@ class MetricsMixin(Protocol):
         plan = split(filters, GetEdgeCategorySeries.filterable, ids, sort=sort)
         return await _reported(
             self.portal_list(
-                "metrics/getEdgeCategorySeries",
+                vco_method_of(_MetricsClient.get_edge_category_series),
                 _series(plan, request),
                 EdgeCategorySeriesItem,
             ),
@@ -634,6 +668,7 @@ class MetricsMixin(Protocol):
         )
 
     @domain_tag(PM_FLOW)
+    @vco_method("metrics/getEdgeDestSeries")
     async def get_edge_dest_series(
         self: VcoClientBaseProtocol,
         request: GetEdgeDestSeries,
@@ -657,12 +692,15 @@ class MetricsMixin(Protocol):
         plan = split(filters, dest_filterable(request.attribute), ids, sort=sort)
         return await _reported(
             self.portal_list(
-                "metrics/getEdgeDestSeries", _series(plan, request), EdgeDestSeriesItem
+                vco_method_of(_MetricsClient.get_edge_dest_series),
+                _series(plan, request),
+                EdgeDestSeriesItem,
             ),
             plan.report,
         )
 
     @domain_tag(PM_FLOW)
+    @vco_method("metrics/getEdgeDeviceSeries")
     async def get_edge_device_series(
         self: VcoClientBaseProtocol,
         request: GetEdgeDeviceSeries,
@@ -686,7 +724,7 @@ class MetricsMixin(Protocol):
         plan = split(filters, GetEdgeDeviceSeries.filterable, ids, sort=sort)
         return await _reported(
             self.portal_list(
-                "metrics/getEdgeDeviceSeries",
+                vco_method_of(_MetricsClient.get_edge_device_series),
                 _series(plan, request),
                 EdgeDeviceSeriesItem,
             ),
@@ -694,6 +732,7 @@ class MetricsMixin(Protocol):
         )
 
     @domain_tag(PM_FLOW)
+    @vco_method("metrics/getEdgeSegmentSeries")
     async def get_edge_segment_series(
         self: VcoClientBaseProtocol,
         request: GetEdgeSegmentSeries,
@@ -717,7 +756,7 @@ class MetricsMixin(Protocol):
         plan = split(filters, GetEdgeSegmentSeries.filterable, ids, sort=sort)
         return await _reported(
             self.portal_list(
-                "metrics/getEdgeSegmentSeries",
+                vco_method_of(_MetricsClient.get_edge_segment_series),
                 _series(plan, request),
                 EdgeSegmentSeriesItem,
             ),
@@ -725,6 +764,7 @@ class MetricsMixin(Protocol):
         )
 
     @domain_tag(PM_HEALTH)
+    @vco_method("metrics/getGatewayStatusMetrics")
     async def get_gateway_status_metrics(
         self: VcoClientBaseProtocol, request: GetGatewayStatusMetrics
     ) -> GatewayStatusMetricsResult:
@@ -746,10 +786,13 @@ class MetricsMixin(Protocol):
             connectedEdges, tunnelCountV6)
         """
         return await self.portal(
-            "metrics/getGatewayStatusMetrics", request, GatewayStatusMetricsResult
+            vco_method_of(_MetricsClient.get_gateway_status_metrics),
+            request,
+            GatewayStatusMetricsResult,
         )
 
     @domain_tag(PM_HEALTH)
+    @vco_method("metrics/getGatewayStatusSeries")
     async def get_gateway_status_series(
         self: VcoClientBaseProtocol, request: GetGatewayStatusSeries
     ) -> GatewayStatusSeriesResult:
@@ -769,10 +812,13 @@ class MetricsMixin(Protocol):
             with metric name, start time, tick interval, and an array of data points
         """
         return await self.portal(
-            "metrics/getGatewayStatusSeries", request, GatewayStatusSeriesResult
+            vco_method_of(_MetricsClient.get_gateway_status_series),
+            request,
+            GatewayStatusSeriesResult,
         )
 
     @domain_tag(SECURITY)
+    @vco_method("metrics/getEdgeFirewallIdpsMetrics")
     async def get_edge_firewall_idps_metrics(
         self: VcoClientBaseProtocol,
         request: GetEdgeFirewallIdpsMetrics,
@@ -790,7 +836,7 @@ class MetricsMixin(Protocol):
         plan = _ranks_only(request, sort)
         return await _reported(
             self.portal_list(
-                "metrics/getEdgeFirewallIdpsMetrics",
+                vco_method_of(_MetricsClient.get_edge_firewall_idps_metrics),
                 plan.request(request),
                 FirewallIdpsMetricsItem,
             ),
@@ -798,6 +844,7 @@ class MetricsMixin(Protocol):
         )
 
     @domain_tag(SECURITY)
+    @vco_method("metrics/getEdgeFirewallIdpsSeries")
     async def get_edge_firewall_idps_series(
         self: VcoClientBaseProtocol, request: GetEdgeFirewallIdpsSeries
     ) -> Sequence[FirewallIdpsSeriesItem]:
@@ -816,10 +863,13 @@ class MetricsMixin(Protocol):
             interval, data points array, total, min, and max values
         """
         return await self.portal_list(
-            "metrics/getEdgeFirewallIdpsSeries", request, FirewallIdpsSeriesItem
+            vco_method_of(_MetricsClient.get_edge_firewall_idps_series),
+            request,
+            FirewallIdpsSeriesItem,
         )
 
     @domain_tag(SECURITY)
+    @vco_method("metrics/getEdgeFirewallMaliciousIpMetrics")
     async def get_edge_firewall_malicious_ip_metrics(
         self: VcoClientBaseProtocol,
         request: GetEdgeFirewallMaliciousIpMetrics,
@@ -837,7 +887,7 @@ class MetricsMixin(Protocol):
         plan = _ranks_only(request, sort)
         return await _reported(
             self.portal_list(
-                "metrics/getEdgeFirewallMaliciousIpMetrics",
+                vco_method_of(_MetricsClient.get_edge_firewall_malicious_ip_metrics),
                 plan.request(request),
                 FirewallMaliciousIpMetricsItem,
             ),
@@ -845,6 +895,7 @@ class MetricsMixin(Protocol):
         )
 
     @domain_tag(SECURITY)
+    @vco_method("metrics/getEdgeFirewallUrlCategoryMetrics")
     async def get_edge_firewall_url_category_metrics(
         self: VcoClientBaseProtocol,
         request: GetEdgeFirewallUrlCategoryMetrics,
@@ -876,7 +927,7 @@ class MetricsMixin(Protocol):
         )
         return await _reported(
             self.portal_list(
-                "metrics/getEdgeFirewallUrlCategoryMetrics",
+                vco_method_of(_MetricsClient.get_edge_firewall_url_category_metrics),
                 plan.request(request),
                 FirewallUrlCategoryMetricsItem,
             ),
@@ -884,6 +935,7 @@ class MetricsMixin(Protocol):
         )
 
     @domain_tag(SECURITY)
+    @vco_method("metrics/getEdgeFirewallUrlReputationMetrics")
     async def get_edge_firewall_url_reputation_metrics(
         self: VcoClientBaseProtocol,
         request: GetEdgeFirewallUrlReputationMetrics,
@@ -901,7 +953,7 @@ class MetricsMixin(Protocol):
         plan = _ranks_only(request, sort)
         return await _reported(
             self.portal_list(
-                "metrics/getEdgeFirewallUrlReputationMetrics",
+                vco_method_of(_MetricsClient.get_edge_firewall_url_reputation_metrics),
                 plan.request(request),
                 FirewallUrlReputationMetricsItem,
             ),
@@ -909,6 +961,7 @@ class MetricsMixin(Protocol):
         )
 
     @domain_tag(SECURITY)
+    @vco_method("metrics/getEnterpriseFirewallIdpsMetrics")
     async def get_enterprise_firewall_idps_metrics(
         self: VcoClientBaseProtocol,
         request: GetEnterpriseFirewallIdpsMetrics,
@@ -941,7 +994,7 @@ class MetricsMixin(Protocol):
         )
         return await _reported(
             self.portal_list(
-                "metrics/getEnterpriseFirewallIdpsMetrics",
+                vco_method_of(_MetricsClient.get_enterprise_firewall_idps_metrics),
                 plan.request(request),
                 FirewallIdpsMetricsItem,
             ),
@@ -949,6 +1002,7 @@ class MetricsMixin(Protocol):
         )
 
     @domain_tag(SECURITY)
+    @vco_method("metrics/getEnterpriseFirewallEdgeCountMetrics")
     async def get_enterprise_firewall_edge_count_metrics(
         self: VcoClientBaseProtocol, request: GetEnterpriseFirewallEdgeCountMetrics
     ) -> EnterpriseFirewallEdgeCountMetricsResult:
@@ -968,12 +1022,13 @@ class MetricsMixin(Protocol):
             impactedEdgesCount (edges with EFS security events)
         """
         return await self.portal(
-            "metrics/getEnterpriseFirewallEdgeCountMetrics",
+            vco_method_of(_MetricsClient.get_enterprise_firewall_edge_count_metrics),
             request,
             EnterpriseFirewallEdgeCountMetricsResult,
         )
 
     @domain_tag(SECURITY)
+    @vco_method("metrics/getEnterpriseFirewallEdgeSummaryMetrics")
     async def get_enterprise_firewall_edge_summary_metrics(
         self: VcoClientBaseProtocol,
         request: GetEnterpriseFirewallEdgeSummaryMetrics,
@@ -990,7 +1045,9 @@ class MetricsMixin(Protocol):
         plan = _ranks_only(request, sort)
         return await _reported(
             self.portal_list(
-                "metrics/getEnterpriseFirewallEdgeSummaryMetrics",
+                vco_method_of(
+                    _MetricsClient.get_enterprise_firewall_edge_summary_metrics
+                ),
                 plan.request(request),
                 FirewallEdgeSummaryMetricsItem,
             ),
@@ -998,6 +1055,7 @@ class MetricsMixin(Protocol):
         )
 
     @domain_tag(SECURITY)
+    @vco_method("metrics/getEnterpriseFirewallMaliciousIpMetrics")
     async def get_enterprise_firewall_malicious_ip_metrics(
         self: VcoClientBaseProtocol,
         request: GetEnterpriseFirewallMaliciousIpMetrics,
@@ -1014,7 +1072,9 @@ class MetricsMixin(Protocol):
         plan = _ranks_only(request, sort)
         return await _reported(
             self.portal_list(
-                "metrics/getEnterpriseFirewallMaliciousIpMetrics",
+                vco_method_of(
+                    _MetricsClient.get_enterprise_firewall_malicious_ip_metrics
+                ),
                 plan.request(request),
                 FirewallMaliciousIpMetricsItem,
             ),
@@ -1022,6 +1082,7 @@ class MetricsMixin(Protocol):
         )
 
     @domain_tag(SECURITY)
+    @vco_method("metrics/getEnterpriseFirewallUrlCategoryMetrics")
     async def get_enterprise_firewall_url_category_metrics(
         self: VcoClientBaseProtocol,
         request: GetEnterpriseFirewallUrlCategoryMetrics,
@@ -1053,7 +1114,9 @@ class MetricsMixin(Protocol):
         )
         return await _reported(
             self.portal_list(
-                "metrics/getEnterpriseFirewallUrlCategoryMetrics",
+                vco_method_of(
+                    _MetricsClient.get_enterprise_firewall_url_category_metrics
+                ),
                 plan.request(request),
                 FirewallUrlCategoryMetricsItem,
             ),
@@ -1061,6 +1124,7 @@ class MetricsMixin(Protocol):
         )
 
     @domain_tag(SECURITY)
+    @vco_method("metrics/getEnterpriseFirewallUrlReputationMetrics")
     async def get_enterprise_firewall_url_reputation_metrics(
         self: VcoClientBaseProtocol,
         request: GetEnterpriseFirewallUrlReputationMetrics,
@@ -1077,7 +1141,9 @@ class MetricsMixin(Protocol):
         plan = _ranks_only(request, sort)
         return await _reported(
             self.portal_list(
-                "metrics/getEnterpriseFirewallUrlReputationMetrics",
+                vco_method_of(
+                    _MetricsClient.get_enterprise_firewall_url_reputation_metrics
+                ),
                 plan.request(request),
                 FirewallUrlReputationMetricsItem,
             ),
@@ -1085,6 +1151,7 @@ class MetricsMixin(Protocol):
         )
 
     @domain_tag(PM_HEALTH)
+    @vco_method("metrics/getNSDTunnelStats")
     async def get_nsd_tunnel_stats(
         self: VcoClientBaseProtocol, request: GetNsdTunnelStats
     ) -> Sequence[NsdTunnelStatsResultItem]:
@@ -1106,10 +1173,13 @@ class MetricsMixin(Protocol):
             for each requested metric (packets, bytes, flow counts)
         """
         return await self.portal_list(
-            "metrics/getNSDTunnelStats", request, NsdTunnelStatsResultItem
+            vco_method_of(_MetricsClient.get_nsd_tunnel_stats),
+            request,
+            NsdTunnelStatsResultItem,
         )
 
     @domain_tag(PM_HEALTH)
+    @vco_method("metrics/getNSDEdgeTunnelStats")
     async def get_nsd_edge_tunnel_stats(
         self: VcoClientBaseProtocol, request: GetNsdEdgeTunnelStats
     ) -> Sequence[NsdEdgeTunnelStatsResultItem]:
@@ -1131,5 +1201,11 @@ class MetricsMixin(Protocol):
             for each requested metric (packets, bytes)
         """
         return await self.portal_list(
-            "metrics/getNSDEdgeTunnelStats", request, NsdEdgeTunnelStatsResultItem
+            vco_method_of(_MetricsClient.get_nsd_edge_tunnel_stats),
+            request,
+            NsdEdgeTunnelStatsResultItem,
         )
+
+
+class _MetricsClient(VcoClientBaseProtocol, MetricsMixin, Protocol):
+    """The transport and the metrics operations, together."""
