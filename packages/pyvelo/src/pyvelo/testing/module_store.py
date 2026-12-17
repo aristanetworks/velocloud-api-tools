@@ -58,7 +58,7 @@ from pyvelo.client.schemas.configuration import (
     EnterpriseConfigurationProfile,
 )
 from pyvelo.testing.answers import ERRORS, RpcError, stored_as, validation_error
-from pyvelo.testing.fixtures import make_jsonrpc_response
+from pyvelo.testing.fixtures import make_error_response, make_jsonrpc_response
 from pyvelo.testing.object_store import ObjectStore
 from pyvelo.wire.families import block_key
 
@@ -467,9 +467,7 @@ class ModuleStore:
         try:
             answer = make_jsonrpc_response(result=self.handle(method, params))
         except RpcError as error:
-            answer = make_jsonrpc_response(
-                error={"code": error.code, "message": error.message, "data": error.data}
-            )
+            answer = make_error_response(error)
         else:
             if self._writes != writes_before and self._writes in self.lose_answers:
                 raise httpx2.ReadTimeout("the answer was lost", request=request)

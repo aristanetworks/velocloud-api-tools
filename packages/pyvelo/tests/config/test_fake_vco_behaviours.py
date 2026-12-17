@@ -7,6 +7,7 @@ from typing import Any, cast
 import pytest
 from fake_vco import MOVE, UPDATE, FakeVco, held, rpc
 from fake_vco_behaviours import GROUP_REF, NotModelled
+from fake_vco_groups import DELETE_GROUP
 from fake_vco_renames import RENAME_EDGE, RENAME_PROFILE, UPDATE_GROUP
 from lab_replay import lab_edge_module
 from lab_stages import FIXTURES, WRITE_CHECKS, stage_json
@@ -501,3 +502,44 @@ def test_renaming_a_group_renames_its_rule_ref_rows_as_the_vco_does() -> None:
     answer = rpc(fake, UPDATE_GROUP, params | {"data": group["data"]})
     assert answer["result"] == {"rows": 1}
     assert (group["name"], ref_names(fake, GROUP_REF)) == ("ut1-dc", ["ut1-dc"])
+
+
+def without_rules_on(value: Json, group: str) -> Json:
+    if is_dict(value):
+        return {k: without_rules_on(v, group) for k, v in value.items()}
+    if is_list(value):
+        return [
+            without_rules_on(item, group)
+            for item in value
+            if not (
+                is_dict(item)
+                and is_dict(match := item.get("match"))
+                and match.get("dAddressGroup") == group
+            )
+        ]
+    return value
+
+
+def test_the_fake_refuses_deleting_a_referenced_group_as_the_vco_does() -> None:
+    fake = FakeVco("17-spoke-edges")
+    group = by_name(fake.store.objects, "ut1-dc-servers")
+    before = copy.deepcopy(fake.store.rows)
+    answer = rpc(fake, DELETE_GROUP, {"id": group["id"], "enterpriseId": 1})
+    assert answer["error"]["code"] == -32603
+    assert answer["error"]["message"] == f"Object with id:{group['id']} is in use"
+    assert group["id"] in fake.store.objects
+    assert fake.store.rows == before
+    users = [
+        row
+        for row in fake.store.rows.values()
+        if group["logicalId"] in json.dumps(row["data"])
+    ]
+    assert [row["name"] for row in users] == ["firewall"]
+    for row in users:
+        data = without_rules_on(row["data"], group["logicalId"])
+        assert data != row["data"]
+        assert "result" in save(fake, row, data, row["refs"])
+    assert ref_names(fake, GROUP_REF) == []
+    answer = rpc(fake, DELETE_GROUP, {"id": group["id"], "enterpriseId": 1})
+    assert answer["result"] == {"rows": 1}
+    assert group["id"] not in fake.store.objects

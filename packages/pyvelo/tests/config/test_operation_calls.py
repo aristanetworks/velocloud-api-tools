@@ -18,6 +18,7 @@ from fake_vco import (
 )
 from fake_vco_behaviours import NotModelled
 from fake_vco_renames import RENAME_EDGE, RENAME_PROFILE, UPDATE_GROUP
+from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.config.bindings.calls import ids, send, write_module
 from pyvelo.config.bindings.calls.ids import OperationError
 from pyvelo.config.bindings.desired import Desired
@@ -196,7 +197,11 @@ async def test_update_address_group_sends_its_id_and_prefixes() -> None:
             DeleteProfile(SPOKE),
             "configuration/deleteConfiguration",
         ),
-        ("17-spoke-edges", DeleteAddressGroup(GROUP), "enterprise/deleteObjectGroup"),
+        (
+            "07-spoke-profile-created",
+            DeleteAddressGroup(GROUP),
+            "enterprise/deleteObjectGroup",
+        ),
     ],
 )
 async def test_deletes_send_the_resources_id(
@@ -206,6 +211,20 @@ async def test_deletes_send_the_resources_id(
     assert called == method
     assert params["enterpriseId"] == 1
     assert isinstance(params["id"], int)
+
+
+async def test_another_failure_deleting_a_group_is_not_mapped() -> None:
+    fake = FakeVco("07-spoke-profile-created")
+    found = await snapshot_of(fake, DOCS)
+    fake.fail_next("enterprise/deleteObjectGroup")
+    with pytest.raises(VcoOperationError, match="simulated failure"):
+        _ = await send(
+            fake.client(),
+            DeleteAddressGroup(GROUP),
+            found,
+            Desired.of(found, "v"),
+            ids={},
+        )
 
 
 async def test_an_unknown_hub_is_named() -> None:
