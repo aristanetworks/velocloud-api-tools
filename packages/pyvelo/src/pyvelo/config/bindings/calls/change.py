@@ -26,14 +26,19 @@ from pyvelo.config.operations.change import (
     SetDeviceSecretsOff,
     UpdateAddressGroup,
 )
-from pyvelo.config.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
+from pyvelo.config.operations.roles import (
+    DisableBackhaul,
+    EnableBackhaul,
+    EnableHub,
+    HubRole,
+)
 from pyvelo.config.snapshot import ProfileWire, Snapshot, vco_id
 
 
 def _role_request[R: (EnableEdgeHub, EnableEdgeBackHaul, DisableEdgeBackHaul)](
     request: type[R],
     snapshot: Snapshot,
-    op: EnableHub | EnableBackhaul | DisableBackhaul,
+    op: HubRole,
     enterprise: int,
 ) -> R:
     wire = wire_named(snapshot, op.resource)

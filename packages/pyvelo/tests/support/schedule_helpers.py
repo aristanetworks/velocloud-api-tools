@@ -24,7 +24,12 @@ from pyvelo.config.operations.create import (
     CreateProfile,
     ProvisionEdge,
 )
-from pyvelo.config.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
+from pyvelo.config.operations.roles import (
+    DisableBackhaul,
+    EnableBackhaul,
+    EnableHub,
+    HubRole,
+)
 from pyvelo.config.ownership import Kind
 from pyvelo.config.plan import Plan
 from pyvelo.config.read import Observation, Seen, observed_flats, read_snapshot
@@ -257,14 +262,11 @@ def _written(value: Resource, wanted: Resource, source: Source) -> Resource:
     return value.model_copy(update=update)
 
 
-type RoleOperation = EnableHub | EnableBackhaul | DisableBackhaul
-
-
-def role_done(op: RoleOperation, hub_objects: Mapping[tuple[str, str], bool]) -> bool:
+def role_done(op: HubRole, hub_objects: Mapping[tuple[str, str], bool]) -> bool:
     return op.done(shown_roles(op.resource, hub_objects))
 
 
-def _role_effect(op: RoleOperation, objects: dict[tuple[str, str], bool]) -> None:
+def _role_effect(op: HubRole, objects: dict[tuple[str, str], bool]) -> None:
     match op:
         case EnableHub(hub=hub, segment=segment):
             objects[segment, hub.name] = False

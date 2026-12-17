@@ -1,7 +1,7 @@
 """Walking a resource's `Ref` and `KeysOf` markers with their values and paths."""
 
 import functools
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import cast, get_origin
 
@@ -40,7 +40,8 @@ class KeysOfSite:
 
 def marker_sites(resource: BaseModel) -> Iterator[MarkerSite]:
     """Each marker site in *resource*, depth first."""
-    yield from _model(resource, ())
+    for child in _children(None, (), resource, ()):
+        yield from _value(child.annotation, child.metadata, child.value, child.path)
 
 
 def references(resource: BaseModel) -> frozenset[ResourceKey]:
@@ -49,14 +50,39 @@ def references(resource: BaseModel) -> frozenset[ResourceKey]:
     return frozenset(site.referenced for site in sites if site.referenced is not None)
 
 
-def _model(value: BaseModel, path: FieldPath) -> Iterator[MarkerSite]:
-    for name, info in type(value).model_fields.items():
-        yield from _value(
-            info.annotation,
-            tuple(info.metadata),
-            _attribute(value, name),
-            (*path, name),
-        )
+@dataclass(frozen=True)
+class _Child:
+    slot: object
+    """The field name, the map key or the item index that holds the value."""
+    annotation: object
+    metadata: tuple[object, ...]
+    value: object
+    path: FieldPath
+
+
+def _children(
+    core: object, marks: tuple[object, ...], value: object, path: FieldPath
+) -> Iterator[_Child]:
+    if isinstance(value, BaseModel):
+        for name, info in type(value).model_fields.items():
+            yield _Child(
+                name,
+                info.annotation,
+                tuple(info.metadata),
+                _attribute(value, name),
+                (*path, name),
+            )
+    elif isinstance(value, dict):
+        # isinstance narrows to dict[Unknown, Unknown]; the annotation types the items
+        for key, item in cast("dict[object, object]", value).items():
+            yield _Child(key, item_type(core), (), item, (*path, str(key)))
+    elif isinstance(value, tuple) and get_origin(core) is tuple:
+        keyed = next((m for m in marks if isinstance(m, Ordered)), None)
+        # isinstance narrows to tuple[Unknown, ...]; the annotation types the items
+        items = cast("tuple[object, ...]", value)
+        for index, item in enumerate(items):
+            at = path if keyed is None else (*path, str(_attribute(item, keyed.key)))
+            yield _Child(index, item_type(core), (), item, at)
 
 
 def _value(
@@ -69,34 +95,46 @@ def _value(
     for marker in marks:
         if isinstance(marker, Ref | KeysOf):
             yield MarkerSite(marker, value, path)
-    if value is None:
-        return
-    if isinstance(value, BaseModel):
-        yield from _model(value, path)
-    elif isinstance(value, dict):
-        for key, item in cast("dict[object, object]", value).items():
-            yield from _value(item_type(core), (), item, (*path, str(key)))
-    elif isinstance(value, tuple) and get_origin(core) is tuple:
-        yield from _items(
-            item_type(core), cast("tuple[object, ...]", value), marks, path
-        )
+    for child in _children(core, marks, value, path):
+        yield from _value(child.annotation, child.metadata, child.value, child.path)
 
 
-def _items(
+def with_refs[M: BaseModel](value: M, names: Mapping[ResourceKey, str]) -> M:
+    """*value* with each `Ref` naming a key of *names* naming its new name instead.
+
+    Unchanged parts are kept as they are: with nothing to rename, *value* itself.
+    """
+    update: dict[str, object] = {}
+    for child in _children(None, (), value, ()):
+        now = _renamed(child.annotation, child.metadata, child.value, names)
+        if now is not child.value and isinstance(child.slot, str):
+            update[child.slot] = now
+    return value.model_copy(update=update) if update else value
+
+
+def _renamed(
     annotation: object,
-    items: tuple[object, ...],
-    marks: tuple[object, ...],
-    path: FieldPath,
-) -> Iterator[MarkerSite]:
-    keyed = next((m for m in marks if isinstance(m, Ordered)), None)
-    for item in items:
-        at = path
-        if keyed is not None:
-            at = (*path, str(_attribute(item, keyed.key)))
-        yield from _value(annotation, (), item, at)
+    metadata: tuple[object, ...],
+    value: object,
+    names: Mapping[ResourceKey, str],
+) -> object:
+    core, marks = marked(annotation, metadata)
+    ref = next((m for m in marks if isinstance(m, Ref)), None)
+    if ref is not None and isinstance(value, str):
+        return names.get(ResourceKey(ref.kind, value), value)
+    if isinstance(value, BaseModel):
+        return with_refs(value, names)
+    children = tuple(_children(core, marks, value, ()))
+    now = [_renamed(c.annotation, c.metadata, c.value, names) for c in children]
+    if all(n is c.value for n, c in zip(now, children, strict=True)):
+        return value
+    if isinstance(value, dict):
+        return {c.slot: n for n, c in zip(now, children, strict=True)}
+    return tuple(now)
 
 
 def _attribute(value: object, name: str) -> object:
+    # pydantic types model attributes as Any; the walk reads them as plain objects
     return cast("object", getattr(value, name, None))
 
 

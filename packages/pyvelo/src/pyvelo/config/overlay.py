@@ -18,9 +18,9 @@ from pyvelo.config.flatten import (
     under,
 )
 from pyvelo.config.location import Location
-from pyvelo.config.model import Resource, segments_of
+from pyvelo.config.model import RESOURCES, Resource, segments_of
 from pyvelo.config.owned import kept
-from pyvelo.config.ownership import Granular, KeyedMap, Ordered, Set
+from pyvelo.config.ownership import Granular, KeyedMap, Kind, Ordered, Set
 from pyvelo.config.read import field_adapter
 from pyvelo.config.state import with_changes
 from pyvelo.config.steps import Write
@@ -62,6 +62,12 @@ def field_value(
         else:
             return info.get_default(call_default_factory=True)
     return field_adapter(model, field).validate_python(built)
+
+
+def resource_of(kind: Kind, leaves: Mapping[FieldPath, Json]) -> Resource:
+    """The resource of *kind* rebuilt from its *leaves*, the inverse of flatten."""
+    model = RESOURCES[kind]
+    return model.model_validate(_model(model, (), leaves))
 
 
 def written(

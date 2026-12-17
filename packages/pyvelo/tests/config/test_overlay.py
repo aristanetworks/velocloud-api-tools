@@ -25,7 +25,7 @@ from pyvelo.config.model import RESOURCES, Profile, Resource, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.edge import EdgeSegment
 from pyvelo.config.model.profile import Segment, Trunk
-from pyvelo.config.overlay import binding_fields, field_value, written
+from pyvelo.config.overlay import binding_fields, field_value, resource_of, written
 from pyvelo.config.owned import kept
 from pyvelo.config.ownership import KeyedMap, Ordered, Set
 from pyvelo.config.problems import DocumentError
@@ -97,6 +97,11 @@ def rebuilt(resource: Resource, path: FieldPath) -> object:
 def test_field_value_inverts_flatten(resource: Resource) -> None:
     for path in every_field(resource):
         assert rebuilt(resource, path) == value_at(resource, path), path
+
+
+@given(resources())
+def test_resource_of_inverts_flatten(resource: Resource) -> None:
+    assert resource_of(resource.kind, flatten(resource).leaves) == resource
 
 
 def test_field_value_of_an_empty_collection_is_its_default() -> None:
