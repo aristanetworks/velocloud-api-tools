@@ -196,7 +196,11 @@ async def test_update_address_group_sends_its_id_and_prefixes() -> None:
             DeleteProfile(SPOKE),
             "configuration/deleteConfiguration",
         ),
-        ("17-spoke-edges", DeleteAddressGroup(GROUP), "enterprise/deleteObjectGroup"),
+        (
+            "07-spoke-profile-created",
+            DeleteAddressGroup(GROUP),
+            "enterprise/deleteObjectGroup",
+        ),
     ],
 )
 async def test_deletes_send_the_resources_id(
