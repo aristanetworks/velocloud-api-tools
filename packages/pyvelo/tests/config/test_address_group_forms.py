@@ -88,9 +88,10 @@ TWO_AS_ONE: Final = (
 
 
 def test_entries_reading_as_one_prefix_read_as_it_once() -> None:
-    assert address_group_prefixes(group(*TWO_AS_ONE)) == nets(
-        "10.62.1.0/24", "10.62.3.7/32"
-    )
+    observation = read_address_group(group(*TWO_AS_ONE), names_at(STAGE))
+    assert observation.held == {}
+    assert isinstance(observation.value, AddressGroup)
+    assert observation.value.prefixes == nets("10.62.1.0/24", "10.62.3.7/32")
 
 
 def test_entries_reading_as_one_prefix_are_kept_while_the_prefixes_are_unchanged() -> (

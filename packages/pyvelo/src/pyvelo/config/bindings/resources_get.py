@@ -195,7 +195,7 @@ def _entries[E: Json, T: (IPv4Network, str)](
 def address_group_prefixes(row: dict[str, Json]) -> Read[tuple[IPv4Network, ...]]:
     """An address group's prefixes, each once: every address row's network."""
     found = _entries(row, lambda entries: entries.addresses, _prefix)
-    return found if isinstance(found, Unrepresentable) else tuple(sorted(set(found)))
+    return found if isinstance(found, Unrepresentable) else tuple(dict.fromkeys(found))
 
 
 def address_group_domains(row: dict[str, Json]) -> Read[tuple[str, ...]]:
