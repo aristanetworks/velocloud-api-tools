@@ -65,6 +65,10 @@ def test_each_stored_address_form_reads_as_its_prefix(
             "the address has host bits set",
         ),
         ({**PREFIX, "name": "x"}, "name: Extra inputs are not permitted"),
+        (
+            address("10.62.3.0", "exact", "255.255.255.0"),
+            "an exact entry whose mask is not all ones",
+        ),
     ],
 )
 def test_an_address_that_is_no_prefix_holds_the_prefixes(
@@ -118,8 +122,11 @@ def test_a_wildcard_domain_read_from_the_vco_is_held() -> None:
     ("fields", "message"),
     [
         ({}, "the group is empty; list prefixes or domains"),
-        ({"domains": ["*.example.org"]}, "String should match pattern"),
-        ({"domains": ["localhost"]}, "String should match pattern"),
+        ({"domains": ["*.example.org"]}, "is no host name"),
+        ({"domains": ["localhost"]}, "is no host name"),
+        ({"domains": ["-a.example.com"]}, "is no host name"),
+        ({"domains": ["a-.example.com"]}, "is no host name"),
+        ({"domains": ["10.0.0.1"]}, "is an address; list it under prefixes"),
     ],
 )
 def test_the_model_refuses(fields: dict[str, object], message: str) -> None:

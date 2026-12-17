@@ -1,9 +1,10 @@
 """A named group of IPv4 prefixes and domains that rules can match."""
 
+import re
 from ipaddress import IPv4Network
 from typing import Annotated, Final, Literal, Self
 
-from pydantic import StringConstraints, model_validator
+from pydantic import AfterValidator, model_validator
 
 from pyvelo.config.model.common import (
     Name,
@@ -13,9 +14,22 @@ from pyvelo.config.model.common import (
     refuse,
 )
 
-_DOMAIN: Final = r"^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$"
+_LABEL: Final = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?")
 
-type Domain = Annotated[str, StringConstraints(pattern=_DOMAIN)]
+
+def _host_name(value: str) -> str:
+    labels = value.split(".")
+    if "." not in value or not all(_LABEL.fullmatch(label) for label in labels):
+        raise ValueError(
+            f"{value!r} is no host name; write two or more labels of letters,"
+            " digits and inner hyphens joined by dots, such as login.example.com"
+        )
+    if labels[-1].isdigit():
+        raise ValueError(f"{value!r} is an address; list it under prefixes")
+    return value
+
+
+type Domain = Annotated[str, AfterValidator(_host_name)]
 
 
 class AddressGroup(UserModel):

@@ -149,6 +149,11 @@ def _prefix(label: str, value: Json) -> Read[IPv4Network]:
         return Unrepresentable(f"{at}: not an IPv4 address with a contiguous netmask")
     if address.ip != address.network.network_address:
         return Unrepresentable(f"{at}: the address has host bits set")
+    if (
+        entry["rule_type"] == "exact"
+        and address.network.prefixlen != address.max_prefixlen
+    ):
+        return Unrepresentable(f"{at}: an exact entry whose mask is not all ones")
     return address.network
 
 

@@ -1,8 +1,11 @@
 import copy
 import dataclasses
+from pathlib import Path
 from typing import Any, Final
 
 import pytest
+from execute_helpers import run, writes
+from fake_vco import FakeVco
 from lab_stages import edited, profile_at, snapshot
 from put_context import desired_at
 from pydantic import TypeAdapter, ValidationError
@@ -12,6 +15,7 @@ from pyvelo.config.bindings.interfaces_put import put_models
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.model.common import Family
 from pyvelo.config.read import read_edge, read_snapshot
+from schedule_documents import DOCS, with_guest_lease, with_profile
 
 CREATED: Final = "02-hub-profile-created"
 EDGES: Final = "17-spoke-edges"
@@ -78,3 +82,18 @@ def test_files_cannot_state_edge1000() -> None:
     with pytest.raises(ValidationError, match=NOT_USED):
         _ = family.validate_python("edge1000")
     assert "edge1000" not in family.json_schema()["enum"]
+
+
+async def test_no_profile_is_written_where_the_enterprise_has_edge1000_edges(
+    tmp_path: Path,
+) -> None:
+    fake = FakeVco()
+    _ = await run(fake, DOCS, tmp_path)
+    for record in fake.store.edges.values():
+        if record["name"] == "ut1-spoke-1":
+            record["modelNumber"] = "edge1000"
+    sent = len(fake.calls)
+    spoke = with_guest_lease(DOCS.profiles["ut1-spoke"], 8)
+    report = await run(fake, with_profile(DOCS, spoke), tmp_path)
+    assert not report.ok
+    assert writes(fake, sent) == []

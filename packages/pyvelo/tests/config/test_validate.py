@@ -68,6 +68,18 @@ def test_unknown_hub_is_reported_where_it_is_named(root: Path) -> None:
     )
 
 
+def test_a_rule_may_name_a_domain_only_group(root: Path) -> None:
+    edit(
+        root,
+        "objects/address-groups/ut1-dc-servers.yaml",
+        "prefixes: [10.99.0.0/16]",
+        "domains: [login.example.com]",
+    )
+    docs = load_documents(root)
+    assert docs.address_groups["ut1-dc-servers"].prefixes == ()
+    assert validate(docs) == ()
+
+
 def test_unknown_address_group_in_a_rule(root: Path) -> None:
     edit(root, SPOKE, "address_group: ut1-dc-servers", "address_group: nope")
     [problem] = dangling(load_documents(root))
