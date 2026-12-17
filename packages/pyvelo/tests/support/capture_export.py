@@ -14,6 +14,7 @@ from pyvelo.config.snapshot import (
     modules_by_name,
     object_rows,
     profile_wire,
+    vco_id,
     vco_name,
 )
 from pyvelo.core.json import Json, is_dict, is_list
@@ -21,6 +22,14 @@ from templates_at import REDACTED
 
 _NAMESPACE: Final = uuid.UUID("6f1d2c3e-0000-5000-8000-0000000000aa")
 _HIDDEN: Final = frozenset({"enterpriseLogicalId"})
+EDGE_NAME: Final = "drift-edge"
+PROFILE_NAME: Final = "drift-profile"
+RENAMED: Final = "-renamed"
+UI_EDIT_STAGES: Final[Mapping[str, str]] = {
+    "01": "01-before",
+    "02": "02-vlan-address-edit",
+    "03": "03-profile-rename",
+}
 
 
 @dataclass(frozen=True)
@@ -53,11 +62,6 @@ def _rows(value: Json) -> list[Json]:
     return value
 
 
-def _object_rows(value: Json) -> list[Json]:
-    found: list[Json] = [*object_rows(_rows(value))]
-    return found
-
-
 def _written(module: Json, out: Path) -> str:
     text = json.dumps(module, sort_keys=True, separators=(",", ":"))
     digest = hashlib.sha1(text.encode()).hexdigest()[:16]  # noqa: S324 (a file name, not security)
@@ -73,24 +77,44 @@ def _digests(modules: Mapping[str, Json], out: Path) -> dict[str, Json]:
     return {name: _written(row, out) for name, row in sorted(modules.items())}
 
 
-def _read(path: Path, redactor: _Redactor) -> dict[str, Json]:
-    return object_at(redactor.value(json.loads(path.read_text())))
+def _json(path: Path) -> dict[str, Json]:
+    return object_at(json.loads(path.read_text()))
 
 
-def _stage(read: Path, out: Path, redactor: _Redactor) -> dict[str, Json]:
-    inventory = _read(read / "inventory.json", redactor)
+def _edge_files(read: Path) -> list[dict[str, Json]]:
+    return [_json(path) for path in sorted((read / "edges").glob("*.json"))]
+
+
+def _named(read: Path, names: dict[str, str], invented: dict[int, str]) -> set[int]:
+    (edge,) = _edge_files(read)
+    _, profile = _rows(edge["stack"])
+    used = object_at(profile)
+    roles = ((object_at(edge, "edge"), EDGE_NAME), (used, PROFILE_NAME))
+    for row, role in roles:
+        base = invented.setdefault(vco_id(row), role)
+        name = vco_name(row)
+        if name not in names:
+            names[name] = base if base not in names.values() else base + RENAMED
+    return {vco_id(used)}
+
+
+def _stage(
+    read: Path, out: Path, redactor: _Redactor, kept: set[int]
+) -> dict[str, Json]:
+    inventory = object_at(redactor.value(_json(read / "inventory.json")))
     profiles: dict[str, Json] = {}
     for path in sorted((read / "profiles").glob("*.json")):
-        if path.stem in redactor.names:
-            found = _read(path, redactor)
+        raw = _json(path)
+        if vco_id(raw) in kept:
+            found = object_at(redactor.value(raw))
             modules = _modules(found)
             profiles[vco_name(found)] = {
                 "modules": _digests(modules, out),
                 "record": profile_wire(found, modules).record,
             }
     edges: dict[str, Json] = {}
-    for path in sorted((read / "edges").glob("*.json")):
-        found = _read(path, redactor)
+    for raw in _edge_files(read):
+        found = object_at(redactor.value(raw))
         own, profile = _rows(found["stack"])
         modules = _modules(own)
         record = edge_wire(object_at(found, "edge"), modules, None).record
@@ -99,46 +123,33 @@ def _stage(read: Path, out: Path, redactor: _Redactor) -> dict[str, Json]:
             "profile": vco_name(object_at(profile)),
             "record": {"licenses": [], **record},
         }
-    return {
-        "address_groups": _object_rows(inventory["objectGroups"]),
-        "edges": edges,
-        "profiles": profiles,
-        "services": _object_rows(inventory["securityVnfs"]),
-    }
+    found: dict[str, Json] = {"edges": edges, "profiles": profiles}
+    for key, listed in (
+        ("address_groups", "objectGroups"),
+        ("services", "securityVnfs"),
+    ):
+        found[key] = [*object_rows(_rows(inventory[listed]))]
+    return found
 
 
-def export(
-    capture: Path,
-    stages: Mapping[str, str],
-    names: Mapping[str, str],
-    out: Path,
-) -> None:
+def export(capture: Path, stages: Mapping[str, str], out: Path) -> None:
     for folder in ("stages", "modules"):
         (out / folder).mkdir(parents=True, exist_ok=True)
+    names: dict[str, str] = {}
+    invented: dict[int, str] = {}
     redactor = _Redactor(names)
     for folder, stage in stages.items():
-        found = _stage(capture / folder, out, redactor)
+        kept = _named(capture / folder, names, invented)
+        found = _stage(capture / folder, out, redactor, kept)
         text = json.dumps(found, indent=1, sort_keys=True) + "\n"
         _ = (out / "stages" / f"{stage}.json").write_text(text)
-
-
-UI_EDITS: Final = {
-    "01": "01-before",
-    "02": "02-vlan-address-edit",
-    "03": "03-profile-rename",
-}
-UI_EDIT_NAMES: Final = {
-    "chk-21-e": "drift-edge",
-    "chk-21-p": "drift-profile",
-    "chk-21-p-renamed": "drift-profile-renamed",
-}
 
 
 def main(argv: Sequence[str]) -> None:
     capture, out = map(Path, argv)
     folders = sorted(f.name for f in capture.iterdir() if f.is_dir())
-    stages = {f: UI_EDITS[f[:2]] for f in folders if f[:2] in UI_EDITS}
-    export(capture, stages, UI_EDIT_NAMES, out)
+    stages = {f: UI_EDIT_STAGES[f[:2]] for f in folders if f[:2] in UI_EDIT_STAGES}
+    export(capture, stages, out)
 
 
 if __name__ == "__main__":

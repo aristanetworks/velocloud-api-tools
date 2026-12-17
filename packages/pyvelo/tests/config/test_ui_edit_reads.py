@@ -1,6 +1,7 @@
 from typing import Final
 
 import pytest
+from capture_export import EDGE_NAME, PROFILE_NAME, RENAMED, UI_EDIT_STAGES
 from json_strings import object_at
 from lab_stages import LAB, snapshot, stage_json
 from pyvelo.config.compare import (
@@ -14,20 +15,22 @@ from pyvelo.config.identity import followed
 from pyvelo.config.life import Life
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.read import Observation, observed_flat, read_snapshot
+from pyvelo.config.snapshot import vco_id
 from pyvelo.core.json import Json
 
-UI_EDITS: Final = LAB / "runs" / "ui-edits"
-BEFORE: Final = "01-before"
-ADDRESS_EDITED: Final = "02-vlan-address-edit"
-PROFILE_RENAMED: Final = "03-profile-rename"
-EDGE: Final = ResourceKey("Edge", "drift-edge")
-PROFILE: Final = ResourceKey("Profile", "drift-profile")
-RENAMED: Final = "drift-profile-renamed"
-IDS: Final = {PROFILE: 11999, EDGE: 7641}
+FIXTURE: Final = LAB / "runs" / "ui-edits"
+BEFORE, ADDRESS_EDITED, PROFILE_RENAMED = UI_EDIT_STAGES.values()
+EDGE: Final = ResourceKey("Edge", EDGE_NAME)
+PROFILE: Final = ResourceKey("Profile", PROFILE_NAME)
+FIRST: Final = snapshot(BEFORE, FIXTURE)
+IDS: Final = {
+    EDGE: vco_id(FIRST.edges[EDGE.name].record),
+    PROFILE: vco_id(FIRST.profiles[PROFILE.name].record),
+}
 
 
 def read(stage: str) -> dict[ResourceKey, Observation]:
-    return read_snapshot(followed(snapshot(stage, UI_EDITS), IDS))
+    return read_snapshot(followed(snapshot(stage, FIXTURE), IDS))
 
 
 def drift(
@@ -46,7 +49,7 @@ def drift(
 
 
 def edge_modules(stage: str) -> dict[str, Json]:
-    return object_at(stage_json(stage, UI_EDITS), "edges", EDGE.name, "modules")
+    return object_at(stage_json(stage, FIXTURE), "edges", EDGE.name, "modules")
 
 
 def device_data(stage: str) -> dict[str, Json]:
@@ -57,6 +60,8 @@ def test_the_ui_edge_save_writes_filler_beside_the_address() -> None:
     before, after = device_data(BEFORE), device_data(ADDRESS_EDITED)
     changed = {k for k in before.keys() | after.keys() if before.get(k) != after.get(k)}
     assert changed == {"autoSimSwitchover", "ha", "lan", "segments"}
+    assert object_at(before, "lan")["visibility"] == {"mode": "MAC", "override": False}
+    assert "visibility" not in object_at(after, "lan")
     assert set(edge_modules(ADDRESS_EDITED)) - set(edge_modules(BEFORE)) == {
         "analyticsSettings"
     }
@@ -86,6 +91,8 @@ def test_a_ui_vlan_address_edit_reads_as_that_address_alone() -> None:
 def test_a_ui_profile_rename_reads_as_the_name_alone() -> None:
     before, after = read(ADDRESS_EDITED), read(PROFILE_RENAMED)
     assert [after[key].held for key in (EDGE, PROFILE)] == [{}, {}]
+    edge = drift(EDGE, before[EDGE], after[EDGE], Life.RECORDED)
+    assert {change.path for change in edge.changes} <= {("profile",)}
     assert drift(
         PROFILE, before[PROFILE], after[PROFILE], Life.RENAMED
     ) == ResourceComparison(
@@ -93,7 +100,11 @@ def test_a_ui_profile_rename_reads_as_the_name_alone() -> None:
         Action.DRIFT,
         (
             FieldChange(
-                ("name",), FieldOutcome.DRIFT, PROFILE.name, PROFILE.name, RENAMED
+                ("name",),
+                FieldOutcome.DRIFT,
+                PROFILE.name,
+                PROFILE.name,
+                PROFILE.name + RENAMED,
             ),
         ),
         Life.RENAMED,
@@ -102,6 +113,7 @@ def test_a_ui_profile_rename_reads_as_the_name_alone() -> None:
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason="renamed objects are not yet read under the recorded name",
 )
 def test_an_edge_on_a_ui_renamed_profile_reads_no_drift() -> None:
