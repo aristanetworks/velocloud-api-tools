@@ -11,7 +11,7 @@ from pyvelo.config.bindings.module_writes import (
     put_source,
 )
 from pyvelo.config.bindings.put_helpers import with_module
-from pyvelo.config.execute_record import Context, new_resources
+from pyvelo.config.execute_context import Context, new_resources
 from pyvelo.config.flatten import flatten, under
 from pyvelo.config.identity import ConfiguredWire, wire_of
 from pyvelo.config.model import Edge, Profile, ResourceKey

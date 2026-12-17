@@ -1,5 +1,5 @@
 import pytest
-from pyvelo.config import steps
+from pyvelo.config import steps, steps_calls
 from pyvelo.config.bindings import BY_KIND, Registries, field_ops
 from pyvelo.config.bindings.base import OPERATED
 from pyvelo.config.bindings.resources_ops import licence_operations
@@ -19,7 +19,6 @@ from pyvelo.config.operations import Outcomes, Refused
 from pyvelo.config.operations.delete import DeleteEdge
 from pyvelo.config.read import Observation, observed_flat
 from pyvelo.config.steps import (
-    FIELD_OPERATIONS,
     Call,
     Hold,
     HoldCause,
@@ -27,6 +26,7 @@ from pyvelo.config.steps import (
     source_of,
     steps_for,
 )
+from pyvelo.config.steps_calls import FIELD_OPERATIONS
 from pyvelo.core.json import ABSENT
 from schedule_documents import (
     DEFAULTED,
@@ -319,7 +319,7 @@ def test_a_resource_field_operation_skips_a_segment_field_of_its_name(
         return []
 
     entry = field_ops.ResourceFieldOperations(licence_operations.holds, licence)
-    monkeypatch.setattr(steps, "FIELD_OPERATIONS", {("Edge", "licence"): entry})
+    monkeypatch.setattr(steps_calls, "FIELD_OPERATIONS", {("Edge", "licence"): entry})
     monkeypatch.setattr(steps, "_RESOURCE_SOURCES", {"Edge": {}})
     monkeypatch.setattr(steps, "_SEGMENT_SOURCES", {"Edge": {"licence": "QOS"}})
     path = ("segments", GLOBAL_SEGMENT, "licence")

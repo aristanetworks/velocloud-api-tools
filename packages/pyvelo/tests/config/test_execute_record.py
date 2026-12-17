@@ -10,7 +10,8 @@ from lab_stages import SPOKE_EDGES_STAGE, snapshot
 from pyvelo.config.compare import Action, FieldOutcome
 from pyvelo.config.completion import Decision, Inputs, WriteKind, decide
 from pyvelo.config.execute import Stop, execute
-from pyvelo.config.execute_record import Context, record_step, record_unstepped
+from pyvelo.config.execute_context import Context
+from pyvelo.config.execute_record import record_step, record_unstepped
 from pyvelo.config.flatten import FieldPath, Flat, flatten, starts_with
 from pyvelo.config.life import Life
 from pyvelo.config.lifecycle import LifecycleError

@@ -10,7 +10,7 @@ from typing import Final, NamedTuple
 
 from pyvelo.config.compare import FieldChange, FieldOutcome, same_value
 from pyvelo.config.execute import Executed
-from pyvelo.config.execute_record import call_fields
+from pyvelo.config.execute_context import call_fields
 from pyvelo.config.flatten import FieldPath, render_path, render_value
 from pyvelo.config.guard import Guarded
 from pyvelo.config.identity import NAME

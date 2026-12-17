@@ -17,16 +17,17 @@ from pyvelo.config.bindings.calls import send, write_module
 from pyvelo.config.bindings.calls.ids import OperationError, enterprise_of
 from pyvelo.config.bindings.desired import Desired, PutError
 from pyvelo.config.bindings.module_writes import module_changed
-from pyvelo.config.execute_record import (
-    Context,
-    call_fields,
+from pyvelo.config.execute_completion import (
     check_completions,
+    record_unwritten_completions,
+    unwritten_fill,
+)
+from pyvelo.config.execute_context import Context, call_fields
+from pyvelo.config.execute_record import (
     record_step,
     record_unstepped,
-    record_unwritten_completions,
     store_write_before,
     store_write_unsent,
-    unwritten_fill,
 )
 from pyvelo.config.execute_write import ModuleWrite, build_write, module_of
 from pyvelo.config.flatten import flatten, under

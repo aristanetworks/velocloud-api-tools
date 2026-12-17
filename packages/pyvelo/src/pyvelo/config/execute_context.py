@@ -1,0 +1,86 @@
+"""The run's context: what each step reads of the plan and the run so far.
+
+context = what a run carries from step to step; recorded = a resource with a
+previous state; new = created this run, or engine-created with no state;
+building = a new resource's reading, kept until its last build step;
+decisions = the completion table's decision for each profile module the fill covers.
+"""
+
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
+
+from pyvelo.client.protocol import VcoClientProtocol
+from pyvelo.config.bindings.base import Source
+from pyvelo.config.compare import ResourceComparison
+from pyvelo.config.completion import Decision
+from pyvelo.config.compliance import Filling, filling_of
+from pyvelo.config.flatten import FieldPath, Flat
+from pyvelo.config.life import UNDER_CONSTRUCTION, Life
+from pyvelo.config.lifecycle import planned_life
+from pyvelo.config.model import ResourceKey, Wanted
+from pyvelo.config.operations import Operation
+from pyvelo.config.plan import Plan
+from pyvelo.config.read import Holds
+from pyvelo.config.snapshot import Module, Snapshot
+from pyvelo.config.state import ModuleKey
+from pyvelo.wire.fills import Fill
+
+
+@dataclass
+class Context:
+    """What a run carries from step to step."""
+
+    client: VcoClientProtocol
+    reread: Callable[[], Awaitable[Snapshot]]
+    snapshot: Snapshot
+    desired: Wanted
+    """D with defaults, as the plan compared it."""
+    plan: Plan
+    previous: dict[ResourceKey, Flat]
+    version: Callable[[], str]
+    holds: Holds
+    """The paths the plan's reading held, by resource."""
+    scheduled: frozenset[ResourceKey]
+    """The resources the schedule has steps for."""
+    changed: set[tuple[ResourceKey, Module]] = field(default_factory=set)
+    decisions: Mapping[ModuleKey, Decision] = field(
+        default_factory=dict[ModuleKey, Decision]
+    )
+    fill: Fill | None = None
+    """The fill of the VCO's release, when one is known."""
+    today: date = field(default_factory=lambda: datetime.now(UTC).date())
+    """The UTC date a completion is recorded on."""
+    written: set[ModuleKey] = field(default_factory=set[ModuleKey])
+    """The filled modules whose writes verified this run."""
+
+    def filling(self, key: ResourceKey, source: Source) -> Filling | None:
+        """The module and fill a write of *key*'s *source* carries; None for none."""
+        return filling_of(self.decisions, self.fill, key, source)
+
+
+def call_fields(op: Operation) -> frozenset[FieldPath]:
+    """The binding fields *op*'s call writes; none for most calls."""
+    return frozenset() if op.writes is None else frozenset({op.writes})
+
+
+def comparison_of(context: Context, key: ResourceKey) -> ResourceComparison | None:
+    """The plan's comparison of *key*, if it has one."""
+    return next((c for c in context.plan.resources if c.key == key), None)
+
+
+def life_of(
+    context: Context, key: ResourceKey, comparison: ResourceComparison | None
+) -> Life:
+    """The life the plan gives *key*."""
+    return planned_life(comparison, recorded=key in context.previous)
+
+
+def new_resources(context: Context) -> set[ResourceKey]:
+    """The scheduled resources under construction with no state yet."""
+    return {
+        c.key
+        for c in context.plan.resources
+        if c.key in context.scheduled
+        and life_of(context, c.key, c) in UNDER_CONSTRUCTION
+    }
