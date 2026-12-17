@@ -10,7 +10,8 @@ from dataclasses import dataclass, replace
 
 from pydantic import BaseModel
 
-from pyvelo.config.flatten import Flat, flatten
+from pyvelo.config.compare import same_value
+from pyvelo.config.flatten import FieldPath, Flat, flatten
 from pyvelo.config.identity import Located, Missing, Renamed, Replaced, locate_all
 from pyvelo.config.load import Documents
 from pyvelo.config.markers import with_refs
@@ -23,6 +24,7 @@ from pyvelo.config.plan import resource_order
 from pyvelo.config.read import Observation
 from pyvelo.config.snapshot import Snapshot
 from pyvelo.config.state import State
+from pyvelo.core.json import ABSENT, Absent, Value
 
 type Moved = Mapping[ResourceKey, ResourceKey]
 
@@ -139,16 +141,25 @@ def renamed_flat(flat: Flat, kind: Kind, moved: Moved) -> Flat:
 
     Only the leaves the rewrite changes are replaced; the rest are kept as stored.
     """
-    if not moved:
+    changed = renamed_leaves(resource_of(kind, flat.leaves), moved) if moved else {}
+    if not changed:
         return flat
-    value = resource_of(kind, flat.leaves)
+    leaves = {**flat.leaves, **changed}
+    kept = {p: v for p, v in leaves.items() if not isinstance(v, Absent)}
+    return replace(flat, leaves=kept)
+
+
+def renamed_leaves(value: BaseModel, moved: Moved) -> dict[FieldPath, Value]:
+    """The leaves of *value* that renaming its references changes; ABSENT if dropped."""
     renamed = renamed_value(value, moved)
     if renamed is value:
-        return flat
+        return {}
     before, after = flatten(value).leaves, flatten(renamed).leaves
-    changed = {p: v for p, v in after.items() if p not in before or before[p] != v}
-    kept = {p: v for p, v in flat.leaves.items() if p in after or p not in before}
-    return replace(flat, leaves=kept | changed)
+    return {
+        path: after.get(path, ABSENT)
+        for path in before.keys() | after.keys()
+        if not same_value(before.get(path, ABSENT), after.get(path, ABSENT))
+    }
 
 
 def rekeyed[V](values: Mapping[ResourceKey, V], moved: Moved) -> dict[ResourceKey, V]:

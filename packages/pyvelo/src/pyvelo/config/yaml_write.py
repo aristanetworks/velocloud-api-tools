@@ -104,17 +104,24 @@ def checked_text(
     return new_text
 
 
-def replace_text(file: Path, text: str) -> None:
-    """Replace *file* with *text* by way of a temporary file, keeping its mode."""
-    descriptor, name = tempfile.mkstemp(dir=file.parent, prefix=".", suffix=".tmp")
+def replace_text(file: Path, text: str, *, moved_to: Path | None = None) -> None:
+    """Replace *file* with *text* by way of a temporary file, keeping its mode.
+
+    With *moved_to*, the text is written there and *file* is then removed.
+    """
+    target = file if moved_to is None else moved_to
+    descriptor, name = tempfile.mkstemp(dir=target.parent, prefix=".", suffix=".tmp")
     temporary = Path(name)
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
             stream.write(text)
         temporary.chmod(stat.S_IMODE(file.stat().st_mode))
-        temporary.replace(file)
+        temporary.replace(target)
     finally:
         temporary.unlink(missing_ok=True)
+    # On a case-insensitive file system a move that changes only case is one file.
+    if file.exists() and not file.samefile(target):
+        file.unlink()
 
 
 def _spans(
