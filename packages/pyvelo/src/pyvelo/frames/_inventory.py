@@ -198,15 +198,10 @@ async def read_edge_profiles(
             limit=_PROFILE_PAGE,
         )
         for item in await client.get_enterprise_edge_list(request):
-            edge_id, profile = edge_id_of(item), _profile(item)
+            edge_id, profile = value_or(item.id_, None), _profile(item)
             if edge_id is not None and profile is not None:
                 profiles[edge_id] = profile
     return profiles
-
-
-def edge_id_of(item: GetEnterpriseEdgesItem) -> int | None:
-    """The edge's VCO ID, or None when the reply has none."""
-    return value_or(item.id_, None)
 
 
 def _profile(item: GetEnterpriseEdgeListItem) -> ProfileIdentity | None:
@@ -253,7 +248,7 @@ def edges_frame(  # noqa: PLR0913 (one keyword per frame field)
     warnings = list(warnings)
     if with_profile:
         columns.extend(PROFILE_COLUMNS)
-        warnings.extend(_add_profiles(items, rows, profiles))
+        warnings.extend(_add_profiles(rows, profiles))
     return declared_frame(
         rows,
         columns,
@@ -271,18 +266,16 @@ def edges_frame(  # noqa: PLR0913 (one keyword per frame field)
 
 
 def _add_profiles(
-    items: Sequence[GetEnterpriseEdgesItem],
-    rows: Sequence[dict[str, object]],
-    profiles: Mapping[int, ProfileIdentity],
+    rows: Sequence[dict[str, object]], profiles: Mapping[int, ProfileIdentity]
 ) -> list[str]:
     missing = 0
-    for item, row in zip(items, rows, strict=True):
-        edge_id = edge_id_of(item)
-        profile = None if edge_id is None else profiles.get(edge_id)
+    for row in rows:
+        edge_id = row[EDGE_ID.name]
+        profile = profiles.get(edge_id) if isinstance(edge_id, int) else None
         if profile is None:
             missing += 1
-        row["profile_id"] = None if profile is None else profile.id
-        row["profile_name"] = None if profile is None else profile.name
+        row[PROFILE_ID.name] = None if profile is None else profile.id
+        row[PROFILE_NAME.name] = None if profile is None else profile.name
     if not missing:
         return []
     return [profile_warning(missing)]
