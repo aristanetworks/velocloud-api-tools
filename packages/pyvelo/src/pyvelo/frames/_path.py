@@ -23,7 +23,8 @@ from pyvelo.frames._helpers import (
     split_direction,
 )
 from pyvelo.frames._inventory import attr, plain
-from pyvelo.frames.columns import Col
+from pyvelo.frames._metric_series import series_output
+from pyvelo.frames.columns import Col, Output
 from pyvelo.frames.id_columns import (
     DST_INTERFACE_NAME,
     DST_LINK_LOGICAL_ID,
@@ -156,6 +157,20 @@ def path_measures(
     return [path_measure(n, peer=peer) for n in metric_columns(metrics)]
 
 
+def path_totals(measures: Sequence[Col]) -> Output:
+    """The output of an edge's path totals with *measures*."""
+    return Output(
+        "path", (*PATH_IDENTITY, PATH_TYPE, IP_PREFERENCE, PATH_STATUS, *measures)
+    )
+
+
+def path_series(measures: Sequence[Col], view_by: PathSeriesViewBy) -> Output:
+    """The output of an edge's path series by *view_by*, with *measures*."""
+    if view_by == PathSeriesViewBy.PEER:
+        return series_output("peer", PEER_IDENTITY, measures)
+    return series_output("path", PATH_IDENTITY, measures)
+
+
 def _peer_cells(
     item: SdwanEdgePeerPathPair,
     peer_logical_id: uuid.UUID,
@@ -216,8 +231,7 @@ def path_totals_frame(
         )
     return edge_totals_frame(
         rows,
-        [*PATH_IDENTITY, PATH_TYPE, IP_PREFERENCE, PATH_STATUS, *measures],
-        entity="path",
+        path_totals(measures),
         ctx=ctx,
         names=names,
     )
@@ -238,11 +252,7 @@ def path_series_frame(  # noqa: PLR0913 (the parts of one frame)
     entries = [
         (cells(item, peer_logical_id, ctx, names), item.time_series) for item in items
     ]
+    measures = path_measures(metrics, peer=peer)
     return edge_series_frame(
-        entries,
-        PEER_IDENTITY if peer else PATH_IDENTITY,
-        path_measures(metrics, peer=peer),
-        entity="peer" if peer else "path",
-        ctx=ctx,
-        names=names,
+        entries, path_series(measures, view_by), measures, ctx=ctx, names=names
     )

@@ -13,7 +13,7 @@ from pyvelo.client.enums.edge import EdgeField
 from pyvelo.core import value_or
 from pyvelo.core.identity import link_name
 from pyvelo.frames._collect import cut_warnings
-from pyvelo.frames.columns import UTC_TIMESTAMP, Col, declared_frame
+from pyvelo.frames.columns import UTC_TIMESTAMP, Col, Output, declared_frame
 from pyvelo.frames.id_columns import (
     EDGE_ID,
     EDGE_LOGICAL_ID,
@@ -140,6 +140,8 @@ EDGE_COLUMNS: Final[Sequence[Col]] = (
     TIME_ZONE,
 )
 
+EDGES: Final = Output("edge", tuple(EDGE_COLUMNS))
+
 _EDGE_FIELDS: Final = {
     "edge_id": "id_",
     "edge_name": "name",
@@ -198,10 +200,10 @@ def edges_frame(  # noqa: PLR0913 (one keyword per frame field)
     enterprise_ids = [r["enterprise_id"] for r in rows]
     return declared_frame(
         rows,
-        EDGE_COLUMNS,
+        EDGES.columns,
         kind="snapshot",
-        entity="edge",
-        grain=list(ENTITY_KEYS["edge"]),
+        entity=EDGES.entity,
+        grain=list(ENTITY_KEYS[EDGES.entity]),
         enterprise_id=frame_enterprise_id(
             reader_enterprise_id, [i for i in enterprise_ids if isinstance(i, int)]
         ),
@@ -227,6 +229,9 @@ LINK_COLUMNS: Final[Sequence[Col]] = (
     attr("link_type", pl.Utf8, "The link's network type: Ethernet, wireless or Wi-Fi."),
     attr("last_active", UTC_TIMESTAMP, "When the link was last active."),
 )
+
+
+LINKS: Final = Output("link", tuple(LINK_COLUMNS))
 
 
 def _link_row(
@@ -310,10 +315,10 @@ def links_frame(  # noqa: PLR0913 (one keyword per frame field)
     """The link snapshot of *rows*."""
     return declared_frame(
         rows,
-        LINK_COLUMNS,
+        LINKS.columns,
         kind="snapshot",
-        entity="link",
-        grain=list(ENTITY_KEYS["link"]),
+        entity=LINKS.entity,
+        grain=list(ENTITY_KEYS[LINKS.entity]),
         enterprise_id=frame_enterprise_id(
             reader_enterprise_id,
             [i for r in rows if isinstance(i := r["enterprise_id"], int)],

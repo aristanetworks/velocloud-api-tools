@@ -18,7 +18,7 @@ from pyvelo.frames._link_insights import (
     TRAFFIC_TYPE,
 )
 from pyvelo.frames._time import IRREGULAR, Grid, interval_end
-from pyvelo.frames.columns import TS, Col, declared_frame
+from pyvelo.frames.columns import TS, Col, Output, declared_frame
 from pyvelo.frames.id_columns import LINK_INTERNAL_ID
 from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, ColumnMeta, Facets, Vantage
 
@@ -88,6 +88,9 @@ QOE_SERIES_COLUMNS: Final[tuple[Col, ...]] = (
         None,
     ),
 )
+
+
+QOE_SERIES: Final = Output("link", QOE_SERIES_COLUMNS)
 
 
 def _ms(timestamp: int) -> datetime:
@@ -195,9 +198,9 @@ def qoe_frame(
     meta, warnings = _time_meta(entries, ctx)
     return declared_frame(
         rows,
-        QOE_SERIES_COLUMNS,
+        QOE_SERIES.columns,
         kind="series",
-        entity="link",
+        entity=QOE_SERIES.entity,
         grain=_GRAIN,
         enterprise_id=ctx.enterprise_id,
         source=ctx.source,

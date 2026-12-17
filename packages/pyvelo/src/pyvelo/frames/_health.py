@@ -8,9 +8,10 @@ from typing import TYPE_CHECKING, Final, Literal, NamedTuple
 import polars as pl
 
 from pyvelo.core import value_or
+from pyvelo.frames._edge import EDGE_IDENTITY
 from pyvelo.frames._helpers import cell_converter, metric_columns
 from pyvelo.frames._time import SeriesSpan, interval_end, series_span
-from pyvelo.frames.columns import TS, Col, declared_frame, totals_frame
+from pyvelo.frames.columns import TS, Col, Output, declared_frame, totals_frame
 from pyvelo.frames.display_names import with_stat_display
 from pyvelo.frames.id_columns import GATEWAY_ID
 from pyvelo.frames.meta import ENTITY_KEYS, IRREGULAR, ColumnMeta
@@ -28,7 +29,7 @@ if TYPE_CHECKING:
     )
     from pyvelo.core import ApiInterval
     from pyvelo.frames.frame import Frame
-    from pyvelo.frames.meta import FrameEntity, Source, Unit
+    from pyvelo.frames.meta import Source, Unit
 
 
 class _MeasureSpec(NamedTuple):
@@ -88,7 +89,8 @@ SAMPLES: Final = Col(
     ),
     pl.Int64,
 )
-GATEWAY_IDENTITY: Final[tuple[Col, ...]] = (GATEWAY_ID,)
+EDGE_HEALTH: Final = Output("edge", EDGE_IDENTITY)
+GATEWAY_HEALTH: Final = Output("gateway", (GATEWAY_ID,))
 
 
 _UNIT_SUFFIX: Final[Mapping[Unit, str]] = {
@@ -143,12 +145,31 @@ _SERIES_MEASURES: Final[Mapping[str, Col]] = {
 }
 
 
+def health_totals_measures(metrics: Sequence[StrEnum]) -> list[Col]:
+    """The min, max and mean columns of each of *metrics*."""
+    return [c for n in metric_columns(metrics) for c in _TOTALS_MEASURES[n].values()]
+
+
+def health_series_measures(metrics: Sequence[StrEnum]) -> list[Col]:
+    """The sample columns of *metrics*."""
+    return [_SERIES_MEASURES[n] for n in metric_columns(metrics)]
+
+
+def health_totals(subject: Output, measures: Sequence[Col]) -> Output:
+    """The totals output of *subject*, its identity columns then *measures*."""
+    return Output(subject.entity, (*subject.columns, SAMPLES, *measures))
+
+
+def health_series(subject: Output, measures: Sequence[Col]) -> Output:
+    """The series output of *subject*, its identity columns then *measures*."""
+    return Output(subject.entity, (*subject.columns, TS, *measures))
+
+
 @dataclass(frozen=True)
 class HealthContext:
-    """The request a health frame answers, and the identity of its one entity."""
+    """The request a health frame answers, and the entity and identity of its row."""
 
-    entity: FrameEntity
-    identity: tuple[Col, ...]
+    subject: Output
     cells: Mapping[str, object]
     enterprise_id: int | None
     interval: ApiInterval
@@ -162,9 +183,6 @@ def health_totals_frame(
     ctx: HealthContext,
 ) -> Frame:
     """One row for the entity, even when the VCO stored no sample."""
-    measures = [
-        c for n in metric_columns(metrics) for c in _TOTALS_MEASURES[n].values()
-    ]
     row: dict[str, object] = {**ctx.cells, SAMPLES.name: value_or(result.total, None)}
     for name in metric_columns(metrics):
         summary = value_or(getattr(result, name), None)
@@ -174,8 +192,7 @@ def health_totals_frame(
             row[col.name] = cell_converter(col)(value)
     return totals_frame(
         [row],
-        [*ctx.identity, SAMPLES, *measures],
-        entity=ctx.entity,
+        health_totals(ctx.subject, health_totals_measures(metrics)),
         enterprise_id=ctx.enterprise_id,
         source=ctx.source,
         interval=ctx.interval,
@@ -207,7 +224,7 @@ def health_series_frame(
     ctx: HealthContext,
 ) -> Frame:
     """One row per stored sample; a gap the VCO fills with nulls stays a row."""
-    measures = [_SERIES_MEASURES[n] for n in metric_columns(metrics)]
+    measures = health_series_measures(metrics)
     convert = {m.name: cell_converter(m) for m in measures}
     ordered = sorted(points, key=lambda p: p.start_time)
     rows = [
@@ -216,12 +233,13 @@ def health_series_frame(
         for p in ordered
     ]
     span = _span(ordered, ctx.interval, ctx.warnings)
+    output = health_series(ctx.subject, measures)
     return declared_frame(
         rows,
-        [*ctx.identity, TS, *measures],
+        output.columns,
         kind="series",
-        entity=ctx.entity,
-        grain=[*ENTITY_KEYS[ctx.entity], TS.name],
+        entity=output.entity,
+        grain=[*ENTITY_KEYS[output.entity], TS.name],
         enterprise_id=ctx.enterprise_id,
         source=ctx.source,
         **span,

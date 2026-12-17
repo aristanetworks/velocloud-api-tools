@@ -50,6 +50,7 @@ from pydantic import MISSING
 
 from pyvelo.client.filters.report import FilterReport, QuickSearchReport, report_or_none
 from pyvelo.client.filters.spec import (
+    BoolType,
     Client,
     DateType,
     EnumOf,
@@ -381,6 +382,28 @@ def _partition(
         else:
             parts.local.append(child)
     return parts
+
+
+def _sample(field_: Field) -> Scalar:
+    if field_.server_values:
+        return min(field_.server_values)
+    match field_.type:
+        case EnumOf() as enum_of:
+            return enum_of.values[0]
+        case TextType():
+            return "x"
+        case DateType():
+            return "2026-01-01T00:00:00Z"
+        case BoolType():
+            return True
+        case _:
+            return 1
+
+
+def in_reaches_vco(spec: FilterSpec[Any], name: str) -> bool:
+    """Whether an ``in`` on *name*, beside the spec's defaults, is sent to the VCO."""
+    condition = Condition(field=name, op="in", value=[_sample(spec.field(name))])
+    return condition in _partition(_with_defaults(condition, spec), spec).sent
 
 
 def _server_names(spec: FilterSpec[Any]) -> list[str]:

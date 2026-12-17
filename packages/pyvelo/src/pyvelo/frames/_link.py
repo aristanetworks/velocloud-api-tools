@@ -32,7 +32,8 @@ from pyvelo.frames._helpers import (
 )
 from pyvelo.frames._inventory import attr, plain
 from pyvelo.frames._link_insights import LINK_IDENTITY_COLUMNS, LINK_IP_ADDRESS
-from pyvelo.frames.columns import UTC_TIMESTAMP, Col, totals_frame
+from pyvelo.frames._metric_series import series_output
+from pyvelo.frames.columns import UTC_TIMESTAMP, Col, Output, totals_frame
 from pyvelo.frames.id_columns import (
     EDGE_ID,
     EDGE_LOGICAL_ID,
@@ -249,6 +250,18 @@ def _availability_cells(item: EdgeLinkMetricsItem) -> dict[str, object]:
     return {c.name: plain(getattr(item, c.name)) for c in LINK_AVAILABILITY_COLUMNS}
 
 
+def edge_link_totals(measures: Sequence[Col]) -> Output:
+    """The output of an edge's link totals with *measures*."""
+    return Output(
+        "link", (*LINK_IDENTITY_COLUMNS, *measures, *LINK_AVAILABILITY_COLUMNS)
+    )
+
+
+def edge_link_series(measures: Sequence[Col]) -> Output:
+    """The output of an edge's link series with *measures*."""
+    return series_output("link", LINK_IDENTITY_COLUMNS, measures)
+
+
 def edge_link_totals_frame(
     items: Sequence[EdgeLinkMetricsItem],
     metrics: Sequence[LinkMetric] | None,
@@ -268,8 +281,7 @@ def edge_link_totals_frame(
     ]
     return edge_totals_frame(
         rows,
-        [*LINK_IDENTITY_COLUMNS, *measures, *LINK_AVAILABILITY_COLUMNS],
-        entity="link",
+        edge_link_totals(measures),
         ctx=ctx,
         names=names,
         others=others_meta(other),
@@ -289,7 +301,7 @@ def edge_link_series_frame(
         (_identity(item, ctx, names), value_or(item.series, [])) for item in items
     ]
     return edge_series_frame(
-        entries, LINK_IDENTITY_COLUMNS, measures, entity="link", ctx=ctx, names=names
+        entries, edge_link_series(measures), measures, ctx=ctx, names=names
     )
 
 
@@ -359,6 +371,11 @@ def _aggregate_identity(
     }
 
 
+def aggregate_link(measures: Sequence[Col]) -> Output:
+    """The output of the enterprise's link metrics with *measures*."""
+    return Output("link", (*AGGREGATE_IDENTITY, *measures))
+
+
 def aggregate_link_frame(
     items: Sequence[AggregateEdgeLinkMetricsItem],
     metrics: Sequence[AggregateEdgeLinkMetric] | None,
@@ -377,8 +394,7 @@ def aggregate_link_frame(
     ]
     return totals_frame(
         rows,
-        [*AGGREGATE_IDENTITY, *measures],
-        entity="link",
+        aggregate_link(measures),
         enterprise_id=enterprise_id,
         source=source,
         interval=interval,

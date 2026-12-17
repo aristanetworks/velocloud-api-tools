@@ -7,7 +7,7 @@ import polars as pl
 from pyvelo.client.schemas.firewall_log import REPLY_FORM_NOTES
 from pyvelo.frames._inventory import attr, plain
 from pyvelo.frames._time import interval_end
-from pyvelo.frames.columns import UTC_TIMESTAMP, Col, declared_frame
+from pyvelo.frames.columns import UTC_TIMESTAMP, Col, Output, declared_frame
 from pyvelo.frames.id_columns import (
     DEST_IP,
     DEST_PORT,
@@ -106,6 +106,8 @@ FIREWALL_LOG_COLUMNS: Final = (
     attr("ips_alert", pl.Int64, "Whether the IPS alerted."),
 )
 
+FIREWALL_LOG: Final = Output("firewall_log_entry", FIREWALL_LOG_COLUMNS)
+
 _FORM_OF_NOTE: Final[Mapping[str, ReplyForm]] = {
     note: form for form, note in REPLY_FORM_NOTES.items()
 }
@@ -147,9 +149,9 @@ def firewall_log_frame(  # noqa: PLR0913 (one keyword per frame field)
     ordered = sorted(entries, key=lambda e: e.timestamp, reverse=True)
     return declared_frame(
         [_row(e) for e in ordered],
-        FIREWALL_LOG_COLUMNS,
+        FIREWALL_LOG.columns,
         kind="firewall_log",
-        entity="firewall_log_entry",
+        entity=FIREWALL_LOG.entity,
         grain=[],
         enterprise_id=enterprise_id,
         interval_start=interval.start,

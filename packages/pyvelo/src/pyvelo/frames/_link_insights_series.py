@@ -10,11 +10,10 @@ from pyvelo.frames._buckets import INTERVAL_CUT, INTERVAL_WIDENED
 from pyvelo.frames._inventory import attr
 from pyvelo.frames._link_insights import (
     COUNT_COLUMNS,
-    VIEW_ENTITY,
     VIEW_KEY,
     ZERO_UUID,
 )
-from pyvelo.frames.columns import UTC_TIMESTAMP, Col, declared_frame
+from pyvelo.frames.columns import UTC_TIMESTAMP, Col, Output, declared_frame
 from pyvelo.frames.meta import ColumnMeta
 
 if TYPE_CHECKING:
@@ -58,6 +57,7 @@ __all__ = [
     "SERIES_IN_FLIGHT",
     "ZERO_FILLED",
     "ChosenItems",
+    "bucket_series",
     "chosen_items",
     "series_frame",
 ]
@@ -104,6 +104,12 @@ def _series_column(col: Col) -> Col:
     return Col(col.meta.model_copy(update={"agg": "none"}), col.dtype)
 
 
+def bucket_series(ranking: Output) -> Output:
+    """The output of a bucketed series over the items the summary *ranking* ranks."""
+    columns = (BUCKET_START, BUCKET_END, *(_series_column(c) for c in ranking.columns))
+    return Output(ranking.entity, columns)
+
+
 def _zero_row(
     first: Mapping[str, object], columns: Sequence[Col], zero_columns: frozenset[str]
 ) -> dict[str, object]:
@@ -147,7 +153,9 @@ def _bucket_rows(
     folded = summary.others is not None
     for k in missing:
         zero = _zero_row(
-            chosen.rows[k], summary.columns, frozenset() if folded else zero_columns
+            chosen.rows[k],
+            summary.output.columns,
+            frozenset() if folded else zero_columns,
         )
         ranked.append((order[k], {**zero, **times}))
     ranked.sort(key=lambda pair: pair[0])
@@ -197,11 +205,12 @@ def series_frame(  # noqa: PLR0913 (the ranking, the buckets and the request)
         *([FOLDED] if folded else []),
         *([ZERO_FILLED] if filled else []),
     ]
+    output = bucket_series(ranking.output)
     return declared_frame(
         rows,
-        [BUCKET_START, BUCKET_END, *(_series_column(c) for c in ranking.columns)],
+        output.columns,
         kind="series",
-        entity=VIEW_ENTITY[view],
+        entity=output.entity,
         grain=["ts", *ranking.grain],
         enterprise_id=ctx.enterprise_id,
         interval_start=grid.start,

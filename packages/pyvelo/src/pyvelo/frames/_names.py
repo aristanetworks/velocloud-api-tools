@@ -1,11 +1,18 @@
-"""Names for the IDs frames carry, from pyvelo's resolvers."""
+"""Names for the IDs frames carry, from pyvelo's resolvers.
+
+Name lookups, each loaded at most once per reader:
+
+- edges_links: the enterprise's edges and links.
+- apps: the application catalog.
+- segments: the enterprise's network segments.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import uuid
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from pyvelo.core.identity import (
     ApplicationId,
@@ -33,6 +40,8 @@ if TYPE_CHECKING:
         LinkIdentity,
         SegmentIdentity,
     )
+
+type NameLookup = Literal["edges_links", "apps", "segments"]
 
 
 def segment_cells(

@@ -13,9 +13,9 @@ from pyvelo.frames._helpers import (
     counter_measure,
     metric_columns,
 )
-from pyvelo.frames._metric_series import metric_series_frame
+from pyvelo.frames._metric_series import metric_series_frame, series_output
 from pyvelo.frames._names import segment_cells
-from pyvelo.frames.columns import Col, totals_frame
+from pyvelo.frames.columns import Col, Output, totals_frame
 from pyvelo.frames.id_columns import (
     ENTERPRISE_ID,
     GATEWAY_LOGICAL_ID,
@@ -64,6 +64,16 @@ def nni_measures(metrics: Sequence[NniMetric] | None) -> list[Col]:
     return [nni_measure(n) for n in metric_columns(metrics or list(NniMetric))]
 
 
+def nni_totals(measures: Sequence[Col]) -> Output:
+    """The output of the NNI totals with *measures*."""
+    return Output("nni", (*NNI_IDENTITY, VNI_ID, *measures))
+
+
+def nni_series(measures: Sequence[Col]) -> Output:
+    """The output of the NNI series with *measures*."""
+    return series_output("nni", NNI_IDENTITY, measures)
+
+
 def _identity(
     enterprise_id: int | None,
     item: GetEnterpriseNniMetricsResultItem | GetEnterpriseNniSeriesResultItem,
@@ -94,15 +104,15 @@ def nni_totals_frame(  # noqa: PLR0913 (the parts of one frame)
         | {n: f(getattr(item, n)) for n, f in convert.items()}
         for item in items
     ]
+    output = nni_totals(measures)
     return totals_frame(
         rows,
-        [*NNI_IDENTITY, VNI_ID, *measures],
-        entity="nni",
+        output,
         enterprise_id=enterprise_id,
         source=source,
         interval=interval,
         vantage=_VANTAGE,
-        grain=[*ENTITY_KEYS["nni"], VNI_ID.name],
+        grain=[*ENTITY_KEYS[output.entity], VNI_ID.name],
         warnings=names.warnings,
     )
 
@@ -124,9 +134,8 @@ def nni_series_frame(  # noqa: PLR0913 (the parts of one frame)
     ]
     return metric_series_frame(
         entries,
-        NNI_IDENTITY,
+        nni_series(measures),
         measures,
-        entity="nni",
         enterprise_id=enterprise_id,
         source=source,
         vantage=_VANTAGE,

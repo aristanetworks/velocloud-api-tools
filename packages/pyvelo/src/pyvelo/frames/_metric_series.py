@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from pyvelo.frames._helpers import camel_to_snake, cell_converter
 from pyvelo.frames._time import Grid, interval_end, series_span
-from pyvelo.frames.columns import TS, declared_frame
+from pyvelo.frames.columns import TS, Output, declared_frame
 from pyvelo.frames.meta import ENTITY_KEYS
 
 if TYPE_CHECKING:
@@ -61,12 +61,18 @@ def metric_series_rows(
     return rows, grids
 
 
+def series_output(
+    entity: FrameEntity, identity: Sequence[Col], measures: Sequence[Col]
+) -> Output:
+    """The output of a series of *entity*: its identity, ``ts`` and *measures*."""
+    return Output(entity, (*identity, TS, *measures))
+
+
 def metric_series_frame(  # noqa: PLR0913 (the parts of one frame)
     entries: Sequence[tuple[Mapping[str, object], Sequence[MetricSeries]]],
-    identity: Sequence[Col],
+    output: Output,
     measures: Sequence[Col],
     *,
-    entity: FrameEntity,
     enterprise_id: int | None,
     source: Source,
     vantage: Vantage,
@@ -75,15 +81,15 @@ def metric_series_frame(  # noqa: PLR0913 (the parts of one frame)
     warnings: Sequence[str] = (),
     merge_rows: MergeRows | None = None,
 ) -> Frame:
-    """A series frame of a row per entry and sample time, spanning its samples."""
+    """A series frame of *output*, a row per entry and sample time of *measures*."""
     rows, grids = metric_series_rows(entries, measures)
     span = series_span(grids, interval.start, interval_end(interval), warnings=warnings)
-    keys = ENTITY_KEYS[entity] if grain is None else grain
+    keys = ENTITY_KEYS[output.entity] if grain is None else grain
     return declared_frame(
         rows if merge_rows is None else merge_rows(rows),
-        [*identity, TS, *measures],
+        output.columns,
         kind="series",
-        entity=entity,
+        entity=output.entity,
         grain=[*keys, TS.name],
         enterprise_id=enterprise_id,
         source=source,
