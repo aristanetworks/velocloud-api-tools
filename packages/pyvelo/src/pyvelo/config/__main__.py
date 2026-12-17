@@ -190,6 +190,8 @@ def _adopt(
         return _reported(result)
     if not result.files:
         sys.stdout.write("adopted nothing: the files already state the VCO's values\n")
+    for file, moved_to in result.moved.items():
+        sys.stdout.write(f"moved {file} to {moved_to}\n")
     for file, paths in result.files.items():
         fields = ", ".join(render_path(path) for path in paths)
         sys.stdout.write(f"adopted {file}: {fields}\n")

@@ -504,6 +504,11 @@ ADOPTS: Final = (
         "test_adopt",
         "test_adopting_a_conflict_writes_the_vcos_value_over_the_files_change",
     ),
+    (
+        "adopting a rename made in the VCO moves the file and rewrites references",
+        "test_adopt",
+        "test_adopting_a_rename_made_in_the_vco_moves_the_file_and_its_references",
+    ),
 )
 
 

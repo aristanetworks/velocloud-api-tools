@@ -142,8 +142,11 @@ def test_adopt_writes_the_vco_changes_named_into_the_files_and_sends_nothing(
     assert main(["drift", *common], client=fake.client()) == 0
     assert capsys.readouterr().out == ""
     asyncio.run(edit_group(fake))
-    assert main(["adopt", *common, "--all"], client=fake.client()) == 3
+    sent = len(writes(fake))
+    assert main(["adopt", *common, "--all"], client=fake.client()) == 0
+    moved = GROUP_FILE.replace("ut1-dc-servers", "elsewhere")
     assert capsys.readouterr().out == (
-        "refused: AddressGroup ut1-dc-servers: renamed in the VCO; adopting a rename"
-        " is not supported yet\n"
+        f"moved {GROUP_FILE} to {moved}\nadopted {moved}: name, renamed_from\n"
     )
+    assert main(["apply", *common, "--commit", "c3"], client=fake.client()) == 0
+    assert len(writes(fake)) == sent
