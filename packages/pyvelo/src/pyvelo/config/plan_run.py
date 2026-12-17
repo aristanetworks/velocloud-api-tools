@@ -99,13 +99,13 @@ def _forget_gone(
             forget(store, key)
 
 
-def _rebuilt(state: State, seen: Seen, store: StateStore, chosen: Chosen) -> State:
-    """*state* with each chosen guarded resource's reading as its building file."""
-    building = dict(state.building)
-    for key in (g.key for g in chosen.guarded if g.key in seen):
-        building[key] = Building(observed_flat(seen[key]).leaves)
-        store.write_building(key, building[key])
-    return replace(state, building=building)
+def _rebuilt(seen: Seen, chosen: Chosen) -> dict[ResourceKey, Building]:
+    """Each chosen guarded resource's reading, as its building file."""
+    return {
+        g.key: Building(observed_flat(seen[g.key]).leaves)
+        for g in chosen.guarded
+        if g.key in seen
+    }
 
 
 def _rolled_back(
@@ -137,7 +137,8 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     """Plan a run of *documents*, or the report that refuses it.
 
     *rolled_back* takes the VCO's value as last applied at its fields, and each of
-    its guarded resources' readings as their building files, before planning.
+    its guarded resources' readings as their building files, before planning; the
+    store keeps those building files only when the run is not refused.
     """
     try:
         state = store.load()
@@ -166,7 +167,8 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
         state, seen, snapshot, sending = rekeyed_run(
             renames, store.load(), seen, snapshot
         )
-        state = _rebuilt(state, seen, store, rolled_back)
+        rebuilt = _rebuilt(seen, rolled_back)
+        state = replace(state, building={**state.building, **rebuilt})
         found = lives(state, documents, seen, snapshot)
     except (RenameError, LifecycleError) as error:
         return RunReport(None, None, str(error), made, None)
@@ -202,6 +204,8 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
         return RunReport(
             planned, None, str(error), made, None, held, files=documents.files
         )
+    for key, building in rebuilt.items():
+        store.write_building(key, building)
     prepared.context.renaming = renaming
     renaming.update(sending)
     return Planned(planned, scheduled, prepared, made, held, renames, found)
