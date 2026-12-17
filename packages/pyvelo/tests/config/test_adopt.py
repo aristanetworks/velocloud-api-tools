@@ -23,14 +23,15 @@ from pyvelo.config.model.policy import BusinessPolicyRule
 from pyvelo.config.model.profile import Vlan
 from pyvelo.config.selection import Named, SelectionRefused
 from pyvelo.config.state_folder import FolderStore
-from pyvelo.config.yaml_write import write_yaml
+from pyvelo.config.yaml_write import WriteRefused, write_yaml
 from pyvelo.core.json import ABSENT, Json, Value, is_dict
 from schedule_documents import DOCS, retiring, with_guest_lease
-from schedule_helpers import SPOKE, SPOKE_2, copy_hub_and_spokes, edit, load
+from schedule_helpers import SPOKE, SPOKE_1, SPOKE_2, copy_hub_and_spokes, edit, load
 
 ADDRESS: Final = ("vlans", "corp", "address")
 LEASE: Final = ("vlans", "guest", "dhcp", "lease")
 SPOKE_FILE: Final = PurePosixPath("profiles/ut1-spoke.yaml")
+SPOKE_1_FILE: Final = PurePosixPath("edges/ut1-spoke-1.yaml")
 SPOKE_2_FILE: Final = PurePosixPath("edges/ut1-spoke-2.yaml")
 POLICY: Final = ("segments", GLOBAL_SEGMENT, "business_policy")
 
@@ -191,3 +192,21 @@ async def test_adopting_a_rename_made_in_the_vco_is_refused_and_writes_nothing(
         " supported yet"
     )
     assert (folder / SPOKE_FILE).read_text() == before
+
+
+async def test_a_refused_file_leaves_every_file_of_the_adopt_as_it_was(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    folder = copy_hub_and_spokes(tmp_path)
+    guest = "guest: {address: 10.2.20.1/24}"
+    edit(folder, SPOKE_2_FILE, guest, guest.replace("{", "{\n    # guests\n    "))
+    ids = ids_of(state)
+    for edge in (SPOKE_1, SPOKE_2):
+        edit_corp_address(fake, fake.store.stacks[ids[edge]][0], "10.2.10.5")
+    files = [folder / SPOKE_1_FILE, folder / SPOKE_2_FILE]
+    before = [file.read_text() for file in files]
+    named = (Named(SPOKE_1, ADDRESS), Named(SPOKE_2, ADDRESS))
+    with pytest.raises(WriteRefused, match="drop a comment line"):
+        _ = await adopted(fake, load(folder), folder, state, *named)
+    assert [file.read_text() for file in files] == before

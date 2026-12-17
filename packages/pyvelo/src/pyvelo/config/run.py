@@ -11,19 +11,13 @@ from pyvelo.config.execute import execute
 from pyvelo.config.life import Life
 from pyvelo.config.load import Documents
 from pyvelo.config.plan import resource_order
-from pyvelo.config.plan_run import (
-    Planned,
-    plan_run,
-    plan_unwritten,
-    unix_ms,
-)
+from pyvelo.config.plan_run import plan_run, selected, unix_ms
 from pyvelo.config.run_report import RunReport, stuck_of
 from pyvelo.config.selection import (
     NOTHING_CHOSEN,
     Chosen,
     Selection,
     SelectionRefused,
-    chosen,
 )
 from pyvelo.config.state import StateStore
 from pyvelo.config.state_folder import FolderStore
@@ -108,17 +102,12 @@ async def roll_back(  # noqa: PLR0913 (the run's inputs, what it rolls back, tes
     The selection is checked against a plan that writes nothing; a selection it
     refuses raises `SelectionRefused`, and a run refused before planning is returned.
     """
-    planned = await plan_unwritten(documents, client, root, version=version)
-    if planned.plan is None:
-        return planned
-    guarded = planned.held if isinstance(planned, Planned) else planned.guarded
-    picked = chosen(
-        selection,
-        verb="rollback",
-        plan=planned.plan,
-        guarded=guarded,
-        documents=documents,
+    found = await selected(
+        documents, client, root, selection, verb="rollback", version=version
     )
+    if isinstance(found, RunReport):
+        return found
+    _, picked = found
     if renamed := [g for g in picked.guarded if g.renamed_to is not None]:
         raise SelectionRefused(
             tuple(

@@ -5,7 +5,13 @@ from collections.abc import Mapping, Sequence
 from pydantic import BaseModel
 
 from pyvelo.config.flatten import FieldPath, render_path
-from pyvelo.config.model_path import PathRefused, PathStep, is_order, model_steps
+from pyvelo.config.model_path import (
+    PathRefused,
+    PathStep,
+    is_order,
+    item_keys,
+    model_steps,
+)
 from pyvelo.config.ownership import Granular, KeyedMap, Ordered, Set
 from pyvelo.config.yaml_comments import Container, Key, Owner, line_span
 from pyvelo.config.yaml_nodes import (
@@ -105,7 +111,7 @@ def _set(
         _put_item(container, steps, value, path)
     elif isinstance(last.shape, Ordered):
         owner = (container, last.segment)
-        _reorder(_child(container, last, path), owner, last.shape.key, value, path)
+        _reorder(_child(container, last, path), owner, last.shape, value, path)
     else:
         put_entry(_mapping(container, last.segment, path), last.segment, value)
 
@@ -127,7 +133,7 @@ def _find(
     if last.role in {"field", "entry"}:
         found = last.segment in _mapping(container, last.segment, path)
         return last.segment if found else None
-    keys = _list_keys(_list(container, path), steps)
+    keys = item_keys(_list(container, path), steps[-2].shape)
     return keys.index(last.segment) if last.segment in keys else None
 
 
@@ -135,17 +141,6 @@ def _list(container: Container, path: FieldPath) -> list[object]:
     if not isinstance(container, list):
         raise PathRefused(path, "the file holds a mapping where a list is")
     return container
-
-
-def _list_keys(container: list[object], steps: Sequence[PathStep]) -> list[str]:
-    if steps[-1].role == "member":
-        return [str(member) for member in container]
-    shape = steps[-2].shape
-    return _item_keys(container, shape.key if isinstance(shape, Ordered) else "")
-
-
-def _item_keys(container: list[object], key: str) -> list[str]:
-    return [str(i.get(key)) if isinstance(i, dict) else "" for i in container]
 
 
 def _add_member(
@@ -163,7 +158,7 @@ def _put_item(
     container: Container, steps: Sequence[PathStep], value: Json, path: FieldPath
 ) -> None:
     items = _list(container, path)
-    keys = _list_keys(items, steps)
+    keys = item_keys(items, steps[-2].shape)
     if not is_dict(value):
         raise PathRefused(path, "an ordered-list item is written as a mapping")
     segment = steps[-1].segment
@@ -176,13 +171,13 @@ def _put_item(
 def _reorder(
     container: object,
     owner: Owner,
-    key: str,
+    shape: Ordered,
     order: Json,
     path: FieldPath,
 ) -> None:
     if not isinstance(container, list):
         raise PathRefused(path, "the file holds no list here to order")
-    keys = _item_keys(container, key)
+    keys = item_keys(container, shape)
     if not is_list(order) or sorted(map(str, order)) != sorted(keys):
         raise PathRefused(path, f"the order must name each item once: {keys}")
     moved = [keys.index(str(k)) for k in order]

@@ -1,6 +1,6 @@
 """Reading a field path against the user model: what each segment names."""
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -21,7 +21,7 @@ from pyvelo.config.ownership import (
     Set,
     Shape,
 )
-from pyvelo.core.json import Absent, Value
+from pyvelo.core.json import Absent, Value, is_dict
 
 type Role = Literal["field", "entry", "member", "item"]
 
@@ -82,3 +82,15 @@ def model_steps(model: type[BaseModel], path: FieldPath) -> tuple[PathStep, ...]
 def is_order(steps: Sequence[PathStep], value: Value) -> bool:
     """Whether an edit of *value* at *steps* sets an ordered list's order."""
     return isinstance(steps[-1].shape, Ordered) and not isinstance(value, Absent)
+
+
+def item_key(item: object, owner: Shape) -> str:
+    """What names a list item: an ordered list item's key, a set member itself."""
+    if is_dict(item):
+        return str(item.get(owner.key)) if isinstance(owner, Ordered) else ""
+    return str(item)
+
+
+def item_keys(items: Iterable[object], owner: Shape) -> list[str]:
+    """The name of each item of a list whose shape is *owner*."""
+    return [item_key(item, owner) for item in items]
