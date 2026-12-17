@@ -5,6 +5,7 @@ from collections.abc import Mapping, Sequence
 from pydantic import BaseModel
 
 from pyvelo.config.flatten import FieldPath, render_path
+from pyvelo.config.model.common import NAME, RENAMED_FROM
 from pyvelo.config.model_path import (
     PathRefused,
     PathStep,
@@ -113,7 +114,9 @@ def _set(
         owner = (container, last.segment)
         _reorder(_child(container, last, path), owner, last.shape, value, path)
     else:
-        put_entry(_mapping(container, last.segment, path), last.segment, value)
+        mapping = _mapping(container, last.segment, path)
+        after = NAME[-1] if path == RENAMED_FROM else None
+        put_entry(mapping, last.segment, value, after=after)
 
 
 def _mapping(container: Container, segment: str, path: FieldPath) -> dict[str, object]:

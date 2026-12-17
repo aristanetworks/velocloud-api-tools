@@ -25,7 +25,7 @@ from pyvelo.config.drift_report import OUTSIDE
 from pyvelo.config.flatten import FieldPath
 from pyvelo.config.load import Documents, folder_of
 from pyvelo.config.model import RESOURCES, ResourceKey
-from pyvelo.config.model.common import NAME
+from pyvelo.config.model.common import NAME, RENAMED_FROM
 from pyvelo.config.plan import Plan
 from pyvelo.config.plan_run import selected, unix_ms
 from pyvelo.config.renames import Moved, renamed_value
@@ -39,8 +39,6 @@ from pyvelo.config.yaml_write import (
 )
 from pyvelo.core.json import Json, Value
 
-RENAMED_FROM: Final[FieldPath] = ("renamed_from",)
-"""The path of a resource's `renamed_from` in its file."""
 _UNLIKE: Final = "the edits would not give the files the VCO's values here"
 _TAKEN: Final = "a file with the VCO's name exists; move it away to adopt the rename"
 

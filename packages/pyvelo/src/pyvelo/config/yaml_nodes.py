@@ -58,9 +58,17 @@ def node(
 
 
 def put_entry(
-    mapping: dict[str, object], key: str, value: Json, *, flow: bool | None = None
+    mapping: dict[str, object],
+    key: str,
+    value: Json,
+    *,
+    flow: bool | None = None,
+    after: str | None = None,
 ) -> object:
-    """Set *key* to *value*, last when new; a flow collection it replaces stays flow."""
+    """Set *key* to *value*; a flow collection it replaces stays flow.
+
+    A new key goes right after *after* when the mapping holds it, else last.
+    """
     if key in mapping:
         old = mapping[key]
         owner = (mapping, key)
@@ -71,6 +79,9 @@ def put_entry(
             give_leading(new, owner, header)
         else:
             lines = header + lines
+    elif isinstance(mapping, CommentedMap) and after is not None and after in mapping:
+        lines = take_trailing(mapping, after)
+        mapping.insert(list(mapping).index(after) + 1, key, node(value, flow=flow))
     else:
         keys = keys_of(mapping)
         lines = take_trailing(mapping, keys[-1]) if keys else ""

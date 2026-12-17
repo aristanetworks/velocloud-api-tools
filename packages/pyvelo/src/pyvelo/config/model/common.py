@@ -148,6 +148,8 @@ class ResourceKey:
 
 NAME: Final[FieldPath] = ("name",)
 """The path of every resource's name in its flat."""
+RENAMED_FROM: Final[FieldPath] = ("renamed_from",)
+"""The path of a resource's `renamed_from` in its file."""
 
 
 def lan_ports(family: str) -> dict[str, Port]:

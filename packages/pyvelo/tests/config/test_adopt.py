@@ -14,16 +14,16 @@ from execute_helpers import (
     writes,
 )
 from fake_vco import FakeVco
-from pyvelo.config.adopt import RENAMED_FROM, Adopted, adopt
+from pyvelo.config.adopt import Adopted, adopt
 from pyvelo.config.adopt_edits import adopted_edits, with_references_renamed
 from pyvelo.config.compare import FieldOutcome, same_value
-from pyvelo.config.flatten import FieldPath, flatten
+from pyvelo.config.flatten import FieldPath, flatten, starts_with
 from pyvelo.config.load import Documents, folder_of
 from pyvelo.config.model import Profile, ResourceKey
-from pyvelo.config.model.common import GLOBAL_SEGMENT, NAME
+from pyvelo.config.model.common import GLOBAL_SEGMENT, NAME, RENAMED_FROM
 from pyvelo.config.model.policy import BusinessPolicyRule
-from pyvelo.config.model.profile import Vlan
-from pyvelo.config.run_report import render_report
+from pyvelo.config.model.profile import FirewallRule, Vlan
+from pyvelo.config.run_report import RunReport, render_report
 from pyvelo.config.selection import Named, SelectionRefused
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.yaml_write import WriteRefused, write_yaml
@@ -31,14 +31,15 @@ from pyvelo.core.json import ABSENT, Json, Value, is_dict
 from schedule_documents import DOCS, retiring, with_guest_lease
 from schedule_helpers import (
     GROUP,
+    HUB,
     HUB_1,
     SPOKE,
     SPOKE_1,
     SPOKE_2,
     copy_hub_and_spokes,
-    drop,
     edit,
     load,
+    renamed,
     write,
 )
 
@@ -218,20 +219,6 @@ async def rename_outside(
     rows[ids_of(state)[key]]["name"] = name
 
 
-def adopted_rename(files: Path, old: ResourceKey, new: ResourceKey) -> None:
-    folder = folder_of(old.kind)
-    text = (files / folder / f"{old.name}.yaml").read_text()
-    named = text.replace(f"name: {old.name}\n", f"name: {new.name}\n")
-    write(files, f"{folder}/{new.name}.yaml", f"{named}renamed_from: {old.name}\n")
-    drop(files, folder / f"{old.name}.yaml")
-
-
-def texts(folder: Path) -> dict[Path, str]:
-    return {
-        file.relative_to(folder): file.read_text() for file in folder.rglob("*.yaml")
-    }
-
-
 @pytest.mark.parametrize(("key", "name", "references"), RENAMES)
 async def test_adopting_a_rename_made_in_the_vco_moves_the_file_and_its_references(
     tmp_path: Path,
@@ -243,12 +230,12 @@ async def test_adopting_a_rename_made_in_the_vco_moves_the_file_and_its_referenc
     folder = copy_hub_and_spokes(tmp_path)
     expected = copy_hub_and_spokes(tmp_path / "expected")
     new = ResourceKey(key.kind, name)
-    adopted_rename(expected, key, new)
+    renamed(expected, key, new)
     for file, text in references:
         edit(expected, file, text, text.replace(key.name, name))
     await rename_outside(fake, state, key, name)
     result = await adopted(fake, DOCS, folder, state, Named(key))
-    assert texts(folder) == texts(expected)
+    assert store_text(folder) == store_text(expected)
     moved = folder_of(key.kind) / f"{name}.yaml"
     assert result.files.keys() == {moved, *(file for file, _ in references)}
     assert result.files[moved] == (NAME, RENAMED_FROM)
@@ -274,12 +261,12 @@ async def test_adopting_a_rename_with_other_fields_writes_both_into_the_moved_fi
     expected = copy_hub_and_spokes(tmp_path / "expected")
     new = ResourceKey("Edge", "spoke-2-elsewhere")
     edit(expected, SPOKE_2_FILE, "10.2.10.1/24", "10.2.10.5/24")
-    adopted_rename(expected, SPOKE_2, new)
+    renamed(expected, SPOKE_2, new)
     made = ids_of(state)[SPOKE_2]
     edit_corp_address(fake, fake.store.stacks[made][0], "10.2.10.5")
     await rename_outside(fake, state, SPOKE_2, new.name)
     result = await adopted(fake, DOCS, folder, state, Named(SPOKE_2))
-    assert texts(folder) == texts(expected)
+    assert store_text(folder) == store_text(expected)
     assert result.files == {
         PurePosixPath("edges/spoke-2-elsewhere.yaml"): (NAME, ADDRESS, RENAMED_FROM)
     }
@@ -292,7 +279,7 @@ async def test_a_reference_inside_an_adopted_change_names_the_renamed_resource(
     folder = copy_hub_and_spokes(tmp_path)
     expected = copy_hub_and_spokes(tmp_path / "expected")
     new = ResourceKey(GROUP.kind, "group-elsewhere")
-    adopted_rename(expected, GROUP, new)
+    renamed(expected, GROUP, new)
     rule = "{address_group: ut1-dc-servers}\n        action: deny"
     edit(
         expected,
@@ -305,7 +292,7 @@ async def test_a_reference_inside_an_adopted_change_names_the_renamed_resource(
     row["action"]["allow_or_deny"] = "allow"
     await rename_outside(fake, state, GROUP, new.name)
     _ = await adopted(fake, DOCS, folder, state, Named(GROUP), Named(SPOKE))
-    assert texts(folder) == texts(expected)
+    assert store_text(folder) == store_text(expected)
 
 
 def test_a_reference_under_an_edit_is_renamed_in_that_edit() -> None:
@@ -321,17 +308,80 @@ def test_a_reference_under_an_edit_is_renamed_in_that_edit() -> None:
     }
 
 
+FIREWALL: Final = ("segments", GLOBAL_SEGMENT, "firewall")
+OTHER_RULE: Final = {"name": "allow-y", "match": {}, "action": "allow"}
+GROUP_RULE: Final = {
+    "name": "block-x",
+    "match": {"destination": {"address_group": "group-elsewhere"}},
+    "action": "deny",
+}
+REORDERS: Final = (
+    (
+        ("segments", GLOBAL_SEGMENT, "vpn", "hubs"),
+        ["hub-2", HUB_1.name],
+        {("segments", GLOBAL_SEGMENT, "vpn", "hubs"): ["hub-2", "hub-elsewhere"]},
+    ),
+    (
+        FIREWALL,
+        ["allow-y", "block-x"],
+        {FIREWALL: ["allow-y", "block-x"], (*FIREWALL, "block-x"): GROUP_RULE},
+    ),
+)
+
+
+@pytest.mark.parametrize(("path", "order", "expected"), REORDERS)
+def test_a_reordered_list_holding_a_renamed_resource_keeps_the_order_and_renames(
+    path: FieldPath, order: list[Json], expected: dict[FieldPath, Value]
+) -> None:
+    spoke = DOCS.profiles[SPOKE.name]
+    segment = spoke.segments[GLOBAL_SEGMENT]
+    assert segment.vpn is not None
+    other = FirewallRule.model_validate(OTHER_RULE)
+    update = {
+        "vpn": segment.vpn.model_copy(update={"hubs": (HUB_1.name, "hub-2")}),
+        "firewall": (*segment.firewall, other),
+    }
+    segments = {GLOBAL_SEGMENT: segment.model_copy(update=update)}
+    profile = spoke.model_copy(update={"segments": segments})
+    stated: object = profile.model_dump(mode="json", exclude_unset=True)
+    assert is_dict(stated)
+    moved = {
+        HUB_1: ResourceKey(HUB_1.kind, "hub-elsewhere"),
+        GROUP: ResourceKey(GROUP.kind, "group-elsewhere"),
+    }
+    found = with_references_renamed(Profile, stated, {path: order}, moved)
+    assert {p: v for p, v in found.items() if starts_with(p, path)} == expected
+
+
+async def test_adopting_one_of_a_chain_of_renames_is_refused_before_planning(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    folder = copy_hub_and_spokes(tmp_path)
+    before = store_text(folder)
+    await rename_outside(fake, state, SPOKE, "spoke-elsewhere")
+    await rename_outside(fake, state, HUB, SPOKE.name)
+    sent = len(writes(fake))
+    result = await adopt(
+        DOCS, fake.client(), state, (Named(SPOKE), Named(HUB)), directory=folder
+    )
+    assert isinstance(result, RunReport)
+    assert result.refused is not None
+    assert "Profile ut1-spoke: replaced outside the run" in result.refused
+    assert (store_text(folder), len(writes(fake))) == (before, sent)
+
+
 async def test_adopting_a_rename_onto_an_existing_file_is_refused_and_writes_nothing(
     tmp_path: Path,
 ) -> None:
     fake, state = await u1_applied(tmp_path)
     folder = copy_hub_and_spokes(tmp_path)
     write(folder, "profiles/spoke-elsewhere.yaml", "kind: Profile\n")
-    before = texts(folder)
+    before = store_text(folder)
     await rename_outside(fake, state, SPOKE, "spoke-elsewhere")
     with pytest.raises(WriteRefused, match="a file with the VCO's name exists"):
         _ = await adopted(fake, DOCS, folder, state, Named(SPOKE))
-    assert texts(folder) == before
+    assert store_text(folder) == before
 
 
 async def test_a_refused_file_leaves_every_file_of_the_adopt_as_it_was(

@@ -15,7 +15,7 @@ from pyvelo.config.model_path import (
     model_steps,
 )
 from pyvelo.config.ownership import Atomic, Ordered, Shape
-from pyvelo.config.renames import Moved, renamed_value
+from pyvelo.config.renames import Moved, renamed_leaves
 from pyvelo.config.yaml_check import intended, node_at
 from pyvelo.core.json import ABSENT, Absent, Json, Value, is_dict, is_list
 
@@ -90,17 +90,15 @@ def with_references_renamed(
     except ValidationError:
         # The writer refuses these edits, naming the problems.
         return dict(edits)
-    before = flatten(value).leaves
-    after = flatten(renamed_value(value, moved)).leaves
-    changed = {
-        p: v for p, v in after.items() if not same_value(before.get(p, ABSENT), v)
-    }
-    references = adopted_edits(model, document, changed)
+    references = adopted_edits(model, document, renamed_leaves(value, moved))
     final = edited_document(model, document, references)
     merged = dict(edits)
-    for path in references:
-        holder = next((q for q in edits if _holds(model, q, edits[q], path)), path)
-        merged[holder] = node_at(final, model_steps(model, holder))
+    for path, renamed in references.items():
+        holder = next((q for q in edits if _holds(model, q, edits[q], path)), None)
+        if holder is None:
+            merged[path] = renamed
+        else:
+            merged[holder] = node_at(final, model_steps(model, holder))
     return merged
 
 
