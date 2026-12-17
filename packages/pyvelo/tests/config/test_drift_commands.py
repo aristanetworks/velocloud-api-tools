@@ -40,6 +40,11 @@ def test_drift_prints_each_outside_change_and_writes_nothing(
     assert FolderStore(state, "lab").load().applied == "c1"
     assert main(["drift", *common], client=fake.client()) == 0
     assert capsys.readouterr().out == ""
+    every = ["rollback", *common, "--all", "--commit", "c3"]
+    assert main(every, client=fake.client()) == 3
+    assert capsys.readouterr().out == (
+        "refused: nothing drifted or conflicts; nothing to rollback\n"
+    )
     asyncio.run(edit_group(fake))
     stored = store_text(state)
     assert main(["drift", *common], client=fake.client()) == 5
@@ -77,3 +82,32 @@ def test_drift_prints_a_conflict_with_its_refusal(
     assert store_text(state) == stored
     assert main(["apply", *common, "--commit", "c2"], client=fake.client()) == 3
     assert FolderStore(state, "lab").load().applied == "c1"
+
+
+def test_rollback_writes_the_files_back_over_the_vco_changes_named(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake, folder, state = FakeVco(), group_folder(tmp_path), tmp_path / "state"
+    common = [str(folder), "--state", str(state)]
+    assert main(["apply", *common, "--commit", "c1"], client=fake.client()) == 0
+    asyncio.run(edit_group(fake))
+    _ = capsys.readouterr()
+    nothing = ["rollback", *common, "address-group", "ut1-dc-servers", "dns"]
+    assert main([*nothing, "--commit", "c2"], client=fake.client()) == 3
+    assert capsys.readouterr().out == (
+        "refused: AddressGroup ut1-dc-servers dns: no drift or conflict to rollback\n"
+    )
+    back = ["rollback", *common, GROUP_FILE, "--commit", "c2"]
+    assert main(back, client=fake.client()) == 0
+    assert capsys.readouterr().out == (
+        "build\n"
+        "  1. rename AddressGroup elsewhere to ut1-dc-servers\n"
+        "  2. update AddressGroup ut1-dc-servers\n"
+    )
+    assert main(["drift", *common], client=fake.client()) == 0
+    assert capsys.readouterr().out == ""
+    every = ["rollback", *common, "--all", "--commit", "c3"]
+    assert main(every, client=fake.client()) == 3
+    assert capsys.readouterr().out == (
+        "refused: nothing drifted or conflicts; nothing to rollback\n"
+    )

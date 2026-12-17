@@ -1,10 +1,10 @@
-"""Command line: `plan DIR`, `observe DIR`, `apply DIR`, `drift DIR`, `schema KIND`."""
+"""Command line: `plan`, `observe`, `apply`, `drift` and `rollback` on DIR; `schema`."""
 
 import argparse
 import asyncio
 import json
 import sys
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Final
 
@@ -21,8 +21,9 @@ from pyvelo.config.plan import holds_refusals, plan_offline, render_plan
 from pyvelo.config.plan_run import Planned, plan_unwritten
 from pyvelo.config.problems import DocumentError
 from pyvelo.config.read import read_snapshot, render_observations
-from pyvelo.config.run import apply
-from pyvelo.config.run_report import render_report
+from pyvelo.config.run import apply, roll_back
+from pyvelo.config.run_report import RunReport, render_report
+from pyvelo.config.selection import EVERYTHING, SelectionRefused, parse_selection
 from pyvelo.config.snapshot import Snapshot
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.validate import check
@@ -50,6 +51,14 @@ def _parser() -> argparse.ArgumentParser:
     )
     drift.add_argument("directory", type=Path)
     drift.add_argument("--state", type=Path, required=True)
+    rollback = commands.add_parser(
+        "rollback", help="apply the files over the VCO changes named, or --all"
+    )
+    rollback.add_argument("directory", type=Path)
+    rollback.add_argument("what", nargs="*")
+    rollback.add_argument("--all", action="store_true")
+    rollback.add_argument("--state", type=Path, required=True)
+    rollback.add_argument("--commit", required=True)
     schema = commands.add_parser("schema", help="print the JSON Schema of a kind")
     schema.add_argument("kind", choices=sorted(json_schemas()))
     return parser
@@ -105,21 +114,46 @@ def _print_observed(documents: Documents, client: VcoClientProtocol | None) -> i
     return _HELD if any(o.held for o in observations.values()) else 0
 
 
-def _apply(
-    documents: Documents, state: Path, commit: str, client: VcoClientProtocol | None
-) -> int:
-    store = FolderStore(state, documents.target.name)
-    report = _reached(
-        client,
-        lambda vco: apply(documents, vco, store, commit=commit),
-        read_only=False,
-    )
+def _reported(report: RunReport | None) -> int:
     if report is None:
         return 1
     sys.stdout.write(render_report(report))
     if report.ok:
         return 0
     return _REFUSED if report.refused is not None else _NOT_DONE
+
+
+def _apply(
+    documents: Documents, state: Path, commit: str, client: VcoClientProtocol | None
+) -> int:
+    store = FolderStore(state, documents.target.name)
+    return _reported(
+        _reached(
+            client,
+            lambda vco: apply(documents, vco, store, commit=commit),
+            read_only=False,
+        )
+    )
+
+
+def _rollback(
+    documents: Documents,
+    state: Path,
+    words: Sequence[str],
+    commit: str,
+    client: VcoClientProtocol | None,
+) -> int:
+    try:
+        selection = parse_selection(words, documents.files)
+        report = _reached(
+            client,
+            lambda vco: roll_back(documents, vco, state, selection, commit=commit),
+            read_only=False,
+        )
+    except SelectionRefused as refused:
+        sys.stdout.write(f"{refused}\n")
+        return _REFUSED
+    return _reported(report)
 
 
 def _drift(documents: Documents, state: Path, client: VcoClientProtocol | None) -> int:
@@ -154,12 +188,22 @@ def main(
     except DocumentError as error:
         sys.stderr.write(f"{error}\n")
         return 1
-    if args.command == "observe":
-        return _print_observed(documents, client)
-    if args.command == "apply":
-        return _apply(documents, args.state, args.commit, client)
-    if args.command == "drift":
-        return _drift(documents, args.state, client)
+    commands: Mapping[str, Callable[[], int]] = {
+        "observe": lambda: _print_observed(documents, client),
+        "apply": lambda: _apply(documents, args.state, args.commit, client),
+        "drift": lambda: _drift(documents, args.state, client),
+        "rollback": lambda: _rollback(
+            documents,
+            args.state,
+            [EVERYTHING, *args.what] if args.all else args.what,
+            args.commit,
+            client,
+        ),
+    }
+    return commands.get(args.command, lambda: _print_plan(documents))()
+
+
+def _print_plan(documents: Documents) -> int:
     result = plan_offline(documents)
     sys.stdout.write(render_plan(result))
     return _REFUSED if holds_refusals(result) else 0
