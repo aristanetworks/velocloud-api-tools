@@ -12,6 +12,8 @@ from enum import StrEnum
 from pyvelo.config.flatten import FieldPath, Flat, starts_with
 from pyvelo.config.life import Life
 from pyvelo.config.model import RESOURCES, ResourceKey
+from pyvelo.config.model.common import NAME
+from pyvelo.config.model.target import LISTED_KINDS
 from pyvelo.config.owned import Owned, owned
 from pyvelo.core.json import ABSENT, Value, same_json
 
@@ -25,6 +27,11 @@ _MISSING = "deleted in the VCO; retire it in target.yaml or restore it"
 _VCO_CHANGED = "changed in the VCO since the last apply; adopt or roll back first"
 _HELD_DELETE = "holds what the files cannot state; deleting it is refused"
 _ABANDONED = "created by an unfinished run and no longer in the files; deleted"
+_NOT_RETIRED = (
+    "no longer in the files; to delete it, list it under retire in target.yaml"
+)
+RENAMED_OUTSIDE = "renamed outside the run to {!r}"
+_RENAMED_RETIRED = f"{RENAMED_OUTSIDE}; retired, so deleted"
 
 
 class FieldOutcome(StrEnum):
@@ -97,7 +104,7 @@ def compare_field(previous: Value, desired: Value, observed: Value) -> FieldOutc
     return FieldOutcome.CONFLICT
 
 
-def compare_resource(  # noqa: PLR0913 (key, three values and three keyword options)
+def compare_resource(  # noqa: PLR0913 (key, three values and four keyword options)
     key: ResourceKey,
     previous: Flat | None,
     desired: Flat | None,
@@ -106,10 +113,14 @@ def compare_resource(  # noqa: PLR0913 (key, three values and three keyword opti
     engine_created: bool,
     life: Life,
     held: Mapping[FieldPath, str] | None = None,
+    retired: bool = False,
 ) -> ResourceComparison:
     """The action for one resource and the changes behind it."""
     held = held or {}
     recorded = previous
+    listed = key.kind in LISTED_KINDS and recorded is not None
+    if listed and desired is None and observed is not None and not retired:
+        return ResourceComparison(key, Action.REFUSE, (), life, _NOT_RETIRED)
     unrecorded = engine_created and previous is None and observed is not None
     if desired is None and previous is None:
         if not unrecorded:
@@ -132,12 +143,31 @@ def compare_resource(  # noqa: PLR0913 (key, three values and three keyword opti
         stand_in=previous is not recorded,
     )
     changes = tuple(sorted(_changes(rule, fixed, held), key=_path))
+    renamed = _renamed(changes) if listed and desired is None else None
+    as_removed = changes if renamed is None else tuple(map(_dropping_name, changes))
     action, reason = _action(
-        desired, observed, {c.outcome for c in changes}, holds=bool(held)
+        desired, observed, {c.outcome for c in as_removed}, holds=bool(held)
     )
-    if action is Action.REMOVE and unrecorded:
+    if action is not Action.REMOVE:
+        return ResourceComparison(key, action, changes, life, reason)
+    if unrecorded:
         reason = _ABANDONED
-    return ResourceComparison(key, action, changes, life, reason)
+    elif renamed is not None:
+        reason = _RENAMED_RETIRED.format(renamed.observed)
+    return ResourceComparison(key, action, as_removed, life, reason)
+
+
+def _renamed(changes: tuple[FieldChange, ...]) -> FieldChange | None:
+    return next(
+        (c for c in changes if c.path == NAME and c.outcome is FieldOutcome.CONFLICT),
+        None,
+    )
+
+
+def _dropping_name(change: FieldChange) -> FieldChange:
+    return (
+        replace(change, outcome=FieldOutcome.APPLY) if change.path == NAME else change
+    )
 
 
 _HELD = {FieldOutcome.DRIFT, FieldOutcome.CONFLICT, FieldOutcome.HELD}

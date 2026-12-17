@@ -407,6 +407,7 @@ def differences(c: Case, i: Inputs, row: Row) -> list[str]:
         engine_created=c.kind != "not ours",
         life=Life.RECORDED,
         held=i.held,
+        retired=True,
     )
     changes = [ch for ch in comparison.changes if starts_with(ch.path, RULES_PATH)]
     outcomes = frozenset(ch.outcome for ch in changes)

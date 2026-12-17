@@ -8,15 +8,20 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Final, NamedTuple
 
-from pyvelo.config.compare import FieldChange, FieldOutcome, same_value
+from pyvelo.config.compare import (
+    RENAMED_OUTSIDE,
+    FieldChange,
+    FieldOutcome,
+    same_value,
+)
 from pyvelo.config.execute import Executed
 from pyvelo.config.execute_context import call_fields
 from pyvelo.config.flatten import FieldPath, render_path, render_value
 from pyvelo.config.guard import Guarded
-from pyvelo.config.identity import NAME
 from pyvelo.config.life import Life
 from pyvelo.config.lifecycle import scheduled_life
 from pyvelo.config.model import ResourceKey
+from pyvelo.config.model.common import NAME
 from pyvelo.config.pending import Claims
 from pyvelo.config.plan import Plan, refuses, resource_order
 from pyvelo.config.schedule import Schedule
@@ -27,7 +32,6 @@ _GUARDED: Final = (
     "changed outside the run since its last verified step: {}; not overwritten"
 )
 _WAITS: Final = "waits on {}, which changed outside the run"
-_RENAMED: Final = "renamed outside the run to {!r}"
 
 
 def guard_reason(guard: Guarded) -> str:
@@ -37,7 +41,7 @@ def guard_reason(guard: Guarded) -> str:
     paths = [render_path(p) for p in guard.paths if p != NAME]
     if guard.renamed_to is None:
         return _GUARDED.format(", ".join(paths))
-    renamed = f"{_RENAMED.format(guard.renamed_to)}; not overwritten"
+    renamed = f"{RENAMED_OUTSIDE.format(guard.renamed_to)}; not overwritten"
     return renamed if not paths else f"{renamed}; {_GUARDED.format(', '.join(paths))}"
 
 
@@ -129,7 +133,7 @@ class RunReport:
 def _drift_line(drift: HeldDrift) -> str:
     key, change = drift
     if change.path == NAME:
-        return f"{key.label}: {_RENAMED.format(change.observed)}; held"
+        return f"{key.label}: {RENAMED_OUTSIDE.format(change.observed)}; held"
     return (
         f"{key.label} {render_path(change.path)}: changed outside the run; held: the"
         f" VCO has {render_value(change.observed)}, the files"

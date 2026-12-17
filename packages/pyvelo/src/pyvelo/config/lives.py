@@ -8,7 +8,6 @@ from dataclasses import dataclass, replace
 
 from pyvelo.config.guard import Guarded, blocked, guarded, refreshed
 from pyvelo.config.identity import (
-    NAME,
     Found,
     Located,
     Missing,
@@ -29,6 +28,7 @@ from pyvelo.config.lifecycle import (
 )
 from pyvelo.config.load import Documents
 from pyvelo.config.model import ResourceKey
+from pyvelo.config.model.common import NAME
 from pyvelo.config.plan import resource_order
 from pyvelo.config.read import Seen, observed_flats
 from pyvelo.config.snapshot import Snapshot

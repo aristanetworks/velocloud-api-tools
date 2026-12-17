@@ -1,4 +1,3 @@
-from dataclasses import replace
 from pathlib import Path
 from typing import Final
 
@@ -9,10 +8,10 @@ from pyvelo.config.model import Profile
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.read import read_snapshot
 from pyvelo.config.steps import render_step
-from schedule_documents import DOCS
+from schedule_documents import DOCS, retiring
 from schedule_helpers import SPOKE, planned_from
 
-RETIRED: Final = replace(DOCS, address_groups={}, profiles={}, edges={}, files={})
+RETIRED: Final = retiring(DOCS, *(key for key, _ in DOCS.resources()))
 
 
 async def spoke_profile(fake: FakeVco) -> Profile:

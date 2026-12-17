@@ -1,9 +1,11 @@
 import json
-from pathlib import Path
+from collections.abc import Iterable
+from pathlib import Path, PurePosixPath
 from typing import Final
 
 import httpx2
 import pytest
+import yaml
 from fake_vco import ENABLE_BACKHAUL, UNFILLED_RELEASE, FakeVco, rpc
 from lab_replay import Exchange, Ids, LabRun, chain, exchange_differences
 from pyvelo.client import VcoClient
@@ -23,10 +25,16 @@ def by_hand(fake: FakeVco, history: list[Exchange]) -> Exchange:
     )
 
 
-def files_of(run: LabRun, root: Path) -> Path:
+def files_of(run: LabRun, root: Path, dropped: Iterable[str]) -> Path:
     for path, text in run.files.items():
         write(root, path, text)
-    write(root, "target.yaml", (HUB_AND_SPOKES / "target.yaml").read_text())
+    target = yaml.safe_load((HUB_AND_SPOKES / "target.yaml").read_text())
+    paths = [PurePosixPath(p) for p in dropped]
+    target["retire"] = {
+        folder: sorted(p.stem for p in paths if p.parent.name == folder)
+        for folder in ("profiles", "edges")
+    }
+    write(root, "target.yaml", yaml.safe_dump(target))
     return root
 
 
@@ -49,12 +57,15 @@ async def replayed(name: str, tmp_path: Path) -> list[str]:
         read_only=False,
     )
     store, ids, found = FolderStore(tmp_path / "state", "lab"), Ids(), list[str]()
+    stated = set[str]()
     for run in chain(name):
         seen.clear()
         if run.hand:
             seen.append(by_hand(fake, history))
         else:
-            docs = load(files_of(run, tmp_path / run.label))
+            stated |= run.files.keys()
+            dropped = stated - run.files.keys()
+            docs = load(files_of(run, tmp_path / run.label, dropped))
             _ = await apply(
                 docs,
                 client,

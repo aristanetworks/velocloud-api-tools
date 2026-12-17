@@ -253,7 +253,7 @@ def test_a_licence_change_under_a_whole_hold_is_still_refused() -> None:
 def test_removed_resource_is_one_delete() -> None:
     seen = flatten(SEEN[SPOKE_1].value)
     removed = compare_resource(
-        SPOKE_1, seen, None, seen, engine_created=True, life=Life.REMOVING
+        SPOKE_1, seen, None, seen, engine_created=True, life=Life.REMOVING, retired=True
     )
     abandoned = compare_resource(
         SPOKE_1, None, None, seen, engine_created=True, life=Life.ABANDONED

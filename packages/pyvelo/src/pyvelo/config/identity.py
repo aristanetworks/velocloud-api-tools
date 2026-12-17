@@ -2,9 +2,7 @@
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
-from typing import Final
 
-from pyvelo.config.flatten import FieldPath
 from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.config.ownership import Kind
 from pyvelo.config.snapshot import EdgeWire, ProfileWire, Snapshot, vco_id, vco_name
@@ -40,7 +38,6 @@ class Missing:
 
 
 type Located = Found | Renamed | Replaced | Missing | None
-NAME: Final[FieldPath] = ("name",)
 
 
 type ConfiguredWire = ProfileWire | EdgeWire

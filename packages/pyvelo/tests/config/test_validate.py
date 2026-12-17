@@ -352,3 +352,29 @@ def test_an_edge_file_on_an_abandoned_profile_is_invalid(root: Path) -> None:
         "profile",
         "no Profile named ut1-spoke; name one of: ut1-hub",
     ) in validate(load_documents(root))
+
+
+def test_a_retired_profile_still_in_the_files_is_a_problem(root: Path) -> None:
+    edit(
+        root,
+        TARGET,
+        "licence: lab-licence",
+        "licence: lab-licence\nretire:\n  profiles: [ut1-spoke]",
+    )
+    assert found(root) == (
+        Problem(
+            TARGET,
+            "retire.profiles",
+            "retired and still in profiles/ut1-spoke.yaml; remove one",
+        ),
+    )
+
+
+def test_a_retired_name_that_matches_nothing_is_accepted(root: Path) -> None:
+    edit(
+        root,
+        TARGET,
+        "licence: lab-licence",
+        "licence: lab-licence\nretire:\n  edges: [gone-1]",
+    )
+    assert found(root) == ()
