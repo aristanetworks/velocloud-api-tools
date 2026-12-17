@@ -7,10 +7,11 @@ from pyvelo.config.load import Documents
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.plan import Plan
 from pyvelo.config.read import Observation, observed_flats
-from pyvelo.config.renames import Moved, rekeyed, renamed_flat, renamed_observation
+from pyvelo.config.renames import Moved, Renames, rekeyed, renamed_observation, resolve
 from pyvelo.config.schedule import Schedule, schedule
+from pyvelo.config.snapshot import NOTHING_READ
 from pyvelo.config.state import State
-from schedule_helpers import HUB_AND_SPOKES, load, observed, planned_from
+from schedule_helpers import HUB_AND_SPOKES, load, observed, planned
 
 CHANGES: Final = Path(__file__).parents[1] / "config" / "changes"
 
@@ -85,13 +86,9 @@ def applied_state(docs: Documents) -> State:
 
 
 def _moved(after: Documents, state: State) -> Moved:
-    moved: dict[ResourceKey, ResourceKey] = {}
-    for key, resource in after.resources():
-        if resource.renamed_from is not None:
-            old = ResourceKey(key.kind, resource.renamed_from)
-            assert old in state.ids, f"{old.label} was never applied"
-            moved[old] = key
-    return moved
+    found = resolve(after, state, NOTHING_READ)
+    assert isinstance(found, Renames), found
+    return found.moved
 
 
 def _inputs(
@@ -100,11 +97,7 @@ def _inputs(
     moved = {} if state is None else _moved(after, state)
     read = observed(before)
     seen = rekeyed({k: renamed_observation(o, moved) for k, o in read.items()}, moved)
-    previous = rekeyed(
-        {k: renamed_flat(f, k.kind, moved) for k, f in observed_flats(read).items()},
-        moved,
-    )
-    return seen, planned_from(after, previous, seen, tuple(seen))
+    return seen, planned(after, seen)
 
 
 def change_plan(

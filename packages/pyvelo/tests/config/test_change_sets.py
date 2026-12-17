@@ -20,7 +20,7 @@ from pyvelo.config.load import load_documents
 from pyvelo.config.plan import holds_refusals, render_plan
 from pyvelo.config.schedule_io import render_schedule
 from pyvelo.config.state import State
-from pyvelo.config.validate import check, dangling, validate
+from pyvelo.config.validate import check, validate
 from schedule_helpers import drop, edit, load, refusal
 
 NAMES: Final = [name for name, _ in sets_in_order()]
@@ -104,10 +104,13 @@ def test_dropping_a_group_a_rule_uses_is_refused(
         "        action: deny\n"
         "      - name: block-x\n",
     )
-    [problem] = dangling(load_documents(root))
+    [problem] = validate(load_documents(root))
     assert problem.file == SPOKE
     assert "ut1-guest-blocked" in problem.message
-    assert "block-guest-blocked" in problem.location
+    assert problem.location == (
+        'segments["Global Segment"].firewall.block-guest-blocked'
+        ".match.destination.address_group"
+    )
 
 
 def test_spoke_3_dropped_without_retire_is_refused(
