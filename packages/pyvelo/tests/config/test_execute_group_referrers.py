@@ -67,7 +67,13 @@ async def test_deleting_a_group_a_foreign_rule_uses_stops_with_the_reason(
 ) -> None:
     fake = FakeVco()
     assert (await run(fake, load(HUB_AND_SPOKES), tmp_path)).ok
-    for name in ("u2-1-adds", "u2-2-bgp-delete", "u3-new-spoke", "u4-1-groups"):
+    for name in (
+        "u2-1-adds",
+        "u2-2-bgp-delete",
+        "u3-new-spoke",
+        "u4-1-groups",
+        "u4-2-group-rename",
+    ):
         assert (await run(fake, load(CHANGES / name), tmp_path)).ok, name
     add_foreign_rule(fake)
     after = load(CHANGES / "u4-3-group-delete")
@@ -84,11 +90,11 @@ async def test_deleting_a_group_a_foreign_rule_uses_stops_with_the_reason(
     assert not stopped.ok
     spoke = store_text(tmp_path)["lab/resources/profiles/ut1-spoke.yaml"]
     assert "guest-blocked" not in spoke
-    assert fake.count(DELETE_GROUP) == 2
+    assert fake.count(DELETE_GROUP) == 1
 
     remove_foreign_rule(fake)
     resumed = await run(fake, after, tmp_path)
     assert resumed.ok
-    assert fake.count(DELETE_GROUP) == 3
+    assert fake.count(DELETE_GROUP) == 2
     assert GROUP not in {o["name"] for o in fake.store.objects.values()}
     assert await converged(fake, after, tmp_path)
