@@ -10,7 +10,7 @@ from pydantic import BaseModel
 from pyvelo.client.filters.spec import Field, FilterSpec, IdOf, Number, client
 from pyvelo.client.filters.wire import LINK_INSIGHTS_WIRE
 from pyvelo.client.method_classes import READ_METHODS
-from pyvelo.client.schemas.firewall_log import FIREWALL_LOG_RESOURCE
+from pyvelo.client.schemas.firewall_log import FIREWALL_LOG_METHOD
 from pyvelo.frames.columns import Col, Output, declared_frame
 from pyvelo.frames.declarations import (
     AnyReadDecl,
@@ -78,9 +78,8 @@ def test_declaring_keeps_the_signature() -> None:
 
 @pytest.mark.parametrize("name", DECLARED_READS)
 def test_every_declared_call_is_a_vco_read(name: str) -> None:
-    search = f"search/{FIREWALL_LOG_RESOURCE}"
     for method in READS[name].calls.methods:
-        assert method in READ_METHODS or method == search, method
+        assert method in READ_METHODS or method == FIREWALL_LOG_METHOD, method
 
 
 @pytest.mark.parametrize("name", DECLARED_READS)
