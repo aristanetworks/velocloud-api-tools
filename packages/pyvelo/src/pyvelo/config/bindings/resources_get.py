@@ -2,18 +2,21 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from ipaddress import IPv4Address, IPv4Interface, IPv4Network
+from ipaddress import IPv4Address, IPv4Network
 from typing import Final, NamedTuple, TypedDict, TypeIs
 
 from pydantic import ConfigDict, with_config
 
 from pyvelo.client.models.enterprise.object_group import AddressRuleType
 from pyvelo.config.bindings.base import Binding, Names, Read, Unrepresentable
-from pyvelo.config.bindings.helpers import cidr, typed
+from pyvelo.config.bindings.helpers import typed
 from pyvelo.config.flatten import render_value
 from pyvelo.config.snapshot import EdgeWire, edge_record_family, vco_name
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.wire.families import FAMILIES, ignored
+
+_BITS: Final = 32
+_ALL_ONES: Final = (1 << _BITS) - 1
 
 
 class _Licence(TypedDict):
@@ -136,21 +139,17 @@ def _group_label(row: dict[str, Json]) -> str:
     return f"address group {row['name']!r}"
 
 
-def _with_netmask(entry: _Address) -> IPv4Interface | None:
+def _mask_length(mask: str | int) -> Read[int]:
+    text = str(mask)
+    if text.isdecimal() and str(int(text)) == text and int(text) <= _BITS:
+        return int(text)
     try:
-        address = cidr(entry["ip"], entry["mask"])
+        hosts = ~int(IPv4Address(text)) & _ALL_ONES
     except ValueError:
-        return None
-    shown = {str(address.netmask), str(address.network.prefixlen)}
-    return address if str(entry["mask"]) in shown else None
-
-
-def _no_prefix(entry: _Address) -> str:
-    try:
-        _ = IPv4Address(entry["ip"]), IPv4Address(str(entry["mask"]))
-    except ValueError:
-        return "not an IPv4 address with a contiguous netmask"
-    return "a non-contiguous mask is not a supported form"
+        return Unrepresentable(f"{text} is no IPv4 netmask or prefix length")
+    if hosts & (hosts + 1):
+        return Unrepresentable("a non-contiguous mask is not a supported form")
+    return _BITS - hosts.bit_length()
 
 
 def _prefix(label: str, value: Json) -> Read[IPv4Network]:
@@ -160,10 +159,14 @@ def _prefix(label: str, value: Json) -> Read[IPv4Network]:
     entry = typed(at, value, _Address)
     if isinstance(entry, Unrepresentable):
         return entry
-    address = _with_netmask(entry)
-    if address is None:
-        return Unrepresentable(f"{at}: {_no_prefix(entry)}")
-    return address.network
+    try:
+        ip = IPv4Address(entry["ip"])
+    except ValueError:
+        return Unrepresentable(f"{at}: {entry['ip']} is no IPv4 address")
+    length = _mask_length(entry["mask"])
+    if isinstance(length, Unrepresentable):
+        return Unrepresentable(f"{at}: {length.reason}")
+    return IPv4Network((ip, length), strict=False)
 
 
 def _domain(label: str, value: dict[str, Json]) -> Read[str]:
@@ -191,7 +194,15 @@ def _entries[E: Json, T: (IPv4Network, str)](
 
 def address_group_prefixes(row: dict[str, Json]) -> Read[tuple[IPv4Network, ...]]:
     """An address group's prefixes: each address row's network, host bits cleared."""
-    return _entries(row, lambda entries: entries.addresses, _prefix)
+    found = _entries(row, lambda entries: entries.addresses, _prefix)
+    if isinstance(found, Unrepresentable):
+        return found
+    if repeated := sorted({prefix for prefix in found if found.count(prefix) > 1}):
+        return Unrepresentable(
+            f"{_group_label(row)}: more than one stored entry reads as"
+            f" {', '.join(map(str, repeated))}"
+        )
+    return found
 
 
 def address_group_domains(row: dict[str, Json]) -> Read[tuple[str, ...]]:
