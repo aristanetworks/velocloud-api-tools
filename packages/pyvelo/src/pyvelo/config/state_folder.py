@@ -1,14 +1,15 @@
 """A folder per target.
 
-It holds applied.yaml, ids.yaml, completed.yaml, resources/, building/ and sending/.
+It holds applied.yaml, ids.yaml, completed.yaml, resources/, building/ and sending/,
+and renaming.yaml while a rename is under way.
 """
 
 import json
 import os
 import tempfile
-from collections.abc import Collection, Mapping
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Final, final
+from typing import Final, Literal, final, get_args
 
 from pyvelo.config.flatten import Flat
 from pyvelo.config.load import folder_of
@@ -16,6 +17,7 @@ from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.config.plan import resource_order
 from pyvelo.config.state import EMPTY, Building, Completion, ModuleKey, State
 from pyvelo.config.state_text import (
+    Renaming,
     commit_of,
     completed_of,
     completed_text,
@@ -24,12 +26,16 @@ from pyvelo.config.state_text import (
     leaves_of,
     leaves_text,
     read_state_file,
+    renaming_of,
+    renaming_text,
     sending_of,
     sending_text,
 )
 
-_FILE_PARTS: Final = ("resources", "building", "sending")
-_ANCHOR_PARTS: Final = _FILE_PARTS[:2]
+type _Part = Literal["resources", "building", "sending"]
+_FILE_PARTS: Final[tuple[_Part, ...]] = get_args(_Part.__value__)
+_BUILDING_PARTS: Final = _FILE_PARTS[1:]
+_RENAMING: Final = "renaming.yaml"
 
 
 def _sync_folder(path: Path) -> None:
@@ -89,7 +95,7 @@ class FolderStore:
                 _sync_folder(path.parent)
                 self._changes += 1
 
-    def _file(self, part: str, key: ResourceKey) -> Path:
+    def _file(self, part: _Part, key: ResourceKey) -> Path:
         return self._home / part / folder_of(key.kind) / f"{key.name}.yaml"
 
     def _read_ids(self) -> dict[ResourceKey, int | None]:
@@ -146,7 +152,11 @@ class FolderStore:
         lines = self._read_ids()
         self._lines = dict(lines)
         self._completed = self._read_completed()
-        self._drop_orphans(lines.keys())
+        journal = self._home / _RENAMING
+        if journal.exists():
+            renaming = read_state_file(journal, self._root, renaming_of)
+            self._drop_key(renaming.new if renaming.old in lines else renaming.old)
+            self._drop(journal)
         completed = dict(self._completed)
         return State(
             commit,
@@ -157,27 +167,11 @@ class FolderStore:
             completed,
         )
 
-    def _drop_orphans(self, named: Collection[ResourceKey]) -> None:
-        """Drop a rename's leftover: an unnamed key with a named key's file."""
-        for part in _ANCHOR_PARTS:
-            found = self._files(part)
-            unnamed = {key: path for key, path in found.items() if key not in named}
-            kinds = {key.kind for key in unnamed}
-            copies = {
-                (key.kind, path.read_bytes())
-                for key, path in found.items()
-                if key in named and key.kind in kinds
-            }
-            for key, path in unnamed.items():
-                if (key.kind, path.read_bytes()) in copies:
-                    self._drop(*(self._file(each, key) for each in _FILE_PARTS))
-                    self.drop_completed(key)
-
     def id_lines(self) -> Mapping[ResourceKey, int | None]:
         """The ids lines: a VCO ID, or None for a pending create."""
         return dict(self._id_lines())
 
-    def _files(self, part: str) -> dict[ResourceKey, Path]:
+    def _files(self, part: _Part) -> dict[ResourceKey, Path]:
         return {
             ResourceKey(kind, path.name.removesuffix(".yaml")): path
             for kind in RESOURCES
@@ -239,7 +233,7 @@ class FolderStore:
 
     def drop_building(self, key: ResourceKey) -> None:
         """Remove *key*'s building files."""
-        self._drop(self._file("building", key), self._file("sending", key))
+        self._drop(*(self._file(part, key) for part in _BUILDING_PARTS))
 
     def set_applied(self, commit: str) -> None:
         """Record the commit last applied."""
@@ -265,32 +259,41 @@ class FolderStore:
     def rename(self, old: ResourceKey, new: ResourceKey) -> None:
         """Move *old*'s ids line, files and completed lines to *new*, of its kind.
 
-        New files, then the ids line, then old files sending first: a stop leaves
-        one complete key and a copy of its resource or building file to drop.
+        Call it before writing anything under *new*. A stop leaves the renaming
+        file, by which `load` keeps the key `ids.yaml` names and drops the other.
         """
-        if old.kind != new.kind:
-            message = f"{old.label} cannot become {new.label}: a rename keeps the kind"
-            raise ValueError(message)
         lines = self._id_lines()
-        if old in lines and new in lines:
-            message = f"{old.label} cannot become {new.label}: it is already recorded"
-            raise ValueError(message)
+        refusals = (
+            (old.kind != new.kind, "a rename keeps the kind"),
+            (old not in lines, f"{old.label} has no ids line"),
+            (new in lines, f"{new.label} already has an ids line"),
+        )
+        for refused, reason in refusals:
+            if refused:
+                message = f"{old.label} cannot become {new.label}: {reason}"
+                raise ValueError(message)
         before = self._changes
-        moving = [
-            (self._file(part, old), self._file(part, new)) for part in _FILE_PARTS
-        ]
-        moving = [(source, target) for source, target in moving if source.exists()]
-        for source, target in moving:
-            self._write(target, source.read_text(encoding="utf-8"))
+        journal = self._home / _RENAMING
+        self._write(journal, renaming_text(Renaming(old, new)))
+        for part in _FILE_PARTS:
+            source = self._file(part, old)
+            if source.exists():
+                self._write(self._file(part, new), source.read_text(encoding="utf-8"))
         completed = self._completed_lines()
-        modules = [m for m in completed if m.resource == old]
-        for module in modules:
-            completed[ModuleKey(new, module.module)] = completed[module]
-        if modules:
+        moved = {
+            ModuleKey(new, m.module): c
+            for m, c in completed.items()
+            if m.resource == old
+        }
+        if moved:
+            completed.update(moved)
             self._save_completed()
-        if old in lines:
-            lines[new] = lines.pop(old)
-            self._save_ids()
-        self.drop_completed(old)
-        self._drop(*(source for source, _ in reversed(moving)))
+        lines[new] = lines.pop(old)
+        self._save_ids()
+        self._drop_key(old)
+        self._drop(journal)
         self._changes = min(self._changes, before + 1)
+
+    def _drop_key(self, key: ResourceKey) -> None:
+        self._drop(*(self._file(part, key) for part in _FILE_PARTS))
+        self.drop_completed(key)
