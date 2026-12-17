@@ -20,7 +20,7 @@ from pyvelo.core.json import Json
 
 STAGE: Final = "16-rules"
 LABEL: Final = "address group 'g'"
-NO_PREFIX: Final = "not an IPv4 address with a contiguous netmask"
+NOT_CONTIGUOUS: Final = "a non-contiguous mask is not a supported form"
 
 
 def address(ip: str, rule_type: AddressRuleType, mask: str) -> dict[str, Json]:
@@ -47,6 +47,9 @@ def nets(*texts: str) -> tuple[IPv4Network, ...]:
         (address("10.62.2.0", "wildcard", "255.255.255.0"), "10.62.2.0/24"),
         (EXACT, "10.62.3.7/32"),
         (address("10.62.4.0", "netmask", "255.255.255.0"), "10.62.4.0/24"),
+        (address("10.62.3.0", "exact", "255.255.255.0"), "10.62.3.0/24"),
+        (address("10.62.1.5", "prefix", "255.255.255.0"), "10.62.1.0/24"),
+        (address("10.62.6.9", "exact", "255.255.0.0"), "10.62.0.0/16"),
     ],
 )
 def test_each_stored_address_form_reads_as_its_prefix(
@@ -58,18 +61,14 @@ def test_each_stored_address_form_reads_as_its_prefix(
 @pytest.mark.parametrize(
     ("entry", "reason"),
     [
-        (address("10.62.5.0", "wildcard", "255.255.0.255"), NO_PREFIX),
-        (address("10.62.5.0", "wildcard", "0.0.0.255"), NO_PREFIX),
-        (address("fd00::", "prefix", "64"), NO_PREFIX),
+        (address("10.62.5.0", "wildcard", "255.255.0.255"), NOT_CONTIGUOUS),
+        (address("10.62.5.0", "wildcard", "0.0.0.255"), NOT_CONTIGUOUS),
+        (address("fd00::", "prefix", "64"), "fd00:: is no IPv4 address"),
         (
-            address("10.62.1.1", "prefix", "255.255.255.0"),
-            "the address has host bits set",
+            address("10.62.5.0", "prefix", "33"),
+            "33 is no IPv4 netmask or prefix length",
         ),
         ({**PREFIX, "name": "x"}, "name: Extra inputs are not permitted"),
-        (
-            address("10.62.3.0", "exact", "255.255.255.0"),
-            "an exact entry whose mask is not all ones",
-        ),
     ],
 )
 def test_an_address_that_is_no_prefix_holds_the_prefixes(
@@ -79,6 +78,17 @@ def test_an_address_that_is_no_prefix_holds_the_prefixes(
     at = f"{LABEL} entry {entry['ip']}/{entry['mask']}"
     assert address_group_prefixes(row) == Unrepresentable(f"{at}: {reason}")
     assert address_group_domains(row) == ("Mixed.Example.net",)
+
+
+def test_two_entries_reading_as_one_prefix_hold_the_prefixes() -> None:
+    row = group(
+        address("10.62.1.5", "prefix", "255.255.255.0"),
+        address("10.62.1.6", "exact", "255.255.255.0"),
+        EXACT,
+    )
+    assert address_group_prefixes(row) == Unrepresentable(
+        f"{LABEL}: more than one stored entry reads as 10.62.1.0/24"
+    )
 
 
 def test_an_entry_that_is_no_object_holds_the_prefixes() -> None:
@@ -143,6 +153,33 @@ def test_an_exact_entry_is_no_drift_against_its_host_prefix() -> None:
     row = group(EXACT, DOMAIN)
     written = put_address_group_prefixes(row, nets("10.62.3.7/32"), desired_at(STAGE))
     assert written == row
+
+
+@pytest.mark.parametrize(
+    ("entry", "prefix"),
+    [
+        (address("10.62.1.5", "prefix", "255.255.255.0"), "10.62.1.0/24"),
+        (address("10.62.3.0", "exact", "255.255.255.0"), "10.62.3.0/24"),
+    ],
+)
+def test_an_unchanged_normalized_entry_is_kept_as_stored(
+    entry: dict[str, Json], prefix: str
+) -> None:
+    row = group(entry, DOMAIN)
+    ctx = desired_at(STAGE)
+    assert put_address_group_prefixes(row, nets(prefix), ctx) == row
+    written = put_address_group_domains(row, ("example.com",), ctx)
+    assert written == group(entry, {"domain": "example.com"})
+
+
+def test_a_prefixes_change_sends_a_normalized_entry_as_its_network() -> None:
+    row = group(address("10.62.1.5", "exact", "255.255.255.0"))
+    value = nets("10.62.1.0/24", "10.1.0.0/16")
+    written = put_address_group_prefixes(row, value, desired_at(STAGE))
+    assert written == group(
+        address("10.1.0.0", "prefix", "255.255.0.0"),
+        address("10.62.1.0", "prefix", "255.255.255.0"),
+    )
 
 
 def test_a_domains_change_keeps_the_exact_entry_as_stored() -> None:

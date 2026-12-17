@@ -44,7 +44,7 @@ class AddressGroup(UserModel):
     """The group's name, which rules use to refer to it."""
     renamed_from: RenamedFrom = None
     prefixes: SortedSet[IPv4Network] = ()
-    """The IPv4 prefixes in the group, such as 10.99.0.0/16."""
+    """The IPv4 prefixes in the group, such as 10.99.0.0/16; reads clear host bits."""
     domains: SortedSet[Domain] = ()
     """Host names in the group, such as login.example.com; case kept, no wildcards."""
 

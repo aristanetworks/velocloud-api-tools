@@ -47,7 +47,7 @@ class UserModel(BaseModel):
 
 def _family(value: str) -> str:
     if (reason := ignored(value)) is not None:
-        raise ValueError(f"{value} is not supported: {reason}")
+        raise ValueError(reason)
     if value not in SUPPORTED_FAMILIES:
         raise ValueError(
             f"unknown device family {value!r};"

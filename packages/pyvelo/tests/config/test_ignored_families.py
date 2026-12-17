@@ -19,7 +19,7 @@ from schedule_documents import DOCS, with_guest_lease, with_profile
 
 CREATED: Final = "02-hub-profile-created"
 EDGES: Final = "17-spoke-edges"
-NOT_USED: Final = "edge1000 is not supported: no deployment uses that hardware"
+LEGACY: Final = "edge1000 is a legacy hardware platform pyvelo does not support"
 
 
 def _ports_listed_twice(modules: Any) -> None:
@@ -58,8 +58,7 @@ def test_every_profile_is_held_where_the_enterprise_has_edge1000_edges() -> None
     observed = read_snapshot(dataclasses.replace(found, edge_families=families))
     reason = (
         "the enterprise has 2 edge1000 edges ('store-7', 'store-9'); pyvelo does"
-        " not manage profiles where edge1000 edges exist, because it ignores a"
-        " profile's edge1000 block: no deployment uses that hardware"
+        f" not manage profiles where edge1000 edges exist: {LEGACY}"
     )
     held = {k: o.held for k, o in observed.items() if k.kind == "Profile"}
     assert held == {key: {(): reason} for key in held}
@@ -73,13 +72,13 @@ def test_an_edge1000_edge_is_held_whole() -> None:
     edge1000 = dataclasses.replace(
         wire, record=wire.record | {"modelNumber": "edge1000"}
     )
-    assert read_edge(edge1000, Names.of(found)).held == {(): NOT_USED}
+    assert read_edge(edge1000, Names.of(found)).held == {(): LEGACY}
 
 
 def test_files_cannot_state_edge1000() -> None:
     family = TypeAdapter[str](Family)
     assert family.validate_python("edge1000qat") == "edge1000qat"
-    with pytest.raises(ValidationError, match=NOT_USED):
+    with pytest.raises(ValidationError, match=LEGACY):
         _ = family.validate_python("edge1000")
     assert "edge1000" not in family.json_schema()["enum"]
 

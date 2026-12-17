@@ -48,8 +48,7 @@ def _refusal(family: str, reason: str, edges: list[str]) -> str:
     return (
         f"the enterprise has {len(edges)} {family} edge{plural}"
         f" ({', '.join(map(repr, edges))}); pyvelo does not manage profiles where"
-        f" {family} edges exist, because it ignores a profile's {family} block:"
-        f" {reason}"
+        f" {family} edges exist: {reason}"
     )
 
 
