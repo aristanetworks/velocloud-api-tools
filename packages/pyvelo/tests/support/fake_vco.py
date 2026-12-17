@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING, Any, Final, cast, final
 
 import httpx2
 from fake_vco_behaviours import assign, install
+from fake_vco_renames import RENAME_HANDLERS
+from fake_vco_renames import install as install_renames
 from fake_vco_seed import seed
 from lab_stages import FIXTURES
 from lab_vco import ENTERPRISE, catalogue
@@ -34,7 +36,6 @@ ENABLE_HUB: Final = "edge/enableEdgeForEdgeHub"
 ENABLE_BACKHAUL: Final = "edge/enableEdgeForBackHaul"
 DISABLE_HUB: Final = "edge/disableEdgeForEdgeHub"
 DISABLE_BACKHAUL: Final = "edge/disableEdgeForBackHaul"
-UPDATE_GROUP: Final = "enterprise/updateObjectGroup"
 UNFILLED_RELEASE: Final = "6.4.0.0"
 PENDING: Final = {"activationState": "PENDING", "edgeState": "NEVER_ACTIVATED"}
 
@@ -57,6 +58,7 @@ class FakeVco:
         self.after: dict[str, Callable[[dict[str, Json], Json], None]] = {}
         seed(self.store, stage, root)
         install(self)
+        install_renames(self)
 
     def count(self, method: str) -> int:
         return Counter(m for m, _ in self.calls)[method]
@@ -110,6 +112,8 @@ class FakeVco:
                 result = {"rows": 1}
             case "edge/setEdgeEnterpriseConfiguration":
                 result = assign(self.store, params)
+            case renamed if renamed in RENAME_HANDLERS:
+                result = RENAME_HANDLERS[renamed](self.store, params)
             case "enterprise/getEnterpriseEdgeList":
                 result = self._edge_list(params)
             case "system/getVersionInfo" if self.release is not None:

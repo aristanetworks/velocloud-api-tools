@@ -28,8 +28,10 @@ from pyvelo.config.flatten import FieldPath, starts_with
 from pyvelo.config.life import NOT_YET_RECORDED
 from pyvelo.config.location import Location
 from pyvelo.config.model import Resource, ResourceKey
+from pyvelo.config.model.common import NAME
 from pyvelo.config.operations import Operation, Refused, phase_of
 from pyvelo.config.operations.record import Phase
+from pyvelo.config.operations.rename import RENAMES
 from pyvelo.config.ownership import Kind
 from pyvelo.config.read import Observation
 from pyvelo.config.snapshot import Module
@@ -179,6 +181,14 @@ def _writes(key: ResourceKey, apply: list[FieldChange], *, new: bool) -> list[Wr
     return writes
 
 
+def _renames(key: ResourceKey, apply: Iterable[FieldChange]) -> list[Step]:
+    return [
+        Call(RENAMES[key.kind](key, c.observed))
+        for c in apply
+        if c.path == NAME and isinstance(c.observed, str)
+    ]
+
+
 def _held_field(path: FieldPath, holds: Iterable[FieldPath]) -> FieldPath:
     return next((p for p in holds if starts_with(path, p)), path)
 
@@ -233,7 +243,8 @@ def steps_for(
     ]
     held = [h for h in held if not refused.get(binding_field(h.change.path))]
     writes = _writes(key, apply, new=new)
-    build: list[Step] = [*_whole(comparison, desired)]
+    build: list[Step] = _renames(key, apply)
+    build += _whole(comparison, desired)
     build += [c for c in calls if c.phase == "build"]
     build += [w for w in writes if w.phase == "build"]
     remove: list[Step] = [w for w in writes if w.phase == "remove"]

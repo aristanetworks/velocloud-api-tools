@@ -1,0 +1,65 @@
+"""Operations that rename a resource in place; every one states the same record."""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import ClassVar, Final, override
+
+from pyvelo.config.flatten import FieldPath
+from pyvelo.config.model import ResourceKey
+from pyvelo.config.model.common import NAME
+from pyvelo.config.operations.record import (
+    Created,
+    OperationRecord,
+    Phase,
+    Shown,
+    VerifiedBy,
+)
+from pyvelo.config.ownership import Kind
+
+
+@dataclass(frozen=True)
+class _Rename(OperationRecord):
+    phase: ClassVar[Phase] = "build"
+    writes: ClassVar[FieldPath | None] = NAME
+    created: ClassVar[Created | None] = None
+    verified_by: ClassVar[VerifiedBy] = "renamed"
+    resource: ResourceKey
+    """The resource under its new name."""
+    old: str
+    """The name the VCO shows before the call."""
+
+    @override
+    def needs(self) -> frozenset[ResourceKey]:
+        return frozenset()
+
+    @override
+    def describe(self) -> str:
+        return f"rename {self.resource.kind} {self.old} to {self.resource.name}"
+
+    @override
+    def done(self, shown: Shown) -> bool:
+        return False
+
+
+@dataclass(frozen=True)
+class RenameProfile(_Rename):
+    """Rename the profile."""
+
+
+@dataclass(frozen=True)
+class RenameEdge(_Rename):
+    """Rename the edge."""
+
+
+@dataclass(frozen=True)
+class RenameAddressGroup(_Rename):
+    """Rename the address group."""
+
+
+type Rename = RenameProfile | RenameEdge | RenameAddressGroup
+
+RENAMES: Final[Mapping[Kind, type[Rename]]] = {
+    "Profile": RenameProfile,
+    "Edge": RenameEdge,
+    "AddressGroup": RenameAddressGroup,
+}

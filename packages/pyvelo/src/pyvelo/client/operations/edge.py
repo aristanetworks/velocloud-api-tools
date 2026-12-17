@@ -49,6 +49,7 @@ from pyvelo.client.schemas.edge import (
     SecureDeviceSecretsOptionResult,
     SetEdgeEnterpriseConfiguration,
     SetSecureDeviceSecretsOption,
+    UpdateEdgeAttributes,
 )
 from pyvelo.client.schemas.enterprise import EnterpriseServiceBase
 from pyvelo.core import RowsModifiedConfirmation
@@ -338,6 +339,14 @@ class EdgeMixin(Protocol):
         """Move an edge to another profile."""
         return await self.portal(
             "edge/setEdgeEnterpriseConfiguration", request, EdgeConfigurationSet
+        )
+
+    async def update_edge_attributes(
+        self: VcoClientBaseProtocol, request: UpdateEdgeAttributes
+    ) -> RowsModifiedConfirmation:
+        """Change an edge's own attributes, such as its name."""
+        return await self.portal(
+            "edge/updateEdgeAttributes", request, RowsModifiedConfirmation
         )
 
     @domain_tag(EDGE)

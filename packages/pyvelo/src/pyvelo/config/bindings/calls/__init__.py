@@ -4,6 +4,8 @@ send dispatches an operation by its family; each family's module has one case pe
 operation. write_module is the module write, which is not an operation.
 """
 
+from collections.abc import Mapping
+
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import (
     ConfigurationModuleUpdate,
@@ -13,8 +15,10 @@ from pyvelo.config.bindings.calls.change import send_change
 from pyvelo.config.bindings.calls.create import send_create
 from pyvelo.config.bindings.calls.delete import send_delete
 from pyvelo.config.bindings.calls.ids import enterprise_of
+from pyvelo.config.bindings.calls.rename import send_rename
 from pyvelo.config.bindings.desired import Desired
-from pyvelo.config.operations import Operation, is_create, is_delete
+from pyvelo.config.model import ResourceKey
+from pyvelo.config.operations import Operation, is_create, is_delete, is_rename
 from pyvelo.config.snapshot import Snapshot
 from pyvelo.core.json import Json
 
@@ -37,14 +41,25 @@ async def write_module(
 
 
 async def send(
-    client: VcoClientProtocol, op: Operation, snapshot: Snapshot, ctx: Desired
+    client: VcoClientProtocol,
+    op: Operation,
+    snapshot: Snapshot,
+    ctx: Desired,
+    *,
+    ids: Mapping[ResourceKey, int | None],
 ) -> int | None:
-    """Make *op*'s one call; the new VCO ID for a create, else None."""
+    """Make *op*'s one call; the new VCO ID for a create, else None.
+
+    *ids* is the store's ID lines; a rename is sent only to the object recorded.
+    """
     enterprise = enterprise_of(snapshot)
     if is_create(op):
         return await send_create(client, op, snapshot, ctx, enterprise)
     if is_delete(op):
         await send_delete(client, op, snapshot, enterprise)
+        return None
+    if is_rename(op):
+        await send_rename(client, op, snapshot, enterprise, ids)
         return None
     await send_change(client, op, snapshot, ctx, enterprise)
     return None

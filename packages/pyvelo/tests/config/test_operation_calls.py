@@ -1,7 +1,8 @@
+import copy
 from contextlib import suppress
 from dataclasses import replace
 from ipaddress import IPv4Network
-from typing import Any, cast
+from typing import Any, Final, cast
 
 import pytest
 from fake_vco import (
@@ -16,14 +17,17 @@ from fake_vco import (
     snapshot_of,
 )
 from fake_vco_behaviours import NotModelled
+from fake_vco_renames import RENAME_EDGE, RENAME_PROFILE, UPDATE_GROUP
 from pyvelo.config.bindings.calls import ids, send, write_module
 from pyvelo.config.bindings.calls.ids import OperationError
 from pyvelo.config.bindings.desired import Desired
 from pyvelo.config.bindings.helpers import SEGMENT_REF, module_refs
 from pyvelo.config.bindings.module_writes import module_payload
 from pyvelo.config.bindings.put_helpers import with_module
+from pyvelo.config.identity import followed, ids_by_name
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
+from pyvelo.config.observe import observe
 from pyvelo.config.operations import Operation
 from pyvelo.config.operations.change import (
     AssignProfile,
@@ -40,12 +44,20 @@ from pyvelo.config.operations.delete import (
     DeleteEdge,
     DeleteProfile,
 )
+from pyvelo.config.operations.rename import (
+    RENAMES,
+    RenameAddressGroup,
+    RenameEdge,
+    RenameProfile,
+)
 from pyvelo.config.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
+from pyvelo.config.verify import call_problems
 from pyvelo.core.json import Json
 from schedule_documents import DOCS
 from schedule_helpers import GROUP, HUB, HUB_1, SPOKE, SPOKE_1, SPOKE_2
 
 NEW_GROUP = ResourceKey("AddressGroup", "ut1-new-group")
+RENAMING: Final = {"Profile": RENAME_PROFILE, "Edge": RENAME_EDGE}
 PREFIXES = (IPv4Network("10.9.0.0/24"),)
 
 
@@ -57,7 +69,7 @@ async def sent(stage: str, op: Operation) -> tuple[FakeVco, int | None]:
     fake = FakeVco(stage)
     found = await snapshot_of(fake, DOCS)
     fake.calls.clear()
-    made = await send(fake.client(), op, found, Desired.of(found, "v"))
+    made = await send(fake.client(), op, found, Desired.of(found, "v"), ids={})
     return fake, made
 
 
@@ -94,7 +106,7 @@ async def test_hub_role_calls_take_the_same_ids(op: Operation, method: str) -> N
     found = await snapshot_of(fake, DOCS)
     fake.calls.clear()
     with suppress(NotModelled):
-        _ = await send(fake.client(), op, found, Desired.of(found, "v"))
+        _ = await send(fake.client(), op, found, Desired.of(found, "v"), ids={})
     called, params = fake.calls[-1]
     assert called == method
     assert params == {
@@ -146,6 +158,7 @@ async def test_assign_profile_records_its_request() -> None:
         AssignProfile(SPOKE_2, HUB),
         found,
         Desired.of(found, "v"),
+        ids={},
     )
     method, params = fake.calls[-1]
     assert method == MOVE
@@ -205,6 +218,7 @@ async def test_an_unknown_hub_is_named() -> None:
             EnableHub(SPOKE, ghost, GLOBAL_SEGMENT),
             found,
             Desired.of(found, "v"),
+            ids={},
         )
     assert fake.calls[-1][0] != ENABLE_HUB
 
@@ -222,6 +236,7 @@ async def test_a_profile_without_device_settings_is_named() -> None:
             EnableHub(SPOKE, HUB_1, GLOBAL_SEGMENT),
             found,
             Desired.of(found, "v"),
+            ids={},
         )
 
 
@@ -247,6 +262,7 @@ async def test_a_segment_with_no_object_id_stops_the_call() -> None:
             EnableHub(SPOKE, HUB_1, GLOBAL_SEGMENT),
             found,
             Desired.of(found, "v"),
+            ids={},
         )
 
 
@@ -262,6 +278,7 @@ async def test_an_address_group_row_that_is_not_an_object_stops_the_call(
             UpdateAddressGroup(GROUP, PREFIXES),
             found,
             Desired.of(found, "v"),
+            ids={},
         )
 
 
@@ -270,7 +287,7 @@ async def test_an_unknown_licence_is_named() -> None:
     found = await snapshot_of(fake, DOCS)
     op = ProvisionEdge(SPOKE_1, SPOKE, "edge6X0", "no-such-licence")
     with pytest.raises(OperationError, match="no licence named 'no-such-licence'"):
-        _ = await send(fake.client(), op, found, Desired.of(found, "v"))
+        _ = await send(fake.client(), op, found, Desired.of(found, "v"), ids={})
 
 
 async def test_write_module_sends_data_and_refs() -> None:
@@ -286,3 +303,92 @@ async def test_write_module_sends_data_and_refs() -> None:
     assert params["enterpriseId"] == 1
     assert params["_update"] == {"data": data, "refs": refs}
     assert "version" not in params
+
+
+def new_key(old: ResourceKey) -> ResourceKey:
+    return ResourceKey(old.kind, f"{old.name}-x")
+
+
+RECORDED_RENAMES: Final = [
+    RenameProfile(new_key(SPOKE), SPOKE.name),
+    RenameEdge(new_key(SPOKE_1), SPOKE_1.name),
+]
+
+
+@pytest.mark.parametrize("op", RECORDED_RENAMES)
+@pytest.mark.parametrize("recorded_new", [True, False])
+async def test_a_profile_or_edge_rename_sends_its_id_and_new_name(
+    op: RenameProfile | RenameEdge, *, recorded_new: bool
+) -> None:
+    fake = FakeVco("17-spoke-edges")
+    found = await snapshot_of(fake, DOCS)
+    old = ResourceKey(op.resource.kind, op.old)
+    number = ids_by_name(old.kind, found)[old.name]
+    ids = {op.resource if recorded_new else old: number}
+    fake.calls.clear()
+    found = followed(found, ids)
+    made = await send(fake.client(), op, found, Desired.of(found, "v"), ids=ids)
+    assert made is None
+    assert fake.calls == [
+        (
+            RENAMING[old.kind],
+            {"id": number, "enterpriseId": 1, "_update": {"name": op.resource.name}},
+        )
+    ]
+
+
+async def test_a_group_rename_sends_its_entries_as_read() -> None:
+    fake = FakeVco("17-spoke-edges")
+    found = await snapshot_of(fake, DOCS)
+    number = ids_by_name("AddressGroup", found)[GROUP.name]
+    entries = copy.deepcopy(fake.store.objects[number]["data"])
+    fake.calls.clear()
+    new = new_key(GROUP)
+    _ = await send(
+        fake.client(),
+        RenameAddressGroup(new, GROUP.name),
+        found,
+        Desired.of(found, "v"),
+        ids={new: number},
+    )
+    assert fake.calls == [
+        (
+            UPDATE_GROUP,
+            {"id": number, "enterpriseId": 1, "name": new.name, "data": entries},
+        )
+    ]
+
+
+@pytest.mark.parametrize("old", [SPOKE, SPOKE_1, GROUP])
+async def test_a_rename_of_an_object_without_the_recorded_id_is_not_sent(
+    old: ResourceKey,
+) -> None:
+    fake = FakeVco("17-spoke-edges")
+    found = await snapshot_of(fake, DOCS)
+    other = ids_by_name(old.kind, found)[old.name] + 1000
+    op = RENAMES[old.kind](new_key(old), old.name)
+    fake.calls.clear()
+    with pytest.raises(OperationError, match="not the ID recorded"):
+        _ = await send(
+            fake.client(), op, found, Desired.of(found, "v"), ids={op.resource: other}
+        )
+    with pytest.raises(OperationError, match="not the ID recorded"):
+        _ = await send(fake.client(), op, found, Desired.of(found, "v"), ids={})
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize("old", [SPOKE, SPOKE_1, GROUP])
+async def test_a_sent_rename_reads_back_as_renamed(old: ResourceKey) -> None:
+    fake = FakeVco("17-spoke-edges")
+    found = await snapshot_of(fake, DOCS)
+    ids = {new_key(old): ids_by_name(old.kind, found)[old.name]}
+    op = RENAMES[old.kind](new_key(old), old.name)
+    ctx = Desired.of(found, "v")
+    _ = await send(fake.client(), op, followed(found, ids), ctx, ids=ids)
+    reread = await observe(
+        fake.client(),
+        enterprise=DOCS.target.enterprise,
+        names=DOCS.resource_names(),
+        ids=ids,
+    )
+    assert call_problems(op, followed(reread, ids), None, seen={}, desired={}) == ()

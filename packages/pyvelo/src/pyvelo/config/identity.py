@@ -72,6 +72,11 @@ def ids_by_name(kind: Kind, snapshot: Snapshot) -> dict[str, int]:
     return {name: vco_id(row) for name, row in _rows(kind, snapshot).items()}
 
 
+def names_shown(kind: Kind, snapshot: Snapshot) -> frozenset[str]:
+    """The names the VCO shows for *kind*'s objects, without names followed by ID."""
+    return frozenset(vco_name(row) for row in _rows(kind, snapshot).values())
+
+
 def on_id_lines(
     snapshot: Snapshot, ids: Mapping[ResourceKey, int]
 ) -> frozenset[ResourceKey]:

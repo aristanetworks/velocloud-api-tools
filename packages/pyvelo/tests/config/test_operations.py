@@ -15,7 +15,13 @@ from pyvelo.config.bindings.vpn_ops import vpn_operations
 from pyvelo.config.model import Edge, Profile, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.profile import Vpn
-from pyvelo.config.operations import Operation, Refused, needs, phase_of
+from pyvelo.config.operations import (
+    Operation,
+    Refused,
+    describe,
+    needs,
+    phase_of,
+)
 from pyvelo.config.operations.change import (
     AssignProfile,
     SetDeviceSecretsOff,
@@ -30,6 +36,11 @@ from pyvelo.config.operations.delete import (
     DeleteAddressGroup,
     DeleteEdge,
     DeleteProfile,
+)
+from pyvelo.config.operations.rename import (
+    RenameAddressGroup,
+    RenameEdge,
+    RenameProfile,
 )
 from pyvelo.config.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
 from schedule_documents import DEFAULTED, DOCS
@@ -185,3 +196,18 @@ def test_vpn_operations_is_a_field_function() -> None:
 def test_vpn_operations_need_a_segment() -> None:
     with pytest.raises(ValueError, match="segment"):
         vpn_operations(SPOKE, None, None, spoke_vpn())
+
+
+def test_a_rename_builds_needs_nothing_and_names_both_names() -> None:
+    renames: list[Operation] = [
+        RenameProfile(ResourceKey("Profile", "ut1-spoke-x"), "ut1-spoke"),
+        RenameEdge(ResourceKey("Edge", "ut1-core-1"), "ut1-hub-1"),
+        RenameAddressGroup(ResourceKey("AddressGroup", "ut1-dc"), "ut1-dc-servers"),
+    ]
+    assert {phase_of(op) for op in renames} == {"build"}
+    assert {needs(op) for op in renames} == {frozenset()}
+    assert [describe(op) for op in renames] == [
+        "rename Profile ut1-spoke to ut1-spoke-x",
+        "rename Edge ut1-hub-1 to ut1-core-1",
+        "rename AddressGroup ut1-dc-servers to ut1-dc",
+    ]

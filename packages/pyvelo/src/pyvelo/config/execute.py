@@ -137,7 +137,9 @@ class _Run:
         self._before(step, Sending(fields, under(leaves, fields)))
         ctx = Desired.of(context.snapshot, context.version())
         try:
-            made = await send(context.client, op, context.snapshot, ctx)
+            made = await send(
+                context.client, op, context.snapshot, ctx, ids=self.store.id_lines()
+            )
         except _MAYBE_SENT as error:
             self.sent += 1
             raise _lost(error) from error
