@@ -2,7 +2,7 @@ from collections.abc import Collection, Mapping
 from dataclasses import replace
 from typing import Final
 
-from lab_stages import snapshot
+from lab_stages import renamed_in_vco, snapshot
 from pyvelo.config.compare import Action, FieldOutcome
 from pyvelo.config.flatten import FieldPath, Flat, flatten
 from pyvelo.config.identity import followed
@@ -21,7 +21,6 @@ from pyvelo.config.renames import (
     resolve,
 )
 from pyvelo.config.schedule import schedule
-from pyvelo.config.snapshot import Snapshot
 from pyvelo.config.state import Building, State
 from pyvelo.core.json import Json
 from schedule_documents import DEFAULTED, DOCS, SEEN
@@ -75,13 +74,6 @@ def _state(
     )
 
 
-def _vco_renamed(found: Snapshot, old: str, new: str) -> Snapshot:
-    profiles = dict(found.profiles)
-    wire = profiles.pop(old)
-    profiles[new] = replace(wire, record=wire.record | {"name": new})
-    return replace(found, profiles=profiles)
-
-
 def test_a_recorded_old_name_is_moved() -> None:
     state = _state({SPOKE: SPOKE_ID}, previous=(SPOKE,))
     assert resolve(RENAMED, state, snapshot(STAGE)) == Renames(
@@ -92,13 +84,13 @@ def test_a_recorded_old_name_is_moved() -> None:
 def test_a_rename_the_vco_already_shows_is_moved() -> None:
     ids = {SPOKE: SPOKE_ID}
     state = _state(ids, previous=(SPOKE,))
-    found = followed(_vco_renamed(snapshot(STAGE), SPOKE.name, SPOKE_X.name), ids)
+    found = followed(renamed_in_vco(snapshot(STAGE), SPOKE, SPOKE_X.name), ids)
     assert resolve(RENAMED, state, found) == Renames({SPOKE: SPOKE_X}, frozenset())
 
 
 def test_an_applied_rename_is_done() -> None:
     state = _state({SPOKE_X: SPOKE_ID}, previous=(SPOKE_X,))
-    found = _vco_renamed(snapshot(STAGE), SPOKE.name, SPOKE_X.name)
+    found = renamed_in_vco(snapshot(STAGE), SPOKE, SPOKE_X.name)
     assert resolve(RENAMED, state, found) == Renames({}, frozenset({SPOKE_X}))
 
 
@@ -150,7 +142,7 @@ def test_a_building_old_name_is_refused() -> None:
 def test_a_building_old_name_the_vco_shows_renamed_is_refused() -> None:
     ids = {SPOKE: SPOKE_ID}
     state = _state(ids, building=(SPOKE,))
-    found = followed(_vco_renamed(snapshot(STAGE), SPOKE.name, SPOKE_X.name), ids)
+    found = followed(renamed_in_vco(snapshot(STAGE), SPOKE, SPOKE_X.name), ids)
     assert resolve(RENAMED, state, found) == (
         "finish building Profile ut1-spoke before renaming it",
     )

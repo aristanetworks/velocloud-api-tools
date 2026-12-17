@@ -2,11 +2,12 @@ import copy
 import dataclasses
 import functools
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Final, cast
 
 from pyvelo.config.bindings.base import Names, Unrepresentable
+from pyvelo.config.model import ResourceKey
 from pyvelo.config.snapshot import EdgeWire, ProfileWire, Snapshot, snapshot_from_json
 from pyvelo.core.json import Json
 
@@ -92,6 +93,31 @@ def snapshot(stage: str, root: Path = FIXTURES) -> Snapshot:
         categories(),
         application_categories(),
     )
+
+
+def _moved[W](wires: Mapping[str, W], old: str, new: str, named: W) -> dict[str, W]:
+    return {k: v for k, v in wires.items() if k != old} | {new: named}
+
+
+def renamed_in_vco(found: Snapshot, old: ResourceKey, new: str) -> Snapshot:
+    name = {"name": new}
+    match old.kind:
+        case "Profile":
+            wire = found.profiles[old.name]
+            named = dataclasses.replace(wire, record=wire.record | name)
+            return dataclasses.replace(
+                found, profiles=_moved(found.profiles, old.name, new, named)
+            )
+        case "Edge":
+            edge = found.edges[old.name]
+            moved = dataclasses.replace(edge, record=edge.record | name)
+            return dataclasses.replace(
+                found, edges=_moved(found.edges, old.name, new, moved)
+            )
+        case "AddressGroup":
+            row = found.address_groups[old.name] | name
+            groups = _moved(found.address_groups, old.name, new, row)
+            return dataclasses.replace(found, address_groups=groups)
 
 
 def profile_at(

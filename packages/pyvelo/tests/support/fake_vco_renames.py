@@ -16,11 +16,11 @@ def _renamed(held: Row, params: dict[str, Any]) -> Row:
     return {"rows": 1}
 
 
-def rename_profile(store: ModuleStore, params: dict[str, Any]) -> Row:
+def _rename_profile(store: ModuleStore, params: dict[str, Any]) -> Row:
     return _renamed(store.configurations[cast("int", params["id"])], params)
 
 
-def rename_edge(store: ModuleStore, params: dict[str, Any]) -> Row:
+def _rename_edge(store: ModuleStore, params: dict[str, Any]) -> Row:
     return _renamed(store.edges[cast("int", params["id"])], params)
 
 
@@ -29,16 +29,16 @@ def _on_group_update(store: ModuleStore, params: dict[str, Json], result: Json) 
     name = params.get("name")
     if not isinstance(name, str):
         return
-    for module in store.rows.values():
+    for module in (m for m in store.rows.values() if m.get("name") == "firewall"):
         held = (module.get("refs") or {}).get(GROUP_REF) or []
         for row in cast("list[Row]", held if isinstance(held, list) else [held]):
             if row.get("enterpriseObjectId") == params["id"]:
                 row["name"] = name
 
 
-RENAMES: Final[Mapping[str, Callable[[ModuleStore, dict[str, Any]], Row]]] = {
-    RENAME_PROFILE: rename_profile,
-    RENAME_EDGE: rename_edge,
+RENAME_HANDLERS: Final[Mapping[str, Callable[[ModuleStore, dict[str, Any]], Row]]] = {
+    RENAME_PROFILE: _rename_profile,
+    RENAME_EDGE: _rename_edge,
 }
 
 

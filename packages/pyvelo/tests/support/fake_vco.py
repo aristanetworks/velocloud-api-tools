@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, Final, cast, final
 
 import httpx2
 from fake_vco_behaviours import assign, install
-from fake_vco_renames import RENAMES
+from fake_vco_renames import RENAME_HANDLERS
 from fake_vco_renames import install as install_renames
 from fake_vco_seed import seed
 from lab_stages import FIXTURES
@@ -112,8 +112,8 @@ class FakeVco:
                 result = {"rows": 1}
             case "edge/setEdgeEnterpriseConfiguration":
                 result = assign(self.store, params)
-            case renamed if renamed in RENAMES:
-                result = RENAMES[renamed](self.store, params)
+            case renamed if renamed in RENAME_HANDLERS:
+                result = RENAME_HANDLERS[renamed](self.store, params)
             case "enterprise/getEnterpriseEdgeList":
                 result = self._edge_list(params)
             case "system/getVersionInfo" if self.release is not None:

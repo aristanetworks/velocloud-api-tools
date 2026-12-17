@@ -185,7 +185,7 @@ async def test_a_create_failing_with_an_http_error_keeps_its_pending_line(
     await record_all(fake, DOCS, store)
     context = await context_for(fake, DOCS, store)
 
-    async def bad_gateway(*_: object) -> int:
+    async def bad_gateway(*_args: object, **_kwargs: object) -> int:
         raise VcoHttpError(502, "bad gateway")
 
     monkeypatch.setattr(execute_module, "send", bad_gateway)
@@ -205,7 +205,7 @@ async def test_a_create_whose_connection_failed_drops_its_line(
     await record_all(fake, DOCS, store)
     context = await context_for(fake, DOCS, store)
 
-    async def unreachable(*_: object) -> int:
+    async def unreachable(*_args: object, **_kwargs: object) -> int:
         raise error("connection refused")
 
     monkeypatch.setattr(execute_module, "send", unreachable)
@@ -307,7 +307,7 @@ async def test_a_refused_connection_sends_nothing(
     docs = spoke_changed(lease=True)
     _, store, context = await applied(tmp_path, docs)
 
-    async def refuse(*_: object) -> None:
+    async def refuse(*_args: object, **_kwargs: object) -> None:
         raise httpx2.ConnectError("refused")
 
     monkeypatch.setattr(execute_module, "write_module", refuse)
@@ -616,7 +616,7 @@ async def test_a_create_answered_with_no_id_stops_and_counts_as_sent(
     store = FolderStore(tmp_path, "lab")
     context = await context_for(FakeVco(), DOCS, store)
 
-    async def no_id(*_: object) -> None:
+    async def no_id(*_args: object, **_kwargs: object) -> None:
         return None
 
     monkeypatch.setattr(execute_module, "send", no_id)
@@ -632,7 +632,7 @@ async def test_a_refused_connection_on_a_call_sends_nothing(
     store = FolderStore(tmp_path, "lab")
     context = await context_for(FakeVco(), DOCS, store)
 
-    async def refuse(*_: object) -> None:
+    async def refuse(*_args: object, **_kwargs: object) -> None:
         raise httpx2.ConnectError("refused")
 
     monkeypatch.setattr(execute_module, "send", refuse)

@@ -1,7 +1,7 @@
 from dataclasses import replace
 from typing import Final
 
-from lab_stages import SPOKE_EDGES_STAGE, snapshot
+from lab_stages import SPOKE_EDGES_STAGE, renamed_in_vco, snapshot
 from pyvelo.config.flatten import flatten
 from pyvelo.config.identity import followed
 from pyvelo.config.model import Edge, Profile, ResourceKey
@@ -102,22 +102,12 @@ RENAMED: Final = ResourceKey("Profile", "ut1-spoke-x")
 RENAME: Final = RenameProfile(RENAMED, SPOKE.name)
 
 
-def renamed_in_vco() -> Snapshot:
-    found = snapshot(SPOKE_EDGES_STAGE)
-    wire = found.profiles[SPOKE.name]
-    profiles = {k: v for k, v in found.profiles.items() if k != SPOKE.name}
-    record = {**wire.record, "name": RENAMED.name}
-    return replace(
-        found, profiles={**profiles, RENAMED.name: replace(wire, record=record)}
-    )
-
-
 def rename_problems(found: Snapshot) -> tuple[str, ...]:
     return call_problems(RENAME, found, None, seen=SEEN, desired={})
 
 
 def test_a_rename_reads_under_the_new_name() -> None:
-    found = renamed_in_vco()
+    found = renamed_in_vco(snapshot(SPOKE_EDGES_STAGE), SPOKE, RENAMED.name)
     number = vco_id(found.profiles[RENAMED.name].record)
     assert rename_problems(found) == ()
     assert rename_problems(followed(found, {SPOKE: number})) == ()
