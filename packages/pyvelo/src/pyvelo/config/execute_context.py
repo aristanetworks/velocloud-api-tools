@@ -3,12 +3,14 @@
 context = what a run carries from step to step; recorded = a resource with a
 previous state; new = created this run, or engine-created with no state;
 building = a new resource's reading, kept until its last build step;
-decisions = the completion table's decision for each profile module the fill covers.
+decisions = the completion table's decision for each profile module the fill covers;
+renaming = a rename the run sends, whose store re-key waits on its verified call.
 """
 
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
+from typing import NamedTuple
 
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.config.bindings.base import Source
@@ -25,6 +27,13 @@ from pyvelo.config.read import Holds
 from pyvelo.config.snapshot import Module, Snapshot
 from pyvelo.config.state import ModuleKey
 from pyvelo.wire.fills import Fill
+
+
+class Renaming(NamedTuple):
+    """A rename the run sends: the old key, and the recorded resources naming it."""
+
+    old: ResourceKey
+    referrers: frozenset[ResourceKey]
 
 
 @dataclass
@@ -53,6 +62,10 @@ class Context:
     """The UTC date a completion is recorded on."""
     written: set[ModuleKey] = field(default_factory=set[ModuleKey])
     """The filled modules whose writes verified this run."""
+    renaming: dict[ResourceKey, Renaming] = field(
+        default_factory=dict[ResourceKey, Renaming]
+    )
+    """The renames still to verify, by the new key."""
 
     def filling(self, key: ResourceKey, source: Source) -> Filling | None:
         """The module and fill a write of *key*'s *source* carries; None for none."""
