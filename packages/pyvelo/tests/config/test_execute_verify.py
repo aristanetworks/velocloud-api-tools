@@ -35,6 +35,10 @@ def add_a_prefix(root: Path) -> None:
     edit(root, GROUP_FILE, "[10.99.0.0/16]", "[10.99.0.0/16, 10.98.0.0/16]")
 
 
+def add_a_domain(root: Path) -> None:
+    edit(root, GROUP_FILE, "prefixes:", "domains: [login.example.com]\nprefixes:")
+
+
 MOVE_SPOKE: Final[Edits] = (add_spoke_b, move_spoke_1)
 SWAP_HUB: Final[Edits] = (add_hub_2, swap_spoke_hub)
 CASES: Final = {
@@ -52,7 +56,7 @@ CASES: Final = {
         UPDATE_GROUP,
         Stop(
             1,
-            "update AddressGroup ut1-dc-servers",
+            "update AddressGroup ut1-dc-servers prefixes",
             "AddressGroup ut1-dc-servers reads differently after the call:"
             ' prefixes["10.98.0.0/16"]',
         ),
@@ -100,6 +104,14 @@ async def test_a_prefix_update_converges(tmp_path: Path) -> None:
     fake, state = await u1_applied(tmp_path)
     docs = load(edited(tmp_path, (add_a_prefix,)))
     assert (await run(fake, docs, state)).ok
+    assert await converged(fake, docs, state)
+
+
+async def test_a_prefix_and_domain_update_converges_with_both(tmp_path: Path) -> None:
+    fake, state = await u1_applied(tmp_path)
+    docs = load(edited(tmp_path, (add_a_prefix, add_a_domain)))
+    assert (await run(fake, docs, state)).ok
+    assert writes(fake).count(UPDATE_GROUP) == 2
     assert await converged(fake, docs, state)
 
 

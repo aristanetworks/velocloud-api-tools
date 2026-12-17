@@ -59,6 +59,7 @@ def test_address_group_reads_its_prefixes() -> None:
         "version": 1,
         "name": GROUP,
         "prefixes": (IPv4Network("10.99.0.0/16"),),
+        "domains": (),
     }
     assert observation.held == {}
 
@@ -66,15 +67,12 @@ def test_address_group_reads_its_prefixes() -> None:
 def test_address_group_with_a_range_rule_type_is_unrepresentable() -> None:
     row = group_row()
     entry(row)["rule_type"] = "range"
-    assert address_group_prefixes(row) == Unrepresentable(
-        "address group 'ut1-dc-servers' entry 10.99.0.0/255.255.0.0:"
-        ' rule_type is "range", not "prefix"'
+    reason = (
+        "address group 'ut1-dc-servers' entry 10.99.0.0/255.255.0.0: rule_type:"
+        " Input should be 'exact', 'prefix', 'netmask' or 'wildcard'"
     )
-    observation = read_address_group(row, group_names())
-    assert observation.held == {
-        ("prefixes",): "address group 'ut1-dc-servers' entry 10.99.0.0/255.255.0.0:"
-        ' rule_type is "range", not "prefix"'
-    }
+    assert address_group_prefixes(row) == Unrepresentable(reason)
+    assert read_address_group(row, group_names()).held == {("prefixes",): reason}
 
 
 def test_address_group_with_host_bits_in_ip_is_unrepresentable() -> None:
@@ -86,18 +84,14 @@ def test_address_group_with_host_bits_in_ip_is_unrepresentable() -> None:
     )
 
 
-def test_address_group_with_empty_data_holds_its_prefixes() -> None:
+def test_address_group_with_empty_data_is_held_whole() -> None:
     row = group_row()
     row["data"] = []
     observation = read_address_group(row, group_names())
     assert observation.held == {
-        ("prefixes",): "Value should have at least 1 item after validation, not 0"
+        (): "prefixes: the group is empty; list prefixes or domains"
     }
-    assert observed_flat(observation).leaves == {
-        ("kind",): "AddressGroup",
-        ("version",): 1,
-        ("name",): GROUP,
-    }
+    assert observed_flat(observation).leaves == {}
 
 
 def test_edge_identity() -> None:

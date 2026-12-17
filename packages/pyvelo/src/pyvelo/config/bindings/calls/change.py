@@ -24,7 +24,8 @@ from pyvelo.config.operations import Change
 from pyvelo.config.operations.change import (
     AssignProfile,
     SetDeviceSecretsOff,
-    UpdateAddressGroup,
+    UpdateAddressGroupDomains,
+    UpdateAddressGroupPrefixes,
 )
 from pyvelo.config.operations.roles import (
     DisableBackhaul,
@@ -84,13 +85,13 @@ async def send_change(
                     enterprise_id=enterprise,
                 )
             )
-        case UpdateAddressGroup():
+        case UpdateAddressGroupPrefixes() | UpdateAddressGroupDomains():
             row = group_row(snapshot, op.resource)
             _ = await client.update_object_group(
                 UpdateObjectGroup(
                     id_=vco_id(row),
                     enterprise_id=enterprise,
-                    data=group_data(row, op.prefixes, ctx),
+                    data=group_data(row, op, ctx),
                 )
             )
         case EnableHub():

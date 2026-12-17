@@ -33,7 +33,8 @@ from pyvelo.config.operations import Operation
 from pyvelo.config.operations.change import (
     AssignProfile,
     SetDeviceSecretsOff,
-    UpdateAddressGroup,
+    UpdateAddressGroupDomains,
+    UpdateAddressGroupPrefixes,
 )
 from pyvelo.config.operations.create import (
     CreateAddressGroup,
@@ -168,7 +169,9 @@ async def test_assign_profile_records_its_request() -> None:
 
 
 async def test_create_address_group_returns_the_new_id() -> None:
-    fake, made = await sent("17-spoke-edges", CreateAddressGroup(NEW_GROUP, PREFIXES))
+    fake, made = await sent(
+        "17-spoke-edges", CreateAddressGroup(NEW_GROUP, PREFIXES, ())
+    )
     method, params = fake.calls[-1]
     assert (method, params["name"], params["type"]) == (
         "enterprise/insertObjectGroup",
@@ -179,9 +182,29 @@ async def test_create_address_group_returns_the_new_id() -> None:
     assert made is not None
 
 
+async def test_create_address_group_writes_addresses_then_domains() -> None:
+    op = CreateAddressGroup(NEW_GROUP, PREFIXES, ("a.example.com", "B.example.net"))
+    _, params = await last_call("17-spoke-edges", op)
+    assert params["data"] == [
+        {"ip": "10.9.0.0", "mask": "255.255.255.0", "rule_type": "prefix"},
+        {"domain": "B.example.net"},
+        {"domain": "a.example.com"},
+    ]
+
+
+async def test_update_address_group_domains_keeps_its_address_rows() -> None:
+    op = UpdateAddressGroupDomains(GROUP, ("login.example.com",))
+    method, params = await last_call("17-spoke-edges", op)
+    assert method == "enterprise/updateObjectGroup"
+    assert params["data"] == [
+        {"ip": "10.99.0.0", "mask": "255.255.0.0", "rule_type": "prefix"},
+        {"domain": "login.example.com"},
+    ]
+
+
 async def test_update_address_group_sends_its_id_and_prefixes() -> None:
     method, params = await last_call(
-        "17-spoke-edges", UpdateAddressGroup(GROUP, PREFIXES)
+        "17-spoke-edges", UpdateAddressGroupPrefixes(GROUP, PREFIXES)
     )
     assert method == "enterprise/updateObjectGroup"
     assert prefix_pairs(params) == [("10.9.0.0", "255.255.255.0")]
@@ -290,11 +313,11 @@ async def test_an_address_group_row_that_is_not_an_object_stops_the_call(
 ) -> None:
     fake = FakeVco("17-spoke-edges")
     found = await snapshot_of(fake, DOCS)
-    monkeypatch.setattr(ids, "put_address_group", lambda *_: {"data": [1]})
+    monkeypatch.setattr(ids, "put_address_group_prefixes", lambda *_: {"data": [1]})
     with pytest.raises(OperationError, match="not an object"):
         _ = await send(
             fake.client(),
-            UpdateAddressGroup(GROUP, PREFIXES),
+            UpdateAddressGroupPrefixes(GROUP, PREFIXES),
             found,
             Desired.of(found, "v"),
             ids={},

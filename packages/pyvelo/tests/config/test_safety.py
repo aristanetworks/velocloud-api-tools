@@ -89,7 +89,7 @@ def hub_and_spoke_steps(p: Plan) -> list[Step]:
         )
     ]
     return [
-        Call(CreateAddressGroup(GROUP, prefixes)),
+        Call(CreateAddressGroup(GROUP, prefixes, ())),
         Call(CreateProfile(HUB)),
         creation(HUB),
         write(p, HUB, "deviceSettings"),

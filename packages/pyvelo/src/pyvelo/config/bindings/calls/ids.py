@@ -1,11 +1,19 @@
 """IDs and rows an operation's call names, resolved from the latest snapshot."""
 
-from ipaddress import IPv4Network
+from typing import assert_never
 
-from pyvelo.config.bindings.address_group_put import put_address_group
+from pyvelo.config.bindings.address_group_put import (
+    put_address_group_domains,
+    put_address_group_prefixes,
+)
 from pyvelo.config.bindings.desired import Desired
 from pyvelo.config.identity import Wire, ids_by_name, wire_of
 from pyvelo.config.model import ResourceKey
+from pyvelo.config.operations.change import (
+    UpdateAddressGroupDomains,
+    UpdateAddressGroupPrefixes,
+)
+from pyvelo.config.operations.create import CreateAddressGroup
 from pyvelo.config.snapshot import Snapshot
 from pyvelo.core.json import Json, is_dict
 
@@ -70,7 +78,19 @@ def group_entries(row: dict[str, Json]) -> list[dict[str, Json]]:
 
 
 def group_data(
-    row: dict[str, Json], prefixes: tuple[IPv4Network, ...], ctx: Desired
+    row: dict[str, Json],
+    op: CreateAddressGroup | UpdateAddressGroupPrefixes | UpdateAddressGroupDomains,
+    ctx: Desired,
 ) -> list[dict[str, Json]]:
-    """The data rows an address group with *prefixes* is written with."""
-    return _data_rows(put_address_group(row, prefixes, ctx)["data"])
+    """The data rows the address group *row* is written with for *op*."""
+    match op:
+        case CreateAddressGroup():
+            with_prefixes = put_address_group_prefixes(row, op.prefixes, ctx)
+            written = put_address_group_domains(with_prefixes, op.domains, ctx)
+        case UpdateAddressGroupPrefixes():
+            written = put_address_group_prefixes(row, op.prefixes, ctx)
+        case UpdateAddressGroupDomains():
+            written = put_address_group_domains(row, op.domains, ctx)
+        case _:
+            assert_never(op)
+    return group_entries(written)

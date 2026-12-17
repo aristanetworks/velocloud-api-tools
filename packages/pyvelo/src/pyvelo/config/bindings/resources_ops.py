@@ -11,7 +11,8 @@ from pyvelo.config.operations import Operation, Outcomes, Refused
 from pyvelo.config.operations.change import (
     AssignProfile,
     SetDeviceSecretsOff,
-    UpdateAddressGroup,
+    UpdateAddressGroupDomains,
+    UpdateAddressGroupPrefixes,
 )
 from pyvelo.config.operations.create import (
     CreateAddressGroup,
@@ -37,11 +38,14 @@ def _is_name(value: object) -> TypeIs[str]:
     return isinstance(value, str)
 
 
-def _is_prefixes(value: object) -> TypeIs[tuple[IPv4Network, ...]]:
-    if not isinstance(value, tuple):
-        return False
-    items: tuple[object, ...] = value
-    return all(isinstance(item, IPv4Network) for item in items)
+def _is_tuple_of[T](item: type[T]) -> Callable[[object], TypeIs[tuple[T, ...]]]:
+    def holds(value: object) -> TypeIs[tuple[T, ...]]:
+        if not isinstance(value, tuple):
+            return False
+        items: tuple[object, ...] = value
+        return all(isinstance(member, item) for member in items)
+
+    return holds
 
 
 CREATION_CALLS: Final[Mapping[Kind, tuple[Callable[[ResourceKey], Operation], ...]]] = {
@@ -65,7 +69,7 @@ def create_operation(key: ResourceKey, resource: Resource) -> Operation:
                 resource.licence,
             )
         case AddressGroup():
-            return CreateAddressGroup(key, resource.prefixes)
+            return CreateAddressGroup(key, resource.prefixes, resource.domains)
 
 
 def delete_operation(key: ResourceKey) -> Operation:
@@ -91,19 +95,26 @@ def _licence(resource: ResourceKey, before: str | None, after: str | None) -> Ou
     return []
 
 
-def _prefixes(
-    resource: ResourceKey,
-    before: tuple[IPv4Network, ...] | None,
-    after: tuple[IPv4Network, ...] | None,
-) -> Outcomes:
-    if (prefixes := _changed(before, after)) is not None:
-        return [UpdateAddressGroup(resource, prefixes)]
-    return []
+def _update[T](
+    update: Callable[[ResourceKey, T], Operation],
+) -> Callable[[ResourceKey, T | None, T | None], Outcomes]:
+    def make(resource: ResourceKey, before: T | None, after: T | None) -> Outcomes:
+        if (value := _changed(before, after)) is not None:
+            return [update(resource, value)]
+        return []
+
+    return make
 
 
 assign_operations: Final = ResourceFieldOperations(_is_name, _assign)
 """Moves an edge to its new profile."""
 licence_operations: Final = ResourceFieldOperations(_is_name, _licence)
 """Refuses a changed licence."""
-prefix_operations: Final = ResourceFieldOperations(_is_prefixes, _prefixes)
+prefix_operations: Final = ResourceFieldOperations(
+    _is_tuple_of(IPv4Network), _update(UpdateAddressGroupPrefixes)
+)
 """Updates an existing address group's prefixes."""
+domain_operations: Final = ResourceFieldOperations(
+    _is_tuple_of(str), _update(UpdateAddressGroupDomains)
+)
+"""Updates an existing address group's domains."""

@@ -27,12 +27,13 @@ def _address_entry_discriminator(v: Any) -> str:
     return "ip"
 
 
+type AddressRuleType = Literal["exact", "prefix", "netmask", "wildcard"]
+
+
 class IpAddressEntry(VcoModel):
     entry_type: Literal["ip"] = Field(default="ip", exclude=True)
     ip: str
-    rule_type: Annotated[
-        Literal["exact", "prefix", "netmask", "wildcard"], Alias("rule_type")
-    ]
+    rule_type: Annotated[AddressRuleType, Alias("rule_type")]
     mask: str
 
 

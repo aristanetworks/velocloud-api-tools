@@ -25,7 +25,7 @@ from pyvelo.config.operations import (
 from pyvelo.config.operations.change import (
     AssignProfile,
     SetDeviceSecretsOff,
-    UpdateAddressGroup,
+    UpdateAddressGroupPrefixes,
 )
 from pyvelo.config.operations.create import (
     CreateAddressGroup,
@@ -63,8 +63,8 @@ def test_phases() -> None:
         ProvisionEdge(SPOKE_1, SPOKE, "edge6X0", "lab-licence"),
         SetDeviceSecretsOff(SPOKE_1),
         AssignProfile(SPOKE_1, SPOKE),
-        CreateAddressGroup(GROUP, (NET_99,)),
-        UpdateAddressGroup(GROUP, (NET_99,)),
+        CreateAddressGroup(GROUP, (NET_99,), ()),
+        UpdateAddressGroupPrefixes(GROUP, (NET_99,)),
         EnableHub(SPOKE, HUB_1, GLOBAL_SEGMENT),
         EnableBackhaul(SPOKE, HUB_1, GLOBAL_SEGMENT),
     ]
@@ -81,7 +81,7 @@ def test_phases() -> None:
 def test_create_operations_of_the_hub_and_spoke_files() -> None:
     assert create_operation(
         GROUP, DEFAULTED.address_groups[GROUP.name]
-    ) == CreateAddressGroup(GROUP, (NET_99,))
+    ) == CreateAddressGroup(GROUP, (NET_99,), ())
     assert create_operation(HUB, DEFAULTED.profiles[HUB.name]) == CreateProfile(HUB)
     assert create_operation(SPOKE, DEFAULTED.profiles[SPOKE.name]) == CreateProfile(
         SPOKE
@@ -173,7 +173,7 @@ def test_changing_a_stated_licence_is_refused() -> None:
 
 def test_updating_an_address_group() -> None:
     assert prefix_operations(GROUP, None, (NET_99,), (NET_98,)) == [
-        UpdateAddressGroup(GROUP, (NET_98,))
+        UpdateAddressGroupPrefixes(GROUP, (NET_98,))
     ]
     assert prefix_operations(GROUP, None, None, (NET_98,)) == []
 

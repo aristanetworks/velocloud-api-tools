@@ -32,7 +32,8 @@ from pyvelo.config.operations import (
 from pyvelo.config.operations.change import (
     AssignProfile,
     SetDeviceSecretsOff,
-    UpdateAddressGroup,
+    UpdateAddressGroupDomains,
+    UpdateAddressGroupPrefixes,
 )
 from pyvelo.config.operations.create import (
     CREATES,
@@ -66,6 +67,7 @@ from schedule_helpers import GROUP, HUB, HUB_1, SPOKE, SPOKE_1
 
 NET: Final = (IPv4Network("10.9.0.0/24"),)
 NET_OLD: Final = (IPv4Network("10.8.0.0/24"),)
+DOMAINS: Final = ("login.example.com",)
 HUB_2: Final = ResourceKey("Edge", "ut1-hub-2")
 SEG: Final = GLOBAL_SEGMENT
 
@@ -84,8 +86,9 @@ SAMPLES: Final[dict[type[Operation], Operation]] = {
     ProvisionEdge: ProvisionEdge(SPOKE_1, SPOKE, "edge6X0", "lab-licence"),
     SetDeviceSecretsOff: SetDeviceSecretsOff(SPOKE_1),
     AssignProfile: AssignProfile(SPOKE_1, HUB),
-    CreateAddressGroup: CreateAddressGroup(GROUP, NET),
-    UpdateAddressGroup: UpdateAddressGroup(GROUP, NET),
+    CreateAddressGroup: CreateAddressGroup(GROUP, NET, ()),
+    UpdateAddressGroupPrefixes: UpdateAddressGroupPrefixes(GROUP, NET),
+    UpdateAddressGroupDomains: UpdateAddressGroupDomains(GROUP, DOMAINS),
     EnableHub: EnableHub(SPOKE, HUB_1, SEG),
     EnableBackhaul: EnableBackhaul(SPOKE, HUB_1, SEG),
     DisableBackhaul: DisableBackhaul(SPOKE, HUB_1, SEG),
@@ -105,7 +108,12 @@ ROWS: Final[dict[type[Operation], Row]] = {
     SetDeviceSecretsOff: Row("build", "change", None, None, "none", "unread"),
     AssignProfile: Row("build", "change", PROFILE, None, "compare", "written"),
     CreateAddressGroup: Row("build", "create", None, "whole", "identity", "created"),
-    UpdateAddressGroup: Row("build", "change", PREFIXES, None, "compare", "written"),
+    UpdateAddressGroupPrefixes: Row(
+        "build", "change", PREFIXES, None, "compare", "written"
+    ),
+    UpdateAddressGroupDomains: Row(
+        "build", "change", ("domains",), None, "compare", "written"
+    ),
     EnableHub: Row("build", "change", None, None, "shown", "shown"),
     EnableBackhaul: Row("build", "change", None, None, "shown", "shown"),
     DisableBackhaul: Row("remove", "change", None, None, "shown", "shown"),
@@ -124,7 +132,8 @@ TEXT: Final[dict[type[Operation], str]] = {
     SetDeviceSecretsOff: "turn device secrets off on Edge ut1-spoke-1",
     AssignProfile: "assign Edge ut1-spoke-1 to ut1-hub",
     CreateAddressGroup: "create AddressGroup ut1-dc-servers",
-    UpdateAddressGroup: "update AddressGroup ut1-dc-servers",
+    UpdateAddressGroupPrefixes: "update AddressGroup ut1-dc-servers prefixes",
+    UpdateAddressGroupDomains: "update AddressGroup ut1-dc-servers domains",
     EnableHub: "enable hub ut1-hub-1 on Profile ut1-spoke (Global Segment)",
     EnableBackhaul: "enable backhaul ut1-hub-1 on Profile ut1-spoke (Global Segment)",
     DisableBackhaul: "disable backhaul ut1-hub-1 on Profile ut1-spoke (Global Segment)",
@@ -141,6 +150,7 @@ FIELD_PAIRS: Final[dict[tuple[Kind, str], tuple[object, object]]] = {
     ("Edge", "profile"): ("ut1-spoke", "ut1-hub"),
     ("Edge", "licence"): ("lab-licence", "other-licence"),
     ("AddressGroup", "prefixes"): (NET_OLD, NET),
+    ("AddressGroup", "domains"): ((), DOMAINS),
     ("Profile", "vpn"): (
         Vpn(hubs=("ut1-hub-1",), backhaul=("ut1-hub-1",)),
         Vpn(hubs=("ut1-hub-1", "ut1-hub-2"), backhaul=("ut1-hub-2",)),

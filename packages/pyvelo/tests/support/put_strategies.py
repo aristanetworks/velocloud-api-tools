@@ -205,6 +205,11 @@ def _prefixes(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
     return address_groups().map(lambda group: group.prefixes)
 
 
+def _domains(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
+    del wire, ctx
+    return address_groups().map(lambda group: group.domains)
+
+
 EMPTY: Final[dict[str, object]] = {
     "bgp": None,
     "vpn": None,
@@ -233,4 +238,5 @@ VALUES: Final[dict[tuple[str, str], Values]] = {
     ("Edge", "interfaces"): _edge_interfaces,
     ("Edge", "bgp"): _bgp,
     ("AddressGroup", "prefixes"): _prefixes,
+    ("AddressGroup", "domains"): _domains,
 }

@@ -19,6 +19,7 @@ from pyvelo.config.bindings.edge_vlans_get import EDGE_VLANS
 from pyvelo.config.bindings.firewall_get import FIREWALL
 from pyvelo.config.bindings.interfaces_get import INTERFACES
 from pyvelo.config.bindings.resources_get import (
+    ADDRESS_GROUP_DOMAINS,
     ADDRESS_GROUP_PREFIXES,
     EDGE_LICENCE,
     EDGE_MODEL,
@@ -71,7 +72,9 @@ EDGE: Final = checked(
     (EDGE_PROFILE, EDGE_MODEL, EDGE_LICENCE, EDGE_VLANS, EDGE_INTERFACES), Edge, FIXED
 )
 EDGE_SEGMENT: Final = checked((BGP,), EdgeSegment)
-ADDRESS_GROUP: Final = checked((ADDRESS_GROUP_PREFIXES,), AddressGroup, FIXED)
+ADDRESS_GROUP: Final = checked(
+    (ADDRESS_GROUP_PREFIXES, ADDRESS_GROUP_DOMAINS), AddressGroup, FIXED
+)
 RECORD_FIELDS: Final = frozenset(b.field for b in EDGE if b.source == "record")
 EDGE_GUARDS: Final[list[EdgeGuard]] = [
     ignored_family,

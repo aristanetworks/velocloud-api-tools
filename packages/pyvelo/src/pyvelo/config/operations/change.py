@@ -1,5 +1,6 @@
 """Operations that change a resource that exists, other than its hub roles."""
 
+from abc import ABC
 from dataclasses import dataclass
 from ipaddress import IPv4Network
 from typing import ClassVar, override
@@ -63,24 +64,40 @@ class AssignProfile(OperationRecord):
 
 
 @dataclass(frozen=True)
-class UpdateAddressGroup(OperationRecord):
-    """Replace an address group's prefixes."""
-
+class _UpdateAddressGroup(OperationRecord, ABC):
     phase: ClassVar[Phase] = "build"
-    writes: ClassVar[FieldPath | None] = ("prefixes",)
     created: ClassVar[Created | None] = None
     verified_by: ClassVar[VerifiedBy] = "written"
     resource: ResourceKey
-    prefixes: tuple[IPv4Network, ...]
 
     @override
     def needs(self) -> frozenset[ResourceKey]:
         return frozenset()
 
     @override
-    def describe(self) -> str:
-        return f"update {self.resource.label}"
-
-    @override
     def done(self, shown: Shown) -> bool:
         return False
+
+
+@dataclass(frozen=True)
+class UpdateAddressGroupPrefixes(_UpdateAddressGroup):
+    """Replace an address group's prefixes, keeping its domains."""
+
+    writes: ClassVar[FieldPath | None] = ("prefixes",)
+    prefixes: tuple[IPv4Network, ...]
+
+    @override
+    def describe(self) -> str:
+        return f"update {self.resource.label} prefixes"
+
+
+@dataclass(frozen=True)
+class UpdateAddressGroupDomains(_UpdateAddressGroup):
+    """Replace an address group's domains, keeping its prefixes."""
+
+    writes: ClassVar[FieldPath | None] = ("domains",)
+    domains: tuple[str, ...]
+
+    @override
+    def describe(self) -> str:
+        return f"update {self.resource.label} domains"

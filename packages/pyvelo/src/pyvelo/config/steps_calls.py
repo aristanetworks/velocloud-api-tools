@@ -6,6 +6,7 @@ from typing import Final
 from pyvelo.config.bindings.field_ops import FieldOperations, checked_operations
 from pyvelo.config.bindings.resources_ops import (
     assign_operations,
+    domain_operations,
     licence_operations,
     prefix_operations,
 )
@@ -22,6 +23,7 @@ FIELD_OPERATIONS: Final = checked_operations(
         ("Edge", "profile"): assign_operations,
         ("Edge", "licence"): licence_operations,
         ("AddressGroup", "prefixes"): prefix_operations,
+        ("AddressGroup", "domains"): domain_operations,
         ("Profile", "vpn"): vpn_operations,
     }
 )

@@ -12,7 +12,8 @@ from pyvelo.config.model import ResourceKey
 from pyvelo.config.operations.change import (
     AssignProfile,
     SetDeviceSecretsOff,
-    UpdateAddressGroup,
+    UpdateAddressGroupDomains,
+    UpdateAddressGroupPrefixes,
 )
 from pyvelo.config.operations.create import CREATES, Create
 from pyvelo.config.operations.delete import DELETES, Delete
@@ -32,7 +33,8 @@ class Refused:
 type Change = (
     SetDeviceSecretsOff
     | AssignProfile
-    | UpdateAddressGroup
+    | UpdateAddressGroupPrefixes
+    | UpdateAddressGroupDomains
     | EnableHub
     | EnableBackhaul
     | DisableBackhaul

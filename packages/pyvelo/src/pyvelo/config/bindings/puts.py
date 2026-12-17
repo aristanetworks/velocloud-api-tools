@@ -16,7 +16,10 @@ from pyvelo.config.bindings import (
     PROFILE,
     PROFILE_SEGMENT,
 )
-from pyvelo.config.bindings.address_group_put import put_address_group
+from pyvelo.config.bindings.address_group_put import (
+    put_address_group_domains,
+    put_address_group_prefixes,
+)
 from pyvelo.config.bindings.base import Binding, SegmentBinding
 from pyvelo.config.bindings.bgp_get import BGP
 from pyvelo.config.bindings.bgp_put import put_bgp
@@ -39,7 +42,10 @@ from pyvelo.config.bindings.firewall_get import FIREWALL
 from pyvelo.config.bindings.firewall_put import put_firewall
 from pyvelo.config.bindings.interfaces_get import INTERFACES
 from pyvelo.config.bindings.interfaces_put import put_models
-from pyvelo.config.bindings.resources_get import ADDRESS_GROUP_PREFIXES
+from pyvelo.config.bindings.resources_get import (
+    ADDRESS_GROUP_DOMAINS,
+    ADDRESS_GROUP_PREFIXES,
+)
 from pyvelo.config.bindings.vlans_get import VLANS
 from pyvelo.config.bindings.vlans_put import put_vlans
 from pyvelo.config.bindings.vpn_get import VPN
@@ -98,7 +104,10 @@ CLOUD_SECURITY_PUT: Final = SegmentPut(CLOUD_SECURITY, put_cloud_security)
 FIREWALL_PUT: Final = SegmentPut(FIREWALL, put_firewall)
 BUSINESS_POLICY_PUT: Final = SegmentPut(BUSINESS_POLICY, put_business_policy)
 DEFAULT_RULE_ACTIONS_PUT: Final = SegmentPut(DEFAULT_RULE_ACTIONS, put_default_rules)
-ADDRESS_GROUP_PREFIXES_PUT: Final = Put(ADDRESS_GROUP_PREFIXES, put_address_group)
+ADDRESS_GROUP_PREFIXES_PUT: Final = Put(
+    ADDRESS_GROUP_PREFIXES, put_address_group_prefixes
+)
+ADDRESS_GROUP_DOMAINS_PUT: Final = Put(ADDRESS_GROUP_DOMAINS, put_address_group_domains)
 
 PROFILE_PUTS: Final[tuple[Put[ProfileWire, Any], ...]] = checked_puts(
     (VLANS_PUT, INTERFACES_PUT), PROFILE
@@ -120,7 +129,7 @@ EDGE_SEGMENT_PUTS: Final[tuple[SegmentPut[EdgeWire, Any], ...]] = checked_puts(
     (BGP_PUT,), EDGE_SEGMENT
 )
 ADDRESS_GROUP_PUTS: Final[tuple[Put[dict[str, Json], Any], ...]] = checked_puts(
-    (ADDRESS_GROUP_PREFIXES_PUT,), ADDRESS_GROUP
+    (ADDRESS_GROUP_PREFIXES_PUT, ADDRESS_GROUP_DOMAINS_PUT), ADDRESS_GROUP
 )
 ALL_PUTS: Final[tuple[Put[Any, Any] | SegmentPut[Any, Any], ...]] = (
     *PROFILE_PUTS,
