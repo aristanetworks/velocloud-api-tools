@@ -1,14 +1,20 @@
 from dataclasses import replace
-from ipaddress import IPv4Network
 from pathlib import Path
-from typing import Final
 
 import pytest
-from execute_helpers import converged, rename_group, run, u1_applied, writes
-from fake_vco import UPDATE, FakeVco
+from execute_helpers import (
+    GROUP_X,
+    converged,
+    group_applied,
+    ids_of,
+    rename_group,
+    run,
+    u1_applied,
+    with_group,
+    writes,
+)
+from fake_vco import UPDATE
 from pyvelo.config.compare import FieldOutcome
-from pyvelo.config.load import Documents
-from pyvelo.config.model import ResourceKey
 from pyvelo.config.state_folder import FolderStore
 from schedule_documents import DOCS, GROUP_ONLY
 from schedule_helpers import (
@@ -21,30 +27,6 @@ from schedule_helpers import (
     load,
     renamed,
 )
-
-GROUP_X: Final = ResourceKey("AddressGroup", "ut1-dc-x")
-
-
-def ids_of(root: Path) -> dict[ResourceKey, int]:
-    return dict(FolderStore(root, "lab").load().ids)
-
-
-async def group_applied(tmp_path: Path) -> tuple[FakeVco, int]:
-    fake = FakeVco()
-    assert (await run(fake, GROUP_ONLY, tmp_path)).ok
-    return fake, ids_of(tmp_path)[GROUP]
-
-
-def with_group(docs: Documents, name: str, renamed_from: str | None) -> Documents:
-    group = docs.address_groups[GROUP.name].model_copy(
-        update={
-            "name": name,
-            "renamed_from": renamed_from,
-            "prefixes": (IPv4Network("10.98.0.0/16"),),
-        }
-    )
-    kept = {} if renamed_from == GROUP.name else docs.address_groups
-    return replace(docs, address_groups={**kept, name: group})
 
 
 async def test_referrers_of_objects_renamed_outside_read_no_drift_of_their_own(

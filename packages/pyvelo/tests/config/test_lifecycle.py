@@ -8,7 +8,6 @@ import pytest
 from execute_helpers import run
 from fake_vco import FakeVco
 from lab_vco import RELEASE
-from pyvelo.config import run as run_module
 from pyvelo.config.compare import compare_resource
 from pyvelo.config.flatten import FieldPath, Flat
 from pyvelo.config.life import UNDER_CONSTRUCTION, Life
@@ -25,6 +24,7 @@ from pyvelo.config.lifecycle import (
 from pyvelo.config.lives import lives
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.read import read_snapshot
+from pyvelo.config.run_context import reader
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.store_writes import (
     StepKind,
@@ -324,7 +324,7 @@ async def test_after_any_verified_step_each_resource_is_built_recorded_or_to_cre
     fake = FakeVco()
     _ = await run(fake, DOCS, tmp_path, limit=k)
     store = FolderStore(tmp_path, DOCS.target.name)
-    found_snapshot = await run_module.reader(
+    found_snapshot = await reader(
         fake.client(), DOCS, store, release=RELEASE, renaming={}
     )()
     seen = read_snapshot(found_snapshot)
@@ -431,7 +431,16 @@ FOLLOWED_RENAMES: Final = (
 )
 
 
+PLANNING_ONLY: Final = (
+    (
+        "a planning-only run works out claims, forgets and renames without writing",
+        "test_plan_run",
+        "test_planning_a_rename_in_the_files_writes_nothing_to_the_state_folder",
+    ),
+)
+
+
 def test_every_test_named_for_a_life_or_a_followed_rename_exists() -> None:
     here = Path(__file__).parent
-    for _, module, name in (*RESUMES, *FOLLOWED_RENAMES):
+    for _, module, name in (*RESUMES, *FOLLOWED_RENAMES, *PLANNING_ONLY):
         assert f"def {name}(" in (here / f"{module}.py").read_text()

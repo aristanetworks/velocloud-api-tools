@@ -1,194 +1,17 @@
-"""One apply: observe, claim lost creates, plan, schedule and execute."""
+"""One apply: plan the run, then schedule and execute it."""
 
-import time
-from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
+from collections.abc import Callable
 from dataclasses import replace
-from typing import NamedTuple
 
 from pyvelo.client.protocol import VcoClientProtocol
-from pyvelo.client.schemas.configuration import GetApplicationsResult
-from pyvelo.config.completion import CompletionError
-from pyvelo.config.compliance import (
-    Compliance,
-    completing_steps,
-    compliance,
-    decisions,
-    noncomplying,
-    release_fill,
-)
-from pyvelo.config.defaults import with_defaults
+from pyvelo.config.compliance import completing_steps
 from pyvelo.config.execute import execute
-from pyvelo.config.execute_context import Context, PendingRename
-from pyvelo.config.guard import Guarded
-from pyvelo.config.identity import followed, ids_by_name, locate_all
 from pyvelo.config.life import Life
-from pyvelo.config.lifecycle import LifecycleError, life_of
-from pyvelo.config.lives import facts_of, lives
 from pyvelo.config.load import Documents
-from pyvelo.config.model import RESOURCES, ResourceKey
-from pyvelo.config.observe import ObserveError, observe, read_catalogue, read_release
-from pyvelo.config.pending import Claims, claims
-from pyvelo.config.plan import Plan, resource_order
-from pyvelo.config.read import (
-    Observation,
-    Seen,
-    holds_of,
-    observed_flat,
-    observed_flats,
-    read_snapshot,
-)
-from pyvelo.config.referrers import foreign_references
-from pyvelo.config.renames import rekeyed
-from pyvelo.config.run_renames import RenameError, rekeyed_run, resolved
-from pyvelo.config.run_report import RunReport, guard_reason, stuck_of
-from pyvelo.config.safety import ScheduleRefused
-from pyvelo.config.schedule import Schedule, schedule
-from pyvelo.config.schedule_io import plan_from
-from pyvelo.config.snapshot import Snapshot
-from pyvelo.config.state import Building, State, StateError, StateStore, forget
-from pyvelo.config.steps import Step
-
-_NO_CLAIMS = Claims({}, frozenset())
-
-
-def _unix_ms() -> str:
-    return str(time.time_ns() // 1_000_000)
-
-
-def reader(  # noqa: PLR0913 (the observe's inputs and the run's renames)
-    client: VcoClientProtocol,
-    documents: Documents,
-    store: StateStore,
-    *,
-    catalogue: GetApplicationsResult | None = None,
-    release: str,
-    renaming: Mapping[ResourceKey, PendingRename],
-) -> Callable[[], Awaitable[Snapshot]]:
-    """Observe the files' objects; follow renames, and *renaming*'s by the new key."""
-
-    async def reread() -> Snapshot:
-        lines = store.id_lines()
-        ids = {key: number for key, number in lines.items() if number is not None}
-        found = await observe(
-            client,
-            enterprise=documents.target.enterprise,
-            names=documents.resource_names(
-                key for key, number in lines.items() if number is None
-            ),
-            ids=ids,
-            catalogue=catalogue,
-            release=release,
-        )
-        moved = {pending.old: new for new, pending in renaming.items()}
-        return followed(found, rekeyed(ids, moved))
-
-    return reread
-
-
-class Prepared(NamedTuple):
-    """The context a run's steps run in, and what its plan lists as not complying."""
-
-    context: Context
-    compliance: Compliance | None
-
-
-def context_of(  # noqa: PLR0913 (the parts of a run's context)
-    *,
-    client: VcoClientProtocol,
-    reread: Callable[[], Awaitable[Snapshot]],
-    snapshot: Snapshot,
-    documents: Documents,
-    state: State,
-    planned: Plan,
-    steps: Sequence[Step],
-    version: Callable[[], str],
-    observations: Seen | None = None,
-    complete: bool = False,
-) -> Prepared:
-    """The context *steps* run in, from what was observed and stored."""
-    seen = read_snapshot(snapshot) if observations is None else observations
-    observed = observed_flats(seen)
-    fill = release_fill(snapshot)
-    lacking = noncomplying(snapshot, fill)
-    holds = holds_of(seen)
-    decided = decisions(
-        snapshot,
-        documents,
-        state,
-        steps,
-        fill=fill,
-        lacking=lacking,
-        holds=holds,
-        completing=complete,
-    )
-    context = Context(
-        client=client,
-        reread=reread,
-        snapshot=snapshot,
-        desired=dict(with_defaults(documents, observed).resources()),
-        plan=planned,
-        previous=dict(state.previous),
-        version=version,
-        holds=holds,
-        scheduled=frozenset(s.resource for s in steps),
-        decisions=decided,
-        fill=fill,
-    )
-    return Prepared(
-        context, compliance(snapshot.release, decided, lacking, holds, fill=fill)
-    )
-
-
-def narrowed(
-    desired: Documents,
-    observations: Seen,
-    blocked: Sequence[Guarded],
-    recorded: Collection[ResourceKey],
-) -> tuple[Documents, dict[ResourceKey, Observation]]:
-    """D and the observations with each *blocked* resource wholly held or left out."""
-    seen = dict(observations)
-    dropped: set[ResourceKey] = set()
-    for guard in blocked:
-        key, found = guard.key, seen.get(guard.key)
-        if desired.get(key) is None:
-            _ = seen.pop(key, None)
-        elif found is not None:
-            seen[key] = replace(found, held={(): guard_reason(guard)})
-        elif key not in recorded:
-            dropped.add(key)
-    return desired.without(dropped), seen
-
-
-def _unblocked(scheduled: Schedule, blocked: Collection[ResourceKey]) -> Schedule:
-    return replace(
-        scheduled,
-        steps=tuple(s for s in scheduled.steps if s.resource not in blocked),
-        held=tuple(h for h in scheduled.held if h.resource not in blocked),
-    )
-
-
-def _claim(state: State, snapshot: Snapshot, seen: Seen, store: StateStore) -> Claims:
-    found = {
-        ResourceKey(kind, name): number
-        for kind in RESOURCES
-        for name, number in ids_by_name(kind, snapshot.as_read).items()
-    }
-    made = claims(state.pending, found, state.ids)
-    for key, number in made.claimed.items():
-        store.set_id(key, number)
-        store.write_building(key, Building(observed_flat(seen[key]).leaves))
-    for key in made.dropped:
-        store.drop_id(key)
-    return made
-
-
-def _forget_gone(
-    state: State, documents: Documents, snapshot: Snapshot, store: StateStore
-) -> None:
-    located = locate_all(state.engine_created, snapshot, state.ids)
-    for key, where in located.items():
-        if life_of(facts_of(key, state, documents, where)) is Life.GONE:
-            forget(store, key)
+from pyvelo.config.plan import resource_order
+from pyvelo.config.plan_run import plan_run, unix_ms
+from pyvelo.config.run_report import RunReport, stuck_of
+from pyvelo.config.state import StateStore
 
 
 async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
@@ -198,7 +21,7 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
     *,
     commit: str,
     limit: int | None = None,
-    version: Callable[[], str] = _unix_ms,
+    version: Callable[[], str] = unix_ms,
     complete: bool = False,
 ) -> RunReport:
     """Apply *documents* to the VCO; record *commit* if the run did all and changed.
@@ -207,92 +30,35 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
     of the release's fill, with a write of the module as read when it has no other.
     """
     changes = store.changes
-    try:
-        state = store.load()
-    except StateError as error:
-        return RunReport(None, None, str(error), _NO_CLAIMS, None)
-    try:
-        catalogue = await read_catalogue(client, enterprise=documents.target.enterprise)
-        release = await read_release(client)
-        renaming: dict[ResourceKey, PendingRename] = {}
-        reread = reader(
-            client,
-            documents,
-            store,
-            catalogue=catalogue,
-            release=release,
-            renaming=renaming,
-        )
-        snapshot = await reread()
-    except ObserveError as error:
-        return RunReport(None, None, str(error), _NO_CLAIMS, None)
-    seen = read_snapshot(snapshot)
-    made = _claim(state, snapshot, seen, store)
-    try:
-        renames = resolved(documents, state, store, snapshot)
-        _forget_gone(state, documents, snapshot, store)
-        state, seen, snapshot, sending = rekeyed_run(
-            renames, store.load(), seen, snapshot
-        )
-        found = lives(state, documents, seen, snapshot)
-    except (RenameError, LifecycleError) as error:
-        return RunReport(None, None, str(error), made, None)
-    if found.refused:
-        refused = "\n".join(r.render() for r in found.refused)
-        return RunReport(None, None, refused, made, None)
-    for key, reading in found.fresh.items():
-        store.write_building(key, reading)
-    held = found.blocked
-    desired, seen = narrowed(documents, seen, held, state.ids)
-    planned = plan_from(
-        desired, state.previous, seen, state.engine_created, found.compared
+    planned = await plan_run(
+        documents, client, store, version=version, complete=complete
     )
-    stated = {key for key, _ in documents.resources()}
-    managed = stated | {*state.ids, *renames.moved}
-    try:
-        scheduled = _unblocked(
-            schedule(planned, desired, seen, foreign_references(snapshot, managed)),
-            found.keys(Life.GUARDED, Life.WAITING),
-        )
-        context, listed = context_of(
-            client=client,
-            reread=reread,
-            snapshot=snapshot,
-            documents=desired,
-            state=state,
-            planned=planned,
-            steps=scheduled.steps,
-            version=version,
-            observations=seen,
-            complete=complete,
-        )
-    except (ScheduleRefused, CompletionError) as error:
-        return RunReport(planned, None, str(error), made, None, held)
-    context.renaming = renaming
-    renaming.update(sending)
+    if isinstance(planned, RunReport):
+        return planned
+    context = planned.context
     unverified = (
-        *sorted(made.claimed, key=resource_order),
-        *sorted(found.keys(Life.UNMARKED), key=resource_order),
+        *sorted(planned.claims.claimed, key=resource_order),
+        *sorted(planned.lives.keys(Life.UNMARKED), key=resource_order),
     )
-    stuck = stuck_of(scheduled, found.by_key)
+    stuck = stuck_of(planned.scheduled, planned.lives.by_key)
     scheduled = replace(
-        scheduled,
+        planned.scheduled,
         steps=completing_steps(
-            scheduled.steps, context.decisions, context.fill, context.snapshot
+            planned.scheduled.steps, context.decisions, context.fill, context.snapshot
         ),
-        compliance=listed,
+        compliance=planned.prepared.compliance,
     )
     executed = await execute(scheduled.steps, context, store, limit=limit)
     report = RunReport(
-        planned,
+        planned.plan,
         scheduled,
         None,
-        made,
+        planned.claims,
         executed,
-        held,
+        planned.held,
         unverified,
         stuck,
-        renames,
+        planned.renames,
     )
     if report.ok and store.changes > changes:
         store.set_applied(commit)
