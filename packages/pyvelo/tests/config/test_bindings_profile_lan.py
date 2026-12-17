@@ -272,10 +272,13 @@ def test_stage_03_hub_ge4_is_a_routed_lan_port() -> None:
     )
 
 
-def test_stage_02_lists_every_family_with_its_wired_and_sfp_ports() -> None:
+def test_stage_02_lists_every_family_but_edge1000_with_its_wired_and_sfp_ports() -> (
+    None
+):
     found = read_models("02-hub-profile-created", "ut1-hub")
     assert not isinstance(found, Unrepresentable)
-    assert len(found) == 13
+    assert len(found) == 12
+    assert "edge1000" not in found
     assert {f: list(s.interfaces) for f, s in found.items()} == {
         f: list(lan_ports(f)) for f in found
     }
@@ -410,7 +413,7 @@ def test_a_port_on_a_vlan_id_two_vlans_carry_is_unrepresentable() -> None:
 
     assert INTERFACES.get(*changed("10-vlans", "ut1-spoke", corp_on_1)) == (
         Unrepresentable(
-            "models.edge1000 port GE1: vlanIds 1 is the ID of VLANs Corporate, corp"
+            "models.edge1000qat port GE1: vlanIds 1 is the ID of VLANs Corporate, corp"
         )
     )
 

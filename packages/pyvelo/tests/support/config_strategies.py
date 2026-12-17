@@ -45,7 +45,7 @@ from pyvelo.config.model.profile import (
     Vpn,
 )
 from pyvelo.config.supported import SUPPORTED_VLAN_PREFIXES
-from pyvelo.wire.families import FAMILIES
+from pyvelo.wire.families import SUPPORTED_FAMILIES
 
 VLAN_NAMES = ("a.b", "x y", "lan")
 RULE_NAMES = ("r1", "r.2", "r 3", "r/4")
@@ -55,7 +55,7 @@ FILTER_NAMES = ("f1", "f.2")
 LEASES = (3600, 7200, 86400)
 APPLICATIONS = ("Salesforce", "Zoom")
 CATEGORIES = ("Web",)
-OTHER_FAMILIES = sorted(set(FAMILIES) - {"edge6X0"})
+OTHER_FAMILIES = sorted(SUPPORTED_FAMILIES - {"edge6X0"})
 
 
 @functools.cache

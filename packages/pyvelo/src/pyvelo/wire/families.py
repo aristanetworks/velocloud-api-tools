@@ -47,20 +47,35 @@ def _port(held: Mapping[str, Any]) -> Port:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _Table:
+    families_by_model: Mapping[str, str]
+    ports: Mapping[str, tuple[Port, ...]]
+    also_stored: Mapping[str, tuple[str, ...]]
+    ignored: Mapping[str, str]
+
+
 @cache
-def _table() -> tuple[
-    dict[str, str], dict[str, tuple[Port, ...]], dict[str, tuple[str, ...]]
-]:
+def _table() -> _Table:
     text = files(__package__).joinpath(_RESOURCE).read_text(encoding="utf-8")
     families: dict[str, Any] = json.loads(text)["families"]
-    models = {m: name for name, held in families.items() for m in held["models"]}
-    found = {
-        name: tuple(_port(p) for p in held["ports"]) for name, held in families.items()
-    }
-    stored = {
-        name: tuple(held.get("also_stored", ())) for name, held in families.items()
-    }
-    return models, found, stored
+    return _Table(
+        families_by_model={
+            m: name for name, held in families.items() for m in held["models"]
+        },
+        ports={
+            name: tuple(_port(p) for p in held["ports"])
+            for name, held in families.items()
+        },
+        also_stored={
+            name: tuple(held.get("also_stored", ())) for name, held in families.items()
+        },
+        ignored={
+            name: held["ignored"]
+            for name, held in families.items()
+            if "ignored" in held
+        },
+    )
 
 
 def _spelling(model: str) -> str:
@@ -71,7 +86,7 @@ def _spelling(model: str) -> str:
 def family_of(model: str) -> str:
     """The family of a model string; an unknown model is its own, lowercased."""
     spelled = _spelling(model)
-    return _table()[0].get(spelled, spelled)
+    return _table().families_by_model.get(spelled, spelled)
 
 
 def block_key(model: str, blocks: Collection[str] | None = None) -> str:
@@ -84,12 +99,19 @@ def block_key(model: str, blocks: Collection[str] | None = None) -> str:
 
 def ports(family: str) -> tuple[Port, ...]:
     """The ports of *family*."""
-    return _table()[1][family]
+    return _table().ports[family]
 
 
 def also_stored(family: str) -> tuple[str, ...]:
     """Ports the VCO stores in a family's block though the family lacks them."""
-    return _table()[2][family]
+    return _table().also_stored[family]
 
 
-FAMILIES: Final = frozenset(_table()[1])
+def ignored(family: str) -> str | None:
+    """Why pyvelo ignores *family*'s profile block and refuses its edges, if it does."""
+    return _table().ignored.get(family)
+
+
+FAMILIES: Final = frozenset(_table().ports)
+SUPPORTED_FAMILIES: Final = frozenset(f for f in FAMILIES if ignored(f) is None)
+"""The families a user's files may state."""

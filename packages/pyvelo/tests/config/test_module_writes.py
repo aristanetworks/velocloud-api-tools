@@ -1,3 +1,4 @@
+import dataclasses
 import functools
 from typing import Any, Final
 
@@ -9,6 +10,7 @@ from lab_stages import (
     snapshot,
 )
 from put_context import desired_at, held_skips, resources_at, wire_of
+from put_frames_lan import ignored_blocks_deleted
 from pyvelo.config.bindings.module_writes import (
     CREATION_PUTS,
     module_payload,
@@ -75,8 +77,11 @@ def test_writing_what_was_read_changes_nothing(
     stage: Stage, key: ResourceKey, source: Any
 ) -> None:
     wire, written = written_case(stage, key, source)
-    assert written.modules[source] == wire.modules[source]
-    assert module_payload(written, source) == module_payload(wire, source)
+    expected = ignored_blocks_deleted(wire.modules[source])
+    assert written.modules[source] == expected
+    assert module_payload(written, source) == module_payload(
+        dataclasses.replace(wire, modules={**wire.modules, source: expected}), source
+    )
 
 
 @pytest.mark.parametrize(("stage", "key", "source"), CASES)

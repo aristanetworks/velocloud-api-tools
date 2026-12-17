@@ -6,7 +6,7 @@ from pyvelo.config.bindings.interface_rows import ROLES
 from pyvelo.config.bindings.interfaces_put import PORT_TEMPLATES
 from pyvelo.config.model.common import lan_ports
 from pyvelo.core.json import Json, copy_json, is_dict
-from pyvelo.wire.families import FAMILIES
+from pyvelo.wire.families import FAMILIES, ignored
 
 PORT_LISTS: Final = (("lan", "interfaces"), ("routedInterfaces",))
 VLAN_KEYS: Final = frozenset(
@@ -90,8 +90,22 @@ def port_rows(data: dict[str, Json]) -> Rows:
     }
 
 
+def _drop_ignored_blocks(data: dict[str, Json]) -> None:
+    if is_dict(models := data.get("models")):
+        for family in [f for f in models if ignored(f) is not None]:
+            del models[family]
+
+
+def ignored_blocks_deleted(module: dict[str, Json]) -> dict[str, Json]:
+    kept = copy_json(module)
+    if is_dict(data := kept.get("data")):
+        _drop_ignored_blocks(data)
+    return kept
+
+
 def without_ports(data: dict[str, Json]) -> Json:
     kept = copy_json(data)
+    _drop_ignored_blocks(kept)
     for family, block in _blocks(kept).items():
         for *parents, last in PORT_LISTS:
             at: Json = block

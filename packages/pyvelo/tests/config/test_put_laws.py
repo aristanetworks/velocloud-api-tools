@@ -20,12 +20,14 @@ from put_context import (
     wire_of,
 )
 from put_frames import PUT_FRAMES, data_of, frame_violations, generated, modules_of
+from put_frames_lan import ignored_blocks_deleted
 from put_strategies import stated, values_for
 from pyvelo.config.bindings.puts import (
     ADDRESS_GROUP_PUTS,
     ALL_PUTS,
     EDGE_PUTS,
     EDGE_SEGMENT_PUTS,
+    INTERFACES_PUT,
     PROFILE_PUTS,
     PROFILE_SEGMENT_PUTS,
     SegmentPut,
@@ -167,7 +169,10 @@ def test_no_op(kind: str, put: AnyPut, stage: Stage, key: ResourceKey) -> None:
     before = _fingerprint(wire)
     written = put.put(wire, read(put, wire, stage), desired_at(stage[1], stage[0]))
     assert _fingerprint(wire) == before
-    assert source_module(put, written) == source_module(put, wire)
+    unchanged = source_module(put, wire)
+    assert source_module(put, written) == (
+        ignored_blocks_deleted(unchanged) if put is INTERFACES_PUT else unchanged
+    )
 
 
 @pytest.mark.parametrize(("kind", "put", "stage", "key"), GENERATED)

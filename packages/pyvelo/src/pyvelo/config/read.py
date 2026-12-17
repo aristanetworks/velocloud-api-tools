@@ -146,6 +146,8 @@ def read_profile(
     )
     key = ResourceKey("Profile", name if filed_as is None else filed_as)
     shown = shown_roles(key, hub_objects(wire, names))
+    if refused := names.ignored_family_edges:
+        return Observation(value, {(): refused}, shown)
     return Observation(value, held, shown)
 
 

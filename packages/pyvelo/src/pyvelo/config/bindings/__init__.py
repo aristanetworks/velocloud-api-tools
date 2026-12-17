@@ -23,6 +23,7 @@ from pyvelo.config.bindings.resources_get import (
     EDGE_LICENCE,
     EDGE_MODEL,
     EDGE_PROFILE,
+    ignored_family,
 )
 from pyvelo.config.bindings.vlans_get import VLANS
 from pyvelo.config.bindings.vpn_get import VPN
@@ -72,7 +73,11 @@ EDGE: Final = checked(
 EDGE_SEGMENT: Final = checked((BGP,), EdgeSegment)
 ADDRESS_GROUP: Final = checked((ADDRESS_GROUP_PREFIXES,), AddressGroup, FIXED)
 RECORD_FIELDS: Final = frozenset(b.field for b in EDGE if b.source == "record")
-EDGE_GUARDS: Final[list[EdgeGuard]] = [own_firewall, own_business_policy]
+EDGE_GUARDS: Final[list[EdgeGuard]] = [
+    ignored_family,
+    own_firewall,
+    own_business_policy,
+]
 
 
 class Registries(NamedTuple):

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Final, Literal
 
 from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.wire.families import family_of
 
 PROFILE_RECORD: Final = frozenset(
     {"id", "logicalId", "name", "configurationType", "schemaVersion"}
@@ -69,6 +70,8 @@ class Snapshot:
     """Every listed edge's name by logical ID, read or not."""
     address_group_names: Mapping[str, str]
     """Every listed address group's name by logical ID, read or not."""
+    edge_families: Mapping[str, str]
+    """Every listed edge's device family by edge name, read or not."""
     enterprise_id: int | None = None
     """The enterprise the snapshot was read from, when read from a VCO."""
     release: str | None = None
@@ -82,7 +85,7 @@ class Snapshot:
         return self if self.raw is None else self.raw
 
 
-NOTHING_READ: Final = Snapshot({}, {}, {}, (), {}, {}, {}, {}, {})
+NOTHING_READ: Final = Snapshot({}, {}, {}, (), {}, {}, {}, {}, {}, {})
 """What an offline plan reads: nothing, and no release."""
 
 
@@ -189,6 +192,16 @@ def names_by_logical_id(rows: Iterable[Mapping[str, Json]]) -> dict[str, str]:
     return {str(row["logicalId"]): vco_name(row) for row in rows}
 
 
+def edge_record_family(row: Mapping[str, Json]) -> str:
+    """The device family an edge row's model number names; an unknown one is its own."""
+    return family_of(str(row.get("modelNumber")))
+
+
+def families_by_name(rows: Iterable[Mapping[str, Json]]) -> dict[str, str]:
+    """Each edge row's device family, by its name."""
+    return {vco_name(row): edge_record_family(row) for row in rows}
+
+
 def object_rows(rows: Iterable[Json]) -> list[dict[str, Json]]:
     """Object rows, each keeping what the read uses."""
     return [_kept(_object(row), OBJECT_ROW) for row in rows]
@@ -231,4 +244,5 @@ def snapshot_from_json(
         application_categories=dict(application_categories),
         edge_names=names_by_logical_id(edge.record for edge in edges.values()),
         address_group_names=names_by_logical_id(groups),
+        edge_families=families_by_name(edge.record for edge in edges.values()),
     )

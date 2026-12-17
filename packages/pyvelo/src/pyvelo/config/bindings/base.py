@@ -21,10 +21,12 @@ Names: the names of the edges, address groups, applications and categories that 
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Final, Literal, Self
 
 from pyvelo.config.snapshot import EdgeWire, Module, Snapshot
 from pyvelo.core.json import Json, is_dict
+from pyvelo.wire.families import ignored
 
 
 @dataclass(frozen=True)
@@ -41,6 +43,16 @@ type Source = Module | Operated
 OPERATED: Final[frozenset[Operated]] = frozenset({"record", "object"})
 
 
+def _refusal(family: str, reason: str, edges: list[str]) -> str:
+    plural = "s" if len(edges) > 1 else ""
+    return (
+        f"the enterprise has {len(edges)} {family} edge{plural}"
+        f" ({', '.join(map(repr, edges))}); pyvelo does not manage profiles where"
+        f" {family} edges exist, because it ignores a profile's {family} block:"
+        f" {reason}"
+    )
+
+
 @dataclass(frozen=True)
 class Names:
     """Names by logical ID or ID, for wire data that refers to other objects."""
@@ -51,6 +63,7 @@ class Names:
     categories: Mapping[int, str]
     application_categories: Mapping[int, int]
     hub_roles: Mapping[str, Mapping[str, Json]]
+    edge_families: Mapping[str, str]
 
     @classmethod
     def of(cls, snapshot: Snapshot) -> Self:
@@ -68,7 +81,18 @@ class Names:
                 and is_dict(data := row.get("data"))
                 and is_dict(roles := data.get("roles"))
             },
+            edge_families=snapshot.edge_families,
         )
+
+    @cached_property
+    def ignored_family_edges(self) -> str | None:
+        """Why no profile can be read: the enterprise has edges of an ignored family."""
+        by_family: dict[tuple[str, str], list[str]] = {}
+        for edge, family in sorted(self.edge_families.items()):
+            if (reason := ignored(family)) is not None:
+                by_family.setdefault((family, reason), []).append(edge)
+        found = [_refusal(f, r, edges) for (f, r), edges in sorted(by_family.items())]
+        return "; ".join(found) or None
 
 
 type EdgeGuard = Callable[[EdgeWire], Unrepresentable | None]

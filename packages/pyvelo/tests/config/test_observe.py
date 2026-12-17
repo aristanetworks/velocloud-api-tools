@@ -60,6 +60,8 @@ async def test_observe_reads_only_the_named_edges_stacks() -> None:
     assert found.profiles == {}
     assert found.address_groups == {}
     assert found.edges == {"ut1-spoke-1": expected.edges["ut1-spoke-1"]}
+    assert found.edge_families == expected.edge_families
+    assert len(found.edge_families) == 3
     assert vco.count(STACK) == 1
     assert vco.count("configuration/getConfiguration") == 0
 

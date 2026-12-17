@@ -190,6 +190,9 @@ def test_names_of_a_snapshot() -> None:
                 "edgeToEdgeBridge": False,
             }
         },
+        edge_families=dict.fromkeys(
+            ("ut1-hub-1", "ut1-spoke-1", "ut1-spoke-2"), "edge6X0"
+        ),
     )
 
 

@@ -7,9 +7,9 @@ from typing import Final, TypedDict
 
 from pyvelo.config.bindings.base import Binding, Names, Read, Unrepresentable
 from pyvelo.config.bindings.helpers import cidr, expect, typed
-from pyvelo.config.snapshot import EdgeWire, vco_name
+from pyvelo.config.snapshot import EdgeWire, edge_record_family, vco_name
 from pyvelo.core.json import Json, is_dict, is_list
-from pyvelo.wire.families import FAMILIES, family_of
+from pyvelo.wire.families import FAMILIES, ignored
 
 
 class _Licence(TypedDict):
@@ -37,11 +37,19 @@ class _Identity:
 
 def edge_family(wire: EdgeWire) -> Read[str]:
     """The edge's device family, or why its model number names none."""
-    model = str(wire.record.get("modelNumber"))
-    family = family_of(model)
+    family = edge_record_family(wire.record)
     if family not in FAMILIES:
+        model = str(wire.record.get("modelNumber"))
         return Unrepresentable(f"modelNumber {model!r} is no known family")
     return family
+
+
+def ignored_family(wire: EdgeWire) -> Unrepresentable | None:
+    """Why the edge cannot be read: pyvelo ignores its device family."""
+    family = edge_family(wire)
+    if isinstance(family, Unrepresentable) or (reason := ignored(family)) is None:
+        return None
+    return Unrepresentable(f"{family} is not supported: {reason}")
 
 
 def _identity(wire: EdgeWire) -> Read[_Identity]:
