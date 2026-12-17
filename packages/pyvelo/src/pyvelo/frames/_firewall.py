@@ -74,7 +74,7 @@ if TYPE_CHECKING:
     from pyvelo.core.base import IdentityLookup
     from pyvelo.core.filters import Filter, Sort
     from pyvelo.frames.frame import Frame
-    from pyvelo.frames.meta import AppliedFilter, Source
+    from pyvelo.frames.meta import AppliedFilter, FrameEntity, Source
 
 
 FILTERED_FIREWALL: Final = frozenset(
@@ -262,7 +262,11 @@ def _action_count(prefix: str, label: str, source: str, metric: str) -> Col:
 EDGE_SUMMARY_COLUMNS: Final[tuple[Col, ...]] = (
     Col(
         ColumnMeta(
-            name="name", role="label", agg="none", description="The edge's name."
+            name="name",
+            role="label",
+            agg="none",
+            refers_to="edge",
+            description="The edge's name.",
         ),
         pl.Utf8,
     ),
@@ -383,7 +387,7 @@ class RankedRead:
 
     request: RankedRequest
     columns: tuple[Col, ...]
-    entity: str
+    entity: FrameEntity
     grain: tuple[str, ...] = ("name", "edge_logical_id")
 
     async def read(
@@ -511,7 +515,7 @@ def enterprise_ranked(  # noqa: PLR0913 (one argument per VCO request field)
                 edge_logical_ids=edge_logical_ids or MISSING,
             )
             return RankedRead(
-                request, EDGE_SUMMARY_COLUMNS, "firewall_edge", ("edge_logical_id",)
+                request, EDGE_SUMMARY_COLUMNS, "edge", ("edge_logical_id",)
             )
 
 
@@ -596,7 +600,7 @@ async def edge_count_frame(
     return declared_frame(
         [row] if any(v is not None for v in row.values()) else [],
         EDGE_COUNT_COLUMNS,
-        entity="firewall_edge_count",
+        entity="enterprise",
         grain=[],
         **totals(enterprise_id, interval, sent_at, source),
     )

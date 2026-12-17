@@ -703,7 +703,7 @@ async def test_edge_summary_frame_flattens_each_action_count(
     meta = meta_of(full)
     assert (meta.kind, meta.entity, meta.grain) == (
         "totals",
-        "firewall_edge",
+        "edge",
         ["edge_logical_id"],
     )
     assert meta.filters is not None
@@ -743,7 +743,7 @@ async def test_edge_count_frame_is_one_row_of_counts(
     assert empty.rows == []
     assert_same_schema(full, empty)
     meta = meta_of(full)
-    assert (meta.kind, meta.entity, meta.grain) == ("totals", "firewall_edge_count", [])
+    assert (meta.kind, meta.entity, meta.grain) == ("totals", "enterprise", [])
     assert (meta.interval_start, meta.interval_end) == (INTERVAL.start, INTERVAL.end)
     assert meta.filters is None
     assert meta.source.method == "get_enterprise_firewall_metrics"

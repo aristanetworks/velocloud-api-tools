@@ -55,6 +55,7 @@ if TYPE_CHECKING:
     from pyvelo.frames.meta import (
         AppliedFilter,
         Direction,
+        FrameEntity,
         Severity,
         Source,
         Stage,
@@ -187,6 +188,11 @@ _VIEW_GRAIN: Final[Mapping[DegradationViewBy, tuple[str, ...]]] = {
 VIEW_KEY: Final[Mapping[DegradationViewBy, str]] = {
     DegradationViewBy.LINK: "link_internal_id",
     DegradationViewBy.EDGE: "edge_logical_id",
+    DegradationViewBy.ISP: "isp",
+}
+VIEW_ENTITY: Final[Mapping[DegradationViewBy, FrameEntity]] = {
+    DegradationViewBy.LINK: "link",
+    DegradationViewBy.EDGE: "edge",
     DegradationViewBy.ISP: "isp",
 }
 _VIEW_NAME: Final[Mapping[DegradationViewBy, str]] = {
@@ -509,7 +515,7 @@ def summary_frame(
         summary.rows,
         summary.columns,
         ctx,
-        entity=view.value,
+        entity=VIEW_ENTITY[view],
         grain=list(summary.grain),
         warnings=summary.warnings,
         others=summary.others,

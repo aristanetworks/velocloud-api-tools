@@ -18,7 +18,15 @@ from pyvelo.frames import (
     id_columns,
     source_params,
 )
-from pyvelo.frames.meta import ENTITY_KEYS, IRREGULAR, PRUNED, AppliedFilter
+from pyvelo.frames._firewall import NAME as FIREWALL_NAME
+from pyvelo.frames._inventory import SITE_ID
+from pyvelo.frames.meta import (
+    ENTITY_KEYS,
+    IRREGULAR,
+    PEER_KINDS,
+    PRUNED,
+    AppliedFilter,
+)
 
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 T1 = datetime(2026, 1, 2, tzinfo=UTC)
@@ -355,7 +363,9 @@ def test_identity_columns_have_spec_types_and_roles() -> None:
 
 
 def test_entity_keys_name_declared_identity_columns() -> None:
-    names = {c.name for c in [*IDS, *LABELS, id_columns.DEST_PORT]}
+    names = {
+        c.name for c in [*IDS, *LABELS, id_columns.DEST_PORT, SITE_ID, FIREWALL_NAME]
+    } | {"profile_id"}
     assert id_columns.DEST_PORT.dtype == pl.Int64
     assert id_columns.DEST_PORT.meta.role == "dimension"
     assert ENTITY_KEYS["path"] == (
@@ -402,3 +412,37 @@ def test_column_display_round_trips_through_json() -> None:
 def test_column_json_without_display_parses() -> None:
     column = ColumnMeta.model_validate_json('{"name": "edge_id", "role": "id"}')
     assert column.display is None
+
+
+def test_column_refers_to_round_trips_through_json() -> None:
+    column = ColumnMeta(name="site_id", role="id", refers_to="site")
+    dumped = column.model_dump(mode="json")
+    assert dumped["refers_to"] == "site"
+    assert ColumnMeta.model_validate_json(column.model_dump_json()) == column
+
+
+def test_column_without_refers_to_dumps_null_and_parses_without_it() -> None:
+    column = ColumnMeta.model_validate_json('{"name": "edge_id", "role": "id"}')
+    assert column.refers_to is None
+    assert column.model_dump(mode="json")["refers_to"] is None
+
+
+def test_column_refers_to_refuses_an_unknown_entity() -> None:
+    with pytest.raises(ValidationError):
+        ColumnMeta.model_validate(
+            {"name": "edge_id", "role": "id", "refers_to": "router"}
+        )
+
+
+def test_frame_entity_refuses_an_unknown_entity() -> None:
+    with pytest.raises(ValidationError):
+        _meta(entity="firewall log entry")
+
+
+def test_every_entity_has_keys_and_peer_kinds_are_entities() -> None:
+    assert ENTITY_KEYS["profile"] == ("enterprise_id", "profile_id")
+    assert ENTITY_KEYS["site"] == ("enterprise_id", "site_id")
+    assert ENTITY_KEYS["nsd"] == ("enterprise_id", "nsd_logical_id")
+    assert PEER_KINDS == {"peer": ("edge", "gateway")}
+    for kinds in PEER_KINDS.values():
+        assert set(kinds) <= ENTITY_KEYS.keys()

@@ -8,7 +8,12 @@ from typing import TYPE_CHECKING, Final, NamedTuple
 from pyvelo.client.enums.monitoring import DegradationViewBy
 from pyvelo.frames._buckets import INTERVAL_CUT, INTERVAL_WIDENED
 from pyvelo.frames._inventory import attr
-from pyvelo.frames._link_insights import COUNT_COLUMNS, VIEW_KEY, ZERO_UUID
+from pyvelo.frames._link_insights import (
+    COUNT_COLUMNS,
+    VIEW_ENTITY,
+    VIEW_KEY,
+    ZERO_UUID,
+)
 from pyvelo.frames.columns import UTC_TIMESTAMP, Col, declared_frame
 from pyvelo.frames.meta import ColumnMeta
 
@@ -196,7 +201,7 @@ def series_frame(  # noqa: PLR0913 (the ranking, the buckets and the request)
         rows,
         [BUCKET_START, BUCKET_END, *(_series_column(c) for c in ranking.columns)],
         kind="series",
-        entity=view.value,
+        entity=VIEW_ENTITY[view],
         grain=["ts", *ranking.grain],
         enterprise_id=ctx.enterprise_id,
         interval_start=grid.start,

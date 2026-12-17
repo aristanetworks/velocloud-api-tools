@@ -62,6 +62,15 @@ from pydantic_core import to_jsonable_python
 from pyvelo.client.paged import TruncationReason
 from pyvelo.client.schemas.search import ReplyForm
 from pyvelo.core.filters import Filter, SortKey
+from pyvelo.core.identity import (
+    ApplicationIdentity,
+    EdgeIdentity,
+    EnterpriseIdentity,
+    GatewayIdentity,
+    LinkIdentity,
+    ProfileIdentity,
+    SegmentIdentity,
+)
 
 FRAME_FORMAT: Final = "pyvelo.frame/1"
 
@@ -107,6 +116,15 @@ type FrameEntity = Literal[
     "dest_domain",
     "dest_port",
     "event",
+    "profile",
+    "site",
+    "nsd",
+    "firewall_idps",
+    "firewall_url_category",
+    "firewall_malicious_ip",
+    "firewall_url_reputation",
+    "firewall_log_entry",
+    "group",
 ]
 
 ENTITY_KEYS: Final[Mapping[FrameEntity, tuple[str, ...]]] = {
@@ -135,6 +153,29 @@ ENTITY_KEYS: Final[Mapping[FrameEntity, tuple[str, ...]]] = {
     "dest_domain": ("enterprise_id", "dest_domain"),
     "dest_port": ("enterprise_id", "dest_port"),
     "event": ("event_logical_id",),
+    "profile": ("enterprise_id", "profile_id"),
+    "site": ("enterprise_id", "site_id"),
+    "nsd": ("enterprise_id", "nsd_logical_id"),
+    "firewall_idps": ("name", "edge_logical_id"),
+    "firewall_url_category": ("name", "edge_logical_id"),
+    "firewall_malicious_ip": ("name", "edge_logical_id"),
+    "firewall_url_reputation": ("name", "edge_logical_id"),
+    "firewall_log_entry": (),
+    "group": (),
+}
+
+PEER_KINDS: Final[Mapping[FrameEntity, tuple[FrameEntity, ...]]] = {
+    "peer": ("edge", "gateway")
+}
+
+IDENTITY_ENTITY: Final[Mapping[type, FrameEntity]] = {
+    EdgeIdentity: "edge",
+    LinkIdentity: "link",
+    GatewayIdentity: "gateway",
+    ProfileIdentity: "profile",
+    SegmentIdentity: "segment",
+    EnterpriseIdentity: "enterprise",
+    ApplicationIdentity: "app",
 }
 
 _NO_SUM_UNITS: Final = frozenset(
@@ -190,6 +231,8 @@ class ColumnMeta(BaseModel, frozen=True, use_attribute_docstrings=True):
     """Which value of the metric this column holds."""
     defined_at: list[str] | None = None
     """Coarser grain the value belongs to; the frame repeats it on finer rows."""
+    refers_to: FrameEntity | None = None
+    """The entity an id or label column names; null when it names none."""
     description: str | None = None
     """One-line meaning of the column."""
     display: Display | None = None
@@ -285,7 +328,7 @@ class FrameMeta(BaseModel, frozen=True, use_attribute_docstrings=True):
     """Metadata format version."""
     kind: Kind
     """Series, totals, events, firewall_log or snapshot; see the module legend."""
-    entity: str
+    entity: FrameEntity
     """What one row describes, apart from time."""
     grain: list[str]
     """Columns that together are unique per row."""
