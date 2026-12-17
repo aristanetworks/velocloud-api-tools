@@ -1,0 +1,20 @@
+create Edge ut1-spoke-3
+  + interfaces.GE1 = {}
+  + interfaces.GE2 = {}
+  + interfaces.GE3 = {}
+  + interfaces.GE4 = {}
+  + interfaces.GE5 = {}
+  + interfaces.GE6 = {}
+  + interfaces.LAG1 = {}
+  + interfaces.LAG2 = {}
+  + interfaces.SFP1 = {}
+  + interfaces.SFP2 = {}
+  + kind = "Edge"
+  + licence = "lab-licence"
+  + model = "edge6X0"
+  + name = "ut1-spoke-3"
+  + profile = "ut1-spoke"
+  + version = 1
+  + vlans.corp.address = "10.3.10.1/24"
+  + vlans.guest.address = "10.3.20.1/24"
+  + vlans.lab.address = "10.3.40.1/24"

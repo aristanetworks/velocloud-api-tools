@@ -1,0 +1,7 @@
+kind: Target
+name: lab
+vco: vco.example.net
+enterprise: example
+licence: lab-licence
+retire:
+  edges: [ut1-spoke-3]

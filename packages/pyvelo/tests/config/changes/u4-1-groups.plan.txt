@@ -1,0 +1,12 @@
+update AddressGroup ut1-dc-servers
+  + prefixes["10.20.0.0/16"] = true
+create AddressGroup ut1-guest-blocked
+  + kind = "AddressGroup"
+  + name = "ut1-guest-blocked"
+  + prefixes["203.0.113.0/24"] = true
+  + version = 1
+update Profile ut1-spoke
+  + segments["Global Segment"].business_policy = ["critical-voice","critical-app","guest-blocked-low"]
+  + segments["Global Segment"].business_policy.guest-blocked-low = {"action":{"backhaul_hubs":[],"priority":"low","routes":{"edges":"auto","internet":"multi-path","nsds":"auto"},"scope":"any","service_class":"transactional","steering":{"jitter_ms":null,"loss_pct":null,"mode":"auto","port":null,"transport_group":null}},"match":{"application":null,"category":null,"destination":{"address_group":"ut1-guest-blocked"},"ip_version":"both"},"name":"guest-blocked-low"}
+  + segments["Global Segment"].firewall = ["block-y","block-x","block-guest-blocked"]
+  + segments["Global Segment"].firewall.block-guest-blocked = {"action":"deny","match":{"destination":{"address_group":"ut1-guest-blocked"}},"name":"block-guest-blocked"}
