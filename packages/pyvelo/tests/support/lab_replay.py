@@ -308,6 +308,7 @@ def lab_edge_module(which: str) -> Row:
 def exchange_differences(
     ids: Ids, lab: tuple[Exchange, ...], fake: list[Exchange], label: str
 ) -> list[str]:
+    lab = tuple(e for e in lab if e.method not in UNRECORDED)
     fake = [e for e in fake if e.method not in UNRECORDED]
     methods = [e.method for e in lab], [e.method for e in fake]
     found = [] if methods[0] == methods[1] else [f"{label}: methods {methods}"]

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, Final, cast, final
 import httpx2
 from fake_vco_behaviours import assign, install
 from fake_vco_groups import DELETE_GROUP, group_delete_refusal
+from fake_vco_hubs import install as install_hubs
 from fake_vco_renames import RENAME_HANDLERS
 from fake_vco_renames import install as install_renames
 from fake_vco_seed import seed
@@ -65,6 +66,7 @@ class FakeVco:
         seed(self.store, stage, root)
         install(self)
         install_renames(self)
+        install_hubs(self)
 
     def count(self, method: str) -> int:
         return Counter(m for m, _ in self.calls)[method]

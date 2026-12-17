@@ -8,6 +8,7 @@ import pytest
 from fake_vco import MOVE, UPDATE, FakeVco, held, rpc
 from fake_vco_behaviours import GROUP_REF, NotModelled
 from fake_vco_groups import DELETE_GROUP
+from fake_vco_hubs import DELETE_PROFILE
 from fake_vco_renames import RENAME_EDGE, RENAME_PROFILE, UPDATE_GROUP
 from lab_replay import lab_edge_module
 from lab_stages import FIXTURES, WRITE_CHECKS, stage_json
@@ -543,3 +544,19 @@ def test_the_fake_refuses_deleting_a_referenced_group_as_the_vco_does() -> None:
     answer = rpc(fake, DELETE_GROUP, {"id": group["id"], "enterpriseId": 1})
     assert answer["result"] == {"rows": 1}
     assert group["id"] not in fake.store.objects
+
+
+def test_deleting_a_profile_that_lists_a_hub_drops_its_listing_service() -> None:
+    fake = FakeVco("08-hub-designated")
+    (spoke,) = (
+        c for c in fake.store.configurations.values() if c["name"] == "ut1-spoke"
+    )
+    listings = [
+        o
+        for o in fake.store.objects.values()
+        if o["type"] == "edgeHub" and f"_{spoke['id']}_" in o["name"]
+    ]
+    assert listings
+    answer = rpc(fake, DELETE_PROFILE, {"id": spoke["id"], "enterpriseId": 1})
+    assert "result" in answer
+    assert all(o["id"] not in fake.store.objects for o in listings)

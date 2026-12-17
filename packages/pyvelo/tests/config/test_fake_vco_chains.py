@@ -8,6 +8,7 @@ import pytest
 import yaml
 from fake_vco import ENABLE_BACKHAUL, UNFILLED_RELEASE, FakeVco, rpc
 from lab_replay import Exchange, Ids, LabRun, chain, exchange_differences
+from lab_vco import RELEASE
 from pyvelo.client import VcoClient
 from pyvelo.config.run import apply
 from pyvelo.config.state_folder import FolderStore
@@ -15,7 +16,8 @@ from pyvelo.testing import make_transport
 from schedule_helpers import HUB_AND_SPOKES, load, write
 
 DISABLE_BACKHAUL: Final = "edge/disableEdgeForBackHaul"
-CHAINS: Final = ("s3e-chain", "s3e-two-hubs")
+CHAINS: Final = ("s3e-chain", "s3e-two-hubs", "change-chain")
+RECORDED_BEFORE_COMPLETION: Final = frozenset({"s3e-chain", "s3e-two-hubs"})
 
 
 def by_hand(fake: FakeVco, history: list[Exchange]) -> Exchange:
@@ -39,7 +41,8 @@ def files_of(run: LabRun, root: Path, dropped: Iterable[str]) -> Path:
 
 
 async def replayed(name: str, tmp_path: Path) -> list[str]:
-    fake, seen = FakeVco(release=UNFILLED_RELEASE), list[Exchange]()
+    release = UNFILLED_RELEASE if name in RECORDED_BEFORE_COMPLETION else RELEASE
+    fake, seen = FakeVco(release=release), list[Exchange]()
     history = list[Exchange]()
 
     def handler(request: httpx2.Request) -> httpx2.Response:
