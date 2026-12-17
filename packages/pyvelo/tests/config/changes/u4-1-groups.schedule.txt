@@ -1,0 +1,5 @@
+build
+  1. update AddressGroup ut1-dc-servers
+  2. create AddressGroup ut1-guest-blocked
+  3. write Profile ut1-spoke QOS
+  4. write Profile ut1-spoke firewall

@@ -1,0 +1,77 @@
+kind: Profile
+name: ut1-spoke
+segments:
+  Global Segment:
+    vpn:
+      hubs: [ut1-hub-1]
+      backhaul: [ut1-hub-1]
+      conditional_backhaul: true
+    cloud_security:
+      service: zscaler-arista-demo
+      deployment: automated
+    firewall:
+      - name: block-y
+        match:
+          destination: 198.51.100.0/24
+        action: deny
+      - name: block-x
+        match:
+          destination: {address_group: ut1-dc}
+        action: deny
+      - name: block-guest-blocked
+        match:
+          destination: {address_group: ut1-guest-blocked}
+        action: deny
+    business_policy:
+      - name: critical-voice
+        match:
+          application: Skype
+        action:
+          priority: high
+          routes: {edges: auto, nsds: auto}
+      - name: critical-app
+        match:
+          application: Salesforce
+        action:
+          priority: high
+          routes: {edges: auto, nsds: auto}
+      - name: guest-blocked-low
+        match:
+          destination: {address_group: ut1-guest-blocked}
+        action:
+          priority: low
+          routes: {edges: auto, nsds: auto}
+vlans:
+  corp:
+    vlan_id: 10
+    segment: Global Segment
+    addressing: {mode: per_edge}
+    dhcp: {mode: server, lease: 24h}
+  guest:
+    vlan_id: 20
+    segment: Global Segment
+    addressing: {mode: per_edge}
+    dhcp: {mode: server, lease: 4h}
+  lab:
+    vlan_id: 40
+    segment: Global Segment
+    addressing: {mode: per_edge}
+    dhcp: {mode: server, lease: 24h}
+  voice:
+    vlan_id: 30
+    segment: Global Segment
+    addressing: {mode: shared, address: 172.16.30.1/24}
+    dhcp: {mode: server, lease: 24h}
+models:
+  edge6X0:
+    interfaces:
+      GE1: {mode: access, vlan: corp}
+      GE2: {mode: trunk, vlans: [corp, guest, voice, lab], untagged: drop}
+      GE3: {mode: routed, role: wan, addressing: dhcp}
+      GE4: {mode: routed, role: wan, addressing: dhcp}
+      GE5: {mode: routed, role: wan, addressing: dhcp}
+      GE6: {mode: routed, role: wan, addressing: dhcp}
+      LAG1: {mode: routed, role: wan, addressing: dhcp}
+      LAG2: {mode: routed, role: wan, addressing: dhcp}
+      SFP1: {mode: routed, role: wan, addressing: dhcp}
+      SFP2: {mode: routed, role: wan, addressing: dhcp}
