@@ -24,7 +24,12 @@ from pyvelo.frames.frame import Frame
 from pyvelo.frames.reader import FrameReader
 
 from ._replay import Replay, recording, recording_document
-from ._type_support import MockPaginatedClient, MockVcoClientFactory
+from ._type_support import (
+    CALLER_TAG,
+    CallerTagObserver,
+    MockPaginatedClient,
+    MockVcoClientFactory,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -320,6 +325,32 @@ async def test_events_frame_from_pages(mock_vco_client: MockVcoClientFactory) ->
     assert df["edge_name"].to_list() == [e["edgeName"] or None for e in raw]
     assert None in expected_edges
     assert df["segment_name"].null_count() == len(raw)
+
+
+async def test_every_page_is_observed_in_the_callers_context(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    observer = CallerTagObserver()
+    replay = Replay({METHOD: PAGES}, folder=FOLDER)
+    reply = _with_last_page(replay)
+
+    def observed_before_next_page(request: httpx2.Request) -> httpx2.Response:
+        assert len(observer.seen) == len(replay.requests)
+        return reply(request)
+
+    client = await mock_vco_client(observed_before_next_page, request_observer=observer)
+    token = CALLER_TAG.set("events-read")
+    try:
+        _ = await FrameReader(client, enterprise_id=1).collect_events(_window())
+    finally:
+        CALLER_TAG.reset(token)
+    assert len(observer.seen) == len(replay.requests) == 3
+    assert [seen.caller_tag for seen in observer.seen] == ["events-read"] * 3
+    assert [seen.observation.has_cursor for seen in observer.seen] == [
+        False,
+        True,
+        True,
+    ]
 
 
 async def test_events_truncation_is_a_warning(

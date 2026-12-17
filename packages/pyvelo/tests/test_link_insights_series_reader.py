@@ -22,7 +22,7 @@ from pyvelo.frames.meta import FrameMeta
 from pyvelo.frames.reader import FrameReader
 
 from ._display import check_golden
-from ._type_support import MockVcoClientFactory
+from ._type_support import CALLER_TAG, CallerTagObserver, MockVcoClientFactory
 
 T0 = datetime(2026, 11, 1, tzinfo=UTC)
 DAY = timedelta(days=1)
@@ -193,6 +193,26 @@ async def test_ranking_then_filtered_bucket_calls(
     assert (meta.interval_start, meta.interval_end) == (T0, T0 + 3 * DAY)
     assert len(frame.rows) == 6
     assert [b["method"] for b in vco.requests].count(EDGES) == 2
+
+
+async def test_every_bucket_call_is_observed_in_the_callers_context(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    vco = _Vco(_items(DegradationViewBy.EDGE, None))
+    observer = CallerTagObserver()
+    client = await mock_vco_client(vco.handler, request_observer=observer)
+    token = CALLER_TAG.set("series-read")
+    try:
+        _ = await FrameReader(client, enterprise_id=1).get_link_degradation_series(
+            _days(3), DegradationViewBy.EDGE, bucket=DAY
+        )
+    finally:
+        CALLER_TAG.reset(token)
+    assert len(vco.summaries()) == 4
+    assert len(observer.seen) == len(vco.requests)
+    assert [seen.caller_tag for seen in observer.seen] == ["series-read"] * len(
+        vco.requests
+    )
 
 
 @pytest.mark.parametrize(
