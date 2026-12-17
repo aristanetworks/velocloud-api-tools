@@ -16,7 +16,7 @@ from pyvelo.config.operations.delete import (
 )
 from pyvelo.config.snapshot import Snapshot, vco_id
 
-_IN_USE: Final = "is in use"
+_IN_USE_CODE: Final = -32603
 
 
 async def send_delete(
@@ -37,13 +37,16 @@ async def send_delete(
                 )
             )
         case DeleteAddressGroup():
-            request = DeleteObjectGroup(
-                id_=vco_id(group_row(snapshot, op.resource)), enterprise_id=enterprise
-            )
+            group = vco_id(group_row(snapshot, op.resource))
             try:
-                _ = await client.delete_object_group(request)
+                _ = await client.delete_object_group(
+                    DeleteObjectGroup(id_=group, enterprise_id=enterprise)
+                )
             except VcoOperationError as error:
-                if _IN_USE not in error.error:
+                if (error.code, error.error) != (
+                    _IN_USE_CODE,
+                    f"Object with id:{group} is in use",
+                ):
                     raise
                 raise OperationError(
                     f"address group {op.resource.name} is still used by a rule"

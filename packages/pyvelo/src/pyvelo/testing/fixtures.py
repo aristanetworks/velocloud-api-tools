@@ -24,6 +24,7 @@ from pyvelo.resolvers.base import ResolverContext
 from pyvelo.resolvers.hub import HubResolver
 from pyvelo.resolvers.network_service import NetworkServiceResolver
 from pyvelo.resolvers.segment import SegmentResolver
+from pyvelo.testing.answers import RpcError
 
 
 def make_jsonrpc_response(
@@ -38,6 +39,13 @@ def make_jsonrpc_response(
     else:
         resp["result"] = result
     return resp
+
+
+def make_error_response(error: RpcError) -> dict[str, Any]:
+    """Build the JSON-RPC 2.0 error response for *error*."""
+    return make_jsonrpc_response(
+        error={"code": error.code, "message": error.message, "data": error.data}
+    )
 
 
 def make_transport(

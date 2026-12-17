@@ -6,7 +6,7 @@ from typing import Any, Final, Protocol, cast
 
 from lab_stages import FIXTURES, entries, stage_json
 from pyvelo.config.bindings.helpers import as_object, rows_at
-from pyvelo.core.json import Json, is_dict
+from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.testing import ModuleStore
 from pyvelo.testing.answers import ERRORS, RpcError
 from pyvelo.wire.families import block_key
@@ -27,6 +27,7 @@ PROFILE_KEPT: Final = ("configurationType", "schemaVersion")
 NSD_ROUTES: Final = ("nsd", "nsdV6")
 GROUP_REF: Final = "objectGroup:addressGroup"
 RULE_MODULES: Final = frozenset({"firewall", QOS})
+RULE_GROUP_KEY: Final = "dAddressGroup"
 
 
 class Fake(Protocol):
@@ -173,12 +174,15 @@ def _on_profile_write(store: ModuleStore, new: Row, old: Row | None) -> None:
             _with_nsd_routes(data)
 
 
-def _strings(value: object) -> set[str]:
-    if isinstance(value, dict):
-        return {s for v in cast("Row", value).values() for s in _strings(v)}
-    if isinstance(value, list):
-        return {s for v in cast("list[object]", value) for s in _strings(v)}
-    return {value} if isinstance(value, str) else set()
+def group_ids_used(value: Json) -> set[str]:
+    if is_dict(value):
+        named = {
+            v for k, v in value.items() if k == RULE_GROUP_KEY and isinstance(v, str)
+        }
+        return named.union(*map(group_ids_used, value.values()))
+    if is_list(value):
+        return set().union(*map(group_ids_used, value))
+    return set()
 
 
 def _on_rule_write(new: Row, old: Row | None) -> None:
@@ -191,7 +195,7 @@ def _on_rule_write(new: Row, old: Row | None) -> None:
     ):
         return
     held = refs[GROUP_REF]
-    used = _strings(new.get("data"))
+    used = group_ids_used(new.get("data"))
     rows = cast("list[Row]", held if isinstance(held, list) else [held])
     kept = [row for row in rows if row.get("logicalId") in used]
     if kept:

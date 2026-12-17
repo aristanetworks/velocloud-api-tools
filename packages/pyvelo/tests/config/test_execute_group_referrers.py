@@ -1,40 +1,65 @@
+import copy
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 from change_sets import CHANGES
 from execute_helpers import converged, run, store_text
-from fake_vco import FakeVco
+from fake_vco import UPDATE, FakeVco, rpc
+from fake_vco_behaviours import GROUP_REF
+from fake_vco_groups import DELETE_GROUP
 from schedule_helpers import HUB_AND_SPOKES, load
 
 GROUP: Final = "ut1-guest-blocked"
-DELETE_GROUP: Final = "enterprise/deleteObjectGroup"
 FOREIGN_PROFILE: Final = 900001
 FOREIGN_MODULE: Final = 900002
+
+type Row = dict[str, Any]
+
+
+def only_rules_on(data: Row, group: str) -> Row:
+    kept = copy.deepcopy(data)
+    for segment in kept["segments"]:
+        segment["outbound"] = [
+            rule
+            for rule in segment["outbound"]
+            if (rule.get("match") or {}).get("dAddressGroup") == group
+        ]
+    return kept
 
 
 def add_foreign_rule(fake: FakeVco) -> None:
     (group,) = (o for o in fake.store.objects.values() if o["name"] == GROUP)
-    fake.store.add_configuration(
-        {
-            "id": FOREIGN_PROFILE,
-            "name": "foreign-profile",
-            "modules": [
-                {
-                    "id": FOREIGN_MODULE,
-                    "name": "firewall",
-                    "data": {
-                        "segments": [
-                            {
-                                "outbound": [
-                                    {"match": {"dAddressGroup": group["logicalId"]}}
-                                ]
-                            }
-                        ]
-                    },
-                }
-            ],
-        }
+    (spoke,) = (
+        c for c in fake.store.configurations.values() if c["name"] == "ut1-spoke"
     )
+    shape = copy.deepcopy(fake.store.module_row(spoke["id"], "firewall"))
+    held = shape["refs"][GROUP_REF]
+    shape.update(
+        id=FOREIGN_MODULE,
+        configurationId=FOREIGN_PROFILE,
+        data=only_rules_on(shape["data"], group["logicalId"]),
+        refs={
+            GROUP_REF: [
+                r
+                for r in (held if isinstance(held, list) else [held])
+                if r["logicalId"] == group["logicalId"]
+            ]
+        },
+    )
+    assert any(s["outbound"] for s in shape["data"]["segments"])
+    fake.store.add_configuration(
+        {"id": FOREIGN_PROFILE, "name": "foreign-profile", "modules": [shape]}
+    )
+
+
+def remove_foreign_rule(fake: FakeVco) -> None:
+    row = fake.store.rows[FOREIGN_MODULE]
+    data = copy.deepcopy(row["data"])
+    for segment in data["segments"]:
+        segment["outbound"] = []
+    update = {"data": data, "refs": {}}
+    params = {"id": FOREIGN_MODULE, "_update": update, "returnData": True}
+    assert "result" in rpc(fake, UPDATE, params)
 
 
 async def test_deleting_a_group_a_foreign_rule_uses_stops_with_the_reason(
@@ -61,7 +86,7 @@ async def test_deleting_a_group_a_foreign_rule_uses_stops_with_the_reason(
     assert "guest-blocked" not in spoke
     assert fake.count(DELETE_GROUP) == 2
 
-    fake.store.rows[FOREIGN_MODULE]["data"] = {"segments": [{"outbound": []}]}
+    remove_foreign_rule(fake)
     resumed = await run(fake, after, tmp_path)
     assert resumed.ok
     assert fake.count(DELETE_GROUP) == 3

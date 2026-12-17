@@ -18,7 +18,12 @@ from pyvelo.config.load import Documents
 from pyvelo.config.observe import observe
 from pyvelo.config.snapshot import Snapshot
 from pyvelo.core.json import Json, copy_json
-from pyvelo.testing import ModuleStore, make_jsonrpc_response, make_transport
+from pyvelo.testing import (
+    ModuleStore,
+    make_error_response,
+    make_jsonrpc_response,
+    make_transport,
+)
 from pyvelo.testing.answers import READS
 from pyvelo.wire.families import family_of
 
@@ -109,8 +114,7 @@ class FakeVco:
         )
         if refusal is None:
             return None
-        error = {"code": refusal.code, "message": refusal.message, "data": refusal.data}
-        return httpx2.Response(200, json=make_jsonrpc_response(error=error))
+        return httpx2.Response(200, json=make_error_response(refusal))
 
     def _serve(
         self, request: httpx2.Request, method: str, params: dict[str, Json]
