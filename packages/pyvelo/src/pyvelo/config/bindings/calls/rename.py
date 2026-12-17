@@ -1,4 +1,4 @@
-"""The calls that rename a resource, each found under the name the VCO shows now."""
+"""The calls that rename a resource, each sent to the object with its recorded ID."""
 
 from collections.abc import Mapping
 from typing import assert_never
@@ -10,12 +10,8 @@ from pyvelo.client.schemas.configuration import (
 )
 from pyvelo.client.schemas.edge import EdgeAttributesUpdate, UpdateEdgeAttributes
 from pyvelo.client.schemas.enterprise import UpdateObjectGroup
-from pyvelo.config.bindings.calls.ids import (
-    OperationError,
-    group_entries,
-    group_row,
-    id_of,
-)
+from pyvelo.config.bindings.calls.ids import OperationError, group_entries
+from pyvelo.config.identity import Wire, wire_by_id
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.operations.rename import (
     Rename,
@@ -23,18 +19,23 @@ from pyvelo.config.operations.rename import (
     RenameEdge,
     RenameProfile,
 )
-from pyvelo.config.snapshot import Snapshot, vco_id
+from pyvelo.config.snapshot import Snapshot
 
 
 def _recorded(
-    op: Rename, shown: ResourceKey, number: int, ids: Mapping[ResourceKey, int | None]
-) -> int:
-    if number not in {ids.get(op.resource), ids.get(shown)}:
+    op: Rename, snapshot: Snapshot, ids: Mapping[ResourceKey, int | None]
+) -> tuple[int, Wire]:
+    """The ID recorded for *op*'s resource, under its new or old key, and its wire."""
+    kind = op.resource.kind
+    number = ids.get(op.resource)
+    if number is None:
+        number = ids.get(ResourceKey(kind, op.old))
+    wire = None if number is None else wire_by_id(kind, snapshot, number)
+    if number is None or wire is None:
         raise OperationError(
-            f"{shown.label} reads with ID {number}, which is not the ID recorded"
-            f" for {op.resource.name}; not renamed"
+            f"no {kind} with the ID recorded for {op.old!r} is read; not renamed"
         )
-    return number
+    return number, wire
 
 
 async def send_rename(
@@ -44,14 +45,14 @@ async def send_rename(
     enterprise: int,
     ids: Mapping[ResourceKey, int | None],
 ) -> None:
-    """Make *op*'s call to the object under its old name, if it has the recorded ID."""
-    shown = ResourceKey(op.resource.kind, op.old)
+    """Make *op*'s call to the object with the recorded ID."""
+    number, wire = _recorded(op, snapshot, ids)
     name = op.resource.name
     match op:
         case RenameProfile():
             _ = await client.update_configuration(
                 UpdateConfiguration(
-                    id_=_recorded(op, shown, id_of(snapshot, shown), ids),
+                    id_=number,
                     enterprise_id=enterprise,
                     update=ConfigurationUpdate(name=name),
                 )
@@ -59,19 +60,20 @@ async def send_rename(
         case RenameEdge():
             _ = await client.update_edge_attributes(
                 UpdateEdgeAttributes(
-                    id_=_recorded(op, shown, id_of(snapshot, shown), ids),
+                    id_=number,
                     enterprise_id=enterprise,
                     update=EdgeAttributesUpdate(name=name),
                 )
             )
         case RenameAddressGroup():
-            row = group_row(snapshot, shown)
+            if not isinstance(wire, dict):
+                raise OperationError(f"{op.resource.label} is not an address group")
             _ = await client.update_object_group(
                 UpdateObjectGroup(
-                    id_=_recorded(op, shown, vco_id(row), ids),
+                    id_=number,
                     enterprise_id=enterprise,
                     name=name,
-                    data=group_entries(row),
+                    data=group_entries(wire),
                 )
             )
         case _:

@@ -59,6 +59,11 @@ def _located_problem(
             f" {found.recorded}, but the VCO object with its name has ID"
             f" {found.found}; restore the object before renaming it"
         )
+    if isinstance(found, Renamed) and found.new != new.name:
+        return (
+            f"{old.label}: renamed to {found.new!r} in the VCO and to {new.name!r}"
+            " in the files; adopt or roll back first"
+        )
     if at_new is not None and found != Renamed(old.name, new.name):
         return f"{new.label} already exists in the VCO under another ID"
     return None

@@ -60,11 +60,19 @@ def wire_of(snapshot: Snapshot, key: ResourceKey) -> Wire:
     return wires_of(key.kind, snapshot)[key.name]
 
 
+def record_of(wire: Wire) -> Mapping[str, Json]:
+    """The record of a profile or edge, or an address group's object row."""
+    return wire if isinstance(wire, dict) else wire.record
+
+
+def wire_by_id(kind: Kind, snapshot: Snapshot, number: int) -> Wire | None:
+    """The wire *snapshot* holds of *kind* with VCO ID *number*, or None."""
+    wires = wires_of(kind, snapshot).values()
+    return next((w for w in wires if vco_id(record_of(w)) == number), None)
+
+
 def _rows(kind: Kind, snapshot: Snapshot) -> Mapping[str, Mapping[str, Json]]:
-    return {
-        name: wire if isinstance(wire, dict) else wire.record
-        for name, wire in wires_of(kind, snapshot).items()
-    }
+    return {name: record_of(wire) for name, wire in wires_of(kind, snapshot).items()}
 
 
 def ids_by_name(kind: Kind, snapshot: Snapshot) -> dict[str, int]:
@@ -75,19 +83,6 @@ def ids_by_name(kind: Kind, snapshot: Snapshot) -> dict[str, int]:
 def names_shown(kind: Kind, snapshot: Snapshot) -> frozenset[str]:
     """The names the VCO shows for *kind*'s objects, without names followed by ID."""
     return frozenset(vco_name(row) for row in _rows(kind, snapshot).values())
-
-
-def on_id_lines(
-    snapshot: Snapshot, ids: Mapping[ResourceKey, int]
-) -> frozenset[ResourceKey]:
-    """Each object in *snapshot*, under every name it has, whose ID is on an ID line."""
-    lines = {(key.kind, number) for key, number in ids.items()}
-    return frozenset(
-        ResourceKey(kind, name)
-        for kind in RESOURCES
-        for name, number in ids_by_name(kind, snapshot).items()
-        if (kind, number) in lines
-    )
 
 
 def _locate(
@@ -116,39 +111,82 @@ def locate(
     """Where *key*'s object is in *snapshot*; None if not recorded and not found.
 
     A recorded resource is found by its ID; an object under its name with another
-    ID is a replacement, whether or not the recorded object is elsewhere.
+    ID is a replacement, whether or not the recorded object is elsewhere. Objects
+    are located in the snapshot as read, not as followed.
     """
-    return _locate(key, _rows(key.kind, snapshot), ids)
+    return _locate(key, _rows(key.kind, snapshot.as_read), ids)
 
 
 def locate_all(
     keys: Iterable[ResourceKey], snapshot: Snapshot, ids: Mapping[ResourceKey, int]
 ) -> dict[ResourceKey, Located]:
     """Where each of *keys*' objects is in *snapshot*, as `locate` finds it."""
-    rows = {kind: _rows(kind, snapshot) for kind in RESOURCES}
+    rows = {kind: _rows(kind, snapshot.as_read) for kind in RESOURCES}
     return {key: _locate(key, rows[key.kind], ids) for key in keys}
 
 
-def _aliased[W](
-    wires: Mapping[str, W],
-    kind: Kind,
-    snapshot: Snapshot,
-    ids: Mapping[ResourceKey, int],
-) -> Mapping[str, W]:
-    rows = _rows(kind, snapshot)
-    aliases = {
-        key.name: wires[found.new]
-        for key in ids
-        if key.kind == kind and isinstance(found := _locate(key, rows, ids), Renamed)
+def _recorded_names(
+    kind: Kind, read: Snapshot, ids: Mapping[ResourceKey, int]
+) -> dict[int, str]:
+    """The recorded name of each object of *kind* renamed in the VCO, by its ID."""
+    rows = _rows(kind, read)
+    return {
+        number: key.name
+        for key, number in ids.items()
+        if key.kind == kind and isinstance(_locate(key, rows, ids), Renamed)
     }
-    return {**wires, **aliases} if aliases else wires
+
+
+def _filed[W: Wire](
+    wires: Mapping[str, W], recorded: Mapping[int, str]
+) -> dict[str, W]:
+    return {recorded.get(vco_id(record_of(w)), name): w for name, w in wires.items()}
+
+
+def _named_by_logical_id(
+    names: Mapping[str, str], wires: Iterable[Wire], recorded: Mapping[int, str]
+) -> dict[str, str]:
+    moved = {
+        str(row["logicalId"]): recorded[number]
+        for row in map(record_of, wires)
+        if (number := vco_id(row)) in recorded
+    }
+    return {**names, **moved}
+
+
+def _on_recorded_profile(edge: EdgeWire, recorded: Mapping[int, str]) -> EdgeWire:
+    profile = edge.profile
+    name = None if profile is None else recorded.get(vco_id(profile.record))
+    if profile is None or name is None:
+        return edge
+    return replace(
+        edge, profile=replace(profile, record=profile.record | {"name": name})
+    )
 
 
 def followed(snapshot: Snapshot, ids: Mapping[ResourceKey, int]) -> Snapshot:
-    """*snapshot* plus each renamed object under the name its ID line records."""
+    """*snapshot*'s read with each renamed object under its recorded name alone.
+
+    References to it (names by logical ID, an edge's profile) give the recorded
+    name too; only the object's own record keeps the name the VCO shows.
+    """
+    read = snapshot.as_read
+    profiles = _recorded_names("Profile", read, ids)
+    edges = _recorded_names("Edge", read, ids)
+    groups = _recorded_names("AddressGroup", read, ids)
+    if not (profiles or edges or groups):
+        return read
     return replace(
-        snapshot,
-        profiles=_aliased(snapshot.profiles, "Profile", snapshot, ids),
-        edges=_aliased(snapshot.edges, "Edge", snapshot, ids),
-        address_groups=_aliased(snapshot.address_groups, "AddressGroup", snapshot, ids),
+        read,
+        profiles=_filed(read.profiles, profiles),
+        edges={
+            name: _on_recorded_profile(edge, profiles)
+            for name, edge in _filed(read.edges, edges).items()
+        },
+        address_groups=_filed(read.address_groups, groups),
+        edge_names=_named_by_logical_id(read.edge_names, read.edges.values(), edges),
+        address_group_names=_named_by_logical_id(
+            read.address_group_names, read.address_groups.values(), groups
+        ),
+        raw=read,
     )

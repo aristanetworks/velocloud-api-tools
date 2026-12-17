@@ -73,6 +73,13 @@ class Snapshot:
     """The enterprise the snapshot was read from, when read from a VCO."""
     release: str | None = None
     """The VCO's release, such as ``7.0.1.2``, when read from a VCO."""
+    raw: "Snapshot | None" = None
+    """The read itself, when this snapshot follows renames made in the VCO."""
+
+    @property
+    def as_read(self) -> "Snapshot":
+        """The snapshot as the VCO showed it, before any rename was followed."""
+        return self if self.raw is None else self.raw
 
 
 NOTHING_READ: Final = Snapshot({}, {}, {}, (), {}, {}, {}, {}, {})

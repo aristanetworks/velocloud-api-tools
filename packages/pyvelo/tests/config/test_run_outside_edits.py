@@ -6,6 +6,8 @@ from typing import Final
 from execute_helpers import (
     converged,
     fail_read_after,
+    group_row,
+    rename_group,
     run,
     store_text,
     u1_applied,
@@ -15,7 +17,6 @@ from fake_vco import CLONE, FakeVco
 from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.schemas.enterprise import (
     DeleteObjectGroup,
-    GetObjectGroups,
     InsertObjectGroup,
     UpdateObjectGroup,
 )
@@ -26,7 +27,6 @@ from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.plan import Plan, render_plan
 from pyvelo.config.run_report import render_report
 from pyvelo.config.state_folder import FolderStore
-from pyvelo.core.json import Json
 from schedule_documents import (
     DOCS,
     GROUP_ONLY,
@@ -38,21 +38,6 @@ from schedule_helpers import GROUP, HUB, SPOKE
 
 INSERT: Final = "enterprise/insertObjectGroup"
 UPDATE: Final = "enterprise/updateObjectGroup"
-
-
-async def group_row(fake: FakeVco, name: str) -> tuple[int, list[dict[str, Json]]]:
-    rows = await fake.client().get_object_group_rows(
-        GetObjectGroups(enterprise_id=1, type_=ObjectGroupType.ADDRESS_GROUP)
-    )
-    row = next(row for row in rows if row["name"] == name)
-    return row["id"], row["data"]
-
-
-async def rename_group(fake: FakeVco, new: str) -> None:
-    number, data = await group_row(fake, GROUP.name)
-    _ = await fake.client().update_object_group(
-        UpdateObjectGroup(id_=number, name=new, data=data, enterprise_id=1)
-    )
 
 
 async def applied_group(fake: FakeVco, root: Path) -> int:
@@ -338,19 +323,18 @@ async def test_a_retired_profile_renamed_outside_is_deleted(tmp_path: Path) -> N
     assert await converged(fake, docs, state)
 
 
-async def test_retiring_the_edges_of_a_profile_renamed_outside_is_refused(
+async def test_retiring_a_profile_renamed_outside_with_its_edges_deletes_them(
     tmp_path: Path,
 ) -> None:
     fake, state = await u1_applied(tmp_path)
     made = FolderStore(state, "lab").load().ids[SPOKE]
     fake.store.configurations[made]["name"] = "spoke-elsewhere"
-    sent = writes(fake)
-    report = await run(fake, retiring(DOCS, SPOKE, *SPOKE_EDGES), state)
-    assert report.refused is not None
-    assert "Edge ut1-spoke-1 profile: last applied, files and VCO all differ" in (
-        report.refused
-    )
-    assert writes(fake) == sent
+    docs = retiring(DOCS, SPOKE, *SPOKE_EDGES)
+    report = await run(fake, docs, state)
+    assert report.ok
+    assert made not in fake.store.configurations
+    assert not {SPOKE, *SPOKE_EDGES} & FolderStore(state, "lab").load().ids.keys()
+    assert await converged(fake, docs, state)
 
 
 async def test_a_retired_edge_renamed_and_moved_outside_is_refused(

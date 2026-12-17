@@ -20,7 +20,7 @@ from pyvelo.config.defaults import with_defaults
 from pyvelo.config.execute import execute
 from pyvelo.config.execute_context import Context
 from pyvelo.config.guard import Guarded
-from pyvelo.config.identity import followed, ids_by_name, locate_all, on_id_lines
+from pyvelo.config.identity import followed, ids_by_name, locate_all
 from pyvelo.config.life import Life
 from pyvelo.config.lifecycle import LifecycleError, life_of
 from pyvelo.config.lives import facts_of, lives
@@ -168,7 +168,7 @@ def _claim(state: State, snapshot: Snapshot, seen: Seen, store: StateStore) -> C
     found = {
         ResourceKey(kind, name): number
         for kind in RESOURCES
-        for name, number in ids_by_name(kind, snapshot).items()
+        for name, number in ids_by_name(kind, snapshot.as_read).items()
     }
     made = claims(state.pending, found, state.ids)
     for key, number in made.claimed.items():
@@ -237,7 +237,7 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
         desired, state.previous, seen, state.engine_created, found.compared
     )
     stated = {key for key, _ in documents.resources()}
-    managed = stated | {*state.ids, *renames.moved} | on_id_lines(snapshot, state.ids)
+    managed = stated | {*state.ids, *renames.moved}
     try:
         scheduled = _unblocked(
             schedule(planned, desired, seen, foreign_references(snapshot, managed)),

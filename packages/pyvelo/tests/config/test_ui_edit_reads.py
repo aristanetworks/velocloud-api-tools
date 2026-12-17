@@ -1,6 +1,5 @@
 from typing import Final
 
-import pytest
 from capture_export import EDGE_NAME, PROFILE_NAME, RENAMED, UI_EDIT_STAGES
 from json_strings import object_at
 from lab_stages import LAB, snapshot, stage_json
@@ -111,11 +110,6 @@ def test_a_ui_profile_rename_reads_as_the_name_alone() -> None:
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="renamed objects are not yet read under the recorded name",
-)
 def test_an_edge_on_a_ui_renamed_profile_reads_no_drift() -> None:
     before, after = read(ADDRESS_EDITED), read(PROFILE_RENAMED)
     assert drift(EDGE, before[EDGE], after[EDGE], Life.RECORDED).changes == ()

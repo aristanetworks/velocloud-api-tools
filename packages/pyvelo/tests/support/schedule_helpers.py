@@ -114,6 +114,23 @@ def drop(root: Path, file: str | PurePosixPath) -> None:
     (root / file).unlink()
 
 
+FOLDERS: Final[Mapping[Kind, str]] = {
+    "Profile": "profiles",
+    "Edge": "edges",
+    "AddressGroup": "objects/address-groups",
+}
+
+
+def renamed(files: Path, old: ResourceKey, new: ResourceKey) -> None:
+    folder = FOLDERS[old.kind]
+    text = (files / folder / f"{old.name}.yaml").read_text()
+    named = f"name: {new.name}\nrenamed_from: {old.name}\n"
+    write(
+        files, f"{folder}/{new.name}.yaml", text.replace(f"name: {old.name}\n", named)
+    )
+    drop(files, f"{folder}/{old.name}.yaml")
+
+
 def scheduled(
     docs: Documents,
     recorded: Seen,
