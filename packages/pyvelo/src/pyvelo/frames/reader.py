@@ -76,6 +76,7 @@ from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 from pyvelo.core import ApiInterval, value_or
 from pyvelo.core.base import ApiFilterTree, missing_if_none
 from pyvelo.core.filters import FieldRef, Filter, Scalar, Sort, iter_conditions
+from pyvelo.core.identity import ProfileIdentity
 from pyvelo.frames._buckets import Bucket, bucket_grid
 from pyvelo.frames._collect import applied_filter, cut_warnings
 from pyvelo.frames._edge import EdgeReadContext, edge_cells
@@ -118,6 +119,7 @@ from pyvelo.frames._inventory import (
     EDGE_FIELDS,
     LINK_EDGE_FIELDS,
     collect_link_rows,
+    edge_id_of,
     edges_frame,
     links_frame,
     read_edge_profiles,
@@ -1316,9 +1318,9 @@ class FrameReader:
         as_of = snapshot_time()
         paged = self._client.get_enterprise_edges(request, filters=filters, sort=sort)
         collected = await paged.collect(max_items)
-        profiles = None
+        profiles: dict[int, ProfileIdentity] = {}
         if with_profile:
-            edge_ids = [i for e in collected.items if isinstance(i := e.id_, int)]
+            edge_ids = [i for e in collected.items if (i := edge_id_of(e)) is not None]
             profiles = await read_edge_profiles(
                 self._client, self._enterprise_id, edge_ids
             )
@@ -1329,6 +1331,7 @@ class FrameReader:
             source=source,
             warnings=cut_warnings(collected, max_items),
             filters=applied_filter(paged.filter_report, collected),
+            with_profile=with_profile,
             profiles=profiles,
         )
 

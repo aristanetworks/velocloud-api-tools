@@ -1,6 +1,7 @@
 import contextlib
 import json
 import uuid
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Any
@@ -122,7 +123,7 @@ REPLIES: dict[str, object] = {
 }
 
 
-def _empty_reply(methods: list[str]) -> Any:
+def _empty_reply(methods: list[str], replies: Mapping[str, object] = REPLIES) -> Any:
     def handler(request: httpx2.Request) -> httpx2.Response:
         if not request.content:
             methods.append(f"search/{request.url.path.rsplit('/', 1)[-1]}")
@@ -130,7 +131,7 @@ def _empty_reply(methods: list[str]) -> Any:
             return httpx2.Response(200, json={"count": 0, "data": [], "metaData": meta})
         body = json.loads(request.content)
         methods.append(body["method"])
-        result = REPLIES.get(body["method"], [])
+        result = replies.get(body["method"], [])
         reply = {"jsonrpc": "2.0", "id": body.get("id"), "result": result}
         return httpx2.Response(200, json=reply)
 
@@ -148,3 +149,18 @@ async def test_a_read_calls_only_the_vco_methods_it_declares(
     own = set(READS[name].calls.methods)
     assert set(methods) <= own | LOOKUP_METHODS
     assert own & set(methods)
+
+
+async def test_collect_edges_with_profile_calls_both_declared_methods(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    methods: list[str] = []
+    edges = {**PAGE, "data": [{"id": 1, "name": "e1", "enterpriseId": 1}]}
+    replies = {
+        **REPLIES,
+        "enterprise/getEnterpriseEdges": edges,
+        "enterprise/getEnterpriseEdgeList": PAGE,
+    }
+    client = await mock_vco_client(_empty_reply(methods, replies))
+    _ = await FrameReader(client, enterprise_id=1).collect_edges(with_profile=True)
+    assert set(methods) == set(READS["collect_edges"].calls.methods)

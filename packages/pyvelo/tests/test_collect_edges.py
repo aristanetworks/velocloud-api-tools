@@ -12,7 +12,7 @@ import polars as pl
 import pyarrow as pa
 import pytest
 from pydantic import MISSING
-from pyvelo.client import VcoScanBudgetError
+from pyvelo.client import VcoOperationError, VcoScanBudgetError
 from pyvelo.client import paged as paged_module
 from pyvelo.client.enums.edge import GetEdgesWith
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges, GetEnterpriseEdgesItem
@@ -28,7 +28,7 @@ from ._display import check_golden
 from ._type_support import MockPaginatedClient, parse_json_object
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Collection
     from pathlib import Path
 
     from pyvelo.testing import MockVcoClientFactory
@@ -525,13 +525,20 @@ def _wire_edge(id_: int) -> dict[str, object]:
     return {"id": id_, "name": f"e{id_}", "enterpriseId": 1}
 
 
-def _wire_profiled(id_: int) -> dict[str, object]:
-    profile = {"id": 100 + id_ % 2, "name": f"profile-{id_ % 2}"}
+def _wire_profiled(id_: int, *, with_name: bool) -> dict[str, object]:
+    profile: dict[str, object] = {"id": 100 + id_ % 2}
+    if with_name:
+        profile["name"] = f"profile-{id_ % 2}"
     return {"id": id_, "configuration": {"enterprise": profile, "operator": None}}
 
 
 def _vco(
-    edge_ids: list[int], profiled: set[int], sent: list[JsonObject]
+    edge_ids: list[int],
+    profiled: set[int],
+    sent: list[JsonObject],
+    *,
+    failing_edge_list: int | None = None,
+    unnamed: Collection[int] = (),
 ) -> Callable[[httpx2.Request], httpx2.Response]:
     def handle(request: httpx2.Request) -> httpx2.Response:
         body = parse_json_object(request.content)
@@ -540,10 +547,18 @@ def _vco(
         assert isinstance(params, dict)
         if body["method"] == "enterprise/getEnterpriseEdges":
             data = [_wire_edge(i) for i in edge_ids]
+        elif len(_edge_list_params(sent)) - 1 == failing_edge_list:
+            error = {"code": -32603, "message": "internal error"}
+            reply = {"jsonrpc": "2.0", "id": body["id"], "error": error}
+            return httpx2.Response(200, content=json.dumps(reply))
         else:
             named = params["edgeIds"]
             assert isinstance(named, list)
-            data = [_wire_profiled(i) for i in sorted(profiled) if i in named]
+            data = [
+                _wire_profiled(i, with_name=i not in unnamed)
+                for i in sorted(profiled)
+                if i in named
+            ]
         page = {"metadata": {"more": False}, "data": data}
         reply = {"jsonrpc": "2.0", "id": body["id"], "result": page}
         return httpx2.Response(200, content=json.dumps(reply))
@@ -557,11 +572,13 @@ async def _read(
     profiled: set[int],
     *,
     with_profile: bool,
+    max_items: int = 10_000,
 ) -> tuple[Frame, list[JsonObject]]:
     sent: list[JsonObject] = []
     client = await mock_vco_client(_vco(edge_ids, profiled, sent))
     reader = FrameReader(client, enterprise_id=1)
-    return await reader.collect_edges(with_profile=with_profile), sent
+    frame = await reader.collect_edges(with_profile=with_profile, max_items=max_items)
+    return frame, sent
 
 
 def _edge_list_params(sent: list[JsonObject]) -> list[JsonObject]:
@@ -640,6 +657,19 @@ class TestCollectEdgesProfile:
         assert frame.meta.warnings == [profile_warning(2)]
 
     @pytest.mark.anyio
+    async def test_a_profile_without_a_name_counts_as_missing(
+        self, mock_vco_client: MockVcoClientFactory
+    ) -> None:
+        handler = _vco([1, 2], {1, 2}, [], unnamed={1})
+        reader = FrameReader(await mock_vco_client(handler), enterprise_id=1)
+        frame = await reader.collect_edges(with_profile=True)
+        rows = {r["edge_id"]: r for r in frame.rows}
+        assert (rows[1]["profile_id"], rows[1]["profile_name"]) == (None, None)
+        assert (rows[2]["profile_id"], rows[2]["profile_name"]) == (100, "profile-0")
+        assert frame.meta is not None
+        assert frame.meta.warnings == [profile_warning(1)]
+
+    @pytest.mark.anyio
     async def test_names_at_most_200_edges_a_request(
         self, mock_vco_client: MockVcoClientFactory
     ) -> None:
@@ -659,3 +689,34 @@ class TestCollectEdgesProfile:
         assert [b["method"] for b in sent] == ["enterprise/getEnterpriseEdges"]
         assert len(frame) == 0
         assert frame.columns[-2:] == ["profile_id", "profile_name"]
+
+    @pytest.mark.anyio
+    async def test_one_missing_edge_is_named_in_the_singular(
+        self, mock_vco_client: MockVcoClientFactory
+    ) -> None:
+        frame, _ = await _read(mock_vco_client, [1, 2], {2}, with_profile=True)
+        assert frame.meta is not None
+        assert frame.meta.warnings == [profile_warning(1)]
+        assert profile_warning(1).startswith("1 edge got")
+
+    @pytest.mark.anyio
+    async def test_reads_the_profiles_of_the_kept_edges_only(
+        self, mock_vco_client: MockVcoClientFactory
+    ) -> None:
+        frame, sent = await _read(
+            mock_vco_client, [1, 2, 3], {1, 2, 3}, with_profile=True, max_items=2
+        )
+        assert [p["edgeIds"] for p in _edge_list_params(sent)] == [[1, 2]]
+        assert frame.to_polars()["profile_id"].to_list() == [101, 100]
+
+    @pytest.mark.anyio
+    async def test_a_failed_profile_request_fails_the_read(
+        self, mock_vco_client: MockVcoClientFactory
+    ) -> None:
+        edge_ids = list(range(1, 251))
+        sent: list[JsonObject] = []
+        handler = _vco(edge_ids, set(edge_ids), sent, failing_edge_list=1)
+        reader = FrameReader(await mock_vco_client(handler), enterprise_id=1)
+        with pytest.raises(VcoOperationError):
+            _ = await reader.collect_edges(with_profile=True)
+        assert len(_edge_list_params(sent)) == 2
