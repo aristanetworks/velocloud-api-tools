@@ -179,8 +179,8 @@ class EntityFilter:
     """The entity its values name."""
     in_applied: InApplied
     """Where an ``in`` condition on it is applied: by the VCO, by pyvelo, or refused."""
-    under: str | None
-    """The variant (a ``StrEnum`` member) or ``ReplyForm`` whose spec holds it.
+    under: StrEnum | ReplyForm | None
+    """The variant or reply form whose spec holds it.
 
     None when the read has one filter spec.
     """
@@ -362,7 +362,7 @@ def _in_applied(spec: AnySpec, name: str) -> InApplied:
 def _spec_filters(
     spec: AnySpec,
     refers: Mapping[str, FrameEntity],
-    under: str | None,
+    under: StrEnum | ReplyForm | None,
 ) -> list[EntityFilter]:
     return [
         EntityFilter(f.name, entity, _in_applied(spec, f.name), under)
@@ -427,6 +427,7 @@ def _methods_of(*operations: Callable[..., object]) -> tuple[str, ...]:
 
 _EDGES_LINKS_WITH_ROWS: Final = (Lookup("edges_links", "with_rows"),)
 _EDGES_LINKS_ON_ID_FILTER: Final = Lookup("edges_links", "id_filter")
+_EDGES_LINKS_ALWAYS: Final = (Lookup("edges_links", "always"),)
 _FLOW_MEASURES: Final = tuple(measure_columns(None))
 _LINK_MEASURES: Final = tuple(link_measures(None, LinkMetric))
 _INTERFACE_MEASURES: Final = tuple(interface_measures(None))
@@ -621,7 +622,7 @@ EDGE_HEALTH_METRICS: Final = ReadDecl(
     output=health_totals(EDGE_HEALTH, _EDGE_HEALTH_TOTALS),
     picked_by={"metrics": _EDGE_HEALTH_TOTALS},
     calls=Calls(_methods_of(VcoClientProtocol.get_edge_status_metrics), "one"),
-    lookups=(Lookup("edges_links", "always"),),
+    lookups=_EDGES_LINKS_ALWAYS,
 )
 
 EDGE_HEALTH_SERIES: Final = ReadDecl(
@@ -771,5 +772,5 @@ COLLECT_LINK_DEGRADATION_DETAILS: Final = ReadDecl(
     calls=Calls(
         _methods_of(VcoClientProtocol.get_link_degradation_details), "per_page"
     ),
-    lookups=(Lookup("edges_links", "always"),),
+    lookups=_EDGES_LINKS_ALWAYS,
 )

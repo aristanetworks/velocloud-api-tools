@@ -8,7 +8,7 @@ from pyvelo.frames.columns import Col
 from pyvelo.frames.meta import ColumnMeta, FrameEntity
 
 
-def _id(name: str, description: str, *, refers_to: FrameEntity | None) -> Col:
+def _id(name: str, description: str, *, refers_to: FrameEntity) -> Col:
     meta = ColumnMeta(
         name=name,
         role="id",
