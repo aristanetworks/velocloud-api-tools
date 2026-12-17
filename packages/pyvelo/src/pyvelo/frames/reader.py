@@ -55,7 +55,6 @@ from pyvelo.client.schemas.metrics import (
     GetGatewayStatusSeries,
     GetNsdEdgeTunnelStats,
     GetNsdTunnelStats,
-    LinkPair,
 )
 from pyvelo.client.schemas.monitoring import (
     GetEnterpriseNniMetrics,
@@ -65,7 +64,6 @@ from pyvelo.client.schemas.monitoring import (
     GetLinkFlapSummary,
     GetLinkInsightsOverview,
     LinkInsightsInterval,
-    NniIdentifier,
 )
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 from pyvelo.core import value_or
@@ -160,9 +158,18 @@ from pyvelo.frames.meta import (
     Vantage,
     source_params,
 )
+from pyvelo.frames.refs import (  # noqa: TC001  # read_inputs evaluates the annotations
+    EdgeLogicalIdRef,
+    EdgeRef,
+    GatewayRef,
+    LinkRef,
+    NniRef,
+    NsdRef,
+    PathRef,
+    PeerRef,
+)
 
 if typing.TYPE_CHECKING:
-    import uuid
     from collections.abc import Awaitable, Callable, Sequence
     from datetime import timedelta
 
@@ -277,7 +284,7 @@ class FrameReader:
     # -----------------------------------------------------------------------
 
     def _flow_context(
-        self, method: str, edge_id: int, interval: ApiInterval, **params: object
+        self, method: str, edge_id: EdgeRef, interval: ApiInterval, **params: object
     ) -> FlowContext:
         source = _source(method, edge_id=edge_id, interval=interval, **params)
         return FlowContext(
@@ -290,7 +297,7 @@ class FrameReader:
 
     async def get_edge_flow_metrics(  # noqa: PLR0913 (one argument per VCO request field)
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         group_by: FlowGroupBy,
         *,
@@ -337,7 +344,7 @@ class FrameReader:
 
     async def get_edge_flow_series(  # noqa: PLR0913 (one argument per VCO request field)
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         group_by: FlowGroupBy,
         *,
@@ -458,11 +465,11 @@ class FrameReader:
 
     async def get_edge_link_metrics(
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         *,
         metrics: list[LinkMetric] | None = None,
-        links: list[int] | None = None,
+        links: list[LinkRef] | None = None,
     ) -> Frame:
         """An edge's link totals over *interval*, one row per WAN link."""
         request = GetEdgeLinkMetrics(
@@ -486,11 +493,11 @@ class FrameReader:
 
     async def get_edge_link_series(
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         *,
         metrics: list[LinkMetric] | None = None,
-        links: list[int] | None = None,
+        links: list[LinkRef] | None = None,
     ) -> Frame:
         """An edge's link series over *interval*, one row per WAN link and sample."""
         request = GetEdgeLinkSeries(
@@ -513,7 +520,7 @@ class FrameReader:
         )
 
     def _edge_context(
-        self, method: str, edge_id: int, interval: ApiInterval, **params: object
+        self, method: str, edge_id: EdgeRef, interval: ApiInterval, **params: object
     ) -> EdgeReadContext:
         return EdgeReadContext(
             enterprise_id=self._enterprise_id,
@@ -562,7 +569,7 @@ class FrameReader:
 
     async def get_edge_interface_metrics(
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         *,
         metrics: list[NetworkInterfaceMetric] | None = None,
@@ -584,7 +591,7 @@ class FrameReader:
 
     async def get_edge_interface_series(
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         *,
         metrics: list[NetworkInterfaceMetric] | None = None,
@@ -616,9 +623,9 @@ class FrameReader:
 
     async def get_edge_path_metrics(
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
-        peer_logical_id: uuid.UUID,
+        peer_logical_id: PeerRef,
         *,
         metrics: list[SdwanPeerPathMetric] | None = None,
     ) -> Frame:
@@ -649,10 +656,10 @@ class FrameReader:
 
     async def get_edge_path_series(  # noqa: PLR0913 (one argument per VCO request field)
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
-        peer_logical_id: uuid.UUID,
-        paths: list[LinkPair],
+        peer_logical_id: PeerRef,
+        paths: list[PathRef],
         *,
         view_by: PathSeriesViewBy | None = None,
         metrics: list[SdwanPeerPathMetric] | None = None,
@@ -697,10 +704,10 @@ class FrameReader:
 
     async def get_nsd_tunnel_metrics(
         self,
-        nsd_logical_id: uuid.UUID,
+        nsd_logical_id: NsdRef,
         interval: ApiInterval,
         *,
-        edge_id: int | None = None,
+        edge_id: EdgeRef | None = None,
         metrics: list[NsdTunnelStatsMetric] | None = None,
     ) -> Frame:
         """NSD *nsd_logical_id*'s tunnel series, from its gateways or edge *edge_id*."""
@@ -748,7 +755,7 @@ class FrameReader:
 
     async def get_edge_firewall_metrics(  # noqa: PLR0913 (one argument per VCO request field)
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         type_: FirewallType,
         view_by: str,
@@ -806,7 +813,7 @@ class FrameReader:
 
     async def get_edge_firewall_series(
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         max_samples: int,
     ) -> Frame:
@@ -839,7 +846,7 @@ class FrameReader:
         filters: Filter | None = None,
         limit: int | None = None,
         sort: Sort | None = None,
-        edge_logical_ids: list[str] | None = None,
+        edge_logical_ids: list[EdgeLogicalIdRef] | None = None,
         with_: list[str] | None = None,
     ) -> Frame:
         """The enterprise's firewall statistics of *type* over *interval*.
@@ -897,7 +904,7 @@ class FrameReader:
     async def _edge_health_context(
         self,
         method: str,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         *,
         ids: bool = True,
@@ -916,7 +923,7 @@ class FrameReader:
 
     async def get_edge_health_metrics(
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         *,
         metrics: list[StatusMetric] | None = None,
@@ -937,7 +944,7 @@ class FrameReader:
 
     async def get_edge_health_series(
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         *,
         metrics: list[StatusMetric] | None = None,
@@ -966,7 +973,7 @@ class FrameReader:
 
     @staticmethod
     def _gateway_health_context(
-        method: str, gateway_id: int, interval: ApiInterval, **params: object
+        method: str, gateway_id: GatewayRef, interval: ApiInterval, **params: object
     ) -> HealthContext:
         return HealthContext(
             entity="gateway",
@@ -979,7 +986,7 @@ class FrameReader:
 
     async def get_gateway_health_metrics(
         self,
-        gateway_id: int,
+        gateway_id: GatewayRef,
         interval: ApiInterval,
         *,
         metrics: list[GatewayStatusMetric] | None = None,
@@ -999,7 +1006,7 @@ class FrameReader:
 
     async def get_gateway_health_series(
         self,
-        gateway_id: int,
+        gateway_id: GatewayRef,
         interval: ApiInterval,
         *,
         metrics: list[GatewayStatusMetric] | None = None,
@@ -1023,11 +1030,11 @@ class FrameReader:
 
     async def get_edge_qoe_series(  # noqa: PLR0913 (one argument per VCO request field)
         self,
-        edge_id: int,
+        edge_id: EdgeRef,
         interval: ApiInterval,
         *,
         max_samples: int | None = None,
-        links: list[int] | None = None,
+        links: list[LinkRef] | None = None,
         minutes_per_sample: int | None = None,
         individual_scores: bool | None = None,
     ) -> Frame:
@@ -1102,7 +1109,7 @@ class FrameReader:
         metrics: list[NniMetric] | None = None,
         limit: int | None = None,
         sort: NniMetric | None = None,
-        nnis: list[NniIdentifier] | None = None,
+        nnis: list[NniRef] | None = None,
     ) -> Frame:
         """NNI counts over *interval*, one row per gateway, segment and sample."""
         request = GetEnterpriseNniSeries(
