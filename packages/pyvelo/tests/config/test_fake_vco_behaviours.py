@@ -6,7 +6,7 @@ from typing import Any, cast
 
 import pytest
 from fake_vco import MOVE, UPDATE, FakeVco, held, rpc
-from fake_vco_behaviours import GROUP_REF, NotModelled
+from fake_vco_behaviours import GROUP_REF, NotModelled, Row, group_ids_used
 from fake_vco_groups import DELETE_GROUP
 from fake_vco_hubs import DELETE_PROFILE
 from fake_vco_renames import RENAME_EDGE, RENAME_PROFILE, UPDATE_GROUP
@@ -17,8 +17,6 @@ from pyvelo.client.schemas.edge import CreateEdge, EnableEdgeBackHaul, EnableEdg
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.testing.answers import ERRORS
 from wire_approx import comparable
-
-type Row = dict[str, Any]
 
 HUB_REF = "deviceSettings:vpn:edgeHub"
 CHECK2 = "02-profile-vlan-edge-rows"
@@ -512,11 +510,7 @@ def without_rules_on(value: Json, group: str) -> Json:
         return [
             without_rules_on(item, group)
             for item in value
-            if not (
-                is_dict(item)
-                and is_dict(match := item.get("match"))
-                and match.get("dAddressGroup") == group
-            )
+            if not (is_dict(item) and group in group_ids_used(item.get("match")))
         ]
     return value
 

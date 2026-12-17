@@ -106,13 +106,13 @@ def with_refs[M: BaseModel](value: M, names: Mapping[ResourceKey, str]) -> M:
     """
     update: dict[str, object] = {}
     for child in _children(None, (), value, ()):
-        now = _renamed(child.annotation, child.metadata, child.value, names)
+        now = _with_new_names(child.annotation, child.metadata, child.value, names)
         if now is not child.value and isinstance(child.slot, str):
             update[child.slot] = now
     return value.model_copy(update=update) if update else value
 
 
-def _renamed(
+def _with_new_names(
     annotation: object,
     metadata: tuple[object, ...],
     value: object,
@@ -125,7 +125,7 @@ def _renamed(
     if isinstance(value, BaseModel):
         return with_refs(value, names)
     children = tuple(_children(core, marks, value, ()))
-    now = [_renamed(c.annotation, c.metadata, c.value, names) for c in children]
+    now = [_with_new_names(c.annotation, c.metadata, c.value, names) for c in children]
     if all(n is c.value for n, c in zip(now, children, strict=True)):
         return value
     if isinstance(value, dict):

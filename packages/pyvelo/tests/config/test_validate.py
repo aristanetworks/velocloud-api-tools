@@ -380,16 +380,24 @@ def test_a_retired_name_that_matches_nothing_is_accepted(root: Path) -> None:
     assert found(root) == ()
 
 
-SPOKE_1_NAME = "name: ut1-spoke-1\n"
-GROUP_FILE = "objects/address-groups/ut1-dc-servers.yaml"
+GROUP_FILE = PurePosixPath("objects/address-groups/ut1-dc-servers.yaml")
 
 
-def rename(root: Path, file: PurePosixPath | str, name: str, old: str) -> None:
+def rename(root: Path, file: PurePosixPath, name: str, old: str) -> None:
     edit(root, file, f"name: {name}\n", f"name: {name}\nrenamed_from: {old}\n")
 
 
-def rename_problem(file: PurePosixPath | str, message: str) -> Problem:
-    return Problem(PurePosixPath(file), "renamed_from", message)
+def rename_problem(file: PurePosixPath, message: str) -> Problem:
+    return Problem(file, "renamed_from", message)
+
+
+def retire_edges(root: Path, names: str) -> None:
+    edit(
+        root,
+        TARGET,
+        "licence: lab-licence",
+        f"licence: lab-licence\nretire:\n  edges: [{names}]",
+    )
 
 
 def test_a_valid_rename_has_no_problem(root: Path) -> None:
@@ -399,10 +407,35 @@ def test_a_valid_rename_has_no_problem(root: Path) -> None:
     assert found(root) == ()
 
 
+def test_a_valid_rename_beside_an_unrelated_retire_list_has_no_problem(
+    root: Path,
+) -> None:
+    rename(root, SPOKE_1, "ut1-spoke-1", "ut1-spoke-old")
+    retire_edges(root, "gone-1")
+    assert found(root) == ()
+
+
 def test_a_rename_from_its_own_name_is_a_problem(root: Path) -> None:
     rename(root, SPOKE_1, "ut1-spoke-1", "ut1-spoke-1")
     assert found(root) == (
-        rename_problem(SPOKE_1, "renamed_from is the resource's own name"),
+        rename_problem(
+            SPOKE_1, "renamed_from is the resource's own name; drop renamed_from"
+        ),
+    )
+
+
+def test_a_rename_from_a_self_renamed_resource_is_not_a_chain(root: Path) -> None:
+    rename(root, SPOKE_1, "ut1-spoke-1", "ut1-spoke-1")
+    rename(root, SPOKE_2, "ut1-spoke-2", "ut1-spoke-1")
+    assert found(root) == (
+        rename_problem(
+            SPOKE_1, "renamed_from is the resource's own name; drop renamed_from"
+        ),
+        rename_problem(
+            SPOKE_2,
+            "edges/ut1-spoke-1.yaml still states ut1-spoke-1;"
+            " remove it or drop renamed_from",
+        ),
     )
 
 
@@ -427,6 +460,18 @@ def test_two_resources_renamed_from_one_name_are_a_problem(root: Path) -> None:
     )
 
 
+def test_three_resources_renamed_from_one_name_are_listed(root: Path) -> None:
+    rename(root, SPOKE_1, "ut1-spoke-1", "ut1-old")
+    rename(root, SPOKE_2, "ut1-spoke-2", "ut1-old")
+    rename(root, HUB_1, "ut1-hub-1", "ut1-old")
+    message = "ut1-old is renamed to ut1-hub-1, ut1-spoke-1 and ut1-spoke-2"
+    assert found(root) == (
+        rename_problem(HUB_1, message),
+        rename_problem(SPOKE_1, message),
+        rename_problem(SPOKE_2, message),
+    )
+
+
 def test_a_chain_of_renames_is_a_problem(root: Path) -> None:
     rename(root, SPOKE_2, "ut1-spoke-2", "ut1-older")
     rename(root, SPOKE_1, "ut1-spoke-1", "ut1-spoke-2")
@@ -440,10 +485,7 @@ def test_a_chain_of_renames_is_a_problem(root: Path) -> None:
 
 def test_a_rename_from_a_retired_name_is_a_problem(root: Path) -> None:
     rename(root, SPOKE_1, "ut1-spoke-1", "ut1-old")
-    edit(
-        root,
-        TARGET,
-        "licence: lab-licence",
-        "licence: lab-licence\nretire:\n  edges: [ut1-old]",
+    retire_edges(root, "ut1-old")
+    assert found(root) == (
+        rename_problem(SPOKE_1, "ut1-old is on the retire list; remove one"),
     )
-    assert found(root) == (rename_problem(SPOKE_1, "ut1-old is on the retire list"),)

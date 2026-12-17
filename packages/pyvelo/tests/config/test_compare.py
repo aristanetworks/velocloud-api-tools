@@ -1,9 +1,12 @@
 from collections.abc import Mapping
+from typing import Final
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 from pyvelo.config.compare import (
+    NOT_RETIRED,
+    VCO_CHANGED,
     Action,
     FieldChange,
     FieldOutcome,
@@ -14,6 +17,7 @@ from pyvelo.config.compare import (
 from pyvelo.config.flatten import FieldPath, Flat
 from pyvelo.config.life import Life
 from pyvelo.config.model import ResourceKey
+from pyvelo.config.ownership import Kind
 from pyvelo.core.json import ABSENT, Json, Value, same_json
 
 EDGE = ResourceKey("Edge", "branch-1")
@@ -21,10 +25,6 @@ LIFE = Life.RECORDED
 FIXED = "fixed after creation; only the VCO changes it, then the files follow"
 FIXED_CHANGED = "a field fixed after creation changed; nothing is written"
 MISSING = "deleted in the VCO; retire it in target.yaml or restore it"
-VCO_CHANGED = "changed in the VCO since the last apply; adopt or roll back first"
-NOT_RETIRED = (
-    "no longer in the files; to delete it, list it under retire in target.yaml"
-)
 NOT_OURS = (
     "exists in the VCO but was not created from these files;"
     " importing it is not supported yet"
@@ -522,32 +522,6 @@ PROFILE = ResourceKey("Profile", "branch")
 GROUP = ResourceKey("AddressGroup", "servers")
 
 
-def test_a_dropped_recorded_profile_not_retired_is_refused() -> None:
-    seen = flat({("a",): 1})
-    result = compare_resource(
-        PROFILE, seen, None, seen, engine_created=True, life=Life.REMOVING
-    )
-    assert result == ResourceComparison(
-        PROFILE, Action.REFUSE, (), Life.REMOVING, NOT_RETIRED
-    )
-
-
-def test_a_dropped_recorded_edge_on_the_retire_list_is_removed() -> None:
-    seen = flat({("a",): 1})
-    result = compare_resource(
-        EDGE, seen, None, seen, engine_created=True, life=Life.REMOVING, retired=True
-    )
-    assert (result.action, result.reason) == (Action.REMOVE, None)
-
-
-def test_a_dropped_address_group_is_removed_without_a_list() -> None:
-    seen = flat({("a",): 1})
-    result = compare_resource(
-        GROUP, seen, None, seen, engine_created=True, life=Life.REMOVING
-    )
-    assert (result.action, result.reason) == (Action.REMOVE, None)
-
-
 def test_an_abandoned_create_needs_no_retire_entry() -> None:
     result = compare_resource(
         PROFILE, None, None, flat({("a",): 1}), engine_created=True, life=Life.ABANDONED
@@ -560,3 +534,39 @@ def test_a_dropped_resource_gone_from_the_vco_is_forgotten_unlisted() -> None:
         PROFILE, flat({("a",): 1}), None, None, engine_created=True, life=Life.GONE
     )
     assert result.action is Action.FORGET
+
+
+RENAMED_RETIRED: Final = "renamed outside the run to 'elsewhere'; retired, so deleted"
+APPLIED: Final = Flat({("name",): "old", ("a",): 1}, frozenset())
+EDITED: Final = Flat({("name",): "old", ("a",): 2}, frozenset())
+RENAMED: Final = Flat({("name",): "elsewhere", ("a",): 1}, frozenset())
+RENAMED_EDITED: Final = Flat({("name",): "elsewhere", ("a",): 2}, frozenset())
+REMOVALS: Final = (
+    ("Profile", APPLIED, True, Action.REMOVE, None),
+    ("Edge", APPLIED, True, Action.REMOVE, None),
+    ("Profile", APPLIED, False, Action.REFUSE, NOT_RETIRED),
+    ("Edge", APPLIED, False, Action.REFUSE, NOT_RETIRED),
+    ("AddressGroup", APPLIED, False, Action.REMOVE, None),
+    ("Profile", EDITED, True, Action.REFUSE, VCO_CHANGED),
+    ("Profile", RENAMED, True, Action.REMOVE, RENAMED_RETIRED),
+    ("Edge", RENAMED, True, Action.REMOVE, RENAMED_RETIRED),
+    ("Edge", RENAMED, False, Action.REFUSE, NOT_RETIRED),
+    ("Edge", RENAMED_EDITED, True, Action.REFUSE, VCO_CHANGED),
+    ("AddressGroup", RENAMED, False, Action.REFUSE, VCO_CHANGED),
+)
+
+
+@pytest.mark.parametrize(("kind", "observed", "retired", "action", "reason"), REMOVALS)
+def test_a_removing_resource_is_deleted_as_its_kind_and_the_retire_list_say(
+    kind: Kind, observed: Flat, *, retired: bool, action: Action, reason: str | None
+) -> None:
+    found = compare_resource(
+        ResourceKey(kind, "old"),
+        APPLIED,
+        None,
+        observed,
+        engine_created=True,
+        life=Life.REMOVING,
+        retired=retired,
+    )
+    assert (found.action, found.reason) == (action, reason)

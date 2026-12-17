@@ -14,8 +14,7 @@ from pyvelo.config.compare import Action, FieldOutcome, ResourceComparison
 from pyvelo.config.compliance import (
     Compliance,
     completing_steps,
-    decisions,
-    release_fill,
+    stateless_decisions,
 )
 from pyvelo.config.defaults import with_defaults
 from pyvelo.config.flatten import FieldPath, render_path
@@ -34,7 +33,6 @@ from pyvelo.config.schedule_cascade import (
     seen_value,
 )
 from pyvelo.config.snapshot import NOTHING_READ
-from pyvelo.config.state import EMPTY
 from pyvelo.config.steps import (
     Call,
     Hold,
@@ -43,6 +41,7 @@ from pyvelo.config.steps import (
     creation_steps,
     steps_for,
 )
+from pyvelo.wire.fills import newest_fill
 
 type _Graph = Mapping[ResourceKey, AbstractSet[ResourceKey]]
 
@@ -226,16 +225,9 @@ def schedule(
 def schedule_offline(desired: Documents) -> Schedule:
     """*desired* scheduled with nothing yet applied, completed with the newest fill."""
     found = schedule(plan_offline(desired), desired, {})
-    fill = release_fill(NOTHING_READ)
-    decided = decisions(
-        NOTHING_READ,
-        desired,
-        EMPTY,
-        found.steps,
-        fill=fill,
-        lacking={},
-        holds={},
-        completing=False,
+    fill = newest_fill()
+    decided = stateless_decisions(
+        NOTHING_READ, desired, found.steps, fill=fill, lacking={}
     )
     steps = completing_steps(found.steps, decided, fill, NOTHING_READ)
     return replace(found, steps=steps)

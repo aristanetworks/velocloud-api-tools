@@ -219,6 +219,27 @@ def compliance(
     )
 
 
+def stateless_decisions(
+    snapshot: Snapshot,
+    documents: Documents,
+    steps: Sequence[Step],
+    *,
+    fill: Fill | None,
+    lacking: Lacking,
+) -> dict[ModuleKey, Decision]:
+    """`decisions` for a run with no state, hold or completion."""
+    return decisions(
+        snapshot,
+        documents,
+        EMPTY,
+        steps,
+        fill=fill,
+        lacking=lacking,
+        holds={},
+        completing=False,
+    )
+
+
 def observed_compliance(snapshot: Snapshot, documents: Documents) -> Compliance | None:
     """What a plan would list for *snapshot* with no state, write, hold or completion.
 
@@ -226,16 +247,7 @@ def observed_compliance(snapshot: Snapshot, documents: Documents) -> Compliance 
     """
     fill = release_fill(snapshot)
     lacking = noncomplying(snapshot, fill)
-    decided = decisions(
-        snapshot,
-        documents,
-        EMPTY,
-        (),
-        fill=fill,
-        lacking=lacking,
-        holds={},
-        completing=False,
-    )
+    decided = stateless_decisions(snapshot, documents, (), fill=fill, lacking=lacking)
     return compliance(snapshot.release, decided, lacking, {}, fill=fill)
 
 

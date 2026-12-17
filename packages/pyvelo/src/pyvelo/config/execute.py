@@ -136,10 +136,9 @@ class _Run:
         create = ops.is_create(op)
         self._before(step, Sending(fields, under(leaves, fields)))
         ctx = Desired.of(context.snapshot, context.version())
+        ids = self.store.id_lines() if ops.is_rename(op) else {}
         try:
-            made = await send(
-                context.client, op, context.snapshot, ctx, ids=self.store.id_lines()
-            )
+            made = await send(context.client, op, context.snapshot, ctx, ids=ids)
         except _MAYBE_SENT as error:
             self.sent += 1
             raise _lost(error) from error

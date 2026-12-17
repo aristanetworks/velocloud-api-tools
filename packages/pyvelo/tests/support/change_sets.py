@@ -7,7 +7,8 @@ from pyvelo.config.load import Documents
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.plan import Plan
 from pyvelo.config.read import Observation, observed_flats
-from pyvelo.config.renames import Moved, Renames, rekeyed, renamed_observation, resolve
+from pyvelo.config.renames import Moved, Renames, resolve
+from pyvelo.config.run_renames import rekeyed_seen
 from pyvelo.config.schedule import Schedule, schedule
 from pyvelo.config.snapshot import NOTHING_READ, Snapshot
 from pyvelo.config.state import State
@@ -104,8 +105,7 @@ def _inputs(
     before: Documents, after: Documents, state: State | None
 ) -> tuple[Mapping[ResourceKey, Observation], Plan]:
     moved = {} if state is None else _moved(after, state)
-    read = observed(before)
-    seen = rekeyed({k: renamed_observation(o, moved) for k, o in read.items()}, moved)
+    seen = rekeyed_seen(observed(before), moved)
     return seen, planned(after, seen)
 
 

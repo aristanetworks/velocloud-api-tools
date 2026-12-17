@@ -86,6 +86,16 @@ def _sorted_unique[T: (str, IPv4Network)](members: tuple[T, ...]) -> tuple[T, ..
 
 
 type Name = Annotated[str, StringConstraints(pattern=_NAME)]
+RenamedFrom = Annotated[
+    Name | None,
+    Field(
+        exclude=True,
+        description=(
+            "The name this resource had before; the run renames it in the VCO."
+        ),
+    ),
+]
+"""A resource's `renamed_from` field, kept out of what it dumps."""
 type RuleName = Annotated[str, StringConstraints(pattern=_RULE_NAME)]
 type SegmentName = Name
 type Family = Annotated[
