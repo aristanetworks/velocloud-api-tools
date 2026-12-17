@@ -16,6 +16,7 @@ from pyvelo.config.model.common import (
     FieldProblem,
     GroupRef,
     Name,
+    RenamedFrom,
     RuleName,
     SegmentName,
     SortedSet,
@@ -260,8 +261,7 @@ class Profile(UserModel):
     """The file format version; always 1."""
     name: Name
     """The profile's name, which Edges use to refer to it."""
-    renamed_from: Annotated[Name | None, Field(exclude=True)] = None
-    """The name this resource had before; the run renames it in the VCO."""
+    renamed_from: RenamedFrom = None
     segments: dict[SegmentName, Segment] = Field(
         default_factory=dict[SegmentName, Segment]
     )

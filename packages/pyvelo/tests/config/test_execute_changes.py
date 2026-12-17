@@ -6,9 +6,10 @@ from typing import Final
 import pytest
 from change_sets import CHANGES, sets_in_order
 from execute_helpers import chain, converged, others, run, store_text, u1_applied
-from fake_vco import ENABLE_HUB, PROVISION, UPDATE, FakeVco
+from fake_vco import ENABLE_HUB, PROVISION, UPDATE, FakeVco, held
 from lab_replay import is_write
 from pyvelo.config.load import Documents, load_documents
+from pyvelo.config.model import ResourceKey
 from pyvelo.config.schedule_io import render_schedule
 from pyvelo.config.steps import render_step
 from pyvelo.config.validate import validate
@@ -20,6 +21,7 @@ from schedule_helpers import copy_hub_and_spokes, drop, edit, load, write
 HUB_2_FILE: Final = "edges/ut1-hub-2.yaml"
 SPOKE_3_FILE: Final = "edges/ut1-spoke-3.yaml"
 DELETE_EDGE: Final = "edge/deleteEdge"
+HUB_PROFILE: Final = ResourceKey("Profile", "ut1-hub")
 
 
 def owned_by_either(first: Documents, second: Documents) -> Documents:
@@ -49,14 +51,8 @@ def profile_writes(fake: FakeVco, docs: Documents, since: int) -> list[int]:
 
 
 def hub_neighbors(fake: FakeVco) -> list[str]:
-    store = fake.store
-    [edge] = (e for e, row in store.edges.items() if row["name"] == "ut1-hub-1")
-    [settings] = (
-        row
-        for row in store.rows.values()
-        if row["configurationId"] == store.stacks[edge][0]
-        and row["name"] == "deviceSettings"
-    )
+    [edge] = (e for e, row in fake.store.edges.items() if row["name"] == "ut1-hub-1")
+    settings = held(fake, fake.store.stacks[edge][0])
     return [
         n["neighborIp"] for n in settings["data"]["segments"][0]["bgp"]["neighbors"]
     ]
@@ -97,8 +93,17 @@ async def test_the_change_chain_converges_after_every_set(tmp_path: Path) -> Non
         managed |= edge_ids(fake, owned)
 
 
+class LeftoverVnfError(AssertionError):
+    pass
+
+
+def is_security_vnf(found: Json) -> bool:
+    return isinstance(found, dict) and found.get("type") == "securityVnf"
+
+
 @pytest.mark.xfail(
     strict=True,
+    raises=LeftoverVnfError,
     reason="needs a capture: whether deleteEdge removes the edge's security VNF"
     " service",
 )
@@ -108,7 +113,12 @@ async def test_retiring_an_edge_leaves_no_object_of_it(tmp_path: Path) -> None:
     untouched = others(fake, owned)
     async for applied in chain(fake, state, sets_in_order()):
         assert applied.report.ok, applied.name
-    assert others(fake, owned) == untouched
+    after = others(fake, owned)
+    assert {k: after.get(k) for k in untouched} == untouched
+    left = [found for k, found in after.items() if k not in untouched]
+    assert all(map(is_security_vnf, left)), left
+    if left:
+        raise LeftoverVnfError(left)
 
 
 def spoke_3_alone(tmp_path: Path) -> Documents:
@@ -165,9 +175,10 @@ async def test_retiring_a_hub_unlists_it_first(tmp_path: Path) -> None:
     assert (await run(fake, load(files), state)).ok
     assert fake.count(ENABLE_HUB) == enabled + 1
     docs, since = hub_2_retired(files), len(fake.calls)
-    assert (files / "profiles/ut1-hub.yaml").exists()
     report = await run(fake, docs, state)
     assert report.ok
+    assert report.plan is not None
+    assert HUB_PROFILE not in {r.key for r in report.plan.resources}
     assert report.schedule is not None
     assert [render_step(s) for s in report.schedule.steps] == [
         "write Profile ut1-spoke deviceSettings",
@@ -204,5 +215,5 @@ async def test_retire_all_with_the_list(tmp_path: Path) -> None:
         *(o["name"] for o in store.objects.values() if o["type"] == "address_group"),
     ]
     assert not [n for n in named if n.startswith("ut1-")]
-    assert store_text(state).get("lab/ids.yaml", "") == ""
+    assert "lab/ids.yaml" not in store_text(state)
     assert await converged(fake, docs, state)

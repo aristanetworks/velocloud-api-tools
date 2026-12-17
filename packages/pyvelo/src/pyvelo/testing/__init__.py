@@ -12,14 +12,16 @@ from pyvelo.testing.fixtures import (
     FakeEdge,
     FakeSegment,
     FakeSegmentData,
-    make_error_response,
-    make_jsonrpc_response,
     make_module_json,
     make_network_service_resolver,
     make_segment_resolver,
-    make_transport,
     mock_vco_client_factory,
     network_segment_wire,
+)
+from pyvelo.testing.jsonrpc import (
+    make_error_response,
+    make_jsonrpc_response,
+    make_transport,
 )
 from pyvelo.testing.mock_client import (
     MockVcoClient,

@@ -16,10 +16,8 @@ from pyvelo.client.schemas.enterprise import (
     NetworkSegment,
 )
 from pyvelo.client.vco_client import VcoClient
-from pyvelo.testing.fixtures import (
-    make_transport,
-    network_segment_wire,
-)
+from pyvelo.testing.fixtures import network_segment_wire
+from pyvelo.testing.jsonrpc import make_transport
 from pyvelo.testing.module_store import ModuleStore, configuration_row, module_row
 
 if TYPE_CHECKING:

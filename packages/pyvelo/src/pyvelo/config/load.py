@@ -4,7 +4,7 @@ import os
 from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
-from typing import Final, Self
+from typing import Final, NamedTuple, Self
 
 from pydantic import ValidationError
 
@@ -46,6 +46,15 @@ _MISPLACED = (
 )
 
 
+class StatedRename(NamedTuple):
+    """A resource the files state with `renamed_from`."""
+
+    new: ResourceKey
+    """The key the files state it under."""
+    old: ResourceKey
+    """The key its `renamed_from` names."""
+
+
 @dataclass(frozen=True)
 class Documents:
     """Every resource found under a documents root, with the file each came from."""
@@ -68,6 +77,12 @@ class Documents:
         for kind, group in self._groups().items():
             for name, resource in group.items():
                 yield ResourceKey(kind, name), resource
+
+    def renames(self) -> Iterator[StatedRename]:
+        """Each resource stating `renamed_from`, with the key it names."""
+        for key, resource in self.resources():
+            if resource.renamed_from is not None:
+                yield StatedRename(key, ResourceKey(key.kind, resource.renamed_from))
 
     def get(self, key: ResourceKey) -> Resource | None:
         """The resource under *key*, or None."""

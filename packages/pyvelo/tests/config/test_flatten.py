@@ -1,17 +1,20 @@
-from ipaddress import IPv4Address, IPv4Network
+from ipaddress import IPv4Address
 from typing import Annotated, Literal
 
+import pytest
 from pydantic import BaseModel, Field
 from pyvelo.config.flatten import flatten, item_type, marked, under, within
-from pyvelo.config.model import AddressGroup
+from pyvelo.config.model import RESOURCES
 from pyvelo.config.ownership import (
     Atomic,
     CreateOnly,
+    Kind,
     Ordered,
     OwnedWhenStated,
     Ref,
     Set,
 )
+from schedule_documents import DOCS
 
 type Names[T] = Annotated[tuple[T, ...], Set()]
 
@@ -74,14 +77,11 @@ def test_granular_model_gives_a_leaf_per_field() -> None:
     assert flat.fixed == frozenset()
 
 
-def test_renamed_from_is_not_a_leaf() -> None:
-    group = AddressGroup(
-        kind="AddressGroup",
-        name="new",
-        renamed_from="old",
-        prefixes=(IPv4Network("10.0.0.0/8"),),
-    )
-    assert ("renamed_from",) not in flatten(group).leaves
+@pytest.mark.parametrize("kind", RESOURCES)
+def test_renamed_from_is_not_a_leaf(kind: Kind) -> None:
+    resource = next(r for key, r in DOCS.resources() if key.kind == kind)
+    renamed = resource.model_copy(update={"renamed_from": "old"})
+    assert flatten(renamed).leaves == flatten(resource).leaves
 
 
 def test_none_field_gives_no_leaf() -> None:

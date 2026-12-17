@@ -1,9 +1,13 @@
 """The VCO and enterprise a configuration is applied to."""
 
+from collections.abc import Mapping
 from typing import Final, Literal
 
 from pyvelo.config.model.common import Name, ResourceKey, SortedSet, UserModel
 from pyvelo.config.ownership import Kind
+
+RETIRE_FIELDS: Final[Mapping[Kind, str]] = {"Profile": "profiles", "Edge": "edges"}
+"""The retire list's field for each kind it can name."""
 
 
 class Retire(UserModel):
@@ -14,20 +18,20 @@ class Retire(UserModel):
     edges: SortedSet[Name] = ()
     """Edges to delete, by name; each is gone from edges/."""
 
-    def by_kind(self) -> dict[Kind, tuple[str, ...]]:
-        """The retired names of each kind the list holds."""
-        return {"Profile": self.profiles, "Edge": self.edges}
+    def _by_kind(self) -> dict[Kind, tuple[str, ...]]:
+        names = {"profiles": self.profiles, "edges": self.edges}
+        return {kind: names[field] for kind, field in RETIRE_FIELDS.items()}
 
     def keys(self) -> frozenset[ResourceKey]:
         """The key of every retired resource."""
         return frozenset(
             ResourceKey(kind, name)
-            for kind, names in self.by_kind().items()
+            for kind, names in self._by_kind().items()
             for name in names
         )
 
 
-LISTED_KINDS: Final = frozenset(Retire().by_kind())
+LISTED_KINDS: Final = frozenset(RETIRE_FIELDS)
 """The kinds deleted only when the retire list names them."""
 
 

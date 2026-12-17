@@ -58,7 +58,7 @@ def _shown(op: Operation, seen: Seen) -> tuple[str, ...]:
     return () if op.done(shown) else ("the re-read does not show the call's effect",)
 
 
-def _renamed(op: Operation, snapshot: Snapshot) -> tuple[str, ...]:
+def _rename_problems(op: Operation, snapshot: Snapshot) -> tuple[str, ...]:
     if not is_rename(op):
         raise ValueError(f"{type(op).__name__} is verified as a rename it is not")
     key, shown = op.resource, names_shown(op.resource.kind, snapshot)
@@ -108,6 +108,6 @@ def call_problems(
         case "shown":
             return _shown(op, seen)
         case "renamed":
-            return _renamed(op, snapshot)
+            return _rename_problems(op, snapshot)
         case _:
             assert_never(op.verified_by)

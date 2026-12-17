@@ -151,7 +151,7 @@ def record_rename(
         store.write_resource(key, referrers[key])
 
 
-def _renamed(key: ResourceKey, context: Context, store: StateStore) -> None:
+def _record_renaming(key: ResourceKey, context: Context, store: StateStore) -> None:
     renaming = context.renaming.pop(key)
     referrers = {
         context.renaming[k].old if k in context.renaming else k: context.previous[k]
@@ -170,7 +170,7 @@ def record_step(
     kind = _kind(step)
     write = possible(after_verify(life, kind, last=last), key)
     if kind is StepKind.RENAME:
-        _renamed(key, context, store)
+        _record_renaming(key, context, store)
     for other in sorted(new_resources(context), key=resource_order):
         if other in observations and not (last and other == key):
             reading = observed_flat(observations[other]).leaves

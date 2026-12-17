@@ -1,19 +1,18 @@
 import copy
 from pathlib import Path
-from typing import Any, Final
+from typing import Final
 
-from change_sets import CHANGES
-from execute_helpers import converged, run, store_text
+from change_sets import sets_in_order
+from execute_helpers import chain, converged, run, store_text, u1_applied
 from fake_vco import UPDATE, FakeVco, rpc
-from fake_vco_behaviours import GROUP_REF
+from fake_vco_behaviours import GROUP_REF, Row, group_ids_used
 from fake_vco_groups import DELETE_GROUP
-from schedule_helpers import HUB_AND_SPOKES, load
+from schedule_helpers import load
 
 GROUP: Final = "ut1-guest-blocked"
+GROUP_DELETE: Final = "u4-3-group-delete"
 FOREIGN_PROFILE: Final = 900001
 FOREIGN_MODULE: Final = 900002
-
-type Row = dict[str, Any]
 
 
 def only_rules_on(data: Row, group: str) -> Row:
@@ -22,7 +21,7 @@ def only_rules_on(data: Row, group: str) -> Row:
         segment["outbound"] = [
             rule
             for rule in segment["outbound"]
-            if (rule.get("match") or {}).get("dAddressGroup") == group
+            if group in group_ids_used(rule.get("match"))
         ]
     return kept
 
@@ -65,20 +64,15 @@ def remove_foreign_rule(fake: FakeVco) -> None:
 async def test_deleting_a_group_a_foreign_rule_uses_stops_with_the_reason(
     tmp_path: Path,
 ) -> None:
-    fake = FakeVco()
-    assert (await run(fake, load(HUB_AND_SPOKES), tmp_path)).ok
-    for name in (
-        "u2-1-adds",
-        "u2-2-bgp-delete",
-        "u3-new-spoke",
-        "u4-1-groups",
-        "u4-2-group-rename",
-    ):
-        assert (await run(fake, load(CHANGES / name), tmp_path)).ok, name
+    sets = sets_in_order()
+    stop = [name for name, _ in sets].index(GROUP_DELETE)
+    fake, state = await u1_applied(tmp_path)
+    async for applied in chain(fake, state, sets[:stop]):
+        assert applied.report.ok, applied.name
     add_foreign_rule(fake)
-    after = load(CHANGES / "u4-3-group-delete")
+    after = load(sets[stop][1])
 
-    stopped = await run(fake, after, tmp_path)
+    stopped = await run(fake, after, state)
 
     assert stopped.executed is not None
     assert stopped.executed.stop is not None
@@ -88,13 +82,13 @@ async def test_deleting_a_group_a_foreign_rule_uses_stops_with_the_reason(
         " outside these files; remove that rule first; nothing sent"
     )
     assert not stopped.ok
-    spoke = store_text(tmp_path)["lab/resources/profiles/ut1-spoke.yaml"]
+    spoke = store_text(state)["lab/resources/profiles/ut1-spoke.yaml"]
     assert "guest-blocked" not in spoke
     assert fake.count(DELETE_GROUP) == 1
 
     remove_foreign_rule(fake)
-    resumed = await run(fake, after, tmp_path)
+    resumed = await run(fake, after, state)
     assert resumed.ok
     assert fake.count(DELETE_GROUP) == 2
     assert GROUP not in {o["name"] for o in fake.store.objects.values()}
-    assert await converged(fake, after, tmp_path)
+    assert await converged(fake, after, state)

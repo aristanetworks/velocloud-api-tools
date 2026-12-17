@@ -9,9 +9,11 @@ from pyvelo.config.execute_record import record_rename
 from pyvelo.config.flatten import Flat
 from pyvelo.config.identity import followed
 from pyvelo.config.load import Documents
+from pyvelo.config.markers import references
 from pyvelo.config.model import ResourceKey
+from pyvelo.config.overlay import resource_of
 from pyvelo.config.plan import resource_order
-from pyvelo.config.read import Seen
+from pyvelo.config.read import Observation, Seen
 from pyvelo.config.renames import (
     Moved,
     Renames,
@@ -27,14 +29,23 @@ from pyvelo.config.state import ModuleKey, State, StateStore
 
 def _referrers(
     previous: Mapping[ResourceKey, Flat], moved: Moved
+) -> dict[ResourceKey, frozenset[ResourceKey]]:
+    """The keys of the stored states naming each *moved* resource, by its old key."""
+    if not moved:
+        return {}
+    named = {
+        key: references(resource_of(key.kind, flat.leaves))
+        for key, flat in previous.items()
+    }
+    return {
+        old: frozenset(k for k, refs in named.items() if old in refs) for old in moved
+    }
+
+
+def _rewritten(
+    previous: Mapping[ResourceKey, Flat], moved: Moved
 ) -> dict[ResourceKey, Flat]:
-    """Each stored state naming a *moved* resource, with those references rewritten."""
-    found: dict[ResourceKey, Flat] = {}
-    for key, flat in previous.items():
-        rewritten = renamed_flat(flat, key.kind, moved)
-        if rewritten != flat:
-            found[key] = rewritten
-    return found
+    return {key: renamed_flat(flat, key.kind, moved) for key, flat in previous.items()}
 
 
 class RenameError(ValueError):
@@ -51,14 +62,25 @@ def resolved(
     found = resolve(documents, state, snapshot)
     if isinstance(found, tuple):
         raise RenameError("\n".join(found))
-    previous = dict(state.previous)
-    for old in sorted(found.moved, key=resource_order):
-        new = found.moved[old]
-        if new in found.shown:
-            moved = {old: new}
-            referrers = _referrers(previous, moved)
-            record_rename(store, old, new, referrers)
-            previous = rekeyed(previous, moved) | referrers
+    shown = {old: new for old, new in found.moved.items() if new in found.shown}
+    if not shown:
+        return found
+    referrers = _referrers(state.previous, shown)
+    rewritten = _rewritten(
+        {k: state.previous[k] for keys in referrers.values() for k in keys}, shown
+    )
+    left = set(shown)
+    for old in sorted(shown, key=resource_order):
+        left.remove(old)
+        record_rename(
+            store,
+            old,
+            shown[old],
+            {
+                k if k in left else moved_key(k, shown): rewritten[k]
+                for k in referrers[old]
+            },
+        )
     return found
 
 
@@ -77,13 +99,9 @@ def rekeyed_run(
 ) -> Rekeyed:
     """*state*, *seen* and *snapshot* with *renames* made, and the renames to send."""
     moved = renames.moved
+    referrers = _referrers(state.previous, moved)
     renaming = {
-        new: PendingRename(
-            old,
-            frozenset(
-                moved_key(k, moved) for k in _referrers(state.previous, {old: new})
-            ),
-        )
+        new: PendingRename(old, frozenset(moved_key(k, moved) for k in referrers[old]))
         for old, new in moved.items()
         if old in state.ids
     }
@@ -91,18 +109,19 @@ def rekeyed_run(
     after = replace(
         state,
         ids=ids,
-        previous={
-            key: renamed_flat(flat, key.kind, moved)
-            for key, flat in rekeyed(state.previous, moved).items()
-        },
+        previous=_rewritten(rekeyed(state.previous, moved), moved),
         building=rekeyed(state.building, moved),
         completed={
             ModuleKey(moved_key(m.resource, moved), m.module): done
             for m, done in state.completed.items()
         },
     )
-    observations = {
+    return Rekeyed(after, rekeyed_seen(seen, moved), followed(snapshot, ids), renaming)
+
+
+def rekeyed_seen(seen: Seen, moved: Moved) -> dict[ResourceKey, Observation]:
+    """*seen* under the moved keys, with references to moved resources re-keyed."""
+    return {
         key: renamed_observation(found, moved)
         for key, found in rekeyed(seen, moved).items()
     }
-    return Rekeyed(after, observations, followed(snapshot, ids), renaming)

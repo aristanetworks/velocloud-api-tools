@@ -5,7 +5,7 @@ re-key = file what is held under the old name under the new one, and rewrite eac
 reference to the old name; done = a rename the state already holds under the new name.
 """
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
 from pydantic import BaseModel
@@ -44,12 +44,6 @@ def moved_key(key: ResourceKey, moved: Moved) -> ResourceKey:
     return moved.get(key, key)
 
 
-def _renaming(documents: Documents) -> Iterator[tuple[ResourceKey, ResourceKey]]:
-    for key, resource in documents.resources():
-        if resource.renamed_from is not None:
-            yield key, ResourceKey(key.kind, resource.renamed_from)
-
-
 def _located_problem(
     old: ResourceKey, new: ResourceKey, found: Located, at_new: Located
 ) -> str | None:
@@ -78,7 +72,7 @@ def resolve(
     The old name must be applied: recorded with an ID and a written state. An
     object under the new name must be the old one, renamed in the VCO already.
     """
-    pairs = sorted(_renaming(documents), key=lambda pair: resource_order(pair[0]))
+    pairs = sorted(documents.renames(), key=lambda pair: resource_order(pair.new))
     if not pairs:
         return Renames({}, frozenset())
     located = locate_all({k for pair in pairs for k in pair}, snapshot, state.ids)

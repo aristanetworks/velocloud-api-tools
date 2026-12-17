@@ -12,6 +12,7 @@ from execute_helpers import (
     writes,
 )
 from fake_vco import DISABLE_HUB, ENABLE_BACKHAUL, ENABLE_HUB, UPDATE, FakeVco
+from pyvelo.config.compare import NOT_RETIRED
 from pyvelo.config.load import Documents
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.state_folder import FolderStore
@@ -171,8 +172,7 @@ async def test_a_dropped_profile_not_retired_is_refused(tmp_path: Path) -> None:
     sent = writes(fake)
     edges = [ResourceKey("Edge", n) for n in ("ut1-spoke-1", "ut1-spoke-2")]
     report = await run(fake, DOCS.without({SPOKE, *edges}), state)
-    hint = "no longer in the files; to delete it, list it under retire in target.yaml"
     assert report.refused == "\n".join(
-        f"refused: {key.label}: {hint}" for key in (SPOKE, *edges)
+        f"refused: {key.label}: {NOT_RETIRED}" for key in (SPOKE, *edges)
     )
     assert writes(fake) == sent

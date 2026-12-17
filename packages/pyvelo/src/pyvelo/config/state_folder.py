@@ -16,6 +16,12 @@ from pyvelo.config.load import folder_of
 from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.config.plan import resource_order
 from pyvelo.config.state import EMPTY, Building, Completion, ModuleKey, State
+from pyvelo.config.state_rename import (
+    JOURNAL,
+    moved_completions,
+    refuse_rename,
+    stopped_rename_leftover,
+)
 from pyvelo.config.state_text import (
     Renaming,
     commit_of,
@@ -26,7 +32,6 @@ from pyvelo.config.state_text import (
     leaves_of,
     leaves_text,
     read_state_file,
-    renaming_of,
     renaming_text,
     sending_of,
     sending_text,
@@ -35,7 +40,6 @@ from pyvelo.config.state_text import (
 type _Part = Literal["resources", "building", "sending"]
 _FILE_PARTS: Final[tuple[_Part, ...]] = get_args(_Part.__value__)
 _BUILDING_PARTS: Final = _FILE_PARTS[1:]
-_RENAMING: Final = "renaming.yaml"
 
 
 def _sync_folder(path: Path) -> None:
@@ -152,11 +156,10 @@ class FolderStore:
         lines = self._read_ids()
         self._lines = dict(lines)
         self._completed = self._read_completed()
-        journal = self._home / _RENAMING
-        if journal.exists():
-            renaming = read_state_file(journal, self._root, renaming_of)
-            self._drop_key(renaming.new if renaming.old in lines else renaming.old)
-            self._drop(journal)
+        leftover = stopped_rename_leftover(self._home, self._root, lines)
+        if leftover is not None:
+            self._drop_key(leftover)
+            self._drop(self._home / JOURNAL)
         completed = dict(self._completed)
         return State(
             commit,
@@ -263,29 +266,16 @@ class FolderStore:
         file, by which `load` keeps the key `ids.yaml` names and drops the other.
         """
         lines = self._id_lines()
-        refusals = (
-            (old.kind != new.kind, "a rename keeps the kind"),
-            (old not in lines, f"{old.label} has no ids line"),
-            (new in lines, f"{new.label} already has an ids line"),
-        )
-        for refused, reason in refusals:
-            if refused:
-                message = f"{old.label} cannot become {new.label}: {reason}"
-                raise ValueError(message)
+        refuse_rename(old, new, lines)
         before = self._changes
-        journal = self._home / _RENAMING
+        journal = self._home / JOURNAL
         self._write(journal, renaming_text(Renaming(old, new)))
         for part in _FILE_PARTS:
             source = self._file(part, old)
             if source.exists():
                 self._write(self._file(part, new), source.read_text(encoding="utf-8"))
         completed = self._completed_lines()
-        moved = {
-            ModuleKey(new, m.module): c
-            for m, c in completed.items()
-            if m.resource == old
-        }
-        if moved:
+        if moved := moved_completions(completed, old, new):
             completed.update(moved)
             self._save_completed()
         lines[new] = lines.pop(old)

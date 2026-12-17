@@ -58,7 +58,7 @@ from pyvelo.client.schemas.configuration import (
     EnterpriseConfigurationProfile,
 )
 from pyvelo.testing.answers import ERRORS, RpcError, stored_as, validation_error
-from pyvelo.testing.fixtures import make_error_response, make_jsonrpc_response
+from pyvelo.testing.jsonrpc import make_error_response, make_jsonrpc_response
 from pyvelo.testing.object_store import ObjectStore
 from pyvelo.wire.families import block_key
 

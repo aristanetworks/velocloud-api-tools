@@ -20,6 +20,7 @@ from pyvelo.config.renames import (
     renamed_value,
     resolve,
 )
+from pyvelo.config.run_renames import rekeyed_seen
 from pyvelo.config.schedule import schedule
 from pyvelo.config.state import Building, State
 from pyvelo.core.json import Json
@@ -119,6 +120,11 @@ def test_a_replaced_old_name_is_refused() -> None:
             " restore the object before renaming it"
         ),
     )
+
+
+def test_files_without_renamed_from_locate_nothing() -> None:
+    state = _state({SPOKE: 99999}, previous=(SPOKE,))
+    assert resolve(DOCS, state, snapshot(STAGE)) == Renames({}, frozenset())
 
 
 def test_a_pending_new_name_is_refused() -> None:
@@ -283,7 +289,7 @@ def test_rekeyed_moves_a_key_and_its_moved_entry_wins() -> None:
 
 def test_a_renamed_profile_with_unchanged_edges_schedules_one_call() -> None:
     moved = {SPOKE: SPOKE_X}
-    seen = rekeyed({k: renamed_observation(o, moved) for k, o in SEEN.items()}, moved)
+    seen = rekeyed_seen(SEEN, moved)
     previous = rekeyed(
         {k: renamed_flat(f, k.kind, moved) for k, f in PREVIOUS.items()}, moved
     )
