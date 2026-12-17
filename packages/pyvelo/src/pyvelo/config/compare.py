@@ -18,22 +18,29 @@ from pyvelo.config.model.target import LISTED_KINDS
 from pyvelo.config.owned import Owned, owned
 from pyvelo.core.json import ABSENT, Value, same_json
 
-NOT_OURS: Final = (
-    "exists in the VCO but was not created from these files;"
-    " importing it is not supported yet"
-)
 _FIXED = "fixed after creation; only the VCO changes it, then the files follow"
-_FIXED_CHANGED = "a field fixed after creation changed; nothing is written"
 _MISSING = "deleted in the VCO; retire it in target.yaml or restore it"
-RETIRED_CHANGED: Final = (
-    "changed in the VCO since the last apply; roll back to delete it, or restore its"
-    " file to keep it"
-)
-_HELD_DELETE = "holds what the files cannot state; deleting it is refused"
 _ABANDONED = "created by an unfinished run and no longer in the files; deleted"
-NOT_RETIRED: Final = (
-    "no longer in the files; to delete it, list it under retire in target.yaml"
-)
+
+
+class RefusalKind(StrEnum):
+    """Why a resource is refused, as the plan says it."""
+
+    NOT_OURS = (
+        "exists in the VCO but was not created from these files;"
+        " importing it is not supported yet"
+    )
+    FIXED_CHANGED = "a field fixed after creation changed; nothing is written"
+    RETIRED_CHANGED = (
+        "changed in the VCO since the last apply; roll back to delete it, or restore"
+        " its file to keep it"
+    )
+    HELD_DELETE = "holds what the files cannot state; deleting it is refused"
+    NOT_RETIRED = (
+        "no longer in the files; to delete it, list it under retire in target.yaml"
+    )
+
+
 RENAMED_OUTSIDE: Final = "renamed outside the run to {}"
 _RENAMED_RETIRED = f"{RENAMED_OUTSIDE}; retired, so deleted"
 
@@ -87,6 +94,11 @@ class ResourceComparison:
     life: Life
     reason: str | None = None
 
+    @property
+    def refusal(self) -> RefusalKind | None:
+        """Why the resource is refused, when its reason is a refusal."""
+        return self.reason if isinstance(self.reason, RefusalKind) else None
+
 
 def same_value(a: Value, b: Value) -> bool:
     """Whether *a* and *b* are one value; ABSENT equals only itself."""
@@ -124,7 +136,7 @@ def compare_resource(  # noqa: PLR0913 (key, three values and four keyword optio
     recorded = previous
     listed = key.kind in LISTED_KINDS and recorded is not None
     if listed and desired is None and observed is not None and not retired:
-        return ResourceComparison(key, Action.REFUSE, (), life, NOT_RETIRED)
+        return ResourceComparison(key, Action.REFUSE, (), life, RefusalKind.NOT_RETIRED)
     unrecorded = engine_created and previous is None and observed is not None
     if desired is None and previous is None:
         if not unrecorded:
@@ -134,7 +146,9 @@ def compare_resource(  # noqa: PLR0913 (key, three values and four keyword optio
         return ResourceComparison(key, Action.MISSING, (), life, _MISSING)
     if observed is not None and previous is None and desired is not None:
         if not engine_created:
-            return ResourceComparison(key, Action.REFUSE, (), life, NOT_OURS)
+            return ResourceComparison(
+                key, Action.REFUSE, (), life, RefusalKind.NOT_OURS
+            )
         previous = observed
     fixed = (
         desired.fixed if desired is not None and observed is not None else frozenset()
@@ -149,11 +163,12 @@ def compare_resource(  # noqa: PLR0913 (key, three values and four keyword optio
     changes = tuple(sorted(_changes(rule, fixed, held), key=_path))
     renamed = _name_conflict(changes) if listed and desired is None else None
     as_removed = changes if renamed is None else tuple(map(_dropping_name, changes))
-    action, reason = _action(
+    action, refusal = _action(
         desired, observed, {c.outcome for c in as_removed}, holds=bool(held)
     )
     if action is not Action.REMOVE:
-        return ResourceComparison(key, action, changes, life, reason)
+        return ResourceComparison(key, action, changes, life, refusal)
+    reason: str | None = None
     if unrecorded:
         reason = _ABANDONED
     elif renamed is not None:
@@ -183,18 +198,22 @@ def _action(
     outcomes: set[FieldOutcome],
     *,
     holds: bool,
-) -> tuple[Action, str | None]:
+) -> tuple[Action, RefusalKind | None]:
     if desired is None and observed is None:
         return Action.FORGET, None
     if desired is None:
         if holds:
-            return Action.REFUSE, _HELD_DELETE
+            return Action.REFUSE, RefusalKind.HELD_DELETE
         held = outcomes & _HELD
-        return (Action.REFUSE, RETIRED_CHANGED) if held else (Action.REMOVE, None)
+        return (
+            (Action.REFUSE, RefusalKind.RETIRED_CHANGED)
+            if held
+            else (Action.REMOVE, None)
+        )
     if observed is None:
         return Action.CREATE, None
     action = _written(outcomes)
-    return action, _FIXED_CHANGED if action is Action.REFUSE else None
+    return action, RefusalKind.FIXED_CHANGED if action is Action.REFUSE else None
 
 
 def _written(outcomes: set[FieldOutcome]) -> Action:
