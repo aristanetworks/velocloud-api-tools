@@ -1,4 +1,5 @@
 import inspect
+import typing
 from typing import get_args
 
 import pytest
@@ -23,6 +24,14 @@ def _id_parameters(method_name: str) -> list[str]:
     return [
         name for name in inspect.signature(method).parameters if _is_id_parameter(name)
     ]
+
+
+@pytest.mark.parametrize("method_name", PUBLIC_READS)
+def test_type_hints_resolve_on_every_public_read(method_name: str) -> None:
+    hints = typing.get_type_hints(
+        getattr(FrameReader, method_name), include_extras=True
+    )
+    assert "return" in hints
 
 
 @pytest.mark.parametrize("method_name", PUBLIC_READS)

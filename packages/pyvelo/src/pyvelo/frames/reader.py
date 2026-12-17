@@ -9,9 +9,12 @@ in ``ts``.
 
 from __future__ import annotations
 
+# ruff: noqa: TC001, TC003  # get_type_hints on the reads resolves every annotation name
 import asyncio
 import dataclasses
 import typing
+from collections.abc import Awaitable, Callable, Sequence
+from datetime import timedelta
 from enum import StrEnum
 from typing import Any, ClassVar
 
@@ -31,10 +34,11 @@ from pyvelo.client.enums.metrics import (
     SdwanPeerPathMetric,
     StatusMetric,
 )
-from pyvelo.client.enums.monitoring import DegradationViewBy
+from pyvelo.client.enums.monitoring import DegradationViewBy, DegradationWith
 from pyvelo.client.enums.profiles import GetEnterpriseConfigurationsWith
 from pyvelo.client.filters.report import report_or_none
-from pyvelo.client.filters.spec import IdOf
+from pyvelo.client.filters.spec import FilterSpec, IdOf
+from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import EnterpriseConfigurationProfile
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
 from pyvelo.client.schemas.event import GetEnterpriseEvents
@@ -55,6 +59,8 @@ from pyvelo.client.schemas.metrics import (
     GetGatewayStatusSeries,
     GetNsdEdgeTunnelStats,
     GetNsdTunnelStats,
+    NsdEdgeTunnelStatsResultItem,
+    NsdTunnelStatsResultItem,
 )
 from pyvelo.client.schemas.monitoring import (
     GetEnterpriseNniMetrics,
@@ -66,10 +72,10 @@ from pyvelo.client.schemas.monitoring import (
     LinkInsightsInterval,
 )
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
-from pyvelo.core import value_or
-from pyvelo.core.base import missing_if_none
-from pyvelo.core.filters import FieldRef, iter_conditions
-from pyvelo.frames._buckets import bucket_grid
+from pyvelo.core import ApiInterval, value_or
+from pyvelo.core.base import ApiFilterTree, missing_if_none
+from pyvelo.core.filters import FieldRef, Filter, Scalar, Sort, iter_conditions
+from pyvelo.frames._buckets import Bucket, bucket_grid
 from pyvelo.frames._collect import applied_filter, cut_warnings
 from pyvelo.frames._edge import EDGE_IDENTITY, EdgeReadContext, edge_cells
 from pyvelo.frames._events import events_frame
@@ -124,6 +130,7 @@ from pyvelo.frames._link_insights import (
     STAGES,
     VIEW_KEY,
     InsightsContext,
+    SummaryRows,
     degradation_summary_rows,
     details_frame,
     flap_summary_rows,
@@ -150,15 +157,21 @@ from pyvelo.frames._nsd import nsd_metrics, nsd_series_frame
 from pyvelo.frames._path import path_series_frame, path_totals_frame
 from pyvelo.frames._qoe import QoeContext, qoe_frame
 from pyvelo.frames._time import align_interval, utc_now
-from pyvelo.frames.enums import EnterpriseFirewallType
+from pyvelo.frames.enums import (
+    EnterpriseFirewallType,
+    FirewallType,
+    FlowGroupBy,
+    FlowMetric,
+)
 from pyvelo.frames.frame import Frame
 from pyvelo.frames.id_columns import GATEWAY_ID
 from pyvelo.frames.meta import (
     Source,
+    Stage,
     Vantage,
     source_params,
 )
-from pyvelo.frames.refs import (  # noqa: TC001  # read_inputs evaluates the annotations
+from pyvelo.frames.refs import (
     EdgeLogicalIdRef,
     EdgeRef,
     GatewayRef,
@@ -168,28 +181,9 @@ from pyvelo.frames.refs import (  # noqa: TC001  # read_inputs evaluates the ann
     PathRef,
     PeerRef,
 )
-
-if typing.TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Sequence
-    from datetime import timedelta
-
-    from pyvelo.client.enums.monitoring import DegradationWith
-    from pyvelo.client.filters.spec import FilterSpec
-    from pyvelo.client.protocol import VcoClientProtocol
-    from pyvelo.client.schemas.metrics import (
-        NsdEdgeTunnelStatsResultItem,
-        NsdTunnelStatsResultItem,
-    )
-    from pyvelo.core import ApiInterval
-    from pyvelo.core.base import ApiFilterTree
-    from pyvelo.core.filters import Filter, Scalar, Sort
-    from pyvelo.frames._buckets import Bucket
-    from pyvelo.frames._link_insights import SummaryRows
-    from pyvelo.frames.enums import FirewallType, FlowGroupBy, FlowMetric
-    from pyvelo.frames.meta import Stage
-    from pyvelo.resolvers.application import ApplicationResolver
-    from pyvelo.resolvers.base import ResolverRegistry
-    from pyvelo.resolvers.segment import SegmentResolver
+from pyvelo.resolvers.application import ApplicationResolver
+from pyvelo.resolvers.base import ResolverRegistry
+from pyvelo.resolvers.segment import SegmentResolver
 
 
 def _source(method: str, **params: object) -> Source:

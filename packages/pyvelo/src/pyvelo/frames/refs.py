@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import inspect
 import types
 import typing
 import uuid
@@ -48,7 +47,7 @@ def _identified(annotation: object) -> Identified | None:
         return _identified(annotation.__value__)
     origin = get_origin(annotation)
     if origin is Annotated:
-        for marker in annotation.__metadata__:  # pyright: ignore[reportAttributeAccessIssue]  # Annotated alias
+        for marker in get_args(annotation)[1:]:
             if isinstance(marker, Identifies):
                 return Identified(marker.entity, many=False)
         return None
@@ -68,14 +67,9 @@ def _identified(annotation: object) -> Identified | None:
 
 def read_inputs(method: Callable[..., object]) -> dict[str, Identified]:
     """The parameters of *method* that carry an ``Identifies`` marker, by name."""
+    hints = typing.get_type_hints(method, include_extras=True)
     inputs: dict[str, Identified] = {}
-    for name, parameter in inspect.signature(method).parameters.items():
-        annotation = parameter.annotation
-        if isinstance(annotation, str):
-            try:
-                annotation = eval(annotation, method.__globals__)  # noqa: S307  # postponed annotations
-            except NameError:  # names imported only for type checking are never refs
-                continue
+    for name, annotation in hints.items():
         identified = _identified(annotation)
         if identified is not None:
             inputs[name] = identified
