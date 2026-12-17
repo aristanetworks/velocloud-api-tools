@@ -9,7 +9,14 @@ import pytest
 from fill_helpers import fill
 from json_strings import strings
 from pyvelo.core.json import Json, is_dict, is_list
-from pyvelo.wire.fills import blocks_added, completed, contract_of, fill_for, missing
+from pyvelo.wire.fills import (
+    blocks_added,
+    completed,
+    contract_of,
+    fill_for,
+    missing,
+    newest_fill,
+)
 
 ALLOWED_STRINGS: Final = frozenset({"", "deviceSettings:css:provider"})
 WIRE_KEY: Final = re.compile(r"[a-z][A-Za-z0-9]*")
@@ -78,6 +85,14 @@ def test_a_release_uses_the_fill_of_its_api_contract() -> None:
     assert fill().release == "7.0.1.2"
     assert fill_for("7.0.1.3F") is fill()
     assert fill_for("7.0.2.1M") is fill()
+
+
+def test_the_newest_fill_is_that_of_the_highest_contract_kept() -> None:
+    kept = [
+        tuple(int(p) for p in e.name.removesuffix(".json").split("."))
+        for e in FILL_FILES
+    ]
+    assert contract_of(newest_fill().release) == max(kept)
 
 
 @pytest.mark.parametrize(

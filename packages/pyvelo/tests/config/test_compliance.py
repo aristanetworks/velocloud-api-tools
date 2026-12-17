@@ -19,6 +19,7 @@ from pyvelo.config.load import Documents
 from pyvelo.config.read import Holds
 from pyvelo.config.state import EMPTY, ModuleKey
 from pyvelo.config.steps import Write
+from pyvelo.wire.fills import newest_fill
 from schedule_helpers import HUB, SPOKE
 
 READ: Final = replace(snapshot(SPOKE_EDGES_STAGE), release=RELEASE)
@@ -95,9 +96,11 @@ def test_a_release_with_no_fill_is_said_once_and_lists_nothing() -> None:
     )
 
 
-def test_a_snapshot_not_read_from_a_vco_has_no_compliance() -> None:
-    assert release_fill(snapshot(SPOKE_EDGES_STAGE)) is None
-    assert compliance(None, {}, {}, {}, fill=None) is None
+def test_a_snapshot_not_read_from_a_vco_uses_the_newest_fill_and_lists_nothing() -> (
+    None
+):
+    assert release_fill(snapshot(SPOKE_EDGES_STAGE)) is newest_fill()
+    assert compliance(None, {}, {}, {}, fill=newest_fill()) is None
     assert render_compliance(None) == ""
 
 

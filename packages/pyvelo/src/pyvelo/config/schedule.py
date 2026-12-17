@@ -7,18 +7,23 @@ Cycle: references that loop; their creates go first. Cascade: see schedule_casca
 import heapq
 from collections.abc import Iterable, Iterator, Mapping
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from pyvelo.config import supported
 from pyvelo.config.compare import Action, FieldOutcome, ResourceComparison
-from pyvelo.config.compliance import Compliance
+from pyvelo.config.compliance import (
+    Compliance,
+    completing_steps,
+    decisions,
+    release_fill,
+)
 from pyvelo.config.defaults import with_defaults
 from pyvelo.config.flatten import FieldPath, render_path
 from pyvelo.config.load import Documents
 from pyvelo.config.markers import references
 from pyvelo.config.model import ResourceKey, Wanted
 from pyvelo.config.operations import needs
-from pyvelo.config.plan import Plan, holds_refusals, resource_order
+from pyvelo.config.plan import Plan, holds_refusals, plan_offline, resource_order
 from pyvelo.config.read import Seen, observed_flats
 from pyvelo.config.referrers import Foreign
 from pyvelo.config.safety import ScheduleRefused, check_steps, schedule_inputs
@@ -28,6 +33,8 @@ from pyvelo.config.schedule_cascade import (
     covered,
     seen_value,
 )
+from pyvelo.config.snapshot import NOTHING_READ
+from pyvelo.config.state import EMPTY
 from pyvelo.config.steps import (
     Call,
     Hold,
@@ -214,3 +221,21 @@ def schedule(
     reported = check_steps(ordered, inputs, observed, foreign or {})
     held = [h for k in sorted(found, key=resource_order) for h in found[k].held]
     return Schedule(ordered, (*held, *rewritten), reported)
+
+
+def schedule_offline(desired: Documents) -> Schedule:
+    """*desired* scheduled with nothing yet applied, completed with the newest fill."""
+    found = schedule(plan_offline(desired), desired, {})
+    fill = release_fill(NOTHING_READ)
+    decided = decisions(
+        NOTHING_READ,
+        desired,
+        EMPTY,
+        found.steps,
+        fill=fill,
+        lacking={},
+        holds={},
+        completing=False,
+    )
+    steps = completing_steps(found.steps, decided, fill, NOTHING_READ)
+    return replace(found, steps=steps)
