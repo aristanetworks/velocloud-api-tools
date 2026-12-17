@@ -38,6 +38,7 @@ from .fields import (
     Alias,
     CoerceInt,
     NoneIsMissing,
+    NoneIsZero,
     Resolvable,
     Secret,
 )
@@ -185,6 +186,7 @@ __all__ = [
     "NetworkServiceName",
     "NetworkServiceObjectId",
     "NoneIsMissing",
+    "NoneIsZero",
     "Op",
     "PaginatedResult",
     "PaginatedVcoModel",

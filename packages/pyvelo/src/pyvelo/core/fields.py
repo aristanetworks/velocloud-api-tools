@@ -70,6 +70,14 @@ CoerceInt = BeforeValidator(_coerce_int)
 NoneIsMissing = BeforeValidator(_none_to_missing)
 
 
+def _none_to_zero(v: Any) -> Any:
+    return 0 if v is None else v
+
+
+NoneIsZero = BeforeValidator(_none_to_zero)
+"""A null flag reads as 0, for flags the VCO sometimes stores as null."""
+
+
 # ---------------------------------------------------------------------------
 # Composable Annotated markers
 # ---------------------------------------------------------------------------
