@@ -25,7 +25,6 @@ from schedule_helpers import (
 )
 
 HUB_AND_SPOKE_KEYS = (GROUP, HUB, SPOKE, HUB_1, SPOKE_1, SPOKE_2)
-LONG_SERVICE = "ut1-hub-1_11817_59096_26614_11874_59434"
 
 
 def test_foreign_references_of_a_stage() -> None:
@@ -40,7 +39,7 @@ def test_foreign_references_of_a_hub_listing() -> None:
     assert found == {SPOKE: frozenset({HUB_1})}
     stage = snapshot("26-delete-address-group")
     foreign = foreign_references(stage, HUB_AND_SPOKE_KEYS)
-    assert foreign == {UnplacedListing(LONG_SERVICE): frozenset({HUB_1})}
+    assert foreign == {Configuration(11817): frozenset({HUB_1})}
     seen = read_snapshot(stage)
     docs = DEFAULTED.without((HUB_1,))
     error = refused_steps(
@@ -50,8 +49,8 @@ def test_foreign_references_of_a_hub_listing() -> None:
         1,
         (
             (
-                "Edge ut1-hub-1 is still used in the VCO by a profile listing it"
-                f" through service {LONG_SERVICE!r}, which these files do not manage"
+                "Edge ut1-hub-1 is still used in the VCO by configuration 11817,"
+                " which these files do not manage"
             ),
         ),
     )
@@ -72,6 +71,7 @@ def listed_by_unread_profile(hub: str, service: str) -> Snapshot:
     [
         ("ut1-core-1", "ut1-hub-1_11871_59415_26614", Configuration(11871)),
         ("ut1-hub-1", "ut1-hub-1_11871_59415_26614", Configuration(11871)),
+        ("ut1-hub-1", "ut1-hub-1_11871_59415_26614_1_2", Configuration(11871)),
         ("core", "dc_01_02_11871_59415_26614", None),
         ("site", "site_1_11871_59415_26614", None),
     ],

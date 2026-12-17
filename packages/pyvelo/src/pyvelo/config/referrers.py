@@ -3,7 +3,6 @@
 import re
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
-from typing import Final
 
 from pyvelo.config.bindings.base import Names
 from pyvelo.config.bindings.helpers import as_object
@@ -41,10 +40,11 @@ class UnplacedListing:
 type Referrer = ResourceKey | Configuration | UnplacedListing
 type Foreign = Mapping[Referrer, frozenset[ResourceKey]]
 
-# An edgeHub service is named "<hub name>_<configuration>_<n>_<n>" when the hub is
-# listed and keeps that name when the hub is renamed; data.logicalId names the hub.
+# An edgeHub service is named "<hub name>_<configuration>_<n>_<n>", seen with more
+# number pairs; a renamed hub's keeps the old name. data.logicalId names the hub.
+_LISTING = re.compile(r"_([0-9]+)_[0-9]+_[0-9]+(?:_[0-9]+_[0-9]+)*")
+_RENAMED_LISTING = re.compile(r"_([0-9]+)_[0-9]+_[0-9]+")
 _NUMBERS = re.compile(r"(?:_[0-9]+)+$")
-_LISTING_NUMBERS: Final = 3
 
 
 def _logical_id(row: Json) -> str | None:
@@ -53,17 +53,13 @@ def _logical_id(row: Json) -> str | None:
 
 
 def _configuration(service: str, hubs: Collection[str]) -> int | None:
-    numbers = _NUMBERS.search(service)
-    starts = {len(h) for h in hubs if service.startswith(f"{h}_")}
-    if numbers is not None:
-        starts.add(numbers.start())
-    found = {
-        int(after[1])
-        for start in starts
-        if len(after := service[start:].split("_")) == _LISTING_NUMBERS + 1
-        and all(n.isdigit() for n in after[1:])
-    }
-    return found.pop() if len(found) == 1 else None
+    named = max((h for h in hubs if service.startswith(f"{h}_")), key=len, default=None)
+    if named is not None:
+        found = _LISTING.fullmatch(service, len(named))
+    else:
+        numbers = _NUMBERS.search(service)
+        found = None if numbers is None else _RENAMED_LISTING.fullmatch(numbers[0])
+    return None if found is None else int(found[1])
 
 
 def _listings(snapshot: Snapshot) -> Iterator[tuple[str, int | UnplacedListing]]:
