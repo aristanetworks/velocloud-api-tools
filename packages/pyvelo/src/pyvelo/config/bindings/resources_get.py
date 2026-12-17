@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from ipaddress import IPv4Interface, IPv4Network
+from ipaddress import IPv4Address, IPv4Interface, IPv4Network
 from typing import Final, NamedTuple, TypedDict, TypeIs
 
 from pydantic import ConfigDict, with_config
@@ -59,7 +59,7 @@ def ignored_family(wire: EdgeWire) -> Unrepresentable | None:
     family = edge_family(wire)
     if isinstance(family, Unrepresentable) or (reason := ignored(family)) is None:
         return None
-    return Unrepresentable(f"{family} is not supported: {reason}")
+    return Unrepresentable(reason)
 
 
 def _identity(wire: EdgeWire) -> Read[_Identity]:
@@ -145,6 +145,14 @@ def _with_netmask(entry: _Address) -> IPv4Interface | None:
     return address if str(entry["mask"]) in shown else None
 
 
+def _no_prefix(entry: _Address) -> str:
+    try:
+        _ = IPv4Address(entry["ip"]), IPv4Address(str(entry["mask"]))
+    except ValueError:
+        return "not an IPv4 address with a contiguous netmask"
+    return "a non-contiguous mask is not a supported form"
+
+
 def _prefix(label: str, value: Json) -> Read[IPv4Network]:
     if not is_dict(value):
         return Unrepresentable(f"{label} entry {render_value(value)}: not an object")
@@ -154,14 +162,7 @@ def _prefix(label: str, value: Json) -> Read[IPv4Network]:
         return entry
     address = _with_netmask(entry)
     if address is None:
-        return Unrepresentable(f"{at}: not an IPv4 address with a contiguous netmask")
-    if address.ip != address.network.network_address:
-        return Unrepresentable(f"{at}: the address has host bits set")
-    if (
-        entry["rule_type"] == "exact"
-        and address.network.prefixlen != address.max_prefixlen
-    ):
-        return Unrepresentable(f"{at}: an exact entry whose mask is not all ones")
+        return Unrepresentable(f"{at}: {_no_prefix(entry)}")
     return address.network
 
 
@@ -189,7 +190,7 @@ def _entries[E: Json, T: (IPv4Network, str)](
 
 
 def address_group_prefixes(row: dict[str, Json]) -> Read[tuple[IPv4Network, ...]]:
-    """An address group's prefixes, from its address rows' stored netmasks."""
+    """An address group's prefixes: each address row's network, host bits cleared."""
     return _entries(row, lambda entries: entries.addresses, _prefix)
 
 

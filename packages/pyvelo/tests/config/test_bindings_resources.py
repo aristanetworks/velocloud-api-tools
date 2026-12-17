@@ -75,13 +75,10 @@ def test_address_group_with_a_range_rule_type_is_unrepresentable() -> None:
     assert read_address_group(row, group_names()).held == {("prefixes",): reason}
 
 
-def test_address_group_with_host_bits_in_ip_is_unrepresentable() -> None:
+def test_address_group_entry_with_host_bits_reads_as_its_network() -> None:
     row = group_row()
     entry(row)["ip"] = "10.99.0.1"
-    assert address_group_prefixes(row) == Unrepresentable(
-        "address group 'ut1-dc-servers' entry 10.99.0.1/255.255.0.0:"
-        " the address has host bits set"
-    )
+    assert address_group_prefixes(row) == (IPv4Network("10.99.0.0/16"),)
 
 
 def test_address_group_with_empty_data_is_held_whole() -> None:

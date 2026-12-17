@@ -21,6 +21,7 @@ from pyvelo.core.json import Json
 STAGE: Final = "16-rules"
 LABEL: Final = "address group 'g'"
 NO_PREFIX: Final = "not an IPv4 address with a contiguous netmask"
+NOT_CONTIGUOUS: Final = "a non-contiguous mask is not a supported form"
 
 
 def address(ip: str, rule_type: AddressRuleType, mask: str) -> dict[str, Json]:
@@ -47,6 +48,9 @@ def nets(*texts: str) -> tuple[IPv4Network, ...]:
         (address("10.62.2.0", "wildcard", "255.255.255.0"), "10.62.2.0/24"),
         (EXACT, "10.62.3.7/32"),
         (address("10.62.4.0", "netmask", "255.255.255.0"), "10.62.4.0/24"),
+        (address("10.62.3.0", "exact", "255.255.255.0"), "10.62.3.0/24"),
+        (address("10.62.1.5", "prefix", "255.255.255.0"), "10.62.1.0/24"),
+        (address("10.62.6.9", "exact", "255.255.0.0"), "10.62.0.0/16"),
     ],
 )
 def test_each_stored_address_form_reads_as_its_prefix(
@@ -58,18 +62,10 @@ def test_each_stored_address_form_reads_as_its_prefix(
 @pytest.mark.parametrize(
     ("entry", "reason"),
     [
-        (address("10.62.5.0", "wildcard", "255.255.0.255"), NO_PREFIX),
-        (address("10.62.5.0", "wildcard", "0.0.0.255"), NO_PREFIX),
+        (address("10.62.5.0", "wildcard", "255.255.0.255"), NOT_CONTIGUOUS),
+        (address("10.62.5.0", "wildcard", "0.0.0.255"), NOT_CONTIGUOUS),
         (address("fd00::", "prefix", "64"), NO_PREFIX),
-        (
-            address("10.62.1.1", "prefix", "255.255.255.0"),
-            "the address has host bits set",
-        ),
         ({**PREFIX, "name": "x"}, "name: Extra inputs are not permitted"),
-        (
-            address("10.62.3.0", "exact", "255.255.255.0"),
-            "an exact entry whose mask is not all ones",
-        ),
     ],
 )
 def test_an_address_that_is_no_prefix_holds_the_prefixes(
@@ -143,6 +139,23 @@ def test_an_exact_entry_is_no_drift_against_its_host_prefix() -> None:
     row = group(EXACT, DOMAIN)
     written = put_address_group_prefixes(row, nets("10.62.3.7/32"), desired_at(STAGE))
     assert written == row
+
+
+@pytest.mark.parametrize(
+    ("entry", "prefix"),
+    [
+        (address("10.62.1.5", "prefix", "255.255.255.0"), "10.62.1.0/24"),
+        (address("10.62.3.0", "exact", "255.255.255.0"), "10.62.3.0/24"),
+    ],
+)
+def test_an_unchanged_normalized_entry_is_kept_as_stored(
+    entry: dict[str, Json], prefix: str
+) -> None:
+    row = group(entry, DOMAIN)
+    ctx = desired_at(STAGE)
+    assert put_address_group_prefixes(row, nets(prefix), ctx) == row
+    written = put_address_group_domains(row, ("example.com",), ctx)
+    assert written == group(entry, {"domain": "example.com"})
 
 
 def test_a_domains_change_keeps_the_exact_entry_as_stored() -> None:
