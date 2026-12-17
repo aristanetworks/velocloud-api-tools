@@ -76,6 +76,7 @@ from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 from pyvelo.core import ApiInterval, value_or
 from pyvelo.core.base import ApiFilterTree, missing_if_none
 from pyvelo.core.filters import FieldRef, Filter, Scalar, Sort, iter_conditions
+from pyvelo.core.identity import ProfileIdentity
 from pyvelo.frames._buckets import Bucket, bucket_grid
 from pyvelo.frames._collect import applied_filter, cut_warnings
 from pyvelo.frames._edge import EdgeReadContext, edge_cells
@@ -118,8 +119,10 @@ from pyvelo.frames._inventory import (
     EDGE_FIELDS,
     LINK_EDGE_FIELDS,
     collect_link_rows,
+    edge_id_of,
     edges_frame,
     links_frame,
+    read_edge_profiles,
     snapshot_time,
 )
 from pyvelo.frames._link import (
@@ -1290,15 +1293,22 @@ class FrameReader:
         filters: Filter | None = None,
         sort: Sort | None = None,
         max_items: int = 10_000,
+        with_profile: bool = False,
     ) -> Frame:
         """One row per edge; one VCO call per page of edges.
 
         Never-activated edges are skipped unless *filters* names ``edge_state``.
         What the VCO cannot filter or sort pyvelo does here, within the read's scan
         budget; a sort pyvelo applies raises ``VcoScanBudgetError`` on a budget stop.
+        *with_profile* adds ``profile_id`` and ``profile_name``, read with one more
+        call per 200 edges; an edge the VCO gives no profile has nulls and a warning.
         """
         source = _source(
-            "collect_edges", filters=filters, sort=sort, max_items=max_items
+            "collect_edges",
+            filters=filters,
+            sort=sort,
+            max_items=max_items,
+            with_profile=with_profile,
         )
         request = GetEnterpriseEdges(
             enterprise_id=self._enterprise_or_missing,
@@ -1308,6 +1318,12 @@ class FrameReader:
         as_of = snapshot_time()
         paged = self._client.get_enterprise_edges(request, filters=filters, sort=sort)
         collected = await paged.collect(max_items)
+        profiles: dict[int, ProfileIdentity] = {}
+        if with_profile:
+            edge_ids = [i for e in collected.items if (i := edge_id_of(e)) is not None]
+            profiles = await read_edge_profiles(
+                self._client, self._enterprise_id, edge_ids
+            )
         return edges_frame(
             collected.items,
             reader_enterprise_id=self._enterprise_id,
@@ -1315,6 +1331,8 @@ class FrameReader:
             source=source,
             warnings=cut_warnings(collected, max_items),
             filters=applied_filter(paged.filter_report, collected),
+            with_profile=with_profile,
+            profiles=profiles,
         )
 
     @declared(COLLECT_LINKS)

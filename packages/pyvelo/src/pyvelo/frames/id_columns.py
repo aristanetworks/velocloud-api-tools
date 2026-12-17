@@ -54,6 +54,9 @@ VNI_ID: Final = Col(
     ),
     pl.Int64,
 )
+PROFILE_ID: Final = _id(
+    "profile_id", "The VCO ID of the edge's configuration profile.", refers_to="profile"
+)
 APP_CATEGORY_ID: Final = _id(
     "app_category_id", "The application category's VCO ID.", refers_to="app_category"
 )
@@ -95,6 +98,11 @@ SEGMENT_LOGICAL_ID: Final = _label(
     "segment_logical_id", "The segment's logical ID.", refers_to="segment"
 )
 SEGMENT_NAME: Final = _label("segment_name", "The segment's name.", refers_to="segment")
+PROFILE_NAME: Final = _label(
+    "profile_name",
+    "The name of the edge's configuration profile.",
+    refers_to="profile",
+)
 APP_NAME: Final = _label("app_name", "The application's name.", refers_to="app")
 APP_CATEGORY: Final = _label(
     "app_category", "The application's category.", refers_to="app_category"
@@ -185,6 +193,7 @@ SHARED_COLUMNS: Final[tuple[Col, ...]] = (
     APP_ID,
     EVENT_ID,
     VNI_ID,
+    PROFILE_ID,
     APP_CATEGORY_ID,
     ENTERPRISE_NAME,
     EDGE_NAME,
@@ -199,6 +208,7 @@ SHARED_COLUMNS: Final[tuple[Col, ...]] = (
     GATEWAY_LOGICAL_ID,
     SEGMENT_LOGICAL_ID,
     SEGMENT_NAME,
+    PROFILE_NAME,
     APP_NAME,
     APP_CATEGORY,
     PEER_NAME,

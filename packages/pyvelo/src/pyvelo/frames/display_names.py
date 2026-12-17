@@ -221,6 +221,8 @@ COLUMN_NAMES: Final[Mapping[str, str]] = MappingProxyType(
         "path_type": "Path type",
         "peer_logical_id": "Peer logical ID",
         "peer_name": "Peer",
+        "profile_id": "Profile ID",
+        "profile_name": "Profile",
         "protocol": "Protocol",
         "rank": "Rank",
         "rule_id": "Rule ID",

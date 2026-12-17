@@ -9,9 +9,11 @@ from typing import TYPE_CHECKING, Final, NamedTuple
 
 import polars as pl
 
-from pyvelo.client.enums.edge import EdgeField
+from pyvelo.client.enums.edge import EdgeField, GetEnterpriseEdgeListWith
+from pyvelo.client.schemas.enterprise import GetEnterpriseEdgeList
 from pyvelo.core import value_or
-from pyvelo.core.identity import link_name
+from pyvelo.core.base import missing_if_none
+from pyvelo.core.identity import ProfileIdentity, link_name
 from pyvelo.frames._collect import cut_warnings
 from pyvelo.frames.columns import UTC_TIMESTAMP, Col, Output, declared_frame
 from pyvelo.frames.id_columns import (
@@ -24,16 +26,20 @@ from pyvelo.frames.id_columns import (
     LINK_ID,
     LINK_LOGICAL_ID,
     LINK_NAME,
+    PROFILE_ID,
+    PROFILE_NAME,
 )
 from pyvelo.frames.meta import ENTITY_KEYS, ColumnMeta
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Iterable, Mapping, Sequence
 
     from pyvelo.client.paged import Collected, Paged
+    from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.client.schemas.edge import EdgeLink, Site
     from pyvelo.client.schemas.enterprise import (
         EnterpriseEdgeLink,
+        GetEnterpriseEdgeListItem,
         GetEnterpriseEdgesItem,
     )
     from pyvelo.frames.frame import Frame
@@ -140,7 +146,13 @@ EDGE_COLUMNS: Final[Sequence[Col]] = (
     TIME_ZONE,
 )
 
-EDGES: Final = Output("edge", tuple(EDGE_COLUMNS))
+PROFILE_COLUMNS: Final = (PROFILE_ID, PROFILE_NAME)
+"""The columns ``with_profile`` adds to the edge snapshot."""
+
+EDGES: Final = Output("edge", (*EDGE_COLUMNS, *PROFILE_COLUMNS))
+
+_PROFILE_PAGE: Final = 200
+"""Edges named in one request of the profile read, and its page size."""
 
 _EDGE_FIELDS: Final = {
     "edge_id": "id_",
@@ -173,6 +185,43 @@ def site_coordinates(site: Site | None) -> tuple[float | None, float | None]:
     return float(lat), float(lon)
 
 
+async def read_edge_profiles(
+    client: VcoClientProtocol, enterprise_id: int | None, edge_ids: Sequence[int]
+) -> dict[int, ProfileIdentity]:
+    """The profile of each of *edge_ids* the VCO reports, read 200 edges a request."""
+    profiles: dict[int, ProfileIdentity] = {}
+    for start in range(0, len(edge_ids), _PROFILE_PAGE):
+        request = GetEnterpriseEdgeList(
+            enterprise_id=missing_if_none(enterprise_id),
+            with_=[GetEnterpriseEdgeListWith.CONFIGURATION],
+            edge_ids=list(edge_ids[start : start + _PROFILE_PAGE]),
+            limit=_PROFILE_PAGE,
+        )
+        for item in await client.get_enterprise_edge_list(request):
+            edge_id, profile = edge_id_of(item), _profile(item)
+            if edge_id is not None and profile is not None:
+                profiles[edge_id] = profile
+    return profiles
+
+
+def edge_id_of(item: GetEnterpriseEdgesItem) -> int | None:
+    """The edge's VCO ID, or None when the reply has none."""
+    return value_or(item.id_, None)
+
+
+def _profile(item: GetEnterpriseEdgeListItem) -> ProfileIdentity | None:
+    configuration = value_or(item.configuration, None)
+    assigned = (
+        None if configuration is None else value_or(configuration.enterprise, None)
+    )
+    if assigned is None:
+        return None
+    profile_id, name = value_or(assigned.id_, None), value_or(assigned.name, None)
+    if profile_id is None or name is None:
+        return None
+    return ProfileIdentity(name=name, id=profile_id)
+
+
 def _edge_row(
     item: GetEnterpriseEdgesItem, reader_enterprise_id: int | None
 ) -> dict[str, object]:
@@ -194,13 +243,20 @@ def edges_frame(  # noqa: PLR0913 (one keyword per frame field)
     source: Source,
     warnings: Sequence[str] = (),
     filters: AppliedFilter | None = None,
+    with_profile: bool,
+    profiles: Mapping[int, ProfileIdentity],
 ) -> Frame:
-    """The edge snapshot of *items*."""
+    """The edge snapshot of *items*; *with_profile* adds each edge's profile."""
     rows = [_edge_row(item, reader_enterprise_id) for item in items]
     enterprise_ids = [r["enterprise_id"] for r in rows]
+    columns = list(EDGE_COLUMNS)
+    warnings = list(warnings)
+    if with_profile:
+        columns.extend(PROFILE_COLUMNS)
+        warnings.extend(_add_profiles(items, rows, profiles))
     return declared_frame(
         rows,
-        EDGES.columns,
+        columns,
         kind="snapshot",
         entity=EDGES.entity,
         grain=list(ENTITY_KEYS[EDGES.entity]),
@@ -209,9 +265,33 @@ def edges_frame(  # noqa: PLR0913 (one keyword per frame field)
         ),
         as_of=as_of,
         source=source,
-        warnings=list(warnings),
+        warnings=warnings,
         filters=filters,
     )
+
+
+def _add_profiles(
+    items: Sequence[GetEnterpriseEdgesItem],
+    rows: Sequence[dict[str, object]],
+    profiles: Mapping[int, ProfileIdentity],
+) -> list[str]:
+    missing = 0
+    for item, row in zip(items, rows, strict=True):
+        edge_id = edge_id_of(item)
+        profile = None if edge_id is None else profiles.get(edge_id)
+        if profile is None:
+            missing += 1
+        row["profile_id"] = None if profile is None else profile.id
+        row["profile_name"] = None if profile is None else profile.name
+    if not missing:
+        return []
+    return [profile_warning(missing)]
+
+
+def profile_warning(missing: int) -> str:
+    """The warning for *missing* edges the profile read gave no profile."""
+    edges = "edge" if missing == 1 else "edges"
+    return f"{missing} {edges} got no profile from the VCO; profile columns are null"
 
 
 LINK_COLUMNS: Final[Sequence[Col]] = (
