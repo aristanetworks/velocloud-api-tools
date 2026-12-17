@@ -1,7 +1,7 @@
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, NamedTuple
 
 from fake_vco import FakeVco
 from lab_replay import is_write
@@ -23,6 +23,7 @@ from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.steps import Step
 from pyvelo.core.json import Json
 from schedule_documents import DOCS, with_guest_lease, with_profile
+from schedule_helpers import load
 from wire_approx import comparable
 
 READ: Final = "enterprise/getEnterprise"
@@ -174,6 +175,20 @@ async def u1_applied(tmp_path: Path) -> tuple[FakeVco, Path]:
     fake, root = FakeVco(), tmp_path / "state"
     assert (await run(fake, DOCS, root)).ok
     return fake, root
+
+
+class Applied(NamedTuple):
+    name: str
+    documents: Documents
+    report: RunReport
+
+
+async def chain(
+    fake: FakeVco, root: Path, sets: Iterable[tuple[str, Path]]
+) -> AsyncIterator[Applied]:
+    for name, folder in sets:
+        docs = load(folder)
+        yield Applied(name, docs, await run(fake, docs, root))
 
 
 def lower_default_rule(row: dict[str, Any]) -> None:
