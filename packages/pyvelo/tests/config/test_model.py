@@ -14,6 +14,7 @@ from pyvelo.config.model import (
     AddressGroup,
     Edge,
     Profile,
+    ResourceKey,
     Target,
     json_schemas,
 )
@@ -26,6 +27,7 @@ from pyvelo.config.model.policy import (
     Steering,
 )
 from pyvelo.config.model.profile import PerEdge
+from pyvelo.config.model.target import Retire
 from pyvelo.config.ownership import Kind
 from pyvelo.config.problems import Problem
 from schedule_helpers import HUB_AND_SPOKES
@@ -259,6 +261,24 @@ def test_sorted_set_sorts_and_refuses_duplicates() -> None:
     )
     with pytest.raises(ValidationError, match=r"10\.1\.0\.0/16"):
         adapter.validate_python(["10.1.0.0/16", "10.1.0.0/16"])
+
+
+def test_target_retire_defaults_empty() -> None:
+    target = Target.model_validate(load("target.yaml"))
+    assert target.retire == Retire()
+    assert target.retire.keys() == frozenset()
+
+
+def test_retire_lists_are_sorted_sets() -> None:
+    retire = Retire.model_validate({"profiles": ["b", "a"], "edges": ["e-1"]})
+    assert retire.profiles == ("a", "b")
+    assert retire.keys() == {
+        ResourceKey("Profile", "a"),
+        ResourceKey("Profile", "b"),
+        ResourceKey("Edge", "e-1"),
+    }
+    with pytest.raises(ValidationError, match="a"):
+        Retire.model_validate({"profiles": ["a", "a"]})
 
 
 def test_markers_reach_flatten() -> None:

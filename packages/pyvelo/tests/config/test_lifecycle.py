@@ -9,7 +9,7 @@ from execute_helpers import run
 from fake_vco import FakeVco
 from lab_vco import RELEASE
 from pyvelo.config import run as run_module
-from pyvelo.config.compare import compare_resource
+from pyvelo.config.compare import Action, compare_resource
 from pyvelo.config.flatten import FieldPath, Flat
 from pyvelo.config.life import UNDER_CONSTRUCTION, Life
 from pyvelo.config.lifecycle import (
@@ -24,6 +24,7 @@ from pyvelo.config.lifecycle import (
 )
 from pyvelo.config.lives import lives
 from pyvelo.config.model import ResourceKey
+from pyvelo.config.ownership import Kind
 from pyvelo.config.read import read_snapshot
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.store_writes import (
@@ -205,6 +206,57 @@ def test_a_wait_or_a_guard_verdict_leaves_the_life_the_plan_compares(
     plain = replace(facts, guard=Guard.NONE, waits=False)
     assert life_of(plain) is not Life.WAITING
     assert life_of(plain) is not Life.GUARDED or facts.read is Read.RENAMED
+
+
+NOT_RETIRED: Final = (
+    "no longer in the files; to delete it, list it under retire in target.yaml"
+)
+VCO_CHANGED: Final = "changed in the VCO since the last apply; adopt or roll back first"
+RENAMED_RETIRED: Final = "renamed outside the run to 'elsewhere'; retired, so deleted"
+APPLIED: Final = Flat({("name",): "old", ("a",): 1}, frozenset())
+EDITED: Final = Flat({("name",): "old", ("a",): 2}, frozenset())
+RENAMED: Final = Flat({("name",): "elsewhere", ("a",): 1}, frozenset())
+RENAMED_EDITED: Final = Flat({("name",): "elsewhere", ("a",): 2}, frozenset())
+REMOVALS: Final = (
+    ("Profile", APPLIED, True, Action.REMOVE, None),
+    ("Edge", APPLIED, True, Action.REMOVE, None),
+    ("Profile", APPLIED, False, Action.REFUSE, NOT_RETIRED),
+    ("Edge", APPLIED, False, Action.REFUSE, NOT_RETIRED),
+    ("AddressGroup", APPLIED, False, Action.REMOVE, None),
+    ("Profile", EDITED, True, Action.REFUSE, VCO_CHANGED),
+    ("Profile", RENAMED, True, Action.REMOVE, RENAMED_RETIRED),
+    ("Edge", RENAMED, True, Action.REMOVE, RENAMED_RETIRED),
+    ("Edge", RENAMED, False, Action.REFUSE, NOT_RETIRED),
+    ("Edge", RENAMED_EDITED, True, Action.REFUSE, VCO_CHANGED),
+    ("AddressGroup", RENAMED, False, Action.REFUSE, VCO_CHANGED),
+)
+
+
+@pytest.mark.parametrize(("kind", "observed", "retired", "action", "reason"), REMOVALS)
+def test_a_removing_resource_is_deleted_as_its_kind_and_the_retire_list_say(
+    kind: Kind, observed: Flat, *, retired: bool, action: Action, reason: str | None
+) -> None:
+    read = Read.READ if observed.leaves[("name",)] == "old" else Read.RENAMED
+    facts = Facts(
+        stated=False,
+        read=read,
+        line=Line.ID,
+        recorded=True,
+        guard=Guard.NONE,
+        waits=False,
+    )
+    life = life_of(facts)
+    assert life is Life.REMOVING
+    found = compare_resource(
+        ResourceKey(kind, "old"),
+        APPLIED,
+        None,
+        observed,
+        engine_created=True,
+        life=life,
+        retired=retired,
+    )
+    assert (found.action, found.reason) == (action, reason)
 
 
 def test_a_resource_the_plan_leaves_out_is_unchanged() -> None:

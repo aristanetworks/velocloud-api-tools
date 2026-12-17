@@ -8,6 +8,7 @@ from pyvelo.config.operations.create import CreateProfile, ProvisionEdge
 from pyvelo.config.plan import plan_offline
 from pyvelo.config.schedule import Schedule, schedule
 from pyvelo.config.steps import Call, Write
+from schedule_documents import retiring
 from schedule_helpers import between, outcome, solo_example
 
 WRITES_PER_PROFILE = 4
@@ -53,6 +54,8 @@ def test_every_generated_change_is_safe(target: Target, data: st.DataObject) -> 
         )
     d2 = Drawn(d2.profile, tuple(kept), d2.address_groups)
     docs1, docs2 = as_documents(target, d1), as_documents(target, d2)
+    stated = {key for key, _ in docs2.resources()}
+    docs2 = retiring(docs2, *(key for key, _ in docs1.resources() if key not in stated))
     plan, observed = between(docs1, docs2)
     result = outcome(lambda: schedule(plan, docs2, observed))
     assert isinstance(result, Schedule) or (

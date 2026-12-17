@@ -5,10 +5,11 @@ from typing import Final
 
 from pyvelo.config.defaults import with_defaults
 from pyvelo.config.load import Documents
-from pyvelo.config.model import Edge, Profile
+from pyvelo.config.model import Edge, Profile, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.edge import Neighbor
 from pyvelo.config.model.profile import DhcpServer
+from pyvelo.config.model.target import Retire
 from schedule_helpers import HUB_AND_SPOKES, SPOKE, load, observed
 
 DOCS: Final = load(HUB_AND_SPOKES)
@@ -23,6 +24,15 @@ SPOKE_PROFILE_SETTINGS: Final = [
     "write Profile ut1-spoke QOS",
     "write Profile ut1-spoke firewall",
 ]
+
+
+def retiring(docs: Documents, *keys: ResourceKey) -> Documents:
+    retire = Retire(
+        profiles=tuple(sorted(k.name for k in keys if k.kind == "Profile")),
+        edges=tuple(sorted(k.name for k in keys if k.kind == "Edge")),
+    )
+    target = docs.target.model_copy(update={"retire": retire})
+    return replace(docs.without(keys), target=target)
 
 
 def with_edge(docs: Documents, edge: Edge) -> Documents:

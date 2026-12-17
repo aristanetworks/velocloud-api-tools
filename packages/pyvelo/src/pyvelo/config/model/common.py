@@ -136,6 +136,10 @@ class ResourceKey:
         return f"{self.kind} {self.name}"
 
 
+NAME: Final[FieldPath] = ("name",)
+"""The path of every resource's name in its flat."""
+
+
 def lan_ports(family: str) -> dict[str, Port]:
     """The wired and SFP ports of *family* by name."""
     return {p.name: p for p in ports(family) if p.type in _LAN_PORTS}

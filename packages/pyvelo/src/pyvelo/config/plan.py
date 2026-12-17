@@ -43,6 +43,7 @@ def plan(  # noqa: PLR0913 (the files, three readings, the holds and the lives)
     defaulted = with_defaults(desired, observed)
     wanted = {key: flatten(resource) for key, resource in defaulted.resources()}
     keys = sorted(wanted.keys() | previous.keys() | observed.keys(), key=resource_order)
+    retired = desired.target.retire.keys()
     comparisons = (
         compare_resource(
             key,
@@ -52,6 +53,7 @@ def plan(  # noqa: PLR0913 (the files, three readings, the holds and the lives)
             engine_created=key in engine_created,
             life=lives[key],
             held=(held or {}).get(key),
+            retired=key in retired,
         )
         for key in keys
     )

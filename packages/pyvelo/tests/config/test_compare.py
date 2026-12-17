@@ -22,6 +22,9 @@ FIXED = "fixed after creation; only the VCO changes it, then the files follow"
 FIXED_CHANGED = "a field fixed after creation changed; nothing is written"
 MISSING = "deleted in the VCO; retire it in target.yaml or restore it"
 VCO_CHANGED = "changed in the VCO since the last apply; adopt or roll back first"
+NOT_RETIRED = (
+    "no longer in the files; to delete it, list it under retire in target.yaml"
+)
 NOT_OURS = (
     "exists in the VCO but was not created from these files;"
     " importing it is not supported yet"
@@ -161,7 +164,7 @@ def test_recreate_what_the_engine_made_but_never_recorded() -> None:
 def test_remove() -> None:
     same = flat({("a",): 1})
     assert compare_resource(
-        EDGE, same, None, same, engine_created=True, life=Life.REMOVING
+        EDGE, same, None, same, engine_created=True, life=Life.REMOVING, retired=True
     ) == ResourceComparison(
         EDGE,
         Action.REMOVE,
@@ -174,7 +177,13 @@ def test_remove_is_refused_while_the_vco_holds_changes() -> None:
     previous = flat({("a",): 1, ("b",): 1, ("c",): 1})
     observed = flat({("a",): 1, ("b",): 2, ("c",): 1})
     assert compare_resource(
-        EDGE, previous, None, observed, engine_created=True, life=Life.RECORDED
+        EDGE,
+        previous,
+        None,
+        observed,
+        engine_created=True,
+        life=Life.RECORDED,
+        retired=True,
     ) == ResourceComparison(
         EDGE,
         Action.REFUSE,
@@ -412,7 +421,14 @@ def test_the_comparison_carries_the_life_it_is_given(life: Life) -> None:
 def test_removing_a_held_resource_is_refused() -> None:
     seen = flat({("a",): 1})
     result = compare_resource(
-        EDGE, seen, None, seen, engine_created=True, life=LIFE, held={("a",): "r"}
+        EDGE,
+        seen,
+        None,
+        seen,
+        engine_created=True,
+        life=LIFE,
+        held={("a",): "r"},
+        retired=True,
     )
     assert (result.action, result.reason) == (Action.REFUSE, HELD_DELETE)
 
@@ -500,3 +516,47 @@ def test_an_unstated_field_not_owned_when_stated_is_drift() -> None:
         life=LIFE,
     )
     assert result.action is Action.DRIFT
+
+
+PROFILE = ResourceKey("Profile", "branch")
+GROUP = ResourceKey("AddressGroup", "servers")
+
+
+def test_a_dropped_recorded_profile_not_retired_is_refused() -> None:
+    seen = flat({("a",): 1})
+    result = compare_resource(
+        PROFILE, seen, None, seen, engine_created=True, life=Life.REMOVING
+    )
+    assert result == ResourceComparison(
+        PROFILE, Action.REFUSE, (), Life.REMOVING, NOT_RETIRED
+    )
+
+
+def test_a_dropped_recorded_edge_on_the_retire_list_is_removed() -> None:
+    seen = flat({("a",): 1})
+    result = compare_resource(
+        EDGE, seen, None, seen, engine_created=True, life=Life.REMOVING, retired=True
+    )
+    assert (result.action, result.reason) == (Action.REMOVE, None)
+
+
+def test_a_dropped_address_group_is_removed_without_a_list() -> None:
+    seen = flat({("a",): 1})
+    result = compare_resource(
+        GROUP, seen, None, seen, engine_created=True, life=Life.REMOVING
+    )
+    assert (result.action, result.reason) == (Action.REMOVE, None)
+
+
+def test_an_abandoned_create_needs_no_retire_entry() -> None:
+    result = compare_resource(
+        PROFILE, None, None, flat({("a",): 1}), engine_created=True, life=Life.ABANDONED
+    )
+    assert (result.action, result.reason) == (Action.REMOVE, ABANDONED)
+
+
+def test_a_dropped_resource_gone_from_the_vco_is_forgotten_unlisted() -> None:
+    result = compare_resource(
+        PROFILE, flat({("a",): 1}), None, None, engine_created=True, life=Life.GONE
+    )
+    assert result.action is Action.FORGET

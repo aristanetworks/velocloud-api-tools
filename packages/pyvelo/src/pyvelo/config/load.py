@@ -4,7 +4,7 @@ import os
 from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
-from typing import Self
+from typing import Final, Self
 
 from pydantic import ValidationError
 
@@ -24,7 +24,8 @@ from pyvelo.config.problems import DocumentError, Problem
 from pyvelo.config.yaml import load_yaml
 from pyvelo.core.json import Json
 
-_TARGET = PurePosixPath("target.yaml")
+TARGET_FILE: Final = PurePosixPath("target.yaml")
+"""The target file, under the root."""
 _FOLDERS: dict[Kind, PurePosixPath] = {
     "Profile": PurePosixPath("profiles"),
     "Edge": PurePosixPath("edges"),
@@ -149,7 +150,7 @@ def _read(
     root: Path, file: PurePosixPath, problems: list[Problem]
 ) -> Target | Resource | None:
     folder_kind = _KINDS.get(file.parts[:-1])
-    if file != _TARGET and folder_kind is None:
+    if file != TARGET_FILE and folder_kind is None:
         problems.append(Problem(file, "", _MISPLACED))
         return None
     data = _mapping(root, file, problems)
@@ -163,7 +164,7 @@ def _read(
         )
         return None
     name = data.get("name")
-    if isinstance(name, str) and file != _TARGET and name != file.stem:
+    if isinstance(name, str) and file != TARGET_FILE and name != file.stem:
         message = f"must equal the file name {file.stem!r}, found {name!r}"
         problems.append(Problem(file, "name", message))
     model = Target if folder_kind is None else RESOURCES[folder_kind]
@@ -207,8 +208,10 @@ def load_documents(root: Path) -> Documents:
             else:
                 edges[key.name] = resource
             files[key] = file
-    if not (root / _TARGET).is_file() and not any(p.file == _TARGET for p in problems):
-        problems.append(Problem(_TARGET, "", "file is missing"))
+    if not (root / TARGET_FILE).is_file() and not any(
+        p.file == TARGET_FILE for p in problems
+    ):
+        problems.append(Problem(TARGET_FILE, "", "file is missing"))
     if problems or target is None:
         raise DocumentError(tuple(problems))
     return Documents(

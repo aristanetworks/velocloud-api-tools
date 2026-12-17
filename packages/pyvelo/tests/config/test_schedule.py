@@ -23,6 +23,7 @@ from schedule_documents import (
     DEFAULTED,
     DOCS,
     SEEN,
+    retiring,
     unlisted,
     with_edge,
     with_new_neighbor,
@@ -96,7 +97,7 @@ def test_nothing_to_do_schedules_nothing() -> None:
 
 
 def test_retiring_everything() -> None:
-    docs = replace(DOCS, address_groups={}, profiles={}, edges={})
+    docs = retiring(DOCS, *(key for key, _ in DOCS.resources()))
     assert rendered(scheduled(docs, SEEN).steps) == [
         "delete Edge ut1-spoke-1",
         "delete Edge ut1-spoke-2",
@@ -142,7 +143,7 @@ def test_a_refused_plan_is_not_scheduled(monkeypatch: pytest.MonkeyPatch) -> Non
 
     monkeypatch.setattr(schedule_module, "check_steps", unreachable)
     seen = {**SEEN, HUB_1: Observation(SEEN[HUB_1].value, {("vlans",): "r"})}
-    docs = with_profile(DOCS, unlisted(DOCS.profiles[SPOKE.name])).without((HUB_1,))
+    docs = retiring(with_profile(DOCS, unlisted(DOCS.profiles[SPOKE.name])), HUB_1)
     assert schedule_refusal(docs, seen) == ScheduleRefused(
         "refused",
         ("Edge ut1-hub-1: holds what the files cannot state; deleting it is refused",),

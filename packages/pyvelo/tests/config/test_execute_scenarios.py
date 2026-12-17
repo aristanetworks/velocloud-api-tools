@@ -9,9 +9,11 @@ from execute_helpers import (
     run,
     steps_of,
     u1_applied,
+    writes,
 )
 from fake_vco import DISABLE_HUB, ENABLE_BACKHAUL, ENABLE_HUB, UPDATE, FakeVco
 from pyvelo.config.load import Documents
+from pyvelo.config.model import ResourceKey
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.steps import render_step
 from schedule_documents import DOCS
@@ -29,7 +31,7 @@ from schedule_edits import (
     turn_spoke_vpn_off,
     two_hubs,
 )
-from schedule_helpers import copy_hub_and_spokes, load
+from schedule_helpers import SPOKE, copy_hub_and_spokes, load
 
 SPOKE_WRITE: Final = "write Profile ut1-spoke deviceSettings"
 ROLE_CALL: Final = "enable backhaul ut1-hub-2 on Profile ut1-spoke (Global Segment)"
@@ -162,3 +164,15 @@ async def test_turning_a_spokes_vpn_back_on_sends_no_role_call(tmp_path: Path) -
     roles = [fake.count(m) for m in (ENABLE_HUB, ENABLE_BACKHAUL)]
     await applies_and_converges(fake, load(copy_hub_and_spokes(tmp_path / "on")), state)
     assert [fake.count(m) for m in (ENABLE_HUB, ENABLE_BACKHAUL)] == roles
+
+
+async def test_a_dropped_profile_not_retired_is_refused(tmp_path: Path) -> None:
+    fake, state = await u1_applied(tmp_path)
+    sent = writes(fake)
+    edges = [ResourceKey("Edge", n) for n in ("ut1-spoke-1", "ut1-spoke-2")]
+    report = await run(fake, DOCS.without({SPOKE, *edges}), state)
+    hint = "no longer in the files; to delete it, list it under retire in target.yaml"
+    assert report.refused == "\n".join(
+        f"refused: {key.label}: {hint}" for key in (SPOKE, *edges)
+    )
+    assert writes(fake) == sent

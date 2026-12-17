@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from pathlib import PurePosixPath
 
 from pyvelo.config.flatten import render_path
-from pyvelo.config.load import Documents
+from pyvelo.config.load import TARGET_FILE, Documents, folder_of
 from pyvelo.config.markers import (
     MarkerSite,
     keys_of_site,
@@ -16,6 +16,7 @@ from pyvelo.config.model import Edge, Profile, Resource, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT, names_of
 from pyvelo.config.model.profile import Access, PerEdge, Routed, Trunk
 from pyvelo.config.ownership import KeysOf, Kind
+from pyvelo.config.plan import resource_order
 from pyvelo.config.problems import DocumentError, Problem
 from pyvelo.config.supported import unsupported
 
@@ -240,6 +241,16 @@ def _segment_problems(documents: Documents) -> Iterator[Problem]:
             yield Problem(file, location, message)
 
 
+def _retire_problems(documents: Documents) -> Iterator[Problem]:
+    for key in sorted(documents.target.retire.keys(), key=resource_order):
+        file = documents.files.get(key)
+        if file is not None:
+            location = render_path(("retire", folder_of(key.kind).name))
+            yield Problem(
+                TARGET_FILE, location, f"retired and still in {file}; remove one"
+            )
+
+
 def validate(documents: Documents) -> tuple[Problem, ...]:
     """Every problem across *documents*; empty when they are valid."""
     return (
@@ -248,6 +259,7 @@ def validate(documents: Documents) -> tuple[Problem, ...]:
         *_hub_problems(documents),
         *unsupported(documents),
         *_segment_problems(documents),
+        *_retire_problems(documents),
     )
 
 
