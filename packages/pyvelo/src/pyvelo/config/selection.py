@@ -15,17 +15,15 @@ from pyvelo.config.compare import VCO_CHANGED, Action, FieldOutcome, ResourceCom
 from pyvelo.config.drift_report import OUTSIDE, guard_reason
 from pyvelo.config.flatten import (
     FieldPath,
-    is_model,
-    item_type,
     parse_path,
     render_path,
-    shape_of,
     starts_with,
 )
 from pyvelo.config.guard import Guarded
 from pyvelo.config.load import Documents
 from pyvelo.config.model import RESOURCES, ResourceKey, kind_named
-from pyvelo.config.ownership import Granular, KeyedMap, Kind, Ordered
+from pyvelo.config.model_path import PathRefused, model_steps
+from pyvelo.config.ownership import Kind
 from pyvelo.config.plan import Plan
 
 type Verb = Literal["adopt", "rollback"]
@@ -266,18 +264,8 @@ def _with_orders(kind: Kind, paths: Sequence[FieldPath]) -> Iterator[FieldPath]:
 
 def _order_of(kind: Kind, path: FieldPath) -> FieldPath | None:
     """The path of the order of the ordered list *path* is an item of, if it is one."""
-    annotation: object = RESOURCES[kind]
-    metadata: tuple[object, ...] = ()
-    for depth, segment in enumerate(path):
-        core, shape = shape_of(annotation, metadata)
-        match shape:
-            case Ordered():
-                return path[:depth] if depth == len(path) - 1 else None
-            case Granular() if is_model(core) and segment in core.model_fields:
-                info = core.model_fields[segment]
-                annotation, metadata = info.annotation, tuple(info.metadata)
-            case KeyedMap():
-                annotation, metadata = item_type(core), ()
-            case _:
-                return None
-    return None
+    try:
+        steps = model_steps(RESOURCES[kind], path)
+    except PathRefused:
+        return None
+    return path[:-1] if steps[-1].role == "item" else None
