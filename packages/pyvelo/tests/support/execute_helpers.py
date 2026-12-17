@@ -270,6 +270,14 @@ async def stopped_while_building_spoke(root: Path) -> tuple[FakeVco, int]:
     return fake, ids_of(root)[SPOKE]
 
 
+async def built_then_edited(root: Path) -> tuple[FakeVco, int]:
+    fake, made = await stopped_while_building_spoke(root)
+    first_network(fake, made)["dhcp"]["leaseTimeSeconds"] = 3600
+    report = await run(fake, DOCS, root)
+    assert [g.key for g in report.guarded if g.needs is None] == [SPOKE]
+    return fake, made
+
+
 async def group_applied(tmp_path: Path) -> tuple[FakeVco, int]:
     fake = FakeVco()
     assert (await run(fake, GROUP_ONLY, tmp_path)).ok
