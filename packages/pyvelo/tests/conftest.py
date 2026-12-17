@@ -15,9 +15,8 @@ from pyvelo.testing import (
     make_jsonrpc_response,
     make_transport,
 )
-from pyvelo.testing import make_segment_resolver as _make_segment_resolver
 
-from ._type_support import JsonObject, JsonRpcResponseFactory, SegmentResolverFactory
+from ._type_support import JsonObject
 
 __all__ = [
     "FakeEdge",
@@ -55,18 +54,6 @@ def _selects(expression: Expression, marks: set[str]) -> bool:
 @pytest.fixture
 def sent() -> list[JsonObject]:
     return []
-
-
-@pytest.fixture
-def json_rpc_response() -> JsonRpcResponseFactory:
-    """Factory fixture for JSON-RPC responses."""
-    return cast("JsonRpcResponseFactory", make_jsonrpc_response)
-
-
-@pytest.fixture
-def make_segment_resolver() -> SegmentResolverFactory:
-    """Factory fixture for building SegmentResolver from fake segment dicts."""
-    return cast("SegmentResolverFactory", _make_segment_resolver)
 
 
 @pytest.fixture

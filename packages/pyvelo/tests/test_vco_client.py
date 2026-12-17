@@ -23,9 +23,9 @@ from pyvelo.core import (
     PaginatedVcoModel,
     VcoModel,
 )
-from pyvelo.testing import MockVcoClientFactory, make_transport
+from pyvelo.testing import MockVcoClientFactory, make_jsonrpc_response, make_transport
 
-from ._type_support import JsonObject, JsonRpcResponseFactory, parse_json_object
+from ._type_support import JsonObject, parse_json_object
 
 
 def _capped(
@@ -57,7 +57,6 @@ class SamplePaginatedRequest(PaginatedVcoModel):
 
 
 def paged_handler(
-    json_rpc_response: JsonRpcResponseFactory,
     page_count: int,
     sent_cursors: list[str | None],
 ) -> Callable[[httpx2.Request], httpx2.Response]:
@@ -78,7 +77,7 @@ def paged_handler(
         }
         return httpx2.Response(
             200,
-            json=json_rpc_response(
+            json=make_jsonrpc_response(
                 result={
                     "metaData": meta,
                     "data": [{"name": f"item{index}", "value": index}],
@@ -93,7 +92,6 @@ class TestPortal:
     async def test_successful_request(
         self,
         mock_vco_client: MockVcoClientFactory,
-        json_rpc_response: JsonRpcResponseFactory,
     ) -> None:
         """portal() should deserialize a successful JSON-RPC response."""
 
@@ -105,7 +103,7 @@ class TestPortal:
             assert params["enterpriseId"] == 42
             return httpx2.Response(
                 200,
-                json=json_rpc_response(result={"name": "test", "value": 123}),
+                json=make_jsonrpc_response(result={"name": "test", "value": 123}),
             )
 
         client = await mock_vco_client(handler)
@@ -118,14 +116,13 @@ class TestPortal:
     async def test_error_response_raises(
         self,
         mock_vco_client: MockVcoClientFactory,
-        json_rpc_response: JsonRpcResponseFactory,
     ) -> None:
         """portal() should raise VcoOperationError on JSON-RPC error."""
 
         def handler(_request: httpx2.Request) -> httpx2.Response:
             return httpx2.Response(
                 200,
-                json=json_rpc_response(
+                json=make_jsonrpc_response(
                     error={"code": -32600, "message": "Invalid request"}
                 ),
             )
@@ -143,12 +140,11 @@ class TestPortal:
     async def test_null_result_raises(
         self,
         mock_vco_client: MockVcoClientFactory,
-        json_rpc_response: JsonRpcResponseFactory,
     ) -> None:
         """portal() should raise when result is null."""
 
         def handler(_request: httpx2.Request) -> httpx2.Response:
-            return httpx2.Response(200, json=json_rpc_response(result=None))
+            return httpx2.Response(200, json=make_jsonrpc_response(result=None))
 
         client = await mock_vco_client(handler)
         with pytest.raises(VcoEmptyResultError):
@@ -159,7 +155,6 @@ class TestPortal:
     async def test_auth_header_sent(
         self,
         mock_vco_client: MockVcoClientFactory,
-        json_rpc_response: JsonRpcResponseFactory,
     ) -> None:
         """portal() should include the auth token in requests."""
 
@@ -168,7 +163,7 @@ class TestPortal:
             assert request.headers["Authorization"] == "Token test-token"
             return httpx2.Response(
                 200,
-                json=json_rpc_response(result={"name": "x", "value": 0}),
+                json=make_jsonrpc_response(result={"name": "x", "value": 0}),
             )
 
         client = await mock_vco_client(handler)
@@ -179,7 +174,6 @@ class TestPortal:
     async def test_request_serialized_as_camel_case(
         self,
         mock_vco_client: MockVcoClientFactory,
-        json_rpc_response: JsonRpcResponseFactory,
     ) -> None:
         """Request params should be serialized with camelCase aliases."""
 
@@ -191,7 +185,7 @@ class TestPortal:
             assert "enterprise_id" not in params
             return httpx2.Response(
                 200,
-                json=json_rpc_response(result={"name": "x", "value": 0}),
+                json=make_jsonrpc_response(result={"name": "x", "value": 0}),
             )
 
         client = await mock_vco_client(handler)
@@ -204,14 +198,13 @@ class TestPortalPaginated:
     async def test_single_page(
         self,
         mock_vco_client: MockVcoClientFactory,
-        json_rpc_response: JsonRpcResponseFactory,
     ) -> None:
         """portal_paginated() with a single page of results."""
 
         def handler(_request: httpx2.Request) -> httpx2.Response:
             return httpx2.Response(
                 200,
-                json=json_rpc_response(
+                json=make_jsonrpc_response(
                     result={
                         "metaData": {"limit": 100, "more": False},
                         "data": [
@@ -240,7 +233,6 @@ class TestPortalPaginated:
     async def test_multi_page(
         self,
         mock_vco_client: MockVcoClientFactory,
-        json_rpc_response: JsonRpcResponseFactory,
     ) -> None:
         """portal_paginated() should follow pagination links."""
         call_count = 0
@@ -252,7 +244,7 @@ class TestPortalPaginated:
             if call_count == 1:
                 return httpx2.Response(
                     200,
-                    json=json_rpc_response(
+                    json=make_jsonrpc_response(
                         result={
                             "metaData": {
                                 "limit": 1,
@@ -265,7 +257,7 @@ class TestPortalPaginated:
                 )
             return httpx2.Response(
                 200,
-                json=json_rpc_response(
+                json=make_jsonrpc_response(
                     result={
                         "metaData": {"limit": 1, "more": False},
                         "data": [{"name": "item2", "value": 2}],
@@ -289,7 +281,6 @@ class TestPortalPaginated:
     async def test_repeated_cursor_raises(
         self,
         mock_vco_client: MockVcoClientFactory,
-        json_rpc_response: JsonRpcResponseFactory,
     ) -> None:
         call_count = 0
 
@@ -298,7 +289,7 @@ class TestPortalPaginated:
             call_count += 1
             return httpx2.Response(
                 200,
-                json=json_rpc_response(
+                json=make_jsonrpc_response(
                     result={
                         "metaData": {"more": True, "nextPageLink": "same"},
                         "data": [{"name": "item", "value": call_count}],
@@ -319,12 +310,11 @@ class TestPortalPaginated:
     async def test_repeated_starting_cursor_raises(
         self,
         mock_vco_client: MockVcoClientFactory,
-        json_rpc_response: JsonRpcResponseFactory,
     ) -> None:
         def handler(_request: httpx2.Request) -> httpx2.Response:
             return httpx2.Response(
                 200,
-                json=json_rpc_response(
+                json=make_jsonrpc_response(
                     result={
                         "metaData": {"more": True, "nextPageLink": "start"},
                         "data": [{"name": "item", "value": 1}],
@@ -343,7 +333,6 @@ class TestPortalPaginated:
     async def test_three_empty_pages_with_more_raise(
         self,
         mock_vco_client: MockVcoClientFactory,
-        json_rpc_response: JsonRpcResponseFactory,
     ) -> None:
         call_count = 0
 
@@ -352,7 +341,7 @@ class TestPortalPaginated:
             call_count += 1
             return httpx2.Response(
                 200,
-                json=json_rpc_response(
+                json=make_jsonrpc_response(
                     result={
                         "metaData": {"more": True, "nextPageLink": f"p{call_count}"},
                         "data": [],
@@ -373,7 +362,6 @@ class TestPortalPaginated:
     async def test_empty_pages_below_the_limit_are_read_through(
         self,
         mock_vco_client: MockVcoClientFactory,
-        json_rpc_response: JsonRpcResponseFactory,
     ) -> None:
         call_count = 0
 
@@ -383,7 +371,7 @@ class TestPortalPaginated:
             more = call_count != 6
             return httpx2.Response(
                 200,
-                json=json_rpc_response(
+                json=make_jsonrpc_response(
                     result={
                         "metaData": {
                             "more": more,
@@ -407,14 +395,13 @@ class TestPortalPaginated:
     async def test_error_response_raises(
         self,
         mock_vco_client: MockVcoClientFactory,
-        json_rpc_response: JsonRpcResponseFactory,
     ) -> None:
         """portal_paginated() should raise VcoOperationError on error."""
 
         def handler(_request: httpx2.Request) -> httpx2.Response:
             return httpx2.Response(
                 200,
-                json=json_rpc_response(error={"code": -1, "message": "fail"}),
+                json=make_jsonrpc_response(error={"code": -1, "message": "fail"}),
             )
 
         client = await mock_vco_client(handler)
@@ -432,10 +419,9 @@ class TestPortalPaginated:
     async def test_leaves_the_request_alone(
         self,
         mock_vco_client: MockVcoClientFactory,
-        json_rpc_response: JsonRpcResponseFactory,
     ) -> None:
         sent: list[str | None] = []
-        client = await mock_vco_client(paged_handler(json_rpc_response, 3, sent))
+        client = await mock_vco_client(paged_handler(3, sent))
         request = SamplePaginatedRequest(enterprise_id=1)
 
         pages: list[PaginatedResult[SampleResult]] = [
@@ -453,10 +439,9 @@ class TestPortalPaginated:
     async def test_stops_after_one_page_when_closed(
         self,
         mock_vco_client: MockVcoClientFactory,
-        json_rpc_response: JsonRpcResponseFactory,
     ) -> None:
         sent: list[str | None] = []
-        client = await mock_vco_client(paged_handler(json_rpc_response, 2, sent))
+        client = await mock_vco_client(paged_handler(2, sent))
 
         async for page in client.portal_paginated(
             "test/listStuff", SamplePaginatedRequest(enterprise_id=1), SampleResult
@@ -469,7 +454,6 @@ class TestPortalPaginated:
     async def test_more_without_cursor_raises(
         self,
         mock_vco_client: MockVcoClientFactory,
-        json_rpc_response: JsonRpcResponseFactory,
     ) -> None:
         """An incomplete page with no cursor must not resend the same request."""
         calls = 0
@@ -479,7 +463,9 @@ class TestPortalPaginated:
             calls += 1
             return httpx2.Response(
                 200,
-                json=json_rpc_response(result={"metaData": {"more": True}, "data": []}),
+                json=make_jsonrpc_response(
+                    result={"metaData": {"more": True}, "data": []}
+                ),
             )
 
         client = await mock_vco_client(handler)
@@ -502,10 +488,9 @@ class TestPagedOverTransport:
     async def test_reads_every_page(
         self,
         mock_vco_client: MockVcoClientFactory,
-        json_rpc_response: JsonRpcResponseFactory,
     ) -> None:
         sent: list[str | None] = []
-        client = await mock_vco_client(paged_handler(json_rpc_response, 3, sent))
+        client = await mock_vco_client(paged_handler(3, sent))
         paged = self.read(client, SamplePaginatedRequest(enterprise_id=1))
 
         items = await paged
@@ -518,10 +503,9 @@ class TestPagedOverTransport:
     async def test_collect_stops_and_keeps_resume_cursor(
         self,
         mock_vco_client: MockVcoClientFactory,
-        json_rpc_response: JsonRpcResponseFactory,
     ) -> None:
         sent: list[str | None] = []
-        client = await mock_vco_client(paged_handler(json_rpc_response, 3, sent))
+        client = await mock_vco_client(paged_handler(3, sent))
         paged = self.read(client, SamplePaginatedRequest(enterprise_id=1))
 
         got = await paged.collect(2)
@@ -535,10 +519,9 @@ class TestPagedOverTransport:
     async def test_resumes_from_cursor(
         self,
         mock_vco_client: MockVcoClientFactory,
-        json_rpc_response: JsonRpcResponseFactory,
     ) -> None:
         sent: list[str | None] = []
-        client = await mock_vco_client(paged_handler(json_rpc_response, 3, sent))
+        client = await mock_vco_client(paged_handler(3, sent))
         first = self.read(client, SamplePaginatedRequest(enterprise_id=1))
         _ = await first.collect(1)
 
@@ -558,7 +541,6 @@ class TestPortalList:
     async def test_successful_list_request(
         self,
         mock_vco_client: MockVcoClientFactory,
-        json_rpc_response: JsonRpcResponseFactory,
     ) -> None:
         """portal_list() should deserialize a JSON-RPC response with array result."""
 
@@ -567,7 +549,7 @@ class TestPortalList:
             assert body["method"] == "test/listStuff"
             return httpx2.Response(
                 200,
-                json=json_rpc_response(
+                json=make_jsonrpc_response(
                     result=[
                         {"name": "item1", "value": 1},
                         {"name": "item2", "value": 2},
@@ -586,14 +568,13 @@ class TestPortalList:
     async def test_error_response_raises(
         self,
         mock_vco_client: MockVcoClientFactory,
-        json_rpc_response: JsonRpcResponseFactory,
     ) -> None:
         """portal_list() should raise VcoOperationError on JSON-RPC error."""
 
         def handler(_request: httpx2.Request) -> httpx2.Response:
             return httpx2.Response(
                 200,
-                json=json_rpc_response(
+                json=make_jsonrpc_response(
                     error={"code": -32600, "message": "Invalid request"}
                 ),
             )
@@ -609,12 +590,11 @@ class TestPortalList:
     async def test_null_result_raises(
         self,
         mock_vco_client: MockVcoClientFactory,
-        json_rpc_response: JsonRpcResponseFactory,
     ) -> None:
         """portal_list() should raise when result is null."""
 
         def handler(_request: httpx2.Request) -> httpx2.Response:
-            return httpx2.Response(200, json=json_rpc_response(result=None))
+            return httpx2.Response(200, json=make_jsonrpc_response(result=None))
 
         client = await mock_vco_client(handler)
         with pytest.raises(VcoEmptyResultError):
@@ -625,14 +605,13 @@ class TestPortalList:
     async def test_empty_list(
         self,
         mock_vco_client: MockVcoClientFactory,
-        json_rpc_response: JsonRpcResponseFactory,
     ) -> None:
         """portal_list() should handle empty array result."""
 
         def handler(_request: httpx2.Request) -> httpx2.Response:
             return httpx2.Response(
                 200,
-                json=json_rpc_response(result=[]),
+                json=make_jsonrpc_response(result=[]),
             )
 
         client = await mock_vco_client(handler)
@@ -644,12 +623,11 @@ class TestPortalList:
     async def test_complete_paginated_envelope_is_unwrapped(
         self,
         mock_vco_client: MockVcoClientFactory,
-        json_rpc_response: JsonRpcResponseFactory,
     ) -> None:
         def handler(_request: httpx2.Request) -> httpx2.Response:
             return httpx2.Response(
                 200,
-                json=json_rpc_response(
+                json=make_jsonrpc_response(
                     result={
                         "metaData": {"more": False},
                         "data": [{"name": "item1", "value": 1}],
@@ -673,12 +651,11 @@ class TestPortalList:
     async def test_incomplete_paginated_envelope_raises_without_following(
         self,
         mock_vco_client: MockVcoClientFactory,
-        json_rpc_response: JsonRpcResponseFactory,
         request_model: SampleRequest | SamplePaginatedRequest,
         message: str,
     ) -> None:
         sent: list[str | None] = []
-        client = await mock_vco_client(paged_handler(json_rpc_response, 2, sent))
+        client = await mock_vco_client(paged_handler(2, sent))
 
         with pytest.raises(VcoOperationError, match=message):
             _ = await client.portal_list("test/listStuff", request_model, SampleResult)
@@ -689,7 +666,6 @@ class TestRetry429:
     async def test_retries_on_429_then_succeeds(
         self,
         mock_vco_client: MockVcoClientFactory,
-        json_rpc_response: JsonRpcResponseFactory,
     ) -> None:
         """_post() should retry on 429 and succeed when server recovers."""
         call_count = 0
@@ -701,7 +677,7 @@ class TestRetry429:
                 return httpx2.Response(429, text="Too Many Requests")
             return httpx2.Response(
                 200,
-                json=json_rpc_response(result={"name": "ok", "value": 1}),
+                json=make_jsonrpc_response(result={"name": "ok", "value": 1}),
             )
 
         with patch("pyvelo.client.vco_client.asyncio.sleep", return_value=None):
@@ -716,7 +692,6 @@ class TestRetry429:
     async def test_respects_retry_after_header(
         self,
         mock_vco_client: MockVcoClientFactory,
-        json_rpc_response: JsonRpcResponseFactory,
     ) -> None:
         """_post() should use Retry-After header value as delay."""
         delays: list[float] = []
@@ -737,7 +712,7 @@ class TestRetry429:
                 )
             return httpx2.Response(
                 200,
-                json=json_rpc_response(result={"name": "ok", "value": 1}),
+                json=make_jsonrpc_response(result={"name": "ok", "value": 1}),
             )
 
         with patch("pyvelo.client.vco_client.asyncio.sleep", side_effect=mock_sleep):
@@ -788,14 +763,13 @@ class TestConcurrencySemaphore:
     async def test_limits_concurrent_requests(
         self,
         mock_vco_client: MockVcoClientFactory,
-        json_rpc_response: JsonRpcResponseFactory,
     ) -> None:
         """Semaphore should limit the number of concurrent in-flight requests."""
 
         def handler(_request: httpx2.Request) -> httpx2.Response:
             return httpx2.Response(
                 200,
-                json=json_rpc_response(result={"name": "x", "value": 0}),
+                json=make_jsonrpc_response(result={"name": "x", "value": 0}),
             )
 
         client = await mock_vco_client(
@@ -847,14 +821,13 @@ class TestRateLimiter:
     async def test_throttles_requests_within_window(
         self,
         mock_vco_client: MockVcoClientFactory,
-        json_rpc_response: JsonRpcResponseFactory,
     ) -> None:
         """Rate limiter should throttle when window budget is exhausted."""
 
         def handler(_request: httpx2.Request) -> httpx2.Response:
             return httpx2.Response(
                 200,
-                json=json_rpc_response(result={"name": "x", "value": 0}),
+                json=make_jsonrpc_response(result={"name": "x", "value": 0}),
             )
 
         sleep_calls: list[float] = []
@@ -879,14 +852,13 @@ class TestRateLimiter:
     async def test_no_throttle_when_disabled(
         self,
         mock_vco_client: MockVcoClientFactory,
-        json_rpc_response: JsonRpcResponseFactory,
     ) -> None:
         """No rate limiting when max_requests_per_window is not set."""
 
         def handler(_request: httpx2.Request) -> httpx2.Response:
             return httpx2.Response(
                 200,
-                json=json_rpc_response(result={"name": "x", "value": 0}),
+                json=make_jsonrpc_response(result={"name": "x", "value": 0}),
             )
 
         sleep_calls: list[float] = []
@@ -906,14 +878,14 @@ class TestRateLimiter:
 
 class TestTransport:
     async def test_a_client_over_a_transport_is_connected_and_keeps_it_under_async_with(
-        self, json_rpc_response: JsonRpcResponseFactory
+        self,
     ) -> None:
         seen: list[httpx2.Request] = []
 
         def handler(request: httpx2.Request) -> httpx2.Response:
             seen.append(request)
             return httpx2.Response(
-                200, json=json_rpc_response(result={"name": "x", "value": 0})
+                200, json=make_jsonrpc_response(result={"name": "x", "value": 0})
             )
 
         client = VcoClient(
@@ -931,7 +903,7 @@ class TestTransport:
             _ = await client.portal("test/getStuff", request, SampleResult)
 
     async def test_a_transport_that_closes_with_the_client_is_entered_again_by_the_next_async_with(  # noqa: E501 (a test's name)
-        self, json_rpc_response: JsonRpcResponseFactory
+        self,
     ) -> None:
         class HoldsConnections(httpx2.AsyncBaseTransport):
             """Like a pool: closing it ends its connections.
@@ -961,7 +933,7 @@ class TestTransport:
                 assert not self.closed, "request sent over a closed transport"
                 self.sent += 1
                 return httpx2.Response(
-                    200, json=json_rpc_response(result={"name": "x", "value": 0})
+                    200, json=make_jsonrpc_response(result={"name": "x", "value": 0})
                 )
 
         transport = HoldsConnections()
@@ -979,7 +951,6 @@ class TestVcoAuth:
     async def test_raw_token_gets_prefix(
         self,
         mock_vco_client: MockVcoClientFactory,
-        json_rpc_response: JsonRpcResponseFactory,
     ) -> None:
         """A bare token should be sent as 'Token <value>'."""
 
@@ -987,7 +958,7 @@ class TestVcoAuth:
             assert request.headers["Authorization"] == "Token test-token"
             return httpx2.Response(
                 200,
-                json=json_rpc_response(result={"name": "x", "value": 0}),
+                json=make_jsonrpc_response(result={"name": "x", "value": 0}),
             )
 
         client = await mock_vco_client(handler)
@@ -995,16 +966,14 @@ class TestVcoAuth:
             "test/getStuff", SampleRequest(enterprise_id=1), SampleResult
         )
 
-    async def test_token_prefix_not_duplicated(
-        self, json_rpc_response: JsonRpcResponseFactory
-    ) -> None:
+    async def test_token_prefix_not_duplicated(self) -> None:
         """A token that already starts with 'Token ' must not be double-prefixed."""
 
         def handler(request: httpx2.Request) -> httpx2.Response:
             assert request.headers["Authorization"] == "Token already-prefixed"
             return httpx2.Response(
                 200,
-                json=json_rpc_response(result={"name": "x", "value": 0}),
+                json=make_jsonrpc_response(result={"name": "x", "value": 0}),
             )
 
         client = VcoClient(
@@ -1016,9 +985,7 @@ class TestVcoAuth:
             "test/getStuff", SampleRequest(enterprise_id=1), SampleResult
         )
 
-    async def test_custom_prefix_preserved(
-        self, json_rpc_response: JsonRpcResponseFactory
-    ) -> None:
+    async def test_custom_prefix_preserved(self) -> None:
         """A token with an arbitrary prefix must be sent verbatim.
 
         The prefix is one like 'RandomPrefix '.
@@ -1028,7 +995,7 @@ class TestVcoAuth:
             assert request.headers["Authorization"] == "RandomPrefix my-jwt"
             return httpx2.Response(
                 200,
-                json=json_rpc_response(result={"name": "x", "value": 0}),
+                json=make_jsonrpc_response(result={"name": "x", "value": 0}),
             )
 
         client = VcoClient(
@@ -1047,15 +1014,13 @@ class TestVcoAuth:
         "example a file with more than one line or text pasted with its formatting."
     )
 
-    async def test_whitespace_around_the_token_is_stripped(
-        self, json_rpc_response: JsonRpcResponseFactory
-    ) -> None:
+    async def test_whitespace_around_the_token_is_stripped(self) -> None:
         seen: list[httpx2.Request] = []
 
         def handler(request: httpx2.Request) -> httpx2.Response:
             seen.append(request)
             return httpx2.Response(
-                200, json=json_rpc_response(result={"name": "x", "value": 0})
+                200, json=make_jsonrpc_response(result={"name": "x", "value": 0})
             )
 
         client = VcoClient(

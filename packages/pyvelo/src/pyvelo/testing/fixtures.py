@@ -1,8 +1,8 @@
 """Reusable fakes and factories for tests."""
 
 import uuid
-from collections.abc import Callable, Iterable, Sequence
-from typing import Any
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from typing import Any, NotRequired, TypedDict
 from unittest.mock import AsyncMock
 
 import httpx2
@@ -19,6 +19,7 @@ from pyvelo.client.schemas.enterprise import (
     GetEnterpriseServices,
     NetworkSegment,
 )
+from pyvelo.core.base import JsonObject
 from pyvelo.core.identity import HubIdentity, NetworkServiceIdentity
 from pyvelo.resolvers.base import ResolverContext
 from pyvelo.resolvers.hub import HubResolver
@@ -27,17 +28,14 @@ from pyvelo.resolvers.segment import SegmentResolver
 
 
 def make_jsonrpc_response(
-    result: Any = None,
-    error: dict[str, Any] | None = None,
+    result: object = None,
+    error: Mapping[str, object] | None = None,
     id_: int = 1,
-) -> dict[str, Any]:
+) -> JsonObject:
     """Build a JSON-RPC 2.0 response envelope."""
-    resp: dict[str, Any] = {"jsonrpc": "2.0", "id": id_}
     if error is not None:
-        resp["error"] = error
-    else:
-        resp["result"] = result
-    return resp
+        return {"jsonrpc": "2.0", "id": id_, "error": error}
+    return {"jsonrpc": "2.0", "id": id_, "result": result}
 
 
 def make_transport(
@@ -150,22 +148,25 @@ class FakeEdge:
         self.logical_id: uuid.UUID = logical_id
 
 
-async def make_segment_resolver(segments: list[dict[str, Any]]) -> SegmentResolver:
-    """Build a ``SegmentResolver`` populated from a list of segment dicts.
+class SegmentSpec(TypedDict):
+    """One segment for ``make_segment_resolver``."""
 
-    Expected dict keys: ``name``, ``segment_id``, optionally ``object_id``
-    and ``segment_logical_id``.
-    """
+    name: str
+    segment_id: int
+    object_id: NotRequired[int | None]
+    segment_logical_id: NotRequired[uuid.UUID | str]
+
+
+async def make_segment_resolver(segments: Sequence[SegmentSpec]) -> SegmentResolver:
+    """Build a ``SegmentResolver`` that holds *segments*."""
     parsed = [
         NetworkSegment.model_validate(
             network_segment_wire(
                 seg["name"],
                 seg["segment_id"],
                 object_id=seg.get("object_id"),
-                logical_id=(
-                    uuid.UUID(str(seg["segment_logical_id"]))
-                    if "segment_logical_id" in seg
-                    else uuid.UUID(int=0)
+                logical_id=uuid.UUID(
+                    str(seg.get("segment_logical_id", uuid.UUID(int=0)))
                 ),
             )
         )

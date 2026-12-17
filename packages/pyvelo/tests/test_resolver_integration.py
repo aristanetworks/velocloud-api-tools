@@ -13,8 +13,7 @@ from pyvelo.core.identity import (
     SegmentLogicalId,
 )
 from pyvelo.resolvers.base import ResolverRegistry
-
-from ._type_support import SegmentResolverFactory
+from pyvelo.testing import SegmentSpec, make_segment_resolver
 
 # ---------------------------------------------------------------------------
 # Test segment data
@@ -24,7 +23,7 @@ GLOBAL_UUID = uuid.UUID("11111111-1111-1111-1111-111111111111")
 PCI_UUID = uuid.UUID("22222222-2222-2222-2222-222222222222")
 DMZ_UUID = uuid.UUID("33333333-3333-3333-3333-333333333333")
 
-SEGMENT_DATA = [
+SEGMENT_DATA: list[SegmentSpec] = [
     {
         "name": "Global Segment",
         "segment_id": 0,
@@ -85,7 +84,7 @@ class FirewallConfig(VcoModel):
 
 
 @pytest.fixture
-async def registry(make_segment_resolver: SegmentResolverFactory) -> ResolverRegistry:
+async def registry() -> ResolverRegistry:
     resolver = await make_segment_resolver(SEGMENT_DATA)
     reg = ResolverRegistry()
     reg.register(resolver)
