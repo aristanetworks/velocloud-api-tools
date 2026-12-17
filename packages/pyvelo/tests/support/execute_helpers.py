@@ -12,7 +12,7 @@ from lab_vco import RELEASE
 from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.schemas.enterprise import GetObjectGroups, UpdateObjectGroup
 from pyvelo.config import run as run_module
-from pyvelo.config.execute_context import Context
+from pyvelo.config.execute_context import Context, PendingRename
 from pyvelo.config.identity import ids_by_name
 from pyvelo.config.lives import lives
 from pyvelo.config.load import Documents
@@ -59,7 +59,8 @@ async def record_all(fake: FakeVco, docs: Documents, store: StateStore) -> None:
 
 async def context_for(fake: FakeVco, docs: Documents, store: StateStore) -> Context:
     client = fake.client()
-    reread = reader(client, docs, store, release=RELEASE, renaming={})
+    renaming: dict[ResourceKey, PendingRename] = {}
+    reread = reader(client, docs, store, release=RELEASE, renaming=renaming)
     found = await reread()
     seen = read_snapshot(found)
     state = store.load()
@@ -80,6 +81,7 @@ async def context_for(fake: FakeVco, docs: Documents, store: StateStore) -> Cont
         planned=planned,
         steps=steps,
         version=lambda: "v",
+        renaming=renaming,
     ).context
 
 

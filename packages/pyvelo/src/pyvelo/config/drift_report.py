@@ -66,9 +66,7 @@ def _drift_line(drift: _Drifted, files: Mapping[ResourceKey, PurePosixPath]) -> 
     )
     if change.outcome is FieldOutcome.DRIFT:
         if change.path == NAME:
-            return (
-                f"{where} name: renamed outside the run from {previous} to {observed}"
-            )
+            return f"{where} name: {RENAMED_OUTSIDE.format(observed)}, was {previous}"
         values = f"last applied and files {previous}, VCO {observed}"
     else:
         values = f"last applied {previous}, files {desired}, VCO {observed}"

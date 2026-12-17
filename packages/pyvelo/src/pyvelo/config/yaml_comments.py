@@ -17,6 +17,7 @@ type Container = dict[str, object] | list[object]
 type Owner = tuple[Container, Key] | None
 """The collection holding a container and its key there; None for the root."""
 type Block = CommentedMap | CommentedSeq
+# ruamel.yaml is untyped: its comment slots hold tokens, lists of tokens or None.
 type _Slots = list[object]
 
 
@@ -45,14 +46,14 @@ def set_style(value: object, *, flow: bool) -> None:
         value.fa.set_block_style()
 
 
-def keys_of(container: object) -> list[Key]:
+def keys_of(container: Container) -> list[Key]:
     """The keys of a mapping or the indexes of a sequence."""
     if isinstance(container, dict):
         return [str(key) for key in container]
-    return list(range(len(container))) if isinstance(container, list) else []
+    return list(range(len(container)))
 
 
-def line_span(container: object, key: Key) -> range:
+def line_span(container: Container, key: Key) -> range:
     """The lines, counted from 0, from the entry at *key* to the end of its value."""
     if not is_node(container):
         return range(0)
@@ -76,13 +77,13 @@ def _end_line(container: Block, key: Key) -> int:
     return line
 
 
-def drop_comments(container: object, key: Key) -> None:
+def drop_comments(container: Container, key: Key) -> None:
     """Forget the comments kept at the entry *key*, which is gone."""
     if is_node(container):
         _items(container).pop(key, None)
 
 
-def take_item_comments(sequence: object) -> dict[Key, _Slots]:
+def take_item_comments(sequence: Container) -> dict[Key, _Slots]:
     """Remove and return the comments kept at each item of *sequence*."""
     if not is_node(sequence):
         return {}
@@ -92,7 +93,7 @@ def take_item_comments(sequence: object) -> dict[Key, _Slots]:
     return taken
 
 
-def put_item_comments(sequence: object, comments: dict[Key, _Slots]) -> None:
+def put_item_comments(sequence: Container, comments: dict[Key, _Slots]) -> None:
     """Keep *comments* at the items of *sequence*."""
     if is_node(sequence):
         _items(sequence).update(comments)
@@ -103,8 +104,8 @@ def _items(container: Block) -> dict[Key, _Slots]:
     return items
 
 
-def _end(container: Block) -> list[object] | None:
-    end: list[object] | None = container.ca.end
+def _end(container: Block) -> _Slots | None:
+    end: _Slots | None = container.ca.end
     return end
 
 
@@ -117,7 +118,7 @@ def _trailing_index(container: Block) -> int:
     return 2 if isinstance(container, CommentedMap) else 0
 
 
-def _slot(container: object, key: Key) -> tuple[Block, Key, list[Block]] | None:
+def _slot(container: Container, key: Key) -> tuple[Block, Key, list[Block]] | None:
     """Where the entry's trailing lines are kept, and the block values passed into."""
     if not is_block(container):
         return None
@@ -130,7 +131,7 @@ def _slot(container: object, key: Key) -> tuple[Block, Key, list[Block]] | None:
     return container, key, passed
 
 
-def take_trailing(container: object, key: Key) -> str:
+def take_trailing(container: Container, key: Key) -> str:
     """Remove and return the comment lines that follow the entry at *key*."""
     slot = _slot(container, key)
     if slot is None:
@@ -146,7 +147,7 @@ def take_trailing(container: object, key: Key) -> str:
     return lines
 
 
-def take_leading(container: object, owner: Owner) -> str:
+def take_leading(container: Container, owner: Owner) -> str:
     """Remove and return the comment lines before the first entry of *container*."""
     places = _headers(container, owner)
     if not places:
@@ -159,7 +160,7 @@ def take_leading(container: object, owner: Owner) -> str:
     return lines
 
 
-def take_before(container: object, key: Key) -> str:
+def take_before(container: Container, key: Key) -> str:
     """Remove and return the comment lines kept just before the entry at *key*."""
     entry = _items(container).get(key) if is_block(container) else None
     if not entry:
@@ -187,7 +188,7 @@ def _split(slots: _Slots, at: int) -> str:
     return lines
 
 
-def give_trailing(container: object, key: Key, lines: str) -> None:
+def give_trailing(container: Container, key: Key, lines: str) -> None:
     """Write *lines* after the entry at *key*, after any lines already there."""
     slot = _slot(container, key) if lines else None
     if slot is None:
@@ -202,7 +203,7 @@ def give_trailing(container: object, key: Key, lines: str) -> None:
         entry[at] = CommentToken("\n" + lines, CommentMark(0))
 
 
-def give_leading(container: object, owner: Owner, lines: str) -> None:
+def give_leading(container: Container, owner: Owner, lines: str) -> None:
     """Write *lines* before the first entry of *container*."""
     if not lines or not is_block(container):
         return
@@ -215,11 +216,10 @@ def give_leading(container: object, owner: Owner, lines: str) -> None:
     slots[at + 1] = [*_tokens(slots[at + 1]), CommentToken(lines, CommentMark(0))]
 
 
-def _headers(container: object, owner: Owner) -> list[tuple[_Slots, int]]:
+def _headers(container: Container, owner: Owner) -> list[tuple[_Slots, int]]:
     """Each place holding the comments before *container*'s first entry.
 
-    A mapping that holds the container keeps them at its entry, and that copy is
-    the one written; the container keeps another copy.
+    The owning mapping's entry holds the copy written; the container holds another.
     """
     places: list[tuple[_Slots, int]] = []
     if owner is not None and isinstance(owner[0], CommentedMap):

@@ -178,7 +178,7 @@ async def test_held_drift_is_printed_and_the_run_is_not_ok(tmp_path: Path) -> No
     report = await run(fake, GROUP_ONLY, tmp_path)
     assert not report.ok
     assert render_report(report) == (
-        f"{GROUP_FILE} name: renamed outside the run from ut1-dc-servers to elsewhere\n"
+        f"{GROUP_FILE} name: renamed outside the run to elsewhere, was ut1-dc-servers\n"
     )
     assert store_text(tmp_path) == stored
 

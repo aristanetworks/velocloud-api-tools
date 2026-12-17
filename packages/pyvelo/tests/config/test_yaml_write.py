@@ -295,7 +295,9 @@ def test_an_edit_that_drops_a_comment_outside_the_edited_nodes_is_refused(
         edits: Mapping[FieldPath, Value],
     ) -> None:
         apply_edits(root, model, edits)
-        _ = take_before(root["vlans"], "guest")
+        vlans = root["vlans"]
+        assert isinstance(vlans, CommentedMap)
+        _ = take_before(vlans, "guest")
 
     monkeypatch.setattr(yaml_write, "apply_edits", dropping)
     with pytest.raises(WriteRefused, match="drop a comment line"):
