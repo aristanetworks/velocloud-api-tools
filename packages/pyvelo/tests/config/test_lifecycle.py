@@ -440,7 +440,26 @@ PLANNING_ONLY: Final = (
 )
 
 
+SELECTIONS: Final = (
+    (
+        "a selection that names nothing to settle is refused, naming each",
+        "test_selection",
+        "test_a_selection_naming_nothing_to_settle_is_refused_naming_each",
+    ),
+    (
+        "adopting a resource guarded while being built is refused",
+        "test_selection",
+        "test_adopting_a_resource_guarded_while_being_built_is_refused",
+    ),
+    (
+        "adopting a retired resource changed in the VCO is refused",
+        "test_selection",
+        "test_adopting_a_retired_resource_changed_in_the_vco_is_refused",
+    ),
+)
+
+
 def test_every_test_named_for_a_life_or_a_followed_rename_exists() -> None:
     here = Path(__file__).parent
-    for _, module, name in (*RESUMES, *FOLLOWED_RENAMES, *PLANNING_ONLY):
+    for _, module, name in (*RESUMES, *FOLLOWED_RENAMES, *PLANNING_ONLY, *SELECTIONS):
         assert f"def {name}(" in (here / f"{module}.py").read_text()
