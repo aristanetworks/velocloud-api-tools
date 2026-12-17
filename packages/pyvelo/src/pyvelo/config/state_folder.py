@@ -1,6 +1,7 @@
 """A folder per target.
 
-It holds applied.yaml, ids.yaml, completed.yaml, resources/, building/ and sending/.
+It holds applied.yaml, ids.yaml, completed.yaml, resources/, building/ and sending/,
+and renaming.yaml while a rename is under way.
 """
 
 import json
@@ -8,7 +9,7 @@ import os
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
-from typing import final
+from typing import Final, Literal, final, get_args
 
 from pyvelo.config.flatten import Flat
 from pyvelo.config.load import folder_of
@@ -16,6 +17,7 @@ from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.config.plan import resource_order
 from pyvelo.config.state import EMPTY, Building, Completion, ModuleKey, State
 from pyvelo.config.state_text import (
+    Renaming,
     commit_of,
     completed_of,
     completed_text,
@@ -24,9 +26,16 @@ from pyvelo.config.state_text import (
     leaves_of,
     leaves_text,
     read_state_file,
+    renaming_of,
+    renaming_text,
     sending_of,
     sending_text,
 )
+
+type _Part = Literal["resources", "building", "sending"]
+_FILE_PARTS: Final[tuple[_Part, ...]] = get_args(_Part.__value__)
+_BUILDING_PARTS: Final = _FILE_PARTS[1:]
+_RENAMING: Final = "renaming.yaml"
 
 
 def _sync_folder(path: Path) -> None:
@@ -86,7 +95,7 @@ class FolderStore:
                 _sync_folder(path.parent)
                 self._changes += 1
 
-    def _file(self, part: str, key: ResourceKey) -> Path:
+    def _file(self, part: _Part, key: ResourceKey) -> Path:
         return self._home / part / folder_of(key.kind) / f"{key.name}.yaml"
 
     def _read_ids(self) -> dict[ResourceKey, int | None]:
@@ -142,8 +151,13 @@ class FolderStore:
         )
         lines = self._read_ids()
         self._lines = dict(lines)
-        completed = self._read_completed()
-        self._completed = dict(completed)
+        self._completed = self._read_completed()
+        journal = self._home / _RENAMING
+        if journal.exists():
+            renaming = read_state_file(journal, self._root, renaming_of)
+            self._drop_key(renaming.new if renaming.old in lines else renaming.old)
+            self._drop(journal)
+        completed = dict(self._completed)
         return State(
             commit,
             {key: vco_id for key, vco_id in lines.items() if vco_id is not None},
@@ -157,7 +171,7 @@ class FolderStore:
         """The ids lines: a VCO ID, or None for a pending create."""
         return dict(self._id_lines())
 
-    def _files(self, part: str) -> dict[ResourceKey, Path]:
+    def _files(self, part: _Part) -> dict[ResourceKey, Path]:
         return {
             ResourceKey(kind, path.name.removesuffix(".yaml")): path
             for kind in RESOURCES
@@ -219,7 +233,7 @@ class FolderStore:
 
     def drop_building(self, key: ResourceKey) -> None:
         """Remove *key*'s building files."""
-        self._drop(self._file("building", key), self._file("sending", key))
+        self._drop(*(self._file(part, key) for part in _BUILDING_PARTS))
 
     def set_applied(self, commit: str) -> None:
         """Record the commit last applied."""
@@ -241,3 +255,45 @@ class FolderStore:
             del lines[module]
         if dropped:
             self._save_completed()
+
+    def rename(self, old: ResourceKey, new: ResourceKey) -> None:
+        """Move *old*'s ids line, files and completed lines to *new*, of its kind.
+
+        Call it before writing anything under *new*. A stop leaves the renaming
+        file, by which `load` keeps the key `ids.yaml` names and drops the other.
+        """
+        lines = self._id_lines()
+        refusals = (
+            (old.kind != new.kind, "a rename keeps the kind"),
+            (old not in lines, f"{old.label} has no ids line"),
+            (new in lines, f"{new.label} already has an ids line"),
+        )
+        for refused, reason in refusals:
+            if refused:
+                message = f"{old.label} cannot become {new.label}: {reason}"
+                raise ValueError(message)
+        before = self._changes
+        journal = self._home / _RENAMING
+        self._write(journal, renaming_text(Renaming(old, new)))
+        for part in _FILE_PARTS:
+            source = self._file(part, old)
+            if source.exists():
+                self._write(self._file(part, new), source.read_text(encoding="utf-8"))
+        completed = self._completed_lines()
+        moved = {
+            ModuleKey(new, m.module): c
+            for m, c in completed.items()
+            if m.resource == old
+        }
+        if moved:
+            completed.update(moved)
+            self._save_completed()
+        lines[new] = lines.pop(old)
+        self._save_ids()
+        self._drop_key(old)
+        self._drop(journal)
+        self._changes = min(self._changes, before + 1)
+
+    def _drop_key(self, key: ResourceKey) -> None:
+        self._drop(*(self._file(part, key) for part in _FILE_PARTS))
+        self.drop_completed(key)

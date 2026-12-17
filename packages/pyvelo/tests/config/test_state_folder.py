@@ -353,3 +353,226 @@ def test_forget_drops_the_resources_completed_lines(tmp_path: Path) -> None:
 def test_only_a_profiles_module_is_recorded_complete(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="only a profile's modules"):
         FolderStore(tmp_path, "lab").set_completed(ModuleKey(EDGE, "QOS"), ON)
+
+
+SPOKE_X = ResourceKey("Profile", "ut1-spoke-x")
+HUB = ResourceKey("Profile", "ut1-hub")
+
+
+def recorded_spoke(tmp_path: Path) -> FolderStore:
+    store = FolderStore(tmp_path, "lab")
+    store.set_id(SPOKE, 11871)
+    store.write_resource(SPOKE, flat({("a",): 1}))
+    store.set_completed(ModuleKey(SPOKE, "QOS"), ON)
+    return store
+
+
+def test_rename_moves_the_id_and_files(tmp_path: Path) -> None:
+    store = FolderStore(tmp_path, "lab")
+    store.set_id(SPOKE, 11871)
+    store.write_resource(SPOKE, flat({("a",): 1}))
+    old = (tmp_path / "lab/resources/profiles/ut1-spoke.yaml").read_text()
+    before = store.changes
+    store.rename(SPOKE, SPOKE_X)
+    assert store.changes == before + 1
+    assert (tmp_path / "lab/ids.yaml").read_text() == "Profile ut1-spoke-x: 11871\n"
+    assert files(tmp_path) == [
+        "lab/ids.yaml",
+        "lab/resources/profiles/ut1-spoke-x.yaml",
+    ]
+    assert (tmp_path / "lab/resources/profiles/ut1-spoke-x.yaml").read_text() == old
+
+
+def test_rename_of_a_building_resource_moves_building_and_sending(
+    tmp_path: Path,
+) -> None:
+    store = FolderStore(tmp_path, "lab")
+    store.set_id(SPOKE, 11871)
+    building = Building({("b",): 2}, Sending(frozenset({("a",)}), {("a",): 1}))
+    store.write_building(SPOKE, building)
+    store.rename(SPOKE, SPOKE_X)
+    assert files(tmp_path) == [
+        "lab/building/profiles/ut1-spoke-x.yaml",
+        "lab/ids.yaml",
+        "lab/sending/profiles/ut1-spoke-x.yaml",
+    ]
+    assert FolderStore(tmp_path, "lab").load().building == {SPOKE_X: building}
+
+
+def test_rename_moves_the_completed_lines(tmp_path: Path) -> None:
+    store = recorded_spoke(tmp_path)
+    store.set_completed(ModuleKey(SPOKE, "deviceSettings"), ON)
+    store.set_completed(ModuleKey(HUB, "QOS"), ON)
+    store.rename(SPOKE, SPOKE_X)
+    assert FolderStore(tmp_path, "lab").load().completed == {
+        ModuleKey(SPOKE_X, "QOS"): ON,
+        ModuleKey(SPOKE_X, "deviceSettings"): ON,
+        ModuleKey(HUB, "QOS"): ON,
+    }
+
+
+def test_rename_interrupted_before_the_ids_line_loads_the_old_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = recorded_spoke(tmp_path)
+    real = os.replace
+
+    def fail(source: str, target: Path) -> None:
+        if Path(target).name == "ids.yaml":
+            raise OSError("disk")
+        real(source, target)
+
+    monkeypatch.setattr(os, "replace", fail)
+    with pytest.raises(OSError, match="disk"):
+        store.rename(SPOKE, SPOKE_X)
+    assert "lab/resources/profiles/ut1-spoke-x.yaml" in files(tmp_path)
+    monkeypatch.setattr(os, "replace", real)
+    fresh = FolderStore(tmp_path, "lab")
+    state = fresh.load()
+    assert state.ids == {SPOKE: 11871}
+    assert state.previous == {SPOKE: flat({("a",): 1})}
+    assert state.completed == {ModuleKey(SPOKE, "QOS"): ON}
+    assert files(tmp_path) == [
+        "lab/completed.yaml",
+        "lab/ids.yaml",
+        "lab/resources/profiles/ut1-spoke.yaml",
+    ]
+    assert fresh.changes == 3
+
+
+def test_rename_interrupted_after_the_ids_line_loads_the_new_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = recorded_spoke(tmp_path)
+    real = Path.unlink
+
+    def stop(self: Path, *, missing_ok: bool = False) -> None:
+        if self.name == "ut1-spoke.yaml":
+            raise RuntimeError("stopped")
+        real(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", stop)
+    with pytest.raises(RuntimeError, match="stopped"):
+        store.rename(SPOKE, SPOKE_X)
+    monkeypatch.setattr(Path, "unlink", real)
+    state = FolderStore(tmp_path, "lab").load()
+    assert state.ids == {SPOKE_X: 11871}
+    assert state.previous == {SPOKE_X: flat({("a",): 1})}
+    assert state.completed == {ModuleKey(SPOKE_X, "QOS"): ON}
+    assert files(tmp_path) == [
+        "lab/completed.yaml",
+        "lab/ids.yaml",
+        "lab/resources/profiles/ut1-spoke-x.yaml",
+    ]
+
+
+def test_rename_to_another_kind_is_refused(tmp_path: Path) -> None:
+    store = recorded_spoke(tmp_path)
+    with pytest.raises(ValueError, match="keeps the kind"):
+        store.rename(SPOKE, ResourceKey("Edge", "ut1-spoke-x"))
+
+
+def test_rename_onto_a_recorded_resource_is_refused(tmp_path: Path) -> None:
+    store = recorded_spoke(tmp_path)
+    store.set_id(SPOKE_X, 5)
+    with pytest.raises(ValueError, match="ut1-spoke-x already has an ids line"):
+        store.rename(SPOKE, SPOKE_X)
+
+
+def test_rename_of_a_resource_with_no_ids_line_is_refused(tmp_path: Path) -> None:
+    store = FolderStore(tmp_path, "lab")
+    store.write_resource(SPOKE, flat({("a",): 1}))
+    with pytest.raises(ValueError, match="ut1-spoke has no ids line"):
+        store.rename(SPOKE, SPOKE_X)
+    assert files(tmp_path) == ["lab/resources/profiles/ut1-spoke.yaml"]
+
+
+def test_a_file_no_rename_left_is_kept_without_an_ids_line(tmp_path: Path) -> None:
+    store = recorded_spoke(tmp_path)
+    store.write_resource(SPOKE_X, flat({("a",): 2}))
+    assert FolderStore(tmp_path, "lab").load().previous.keys() == {SPOKE, SPOKE_X}
+
+
+def test_rename_interrupted_after_one_old_file_loads_the_new_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = FolderStore(tmp_path, "lab")
+    store.set_id(SPOKE, 11871)
+    building = Building({("b",): 2}, Sending(frozenset({("a",)}), {("a",): 1}))
+    store.write_building(SPOKE, building)
+    real = Path.unlink
+    unlinked: list[Path] = []
+
+    def stop(self: Path, *, missing_ok: bool = False) -> None:
+        if self.name == "ut1-spoke.yaml" and unlinked:
+            raise RuntimeError("stopped")
+        unlinked.append(self)
+        real(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", stop)
+    with pytest.raises(RuntimeError, match="stopped"):
+        store.rename(SPOKE, SPOKE_X)
+    monkeypatch.setattr(Path, "unlink", real)
+    state = FolderStore(tmp_path, "lab").load()
+    assert (state.ids, state.building) == ({SPOKE_X: 11871}, {SPOKE_X: building})
+
+
+def test_rename_interrupted_after_the_renaming_file_loads_the_old_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = recorded_spoke(tmp_path)
+    real = os.replace
+
+    def fail(source: str, target: Path) -> None:
+        if Path(target).name == "ut1-spoke-x.yaml":
+            raise OSError("disk")
+        real(source, target)
+
+    monkeypatch.setattr(os, "replace", fail)
+    with pytest.raises(OSError, match="disk"):
+        store.rename(SPOKE, SPOKE_X)
+    journal = (tmp_path / "lab/renaming.yaml").read_text()
+    assert journal == "Profile ut1-spoke: Profile ut1-spoke-x\n"
+    monkeypatch.setattr(os, "replace", real)
+    state = FolderStore(tmp_path, "lab").load()
+    assert (state.ids, state.completed) == (
+        {SPOKE: 11871},
+        {ModuleKey(SPOKE, "QOS"): ON},
+    )
+    assert "lab/renaming.yaml" not in files(tmp_path)
+
+
+def test_rename_interrupted_before_the_renaming_file_goes_loads_the_new_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = recorded_spoke(tmp_path)
+    real = Path.unlink
+
+    def stop(self: Path, *, missing_ok: bool = False) -> None:
+        if self.name == "renaming.yaml":
+            raise RuntimeError("stopped")
+        real(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", stop)
+    with pytest.raises(RuntimeError, match="stopped"):
+        store.rename(SPOKE, SPOKE_X)
+    monkeypatch.setattr(Path, "unlink", real)
+    fresh = FolderStore(tmp_path, "lab")
+    state = fresh.load()
+    assert (state.ids, state.completed) == (
+        {SPOKE_X: 11871},
+        {ModuleKey(SPOKE_X, "QOS"): ON},
+    )
+    assert files(tmp_path) == [
+        "lab/completed.yaml",
+        "lab/ids.yaml",
+        "lab/resources/profiles/ut1-spoke-x.yaml",
+    ]
+    assert fresh.changes == 1
+
+
+def test_a_malformed_renaming_file_is_named(tmp_path: Path) -> None:
+    store = recorded_spoke(tmp_path)
+    (tmp_path / "lab/renaming.yaml").write_text("Profile ut1-spoke: 5\n")
+    with pytest.raises(StateError, match=r"renaming\.yaml:1"):
+        store.load()
