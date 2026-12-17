@@ -138,8 +138,12 @@ async def run(
     )
 
 
-def writes(fake: FakeVco) -> list[str]:
-    return [m for m, _ in fake.calls if is_write(m)]
+def sent_since(fake: FakeVco, since: int = 0) -> list[tuple[str, dict[str, Json]]]:
+    return [(m, p) for m, p in fake.calls[since:] if is_write(m)]
+
+
+def writes(fake: FakeVco, since: int = 0) -> list[str]:
+    return [m for m, _ in sent_since(fake, since)]
 
 
 async def converged(fake: FakeVco, docs: Documents, root: Path) -> bool:

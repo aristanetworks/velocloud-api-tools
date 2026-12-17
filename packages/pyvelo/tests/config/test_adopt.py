@@ -2,9 +2,9 @@ from pathlib import Path, PurePosixPath
 from typing import Final
 
 import pytest
+from adopt_helpers import recorded_as_converged
 from execute_helpers import (
     built_then_edited,
-    converged,
     edit_corp_address,
     ids_of,
     rename_group,
@@ -16,7 +16,7 @@ from execute_helpers import (
 from fake_vco import FakeVco
 from pyvelo.config.adopt import Adopted, adopt
 from pyvelo.config.adopt_edits import adopted_edits, with_references_renamed
-from pyvelo.config.compare import FieldOutcome, same_value
+from pyvelo.config.compare import same_value
 from pyvelo.config.flatten import FieldPath, flatten, starts_with
 from pyvelo.config.load import Documents, folder_of
 from pyvelo.config.model import Profile, ResourceKey
@@ -25,7 +25,6 @@ from pyvelo.config.model.policy import BusinessPolicyRule
 from pyvelo.config.model.profile import FirewallRule, Vlan
 from pyvelo.config.run_report import RunReport, render_report
 from pyvelo.config.selection import Named, SelectionRefused
-from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.yaml_write import WriteRefused, write_yaml
 from pyvelo.core.json import ABSENT, Json, Value, is_dict
 from schedule_documents import DOCS, retiring, with_guest_lease
@@ -62,22 +61,6 @@ async def adopted(
     assert store_text(state) == stored
     assert isinstance(result, Adopted)
     return result
-
-
-async def recorded_as_converged(
-    fake: FakeVco, folder: Path, state: Path, key: ResourceKey, path: FieldPath
-) -> Json:
-    docs, sent = load(folder), len(writes(fake))
-    report = await run(fake, docs, state)
-    assert report.ok
-    assert report.plan is not None
-    assert len(writes(fake)) == sent
-    (comparison,) = (c for c in report.plan.resources if c.key == key)
-    assert [(c.path, c.outcome) for c in comparison.changes] == [
-        (path, FieldOutcome.CONVERGED)
-    ]
-    assert await converged(fake, docs, state)
-    return FolderStore(state, "lab").load().previous[key].leaves[path]
 
 
 async def test_adopting_drift_writes_the_vcos_value_into_the_files(
