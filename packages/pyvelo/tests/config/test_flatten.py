@@ -1,8 +1,9 @@
-from ipaddress import IPv4Address
+from ipaddress import IPv4Address, IPv4Network
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 from pyvelo.config.flatten import flatten, item_type, marked, under, within
+from pyvelo.config.model import AddressGroup
 from pyvelo.config.ownership import (
     Atomic,
     CreateOnly,
@@ -71,6 +72,16 @@ def test_granular_model_gives_a_leaf_per_field() -> None:
     flat = flatten(Outer(a=1, inner=Inner(b="x")))
     assert flat.leaves == {("a",): 1, ("inner", "b"): "x"}
     assert flat.fixed == frozenset()
+
+
+def test_renamed_from_is_not_a_leaf() -> None:
+    group = AddressGroup(
+        kind="AddressGroup",
+        name="new",
+        renamed_from="old",
+        prefixes=(IPv4Network("10.0.0.0/8"),),
+    )
+    assert ("renamed_from",) not in flatten(group).leaves
 
 
 def test_none_field_gives_no_leaf() -> None:

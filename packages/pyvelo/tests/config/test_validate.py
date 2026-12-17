@@ -378,3 +378,72 @@ def test_a_retired_name_that_matches_nothing_is_accepted(root: Path) -> None:
         "licence: lab-licence\nretire:\n  edges: [gone-1]",
     )
     assert found(root) == ()
+
+
+SPOKE_1_NAME = "name: ut1-spoke-1\n"
+GROUP_FILE = "objects/address-groups/ut1-dc-servers.yaml"
+
+
+def rename(root: Path, file: PurePosixPath | str, name: str, old: str) -> None:
+    edit(root, file, f"name: {name}\n", f"name: {name}\nrenamed_from: {old}\n")
+
+
+def rename_problem(file: PurePosixPath | str, message: str) -> Problem:
+    return Problem(PurePosixPath(file), "renamed_from", message)
+
+
+def test_a_valid_rename_has_no_problem(root: Path) -> None:
+    rename(root, SPOKE_1, "ut1-spoke-1", "ut1-spoke-old")
+    rename(root, SPOKE, "ut1-spoke", "ut1-spoke-older")
+    rename(root, GROUP_FILE, "ut1-dc-servers", "ut1-dc")
+    assert found(root) == ()
+
+
+def test_a_rename_from_its_own_name_is_a_problem(root: Path) -> None:
+    rename(root, SPOKE_1, "ut1-spoke-1", "ut1-spoke-1")
+    assert found(root) == (
+        rename_problem(SPOKE_1, "renamed_from is the resource's own name"),
+    )
+
+
+def test_a_rename_from_a_name_the_files_still_state_is_a_problem(root: Path) -> None:
+    rename(root, SPOKE_1, "ut1-spoke-1", "ut1-spoke-2")
+    assert found(root) == (
+        rename_problem(
+            SPOKE_1,
+            "edges/ut1-spoke-2.yaml still states ut1-spoke-2;"
+            " remove it or drop renamed_from",
+        ),
+    )
+
+
+def test_two_resources_renamed_from_one_name_are_a_problem(root: Path) -> None:
+    rename(root, SPOKE_1, "ut1-spoke-1", "ut1-old")
+    rename(root, SPOKE_2, "ut1-spoke-2", "ut1-old")
+    message = "ut1-old is renamed to both ut1-spoke-1 and ut1-spoke-2"
+    assert found(root) == (
+        rename_problem(SPOKE_1, message),
+        rename_problem(SPOKE_2, message),
+    )
+
+
+def test_a_chain_of_renames_is_a_problem(root: Path) -> None:
+    rename(root, SPOKE_2, "ut1-spoke-2", "ut1-older")
+    rename(root, SPOKE_1, "ut1-spoke-1", "ut1-spoke-2")
+    assert found(root) == (
+        rename_problem(
+            SPOKE_1,
+            "ut1-spoke-2 is itself renamed from ut1-older; rename one step per change",
+        ),
+    )
+
+
+def test_a_rename_from_a_retired_name_is_a_problem(root: Path) -> None:
+    rename(root, SPOKE_1, "ut1-spoke-1", "ut1-old")
+    edit(
+        root,
+        TARGET,
+        "licence: lab-licence",
+        "licence: lab-licence\nretire:\n  edges: [ut1-old]",
+    )
+    assert found(root) == (rename_problem(SPOKE_1, "ut1-old is on the retire list"),)
