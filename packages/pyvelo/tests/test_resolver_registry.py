@@ -43,9 +43,7 @@ from pyvelo.resolvers.network_service import NetworkServiceResolver
 from pyvelo.resolvers.profile import ProfileResolver
 from pyvelo.resolvers.segment import SegmentResolver
 from pyvelo.resolvers.service_group import ServiceGroupResolver
-from pyvelo.testing import make_network_service_resolver
-
-from ._type_support import SegmentResolverFactory
+from pyvelo.testing import make_network_service_resolver, make_segment_resolver
 
 # ---------------------------------------------------------------------------
 # Test identity types
@@ -395,7 +393,6 @@ class TestResolverRegistry:
     async def test_unloaded_copies_each_resolver_with_nothing_loaded(
         self,
         registry: ResolverRegistry,
-        make_segment_resolver: SegmentResolverFactory,
     ) -> None:
         loaded = await make_segment_resolver([{"name": "Guest", "segment_id": 1}])
         registry.register(loaded)
@@ -424,9 +421,7 @@ class TestResolverRegistry:
 
 
 @pytest.fixture
-async def segment_registry(
-    make_segment_resolver: SegmentResolverFactory,
-) -> ResolverRegistry:
+async def segment_registry() -> ResolverRegistry:
     registry = ResolverRegistry()
     registry.register(await make_segment_resolver([{"name": "Guest", "segment_id": 1}]))
     return registry
@@ -652,9 +647,7 @@ def test_the_registry_lists_the_loaded_identities_of_a_type(
     assert list(hubs.identities(HubIdentity)) == []  # not loaded
 
 
-async def test_find_raises_for_a_resolver_that_is_not_loaded_whatever_the_resolver(
-    make_segment_resolver: SegmentResolverFactory,
-) -> None:
+async def test_find_raises_for_a_resolver_not_loaded_whatever_the_resolver() -> None:
     resolver = (
         await make_segment_resolver([{"name": "Guest", "segment_id": 1}])
     ).unloaded()
@@ -675,9 +668,7 @@ async def test_find_raises_for_a_resolver_that_is_not_loaded_whatever_the_resolv
         _ = registry.find(SegmentId(1))
 
 
-async def test_find_answers_from_a_resolver_once_it_is_loaded(
-    make_segment_resolver: SegmentResolverFactory,
-) -> None:
+async def test_find_answers_from_a_resolver_once_it_is_loaded() -> None:
     resolver = (
         await make_segment_resolver([{"name": "Guest", "segment_id": 1}])
     ).unloaded()

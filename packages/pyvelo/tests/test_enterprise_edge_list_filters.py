@@ -16,8 +16,9 @@ from pyvelo.client.schemas.edge_filter_spec import (
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdgeList
 from pyvelo.client.vco_client import VcoClient
 from pyvelo.core.filters import F, Filter, S
+from pyvelo.testing import MockVcoClientFactory
 
-from ._type_support import JsonObject, MockVcoClientFactory, paged_rows_handler
+from ._type_support import JsonObject, paged_rows_handler
 
 _SPEC = GetEnterpriseEdgeList.filterable
 

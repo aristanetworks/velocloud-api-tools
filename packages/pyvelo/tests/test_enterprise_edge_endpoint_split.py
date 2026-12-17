@@ -11,8 +11,9 @@ from pyvelo.client.schemas.enterprise import (
     GetEnterpriseEdgeListItem,
     GetEnterpriseEdges,
 )
+from pyvelo.testing import MockVcoClientFactory
 
-from ._type_support import JsonValue, MockVcoClientFactory, parse_json_object
+from ._type_support import JsonValue, parse_json_object
 
 
 class TestEnterpriseEdgeWithEnums:

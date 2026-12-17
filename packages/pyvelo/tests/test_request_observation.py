@@ -16,8 +16,9 @@ from pyvelo.client.exceptions import (
 )
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.core import PaginatedVcoModel, VcoModel
+from pyvelo.testing import MockVcoClientFactory
 
-from ._type_support import MockVcoClientFactory, parse_json_object
+from ._type_support import parse_json_object
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable

@@ -36,7 +36,7 @@ from pyvelo.core import RowsModifiedConfirmation
 from pyvelo.core.fields import ConfigContext
 from pyvelo.core.identity import NetworkServiceIdentity
 from pyvelo.core.layers import Edge, Profile
-from pyvelo.testing import ModuleStore, make_module_json, store_of
+from pyvelo.testing import MockVcoClientFactory, ModuleStore, make_module_json, store_of
 from refs_helpers import (
     DNS_A,
     SEG0,
@@ -47,8 +47,6 @@ from refs_helpers import (
     segment_row,
     table_registry,
 )
-
-from ._type_support import MockVcoClientFactory
 
 if TYPE_CHECKING:
     from pyvelo.client.models.configuration.device_settings.root import (

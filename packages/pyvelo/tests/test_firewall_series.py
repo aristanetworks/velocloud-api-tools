@@ -7,8 +7,9 @@ import httpx2
 from pyvelo.core import ApiInterval
 from pyvelo.frames import FrameReader
 from pyvelo.frames.meta import IRREGULAR
+from pyvelo.testing import MockVcoClientFactory
 
-from ._type_support import JsonObject, MockVcoClientFactory, parse_json_object
+from ._type_support import JsonObject, parse_json_object
 
 _START = datetime(2026, 1, 1, tzinfo=UTC)
 _INTERVAL = ApiInterval(start=_START)

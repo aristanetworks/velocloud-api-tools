@@ -68,11 +68,15 @@ from pyvelo.resolvers.link import LinkResolver
 from pyvelo.resolvers.profile import ProfileResolver
 from pyvelo.resolvers.segment import SegmentResolver
 from pyvelo.resolvers.service_group import ServiceGroupResolver
-from pyvelo.testing import FakeEdge, FakeSegment, network_segment_wire
+from pyvelo.testing import (
+    FakeEdge,
+    FakeSegment,
+    MockVcoClientFactory,
+    network_segment_wire,
+)
 from pyvelo.testing.fixtures import make_hub_resolver, make_network_service_resolver
 
 from ._replay import Replay, recording
-from ._type_support import MockVcoClientFactory
 
 AG_UUID1 = uuid.UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
 AG_UUID2 = uuid.UUID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb")

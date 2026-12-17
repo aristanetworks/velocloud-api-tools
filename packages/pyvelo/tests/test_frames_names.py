@@ -13,9 +13,9 @@ from pyvelo.frames._names import (
     load_segments,
 )
 from pyvelo.frames.reader import FrameReader
+from pyvelo.testing import MockVcoClientFactory
 
 from ._replay import Replay
-from ._type_support import MockVcoClientFactory
 
 APPS = "configuration/getApplications"
 SEGMENTS = "enterprise/getEnterpriseNetworkSegments"

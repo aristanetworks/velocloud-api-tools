@@ -19,8 +19,7 @@ from pyvelo.core.identity import (
 from pyvelo.core.identity import ResolutionError as CoreError
 from pyvelo.core.layers import Edge
 from pyvelo.resolvers.base import ResolutionError, ResolverRegistry, resolve_name
-
-from ._type_support import SegmentResolverFactory
+from pyvelo.testing import make_segment_resolver
 
 AG = {
     "printers": AddressGroupIdentity(name="printers", id=7, logical_id=uuid.UUID(int=7))
@@ -340,9 +339,7 @@ def test_resolution_error_is_one_class_on_both_import_paths() -> None:
     assert issubclass(ResolutionError, KeyError)
 
 
-async def test_registry_lookup_by_reads_the_loaded_identities(
-    make_segment_resolver: SegmentResolverFactory,
-) -> None:
+async def test_registry_lookup_by_reads_the_loaded_identities() -> None:
     resolver = await make_segment_resolver(
         [
             {

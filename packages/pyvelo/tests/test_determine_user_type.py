@@ -7,13 +7,9 @@ import httpx2
 import pytest
 from pyvelo.client.enums import UserType
 from pyvelo.client.exceptions import VcoUserTypeUnknownError
+from pyvelo.testing import MockVcoClientFactory
 
-from ._type_support import (
-    JsonObject,
-    JsonValue,
-    MockVcoClientFactory,
-    parse_json_object,
-)
+from ._type_support import JsonObject, JsonValue, parse_json_object
 
 
 def _make_handler(

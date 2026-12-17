@@ -14,8 +14,9 @@ from pyvelo.frames.enums import EnterpriseFirewallType, FirewallType
 from pyvelo.frames.frame import Frame
 from pyvelo.frames.meta import Display
 from pyvelo.frames.reader import FrameReader
+from pyvelo.testing import MockVcoClientFactory
 
-from ._type_support import JsonObject, JsonValue, MockVcoClientFactory, recorder
+from ._type_support import JsonObject, JsonValue, recorder
 from .test_firewall_filters import EDGE_LOGICAL, INTERVAL, Ids
 
 type FrameCall = Callable[..., Awaitable[Frame]]

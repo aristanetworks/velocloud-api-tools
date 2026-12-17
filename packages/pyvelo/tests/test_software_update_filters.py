@@ -12,14 +12,9 @@ from pyvelo.client.schemas.software_update import (
 )
 from pyvelo.client.vco_client import VcoClient
 from pyvelo.core.filters import F, Filter, S, SortKey
+from pyvelo.testing import MockVcoClientFactory
 
-from ._type_support import (
-    JsonObject,
-    JsonValue,
-    MockVcoClientFactory,
-    json_object,
-    paged_rows_handler,
-)
+from ._type_support import JsonObject, JsonValue, json_object, paged_rows_handler
 
 SOFTWARE = GetSoftwareUpdatesList
 FIRMWARE = GetFirmwareUpdatesList

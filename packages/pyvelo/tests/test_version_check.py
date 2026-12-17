@@ -12,10 +12,9 @@ import pytest
 from pyvelo.client.exceptions import ConfigConflictError
 from pyvelo.client.module_write import plan_module
 from pyvelo.client.schemas.configuration import DeviceSettingsConfigurationModule
-from pyvelo.testing import ModuleStore, make_module_json, store_of
+from pyvelo.testing import MockVcoClientFactory, ModuleStore, make_module_json, store_of
 from refs_helpers import CONFIG, DS_ID, copy_of_data
 
-from ._type_support import MockVcoClientFactory
 from .test_version_read import (
     GET,
     UPDATE,

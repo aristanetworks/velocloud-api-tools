@@ -10,12 +10,9 @@ from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.core import ApiInterval, PaginatedVcoModel, VcoModel
 from pyvelo.frames import Frame, FrameReader
 from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, Vantage
+from pyvelo.testing import MockVcoClientFactory
 
-from ._type_support import (
-    JsonObject,
-    MockVcoClientFactory,
-    parse_json_object,
-)
+from ._type_support import JsonObject, parse_json_object
 
 INTERVAL = ApiInterval.model_validate({"start": 1000, "end": 2000})
 

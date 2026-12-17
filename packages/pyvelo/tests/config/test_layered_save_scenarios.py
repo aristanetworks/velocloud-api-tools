@@ -48,12 +48,14 @@ async def segment_resolvers() -> ResolverRegistry:
                 {
                     "name": "Global Segment",
                     "segment_id": 0,
-                    "segment_logical_id": desc(0, "Global Segment")["segmentLogicalId"],
+                    "segment_logical_id": str(
+                        desc(0, "Global Segment")["segmentLogicalId"]
+                    ),
                 },
                 {
                     "name": "Guest",
                     "segment_id": 2,
-                    "segment_logical_id": desc(2, "Guest")["segmentLogicalId"],
+                    "segment_logical_id": str(desc(2, "Guest")["segmentLogicalId"]),
                 },
             ]
         )

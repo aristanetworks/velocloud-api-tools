@@ -50,8 +50,9 @@ from pyvelo.client.schemas.monitoring import (
 from pyvelo.core.base import ApiFilterTree, ApiTreeFilter
 from pyvelo.core.filters import All, Any_, F, Filter, S, SortKey
 from pyvelo.core.identity import EdgeIdentity, LinkIdentity, ResolutionError
+from pyvelo.testing import MockVcoClientFactory
 
-from ._type_support import JsonObject, MockVcoClientFactory, parse_json_object
+from ._type_support import JsonObject, parse_json_object
 
 INTERVAL = LinkInsightsInterval(
     start=dt.datetime(2026, 8, 1, tzinfo=dt.UTC),

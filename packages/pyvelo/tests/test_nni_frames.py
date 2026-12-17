@@ -17,6 +17,7 @@ from pyvelo.core import ApiInterval
 from pyvelo.frames import reader as reader_module
 from pyvelo.frames.meta import INTERVAL_AS_REQUESTED
 from pyvelo.frames.reader import FrameReader
+from pyvelo.testing import make_segment_resolver
 
 if TYPE_CHECKING:
     from pyvelo.client.protocol import VcoClientProtocol
@@ -25,8 +26,6 @@ if TYPE_CHECKING:
         GetEnterpriseNniSeries,
     )
     from pyvelo.frames.frame import Frame
-
-    from ._type_support import SegmentResolverFactory
 
 
 START = datetime(2026, 1, 1, tzinfo=UTC)
@@ -108,9 +107,7 @@ class NniFramesTestClient:
 
 
 @pytest.fixture(autouse=True)
-def segment_loads(
-    monkeypatch: pytest.MonkeyPatch, make_segment_resolver: SegmentResolverFactory
-) -> list[int | None]:
+def segment_loads(monkeypatch: pytest.MonkeyPatch) -> list[int | None]:
     loads: list[int | None] = []
 
     async def load(_client: object, enterprise_id: int | None) -> object:

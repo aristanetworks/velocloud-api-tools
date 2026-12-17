@@ -36,6 +36,7 @@ from pyvelo.core import ConfigContext
 from pyvelo.core.identity import NetworkServiceIdentity
 from pyvelo.core.layers import Edge
 from pyvelo.testing import (
+    MockVcoClientFactory,
     ModuleStore,
     make_jsonrpc_response,
     make_module_json,
@@ -53,7 +54,7 @@ from refs_helpers import (
     unset_provider_module,
 )
 
-from ._type_support import MockVcoClientFactory, parse_json_object
+from ._type_support import parse_json_object
 from .write_helpers import fw
 
 VERSION = "configuration/getConfigurationModules"

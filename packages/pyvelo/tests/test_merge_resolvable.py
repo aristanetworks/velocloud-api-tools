@@ -12,8 +12,7 @@ from pyvelo.core.identity import (
     SegmentIdentity,
 )
 from pyvelo.resolvers.base import ResolverRegistry
-
-from ._type_support import SegmentResolverFactory
+from pyvelo.testing import make_segment_resolver
 
 GLOBAL_UUID = uuid.UUID("12345678-1234-1234-1234-123456789abc")
 PCI_UUID = uuid.UUID("abcdef01-abcd-abcd-abcd-abcdef012345")
@@ -47,7 +46,7 @@ class NamedSegments(VcoModel):
 
 
 @pytest.fixture
-async def registry(make_segment_resolver: SegmentResolverFactory) -> ResolverRegistry:
+async def registry() -> ResolverRegistry:
     resolver = await make_segment_resolver(
         [
             {

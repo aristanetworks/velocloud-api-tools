@@ -49,7 +49,7 @@ from pyvelo.core import ConfigContext, VcoModel, walk_fields
 from pyvelo.core.identity import HubService, HubServiceNotFoundError
 from pyvelo.core.layers import Edge, Profile
 from pyvelo.core.rebase import Path
-from pyvelo.testing import make_module_json, store_of
+from pyvelo.testing import MockVcoClientFactory, make_module_json, store_of
 from refs_helpers import (
     CONFIG,
     QOS_ID,
@@ -60,8 +60,6 @@ from refs_helpers import (
     segment_row,
 )
 from segment_helpers import GLOBAL, GUEST, Segment
-
-from ._type_support import MockVcoClientFactory
 
 EDGE_CONFIG = 200
 EDGE_QOS_ID = 21

@@ -32,10 +32,9 @@ from pyvelo.core import (
 from pyvelo.core.base import VcoModel
 from pyvelo.core.effective import Origin, effective_dump, effective_view
 from pyvelo.core.layers import Effective
-from pyvelo.testing import store_of
+from pyvelo.testing import MockVcoClientFactory, store_of
 from segment_helpers import GLOBAL, GUEST, descriptor, qos_entry
 
-from ._type_support import MockVcoClientFactory
 from .write_helpers import qos_mod
 
 EDGE = ConfigContext.EDGE

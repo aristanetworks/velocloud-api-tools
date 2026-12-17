@@ -22,7 +22,7 @@ from pyvelo.client.schemas.configuration import (
 from pyvelo.client.schemas.edge import GetEdgeConfigurationModules
 from pyvelo.core import ConfigContext, RowsModifiedConfirmation
 from pyvelo.core.layers import Edge
-from pyvelo.testing import MockVcoClient, make_module_json
+from pyvelo.testing import MockVcoClient, MockVcoClientFactory, make_module_json
 from pyvelo.testing.module_store import (
     ModuleStore,
     RpcError,
@@ -30,8 +30,6 @@ from pyvelo.testing.module_store import (
     module_row,
     store_of,
 )
-
-from ._type_support import MockVcoClientFactory
 
 UPDATE = "configuration/updateConfigurationModule"
 INSERT = "configuration/insertConfigurationModule"

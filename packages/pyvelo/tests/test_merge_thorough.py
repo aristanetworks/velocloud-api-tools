@@ -17,8 +17,7 @@ from pyvelo.core.identity import (
 )
 from pyvelo.core.rebase import Key, Path
 from pyvelo.resolvers.base import ResolverRegistry
-
-from ._type_support import SegmentResolverFactory
+from pyvelo.testing import make_segment_resolver
 
 # ---------------------------------------------------------------------------
 # Shared model hierarchy — 4 levels deep with all annotation types
@@ -105,7 +104,7 @@ VOICE_UUID = uuid.UUID("11111111-2222-3333-4444-555555555555")
 
 
 @pytest.fixture
-async def registry(make_segment_resolver: SegmentResolverFactory) -> ResolverRegistry:
+async def registry() -> ResolverRegistry:
     resolver = await make_segment_resolver(
         [
             {

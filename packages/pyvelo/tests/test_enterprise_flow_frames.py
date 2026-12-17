@@ -13,9 +13,9 @@ from pyvelo.frames._time import INTERVAL_ALIGNED, align_interval
 from pyvelo.frames.frame import Frame
 from pyvelo.frames.meta import VANTAGE_UNKNOWN, FrameMeta, Source, Vantage
 from pyvelo.frames.reader import FrameReader
+from pyvelo.testing import MockVcoClientFactory
 
 from ._replay import Replay, recording, recording_document, recording_names
-from ._type_support import MockVcoClientFactory
 
 FOLDER = "flows_events"
 METHOD = "metrics/getEnterpriseFlowMetrics"

@@ -33,9 +33,9 @@ from pyvelo.client.schemas.configuration import (
 from pyvelo.client.schemas.edge import EdgeLink
 from pyvelo.core import ConfigContext, PatchError
 from pyvelo.core.layers import Edge, Profile
-from pyvelo.testing import make_module_json, store_of
+from pyvelo.testing import MockVcoClientFactory, make_module_json, store_of
 
-from ._type_support import MockVcoClientFactory, require_present
+from ._type_support import require_present
 
 EDGE, PROFILE = ConfigContext.EDGE, ConfigContext.PROFILE
 

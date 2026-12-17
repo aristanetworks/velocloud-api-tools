@@ -16,14 +16,9 @@ from pyvelo.client.schemas.flow_filter_spec import RANKS
 from pyvelo.core import ApiInterval, VcoModel
 from pyvelo.core.filters import All, Any_, Condition, F, Filter, S, Sort
 from pyvelo.core.identity import EdgeIdentity, ResolutionError
+from pyvelo.testing import MockVcoClientFactory
 
-from ._type_support import (
-    JsonObject,
-    JsonValue,
-    MockVcoClientFactory,
-    paged_rows_handler,
-    recorder,
-)
+from ._type_support import JsonObject, JsonValue, paged_rows_handler, recorder
 
 INTERVAL = ApiInterval(
     start=datetime(2026, 12, 1, tzinfo=UTC), end=datetime(2026, 12, 2, tzinfo=UTC)

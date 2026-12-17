@@ -26,10 +26,10 @@ from pyvelo.frames.frame import Frame
 from pyvelo.frames.meta import Source
 from pyvelo.frames.reader import FrameReader
 from pyvelo.resolvers.base import ResolverRegistry
+from pyvelo.testing import MockVcoClientFactory
 
 from ._display import check_golden, display_names
 from ._replay import Replay, recording
-from ._type_support import MockVcoClientFactory
 
 EDGE_ID = 101
 EDGE_LOGICAL = "e0000004-0004-4000-8000-000000000004"

@@ -99,9 +99,7 @@ from pyvelo.core.references import references
 from pyvelo.core.secrets import hide_secrets
 from pyvelo.core.walk import walk_fields
 from pyvelo.resolvers.base import ResolverRegistry
-from pyvelo.testing import make_module_json
-
-from ._type_support import SegmentResolverFactory
+from pyvelo.testing import make_module_json, make_segment_resolver
 
 PROFILE_LEVEL = ConfigContext.PROFILE
 EDGE_LEVEL = ConfigContext.EDGE
@@ -475,7 +473,7 @@ def test_a_key_field_inside_a_kind_is_found() -> None:
 
 
 @pytest.fixture
-async def registry(make_segment_resolver: SegmentResolverFactory) -> ResolverRegistry:
+async def registry() -> ResolverRegistry:
     resolver = await make_segment_resolver(
         [
             {

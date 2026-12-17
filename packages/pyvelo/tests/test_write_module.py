@@ -41,6 +41,7 @@ from pyvelo.core import ConfigContext
 from pyvelo.core.layers import Edge
 from pyvelo.core.response_check import PlannedChange, ServerChange
 from pyvelo.testing import (
+    MockVcoClientFactory,
     ModuleStore,
     make_jsonrpc_response,
     make_module_json,
@@ -55,7 +56,7 @@ from refs_helpers import (
     set_primary_provider,
 )
 
-from ._type_support import MockVcoClientFactory, parse_json_object
+from ._type_support import parse_json_object
 from .write_helpers import fw
 
 RAW: dict[str, Any] = {

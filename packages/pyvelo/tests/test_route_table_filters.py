@@ -9,15 +9,9 @@ from pyvelo.client.schemas.enterprise import (
     GetEnterpriseRouteTable,
 )
 from pyvelo.core.filters import F, Filter
+from pyvelo.testing import MockVcoClientFactory
 
-from ._type_support import (
-    JsonObject,
-    JsonValue,
-    MockVcoClientFactory,
-    json_list,
-    json_object,
-    recorder,
-)
+from ._type_support import JsonObject, JsonValue, json_list, json_object, recorder
 
 SPEC = GetEnterpriseRouteTable.filterable
 EVERY: JsonObject = {"field": "ipVersion", "op": "is", "values": ["IPv4", "IPv6"]}

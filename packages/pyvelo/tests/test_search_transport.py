@@ -8,8 +8,7 @@ from firewall_search import ENTERPRISE_UUID, HIT_REPLY_PAGE, ROW_REPLY_PAGE
 from pydantic import ValidationError
 from pyvelo.client.exceptions import VcoHttpError, VcoRateLimitError
 from pyvelo.client.schemas.search import SearchReply, SearchRow
-
-from ._type_support import MockVcoClientFactory
+from pyvelo.testing import MockVcoClientFactory
 
 if TYPE_CHECKING:
     from pyvelo.client.protocol import Exchange

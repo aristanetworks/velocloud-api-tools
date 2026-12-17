@@ -11,8 +11,7 @@ from pyvelo.client.schemas.firewall_log import FirewallLogEntry, GetFirewallLogs
 from pyvelo.client.schemas.search import ReplyForm
 from pyvelo.core import ApiInterval
 from pyvelo.core.filters import F
-
-from ._type_support import MockVcoClientFactory
+from pyvelo.testing import MockVcoClientFactory
 
 START = datetime(2026, 1, 1, tzinfo=UTC)
 HOUR = ApiInterval(start=START, end=START + timedelta(hours=1))

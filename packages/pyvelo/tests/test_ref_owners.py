@@ -57,7 +57,7 @@ from pyvelo.core import ConfigContext, OwnsRef, RefOnly
 from pyvelo.core.fields import get_owns_ref, get_ref_only, get_resolvable
 from pyvelo.core.identity import NetworkServiceIdentity, SegmentIdentity
 from pyvelo.core.layers import Profile
-from pyvelo.testing import make_module_json
+from pyvelo.testing import MockVcoClientFactory, make_module_json
 from refs_helpers import (
     AUTH,
     CONFIG,
@@ -76,8 +76,6 @@ from refs_helpers import (
     service_row,
     store_with_services,
 )
-
-from ._type_support import MockVcoClientFactory
 
 PRIMARY = "deviceSettings:dns:primaryProvider"
 BACKUP = "deviceSettings:dns:backupProvider"

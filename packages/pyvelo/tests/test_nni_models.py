@@ -9,9 +9,9 @@ from pyvelo.client.schemas.monitoring import (
     NniIdentifier,
 )
 from pyvelo.frames._names import Names, load_segments
+from pyvelo.testing import MockVcoClientFactory
 
 from ._replay import Replay
-from ._type_support import MockVcoClientFactory
 
 GATEWAY = "gatewaya0000000-0000-4000-8000-000000000001"
 SEGMENT = "e0000022-0022-4000-8000-000000000022"

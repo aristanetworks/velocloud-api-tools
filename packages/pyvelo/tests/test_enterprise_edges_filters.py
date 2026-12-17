@@ -13,8 +13,9 @@ from pyvelo.client.schemas.edge_filter_spec import EVERY_EDGE_STATE, EdgeSortIte
 from pyvelo.client.schemas.enterprise import EDGE_LINK_FILTERS, GetEnterpriseEdges
 from pyvelo.client.vco_client import VcoClient
 from pyvelo.core.filters import F, Filter, S
+from pyvelo.testing import MockVcoClientFactory
 
-from ._type_support import JsonObject, MockVcoClientFactory, parse_json_object
+from ._type_support import JsonObject, parse_json_object
 
 _MAX_CALLS = 5
 
