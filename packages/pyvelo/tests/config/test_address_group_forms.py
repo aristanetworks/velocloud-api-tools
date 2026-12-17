@@ -80,15 +80,31 @@ def test_an_address_that_is_no_prefix_holds_the_prefixes(
     assert address_group_domains(row) == ("Mixed.Example.net",)
 
 
-def test_two_entries_reading_as_one_prefix_hold_the_prefixes() -> None:
-    row = group(
-        address("10.62.1.5", "prefix", "255.255.255.0"),
-        address("10.62.1.6", "exact", "255.255.255.0"),
-        EXACT,
+TWO_AS_ONE: Final = (
+    address("10.62.1.5", "prefix", "255.255.255.0"),
+    address("10.62.1.6", "exact", "255.255.255.0"),
+    EXACT,
+)
+
+
+def test_entries_reading_as_one_prefix_read_as_it_once() -> None:
+    assert address_group_prefixes(group(*TWO_AS_ONE)) == nets(
+        "10.62.1.0/24", "10.62.3.7/32"
     )
-    assert address_group_prefixes(row) == Unrepresentable(
-        f"{LABEL}: more than one stored entry reads as 10.62.1.0/24"
-    )
+
+
+def test_entries_reading_as_one_prefix_are_kept_while_the_prefixes_are_unchanged() -> (
+    None
+):
+    row = group(*TWO_AS_ONE, DOMAIN)
+    value = nets("10.62.1.0/24", "10.62.3.7/32")
+    assert put_address_group_prefixes(row, value, desired_at(STAGE)) == row
+
+
+def test_a_prefixes_change_writes_entries_reading_as_one_prefix_once() -> None:
+    row = group(*TWO_AS_ONE)
+    written = put_address_group_prefixes(row, nets("10.62.1.0/24"), desired_at(STAGE))
+    assert written == group(address("10.62.1.0", "prefix", "255.255.255.0"))
 
 
 def test_an_entry_that_is_no_object_holds_the_prefixes() -> None:

@@ -193,16 +193,9 @@ def _entries[E: Json, T: (IPv4Network, str)](
 
 
 def address_group_prefixes(row: dict[str, Json]) -> Read[tuple[IPv4Network, ...]]:
-    """An address group's prefixes: each address row's network, host bits cleared."""
+    """An address group's prefixes, each once: every address row's network."""
     found = _entries(row, lambda entries: entries.addresses, _prefix)
-    if isinstance(found, Unrepresentable):
-        return found
-    if repeated := sorted({prefix for prefix in found if found.count(prefix) > 1}):
-        return Unrepresentable(
-            f"{_group_label(row)}: more than one stored entry reads as"
-            f" {', '.join(map(str, repeated))}"
-        )
-    return found
+    return found if isinstance(found, Unrepresentable) else tuple(sorted(set(found)))
 
 
 def address_group_domains(row: dict[str, Json]) -> Read[tuple[str, ...]]:
