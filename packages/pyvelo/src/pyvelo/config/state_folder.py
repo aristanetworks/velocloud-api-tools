@@ -6,9 +6,9 @@ It holds applied.yaml, ids.yaml, completed.yaml, resources/, building/ and sendi
 import json
 import os
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from pathlib import Path
-from typing import final
+from typing import Final, final
 
 from pyvelo.config.flatten import Flat
 from pyvelo.config.load import folder_of
@@ -27,6 +27,9 @@ from pyvelo.config.state_text import (
     sending_of,
     sending_text,
 )
+
+_FILE_PARTS: Final = ("resources", "building", "sending")
+_ANCHOR_PARTS: Final = _FILE_PARTS[:2]
 
 
 def _sync_folder(path: Path) -> None:
@@ -142,8 +145,9 @@ class FolderStore:
         )
         lines = self._read_ids()
         self._lines = dict(lines)
-        completed = self._read_completed()
-        self._completed = dict(completed)
+        self._completed = self._read_completed()
+        self._drop_orphans(lines.keys())
+        completed = dict(self._completed)
         return State(
             commit,
             {key: vco_id for key, vco_id in lines.items() if vco_id is not None},
@@ -152,6 +156,22 @@ class FolderStore:
             self._read_building(),
             completed,
         )
+
+    def _drop_orphans(self, named: Collection[ResourceKey]) -> None:
+        """Drop a rename's leftover: an unnamed key with a named key's file."""
+        for part in _ANCHOR_PARTS:
+            found = self._files(part)
+            unnamed = {key: path for key, path in found.items() if key not in named}
+            kinds = {key.kind for key in unnamed}
+            copies = {
+                (key.kind, path.read_bytes())
+                for key, path in found.items()
+                if key in named and key.kind in kinds
+            }
+            for key, path in unnamed.items():
+                if (key.kind, path.read_bytes()) in copies:
+                    self._drop(*(self._file(each, key) for each in _FILE_PARTS))
+                    self.drop_completed(key)
 
     def id_lines(self) -> Mapping[ResourceKey, int | None]:
         """The ids lines: a VCO ID, or None for a pending create."""
@@ -241,3 +261,36 @@ class FolderStore:
             del lines[module]
         if dropped:
             self._save_completed()
+
+    def rename(self, old: ResourceKey, new: ResourceKey) -> None:
+        """Move *old*'s ids line, files and completed lines to *new*, of its kind.
+
+        New files, then the ids line, then old files sending first: a stop leaves
+        one complete key and a copy of its resource or building file to drop.
+        """
+        if old.kind != new.kind:
+            message = f"{old.label} cannot become {new.label}: a rename keeps the kind"
+            raise ValueError(message)
+        lines = self._id_lines()
+        if old in lines and new in lines:
+            message = f"{old.label} cannot become {new.label}: it is already recorded"
+            raise ValueError(message)
+        before = self._changes
+        moving = [
+            (self._file(part, old), self._file(part, new)) for part in _FILE_PARTS
+        ]
+        moving = [(source, target) for source, target in moving if source.exists()]
+        for source, target in moving:
+            self._write(target, source.read_text(encoding="utf-8"))
+        completed = self._completed_lines()
+        modules = [m for m in completed if m.resource == old]
+        for module in modules:
+            completed[ModuleKey(new, module.module)] = completed[module]
+        if modules:
+            self._save_completed()
+        if old in lines:
+            lines[new] = lines.pop(old)
+            self._save_ids()
+        self.drop_completed(old)
+        self._drop(*(source for source, _ in reversed(moving)))
+        self._changes = min(self._changes, before + 1)

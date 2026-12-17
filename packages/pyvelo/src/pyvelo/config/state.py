@@ -135,6 +135,10 @@ class StateStore(Protocol):
         """Forget every module of *key* recorded complete."""
         ...
 
+    def rename(self, old: ResourceKey, new: ResourceKey) -> None:
+        """Move *old*'s ids line, files and completed lines to *new*, of its kind."""
+        ...
+
 
 def forget(store: StateStore, key: ResourceKey) -> None:
     """Drop *key*'s completed lines, building files, state, then its ids line."""
