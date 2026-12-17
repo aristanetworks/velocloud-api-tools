@@ -1,9 +1,8 @@
 import json
-import re
 from pathlib import Path
 
 import pytest
-from json_strings import strings
+from json_strings import secret_key, strings
 from lab_stages import (
     CHECK_STAGES,
     FIXTURES,
@@ -17,23 +16,13 @@ from lab_stages import (
 from pyvelo.config.snapshot import vco_id
 from pyvelo.core.json import Json, is_dict, is_list
 
-SECRET_KEY = re.compile(
-    r"password|passphrase|secret|token|apikey|api_key|privatekey|private_key"
-    r"|credential|activationkey|serialnumber",
-    re.IGNORECASE,
-)
-
 
 def secret_values(value: Json) -> list[Json]:
     if isinstance(value, dict):
         return [
             found
             for key, item in value.items()
-            for found in (
-                [item]
-                if key == "psk" or SECRET_KEY.search(key)
-                else secret_values(item)
-            )
+            for found in ([item] if secret_key(key) else secret_values(item))
         ]
     if isinstance(value, list):
         return [found for item in value for found in secret_values(item)]
