@@ -4,9 +4,11 @@ from typing import Final
 import pytest
 from execute_helpers import (
     edit_corp_address,
+    first_network,
     stopped_while_building_spoke,
     u1_applied,
 )
+from fake_vco_ui import ui_rename_profile
 from pyvelo.config.compare import (
     NOT_OURS,
     Action,
@@ -197,9 +199,12 @@ def test_all_takes_every_drift_and_conflict_and_refuses_when_there_is_none() -> 
     )
 
 
-async def guarded_spoke(root: Path) -> Planned:
+async def guarded_spoke(root: Path, *, renamed: bool = False) -> Planned:
     fake, made = await stopped_while_building_spoke(root)
-    fake.store.configurations[made]["name"] = "spoke-elsewhere"
+    if renamed:
+        ui_rename_profile(fake.store, made, "spoke-elsewhere")
+    else:
+        first_network(fake, made)["dhcp"]["leaseTimeSeconds"] = 3600
     planned = await plan_unwritten(DOCS, fake.client(), root)
     assert isinstance(planned, Planned)
     return planned
@@ -209,14 +214,14 @@ async def test_adopting_a_resource_guarded_while_being_built_is_refused(
     tmp_path: Path,
 ) -> None:
     planned = await guarded_spoke(tmp_path)
-    (guard,) = (g for g in planned.held if g.key == SPOKE)
-    waiting = [g for g in planned.held if g.needs == SPOKE]
+    (guard,) = (g for g in planned.guarded if g.key == SPOKE)
+    waiting = [g for g in planned.guarded if g.needs == SPOKE]
     assert waiting
     assert chosen(
         (Named(SPOKE),),
         verb="rollback",
         plan=planned.plan,
-        guarded=planned.held,
+        guarded=planned.guarded,
         documents=DOCS,
     ) == Chosen({}, (guard,))
     with pytest.raises(SelectionRefused) as refused:
@@ -224,7 +229,7 @@ async def test_adopting_a_resource_guarded_while_being_built_is_refused(
             (Named(SPOKE), Named(waiting[0].key)),
             verb="adopt",
             plan=planned.plan,
-            guarded=planned.held,
+            guarded=planned.guarded,
             documents=DOCS,
         )
     assert str(refused.value) == (
@@ -232,6 +237,31 @@ async def test_adopting_a_resource_guarded_while_being_built_is_refused(
         " it back or undo the edit in the VCO\n"
         f"refused: {waiting[0].key.label}: waits on Profile ut1-spoke, which changed"
         " outside the run; nothing to adopt"
+    )
+
+
+@pytest.mark.parametrize(
+    ("verb", "advice"),
+    [
+        ("rollback", "rolling that back is not supported yet"),
+        ("adopt", "undo the rename in the VCO"),
+    ],
+)
+async def test_a_resource_renamed_while_being_built_is_refused_by_both_verbs(
+    tmp_path: Path, verb: Verb, advice: str
+) -> None:
+    planned = await guarded_spoke(tmp_path, renamed=True)
+    with pytest.raises(SelectionRefused) as refused:
+        _ = chosen(
+            (Named(SPOKE),),
+            verb=verb,
+            plan=planned.plan,
+            guarded=planned.guarded,
+            documents=DOCS,
+        )
+    assert str(refused.value) == (
+        "refused: Profile ut1-spoke: renamed outside the run to spoke-elsewhere while"
+        f" being built; {advice}"
     )
 
 

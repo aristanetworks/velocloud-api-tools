@@ -6,6 +6,7 @@ import time
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import NamedTuple
 
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.config.completion import CompletionError
@@ -21,7 +22,7 @@ from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.config.observe import ObserveError, read_catalogue, read_release
 from pyvelo.config.pending import Claims, claims
 from pyvelo.config.plan import Plan
-from pyvelo.config.read import Seen, observed_flat, read_snapshot
+from pyvelo.config.read import Seen, building_of, observed_flat, read_snapshot
 from pyvelo.config.referrers import foreign_references
 from pyvelo.config.renames import Renames
 from pyvelo.config.run_context import Prepared, context_of, narrowed, reader
@@ -52,7 +53,7 @@ class Planned:
     scheduled: Schedule
     prepared: Prepared
     claims: Claims
-    held: tuple[Guarded, ...]
+    guarded: tuple[Guarded, ...]
     renames: Renames
     lives: Lives
 
@@ -84,7 +85,7 @@ def _claim(state: State, snapshot: Snapshot, seen: Seen, store: StateStore) -> C
     made = claims(state.pending, found, state.ids)
     for key, number in made.claimed.items():
         store.set_id(key, number)
-        store.write_building(key, Building(observed_flat(seen[key]).leaves))
+        store.write_building(key, building_of(seen[key]))
     for key in made.dropped:
         store.drop_id(key)
     return made
@@ -99,13 +100,9 @@ def _forget_gone(
             forget(store, key)
 
 
-def _rebuilt(state: State, seen: Seen, store: StateStore, chosen: Chosen) -> State:
-    """*state* with each chosen guarded resource's reading as its building file."""
-    building = dict(state.building)
-    for key in (g.key for g in chosen.guarded if g.key in seen):
-        building[key] = Building(observed_flat(seen[key]).leaves)
-        store.write_building(key, building[key])
-    return replace(state, building=building)
+def _rebuilt(seen: Seen, chosen: Chosen) -> dict[ResourceKey, Building]:
+    """Each chosen guarded resource's reading, as its building file."""
+    return {g.key: building_of(seen[g.key]) for g in chosen.guarded if g.key in seen}
 
 
 def _rolled_back(
@@ -137,7 +134,8 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     """Plan a run of *documents*, or the report that refuses it.
 
     *rolled_back* takes the VCO's value as last applied at its fields, and each of
-    its guarded resources' readings as their building files, before planning.
+    its guarded resources' readings as their building files, before planning; the
+    store keeps those building files only when the run is not refused.
     """
     try:
         state = store.load()
@@ -166,7 +164,8 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
         state, seen, snapshot, sending = rekeyed_run(
             renames, store.load(), seen, snapshot
         )
-        state = _rebuilt(state, seen, store, rolled_back)
+        rebuilt = _rebuilt(seen, rolled_back)
+        state = replace(state, building={**state.building, **rebuilt})
         found = lives(state, documents, seen, snapshot)
     except (RenameError, LifecycleError) as error:
         return RunReport(None, None, str(error), made, None)
@@ -175,8 +174,8 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
         return RunReport(None, None, refused, made, None)
     for key, reading in found.fresh.items():
         store.write_building(key, reading)
-    held = found.blocked
-    desired, seen = narrowed(documents, seen, held, state.ids)
+    guarded = found.guarded
+    desired, seen = narrowed(documents, seen, guarded, state.ids)
     previous = _rolled_back(state.previous, seen, rolled_back.fields)
     planned = plan_from(desired, previous, seen, state.engine_created, found.compared)
     stated = {key for key, _ in documents.resources()}
@@ -200,11 +199,20 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
         )
     except (ScheduleRefused, CompletionError) as error:
         return RunReport(
-            planned, None, str(error), made, None, held, files=documents.files
+            planned, None, str(error), made, None, guarded, files=documents.files
         )
+    for key, building in rebuilt.items():
+        store.write_building(key, building)
     prepared.context.renaming = renaming
     renaming.update(sending)
-    return Planned(planned, scheduled, prepared, made, held, renames, found)
+    return Planned(planned, scheduled, prepared, made, guarded, renames, found)
+
+
+class Selected(NamedTuple):
+    """A selection resolved against the plan it was checked on."""
+
+    plan: Plan
+    chosen: Chosen
 
 
 async def plan_unwritten(
@@ -237,7 +245,7 @@ async def selected(  # noqa: PLR0913 (the run's inputs, what is named and by whi
     *,
     verb: Verb,
     version: Callable[[], str] = unix_ms,
-) -> tuple[Plan, Chosen] | RunReport:
+) -> Selected | RunReport:
     """*selection* resolved against a plan that writes no state under *root*.
 
     A selection the plan refuses raises `SelectionRefused`; a run refused before
@@ -246,8 +254,11 @@ async def selected(  # noqa: PLR0913 (the run's inputs, what is named and by whi
     planned = await plan_unwritten(documents, client, root, version=version)
     if planned.plan is None:
         return planned
-    guarded = planned.held if isinstance(planned, Planned) else planned.guarded
     picked = chosen(
-        selection, verb=verb, plan=planned.plan, guarded=guarded, documents=documents
+        selection,
+        verb=verb,
+        plan=planned.plan,
+        guarded=planned.guarded,
+        documents=documents,
     )
-    return planned.plan, picked
+    return Selected(planned.plan, picked)

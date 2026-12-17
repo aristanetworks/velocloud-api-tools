@@ -67,8 +67,8 @@ class NameTaken:
             return f"refused: {self.key.label}: {NOT_OURS}"
         return (
             f"{self.key.label}: the VCO shows {self.holder.label} (ID {self.number})"
-            f" under this name; roll back its rename, or rename {self.key.name} in"
-            " the files"
+            f" under this name; undo its rename in the VCO, or rename {self.key.name}"
+            " in the files"
         )
 
 
@@ -96,7 +96,8 @@ class Lives:
     by_key: Mapping[ResourceKey, Life]
     compared: Mapping[ResourceKey, Life]
     """Each life as the plan compares it: with no guard verdict and no wait."""
-    blocked: tuple[Guarded, ...]
+    guarded: tuple[Guarded, ...]
+    """Resources being built and changed outside the run, and those waiting on them."""
     fresh: Mapping[ResourceKey, Building]
     refused: tuple[Refusal | NameTaken, ...]
 

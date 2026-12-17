@@ -36,6 +36,18 @@ _HELD: Final = 4
 _NOT_DONE: Final = 5
 
 
+def _selecting(verb: argparse.ArgumentParser) -> None:
+    verb.add_argument("directory", type=Path)
+    verb.add_argument("what", nargs="*")
+    verb.add_argument(EVERYTHING, dest="all", action="store_true")
+    verb.add_argument("--state", type=Path, required=True)
+
+
+def _selected_words(args: argparse.Namespace) -> list[str]:
+    what: list[str] = args.what
+    return [EVERYTHING, *what] if args.all else what
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m pyvelo.config")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -57,18 +69,12 @@ def _parser() -> argparse.ArgumentParser:
     rollback = commands.add_parser(
         "rollback", help="apply the files over the VCO changes named, or --all"
     )
-    rollback.add_argument("directory", type=Path)
-    rollback.add_argument("what", nargs="*")
-    rollback.add_argument("--all", action="store_true")
-    rollback.add_argument("--state", type=Path, required=True)
+    _selecting(rollback)
     rollback.add_argument("--commit", required=True)
     adopted = commands.add_parser(
         "adopt", help="write the VCO's values at the changes named, or --all, into DIR"
     )
-    adopted.add_argument("directory", type=Path)
-    adopted.add_argument("what", nargs="*")
-    adopted.add_argument("--all", action="store_true")
-    adopted.add_argument("--state", type=Path, required=True)
+    _selecting(adopted)
     schema = commands.add_parser("schema", help="print the JSON Schema of a kind")
     schema.add_argument("kind", choices=sorted(json_schemas()))
     return parser
@@ -204,13 +210,10 @@ def _drift(documents: Documents, state: Path, client: VcoClientProtocol | None) 
     )
     if planned is None:
         return 1
-    files = documents.files
-    if isinstance(planned, Planned):
-        lines = [*drift_lines(planned.plan, planned.held, files)]
-        status = _NOT_DONE if lines else 0
-    else:
-        refused = planned.refused or ""
-        lines = [refused, *drift_lines(planned.plan, planned.guarded, files)]
+    lines = [*drift_lines(planned.plan, planned.guarded, documents.files)]
+    status = _NOT_DONE if lines else 0
+    if not isinstance(planned, Planned) and planned.refused is not None:
+        lines.insert(0, planned.refused)
         status = _REFUSED
     sys.stdout.write("".join(f"{line}\n" for line in lines))
     return status
@@ -237,7 +240,7 @@ def main(
         "rollback": lambda: _rollback(
             documents,
             args.state,
-            [EVERYTHING, *args.what] if args.all else args.what,
+            _selected_words(args),
             args.commit,
             client,
         ),
@@ -245,7 +248,7 @@ def main(
             documents,
             args.directory,
             args.state,
-            [EVERYTHING, *args.what] if args.all else args.what,
+            _selected_words(args),
             client,
         ),
         "plan": lambda: _print_plan(documents),

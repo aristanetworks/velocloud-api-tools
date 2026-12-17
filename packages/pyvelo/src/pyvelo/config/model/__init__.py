@@ -1,5 +1,6 @@
 """The resources of the user model, and their JSON Schemas."""
 
+import re
 from collections.abc import Mapping
 from typing import Final, cast
 
@@ -12,6 +13,7 @@ from pyvelo.config.ownership import Kind
 from pyvelo.core.json import Json
 
 __all__ = [
+    "KIND_WORDS",
     "RESOURCES",
     "AddressGroup",
     "Edge",
@@ -35,6 +37,10 @@ RESOURCES: Final[Mapping[Kind, type[AddressGroup] | type[Profile] | type[Edge]]]
 }
 """Each kind's model, in the order plans list them."""
 _KINDS: Final[Mapping[str, Kind]] = {kind: kind for kind in RESOURCES}
+KIND_WORDS: Final[Mapping[str, Kind]] = {
+    re.sub(r"(?<=[a-z])(?=[A-Z])", "-", kind).lower(): kind for kind in RESOURCES
+}
+"""Each kind as a command line's lowercase word: profile, edge, address-group."""
 
 
 def kind_named(text: str) -> Kind | None:

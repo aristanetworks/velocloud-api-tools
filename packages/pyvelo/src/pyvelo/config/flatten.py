@@ -50,6 +50,11 @@ def starts_with(path: FieldPath, prefix: FieldPath) -> bool:
     return path[: len(prefix)] == prefix
 
 
+def overlaps(path: FieldPath, other: FieldPath) -> bool:
+    """Whether one of *path* and *other* is or lies under the other."""
+    return starts_with(path, other) or starts_with(other, path)
+
+
 def within(path: FieldPath, fields: Iterable[FieldPath]) -> bool:
     """Whether *path* is or lies under any of *fields*."""
     return any(starts_with(path, f) for f in fields)

@@ -14,6 +14,7 @@ from execute_helpers import (
     writes,
 )
 from fake_vco import UPDATE
+from fake_vco_ui import ui_rename_profile
 from pyvelo.config.compare import FieldOutcome
 from pyvelo.config.state_folder import FolderStore
 from schedule_documents import DOCS, GROUP_ONLY
@@ -34,7 +35,7 @@ async def test_referrers_of_objects_renamed_outside_read_no_drift_of_their_own(
 ) -> None:
     fake, state = await u1_applied(tmp_path)
     ids = ids_of(state)
-    fake.store.configurations[ids[SPOKE]]["name"] = "spoke-elsewhere"
+    ui_rename_profile(fake.store, ids[SPOKE], "spoke-elsewhere")
     fake.store.edges[ids[HUB_1]]["name"] = "hub-elsewhere"
     await rename_group(fake, "group-elsewhere")
     sent = writes(fake)
@@ -67,7 +68,7 @@ async def test_a_rename_outside_onto_a_name_the_files_give_another_resource_is_r
     report = await run(fake, with_group(GROUP_ONLY, GROUP_X.name, None), tmp_path)
     assert report.refused == (
         f"AddressGroup ut1-dc-x: the VCO shows AddressGroup ut1-dc-servers (ID {made})"
-        " under this name; roll back its rename, or rename ut1-dc-x in the files"
+        " under this name; undo its rename in the VCO, or rename ut1-dc-x in the files"
     )
     assert writes(fake) == sent
 
@@ -78,8 +79,8 @@ async def test_two_recorded_objects_that_swap_names_outside_refuse_the_run(
     fake, state = await u1_applied(tmp_path)
     ids = ids_of(state)
     hub, spoke = ids[HUB], ids[SPOKE]
-    fake.store.configurations[hub]["name"] = SPOKE.name
-    fake.store.configurations[spoke]["name"] = HUB.name
+    ui_rename_profile(fake.store, hub, SPOKE.name)
+    ui_rename_profile(fake.store, spoke, HUB.name)
     sent = writes(fake)
     report = await run(fake, DOCS, state)
     assert report.refused is not None

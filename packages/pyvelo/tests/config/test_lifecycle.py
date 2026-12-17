@@ -452,6 +452,11 @@ SELECTIONS: Final = (
         "test_adopting_a_resource_guarded_while_being_built_is_refused",
     ),
     (
+        "adopting or rolling back a resource renamed while being built is refused",
+        "test_selection",
+        "test_a_resource_renamed_while_being_built_is_refused_by_both_verbs",
+    ),
+    (
         "adopting a retired resource changed in the VCO is refused",
         "test_selection",
         "test_adopting_a_retired_resource_changed_in_the_vco_is_refused",
@@ -486,9 +491,14 @@ ROLL_BACKS: Final = (
         "test_rolling_back_a_retired_resource_changed_in_the_vco_deletes_it",
     ),
     (
-        "rolling back a resource renamed while being built renames it back",
+        "rolling back a resource renamed while being built stays refused",
         "test_rollback",
-        "test_rolling_back_a_resource_renamed_while_built_renames_it_back",
+        "test_rolling_back_a_resource_renamed_while_built_is_refused_for_now",
+    ),
+    (
+        "a refused roll back leaves the building files as they were",
+        "test_rollback",
+        "test_a_roll_back_of_a_guarded_resource_refused_by_a_conflict_writes_nothing",
     ),
 )
 

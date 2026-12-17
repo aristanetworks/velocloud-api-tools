@@ -14,6 +14,7 @@ from execute_helpers import (
     writes,
 )
 from fake_vco import FakeVco
+from fake_vco_ui import ui_rename_profile
 from pyvelo.config.adopt import Adopted, adopt
 from pyvelo.config.adopt_edits import adopted_edits, with_references_renamed
 from pyvelo.config.compare import same_value
@@ -198,8 +199,10 @@ async def rename_outside(
     if key.kind == "AddressGroup":
         await rename_group(fake, name)
         return
-    rows = fake.store.edges if key.kind == "Edge" else fake.store.configurations
-    rows[ids_of(state)[key]]["name"] = name
+    if key.kind == "Profile":
+        ui_rename_profile(fake.store, ids_of(state)[key], name)
+        return
+    fake.store.edges[ids_of(state)[key]]["name"] = name
 
 
 @pytest.mark.parametrize(("key", "name", "references"), RENAMES)

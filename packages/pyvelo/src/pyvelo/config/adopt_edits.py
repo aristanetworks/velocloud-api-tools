@@ -37,7 +37,7 @@ def adopted_edits(
     outermost = sorted(
         p for p in subtrees if not any(q != p and starts_with(p, q) for q in subtrees)
     )
-    full = edited_document(
+    full = _edited_document(
         model, stated, {p: observed[p] for p in [*outermost, *orders]}
     )
     minimal = _minimal(model, full)
@@ -60,7 +60,7 @@ def adopted_edits(
     return edits
 
 
-def edited_document(
+def _edited_document(
     model: type[BaseModel], stated: dict[str, Json], edits: Mapping[FieldPath, Value]
 ) -> dict[str, Json]:
     """*stated* with *edits* made, each ordered list in its edit's order."""
@@ -75,6 +75,14 @@ def edited_document(
     return document
 
 
+def _valid(model: type[BaseModel], document: dict[str, Json]) -> BaseModel | None:
+    """*document* as a *model*; None when invalid, which the writer refuses by name."""
+    try:
+        return model.model_validate(document)
+    except ValidationError:
+        return None
+
+
 def with_references_renamed(
     model: type[BaseModel],
     stated: dict[str, Json],
@@ -84,14 +92,11 @@ def with_references_renamed(
     """*edits* with every reference to a moved resource renamed, inside them or not."""
     if not moved:
         return dict(edits)
-    document = edited_document(model, stated, edits)
-    try:
-        value = model.model_validate(document)
-    except ValidationError:
-        # The writer refuses these edits, naming the problems.
+    document = _edited_document(model, stated, edits)
+    if (value := _valid(model, document)) is None:
         return dict(edits)
     references = adopted_edits(model, document, renamed_leaves(value, moved))
-    final = edited_document(model, document, references)
+    final = _edited_document(model, document, references)
     merged = dict(edits)
     for path, renamed in references.items():
         holder = next((q for q in edits if _holds(model, q, edits[q], path)), None)
@@ -116,13 +121,10 @@ def unlike(
     observed: Mapping[FieldPath, Value],
 ) -> tuple[FieldPath, ...]:
     """The paths where the files with *edits* made would differ from *observed*."""
-    try:
-        leaves = flatten(
-            model.model_validate(edited_document(model, stated, edits))
-        ).leaves
-    except ValidationError:
-        # The writer refuses these edits, naming the problems.
+    valid = _valid(model, _edited_document(model, stated, edits))
+    if valid is None:
         return ()
+    leaves = flatten(valid).leaves
     return tuple(
         path
         for path, value in observed.items()
@@ -154,10 +156,7 @@ def _anchor(
 
 def _minimal(model: type[BaseModel], document: dict[str, Json]) -> dict[str, Json]:
     """*document* without what the model gives by default, if it is valid."""
-    try:
-        valid = model.model_validate(document)
-    except ValidationError:
-        # The writer refuses these edits, naming the problems.
+    if (valid := _valid(model, document)) is None:
         return document
     return valid.model_dump(mode="json", exclude_defaults=True)
 

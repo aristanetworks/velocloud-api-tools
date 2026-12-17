@@ -32,9 +32,9 @@ from pyvelo.config.execute_record import (
 from pyvelo.config.execute_write import ModuleWrite, build_write, module_of
 from pyvelo.config.flatten import flatten, under
 from pyvelo.config.observe import ObserveError
-from pyvelo.config.read import Seen, observed_flat, read_snapshot
+from pyvelo.config.read import Seen, building_of, read_snapshot
 from pyvelo.config.snapshot import Snapshot
-from pyvelo.config.state import Building, Sending, StateStore
+from pyvelo.config.state import Sending, StateStore
 from pyvelo.config.steps import Call, Step, Write, render_step
 from pyvelo.config.store_writes import StoreWrite
 from pyvelo.config.verify import call_problems, write_problems
@@ -124,9 +124,7 @@ class _Run:
         if write is StoreWrite.PENDING:
             self.store.set_pending(key)
         elif write is StoreWrite.MARK_SENDING:
-            found = self.seen.get(key)
-            reading = {} if found is None else observed_flat(found).leaves
-            self.store.write_building(key, Building(reading, sending))
+            self.store.write_building(key, building_of(self.seen.get(key), sending))
 
     async def _call(self, step: Call) -> None:
         op, key, context = step.operation, step.resource, self.context
