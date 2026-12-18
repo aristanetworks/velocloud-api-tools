@@ -208,7 +208,7 @@ class _Run:
             )
 
     async def run(self, index: int) -> None:
-        step, sent = self.steps[index], self.sent
+        step, sent, before = self.steps[index], self.sent, self.seen
         try:
             if isinstance(step, Call):
                 await self._call(step)
@@ -222,15 +222,15 @@ class _Run:
             ):
                 self.store.drop_id(step.resource)
             raise
-        key = step.resource
+        key, later = step.resource, self.steps[index + 1 :]
         record_step(
             step,
-            last=all(s.resource != key for s in self.steps[index + 1 :]),
+            last=all(s.resource != key for s in later),
             context=self.context,
             store=self.store,
             observations=self.seen,
         )
-        record_effects(self.steps[index + 1 :], self.context, self.store, self.seen)
+        record_effects(later, self.context, self.store, before=before, after=self.seen)
 
 
 async def execute(

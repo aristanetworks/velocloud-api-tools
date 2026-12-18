@@ -39,7 +39,14 @@ from pyvelo.config.selection import (
     chosen,
 )
 from pyvelo.config.snapshot import Snapshot
-from pyvelo.config.state import Building, State, StateError, StateStore, forget
+from pyvelo.config.state import (
+    Building,
+    State,
+    StateError,
+    StateStore,
+    forget,
+    taken_at,
+)
 from pyvelo.config.state_folder import FolderStore
 
 _NO_CLAIMS: Final = Claims({}, frozenset())
@@ -116,9 +123,7 @@ def _rolled_back(
         if (stored := previous.get(key)) is None:
             continue
         found = observed_flat(seen[key]).leaves if key in seen else {}
-        leaves = {p: v for p, v in stored.leaves.items() if p not in paths}
-        leaves |= {p: found[p] for p in paths if p in found}
-        taken[key] = Flat(leaves, stored.fixed)
+        taken[key] = taken_at(stored, found, paths)
     return taken
 
 

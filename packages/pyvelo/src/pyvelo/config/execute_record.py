@@ -29,6 +29,7 @@ from pyvelo.config.state import (
     StateStore,
     forget,
     state_after,
+    taken_at,
     with_changes,
 )
 from pyvelo.config.steps import Call, Step, Write, binding_field, holding, source_of
@@ -40,7 +41,7 @@ from pyvelo.config.store_writes import (
     before_send,
     unstepped,
 )
-from pyvelo.core.json import ABSENT, Value
+from pyvelo.core.json import ABSENT, Json, Value
 
 _SETTLED: Final = frozenset({FieldOutcome.CONVERGED, FieldOutcome.RELEASED})
 
@@ -175,6 +176,8 @@ def record_step(
     for other in sorted(new_resources(context), key=resource_order):
         if other in observations and not (last and other == key):
             store.write_building(other, building_of(observations[other]))
+    if isinstance(step, Write) and step.resent and key in context.previous:
+        context.previous[key] = _resent_as_stored(key, step, context)
     changes: tuple[FieldChange, ...]
     match write:
         case StoreWrite.RECORD_CHANGES:
@@ -187,8 +190,6 @@ def record_step(
             )
         case _:
             changes = ()
-    if isinstance(step, Write) and step.resent and key in context.previous:
-        _restore(key, step, context)
     _carry_out(
         write,
         key,
@@ -200,32 +201,47 @@ def record_step(
     record_written_completions(step, last=last, context=context, store=store)
 
 
-def _restore(key: ResourceKey, step: Write, context: Context) -> None:
+def _resent_as_stored(key: ResourceKey, step: Write, context: Context) -> Flat:
     stored = context.stored.get(key)
     before = {} if stored is None else stored.leaves
-    leaves = {
-        p: v for p, v in context.previous[key].leaves.items() if p not in step.resent
-    }
-    leaves |= {p: before[p] for p in step.resent if p in before}
-    context.previous[key] = replace(context.previous[key], leaves=leaves)
+    return taken_at(context.previous[key], before, step.resent.keys())
 
 
 def record_effects(
-    later: Sequence[Step], context: Context, store: StateStore, observations: Seen
+    later: Sequence[Step],
+    context: Context,
+    store: StateStore,
+    *,
+    before: Seen,
+    after: Seen,
 ) -> None:
-    """Record what a verified step did to the leaves each *later* rewrite resends."""
+    """Record each in-sync leaf a *later* rewrite resends that the step changed."""
     for step in later:
         if not isinstance(step, Write) or not step.resent:
             continue
         key = step.resource
-        previous, found = context.previous.get(key), observations.get(key)
-        if previous is None or found is None:
+        previous = context.previous.get(key)
+        if previous is None or key not in before or key not in after:
             continue
-        now = observed_flat(found).leaves
-        leaves = {p: v for p, v in previous.leaves.items() if p not in step.resent}
-        leaves |= {p: now[p] for p in step.resent if p in now}
-        if leaves != previous.leaves:
-            _record(key, replace(previous, leaves=leaves), context, store)
+        was = observed_flat(before[key]).leaves
+        now = observed_flat(after[key]).leaves
+        changed = [
+            p
+            for p in step.resent
+            if _same(was, previous.leaves, p) and not _same(was, now, p)
+        ]
+        if not changed:
+            continue
+        flat = taken_at(previous, now, changed)
+        context.previous[key] = flat
+        renaming = context.renaming.get(key)
+        store.write_resource(key if renaming is None else renaming.old, flat)
+
+
+def _same(
+    one: Mapping[FieldPath, Json], other: Mapping[FieldPath, Json], path: FieldPath
+) -> bool:
+    return same_value(one.get(path, ABSENT), other.get(path, ABSENT))
 
 
 def _released(comparison: ResourceComparison | None) -> tuple[FieldChange, ...]:

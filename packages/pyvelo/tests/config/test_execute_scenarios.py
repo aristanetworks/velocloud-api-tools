@@ -7,6 +7,7 @@ from execute_helpers import (
     device_settings_row,
     edit_corp_address,
     ids_of,
+    network_named,
     others,
     run,
     steps_of,
@@ -34,7 +35,7 @@ from schedule_edits import (
     turn_spoke_vpn_off,
     two_hubs,
 )
-from schedule_helpers import SPOKE, SPOKE_1, copy_hub_and_spokes, load
+from schedule_helpers import SPOKE, SPOKE_1, copy_hub_and_spokes, load, renamed
 
 SPOKE_WRITE: Final = "write Profile ut1-spoke deviceSettings"
 ROLE_CALL: Final = "enable backhaul ut1-hub-2 on Profile ut1-spoke (Global Segment)"
@@ -106,6 +107,36 @@ async def test_a_vlan_id_change_keeps_an_edge_address_drifted_in_the_vco(
     assert not again.ok
     assert again.executed is not None
     assert again.executed.sent == 0
+
+
+async def test_a_drifted_address_stays_drift_after_a_stopped_vlan_id_change(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    edge_configuration = fake.store.stacks[ids_of(state)[SPOKE_1]][0]
+    network_named(fake, edge_configuration, "guest")["cidrIp"] = "10.1.20.9"
+    files = copy_hub_and_spokes(tmp_path)
+    change_corp_vlan_id(files)
+    docs = load(files)
+    assert (await run(fake, docs, state, limit=1)).executed is not None
+    again = await run(fake, docs, state)
+    assert not again.ok
+    assert network_named(fake, edge_configuration, "guest")["cidrIp"] == "10.1.20.9"
+
+
+async def test_an_edge_renamed_in_a_stopped_vlan_id_change_resumes(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    files = copy_hub_and_spokes(tmp_path)
+    change_corp_vlan_id(files)
+    renamed(files, SPOKE_1, ResourceKey("Edge", "ut1-spoke-9"))
+    docs = load(files)
+    first = await run(fake, docs, state, limit=1)
+    assert first.executed is not None
+    assert first.executed.done == 1
+    assert (await run(fake, docs, state)).ok
+    assert await converged(fake, docs, state)
 
 
 async def test_moving_an_edge_converges(tmp_path: Path) -> None:

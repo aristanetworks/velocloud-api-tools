@@ -164,6 +164,15 @@ def state_after(
     return Flat(leaves, frozenset())
 
 
+def taken_at(
+    flat: Flat, source: Mapping[FieldPath, Json], paths: Collection[FieldPath]
+) -> Flat:
+    """*flat* with each of *paths* as *source* holds it; a path *source* lacks drops."""
+    leaves = {p: v for p, v in flat.leaves.items() if p not in paths}
+    leaves |= {p: source[p] for p in paths if p in source}
+    return Flat(leaves, flat.fixed)
+
+
 def with_changes(previous: Flat, changes: Iterable[FieldChange]) -> Flat:
     """*previous* with each change's path set to its desired value; absent removes."""
     leaves = dict(previous.leaves)
