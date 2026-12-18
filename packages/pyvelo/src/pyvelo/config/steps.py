@@ -39,7 +39,7 @@ from pyvelo.config.steps_calls import field_outcomes
 from pyvelo.core.json import ABSENT, Json
 from pyvelo.wire.fills import Block
 
-SOURCE_ORDER: Final[tuple[Module, ...]] = ("deviceSettings", "QOS", "firewall")
+SOURCE_ORDER: Final[tuple[Module, ...]] = ("deviceSettings", "QOS", "firewall", "WAN")
 _RESOURCE_SOURCES: Final[Mapping[Kind, Mapping[str, Source]]] = {
     kind: {b.field: b.source for b in r.resource} for kind, r in BY_KIND.items()
 }
