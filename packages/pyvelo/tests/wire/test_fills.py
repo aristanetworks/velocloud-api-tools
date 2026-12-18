@@ -6,19 +6,67 @@ from importlib.resources.abc import Traversable
 from typing import Final
 
 import pytest
-from fill_helpers import fill
-from json_strings import strings
-from pyvelo.core.json import Json, is_dict, is_list
+from fill_helpers import (
+    edge_settings,
+    fill,
+    profile_settings,
+    routed_row,
+    vlan_row,
+)
+from json_strings import object_at, strings
+from pyvelo.core.json import Json, is_list
 from pyvelo.wire.fills import (
     blocks_added,
     completed,
+    completed_edge,
     contract_of,
     fill_for,
     missing,
     newest_fill,
+    parse_fill,
 )
 
-ALLOWED_STRINGS: Final = frozenset({"", "deviceSettings:css:provider"})
+ALLOWED_STRINGS: Final = frozenset(
+    {"", "deviceSettings:css:provider", "3", "IGMP_V2", "PIM_SM"}
+)
+MULTICAST_OFF: Final[Json] = {
+    "igmp": {"enabled": False, "type": "IGMP_V2"},
+    "pim": {"enabled": False, "type": "PIM_SM"},
+    "pimHelloTimerSeconds": None,
+    "pimKeepAliveTimerSeconds": None,
+    "pimPruneIntervalSeconds": None,
+    "igmpHostQueryIntervalSeconds": None,
+    "igmpMaxQueryResponse": None,
+}
+ROUTED_COMMON: Final[dict[str, Json]] = {
+    "multicast": MULTICAST_OFF,
+    "trusted": False,
+    "rpf": "SPECIFIC",
+    "evdslModemAttached": False,
+    "radiusAuthentication": {"aclCheck": False, "enabled": False, "macBypass": []},
+}
+ROUTED_FILLED: Final[dict[str, Json]] = {
+    "l2": {"MTU": 1500, "losDetection": False, "probeInterval": "3"},
+    "ospf": {"enabled": False, "enableBfd": False, "exclusionRoutes": []},
+    "v6Detail": {
+        "addressing": {
+            "type": "DHCP_STATELESS",
+            "interfaceAddress": None,
+            "tag": None,
+            "tagLogicalId": None,
+        },
+        "ospf": {
+            "enabled": False,
+            "authentication": False,
+            "authId": 0,
+            "authPassphrase": "",
+            "md5Authentication": False,
+            "exclusionRoutes": [],
+            "enableBfd": False,
+        },
+        "clientPrefixDelegation": {"enabled": False, "tag": None, "tagLogicalId": None},
+    },
+}
 WIRE_KEY: Final = re.compile(r"[a-z][A-Za-z0-9]*")
 HEX_RUN: Final = re.compile(r"[0-9a-f]{8}")
 FILL_FILES: Final = tuple(
@@ -64,11 +112,6 @@ def api_made() -> dict[str, Json]:
             }
         ],
     }
-
-
-def obj(value: Json) -> dict[str, Json]:
-    assert is_dict(value)
-    return value
 
 
 def segments(data: dict[str, Json]) -> list[Json]:
@@ -123,9 +166,8 @@ def test_a_release_with_no_fill_gets_none(release: str) -> None:
 @pytest.mark.parametrize("entry", FILL_FILES, ids=lambda entry: entry.name)
 def test_a_fill_holds_no_name_id_or_host(entry: Traversable) -> None:
     raw = json.loads(entry.read_text())
-    levels = [
-        blocks for module in raw["modules"].values() for blocks in module.values()
-    ]
+    modules = [*raw["modules"].values(), *raw.get("edge_modules", {}).values()]
+    levels = [blocks for module in modules for blocks in module.values()]
     found = {text for blocks in levels for text in strings(blocks)} - ALLOWED_STRINGS
     assert [k for k in found if not WIRE_KEY.fullmatch(k) or HEX_RUN.search(k)] == []
 
@@ -148,11 +190,14 @@ def test_completion_keeps_every_key_it_finds() -> None:
     assert held == before
     kept = ("ntp", "wan", "models")
     assert [done[key] for key in kept] == [held[key] for key in kept]
-    assert done["lan"] == obj(held["lan"]) | {"interfaces": [], "managementTraffic": {}}
-    segment = obj(segments(done)[0])
+    assert done["lan"] == object_at(held, "lan") | {
+        "interfaces": [],
+        "managementTraffic": {},
+    }
+    segment = object_at(segments(done)[0])
     assert segment["secureAccess"] == {"enabled": False}
     assert segment["ospf"] == {"enabled": False, "bgp": {"enabled": False}}
-    assert obj(done["lan"])["networks"] == [{"vlanId": 1, "cost": 10}]
+    assert object_at(done, "lan")["networks"] == [{"vlanId": 1, "cost": 10}]
 
 
 def test_completion_fills_every_segment_where_its_parent_exists() -> None:
@@ -201,3 +246,236 @@ def test_qos_gets_the_latency_thresholds() -> None:
         "video": {"latency": {"red": 65, "yellow": 25}},
         "voice": {"latency": {"red": 65, "yellow": 25}},
     }
+
+
+def edge_rows(done: dict[str, Json], *path: str) -> list[Json]:
+    found = object_at(done, *path[:-1])[path[-1]]
+    assert is_list(found)
+    return found
+
+
+def complete_edge(
+    edge: dict[str, Json], profile: dict[str, Json] | None = None
+) -> dict[str, Json]:
+    return completed_edge(
+        "deviceSettings", edge, profile or profile_settings([]), fill()
+    )
+
+
+def test_an_edge_vlan_row_gets_the_row_keys_a_ui_save_writes() -> None:
+    done = complete_edge(edge_settings([vlan_row(20)]))
+    assert edge_rows(done, "lan", "networks") == [
+        {
+            "vlanId": 20,
+            "dhcp": {"enabled": True, "override": False},
+            "override": False,
+            "fixedIp": [],
+            "ospf": {"enabled": False, "override": False},
+        }
+    ]
+
+
+def test_an_edge_vlan_row_takes_its_profile_rows_ospf_as_a_copy() -> None:
+    ospf: dict[str, Json] = {"enabled": True, "area": 0, "passiveInterface": True}
+    profile = profile_settings([vlan_row(20, ospf=ospf), vlan_row(30)])
+    done = complete_edge(edge_settings([vlan_row(20), vlan_row(30)]), profile)
+    rows = edge_rows(done, "lan", "networks")
+    assert [object_at(row, "ospf") for row in rows] == [
+        ospf | {"override": False},
+        {"enabled": False, "override": False},
+    ]
+    assert ospf == {"enabled": True, "area": 0, "passiveInterface": True}
+
+
+def test_an_edge_vlan_row_with_no_profile_row_gets_ospf_off() -> None:
+    profile = profile_settings([vlan_row(30, ospf={"enabled": True})])
+    done = complete_edge(edge_settings([vlan_row(20)]), profile)
+    assert object_at(edge_rows(done, "lan", "networks")[0], "ospf") == {
+        "enabled": False,
+        "override": False,
+    }
+
+
+def test_an_edge_override_vlan_row_is_left_as_it_is() -> None:
+    row = vlan_row(20, override=True)
+    profile = profile_settings([vlan_row(20, ospf={"enabled": True})])
+    done = complete_edge(edge_settings([row]), profile)
+    assert edge_rows(done, "lan", "networks") == [row]
+
+
+def test_the_edge_fill_keeps_every_value_it_finds() -> None:
+    vlan = vlan_row(
+        20,
+        override=False,
+        fixedIp=[{"ip": "10.0.0.5"}],
+        ospf={"enabled": True, "override": True},
+        dhcp={"enabled": False, "override": True},
+    )
+    routed = routed_row(
+        "GE3",
+        trusted=True,
+        rpf="LOOSE",
+        advertise=True,
+        l2={"losDetection": True, "probeInterval": None},
+        v6Detail={"clientPrefixDelegation": {"enabled": True}},
+    )
+    edge = edge_settings([vlan], [routed])
+    before = copy.deepcopy(edge)
+    done = complete_edge(edge, profile_settings([vlan_row(20, ospf={"area": 1})]))
+    assert edge == before
+    assert edge_rows(done, "lan", "networks") == [vlan]
+    row = object_at(edge_rows(done, "routedInterfaces")[0])
+    assert {key: row[key] for key in ("trusted", "rpf", "advertise")} == {
+        "trusted": True,
+        "rpf": "LOOSE",
+        "advertise": True,
+    }
+    assert row["l2"] == {"losDetection": True, "probeInterval": None}
+    assert object_at(row, "v6Detail")["clientPrefixDelegation"] == {"enabled": True}
+
+
+def test_an_edge_vlan_row_without_dhcp_gets_none() -> None:
+    row: dict[str, Json] = {"vlanId": 20}
+    done = complete_edge(edge_settings([row]))
+    assert "dhcp" not in object_at(edge_rows(done, "lan", "networks")[0])
+
+
+@pytest.mark.parametrize(
+    ("overlay", "role_keys"),
+    [
+        ("AUTO_DISCOVERED", {"advertise": False, "underlayAccounting": True}),
+        ("DISABLED", {"advertise": True, "underlayAccounting": False}),
+        ("USER_DEFINED", {}),
+    ],
+)
+def test_a_routed_row_gets_the_common_keys_and_those_of_its_role(
+    overlay: str, role_keys: dict[str, Json]
+) -> None:
+    done = complete_edge(edge_settings([], [routed_row("GE3", overlay)]))
+    assert edge_rows(done, "routedInterfaces") == [
+        {"name": "GE3", "wanOverlay": overlay}
+        | ROUTED_FILLED
+        | ROUTED_COMMON
+        | role_keys
+    ]
+
+
+def test_a_routed_row_never_gains_lag_only_keys() -> None:
+    profile = profile_settings(
+        [], {"edge6X0": {"routedInterfaces": [routed_row("GE3")]}}
+    )
+    rows = [
+        *edge_rows(
+            complete_edge(edge_settings([], [routed_row("GE3")])), "routedInterfaces"
+        ),
+        *edge_rows(
+            completed("deviceSettings", profile, fill()),
+            "models",
+            "edge6X0",
+            "routedInterfaces",
+        ),
+    ]
+    assert [
+        sorted({"lacp", "slaveInterfaces"} & object_at(r).keys()) for r in rows
+    ] == [
+        [],
+        [],
+    ]
+
+
+def test_only_a_null_client_prefix_delegation_counts_as_absent() -> None:
+    row = routed_row("GE3", v6Detail={"clientPrefixDelegation": None, "ospf": None})
+    done = complete_edge(edge_settings([], [row]))
+    assert object_at(edge_rows(done, "routedInterfaces")[0], "v6Detail") == {
+        "clientPrefixDelegation": {"enabled": False, "tag": None, "tagLogicalId": None},
+        "ospf": None,
+    }
+
+
+def test_a_completed_edge_module_completes_to_itself() -> None:
+    profile = profile_settings([vlan_row(20, ospf={"enabled": True})])
+    edge = edge_settings([vlan_row(1), vlan_row(20)], [routed_row("GE3")])
+    done = complete_edge(edge, profile)
+    assert complete_edge(done, profile) == done
+
+
+def test_a_profiles_model_routed_rows_lack_the_routed_keys() -> None:
+    models: dict[str, Json] = {
+        "edge6X0": {
+            "routedInterfaces": [routed_row("GE3"), routed_row("GE4", "DISABLED")]
+        }
+    }
+    held = profile_settings([], models)
+    paths = dotted(missing("deviceSettings", held, fill()))
+    assert "models.edge6X0.routedInterfaces[1].advertise" in paths
+    assert "models.edge6X0.routedInterfaces[0].l2.probeInterval" in paths
+    assert "models.edge6X0.routedInterfaces[0].v6Detail.clientPrefixDelegation" in paths
+    added = dotted(blocks_added("deviceSettings", held, fill()))
+    assert [a for a in added if a.startswith("models.")] == [
+        "models.routedInterfaces.multicast",
+        "models.routedInterfaces.trusted",
+        "models.routedInterfaces.rpf",
+        "models.routedInterfaces.evdslModemAttached",
+        "models.routedInterfaces.radiusAuthentication",
+        "models.routedInterfaces.advertise",
+        "models.routedInterfaces.underlayAccounting",
+        "models.routedInterfaces.l2.losDetection",
+        "models.routedInterfaces.l2.probeInterval",
+        "models.routedInterfaces.ospf.enableBfd",
+        "models.routedInterfaces.ospf.exclusionRoutes",
+        "models.routedInterfaces.v6Detail.clientPrefixDelegation",
+        "models.routedInterfaces.v6Detail.addressing.interfaceAddress",
+        "models.routedInterfaces.v6Detail.addressing.tag",
+        "models.routedInterfaces.v6Detail.addressing.tagLogicalId",
+        "models.routedInterfaces.v6Detail.ospf.authentication",
+        "models.routedInterfaces.v6Detail.ospf.authId",
+        "models.routedInterfaces.v6Detail.ospf.authPassphrase",
+        "models.routedInterfaces.v6Detail.ospf.md5Authentication",
+        "models.routedInterfaces.v6Detail.ospf.exclusionRoutes",
+        "models.routedInterfaces.v6Detail.ospf.enableBfd",
+    ]
+    done = completed("deviceSettings", held, fill())
+    assert edge_rows(done, "models", "edge6X0", "routedInterfaces")[1] == (
+        {"name": "GE4", "wanOverlay": "DISABLED"}
+        | ROUTED_FILLED
+        | ROUTED_COMMON
+        | {"advertise": True, "underlayAccounting": False}
+    )
+    assert not [
+        p
+        for p in dotted(missing("deviceSettings", done, fill()))
+        if p.startswith("models.")
+    ]
+
+
+def test_a_profile_module_gets_no_edge_row_keys() -> None:
+    done = completed("deviceSettings", profile_settings([vlan_row(20)]), fill())
+    assert edge_rows(done, "lan", "networks") == [vlan_row(20)]
+
+
+def fill_file(**edge: Json) -> dict[str, Json]:
+    return {
+        "release": "7.0.1.2",
+        "captured": "2026-12-18",
+        "modules": {},
+        "edge_modules": {"deviceSettings": edge},
+    }
+
+
+@pytest.mark.parametrize(
+    ("edge", "refusal"),
+    [
+        ({"vlan.bgp": {"x": 1}}, "has no level 'vlan.bgp'"),
+        ({"vlan": {"ospf": {}}, "from_profile_row": ["cost"]}, r"names \['cost'\]"),
+        ({"routed.l2": {}, "from_profile_row": ["l2"]}, r"names \['l2'\]"),
+        ({"routed": {"lacp": {}}}, "LAG-only"),
+        ({"routed": {"slaveInterfaces": []}}, "LAG-only"),
+        ({"routed": {"rpf": "SPECIFIC"}}, "routed row tables declare"),
+        ({"from_profile_row": "ospf"}, "is not names"),
+    ],
+)
+def test_the_loader_refuses_a_fill_it_cannot_apply(
+    edge: dict[str, Json], refusal: str
+) -> None:
+    with pytest.raises(ValueError, match=refusal):
+        parse_fill("7.0.1.json", fill_file(**edge))

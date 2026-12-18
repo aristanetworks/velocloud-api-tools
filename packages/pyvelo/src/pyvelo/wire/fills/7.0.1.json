@@ -1,6 +1,6 @@
 {
   "release": "7.0.1.2",
-  "captured": "2026-12-16",
+  "captured": "2026-12-18",
   "modules": {
     "deviceSettings": {
       "top": {
@@ -33,6 +33,33 @@
       },
       "segment.dns": {
         "localDNS": []
+      },
+      "models.routed": {
+        "multicast": {"igmp": {"enabled": false, "type": "IGMP_V2"}, "pim": {"enabled": false, "type": "PIM_SM"}, "pimHelloTimerSeconds": null, "pimKeepAliveTimerSeconds": null, "pimPruneIntervalSeconds": null, "igmpHostQueryIntervalSeconds": null, "igmpMaxQueryResponse": null}
+      },
+      "models.routed.l2": {
+        "losDetection": false,
+        "probeInterval": "3"
+      },
+      "models.routed.ospf": {
+        "enableBfd": false,
+        "exclusionRoutes": []
+      },
+      "models.routed.v6Detail": {
+        "clientPrefixDelegation": {"enabled": false, "tag": null, "tagLogicalId": null}
+      },
+      "models.routed.v6Detail.addressing": {
+        "interfaceAddress": null,
+        "tag": null,
+        "tagLogicalId": null
+      },
+      "models.routed.v6Detail.ospf": {
+        "authentication": false,
+        "authId": 0,
+        "authPassphrase": "",
+        "md5Authentication": false,
+        "exclusionRoutes": [],
+        "enableBfd": false
       }
     },
     "QOS": {
@@ -43,6 +70,49 @@
           "voice": {"latency": {"red": 65, "yellow": 25}}
         }
       }
+    }
+  },
+  "edge_modules": {
+    "deviceSettings": {
+      "vlan": {
+        "override": false,
+        "fixedIp": [],
+        "ospf": {"enabled": false}
+      },
+      "vlan.dhcp": {
+        "override": false
+      },
+      "vlan.ospf": {
+        "override": false
+      },
+      "routed": {
+        "multicast": {"igmp": {"enabled": false, "type": "IGMP_V2"}, "pim": {"enabled": false, "type": "PIM_SM"}, "pimHelloTimerSeconds": null, "pimKeepAliveTimerSeconds": null, "pimPruneIntervalSeconds": null, "igmpHostQueryIntervalSeconds": null, "igmpMaxQueryResponse": null}
+      },
+      "routed.l2": {
+        "losDetection": false,
+        "probeInterval": "3"
+      },
+      "routed.ospf": {
+        "enableBfd": false,
+        "exclusionRoutes": []
+      },
+      "routed.v6Detail": {
+        "clientPrefixDelegation": {"enabled": false, "tag": null, "tagLogicalId": null}
+      },
+      "routed.v6Detail.addressing": {
+        "interfaceAddress": null,
+        "tag": null,
+        "tagLogicalId": null
+      },
+      "routed.v6Detail.ospf": {
+        "authentication": false,
+        "authId": 0,
+        "authPassphrase": "",
+        "md5Authentication": false,
+        "exclusionRoutes": [],
+        "enableBfd": false
+      },
+      "from_profile_row": ["ospf"]
     }
   }
 }
