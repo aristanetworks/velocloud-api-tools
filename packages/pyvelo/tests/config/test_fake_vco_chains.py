@@ -18,6 +18,7 @@ from pyvelo.config.model import ResourceKey
 from pyvelo.config.run import apply
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.testing import make_transport
+from pyvelo.wire.fills import fill_for
 from schedule_helpers import HUB_AND_SPOKES, SPOKE_1, load, write
 
 DISABLE_BACKHAUL: Final = "edge/disableEdgeForBackHaul"
@@ -124,6 +125,10 @@ async def replayed(name: str, tmp_path: Path) -> list[str]:
         history += seen
         found += exchange_differences(ids, run.exchanges, seen, run.label)
     return found
+
+
+def test_runs_recorded_before_completion_replay_under_a_release_with_no_fill() -> None:
+    assert fill_for(UNFILLED_RELEASE) is None
 
 
 @pytest.mark.parametrize("name", CHAINS)
