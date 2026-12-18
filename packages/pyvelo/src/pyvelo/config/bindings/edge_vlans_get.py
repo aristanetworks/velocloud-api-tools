@@ -6,6 +6,7 @@ from typing import Final, NotRequired, TypedDict
 from pyvelo.config.bindings.base import Binding, Names, Read, Unrepresentable
 from pyvelo.config.bindings.helpers import (
     UNSUPPORTED,
+    as_object,
     built,
     ipv4_interface,
     listed,
@@ -95,8 +96,8 @@ def _differs(
     own = ("cidrIp", "cidrPrefix") if per_edge else ()
     row = _with(raw, made, *own, "interfaces", "override", "fixedIp")
     for key in ("dhcp", "ospf"):
-        if is_dict(inner := raw.get(key)) and is_dict(made_inner := made.get(key)):
-            row[key] = _with(inner, made_inner, "override")
+        if is_dict(inner := raw.get(key)):
+            row[key] = _with(inner, as_object(made.get(key)), "override")
     if read_vlan(row, segments) == vlan:
         return None
     if per_edge and read_vlan(_with(row, made, *_EDGE_POOL_KEYS), segments) == vlan:
