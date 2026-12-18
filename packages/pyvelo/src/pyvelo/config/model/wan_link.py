@@ -97,9 +97,14 @@ class MeasuredBandwidth(UserModel):
     """How the Edge measures: slow_start or burst."""
 
 
-def _bandwidth_kind(value: object) -> str:
-    keys = value if isinstance(value, Mapping) else vars(value)
-    return "measured" if "measured" in keys or not keys else "manual"
+def _bandwidth_kind(value: object) -> Literal["manual", "measured"] | None:
+    if isinstance(value, ManualBandwidth):
+        return "manual"
+    if isinstance(value, MeasuredBandwidth):
+        return "measured"
+    if not isinstance(value, Mapping):
+        return None
+    return "measured" if "measured" in value or not value else "manual"
 
 
 class WanLink(UserModel):

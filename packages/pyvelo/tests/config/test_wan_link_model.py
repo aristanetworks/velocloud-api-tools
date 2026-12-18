@@ -1,12 +1,16 @@
+import shutil
+from pathlib import Path
 from typing import Any, Final
 
 import pytest
 import yaml
 from pydantic import ValidationError
 from pyvelo.config.flatten import flatten
+from pyvelo.config.load import load_documents
 from pyvelo.config.model import Edge
 from pyvelo.config.model.wan_link import WanLink
 from pyvelo.config.owned import owned
+from pyvelo.config.problems import DocumentError
 from schedule_helpers import HUB_AND_SPOKES
 
 SLA: Final = {"latency_ms": 50, "jitter_ms": 10, "loss_pct": 1}
@@ -246,6 +250,23 @@ def test_absent_wan_links_are_left_to_the_vco() -> None:
     absent = Edge.model_validate(edge(None))
     found = owned(Edge, None, flatten(absent), flatten(observed), stand_in=False)
     assert found.verdict(("wan_links", "a", "mode")) == "nothing"
+
+
+@pytest.mark.parametrize("bandwidth", ["burst", "5", "null"])
+def test_a_bandwidth_that_is_not_a_mapping_is_a_document_problem(
+    tmp_path: Path, bandwidth: str
+) -> None:
+    root = tmp_path / "docs"
+    shutil.copytree(HUB_AND_SPOKES, root)
+    file = root / "edges" / "ut1-spoke-1.yaml"
+    stated = "wan_links:\n  a:\n    mode: public\n    interfaces: [GE3]\n"
+    _ = file.write_text(
+        f"{file.read_text(encoding='utf-8')}{stated}    bandwidth: {bandwidth}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(DocumentError) as raised:
+        _ = load_documents(root)
+    assert any("wan_links.a.bandwidth" in p.location for p in raised.value.problems)
 
 
 def test_a_partial_manual_bandwidth_names_the_missing_field() -> None:
