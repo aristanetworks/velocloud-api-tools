@@ -46,7 +46,7 @@ GUEST_DHCP: Final[FieldPath] = ("vlans", "guest", "dhcp")
 
 
 def _server(lease: str) -> dict[str, Json]:
-    return {"mode": "server", "lease": lease}
+    return {"mode": "server", "lease": lease, "options": []}
 
 
 GONE: Final = ResourceKey("AddressGroup", "ut1-gone")

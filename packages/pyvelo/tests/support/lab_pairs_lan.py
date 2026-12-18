@@ -42,6 +42,8 @@ LAN_PAIRS: Final = (
     _vlan_ui("03-dhcp-off", "04-relay"),
     _vlan_ui("04-relay", "05-relay-secondary"),
     _vlan_ui("05-relay-secondary", "06-options"),
+    _vlan_ui("06-options", "07a-new-per-edge"),
+    _vlan_ui("07a-new-per-edge", "07b-new-shared"),
     _vlan_ui("07b-new-shared", "08-shared-advertise"),
     provisioned("17-spoke-edges", SPOKE_1),
     provisioned("17-spoke-edges", SPOKE_2),

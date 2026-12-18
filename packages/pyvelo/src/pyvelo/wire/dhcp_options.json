@@ -1,0 +1,9 @@
+{
+  "2": {"dataLength": 4, "dataType": "int", "description": "Time offset in seconds from UTC (note: deprecated by 100 and 101)", "display": true, "list": false, "name": "Time Offset", "option": 2},
+  "6": {"dataType": "ipv4", "description": "List of DNS server addresses", "display": true, "list": true, "name": "DNS Servers", "option": 6},
+  "15": {"dataType": "name", "description": "DNS domain name of the client", "display": true, "list": true, "name": "DNS Name", "option": 15},
+  "42": {"dataType": "ipv4", "description": "List of NTP server IP addresses, in preference order", "display": true, "list": true, "name": "NTP Servers", "option": 42},
+  "66": {"dataType": "text", "description": "Used when SNAME field is used in the DHCP header", "display": true, "list": false, "name": "TFTP Server", "option": 66},
+  "67": {"dataType": "text", "description": "Boot file name", "display": true, "list": false, "name": "Boot File Name", "option": 67},
+  "119": {"dataType": "dnssearchname", "description": "DNS domain search list", "display": true, "list": true, "name": "DNS Domain Search", "option": 119}
+}

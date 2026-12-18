@@ -292,8 +292,8 @@ def test_written_overlays_the_changes_as_the_state_does() -> None:
             guest,
             FieldOutcome.APPLY,
             seen.leaves[guest],
-            {"mode": "server", "lease": "8h"},
-            {"mode": "server", "lease": "4h"},
+            {"mode": "server", "lease": "8h", "options": []},
+            {"mode": "server", "lease": "4h", "options": []},
         ),
         *(
             FieldChange(p, FieldOutcome.APPLY, seen.leaves[p], ABSENT, seen.leaves[p])

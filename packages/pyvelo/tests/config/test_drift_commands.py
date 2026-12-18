@@ -83,8 +83,9 @@ def test_drift_prints_a_conflict_with_its_refusal(
         "refused: Profile ut1-spoke vlans.guest.dhcp: last applied, files and"
         " VCO all differ\n"
         "profiles/ut1-spoke.yaml vlans.guest.dhcp (deviceSettings): last applied"
-        ' {"lease":"4h","mode":"server"}, files {"lease":"8h","mode":"server"},'
-        ' VCO {"lease":"1h","mode":"server"}\n'
+        ' {"lease":"4h","mode":"server","options":[]},'
+        ' files {"lease":"8h","mode":"server","options":[]},'
+        ' VCO {"lease":"1h","mode":"server","options":[]}\n'
     )
     assert store_text(state) == stored
     assert main(["apply", *common, "--commit", "c2"], client=fake.client()) == 3

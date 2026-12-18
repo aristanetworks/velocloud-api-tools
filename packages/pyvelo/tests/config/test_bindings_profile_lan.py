@@ -171,7 +171,7 @@ def test_vlan_tables_are_the_stage_10_rows() -> None:
     server: dict[str, Json] = {
         "enabled": True,
         "dhcpRelay": dict(vlan_dhcp_get.NO_RELAY),
-        **vlan_dhcp_get.NO_OPTIONS,
+        "options": [],
     }
     assert_tables_from([r["dhcp"] for r in found], server)
 

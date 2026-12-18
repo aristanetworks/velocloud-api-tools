@@ -6,7 +6,7 @@ update Profile ut1-spoke
   + segments["Global Segment"].firewall.block-y = {"action":"deny","match":{"destination":"198.51.100.0/24"},"name":"block-y"}
   + vlans.lab.addressing = {"mode":"per_edge","prefix_length":24}
   + vlans.lab.advertise = true
-  + vlans.lab.dhcp = {"lease":"24h","mode":"server"}
+  + vlans.lab.dhcp = {"lease":"24h","mode":"server","options":[]}
   + vlans.lab.dns_proxy = true
   + vlans.lab.ping_response = true
   + vlans.lab.segment = "Global Segment"

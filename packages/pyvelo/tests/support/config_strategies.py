@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from decimal import Decimal
 from ipaddress import IPv4Address, IPv4Interface, IPv4Network
-from typing import Any, Final
+from typing import Any, Final, get_args
 
 from hypothesis import strategies as st
 from pyvelo.config.model import AddressGroup, Edge, Profile, Target
@@ -41,7 +41,9 @@ from pyvelo.config.model.profile import (
     Vpn,
 )
 from pyvelo.config.model.vlan import (
+    DHCP_OPTION_ADAPTER,
     DhcpOff,
+    DhcpOption,
     DhcpRelay,
     DhcpServer,
     PerEdge,
@@ -49,6 +51,7 @@ from pyvelo.config.model.vlan import (
     Vlan,
 )
 from pyvelo.config.supported import SUPPORTED_VLAN_PREFIXES
+from pyvelo.wire.dhcp_options import DhcpOptionType, dhcp_preset, dhcp_preset_codes
 from pyvelo.wire.families import SUPPORTED_FAMILIES
 
 VLAN_NAMES = ("a.b", "x y", "lan")
@@ -136,9 +139,47 @@ FILTER_RULES: Final = st.lists(
 )
 AS_NUMBERS: Final = st.integers(1, 4294967295)
 IPV4_ADDRESSES: Final = st.integers(0, 2**32 - 1).map(IPv4Address)
+DHCP_OPTION_NAMES: Final = st.lists(
+    st.sampled_from(("example.net", "corp.example.com")),
+    min_size=1,
+    max_size=2,
+    unique=True,
+)
+DHCP_OPTION_NUMBERS: Final = st.integers(0, 2**31 - 1)
+DHCP_OPTION_VALUES: Final[Mapping[DhcpOptionType, st.SearchStrategy[object]]] = {
+    "ipv4": st.lists(IPV4_ADDRESSES.map(str), min_size=1, max_size=2),
+    "name": DHCP_OPTION_NAMES,
+    "dnssearchname": DHCP_OPTION_NAMES,
+    "int": DHCP_OPTION_NUMBERS,
+    "number": DHCP_OPTION_NUMBERS,
+    "text": st.sampled_from(("tftp.example.net", "pxelinux.0")),
+    "bytes": st.sampled_from(("0a:0b:0c", "ff")),
+}
+assert set(DHCP_OPTION_VALUES) == set(get_args(DhcpOptionType))
+
+
+@st.composite
+def dhcp_option(draw: st.DrawFn, code: int) -> DhcpOption:
+    preset = dhcp_preset(code)
+    kinds = tuple(DHCP_OPTION_VALUES) if preset is None else (preset.type,)
+    kind = draw(st.sampled_from(kinds))
+    value = draw(DHCP_OPTION_VALUES[kind])
+    return DHCP_OPTION_ADAPTER.validate_python(
+        {"code": code, "type": kind, "value": value}
+    )
+
+
+DHCP_OPTIONS: Final = st.lists(
+    st.sampled_from(dhcp_preset_codes()) | st.integers(1, 254),
+    max_size=3,
+    unique=True,
+).flatmap(lambda codes: st.tuples(*(dhcp_option(code) for code in codes)))
 DHCP: Final = st.one_of(
-    LEASE_SECONDS.map(
-        lambda seconds: DhcpServer(mode="server", lease=timedelta(seconds=seconds))
+    st.builds(
+        DhcpServer,
+        mode=st.just("server"),
+        lease=LEASE_SECONDS.map(lambda seconds: timedelta(seconds=seconds)),
+        options=DHCP_OPTIONS,
     ),
     st.builds(
         DhcpRelay,

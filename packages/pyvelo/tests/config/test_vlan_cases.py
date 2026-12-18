@@ -13,13 +13,19 @@ from pyvelo.config.bindings.vlans_get import VLANS, networks, read_vlan
 from pyvelo.config.bindings.vlans_put import put_vlans
 from pyvelo.config.model.vlan import (
     Dhcp,
+    DhcpAddressesOption,
+    DhcpNamesOption,
+    DhcpNumberOption,
     DhcpOff,
+    DhcpOption,
     DhcpRelay,
     DhcpServer,
+    DhcpTextOption,
     Shared,
     Vlan,
 )
-from pyvelo.core.json import ABSENT, Absent, Json, Value, is_dict
+from pyvelo.core.json import ABSENT, Absent, Json, Value
+from pyvelo.wire.dhcp_options import DhcpOptionType, dhcp_preset
 
 STAGE: Final = "00-setup"
 PROFILE: Final = "chk-vlan-p"
@@ -31,6 +37,7 @@ ROWS: Final = (
     "DHCP server",
     "DHCP relay",
     "DHCP off",
+    "options",
 )
 WIRE: Final = profile_at(STAGE, PROFILE, VLAN_UI)
 BASE: Final = readable(VLANS.get(*WIRE))[NAME]
@@ -38,8 +45,19 @@ SHARED: Final = Vlan(
     vlan_id=30, addressing=Shared(mode="shared", address=IPv4Interface("10.9.30.1/24"))
 )
 
+RELAY_STORED: Final[dict[str, Json]] = {
+    "servers": ["10.0.0.67"],
+    "sourceFromSecondaryIp": False,
+}
 RELAY: Final = DhcpRelay(mode="relay", servers=(IPv4Address("10.0.0.67"),))
 OFF: Final = DhcpOff(mode="off")
+DNS: Final = DhcpAddressesOption(
+    code=6, type="ipv4", value=(IPv4Address("10.0.0.53"), IPv4Address("10.0.0.54"))
+)
+OFFSET: Final = DhcpNumberOption(code=2, type="int", value=3600)
+VENDOR: Final = DhcpTextOption(code=43, type="bytes", value="0a:0b:0c")
+CUSTOM_NUMBER: Final = DhcpNumberOption(code=224, type="number", value=5)
+SEARCH: Final = DhcpNamesOption(code=119, type="dnssearchname", value=("example.net",))
 
 
 class ReadCase(NamedTuple):
@@ -78,6 +96,33 @@ def _dhcp(
 
 def _with_dhcp(dhcp: Dhcp) -> dict[str, Vlan]:
     return {NAME: BASE.model_copy(update={"dhcp": dhcp})}
+
+
+def _option(
+    code: int, kind: DhcpOptionType, value: Json, **more: Json
+) -> dict[str, Json]:
+    preset = dhcp_preset(code)
+    meta: dict[str, Json] = (
+        {} if preset is None else {"metaData": dict(preset.meta_data)}
+    )
+    return {"option": code, "type": kind, "value": value} | meta | more
+
+
+def _served(*options: DhcpOption) -> DhcpServer:
+    return DhcpServer(mode="server", options=options)
+
+
+DNS_ROW: Final = _option(6, "ipv4", ["10.0.0.53", "10.0.0.54"])
+OFFSET_ROW: Final = _option(2, "int", "3600")
+VENDOR_ROW: Final = _option(43, "bytes", "0a:0b:0c")
+CUSTOM_ROW: Final = _option(224, "number", "5")
+SEARCH_ROW: Final = _option(119, "dnssearchname", ["example.net"])
+CUSTOM_ADDRESSES: Final = DhcpAddressesOption(
+    code=150, type="ipv4", value=(IPv4Address("10.0.0.150"),)
+)
+CUSTOM_ADDRESSES_ROW: Final = _option(150, "ipv4", ["10.0.0.150"])
+CUSTOM_INT: Final = DhcpNumberOption(code=225, type="int", value=7)
+CUSTOM_INT_ROW: Final = _option(225, "int", "7")
 
 
 READS: Final = (
@@ -125,7 +170,7 @@ READS: Final = (
     ReadCase("DHCP server", _dhcp(lease=0), ": dhcp.leaseTimeSeconds is 0"),
     ReadCase(
         "DHCP relay",
-        _dhcp({"servers": ["10.0.0.67"], "sourceFromSecondaryIp": False}),
+        _dhcp(RELAY_STORED),
         {"dhcp": RELAY},
     ),
     ReadCase(
@@ -180,6 +225,115 @@ READS: Final = (
         _dhcp({"servers": ["10.0.0.67"]}, enabled=False),
         ": DHCP is off but dhcp.dhcpRelay.servers is 10.0.0.67",
     ),
+    ReadCase(
+        "options",
+        _dhcp(options=[DNS_ROW, OFFSET_ROW, VENDOR_ROW, CUSTOM_ROW, SEARCH_ROW]),
+        {"dhcp": _served(DNS, OFFSET, VENDOR, CUSTOM_NUMBER, SEARCH)},
+    ),
+    ReadCase(
+        "options",
+        _dhcp(options=[_option(224, "number", 5)]),
+        {"dhcp": _served(CUSTOM_NUMBER)},
+    ),
+    ReadCase(
+        "options",
+        _dhcp(options=[CUSTOM_ADDRESSES_ROW, CUSTOM_INT_ROW]),
+        {"dhcp": _served(CUSTOM_ADDRESSES, CUSTOM_INT)},
+    ),
+    ReadCase(
+        "options",
+        _dhcp(options=[{"option": 6, "type": "ipv4", "value": ["10.0.0.53"]}]),
+        " dhcp.options[0]: metaData is absent, not"
+        ' {"dataType":"ipv4","description":"List of DNS server addresses",'
+        '"display":true,"list":true,"name":"DNS Servers","option":6}',
+    ),
+    ReadCase(
+        "options",
+        _dhcp(options=[_option(6, "ipv4", ["10.0.0.300"])]),
+        ' dhcp.options[0]: ipv4.value["0"]: Input is not a valid IPv4 address;'
+        " ipv4.value: Tuple should have at least 1 item after validation, not 0",
+    ),
+    ReadCase(
+        "options",
+        _dhcp(options=[_option(43, "bytes", "0a0b")]),
+        " dhcp.options[0]: option 43: '0a0b' is not hex octets such as 0a:0b:0c",
+    ),
+    ReadCase(
+        "options",
+        _dhcp(options=[_option(15, "name", ["example.net", ""])]),
+        " dhcp.options[0]: option 15: a name is empty",
+    ),
+    ReadCase(
+        "options",
+        _dhcp(options=[_option(66, "text", "")]),
+        " dhcp.options[0]: option 66: the text is empty",
+    ),
+    ReadCase(
+        "options",
+        _dhcp(options=[_option(224, "number", "-1")]),
+        " dhcp.options[0]: option 224: -1 is negative",
+    ),
+    ReadCase(
+        "options",
+        _dhcp(options=[_option(43, "bytes", "0a", type="hex")]),
+        " dhcp.options[0]: Input tag 'hex' found using 'type' does not match any of"
+        " the expected tags: 'ipv4', 'name', 'dnssearchname', 'int', 'number',"
+        " 'text', 'bytes'",
+    ),
+    ReadCase(
+        "options",
+        _dhcp(options=[_option(6, "ipv4", "10.0.0.53")]),
+        " dhcp.options[0]: ipv4.value: Input should be a valid tuple",
+    ),
+    ReadCase(
+        "options",
+        _dhcp(options=[_option(224, "number", "05")]),
+        ' dhcp.options[0]: value is "05", not "5"',
+    ),
+    ReadCase(
+        "options",
+        _dhcp(options=[_option(224, "number", value=True)]),
+        ' dhcp.options[0]: value is true, not "1"',
+    ),
+    ReadCase(
+        "options",
+        _dhcp(options=[_option(66, "bytes", "0a", metaData=DNS_ROW["metaData"])]),
+        " dhcp.options[0]: option 66 is the preset TFTP Server;"
+        " its type is text, not bytes",
+    ),
+    ReadCase(
+        "options",
+        _dhcp(options=[_option(6, "ipv4", ["10.0.0.53"], metaData={"option": 6})]),
+        ' dhcp.options[0]: metaData is {"option":6}, not'
+        ' {"dataType":"ipv4","description":"List of DNS server addresses",'
+        '"display":true,"list":true,"name":"DNS Servers","option":6}',
+    ),
+    ReadCase(
+        "options",
+        _dhcp(options=[_option(43, "bytes", "0a", metaData={"option": 43})]),
+        " dhcp.options[0]: metaData is not written for option 43",
+    ),
+    ReadCase(
+        "options",
+        _dhcp(options=[VENDOR_ROW, _option(43, "text", "x")]),
+        ": options: option codes listed more than once: 43; list each once",
+    ),
+    ReadCase(
+        "options",
+        {
+            "dhcp": {
+                "enabled": True,
+                "leaseTimeSeconds": 86400,
+                "options": {"option": 6},
+            }
+        },
+        ': dhcp.options is {"option":6}',
+    ),
+    ReadCase(
+        "options",
+        _dhcp(RELAY_STORED, options=[_option(43, "bytes", "0a", type="hex")]),
+        {"dhcp": RELAY},
+    ),
 )
 WRITES: Final = (
     WriteCase("ping response", _off("ping_response"), {NAME: {"pingResponse": False}}),
@@ -230,6 +384,27 @@ WRITES: Final = (
         {NAME: _dhcp(enabled=False, lease=3600, options=[{"option": 6}])},
         stored=_dhcp({"servers": ["10.0.0.67"]}, lease=3600, options=[{"option": 6}]),
     ),
+    WriteCase(
+        "options",
+        _with_dhcp(_served(DNS, OFFSET, VENDOR, CUSTOM_NUMBER, SEARCH)),
+        {
+            NAME: _dhcp(
+                options=[DNS_ROW, OFFSET_ROW, VENDOR_ROW, CUSTOM_ROW, SEARCH_ROW]
+            )
+        },
+        stored=_dhcp(options=[VENDOR_ROW]),
+    ),
+    WriteCase(
+        "options",
+        _with_dhcp(_served(CUSTOM_ADDRESSES, CUSTOM_INT)),
+        {NAME: _dhcp(options=[CUSTOM_ADDRESSES_ROW, CUSTOM_INT_ROW])},
+    ),
+    WriteCase(
+        "options",
+        _with_dhcp(RELAY),
+        {NAME: _dhcp(RELAY_STORED, options=[DNS_ROW])},
+        stored=_dhcp(options=[DNS_ROW]),
+    ),
 )
 
 
@@ -274,17 +449,10 @@ def test_vlan_writes(case: WriteCase) -> None:
     assert readable(VLANS.get(written, WIRE[1])) == case.vlans
 
 
-def test_server_after_relay_writes_the_relay_block_the_ui_stores() -> None:
+def test_server_with_options_after_relay_writes_the_dhcp_table_the_ui_stores() -> None:
     before, _ = profile_at("05-relay-secondary", PROFILE, VLAN_UI)
-    after, _ = profile_at("06-options", PROFILE, VLAN_UI)
+    after = profile_at("06-options", PROFILE, VLAN_UI)
     written = put_vlans(
-        before,
-        _with_dhcp(DhcpServer(mode="server")),
-        desired_at("05-relay-secondary", VLAN_UI),
+        before, readable(VLANS.get(*after)), desired_at("05-relay-secondary", VLAN_UI)
     )
-    expected, found = networks(after)[0]["dhcp"], networks(written)[0]["dhcp"]
-    assert is_dict(expected)
-    assert is_dict(found)
-    assert {k: found[k] for k in ("enabled", "dhcpRelay")} == {
-        k: expected[k] for k in ("enabled", "dhcpRelay")
-    }
+    assert networks(written)[0]["dhcp"] == networks(after[0])[0]["dhcp"]

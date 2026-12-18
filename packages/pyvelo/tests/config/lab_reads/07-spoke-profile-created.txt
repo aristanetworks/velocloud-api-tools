@@ -247,7 +247,7 @@ Profile ut1-spoke
   version = 1
   vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
   vlans.Corporate.advertise = true
-  vlans.Corporate.dhcp = {"lease":"24h","mode":"server"}
+  vlans.Corporate.dhcp = {"lease":"24h","mode":"server","options":[]}
   vlans.Corporate.dns_proxy = true
   vlans.Corporate.ping_response = true
   vlans.Corporate.segment = "Global Segment"

@@ -1,6 +1,6 @@
 """Writes of a VLAN row's `dhcp` table: server, relay or off."""
 
-from pyvelo.config.bindings.vlan_dhcp_get import NO_RELAY
+from pyvelo.config.bindings.vlan_dhcp_get import NO_RELAY, option_row
 from pyvelo.config.model.vlan import Dhcp, DhcpOff, DhcpRelay, DhcpServer
 from pyvelo.core.json import Json, copy_json
 
@@ -12,7 +12,7 @@ def _changes(dhcp: Dhcp) -> dict[str, Json]:
                 "enabled": True,
                 "dhcpRelay": copy_json(dict(NO_RELAY)),
                 "leaseTimeSeconds": int(dhcp.lease.total_seconds()),
-                "options": [],
+                "options": [option_row(option) for option in dhcp.options],
             }
         case DhcpRelay():
             relay: dict[str, Json] = {

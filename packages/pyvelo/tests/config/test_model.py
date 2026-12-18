@@ -89,6 +89,7 @@ def test_spoke_profile_reads_as_written() -> None:
     assert flatten(profile).leaves[("vlans", "corp", "dhcp")] == {
         "mode": "server",
         "lease": "24h",
+        "options": [],
     }
 
 
