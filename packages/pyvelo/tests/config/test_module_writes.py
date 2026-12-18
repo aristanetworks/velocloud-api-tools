@@ -26,6 +26,7 @@ from pyvelo.config.bindings.puts import (
 from pyvelo.config.bindings.resources_ops import CREATION_WRITES
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.read import Observation, read_snapshot
+from pyvelo.config.snapshot import EDGE_MODULES_IF_PRESENT
 from pyvelo.wire import template
 
 FIELDS: Final = {
@@ -67,7 +68,7 @@ def written_case(stage: Stage, key: ResourceKey, source: Any) -> tuple[Any, Any]
     if () in read.held or any((key, f) in held for f in FIELDS[key.kind][source]):
         pytest.skip(f"{key.label}: {source} holds")
     wire: Any = wire_of(stage[1], key, stage[0])
-    if source not in wire.modules:
+    if source in EDGE_MODULES_IF_PRESENT and source not in wire.modules:
         pytest.skip(f"{key.label}: no {source} module read")
     ctx = desired_at(stage[1], stage[0])
     value: Any = read.value

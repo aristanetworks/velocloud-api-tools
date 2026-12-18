@@ -37,6 +37,8 @@ RULE_MODULES: Final = frozenset({"firewall", QOS})
 RULE_GROUP_KEY: Final = "dAddressGroup"
 PROVISIONED_WAN: Final[Row] = {"data": {}, "metadata": {}, "schemaVersion": "3.0.0"}
 REPORTED: Final = ("isp", "publicIpAddress", "lastActive", "networks")
+MBPS_KEYS: Final = ("upstreamMbps", "downstreamMbps")
+CLASS_ROWS: Final = ("classesOfService", "classesOfService")
 
 
 class Fake(Protocol):
@@ -260,19 +262,43 @@ def _reported(row: Row) -> list[object]:
     return [row.get(key) or None for key in REPORTED]
 
 
-def _wan_link_problem(row: Row, before: Row | None) -> str | None:
-    if not row.get("internalId") or not row.get("logicalId"):
-        return "a WAN link without an internalId and a logicalId"
-    if row.get("discovery") != "USER_DEFINED" and row != before:
-        return "a write changing a discovered WAN link"
-    if _reported(row) != _reported(before or {}):
-        return "a write setting a WAN link value the Edge reports"
-    numbers = [row.get(k) for k in ("upstreamMbps", "downstreamMbps")]
-    if row.get("bwMeasurement") == "USER_DEFINED" and not all(
-        isinstance(n, str) for n in numbers
-    ):
-        return "manual bandwidth as a number: the VCO refuses it, answer not captured"
-    return None
+def _manual(row: Row) -> list[object]:
+    if row.get("bwMeasurement") != "USER_DEFINED":
+        return []
+    return [row.get(k) for k in MBPS_KEYS]
+
+
+def _fractional(row: Row) -> bool:
+    texts = [*_manual(row), *as_object(row.get("staticSLA")).values()]
+    return any(isinstance(t, str) and not t.isdigit() for t in texts)
+
+
+WAN_LINK_PROBLEMS: Final[tuple[tuple[str, Callable[[Row, Row], bool]], ...]] = (
+    (
+        "a WAN link without an internalId and a logicalId",
+        lambda row, _: not row.get("internalId") or not row.get("logicalId"),
+    ),
+    (
+        "a write changing a discovered WAN link",
+        lambda row, before: row.get("discovery") != "USER_DEFINED" and row != before,
+    ),
+    (
+        "a write setting a WAN link value the Edge reports",
+        lambda row, before: _reported(row) != _reported(before),
+    ),
+    (
+        "manual bandwidth as a number: the VCO refuses it, answer not captured",
+        lambda row, _: not all(isinstance(n, str) for n in _manual(row)),
+    ),
+    (
+        "manual bandwidth or link SLA text that is not a whole number",
+        lambda row, _: _fractional(row),
+    ),
+    (
+        "a class of service without a static SLA",
+        lambda row, _: any("staticSLA" not in c for c in rows_at(row, *CLASS_ROWS)),
+    ),
+)
 
 
 def _on_wan_write(new: Row, old: Row | None) -> None:
@@ -280,10 +306,10 @@ def _on_wan_write(new: Row, old: Row | None) -> None:
         return
     held = {row.get("internalId"): row for row in rows_at(old["data"], "links")}
     for row in rows_at(new["data"], "links"):
-        if (
-            problem := _wan_link_problem(row, held.get(row.get("internalId")))
-        ) is not None:
-            raise NotModelled(problem)
+        before = held.get(row.get("internalId"), {})
+        for problem, found in WAN_LINK_PROBLEMS:
+            if found(row, before):
+                raise NotModelled(problem)
 
 
 def _segment_id(entry: Row) -> object:

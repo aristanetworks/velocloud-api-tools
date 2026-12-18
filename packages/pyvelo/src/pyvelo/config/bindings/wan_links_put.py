@@ -121,7 +121,9 @@ def _service(row: dict[str, Json], link: WanLink) -> None:
         if link.static_sla is not None:
             row["staticSLA"] = _sla(link.static_sla, _text)
         return
-    block = as_object(row.get("classesOfService"))
+    block = as_object(row.get("classesOfService")) or as_object(
+        stamped("wan_link_row")["classesOfService"]
+    )
     held = {r.get("name"): r for r in rows_at(block, "classesOfService")}
     rows = [_class_row(held.get(name), name, c) for name, c in classes.classes.items()]
     written: dict[str, Json] = {**block, "classesOfService": list[Json](rows)}

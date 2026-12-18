@@ -80,6 +80,12 @@ def save_links(fake: FakeVco, links: list[dict[str, Any]]) -> dict[str, Any]:
         ({"bwMeasurement": "USER_DEFINED", "upstreamMbps": 50}, "manual bandwidth"),
         ({"internalId": None}, "without an internalId"),
         ({"discovery": "AUTO_DISCOVERED"}, "changing a discovered WAN link"),
+        ({"bwMeasurement": "USER_DEFINED", "upstreamMbps": "2.5"}, "not a whole"),
+        ({"staticSLA": {"latencyMs": "5", "lossPct": "0.5"}}, "not a whole"),
+        (
+            {"classesOfService": {"classId": None, "classesOfService": [{"id": "c"}]}},
+            "a class of service without a static SLA",
+        ),
     ],
 )
 async def test_the_fake_refuses_a_wan_write_no_capture_shows(

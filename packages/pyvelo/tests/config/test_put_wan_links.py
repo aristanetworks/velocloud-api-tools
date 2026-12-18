@@ -277,6 +277,18 @@ def test_an_edit_keeps_class_ids_by_name_and_gives_a_new_class_a_new_id() -> Non
     assert now["bulk"]["staticSLA"] == {"latencyMs": 50, "jitterMs": 10, "lossPct": 1}
 
 
+def test_classes_on_a_row_without_a_class_block_start_from_the_ui_block() -> None:
+    data = capture("chk-wan-e.01-add-link")
+    del data["links"][0]["classesOfService"]
+    voice = ServiceClass(dscp=("EF",), bandwidth_pct=100, default=True)
+    update = ClassesOfService(classes={"voice": voice})
+    _, after = edited_link(data, classes_of_service=update)
+    assert after["classesOfService"]["classId"] is None
+    assert [c["name"] for c in after["classesOfService"]["classesOfService"]] == [
+        "voice"
+    ]
+
+
 def test_a_rename_keeps_the_row_and_its_ids() -> None:
     data = capture("chk-wan-e.01-add-link")
     link = reading(data)["chk-wan-l1"].model_copy(update={"renamed_from": "chk-wan-l1"})
