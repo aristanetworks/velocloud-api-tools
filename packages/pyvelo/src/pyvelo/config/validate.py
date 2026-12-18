@@ -161,6 +161,28 @@ def _interface_problems(
             )
 
 
+def _wan_link_problems(
+    file: PurePosixPath | None, edge: Edge, profile: Profile
+) -> Iterator[Problem]:
+    section = profile.models.get(edge.model)
+    if section is None or edge.wan_links is None:
+        return
+    wan_ports = [
+        port
+        for port, mode in section.interfaces.items()
+        if isinstance(mode, Routed) and mode.role == "wan"
+    ]
+    for name, link in edge.wan_links.items():
+        for port in link.interfaces:
+            if port not in wan_ports:
+                yield Problem(
+                    file,
+                    render_path(("wan_links", name, "interfaces")),
+                    f"{port} is not a routed wan port on profile {profile.name};"
+                    f" name one of: {names_of(wan_ports)}",
+                )
+
+
 def _edge_problems(documents: Documents) -> Iterator[Problem]:
     for name, edge in documents.edges.items():
         file = documents.files.get(ResourceKey("Edge", name))
@@ -168,6 +190,7 @@ def _edge_problems(documents: Documents) -> Iterator[Problem]:
         if profile is not None:
             yield from _vlan_problems(file, edge, profile)
             yield from _interface_problems(file, edge, profile)
+            yield from _wan_link_problems(file, edge, profile)
         if edge.licence is None and documents.target.licence is None:
             yield Problem(
                 file,
