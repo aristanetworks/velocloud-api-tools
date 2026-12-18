@@ -33,6 +33,7 @@ from pyvelo.config.operations.create import CreateProfile, ProvisionEdge
 from pyvelo.config.state import state_after, with_changes
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.steps import Call, Write
+from pyvelo.core.json import Json
 from schedule_documents import DOCS, with_guest_lease, with_profile
 from schedule_helpers import HUB, SPOKE, SPOKE_1
 from segment_helpers import unreadable_default_rule
@@ -41,7 +42,8 @@ CHANGED: Final = (
     "QOS of Profile ut1-spoke changed outside the run since it was read; nothing sent"
 )
 POLICY: Final[FieldPath] = ("segments", GLOBAL_SEGMENT, "business_policy")
-CORP_LEASE: Final[FieldPath] = ("vlans", "corp", "dhcp", "lease")
+CORP_DHCP: Final[FieldPath] = ("vlans", "corp", "dhcp")
+EIGHT_HOURS: Final[Json] = {"mode": "server", "lease": "8h"}
 LICENCES: Final = "license/getEnterpriseEdgeLicenses"
 
 
@@ -380,15 +382,15 @@ async def test_a_held_field_keeps_its_previous_value(tmp_path: Path) -> None:
     store = FolderStore(tmp_path, "lab")
     await record_all(fake, U1, store)
     recorded = store.load().previous[SPOKE]
-    assert recorded.leaves[CORP_LEASE] != "8h"
+    assert recorded.leaves[CORP_DHCP] != EIGHT_HOURS
     store.write_resource(
-        SPOKE, Flat({**recorded.leaves, CORP_LEASE: "8h"}, recorded.fixed)
+        SPOKE, Flat({**recorded.leaves, CORP_DHCP: EIGHT_HOURS}, recorded.fixed)
     )
     context = await context_for(fake, docs, store)
-    context.holds = {SPOKE: {CORP_LEASE: "unreadable"}}
+    context.holds = {SPOKE: {CORP_DHCP: "unreadable"}}
     done = await execute(steps_of(context, docs), context, store)
     assert done.stop is None
-    assert store.load().previous[SPOKE].leaves[CORP_LEASE] == "8h"
+    assert store.load().previous[SPOKE].leaves[CORP_DHCP] == EIGHT_HOURS
 
 
 async def test_a_drifted_leaf_in_a_written_field_is_kept(tmp_path: Path) -> None:

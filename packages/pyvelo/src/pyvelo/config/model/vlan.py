@@ -1,10 +1,10 @@
 """The VLANs of a profile and how their Edges are addressed."""
 
 from datetime import timedelta
-from ipaddress import IPv4Interface
+from ipaddress import IPv4Address, IPv4Interface
 from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import AfterValidator, Field
 
 from pyvelo.config.model.common import (
     GLOBAL_SEGMENT,
@@ -12,9 +12,19 @@ from pyvelo.config.model.common import (
     SegmentName,
     UserModel,
     VlanId,
+    repeated,
 )
 
-__all__ = ["DhcpServer", "PerEdge", "Shared", "Vlan", "prefix_length"]
+__all__ = [
+    "Dhcp",
+    "DhcpOff",
+    "DhcpRelay",
+    "DhcpServer",
+    "PerEdge",
+    "Shared",
+    "Vlan",
+    "prefix_length",
+]
 
 
 class PerEdge(UserModel):
@@ -45,12 +55,41 @@ def prefix_length(addressing: PerEdge | Shared) -> int:
 class DhcpServer(UserModel):
     """The Edge serves DHCP on the VLAN."""
 
-    mode: Literal["server"] = "server"
+    mode: Literal["server"]
     """Always server."""
     lease: Duration = Field(
         default=timedelta(hours=24), json_schema_extra={"default": "24h"}
     )
     """How long a lease lasts, such as 24h, 90m or 3600 (seconds)."""
+
+
+def _servers_once(servers: tuple[IPv4Address, ...]) -> tuple[IPv4Address, ...]:
+    if listed := repeated(str(server) for server in servers):
+        raise ValueError(f"listed more than once: {', '.join(listed)}; list each once")
+    return servers
+
+
+class DhcpRelay(UserModel):
+    """The Edge relays the VLAN's DHCP requests to other servers."""
+
+    mode: Literal["relay"]
+    """Always relay."""
+    servers: Annotated[
+        tuple[IPv4Address, ...], Field(min_length=1), AfterValidator(_servers_once)
+    ]
+    """The DHCP servers requests are relayed to, one or more, each once."""
+    source_from_secondary: bool = False
+    """Whether relayed requests come from the VLAN's secondary address."""
+
+
+class DhcpOff(UserModel):
+    """The Edge gives out no addresses on the VLAN."""
+
+    mode: Literal["off"]
+    """Always off."""
+
+
+Dhcp = DhcpServer | DhcpRelay | DhcpOff
 
 
 class Vlan(UserModel):
@@ -62,8 +101,8 @@ class Vlan(UserModel):
     """The segment the VLAN belongs to, by name."""
     addressing: Annotated[PerEdge | Shared, Field(discriminator="mode")]
     """Where the Edge's address comes from: per_edge or shared."""
-    dhcp: DhcpServer = DhcpServer()
-    """DHCP on the VLAN."""
+    dhcp: Annotated[Dhcp, Field(discriminator="mode")] = DhcpServer(mode="server")
+    """DHCP on the VLAN: server, relay or off."""
     ping_response: bool = True
     """Whether the Edge answers pings on its VLAN address."""
     dns_proxy: bool = True

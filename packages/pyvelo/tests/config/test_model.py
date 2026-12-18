@@ -27,7 +27,7 @@ from pyvelo.config.model.policy import (
     Steering,
 )
 from pyvelo.config.model.target import Retire
-from pyvelo.config.model.vlan import PerEdge
+from pyvelo.config.model.vlan import DhcpServer, PerEdge
 from pyvelo.config.ownership import Kind
 from pyvelo.config.problems import Problem
 from schedule_helpers import HUB_AND_SPOKES
@@ -77,14 +77,19 @@ def test_hub_and_spokes_file_validates(name: str) -> None:
 
 def test_spoke_profile_reads_as_written() -> None:
     profile = Profile.model_validate(load("profiles/ut1-spoke.yaml"))
-    assert profile.vlans["guest"].dhcp.lease == timedelta(hours=4)
+    assert profile.vlans["guest"].dhcp == DhcpServer(
+        mode="server", lease=timedelta(hours=4)
+    )
     trunk = profile.models["edge6X0"].interfaces["GE2"]
     assert trunk.model_dump(mode="json") == {
         "mode": "trunk",
         "vlans": ["corp", "guest", "voice"],
         "untagged": "drop",
     }
-    assert flatten(profile).leaves[("vlans", "corp", "dhcp", "lease")] == "24h"
+    assert flatten(profile).leaves[("vlans", "corp", "dhcp")] == {
+        "mode": "server",
+        "lease": "24h",
+    }
 
 
 def test_json_schemas_cover_each_kind_with_field_docs() -> None:

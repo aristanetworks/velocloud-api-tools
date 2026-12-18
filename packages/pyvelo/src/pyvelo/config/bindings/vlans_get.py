@@ -14,7 +14,7 @@ from pyvelo.config.bindings.helpers import (
     segment_ids,
     typed,
 )
-from pyvelo.config.bindings.vlan_dhcp_get import DhcpWire, dhcp_server, pool_problem
+from pyvelo.config.bindings.vlan_dhcp_get import DhcpWire, pool_problem, read_dhcp
 from pyvelo.config.flatten import render_value
 from pyvelo.config.identity import ConfiguredWire
 from pyvelo.config.model.vlan import PerEdge, Shared, Vlan, prefix_length
@@ -144,7 +144,7 @@ def read_vlan(raw: dict[str, Json], segments: dict[int, str]) -> Read[tuple[str,
     addressing = _fitted(label, raw, row)
     if isinstance(addressing, Unrepresentable):
         return addressing
-    dhcp = dhcp_server(label, row["dhcp"])
+    dhcp = read_dhcp(label, row["dhcp"])
     if isinstance(dhcp, Unrepresentable):
         return dhcp
     vlan = built(

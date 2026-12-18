@@ -78,12 +78,14 @@ def _render_duration(value: timedelta) -> str:
     return f"{seconds // size}{unit}"
 
 
+def repeated[T: (str, int)](values: Iterable[T]) -> list[T]:
+    """The values *values* holds more than once, sorted, each once."""
+    return sorted(value for value, count in Counter(values).items() if count > 1)
+
+
 def _sorted_unique[T: (str, IPv4Network)](members: tuple[T, ...]) -> tuple[T, ...]:
-    repeated = sorted(str(m) for m, n in Counter(members).items() if n > 1)
-    if repeated:
-        raise ValueError(
-            f"listed more than once: {', '.join(repeated)}; list each once"
-        )
+    if listed := repeated(str(member) for member in members):
+        raise ValueError(f"listed more than once: {', '.join(listed)}; list each once")
     return tuple(sorted(members))
 
 
@@ -183,10 +185,9 @@ def port_problems(
 
 def repeated_names(path: FieldPath, names: Iterable[str]) -> list[FieldProblem]:
     """A problem for each name listed more than once at *path*."""
-    repeated = sorted(n for n, count in Counter(names).items() if count > 1)
     return [
         (path, f"name {n!r} is used more than once; give each its own")
-        for n in repeated
+        for n in repeated(names)
     ]
 
 

@@ -23,7 +23,10 @@ VLAN_KEYS: Final = frozenset(
         "advertise",
         "pingResponse",
         "dnsProxy",
+        "dhcp.enabled",
+        "dhcp.dhcpRelay",
         "dhcp.leaseTimeSeconds",
+        "dhcp.options",
     }
 )
 PORT_KEYS: Final = frozenset(

@@ -11,6 +11,7 @@ from pyvelo.config.bindings.put_helpers import (
     with_module,
 )
 from pyvelo.config.bindings.vlan_dhcp_get import dhcp_pool
+from pyvelo.config.bindings.vlan_dhcp_put import dhcp_table
 from pyvelo.config.bindings.vlans_get import read_vlan, vlan_id_of
 from pyvelo.config.model.vlan import PerEdge, Vlan, prefix_length
 from pyvelo.config.snapshot import ProfileWire
@@ -37,8 +38,7 @@ def _patch(wire: ProfileWire, row: dict[str, Json], named: _Named) -> None:
         "dnsProxy": vlan.dns_proxy,
         "advertise": vlan.advertise,
     }
-    dhcp = as_object(row.get("dhcp"))
-    row["dhcp"] = dhcp | {"leaseTimeSeconds": int(vlan.dhcp.lease.total_seconds())}
+    row["dhcp"] = dhcp_table(as_object(row.get("dhcp")), vlan.dhcp)
     if isinstance(vlan.addressing, PerEdge):
         kept = row.get("cidrPrefix") in (None, length)
         row |= {

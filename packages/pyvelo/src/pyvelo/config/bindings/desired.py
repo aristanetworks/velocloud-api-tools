@@ -1,11 +1,11 @@
 """What a put needs beyond the wire: IDs by name, and the write's version stamp."""
 
-from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Self
 
 from pyvelo.config.bindings.base import Names
+from pyvelo.config.model.common import repeated
 from pyvelo.config.snapshot import Snapshot, vco_id, vco_name
 from pyvelo.core.json import Json
 
@@ -23,8 +23,8 @@ class EdgeIds:
 
 
 def _unique(by_id: Mapping[int, str]) -> dict[str, int]:
-    counts = Counter(by_id.values())
-    return {name: id_ for id_, name in by_id.items() if counts[name] == 1}
+    shared = set(repeated(by_id.values()))
+    return {name: id_ for id_, name in by_id.items() if name not in shared}
 
 
 def _named[V](kind: str, found: Mapping[str, V], name: str) -> V:

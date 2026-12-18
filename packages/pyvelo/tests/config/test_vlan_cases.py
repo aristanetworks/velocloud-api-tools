@@ -1,42 +1,83 @@
-from collections.abc import Mapping
-from ipaddress import IPv4Interface
+from collections.abc import Mapping, Sequence
+from datetime import timedelta
+from ipaddress import IPv4Address, IPv4Interface
 from typing import Final, NamedTuple
 
 import pytest
-from lab_stages import VLAN_UI, profile_at, readable
+from lab_stages import VLAN_UI, edited, profile_at, readable
 from put_context import desired_at
 from pyvelo.config.bindings.base import Unrepresentable
-from pyvelo.config.bindings.helpers import segment_ids
+from pyvelo.config.bindings.helpers import rows_at, segment_ids
+from pyvelo.config.bindings.vlan_dhcp_get import NO_RELAY
 from pyvelo.config.bindings.vlans_get import VLANS, networks, read_vlan
 from pyvelo.config.bindings.vlans_put import put_vlans
-from pyvelo.config.model.vlan import Shared, Vlan
-from pyvelo.core.json import ABSENT, Absent, Json, Value
+from pyvelo.config.model.vlan import (
+    Dhcp,
+    DhcpOff,
+    DhcpRelay,
+    DhcpServer,
+    Shared,
+    Vlan,
+)
+from pyvelo.core.json import ABSENT, Absent, Json, Value, is_dict
 
 STAGE: Final = "00-setup"
 PROFILE: Final = "chk-vlan-p"
 NAME: Final = "Corporate"
-ROWS: Final = ("ping response", "DNS proxy", "advertise")
+ROWS: Final = (
+    "ping response",
+    "DNS proxy",
+    "advertise",
+    "DHCP server",
+    "DHCP relay",
+    "DHCP off",
+)
 WIRE: Final = profile_at(STAGE, PROFILE, VLAN_UI)
 BASE: Final = readable(VLANS.get(*WIRE))[NAME]
 SHARED: Final = Vlan(
     vlan_id=30, addressing=Shared(mode="shared", address=IPv4Interface("10.9.30.1/24"))
 )
 
+RELAY: Final = DhcpRelay(mode="relay", servers=(IPv4Address("10.0.0.67"),))
+OFF: Final = DhcpOff(mode="off")
+
 
 class ReadCase(NamedTuple):
     row: str
     wire: Mapping[str, Value]
-    reads: Mapping[str, bool] | str
+    reads: Mapping[str, bool | Dhcp] | str
 
 
 class WriteCase(NamedTuple):
     row: str
     vlans: Mapping[str, Vlan]
     writes: Mapping[str, Mapping[str, Json]]
+    stored: Mapping[str, Value] = {}
 
 
 def _off(field: str) -> dict[str, Vlan]:
     return {NAME: BASE.model_copy(update={field: False})}
+
+
+def _dhcp(
+    relay: Mapping[str, Json] | Absent = NO_RELAY,
+    *,
+    enabled: bool = True,
+    lease: Json = 86400,
+    options: Sequence[Json] = (),
+) -> dict[str, Json]:
+    table: dict[str, Json] = {
+        "enabled": enabled,
+        "leaseTimeSeconds": lease,
+        "options": list(options),
+    }
+    if not isinstance(relay, Absent):
+        table["dhcpRelay"] = dict(relay)
+    return {"dhcp": table}
+
+
+def _with_dhcp(dhcp: Dhcp) -> dict[str, Vlan]:
+    return {NAME: BASE.model_copy(update={"dhcp": dhcp})}
 
 
 READS: Final = (
@@ -47,17 +88,97 @@ READS: Final = (
     ReadCase(
         "ping response",
         {"pingResponse": "yes"},
-        "pingResponse: Input should be a valid boolean",
+        ": pingResponse: Input should be a valid boolean",
     ),
     ReadCase("DNS proxy", {"dnsProxy": True}, {"dns_proxy": True}),
     ReadCase("DNS proxy", {"dnsProxy": False}, {"dns_proxy": False}),
-    ReadCase("DNS proxy", {"dnsProxy": ABSENT}, "dnsProxy: Field required"),
-    ReadCase("DNS proxy", {"dnsProxy": 1}, "dnsProxy: Input should be a valid boolean"),
+    ReadCase("DNS proxy", {"dnsProxy": ABSENT}, ": dnsProxy: Field required"),
+    ReadCase(
+        "DNS proxy", {"dnsProxy": 1}, ": dnsProxy: Input should be a valid boolean"
+    ),
     ReadCase("advertise", {"advertise": True}, {"advertise": True}),
     ReadCase("advertise", {"advertise": False}, {"advertise": False}),
-    ReadCase("advertise", {"advertise": ABSENT}, "advertise: Field required"),
+    ReadCase("advertise", {"advertise": ABSENT}, ": advertise: Field required"),
     ReadCase(
-        "advertise", {"advertise": None}, "advertise: Input should be a valid boolean"
+        "advertise", {"advertise": None}, ": advertise: Input should be a valid boolean"
+    ),
+    ReadCase("DHCP server", _dhcp(), {"dhcp": DhcpServer(mode="server")}),
+    ReadCase(
+        "DHCP server", _dhcp({"servers": []}), {"dhcp": DhcpServer(mode="server")}
+    ),
+    ReadCase("DHCP server", _dhcp(ABSENT), {"dhcp": DhcpServer(mode="server")}),
+    ReadCase(
+        "DHCP server",
+        _dhcp(lease=3600),
+        {"dhcp": DhcpServer(mode="server", lease=timedelta(hours=1))},
+    ),
+    ReadCase(
+        "DHCP server",
+        _dhcp({"enabled": False, "servers": ["10.0.0.67"]}),
+        ": dhcp.dhcpRelay.enabled is false but dhcp.dhcpRelay.servers is 10.0.0.67",
+    ),
+    ReadCase(
+        "DHCP server",
+        _dhcp({**NO_RELAY, "sourceFromSecondaryIp": True}),
+        ": dhcp.dhcpRelay: sourceFromSecondaryIp is true, not false",
+    ),
+    ReadCase("DHCP server", _dhcp(lease=0), ": dhcp.leaseTimeSeconds is 0"),
+    ReadCase(
+        "DHCP relay",
+        _dhcp({"servers": ["10.0.0.67"], "sourceFromSecondaryIp": False}),
+        {"dhcp": RELAY},
+    ),
+    ReadCase(
+        "DHCP relay",
+        _dhcp({"servers": ["10.0.0.67", "10.0.0.68"], "sourceFromSecondaryIp": True}),
+        {
+            "dhcp": DhcpRelay(
+                mode="relay",
+                servers=(IPv4Address("10.0.0.67"), IPv4Address("10.0.0.68")),
+                source_from_secondary=True,
+            )
+        },
+    ),
+    ReadCase(
+        "DHCP relay",
+        _dhcp({"enabled": True, "servers": ["10.0.0.67"]}),
+        {"dhcp": RELAY},
+    ),
+    ReadCase(
+        "DHCP relay",
+        _dhcp({"servers": ["10.0.0.67"]}, lease=None, options=[{"option": 6}]),
+        {"dhcp": RELAY},
+    ),
+    ReadCase(
+        "DHCP relay",
+        _dhcp({**NO_RELAY, "enabled": True}),
+        ": dhcp.dhcpRelay: enabled is true, not false",
+    ),
+    ReadCase(
+        "DHCP relay",
+        _dhcp({"servers": ["relay.example.net"]}),
+        ": dhcp.dhcpRelay.servers: Expected 4 octets in 'relay.example.net'",
+    ),
+    ReadCase(
+        "DHCP relay",
+        _dhcp({"servers": ["10.0.0.67", "10.0.0.67"]}),
+        ": servers: listed more than once: 10.0.0.67; list each once",
+    ),
+    ReadCase(
+        "DHCP relay",
+        _dhcp({"servers": "10.0.0.67"}),
+        ": dhcp.dhcpRelay.servers: Input should be a valid list",
+    ),
+    ReadCase("DHCP off", _dhcp(enabled=False), {"dhcp": OFF}),
+    ReadCase(
+        "DHCP off",
+        _dhcp(enabled=False, lease=None, options=[{"option": 6}]),
+        {"dhcp": OFF},
+    ),
+    ReadCase(
+        "DHCP off",
+        _dhcp({"servers": ["10.0.0.67"]}, enabled=False),
+        ": DHCP is off but dhcp.dhcpRelay.servers is 10.0.0.67",
     ),
 )
 WRITES: Final = (
@@ -74,17 +195,52 @@ WRITES: Final = (
         {NAME: BASE, "sh": SHARED.model_copy(update={"advertise": False})},
         {"sh": {"advertise": False}},
     ),
+    WriteCase(
+        "DHCP server",
+        _with_dhcp(DhcpServer(mode="server", lease=timedelta(hours=1))),
+        {NAME: _dhcp(lease=3600)},
+    ),
+    WriteCase(
+        "DHCP server",
+        _with_dhcp(DhcpServer(mode="server")),
+        {NAME: _dhcp()},
+        stored=_dhcp({"servers": ["10.0.0.67"]}, options=[{"option": 6}]),
+    ),
+    WriteCase(
+        "DHCP relay",
+        _with_dhcp(RELAY.model_copy(update={"source_from_secondary": True})),
+        {NAME: _dhcp({"servers": ["10.0.0.67"], "sourceFromSecondaryIp": True})},
+    ),
+    WriteCase(
+        "DHCP relay",
+        _with_dhcp(RELAY),
+        {
+            NAME: _dhcp(
+                {"servers": ["10.0.0.67"], "sourceFromSecondaryIp": False},
+                lease=3600,
+                options=[{"option": 6}],
+            )
+        },
+        stored=_dhcp(lease=3600, options=[{"option": 6}]),
+    ),
+    WriteCase("DHCP off", _with_dhcp(OFF), {NAME: _dhcp(enabled=False)}),
+    WriteCase(
+        "DHCP off",
+        _with_dhcp(OFF),
+        {NAME: _dhcp(enabled=False, lease=3600, options=[{"option": 6}])},
+        stored=_dhcp({"servers": ["10.0.0.67"]}, lease=3600, options=[{"option": 6}]),
+    ),
 )
 
 
 def _row(fragment: Mapping[str, Value]) -> dict[str, Json]:
     (row,) = networks(WIRE[0])
-    for key, value in fragment.items():
-        if isinstance(value, Absent):
-            row = {k: v for k, v in row.items() if k != key}
-        else:
-            row = row | {key: value}
-    return row
+    return _changed(row, fragment)
+
+
+def _changed(row: dict[str, Json], fragment: Mapping[str, Value]) -> dict[str, Json]:
+    kept = {k: v for k, v in row.items() if k not in fragment}
+    return kept | {k: v for k, v in fragment.items() if not isinstance(v, Absent)}
 
 
 def test_every_case_table_row_has_a_read_and_a_write_case() -> None:
@@ -96,17 +252,39 @@ def test_every_case_table_row_has_a_read_and_a_write_case() -> None:
 def test_vlan_row_reads(case: ReadCase) -> None:
     found = read_vlan(_row(case.wire), segment_ids(WIRE[0]))
     if isinstance(case.reads, str):
-        assert found == Unrepresentable(f"vlan {NAME!r}: {case.reads}")
+        assert found == Unrepresentable(f"vlan {NAME!r}{case.reads}")
     else:
         assert found == (NAME, BASE.model_copy(update=case.reads))
 
 
 @pytest.mark.parametrize("case", WRITES, ids=lambda c: f"{c.row}-{c.writes}")
 def test_vlan_writes(case: WriteCase) -> None:
-    written = put_vlans(WIRE[0], case.vlans, desired_at(STAGE, VLAN_UI))
+    def store(modules: Mapping[str, dict[str, Json]]) -> None:
+        (row,) = rows_at(modules["deviceSettings"], "data", "lan", "networks")
+        stored = _changed(row, case.stored)
+        row.clear()
+        row.update(stored)
+
+    written = put_vlans(edited(WIRE[0], store), case.vlans, desired_at(STAGE, VLAN_UI))
     rows = {row["name"]: row for row in networks(written)}
     found = {
         name: {k: rows[name][k] for k in keys} for name, keys in case.writes.items()
     }
     assert found == case.writes
     assert readable(VLANS.get(written, WIRE[1])) == case.vlans
+
+
+def test_server_after_relay_writes_the_relay_block_the_ui_stores() -> None:
+    before, _ = profile_at("05-relay-secondary", PROFILE, VLAN_UI)
+    after, _ = profile_at("06-options", PROFILE, VLAN_UI)
+    written = put_vlans(
+        before,
+        _with_dhcp(DhcpServer(mode="server")),
+        desired_at("05-relay-secondary", VLAN_UI),
+    )
+    expected, found = networks(after)[0]["dhcp"], networks(written)[0]["dhcp"]
+    assert is_dict(expected)
+    assert is_dict(found)
+    assert {k: found[k] for k in ("enabled", "dhcpRelay")} == {
+        k: expected[k] for k in ("enabled", "dhcpRelay")
+    }

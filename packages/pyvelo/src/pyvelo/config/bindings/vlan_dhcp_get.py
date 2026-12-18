@@ -1,18 +1,20 @@
-"""The DHCP of a VLAN row: the pool every VLAN takes and the server settings."""
+"""The DHCP of a VLAN row: the pool every VLAN takes and its server, relay or off."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import timedelta
-from ipaddress import IPv4Network
-from typing import Final, TypedDict
+from ipaddress import IPv4Address, IPv4Network
+from typing import Final, NotRequired, TypedDict
 
 from pyvelo.config.bindings.base import Read, Unrepresentable
 from pyvelo.config.bindings.helpers import built, expect
-from pyvelo.config.model.vlan import DhcpServer
-from pyvelo.core.json import Json
+from pyvelo.config.flatten import render_value
+from pyvelo.config.model.vlan import Dhcp, DhcpOff, DhcpRelay, DhcpServer
+from pyvelo.core.json import ABSENT, Json
 
-IPV4_BITS: Final = 32
-TYPICAL_DHCP: Final[dict[str, Json]] = {"enabled": True, "options": []}
-TYPICAL_RELAY: Final[dict[str, Json]] = {
+_IPV4_BITS: Final = 32
+NO_OPTIONS: Final[Mapping[str, Json]] = {"options": []}
+NO_RELAY: Final[Mapping[str, Json]] = {
     "enabled": False,
     "servers": [],
     "sourceFromSecondaryIp": False,
@@ -31,9 +33,9 @@ class DhcpPool:
 
 def dhcp_pool(prefix_length: int) -> DhcpPool:
     """The DHCP pool every VLAN of *prefix_length* takes."""
-    if not 0 < prefix_length < IPV4_BITS - 1:
+    if not 0 < prefix_length < _IPV4_BITS - 1:
         raise ValueError(f"a /{prefix_length} has no DHCP host range")
-    hosts = 2 ** (IPV4_BITS - prefix_length) - 2
+    hosts = 2 ** (_IPV4_BITS - prefix_length) - 2
     base = 1 + min(12, hosts // 2)
     netmask = str(IPv4Network((0, prefix_length)).netmask)
     return DhcpPool(netmask, base, hosts - base + 1, 10)
@@ -56,22 +58,65 @@ def pool_problem(
     return expect(label, row, {"staticReserved": pool.static_reserved})
 
 
+class _RelayWire(TypedDict):
+    """The `dhcp.dhcpRelay` table of a VLAN row."""
+
+    enabled: NotRequired[bool]
+    servers: list[str]
+    sourceFromSecondaryIp: NotRequired[bool]
+
+
 class DhcpWire(TypedDict):
     """The `dhcp` table of a VLAN row."""
 
     enabled: bool
-    leaseTimeSeconds: Json
-    options: list[Json]
-    dhcpRelay: dict[str, Json]
+    leaseTimeSeconds: NotRequired[Json]
+    options: NotRequired[Json]
+    dhcpRelay: NotRequired[_RelayWire]
 
 
-def dhcp_server(label: str, dhcp: DhcpWire) -> Read[DhcpServer]:
-    """The DHCP server a VLAN row's `dhcp` table states, or why not."""
-    if problem := expect(f"{label} dhcp", dhcp, TYPICAL_DHCP):
+def _server(label: str, dhcp: DhcpWire) -> Read[DhcpServer]:
+    if problem := expect(f"{label} dhcp", dhcp, NO_OPTIONS):
         return problem
-    if problem := expect(f"{label} dhcp.dhcpRelay", dhcp["dhcpRelay"], TYPICAL_RELAY):
+    lease = dhcp.get("leaseTimeSeconds", ABSENT)
+    if type(lease) is not int or lease <= 0:
+        return Unrepresentable(
+            f"{label}: dhcp.leaseTimeSeconds is {render_value(lease)}"
+        )
+    return built(
+        label, lambda: DhcpServer(mode="server", lease=timedelta(seconds=lease))
+    )
+
+
+def _relay(label: str, dhcp: DhcpWire, relay: _RelayWire) -> Read[DhcpRelay]:
+    if not dhcp["enabled"] or relay.get("enabled") is False:
+        why = (
+            "DHCP is off" if not dhcp["enabled"] else "dhcp.dhcpRelay.enabled is false"
+        )
+        shown = ", ".join(relay["servers"])
+        return Unrepresentable(f"{label}: {why} but dhcp.dhcpRelay.servers is {shown}")
+    try:
+        servers = tuple(IPv4Address(server) for server in relay["servers"])
+    except ValueError as error:
+        return Unrepresentable(f"{label}: dhcp.dhcpRelay.servers: {error}")
+    secondary = relay.get("sourceFromSecondaryIp", False)
+    return built(
+        label,
+        lambda: DhcpRelay(
+            mode="relay", servers=servers, source_from_secondary=secondary
+        ),
+    )
+
+
+def read_dhcp(label: str, dhcp: DhcpWire) -> Read[Dhcp]:
+    """The DHCP a VLAN row's `dhcp` table states, or why not.
+
+    Under relay or off the VCO keeps the lease and options the UI hides; they
+    are not read.
+    """
+    relay = dhcp.get("dhcpRelay", _RelayWire(servers=[]))
+    if relay["servers"]:
+        return _relay(label, dhcp, relay)
+    if problem := expect(f"{label}: dhcp.dhcpRelay", relay, {}, NO_RELAY):
         return problem
-    lease = dhcp["leaseTimeSeconds"]
-    if not isinstance(lease, int) or isinstance(lease, bool) or lease <= 0:
-        return Unrepresentable(f"{label}: dhcp.leaseTimeSeconds is {lease!r}")
-    return built(label, lambda: DhcpServer(lease=timedelta(seconds=lease)))
+    return _server(label, dhcp) if dhcp["enabled"] else DhcpOff(mode="off")

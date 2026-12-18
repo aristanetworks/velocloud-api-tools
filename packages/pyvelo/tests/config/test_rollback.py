@@ -31,7 +31,7 @@ from schedule_helpers import HUB_1, SPOKE, SPOKE_2
 
 ADDRESS: Final = ("vlans", "corp", "address")
 SEGMENT: Final = "Global Segment"
-LEASE: Final = ("vlans", "guest", "dhcp", "lease")
+GUEST_DHCP: Final = ("vlans", "guest", "dhcp")
 LEASE_8: Final = with_profile(DOCS, with_guest_lease(DOCS.profiles[SPOKE.name], 8))
 
 
@@ -62,7 +62,7 @@ async def test_rolling_back_a_conflict_applies_the_files_value(tmp_path: Path) -
     shorten_guest_lease(fake, made)
     assert not (await run(fake, LEASE_8, state)).ok
     sent = len(writes(fake))
-    report = await rolled(fake, LEASE_8, state, Named(SPOKE, LEASE))
+    report = await rolled(fake, LEASE_8, state, Named(SPOKE, GUEST_DHCP))
     assert report.ok
     assert writes(fake)[sent:] == [UPDATE]
     (guest,) = (
