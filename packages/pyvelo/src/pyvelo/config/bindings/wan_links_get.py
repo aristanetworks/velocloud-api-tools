@@ -1,7 +1,7 @@
 """Reads of an edge's user-defined WAN links from its WAN module."""
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Final, Literal, NotRequired, TypedDict
 
 from pydantic import TypeAdapter
@@ -243,8 +243,31 @@ def _wan_ports(wire: EdgeWire, names: Names) -> Read[frozenset[str]]:
     )
 
 
+def discovered_ports(rows: Iterable[Mapping[str, Json]]) -> frozenset[str]:
+    """The ports of a WAN module's discovered link rows."""
+    return frozenset(
+        port
+        for row in rows
+        if row.get("discovery") == "AUTO_DISCOVERED"
+        for port in as_list(row.get("interfaces"))
+        if isinstance(port, str)
+    )
+
+
+def on_discovered_port(
+    name: str, link: WanLink, discovered: frozenset[str]
+) -> str | None:
+    """Why link *name* cannot share a port with a discovered link, or None."""
+    if shared := sorted(set(link.interfaces) & discovered):
+        return (
+            f"WAN link {name!r}: {', '.join(shared)} also carries a discovered"
+            " link; a port carries one kind of link only"
+        )
+    return None
+
+
 def _checked(
-    links: dict[str, WanLink], wan: frozenset[str], discovered: set[str]
+    links: dict[str, WanLink], wan: frozenset[str], discovered: frozenset[str]
 ) -> Read[dict[str, WanLink]]:
     for name, link in links.items():
         if outside := sorted(set(link.interfaces) - wan):
@@ -252,11 +275,8 @@ def _checked(
                 f"WAN link {name!r}: {', '.join(outside)} is not a routed wan port"
                 " on the profile"
             )
-        if shared := sorted(set(link.interfaces) & discovered):
-            return Unrepresentable(
-                f"WAN link {name!r}: {', '.join(shared)} also carries a discovered"
-                " link; a port carries one kind of link only"
-            )
+        if message := on_discovered_port(name, link, discovered):
+            return Unrepresentable(message)
     if problems := wan_link_problems(("wan_links",), links):
         return Unrepresentable(
             "; ".join(f"{render_path(path)}: {message}" for path, message in problems)
@@ -273,13 +293,6 @@ def _wan_links(wire: EdgeWire, names: Names) -> Read[dict[str, WanLink] | None]:
     users = [
         row for row, kind in zip(rows, kinds, strict=True) if kind == "USER_DEFINED"
     ]
-    discovered = {
-        port
-        for row, kind in zip(rows, kinds, strict=True)
-        if kind == "AUTO_DISCOVERED"
-        for port in as_list(row.get("interfaces"))
-        if isinstance(port, str)
-    }
     if not users:
         return None
     wan = _wan_ports(wire, names)
@@ -292,7 +305,7 @@ def _wan_links(wire: EdgeWire, names: Names) -> Read[dict[str, WanLink] | None]:
     )
     if isinstance(links, Unrepresentable):
         return links
-    return _checked(links, wan, discovered)
+    return _checked(links, wan, discovered_ports(rows))
 
 
 WAN_LINKS: Final = Binding[EdgeWire, dict[str, WanLink] | None](

@@ -320,6 +320,13 @@ def test_a_user_link_the_value_leaves_out_is_deleted_and_discovered_rows_kept() 
     assert links(written) == [data["links"][0], DISCOVERED]
 
 
+def test_a_link_on_a_port_with_a_discovered_link_is_refused() -> None:
+    data = with_rows("chk-wan-e.01-add-link", DISCOVERED)
+    link = reading(data)["chk-wan-l1"].model_copy(update={"interfaces": ("GE5",)})
+    with pytest.raises(PutError, match="'chk-wan-l1': GE5 also carries a discovered"):
+        put(data, {"chk-wan-l1": link})
+
+
 def test_writing_no_links_keeps_a_module_that_has_none() -> None:
     for data in ({}, capture("chk-31-e.07-delete-user-link")):
         wire, written = put(data, None)

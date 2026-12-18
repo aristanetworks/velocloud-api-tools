@@ -20,6 +20,8 @@ from pyvelo.config.bindings.put_helpers import put_keyed, stamped, with_module
 from pyvelo.config.bindings.wan_links_get import (
     BANDWIDTH_FIELDS,
     SLA_FIELDS,
+    discovered_ports,
+    on_discovered_port,
     read_link,
 )
 from pyvelo.config.model.wan_link import (
@@ -249,6 +251,10 @@ def put_wan_links(
         if not is_dict(data):
             raise PutError("the WAN module holds no data object")
         rows = rows_at(data, "links")
+        discovered = discovered_ports(rows)
+        for name, link in (value or {}).items():
+            if message := on_discovered_port(name, link, discovered):
+                raise PutError(message)
         written = put_keyed(
             rows,
             _by_row(rows, value or {}),
