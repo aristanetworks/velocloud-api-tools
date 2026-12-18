@@ -176,7 +176,10 @@ Profile ut1-hub
   segments["Global Segment"].firewall.AllowAny = {"action":"allow","match":{"destination":null},"name":"AllowAny"}
   version = 1
   vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.Corporate.advertise = true
   vlans.Corporate.dhcp.lease = "24h"
   vlans.Corporate.dhcp.mode = "server"
+  vlans.Corporate.dns_proxy = true
+  vlans.Corporate.ping_response = true
   vlans.Corporate.segment = "Global Segment"
   vlans.Corporate.vlan_id = 1

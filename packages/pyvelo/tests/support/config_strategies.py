@@ -332,6 +332,9 @@ def vlans(
             if shared
             else PerEdge(mode="per_edge", prefix_length=draw(VLAN_LENGTHS)),
             dhcp=DhcpServer(lease=timedelta(seconds=draw(LEASE_SECONDS))),
+            ping_response=draw(BOOLEANS),
+            dns_proxy=draw(BOOLEANS),
+            advertise=draw(BOOLEANS),
         )
     return found
 

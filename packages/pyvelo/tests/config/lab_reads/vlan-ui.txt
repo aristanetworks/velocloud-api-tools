@@ -1,26 +1,43 @@
 ## 00-setup
 Profile chk-vlan-p
   vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.Corporate.advertise = true
   vlans.Corporate.dhcp.lease = "24h"
   vlans.Corporate.dhcp.mode = "server"
+  vlans.Corporate.dns_proxy = true
+  vlans.Corporate.ping_response = true
   vlans.Corporate.segment = "Global Segment"
   vlans.Corporate.vlan_id = 1
 Edge chk-vlan-e
 Edge chk-vlan-f
 ## 01-ping-off
 Profile chk-vlan-p
-  ? vlans: vlan 'Corporate': pingResponse is false, not true
+  vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.Corporate.advertise = true
+  vlans.Corporate.dhcp.lease = "24h"
+  vlans.Corporate.dhcp.mode = "server"
+  vlans.Corporate.dns_proxy = true
+  vlans.Corporate.ping_response = false
+  vlans.Corporate.segment = "Global Segment"
+  vlans.Corporate.vlan_id = 1
 Edge chk-vlan-e
-  ? vlans: the profile's VLANs cannot be read
+  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 Edge chk-vlan-f
-  ? vlans: the profile's VLANs cannot be read
+  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 ## 02-dns-proxy-off
 Profile chk-vlan-p
-  ? vlans: vlan 'Corporate': dnsProxy is false, not true
+  vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.Corporate.advertise = true
+  vlans.Corporate.dhcp.lease = "24h"
+  vlans.Corporate.dhcp.mode = "server"
+  vlans.Corporate.dns_proxy = false
+  vlans.Corporate.ping_response = true
+  vlans.Corporate.segment = "Global Segment"
+  vlans.Corporate.vlan_id = 1
 Edge chk-vlan-e
-  ? vlans: the profile's VLANs cannot be read
+  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 Edge chk-vlan-f
-  ? vlans: the profile's VLANs cannot be read
+  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 ## 03-dhcp-off
 Profile chk-vlan-p
   ? vlans: vlan 'Corporate' dhcp: enabled is false, not true

@@ -29,6 +29,7 @@ STAGE_10_VLANS: Final = {
         vlan_id=30,
         addressing=Shared(mode="shared", address=IPv4Interface("172.16.30.1/24")),
         dhcp=DAY,
+        advertise=False,
     ),
 }
 
@@ -176,9 +177,6 @@ def test_vlan_tables_are_the_stage_10_rows() -> None:
     found = rows_of("10-vlans", "ut1-spoke", "lan", "networks")
     assert_tables_from(found, vlans_get.TYPICAL, vlans_get.IF_PRESENT)
     assert_tables_from([r["dhcp"] for r in found], vlan_dhcp_get.TYPICAL_DHCP)
-    per_edge = [r for r in found if r["name"] in ("corp", "guest")]
-    assert_tables_from(per_edge, vlans_get.TYPICAL_PER_EDGE)
-    assert_tables_from([row(found, "voice")], vlans_get.TYPICAL_SHARED)
 
 
 def test_stage_12_ge2_is_a_trunk() -> None:

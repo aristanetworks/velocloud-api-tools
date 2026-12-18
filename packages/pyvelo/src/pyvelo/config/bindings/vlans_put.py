@@ -33,6 +33,9 @@ def _patch(wire: ProfileWire, row: dict[str, Json], named: _Named) -> None:
         "baseDhcpAddr": pool.base,
         "numDhcpAddr": pool.count,
         "staticReserved": pool.static_reserved,
+        "pingResponse": vlan.ping_response,
+        "dnsProxy": vlan.dns_proxy,
+        "advertise": vlan.advertise,
     }
     dhcp = as_object(row.get("dhcp"))
     row["dhcp"] = dhcp | {"leaseTimeSeconds": int(vlan.dhcp.lease.total_seconds())}
@@ -42,14 +45,12 @@ def _patch(wire: ProfileWire, row: dict[str, Json], named: _Named) -> None:
             "bindEdgeAddress": False,
             "cidrIp": None,
             "cidrPrefix": row.get("cidrPrefix") if kept else None,
-            "advertise": True,
         }
     else:
         row |= {
             "bindEdgeAddress": True,
             "cidrIp": str(vlan.addressing.address.ip),
             "cidrPrefix": length,
-            "advertise": False,
         }
 
 

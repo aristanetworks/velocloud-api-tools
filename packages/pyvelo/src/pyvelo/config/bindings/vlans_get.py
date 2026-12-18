@@ -1,7 +1,7 @@
 """Reads of a profile's VLANs from its device settings' LAN networks."""
 
 from ipaddress import IPv4Address, IPv4Network
-from typing import Final, TypedDict
+from typing import Final, NotRequired, TypedDict
 
 from pyvelo.config.bindings.base import Binding, Names, Read, Unrepresentable
 from pyvelo.config.bindings.helpers import (
@@ -25,8 +25,6 @@ TYPICAL: Final[dict[str, Json]] = {
     "cost": 10,
     "disableV4": False,
     "disableV6": True,
-    "dnsProxy": True,
-    "pingResponse": True,
     "vnfInsertion": None,
     "radiusAuthentication": {"aclCheck": False, "enabled": False, "macBypass": []},
     "multicast": {
@@ -47,8 +45,6 @@ IF_PRESENT: Final[dict[str, Json]] = {
     "interfaceAddress": None,
     "tagLogicalId": None,
 }
-TYPICAL_PER_EDGE: Final[dict[str, Json]] = {"advertise": True}
-TYPICAL_SHARED: Final[dict[str, Json]] = {"advertise": False}
 
 
 class _Network(TypedDict):
@@ -60,6 +56,9 @@ class _Network(TypedDict):
     cidrPrefix: int | str | None
     netmask: str | None
     dhcp: DhcpWire
+    pingResponse: NotRequired[bool | None]
+    dnsProxy: bool
+    advertise: bool
 
 
 def networks(wire: ConfiguredWire) -> list[dict[str, Json]]:
@@ -90,8 +89,6 @@ def _prefix_length(label: str, netmask: str | None) -> Read[int]:
 
 
 def _per_edge(label: str, row: _Network) -> Read[PerEdge]:
-    if problem := expect(label, row, TYPICAL_PER_EDGE):
-        return problem
     length = _prefix_length(label, row["netmask"])
     if isinstance(length, Unrepresentable):
         return length
@@ -103,8 +100,6 @@ def _per_edge(label: str, row: _Network) -> Read[PerEdge]:
 
 
 def _shared(label: str, row: _Network, ip: str, prefix: int | str) -> Read[Shared]:
-    if problem := expect(label, row, TYPICAL_SHARED):
-        return problem
     try:
         address = cidr(ip, prefix)
     except ValueError:
@@ -141,10 +136,7 @@ def read_vlan(raw: dict[str, Json], segments: dict[int, str]) -> Read[tuple[str,
     row = typed(label, raw, _Network)
     if isinstance(row, Unrepresentable):
         return row
-    # The VCO UI shows an absent or null pingResponse as off.
-    ping = raw.get("pingResponse")
-    ping_response: dict[str, Json] = {"pingResponse": False if ping is None else ping}
-    if problem := expect(label, raw | ping_response, TYPICAL, IF_PRESENT):
+    if problem := expect(label, raw, TYPICAL, IF_PRESENT):
         return problem
     segment = segments.get(row["segmentId"])
     if segment is None:
@@ -158,7 +150,14 @@ def read_vlan(raw: dict[str, Json], segments: dict[int, str]) -> Read[tuple[str,
     vlan = built(
         label,
         lambda: Vlan(
-            vlan_id=row["vlanId"], segment=segment, addressing=addressing, dhcp=dhcp
+            vlan_id=row["vlanId"],
+            segment=segment,
+            addressing=addressing,
+            dhcp=dhcp,
+            # The VCO UI shows an absent or null pingResponse as off.
+            ping_response=row.get("pingResponse") is True,
+            dns_proxy=row["dnsProxy"],
+            advertise=row["advertise"],
         ),
     )
     return vlan if isinstance(vlan, Unrepresentable) else (str(raw["name"]), vlan)

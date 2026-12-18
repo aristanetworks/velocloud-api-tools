@@ -85,6 +85,7 @@ DROPPED: Final[dict[str, frozenset[str]]] = {
 NO_PASSPHRASE: Final[dict[tuple[str, ...], Json]] = {("ospf", "authPassphrase"): ""}
 SET: Final[dict[str, dict[tuple[str, ...], Json]]] = {
     "firewall_settings": {("stateful_firewall_enabled",): True},
+    "shared_vlan_row": {("advertise",): True},
     "routed_wan_port_edge6X0": NO_PASSPHRASE,
     "routed_lan_port_edge6X0": NO_PASSPHRASE,
 }

@@ -1,6 +1,6 @@
 {
   "template": {
-    "advertise": false,
+    "advertise": true,
     "angularUpdate": true,
     "baseDhcpAddr": 13,
     "bindEdgeAddress": true,
