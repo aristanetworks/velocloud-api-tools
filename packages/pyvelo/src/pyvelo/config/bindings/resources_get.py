@@ -9,14 +9,13 @@ from pydantic import ConfigDict, with_config
 
 from pyvelo.client.models.enterprise.object_group import AddressRuleType
 from pyvelo.config.bindings.base import Binding, Names, Read, Unrepresentable
-from pyvelo.config.bindings.helpers import typed
+from pyvelo.config.bindings.helpers import IPV4_BITS, typed
 from pyvelo.config.flatten import render_value
 from pyvelo.config.snapshot import EdgeWire, edge_record_family, vco_name
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.wire.families import FAMILIES, ignored
 
-_BITS: Final = 32
-_ALL_ONES: Final = (1 << _BITS) - 1
+_ALL_ONES: Final = (1 << IPV4_BITS) - 1
 
 
 class _Licence(TypedDict):
@@ -141,7 +140,7 @@ def _group_label(row: dict[str, Json]) -> str:
 
 def _mask_length(mask: str | int) -> Read[int]:
     text = str(mask)
-    if text.isdecimal() and str(int(text)) == text and int(text) <= _BITS:
+    if text.isdecimal() and str(int(text)) == text and int(text) <= IPV4_BITS:
         return int(text)
     try:
         hosts = ~int(IPv4Address(text)) & _ALL_ONES
@@ -149,7 +148,7 @@ def _mask_length(mask: str | int) -> Read[int]:
         return Unrepresentable(f"{text} is no IPv4 netmask or prefix length")
     if hosts & (hosts + 1):
         return Unrepresentable("a non-contiguous mask is not a supported form")
-    return _BITS - hosts.bit_length()
+    return IPV4_BITS - hosts.bit_length()
 
 
 def _prefix(label: str, value: Json) -> Read[IPv4Network]:

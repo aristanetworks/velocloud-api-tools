@@ -85,6 +85,18 @@ def repeated[T: (str, int)](values: Iterable[T]) -> list[T]:
     return sorted(value for value, count in Counter(values).items() if count > 1)
 
 
+def repeated_problem[T: (str, int)](
+    values: Iterable[T], *, what: str = ""
+) -> str | None:
+    """Why *values* is refused if it holds a value more than once, else None."""
+    if not (listed := repeated(values)):
+        return None
+    subject = f"{what} " if what else ""
+    return (
+        f"{subject}listed more than once: {', '.join(map(str, listed))}; list each once"
+    )
+
+
 def is_domain_name(value: str) -> bool:
     """*value* is labels of letters, digits and inner hyphens joined by dots."""
     labels = value.split(".")
@@ -92,8 +104,8 @@ def is_domain_name(value: str) -> bool:
 
 
 def _sorted_unique[T: (str, IPv4Network)](members: tuple[T, ...]) -> tuple[T, ...]:
-    if listed := repeated(str(member) for member in members):
-        raise ValueError(f"listed more than once: {', '.join(listed)}; list each once")
+    if problem := repeated_problem(str(member) for member in members):
+        raise ValueError(problem)
     return tuple(sorted(members))
 
 

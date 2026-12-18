@@ -18,7 +18,7 @@ from pyvelo.config.model.common import (
     names_of,
     port_problems,
     refuse,
-    repeated,
+    repeated_problem,
 )
 from pyvelo.config.ownership import CreateOnly, KeysOf, Ref
 from pyvelo.core.base import MAC_ADDRESS
@@ -82,9 +82,10 @@ def _fixed_problems(vlan: EdgeVlan) -> list[FieldProblem]:
         if (problem := _address_problem(fixed.address, vlan.address)) is not None
     ]
     for label, key in _FIXED_UNIQUE:
-        if listed := repeated(key(fixed) for fixed in vlan.fixed):
-            message = f"{label} listed more than once: {', '.join(listed)}"
-            problems.append((("fixed",), f"{message}; list each once"))
+        if problem := repeated_problem(
+            (key(fixed) for fixed in vlan.fixed), what=label
+        ):
+            problems.append((("fixed",), problem))
     return problems
 
 

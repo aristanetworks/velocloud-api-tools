@@ -16,6 +16,7 @@ from pyvelo.core.json import ABSENT, Json, Value, is_dict, is_list, same_json
 
 UNSUPPORTED: Final = "edge overrides are not supported yet"
 SEGMENT_REF: Final = "deviceSettings:segment"
+IPV4_BITS: Final = 32
 
 
 def as_object(value: Json) -> dict[str, Json]:

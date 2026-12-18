@@ -4,9 +4,8 @@ A code in the catalog takes its kind as `type`, which may be left out; any other
 code states the VCO type its value is stored as.
 """
 
-import re
 from ipaddress import AddressValueError, IPv4Address
-from typing import Annotated, Final, Literal, get_args
+from typing import Annotated, Final
 
 from pydantic import (
     AfterValidator,
@@ -22,17 +21,29 @@ from pydantic import (
 from pydantic_core import ErrorDetails
 
 from pyvelo.config.flatten import render_path
-from pyvelo.config.model.common import UserModel, is_domain_name, refuse, repeated
+from pyvelo.config.model.common import (
+    UserModel,
+    is_domain_name,
+    refuse,
+    repeated_problem,
+)
+from pyvelo.core.base import HEX_OCTETS
 from pyvelo.core.json import is_dict, is_list, whole
 from pyvelo.wire.dhcp_options import (
-    CUSTOM_INTEGER_KINDS,
     DHCP_OPTION_TYPES,
-    INTEGER_WIDTHS,
+    OPTION_TAGS,
+    AddressesTag,
+    AddressTag,
     CatalogOption,
-    IntegerKind,
+    DomainTag,
+    FlagTag,
+    NamesTag,
+    NumberTag,
     RefusedOption,
-    catalog_option,
+    TextTag,
+    catalog_codes,
     dhcp_catalog,
+    is_option_tag,
 )
 
 __all__ = [
@@ -50,8 +61,6 @@ __all__ = [
 
 type _DhcpOptionCode = Annotated[int, Field(ge=1, le=254)]
 
-_HEX_OCTETS: Final = re.compile(r"[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2})*")
-
 
 class _DhcpOptionBase(UserModel):
     code: _DhcpOptionCode
@@ -61,7 +70,7 @@ class _DhcpOptionBase(UserModel):
 class DhcpAddressesOption(_DhcpOptionBase):
     """A DHCP option whose value is a list of IPv4 addresses."""
 
-    type: Literal["addresses", "ipv4"]
+    type: AddressesTag
     """addresses for a catalog code, ipv4 for any other."""
     value: Annotated[tuple[IPv4Address, ...], Field(min_length=1)]
     """The addresses, one or more."""
@@ -70,7 +79,7 @@ class DhcpAddressesOption(_DhcpOptionBase):
 class DhcpAddressOption(_DhcpOptionBase):
     """A catalog DHCP option whose value is one IPv4 address."""
 
-    type: Literal["address"]
+    type: AddressTag
     """Always address."""
     value: IPv4Address
     """The address."""
@@ -79,7 +88,7 @@ class DhcpAddressOption(_DhcpOptionBase):
 class DhcpNamesOption(_DhcpOptionBase):
     """A DHCP option whose value is a list of names."""
 
-    type: Literal["domains", "name", "dnssearchname"]
+    type: NamesTag
     """domains for a catalog code; name or dnssearchname for any other."""
     value: Annotated[tuple[str, ...], Field(min_length=1)]
     """The names, one or more; domain names for a catalog code."""
@@ -88,7 +97,7 @@ class DhcpNamesOption(_DhcpOptionBase):
 class DhcpDomainOption(_DhcpOptionBase):
     """A catalog DHCP option whose value is one domain name."""
 
-    type: Literal["domain"]
+    type: DomainTag
     """Always domain."""
     value: str
     """The domain name, such as example.net."""
@@ -97,7 +106,7 @@ class DhcpDomainOption(_DhcpOptionBase):
 class DhcpNumberOption(_DhcpOptionBase):
     """A DHCP option whose value is a whole number."""
 
-    type: Literal[IntegerKind, "int", "number"]
+    type: NumberTag
     """uint8, uint16, uint32 or int32 for a catalog code; else int or number."""
     value: StrictInt
     """The number: in the catalog code's range; else within int32 or uint32."""
@@ -106,7 +115,7 @@ class DhcpNumberOption(_DhcpOptionBase):
 class DhcpFlagOption(_DhcpOptionBase):
     """A catalog DHCP option that is on or off."""
 
-    type: Literal["flag"]
+    type: FlagTag
     """Always flag."""
     value: StrictBool
     """Whether the option is on."""
@@ -115,7 +124,7 @@ class DhcpFlagOption(_DhcpOptionBase):
 class DhcpTextOption(_DhcpOptionBase):
     """A DHCP option whose value is text or bytes."""
 
-    type: Literal["text", "bytes"]
+    type: TextTag
     """text, or bytes for colon-separated hex such as 0a:0b:0c."""
     value: str
     """The text, not empty, printable for a catalog code; or hex octets."""
@@ -142,30 +151,18 @@ def _allowed_text(allowed: range | tuple[int, ...]) -> str:
     return f"one of {', '.join(map(str, allowed))}"
 
 
-def _number_allowed(
-    option: DhcpNumberOption, known: CatalogOption | None
-) -> range | tuple[int, ...]:
-    if known is not None and known.allowed is not None:
-        return known.allowed
-    match option.type:
-        case "int" | "number":
-            return INTEGER_WIDTHS[CUSTOM_INTEGER_KINDS[option.type]]
-        case kind:
-            return INTEGER_WIDTHS[kind]
-
-
 def _number_problem(
     option: DhcpNumberOption, known: CatalogOption | None
 ) -> str | None:
-    allowed = _number_allowed(option, known)
-    if option.value in allowed:
+    allowed = OPTION_TAGS[option.type].integers if known is None else known.allowed
+    if allowed is None or option.value in allowed:
         return None
     return f"{option.value} is not {_allowed_text(allowed)}"
 
 
 def _text_problem(option: DhcpTextOption, known: CatalogOption | None) -> str | None:
     if option.type == "bytes":
-        if _HEX_OCTETS.fullmatch(option.value):
+        if HEX_OCTETS.fullmatch(option.value):
             return None
         return f"{option.value!r} is not hex octets such as 0a:0b:0c"
     if not option.value:
@@ -229,15 +226,11 @@ def _with_catalog_kind(data: object) -> object:
     return data | {"type": known.kind}
 
 
-_ADDRESS_KINDS: Final = frozenset(
-    kind
-    for model in (DhcpAddressesOption, DhcpAddressOption)
-    for kind in get_args(model.model_fields["type"].annotation)
-)
-
-
 def _addresses_parse(data: object) -> object:
-    if not is_dict(data) or data.get("type") not in _ADDRESS_KINDS:
+    if not is_dict(data):
+        return data
+    tag = data.get("type")
+    if not is_option_tag(tag) or not OPTION_TAGS[tag].addresses:
         return data
     value = data.get("value")
     for item in value if is_list(value) else [value]:
@@ -249,16 +242,9 @@ def _addresses_parse(data: object) -> object:
     return data
 
 
-_TAGS: Final = frozenset(
-    tag
-    for model in get_args(_OptionKinds)
-    for tag in get_args(model.model_fields["type"].annotation)
-)
-
-
 def _named(code: int, error: ErrorDetails) -> str:
     loc = tuple(str(part) for part in error["loc"])
-    path = loc[1:] if loc[:1] and loc[0] in _TAGS else loc
+    path = loc[1:] if loc[:1] and is_option_tag(loc[0]) else loc
     message = error["msg"].removeprefix("Value error, ")
     where = f"{render_path(path)}: " if path else ""
     return f"option {code}: {where}{message}"
@@ -282,11 +268,7 @@ class _UntypedCatalogOption(UserModel):
 
     code: Annotated[
         int,
-        Field(
-            json_schema_extra={
-                "enum": [code for code in dhcp_catalog() if catalog_option(code)]
-            }
-        ),
+        Field(json_schema_extra={"enum": list(catalog_codes())}),
     ]
     """A DHCP option code in pyvelo's catalog."""
     value: tuple[IPv4Address, ...] | IPv4Address | tuple[str, ...] | int | bool | str
@@ -314,11 +296,10 @@ DHCP_OPTION_ADAPTER: Final = TypeAdapter[DhcpOption](DhcpOption)
 
 
 def _unique_codes(options: tuple[DhcpOption, ...]) -> tuple[DhcpOption, ...]:
-    if codes := repeated(option.code for option in options):
-        listed = ", ".join(map(str, codes))
-        raise ValueError(
-            f"option codes listed more than once: {listed}; list each once"
-        )
+    if problem := repeated_problem(
+        (option.code for option in options), what="option codes"
+    ):
+        raise ValueError(problem)
     return options
 
 

@@ -155,6 +155,8 @@ def test_a_wildcard_domain_read_from_the_vco_is_held() -> None:
         ({"domains": ["-a.example.com"]}, "is no host name"),
         ({"domains": ["a-.example.com"]}, "is no host name"),
         ({"domains": ["10.0.0.1"]}, "is an address; list it under prefixes"),
+        ({"domains": [f"{'a' * 64}.example.com"]}, "is no host name"),
+        ({"domains": [f"{'a.' * 123}examples"]}, "is no host name"),
         (
             {"domains": ["Example.com", "example.com"]},
             "Example.com, example.com name one host",
@@ -164,6 +166,14 @@ def test_a_wildcard_domain_read_from_the_vco_is_held() -> None:
 def test_the_model_refuses(fields: dict[str, object], message: str) -> None:
     with pytest.raises(ValidationError, match=message):
         _ = AddressGroup.model_validate({"kind": "AddressGroup", "name": "g", **fields})
+
+
+@pytest.mark.parametrize("domain", [f"{'a' * 63}.example.com", f"{'a.' * 123}example"])
+def test_the_model_takes_a_host_name_at_the_dns_length_limits(domain: str) -> None:
+    parsed = AddressGroup.model_validate(
+        {"kind": "AddressGroup", "name": "g", "domains": [domain]}
+    )
+    assert parsed.domains == (domain,)
 
 
 def test_an_exact_entry_is_no_drift_against_its_host_prefix() -> None:

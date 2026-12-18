@@ -1,14 +1,18 @@
-"""A VLAN row's DHCP: its pool, and its server with options, relay or off."""
+"""A VLAN row's DHCP: its pool, and its server with options, relay or off.
+
+The stored forms the writes use (`option_row`, `NO_RELAY`, `DhcpPool.wire`) are
+here because a read is clean only when the row holds what a write would store.
+"""
 
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import timedelta
 from ipaddress import IPv4Address, IPv4Network
-from typing import Final, NotRequired, TypedDict, get_args
+from typing import ClassVar, Final, NotRequired, TypedDict
 
 from pyvelo.config.bindings.base import Read, Unrepresentable
-from pyvelo.config.bindings.helpers import built, expect, read_each
+from pyvelo.config.bindings.helpers import IPV4_BITS, built, expect, read_each
 from pyvelo.config.flatten import render_value
 from pyvelo.config.model.dhcp_option import (
     DHCP_OPTION_ADAPTER,
@@ -24,22 +28,13 @@ from pyvelo.config.model.dhcp_option import (
 from pyvelo.config.model.vlan import Dhcp, DhcpOff, DhcpRelay, DhcpServer
 from pyvelo.core.json import ABSENT, Json, copy_json, is_dict, is_list, whole
 from pyvelo.wire.dhcp_options import (
-    CUSTOM_INTEGER_KINDS,
-    INTEGER_WIDTHS,
+    OPTION_TAGS,
     CatalogOption,
-    DhcpOptionKind,
-    DhcpOptionType,
+    DhcpOptionTag,
     catalog_option,
     is_dhcp_option_type,
 )
 
-_IPV4_BITS: Final = 32
-_ONE_ITEM_KINDS: Final = frozenset(
-    kind
-    for model in (DhcpAddressOption, DhcpDomainOption)
-    for kind in get_args(model.model_fields["type"].annotation)
-)
-_FLAG_KINDS: Final = frozenset(get_args(DhcpFlagOption.model_fields["type"].annotation))
 _WHOLE_NUMBER: Final = re.compile(r"-?[0-9]+")
 _FLAGS: Final[Mapping[int, bool]] = {0: False, 1: True}
 NO_RELAY: Final[Mapping[str, Json]] = {
@@ -57,13 +52,25 @@ class DhcpPool:
     base: int
     count: int
     static_reserved: int
+    WIRE_KEYS: ClassVar[tuple[str, ...]] = (
+        "netmask",
+        "baseDhcpAddr",
+        "numDhcpAddr",
+        "staticReserved",
+    )
+    """The keys a VLAN row stores the pool under, in the order of the fields."""
+
+    def wire(self) -> dict[str, Json]:
+        """The pool as a VLAN row stores it."""
+        fields = (self.netmask, self.base, self.count, self.static_reserved)
+        return dict[str, Json](zip(self.WIRE_KEYS, fields, strict=True))
 
 
 def dhcp_pool(prefix_length: int) -> DhcpPool:
     """The DHCP pool every VLAN of *prefix_length* takes."""
-    if not 0 < prefix_length < _IPV4_BITS - 1:
+    if not 0 < prefix_length < IPV4_BITS - 1:
         raise ValueError(f"a /{prefix_length} has no DHCP host range")
-    hosts = 2 ** (_IPV4_BITS - prefix_length) - 2
+    hosts = 2 ** (IPV4_BITS - prefix_length) - 2
     base = 1 + min(12, hosts // 2)
     netmask = str(IPv4Network((0, prefix_length)).netmask)
     return DhcpPool(netmask, base, hosts - base + 1, 10)
@@ -149,10 +156,11 @@ def _flag(value: Json) -> Json:
     return value if number is None or number not in _FLAGS else _FLAGS[number]
 
 
-def _value(kind: DhcpOptionKind | DhcpOptionType, value: Json) -> Json:
-    if kind in INTEGER_WIDTHS or kind in CUSTOM_INTEGER_KINDS:
+def _value(tag: DhcpOptionTag, value: Json) -> Json:
+    rules = OPTION_TAGS[tag]
+    if rules.integers is not None:
         return _integer(value)
-    return _flag(value) if kind in _FLAG_KINDS else value
+    return _flag(value) if rules.flag else value
 
 
 def _known_fields(
@@ -164,7 +172,7 @@ def _known_fields(
             f"{label}: option {code} is stored as {shown};"
             f" pyvelo writes {known.wire_type}"
         )
-    if known.kind in _ONE_ITEM_KINDS:
+    if OPTION_TAGS[known.kind].one_item:
         if not is_list(value) or len(value) != 1:
             return Unrepresentable(
                 f"{label}: option {code}: value is {render_value(value)},"

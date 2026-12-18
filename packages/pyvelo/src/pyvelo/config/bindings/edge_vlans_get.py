@@ -16,6 +16,7 @@ from pyvelo.config.bindings.helpers import (
     typed,
     unknown_key,
 )
+from pyvelo.config.bindings.vlan_dhcp_get import DhcpPool
 from pyvelo.config.bindings.vlans_get import VLANS, networks, read_vlan
 from pyvelo.config.flatten import render_value
 from pyvelo.config.model.edge import EdgeVlan, FixedIp
@@ -35,9 +36,6 @@ class _FixedWire(TypedDict):
     macAddress: str
     lanIp: str
     description: NotRequired[str]
-
-
-_EDGE_POOL_KEYS: Final = ("netmask", "baseDhcpAddr", "numDhcpAddr", "staticReserved")
 
 
 def _fixed_ip(label: str, stored: Json) -> Read[FixedIp]:
@@ -96,11 +94,13 @@ def _differs(
     own = ("cidrIp", "cidrPrefix") if per_edge else ()
     row = _with(raw, made, *own, "interfaces", "override", "fixedIp")
     for key in ("dhcp", "ospf"):
-        if is_dict(inner := raw.get(key)):
-            row[key] = _with(inner, as_object(made.get(key)), "override")
+        inner, made_inner = raw.get(key), made.get(key)
+        # Without the profile's block, only override false inherits from the profile.
+        if is_dict(inner) and (is_dict(made_inner) or inner.get("override") is False):
+            row[key] = _with(inner, as_object(made_inner), "override")
     if read_vlan(row, segments) == vlan:
         return None
-    if per_edge and read_vlan(_with(row, made, *_EDGE_POOL_KEYS), segments) == vlan:
+    if per_edge and read_vlan(_with(row, made, *DhcpPool.WIRE_KEYS), segments) == vlan:
         return Unrepresentable(
             f"{label}: the edge's own prefix or DHCP pool differs from the"
             " profile's; profile writes keep it, and the model states only the"

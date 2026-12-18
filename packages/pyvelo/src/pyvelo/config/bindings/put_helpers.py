@@ -13,6 +13,7 @@ from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.bindings.helpers import (
     SEGMENT_REF,
     as_list,
+    as_object,
     module_refs,
     segment_ids,
     segment_name,
@@ -28,6 +29,14 @@ def segment_row(module: dict[str, Json], segment: str) -> dict[str, Json]:
         if row.get("name") == segment:
             return row
     raise PutError(f"no segment ref row for {segment!r}")
+
+
+def lan_block(module: dict[str, Json]) -> dict[str, Json]:
+    """The `lan` block of a device settings module's data."""
+    lan = as_object(module.get("data")).get("lan")
+    if not is_dict(lan):
+        raise PutError("device settings have no lan block")
+    return lan
 
 
 def with_module[W: ConfiguredWire](

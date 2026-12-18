@@ -7,7 +7,7 @@ from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.desired import Desired, PutError
 from pyvelo.config.bindings.edge_vlans_get import fixed_ips, unaddressed_prefix
 from pyvelo.config.bindings.helpers import as_list, as_object, module_data, rows_at
-from pyvelo.config.bindings.put_helpers import put_keyed, with_module
+from pyvelo.config.bindings.put_helpers import lan_block, put_keyed, with_module
 from pyvelo.config.bindings.resources_get import edge_family
 from pyvelo.config.bindings.vlan_dhcp_get import dhcp_pool
 from pyvelo.config.bindings.vlans_get import VLANS, networks, vlan_id_of
@@ -31,6 +31,11 @@ def _fixed_ip_row(fixed: FixedIp) -> dict[str, Json]:
         "lanIp": str(fixed.address),
         "description": fixed.description,
     }
+
+
+def _stores_fixed(row: dict[str, Json], fixed: tuple[FixedIp, ...]) -> bool:
+    stored = fixed_ips("edge row", row)
+    return not isinstance(stored, Unrepresentable) and stored == fixed
 
 
 def vlan_ports(profile: ProfileWire, family: str, vlan_id: int) -> list[str]:
@@ -84,14 +89,9 @@ def _patch(row: dict[str, Json], wanted: _Wanted) -> None:
     else:
         row |= {"cidrIp": str(address.address.ip), "cidrPrefix": wanted.length}
     fixed = () if address is None else address.fixed
-    if wanted.served and fixed_ips("fixedIp", row) != fixed:
+    if wanted.served and not _stores_fixed(row, fixed):
         row["fixedIp"] = list[Json](_fixed_ip_row(f) for f in fixed)
-    row |= {
-        "netmask": pool.netmask,
-        "baseDhcpAddr": pool.base,
-        "numDhcpAddr": pool.count,
-        "staticReserved": pool.static_reserved,
-    }
+    row |= pool.wire()
 
 
 def _patched(row: dict[str, Json], wanted: _Wanted) -> dict[str, Json]:
@@ -136,9 +136,7 @@ def put_edge_vlans(
         return _created(profile, family, vlan_id, found)
 
     def change(module: dict[str, Json]) -> None:
-        lan = as_object(module.get("data")).get("lan")
-        if not is_dict(lan):
-            raise PutError("device settings have no lan block")
+        lan = lan_block(module)
         lan["networks"] = list[Json](
             put_keyed(
                 rows_at(lan, "networks"),
