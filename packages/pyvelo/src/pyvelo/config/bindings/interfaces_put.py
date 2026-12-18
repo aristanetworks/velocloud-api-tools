@@ -6,14 +6,7 @@ from typing import Final, Literal
 from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.desired import Desired, PutError
 from pyvelo.config.bindings.helpers import as_object
-from pyvelo.config.bindings.interface_rows import (
-    ADDRESSING,
-    IF_PRESENT_LAN,
-    IF_PRESENT_WAN,
-    ROLES,
-    TYPICAL_LAN,
-    TYPICAL_WAN,
-)
+from pyvelo.config.bindings.interface_rows import ADDRESSING, TYPICAL_LAN, TYPICAL_WAN
 from pyvelo.config.bindings.interfaces_get import INTERFACES
 from pyvelo.config.bindings.put_helpers import (
     rebuilt,
@@ -34,6 +27,7 @@ from pyvelo.config.model.profile import (
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.wire import TemplateName
+from pyvelo.wire.routed_rows import IF_PRESENT_BY_ROLE, ROLES
 
 SWITCHED: Final = ("lan", "interfaces")
 ROUTED: Final = ("routedInterfaces",)
@@ -132,7 +126,7 @@ def _routed(wire: ProfileWire, row: dict[str, Json], mode: Routed) -> None:
     }
     if not wan:
         row["segmentId"] = segment_id(wire, mode.segment or GLOBAL_SEGMENT)
-    if_present = IF_PRESENT_WAN if wan else IF_PRESENT_LAN
+    if_present = IF_PRESENT_BY_ROLE[mode.role]
     row |= {key: value for key, value in if_present.items() if key in row}
     if is_dict(v6 := row.get("v6Detail")):
         v6["wanOverlay"] = overlay

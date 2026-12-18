@@ -7,6 +7,12 @@ from pyvelo.config.bindings.base import Read, Unrepresentable
 from pyvelo.config.bindings.helpers import built, expect, typed
 from pyvelo.config.model.profile import Access, Interface, Routed, Trunk
 from pyvelo.core.json import Json, is_list, whole
+from pyvelo.wire.routed_rows import (
+    IF_PRESENT_BY_ROLE,
+    IF_PRESENT_ROUTED,
+    ROLES,
+    PortRole,
+)
 
 UNMODELLED_TYPES: Final = frozenset({"wireless", "usb"})
 TYPICAL_L2: Final[dict[str, Json]] = {
@@ -21,17 +27,6 @@ TYPICAL_ROUTED: Final[dict[str, Json]] = {
     "encryptOverlay": True,
     "overlayPreference": "IPv4",
     "vlanId": None,
-}
-IF_PRESENT_ROUTED: Final[dict[str, Json]] = {
-    # The VCO UI shows a routed port's absent pingResponse as on, unlike a VLAN's.
-    "pingResponse": True,
-    "dnsProxy": False,
-    "trusted": False,
-    "rpf": "SPECIFIC",
-    "slaveInterfaces": [],
-    "evdslModemAttached": False,
-    "vnfInsertion": False,
-    "radiusAuthentication": {"aclCheck": False, "enabled": False, "macBypass": []},
 }
 TYPICAL_ADDRESSING: Final[dict[str, Json]] = {
     "cidrIp": None,
@@ -49,21 +44,9 @@ TYPICAL_WAN: Final[dict[str, Json]] = {
     "edgeToEdgeEncryption": True,
     "segmentId": -1,
 }
-IF_PRESENT_WAN: Final[dict[str, Json]] = {
-    "advertise": False,
-    "underlayAccounting": True,
-}
 TYPICAL_LAN: Final[dict[str, Json]] = {
     "natDirect": False,
     "edgeToEdgeEncryption": False,
-}
-IF_PRESENT_LAN: Final[dict[str, Json]] = {
-    "advertise": True,
-    "underlayAccounting": False,
-}
-ROLES: Final[dict[Json, Literal["lan", "wan"]]] = {
-    "AUTO_DISCOVERED": "wan",
-    "DISABLED": "lan",
 }
 ADDRESSING: Final[dict[Json, Literal["dhcp", "static"]]] = {
     "DHCP": "dhcp",
@@ -173,7 +156,7 @@ def _untagged(
 
 def _role_and_addressing(
     label: str, row: _Routed
-) -> Read[tuple[Literal["lan", "wan"], Literal["dhcp", "static"]]]:
+) -> Read[tuple[PortRole, Literal["dhcp", "static"]]]:
     role = ROLES.get(row["wanOverlay"])
     addressing = ADDRESSING.get(row["addressing"].get("type"))
     if role is None:
@@ -193,17 +176,13 @@ def read_routed(label: str, raw: dict[str, Json], at: RowContext) -> Read[Interf
     if isinstance(kind, Unrepresentable):
         return kind
     role, addressing = kind
-    typical, if_present = (
-        (TYPICAL_WAN, IF_PRESENT_WAN)
-        if role == "wan"
-        else (TYPICAL_LAN, IF_PRESENT_LAN)
-    )
+    typical = TYPICAL_WAN if role == "wan" else TYPICAL_LAN
     if problem := (
         expect(
             label,
             raw,
             {**TYPICAL_ROUTED, **typical},
-            {**IF_PRESENT_ROUTED, **if_present},
+            {**IF_PRESENT_ROUTED, **IF_PRESENT_BY_ROLE[role]},
         )
         or expect(f"{label} l2", row["l2"], TYPICAL_L2)
         or expect(f"{label} ospf", row["ospf"], TYPICAL_OSPF)
