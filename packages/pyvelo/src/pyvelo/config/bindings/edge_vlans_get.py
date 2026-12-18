@@ -1,5 +1,6 @@
 """Reads of an edge's own addresses on its profile's per-edge VLANs."""
 
+from collections.abc import Mapping
 from typing import Final, NotRequired, TypedDict
 
 from pyvelo.config.bindings.base import Binding, Names, Read, Unrepresentable
@@ -17,7 +18,7 @@ from pyvelo.config.bindings.helpers import (
 from pyvelo.config.bindings.vlans_get import VLANS, networks, read_vlan
 from pyvelo.config.flatten import render_value
 from pyvelo.config.model.edge import EdgeVlan, FixedIp
-from pyvelo.config.model.vlan import PerEdge, Vlan
+from pyvelo.config.model.vlan import DhcpServer, PerEdge, Vlan
 from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import Json, is_dict
 
@@ -32,19 +33,10 @@ class _EdgeNetwork(TypedDict):
 class _FixedWire(TypedDict):
     macAddress: str
     lanIp: str
-    description: str
+    description: NotRequired[str]
 
 
 _EDGE_POOL_KEYS: Final = ("netmask", "baseDhcpAddr", "numDhcpAddr", "staticReserved")
-
-
-def fixed_ip_row(fixed: FixedIp) -> dict[str, Json]:
-    """The stored form of a fixed IP on an edge's VLAN row."""
-    return {
-        "macAddress": fixed.mac,
-        "lanIp": str(fixed.address),
-        "description": fixed.description,
-    }
 
 
 def _fixed_ip(label: str, stored: Json) -> Read[FixedIp]:
@@ -53,7 +45,7 @@ def _fixed_ip(label: str, stored: Json) -> Read[FixedIp]:
     row = typed(label, stored, _FixedWire)
     if isinstance(row, Unrepresentable):
         return row
-    if problem := unknown_key(label, stored, _FixedWire.__required_keys__):
+    if problem := unknown_key(label, stored, _FixedWire.__annotations__):
         return problem
     return built(
         label,
@@ -61,13 +53,14 @@ def _fixed_ip(label: str, stored: Json) -> Read[FixedIp]:
             {
                 "mac": row["macAddress"],
                 "address": row["lanIp"],
-                "description": row["description"],
+                "description": row.get("description", ""),
             }
         ),
     )
 
 
-def _fixed_ips(label: str, raw: dict[str, Json]) -> Read[tuple[FixedIp, ...]]:
+def fixed_ips(label: str, raw: Mapping[str, Json]) -> Read[tuple[FixedIp, ...]]:
+    """The fixed IPs an edge's VLAN row stores; null or absent reads as none."""
     stored = listed(label, "fixedIp", raw.get("fixedIp"))
     if isinstance(stored, Unrepresentable):
         return stored
@@ -118,7 +111,7 @@ def _differs(
     )
 
 
-def unaddressed_prefix(stored: Json, made: dict[str, Json], length: int) -> bool:
+def unaddressed_prefix(stored: Json, made: Mapping[str, Json], length: int) -> bool:
     """Whether an edge row with no address may store *stored* as its cidrPrefix.
 
     A profile write adds the profile row's prefix; the UI's first profile save
@@ -157,7 +150,8 @@ def _own(
     vlan: Vlan,
     made: dict[str, Json],
 ) -> Read[EdgeVlan | None]:
-    fixed = _fixed_ips(label, raw)
+    # Under relay or off the VCO keeps fixed IPs that no DHCP server hands out.
+    fixed = fixed_ips(label, raw) if isinstance(vlan.dhcp, DhcpServer) else ()
     if isinstance(fixed, Unrepresentable):
         return fixed
     if not isinstance(addressing := vlan.addressing, PerEdge):

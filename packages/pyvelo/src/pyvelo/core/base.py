@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 import sys
 from enum import IntEnum
 from typing import (
@@ -79,6 +80,10 @@ class IdentityLookup(Protocol):
 
 is_list = cast("Callable[[object], TypeIs[list[object]]]", _is_json_list)
 is_dict = cast("Callable[[object], TypeIs[dict[object, object]]]", _is_json_dict)
+
+
+MAC_ADDRESS: Final = re.compile(r"^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$")
+"""A MAC address: six colon-separated hex octets, such as 00:00:5e:00:53:01."""
 
 
 def is_int(value: object) -> TypeIs[int]:

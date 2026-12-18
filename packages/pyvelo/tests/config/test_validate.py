@@ -156,6 +156,37 @@ def test_edge_address_must_match_the_vlan_prefix_length(root: Path) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("dhcp", "refused"),
+    [
+        ("{mode: server, lease: 24h}", ()),
+        ("{mode: relay, servers: [10.0.0.67]}", ("relay",)),
+        ("{mode: off}", ("off",)),
+    ],
+)
+def test_fixed_ips_need_the_profile_vlans_dhcp_server(
+    root: Path, dhcp: str, refused: tuple[str, ...]
+) -> None:
+    per_edge = "    addressing: {mode: per_edge}\n    dhcp: "
+    edit(root, SPOKE, per_edge + "{mode: server, lease: 24h}", per_edge + dhcp)
+    edit(
+        root,
+        SPOKE_1,
+        "corp: {address: 10.1.10.1/24}",
+        "corp: {address: 10.1.10.1/24, fixed: [{mac: 00:00:5e:00:53:01,"
+        " address: 10.1.10.20}]}",
+    )
+    assert found(root) == tuple(
+        Problem(
+            SPOKE_1,
+            "vlans.corp.fixed",
+            f"VLAN corp's DHCP is {mode} on profile ut1-spoke;"
+            " fixed IPs need the DHCP server, so remove them",
+        )
+        for mode in refused
+    )
+
+
 def test_shared_vlan_with_an_address(root: Path) -> None:
     edit(
         root,

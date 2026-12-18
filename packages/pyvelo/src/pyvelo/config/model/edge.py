@@ -1,9 +1,8 @@
 """An Edge: its profile, model, per-edge addresses and per-segment BGP."""
 
-from collections import Counter
 from collections.abc import Callable
 from ipaddress import IPv4Address, IPv4Interface, IPv4Network
-from typing import Annotated, Final, Literal, Self
+from typing import Annotated, Final, Literal, NamedTuple, Self
 
 from pydantic import Field, StringConstraints, model_validator
 
@@ -19,28 +18,33 @@ from pyvelo.config.model.common import (
     names_of,
     port_problems,
     refuse,
+    repeated,
 )
 from pyvelo.config.ownership import CreateOnly, KeysOf, Ref
+from pyvelo.core.base import MAC_ADDRESS
 
-type MacAddress = Annotated[
-    str, StringConstraints(pattern=r"^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$")
-]
+type _MacAddress = Annotated[str, StringConstraints(pattern=MAC_ADDRESS.pattern)]
 
 
 class FixedIp(UserModel):
     """A device the Edge's DHCP server always gives the same address."""
 
-    mac: MacAddress
+    mac: _MacAddress
     """The device's MAC: six colon-separated hex octets, such as 00:00:5e:00:53:01."""
     address: IPv4Address
-    """The address the device gets; inside the VLAN's network."""
+    """The address the device gets: in the VLAN's network, not the Edge's own."""
     description: str = ""
     """A note on the device."""
 
 
-_FIXED_UNIQUE: Final[tuple[tuple[str, Callable[[FixedIp], str]], ...]] = (
-    ("MACs", lambda fixed: fixed.mac.lower()),
-    ("addresses", lambda fixed: str(fixed.address)),
+class _FixedKey(NamedTuple):
+    label: str
+    key: Callable[[FixedIp], str]
+
+
+_FIXED_UNIQUE: Final[tuple[_FixedKey, ...]] = (
+    _FixedKey("MACs", lambda fixed: fixed.mac.lower()),
+    _FixedKey("addresses", lambda fixed: str(fixed.address)),
 )
 
 
@@ -58,28 +62,29 @@ class EdgeVlan(UserModel):
         return self
 
 
+def _address_problem(address: IPv4Address, own: IPv4Interface) -> str | None:
+    network = own.network
+    if address not in network:
+        return f"{address} is outside {network}; write an address in the network"
+    taken = (
+        (own.ip, "the edge's own address on the VLAN"),
+        (network.network_address, f"the network address of {network}"),
+        (network.broadcast_address, f"the broadcast address of {network}"),
+    )
+    held = next((what for used, what in taken if used == address), None)
+    return None if held is None else f"{address} is {held}; write another address"
+
+
 def _fixed_problems(vlan: EdgeVlan) -> list[FieldProblem]:
-    network = vlan.address.network
     problems: list[FieldProblem] = [
-        (
-            ("fixed",),
-            f"{fixed.address} is outside {network}; write an address in the network",
-        )
-        for fixed in vlan.fixed
-        if fixed.address not in network
+        (("fixed", str(index)), problem)
+        for index, fixed in enumerate(vlan.fixed)
+        if (problem := _address_problem(fixed.address, vlan.address)) is not None
     ]
     for label, key in _FIXED_UNIQUE:
-        counts = Counter(key(fixed) for fixed in vlan.fixed)
-        if repeated := sorted(k for k, count in counts.items() if count > 1):
-            problems.append(
-                (
-                    ("fixed",),
-                    (
-                        f"{label} listed more than once: {', '.join(repeated)};"
-                        " list each once"
-                    ),
-                )
-            )
+        if listed := repeated(key(fixed) for fixed in vlan.fixed):
+            message = f"{label} listed more than once: {', '.join(listed)}"
+            problems.append((("fixed",), f"{message}; list each once"))
     return problems
 
 
