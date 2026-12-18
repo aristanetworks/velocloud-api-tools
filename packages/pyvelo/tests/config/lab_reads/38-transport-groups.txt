@@ -203,7 +203,9 @@ Edge ut1-spoke-1
   profile = "ut1-spoke"
   version = 1
   vlans.corp.address = "10.1.10.1/24"
+  vlans.corp.fixed = []
   vlans.guest.address = "10.1.20.1/24"
+  vlans.guest.fixed = []
 Edge ut1-spoke-2
   interfaces.GE1 = {}
   interfaces.GE2 = {}

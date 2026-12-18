@@ -6,12 +6,11 @@ from pyvelo.config.model import ResourceKey
 from schedule_helpers import HUB, SPOKE, SPOKE_1, SPOKE_2
 
 VLAN_UI_PROFILE: Final = ResourceKey("Profile", "chk-vlan-p")
+VLAN_UI_EDGE: Final = ResourceKey("Edge", "chk-vlan-e")
 
 
-def _vlan_ui(before: str, after: str) -> Pair:
-    return Pair(
-        (VLAN_UI, before), (VLAN_UI, after), VLAN_UI_PROFILE, VLANS, clean=False
-    )
+def _vlan_ui(before: str, after: str, key: ResourceKey = VLAN_UI_PROFILE) -> Pair:
+    return Pair((VLAN_UI, before), (VLAN_UI, after), key, VLANS, clean=False)
 
 
 LAN_PAIRS: Final = (
@@ -45,6 +44,7 @@ LAN_PAIRS: Final = (
     _vlan_ui("06-options", "07a-new-per-edge"),
     _vlan_ui("07a-new-per-edge", "07b-new-shared"),
     _vlan_ui("07b-new-shared", "08-shared-advertise"),
+    _vlan_ui("09-edge-address", "10-fixed-ip", VLAN_UI_EDGE),
     provisioned("17-spoke-edges", SPOKE_1),
     provisioned("17-spoke-edges", SPOKE_2),
     check(

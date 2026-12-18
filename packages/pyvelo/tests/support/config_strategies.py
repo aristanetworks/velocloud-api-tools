@@ -15,6 +15,7 @@ from pyvelo.config.model.edge import (
     EdgeSegment,
     EdgeVlan,
     FilterRule,
+    FixedIp,
     Neighbor,
 )
 from pyvelo.config.model.policy import (
@@ -545,9 +546,41 @@ def edge_interface(*, static: bool) -> st.SearchStrategy[EdgeInterface]:
     return EDGE_INTERFACE_STRATEGIES[static]
 
 
+MACS: Final = st.tuples(st.binary(min_size=6, max_size=6), BOOLEANS).map(
+    lambda drawn: ":".join(f"{o:02X}" if drawn[1] else f"{o:02x}" for o in drawn[0])
+)
+FIXED_DESCRIPTIONS: Final = st.sampled_from(("", "printer", "cam 2"))
+
+
+@st.composite
+def _edge_vlans(draw: st.DrawFn, prefix_length: int) -> EdgeVlan:
+    address = draw(_interfaces(st.just(prefix_length)))
+    network = address.network
+    own = int(address.ip) - int(network.network_address)
+    offsets = draw(
+        st.lists(_offsets(network.num_addresses), max_size=2, unique=True).map(
+            lambda drawn: [offset for offset in drawn if offset != own]
+        )
+    )
+    macs = draw(
+        st.lists(
+            MACS, min_size=len(offsets), max_size=len(offsets), unique_by=str.lower
+        )
+    )
+    fixed = tuple(
+        FixedIp(
+            mac=mac,
+            address=network.network_address + offset,
+            description=draw(FIXED_DESCRIPTIONS),
+        )
+        for offset, mac in zip(offsets, macs, strict=True)
+    )
+    return EdgeVlan(address=address, fixed=fixed)
+
+
 @functools.cache
 def edge_vlan(prefix_length: int) -> st.SearchStrategy[EdgeVlan]:
-    return st.builds(EdgeVlan, address=_interfaces(st.just(prefix_length)))
+    return _edge_vlans(prefix_length)
 
 
 @functools.cache

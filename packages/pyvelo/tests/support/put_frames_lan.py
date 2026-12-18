@@ -45,8 +45,16 @@ PORT_KEYS: Final = frozenset(
         "underlayAccounting",
     }
 )
-EDGE_POOL: Final = frozenset(
-    {"cidrIp", "cidrPrefix", "netmask", "baseDhcpAddr", "numDhcpAddr", "staticReserved"}
+EDGE_VLAN_KEYS: Final = frozenset(
+    {
+        "cidrIp",
+        "cidrPrefix",
+        "netmask",
+        "baseDhcpAddr",
+        "numDhcpAddr",
+        "staticReserved",
+        "fixedIp",
+    }
 )
 EDGE_INTERFACE_KEYS: Final = frozenset(
     {

@@ -7,12 +7,16 @@ from pyvelo.config.bindings.helpers import (
     UNSUPPORTED,
     built,
     ipv4_interface,
+    listed,
     overrides,
+    read_each,
     segment_ids,
     typed,
+    unknown_key,
 )
 from pyvelo.config.bindings.vlans_get import VLANS, networks, read_vlan
-from pyvelo.config.model.edge import EdgeVlan
+from pyvelo.config.flatten import render_value
+from pyvelo.config.model.edge import EdgeVlan, FixedIp
 from pyvelo.config.model.vlan import PerEdge, Vlan
 from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import Json, is_dict
@@ -25,7 +29,52 @@ class _EdgeNetwork(TypedDict):
     cidrPrefix: int | None
 
 
+class _FixedWire(TypedDict):
+    macAddress: str
+    lanIp: str
+    description: str
+
+
 _EDGE_POOL_KEYS: Final = ("netmask", "baseDhcpAddr", "numDhcpAddr", "staticReserved")
+
+
+def fixed_ip_row(fixed: FixedIp) -> dict[str, Json]:
+    """The stored form of a fixed IP on an edge's VLAN row."""
+    return {
+        "macAddress": fixed.mac,
+        "lanIp": str(fixed.address),
+        "description": fixed.description,
+    }
+
+
+def _fixed_ip(label: str, stored: Json) -> Read[FixedIp]:
+    if not is_dict(stored):
+        return Unrepresentable(f"{label}: {render_value(stored)} is not a fixed IP")
+    row = typed(label, stored, _FixedWire)
+    if isinstance(row, Unrepresentable):
+        return row
+    if problem := unknown_key(label, stored, _FixedWire.__required_keys__):
+        return problem
+    return built(
+        label,
+        lambda: FixedIp.model_validate(
+            {
+                "mac": row["macAddress"],
+                "address": row["lanIp"],
+                "description": row["description"],
+            }
+        ),
+    )
+
+
+def _fixed_ips(label: str, raw: dict[str, Json]) -> Read[tuple[FixedIp, ...]]:
+    stored = listed(label, "fixedIp", raw.get("fixedIp"))
+    if isinstance(stored, Unrepresentable):
+        return stored
+    return read_each(
+        enumerate(stored),
+        lambda item: _fixed_ip(f"{label} fixedIp[{item[0]}]", item[1]),
+    )
 
 
 def _protected(label: str, value: Json) -> Unrepresentable | None:
@@ -51,7 +100,7 @@ def _differs(
 ) -> Unrepresentable | None:
     per_edge = isinstance(vlan[1].addressing, PerEdge)
     own = ("cidrIp", "cidrPrefix") if per_edge else ()
-    row = _with(raw, made, *own, "interfaces", "override")
+    row = _with(raw, made, *own, "interfaces", "override", "fixedIp")
     for key in ("dhcp", "ospf"):
         if is_dict(inner := raw.get(key)) and is_dict(made_inner := made.get(key)):
             row[key] = _with(inner, made_inner, "override")
@@ -69,12 +118,18 @@ def _differs(
     )
 
 
-def _unaddressed(row: _EdgeNetwork, made: dict[str, Json]) -> bool:
-    """Whether the row is one a profile write adds: no address, the profile's prefix."""
-    return row["cidrIp"] is None and row["cidrPrefix"] == made.get("cidrPrefix")
+def unaddressed_prefix(stored: Json, made: dict[str, Json], length: int) -> bool:
+    """Whether an edge row with no address may store *stored* as its cidrPrefix.
+
+    A profile write adds the profile row's prefix; the UI's first profile save
+    nulls the profile row's prefix while the edges keep the VLAN's length.
+    """
+    return stored in (made.get("cidrPrefix"), length)
 
 
-def _vlan_address(label: str, row: _EdgeNetwork, length: int) -> Read[EdgeVlan]:
+def _vlan_address(
+    label: str, row: _EdgeNetwork, length: int, fixed: tuple[FixedIp, ...]
+) -> Read[EdgeVlan]:
     if row["cidrIp"] is None:
         return Unrepresentable(
             f"{label}: cidrPrefix is {row['cidrPrefix']} but there is no cidrIp"
@@ -86,7 +141,33 @@ def _vlan_address(label: str, row: _EdgeNetwork, length: int) -> Read[EdgeVlan]:
         return Unrepresentable(
             f"{label}: cidrPrefix is {row['cidrPrefix']}, not the profile's {length}"
         )
-    return built(label, lambda: EdgeVlan(address=address))
+    return built(label, lambda: EdgeVlan(address=address, fixed=fixed))
+
+
+def _without_fixed(
+    label: str, fixed: tuple[FixedIp, ...], reason: str
+) -> Unrepresentable | None:
+    return Unrepresentable(f"{label}: {reason}") if fixed else None
+
+
+def _own(
+    label: str,
+    raw: dict[str, Json],
+    row: _EdgeNetwork,
+    vlan: Vlan,
+    made: dict[str, Json],
+) -> Read[EdgeVlan | None]:
+    fixed = _fixed_ips(label, raw)
+    if isinstance(fixed, Unrepresentable):
+        return fixed
+    if not isinstance(addressing := vlan.addressing, PerEdge):
+        return _without_fixed(
+            label, fixed, "fixed IPs on a shared VLAN are not supported yet"
+        )
+    length = addressing.prefix_length
+    if row["cidrIp"] is None and unaddressed_prefix(row["cidrPrefix"], made, length):
+        return _without_fixed(label, fixed, "fixed IPs need the edge's address")
+    return _vlan_address(label, row, length, fixed)
 
 
 type _ByVlanId = dict[int, tuple[str, Vlan, dict[str, Json]]]
@@ -107,9 +188,7 @@ def _edge_vlan(
         label, raw, made, segments, (name, vlan)
     ):
         return problem
-    if not isinstance(vlan.addressing, PerEdge) or _unaddressed(row, made):
-        return name, None
-    own = _vlan_address(label, row, vlan.addressing.prefix_length)
+    own = _own(label, raw, row, vlan, made)
     return own if isinstance(own, Unrepresentable) else (name, own)
 
 

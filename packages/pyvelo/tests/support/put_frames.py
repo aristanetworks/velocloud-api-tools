@@ -17,7 +17,7 @@ from put_frames_firewall import (
 )
 from put_frames_lan import (
     EDGE_INTERFACE_KEYS,
-    EDGE_POOL,
+    EDGE_VLAN_KEYS,
     PORT_KEYS,
     VLAN_KEYS,
     port_rows,
@@ -129,7 +129,9 @@ PUT_FRAMES: Final[dict[tuple[str, str], Frame]] = {
         DEFAULT_RULE_KEYS,
         without_in_segments("defaults"),
     ),
-    ("Edge", "vlans"): Frame("deviceSettings", vlan_rows, EDGE_POOL, without_vlans),
+    ("Edge", "vlans"): Frame(
+        "deviceSettings", vlan_rows, EDGE_VLAN_KEYS, without_vlans
+    ),
     ("Edge", "interfaces"): Frame(
         "deviceSettings", routed_rows, EDGE_INTERFACE_KEYS, without_routed
     ),

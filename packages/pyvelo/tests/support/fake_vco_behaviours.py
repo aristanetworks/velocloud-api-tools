@@ -21,7 +21,14 @@ VNF: Final = "securityVnf"
 VNF_REF: Final = "deviceSettings:vnfs:edge"
 INSERT: Final = "configuration/insertConfigurationModule"
 MISSING_ADDRESS: Final = "Missing cidr IP address VLAN id [<id>]"
-EDGE_KEPT: Final = ("cidrIp", "cidrPrefix", "netmask", "baseDhcpAddr", "numDhcpAddr")
+EDGE_KEPT: Final = (
+    "cidrIp",
+    "cidrPrefix",
+    "netmask",
+    "baseDhcpAddr",
+    "numDhcpAddr",
+    "fixedIp",
+)
 TEMPLATE_KEPT: Final = ("metadata", "schemaVersion")
 PROFILE_KEPT: Final = ("configurationType", "schemaVersion")
 NSD_ROUTES: Final = ("nsd", "nsdV6")

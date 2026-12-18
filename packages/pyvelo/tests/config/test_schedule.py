@@ -233,7 +233,7 @@ def test_an_edge_removal_its_profile_rewrites_is_written_in_the_build(
     tmp_path: Path,
 ) -> None:
     result = edited(tmp_path, guest_shared)
-    guest = [("vlans", "guest", "address")]
+    guest = [("vlans", "guest", "address"), ("vlans", "guest", "fixed")]
     assert edge_writes(result) == {
         SPOKE_1.name: ("build", guest),
         SPOKE_2.name: ("build", guest),

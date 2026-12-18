@@ -39,7 +39,6 @@ TYPICAL: Final[dict[str, Json]] = {
 }
 IF_PRESENT: Final[dict[str, Json]] = {
     "disabled": False,
-    "fixedIp": [],
     "ospf": {"enabled": False},
     "override": False,
     "interfaceAddress": None,
@@ -130,13 +129,23 @@ def _fitted(label: str, raw: dict[str, Json], row: _Network) -> Read[PerEdge | S
     return pool_problem(label, raw, prefix_length(addressing)) or addressing
 
 
+def _profile_fixed_ips(label: str, raw: dict[str, Json]) -> Unrepresentable | None:
+    if (stored := raw.get("fixedIp")) in (None, []):
+        return None
+    return Unrepresentable(
+        f"{label}: fixedIp is {render_value(stored)}; fixed IPs are set per edge"
+    )
+
+
 def read_vlan(raw: dict[str, Json], segments: dict[int, str]) -> Read[tuple[str, Vlan]]:
     """One VLAN row's name and VLAN, given segment names by ID, or why not."""
     label = f"vlan {raw.get('name')!r}"
     row = typed(label, raw, _Network)
     if isinstance(row, Unrepresentable):
         return row
-    if problem := expect(label, raw, TYPICAL, IF_PRESENT):
+    if problem := expect(label, raw, TYPICAL, IF_PRESENT) or _profile_fixed_ips(
+        label, raw
+    ):
         return problem
     segment = segments.get(row["segmentId"])
     if segment is None:

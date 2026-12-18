@@ -1,9 +1,11 @@
 """An Edge: its profile, model, per-edge addresses and per-segment BGP."""
 
+from collections import Counter
+from collections.abc import Callable
 from ipaddress import IPv4Address, IPv4Interface, IPv4Network
-from typing import Annotated, Literal, Self
+from typing import Annotated, Final, Literal, Self
 
-from pydantic import Field, model_validator
+from pydantic import Field, StringConstraints, model_validator
 
 from pyvelo.config.flatten import FieldPath, render_path
 from pyvelo.config.model.common import (
@@ -20,12 +22,65 @@ from pyvelo.config.model.common import (
 )
 from pyvelo.config.ownership import CreateOnly, KeysOf, Ref
 
+type MacAddress = Annotated[
+    str, StringConstraints(pattern=r"^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$")
+]
+
+
+class FixedIp(UserModel):
+    """A device the Edge's DHCP server always gives the same address."""
+
+    mac: MacAddress
+    """The device's MAC: six colon-separated hex octets, such as 00:00:5e:00:53:01."""
+    address: IPv4Address
+    """The address the device gets; inside the VLAN's network."""
+    description: str = ""
+    """A note on the device."""
+
+
+_FIXED_UNIQUE: Final[tuple[tuple[str, Callable[[FixedIp], str]], ...]] = (
+    ("MACs", lambda fixed: fixed.mac.lower()),
+    ("addresses", lambda fixed: str(fixed.address)),
+)
+
 
 class EdgeVlan(UserModel):
     """The Edge's own settings for a profile VLAN."""
 
     address: IPv4Interface
     """The Edge's address and prefix length on the VLAN, such as 10.1.10.1/24."""
+    fixed: tuple[FixedIp, ...] = ()
+    """Devices given fixed addresses on the VLAN; each MAC and address once."""
+
+    @model_validator(mode="after")
+    def _fixed_fit(self) -> Self:
+        refuse(_fixed_problems(self))
+        return self
+
+
+def _fixed_problems(vlan: EdgeVlan) -> list[FieldProblem]:
+    network = vlan.address.network
+    problems: list[FieldProblem] = [
+        (
+            ("fixed",),
+            f"{fixed.address} is outside {network}; write an address in the network",
+        )
+        for fixed in vlan.fixed
+        if fixed.address not in network
+    ]
+    for label, key in _FIXED_UNIQUE:
+        counts = Counter(key(fixed) for fixed in vlan.fixed)
+        if repeated := sorted(k for k, count in counts.items() if count > 1):
+            problems.append(
+                (
+                    ("fixed",),
+                    (
+                        f"{label} listed more than once: {', '.join(repeated)};"
+                        " list each once"
+                    ),
+                )
+            )
+    return problems
 
 
 class EdgeInterface(UserModel):

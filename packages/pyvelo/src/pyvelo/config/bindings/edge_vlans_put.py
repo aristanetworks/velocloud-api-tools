@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.desired import Desired, PutError
+from pyvelo.config.bindings.edge_vlans_get import fixed_ip_row, unaddressed_prefix
 from pyvelo.config.bindings.helpers import as_list, as_object, module_data, rows_at
 from pyvelo.config.bindings.put_helpers import put_keyed, with_module
 from pyvelo.config.bindings.resources_get import edge_family
@@ -64,9 +65,15 @@ def _patch(row: dict[str, Json], wanted: _Wanted) -> None:
         return
     pool = dhcp_pool(wanted.length)
     if (address := wanted.address) is None:
-        row |= {"cidrIp": None, "cidrPrefix": wanted.made.get("cidrPrefix")}
+        stored = row.get("cidrPrefix")
+        if not unaddressed_prefix(stored, wanted.made, wanted.length):
+            stored = wanted.made.get("cidrPrefix")
+        row |= {"cidrIp": None, "cidrPrefix": stored}
     else:
         row |= {"cidrIp": str(address.address.ip), "cidrPrefix": wanted.length}
+    fixed = [] if address is None else [fixed_ip_row(f) for f in address.fixed]
+    if fixed or row.get("fixedIp") not in (None, []):
+        row["fixedIp"] = list[Json](fixed)
     row |= {
         "netmask": pool.netmask,
         "baseDhcpAddr": pool.base,
