@@ -1,9 +1,10 @@
 """An Edge: its profile, model, per-edge addresses and per-segment BGP."""
 
+from collections.abc import Callable
 from ipaddress import IPv4Address, IPv4Interface, IPv4Network
-from typing import Annotated, Literal, Self
+from typing import Annotated, Final, Literal, NamedTuple, Self
 
-from pydantic import Field, model_validator
+from pydantic import Field, StringConstraints, model_validator
 
 from pyvelo.config.flatten import FieldPath, render_path
 from pyvelo.config.model.common import (
@@ -17,8 +18,34 @@ from pyvelo.config.model.common import (
     names_of,
     port_problems,
     refuse,
+    repeated,
 )
 from pyvelo.config.ownership import CreateOnly, KeysOf, Ref
+from pyvelo.core.base import MAC_ADDRESS
+
+type _MacAddress = Annotated[str, StringConstraints(pattern=MAC_ADDRESS.pattern)]
+
+
+class FixedIp(UserModel):
+    """A device the Edge's DHCP server always gives the same address."""
+
+    mac: _MacAddress
+    """The device's MAC: six colon-separated hex octets, such as 00:00:5e:00:53:01."""
+    address: IPv4Address
+    """The address the device gets: in the VLAN's network, not the Edge's own."""
+    description: str = ""
+    """A note on the device."""
+
+
+class _FixedKey(NamedTuple):
+    label: str
+    key: Callable[[FixedIp], str]
+
+
+_FIXED_UNIQUE: Final[tuple[_FixedKey, ...]] = (
+    _FixedKey("MACs", lambda fixed: fixed.mac.lower()),
+    _FixedKey("addresses", lambda fixed: str(fixed.address)),
+)
 
 
 class EdgeVlan(UserModel):
@@ -26,6 +53,39 @@ class EdgeVlan(UserModel):
 
     address: IPv4Interface
     """The Edge's address and prefix length on the VLAN, such as 10.1.10.1/24."""
+    fixed: tuple[FixedIp, ...] = ()
+    """Devices given fixed addresses on the VLAN; each MAC and address once."""
+
+    @model_validator(mode="after")
+    def _fixed_fit(self) -> Self:
+        refuse(_fixed_problems(self))
+        return self
+
+
+def _address_problem(address: IPv4Address, own: IPv4Interface) -> str | None:
+    network = own.network
+    if address not in network:
+        return f"{address} is outside {network}; write an address in the network"
+    taken = (
+        (own.ip, "the edge's own address on the VLAN"),
+        (network.network_address, f"the network address of {network}"),
+        (network.broadcast_address, f"the broadcast address of {network}"),
+    )
+    held = next((what for used, what in taken if used == address), None)
+    return None if held is None else f"{address} is {held}; write another address"
+
+
+def _fixed_problems(vlan: EdgeVlan) -> list[FieldProblem]:
+    problems: list[FieldProblem] = [
+        (("fixed", str(index)), problem)
+        for index, fixed in enumerate(vlan.fixed)
+        if (problem := _address_problem(fixed.address, vlan.address)) is not None
+    ]
+    for label, key in _FIXED_UNIQUE:
+        if listed := repeated(key(fixed) for fixed in vlan.fixed):
+            message = f"{label} listed more than once: {', '.join(listed)}"
+            problems.append((("fixed",), f"{message}; list each once"))
+    return problems
 
 
 class EdgeInterface(UserModel):

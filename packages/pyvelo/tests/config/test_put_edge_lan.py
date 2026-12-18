@@ -78,11 +78,11 @@ def test_new_edge_rows_copy_the_profile_row_and_derive_ports() -> None:
         assert differences(row(spoke_1(), name), row(written, name)) == []
 
 
-def test_removing_an_address_leaves_the_profile_prefix() -> None:
+def test_removing_an_address_keeps_the_stored_prefix() -> None:
     wire = spoke_1()
     written = put_vlans_at(wire, {"guest": GUEST}, SPOKE_EDGES_STAGE)
     assert row(written, "corp")["cidrIp"] is None
-    assert row(written, "corp")["cidrPrefix"] == row(wire.profile, "corp")["cidrPrefix"]
+    assert row(written, "corp")["cidrPrefix"] == row(wire, "corp")["cidrPrefix"] == 24
 
 
 def test_edge_vlan_put_refuses_an_edge_without_profile() -> None:

@@ -16,5 +16,8 @@ remove Edge ut1-spoke-3
   - profile (was "ut1-spoke")
   - version (was 1)
   - vlans.corp.address (was "10.3.10.1/24")
+  - vlans.corp.fixed (was [])
   - vlans.guest.address (was "10.3.20.1/24")
+  - vlans.guest.fixed (was [])
   - vlans.lab.address (was "10.3.40.1/24")
+  - vlans.lab.fixed (was [])

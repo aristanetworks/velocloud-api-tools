@@ -72,13 +72,13 @@ def test_rows_a_profile_write_adds_read_as_no_address_yet() -> None:
     }
 
 
-def test_a_per_edge_row_with_a_prefix_and_no_address_holds_vlans() -> None:
+def test_a_per_edge_row_with_another_prefix_and_no_address_holds_vlans() -> None:
     def half(data: Any) -> None:
-        row(data["lan"]["networks"], "vlanId", 10)["cidrIp"] = None
+        row(data["lan"]["networks"], "vlanId", 10).update(cidrIp=None, cidrPrefix=16)
 
     found = EDGE_VLANS.get(*changed("17-spoke-edges", "ut1-spoke-1", half))
     assert found == Unrepresentable(
-        "VLAN 10 'corp': cidrPrefix is 24 but there is no cidrIp"
+        "VLAN 10 'corp': cidrPrefix is 16 but there is no cidrIp"
     )
 
 

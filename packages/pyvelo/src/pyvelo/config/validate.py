@@ -15,7 +15,7 @@ from pyvelo.config.markers import (
 from pyvelo.config.model import Edge, Profile, Resource, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT, names_of
 from pyvelo.config.model.profile import Access, Routed, Trunk
-from pyvelo.config.model.vlan import PerEdge
+from pyvelo.config.model.vlan import DhcpServer, PerEdge
 from pyvelo.config.ownership import KeysOf, Kind
 from pyvelo.config.problems import DocumentError, Problem
 from pyvelo.config.supported import unsupported
@@ -121,6 +121,14 @@ def _vlan_problems(
                 file,
                 render_path(("vlans", name)),
                 f"VLAN {name} is shared on profile {profile.name}; remove its address",
+            )
+        own = edge.vlans.get(name)
+        if own is not None and own.fixed and not isinstance(vlan.dhcp, DhcpServer):
+            yield Problem(
+                file,
+                render_path(("vlans", name, "fixed")),
+                f"VLAN {name}'s DHCP is {vlan.dhcp.mode} on profile {profile.name};"
+                " fixed IPs need the DHCP server, so remove them",
             )
 
 

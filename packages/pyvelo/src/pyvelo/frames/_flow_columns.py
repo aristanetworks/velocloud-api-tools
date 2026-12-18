@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, Literal
 
 import polars as pl
 
 from pyvelo.client.enums.metrics import BasicMetricViewBy
-from pyvelo.core.base import is_int
+from pyvelo.core.base import MAC_ADDRESS, is_int
 from pyvelo.frames._edge import link_cells, resolved_edge_cells
 from pyvelo.frames._helpers import cells, field
 from pyvelo.frames._inventory import attr, plain
@@ -101,8 +100,6 @@ LINK_GROUP_COLUMNS: Final[tuple[Col, ...]] = (
     SERVICE_GROUPS,
 )
 
-_MAC: Final = re.compile(r"^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}$")
-
 type RowCells = Callable[[Any, Names], dict[str, object]]
 
 
@@ -157,7 +154,7 @@ def _segment_cells(segment_id: int | None, names: Names) -> dict[str, object]:
 
 def _device_cells(key: object) -> dict[str, object]:
     text = None if key is None else str(key)
-    is_mac = text is not None and _MAC.match(text) is not None
+    is_mac = text is not None and MAC_ADDRESS.match(text) is not None
     return {
         "source_ip": None if is_mac else text,
         "source_mac": text if is_mac else None,

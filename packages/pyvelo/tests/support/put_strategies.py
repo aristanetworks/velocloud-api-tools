@@ -25,7 +25,7 @@ from pyvelo.config.bindings.vpn_get import hub_services
 from pyvelo.config.identity import Wire
 from pyvelo.config.model.common import lan_ports
 from pyvelo.config.model.profile import CloudSecurity, Routed, Vpn
-from pyvelo.config.model.vlan import PerEdge
+from pyvelo.config.model.vlan import DhcpServer, PerEdge
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
 
 type Values = Callable[[Wire, Desired], st.SearchStrategy[object]]
@@ -80,7 +80,10 @@ def _edge_vlans(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
     if isinstance(found, Unrepresentable):
         raise TypeError(found.reason)
     per_edge = {
-        name: st.none() | edge_vlan(vlan.addressing.prefix_length)
+        name: st.none()
+        | edge_vlan(
+            vlan.addressing.prefix_length, served=isinstance(vlan.dhcp, DhcpServer)
+        )
         for name, vlan in found.items()
         if isinstance(vlan.addressing, PerEdge)
     }

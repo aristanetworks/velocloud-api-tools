@@ -11,7 +11,7 @@ from fake_vco_groups import DELETE_GROUP
 from fake_vco_hubs import DELETE_PROFILE
 from fake_vco_renames import RENAME_EDGE, RENAME_PROFILE, UPDATE_GROUP
 from lab_replay import lab_edge_module
-from lab_stages import FIXTURES, WRITE_CHECKS, stage_json
+from lab_stages import FIXTURES, VLAN_UI, WRITE_CHECKS, stage_json
 from pyvelo.client.enums.edge import ModelNumber
 from pyvelo.client.schemas.edge import CreateEdge, EnableEdgeBackHaul, EnableEdgeHub
 from pyvelo.core.json import Json, is_dict, is_list
@@ -208,6 +208,16 @@ def test_a_profile_write_removes_edge_rows_of_a_deleted_vlan() -> None:
 
 def test_a_profile_rewrite_keeps_an_edge_prefix() -> None:
     profile_write(CHECK3, "2-edge-prefix-25-pool-fitted", "3-profile-rewrite")
+
+
+def test_a_profile_write_keeps_an_edges_fixed_ips() -> None:
+    start, end = found("10-fixed-ip", VLAN_UI), found("12-profile-lease", VLAN_UI)
+    fake = FakeVco("10-fixed-ip", root=VLAN_UI)
+    sent = module(start, "profiles", "chk-vlan-p")
+    data = module(end, "profiles", "chk-vlan-p")["data"]
+    assert "result" in save(fake, sent, data, sent["refs"])
+    expected = module(end, "edges", "chk-vlan-e")
+    assert comparable(held(fake, expected["configurationId"])) == comparable(expected)
 
 
 @pytest.mark.parametrize(

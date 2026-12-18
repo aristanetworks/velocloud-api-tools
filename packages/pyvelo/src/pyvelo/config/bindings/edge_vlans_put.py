@@ -5,13 +5,14 @@ from dataclasses import dataclass
 
 from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.desired import Desired, PutError
+from pyvelo.config.bindings.edge_vlans_get import fixed_ips, unaddressed_prefix
 from pyvelo.config.bindings.helpers import as_list, as_object, module_data, rows_at
 from pyvelo.config.bindings.put_helpers import put_keyed, with_module
 from pyvelo.config.bindings.resources_get import edge_family
 from pyvelo.config.bindings.vlan_dhcp_get import dhcp_pool
 from pyvelo.config.bindings.vlans_get import VLANS, networks, vlan_id_of
-from pyvelo.config.model.edge import EdgeVlan
-from pyvelo.config.model.vlan import PerEdge
+from pyvelo.config.model.edge import EdgeVlan, FixedIp
+from pyvelo.config.model.vlan import DhcpServer, PerEdge
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import Json, copy_json, is_dict
 
@@ -21,6 +22,15 @@ class _Wanted:
     made: dict[str, Json]
     length: int | None
     address: EdgeVlan | None
+    served: bool
+
+
+def _fixed_ip_row(fixed: FixedIp) -> dict[str, Json]:
+    return {
+        "macAddress": fixed.mac,
+        "lanIp": str(fixed.address),
+        "description": fixed.description,
+    }
 
 
 def vlan_ports(profile: ProfileWire, family: str, vlan_id: int) -> list[str]:
@@ -55,7 +65,10 @@ def _wanted(
         address = value.get(name)
         if address is not None and address.address.network.prefixlen != length:
             raise PutError(f"VLAN {name!r}: the profile's prefix length is {length}")
-        found[vlan.vlan_id] = _Wanted(made[vlan.vlan_id], length, address)
+        served = isinstance(vlan.dhcp, DhcpServer)
+        if address is not None and address.fixed and not served:
+            raise PutError(f"VLAN {name!r}: fixed IPs need the profile's DHCP server")
+        found[vlan.vlan_id] = _Wanted(made[vlan.vlan_id], length, address, served)
     return found
 
 
@@ -64,9 +77,15 @@ def _patch(row: dict[str, Json], wanted: _Wanted) -> None:
         return
     pool = dhcp_pool(wanted.length)
     if (address := wanted.address) is None:
-        row |= {"cidrIp": None, "cidrPrefix": wanted.made.get("cidrPrefix")}
+        prefix = row.get("cidrPrefix")
+        if not unaddressed_prefix(prefix, wanted.made, wanted.length):
+            prefix = wanted.made.get("cidrPrefix")
+        row |= {"cidrIp": None, "cidrPrefix": prefix}
     else:
         row |= {"cidrIp": str(address.address.ip), "cidrPrefix": wanted.length}
+    fixed = () if address is None else address.fixed
+    if wanted.served and fixed_ips("fixedIp", row) != fixed:
+        row["fixedIp"] = list[Json](_fixed_ip_row(f) for f in fixed)
     row |= {
         "netmask": pool.netmask,
         "baseDhcpAddr": pool.base,

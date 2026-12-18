@@ -140,7 +140,9 @@ def test_adding_a_vlan_skips_an_edge_whose_vlans_are_held(
     result = holding_spoke_2_vlans(before, load(root))
     assert rendered(result.steps) == [PROFILE_WRITE, EDGE_WRITES[0]]
     assert [(h.resource, h.change.path, h.change.reason) for h in result.held] == [
-        (SPOKE_2, ("vlans", name, "address"), "r") for name in ("corp", "guest", "lab")
+        (SPOKE_2, ("vlans", name, leaf), "r")
+        for name in ("corp", "guest", "lab")
+        for leaf in ("address", "fixed")
     ]
 
 
@@ -151,7 +153,9 @@ def test_vlan_id_change_skips_an_edge_whose_vlans_are_held(
     result = holding_spoke_2_vlans(before, load(root))
     assert rendered(result.steps) == [PROFILE_WRITE, EDGE_WRITES[0]]
     assert [(h.resource, h.change.path, h.change.reason) for h in result.held] == [
-        (SPOKE_2, ("vlans", name, "address"), "r") for name in ("corp", "guest")
+        (SPOKE_2, ("vlans", name, leaf), "r")
+        for name in ("corp", "guest")
+        for leaf in ("address", "fixed")
     ]
 
 

@@ -16,5 +16,8 @@ create Edge ut1-spoke-3
   + profile = "ut1-spoke"
   + version = 1
   + vlans.corp.address = "10.3.10.1/24"
+  + vlans.corp.fixed = []
   + vlans.guest.address = "10.3.20.1/24"
+  + vlans.guest.fixed = []
   + vlans.lab.address = "10.3.40.1/24"
+  + vlans.lab.fixed = []

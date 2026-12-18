@@ -19,9 +19,7 @@ Profile chk-vlan-p
   vlans.Corporate.segment = "Global Segment"
   vlans.Corporate.vlan_id = 1
 Edge chk-vlan-e
-  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 Edge chk-vlan-f
-  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 ## 02-dns-proxy-off
 Profile chk-vlan-p
   vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
@@ -32,9 +30,7 @@ Profile chk-vlan-p
   vlans.Corporate.segment = "Global Segment"
   vlans.Corporate.vlan_id = 1
 Edge chk-vlan-e
-  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 Edge chk-vlan-f
-  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 ## 03-dhcp-off
 Profile chk-vlan-p
   vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
@@ -45,9 +41,7 @@ Profile chk-vlan-p
   vlans.Corporate.segment = "Global Segment"
   vlans.Corporate.vlan_id = 1
 Edge chk-vlan-e
-  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 Edge chk-vlan-f
-  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 ## 04-relay
 Profile chk-vlan-p
   vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
@@ -58,9 +52,7 @@ Profile chk-vlan-p
   vlans.Corporate.segment = "Global Segment"
   vlans.Corporate.vlan_id = 1
 Edge chk-vlan-e
-  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 Edge chk-vlan-f
-  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 ## 05-relay-secondary
 Profile chk-vlan-p
   vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
@@ -71,9 +63,7 @@ Profile chk-vlan-p
   vlans.Corporate.segment = "Global Segment"
   vlans.Corporate.vlan_id = 1
 Edge chk-vlan-e
-  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 Edge chk-vlan-f
-  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 ## 06-options
 Profile chk-vlan-p
   vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
@@ -84,9 +74,7 @@ Profile chk-vlan-p
   vlans.Corporate.segment = "Global Segment"
   vlans.Corporate.vlan_id = 1
 Edge chk-vlan-e
-  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 Edge chk-vlan-f
-  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 ## 07a-new-per-edge
 Profile chk-vlan-p
   vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
@@ -104,9 +92,7 @@ Profile chk-vlan-p
   vlans.pe.segment = "Global Segment"
   vlans.pe.vlan_id = 20
 Edge chk-vlan-e
-  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 Edge chk-vlan-f
-  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 ## 07b-new-shared
 Profile chk-vlan-p
   vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
@@ -131,9 +117,7 @@ Profile chk-vlan-p
   vlans.sh.segment = "Global Segment"
   vlans.sh.vlan_id = 30
 Edge chk-vlan-e
-  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 Edge chk-vlan-f
-  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 ## 08-shared-advertise
 Profile chk-vlan-p
   vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
@@ -158,9 +142,7 @@ Profile chk-vlan-p
   vlans.sh.segment = "Global Segment"
   vlans.sh.vlan_id = 30
 Edge chk-vlan-e
-  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 Edge chk-vlan-f
-  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 ## 09-edge-address
 Profile chk-vlan-p
   vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
@@ -186,8 +168,8 @@ Profile chk-vlan-p
   vlans.sh.vlan_id = 30
 Edge chk-vlan-e
   vlans.Corporate.address = "10.71.1.1/24"
+  vlans.Corporate.fixed = []
 Edge chk-vlan-f
-  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 ## 10-fixed-ip
 Profile chk-vlan-p
   vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
@@ -212,9 +194,9 @@ Profile chk-vlan-p
   vlans.sh.segment = "Global Segment"
   vlans.sh.vlan_id = 30
 Edge chk-vlan-e
-  ? vlans: VLAN 1 'Corporate': the row differs from the profile's; the next profile write will rewrite it
+  vlans.Corporate.address = "10.71.1.1/24"
+  vlans.Corporate.fixed = [{"address":"10.71.1.20","description":"printer","mac":"00:00:5e:00:53:01"}]
 Edge chk-vlan-f
-  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 ## 12-profile-lease
 Profile chk-vlan-p
   vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
@@ -239,6 +221,6 @@ Profile chk-vlan-p
   vlans.sh.segment = "Global Segment"
   vlans.sh.vlan_id = 30
 Edge chk-vlan-e
-  ? vlans: VLAN 1 'Corporate': the row differs from the profile's; the next profile write will rewrite it
+  vlans.Corporate.address = "10.71.1.1/24"
+  vlans.Corporate.fixed = [{"address":"10.71.1.20","description":"printer","mac":"00:00:5e:00:53:01"}]
 Edge chk-vlan-f
-  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
