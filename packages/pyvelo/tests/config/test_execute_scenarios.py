@@ -1,9 +1,13 @@
 from pathlib import Path
 from typing import Final
 
+import pytest
 from execute_helpers import (
     context_for,
     converged,
+    device_settings_row,
+    edit_corp_address,
+    ids_of,
     others,
     run,
     steps_of,
@@ -31,7 +35,7 @@ from schedule_edits import (
     turn_spoke_vpn_off,
     two_hubs,
 )
-from schedule_helpers import SPOKE, copy_hub_and_spokes, load
+from schedule_helpers import SPOKE, SPOKE_1, copy_hub_and_spokes, load
 
 SPOKE_WRITE: Final = "write Profile ut1-spoke deviceSettings"
 ROLE_CALL: Final = "enable backhaul ut1-hub-2 on Profile ut1-spoke (Global Segment)"
@@ -71,6 +75,40 @@ async def test_vlan_id_change_on_a_trunk_converges(tmp_path: Path) -> None:
     files = copy_hub_and_spokes(tmp_path)
     change_corp_vlan_id(files)
     await applies_and_converges(fake, load(files), state)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="a run stopped between the profile write and the edge rewrites leaves the"
+    " edges unaddressed, and the next run reads that as drift",
+)
+async def test_a_vlan_id_change_stopped_before_the_edge_writes_resumes(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    files = copy_hub_and_spokes(tmp_path)
+    change_corp_vlan_id(files)
+    docs = load(files)
+    first = await run(fake, docs, state, limit=1)
+    assert first.executed is not None
+    assert first.executed.done == 1
+    await applies_and_converges(fake, docs, state)
+
+
+async def test_a_vlan_id_change_keeps_an_edge_address_drifted_in_the_vco(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    edge_configuration = fake.store.stacks[ids_of(state)[SPOKE_1]][0]
+    edit_corp_address(fake, edge_configuration, "10.1.10.5")
+    files = copy_hub_and_spokes(tmp_path)
+    change_corp_vlan_id(files)
+    report = await run(fake, load(files), state)
+    assert report.executed is not None
+    assert report.executed.stop is None
+    rows = device_settings_row(fake, edge_configuration)["data"]["lan"]["networks"]
+    assert {row["vlanId"]: row["cidrIp"] for row in rows}[11] == "10.1.10.5"
 
 
 async def test_moving_an_edge_converges(tmp_path: Path) -> None:

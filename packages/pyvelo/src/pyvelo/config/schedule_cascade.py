@@ -12,7 +12,7 @@ from pyvelo.config.compare import FieldChange, FieldOutcome, ResourceComparison
 from pyvelo.config.flatten import FieldPath, flatten, starts_with, under
 from pyvelo.config.markers import keys_of_sites, via_name
 from pyvelo.config.model import Resource, ResourceKey, Wanted
-from pyvelo.config.read import Seen
+from pyvelo.config.read import Observation, Seen, observed_flat
 from pyvelo.config.safety import removed_keys
 from pyvelo.config.steps import (
     SOURCE_ORDER,
@@ -85,32 +85,37 @@ def _reshapes(
     )
 
 
-def _kept(
-    wanted: Resource, seen: Resource | None, path: FieldPath
+def _resent(
+    wanted: Resource, seen: Observation | None, path: FieldPath
 ) -> dict[FieldPath, Json]:
     if seen is None:
         return {}
-    files = flatten(wanted).leaves
+    entries = {p[: len(path) + 1] for p in under(flatten(wanted).leaves, (path,))}
     return {
         p: v
-        for p, v in under(flatten(seen).leaves, (path,)).items()
-        if p in files and files[p] == v
+        for p, v in under(observed_flat(seen).leaves, (path,)).items()
+        if p[: len(path) + 1] in entries
     }
 
 
 def _with_write(
-    steps: ResourceSteps, key: ResourceKey, source: Source, kept: dict[FieldPath, Json]
+    steps: ResourceSteps,
+    key: ResourceKey,
+    source: Source,
+    resent: Mapping[FieldPath, Json],
 ) -> ResourceSteps:
     built = next(
         (w for w in _writes(steps, build_only=True) if w.source == source), None
     )
     if built is not None:
-        rewritten = replace(built, kept={**built.kept, **kept})
+        rewritten = replace(built, resent={**built.resent, **resent})
         return replace(
             steps, build=tuple(rewritten if s is built else s for s in steps.build)
         )
     merged = next((s for s in _writes(steps) if s.source == source), None)
-    write = replace(merged or Write(key, source, (), "build"), phase="build", kept=kept)
+    write = replace(
+        merged or Write(key, source, (), "build"), phase="build", resent=resent
+    )
     build = sorted(
         (*steps.build, write),
         key=lambda s: (
@@ -158,8 +163,8 @@ def add_rewrites(
                 continue
             steps = found.get(referrer, ResourceSteps())
             if (hold := _hold(referrer, observed, source)) is None:
-                kept = _kept(value, seen_value(observed, referrer), path)
-                found[referrer] = _with_write(steps, referrer, source, kept)
+                resent = _resent(value, observed.get(referrer), path)
+                found[referrer] = _with_write(steps, referrer, source, resent)
             elif all(
                 source_of(kind, binding_field(h.change.path)) != source
                 for h in steps.held

@@ -1,6 +1,7 @@
 """The user value a module write sends, rebuilt per binding field from leaves."""
 
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import TypeAliasType, get_args
 
 from pydantic import BaseModel
@@ -10,7 +11,6 @@ from pyvelo.config.bindings.base import Source
 from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.flatten import (
     FieldPath,
-    Flat,
     flatten,
     is_model,
     item_type,
@@ -80,7 +80,7 @@ def written(
     if not new:
         fields |= set(_locations(observed, write.source))
         read = flatten(observed)
-        base = Flat({**read.leaves, **write.kept}, read.fixed, read.left)
+        base = replace(read, leaves={**read.leaves, **write.resent})
         leaves = dict(with_changes(base, write.changes).leaves)
     model = type(observed)
     parts: dict[str, object] = dict(observed)

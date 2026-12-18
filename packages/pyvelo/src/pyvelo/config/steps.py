@@ -81,8 +81,8 @@ class Write:
     creation: bool = False
     completes: Completes = ()
     """The blocks of a UI save the write adds; None for a module not yet read."""
-    kept: Mapping[FieldPath, Json] = field(default_factory=dict[FieldPath, Json])
-    """Leaves the files and the run's first reading agree on, sent as they were."""
+    resent: Mapping[FieldPath, Json] = field(default_factory=dict[FieldPath, Json])
+    """First-reading leaves a rewrite sends again, as the run first read them."""
 
 
 type Step = Call | Write

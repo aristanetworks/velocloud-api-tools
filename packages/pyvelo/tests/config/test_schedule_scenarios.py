@@ -182,9 +182,11 @@ def test_moving_an_edge_to_another_profile(root: Path) -> None:
         "deviceSettings",
         (),
         "build",
-        kept={
+        resent={
             ("vlans", "corp", "address"): "10.1.10.1/24",
+            ("vlans", "corp", "fixed"): [],
             ("vlans", "guest", "address"): "10.1.20.1/24",
+            ("vlans", "guest", "fixed"): [],
         },
     )
 
