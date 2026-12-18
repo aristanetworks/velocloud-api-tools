@@ -16,6 +16,7 @@ from pyvelo.frames._time import (
     align_interval,
     bucket_steps,
     ceil_to,
+    five_minute_grid,
     floor_to,
     sample_grid,
     widen_to,
@@ -292,3 +293,29 @@ def test_sample_grid_sends_whole_samples_on_its_grid() -> None:
 
 def _utc(text: str) -> datetime:
     return datetime.fromisoformat(text).replace(tzinfo=UTC)
+
+
+def test_five_minute_grid_open_interval_ends_after_now_on_whole_steps() -> None:
+    grid = five_minute_grid(ApiInterval(start=NOW - timedelta(days=7)), None, now=NOW)
+
+    end = datetime(2026, 12, 10, 6, 10, tzinfo=UTC)
+    assert (grid.interval.start, grid.interval.end) == (
+        end - timedelta(days=7, minutes=10),
+        end,
+    )
+    assert (grid.steps, grid.max_samples, grid.interval.changed) == (2, 1009, True)
+    assert grid.warnings == [INTERVAL_ALIGNED]
+
+
+def test_five_minute_grid_keeps_an_old_aligned_interval_on_5_minutes() -> None:
+    start = NOW - timedelta(days=100, minutes=7)
+    interval = ApiInterval(start=start, end=start + timedelta(hours=2))
+
+    grid = five_minute_grid(interval, None, now=NOW)
+
+    assert (grid.interval.granularity, grid.steps, grid.max_samples) == (
+        Granularity.FIVE_MINUTES,
+        1,
+        24,
+    )
+    assert grid.warnings == []

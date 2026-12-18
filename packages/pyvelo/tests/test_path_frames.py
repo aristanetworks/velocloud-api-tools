@@ -161,8 +161,12 @@ def ids(monkeypatch: pytest.MonkeyPatch) -> None:
     fake_ids(monkeypatch, EDGE)
 
 
-def _reader(items: list[dict[str, Any]], stub: Stub | None = None) -> FrameReader:
-    client = cast("VcoClientProtocol", cast("object", stub or Stub(items)))
+def _reader(items: list[dict[str, Any]]) -> FrameReader:
+    return _reader_for(Stub(items))
+
+
+def _reader_for(stub: Stub) -> FrameReader:
+    client = cast("VcoClientProtocol", cast("object", stub))
     return FrameReader(client, enterprise_id=7)
 
 
@@ -484,7 +488,7 @@ async def test_path_series_sends_an_unaligned_interval_on_the_5_minute_grid() ->
         start=START + timedelta(seconds=55), end=START + timedelta(hours=1)
     )
 
-    frame = await _reader([], stub).get_edge_path_series(
+    frame = await _reader_for(stub).get_edge_path_series(
         1, off, uuid.UUID(GATEWAY), [PAIR]
     )
 

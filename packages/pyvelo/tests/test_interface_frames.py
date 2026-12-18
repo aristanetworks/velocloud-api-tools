@@ -54,8 +54,12 @@ def ids(monkeypatch: pytest.MonkeyPatch) -> None:
     fake_ids(monkeypatch, EDGE)
 
 
-def _reader(items: list[Any], stub: Stub | None = None) -> FrameReader:
-    client = cast("VcoClientProtocol", cast("object", stub or Stub(items)))
+def _reader(items: list[Any]) -> FrameReader:
+    return _reader_for(Stub(items))
+
+
+def _reader_for(stub: Stub) -> FrameReader:
+    client = cast("VcoClientProtocol", cast("object", stub))
     return FrameReader(client, enterprise_id=7)
 
 
@@ -179,13 +183,16 @@ async def test_interface_series_interface_without_data_leaves_the_span() -> None
 async def test_interface_series_sends_whole_5_minute_samples() -> None:
     stub = Stub([])
     off = ApiInterval(
-        start=START + timedelta(minutes=2), end=START + timedelta(hours=2)
+        start=START + timedelta(minutes=2), end=START + timedelta(hours=2, minutes=5)
     )
 
-    frame = await _reader([], stub).get_edge_interface_series(1, off, max_samples=10)
+    frame = await _reader_for(stub).get_edge_interface_series(1, off, max_samples=10)
 
     sent = stub.sent[0]
-    assert (sent.interval.start, sent.max_samples) == (START, 8)
+    assert (sent.interval.start, sent.max_samples) == (
+        START - timedelta(minutes=10),
+        9,
+    )
     meta = meta_of(frame)
     assert meta.bucket_s == 900
     assert "interval aligned to 5 minutes" in meta.warnings

@@ -1,11 +1,7 @@
 """The grids edge series are sent on: interval alignment and sample widths.
 
-A flow series comes back exact only on the VCO's grid for its data: 5 minutes
-for recent data, whole UTC hours for samples of an hour or more or a start over
-14 days ago, and whole UTC days for a start over 90 days ago. Link, path and
-interface series keep 5-minute data at every age, but bucket it from the start
-sent and set the tick to the span over maxSamples (default 1024), so they are
-exact only on whole 5-minute steps.
+Flow series take the VCO's 5-minute, hourly or daily grid; link, path and
+interface series take whole 5-minute samples at every age.
 """
 
 from __future__ import annotations

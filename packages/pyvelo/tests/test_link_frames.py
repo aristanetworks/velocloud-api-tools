@@ -62,10 +62,12 @@ def ids(monkeypatch: pytest.MonkeyPatch) -> None:
     fake_ids(monkeypatch, EDGE, LINK)
 
 
-def _reader(
-    items: list[Any], enterprise_id: int | None = 7, stub: Stub | None = None
-) -> FrameReader:
-    client = cast("VcoClientProtocol", cast("object", stub or Stub(items)))
+def _reader(items: list[Any], enterprise_id: int | None = 7) -> FrameReader:
+    return _reader_for(Stub(items), enterprise_id)
+
+
+def _reader_for(stub: Stub, enterprise_id: int | None = 7) -> FrameReader:
+    client = cast("VcoClientProtocol", cast("object", stub))
     return FrameReader(client, enterprise_id=enterprise_id)
 
 
@@ -154,14 +156,18 @@ async def test_link_totals_without_enterprise_has_null_enterprise_id() -> None:
 
 
 async def test_link_series_keeps_null_samples() -> None:
-    items = [_link(name="Fiber", series=[_series("bytesRx", [5, None])])]
+    items = [
+        _link(name="Fiber", series=[_series("bytesRx", [5, None])]),
+        {"linkId": 2, "series": [_series("bytesRx", [7, None])]},
+    ]
 
     frame = await _reader(items).get_edge_link_series(
         1, INTERVAL, metrics=[LinkMetric.BYTES_RX]
     )
 
-    assert frame.to_polars()["bytes_rx"].to_list() == [5, None]
-    assert set(frame.to_polars()["link_id"]) == {1}
+    rows = [(r["link_id"], r["ts"], r["bytes_rx"]) for r in frame]
+    last = START + timedelta(minutes=5)
+    assert rows == [(1, START, 5), (1, last, None), (2, START, 7), (2, last, None)]
     assert meta_of(frame).kind == "series"
     assert meta_of(frame).grain == ["enterprise_id", "edge_id", "link_id", "ts"]
 
@@ -182,7 +188,7 @@ async def test_link_series_sends_an_unaligned_interval_on_the_5_minute_grid() ->
         end=START + timedelta(minutes=9, seconds=55),
     )
 
-    frame = await _reader([], stub=stub).get_edge_link_series(1, off)
+    frame = await _reader_for(stub).get_edge_link_series(1, off)
 
     sent = stub.sent[0]
     assert (sent.interval.start, sent.interval.end, sent.max_samples) == (
@@ -202,7 +208,7 @@ async def test_link_series_sends_an_unaligned_interval_on_the_5_minute_grid() ->
 async def test_link_series_sends_an_aligned_interval_unchanged() -> None:
     stub = Stub([_link(series=[_series("bytesRx", [1] * 288)])])
 
-    frame = await _reader([], stub=stub).get_edge_link_series(1, INTERVAL)
+    frame = await _reader_for(stub).get_edge_link_series(1, INTERVAL)
 
     sent = stub.sent[0]
     assert (sent.interval.start, sent.interval.end, sent.max_samples) == (
@@ -215,29 +221,16 @@ async def test_link_series_sends_an_aligned_interval_unchanged() -> None:
 
 async def test_link_series_max_samples_sends_whole_5_minute_steps() -> None:
     stub = Stub([_link(series=[_series("bytesRx", [1, 2], tick=900000)])])
-    two_hours = ApiInterval(start=START, end=START + timedelta(hours=2))
+    span = ApiInterval(start=START, end=START + timedelta(hours=2, minutes=5))
 
-    frame = await _reader([], stub=stub).get_edge_link_series(
-        1, two_hours, max_samples=10
+    frame = await _reader_for(stub).get_edge_link_series(1, span, max_samples=10)
+
+    sent = stub.sent[0]
+    assert (sent.interval.start, sent.max_samples) == (
+        START - timedelta(minutes=10),
+        9,
     )
-
-    assert stub.sent[0].max_samples == 8
     assert meta_of(frame).bucket_s == 900
-
-
-async def test_link_series_keeps_an_unpublished_last_sample_as_nulls() -> None:
-    items = [
-        _link(series=[_series("bytesRx", [5, None])]),
-        {"linkId": 2, "series": [_series("bytesRx", [7, None])]},
-    ]
-
-    frame = await _reader(items).get_edge_link_series(
-        1, INTERVAL, metrics=[LinkMetric.BYTES_RX]
-    )
-
-    rows = [(r["link_id"], r["ts"], r["bytes_rx"]) for r in frame]
-    last = START + timedelta(minutes=5)
-    assert rows == [(1, START, 5), (1, last, None), (2, START, 7), (2, last, None)]
 
 
 async def test_link_series_empty_read_has_interval_as_requested() -> None:
