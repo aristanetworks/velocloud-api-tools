@@ -2,7 +2,7 @@
 Profile chk-vlan-p
   vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
   vlans.Corporate.advertise = true
-  vlans.Corporate.dhcp = {"lease":"24h","mode":"server"}
+  vlans.Corporate.dhcp = {"lease":"24h","mode":"server","options":[]}
   vlans.Corporate.dns_proxy = true
   vlans.Corporate.ping_response = true
   vlans.Corporate.segment = "Global Segment"
@@ -13,7 +13,7 @@ Edge chk-vlan-f
 Profile chk-vlan-p
   vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
   vlans.Corporate.advertise = true
-  vlans.Corporate.dhcp = {"lease":"24h","mode":"server"}
+  vlans.Corporate.dhcp = {"lease":"24h","mode":"server","options":[]}
   vlans.Corporate.dns_proxy = true
   vlans.Corporate.ping_response = false
   vlans.Corporate.segment = "Global Segment"
@@ -26,7 +26,7 @@ Edge chk-vlan-f
 Profile chk-vlan-p
   vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
   vlans.Corporate.advertise = true
-  vlans.Corporate.dhcp = {"lease":"24h","mode":"server"}
+  vlans.Corporate.dhcp = {"lease":"24h","mode":"server","options":[]}
   vlans.Corporate.dns_proxy = false
   vlans.Corporate.ping_response = true
   vlans.Corporate.segment = "Global Segment"
@@ -76,50 +76,169 @@ Edge chk-vlan-f
   ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 ## 06-options
 Profile chk-vlan-p
-  ? vlans: vlan 'Corporate' dhcp: options is [{"metaData":{"dataType":"ipv4","description":"List of DNS server addresses","display":true,"list":true,"name":"DNS Servers","option":6},"option":6,"type":"ipv4","value":["10.0.0.53","10.0.0.54"]},{"metaData":{"dataType":"name","description":"DNS domain name of the client","display":true,"list":true,"name":"DNS Name","option":15},"option":15,"type":"name","value":["example.net"]},{"metaData":{"dataType":"ipv4","description":"List of NTP server IP addresses, in preference order","display":true,"list":true,"name":"NTP Servers","option":42},"option":42,"type":"ipv4","value":["10.0.0.124"]},{"metaData":{"dataLength":4,"dataType":"int","description":"Time offset in seconds from UTC (note: deprecated by 100 and 101)","display":true,"list":false,"name":"Time Offset","option":2},"option":2,"type":"int","value":"3600"},{"metaData":{"dataType":"text","description":"Used when SNAME field is used in the DHCP header","display":true,"list":false,"name":"TFTP Server","option":66},"option":66,"type":"text","value":"tftp.example.net"},{"metaData":{"dataType":"dnssearchname","description":"DNS domain search list","display":true,"list":true,"name":"DNS Domain Search","option":119},"option":119,"type":"dnssearchname","value":["example.net"]},{"option":43,"type":"bytes","value":"0a:0b:0c"},{"option":224,"type":"number","value":"5"}], not []
+  vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.Corporate.advertise = true
+  vlans.Corporate.dhcp = {"lease":"24h","mode":"server","options":[{"code":6,"type":"ipv4","value":["10.0.0.53","10.0.0.54"]},{"code":15,"type":"name","value":["example.net"]},{"code":42,"type":"ipv4","value":["10.0.0.124"]},{"code":2,"type":"int","value":3600},{"code":66,"type":"text","value":"tftp.example.net"},{"code":119,"type":"dnssearchname","value":["example.net"]},{"code":43,"type":"bytes","value":"0a:0b:0c"},{"code":224,"type":"number","value":5}]}
+  vlans.Corporate.dns_proxy = true
+  vlans.Corporate.ping_response = true
+  vlans.Corporate.segment = "Global Segment"
+  vlans.Corporate.vlan_id = 1
 Edge chk-vlan-e
-  ? vlans: the profile's VLANs cannot be read
+  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 Edge chk-vlan-f
-  ? vlans: the profile's VLANs cannot be read
+  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 ## 07a-new-per-edge
 Profile chk-vlan-p
-  ? vlans: vlan 'Corporate' dhcp: options is [{"metaData":{"dataType":"ipv4","description":"List of DNS server addresses","display":true,"list":true,"name":"DNS Servers","option":6},"option":6,"type":"ipv4","value":["10.0.0.53","10.0.0.54"]},{"metaData":{"dataType":"name","description":"DNS domain name of the client","display":true,"list":true,"name":"DNS Name","option":15},"option":15,"type":"name","value":["example.net"]},{"metaData":{"dataType":"ipv4","description":"List of NTP server IP addresses, in preference order","display":true,"list":true,"name":"NTP Servers","option":42},"option":42,"type":"ipv4","value":["10.0.0.124"]},{"metaData":{"dataLength":4,"dataType":"int","description":"Time offset in seconds from UTC (note: deprecated by 100 and 101)","display":true,"list":false,"name":"Time Offset","option":2},"option":2,"type":"int","value":"3600"},{"metaData":{"dataType":"text","description":"Used when SNAME field is used in the DHCP header","display":true,"list":false,"name":"TFTP Server","option":66},"option":66,"type":"text","value":"tftp.example.net"},{"metaData":{"dataType":"dnssearchname","description":"DNS domain search list","display":true,"list":true,"name":"DNS Domain Search","option":119},"option":119,"type":"dnssearchname","value":["example.net"]},{"option":43,"type":"bytes","value":"0a:0b:0c"},{"option":224,"type":"number","value":"5"}], not []
+  vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.Corporate.advertise = true
+  vlans.Corporate.dhcp = {"lease":"24h","mode":"server","options":[{"code":6,"type":"ipv4","value":["10.0.0.53","10.0.0.54"]},{"code":15,"type":"name","value":["example.net"]},{"code":42,"type":"ipv4","value":["10.0.0.124"]},{"code":2,"type":"int","value":3600},{"code":66,"type":"text","value":"tftp.example.net"},{"code":119,"type":"dnssearchname","value":["example.net"]},{"code":43,"type":"bytes","value":"0a:0b:0c"},{"code":224,"type":"number","value":5}]}
+  vlans.Corporate.dns_proxy = true
+  vlans.Corporate.ping_response = true
+  vlans.Corporate.segment = "Global Segment"
+  vlans.Corporate.vlan_id = 1
+  vlans.pe.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.pe.advertise = true
+  vlans.pe.dhcp = {"lease":"24h","mode":"server","options":[]}
+  vlans.pe.dns_proxy = true
+  vlans.pe.ping_response = true
+  vlans.pe.segment = "Global Segment"
+  vlans.pe.vlan_id = 20
 Edge chk-vlan-e
-  ? vlans: the profile's VLANs cannot be read
+  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 Edge chk-vlan-f
-  ? vlans: the profile's VLANs cannot be read
+  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 ## 07b-new-shared
 Profile chk-vlan-p
-  ? vlans: vlan 'Corporate' dhcp: options is [{"metaData":{"dataType":"ipv4","description":"List of DNS server addresses","display":true,"list":true,"name":"DNS Servers","option":6},"option":6,"type":"ipv4","value":["10.0.0.53","10.0.0.54"]},{"metaData":{"dataType":"name","description":"DNS domain name of the client","display":true,"list":true,"name":"DNS Name","option":15},"option":15,"type":"name","value":["example.net"]},{"metaData":{"dataType":"ipv4","description":"List of NTP server IP addresses, in preference order","display":true,"list":true,"name":"NTP Servers","option":42},"option":42,"type":"ipv4","value":["10.0.0.124"]},{"metaData":{"dataLength":4,"dataType":"int","description":"Time offset in seconds from UTC (note: deprecated by 100 and 101)","display":true,"list":false,"name":"Time Offset","option":2},"option":2,"type":"int","value":"3600"},{"metaData":{"dataType":"text","description":"Used when SNAME field is used in the DHCP header","display":true,"list":false,"name":"TFTP Server","option":66},"option":66,"type":"text","value":"tftp.example.net"},{"metaData":{"dataType":"dnssearchname","description":"DNS domain search list","display":true,"list":true,"name":"DNS Domain Search","option":119},"option":119,"type":"dnssearchname","value":["example.net"]},{"option":43,"type":"bytes","value":"0a:0b:0c"},{"option":224,"type":"number","value":"5"}], not []
+  vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.Corporate.advertise = true
+  vlans.Corporate.dhcp = {"lease":"24h","mode":"server","options":[{"code":6,"type":"ipv4","value":["10.0.0.53","10.0.0.54"]},{"code":15,"type":"name","value":["example.net"]},{"code":42,"type":"ipv4","value":["10.0.0.124"]},{"code":2,"type":"int","value":3600},{"code":66,"type":"text","value":"tftp.example.net"},{"code":119,"type":"dnssearchname","value":["example.net"]},{"code":43,"type":"bytes","value":"0a:0b:0c"},{"code":224,"type":"number","value":5}]}
+  vlans.Corporate.dns_proxy = true
+  vlans.Corporate.ping_response = true
+  vlans.Corporate.segment = "Global Segment"
+  vlans.Corporate.vlan_id = 1
+  vlans.pe.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.pe.advertise = true
+  vlans.pe.dhcp = {"lease":"24h","mode":"server","options":[]}
+  vlans.pe.dns_proxy = true
+  vlans.pe.ping_response = true
+  vlans.pe.segment = "Global Segment"
+  vlans.pe.vlan_id = 20
+  vlans.sh.addressing = {"address":"172.16.30.1/24","mode":"shared"}
+  vlans.sh.advertise = true
+  vlans.sh.dhcp = {"lease":"24h","mode":"server","options":[]}
+  vlans.sh.dns_proxy = true
+  vlans.sh.ping_response = true
+  vlans.sh.segment = "Global Segment"
+  vlans.sh.vlan_id = 30
 Edge chk-vlan-e
-  ? vlans: the profile's VLANs cannot be read
+  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 Edge chk-vlan-f
-  ? vlans: the profile's VLANs cannot be read
+  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 ## 08-shared-advertise
 Profile chk-vlan-p
-  ? vlans: vlan 'Corporate' dhcp: options is [{"metaData":{"dataType":"ipv4","description":"List of DNS server addresses","display":true,"list":true,"name":"DNS Servers","option":6},"option":6,"type":"ipv4","value":["10.0.0.53","10.0.0.54"]},{"metaData":{"dataType":"name","description":"DNS domain name of the client","display":true,"list":true,"name":"DNS Name","option":15},"option":15,"type":"name","value":["example.net"]},{"metaData":{"dataType":"ipv4","description":"List of NTP server IP addresses, in preference order","display":true,"list":true,"name":"NTP Servers","option":42},"option":42,"type":"ipv4","value":["10.0.0.124"]},{"metaData":{"dataLength":4,"dataType":"int","description":"Time offset in seconds from UTC (note: deprecated by 100 and 101)","display":true,"list":false,"name":"Time Offset","option":2},"option":2,"type":"int","value":"3600"},{"metaData":{"dataType":"text","description":"Used when SNAME field is used in the DHCP header","display":true,"list":false,"name":"TFTP Server","option":66},"option":66,"type":"text","value":"tftp.example.net"},{"metaData":{"dataType":"dnssearchname","description":"DNS domain search list","display":true,"list":true,"name":"DNS Domain Search","option":119},"option":119,"type":"dnssearchname","value":["example.net"]},{"option":43,"type":"bytes","value":"0a:0b:0c"},{"option":224,"type":"number","value":"5"}], not []
+  vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.Corporate.advertise = true
+  vlans.Corporate.dhcp = {"lease":"24h","mode":"server","options":[{"code":6,"type":"ipv4","value":["10.0.0.53","10.0.0.54"]},{"code":15,"type":"name","value":["example.net"]},{"code":42,"type":"ipv4","value":["10.0.0.124"]},{"code":2,"type":"int","value":3600},{"code":66,"type":"text","value":"tftp.example.net"},{"code":119,"type":"dnssearchname","value":["example.net"]},{"code":43,"type":"bytes","value":"0a:0b:0c"},{"code":224,"type":"number","value":5}]}
+  vlans.Corporate.dns_proxy = true
+  vlans.Corporate.ping_response = true
+  vlans.Corporate.segment = "Global Segment"
+  vlans.Corporate.vlan_id = 1
+  vlans.pe.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.pe.advertise = true
+  vlans.pe.dhcp = {"lease":"24h","mode":"server","options":[]}
+  vlans.pe.dns_proxy = true
+  vlans.pe.ping_response = true
+  vlans.pe.segment = "Global Segment"
+  vlans.pe.vlan_id = 20
+  vlans.sh.addressing = {"address":"172.16.30.1/24","mode":"shared"}
+  vlans.sh.advertise = false
+  vlans.sh.dhcp = {"lease":"24h","mode":"server","options":[]}
+  vlans.sh.dns_proxy = true
+  vlans.sh.ping_response = true
+  vlans.sh.segment = "Global Segment"
+  vlans.sh.vlan_id = 30
 Edge chk-vlan-e
-  ? vlans: the profile's VLANs cannot be read
+  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 Edge chk-vlan-f
-  ? vlans: the profile's VLANs cannot be read
+  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 ## 09-edge-address
 Profile chk-vlan-p
-  ? vlans: vlan 'Corporate' dhcp: options is [{"metaData":{"dataType":"ipv4","description":"List of DNS server addresses","display":true,"list":true,"name":"DNS Servers","option":6},"option":6,"type":"ipv4","value":["10.0.0.53","10.0.0.54"]},{"metaData":{"dataType":"name","description":"DNS domain name of the client","display":true,"list":true,"name":"DNS Name","option":15},"option":15,"type":"name","value":["example.net"]},{"metaData":{"dataType":"ipv4","description":"List of NTP server IP addresses, in preference order","display":true,"list":true,"name":"NTP Servers","option":42},"option":42,"type":"ipv4","value":["10.0.0.124"]},{"metaData":{"dataLength":4,"dataType":"int","description":"Time offset in seconds from UTC (note: deprecated by 100 and 101)","display":true,"list":false,"name":"Time Offset","option":2},"option":2,"type":"int","value":"3600"},{"metaData":{"dataType":"text","description":"Used when SNAME field is used in the DHCP header","display":true,"list":false,"name":"TFTP Server","option":66},"option":66,"type":"text","value":"tftp.example.net"},{"metaData":{"dataType":"dnssearchname","description":"DNS domain search list","display":true,"list":true,"name":"DNS Domain Search","option":119},"option":119,"type":"dnssearchname","value":["example.net"]},{"option":43,"type":"bytes","value":"0a:0b:0c"},{"option":224,"type":"number","value":"5"}], not []
+  vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.Corporate.advertise = true
+  vlans.Corporate.dhcp = {"lease":"24h","mode":"server","options":[{"code":6,"type":"ipv4","value":["10.0.0.53","10.0.0.54"]},{"code":15,"type":"name","value":["example.net"]},{"code":42,"type":"ipv4","value":["10.0.0.124"]},{"code":2,"type":"int","value":3600},{"code":66,"type":"text","value":"tftp.example.net"},{"code":119,"type":"dnssearchname","value":["example.net"]},{"code":43,"type":"bytes","value":"0a:0b:0c"},{"code":224,"type":"number","value":5}]}
+  vlans.Corporate.dns_proxy = true
+  vlans.Corporate.ping_response = true
+  vlans.Corporate.segment = "Global Segment"
+  vlans.Corporate.vlan_id = 1
+  vlans.pe.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.pe.advertise = true
+  vlans.pe.dhcp = {"lease":"24h","mode":"server","options":[]}
+  vlans.pe.dns_proxy = true
+  vlans.pe.ping_response = true
+  vlans.pe.segment = "Global Segment"
+  vlans.pe.vlan_id = 20
+  vlans.sh.addressing = {"address":"172.16.30.1/24","mode":"shared"}
+  vlans.sh.advertise = false
+  vlans.sh.dhcp = {"lease":"24h","mode":"server","options":[]}
+  vlans.sh.dns_proxy = true
+  vlans.sh.ping_response = true
+  vlans.sh.segment = "Global Segment"
+  vlans.sh.vlan_id = 30
 Edge chk-vlan-e
-  ? vlans: the profile's VLANs cannot be read
+  vlans.Corporate.address = "10.71.1.1/24"
 Edge chk-vlan-f
-  ? vlans: the profile's VLANs cannot be read
+  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 ## 10-fixed-ip
 Profile chk-vlan-p
-  ? vlans: vlan 'Corporate' dhcp: options is [{"metaData":{"dataType":"ipv4","description":"List of DNS server addresses","display":true,"list":true,"name":"DNS Servers","option":6},"option":6,"type":"ipv4","value":["10.0.0.53","10.0.0.54"]},{"metaData":{"dataType":"name","description":"DNS domain name of the client","display":true,"list":true,"name":"DNS Name","option":15},"option":15,"type":"name","value":["example.net"]},{"metaData":{"dataType":"ipv4","description":"List of NTP server IP addresses, in preference order","display":true,"list":true,"name":"NTP Servers","option":42},"option":42,"type":"ipv4","value":["10.0.0.124"]},{"metaData":{"dataLength":4,"dataType":"int","description":"Time offset in seconds from UTC (note: deprecated by 100 and 101)","display":true,"list":false,"name":"Time Offset","option":2},"option":2,"type":"int","value":"3600"},{"metaData":{"dataType":"text","description":"Used when SNAME field is used in the DHCP header","display":true,"list":false,"name":"TFTP Server","option":66},"option":66,"type":"text","value":"tftp.example.net"},{"metaData":{"dataType":"dnssearchname","description":"DNS domain search list","display":true,"list":true,"name":"DNS Domain Search","option":119},"option":119,"type":"dnssearchname","value":["example.net"]},{"option":43,"type":"bytes","value":"0a:0b:0c"},{"option":224,"type":"number","value":"5"}], not []
+  vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.Corporate.advertise = true
+  vlans.Corporate.dhcp = {"lease":"24h","mode":"server","options":[{"code":6,"type":"ipv4","value":["10.0.0.53","10.0.0.54"]},{"code":15,"type":"name","value":["example.net"]},{"code":42,"type":"ipv4","value":["10.0.0.124"]},{"code":2,"type":"int","value":3600},{"code":66,"type":"text","value":"tftp.example.net"},{"code":119,"type":"dnssearchname","value":["example.net"]},{"code":43,"type":"bytes","value":"0a:0b:0c"},{"code":224,"type":"number","value":5}]}
+  vlans.Corporate.dns_proxy = true
+  vlans.Corporate.ping_response = true
+  vlans.Corporate.segment = "Global Segment"
+  vlans.Corporate.vlan_id = 1
+  vlans.pe.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.pe.advertise = true
+  vlans.pe.dhcp = {"lease":"24h","mode":"server","options":[]}
+  vlans.pe.dns_proxy = true
+  vlans.pe.ping_response = true
+  vlans.pe.segment = "Global Segment"
+  vlans.pe.vlan_id = 20
+  vlans.sh.addressing = {"address":"172.16.30.1/24","mode":"shared"}
+  vlans.sh.advertise = false
+  vlans.sh.dhcp = {"lease":"24h","mode":"server","options":[]}
+  vlans.sh.dns_proxy = true
+  vlans.sh.ping_response = true
+  vlans.sh.segment = "Global Segment"
+  vlans.sh.vlan_id = 30
 Edge chk-vlan-e
-  ? vlans: the profile's VLANs cannot be read
+  ? vlans: VLAN 1 'Corporate': the row differs from the profile's; the next profile write will rewrite it
 Edge chk-vlan-f
-  ? vlans: the profile's VLANs cannot be read
+  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp
 ## 12-profile-lease
 Profile chk-vlan-p
-  ? vlans: vlan 'Corporate' dhcp: options is [{"metaData":{"dataType":"ipv4","description":"List of DNS server addresses","display":true,"list":true,"name":"DNS Servers","option":6},"option":6,"type":"ipv4","value":["10.0.0.53","10.0.0.54"]},{"metaData":{"dataType":"name","description":"DNS domain name of the client","display":true,"list":true,"name":"DNS Name","option":15},"option":15,"type":"name","value":["example.net"]},{"metaData":{"dataType":"ipv4","description":"List of NTP server IP addresses, in preference order","display":true,"list":true,"name":"NTP Servers","option":42},"option":42,"type":"ipv4","value":["10.0.0.124"]},{"metaData":{"dataLength":4,"dataType":"int","description":"Time offset in seconds from UTC (note: deprecated by 100 and 101)","display":true,"list":false,"name":"Time Offset","option":2},"option":2,"type":"int","value":"3600"},{"metaData":{"dataType":"text","description":"Used when SNAME field is used in the DHCP header","display":true,"list":false,"name":"TFTP Server","option":66},"option":66,"type":"text","value":"tftp.example.net"},{"metaData":{"dataType":"dnssearchname","description":"DNS domain search list","display":true,"list":true,"name":"DNS Domain Search","option":119},"option":119,"type":"dnssearchname","value":["example.net"]},{"option":43,"type":"bytes","value":"0a:0b:0c"},{"option":224,"type":"number","value":"5"}], not []
+  vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.Corporate.advertise = true
+  vlans.Corporate.dhcp = {"lease":"4h","mode":"server","options":[{"code":6,"type":"ipv4","value":["10.0.0.53","10.0.0.54"]},{"code":15,"type":"name","value":["example.net"]},{"code":42,"type":"ipv4","value":["10.0.0.124"]},{"code":2,"type":"int","value":3600},{"code":66,"type":"text","value":"tftp.example.net"},{"code":119,"type":"dnssearchname","value":["example.net"]},{"code":43,"type":"bytes","value":"0a:0b:0c"},{"code":224,"type":"number","value":5}]}
+  vlans.Corporate.dns_proxy = true
+  vlans.Corporate.ping_response = true
+  vlans.Corporate.segment = "Global Segment"
+  vlans.Corporate.vlan_id = 1
+  vlans.pe.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.pe.advertise = true
+  vlans.pe.dhcp = {"lease":"24h","mode":"server","options":[]}
+  vlans.pe.dns_proxy = true
+  vlans.pe.ping_response = true
+  vlans.pe.segment = "Global Segment"
+  vlans.pe.vlan_id = 20
+  vlans.sh.addressing = {"address":"172.16.30.1/24","mode":"shared"}
+  vlans.sh.advertise = false
+  vlans.sh.dhcp = {"lease":"24h","mode":"server","options":[]}
+  vlans.sh.dns_proxy = true
+  vlans.sh.ping_response = true
+  vlans.sh.segment = "Global Segment"
+  vlans.sh.vlan_id = 30
 Edge chk-vlan-e
-  ? vlans: the profile's VLANs cannot be read
+  ? vlans: VLAN 1 'Corporate': the row differs from the profile's; the next profile write will rewrite it
 Edge chk-vlan-f
-  ? vlans: the profile's VLANs cannot be read
+  ? vlans: VLAN 1 'Corporate': cidrPrefix is 24 but there is no cidrIp

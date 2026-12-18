@@ -1,4 +1,4 @@
-"""The DHCP of a VLAN row: the pool every VLAN takes and its server, relay or off."""
+"""A VLAN row's DHCP: its pool, and its server with options, relay or off."""
 
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -7,13 +7,24 @@ from ipaddress import IPv4Address, IPv4Network
 from typing import Final, NotRequired, TypedDict
 
 from pyvelo.config.bindings.base import Read, Unrepresentable
-from pyvelo.config.bindings.helpers import built, expect
+from pyvelo.config.bindings.helpers import built, expect, read_each
 from pyvelo.config.flatten import render_value
-from pyvelo.config.model.vlan import Dhcp, DhcpOff, DhcpRelay, DhcpServer
-from pyvelo.core.json import ABSENT, Json
+from pyvelo.config.model.vlan import (
+    DHCP_OPTION_ADAPTER,
+    Dhcp,
+    DhcpAddressesOption,
+    DhcpNamesOption,
+    DhcpNumberOption,
+    DhcpOff,
+    DhcpOption,
+    DhcpRelay,
+    DhcpServer,
+    DhcpTextOption,
+)
+from pyvelo.core.json import ABSENT, Json, copy_json, is_dict, is_list, whole
+from pyvelo.wire.dhcp_options import dhcp_preset
 
 _IPV4_BITS: Final = 32
-NO_OPTIONS: Final[Mapping[str, Json]] = {"options": []}
 NO_RELAY: Final[Mapping[str, Json]] = {
     "enabled": False,
     "servers": [],
@@ -75,16 +86,72 @@ class DhcpWire(TypedDict):
     dhcpRelay: NotRequired[_RelayWire]
 
 
-def _server(label: str, dhcp: DhcpWire) -> Read[DhcpServer]:
-    if problem := expect(f"{label} dhcp", dhcp, NO_OPTIONS):
+def option_row(option: DhcpOption) -> dict[str, Json]:
+    """The stored form of *option*; a preset carries its definition as metaData."""
+    value: Json
+    match option:
+        case DhcpAddressesOption():
+            value = [str(address) for address in option.value]
+        case DhcpNamesOption():
+            value = list(option.value)
+        case DhcpNumberOption():
+            value = str(option.value)
+        case DhcpTextOption():
+            value = option.value
+    row: dict[str, Json] = {"option": option.code, "type": option.type, "value": value}
+    if (preset := dhcp_preset(option.code)) is not None:
+        row["metaData"] = copy_json(dict(preset.meta_data))
+    return row
+
+
+def _option(label: str, stored: Json) -> Read[DhcpOption]:
+    if not is_dict(stored):
+        return Unrepresentable(f"{label}: {render_value(stored)} is not an option")
+    option = built(
+        label,
+        lambda: DHCP_OPTION_ADAPTER.validate_python(
+            {
+                "code": stored.get("option"),
+                "type": stored.get("type"),
+                "value": stored.get("value"),
+            }
+        ),
+    )
+    if isinstance(option, Unrepresentable):
+        return option
+    written = option_row(option)
+    seen = stored
+    if isinstance(option, DhcpNumberOption) and whole(stored.get("value")) is not None:
+        seen = stored | {"value": written["value"]}
+    if problem := expect(label, seen, written):
         return problem
+    if extra := sorted(stored.keys() - written.keys()):
+        return Unrepresentable(
+            f"{label}: {', '.join(extra)} is not written for option {option.code}"
+        )
+    return option
+
+
+def _server(label: str, dhcp: DhcpWire) -> Read[DhcpServer]:
     lease = dhcp.get("leaseTimeSeconds", ABSENT)
     if type(lease) is not int or lease <= 0:
         return Unrepresentable(
             f"{label}: dhcp.leaseTimeSeconds is {render_value(lease)}"
         )
+    stored = dhcp.get("options", ABSENT)
+    if not is_list(stored):
+        return Unrepresentable(f"{label}: dhcp.options is {render_value(stored)}")
+    options = read_each(
+        enumerate(stored),
+        lambda item: _option(f"{label} dhcp.options[{item[0]}]", item[1]),
+    )
+    if isinstance(options, Unrepresentable):
+        return options
     return built(
-        label, lambda: DhcpServer(mode="server", lease=timedelta(seconds=lease))
+        label,
+        lambda: DhcpServer(
+            mode="server", lease=timedelta(seconds=lease), options=options
+        ),
     )
 
 

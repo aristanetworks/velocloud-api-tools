@@ -284,8 +284,9 @@ async def test_a_conflicting_change_refuses_the_run_and_prints_as_a_drift_line(
     )
     assert render_report(report) == (
         f"{report.refused}\nprofiles/ut1-spoke.yaml vlans.guest.dhcp"
-        ' (deviceSettings): last applied {"lease":"4h","mode":"server"},'
-        ' files {"lease":"8h","mode":"server"}, VCO {"lease":"1h","mode":"server"}\n'
+        ' (deviceSettings): last applied {"lease":"4h","mode":"server","options":[]},'
+        ' files {"lease":"8h","mode":"server","options":[]},'
+        ' VCO {"lease":"1h","mode":"server","options":[]}\n'
     )
 
 
