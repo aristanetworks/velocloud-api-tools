@@ -8,9 +8,10 @@ from pyvelo.config.bindings.desired import Desired, PutError
 from pyvelo.config.bindings.helpers import as_list, as_object, module_data, rows_at
 from pyvelo.config.bindings.put_helpers import put_keyed, with_module
 from pyvelo.config.bindings.resources_get import edge_family
-from pyvelo.config.bindings.vlans_get import VLANS, dhcp_pool, networks, vlan_id_of
+from pyvelo.config.bindings.vlan_dhcp_get import dhcp_pool
+from pyvelo.config.bindings.vlans_get import VLANS, networks, vlan_id_of
 from pyvelo.config.model.edge import EdgeVlan
-from pyvelo.config.model.profile import PerEdge
+from pyvelo.config.model.vlan import PerEdge
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import Json, copy_json, is_dict
 

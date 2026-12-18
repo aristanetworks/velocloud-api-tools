@@ -26,8 +26,8 @@ from pyvelo.config.model.policy import (
     PolicyRoutes,
     Steering,
 )
-from pyvelo.config.model.profile import PerEdge
 from pyvelo.config.model.target import Retire
+from pyvelo.config.model.vlan import PerEdge
 from pyvelo.config.ownership import Kind
 from pyvelo.config.problems import Problem
 from schedule_helpers import HUB_AND_SPOKES

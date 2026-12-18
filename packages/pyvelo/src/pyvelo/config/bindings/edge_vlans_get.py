@@ -13,7 +13,7 @@ from pyvelo.config.bindings.helpers import (
 )
 from pyvelo.config.bindings.vlans_get import VLANS, networks, read_vlan
 from pyvelo.config.model.edge import EdgeVlan
-from pyvelo.config.model.profile import PerEdge, Vlan
+from pyvelo.config.model.vlan import PerEdge, Vlan
 from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import Json, is_dict
 

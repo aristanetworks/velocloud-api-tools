@@ -10,21 +10,19 @@ from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.bindings.interfaces_get import INTERFACES
 from pyvelo.config.bindings.interfaces_put import put_models
 from pyvelo.config.bindings.puts import INTERFACES_PUT, VLANS_PUT
-from pyvelo.config.bindings.vlans_get import VLANS, DhcpPool, dhcp_pool, networks
+from pyvelo.config.bindings.vlan_dhcp_get import DhcpPool, dhcp_pool
+from pyvelo.config.bindings.vlans_get import VLANS, networks
 from pyvelo.config.bindings.vlans_put import put_vlans
 from pyvelo.config.model.common import GLOBAL_SEGMENT, lan_ports
 from pyvelo.config.model.profile import (
     Access,
-    DhcpServer,
     Disabled,
     Interface,
     ModelSettings,
-    PerEdge,
     Routed,
-    Shared,
     Trunk,
-    Vlan,
 )
+from pyvelo.config.model.vlan import DhcpServer, PerEdge, Shared, Vlan
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.core.json import Json
 from wire_approx import differences

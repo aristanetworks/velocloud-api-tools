@@ -24,7 +24,8 @@ from pyvelo.config.bindings.vlans_get import VLANS, vlan_names
 from pyvelo.config.bindings.vpn_get import hub_services
 from pyvelo.config.identity import Wire
 from pyvelo.config.model.common import lan_ports
-from pyvelo.config.model.profile import CloudSecurity, PerEdge, Routed, Vpn
+from pyvelo.config.model.profile import CloudSecurity, Routed, Vpn
+from pyvelo.config.model.vlan import PerEdge
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
 
 type Values = Callable[[Wire, Desired], st.SearchStrategy[object]]

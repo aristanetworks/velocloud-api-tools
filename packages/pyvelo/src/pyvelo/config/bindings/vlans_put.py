@@ -10,12 +10,9 @@ from pyvelo.config.bindings.put_helpers import (
     stamped,
     with_module,
 )
-from pyvelo.config.bindings.vlans_get import (
-    dhcp_pool,
-    read_vlan,
-    vlan_id_of,
-)
-from pyvelo.config.model.profile import PerEdge, Vlan, prefix_length
+from pyvelo.config.bindings.vlan_dhcp_get import dhcp_pool
+from pyvelo.config.bindings.vlans_get import read_vlan, vlan_id_of
+from pyvelo.config.model.vlan import PerEdge, Vlan, prefix_length
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.config.supported import SUPPORTED_VLAN_PREFIXES
 from pyvelo.core.json import Json, is_dict

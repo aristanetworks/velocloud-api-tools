@@ -14,7 +14,8 @@ from pyvelo.config.markers import (
 )
 from pyvelo.config.model import Edge, Profile, Resource, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT, names_of
-from pyvelo.config.model.profile import Access, PerEdge, Routed, Trunk
+from pyvelo.config.model.profile import Access, Routed, Trunk
+from pyvelo.config.model.vlan import PerEdge
 from pyvelo.config.ownership import KeysOf, Kind
 from pyvelo.config.problems import DocumentError, Problem
 from pyvelo.config.supported import unsupported

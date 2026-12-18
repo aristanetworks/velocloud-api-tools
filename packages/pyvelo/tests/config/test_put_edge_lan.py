@@ -16,10 +16,11 @@ from pyvelo.config.bindings.puts import (
     EDGE_PUTS,
     EDGE_VLANS_PUT,
 )
-from pyvelo.config.bindings.vlans_get import VLANS, dhcp_pool, networks
+from pyvelo.config.bindings.vlan_dhcp_get import dhcp_pool
+from pyvelo.config.bindings.vlans_get import VLANS, networks
 from pyvelo.config.bindings.vlans_put import put_vlans
 from pyvelo.config.model.edge import EdgeInterface, EdgeVlan
-from pyvelo.config.model.profile import PerEdge
+from pyvelo.config.model.vlan import PerEdge
 from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import Json
 from schedule_helpers import SPOKE_1
