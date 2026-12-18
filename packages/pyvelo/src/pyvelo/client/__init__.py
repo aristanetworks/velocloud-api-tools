@@ -1,6 +1,7 @@
 """VeloCloud API client."""
 
 from pyvelo.client.auth import VcoAuth
+from pyvelo.client.availability import method_availability, parse_vco_version
 from pyvelo.client.credentials import get_vco_credentials
 from pyvelo.client.exceptions import (
     BackhaulWithoutHubError,
@@ -97,4 +98,6 @@ __all__ = [
     "WriteOutcomeUnknownError",
     "get_vco_credentials",
     "make_file_dump_hook",
+    "method_availability",
+    "parse_vco_version",
 ]

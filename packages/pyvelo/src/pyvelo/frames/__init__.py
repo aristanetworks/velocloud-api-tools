@@ -30,6 +30,11 @@ from pyvelo.client.enums.monitoring import (
     DegradationWith,
 )
 from pyvelo.client.schemas.monitoring import DegradationDetailsSortItem
+from pyvelo.frames.availability import (
+    ArgumentDependentReadError,
+    read_availability,
+    reader_availability,
+)
 from pyvelo.frames.columns import Output
 from pyvelo.frames.declarations import (
     AnyReadDecl,
@@ -78,6 +83,7 @@ __all__ = [
     "ActivationState",
     "Agg",
     "AnyReadDecl",
+    "ArgumentDependentReadError",
     "ByPresence",
     "ByValue",
     "Calls",
@@ -122,6 +128,8 @@ __all__ = [
     "Vantage",
     "VantageEntity",
     "entity_filters",
+    "read_availability",
     "read_inputs",
+    "reader_availability",
     "source_params",
 ]

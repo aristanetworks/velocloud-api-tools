@@ -97,6 +97,7 @@ from pyvelo.client.schemas.metrics import (
     SdwanEdgePeerPathSeriesItem,
     dest_filterable,
 )
+from pyvelo.core.versions import FeatureRelease
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Sequence
@@ -532,7 +533,7 @@ class MetricsMixin(Protocol):
         )
 
     @domain_tag(PM_HEALTH)
-    @vco_method("metrics/getEdgeNetworkInterfaceMetrics")
+    @vco_method("metrics/getEdgeNetworkInterfaceMetrics", since=FeatureRelease(6, 4))
     async def get_edge_network_interface_metrics(
         self: VcoClientBaseProtocol, request: GetEdgeNetworkInterfaceMetrics
     ) -> Sequence[EdgeNetworkInterfaceMetricsItem]:
@@ -552,7 +553,7 @@ class MetricsMixin(Protocol):
         )
 
     @domain_tag(PM_HEALTH)
-    @vco_method("metrics/getEdgeNetworkInterfaceSeries")
+    @vco_method("metrics/getEdgeNetworkInterfaceSeries", since=FeatureRelease(6, 4))
     async def get_edge_network_interface_series(
         self: VcoClientBaseProtocol, request: GetEdgeNetworkInterfaceSeries
     ) -> Sequence[EdgeNetworkInterfaceSeriesItem]:
@@ -869,7 +870,7 @@ class MetricsMixin(Protocol):
         )
 
     @domain_tag(SECURITY)
-    @vco_method("metrics/getEdgeFirewallMaliciousIpMetrics")
+    @vco_method("metrics/getEdgeFirewallMaliciousIpMetrics", since=FeatureRelease(6, 0))
     async def get_edge_firewall_malicious_ip_metrics(
         self: VcoClientBaseProtocol,
         request: GetEdgeFirewallMaliciousIpMetrics,
@@ -895,7 +896,7 @@ class MetricsMixin(Protocol):
         )
 
     @domain_tag(SECURITY)
-    @vco_method("metrics/getEdgeFirewallUrlCategoryMetrics")
+    @vco_method("metrics/getEdgeFirewallUrlCategoryMetrics", since=FeatureRelease(6, 0))
     async def get_edge_firewall_url_category_metrics(
         self: VcoClientBaseProtocol,
         request: GetEdgeFirewallUrlCategoryMetrics,
@@ -935,7 +936,9 @@ class MetricsMixin(Protocol):
         )
 
     @domain_tag(SECURITY)
-    @vco_method("metrics/getEdgeFirewallUrlReputationMetrics")
+    @vco_method(
+        "metrics/getEdgeFirewallUrlReputationMetrics", since=FeatureRelease(6, 0)
+    )
     async def get_edge_firewall_url_reputation_metrics(
         self: VcoClientBaseProtocol,
         request: GetEdgeFirewallUrlReputationMetrics,
@@ -1002,7 +1005,9 @@ class MetricsMixin(Protocol):
         )
 
     @domain_tag(SECURITY)
-    @vco_method("metrics/getEnterpriseFirewallEdgeCountMetrics")
+    @vco_method(
+        "metrics/getEnterpriseFirewallEdgeCountMetrics", since=FeatureRelease(6, 0)
+    )
     async def get_enterprise_firewall_edge_count_metrics(
         self: VcoClientBaseProtocol, request: GetEnterpriseFirewallEdgeCountMetrics
     ) -> EnterpriseFirewallEdgeCountMetricsResult:
@@ -1028,7 +1033,9 @@ class MetricsMixin(Protocol):
         )
 
     @domain_tag(SECURITY)
-    @vco_method("metrics/getEnterpriseFirewallEdgeSummaryMetrics")
+    @vco_method(
+        "metrics/getEnterpriseFirewallEdgeSummaryMetrics", since=FeatureRelease(6, 0)
+    )
     async def get_enterprise_firewall_edge_summary_metrics(
         self: VcoClientBaseProtocol,
         request: GetEnterpriseFirewallEdgeSummaryMetrics,
@@ -1055,7 +1062,9 @@ class MetricsMixin(Protocol):
         )
 
     @domain_tag(SECURITY)
-    @vco_method("metrics/getEnterpriseFirewallMaliciousIpMetrics")
+    @vco_method(
+        "metrics/getEnterpriseFirewallMaliciousIpMetrics", since=FeatureRelease(6, 0)
+    )
     async def get_enterprise_firewall_malicious_ip_metrics(
         self: VcoClientBaseProtocol,
         request: GetEnterpriseFirewallMaliciousIpMetrics,
@@ -1082,7 +1091,9 @@ class MetricsMixin(Protocol):
         )
 
     @domain_tag(SECURITY)
-    @vco_method("metrics/getEnterpriseFirewallUrlCategoryMetrics")
+    @vco_method(
+        "metrics/getEnterpriseFirewallUrlCategoryMetrics", since=FeatureRelease(6, 0)
+    )
     async def get_enterprise_firewall_url_category_metrics(
         self: VcoClientBaseProtocol,
         request: GetEnterpriseFirewallUrlCategoryMetrics,
@@ -1124,7 +1135,9 @@ class MetricsMixin(Protocol):
         )
 
     @domain_tag(SECURITY)
-    @vco_method("metrics/getEnterpriseFirewallUrlReputationMetrics")
+    @vco_method(
+        "metrics/getEnterpriseFirewallUrlReputationMetrics", since=FeatureRelease(6, 0)
+    )
     async def get_enterprise_firewall_url_reputation_metrics(
         self: VcoClientBaseProtocol,
         request: GetEnterpriseFirewallUrlReputationMetrics,
@@ -1151,7 +1164,7 @@ class MetricsMixin(Protocol):
         )
 
     @domain_tag(PM_HEALTH)
-    @vco_method("metrics/getNSDTunnelStats")
+    @vco_method("metrics/getNSDTunnelStats", since=FeatureRelease(6, 0))
     async def get_nsd_tunnel_stats(
         self: VcoClientBaseProtocol, request: GetNsdTunnelStats
     ) -> Sequence[NsdTunnelStatsResultItem]:
@@ -1179,7 +1192,7 @@ class MetricsMixin(Protocol):
         )
 
     @domain_tag(PM_HEALTH)
-    @vco_method("metrics/getNSDEdgeTunnelStats")
+    @vco_method("metrics/getNSDEdgeTunnelStats", since=FeatureRelease(6, 4))
     async def get_nsd_edge_tunnel_stats(
         self: VcoClientBaseProtocol, request: GetNsdEdgeTunnelStats
     ) -> Sequence[NsdEdgeTunnelStatsResultItem]:
