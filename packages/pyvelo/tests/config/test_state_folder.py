@@ -22,7 +22,7 @@ from pyvelo.core.json import Json
 from schedule_helpers import GROUP, SPOKE
 
 EDGE = ResourceKey("Edge", "ut1-edge")
-ON: Final = Completion("7.0.1.2", date(2026, 12, 16))
+ON: Final = Completion("7.0.1.2", date(2026, 12, 16), None)
 ADDRESS = ("vlans", "corp", "address")
 
 
@@ -316,7 +316,7 @@ def test_completed_modules_are_one_sorted_line_each(tmp_path: Path) -> None:
     hub = ResourceKey("Profile", "ut1 hub")
     store.set_completed(ModuleKey(SPOKE, "QOS"), ON)
     store.set_completed(ModuleKey(SPOKE, "deviceSettings"), ON)
-    store.set_completed(ModuleKey(hub, "QOS"), Completion("7.0.1.2F", ON.on))
+    store.set_completed(ModuleKey(hub, "QOS"), Completion("7.0.1.2F", ON.on, None))
     assert (tmp_path / "lab/completed.yaml").read_text() == (
         "Profile ut1 hub QOS: 7.0.1.2F 2026-12-16\n"
         "Profile ut1-spoke QOS: 7.0.1.2 2026-12-16\n"
@@ -325,7 +325,7 @@ def test_completed_modules_are_one_sorted_line_each(tmp_path: Path) -> None:
     assert FolderStore(tmp_path, "lab").load().completed == {
         ModuleKey(SPOKE, "QOS"): ON,
         ModuleKey(SPOKE, "deviceSettings"): ON,
-        ModuleKey(hub, "QOS"): Completion("7.0.1.2F", ON.on),
+        ModuleKey(hub, "QOS"): Completion("7.0.1.2F", ON.on, None),
     }
 
 
@@ -333,7 +333,9 @@ def test_a_completion_names_its_fill_and_an_older_line_loads_without_one(
     tmp_path: Path,
 ) -> None:
     store = FolderStore(tmp_path, "lab")
-    store.set_completed(ModuleKey(SPOKE, "QOS"), ON._replace(fill=date(2026, 12, 18)))
+    store.set_completed(
+        ModuleKey(SPOKE, "QOS"), ON._replace(fill_captured=date(2026, 12, 18))
+    )
     text = (tmp_path / "lab/completed.yaml").read_text()
     assert text == "Profile ut1-spoke QOS: 7.0.1.2 2026-12-16 fill 2026-12-18\n"
     older = "Profile ut1-spoke deviceSettings: 7.0.1.2 2026-12-16\n"
@@ -345,7 +347,7 @@ def test_a_completion_names_its_fill_and_an_older_line_loads_without_one(
 
 
 def test_an_odd_release_round_trips(tmp_path: Path) -> None:
-    odd = Completion("7.0: x #1", ON.on)
+    odd = Completion("7.0: x #1", ON.on, None)
     FolderStore(tmp_path, "lab").set_completed(ModuleKey(SPOKE, "QOS"), odd)
     assert FolderStore(tmp_path, "lab").load().completed == {
         ModuleKey(SPOKE, "QOS"): odd

@@ -79,6 +79,7 @@ _ROUTED_COMMON: Final[Mapping[str, Json]] = {
         for key in ("trusted", "rpf", "evdslModemAttached", "radiusAuthentication")
     },
 }
+_NOTHING_KEPT: Final[frozenset[WirePath]] = frozenset()
 _FROM_ROW_TABLES: Final = _ROUTED_COMMON.keys() | {
     key for keys in IF_PRESENT_BY_ROLE.values() for key in keys
 }
@@ -423,13 +424,19 @@ def _all_gaps(levels: Blocks, data: dict[str, Json]) -> Iterator[_Gap]:
 
 
 def _complete(
-    levels: Blocks, data: Mapping[str, Json], side: Side, source: _Source | None
+    levels: Blocks,
+    data: Mapping[str, Json],
+    side: Side,
+    source: _Source | None,
+    *,
+    kept: frozenset[WirePath] = _NOTHING_KEPT,
 ) -> dict[str, Json]:
     copy = copy_json(dict(data))
     # A level fills objects an earlier level may have just added (a VLAN row's ospf).
     for level, blocks in _ordered(levels):
         for gap in list(_gaps(level, blocks, copy, side, source)):
-            gap.parent[gap.key] = copy_json(gap.value)
+            if gap.path not in kept:
+                gap.parent[gap.key] = copy_json(gap.value)
     return copy
 
 
@@ -442,18 +449,37 @@ def missing(
     )
 
 
-def _named(level: Level, key: str) -> Block:
-    place = _PLACES[level]
-    rows = place.rows["profile"]
-    return (*(part for part in rows if part != "*"), *place.under, key)
+class LackedBlock(NamedTuple):
+    """A block of the fill a module lacks, and in how many rows."""
+
+    block: Block
+    rows: int | None
+    """How many rows lack it; None for a block outside any row list."""
+
+
+def lacking_blocks(
+    module: FilledModule, data: Mapping[str, Json], fill: Fill
+) -> tuple[LackedBlock, ...]:
+    """The fill's blocks *data* lacks, each named once with its count of rows."""
+    counts: dict[Block, int] = {}
+    in_rows: dict[Block, bool] = {}
+    for gap in _all_gaps(fill.modules.get(module, {}), dict(data)):
+        place = _PLACES[gap.level]
+        rows = place.rows["profile"]
+        block = (*(part for part in rows if part != "*"), *place.under, gap.key)
+        counts[block] = counts.get(block, 0) + 1
+        in_rows[block] = bool(rows)
+    return tuple(
+        LackedBlock(block, count if in_rows[block] else None)
+        for block, count in counts.items()
+    )
 
 
 def blocks_added(
     module: FilledModule, data: Mapping[str, Json], fill: Fill
 ) -> tuple[Block, ...]:
     """The fill's blocks *data* lacks, each named once."""
-    gaps = _all_gaps(fill.modules.get(module, {}), dict(data))
-    return tuple(dict.fromkeys(_named(gap.level, gap.key) for gap in gaps))
+    return tuple(lacked.block for lacked in lacking_blocks(module, data, fill))
 
 
 def completed(
@@ -461,6 +487,21 @@ def completed(
 ) -> dict[str, Json]:
     """A copy of *data* with the fill's missing blocks added, nothing else changed."""
     return _complete(fill.modules.get(module, {}), data, "profile", None)
+
+
+def completed_after_put(
+    module: FilledModule,
+    data: Mapping[str, Json],
+    read: Mapping[str, Json],
+    fill: Fill,
+) -> dict[str, Json]:
+    """A copy of *data*, as a put left it, with the gaps the put made filled.
+
+    A key the fill names that *read* already lacked at the same path stays absent.
+    """
+    levels = fill.modules.get(module, {})
+    kept = frozenset(gap.path for gap in _all_gaps(levels, dict(read)))
+    return _complete(levels, data, "profile", None, kept=kept)
 
 
 def completed_edge(

@@ -208,8 +208,8 @@ def completed_text(lines: Mapping[ModuleKey, Completion]) -> str:
 
 def _completion_text(completion: Completion) -> str:
     text = f"{completion.release} {completion.on.isoformat()}"
-    if completion.fill is not None:
-        text += f" fill {completion.fill.isoformat()}"
+    if completion.fill_captured is not None:
+        text += f" fill {completion.fill_captured.isoformat()}"
     return text if _PLAIN_COMPLETION.fullmatch(text) else json_text(text)
 
 

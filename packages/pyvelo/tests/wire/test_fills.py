@@ -18,9 +18,11 @@ from pyvelo.core.json import Json, is_list
 from pyvelo.wire.fills import (
     blocks_added,
     completed,
+    completed_after_put,
     completed_edge,
     contract_of,
     fill_for,
+    lacking_blocks,
     missing,
     newest_fill,
     parse_fill,
@@ -513,3 +515,35 @@ def test_the_loader_refuses_a_fill_it_cannot_apply(
 ) -> None:
     with pytest.raises(ValueError, match=refusal):
         parse_fill("7.0.1.json", fill_file(**edge))
+
+
+def models_with(*rows: Json) -> dict[str, Json]:
+    return profile_settings([], {"edge6X0": {"routedInterfaces": list(rows)}})
+
+
+def routed_rows_of(data: dict[str, Json]) -> list[Json]:
+    rows = object_at(data, "models", "edge6X0")["routedInterfaces"]
+    assert is_list(rows)
+    return rows
+
+
+def test_a_put_fills_the_gaps_it_made_and_keeps_those_the_read_had() -> None:
+    read = completed("deviceSettings", models_with(routed_row("GE3")), fill())
+    del object_at(routed_rows_of(read)[0])["trusted"]
+    put = copy.deepcopy(read)
+    routed_rows_of(put).append(routed_row("GE1", "DISABLED"))
+    done = completed_after_put("deviceSettings", put, read, fill())
+    assert missing("deviceSettings", done, fill()) == (
+        ("models", "edge6X0", "routedInterfaces[0]", "trusted"),
+    )
+
+
+def test_the_lacking_blocks_count_the_rows_that_lack_them() -> None:
+    data = models_with(routed_row("GE3"), routed_row("GE4", rpf="SPECIFIC"))
+    found = {
+        ".".join(lacked.block): lacked.rows
+        for lacked in lacking_blocks("deviceSettings", data, fill())
+    }
+    assert found["models.routedInterfaces.trusted"] == 2
+    assert found["models.routedInterfaces.rpf"] == 1
+    assert found["ha"] is None

@@ -50,7 +50,7 @@ class Completion(NamedTuple):
 
     release: str
     on: date
-    fill: date | None = None
+    fill_captured: date | None
     """The `captured` day of the fill completed; None on records older than it."""
 
 

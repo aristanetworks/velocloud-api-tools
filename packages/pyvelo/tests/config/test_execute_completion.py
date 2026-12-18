@@ -12,6 +12,7 @@ from execute_helpers import (
     converged,
     record_all,
     run,
+    steps_of,
     store_text,
     u1_applied,
     writes,
@@ -29,9 +30,10 @@ from pyvelo.config.completion import (
     decide,
 )
 from pyvelo.config.execute import execute
+from pyvelo.config.execute_write import build_write
 from pyvelo.config.model import Profile
 from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.model.profile import Segment
+from pyvelo.config.model.profile import Routed, Segment
 from pyvelo.config.run_report import RunReport
 from pyvelo.config.schedule_io import render_schedule
 from pyvelo.config.state import Completion, ModuleKey
@@ -191,12 +193,16 @@ async def test_a_module_recorded_complete_is_not_filled_again(tmp_path: Path) ->
     assert completed_in(tmp_path) == {SPOKE_SETTINGS}
 
 
-@pytest.mark.parametrize("older", [None, date(2026, 12, 16)])
-async def test_a_record_of_an_older_fill_is_filled_in_an_ordinary_write(
-    tmp_path: Path, older: date | None
+@pytest.mark.parametrize(
+    ("release", "captured"),
+    [(RELEASE, None), (RELEASE, date(2026, 12, 16)), ("6.4.0.1", fill().captured)],
+)
+async def test_a_record_of_another_fill_is_filled_in_an_ordinary_write(
+    tmp_path: Path, release: str, captured: date | None
 ) -> None:
     fake, store = await without_snmp(tmp_path)
-    store.set_completed(SPOKE_SETTINGS, Completion(RELEASE, date(2026, 12, 1), older))
+    day = date(2026, 12, 1)
+    store.set_completed(SPOKE_SETTINGS, Completion(release, day, captured))
     report = await run(fake, LEASE_8, tmp_path)
     assert report.ok
     assert completes_lines(report) == [
@@ -204,7 +210,7 @@ async def test_a_record_of_an_older_fill_is_filled_in_an_ordinary_write(
     ]
     assert lacking(fake, SPOKE.name, "deviceSettings") == ()
     stored = FolderStore(tmp_path, DOCS.target.name).load().completed
-    assert stored[SPOKE_SETTINGS].fill == fill().captured
+    assert stored[SPOKE_SETTINGS].fill_captured == fill().captured
 
 
 def without_trusted(row: Row) -> None:
@@ -228,8 +234,73 @@ async def test_a_routed_row_of_a_module_recorded_complete_is_listed_not_filled(
     )
     assert (
         "Profile ut1-spoke deviceSettings lacks blocks a UI save adds:"
-        " models.edge6X0.routedInterfaces[0].trusted\n"
+        " models.routedInterfaces.trusted (1 row)\n"
     ) in rendered(report)
+
+
+def with_ge1_routed(profile: Profile) -> Profile:
+    settings = profile.models["edge6X0"]
+    lan = Routed(mode="routed", role="lan", addressing="dhcp", segment=GLOBAL_SEGMENT)
+    interfaces = {**settings.interfaces, "GE1": lan}
+    models = {"edge6X0": settings.model_copy(update={"interfaces": interfaces})}
+    return profile.model_copy(update={"models": models})
+
+
+def routed_rows(data: Row) -> dict[str, Row]:
+    return {row["name"]: row for row in data["models"]["edge6X0"]["routedInterfaces"]}
+
+
+async def test_a_port_made_routed_carries_the_fill_and_a_key_already_missing_stays(
+    tmp_path: Path,
+) -> None:
+    fake = complying_stage()
+    edit_module(fake, SPOKE.name, without_trusted)
+    store = FolderStore(tmp_path, DOCS.target.name)
+    await record_all(fake, U1, store)
+    store.set_completed(SPOKE_SETTINGS, recorded_on(date(2026, 12, 18)))
+    docs = with_profile(U1, with_ge1_routed(U1.profiles[SPOKE.name]))
+    context = await context_for(fake, docs, store)
+    assert context.decisions[SPOKE_SETTINGS].listed
+    (step,) = (
+        s
+        for s in steps_of(context, docs)
+        if isinstance(s, Write) and s.resource == SPOKE
+    )
+    rows = routed_rows(build_write(step, context.snapshot, context).data)
+    assert rows["GE1"]["l2"]["losDetection"] is False
+    assert rows["GE1"]["ospf"]["exclusionRoutes"] == []
+    read = module_row(fake, SPOKE.name)["data"]
+    (without,) = (
+        name for name, row in routed_rows(read).items() if "trusted" not in row
+    )
+    assert "trusted" not in rows[without]
+
+
+async def test_a_filled_write_names_the_blocks_of_a_row_its_put_makes(
+    tmp_path: Path,
+) -> None:
+    fake, _ = await without_snmp(tmp_path)
+    docs = with_profile(U1, with_ge1_routed(U1.profiles[SPOKE.name]))
+    report = await run(fake, docs, tmp_path)
+    assert report.ok
+    routed = ", ".join(
+        f"models.routedInterfaces.{block}"
+        for block in (
+            "l2.losDetection",
+            "ospf.enableBfd",
+            "ospf.exclusionRoutes",
+            "v6Detail.addressing.tag",
+            "v6Detail.ospf.authentication",
+            "v6Detail.ospf.authId",
+            "v6Detail.ospf.authPassphrase",
+            "v6Detail.ospf.md5Authentication",
+            "v6Detail.ospf.exclusionRoutes",
+        )
+    )
+    assert completes_lines(report) == [
+        f"write Profile ut1-spoke deviceSettings (completes: added ha, snmp, {routed})"
+    ]
+    assert lacking(fake, SPOKE.name, "deviceSettings") == ()
 
 
 async def test_a_complete_module_with_no_record_is_written_as_is_and_recorded(

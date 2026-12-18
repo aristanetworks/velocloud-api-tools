@@ -7,6 +7,7 @@ from pathlib import Path
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.config.compliance import completing_steps
 from pyvelo.config.execute import execute
+from pyvelo.config.execute_write import put_data
 from pyvelo.config.life import Life
 from pyvelo.config.load import Documents
 from pyvelo.config.plan import resource_order
@@ -58,7 +59,11 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
     scheduled = replace(
         planned.scheduled,
         steps=completing_steps(
-            planned.scheduled.steps, context.decisions, context.fill, context.snapshot
+            planned.scheduled.steps,
+            context.decisions,
+            context.fill,
+            context.snapshot,
+            put=lambda write: put_data(write, context.snapshot, context),
         ),
         compliance=planned.prepared.compliance,
     )

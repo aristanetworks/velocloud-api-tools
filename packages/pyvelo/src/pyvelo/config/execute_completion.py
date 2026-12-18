@@ -5,13 +5,22 @@ from pyvelo.config.execute_context import Context
 from pyvelo.config.lifecycle import LifecycleError
 from pyvelo.config.state import Completion, ModuleKey, StateStore
 from pyvelo.config.steps import Step, Write
-from pyvelo.wire.fills import is_filled_module
+from pyvelo.wire.fills import Fill, is_filled_module
+
+
+def _recording(context: Context) -> tuple[str, Fill]:
+    """The release and fill a completion is recorded under; LifecycleError if none."""
+    release, fill = context.snapshot.release, context.fill
+    if release is None or fill is None:
+        message = "completion decisions need the VCO's release and its fill"
+        raise LifecycleError(message)
+    return release, fill
 
 
 def _record_completion(key: ModuleKey, context: Context, store: StateStore) -> None:
-    release, fill = context.snapshot.release, context.fill
-    if context.decisions[key].record is Record.NONE or release is None or fill is None:
+    if context.decisions[key].record is Record.NONE:
         return
+    release, fill = _recording(context)
     store.set_completed(key, Completion(release, context.today, fill.captured))
 
 
@@ -33,10 +42,9 @@ def record_written_completions(
 
 
 def check_completions(context: Context) -> None:
-    """Refuse completion decisions with no release to record them under."""
-    if context.decisions and context.snapshot.release is None:
-        message = "completion decisions need the VCO's release; nothing sent"
-        raise LifecycleError(message)
+    """Refuse completion decisions with no release or fill to record them under."""
+    if context.decisions:
+        _recording(context)
 
 
 def unwritten_fill(context: Context) -> ModuleKey | None:
