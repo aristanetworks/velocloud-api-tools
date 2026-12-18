@@ -51,6 +51,19 @@ async def test_a_run_creates_the_links_a_file_states(tmp_path: Path) -> None:
     assert await converged(fake, load(files), state)
 
 
+async def test_a_run_renames_edits_and_deletes_links_in_place(tmp_path: Path) -> None:
+    fake, files, state = await with_links(tmp_path)
+    ids = {r["name"]: r["internalId"] for r in rows(fake)}
+    edit(files, SPOKE_1_FILE, "  isp-a:\n", "  isp-c:\n    renamed_from: isp-a\n")
+    edit(files, SPOKE_1_FILE, "    vlan: 104\n", "    mtu: 1400\n")
+    edit(files, SPOKE_1_FILE, ISP_B, "")
+    assert (await run(fake, load(files), state)).ok
+    (row,) = rows(fake)
+    assert (row["name"], row["internalId"], row["MTU"]) == ("isp-c", ids["isp-a"], 1400)
+    assert (row["customVlanId"], row["vlanId"]) == (False, 104)
+    assert await converged(fake, load(files), state)
+
+
 def save_links(fake: FakeVco, links: list[dict[str, Any]]) -> dict[str, Any]:
     module = wan_module(fake)
     update = {"data": {"links": links}, "refs": {}}
