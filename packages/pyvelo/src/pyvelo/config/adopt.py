@@ -18,8 +18,7 @@ from pyvelo.config.adopt_edits import (
     unlike,
     with_references_renamed,
 )
-from pyvelo.config.compare import ResourceComparison
-from pyvelo.config.drift_report import OUTSIDE
+from pyvelo.config.compare import OUTSIDE, ResourceComparison
 from pyvelo.config.flatten import FieldPath
 from pyvelo.config.load import Documents, folder_of
 from pyvelo.config.model import RESOURCES, ResourceKey

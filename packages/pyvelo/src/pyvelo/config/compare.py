@@ -5,7 +5,7 @@ the VCO holds; ABSENT is an ordinary value in each. Under a field the read holds
 what the files left as it was is one held change at that field.
 """
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Final
@@ -56,6 +56,10 @@ class FieldOutcome(StrEnum):
     REFUSED = "refused"
     HELD = "held"
     RELEASED = "released"
+
+
+OUTSIDE: Final = frozenset({FieldOutcome.DRIFT, FieldOutcome.CONFLICT})
+"""The outcomes of a field changed outside the run: what adopt and roll back settle."""
 
 
 class Action(StrEnum):
@@ -176,6 +180,23 @@ def compare_resource(  # noqa: PLR0913 (key, three values and four keyword optio
     return ResourceComparison(key, action, as_removed, life, reason)
 
 
+def reapplied(
+    comparison: ResourceComparison, paths: Collection[FieldPath]
+) -> ResourceComparison:
+    """*comparison* with its drift or conflict at *paths* applied from the files."""
+    changes = tuple(
+        replace(c, outcome=FieldOutcome.APPLY)
+        if c.outcome in OUTSIDE and c.path in paths
+        else c
+        for c in comparison.changes
+    )
+    if changes == comparison.changes:
+        return comparison
+    action = _written({c.outcome for c in changes})
+    reason = comparison.reason if action is Action.REFUSE else None
+    return replace(comparison, action=action, changes=changes, reason=reason)
+
+
 def _name_conflict(changes: tuple[FieldChange, ...]) -> FieldChange | None:
     return next(
         (c for c in changes if c.path == NAME and c.outcome is FieldOutcome.CONFLICT),
@@ -189,7 +210,7 @@ def _dropping_name(change: FieldChange) -> FieldChange:
     )
 
 
-_HELD = {FieldOutcome.DRIFT, FieldOutcome.CONFLICT, FieldOutcome.HELD}
+_HELD: Final = OUTSIDE | {FieldOutcome.HELD}
 
 
 def _action(

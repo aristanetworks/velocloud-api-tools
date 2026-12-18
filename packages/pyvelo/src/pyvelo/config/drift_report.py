@@ -8,7 +8,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import Final, NamedTuple
 
-from pyvelo.config.compare import RENAMED_OUTSIDE, FieldChange, FieldOutcome
+from pyvelo.config.compare import OUTSIDE, RENAMED_OUTSIDE, FieldChange, FieldOutcome
 from pyvelo.config.flatten import render_path, render_value
 from pyvelo.config.guard import Guarded
 from pyvelo.config.model import ResourceKey
@@ -17,8 +17,6 @@ from pyvelo.config.plan import Plan
 from pyvelo.config.steps import binding_field, source_of
 from pyvelo.core.json import Value
 
-OUTSIDE: Final = frozenset({FieldOutcome.DRIFT, FieldOutcome.CONFLICT})
-"""The outcomes of a field changed outside the run: what adopt and roll back settle."""
 _GUARDED: Final = (
     "changed outside the run since its last verified step: {}; not overwritten"
 )
