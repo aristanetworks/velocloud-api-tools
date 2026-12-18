@@ -35,6 +35,7 @@ NSD_ROUTES: Final = ("nsd", "nsdV6")
 GROUP_REF: Final = "objectGroup:addressGroup"
 RULE_MODULES: Final = frozenset({"firewall", QOS})
 RULE_GROUP_KEY: Final = "dAddressGroup"
+PROVISIONED_WAN: Final[Row] = {"data": {}, "metadata": {}, "schemaVersion": "3.0.0"}
 
 
 class Fake(Protocol):
@@ -338,7 +339,7 @@ def _on_provision(fake: Fake, params: dict[str, Any], result: Any) -> None:
     held = store.configurations[profile]
     store.configurations[config_id].update({k: held[k] for k in PROFILE_KEPT})
     service = _vnf(store, edge_id)
-    for name, template in _provisioned().items():
+    for name, template in (_provisioned() | {"WAN": PROVISIONED_WAN}).items():
         data = copy.deepcopy(template["data"])
         if name == SETTINGS:
             data = _settings(store, template, store.edges[edge_id], profile)

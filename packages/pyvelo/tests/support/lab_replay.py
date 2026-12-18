@@ -214,7 +214,7 @@ def _table(key: str, at: str) -> str:
     if record == "licenses":
         return "license"
     words = record.split()
-    if words[-1] in PROFILE_MODULES:
+    if words[-1] in PROFILE_MODULES | EDGE_MODULES_IF_PRESENT:
         return "module"
     if words[-1] == "sent":
         return SENT_TABLES.get(words[-2], "object")
