@@ -10,7 +10,7 @@ def _changes(dhcp: Dhcp) -> dict[str, Json]:
         case DhcpServer():
             return {
                 "enabled": True,
-                "dhcpRelay": copy_json(NO_RELAY),
+                "dhcpRelay": copy_json(dict(NO_RELAY)),
                 "leaseTimeSeconds": int(dhcp.lease.total_seconds()),
                 "options": [],
             }
@@ -21,7 +21,7 @@ def _changes(dhcp: Dhcp) -> dict[str, Json]:
             }
             return {"enabled": True, "dhcpRelay": relay}
         case DhcpOff():
-            return {"enabled": False, "dhcpRelay": copy_json(NO_RELAY)}
+            return {"enabled": False, "dhcpRelay": copy_json(dict(NO_RELAY))}
 
 
 def dhcp_table(stored: dict[str, Json], dhcp: Dhcp) -> dict[str, Json]:

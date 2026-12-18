@@ -1,6 +1,5 @@
 """A configuration profile: segments, VLANs, per-model interfaces and rules."""
 
-from collections import Counter
 from typing import Annotated, Final, Literal, Self, cast
 
 from pydantic import Field, model_validator
@@ -22,6 +21,7 @@ from pyvelo.config.model.common import (
     names_of,
     port_problems,
     refuse,
+    repeated,
     repeated_names,
 )
 from pyvelo.config.model.policy import (
@@ -239,20 +239,18 @@ class Profile(UserModel):
         return self
 
     def _vlan_id_problems(self) -> list[FieldProblem]:
-        ids = Counter(v.vlan_id for v in self.vlans.values())
         problems: list[FieldProblem] = []
-        for vlan_id, count in sorted(ids.items()):
-            if count > 1:
-                users = [n for n, v in self.vlans.items() if v.vlan_id == vlan_id]
-                problems.append(
+        for vlan_id in repeated(v.vlan_id for v in self.vlans.values()):
+            users = [n for n, v in self.vlans.items() if v.vlan_id == vlan_id]
+            problems.append(
+                (
+                    ("vlans",),
                     (
-                        ("vlans",),
-                        (
-                            f"VLAN ID {vlan_id} is used by {', '.join(users)};"
-                            " give each VLAN its own ID"
-                        ),
-                    )
+                        f"VLAN ID {vlan_id} is used by {', '.join(users)};"
+                        " give each VLAN its own ID"
+                    ),
                 )
+            )
         return problems
 
     def _interface_problems(

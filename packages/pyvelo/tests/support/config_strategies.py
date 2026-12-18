@@ -135,7 +135,7 @@ FILTER_RULES: Final = st.lists(
     max_size=2,
 )
 AS_NUMBERS: Final = st.integers(1, 4294967295)
-NEIGHBOR_ADDRESSES: Final = st.integers(0, 2**32 - 1).map(IPv4Address)
+IPV4_ADDRESSES: Final = st.integers(0, 2**32 - 1).map(IPv4Address)
 DHCP: Final = st.one_of(
     LEASE_SECONDS.map(
         lambda seconds: DhcpServer(mode="server", lease=timedelta(seconds=seconds))
@@ -143,7 +143,9 @@ DHCP: Final = st.one_of(
     st.builds(
         DhcpRelay,
         mode=st.just("relay"),
-        servers=st.lists(NEIGHBOR_ADDRESSES, min_size=1, max_size=2).map(tuple),
+        servers=st.lists(IPV4_ADDRESSES, min_size=1, max_size=2, unique=True).map(
+            tuple
+        ),
         source_from_secondary=st.booleans(),
     ),
     st.just(DhcpOff(mode="off")),
@@ -515,7 +517,7 @@ def _neighbors(
     neighbor = st.builds(
         Neighbor, remote_as=AS_NUMBERS, inbound=filters, outbound=filters
     )
-    return st.dictionaries(NEIGHBOR_ADDRESSES, neighbor, max_size=2)
+    return st.dictionaries(IPV4_ADDRESSES, neighbor, max_size=2)
 
 
 @st.composite

@@ -1,7 +1,6 @@
 """A named group of IPv4 prefixes and domains that rules can match."""
 
 import re
-from collections import Counter
 from ipaddress import IPv4Network
 from typing import Annotated, Final, Literal, Self
 
@@ -13,6 +12,7 @@ from pyvelo.config.model.common import (
     SortedSet,
     UserModel,
     refuse,
+    repeated,
 )
 
 _LABEL: Final = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?")
@@ -52,8 +52,8 @@ class AddressGroup(UserModel):
     def _not_empty(self) -> Self:
         if not self.prefixes and not self.domains:
             refuse([(("prefixes",), "the group is empty; list prefixes or domains")])
-        folded = Counter(domain.lower() for domain in self.domains)
-        if repeated := sorted(d for d in self.domains if folded[d.lower()] > 1):
-            message = f"{', '.join(repeated)} name one host; host names ignore case"
+        folded = set(repeated(domain.lower() for domain in self.domains))
+        if listed := sorted(d for d in self.domains if d.lower() in folded):
+            message = f"{', '.join(listed)} name one host; host names ignore case"
             refuse([(("domains",), f"{message}, so list it once")])
         return self

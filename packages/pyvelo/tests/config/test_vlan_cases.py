@@ -1,4 +1,4 @@
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import timedelta
 from ipaddress import IPv4Address, IPv4Interface
 from typing import Final, NamedTuple
@@ -8,6 +8,7 @@ from lab_stages import VLAN_UI, edited, profile_at, readable
 from put_context import desired_at
 from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.helpers import rows_at, segment_ids
+from pyvelo.config.bindings.vlan_dhcp_get import NO_RELAY
 from pyvelo.config.bindings.vlans_get import VLANS, networks, read_vlan
 from pyvelo.config.bindings.vlans_put import put_vlans
 from pyvelo.config.model.vlan import (
@@ -37,12 +38,6 @@ SHARED: Final = Vlan(
     vlan_id=30, addressing=Shared(mode="shared", address=IPv4Interface("10.9.30.1/24"))
 )
 
-
-NO_RELAY: Final[dict[str, Json]] = {
-    "enabled": False,
-    "servers": [],
-    "sourceFromSecondaryIp": False,
-}
 RELAY: Final = DhcpRelay(mode="relay", servers=(IPv4Address("10.0.0.67"),))
 OFF: Final = DhcpOff(mode="off")
 
@@ -65,20 +60,20 @@ def _off(field: str) -> dict[str, Vlan]:
 
 
 def _dhcp(
-    relay: Json | Absent = NO_RELAY,
+    relay: Mapping[str, Json] | Absent = NO_RELAY,
     *,
     enabled: bool = True,
     lease: Json = 86400,
-    options: Json = None,
+    options: Sequence[Json] = (),
 ) -> dict[str, Json]:
     table: dict[str, Json] = {
         "enabled": enabled,
         "leaseTimeSeconds": lease,
-        "options": [] if options is None else options,
+        "options": list(options),
     }
-    return {
-        "dhcp": table if isinstance(relay, Absent) else table | {"dhcpRelay": relay}
-    }
+    if not isinstance(relay, Absent):
+        table["dhcpRelay"] = dict(relay)
+    return {"dhcp": table}
 
 
 def _with_dhcp(dhcp: Dhcp) -> dict[str, Vlan]:
@@ -120,12 +115,12 @@ READS: Final = (
     ReadCase(
         "DHCP server",
         _dhcp({"enabled": False, "servers": ["10.0.0.67"]}),
-        ": dhcp.dhcpRelay.enabled is false but its servers are 10.0.0.67",
+        ": dhcp.dhcpRelay.enabled is false but dhcp.dhcpRelay.servers is 10.0.0.67",
     ),
     ReadCase(
         "DHCP server",
-        _dhcp(NO_RELAY | {"sourceFromSecondaryIp": True}),
-        " dhcp.dhcpRelay: sourceFromSecondaryIp is true, not false",
+        _dhcp({**NO_RELAY, "sourceFromSecondaryIp": True}),
+        ": dhcp.dhcpRelay: sourceFromSecondaryIp is true, not false",
     ),
     ReadCase("DHCP server", _dhcp(lease=0), ": dhcp.leaseTimeSeconds is 0"),
     ReadCase(
@@ -156,13 +151,18 @@ READS: Final = (
     ),
     ReadCase(
         "DHCP relay",
-        _dhcp(NO_RELAY | {"enabled": True}),
-        " dhcp.dhcpRelay: enabled is true, not false",
+        _dhcp({**NO_RELAY, "enabled": True}),
+        ": dhcp.dhcpRelay: enabled is true, not false",
     ),
     ReadCase(
         "DHCP relay",
         _dhcp({"servers": ["relay.example.net"]}),
         ": dhcp.dhcpRelay.servers: Expected 4 octets in 'relay.example.net'",
+    ),
+    ReadCase(
+        "DHCP relay",
+        _dhcp({"servers": ["10.0.0.67", "10.0.0.67"]}),
+        ": servers: listed more than once: 10.0.0.67; list each once",
     ),
     ReadCase(
         "DHCP relay",

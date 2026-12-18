@@ -168,8 +168,12 @@ def test_a_vlan_row_of_another_shape_is_unrepresentable(
 def test_vlan_tables_are_the_stage_10_rows() -> None:
     found = rows_of("10-vlans", "ut1-spoke", "lan", "networks")
     assert_tables_from(found, vlans_get.TYPICAL, vlans_get.IF_PRESENT)
-    server = {"enabled": True, "dhcpRelay": vlan_dhcp_get.NO_RELAY}
-    assert_tables_from([r["dhcp"] for r in found], server | vlan_dhcp_get.NO_OPTIONS)
+    server: dict[str, Json] = {
+        "enabled": True,
+        "dhcpRelay": dict(vlan_dhcp_get.NO_RELAY),
+        **vlan_dhcp_get.NO_OPTIONS,
+    }
+    assert_tables_from([r["dhcp"] for r in found], server)
 
 
 def test_stage_12_ge2_is_a_trunk() -> None:

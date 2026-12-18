@@ -4,7 +4,7 @@ from datetime import timedelta
 from ipaddress import IPv4Address, IPv4Interface
 from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import AfterValidator, Field
 
 from pyvelo.config.model.common import (
     GLOBAL_SEGMENT,
@@ -12,6 +12,7 @@ from pyvelo.config.model.common import (
     SegmentName,
     UserModel,
     VlanId,
+    repeated,
 )
 
 __all__ = [
@@ -62,13 +63,21 @@ class DhcpServer(UserModel):
     """How long a lease lasts, such as 24h, 90m or 3600 (seconds)."""
 
 
+def _servers_once(servers: tuple[IPv4Address, ...]) -> tuple[IPv4Address, ...]:
+    if listed := repeated(str(server) for server in servers):
+        raise ValueError(f"listed more than once: {', '.join(listed)}; list each once")
+    return servers
+
+
 class DhcpRelay(UserModel):
     """The Edge relays the VLAN's DHCP requests to other servers."""
 
     mode: Literal["relay"]
     """Always relay."""
-    servers: Annotated[tuple[IPv4Address, ...], Field(min_length=1)]
-    """The DHCP servers requests are relayed to, one or more."""
+    servers: Annotated[
+        tuple[IPv4Address, ...], Field(min_length=1), AfterValidator(_servers_once)
+    ]
+    """The DHCP servers requests are relayed to, one or more, each once."""
     source_from_secondary: bool = False
     """Whether relayed requests come from the VLAN's secondary address."""
 

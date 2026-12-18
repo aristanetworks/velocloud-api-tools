@@ -1,6 +1,5 @@
 """The registered bindings, by what they read into."""
 
-from collections import Counter
 from collections.abc import Mapping, Sequence
 from typing import Final, NamedTuple, Protocol
 
@@ -29,6 +28,7 @@ from pyvelo.config.bindings.resources_get import (
 from pyvelo.config.bindings.vlans_get import VLANS
 from pyvelo.config.bindings.vpn_get import VPN
 from pyvelo.config.model import AddressGroup, Edge, Profile
+from pyvelo.config.model.common import repeated
 from pyvelo.config.model.edge import EdgeSegment
 from pyvelo.config.model.profile import Segment
 from pyvelo.config.ownership import Kind
@@ -56,9 +56,8 @@ def checked[B: RegisteredBinding](
     """*registry*, or ValueError naming each field it reads twice or *kind* lacks."""
     fields = [binding.field for binding in registry]
     unknown = sorted({f for f in fields if f not in kind.model_fields or f in fixed})
-    repeated = sorted(f for f, count in Counter(fields).items() if count > 1)
     problems = [f"no field {f!r} to read into" for f in unknown]
-    problems += [f"{f!r} is read by more than one binding" for f in repeated]
+    problems += [f"{f!r} is read by more than one binding" for f in repeated(fields)]
     if problems:
         raise ValueError(f"{kind.__name__} bindings: {'; '.join(problems)}")
     return registry
