@@ -61,6 +61,7 @@ vlans:
     vlan_id: 30
     segment: Global Segment
     addressing: {mode: shared, address: 172.16.30.1/24}
+    advertise: false
     dhcp: {mode: server, lease: 24h}
 models:
   edge6X0:

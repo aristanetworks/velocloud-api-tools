@@ -44,18 +44,27 @@ create Profile ut1-spoke
   + segments["Global Segment"].vpn.hubs = ["ut1-hub-1"]
   + version = 1
   + vlans.corp.addressing = {"mode":"per_edge","prefix_length":24}
+  + vlans.corp.advertise = true
   + vlans.corp.dhcp.lease = "24h"
   + vlans.corp.dhcp.mode = "server"
+  + vlans.corp.dns_proxy = true
+  + vlans.corp.ping_response = true
   + vlans.corp.segment = "Global Segment"
   + vlans.corp.vlan_id = 10
   + vlans.guest.addressing = {"mode":"per_edge","prefix_length":24}
+  + vlans.guest.advertise = true
   + vlans.guest.dhcp.lease = "4h"
   + vlans.guest.dhcp.mode = "server"
+  + vlans.guest.dns_proxy = true
+  + vlans.guest.ping_response = true
   + vlans.guest.segment = "Global Segment"
   + vlans.guest.vlan_id = 20
   + vlans.voice.addressing = {"address":"172.16.30.1/24","mode":"shared"}
+  + vlans.voice.advertise = false
   + vlans.voice.dhcp.lease = "24h"
   + vlans.voice.dhcp.mode = "server"
+  + vlans.voice.dns_proxy = true
+  + vlans.voice.ping_response = true
   + vlans.voice.segment = "Global Segment"
   + vlans.voice.vlan_id = 30
 create Edge ut1-hub-1

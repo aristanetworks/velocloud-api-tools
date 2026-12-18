@@ -21,6 +21,8 @@ VLAN_KEYS: Final = frozenset(
         "numDhcpAddr",
         "staticReserved",
         "advertise",
+        "pingResponse",
+        "dnsProxy",
         "dhcp.leaseTimeSeconds",
     }
 )

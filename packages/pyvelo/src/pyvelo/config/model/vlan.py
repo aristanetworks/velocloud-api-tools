@@ -64,3 +64,9 @@ class Vlan(UserModel):
     """Where the Edge's address comes from: per_edge or shared."""
     dhcp: DhcpServer = DhcpServer()
     """DHCP on the VLAN."""
+    ping_response: bool = True
+    """Whether the Edge answers pings on its VLAN address."""
+    dns_proxy: bool = True
+    """Whether the Edge acts as DNS proxy for the VLAN's clients."""
+    advertise: bool = True
+    """Whether the Edge advertises the VLAN's network to the overlay."""

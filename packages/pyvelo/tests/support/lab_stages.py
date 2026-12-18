@@ -21,6 +21,7 @@ FIXTURES: Final = (
 LAB: Final = FIXTURES.parent
 SPOKE_EDGES_STAGE: Final = "17-spoke-edges"
 WRITE_CHECKS: Final = LAB / "write_checks"
+VLAN_UI: Final = LAB / "runs" / "vlan-ui"
 STAGES: Final = tuple(sorted(p.stem for p in (FIXTURES / "stages").glob("*.json")))
 CHECK_STAGES: Final = tuple(
     sorted(p.stem for p in (WRITE_CHECKS / "stages").glob("*.json"))

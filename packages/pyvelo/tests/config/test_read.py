@@ -143,6 +143,9 @@ def test_render_observations() -> None:
         '  name = "ut1-spoke"\n'
         "  version = 1\n"
         '  vlans.voice.addressing = {"address":"172.16.30.1/24","mode":"shared"}\n'
+        "  vlans.voice.advertise = true\n"
+        "  vlans.voice.dns_proxy = true\n"
+        "  vlans.voice.ping_response = true\n"
         '  vlans.voice.segment = "Global Segment"\n'
         "  vlans.voice.vlan_id = 30\n"
         "  ? vlans.voice.dhcp: vlan 'voice': relay mode\n"

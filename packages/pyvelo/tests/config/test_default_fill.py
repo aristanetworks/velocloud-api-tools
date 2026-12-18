@@ -87,11 +87,13 @@ def test_a_vlan_without_ping_response_reads_as_off(ping: dict[str, Json]) -> Non
     wire, _ = profile_at(STAGES[-1])
     row = {k: v for k, v in networks(wire)[0].items() if k != "pingResponse"}
     found = read_vlan(row | ping, segment_ids(wire))
-    assert isinstance(found, Unrepresentable)
-    assert found.reason.endswith("pingResponse is false, not true")
+    assert not isinstance(found, Unrepresentable)
+    assert found[1].ping_response is False
 
 
 def test_a_vlan_with_ping_response_on_reads() -> None:
     wire, _ = profile_at(STAGES[-1])
     row = networks(wire)[0] | {"pingResponse": True}
-    assert not isinstance(read_vlan(row, segment_ids(wire)), Unrepresentable)
+    found = read_vlan(row, segment_ids(wire))
+    assert not isinstance(found, Unrepresentable)
+    assert found[1].ping_response is True

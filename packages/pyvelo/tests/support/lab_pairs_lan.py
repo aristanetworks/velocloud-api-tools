@@ -1,8 +1,18 @@
 from typing import Final
 
-from lab_pair_rows import LAN, MODELS, VLANS, check, lab, provisioned
+from lab_pair_rows import LAN, MODELS, VLANS, Pair, check, lab, provisioned
+from lab_stages import VLAN_UI
 from pyvelo.config.model import ResourceKey
 from schedule_helpers import HUB, SPOKE, SPOKE_1, SPOKE_2
+
+VLAN_UI_PROFILE: Final = ResourceKey("Profile", "chk-vlan-p")
+
+
+def _vlan_ui(before: str, after: str) -> Pair:
+    return Pair(
+        (VLAN_UI, before), (VLAN_UI, after), VLAN_UI_PROFILE, VLANS, clean=False
+    )
+
 
 LAN_PAIRS: Final = (
     lab("09-backhaul", "10-vlans", SPOKE, VLANS, clean=True),
@@ -27,6 +37,8 @@ LAN_PAIRS: Final = (
         LAN,
     ),
     check("10-vlan-pool-prefixes", ("0-setup", "1-profile-pools"), "chk-10-p", VLANS),
+    _vlan_ui("01-ping-off", "02-dns-proxy-off"),
+    _vlan_ui("07b-new-shared", "08-shared-advertise"),
     provisioned("17-spoke-edges", SPOKE_1),
     provisioned("17-spoke-edges", SPOKE_2),
     check(
