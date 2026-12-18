@@ -32,7 +32,7 @@ from pyvelo.config.problems import DocumentError
 from pyvelo.config.state import state_after, with_changes
 from pyvelo.config.steps import Write
 from pyvelo.config.validate import check
-from pyvelo.core.json import ABSENT
+from pyvelo.core.json import ABSENT, Json
 from schedule_documents import DEFAULTED
 from schedule_helpers import HUB, HUB_AND_SPOKES, SPOKE, stage_read
 
@@ -297,6 +297,32 @@ def test_written_keeps_a_drifted_leaf() -> None:
     result = flatten(written(observed, desired, write, new=False)).leaves
     assert result[lease] == flatten(observed).leaves[lease]
     assert result[guest] == flatten(desired).leaves[guest]
+
+
+CORP_DHCP: Final = ("vlans", "corp", "dhcp")
+
+
+def _corp_dhcp(lease: str) -> dict[str, Json]:
+    return {"mode": "server", "lease": lease, "options": []}
+
+
+def test_written_sends_a_resent_leaf_over_the_reading() -> None:
+    observed = with_lease(spoke(), "corp", "12h")
+    resent: dict[FieldPath, Json] = {CORP_DHCP: _corp_dhcp("4h")}
+    write = Write(SPOKE, "deviceSettings", (), "build", resent=resent)
+    result = flatten(written(observed, observed, write, new=False)).leaves
+    assert result[CORP_DHCP] == _corp_dhcp("4h")
+
+
+def test_written_sends_a_change_over_a_resent_leaf() -> None:
+    observed = with_lease(spoke(), "corp", "12h")
+    change = FieldChange(
+        CORP_DHCP, FieldOutcome.APPLY, ABSENT, _corp_dhcp("8h"), _corp_dhcp("12h")
+    )
+    resent: dict[FieldPath, Json] = {CORP_DHCP: _corp_dhcp("4h")}
+    write = Write(SPOKE, "deviceSettings", (change,), "build", resent=resent)
+    result = flatten(written(observed, observed, write, new=False)).leaves
+    assert result[CORP_DHCP] == _corp_dhcp("8h")
 
 
 def test_written_overlays_the_changes_as_the_state_does() -> None:
