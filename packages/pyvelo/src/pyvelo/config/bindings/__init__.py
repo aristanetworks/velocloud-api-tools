@@ -27,6 +27,7 @@ from pyvelo.config.bindings.resources_get import (
 )
 from pyvelo.config.bindings.vlans_get import VLANS
 from pyvelo.config.bindings.vpn_get import VPN
+from pyvelo.config.bindings.wan_links_get import WAN_LINKS
 from pyvelo.config.model import AddressGroup, Edge, Profile
 from pyvelo.config.model.common import repeated
 from pyvelo.config.model.edge import EdgeSegment
@@ -68,7 +69,9 @@ PROFILE_SEGMENT: Final = checked(
     (VPN, CLOUD_SECURITY, FIREWALL, BUSINESS_POLICY, DEFAULT_RULE_ACTIONS), Segment
 )
 EDGE: Final = checked(
-    (EDGE_PROFILE, EDGE_MODEL, EDGE_LICENCE, EDGE_VLANS, EDGE_INTERFACES), Edge, FIXED
+    (EDGE_PROFILE, EDGE_MODEL, EDGE_LICENCE, EDGE_VLANS, EDGE_INTERFACES, WAN_LINKS),
+    Edge,
+    FIXED,
 )
 EDGE_SEGMENT: Final = checked((BGP,), EdgeSegment)
 ADDRESS_GROUP: Final = checked(
