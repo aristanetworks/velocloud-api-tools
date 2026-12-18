@@ -268,11 +268,6 @@ def _manual(row: Row) -> list[object]:
     return [row.get(k) for k in MBPS_KEYS]
 
 
-def _fractional(row: Row) -> bool:
-    texts = [*_manual(row), *as_object(row.get("staticSLA")).values()]
-    return any(isinstance(t, str) and not t.isdigit() for t in texts)
-
-
 WAN_LINK_PROBLEMS: Final[tuple[tuple[str, Callable[[Row, Row], bool]], ...]] = (
     (
         "a WAN link without an internalId and a logicalId",
@@ -289,10 +284,6 @@ WAN_LINK_PROBLEMS: Final[tuple[tuple[str, Callable[[Row, Row], bool]], ...]] = (
     (
         "manual bandwidth as a number: the VCO refuses it, answer not captured",
         lambda row, _: not all(isinstance(n, str) for n in _manual(row)),
-    ),
-    (
-        "manual bandwidth or link SLA text that is not a whole number",
-        lambda row, _: _fractional(row),
     ),
     (
         "a class of service without a static SLA",
