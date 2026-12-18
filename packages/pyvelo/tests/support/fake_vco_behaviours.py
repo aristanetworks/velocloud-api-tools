@@ -1,7 +1,7 @@
 import copy
 import functools
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any, Final, Protocol, cast
 
 from lab_stages import FIXTURES, entries, stage_json
@@ -29,6 +29,7 @@ EDGE_KEPT: Final = (
     "numDhcpAddr",
     "fixedIp",
 )
+MOVE_KEPT_FLAGS: Final = ("dhcp", "ospf")
 TEMPLATE_KEPT: Final = ("metadata", "schemaVersion")
 PROFILE_KEPT: Final = ("configurationType", "schemaVersion")
 NSD_ROUTES: Final = ("nsd", "nsdV6")
@@ -227,6 +228,15 @@ def _area(rows: list[Row], value: object | None = None) -> None:
                 ospf["area"] = value
 
 
+def _keep_override_flags(rows: list[Row], held: Mapping[object, Row]) -> None:
+    for row in rows:
+        old = held.get(row["vlanId"], {})
+        for key in MOVE_KEPT_FLAGS:
+            block, was = row.get(key), old.get(key)
+            if is_dict(block) and is_dict(was) and "override" in was:
+                block["override"] = was["override"]
+
+
 def assign(store: ModuleStore, params: dict[str, Any]) -> Row:
     edge_id = cast("int", params["edgeId"])
     profile = cast("int", params["configurationId"])
@@ -236,9 +246,11 @@ def assign(store: ModuleStore, params: dict[str, Any]) -> Row:
     data = store.module_row(edge_config, SETTINGS)["data"]
     lan = data.setdefault("lan", {})
     model = _model(now, store.edges[edge_id])
+    held = {row["vlanId"]: row for row in _networks({"lan": lan})}
     lan["networks"] = _rewritten(
         _networks({"lan": lan}), _networks(was), _networks(now), model
     )
+    _keep_override_flags(lan["networks"], held)
     _area(lan["networks"])
     _area(data.get("routedInterfaces") or [], 0)
     store.stacks[edge_id] = (edge_config, profile)
