@@ -1,0 +1,93 @@
+## 00-setup
+Profile chk-vlan-p
+  vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.Corporate.dhcp.lease = "24h"
+  vlans.Corporate.dhcp.mode = "server"
+  vlans.Corporate.segment = "Global Segment"
+  vlans.Corporate.vlan_id = 1
+Edge chk-vlan-e
+Edge chk-vlan-f
+## 01-ping-off
+Profile chk-vlan-p
+  ? vlans: vlan 'Corporate': pingResponse is false, not true
+Edge chk-vlan-e
+  ? vlans: the profile's VLANs cannot be read
+Edge chk-vlan-f
+  ? vlans: the profile's VLANs cannot be read
+## 02-dns-proxy-off
+Profile chk-vlan-p
+  ? vlans: vlan 'Corporate': dnsProxy is false, not true
+Edge chk-vlan-e
+  ? vlans: the profile's VLANs cannot be read
+Edge chk-vlan-f
+  ? vlans: the profile's VLANs cannot be read
+## 03-dhcp-off
+Profile chk-vlan-p
+  ? vlans: vlan 'Corporate' dhcp: enabled is false, not true
+Edge chk-vlan-e
+  ? vlans: the profile's VLANs cannot be read
+Edge chk-vlan-f
+  ? vlans: the profile's VLANs cannot be read
+## 04-relay
+Profile chk-vlan-p
+  ? vlans: vlan 'Corporate' dhcp.dhcpRelay: enabled is absent, not false
+Edge chk-vlan-e
+  ? vlans: the profile's VLANs cannot be read
+Edge chk-vlan-f
+  ? vlans: the profile's VLANs cannot be read
+## 05-relay-secondary
+Profile chk-vlan-p
+  ? vlans: vlan 'Corporate' dhcp.dhcpRelay: enabled is absent, not false
+Edge chk-vlan-e
+  ? vlans: the profile's VLANs cannot be read
+Edge chk-vlan-f
+  ? vlans: the profile's VLANs cannot be read
+## 06-options
+Profile chk-vlan-p
+  ? vlans: vlan 'Corporate' dhcp: options is [{"metaData":{"dataType":"ipv4","description":"List of DNS server addresses","display":true,"list":true,"name":"DNS Servers","option":6},"option":6,"type":"ipv4","value":["10.0.0.53","10.0.0.54"]},{"metaData":{"dataType":"name","description":"DNS domain name of the client","display":true,"list":true,"name":"DNS Name","option":15},"option":15,"type":"name","value":["example.net"]},{"metaData":{"dataType":"ipv4","description":"List of NTP server IP addresses, in preference order","display":true,"list":true,"name":"NTP Servers","option":42},"option":42,"type":"ipv4","value":["10.0.0.124"]},{"metaData":{"dataLength":4,"dataType":"int","description":"Time offset in seconds from UTC (note: deprecated by 100 and 101)","display":true,"list":false,"name":"Time Offset","option":2},"option":2,"type":"int","value":"3600"},{"metaData":{"dataType":"text","description":"Used when SNAME field is used in the DHCP header","display":true,"list":false,"name":"TFTP Server","option":66},"option":66,"type":"text","value":"tftp.example.net"},{"metaData":{"dataType":"dnssearchname","description":"DNS domain search list","display":true,"list":true,"name":"DNS Domain Search","option":119},"option":119,"type":"dnssearchname","value":["example.net"]},{"option":43,"type":"bytes","value":"0a:0b:0c"},{"option":224,"type":"number","value":"5"}], not []
+Edge chk-vlan-e
+  ? vlans: the profile's VLANs cannot be read
+Edge chk-vlan-f
+  ? vlans: the profile's VLANs cannot be read
+## 07a-new-per-edge
+Profile chk-vlan-p
+  ? vlans: vlan 'Corporate' dhcp: options is [{"metaData":{"dataType":"ipv4","description":"List of DNS server addresses","display":true,"list":true,"name":"DNS Servers","option":6},"option":6,"type":"ipv4","value":["10.0.0.53","10.0.0.54"]},{"metaData":{"dataType":"name","description":"DNS domain name of the client","display":true,"list":true,"name":"DNS Name","option":15},"option":15,"type":"name","value":["example.net"]},{"metaData":{"dataType":"ipv4","description":"List of NTP server IP addresses, in preference order","display":true,"list":true,"name":"NTP Servers","option":42},"option":42,"type":"ipv4","value":["10.0.0.124"]},{"metaData":{"dataLength":4,"dataType":"int","description":"Time offset in seconds from UTC (note: deprecated by 100 and 101)","display":true,"list":false,"name":"Time Offset","option":2},"option":2,"type":"int","value":"3600"},{"metaData":{"dataType":"text","description":"Used when SNAME field is used in the DHCP header","display":true,"list":false,"name":"TFTP Server","option":66},"option":66,"type":"text","value":"tftp.example.net"},{"metaData":{"dataType":"dnssearchname","description":"DNS domain search list","display":true,"list":true,"name":"DNS Domain Search","option":119},"option":119,"type":"dnssearchname","value":["example.net"]},{"option":43,"type":"bytes","value":"0a:0b:0c"},{"option":224,"type":"number","value":"5"}], not []
+Edge chk-vlan-e
+  ? vlans: the profile's VLANs cannot be read
+Edge chk-vlan-f
+  ? vlans: the profile's VLANs cannot be read
+## 07b-new-shared
+Profile chk-vlan-p
+  ? vlans: vlan 'Corporate' dhcp: options is [{"metaData":{"dataType":"ipv4","description":"List of DNS server addresses","display":true,"list":true,"name":"DNS Servers","option":6},"option":6,"type":"ipv4","value":["10.0.0.53","10.0.0.54"]},{"metaData":{"dataType":"name","description":"DNS domain name of the client","display":true,"list":true,"name":"DNS Name","option":15},"option":15,"type":"name","value":["example.net"]},{"metaData":{"dataType":"ipv4","description":"List of NTP server IP addresses, in preference order","display":true,"list":true,"name":"NTP Servers","option":42},"option":42,"type":"ipv4","value":["10.0.0.124"]},{"metaData":{"dataLength":4,"dataType":"int","description":"Time offset in seconds from UTC (note: deprecated by 100 and 101)","display":true,"list":false,"name":"Time Offset","option":2},"option":2,"type":"int","value":"3600"},{"metaData":{"dataType":"text","description":"Used when SNAME field is used in the DHCP header","display":true,"list":false,"name":"TFTP Server","option":66},"option":66,"type":"text","value":"tftp.example.net"},{"metaData":{"dataType":"dnssearchname","description":"DNS domain search list","display":true,"list":true,"name":"DNS Domain Search","option":119},"option":119,"type":"dnssearchname","value":["example.net"]},{"option":43,"type":"bytes","value":"0a:0b:0c"},{"option":224,"type":"number","value":"5"}], not []
+Edge chk-vlan-e
+  ? vlans: the profile's VLANs cannot be read
+Edge chk-vlan-f
+  ? vlans: the profile's VLANs cannot be read
+## 08-shared-advertise
+Profile chk-vlan-p
+  ? vlans: vlan 'Corporate' dhcp: options is [{"metaData":{"dataType":"ipv4","description":"List of DNS server addresses","display":true,"list":true,"name":"DNS Servers","option":6},"option":6,"type":"ipv4","value":["10.0.0.53","10.0.0.54"]},{"metaData":{"dataType":"name","description":"DNS domain name of the client","display":true,"list":true,"name":"DNS Name","option":15},"option":15,"type":"name","value":["example.net"]},{"metaData":{"dataType":"ipv4","description":"List of NTP server IP addresses, in preference order","display":true,"list":true,"name":"NTP Servers","option":42},"option":42,"type":"ipv4","value":["10.0.0.124"]},{"metaData":{"dataLength":4,"dataType":"int","description":"Time offset in seconds from UTC (note: deprecated by 100 and 101)","display":true,"list":false,"name":"Time Offset","option":2},"option":2,"type":"int","value":"3600"},{"metaData":{"dataType":"text","description":"Used when SNAME field is used in the DHCP header","display":true,"list":false,"name":"TFTP Server","option":66},"option":66,"type":"text","value":"tftp.example.net"},{"metaData":{"dataType":"dnssearchname","description":"DNS domain search list","display":true,"list":true,"name":"DNS Domain Search","option":119},"option":119,"type":"dnssearchname","value":["example.net"]},{"option":43,"type":"bytes","value":"0a:0b:0c"},{"option":224,"type":"number","value":"5"}], not []
+Edge chk-vlan-e
+  ? vlans: the profile's VLANs cannot be read
+Edge chk-vlan-f
+  ? vlans: the profile's VLANs cannot be read
+## 09-edge-address
+Profile chk-vlan-p
+  ? vlans: vlan 'Corporate' dhcp: options is [{"metaData":{"dataType":"ipv4","description":"List of DNS server addresses","display":true,"list":true,"name":"DNS Servers","option":6},"option":6,"type":"ipv4","value":["10.0.0.53","10.0.0.54"]},{"metaData":{"dataType":"name","description":"DNS domain name of the client","display":true,"list":true,"name":"DNS Name","option":15},"option":15,"type":"name","value":["example.net"]},{"metaData":{"dataType":"ipv4","description":"List of NTP server IP addresses, in preference order","display":true,"list":true,"name":"NTP Servers","option":42},"option":42,"type":"ipv4","value":["10.0.0.124"]},{"metaData":{"dataLength":4,"dataType":"int","description":"Time offset in seconds from UTC (note: deprecated by 100 and 101)","display":true,"list":false,"name":"Time Offset","option":2},"option":2,"type":"int","value":"3600"},{"metaData":{"dataType":"text","description":"Used when SNAME field is used in the DHCP header","display":true,"list":false,"name":"TFTP Server","option":66},"option":66,"type":"text","value":"tftp.example.net"},{"metaData":{"dataType":"dnssearchname","description":"DNS domain search list","display":true,"list":true,"name":"DNS Domain Search","option":119},"option":119,"type":"dnssearchname","value":["example.net"]},{"option":43,"type":"bytes","value":"0a:0b:0c"},{"option":224,"type":"number","value":"5"}], not []
+Edge chk-vlan-e
+  ? vlans: the profile's VLANs cannot be read
+Edge chk-vlan-f
+  ? vlans: the profile's VLANs cannot be read
+## 10-fixed-ip
+Profile chk-vlan-p
+  ? vlans: vlan 'Corporate' dhcp: options is [{"metaData":{"dataType":"ipv4","description":"List of DNS server addresses","display":true,"list":true,"name":"DNS Servers","option":6},"option":6,"type":"ipv4","value":["10.0.0.53","10.0.0.54"]},{"metaData":{"dataType":"name","description":"DNS domain name of the client","display":true,"list":true,"name":"DNS Name","option":15},"option":15,"type":"name","value":["example.net"]},{"metaData":{"dataType":"ipv4","description":"List of NTP server IP addresses, in preference order","display":true,"list":true,"name":"NTP Servers","option":42},"option":42,"type":"ipv4","value":["10.0.0.124"]},{"metaData":{"dataLength":4,"dataType":"int","description":"Time offset in seconds from UTC (note: deprecated by 100 and 101)","display":true,"list":false,"name":"Time Offset","option":2},"option":2,"type":"int","value":"3600"},{"metaData":{"dataType":"text","description":"Used when SNAME field is used in the DHCP header","display":true,"list":false,"name":"TFTP Server","option":66},"option":66,"type":"text","value":"tftp.example.net"},{"metaData":{"dataType":"dnssearchname","description":"DNS domain search list","display":true,"list":true,"name":"DNS Domain Search","option":119},"option":119,"type":"dnssearchname","value":["example.net"]},{"option":43,"type":"bytes","value":"0a:0b:0c"},{"option":224,"type":"number","value":"5"}], not []
+Edge chk-vlan-e
+  ? vlans: the profile's VLANs cannot be read
+Edge chk-vlan-f
+  ? vlans: the profile's VLANs cannot be read
+## 12-profile-lease
+Profile chk-vlan-p
+  ? vlans: vlan 'Corporate' dhcp: options is [{"metaData":{"dataType":"ipv4","description":"List of DNS server addresses","display":true,"list":true,"name":"DNS Servers","option":6},"option":6,"type":"ipv4","value":["10.0.0.53","10.0.0.54"]},{"metaData":{"dataType":"name","description":"DNS domain name of the client","display":true,"list":true,"name":"DNS Name","option":15},"option":15,"type":"name","value":["example.net"]},{"metaData":{"dataType":"ipv4","description":"List of NTP server IP addresses, in preference order","display":true,"list":true,"name":"NTP Servers","option":42},"option":42,"type":"ipv4","value":["10.0.0.124"]},{"metaData":{"dataLength":4,"dataType":"int","description":"Time offset in seconds from UTC (note: deprecated by 100 and 101)","display":true,"list":false,"name":"Time Offset","option":2},"option":2,"type":"int","value":"3600"},{"metaData":{"dataType":"text","description":"Used when SNAME field is used in the DHCP header","display":true,"list":false,"name":"TFTP Server","option":66},"option":66,"type":"text","value":"tftp.example.net"},{"metaData":{"dataType":"dnssearchname","description":"DNS domain search list","display":true,"list":true,"name":"DNS Domain Search","option":119},"option":119,"type":"dnssearchname","value":["example.net"]},{"option":43,"type":"bytes","value":"0a:0b:0c"},{"option":224,"type":"number","value":"5"}], not []
+Edge chk-vlan-e
+  ? vlans: the profile's VLANs cannot be read
+Edge chk-vlan-f
+  ? vlans: the profile's VLANs cannot be read
