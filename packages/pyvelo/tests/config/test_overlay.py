@@ -264,8 +264,8 @@ def with_lease(profile: Profile, vlan: str, lease: str) -> Profile:
 
 
 def test_written_keeps_a_drifted_leaf() -> None:
-    lease = ("vlans", "corp", "dhcp", "lease")
-    guest = ("vlans", "guest", "dhcp", "lease")
+    lease = ("vlans", "corp", "dhcp")
+    guest = ("vlans", "guest", "dhcp")
     observed = with_lease(spoke(), "corp", "12h")
     desired = with_lease(spoke(), "guest", "8h")
     change = FieldChange(
@@ -282,13 +282,19 @@ def test_written_keeps_a_drifted_leaf() -> None:
 
 
 def test_written_overlays_the_changes_as_the_state_does() -> None:
-    guest = ("vlans", "guest", "dhcp", "lease")
+    guest = ("vlans", "guest", "dhcp")
     security = ("segments", GLOBAL_SEGMENT, "cloud_security")
     observed = with_lease(spoke(), "corp", "12h")
     seen = flatten(observed)
     dropped = [p for p in seen.leaves if starts_with(p, security)]
     changes = (
-        FieldChange(guest, FieldOutcome.APPLY, seen.leaves[guest], "8h", "4h"),
+        FieldChange(
+            guest,
+            FieldOutcome.APPLY,
+            seen.leaves[guest],
+            {"mode": "server", "lease": "8h"},
+            {"mode": "server", "lease": "4h"},
+        ),
         *(
             FieldChange(p, FieldOutcome.APPLY, seen.leaves[p], ABSENT, seen.leaves[p])
             for p in dropped

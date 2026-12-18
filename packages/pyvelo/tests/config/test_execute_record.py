@@ -38,10 +38,17 @@ from pyvelo.config.state import (
 )
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.steps import Call, Write, steps_for
+from pyvelo.core.json import Json
 from schedule_documents import DEFAULTED, DOCS, with_guest_lease, with_profile
 from schedule_helpers import GROUP, HUB, SPOKE, planned_from
 
-LEASE: Final[FieldPath] = ("vlans", "guest", "dhcp", "lease")
+GUEST_DHCP: Final[FieldPath] = ("vlans", "guest", "dhcp")
+
+
+def _server(lease: str) -> dict[str, Json]:
+    return {"mode": "server", "lease": lease}
+
+
 GONE: Final = ResourceKey("AddressGroup", "ut1-gone")
 RULES: Final[FieldPath] = ("segments", "Global Segment", "default_rules")
 
@@ -125,7 +132,7 @@ def test_a_recorded_resource_gets_previous_with_the_steps_changes(
     steps = steps_for(comparison, docs.profiles["ut1-spoke"], seen[SPOKE])
     write = next(s for s in steps.build if isinstance(s, Write))
     assert write.source == "deviceSettings"
-    assert LEASE in {c.path for c in write.changes}
+    assert GUEST_DHCP in {c.path for c in write.changes}
     store = FolderStore(tmp_path, "lab")
 
     record_step(write, last=False, context=context, store=store, observations=seen)
@@ -133,7 +140,7 @@ def test_a_recorded_resource_gets_previous_with_the_steps_changes(
 
     after = {**seen, SPOKE: Observation(docs.profiles["ut1-spoke"], {})}
     record_step(write, last=True, context=context, store=store, observations=after)
-    assert store.load().previous[SPOKE].leaves[LEASE] == "8h"
+    assert store.load().previous[SPOKE].leaves[GUEST_DHCP] == _server("8h")
     assert store.load().building == {}
 
 
@@ -150,7 +157,10 @@ def test_a_last_step_records_only_what_the_vco_then_shows(tmp_path: Path) -> Non
     )
     store = FolderStore(tmp_path, "lab")
     record_step(write, last=True, context=context, store=store, observations=seen)
-    assert store.load().previous[SPOKE].leaves[LEASE] == previous[SPOKE].leaves[LEASE]
+    assert (
+        store.load().previous[SPOKE].leaves[GUEST_DHCP]
+        == previous[SPOKE].leaves[GUEST_DHCP]
+    )
 
 
 def test_a_last_step_keeps_the_stored_value_where_the_vco_does_not_show_it(
@@ -160,7 +170,10 @@ def test_a_last_step_keeps_the_stored_value_where_the_vco_does_not_show_it(
     seen = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
     rolled_back = recorded(seen)
     spoke = rolled_back[SPOKE]
-    stored = {**rolled_back, SPOKE: Flat({**spoke.leaves, LEASE: "2h"}, spoke.fixed)}
+    stored = {
+        **rolled_back,
+        SPOKE: Flat({**spoke.leaves, GUEST_DHCP: _server("2h")}, spoke.fixed),
+    }
     planned, seen = context_at(SPOKE_EDGES_STAGE, docs, rolled_back)
     context = replace(planned, previous=dict(stored), stored=stored)
     comparison = next(c for c in context.plan.resources if c.key == SPOKE)
@@ -171,7 +184,7 @@ def test_a_last_step_keeps_the_stored_value_where_the_vco_does_not_show_it(
     )
     store = FolderStore(tmp_path, "lab")
     record_step(write, last=True, context=context, store=store, observations=seen)
-    assert store.load().previous[SPOKE].leaves[LEASE] == "2h"
+    assert store.load().previous[SPOKE].leaves[GUEST_DHCP] == _server("2h")
 
 
 def test_a_verified_delete_drops_its_lines(tmp_path: Path) -> None:
@@ -193,10 +206,10 @@ def test_a_verified_delete_drops_its_lines(tmp_path: Path) -> None:
 
 def test_a_converged_resource_without_steps_is_recorded(tmp_path: Path) -> None:
     seen = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
-    assert flatten(DEFAULTED.profiles["ut1-spoke"]).leaves[LEASE] == "4h"
-    assert observed_flat(seen[SPOKE]).leaves[LEASE] == "4h"
+    assert flatten(DEFAULTED.profiles["ut1-spoke"]).leaves[GUEST_DHCP] == _server("4h")
+    assert observed_flat(seen[SPOKE]).leaves[GUEST_DHCP] == _server("4h")
     previous = recorded(seen)
-    stale = Flat({**previous[SPOKE].leaves, LEASE: "8h"}, frozenset())
+    stale = Flat({**previous[SPOKE].leaves, GUEST_DHCP: _server("8h")}, frozenset())
     context, seen = context_at(SPOKE_EDGES_STAGE, DEFAULTED, {**previous, SPOKE: stale})
 
     record_unstepped(context, FolderStore(tmp_path / "stepped", "lab"), {SPOKE}, seen)
@@ -258,7 +271,7 @@ def test_held_paths_are_those_the_plan_read(tmp_path: Path) -> None:
     store = FolderStore(tmp_path, "lab")
     step = Write(SPOKE, "QOS", (), "build")
     record_step(step, last=True, context=context, store=store, observations=after)
-    assert store.load().previous[SPOKE].leaves[LEASE] == "4h"
+    assert store.load().previous[SPOKE].leaves[GUEST_DHCP] == _server("4h")
 
 
 async def test_a_forgotten_resource_is_dropped(tmp_path: Path) -> None:
@@ -333,7 +346,7 @@ def test_a_change_another_step_reached_is_recorded(tmp_path: Path) -> None:
         store = FolderStore(tmp_path / lease / str(len(after.held)), "lab")
         record_unstepped(context, store, (), {**seen, SPOKE: after})
         previous = store.load().previous.get(SPOKE)
-        assert (previous or recorded(seen)[SPOKE]).leaves[LEASE] == lease
+        assert (previous or recorded(seen)[SPOKE]).leaves[GUEST_DHCP] == _server(lease)
 
 
 def test_a_path_an_earlier_step_recorded_and_the_last_step_lost_keeps_the_runs_start(
@@ -352,9 +365,12 @@ def test_a_path_an_earlier_step_recorded_and_the_last_step_lost_keeps_the_runs_s
     store = FolderStore(tmp_path, "lab")
     after = {**seen, SPOKE: Observation(docs.profiles["ut1-spoke"], {})}
     record_step(write, last=False, context=context, store=store, observations=after)
-    assert store.load().previous[SPOKE].leaves[LEASE] == "8h"
+    assert store.load().previous[SPOKE].leaves[GUEST_DHCP] == _server("8h")
     record_step(write, last=True, context=context, store=store, observations=seen)
-    assert store.load().previous[SPOKE].leaves[LEASE] == previous[SPOKE].leaves[LEASE]
+    assert (
+        store.load().previous[SPOKE].leaves[GUEST_DHCP]
+        == previous[SPOKE].leaves[GUEST_DHCP]
+    )
 
 
 SETTINGS: Final = ModuleKey(SPOKE, "deviceSettings")

@@ -81,7 +81,7 @@ def test_sexagesimal_lease_is_refused(root: Path) -> None:
     edit(root, str(SPOKE), "lease: 4h", "lease: 1:30")
     [problem] = problems_of(root)
     assert problem.file == SPOKE
-    assert problem.location == "vlans.guest.dhcp.lease"
+    assert problem.location == "vlans.guest.dhcp.server.lease"
 
 
 def test_duplicate_key_names_its_line(root: Path) -> None:

@@ -40,7 +40,14 @@ from pyvelo.config.model.profile import (
     Trunk,
     Vpn,
 )
-from pyvelo.config.model.vlan import DhcpServer, PerEdge, Shared, Vlan
+from pyvelo.config.model.vlan import (
+    DhcpOff,
+    DhcpRelay,
+    DhcpServer,
+    PerEdge,
+    Shared,
+    Vlan,
+)
 from pyvelo.config.supported import SUPPORTED_VLAN_PREFIXES
 from pyvelo.wire.families import SUPPORTED_FAMILIES
 
@@ -129,6 +136,18 @@ FILTER_RULES: Final = st.lists(
 )
 AS_NUMBERS: Final = st.integers(1, 4294967295)
 NEIGHBOR_ADDRESSES: Final = st.integers(0, 2**32 - 1).map(IPv4Address)
+DHCP: Final = st.one_of(
+    LEASE_SECONDS.map(
+        lambda seconds: DhcpServer(mode="server", lease=timedelta(seconds=seconds))
+    ),
+    st.builds(
+        DhcpRelay,
+        mode=st.just("relay"),
+        servers=st.lists(NEIGHBOR_ADDRESSES, min_size=1, max_size=2).map(tuple),
+        source_from_secondary=st.booleans(),
+    ),
+    st.just(DhcpOff(mode="off")),
+)
 
 
 @functools.cache
@@ -331,7 +350,7 @@ def vlans(
             addressing=Shared(mode="shared", address=draw(VLAN_ADDRESSES))
             if shared
             else PerEdge(mode="per_edge", prefix_length=draw(VLAN_LENGTHS)),
-            dhcp=DhcpServer(lease=timedelta(seconds=draw(LEASE_SECONDS))),
+            dhcp=draw(DHCP),
             ping_response=draw(BOOLEANS),
             dns_proxy=draw(BOOLEANS),
             advertise=draw(BOOLEANS),

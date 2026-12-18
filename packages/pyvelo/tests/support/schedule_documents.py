@@ -45,7 +45,7 @@ def with_profile(docs: Documents, profile: Profile) -> Documents:
 
 def with_guest_lease(profile: Profile, hours: int) -> Profile:
     guest = profile.vlans["guest"]
-    dhcp = DhcpServer(lease=timedelta(hours=hours))
+    dhcp = DhcpServer(mode="server", lease=timedelta(hours=hours))
     vlans = {**profile.vlans, "guest": guest.model_copy(update={"dhcp": dhcp})}
     return profile.model_copy(update={"vlans": vlans})
 

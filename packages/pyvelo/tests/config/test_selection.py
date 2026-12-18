@@ -45,7 +45,7 @@ D, C, A, H = (
 STRANGER: Final = ResourceKey("Edge", "stranger")
 HUB_1: Final = ResourceKey("Edge", "ut1-hub 1")
 ADDRESS: Final = ("vlans", "corp", "address")
-LEASE: Final = ("vlans", "guest", "dhcp", "lease")
+GUEST_DHCP: Final = ("vlans", "guest", "dhcp")
 RULES: Final = ("segments", "Global Segment", "firewall")
 RULE: Final = (*RULES, "allow-web")
 
@@ -67,7 +67,7 @@ PLAN: Final = Plan(
         comparison(
             SPOKE,
             change(ADDRESS, D),
-            change(LEASE, C),
+            change(GUEST_DHCP, C),
             change(("vlans", "corp", "segment"), A),
             change(RULE, D),
             change(("dns",), H),
@@ -156,11 +156,13 @@ def test_a_selection_that_cannot_be_parsed_is_refused(
 
 def test_a_field_takes_what_drifts_or_conflicts_under_it_a_resource_all() -> None:
     assert settle((Named(SPOKE, ("vlans",)),)).fields == {
-        SPOKE: frozenset({ADDRESS, LEASE})
+        SPOKE: frozenset({ADDRESS, GUEST_DHCP})
     }
-    assert settle((Named(SPOKE, LEASE),), "adopt").fields == {SPOKE: frozenset({LEASE})}
+    assert settle((Named(SPOKE, GUEST_DHCP),), "adopt").fields == {
+        SPOKE: frozenset({GUEST_DHCP})
+    }
     assert settle((Named(SPOKE),)).fields == {
-        SPOKE: frozenset({ADDRESS, LEASE, RULE, RULES})
+        SPOKE: frozenset({ADDRESS, GUEST_DHCP, RULE, RULES})
     }
 
 

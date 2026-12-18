@@ -17,13 +17,15 @@ from pyvelo.core.json import Json
 from pyvelo.wire.families import FAMILIES
 
 WAN: Final = Routed(mode="routed", role="wan", addressing="dhcp")
-DAY: Final = DhcpServer(lease=timedelta(hours=24))
+DAY: Final = DhcpServer(mode="server", lease=timedelta(hours=24))
 PER_EDGE: Final = PerEdge(mode="per_edge", prefix_length=24)
 STAGE_10_VLANS: Final = {
     "Corporate": Vlan(vlan_id=1, addressing=PER_EDGE, dhcp=DAY),
     "corp": Vlan(vlan_id=10, addressing=PER_EDGE, dhcp=DAY),
     "guest": Vlan(
-        vlan_id=20, addressing=PER_EDGE, dhcp=DhcpServer(lease=timedelta(hours=4))
+        vlan_id=20,
+        addressing=PER_EDGE,
+        dhcp=DhcpServer(mode="server", lease=timedelta(hours=4)),
     ),
     "voice": Vlan(
         vlan_id=30,
@@ -136,15 +138,6 @@ def test_per_edge_vlan_with_a_non_contiguous_netmask_is_unrepresentable() -> Non
     )
 
 
-def test_vlan_with_dhcp_relay_is_unrepresentable() -> None:
-    def relay(data: Any) -> None:
-        row(data["lan"]["networks"], "corp")["dhcp"]["dhcpRelay"]["enabled"] = True
-
-    assert VLANS.get(*changed("10-vlans", "ut1-spoke", relay)) == Unrepresentable(
-        "vlan 'corp' dhcp.dhcpRelay: enabled is true, not false"
-    )
-
-
 @pytest.mark.parametrize(
     ("change", "reason"),
     [
@@ -152,7 +145,6 @@ def test_vlan_with_dhcp_relay_is_unrepresentable() -> None:
             lambda corp: corp.update(dhcp=None),
             "dhcp: Input should be a valid dictionary",
         ),
-        (lambda corp: corp["dhcp"].pop("dhcpRelay"), "dhcp.dhcpRelay: Field required"),
         (
             lambda corp: corp.update(segmentId=[0]),
             "segmentId: Input should be a valid integer",
@@ -176,7 +168,8 @@ def test_a_vlan_row_of_another_shape_is_unrepresentable(
 def test_vlan_tables_are_the_stage_10_rows() -> None:
     found = rows_of("10-vlans", "ut1-spoke", "lan", "networks")
     assert_tables_from(found, vlans_get.TYPICAL, vlans_get.IF_PRESENT)
-    assert_tables_from([r["dhcp"] for r in found], vlan_dhcp_get.TYPICAL_DHCP)
+    server = {"enabled": True, "dhcpRelay": vlan_dhcp_get.NO_RELAY}
+    assert_tables_from([r["dhcp"] for r in found], server | vlan_dhcp_get.NO_OPTIONS)
 
 
 def test_stage_12_ge2_is_a_trunk() -> None:

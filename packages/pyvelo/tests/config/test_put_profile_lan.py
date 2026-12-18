@@ -28,7 +28,7 @@ from pyvelo.core.json import Json
 from wire_approx import differences
 
 POOL_KEYS: Final = ("netmask", "baseDhcpAddr", "numDhcpAddr")
-DAY: Final = DhcpServer(lease=timedelta(days=1))
+DAY: Final = DhcpServer(mode="server", lease=timedelta(days=1))
 
 
 def spoke(stage: str, name: str = "ut1-spoke") -> ProfileWire:
@@ -85,7 +85,7 @@ def test_models_put_ignores_a_true_vlan_id() -> None:
 def test_changing_a_lease_patches_only_the_lease() -> None:
     wire = spoke("10-vlans")
     value = vlans_at("10-vlans")
-    hour = DhcpServer(lease=timedelta(hours=1))
+    hour = DhcpServer(mode="server", lease=timedelta(hours=1))
     value["corp"] = value["corp"].model_copy(update={"dhcp": hour})
     written = put_vlans(wire, value, desired_at("10-vlans"))
     assert differences(data(wire), data(written)) == [

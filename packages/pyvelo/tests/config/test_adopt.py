@@ -46,7 +46,7 @@ from schedule_helpers import (
 from yaml_files import write_yaml
 
 ADDRESS: Final = ("vlans", "corp", "address")
-LEASE: Final = ("vlans", "guest", "dhcp", "lease")
+DHCP: Final = ("vlans", "guest", "dhcp")
 SPOKE_FILE: Final = PurePosixPath("profiles/ut1-spoke.yaml")
 SPOKE_1_FILE: Final = PurePosixPath("edges/ut1-spoke-1.yaml")
 SPOKE_2_FILE: Final = PurePosixPath("edges/ut1-spoke-2.yaml")
@@ -139,7 +139,7 @@ def test_adopting_writes_no_value_the_model_gives_unless_the_files_state_it(
     }
     edits = adopted_edits(Profile, stated, observed)
     assert edits == {
-        LEASE: "2h",
+        DHCP: {"mode": "server", "lease": "2h"},
         (*POLICY, "bulk-app"): {
             "name": "bulk-app",
             "match": {"application": "Dropbox"},
