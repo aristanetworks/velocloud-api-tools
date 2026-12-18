@@ -16,6 +16,7 @@ from pyvelo.client.enums.edge import ModelNumber
 from pyvelo.client.schemas.edge import CreateEdge, EnableEdgeBackHaul, EnableEdgeHub
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.testing.answers import ERRORS
+from pyvelo.wire.fills import completed, completed_edge, newest_fill
 from wire_approx import comparable
 
 HUB_REF = "deviceSettings:vpn:edgeHub"
@@ -291,6 +292,87 @@ def test_a_profile_interface_change_over_an_edited_edge_row_is_not_modelled() ->
     assert "result" in save(fake, settings, data, settings.get("refs"))
     with pytest.raises(NotModelled, match="'GE5' that an edge changed"):
         _ = save(fake, profile, profile["data"], profile["refs"])
+
+
+def routed_rows(fake: FakeVco, edge: Row) -> dict[str, Row]:
+    rows = held(fake, edge["configurationId"])["data"]["routedInterfaces"]
+    return {r["name"]: r for r in rows}
+
+
+def filled_edge(fake: FakeVco, edge: Row, profile: Row) -> Row:
+    settings = held(fake, edge["configurationId"])
+    data = completed_edge(
+        "deviceSettings", settings["data"], profile["data"], newest_fill()
+    )
+    assert "result" in save(fake, settings, data, settings.get("refs"))
+    return copy.deepcopy(held(fake, edge["configurationId"]))
+
+
+def test_a_profile_write_only_filling_routed_rows_leaves_the_edges_rows() -> None:
+    fake, edge, profile = hub_with_ge5(lambda _: None)
+    before = routed_rows(fake, edge)
+    data = completed("deviceSettings", profile["data"], newest_fill())
+    assert "result" in save(fake, profile, data, profile["refs"])
+    assert routed_rows(fake, edge) == before
+
+
+def test_a_profile_interface_change_rewrites_a_filled_edge_row() -> None:
+    fake, edge, profile = hub_with_ge5(lambda r: r.update(disabled=True))
+    filled = filled_edge(fake, edge, profile)
+    assert "result" in save(fake, profile, profile["data"], profile["refs"])
+    (ge5,) = (
+        r
+        for r in profile["data"]["models"]["edge6X0"]["routedInterfaces"]
+        if r["name"] == "GE5"
+    )
+    rows = routed_rows(fake, edge)
+    assert rows["GE5"] == ge5
+    kept = {r["name"]: r for r in filled["data"]["routedInterfaces"]}
+    assert {n: r for n, r in rows.items() if n != "GE5"} == {
+        n: r for n, r in kept.items() if n != "GE5"
+    }
+
+
+def spoke_vlan_write(change: Callable[[dict[int, Row]], None]) -> tuple[Row, Row, Row]:
+    stage = "34-cbh-off"
+    fake, start = FakeVco(stage), found(stage)
+    sent = module(start, "profiles", "ut1-spoke")
+    edge = module(start, "edges", "ut1-spoke-2")
+    before = filled_edge(fake, edge, sent)
+    data = copy.deepcopy(sent["data"])
+    change({n["vlanId"]: n for n in data["lan"]["networks"]})
+    assert "result" in save(fake, sent, data, sent["refs"])
+    return before, held(fake, edge["configurationId"]), data
+
+
+def vlans(row: Row) -> dict[int, Row]:
+    return {n["vlanId"]: n for n in row["data"]["lan"]["networks"]}
+
+
+def ospf_on_30_and_none_on_10(rows: dict[int, Row]) -> None:
+    rows[30]["ospf"] = {"enabled": True, "area": 0, "passiveInterface": False}
+    del rows[10]["ospf"], rows[10]["override"]
+
+
+def test_a_profile_vlan_write_takes_the_profile_rows_ospf_and_drops_dhcp_override() -> (
+    None
+):
+    before, after, profile = spoke_vlan_write(ospf_on_30_and_none_on_10)
+    was, now = vlans(before), vlans(after)
+    assert now[30]["ospf"] == vlans({"data": profile})[30]["ospf"]
+    assert (now[10]["ospf"], now[10]["override"]) == (was[10]["ospf"], False)
+    assert was[10]["dhcp"]["override"] is False
+    assert all("override" not in now[v]["dhcp"] for v in (10, 30))
+    assert now[20] == was[20]
+
+
+def test_a_profile_vlan_write_keeps_the_edges_filled_routed_rows() -> None:
+    def lease(rows: dict[int, Row]) -> None:
+        rows[30]["dhcp"]["leaseTimeSeconds"] = 3600
+
+    before, after, _ = spoke_vlan_write(lease)
+    assert after["data"]["routedInterfaces"] == before["data"]["routedInterfaces"]
+    assert "losDetection" in after["data"]["routedInterfaces"][2]["l2"]
 
 
 def test_a_profile_vpn_change_adds_empty_nsd_routes_to_its_edges() -> None:

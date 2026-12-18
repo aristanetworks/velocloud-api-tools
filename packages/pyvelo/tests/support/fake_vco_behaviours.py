@@ -10,6 +10,7 @@ from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.testing import ModuleStore
 from pyvelo.testing.answers import ERRORS, RpcError
 from pyvelo.wire.families import block_key
+from pyvelo.wire.fills import completed_edge, newest_fill
 
 type Row = dict[str, Any]
 
@@ -40,6 +41,7 @@ PROVISIONED_WAN: Final[Row] = {"data": {}, "metadata": {}, "schemaVersion": "3.0
 REPORTED: Final = ("isp", "publicIpAddress", "lastActive", "networks")
 MBPS_KEYS: Final = ("upstreamMbps", "downstreamMbps")
 CLASS_ROWS: Final = ("classesOfService", "classesOfService")
+VLAN_FILL: Final = frozenset(newest_fill().edge_modules[SETTINGS].levels["vlan"])
 
 
 class Fake(Protocol):
@@ -102,6 +104,21 @@ def _rewritten(
     return out
 
 
+def _keep_edge_fill(rows: list[Row], held: Mapping[object, Row]) -> None:
+    for row in rows:
+        if not row.get("override"):
+            old = held.get(row["vlanId"], {})
+            row.update(
+                {k: copy.deepcopy(old[k]) for k in VLAN_FILL - row.keys() if k in old}
+            )
+
+
+def _filled(row: Row | None) -> Json:
+    if row is None:
+        return None
+    return completed_edge(SETTINGS, {"routedInterfaces": [row]}, {}, newest_fill())
+
+
 def _routed(model: Row) -> dict[str, Row]:
     return {row["name"]: row for row in model.get("routedInterfaces") or []}
 
@@ -117,9 +134,10 @@ def _refreshed_routed(
             raise NotModelled(
                 f"a profile write keeping interface {name!r} an edge lacks"
             )
-        if kept is not None and was.get(name) == row:
+        before = _filled(was.get(name))
+        if kept is not None and before == _filled(row):
             out.append(kept)
-        elif kept is None or kept == was.get(name):
+        elif kept is None or _filled(kept) == before:
             out.append(copy.deepcopy(row))
         else:
             raise NotModelled(
@@ -181,7 +199,9 @@ def _on_profile_write(store: ModuleStore, new: Row, old: Row | None) -> None:
         )
         if before != after:
             lan = data.setdefault("lan", {})
+            held = {row["vlanId"]: row for row in _networks({"lan": lan})}
             lan["networks"] = _rewritten(_networks({"lan": lan}), before, after, now)
+            _keep_edge_fill(lan["networks"], held)
         if vpn_changed:
             _with_nsd_routes(data)
 
