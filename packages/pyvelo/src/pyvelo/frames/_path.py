@@ -106,7 +106,17 @@ _MEANS: Final[dict[str, tuple[str, Unit, str]]] = {
 }
 
 
-PATH_SERIES_MAX_SAMPLES: Final = 1024
+_PATH_SERIES_MAX_SAMPLES: Final = 1024
+
+
+def refuse_too_many_path_samples(max_samples: int | None) -> None:
+    """Refuse a sample count over the most the VCO returns for path series."""
+    if max_samples is not None and max_samples > _PATH_SERIES_MAX_SAMPLES:
+        msg = (
+            f"max_samples: path series return at most {_PATH_SERIES_MAX_SAMPLES}"
+            f" samples; give {_PATH_SERIES_MAX_SAMPLES} or fewer"
+        )
+        raise ValueError(msg)
 
 
 def _score(name: str, *, peer: bool) -> Col:

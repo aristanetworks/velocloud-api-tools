@@ -103,6 +103,11 @@ class AlignedInterval:
         """The number of 5-minute steps."""
         return (self.end - self.start) // _STEP
 
+    @property
+    def warnings(self) -> list[str]:
+        """The note for an interval that moved, else none."""
+        return [self.granularity.note] if self.changed else []
+
 
 def floor_to(moment: datetime, size: timedelta) -> datetime:
     """*moment* moved back to a whole multiple of *size* since the Unix epoch."""
@@ -198,7 +203,7 @@ class SentGrid(NamedTuple):
     @property
     def warnings(self) -> list[str]:
         """The note for an interval that moved, else none."""
-        return [self.interval.granularity.note] if self.interval.changed else []
+        return self.interval.warnings
 
 
 def _on_grid(

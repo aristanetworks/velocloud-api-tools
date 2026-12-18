@@ -161,9 +161,9 @@ from pyvelo.frames._names import (
 from pyvelo.frames._nni import nni_series_frame, nni_totals_frame
 from pyvelo.frames._nsd import nsd_metrics, nsd_series_frame
 from pyvelo.frames._path import (
-    PATH_SERIES_MAX_SAMPLES,
     path_series_frame,
     path_totals_frame,
+    refuse_too_many_path_samples,
 )
 from pyvelo.frames._qoe import QoeContext, qoe_frame
 from pyvelo.frames._time import align_interval, five_minute_grid, utc_now
@@ -420,7 +420,7 @@ class FrameReader:
             metrics=metrics,
             filters=filters,
         )
-        read, sent, steps = await read_edge_flow_series(
+        read, grid = await read_edge_flow_series(
             self._client,
             edge_id,
             ctx.interval,
@@ -433,11 +433,16 @@ class FrameReader:
             filters=filters,
         )
         ctx = dataclasses.replace(
-            ctx, interval=sent, filters=applied_filter(read.filter_report)
+            ctx, interval=grid.interval, filters=applied_filter(read.filter_report)
         )
         names = await self._names(*FLOW_NAMES.get(group_by, ()))
         return edge_flow_series_frame(
-            read.result, group_by, metrics, ctx=ctx, names=names, expected_steps=steps
+            read.result,
+            group_by,
+            metrics,
+            ctx=ctx,
+            names=names,
+            expected_steps=grid.steps,
         )
 
     # -----------------------------------------------------------------------
@@ -748,12 +753,7 @@ class FrameReader:
         The VCO returns at most 1024 path samples, so a larger *max_samples* is
         refused.
         """
-        if max_samples is not None and max_samples > PATH_SERIES_MAX_SAMPLES:
-            msg = (
-                f"max_samples: path series return at most {PATH_SERIES_MAX_SAMPLES}"
-                f" samples; give {PATH_SERIES_MAX_SAMPLES} or fewer"
-            )
-            raise ValueError(msg)
+        refuse_too_many_path_samples(max_samples)
         grid = five_minute_grid(interval, max_samples)
         view = view_by or PathSeriesViewBy.PATH
         requested = metrics or list(SdwanPeerPathMetric)

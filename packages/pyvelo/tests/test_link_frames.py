@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any, cast, final
+from typing import TYPE_CHECKING, Any, final
 
 import polars as pl
 import pytest
-from frame_helpers import assert_same_schema, fake_ids, meta_of
+from frame_helpers import assert_same_schema, fake_ids, meta_of, stub_reader
 from pyvelo.client.enums.metrics import LinkMetric
 from pyvelo.client.schemas.metrics import (
     EdgeLinkMetricsItem,
@@ -15,12 +15,12 @@ from pyvelo.client.schemas.metrics import (
 )
 from pyvelo.core import ApiInterval
 from pyvelo.core.identity import EdgeIdentity, LinkIdentity
+from pyvelo.frames._time import INTERVAL_ALIGNED
 from pyvelo.frames.meta import Source, Vantage
-from pyvelo.frames.reader import FrameReader
 
 if TYPE_CHECKING:
-    from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.frames.frame import Frame
+    from pyvelo.frames.reader import FrameReader
 
 START = datetime(2026, 1, 1, tzinfo=UTC)
 INTERVAL = ApiInterval(start=START, end=datetime(2026, 1, 2, tzinfo=UTC))
@@ -63,12 +63,7 @@ def ids(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _reader(items: list[Any], enterprise_id: int | None = 7) -> FrameReader:
-    return _reader_for(Stub(items), enterprise_id)
-
-
-def _reader_for(stub: Stub, enterprise_id: int | None = 7) -> FrameReader:
-    client = cast("VcoClientProtocol", cast("object", stub))
-    return FrameReader(client, enterprise_id=enterprise_id)
+    return stub_reader(Stub(items), enterprise_id)
 
 
 def _link(**extra: Any) -> dict[str, Any]:
@@ -188,7 +183,7 @@ async def test_link_series_sends_an_unaligned_interval_on_the_5_minute_grid() ->
         end=START + timedelta(minutes=9, seconds=55),
     )
 
-    frame = await _reader_for(stub).get_edge_link_series(1, off)
+    frame = await stub_reader(stub).get_edge_link_series(1, off)
 
     sent = stub.sent[0]
     assert (sent.interval.start, sent.interval.end, sent.max_samples) == (
@@ -202,13 +197,13 @@ async def test_link_series_sends_an_unaligned_interval_on_the_5_minute_grid() ->
         START + timedelta(minutes=10),
         300,
     )
-    assert "interval aligned to 5 minutes" in meta.warnings
+    assert INTERVAL_ALIGNED in meta.warnings
 
 
 async def test_link_series_sends_an_aligned_interval_unchanged() -> None:
     stub = Stub([_link(series=[_series("bytesRx", [1] * 288)])])
 
-    frame = await _reader_for(stub).get_edge_link_series(1, INTERVAL)
+    frame = await stub_reader(stub).get_edge_link_series(1, INTERVAL)
 
     sent = stub.sent[0]
     assert (sent.interval.start, sent.interval.end, sent.max_samples) == (
@@ -216,14 +211,14 @@ async def test_link_series_sends_an_aligned_interval_unchanged() -> None:
         INTERVAL.end,
         288,
     )
-    assert "interval aligned to 5 minutes" not in meta_of(frame).warnings
+    assert INTERVAL_ALIGNED not in meta_of(frame).warnings
 
 
 async def test_link_series_max_samples_sends_whole_5_minute_steps() -> None:
     stub = Stub([_link(series=[_series("bytesRx", [1, 2], tick=900000)])])
     span = ApiInterval(start=START, end=START + timedelta(hours=2, minutes=5))
 
-    frame = await _reader_for(stub).get_edge_link_series(1, span, max_samples=10)
+    frame = await stub_reader(stub).get_edge_link_series(1, span, max_samples=10)
 
     sent = stub.sent[0]
     assert (sent.interval.start, sent.max_samples) == (

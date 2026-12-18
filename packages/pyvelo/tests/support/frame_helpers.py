@@ -1,10 +1,14 @@
-from typing import final
+from typing import TYPE_CHECKING, cast, final
 
 import pytest
 from pyvelo.core.identity import EdgeId, EdgeIdentity, LinkId, LinkIdentity
 from pyvelo.frames import reader as reader_module
 from pyvelo.frames.frame import Frame
 from pyvelo.frames.meta import FrameMeta
+from pyvelo.frames.reader import FrameReader
+
+if TYPE_CHECKING:
+    from pyvelo.client.protocol import VcoClientProtocol
 
 
 @final
@@ -36,3 +40,8 @@ def meta_of(frame: Frame) -> FrameMeta:
 def assert_same_schema(full: Frame, empty: Frame) -> None:
     assert full.columns == empty.columns
     assert full.to_polars().schema == empty.to_polars().schema
+
+
+def stub_reader(stub: object, enterprise_id: int | None = 7) -> FrameReader:
+    client = cast("VcoClientProtocol", stub)
+    return FrameReader(client, enterprise_id=enterprise_id)

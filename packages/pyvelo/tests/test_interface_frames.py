@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any, cast, final
+from typing import TYPE_CHECKING, Any, final
 
 import pytest
-from frame_helpers import assert_same_schema, fake_ids, meta_of
+from frame_helpers import assert_same_schema, fake_ids, meta_of, stub_reader
 from pyvelo.client.schemas.metrics import (
     EdgeNetworkInterfaceMetricsItem,
     EdgeNetworkInterfaceSeriesItem,
@@ -13,11 +13,11 @@ from pyvelo.client.schemas.metrics import (
 )
 from pyvelo.core import ApiInterval
 from pyvelo.core.identity import EdgeIdentity
+from pyvelo.frames._time import INTERVAL_ALIGNED
 from pyvelo.frames.display_names import METRIC_NAMES, display_for
-from pyvelo.frames.reader import FrameReader
 
 if TYPE_CHECKING:
-    from pyvelo.client.protocol import VcoClientProtocol
+    from pyvelo.frames.reader import FrameReader
 
 START = datetime(2025, 12, 14, tzinfo=UTC)
 INTERVAL = ApiInterval(start=START, end=datetime(2025, 12, 15, tzinfo=UTC))
@@ -55,12 +55,7 @@ def ids(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _reader(items: list[Any]) -> FrameReader:
-    return _reader_for(Stub(items))
-
-
-def _reader_for(stub: Stub) -> FrameReader:
-    client = cast("VcoClientProtocol", cast("object", stub))
-    return FrameReader(client, enterprise_id=7)
+    return stub_reader(Stub(items))
 
 
 def _series(metric: str, data: list[Any], tick: int = 590918) -> dict[str, Any]:
@@ -186,7 +181,7 @@ async def test_interface_series_sends_whole_5_minute_samples() -> None:
         start=START + timedelta(minutes=2), end=START + timedelta(hours=2, minutes=5)
     )
 
-    frame = await _reader_for(stub).get_edge_interface_series(1, off, max_samples=10)
+    frame = await stub_reader(stub).get_edge_interface_series(1, off, max_samples=10)
 
     sent = stub.sent[0]
     assert (sent.interval.start, sent.max_samples) == (
@@ -195,4 +190,4 @@ async def test_interface_series_sends_whole_5_minute_samples() -> None:
     )
     meta = meta_of(frame)
     assert meta.bucket_s == 900
-    assert "interval aligned to 5 minutes" in meta.warnings
+    assert INTERVAL_ALIGNED in meta.warnings
