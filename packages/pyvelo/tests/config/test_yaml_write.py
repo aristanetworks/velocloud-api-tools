@@ -71,6 +71,16 @@ def test_every_committed_file_round_trips_byte_for_byte(file: Path) -> None:
     assert edited_text(text, model, {}) == text
 
 
+def test_a_list_opening_with_a_comment_keeps_each_item_on_its_own_lines() -> None:
+    text = (
+        "vlans:\n  lan:\n    dhcp:\n      options:\n          # first\n"
+        "        - {code: 2, type: int32, value: 1}  # offset\n"
+        "        - 7\n"
+        "        - code: 4\n          type: addresses\n          value: [10.0.0.1]\n"
+    )
+    assert edited_text(text, Profile, {}) == text
+
+
 def test_the_committed_files_are_found() -> None:
     assert len(_COMMITTED) >= 60
 

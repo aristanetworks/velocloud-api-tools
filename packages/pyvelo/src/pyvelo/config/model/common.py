@@ -30,6 +30,8 @@ _SHOWN: Final = {"h": 3600, "m": 60, "s": 1}
 _UNITS: Final = {"d": 86400, **_SHOWN}
 _DURATION: Final = re.compile(r"([1-9][0-9]*)([smhd])")
 _LAN_PORTS: Final = frozenset({"wired", "sfp"})
+_DOMAIN_LABEL: Final = re.compile(r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+_DOMAIN_LENGTH: Final = 253
 
 GLOBAL_SEGMENT: Final = "Global Segment"
 PROBLEMS: Final = "config_problems"
@@ -81,6 +83,12 @@ def _render_duration(value: timedelta) -> str:
 def repeated[T: (str, int)](values: Iterable[T]) -> list[T]:
     """The values *values* holds more than once, sorted, each once."""
     return sorted(value for value, count in Counter(values).items() if count > 1)
+
+
+def is_domain_name(value: str) -> bool:
+    """*value* is labels of letters, digits and inner hyphens joined by dots."""
+    labels = value.split(".")
+    return len(value) <= _DOMAIN_LENGTH and all(map(_DOMAIN_LABEL.fullmatch, labels))
 
 
 def _sorted_unique[T: (str, IPv4Network)](members: tuple[T, ...]) -> tuple[T, ...]:

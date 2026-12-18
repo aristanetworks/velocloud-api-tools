@@ -1,11 +1,13 @@
 """The device families of Edge models, their profile block keys and their ports."""
 
-import json
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from functools import cache
-from importlib.resources import files
-from typing import Any, Final, Literal
+from typing import Final, Literal, NotRequired, TypedDict
+
+from pydantic import TypeAdapter
+
+from pyvelo.wire import resource_json
 
 type PortType = Literal["wired", "sfp", "cell", "usb", "wireless"]
 type PortMode = Literal["ROUTED", "SWITCHED"]
@@ -33,18 +35,15 @@ class Port:
     ha_default: bool
 
 
-def _port(held: Mapping[str, Any]) -> Port:
-    return Port(
-        name=held["name"],
-        type=held["type"],
-        mode=held["mode"],
-        mode_options=tuple(held["mode_options"]),
-        rates=tuple((rate, tuple(duplex)) for rate, duplex in held["rates"]),
-        auto_negotiation=tuple(held["auto_negotiation"]),
-        los_detection=tuple(held["los_detection"]),
-        probe_interval=tuple(held["probe_interval"]),
-        ha_default=held["ha_default"],
-    )
+class _Family(TypedDict):
+    models: list[str]
+    ports: list[Port]
+    also_stored: NotRequired[tuple[str, ...]]
+    ignored: NotRequired[str]
+
+
+class _FamiliesFile(TypedDict):
+    families: dict[str, _Family]
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,18 +56,15 @@ class _Table:
 
 @cache
 def _table() -> _Table:
-    text = files(__package__).joinpath(_RESOURCE).read_text(encoding="utf-8")
-    families: dict[str, Any] = json.loads(text)["families"]
+    raw = resource_json(_RESOURCE)
+    families = TypeAdapter(_FamiliesFile).validate_python(raw)["families"]
     return _Table(
         families_by_model={
             m: name for name, held in families.items() for m in held["models"]
         },
-        ports={
-            name: tuple(_port(p) for p in held["ports"])
-            for name, held in families.items()
-        },
+        ports={name: tuple(held["ports"]) for name, held in families.items()},
         also_stored={
-            name: tuple(held.get("also_stored", ())) for name, held in families.items()
+            name: held.get("also_stored", ()) for name, held in families.items()
         },
         ignored={
             name: held["ignored"]

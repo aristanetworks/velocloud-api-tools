@@ -9,6 +9,7 @@ from typing import Any, Final, get_args
 from hypothesis import strategies as st
 from pyvelo.config.model import AddressGroup, Edge, Profile, Target
 from pyvelo.config.model.common import GLOBAL_SEGMENT, lan_ports
+from pyvelo.config.model.dhcp_option import DHCP_OPTION_ADAPTER, DhcpOption
 from pyvelo.config.model.edge import (
     Bgp,
     EdgeInterface,
@@ -42,9 +43,7 @@ from pyvelo.config.model.profile import (
     Vpn,
 )
 from pyvelo.config.model.vlan import (
-    DHCP_OPTION_ADAPTER,
     DhcpOff,
-    DhcpOption,
     DhcpRelay,
     DhcpServer,
     PerEdge,
@@ -52,7 +51,14 @@ from pyvelo.config.model.vlan import (
     Vlan,
 )
 from pyvelo.config.supported import SUPPORTED_VLAN_PREFIXES
-from pyvelo.wire.dhcp_options import DhcpOptionType, dhcp_preset, dhcp_preset_codes
+from pyvelo.wire.dhcp_options import (
+    DHCP_OPTION_TYPES,
+    DhcpOptionKind,
+    DhcpOptionType,
+    IntegerKind,
+    catalog_option,
+    dhcp_catalog,
+)
 from pyvelo.wire.families import SUPPORTED_FAMILIES
 
 VLAN_NAMES = ("a.b", "x y", "lan")
@@ -140,38 +146,62 @@ FILTER_RULES: Final = st.lists(
 )
 AS_NUMBERS: Final = st.integers(1, 4294967295)
 IPV4_ADDRESSES: Final = st.integers(0, 2**32 - 1).map(IPv4Address)
+DHCP_OPTION_DOMAINS: Final = st.sampled_from(("example.net", "corp.example.com"))
 DHCP_OPTION_NAMES: Final = st.lists(
-    st.sampled_from(("example.net", "corp.example.com")),
-    min_size=1,
-    max_size=2,
-    unique=True,
+    DHCP_OPTION_DOMAINS, min_size=1, max_size=2, unique=True
 )
+DHCP_OPTION_ADDRESSES: Final = st.lists(IPV4_ADDRESSES.map(str), min_size=1, max_size=2)
 DHCP_OPTION_NUMBERS: Final = st.integers(0, 2**31 - 1)
+DHCP_OPTION_TEXT: Final = st.sampled_from(("tftp.example.net", "pxelinux.0"))
+DHCP_OPTION_BYTES: Final = st.sampled_from(("0a:0b:0c", "ff"))
 DHCP_OPTION_VALUES: Final[Mapping[DhcpOptionType, st.SearchStrategy[object]]] = {
-    "ipv4": st.lists(IPV4_ADDRESSES.map(str), min_size=1, max_size=2),
+    "ipv4": DHCP_OPTION_ADDRESSES,
     "name": DHCP_OPTION_NAMES,
     "dnssearchname": DHCP_OPTION_NAMES,
     "int": DHCP_OPTION_NUMBERS,
     "number": DHCP_OPTION_NUMBERS,
-    "text": st.sampled_from(("tftp.example.net", "pxelinux.0")),
-    "bytes": st.sampled_from(("0a:0b:0c", "ff")),
+    "text": DHCP_OPTION_TEXT,
+    "bytes": DHCP_OPTION_BYTES,
 }
-assert set(DHCP_OPTION_VALUES) == set(get_args(DhcpOptionType))
+DHCP_KIND_VALUES: Final[Mapping[DhcpOptionKind, st.SearchStrategy[object]]] = {
+    "addresses": DHCP_OPTION_ADDRESSES,
+    "address": IPV4_ADDRESSES.map(str),
+    "domain": DHCP_OPTION_DOMAINS,
+    "domains": DHCP_OPTION_NAMES,
+    "text": DHCP_OPTION_TEXT,
+    "flag": st.booleans(),
+    "bytes": DHCP_OPTION_BYTES,
+}
+assert set(DHCP_OPTION_VALUES) == set(DHCP_OPTION_TYPES)
+assert set(DHCP_KIND_VALUES) | set(get_args(IntegerKind)) == set(
+    get_args(DhcpOptionKind)
+)
+CATALOG_CODES: Final = tuple(code for code in dhcp_catalog() if catalog_option(code))
+UNKNOWN_CODES: Final = tuple(
+    code for code in range(1, 255) if code not in dhcp_catalog()
+)
 
 
 @st.composite
 def dhcp_option(draw: st.DrawFn, code: int) -> DhcpOption:
-    preset = dhcp_preset(code)
-    kinds = tuple(DHCP_OPTION_VALUES) if preset is None else (preset.type,)
-    kind = draw(st.sampled_from(kinds))
-    value = draw(DHCP_OPTION_VALUES[kind])
+    known = catalog_option(code)
+    if known is None:
+        kind = draw(st.sampled_from(DHCP_OPTION_TYPES))
+        fields = {"code": code, "type": kind, "value": draw(DHCP_OPTION_VALUES[kind])}
+        return DHCP_OPTION_ADAPTER.validate_python(fields)
+    values = (
+        DHCP_KIND_VALUES[known.kind]
+        if known.allowed is None
+        else st.sampled_from(known.allowed)
+    )
+    stated = draw(st.sampled_from(({}, {"type": known.kind})))
     return DHCP_OPTION_ADAPTER.validate_python(
-        {"code": code, "type": kind, "value": value}
+        {"code": code, "value": draw(values)} | stated
     )
 
 
 DHCP_OPTIONS: Final = st.lists(
-    st.sampled_from(dhcp_preset_codes()) | st.integers(1, 254),
+    st.sampled_from(CATALOG_CODES) | st.sampled_from(UNKNOWN_CODES),
     max_size=3,
     unique=True,
 ).flatmap(lambda codes: st.tuples(*(dhcp_option(code) for code in codes)))

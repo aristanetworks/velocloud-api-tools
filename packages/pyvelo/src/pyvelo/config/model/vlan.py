@@ -1,11 +1,10 @@
 """The VLANs of a profile and how their Edges are addressed."""
 
-import re
 from datetime import timedelta
 from ipaddress import IPv4Address, IPv4Interface
-from typing import Annotated, Final, Literal
+from typing import Annotated, Literal
 
-from pydantic import AfterValidator, Field, TypeAdapter
+from pydantic import AfterValidator, Field
 
 from pyvelo.config.model.common import (
     GLOBAL_SEGMENT,
@@ -15,25 +14,13 @@ from pyvelo.config.model.common import (
     VlanId,
     repeated,
 )
-from pyvelo.wire.dhcp_options import (
-    AddressesType,
-    NamesType,
-    NumberType,
-    TextType,
-    dhcp_preset,
-)
+from pyvelo.config.model.dhcp_option import DhcpOptions
 
 __all__ = [
-    "DHCP_OPTION_ADAPTER",
     "Dhcp",
-    "DhcpAddressesOption",
-    "DhcpNamesOption",
-    "DhcpNumberOption",
     "DhcpOff",
-    "DhcpOption",
     "DhcpRelay",
     "DhcpServer",
-    "DhcpTextOption",
     "PerEdge",
     "Shared",
     "Vlan",
@@ -66,106 +53,6 @@ def prefix_length(addressing: PerEdge | Shared) -> int:
     return addressing.address.network.prefixlen
 
 
-type _DhcpOptionCode = Annotated[int, Field(ge=1, le=254)]
-
-_HEX_OCTETS: Final = re.compile(r"[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2})*")
-
-
-class DhcpAddressesOption(UserModel):
-    """A DHCP option whose value is a list of IPv4 addresses."""
-
-    code: _DhcpOptionCode
-    """The DHCP option code, 1 to 254."""
-    type: AddressesType
-    """Always ipv4."""
-    value: Annotated[tuple[IPv4Address, ...], Field(min_length=1)]
-    """The addresses, one or more."""
-
-
-class DhcpNamesOption(UserModel):
-    """A DHCP option whose value is a list of domain names."""
-
-    code: _DhcpOptionCode
-    """The DHCP option code, 1 to 254."""
-    type: NamesType
-    """name, or dnssearchname for a domain search list."""
-    value: Annotated[tuple[str, ...], Field(min_length=1)]
-    """The names, one or more, none empty."""
-
-
-class DhcpNumberOption(UserModel):
-    """A DHCP option whose value is a whole number."""
-
-    code: _DhcpOptionCode
-    """The DHCP option code, 1 to 254."""
-    type: NumberType
-    """int or number."""
-    value: int
-    """The number, zero or more."""
-
-
-class DhcpTextOption(UserModel):
-    """A DHCP option whose value is text."""
-
-    code: _DhcpOptionCode
-    """The DHCP option code, 1 to 254."""
-    type: TextType
-    """text, or bytes for colon-separated hex such as 0a:0b:0c."""
-    value: str
-    """The text, not empty, or the bytes as hex octets such as 0a:0b:0c."""
-
-
-_OptionKinds = DhcpAddressesOption | DhcpNamesOption | DhcpNumberOption | DhcpTextOption
-
-
-def _value_problem(option: _OptionKinds) -> str | None:
-    match option:
-        case DhcpAddressesOption():
-            return None
-        case DhcpNamesOption():
-            return "a name is empty" if "" in option.value else None
-        case DhcpNumberOption():
-            return f"{option.value} is negative" if option.value < 0 else None
-        case DhcpTextOption(type="bytes"):
-            if _HEX_OCTETS.fullmatch(option.value):
-                return None
-            return f"{option.value!r} is not hex octets such as 0a:0b:0c"
-        case DhcpTextOption():
-            return "the text is empty" if not option.value else None
-
-
-def _checked(option: _OptionKinds) -> _OptionKinds:
-    preset = dhcp_preset(option.code)
-    if preset is not None and preset.type != option.type:
-        raise ValueError(
-            f"option {option.code} is the preset {preset.name};"
-            f" its type is {preset.type}, not {option.type}"
-        )
-    if (problem := _value_problem(option)) is not None:
-        raise ValueError(f"option {option.code}: {problem}")
-    return option
-
-
-type DhcpOption = Annotated[
-    _OptionKinds,
-    Field(discriminator="type"),
-    AfterValidator(_checked),
-]
-
-
-DHCP_OPTION_ADAPTER: Final = TypeAdapter[DhcpOption](DhcpOption)
-"""Builds a DHCP option from its fields."""
-
-
-def _unique_codes(options: tuple[DhcpOption, ...]) -> tuple[DhcpOption, ...]:
-    if codes := repeated(option.code for option in options):
-        listed = ", ".join(map(str, codes))
-        raise ValueError(
-            f"option codes listed more than once: {listed}; list each once"
-        )
-    return options
-
-
 class DhcpServer(UserModel):
     """The Edge serves DHCP on the VLAN."""
 
@@ -175,7 +62,7 @@ class DhcpServer(UserModel):
         default=timedelta(hours=24), json_schema_extra={"default": "24h"}
     )
     """How long a lease lasts, such as 24h, 90m or 3600 (seconds)."""
-    options: Annotated[tuple[DhcpOption, ...], AfterValidator(_unique_codes)] = ()
+    options: DhcpOptions = ()
     """The DHCP options served, in order; each code once."""
 
 

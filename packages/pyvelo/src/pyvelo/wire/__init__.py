@@ -5,7 +5,7 @@ from functools import cache
 from importlib.resources import files
 from typing import Literal
 
-from pyvelo.core.json import Json, copy_json
+from pyvelo.core.json import Json, copy_json, is_dict
 
 type TemplateName = Literal[
     "address_group_entry",
@@ -26,10 +26,18 @@ type TemplateName = Literal[
 ]
 
 
+def resource_json(*parts: str) -> Json:
+    """The JSON file at *parts* under pyvelo.wire, parsed."""
+    path = files(__name__).joinpath(*parts)
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
 @cache
 def _parsed(name: TemplateName) -> Json:
-    path = files(__name__).joinpath("templates", f"{name}.json")
-    return json.loads(path.read_text(encoding="utf-8"))["template"]
+    parsed = resource_json("templates", f"{name}.json")
+    if not is_dict(parsed) or "template" not in parsed:
+        raise ValueError(f"template {name} holds no template")
+    return parsed["template"]
 
 
 def template(name: TemplateName) -> Json:

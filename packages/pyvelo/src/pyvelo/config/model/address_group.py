@@ -1,8 +1,7 @@
 """A named group of IPv4 prefixes and domains that rules can match."""
 
-import re
 from ipaddress import IPv4Network
-from typing import Annotated, Final, Literal, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import AfterValidator, model_validator
 
@@ -11,21 +10,19 @@ from pyvelo.config.model.common import (
     RenamedFrom,
     SortedSet,
     UserModel,
+    is_domain_name,
     refuse,
     repeated,
 )
 
-_LABEL: Final = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?")
-
 
 def _host_name(value: str) -> str:
-    labels = value.split(".")
-    if "." not in value or not all(_LABEL.fullmatch(label) for label in labels):
+    if "." not in value or not is_domain_name(value):
         raise ValueError(
             f"{value!r} is no host name; write two or more labels of letters,"
             " digits and inner hyphens joined by dots, such as login.example.com"
         )
-    if labels[-1].isdigit():
+    if value.rsplit(".", 1)[-1].isdigit():
         raise ValueError(f"{value!r} is an address; list it under prefixes")
     return value
 
