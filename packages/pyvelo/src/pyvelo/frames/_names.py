@@ -1,6 +1,7 @@
 """Names for the IDs frames carry, from pyvelo's resolvers.
 
-Name lookups, each loaded at most once per reader:
+Name lookups, each loaded once per reader, and again after
+``FrameReader.refresh_names``:
 
 - edges_links: the enterprise's edges and links.
 - apps: the application catalog.
@@ -111,7 +112,10 @@ async def load_ids(
 
 
 class Lazy[T]:
-    """A value loaded on the first ``get``, once; a failed load is tried again."""
+    """A value loaded on the first ``get`` and kept until ``reset``.
+
+    A failed load is tried again on the next ``get``.
+    """
 
     def __init__(self, load: Callable[[], Awaitable[T]]) -> None:
         """Load the value with *load* when it is first asked for."""
@@ -127,6 +131,10 @@ class Lazy[T]:
             if self._value is None:
                 self._value = (await self._load(),)
             return self._value[0]
+
+    def reset(self) -> None:
+        """Drop the loaded value; the next ``get`` loads it again."""
+        self._value = None
 
 
 async def wanted[T](lazy: Lazy[T], *, want: bool) -> T | None:

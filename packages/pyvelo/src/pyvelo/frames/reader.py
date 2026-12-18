@@ -318,6 +318,14 @@ class FrameReader:
         )
         return Names(ids=loaded_ids, apps=loaded_apps, segments=loaded_segments)
 
+    def refresh_names(self) -> None:
+        """Drop the loaded edge, link, application and segment names.
+
+        The next lookup loads them again. A load already in progress is kept.
+        """
+        for cache in (self._ids_cache, self._apps, self._segments):
+            cache.reset()
+
     # -----------------------------------------------------------------------
     # Group 1: Edge Flow (14 methods → 2)
     # -----------------------------------------------------------------------
