@@ -22,7 +22,7 @@ from schedule_helpers import HUB_AND_SPOKES, SPOKE_1, load, write
 
 DISABLE_BACKHAUL: Final = "edge/disableEdgeForBackHaul"
 CHAINS: Final = ("s3e-chain", "s3e-two-hubs", "change-chain")
-RECORDED_BEFORE_COMPLETION: Final = frozenset({"s3e-chain", "s3e-two-hubs"})
+RECORDED_BEFORE_COMPLETION: Final = frozenset({"s3e-two-hubs"})
 type UiEdit = Callable[[FakeVco, Path], None]
 
 

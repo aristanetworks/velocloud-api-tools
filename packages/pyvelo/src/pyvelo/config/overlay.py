@@ -1,6 +1,7 @@
 """The user value a module write sends, rebuilt per binding field from leaves."""
 
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import TypeAliasType, get_args
 
 from pydantic import BaseModel
@@ -78,7 +79,9 @@ def written(
     leaves: dict[FieldPath, Json] = {}
     if not new:
         fields |= set(_locations(observed, write.source))
-        leaves = dict(with_changes(flatten(observed), write.changes).leaves)
+        read = flatten(observed)
+        base = replace(read, leaves={**read.leaves, **write.resent})
+        leaves = dict(with_changes(base, write.changes).leaves)
     model = type(observed)
     parts: dict[str, object] = dict(observed)
     segments = {s: dict(v) for s, v in segments_of(observed).items()}

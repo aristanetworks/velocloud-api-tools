@@ -177,7 +177,18 @@ def test_moving_an_edge_to_another_profile(root: Path) -> None:
         "assign Edge ut1-spoke-1 to ut1-spoke-b",
         "write Edge ut1-spoke-1 deviceSettings",
     ]
-    assert result.steps[1] == Write(SPOKE_1, "deviceSettings", (), "build")
+    assert result.steps[1] == Write(
+        SPOKE_1,
+        "deviceSettings",
+        (),
+        "build",
+        resent={
+            ("vlans", "corp", "address"): "10.1.10.1/24",
+            ("vlans", "corp", "fixed"): [],
+            ("vlans", "guest", "address"): "10.1.20.1/24",
+            ("vlans", "guest", "fixed"): [],
+        },
+    )
 
 
 def test_moving_an_edge_to_a_profile_without_its_vlans_is_refused(root: Path) -> None:
