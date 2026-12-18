@@ -17,6 +17,7 @@ from pyvelo.config.life import Life
 from pyvelo.config.model import Profile, Resource, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.profile import Segment
+from pyvelo.config.model.wan_link import WanLink
 from pyvelo.config.operations import Outcomes, Refused
 from pyvelo.config.operations.delete import DeleteEdge
 from pyvelo.config.read import Observation, observed_flat
@@ -192,6 +193,23 @@ def test_provisioning_an_edge() -> None:
         "write Edge ut1-spoke-1 deviceSettings",
     ]
     assert not any(isinstance(s, Write) and s.creation for s in build)
+
+
+def test_provisioning_an_edge_that_states_wan_links_writes_its_wan_module() -> None:
+    link = WanLink(mode="public", interfaces=("GE3",))
+    wanted = desired(SPOKE_1).model_copy(update={"wan_links": {"l1": link}})
+    comparison = compare_resource(
+        SPOKE_1,
+        None,
+        flatten(wanted),
+        None,
+        engine_created=True,
+        life=Life.TO_CREATE,
+    )
+    assert rendered(steps_for(comparison, wanted, None).build)[-2:] == [
+        "write Edge ut1-spoke-1 deviceSettings",
+        "write Edge ut1-spoke-1 WAN",
+    ]
 
 
 def test_a_resumed_edge_turns_its_device_secrets_off_again() -> None:
