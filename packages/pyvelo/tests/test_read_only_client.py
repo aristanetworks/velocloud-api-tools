@@ -239,7 +239,7 @@ async def test_every_method_the_reader_uses_is_a_read() -> None:
     public = [
         name
         for name, member in inspect.getmembers(FrameReader)
-        if not name.startswith("_") and callable(member)
+        if not name.startswith("_") and inspect.iscoroutinefunction(member)
     ]
     refused: list[VcoReadOnlyError] = []
     silent: list[str] = []

@@ -34,7 +34,7 @@ UNDECLARED = {
 }
 PUBLIC_READS = sorted(
     name
-    for name, _ in inspect.getmembers(FrameReader, inspect.isfunction)
+    for name, _ in inspect.getmembers(FrameReader, inspect.iscoroutinefunction)
     if not name.startswith("_")
 )
 DECLARED_READS = [name for name in PUBLIC_READS if name not in UNDECLARED]

@@ -4,7 +4,10 @@ from typing import Any, cast
 
 import httpx2
 import pytest
+from pyvelo.client.enums.metrics import BasicMetricViewBy
 from pyvelo.client.exceptions import VcoOperationError
+from pyvelo.core import ApiInterval
+from pyvelo.core.identity import EdgeName
 from pyvelo.frames._names import (
     Lazy,
     Names,
@@ -15,10 +18,12 @@ from pyvelo.frames._names import (
 from pyvelo.frames.reader import FrameReader
 from pyvelo.testing import MockVcoClientFactory
 
-from ._replay import Replay
+from ._replay import Replay, recording_document
 
 APPS = "configuration/getApplications"
 SEGMENTS = "enterprise/getEnterpriseNetworkSegments"
+EDGES = "enterprise/getEnterpriseEdges"
+FLOWS = "metrics/getEnterpriseFlowMetrics"
 ROUTES = {APPS: "applications", SEGMENTS: "segments"}
 
 
@@ -170,3 +175,84 @@ async def test_unknown_edge_and_link_warn_once(
         "edge 999999 not found",
         "link 999999 not found",
     ]
+
+
+async def test_refresh_names_reloads_edges_added_since_the_first_lookup(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    replay = Replay(
+        {FLOWS: "ent_edgeLogicalId", EDGES: "edges", APPS: "applications"},
+        folder="flows_events",
+    )
+    document = recording_document("ent_edgeLogicalId", "flows_events")
+    added = document["result"][0]["edgeLogicalId"]
+    on_vco = False
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        response = replay.handler(request)
+        if on_vco or replay.requests[-1]["method"] != EDGES:
+            return response
+        body = cast("dict[str, Any]", response.json())
+        data = body["result"]["data"]
+        body["result"]["data"] = [e for e in data if e["logicalId"] != added]
+        return httpx2.Response(200, json=body)
+
+    reader = FrameReader(await mock_vco_client(handler), enterprise_id=1)
+    interval = ApiInterval.model_validate(document["params"]["interval"])
+
+    async def names_by_logical_id() -> dict[str, str | None]:
+        frame = await reader.get_enterprise_flow_metrics(
+            interval, BasicMetricViewBy.EDGE_LOGICAL_ID
+        )
+        rows = frame.to_polars().select("edge_logical_id", "edge_name").rows()
+        return dict(rows)
+
+    def edge_requests() -> int:
+        return _methods(replay).count(EDGES)
+
+    assert (await names_by_logical_id())[added] is None
+    one_load = edge_requests()
+    on_vco = True
+    assert (await names_by_logical_id())[added] is None
+    assert edge_requests() == one_load
+    reader.refresh_names()
+    name = (await names_by_logical_id())[added]
+    assert name is not None
+    assert edge_requests() == 2 * one_load
+    ids = await reader._ids()  # pyright: ignore[reportPrivateUsage]
+    edge = ids.find(EdgeName(name))
+    assert edge is not None
+    assert str(edge.logical_id) == added
+
+
+async def test_refresh_names_before_any_load_loads_each_once(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    reader, replay = await _reader(mock_vco_client)
+    reader.refresh_names()
+    reader.refresh_names()
+    _ = await reader._names("apps", "segments")  # pyright: ignore[reportPrivateUsage]
+    assert sorted(_methods(replay)) == [APPS, SEGMENTS]
+
+
+async def test_lazy_reset_during_a_load_keeps_its_callers_answered() -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+    calls: list[int] = []
+
+    async def load() -> int:
+        calls.append(1)
+        started.set()
+        _ = await release.wait()
+        return len(calls)
+
+    lazy = Lazy(load)
+    async with asyncio.timeout(5):
+        first = asyncio.create_task(lazy.get())
+        _ = await started.wait()
+        lazy.reset()
+        second = asyncio.create_task(lazy.get())
+        release.set()
+        assert await asyncio.gather(first, second) == [1, 1]
+        lazy.reset()
+        assert await lazy.get() == 2
