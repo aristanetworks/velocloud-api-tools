@@ -266,6 +266,12 @@ def first_network(fake: FakeVco, configuration: int) -> Row:
     return device_settings_row(fake, configuration)["data"]["lan"]["networks"][0]
 
 
+def network_named(fake: FakeVco, configuration: int, name: str) -> Row:
+    networks = device_settings_row(fake, configuration)["data"]["lan"]["networks"]
+    (row,) = (row for row in networks if row["name"] == name)
+    return row
+
+
 def edit_corp_address(fake: FakeVco, configuration: int, value: str) -> None:
     first_network(fake, configuration)["cidrIp"] = value
 
