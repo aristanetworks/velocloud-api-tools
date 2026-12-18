@@ -3,6 +3,8 @@
 Legend:
 - type: how the VCO stores an option's value (`ipv4`, `name`, ...).
 - kind: what a catalog option's value is in files (`addresses`, `uint16`, ...).
+- tag: what a file states as an option's type: a kind, or a type for a code
+  outside the catalog.
 - preset: one of the UI's options; the VCO stores its definition as metaData.
 """
 
@@ -14,47 +16,78 @@ from typing import Final, Literal, TypeIs, get_args
 from pyvelo.core.json import Json, is_dict, is_list, whole
 from pyvelo.wire import resource_json
 
-DhcpOptionType = Literal[
-    "ipv4", "name", "dnssearchname", "int", "number", "text", "bytes"
-]
+_Ipv4Type = Literal["ipv4"]
+_NameTypes = Literal["name", "dnssearchname"]
+_IntegerTypes = Literal["int", "number"]
+_AddressesKind = Literal["addresses"]
+_DomainsKind = Literal["domains"]
 IntegerKind = Literal["uint8", "uint16", "uint32", "int32"]
+
+AddressesTag = Literal[_AddressesKind, _Ipv4Type]
+AddressTag = Literal["address"]
+NamesTag = Literal[_DomainsKind, _NameTypes]
+DomainTag = Literal["domain"]
+NumberTag = Literal[IntegerKind, _IntegerTypes]
+FlagTag = Literal["flag"]
+TextTag = Literal["text", "bytes"]
+
+DhcpOptionType = Literal[_Ipv4Type, _NameTypes, _IntegerTypes, TextTag]
 DhcpOptionKind = Literal[
-    "addresses", "address", "domain", "domains", "text", "flag", "bytes", IntegerKind
+    _AddressesKind, AddressTag, DomainTag, _DomainsKind, TextTag, FlagTag, IntegerKind
+]
+DhcpOptionTag = Literal[
+    AddressesTag, AddressTag, NamesTag, DomainTag, NumberTag, FlagTag, TextTag
 ]
 Refusal = Literal["dropped", "exchange"]
 
 _RESOURCE: Final = "dhcp_options.json"
 DHCP_OPTION_TYPES: Final[tuple[DhcpOptionType, ...]] = get_args(DhcpOptionType)
 _KINDS: Final[tuple[DhcpOptionKind, ...]] = get_args(DhcpOptionKind)
-_WIRE_TYPES: Final[Mapping[DhcpOptionKind, DhcpOptionType]] = {
-    "addresses": "ipv4",
-    "address": "ipv4",
-    "domain": "name",
-    "domains": "dnssearchname",
-    "text": "text",
-    "flag": "number",
-    "bytes": "bytes",
-    "uint8": "number",
-    "uint16": "number",
-    "uint32": "number",
-    "int32": "number",
-}
-INTEGER_WIDTHS: Final[Mapping[IntegerKind, range]] = {
-    "uint8": range(2**8),
-    "uint16": range(2**16),
-    "uint32": range(2**32),
-    "int32": range(-(2**31) + 1, 2**31),
-}
-"""The values each integer kind holds; the VCO's int refuses -2**31."""
-CUSTOM_INTEGER_KINDS: Final[Mapping[DhcpOptionType, IntegerKind]] = {
-    "int": "int32",
-    "number": "uint32",
-}
-"""The integer kind a code outside the catalog takes when stored as int or number."""
 _REASONS: Final[Mapping[Refusal, str]] = {
     "dropped": "the Edge drops it",
     "exchange": "set by the DHCP exchange",
 }
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OptionTag:
+    """How an option stated with one tag is checked, read and stored."""
+
+    wire_type: DhcpOptionType
+    """The type the VCO stores the value as; a preset may state its own."""
+    integers: range | None = None
+    """The values a whole-number tag holds; None for other tags."""
+    one_item: bool = False
+    """The value is one item, stored as a one-item list."""
+    addresses: bool = False
+    """The value is IPv4 addresses."""
+    flag: bool = False
+    """The value is on or off, stored as 1 or 0."""
+
+
+_INT32: Final = range(-(2**31) + 1, 2**31)
+"""The VCO's int refuses -2**31."""
+_UINT32: Final = range(2**32)
+OPTION_TAGS: Final[Mapping[DhcpOptionTag, OptionTag]] = {
+    "addresses": OptionTag(wire_type="ipv4", addresses=True),
+    "ipv4": OptionTag(wire_type="ipv4", addresses=True),
+    "address": OptionTag(wire_type="ipv4", addresses=True, one_item=True),
+    "domains": OptionTag(wire_type="dnssearchname"),
+    "name": OptionTag(wire_type="name"),
+    "dnssearchname": OptionTag(wire_type="dnssearchname"),
+    "domain": OptionTag(wire_type="name", one_item=True),
+    "uint8": OptionTag(wire_type="number", integers=range(2**8)),
+    "uint16": OptionTag(wire_type="number", integers=range(2**16)),
+    "uint32": OptionTag(wire_type="number", integers=_UINT32),
+    "int32": OptionTag(wire_type="number", integers=_INT32),
+    "int": OptionTag(wire_type="int", integers=_INT32),
+    "number": OptionTag(wire_type="number", integers=_UINT32),
+    "flag": OptionTag(wire_type="number", flag=True),
+    "text": OptionTag(wire_type="text"),
+    "bytes": OptionTag(wire_type="bytes"),
+}
+"""Every tag's rules; a code outside the catalog stated as int or number holds
+an int32 or a uint32."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,13 +115,14 @@ def _is_kind(value: Json) -> TypeIs[DhcpOptionKind]:
     return value in _KINDS
 
 
-def _is_integer_kind(value: DhcpOptionKind) -> TypeIs[IntegerKind]:
-    return value in INTEGER_WIDTHS
-
-
 def is_dhcp_option_type(value: Json) -> TypeIs[DhcpOptionType]:
     """*value* is one of the types the VCO stores an option's value as."""
     return value in DHCP_OPTION_TYPES
+
+
+def is_option_tag(value: object) -> TypeIs[DhcpOptionTag]:
+    """*value* is a tag a file may state as an option's type."""
+    return value in OPTION_TAGS
 
 
 def _is_refusal(value: Json) -> TypeIs[Refusal]:
@@ -110,11 +144,11 @@ def _allowed(
     code: str, kind: DhcpOptionKind, line: Mapping[str, Json]
 ) -> range | tuple[int, ...] | None:
     stated = {"range", "values"} & line.keys()
-    if not _is_integer_kind(kind):
+    width = OPTION_TAGS[kind].integers
+    if width is None:
         if stated:
             raise _malformed(code, f"states {', '.join(sorted(stated))} on a {kind}")
         return None
-    width = INTEGER_WIDTHS[kind]
     match _integers(line.get("range")), _integers(line.get("values")):
         case (low, high), None if low in width and high in width and low <= high:
             return range(low, high + 1)
@@ -149,7 +183,7 @@ def _entry(code: str, line: Json) -> CatalogOption | RefusedOption:
         raise _malformed(code, "has no name or a kind pyvelo lacks")
     allowed = _allowed(code, kind, line)
     if meta is None:
-        return CatalogOption(name, kind, _WIRE_TYPES[kind], None, allowed)
+        return CatalogOption(name, kind, OPTION_TAGS[kind].wire_type, None, allowed)
     if (
         is_dict(meta)
         and meta.get("option") == int(code)
@@ -172,3 +206,8 @@ def catalog_option(code: int) -> CatalogOption | None:
     """The catalog's option *code*, or None if it is refused or not in the catalog."""
     known = dhcp_catalog().get(code)
     return known if isinstance(known, CatalogOption) else None
+
+
+def catalog_codes() -> tuple[int, ...]:
+    """The codes of the catalog's options pyvelo takes, refused ones left out."""
+    return tuple(code for code in dhcp_catalog() if catalog_option(code) is not None)

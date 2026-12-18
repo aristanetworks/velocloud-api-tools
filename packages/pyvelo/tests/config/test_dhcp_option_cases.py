@@ -1,6 +1,6 @@
 import re
 from ipaddress import IPv4Address
-from typing import Final
+from typing import Final, get_args
 
 import pytest
 from lab_stages import VLAN_UI, profile_at, readable
@@ -22,7 +22,17 @@ from pyvelo.config.model.dhcp_option import (
 from pyvelo.config.model.vlan import DhcpOff, DhcpServer
 from pyvelo.core.json import Json
 from pyvelo.wire import dhcp_options
-from pyvelo.wire.dhcp_options import DhcpOptionType, catalog_option
+from pyvelo.wire.dhcp_options import (
+    OPTION_TAGS,
+    AddressesTag,
+    AddressTag,
+    DhcpOptionTag,
+    DhcpOptionType,
+    DomainTag,
+    FlagTag,
+    NumberTag,
+    catalog_option,
+)
 from vlan_cases import (
     NAME,
     PROFILE,
@@ -495,6 +505,17 @@ WRITES: Final = (
 def test_every_case_table_row_has_a_read_and_a_write_case() -> None:
     assert sorted({c.row for c in READS}) == sorted(ROWS)
     assert sorted({c.row for c in WRITES}) == sorted(ROWS)
+
+
+def test_every_option_tag_has_rules_that_match_its_value_shape() -> None:
+    one_item = {*get_args(AddressTag), *get_args(DomainTag)}
+    addresses = {*get_args(AddressesTag), *get_args(AddressTag)}
+    assert set(OPTION_TAGS) == set(get_args(DhcpOptionTag))
+    integers = {t for t, r in OPTION_TAGS.items() if r.integers is not None}
+    assert integers == set(get_args(NumberTag))
+    assert {t for t, r in OPTION_TAGS.items() if r.one_item} == one_item
+    assert {t for t, r in OPTION_TAGS.items() if r.addresses} == addresses
+    assert {t for t, r in OPTION_TAGS.items() if r.flag} == set(get_args(FlagTag))
 
 
 @pytest.mark.parametrize("case", READS, ids=lambda c: f"{c.row}-{c.wire}")

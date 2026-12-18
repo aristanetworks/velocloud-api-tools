@@ -365,6 +365,12 @@ EDGE_READS: Final = (
         profile={"ospf": ABSENT},
     ),
     EdgeReadCase(
+        "edge row vs profile",
+        {"ospf": {"enabled": False, "override": True}},
+        ": the row differs from the profile's; the next profile write will rewrite it",
+        profile={"ospf": ABSENT},
+    ),
+    EdgeReadCase(
         "edge fixed IPs under relay or off",
         {"fixedIp": [PRINTER_ROW]},
         ADDRESSED,

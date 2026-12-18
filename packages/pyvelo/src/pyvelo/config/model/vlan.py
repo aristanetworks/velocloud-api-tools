@@ -12,7 +12,7 @@ from pyvelo.config.model.common import (
     SegmentName,
     UserModel,
     VlanId,
-    repeated,
+    repeated_problem,
 )
 from pyvelo.config.model.dhcp_option import DhcpOptions
 
@@ -67,8 +67,8 @@ class DhcpServer(UserModel):
 
 
 def _servers_once(servers: tuple[IPv4Address, ...]) -> tuple[IPv4Address, ...]:
-    if listed := repeated(str(server) for server in servers):
-        raise ValueError(f"listed more than once: {', '.join(listed)}; list each once")
+    if problem := repeated_problem(str(server) for server in servers):
+        raise ValueError(problem)
     return servers
 
 

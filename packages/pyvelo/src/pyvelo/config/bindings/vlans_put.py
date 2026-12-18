@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from pyvelo.config.bindings.desired import Desired, PutError
 from pyvelo.config.bindings.helpers import as_object, rows_at, segment_ids
 from pyvelo.config.bindings.put_helpers import (
+    lan_block,
     put_keyed,
     segment_id,
     stamped,
@@ -16,7 +17,7 @@ from pyvelo.config.bindings.vlans_get import read_vlan, vlan_id_of
 from pyvelo.config.model.vlan import PerEdge, Vlan, prefix_length
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.config.supported import SUPPORTED_VLAN_PREFIXES
-from pyvelo.core.json import Json, is_dict
+from pyvelo.core.json import Json
 
 type _Named = tuple[str, Vlan]
 
@@ -30,10 +31,7 @@ def _patch(wire: ProfileWire, row: dict[str, Json], named: _Named) -> None:
     row |= {
         "name": name,
         "segmentId": segment_id(wire, vlan.segment),
-        "netmask": pool.netmask,
-        "baseDhcpAddr": pool.base,
-        "numDhcpAddr": pool.count,
-        "staticReserved": pool.static_reserved,
+        **pool.wire(),
         "pingResponse": vlan.ping_response,
         "dnsProxy": vlan.dns_proxy,
         "advertise": vlan.advertise,
@@ -70,9 +68,7 @@ def put_vlans(
         return row
 
     def change(module: dict[str, Json]) -> None:
-        lan = as_object(module.get("data")).get("lan")
-        if not is_dict(lan):
-            raise PutError("device settings have no lan block")
+        lan = lan_block(module)
         lan["networks"] = list[Json](
             put_keyed(
                 rows_at(lan, "networks"),

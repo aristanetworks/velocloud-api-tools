@@ -56,6 +56,7 @@ from pyvelo.wire.dhcp_options import (
     DhcpOptionKind,
     DhcpOptionType,
     IntegerKind,
+    catalog_codes,
     catalog_option,
     dhcp_catalog,
 )
@@ -176,7 +177,6 @@ assert set(DHCP_OPTION_VALUES) == set(DHCP_OPTION_TYPES)
 assert set(DHCP_KIND_VALUES) | set(get_args(IntegerKind)) == set(
     get_args(DhcpOptionKind)
 )
-CATALOG_CODES: Final = tuple(code for code in dhcp_catalog() if catalog_option(code))
 UNKNOWN_CODES: Final = tuple(
     code for code in range(1, 255) if code not in dhcp_catalog()
 )
@@ -201,7 +201,7 @@ def dhcp_option(draw: st.DrawFn, code: int) -> DhcpOption:
 
 
 DHCP_OPTIONS: Final = st.lists(
-    st.sampled_from(CATALOG_CODES) | st.sampled_from(UNKNOWN_CODES),
+    st.sampled_from(catalog_codes()) | st.sampled_from(UNKNOWN_CODES),
     max_size=3,
     unique=True,
 ).flatmap(lambda codes: st.tuples(*(dhcp_option(code) for code in codes)))
@@ -582,8 +582,9 @@ MACS: Final = st.tuples(st.binary(min_size=6, max_size=6), BOOLEANS).map(
 FIXED_DESCRIPTIONS: Final = st.sampled_from(("", "printer", "cam 2"))
 
 
+@functools.cache
 @st.composite
-def _edge_vlans(draw: st.DrawFn, prefix_length: int, *, served: bool) -> EdgeVlan:
+def edge_vlan(draw: st.DrawFn, prefix_length: int, *, served: bool) -> EdgeVlan:
     address = draw(_interfaces(st.just(prefix_length)))
     network = address.network
     own = int(address.ip) - int(network.network_address)
@@ -606,11 +607,6 @@ def _edge_vlans(draw: st.DrawFn, prefix_length: int, *, served: bool) -> EdgeVla
         for offset, mac in zip(offsets, macs, strict=True)
     )
     return EdgeVlan(address=address, fixed=fixed)
-
-
-@functools.cache
-def edge_vlan(prefix_length: int, *, served: bool) -> st.SearchStrategy[EdgeVlan]:
-    return _edge_vlans(prefix_length, served=served)
 
 
 @functools.cache
