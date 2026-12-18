@@ -1,7 +1,6 @@
 from pathlib import Path
 from typing import Final
 
-import pytest
 from execute_helpers import (
     context_for,
     converged,
@@ -77,12 +76,6 @@ async def test_vlan_id_change_on_a_trunk_converges(tmp_path: Path) -> None:
     await applies_and_converges(fake, load(files), state)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="a run stopped between the profile write and the edge rewrites leaves the"
-    " edges unaddressed, and the next run reads that as drift",
-)
 async def test_a_vlan_id_change_stopped_before_the_edge_writes_resumes(
     tmp_path: Path,
 ) -> None:
@@ -109,6 +102,10 @@ async def test_a_vlan_id_change_keeps_an_edge_address_drifted_in_the_vco(
     assert report.executed.stop is None
     rows = device_settings_row(fake, edge_configuration)["data"]["lan"]["networks"]
     assert {row["vlanId"]: row["cidrIp"] for row in rows}[11] == "10.1.10.5"
+    again = await run(fake, load(files), state)
+    assert not again.ok
+    assert again.executed is not None
+    assert again.executed.sent == 0
 
 
 async def test_moving_an_edge_converges(tmp_path: Path) -> None:

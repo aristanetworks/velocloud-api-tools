@@ -31,7 +31,7 @@ from pyvelo.config.state import (
     state_after,
     with_changes,
 )
-from pyvelo.config.steps import Call, Step, binding_field, holding, source_of
+from pyvelo.config.steps import Call, Step, Write, binding_field, holding, source_of
 from pyvelo.config.store_writes import (
     StepKind,
     StoreWrite,
@@ -187,6 +187,8 @@ def record_step(
             )
         case _:
             changes = ()
+    if isinstance(step, Write) and step.resent and key in context.previous:
+        _restore(key, step, context)
     _carry_out(
         write,
         key,
@@ -196,6 +198,34 @@ def record_step(
         changes=changes,
     )
     record_written_completions(step, last=last, context=context, store=store)
+
+
+def _restore(key: ResourceKey, step: Write, context: Context) -> None:
+    stored = context.stored.get(key)
+    before = {} if stored is None else stored.leaves
+    leaves = {
+        p: v for p, v in context.previous[key].leaves.items() if p not in step.resent
+    }
+    leaves |= {p: before[p] for p in step.resent if p in before}
+    context.previous[key] = replace(context.previous[key], leaves=leaves)
+
+
+def record_effects(
+    later: Sequence[Step], context: Context, store: StateStore, observations: Seen
+) -> None:
+    """Record what a verified step did to the leaves each *later* rewrite resends."""
+    for step in later:
+        if not isinstance(step, Write) or not step.resent:
+            continue
+        key = step.resource
+        previous, found = context.previous.get(key), observations.get(key)
+        if previous is None or found is None:
+            continue
+        now = observed_flat(found).leaves
+        leaves = {p: v for p, v in previous.leaves.items() if p not in step.resent}
+        leaves |= {p: now[p] for p in step.resent if p in now}
+        if leaves != previous.leaves:
+            _record(key, replace(previous, leaves=leaves), context, store)
 
 
 def _released(comparison: ResourceComparison | None) -> tuple[FieldChange, ...]:

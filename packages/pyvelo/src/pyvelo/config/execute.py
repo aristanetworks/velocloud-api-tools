@@ -24,6 +24,7 @@ from pyvelo.config.execute_completion import (
 )
 from pyvelo.config.execute_context import Context, call_fields
 from pyvelo.config.execute_record import (
+    record_effects,
     record_step,
     record_unstepped,
     store_write_before,
@@ -229,6 +230,7 @@ class _Run:
             store=self.store,
             observations=self.seen,
         )
+        record_effects(self.steps[index + 1 :], self.context, self.store, self.seen)
 
 
 async def execute(
