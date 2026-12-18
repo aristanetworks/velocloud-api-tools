@@ -14,7 +14,7 @@ from pyvelo.config.markers import (
 )
 from pyvelo.config.model import Edge, Profile, Resource, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT, names_of
-from pyvelo.config.model.profile import Access, Routed, Trunk
+from pyvelo.config.model.profile import Access, ModelSettings, Routed, Trunk
 from pyvelo.config.model.vlan import DhcpServer, PerEdge
 from pyvelo.config.ownership import KeysOf, Kind
 from pyvelo.config.problems import DocumentError, Problem
@@ -133,9 +133,11 @@ def _vlan_problems(
 
 
 def _interface_problems(
-    file: PurePosixPath | None, edge: Edge, profile: Profile
+    file: PurePosixPath | None,
+    edge: Edge,
+    profile: Profile,
+    section: ModelSettings | None,
 ) -> Iterator[Problem]:
-    section = profile.models.get(edge.model)
     if section is None:
         yield Problem(
             file,
@@ -161,10 +163,12 @@ def _interface_problems(
             )
 
 
-def _wan_link_problems(
-    file: PurePosixPath | None, edge: Edge, profile: Profile
+def _wan_link_port_problems(
+    file: PurePosixPath | None,
+    edge: Edge,
+    profile: Profile,
+    section: ModelSettings | None,
 ) -> Iterator[Problem]:
-    section = profile.models.get(edge.model)
     if section is None or edge.wan_links is None:
         return
     wan_ports = [
@@ -189,8 +193,9 @@ def _edge_problems(documents: Documents) -> Iterator[Problem]:
         profile = documents.profiles.get(edge.profile)
         if profile is not None:
             yield from _vlan_problems(file, edge, profile)
-            yield from _interface_problems(file, edge, profile)
-            yield from _wan_link_problems(file, edge, profile)
+            section = profile.models.get(edge.model)
+            yield from _interface_problems(file, edge, profile, section)
+            yield from _wan_link_port_problems(file, edge, profile, section)
         if edge.licence is None and documents.target.licence is None:
             yield Problem(
                 file,

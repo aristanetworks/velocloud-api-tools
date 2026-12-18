@@ -1,11 +1,11 @@
 """An Edge's user-defined WAN links."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Mapping
 from ipaddress import IPv4Address
 from typing import Annotated, Final, Literal
 
-from pydantic import Field, StringConstraints
+from pydantic import Discriminator, Field, StringConstraints, Tag
 
 from pyvelo.config.flatten import FieldPath
 from pyvelo.config.model.common import (
@@ -14,8 +14,8 @@ from pyvelo.config.model.common import (
     RenamedFrom,
     SortedSet,
     UserModel,
+    rename_message,
 )
-from pyvelo.config.ownership import OwnedWhenStated
 
 type DscpTag = Literal[
     "CS0",
@@ -97,6 +97,11 @@ class MeasuredBandwidth(UserModel):
     """How the Edge measures: slow_start or burst."""
 
 
+def _bandwidth_kind(value: object) -> str:
+    keys = value if isinstance(value, Mapping) else vars(value)
+    return "measured" if "measured" in keys or not keys else "manual"
+
+
 class WanLink(UserModel):
     """A user-defined WAN link on one or more of the Edge's routed WAN ports."""
 
@@ -115,7 +120,11 @@ class WanLink(UserModel):
     """The link's next-hop address; stated with source."""
     vlan: Annotated[int, Field(ge=2, le=4094)] | None = None
     """A VLAN ID, 2 to 4094, that tags the link's traffic; absent for none."""
-    bandwidth: ManualBandwidth | MeasuredBandwidth = MeasuredBandwidth()
+    bandwidth: Annotated[
+        Annotated[ManualBandwidth, Tag("manual")]
+        | Annotated[MeasuredBandwidth, Tag("measured")],
+        Discriminator(_bandwidth_kind),
+    ] = MeasuredBandwidth()
     """up_mbps and down_mbps set by hand, or measured: slow_start or burst."""
     link_mode: LinkMode = "active"
     """active, backup, or hot_standby."""
@@ -129,8 +138,8 @@ class WanLink(UserModel):
     """A private link's static SLA; with classes_of_service, state it per class."""
     classes_of_service: ClassesOfService | None = None
     """A private link's classes of service; absent for none."""
-    mtu: Annotated[Annotated[int, Field(ge=1)] | None, OwnedWhenStated()] = None
-    """The link's MTU; absent keeps the value the Edge measures and reports."""
+    mtu: Annotated[int, Field(ge=1)] = 1500
+    """The link's MTU; path MTU discovery may later change what the Edge uses."""
     path_mtu_discovery: bool = True
     """Whether path MTU discovery is on."""
     overhead_bytes: Annotated[int, Field(ge=0, le=128)] = 0
@@ -194,11 +203,9 @@ def _class_problems(
     problems: list[FieldProblem] = []
     if not 1 <= len(classes) <= _MOST_CLASSES:
         problems.append((at, f"state 1 to {_MOST_CLASSES} classes, not {len(classes)}"))
-    defaults = [n for n, c in classes.items() if c.default]
-    if len(defaults) != 1:
-        problems.append(
-            (at, f"exactly one class is the default; found {len(defaults)}")
-        )
+    defaults = sum(c.default for c in classes.values())
+    if classes and defaults != 1:
+        problems.append((at, f"exactly one class is the default; found {defaults}"))
     tags = Counter(t for c in classes.values() for t in c.dscp)
     problems += [
         (at, f"DSCP tag {tag} is in more than one class; keep it in one")
@@ -244,16 +251,17 @@ def _rename_problems(
     path: FieldPath, links: Mapping[str, WanLink]
 ) -> list[FieldProblem]:
     renames = {n: link.renamed_from for n, link in links.items() if link.renamed_from}
+    renamed_to: defaultdict[str, list[str]] = defaultdict(list)
+    for name, old in renames.items():
+        renamed_to[old].append(name)
     problems: list[FieldProblem] = []
     for name, old in renames.items():
-        at = (*path, name, "renamed_from")
-        if old == name:
-            problems.append((at, "renamed_from is the link's own name; drop it"))
-        elif old in links:
-            problems.append((at, f"link {old} is also stated; drop one of them"))
-    problems += [
-        (path, f"more than one link is renamed from {old}; keep one")
-        for old, count in sorted(Counter(renames.values()).items())
-        if count > 1
-    ]
+        message = rename_message(
+            name,
+            old,
+            stated_in="wan_links" if old in links else None,
+            renamed_to=renamed_to[old],
+        )
+        if message is not None:
+            problems.append(((*path, name, "renamed_from"), message))
     return problems

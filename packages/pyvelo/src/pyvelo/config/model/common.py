@@ -226,3 +226,26 @@ def refuse(problems: Sequence[FieldProblem]) -> None:
 def names_of(names: Iterable[str]) -> str:
     """*names* as a comma-separated list, or (none) if there are none."""
     return ", ".join(names) or "(none)"
+
+
+def listed(names: Iterable[str]) -> str:
+    """*names*, sorted, as "both A and B" or "A, B and C"."""
+    *rest, last = sorted(names)
+    return (
+        f"both {rest[0]} and {last}"
+        if len(rest) == 1
+        else f"{', '.join(rest)} and {last}"
+    )
+
+
+def rename_message(
+    new: str, old: str, *, stated_in: str | None, renamed_to: Sequence[str]
+) -> str | None:
+    """What is wrong with *new* being renamed from *old*, or None if nothing is."""
+    if old == new:
+        return "renamed_from is the resource's own name; drop renamed_from"
+    if stated_in is not None:
+        return f"{stated_in} still states {old}; remove it or drop renamed_from"
+    if len(renamed_to) > 1:
+        return f"{old} is renamed to {listed(renamed_to)}"
+    return None

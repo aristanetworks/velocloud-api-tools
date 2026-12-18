@@ -86,7 +86,7 @@ def test_a_public_link_states_only_mode_and_ports() -> None:
     link = WanLink.model_validate(PUBLIC)
     assert link.model_dump(mode="json", exclude_defaults=True) == PUBLIC
     assert link.bandwidth.model_dump() == {"measured": "slow_start"}
-    assert link.mtu is None
+    assert link.mtu == 1500
 
 
 def test_wan_links_absent_is_none_and_stated_empty_is_empty() -> None:
@@ -185,18 +185,18 @@ def test_wan_links_absent_is_none_and_stated_empty_is_empty() -> None:
         ),
         (
             {"a": PUBLIC | {"renamed_from": "a"}},
-            "wan_links.a.renamed_from: renamed_from is the link's own name",
+            "wan_links.a.renamed_from: renamed_from is the resource's own name",
         ),
         (
             {"a": PUBLIC | {"renamed_from": "b"}, "b": PRIVATE},
-            "wan_links.a.renamed_from: link b is also stated; drop one of them",
+            "wan_links.a.renamed_from: wan_links still states b; remove it or drop",
         ),
         (
             {
                 "a": PUBLIC | {"renamed_from": "old"},
                 "b": PRIVATE | {"renamed_from": "old"},
             },
-            "wan_links: more than one link is renamed from old; keep one",
+            "wan_links.b.renamed_from: old is renamed to both a and b",
         ),
         (
             {"a": PUBLIC | {"overhead_bytes": 129}},
@@ -228,14 +228,33 @@ def test_wan_links_accepted(links: dict[str, Any]) -> None:
     assert Edge.model_validate(edge(links)).wan_links is not None
 
 
-def test_absent_wan_links_and_an_unstated_mtu_are_left_to_the_vco() -> None:
-    observed = Edge.model_validate(edge({"a": PUBLIC | {"mtu": 1492}}))
-    stated = Edge.model_validate(edge({"a": PUBLIC}))
-    absent = Edge.model_validate(edge(None))
+def test_a_stated_mtu_compares_and_an_absent_one_reads_as_1500() -> None:
+    observed = Edge.model_validate(edge({"a": PUBLIC | {"mtu": 1500}}))
     mtu = ("wan_links", "a", "mtu")
-    found = owned(Edge, None, flatten(stated), flatten(observed), stand_in=False)
-    assert found.verdict(mtu) == "nothing"
-    assert found.verdict(("wan_links", "a", "mode")) == "compare"
+    for stated_mtu in (1400, None):
+        link = PUBLIC if stated_mtu is None else PUBLIC | {"mtu": stated_mtu}
+        stated = Edge.model_validate(edge({"a": link}))
+        found = owned(Edge, None, flatten(stated), flatten(observed), stand_in=False)
+        assert found.verdict(mtu) == "compare"
+    link = Edge.model_validate(edge({"a": PUBLIC})).wan_links
+    assert link is not None
+    assert link["a"].mtu == 1500
+
+
+def test_absent_wan_links_are_left_to_the_vco() -> None:
+    observed = Edge.model_validate(edge({"a": PUBLIC}))
+    absent = Edge.model_validate(edge(None))
     found = owned(Edge, None, flatten(absent), flatten(observed), stand_in=False)
-    assert found.verdict(mtu) == "nothing"
     assert found.verdict(("wan_links", "a", "mode")) == "nothing"
+
+
+def test_a_partial_manual_bandwidth_names_the_missing_field() -> None:
+    text = refused({"a": PUBLIC | {"bandwidth": {"up_mbps": 10}}})
+    assert "down_mbps" in text
+    assert "measured" not in text
+
+
+def test_no_classes_report_only_the_class_count() -> None:
+    text = refused({"a": changed(PRIVATE, ("classes_of_service", "classes"), to={})})
+    assert "state 1 to 8 classes, not 0" in text
+    assert "exactly one class" not in text
