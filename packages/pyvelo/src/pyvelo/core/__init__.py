@@ -29,6 +29,8 @@ This package is split into these submodules:
 - filters: the common filter and sort form, its builders and parsers
 - mending: the patches that mend an error, as data, and the one that makes a hub a
   backhaul hub
+- versions: VcoVersion, the version a VCO reports; FeatureRelease; and Availability,
+  the feature releases an API method is in
 
 This package exports the public names of those submodules; ``__all__`` lists them.
 """
@@ -241,6 +243,14 @@ from .references import (
     union,
 )
 from .secrets import HIDDEN, hide_secrets, restore_secrets
+from .versions import (
+    EVERY_VERSION,
+    OLDEST_SUPPORTED,
+    Availability,
+    FeatureRelease,
+    VcoVersion,
+    VcoVersionError,
+)
 from .walk import (
     FieldSite,
     can_hold,
@@ -252,7 +262,9 @@ from .walk import (
 
 __all__ = [
     "EPOCH",
+    "EVERY_VERSION",
     "HIDDEN",
+    "OLDEST_SUPPORTED",
     "Additive",
     "AddressGroupId",
     "AddressGroupIdentity",
@@ -270,6 +282,7 @@ __all__ = [
     "ApplicationIdentity",
     "ApplicationName",
     "Authority",
+    "Availability",
     "ByFlag",
     "ByPresence",
     "CoerceInt",
@@ -296,6 +309,7 @@ __all__ = [
     "EnterpriseIdentity",
     "EnterpriseName",
     "F",
+    "FeatureRelease",
     "FieldKind",
     "FieldRef",
     "FieldSite",
@@ -399,6 +413,8 @@ __all__ = [
     "Unconverted",
     "VcoModel",
     "VcoTimestamp",
+    "VcoVersion",
+    "VcoVersionError",
     "add",
     "address_path",
     "at",

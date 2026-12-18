@@ -36,7 +36,6 @@ from pyvelo.client.operations import vco_method_of
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.enterprise import EDGE_LINK_FILTERS, GetEnterpriseEdges
 from pyvelo.client.schemas.event import GetEnterpriseEvents
-from pyvelo.client.schemas.firewall_log import FIREWALL_LOG_METHOD
 from pyvelo.client.schemas.firewall_log_filter_spec import firewall_log_spec
 from pyvelo.client.schemas.metrics import (
     GetEnterpriseFlowMetrics,
@@ -152,9 +151,16 @@ class Calls:
     """The VCO methods a read may call and how many calls it makes."""
 
     methods: tuple[str, ...]
-    """Every VCO method the read may call; a variant may call one of them."""
+    """Every VCO method the read may call."""
     shape: Shape
     """How many calls: one, one per page, or one ranking call and one per bucket."""
+    by_arguments: bool = False
+    """Which of ``methods`` the read calls depends on its arguments."""
+
+    def __post_init__(self) -> None:
+        """Refuse ``by_arguments`` on a read of one method."""
+        if self.by_arguments and len(self.methods) < 2:  # noqa: PLR2004 (a choice needs two methods)
+            raise ValueError(f"by_arguments with the one method {self.methods}")
 
 
 @dataclass(frozen=True)
@@ -443,7 +449,11 @@ EDGE_FLOW_METRICS: Final = ReadDecl(
     },
     picked_by={"metrics": _FLOW_MEASURES},
     filters={g: call.filters for g, call in EDGE_FLOW_TOTALS_CALLS.items()},
-    calls=Calls(_methods(c.method for c in EDGE_FLOW_TOTALS_CALLS.values()), "one"),
+    calls=Calls(
+        _methods(c.method for c in EDGE_FLOW_TOTALS_CALLS.values()),
+        "one",
+        by_arguments=True,
+    ),
     lookups=_lookups_by_variant(FLOW_NAMES, "always"),
 )
 
@@ -456,7 +466,11 @@ EDGE_FLOW_SERIES: Final = ReadDecl(
     },
     picked_by={"metrics": _FLOW_MEASURES},
     filters={g: call.filters for g, call in EDGE_FLOW_SERIES_CALLS.items()},
-    calls=Calls(_methods(c.method for c in EDGE_FLOW_SERIES_CALLS.values()), "one"),
+    calls=Calls(
+        _methods(c.method for c in EDGE_FLOW_SERIES_CALLS.values()),
+        "one",
+        by_arguments=True,
+    ),
     lookups=_lookups_by_variant(FLOW_NAMES, "always"),
 )
 
@@ -562,6 +576,7 @@ NSD_TUNNEL_METRICS: Final = ReadDecl(
             VcoClientProtocol.get_nsd_edge_tunnel_stats,
         ),
         "one",
+        by_arguments=True,
     ),
     lookups=(Lookup("edges_links", "with_rows", frozenset({Presence.GIVEN})),),
 )
@@ -571,7 +586,11 @@ EDGE_FIREWALL_METRICS: Final = ReadDecl(
     variants_by=ByValue[FirewallType]("type_"),
     output={t: FIREWALL_OUTPUTS[EnterpriseFirewallType(t)] for t in FirewallType},
     filters={t: EDGE_FIREWALL_CALLS[t].filters for t in EDGE_TAKES["filters"]},
-    calls=Calls(_methods(c.method for c in EDGE_FIREWALL_CALLS.values()), "one"),
+    calls=Calls(
+        _methods(c.method for c in EDGE_FIREWALL_CALLS.values()),
+        "one",
+        by_arguments=True,
+    ),
 )
 
 EDGE_FIREWALL_SERIES: Final = ReadDecl(
@@ -606,6 +625,7 @@ ENTERPRISE_FIREWALL_METRICS: Final = ReadDecl(
             )
         ),
         "one",
+        by_arguments=True,
     ),
     lookups=(Lookup("edges_links", "id_filter", FILTERED_FIREWALL),),
 )
@@ -684,7 +704,9 @@ COLLECT_FIREWALL_LOGS: Final = ReadDecl(
     output=FIREWALL_LOG,
     filters={form: firewall_log_spec(form) for form in get_args(ReplyForm.__value__)},
     calls=Calls(
-        (vco_method_of(VcoClientProtocol.get_enterprise), FIREWALL_LOG_METHOD),
+        _methods_of(
+            VcoClientProtocol.get_enterprise, VcoClientProtocol.get_firewall_logs
+        ),
         "per_page",
     ),
 )
@@ -700,6 +722,7 @@ COLLECT_EDGES: Final = ReadDecl(
             VcoClientProtocol.get_enterprise_edge_list,
         ),
         "per_page",
+        by_arguments=True,
     ),
 )
 

@@ -10,6 +10,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Final, Protocol, cast
 
+from pyvelo.core.versions import Availability, FeatureRelease
+
 # ---------------------------------------------------------------------------
 # Domain tag constants
 # ---------------------------------------------------------------------------
@@ -56,13 +58,25 @@ def get_domain_tags(fn: Callable[..., object]) -> set[str] | None:
 
 
 _VCO_METHOD: Final = "__pyvelo_vco_method__"
+_AVAILABILITY: Final = "__pyvelo_availability__"
 
 
-def vco_method[**P, R](name: str) -> Callable[[Callable[P, R]], Callable[P, R]]:
-    """Declare *name*, as ``group/method``, as the VCO method the operation sends."""
+def vco_method[**P, R](
+    name: str,
+    *,
+    since: FeatureRelease | None = None,
+    removed_in: FeatureRelease | None = None,
+) -> Callable[[Callable[P, R]], Callable[P, R]]:
+    """Declare *name*, as ``group/method``, as the VCO method the operation sends.
+
+    *since* is the first feature release with the method and *removed_in* the first
+    without it; None leaves that side unbounded.
+    """
+    availability = Availability(since, removed_in)
 
     def decorator(operation: Callable[P, R]) -> Callable[P, R]:
         setattr(operation, _VCO_METHOD, name)
+        setattr(operation, _AVAILABILITY, availability)
         return operation
 
     return decorator
@@ -74,3 +88,11 @@ def vco_method_of(operation: Callable[..., object]) -> str:
     if not isinstance(name, str):
         raise TypeError(f"{operation!r} declares no VCO method")
     return name
+
+
+def availability_of(operation: Callable[..., object]) -> Availability:
+    """The VCO versions with the method *operation* sends, as declared."""
+    found: object = getattr(operation, _AVAILABILITY, None)
+    if not isinstance(found, Availability):
+        raise TypeError(f"{operation!r} declares no VCO method")
+    return found

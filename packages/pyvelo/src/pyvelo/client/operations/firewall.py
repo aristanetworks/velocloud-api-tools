@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Final, Protocol, cast
 
 from pyvelo.client.exceptions import VcoHttpError, VcoOperationError
 from pyvelo.client.filters.translate import split
-from pyvelo.client.operations._tagging import SECURITY, domain_tag
+from pyvelo.client.operations._tagging import SECURITY, domain_tag, vco_method
 from pyvelo.client.paged import Paged, ReadRecord
 from pyvelo.client.schemas.firewall import (
     GetEnterpriseFirewallRules,
@@ -242,6 +242,7 @@ class FirewallMixin(Protocol):
         )
 
     @domain_tag(SECURITY)
+    @vco_method(FIREWALL_LOG_METHOD)
     def get_firewall_logs(
         self: VcoClientBaseProtocol,
         request: GetFirewallLogs,

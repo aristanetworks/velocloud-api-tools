@@ -6,7 +6,7 @@ run: their status, aggregates, degradation and link quality.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Final, Protocol
 
 from pydantic import MISSING, RootModel, ValidationError
 
@@ -78,6 +78,7 @@ from pyvelo.client.schemas.monitoring import (
     GetWssLocationCreationStatus,
 )
 from pyvelo.core.filters import iter_conditions
+from pyvelo.core.versions import FeatureRelease
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -87,6 +88,8 @@ if TYPE_CHECKING:
     from pyvelo.client.schemas.monitoring import LinkInsightsRequest
     from pyvelo.core.base import IdentityLookup
     from pyvelo.core.filters import Filter, Sort
+
+_LINK_INSIGHTS: Final = FeatureRelease(7, 0, 0)
 
 
 def _filtered[R: LinkInsightsRequest](
@@ -577,10 +580,8 @@ class MonitoringMixin(Protocol):
             EnterpriseGatewayRouteTableConfigResult,
         )
 
-    # --- Link Insights endpoints (VCO 7.0+) ---
-
     @domain_tag(PM_QOE)
-    @vco_method("monitoring/getLinkInsightsOverviewInfo")
+    @vco_method("monitoring/getLinkInsightsOverviewInfo", since=_LINK_INSIGHTS)
     async def get_link_insights_overview(
         self: VcoClientBaseProtocol,
         request: GetLinkInsightsOverview,
@@ -605,7 +606,7 @@ class MonitoringMixin(Protocol):
         return Reported(result, report)
 
     @domain_tag(PM_QOE)
-    @vco_method("monitoring/getLinkFlapSummary")
+    @vco_method("monitoring/getLinkFlapSummary", since=_LINK_INSIGHTS)
     async def get_link_flap_summary(
         self: VcoClientBaseProtocol,
         request: GetLinkFlapSummary,
@@ -630,7 +631,7 @@ class MonitoringMixin(Protocol):
         return Reported(result, report)
 
     @domain_tag(PM_QOE)
-    @vco_method("monitoring/getLinkDegradationSummary")
+    @vco_method("monitoring/getLinkDegradationSummary", since=_LINK_INSIGHTS)
     async def get_link_degradation_summary(
         self: VcoClientBaseProtocol,
         request: GetLinkDegradationSummary,
@@ -655,7 +656,7 @@ class MonitoringMixin(Protocol):
         return Reported(result, report)
 
     @domain_tag(PM_QOE)
-    @vco_method("monitoring/getLinkDegradationDetails")
+    @vco_method("monitoring/getLinkDegradationDetails", since=_LINK_INSIGHTS)
     def get_link_degradation_details(
         self: VcoClientBaseProtocol,
         request: GetLinkDegradationDetails,
