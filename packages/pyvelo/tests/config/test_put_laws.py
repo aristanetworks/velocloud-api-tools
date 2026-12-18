@@ -34,6 +34,7 @@ from pyvelo.config.bindings.puts import (
 )
 from pyvelo.config.identity import Wire
 from pyvelo.config.model import ResourceKey
+from pyvelo.config.snapshot import EDGE_MODULES_IF_PRESENT
 from pyvelo.core.json import Json
 from schedule_helpers import SPOKE_2
 from wire_approx import FIRST_SAVES, differences, first_save_paths
@@ -120,7 +121,11 @@ def law_case(kind: str, put: AnyPut, stage: Stage, key: ResourceKey) -> Wire:
     assert key.kind == kind
     if skipped(put, stage, key):
         pytest.skip(f"{key.kind} {key.name}: {put.binding.source} holds")
-    return _wire(stage, key)
+    wire = _wire(stage, key)
+    source = put.binding.source
+    if source in EDGE_MODULES_IF_PRESENT and source not in modules_of(wire):
+        pytest.skip(f"{key.kind} {key.name}: no {put.binding.source} module read")
+    return wire
 
 
 def test_every_put_is_kinded() -> None:

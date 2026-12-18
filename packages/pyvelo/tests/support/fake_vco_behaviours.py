@@ -35,6 +35,10 @@ NSD_ROUTES: Final = ("nsd", "nsdV6")
 GROUP_REF: Final = "objectGroup:addressGroup"
 RULE_MODULES: Final = frozenset({"firewall", QOS})
 RULE_GROUP_KEY: Final = "dAddressGroup"
+PROVISIONED_WAN: Final[Row] = {"data": {}, "metadata": {}, "schemaVersion": "3.0.0"}
+REPORTED: Final = ("isp", "publicIpAddress", "lastActive", "networks")
+MBPS_KEYS: Final = ("upstreamMbps", "downstreamMbps")
+CLASS_ROWS: Final = ("classesOfService", "classesOfService")
 
 
 class Fake(Protocol):
@@ -254,6 +258,51 @@ def _on_edge_write(store: ModuleStore, new: Row, old: Row | None) -> None:
         raise _refusal(unaddressed)
 
 
+def _reported(row: Row) -> list[object]:
+    return [row.get(key) or None for key in REPORTED]
+
+
+def _manual(row: Row) -> list[object]:
+    if row.get("bwMeasurement") != "USER_DEFINED":
+        return []
+    return [row.get(k) for k in MBPS_KEYS]
+
+
+WAN_LINK_PROBLEMS: Final[tuple[tuple[str, Callable[[Row, Row], bool]], ...]] = (
+    (
+        "a WAN link without an internalId and a logicalId",
+        lambda row, _: not row.get("internalId") or not row.get("logicalId"),
+    ),
+    (
+        "a write changing a discovered WAN link",
+        lambda row, before: row.get("discovery") != "USER_DEFINED" and row != before,
+    ),
+    (
+        "a write setting a WAN link value the Edge reports",
+        lambda row, before: _reported(row) != _reported(before),
+    ),
+    (
+        "manual bandwidth as a number: the VCO refuses it, answer not captured",
+        lambda row, _: not all(isinstance(n, str) for n in _manual(row)),
+    ),
+    (
+        "a class of service without a static SLA",
+        lambda row, _: any("staticSLA" not in c for c in rows_at(row, *CLASS_ROWS)),
+    ),
+)
+
+
+def _on_wan_write(new: Row, old: Row | None) -> None:
+    if old is None or new.get("name") != "WAN":
+        return
+    held = {row.get("internalId"): row for row in rows_at(old["data"], "links")}
+    for row in rows_at(new["data"], "links"):
+        before = held.get(row.get("internalId"), {})
+        for problem, found in WAN_LINK_PROBLEMS:
+            if found(row, before):
+                raise NotModelled(problem)
+
+
 def _segment_id(entry: Row) -> object:
     return (entry.get("segment") or {}).get("segmentId")
 
@@ -338,7 +387,7 @@ def _on_provision(fake: Fake, params: dict[str, Any], result: Any) -> None:
     held = store.configurations[profile]
     store.configurations[config_id].update({k: held[k] for k in PROFILE_KEPT})
     service = _vnf(store, edge_id)
-    for name, template in _provisioned().items():
+    for name, template in (_provisioned() | {"WAN": PROVISIONED_WAN}).items():
         data = copy.deepcopy(template["data"])
         if name == SETTINGS:
             data = _settings(store, template, store.edges[edge_id], profile)
@@ -368,4 +417,5 @@ def install(fake: Fake) -> None:
     store.on_store.append(functools.partial(_on_edge_write, store))
     store.on_store.append(functools.partial(_on_backhaul_write, store))
     store.on_store.append(_on_rule_write)
+    store.on_store.append(_on_wan_write)
     fake.after["edge/edgeProvision"] = functools.partial(_on_provision, fake)

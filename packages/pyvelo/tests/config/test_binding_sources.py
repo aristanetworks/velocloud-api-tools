@@ -14,7 +14,13 @@ from pyvelo.config.bindings import (
 from pyvelo.config.bindings.base import Names, Source
 from pyvelo.config.model import AddressGroup
 from pyvelo.config.read import read_address_group
-from pyvelo.config.snapshot import EDGE_MODULES, PROFILE_MODULES, EdgeWire, ProfileWire
+from pyvelo.config.snapshot import (
+    EDGE_MODULES,
+    EDGE_MODULES_IF_PRESENT,
+    PROFILE_MODULES,
+    EdgeWire,
+    ProfileWire,
+)
 from pyvelo.core.json import Json
 
 LATEST = snapshot("38-transport-groups")
@@ -74,7 +80,8 @@ def test_each_edge_binding_reads_the_module_it_writes() -> None:
 
 def test_module_sources_are_modules_the_snapshot_keeps() -> None:
     assert {b.source for b in (*PROFILE, *PROFILE_SEGMENT)} <= PROFILE_MODULES
-    assert {b.source for b in (*EDGE, *EDGE_SEGMENT)} - {"record"} <= EDGE_MODULES
+    edge_sources = {b.source for b in (*EDGE, *EDGE_SEGMENT)} - {"record"}
+    assert edge_sources <= EDGE_MODULES | EDGE_MODULES_IF_PRESENT
     assert {b.source for b in ADDRESS_GROUP} == {"object"}
 
 

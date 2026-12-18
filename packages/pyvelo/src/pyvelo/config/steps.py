@@ -24,7 +24,7 @@ from pyvelo.config.bindings.resources_ops import (
     delete_operation,
 )
 from pyvelo.config.compare import Action, FieldChange, FieldOutcome, ResourceComparison
-from pyvelo.config.flatten import FieldPath, starts_with
+from pyvelo.config.flatten import FieldPath, flatten, starts_with
 from pyvelo.config.life import NOT_YET_RECORDED
 from pyvelo.config.location import Location
 from pyvelo.config.model import Resource, ResourceKey
@@ -39,7 +39,7 @@ from pyvelo.config.steps_calls import field_outcomes
 from pyvelo.core.json import ABSENT, Json
 from pyvelo.wire.fills import Block
 
-SOURCE_ORDER: Final[tuple[Module, ...]] = ("deviceSettings", "QOS", "firewall")
+SOURCE_ORDER: Final[tuple[Module, ...]] = ("deviceSettings", "QOS", "firewall", "WAN")
 _RESOURCE_SOURCES: Final[Mapping[Kind, Mapping[str, Source]]] = {
     kind: {b.field: b.source for b in r.resource} for kind, r in BY_KIND.items()
 }
@@ -162,11 +162,30 @@ def _whole(comparison: ResourceComparison, desired: Resource | None) -> list[Ste
     return build
 
 
-def _writes(key: ResourceKey, apply: list[FieldChange], *, new: bool) -> list[Write]:
+def _left_sources(kind: Kind, desired: Resource) -> frozenset[Source]:
+    """The sources whose every binding field the file leaves out, keeping the VCO's."""
+    flat = flatten(desired)
+    segments = {p[1] for p in (*flat.leaves, *flat.left) if p[:1] == ("segments",)}
+    paths: dict[Source, list[FieldPath]] = {}
+    for name, source in _RESOURCE_SOURCES[kind].items():
+        paths.setdefault(source, []).append((name,))
+    for name, source in _SEGMENT_SOURCES[kind].items():
+        found = paths.setdefault(source, [])
+        found += [("segments", s, name) for s in segments]
+    return frozenset(s for s, ps in paths.items() if ps and set(ps) <= flat.left)
+
+
+def _writes(
+    key: ResourceKey,
+    apply: list[FieldChange],
+    *,
+    new: bool,
+    left: Collection[Source],
+) -> list[Write]:
     named = {
         *_RESOURCE_SOURCES[key.kind].values(),
         *_SEGMENT_SOURCES[key.kind].values(),
-    }
+    } - set(left)
     by_source: dict[Source, list[FieldChange]] = {}
     for change in apply:
         source = source_of(key.kind, binding_field(change.path))
@@ -244,7 +263,8 @@ def steps_for(
         if not isinstance(result, Refused)
     ]
     held = [h for h in held if not refused.get(binding_field(h.change.path))]
-    writes = _writes(key, apply, new=new)
+    left = _left_sources(key.kind, desired) if new and desired else frozenset()
+    writes = _writes(key, apply, new=new, left=left)
     build: list[Step] = _renames(key, apply)
     build += _whole(comparison, desired)
     build += [c for c in calls if c.phase == "build"]

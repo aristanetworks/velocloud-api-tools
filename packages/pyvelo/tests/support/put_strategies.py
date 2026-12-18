@@ -1,4 +1,4 @@
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Final
 
 from config_strategies import (
@@ -24,9 +24,10 @@ from pyvelo.config.bindings.vlans_get import VLANS, vlan_names
 from pyvelo.config.bindings.vpn_get import hub_services
 from pyvelo.config.identity import Wire
 from pyvelo.config.model.common import lan_ports
-from pyvelo.config.model.profile import CloudSecurity, Routed, Vpn
+from pyvelo.config.model.profile import CloudSecurity, Interface, Routed, Vpn
 from pyvelo.config.model.vlan import DhcpServer, PerEdge
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
+from wan_link_strategies import wan_links
 
 type Values = Callable[[Wire, Desired], st.SearchStrategy[object]]
 
@@ -92,13 +93,17 @@ def _edge_vlans(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
     )
 
 
-def _edge_interfaces(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
+def _port_modes(wire: Wire, ctx: Desired) -> tuple[str, Mapping[str, Interface]]:
     edge, profile = _edge_profile(wire)
     family = edge_family(edge)
     found = INTERFACES.get(profile, ctx.names)
     if isinstance(family, Unrepresentable) or isinstance(found, Unrepresentable):
         raise TypeError("the edge's family or the profile's ports cannot be read")
-    modes = found[family].interfaces
+    return family, found[family].interfaces
+
+
+def _edge_interfaces(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
+    family, modes = _port_modes(wire, ctx)
     return st.fixed_dictionaries(
         {
             port: edge_interface(
@@ -107,6 +112,13 @@ def _edge_interfaces(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
             )
             for port in lan_ports(family)
         }
+    )
+
+
+def _wan_links(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
+    _, modes = _port_modes(wire, ctx)
+    return wan_links(
+        tuple(p for p, m in modes.items() if isinstance(m, Routed) and m.role == "wan")
     )
 
 
@@ -240,6 +252,7 @@ VALUES: Final[dict[tuple[str, str], Values]] = {
     ("Profile", "default_rules"): _default_rules,
     ("Edge", "vlans"): _edge_vlans,
     ("Edge", "interfaces"): _edge_interfaces,
+    ("Edge", "wan_links"): _wan_links,
     ("Edge", "bgp"): _bgp,
     ("AddressGroup", "prefixes"): _prefixes,
     ("AddressGroup", "domains"): _domains,

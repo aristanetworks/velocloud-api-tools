@@ -50,6 +50,8 @@ from pyvelo.config.bindings.vlans_get import VLANS
 from pyvelo.config.bindings.vlans_put import put_vlans
 from pyvelo.config.bindings.vpn_get import VPN
 from pyvelo.config.bindings.vpn_put import put_vpn
+from pyvelo.config.bindings.wan_links_get import WAN_LINKS
+from pyvelo.config.bindings.wan_links_put import put_wan_links
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import Json
 
@@ -98,6 +100,7 @@ VLANS_PUT: Final = Put(VLANS, put_vlans)
 INTERFACES_PUT: Final = Put(INTERFACES, put_models)
 EDGE_VLANS_PUT: Final = Put(EDGE_VLANS, put_edge_vlans)
 EDGE_INTERFACES_PUT: Final = Put(EDGE_INTERFACES, put_edge_interfaces)
+WAN_LINKS_PUT: Final = Put(WAN_LINKS, put_wan_links)
 BGP_PUT: Final = SegmentPut(BGP, put_bgp)
 VPN_PUT: Final = SegmentPut(VPN, put_vpn)
 CLOUD_SECURITY_PUT: Final = SegmentPut(CLOUD_SECURITY, put_cloud_security)
@@ -123,7 +126,7 @@ PROFILE_SEGMENT_PUTS: Final[tuple[SegmentPut[ProfileWire, Any], ...]] = checked_
     PROFILE_SEGMENT,
 )
 EDGE_PUTS: Final[tuple[Put[EdgeWire, Any], ...]] = checked_puts(
-    (EDGE_VLANS_PUT, EDGE_INTERFACES_PUT), EDGE
+    (EDGE_VLANS_PUT, EDGE_INTERFACES_PUT, WAN_LINKS_PUT), EDGE
 )
 EDGE_SEGMENT_PUTS: Final[tuple[SegmentPut[EdgeWire, Any], ...]] = checked_puts(
     (BGP_PUT,), EDGE_SEGMENT

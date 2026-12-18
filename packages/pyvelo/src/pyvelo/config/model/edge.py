@@ -1,4 +1,4 @@
-"""An Edge: its profile, model, per-edge addresses and per-segment BGP."""
+"""An Edge: its profile, model, per-edge addresses, per-segment BGP and WAN links."""
 
 from collections.abc import Callable
 from ipaddress import IPv4Address, IPv4Interface, IPv4Network
@@ -20,7 +20,8 @@ from pyvelo.config.model.common import (
     refuse,
     repeated_problem,
 )
-from pyvelo.config.ownership import CreateOnly, KeysOf, Ref
+from pyvelo.config.model.wan_link import WanLink, wan_link_problems
+from pyvelo.config.ownership import CreateOnly, KeysOf, OwnedWhenStated, Ref
 from pyvelo.core.base import MAC_ADDRESS
 
 type _MacAddress = Annotated[str, StringConstraints(pattern=MAC_ADDRESS.pattern)]
@@ -168,6 +169,8 @@ class Edge(UserModel):
         default_factory=dict[SegmentName, EdgeSegment]
     )
     """The Edge's own settings per segment, by segment name."""
+    wan_links: Annotated[dict[Name, WanLink] | None, OwnedWhenStated()] = None
+    """User-defined WAN links, by name, owned whole when stated; absent leaves them."""
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
@@ -177,6 +180,8 @@ class Edge(UserModel):
         for name, segment in self.segments.items():
             if segment.bgp is not None:
                 problems += _filter_problems(("segments", name, "bgp"), segment.bgp)
+        if self.wan_links is not None:
+            problems += wan_link_problems(("wan_links",), self.wan_links)
         refuse(problems)
         return self
 

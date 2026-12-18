@@ -15,6 +15,7 @@ from pyvelo.config.bindings.puts import (
     EDGE_INTERFACES_PUT,
     EDGE_PUTS,
     EDGE_VLANS_PUT,
+    WAN_LINKS_PUT,
 )
 from pyvelo.config.bindings.vlan_dhcp_get import dhcp_pool
 from pyvelo.config.bindings.vlans_get import VLANS, networks
@@ -63,7 +64,7 @@ def test_vlan_ports_skips_a_port_row_without_a_name() -> None:
 
 
 def test_edge_puts_are_registered() -> None:
-    assert EDGE_PUTS == (EDGE_VLANS_PUT, EDGE_INTERFACES_PUT)
+    assert EDGE_PUTS == (EDGE_VLANS_PUT, EDGE_INTERFACES_PUT, WAN_LINKS_PUT)
 
 
 def test_new_edge_rows_copy_the_profile_row_and_derive_ports() -> None:

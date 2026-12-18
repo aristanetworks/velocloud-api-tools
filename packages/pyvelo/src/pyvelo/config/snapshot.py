@@ -26,13 +26,13 @@ LICENCE: Final = frozenset({"id", "name"})
 OBJECT_ROW: Final = frozenset(
     {"id", "logicalId", "name", "type", "object", "edgeId", "parentGroupId", "data"}
 )
-type Module = Literal["deviceSettings", "QOS", "firewall"]
+type Module = Literal["deviceSettings", "QOS", "firewall", "WAN"]
 
 PROFILE_MODULES: Final[frozenset[Module]] = frozenset(
     {"deviceSettings", "QOS", "firewall"}
 )
 EDGE_MODULES: Final[frozenset[Module]] = frozenset({"deviceSettings", "firewall"})
-EDGE_MODULES_IF_PRESENT: Final[frozenset[Module]] = frozenset({"QOS"})
+EDGE_MODULES_IF_PRESENT: Final[frozenset[Module]] = frozenset({"QOS", "WAN"})
 
 
 @dataclass(frozen=True)

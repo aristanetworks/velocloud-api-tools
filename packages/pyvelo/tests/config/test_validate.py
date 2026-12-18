@@ -532,3 +532,21 @@ def test_a_rename_from_a_retired_name_is_a_problem(root: Path) -> None:
     assert found(root) == (
         rename_problem(SPOKE_1, "ut1-old is on the retire list; remove one"),
     )
+
+
+def test_wan_link_on_a_port_that_is_not_a_routed_wan_port(root: Path) -> None:
+    with (root / SPOKE_2).open("a") as file:
+        file.write(
+            "wan_links:\n"
+            "  isp-a: {mode: public, interfaces: [GE3]}\n"
+            "  isp-b: {mode: public, interfaces: [GE1, GE4], source: 192.0.2.10,"
+            " next_hop: 192.0.2.1}\n"
+        )
+    assert found(root) == (
+        Problem(
+            SPOKE_2,
+            "wan_links.isp-b.interfaces",
+            "GE1 is not a routed wan port on profile ut1-spoke; name one of:"
+            " GE3, GE4, GE5, GE6, LAG1, LAG2, SFP1, SFP2",
+        ),
+    )

@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import replace
-from typing import TypeAliasType, get_args
+from typing import Final, TypeAliasType, get_args
 
 from pydantic import BaseModel
 
@@ -20,12 +20,15 @@ from pyvelo.config.flatten import (
 )
 from pyvelo.config.location import Location
 from pyvelo.config.model import RESOURCES, Resource, segments_of
+from pyvelo.config.model.common import RENAMED_FROM
 from pyvelo.config.owned import kept
 from pyvelo.config.ownership import Granular, KeyedMap, Kind, Ordered, Set
 from pyvelo.config.read import field_adapter
 from pyvelo.config.state import with_changes
 from pyvelo.config.steps import Write
 from pyvelo.core.json import ABSENT, Absent, Json, Value, is_list
+
+_RENAMED: Final = RENAMED_FROM[0]
 
 
 def binding_fields(resource: Resource, source: Source) -> tuple[FieldPath, ...]:
@@ -87,6 +90,8 @@ def written(
     segments = {s: dict(v) for s, v in segments_of(observed).items()}
     for at in sorted(fields, key=lambda f: f.path):
         value = _desired(desired, at) if new else _rebuilt(model, at, leaves)
+        if not new and at.segment is None:
+            value = _renames_kept(value, _desired(desired, at))
         if new and kept(_owner(model, at), at.name, value):
             continue
         if at.segment is None:
@@ -99,6 +104,20 @@ def written(
             s: segment_model.model_validate(own) for s, own in segments.items()
         }
     return model.model_validate(parts)
+
+
+def _renamed(item: object, stated: object) -> object:
+    if not isinstance(item, BaseModel) or not isinstance(stated, BaseModel):
+        return item
+    old = getattr(stated, _RENAMED, None)  # nested items are not one model type
+    return item if old is None else item.model_copy(update={_RENAMED: old})
+
+
+def _renames_kept(value: object, stated: object) -> object:
+    """*value*'s items with `renamed_from` as *stated* gives it; leaves drop it."""
+    if not isinstance(value, dict) or not isinstance(stated, Mapping):
+        return value
+    return {key: _renamed(item, stated.get(key)) for key, item in value.items()}
 
 
 def _rebuilt(
