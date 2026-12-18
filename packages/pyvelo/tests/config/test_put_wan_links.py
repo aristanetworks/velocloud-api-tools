@@ -296,14 +296,12 @@ def test_a_rename_keeps_the_row_and_its_ids() -> None:
     assert links(written) == [data["links"][0] | {"name": "isp-a"}]
 
 
-def test_a_rename_to_a_name_already_held_edits_that_link_and_deletes_the_old_one() -> (
-    None
-):
+def test_a_rename_to_a_name_already_held_is_refused() -> None:
     data = capture("chk-wan-e.05-two-ports")
     held = reading(data)
     link = held["chk-wan-l2"].model_copy(update={"renamed_from": "chk-wan-l1"})
-    _, written = put(data, {"chk-wan-l2": link})
-    assert links(written) == [data["links"][1]]
+    with pytest.raises(PutError, match="'chk-wan-l2' is already a link"):
+        put(data, {"chk-wan-l2": link})
 
 
 def put_beside(

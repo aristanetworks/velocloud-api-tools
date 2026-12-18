@@ -236,6 +236,11 @@ def _by_row(
             raise PutError(
                 f"WAN link {at!r} is named by {found[at].name!r} and {name!r}"
             )
+        if at == name and old is not None and old != name and old in held:
+            raise PutError(
+                f"WAN link {name!r}: renamed_from {old!r}, but {name!r} is already"
+                " a link; drop renamed_from or remove one of them"
+            )
         found[at] = _Wanted(name, link)
     return found
 
