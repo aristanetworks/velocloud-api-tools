@@ -23,7 +23,8 @@ from pyvelo.config.load import Documents, folder_of
 from pyvelo.config.model import Profile, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT, NAME, RENAMED_FROM
 from pyvelo.config.model.policy import BusinessPolicyRule
-from pyvelo.config.model.profile import FirewallRule, Vlan
+from pyvelo.config.model.profile import FirewallRule
+from pyvelo.config.model.vlan import Vlan
 from pyvelo.config.run_report import RunReport, render_report
 from pyvelo.config.selection import Named, SelectionRefused
 from pyvelo.config.yaml_write import WriteRefused

@@ -11,14 +11,8 @@ from typing import Final
 from pyvelo.config.flatten import render_path
 from pyvelo.config.load import Documents
 from pyvelo.config.model import Edge, Profile, Resource, ResourceKey
-from pyvelo.config.model.profile import (
-    Access,
-    Interface,
-    PerEdge,
-    Routed,
-    Trunk,
-    prefix_length,
-)
+from pyvelo.config.model.profile import Access, Interface, Routed, Trunk
+from pyvelo.config.model.vlan import PerEdge, prefix_length
 from pyvelo.config.problems import Problem
 
 SUPPORTED_VLAN_PREFIXES: Final = range(16, 31)

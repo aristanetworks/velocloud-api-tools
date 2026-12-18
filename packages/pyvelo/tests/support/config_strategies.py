@@ -28,22 +28,19 @@ from pyvelo.config.model.profile import (
     Access,
     BusinessPolicyRule,
     CloudSecurity,
-    DhcpServer,
     Disabled,
     FirewallMatch,
     FirewallRule,
     GroupRef,
     ModelSettings,
-    PerEdge,
     PolicyAction,
     PolicyMatch,
     Routed,
     Segment,
-    Shared,
     Trunk,
-    Vlan,
     Vpn,
 )
+from pyvelo.config.model.vlan import DhcpServer, PerEdge, Shared, Vlan
 from pyvelo.config.supported import SUPPORTED_VLAN_PREFIXES
 from pyvelo.wire.families import SUPPORTED_FAMILIES
 

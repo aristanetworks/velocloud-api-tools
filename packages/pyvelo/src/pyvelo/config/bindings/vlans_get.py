@@ -1,7 +1,5 @@
 """Reads of a profile's VLANs from its device settings' LAN networks."""
 
-from dataclasses import dataclass
-from datetime import timedelta
 from ipaddress import IPv4Address, IPv4Network
 from typing import Final, TypedDict
 
@@ -16,13 +14,13 @@ from pyvelo.config.bindings.helpers import (
     segment_ids,
     typed,
 )
+from pyvelo.config.bindings.vlan_dhcp_get import DhcpWire, dhcp_server, pool_problem
 from pyvelo.config.flatten import render_value
 from pyvelo.config.identity import ConfiguredWire
-from pyvelo.config.model.profile import DhcpServer, PerEdge, Shared, Vlan, prefix_length
+from pyvelo.config.model.vlan import PerEdge, Shared, Vlan, prefix_length
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.core.json import Json, whole
 
-IPV4_BITS: Final = 32
 TYPICAL: Final[dict[str, Json]] = {
     "cost": 10,
     "disableV4": False,
@@ -49,55 +47,8 @@ IF_PRESENT: Final[dict[str, Json]] = {
     "interfaceAddress": None,
     "tagLogicalId": None,
 }
-TYPICAL_DHCP: Final[dict[str, Json]] = {"enabled": True, "options": []}
-TYPICAL_RELAY: Final[dict[str, Json]] = {
-    "enabled": False,
-    "servers": [],
-    "sourceFromSecondaryIp": False,
-}
 TYPICAL_PER_EDGE: Final[dict[str, Json]] = {"advertise": True}
 TYPICAL_SHARED: Final[dict[str, Json]] = {"advertise": False}
-
-
-@dataclass(frozen=True)
-class DhcpPool:
-    """The DHCP pool of a VLAN: its netmask, first host, size and reserved count."""
-
-    netmask: str
-    base: int
-    count: int
-    static_reserved: int
-
-
-def dhcp_pool(prefix_length: int) -> DhcpPool:
-    """The DHCP pool every VLAN of *prefix_length* takes."""
-    if not 0 < prefix_length < IPV4_BITS - 1:
-        raise ValueError(f"a /{prefix_length} has no DHCP host range")
-    hosts = 2 ** (IPV4_BITS - prefix_length) - 2
-    base = 1 + min(12, hosts // 2)
-    netmask = str(IPv4Network((0, prefix_length)).netmask)
-    return DhcpPool(netmask, base, hosts - base + 1, 10)
-
-
-def _pool(label: str, row: dict[str, Json], length: int) -> Unrepresentable | None:
-    try:
-        pool = dhcp_pool(length)
-    except ValueError as error:
-        return Unrepresentable(f"{label}: {error}")
-    base, count = row.get("baseDhcpAddr"), row.get("numDhcpAddr")
-    if (base, count) != (pool.base, pool.count):
-        return Unrepresentable(
-            f"{label}: the DHCP pool is base {base}, {count} addresses,"
-            f" not the {pool.base}, {pool.count} a /{length} takes"
-        )
-    return expect(label, row, {"staticReserved": pool.static_reserved})
-
-
-class _Dhcp(TypedDict):
-    enabled: bool
-    leaseTimeSeconds: Json
-    options: list[Json]
-    dhcpRelay: dict[str, Json]
 
 
 class _Network(TypedDict):
@@ -108,7 +59,7 @@ class _Network(TypedDict):
     cidrIp: str | None
     cidrPrefix: int | str | None
     netmask: str | None
-    dhcp: _Dhcp
+    dhcp: DhcpWire
 
 
 def networks(wire: ConfiguredWire) -> list[dict[str, Json]]:
@@ -181,19 +132,7 @@ def _fitted(label: str, raw: dict[str, Json], row: _Network) -> Read[PerEdge | S
     addressing = _addressing(label, row)
     if isinstance(addressing, Unrepresentable):
         return addressing
-    return _pool(label, raw, prefix_length(addressing)) or addressing
-
-
-def _dhcp(label: str, row: _Network) -> Read[DhcpServer]:
-    dhcp = row["dhcp"]
-    if problem := expect(f"{label} dhcp", dhcp, TYPICAL_DHCP):
-        return problem
-    if problem := expect(f"{label} dhcp.dhcpRelay", dhcp["dhcpRelay"], TYPICAL_RELAY):
-        return problem
-    lease = dhcp["leaseTimeSeconds"]
-    if not isinstance(lease, int) or isinstance(lease, bool) or lease <= 0:
-        return Unrepresentable(f"{label}: dhcp.leaseTimeSeconds is {lease!r}")
-    return built(label, lambda: DhcpServer(lease=timedelta(seconds=lease)))
+    return pool_problem(label, raw, prefix_length(addressing)) or addressing
 
 
 def read_vlan(raw: dict[str, Json], segments: dict[int, str]) -> Read[tuple[str, Vlan]]:
@@ -213,7 +152,7 @@ def read_vlan(raw: dict[str, Json], segments: dict[int, str]) -> Read[tuple[str,
     addressing = _fitted(label, raw, row)
     if isinstance(addressing, Unrepresentable):
         return addressing
-    dhcp = _dhcp(label, row)
+    dhcp = dhcp_server(label, row["dhcp"])
     if isinstance(dhcp, Unrepresentable):
         return dhcp
     vlan = built(

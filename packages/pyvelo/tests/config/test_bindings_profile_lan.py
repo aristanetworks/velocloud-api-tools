@@ -5,22 +5,13 @@ from typing import Any, Final
 
 import pytest
 from lab_stages import WRITE_CHECKS, Change, edited, profile_at
-from pyvelo.config.bindings import interface_rows, vlans_get
+from pyvelo.config.bindings import interface_rows, vlan_dhcp_get, vlans_get
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
 from pyvelo.config.bindings.interfaces_get import INTERFACES
 from pyvelo.config.bindings.vlans_get import VLANS
 from pyvelo.config.model.common import lan_ports
-from pyvelo.config.model.profile import (
-    Access,
-    DhcpServer,
-    Interface,
-    ModelSettings,
-    PerEdge,
-    Routed,
-    Shared,
-    Trunk,
-    Vlan,
-)
+from pyvelo.config.model.profile import Access, Interface, ModelSettings, Routed, Trunk
+from pyvelo.config.model.vlan import DhcpServer, PerEdge, Shared, Vlan
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.core.json import Json
 from pyvelo.wire.families import FAMILIES
@@ -184,7 +175,7 @@ def test_a_vlan_row_of_another_shape_is_unrepresentable(
 def test_vlan_tables_are_the_stage_10_rows() -> None:
     found = rows_of("10-vlans", "ut1-spoke", "lan", "networks")
     assert_tables_from(found, vlans_get.TYPICAL, vlans_get.IF_PRESENT)
-    assert_tables_from([r["dhcp"] for r in found], vlans_get.TYPICAL_DHCP)
+    assert_tables_from([r["dhcp"] for r in found], vlan_dhcp_get.TYPICAL_DHCP)
     per_edge = [r for r in found if r["name"] in ("corp", "guest")]
     assert_tables_from(per_edge, vlans_get.TYPICAL_PER_EDGE)
     assert_tables_from([row(found, "voice")], vlans_get.TYPICAL_SHARED)

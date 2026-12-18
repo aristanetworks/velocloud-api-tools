@@ -8,8 +8,8 @@ from pyvelo.config.load import Documents
 from pyvelo.config.model import Edge, Profile, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.edge import Neighbor
-from pyvelo.config.model.profile import DhcpServer
 from pyvelo.config.model.target import Retire
+from pyvelo.config.model.vlan import DhcpServer
 from schedule_helpers import HUB_AND_SPOKES, SPOKE, load, observed
 
 DOCS: Final = load(HUB_AND_SPOKES)

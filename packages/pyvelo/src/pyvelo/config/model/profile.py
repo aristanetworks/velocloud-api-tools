@@ -1,8 +1,6 @@
 """A configuration profile: segments, VLANs, per-model interfaces and rules."""
 
 from collections import Counter
-from datetime import timedelta
-from ipaddress import IPv4Interface
 from typing import Annotated, Final, Literal, Self, cast
 
 from pydantic import Field, model_validator
@@ -11,7 +9,6 @@ from pyvelo.config.flatten import FieldPath
 from pyvelo.config.model.common import (
     GLOBAL_SEGMENT,
     Destination,
-    Duration,
     Family,
     FieldProblem,
     GroupRef,
@@ -21,7 +18,6 @@ from pyvelo.config.model.common import (
     SegmentName,
     SortedSet,
     UserModel,
-    VlanId,
     lan_ports,
     names_of,
     port_problems,
@@ -39,6 +35,7 @@ from pyvelo.config.model.policy import (
     policy_problems,
     steering_port_problems,
 )
+from pyvelo.config.model.vlan import Vlan
 from pyvelo.config.ownership import Ordered, OwnedWhenStated, Ref
 from pyvelo.wire.families import PortMode
 
@@ -48,24 +45,20 @@ __all__ = [
     "CloudSecurity",
     "DefaultRuleAction",
     "Destination",
-    "DhcpServer",
     "Disabled",
     "FirewallMatch",
     "FirewallRule",
     "GroupRef",
     "Interface",
     "ModelSettings",
-    "PerEdge",
     "PolicyAction",
     "PolicyMatch",
     "PolicyRoutes",
     "Profile",
     "Routed",
     "Segment",
-    "Shared",
     "Steering",
     "Trunk",
-    "Vlan",
     "Vpn",
 ]
 
@@ -88,55 +81,6 @@ class CloudSecurity(UserModel):
     """The cloud security service to use, by name."""
     deployment: Literal["automated"]
     """How tunnels to the service are set up; only automated."""
-
-
-class PerEdge(UserModel):
-    """Each Edge sets its own address on the VLAN."""
-
-    mode: Literal["per_edge"]
-    """Each Edge gives the VLAN its own address."""
-    prefix_length: Annotated[int, Field(ge=1, le=32)] = 24
-    """The prefix length of every Edge's address on the VLAN."""
-
-
-class Shared(UserModel):
-    """All Edges share one address on the VLAN."""
-
-    mode: Literal["shared"]
-    """Every Edge uses the same address."""
-    address: IPv4Interface
-    """The Edge's address and prefix length on the VLAN, such as 172.16.30.1/24."""
-
-
-def prefix_length(addressing: PerEdge | Shared) -> int:
-    """The prefix length of a VLAN's addressing."""
-    if isinstance(addressing, PerEdge):
-        return addressing.prefix_length
-    return addressing.address.network.prefixlen
-
-
-class DhcpServer(UserModel):
-    """The Edge serves DHCP on the VLAN."""
-
-    mode: Literal["server"] = "server"
-    """Always server."""
-    lease: Duration = Field(
-        default=timedelta(hours=24), json_schema_extra={"default": "24h"}
-    )
-    """How long a lease lasts, such as 24h, 90m or 3600 (seconds)."""
-
-
-class Vlan(UserModel):
-    """A VLAN on the profile's Edges."""
-
-    vlan_id: VlanId
-    """The 802.1Q VLAN ID, 1 to 4094; unique within the profile."""
-    segment: SegmentName = GLOBAL_SEGMENT
-    """The segment the VLAN belongs to, by name."""
-    addressing: Annotated[PerEdge | Shared, Field(discriminator="mode")]
-    """Where the Edge's address comes from: per_edge or shared."""
-    dhcp: DhcpServer = DhcpServer()
-    """DHCP on the VLAN."""
 
 
 class Access(UserModel):
