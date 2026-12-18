@@ -37,7 +37,7 @@ from pyvelo.config.schedule_io import render_schedule
 from pyvelo.config.state import Completion, ModuleKey
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.steps import Write, render_step
-from pyvelo.wire.fills import FILLED_MODULES, FilledModule, missing
+from pyvelo.wire.fills import FILLED_MODULES, FilledModule, completed, missing
 from schedule_documents import DOCS, with_guest_lease, with_profile
 from schedule_helpers import HUB, SPOKE
 from segment_helpers import unreadable_default_rule
@@ -68,6 +68,17 @@ def module_row(fake: FakeVco, profile: str, which: str = "deviceSettings") -> Ro
 
 def edit_module(fake: FakeVco, profile: str, edit: Callable[[Row], None]) -> None:
     fake.store.other_writer(module_row(fake, profile)["id"], edit)
+
+
+def fill_settings(row: Row) -> None:
+    row["data"] = completed("deviceSettings", row["data"], fill())
+
+
+def complying_stage() -> FakeVco:
+    fake = FakeVco(SPOKE_EDGES_STAGE)
+    for profile in (HUB.name, SPOKE.name):
+        edit_module(fake, profile, fill_settings)
+    return fake
 
 
 def global_segment(row: Row) -> Row:
@@ -130,7 +141,7 @@ async def test_a_new_profiles_cloud_security_is_turned_on_over_the_filled_block(
 
 
 async def without_snmp(tmp_path: Path) -> tuple[FakeVco, FolderStore]:
-    fake = FakeVco(SPOKE_EDGES_STAGE)
+    fake = complying_stage()
     edit_module(fake, SPOKE.name, lambda row: row["data"].pop("snmp"))
     edit_module(fake, SPOKE.name, lambda row: row["data"].pop("ha"))
     store = FolderStore(tmp_path, DOCS.target.name)
@@ -165,15 +176,60 @@ async def test_a_completion_the_table_cannot_decide_is_reported_unsent(
     assert writes(fake) == []
 
 
+def recorded_on(day: date) -> Completion:
+    return Completion(RELEASE, day, fill().captured)
+
+
 async def test_a_module_recorded_complete_is_not_filled_again(tmp_path: Path) -> None:
     fake, store = await without_snmp(tmp_path)
-    store.set_completed(SPOKE_SETTINGS, Completion(RELEASE, date(2026, 12, 1)))
+    store.set_completed(SPOKE_SETTINGS, recorded_on(date(2026, 12, 1)))
     report = await run(fake, LEASE_8, tmp_path)
     assert report.ok
     assert UPDATE in writes(fake)
     assert completes_lines(report) == []
     assert lacking(fake, SPOKE.name, "deviceSettings") == (("ha",), ("snmp",))
     assert completed_in(tmp_path) == {SPOKE_SETTINGS}
+
+
+@pytest.mark.parametrize("older", [None, date(2026, 12, 16)])
+async def test_a_record_of_an_older_fill_is_filled_in_an_ordinary_write(
+    tmp_path: Path, older: date | None
+) -> None:
+    fake, store = await without_snmp(tmp_path)
+    store.set_completed(SPOKE_SETTINGS, Completion(RELEASE, date(2026, 12, 1), older))
+    report = await run(fake, LEASE_8, tmp_path)
+    assert report.ok
+    assert completes_lines(report) == [
+        "write Profile ut1-spoke deviceSettings (completes: added ha, snmp)"
+    ]
+    assert lacking(fake, SPOKE.name, "deviceSettings") == ()
+    stored = FolderStore(tmp_path, DOCS.target.name).load().completed
+    assert stored[SPOKE_SETTINGS].fill == fill().captured
+
+
+def without_trusted(row: Row) -> None:
+    del row["data"]["models"]["edge6X0"]["routedInterfaces"][0]["trusted"]
+
+
+async def test_a_routed_row_of_a_module_recorded_complete_is_listed_not_filled(
+    tmp_path: Path,
+) -> None:
+    fake = complying_stage()
+    edit_module(fake, SPOKE.name, without_trusted)
+    store = FolderStore(tmp_path, DOCS.target.name)
+    await record_all(fake, U1, store)
+    store.set_completed(SPOKE_SETTINGS, recorded_on(date(2026, 12, 18)))
+    report = await run(fake, LEASE_8, tmp_path)
+    assert report.ok
+    assert UPDATE in writes(fake)
+    assert completes_lines(report) == []
+    assert lacking(fake, SPOKE.name, "deviceSettings") == (
+        ("models", "edge6X0", "routedInterfaces[0]", "trusted"),
+    )
+    assert (
+        "Profile ut1-spoke deviceSettings lacks blocks a UI save adds:"
+        " models.edge6X0.routedInterfaces[0].trusted\n"
+    ) in rendered(report)
 
 
 async def test_a_complete_module_with_no_record_is_written_as_is_and_recorded(
@@ -200,7 +256,7 @@ async def test_a_filled_write_sends_backhaul_edges_a_segment_lacks(
     hub_settings = ModuleKey(HUB, "deviceSettings")
     found: dict[bool, Row] = {}
     for filled in (True, False):
-        fake = FakeVco(SPOKE_EDGES_STAGE)
+        fake = complying_stage()
         edit_module(fake, HUB.name, drop_backhaul_edges)
         store = FolderStore(tmp_path / str(filled), DOCS.target.name)
         await record_all(fake, U1, store)
@@ -278,7 +334,7 @@ async def test_a_completing_run_writes_each_lacking_module_and_records_every_mod
 ) -> None:
     fake, store = await without_snmp(tmp_path)
     if recorded:
-        store.set_completed(SPOKE_SETTINGS, Completion(RELEASE, date(2026, 12, 1)))
+        store.set_completed(SPOKE_SETTINGS, recorded_on(date(2026, 12, 1)))
     report = await run(fake, U1, tmp_path, complete=True)
     assert report.ok
     assert rendered(report) == (
@@ -312,7 +368,7 @@ async def test_after_a_completing_run_the_next_plans_nothing_and_lists_nothing(
 async def test_a_completing_run_over_complying_modules_records_them_unsent(
     tmp_path: Path,
 ) -> None:
-    fake = FakeVco(SPOKE_EDGES_STAGE)
+    fake = complying_stage()
     edit_module(fake, HUB.name, lambda row: row["data"].setdefault("snmp", {}))
     hub_qos = module_row(fake, HUB.name, "QOS")
     fake.store.other_writer(hub_qos["id"], lambda row: row["data"].update(qoe={}))
@@ -331,7 +387,7 @@ async def test_a_completing_run_over_complying_modules_records_them_unsent(
 async def test_a_completing_run_lists_a_held_module_and_completes_the_rest(
     tmp_path: Path,
 ) -> None:
-    fake = FakeVco(SPOKE_EDGES_STAGE)
+    fake = complying_stage()
     edit_module(fake, SPOKE.name, lambda row: row["data"].pop("snmp"))
     for profile in (HUB.name, SPOKE.name):
         fake.store.other_writer(
@@ -360,7 +416,7 @@ async def test_a_completing_run_lists_a_held_module_and_completes_the_rest(
 async def test_a_profile_is_stuck_behind_a_held_module_while_another_is_written(
     tmp_path: Path,
 ) -> None:
-    fake = FakeVco(SPOKE_EDGES_STAGE)
+    fake = complying_stage()
     fake.store.other_writer(
         module_row(fake, SPOKE.name, "QOS")["id"],
         lambda row: unreadable_default_rule(row["data"]["segments"][0]),
@@ -384,7 +440,7 @@ async def test_a_profile_is_stuck_behind_a_held_module_while_another_is_written(
 async def test_a_completing_run_still_reports_a_profile_stuck_behind_a_held_module(
     tmp_path: Path,
 ) -> None:
-    fake = FakeVco(SPOKE_EDGES_STAGE)
+    fake = complying_stage()
     edit_module(fake, SPOKE.name, lambda row: row["data"].pop("snmp"))
     fake.store.other_writer(
         module_row(fake, SPOKE.name, "QOS")["id"],

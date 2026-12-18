@@ -67,7 +67,7 @@ def test_a_completing_run_writes_no_profile_outside_the_files() -> None:
     decided = completing(U1.without((HUB,)), {})
     assert decided[HUB_QOS].fill is FillAction.NONE
     assert not decided[HUB_QOS].listed
-    assert no_op_writes((), decided) == ()
+    assert HUB not in {step.resource for step in no_op_writes((), decided)}
 
 
 def test_a_held_module_is_marked_and_the_count_says_what_a_completing_run_adds() -> (

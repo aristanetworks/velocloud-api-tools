@@ -2,7 +2,8 @@
 
 The table covers a profile module that the release's fill covers; anything else
 gets `NOTHING`. complies = the read module holds every key of the fill (only
-the fill's keys, never deeper); recorded = the state records the module complete.
+the fill's keys, never deeper); recorded = the state records the module complete
+with this fill (a record of an older fill, or of no fill named, does not count).
 """
 
 from collections.abc import Mapping

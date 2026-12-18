@@ -15,7 +15,7 @@ from pyvelo.config.model import ResourceKey
 from pyvelo.config.plan import resource_order
 from pyvelo.config.read import Holds
 from pyvelo.config.snapshot import Snapshot
-from pyvelo.config.state import EMPTY, ModuleKey, State
+from pyvelo.config.state import EMPTY, Completion, ModuleKey, State
 from pyvelo.config.steps import Step, Write, holding
 from pyvelo.wire.fills import (
     FILLED_MODULES,
@@ -56,6 +56,11 @@ def _write_kind(
     if not any(w.source == module for w in writes):
         return WriteKind.NONE
     return WriteKind.ORDINARY if read else WriteKind.CREATION
+
+
+def _of_fill(completion: Completion | None, fill: Fill) -> bool:
+    """*completion* records *fill*; one of an older fill, or none named, does not."""
+    return completion is not None and completion.fill == fill.captured
 
 
 def _hold_reason(holds: Holds, key: ModuleKey) -> str | None:
@@ -99,7 +104,7 @@ def decisions(  # noqa: PLR0913 (the table's inputs, each from its own part of t
             inputs = Inputs(
                 in_files=in_files,
                 write=_write_kind(module, written, read=read),
-                recorded=read and at in state.completed,
+                recorded=read and _of_fill(state.completed.get(at), fill),
                 complies=in_files and read and module not in lacking.get(key, {}),
                 completing=completing and _hold_reason(holds, at) is None,
             )

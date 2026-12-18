@@ -411,7 +411,10 @@ async def test_a_verified_completing_write_records_one_line(tmp_path: Path) -> N
     done = await execute(steps, context, store)
     assert (done.sent, done.stop) == (1, None)
     assert context.snapshot.release is not None
-    completion = Completion(context.snapshot.release, context.today)
+    assert context.fill is not None
+    completion = Completion(
+        context.snapshot.release, context.today, context.fill.captured
+    )
     assert store.load().completed == {SETTINGS: completion}
     assert writes(fake)
 

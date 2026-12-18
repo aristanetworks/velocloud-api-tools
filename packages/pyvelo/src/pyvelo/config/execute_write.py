@@ -66,16 +66,19 @@ def _completed[W: ConfiguredWire](
 
 
 def build_write(step: Write, fetched: Snapshot, context: Context) -> ModuleWrite:
-    """*step*'s update over the *fetched* wire, filled first when it completes."""
+    """*step*'s update over the *fetched* wire, filled after the put when it completes.
+
+    The fill goes after the put because bindings rebuild rows from templates
+    that lack the fill's keys (a profile's routed port rows).
+    """
     key, source = step.resource, module_of(step.source)
     read = _wire(fetched, key)
-    wire = _completed(read, key, source, context)
     ctx = Desired.of(fetched, context.version())
     value: Profile | Edge | None = None
     if step.creation:
-        if not isinstance(wire, ProfileWire):
+        if not isinstance(read, ProfileWire):
             raise PutError(f"{key.label} has no creation writes")
-        after = put_creation(wire, source, ctx)
+        after = _completed(put_creation(read, source, ctx), key, source, context)
         reading = read_profile(after, ctx.names)
         fields = binding_fields(reading.value, source)
         leaves = observed_flat(reading).leaves
@@ -89,7 +92,7 @@ def build_write(step: Write, fetched: Snapshot, context: Context) -> ModuleWrite
         if not isinstance(built, Profile | Edge):
             raise PutError(f"{key.label} has no module writes")
         value = built
-        after = put_source(wire, source, value, ctx)
+        after = _completed(put_source(read, source, value, ctx), key, source, context)
         fields = binding_fields(value, source)
         leaves = flatten(value).leaves
     module_id, before_data, before_refs = module_payload(read, source)

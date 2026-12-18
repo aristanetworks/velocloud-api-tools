@@ -329,6 +329,21 @@ def test_completed_modules_are_one_sorted_line_each(tmp_path: Path) -> None:
     }
 
 
+def test_a_completion_names_its_fill_and_an_older_line_loads_without_one(
+    tmp_path: Path,
+) -> None:
+    store = FolderStore(tmp_path, "lab")
+    store.set_completed(ModuleKey(SPOKE, "QOS"), ON._replace(fill=date(2026, 12, 18)))
+    text = (tmp_path / "lab/completed.yaml").read_text()
+    assert text == "Profile ut1-spoke QOS: 7.0.1.2 2026-12-16 fill 2026-12-18\n"
+    older = "Profile ut1-spoke deviceSettings: 7.0.1.2 2026-12-16\n"
+    (tmp_path / "lab/completed.yaml").write_text(text + older)
+    assert FolderStore(tmp_path, "lab").load().completed == {
+        ModuleKey(SPOKE, "QOS"): Completion("7.0.1.2", ON.on, date(2026, 12, 18)),
+        ModuleKey(SPOKE, "deviceSettings"): ON,
+    }
+
+
 def test_an_odd_release_round_trips(tmp_path: Path) -> None:
     odd = Completion("7.0: x #1", ON.on)
     FolderStore(tmp_path, "lab").set_completed(ModuleKey(SPOKE, "QOS"), odd)

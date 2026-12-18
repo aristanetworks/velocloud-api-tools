@@ -207,25 +207,36 @@ def test_schema_rejects_unknown_kind(capsys: pytest.CaptureFixture[str]) -> None
     capsys.readouterr()
 
 
-HUB_QOS_LACKS: Final = (
-    "Profile ut1-hub QOS lacks blocks a UI save adds: qoe\n"
-    "1 profile module lacks blocks a UI save adds; a completing run adds them\n"
+STAGE_18_LACKS: Final = (
+    "Profile ut1-hub deviceSettings lacks blocks a UI save adds",
+    "Profile ut1-hub QOS lacks blocks a UI save adds",
+    "Profile ut1-spoke deviceSettings lacks blocks a UI save adds",
+    "3 profile modules lack blocks a UI save adds; a completing run adds them",
 )
 
 
 @pytest.mark.parametrize(
     ("stage", "status", "compliance"),
-    [("01-address-group", 0, ""), ("18-spoke2-guest-override", 4, HUB_QOS_LACKS)],
+    [("01-address-group", 0, ()), ("18-spoke2-guest-override", 4, STAGE_18_LACKS)],
 )
 def test_observe_command_prints_observations_and_compliance(
-    stage: str, status: int, compliance: str, capsys: pytest.CaptureFixture[str]
+    stage: str,
+    status: int,
+    compliance: tuple[str, ...],
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     observations = read_snapshot(snapshot(stage))
     assert any(o.held for o in observations.values()) is (status == 4)
     assert (
         main(["observe", str(HUB_AND_SPOKES)], client=LabVco(stage).client()) == status
     )
-    assert capsys.readouterr().out == render_observations(observations) + compliance
+    out = capsys.readouterr().out
+    rendered = render_observations(observations)
+    assert out.startswith(rendered)
+    listed = out.removeprefix(rendered).splitlines()
+    assert tuple(line.split(": ")[0] for line in listed) == compliance
+    settings = [line for line in listed if " deviceSettings " in line]
+    assert all("models.edge6X0.routedInterfaces[" in line for line in settings)
 
 
 def test_observe_command_refuses_another_enterprise(

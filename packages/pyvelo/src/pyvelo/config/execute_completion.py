@@ -9,10 +9,10 @@ from pyvelo.wire.fills import is_filled_module
 
 
 def _record_completion(key: ModuleKey, context: Context, store: StateStore) -> None:
-    release = context.snapshot.release
-    if context.decisions[key].record is Record.NONE or release is None:
+    release, fill = context.snapshot.release, context.fill
+    if context.decisions[key].record is Record.NONE or release is None or fill is None:
         return
-    store.set_completed(key, Completion(release, context.today))
+    store.set_completed(key, Completion(release, context.today, fill.captured))
 
 
 def record_written_completions(
