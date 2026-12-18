@@ -1,6 +1,7 @@
 """Names for the IDs frames carry, from pyvelo's resolvers.
 
-Name lookups, each loaded once per reader until its ``refresh_names``:
+Name lookups, each loaded once per reader, and again after
+``FrameReader.refresh_names``:
 
 - edges_links: the enterprise's edges and links.
 - apps: the application catalog.

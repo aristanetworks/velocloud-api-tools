@@ -29,14 +29,11 @@ from pyvelo.frames.id_columns import EDGE_ID, ENTERPRISE_ID
 from pyvelo.frames.meta import Source
 from pyvelo.frames.reader import READS, FrameReader
 
+from ._frame_reader import PUBLIC_READS
+
 UNDECLARED = {
     "collect_configurations": "its frame has no metadata; it stays undeclared",
 }
-PUBLIC_READS = sorted(
-    name
-    for name, _ in inspect.getmembers(FrameReader, inspect.iscoroutinefunction)
-    if not name.startswith("_")
-)
 DECLARED_READS = [name for name in PUBLIC_READS if name not in UNDECLARED]
 
 

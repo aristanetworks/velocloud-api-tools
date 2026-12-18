@@ -1,4 +1,3 @@
-import inspect
 import re
 import uuid
 from collections.abc import Callable
@@ -26,6 +25,7 @@ from pyvelo.frames import FrameReader
 from pyvelo.frames.enums import EnterpriseFirewallType, FirewallType, FlowGroupBy
 from pyvelo.testing import MockVcoClientFactory, make_transport
 
+from ._frame_reader import PUBLIC_READS
 from ._type_support import parse_json_object
 
 _INTERVAL = ApiInterval(start=datetime(2026, 1, 1, tzinfo=UTC))
@@ -236,11 +236,7 @@ async def test_every_method_the_reader_uses_is_a_read() -> None:
     sent: list[str] = []
     reader = FrameReader(_read_only_client(sent, []), enterprise_id=1)
     calls = _reader_calls()
-    public = [
-        name
-        for name, member in inspect.getmembers(FrameReader)
-        if not name.startswith("_") and inspect.iscoroutinefunction(member)
-    ]
+    public = PUBLIC_READS
     refused: list[VcoReadOnlyError] = []
     silent: list[str] = []
 
