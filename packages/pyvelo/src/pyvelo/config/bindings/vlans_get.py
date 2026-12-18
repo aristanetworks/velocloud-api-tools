@@ -20,6 +20,7 @@ from pyvelo.config.identity import ConfiguredWire
 from pyvelo.config.model.vlan import PerEdge, Shared, Vlan, prefix_length
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.core.json import Json, whole
+from pyvelo.wire.routed_rows import MULTICAST_OFF
 
 TYPICAL: Final[dict[str, Json]] = {
     "cost": 10,
@@ -27,15 +28,7 @@ TYPICAL: Final[dict[str, Json]] = {
     "disableV6": True,
     "vnfInsertion": None,
     "radiusAuthentication": {"aclCheck": False, "enabled": False, "macBypass": []},
-    "multicast": {
-        "igmp": {"enabled": False, "type": "IGMP_V2"},
-        "igmpHostQueryIntervalSeconds": None,
-        "igmpMaxQueryResponse": None,
-        "pim": {"enabled": False, "type": "PIM_SM"},
-        "pimHelloTimerSeconds": None,
-        "pimKeepAliveTimerSeconds": None,
-        "pimPruneIntervalSeconds": None,
-    },
+    "multicast": MULTICAST_OFF,
 }
 IF_PRESENT: Final[dict[str, Json]] = {
     "disabled": False,

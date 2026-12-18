@@ -26,9 +26,7 @@ from pyvelo.wire.fills import (
     parse_fill,
 )
 
-ALLOWED_STRINGS: Final = frozenset(
-    {"", "deviceSettings:css:provider", "3", "IGMP_V2", "PIM_SM"}
-)
+ALLOWED_STRINGS: Final = frozenset({"", "deviceSettings:css:provider", "3"})
 MULTICAST_OFF: Final[Json] = {
     "igmp": {"enabled": False, "type": "IGMP_V2"},
     "pim": {"enabled": False, "type": "PIM_SM"},
@@ -166,7 +164,11 @@ def test_a_release_with_no_fill_gets_none(release: str) -> None:
 @pytest.mark.parametrize("entry", FILL_FILES, ids=lambda entry: entry.name)
 def test_a_fill_holds_no_name_id_or_host(entry: Traversable) -> None:
     raw = json.loads(entry.read_text())
-    modules = [*raw["modules"].values(), *raw.get("edge_modules", {}).values()]
+    modules = [
+        *raw["modules"].values(),
+        raw.get("routed_rows", {}),
+        *raw.get("edge_modules", {}).values(),
+    ]
     levels = [blocks for module in modules for blocks in module.values()]
     found = {text for blocks in levels for text in strings(blocks)} - ALLOWED_STRINGS
     assert [k for k in found if not WIRE_KEY.fullmatch(k) or HEX_RUN.search(k)] == []
@@ -348,7 +350,7 @@ def test_an_edge_vlan_row_without_dhcp_gets_none() -> None:
         ("USER_DEFINED", {}),
     ],
 )
-def test_a_routed_row_gets_the_common_keys_and_those_of_its_role(
+def test_a_routed_row_gets_the_common_keys_and_any_role_keys_the_fill_has(
     overlay: str, role_keys: dict[str, Json]
 ) -> None:
     done = complete_edge(edge_settings([], [routed_row("GE3", overlay)]))
@@ -462,6 +464,38 @@ def fill_file(**edge: Json) -> dict[str, Json]:
     }
 
 
+def test_the_routed_blocks_apply_to_profile_and_edge_alike() -> None:
+    held = fill_file(vlan={"override": False})
+    held["routed_rows"] = {"routed.l2": {"losDetection": False}}
+    parsed = parse_fill("7.0.1.json", held)
+    edge = parsed.edge_modules["deviceSettings"].levels
+    assert parsed.modules["deviceSettings"] == {"routed.l2": {"losDetection": False}}
+    assert edge == {"vlan": {"override": False}, "routed.l2": {"losDetection": False}}
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "refusal"),
+    [
+        ("modules", {"deviceSettings": {"vlan": {}}}, "vlan is no profile level"),
+        ("routed_rows", {"vlan.dhcp": {}}, r"\[.vlan.dhcp.\] are one-sided"),
+        ("routed_rows", {"segment": {}}, "segment is no edge level"),
+        (
+            "modules",
+            {"deviceSettings": {"routed.l2": {}}},
+            r"restates routed_rows \['routed.l2'\]",
+        ),
+    ],
+)
+def test_the_loader_refuses_a_level_on_a_side_it_does_not_fill(
+    field: str, value: Json, refusal: str
+) -> None:
+    held = fill_file() | {field: value}
+    if field == "modules":
+        held["routed_rows"] = {"routed.l2": {}}
+    with pytest.raises(ValueError, match=refusal):
+        parse_fill("7.0.1.json", held)
+
+
 @pytest.mark.parametrize(
     ("edge", "refusal"),
     [
@@ -471,7 +505,7 @@ def fill_file(**edge: Json) -> dict[str, Json]:
         ({"routed": {"lacp": {}}}, "LAG-only"),
         ({"routed": {"slaveInterfaces": []}}, "LAG-only"),
         ({"routed": {"rpf": "SPECIFIC"}}, "routed row tables declare"),
-        ({"from_profile_row": "ospf"}, "is not names"),
+        ({"from_profile_row": "ospf"}, "from_profile_row is not a list of names"),
     ],
 )
 def test_the_loader_refuses_a_fill_it_cannot_apply(
