@@ -67,6 +67,8 @@ def written_case(stage: Stage, key: ResourceKey, source: Any) -> tuple[Any, Any]
     if () in read.held or any((key, f) in held for f in FIELDS[key.kind][source]):
         pytest.skip(f"{key.label}: {source} holds")
     wire: Any = wire_of(stage[1], key, stage[0])
+    if source not in wire.modules:
+        pytest.skip(f"{key.label}: no {source} module read")
     ctx = desired_at(stage[1], stage[0])
     value: Any = read.value
     return wire, put_source(wire, source, value, ctx)

@@ -23,6 +23,7 @@ type TemplateName = Literal[
     "routed_wan_port_edge6X0",
     "shared_vlan_row",
     "switched_port_edge6X0",
+    "wan_link_row",
 ]
 
 

@@ -120,7 +120,10 @@ def law_case(kind: str, put: AnyPut, stage: Stage, key: ResourceKey) -> Wire:
     assert key.kind == kind
     if skipped(put, stage, key):
         pytest.skip(f"{key.kind} {key.name}: {put.binding.source} holds")
-    return _wire(stage, key)
+    wire = _wire(stage, key)
+    if put.binding.source not in modules_of(wire):
+        pytest.skip(f"{key.kind} {key.name}: no {put.binding.source} module read")
+    return wire
 
 
 def test_every_put_is_kinded() -> None:

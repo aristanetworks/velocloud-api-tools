@@ -1,10 +1,7 @@
-import copy
-import json
 from ipaddress import IPv4Address
 from typing import Any, Final, NamedTuple
 
 import pytest
-from lab_stages import LAB, SPOKE_EDGES_STAGE, edge_at, edited
 from pyvelo.config.bindings.base import Read, Unrepresentable
 from pyvelo.config.bindings.wan_links_get import WAN_LINKS
 from pyvelo.config.model.wan_link import (
@@ -16,8 +13,8 @@ from pyvelo.config.model.wan_link import (
     WanLink,
 )
 from pyvelo.config.read import read_edge
+from wan_link_captures import capture, changed, spoke_with, with_rows
 
-CAPTURES: Final = LAB / "wan_links"
 PLAN_CASES: Final = (
     "no links",
     "discovered rows only",
@@ -47,22 +44,6 @@ SLA: Final = StaticSla(latency_ms=50, jitter_ms=10, loss_pct=1)
 L1: Final = "WAN link 'chk31-link1'"
 
 
-def capture(stage: str) -> Any:
-    return json.loads((CAPTURES / f"{stage}.json").read_text())
-
-
-def changed(stage: str, **keys: Any) -> Any:
-    data = capture(stage)
-    data["links"][0] |= keys
-    return data
-
-
-def with_rows(stage: str, *rows: Any) -> Any:
-    data = capture(stage)
-    data["links"] += rows
-    return data
-
-
 DISCOVERED_GE4: Final = {"discovery": "AUTO_DISCOVERED", "interfaces": ["GE4"]}
 DISCOVERED_GE3: Final = DISCOVERED_GE4 | {"interfaces": ["GE3"]}
 UI_DEFAULTS: Final = {"chk31-link1": WanLink(mode="public", interfaces=("GE3",))}
@@ -90,10 +71,7 @@ CLASSES_L1: Final = WanLink(
 
 
 def read(data: Any) -> Read[dict[str, WanLink] | None]:
-    wire, names = edge_at(SPOKE_EDGES_STAGE, "ut1-spoke-1")
-    if data is not None:
-        wire = edited(wire, lambda modules: modules.update(WAN={"data": data}))
-    return WAN_LINKS.get(wire, names)
+    return WAN_LINKS.get(*spoke_with(data))
 
 
 class Case(NamedTuple):
@@ -335,11 +313,7 @@ def test_links_on_a_shared_port_and_on_two_ports_read_with_their_addresses() -> 
 
 
 def test_a_held_link_holds_only_the_wan_links_of_the_edge() -> None:
-    wire, names = edge_at(SPOKE_EDGES_STAGE, "ut1-spoke-1")
-    data = changed("chk-31-e.01-add-user-link", dscpTag="EF")
-    wire = edited(
-        wire, lambda modules: modules.update(WAN={"data": copy.deepcopy(data)})
-    )
+    wire, names = spoke_with(changed("chk-31-e.01-add-user-link", dscpTag="EF"))
     assert read_edge(wire, names).held == {
         ("wan_links",): f'{L1}: dscpTag is "EF", not ""'
     }

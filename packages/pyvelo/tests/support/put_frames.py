@@ -35,6 +35,7 @@ from put_frames_vpn import (
     segment_blocks,
     unlisted_hub,
 )
+from put_frames_wan import WAN_LINK_KEYS, link_rows, without_links
 from pyvelo.config.bindings.cloud_security_get import PROVIDER_REF
 from pyvelo.config.bindings.helpers import as_list, module_refs
 from pyvelo.config.bindings.rules_put import GROUP_REF
@@ -141,6 +142,7 @@ PUT_FRAMES: Final[dict[tuple[str, str], Frame]] = {
         BGP_KEYS,
         without_in_segments("bgp", "routeMapsVersion"),
     ),
+    ("Edge", "wan_links"): Frame("WAN", link_rows, WAN_LINK_KEYS, without_links),
     ("AddressGroup", "prefixes"): Frame(
         "object", object_rows, frozenset(), without_prefixes
     ),

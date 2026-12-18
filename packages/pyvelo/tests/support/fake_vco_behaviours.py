@@ -36,6 +36,7 @@ GROUP_REF: Final = "objectGroup:addressGroup"
 RULE_MODULES: Final = frozenset({"firewall", QOS})
 RULE_GROUP_KEY: Final = "dAddressGroup"
 PROVISIONED_WAN: Final[Row] = {"data": {}, "metadata": {}, "schemaVersion": "3.0.0"}
+REPORTED: Final = ("isp", "publicIpAddress", "lastActive", "networks")
 
 
 class Fake(Protocol):
@@ -255,6 +256,36 @@ def _on_edge_write(store: ModuleStore, new: Row, old: Row | None) -> None:
         raise _refusal(unaddressed)
 
 
+def _reported(row: Row) -> list[object]:
+    return [row.get(key) or None for key in REPORTED]
+
+
+def _wan_link_problem(row: Row, before: Row | None) -> str | None:
+    if not row.get("internalId") or not row.get("logicalId"):
+        return "a WAN link without an internalId and a logicalId"
+    if row.get("discovery") != "USER_DEFINED" and row != before:
+        return "a write changing a discovered WAN link"
+    if _reported(row) != _reported(before or {}):
+        return "a write setting a WAN link value the Edge reports"
+    numbers = [row.get(k) for k in ("upstreamMbps", "downstreamMbps")]
+    if row.get("bwMeasurement") == "USER_DEFINED" and not all(
+        isinstance(n, str) for n in numbers
+    ):
+        return "manual bandwidth as a number: the VCO refuses it, answer not captured"
+    return None
+
+
+def _on_wan_write(new: Row, old: Row | None) -> None:
+    if old is None or new.get("name") != "WAN":
+        return
+    held = {row.get("internalId"): row for row in rows_at(old["data"], "links")}
+    for row in rows_at(new["data"], "links"):
+        if (
+            problem := _wan_link_problem(row, held.get(row.get("internalId")))
+        ) is not None:
+            raise NotModelled(problem)
+
+
 def _segment_id(entry: Row) -> object:
     return (entry.get("segment") or {}).get("segmentId")
 
@@ -369,4 +400,5 @@ def install(fake: Fake) -> None:
     store.on_store.append(functools.partial(_on_edge_write, store))
     store.on_store.append(functools.partial(_on_backhaul_write, store))
     store.on_store.append(_on_rule_write)
+    store.on_store.append(_on_wan_write)
     fake.after["edge/edgeProvision"] = functools.partial(_on_provision, fake)

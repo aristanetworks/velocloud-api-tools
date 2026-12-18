@@ -80,12 +80,12 @@ _STATED_ONLY_AS: Final[Mapping[str, Json]] = {
     "severelyRateLimited": False,
     "enhancedDBA": False,
 }
-_SLA_FIELDS: Final[Mapping[str, str]] = {
+SLA_FIELDS: Final[Mapping[str, str]] = {
     "latencyMs": "latency_ms",
     "jitterMs": "jitter_ms",
     "lossPct": "loss_pct",
 }
-_BANDWIDTH_FIELDS: Final[Mapping[str, str]] = {
+BANDWIDTH_FIELDS: Final[Mapping[str, str]] = {
     "upstreamMbps": "up_mbps",
     "downstreamMbps": "down_mbps",
 }
@@ -110,7 +110,7 @@ def _from_numbers[M: UserModel](
 
 
 def _sla(label: str, sla: Mapping[str, Json]) -> Read[StaticSla]:
-    return _from_numbers(f"{label} staticSLA", sla, _SLA_FIELDS, StaticSla)
+    return _from_numbers(f"{label} staticSLA", sla, SLA_FIELDS, StaticSla)
 
 
 def _service_class(
@@ -160,7 +160,7 @@ def _bandwidth(
 ) -> Read[ManualBandwidth | MeasuredBandwidth]:
     if (kind := row["bwMeasurement"]) != "USER_DEFINED":
         return MeasuredBandwidth(measured="burst" if kind == "STATIC" else "slow_start")
-    return _from_numbers(label, raw, _BANDWIDTH_FIELDS, ManualBandwidth)
+    return _from_numbers(label, raw, BANDWIDTH_FIELDS, ManualBandwidth)
 
 
 def _link_mode(label: str, row: _Link) -> Read[LinkMode]:
@@ -194,7 +194,8 @@ def _parts(label: str, raw: dict[str, Json], row: _Link) -> Read[dict[str, objec
     return found
 
 
-def _link(raw: dict[str, Json]) -> Read[tuple[str, WanLink]]:
+def read_link(raw: dict[str, Json]) -> Read[tuple[str, WanLink]]:
+    """One user-defined row as its name and link, or why it cannot be read."""
     label = f"WAN link {raw.get('name')!r}"
     row = expect(label, raw, {}, _STATED_ONLY_AS) or typed(label, raw, _Link)
     if isinstance(row, Unrepresentable):
@@ -286,7 +287,7 @@ def _wan_links(wire: EdgeWire, names: Names) -> Read[dict[str, WanLink] | None]:
         return wan
     links = read_keyed(
         users,
-        _link,
+        read_link,
         lambda name: f"WAN link {name!r}: the name is used by more than one link",
     )
     if isinstance(links, Unrepresentable):
