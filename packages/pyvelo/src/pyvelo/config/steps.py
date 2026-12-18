@@ -10,7 +10,7 @@ resource needs in a referrer whose module it holds (not rewritten).
 """
 
 from collections.abc import Collection, Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Final
 
@@ -36,7 +36,7 @@ from pyvelo.config.ownership import Kind
 from pyvelo.config.read import Observation
 from pyvelo.config.snapshot import Module
 from pyvelo.config.steps_calls import field_outcomes
-from pyvelo.core.json import ABSENT
+from pyvelo.core.json import ABSENT, Json
 from pyvelo.wire.fills import Block
 
 SOURCE_ORDER: Final[tuple[Module, ...]] = ("deviceSettings", "QOS", "firewall")
@@ -81,6 +81,8 @@ class Write:
     creation: bool = False
     completes: Completes = ()
     """The blocks of a UI save the write adds; None for a module not yet read."""
+    kept: Mapping[FieldPath, Json] = field(default_factory=dict[FieldPath, Json])
+    """Leaves the files and the run's first reading agree on, sent as they were."""
 
 
 type Step = Call | Write

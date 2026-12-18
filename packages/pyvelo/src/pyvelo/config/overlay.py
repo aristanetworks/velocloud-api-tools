@@ -10,6 +10,7 @@ from pyvelo.config.bindings.base import Source
 from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.flatten import (
     FieldPath,
+    Flat,
     flatten,
     is_model,
     item_type,
@@ -78,7 +79,9 @@ def written(
     leaves: dict[FieldPath, Json] = {}
     if not new:
         fields |= set(_locations(observed, write.source))
-        leaves = dict(with_changes(flatten(observed), write.changes).leaves)
+        read = flatten(observed)
+        base = Flat({**read.leaves, **write.kept}, read.fixed, read.left)
+        leaves = dict(with_changes(base, write.changes).leaves)
     model = type(observed)
     parts: dict[str, object] = dict(observed)
     segments = {s: dict(v) for s, v in segments_of(observed).items()}

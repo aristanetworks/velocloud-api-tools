@@ -1,7 +1,6 @@
 from pathlib import Path
 from typing import Final
 
-import pytest
 from execute_helpers import (
     context_for,
     converged,
@@ -67,12 +66,6 @@ async def test_removing_a_vlan_converges(tmp_path: Path) -> None:
     await applies_and_converges(fake, load(files), state)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="engine: a VLAN ID change makes the VCO drop the edge addresses, and the"
-    " edge writes planned before it send none (runs/s3e-chain 06-vlan-id)",
-)
 async def test_vlan_id_change_on_a_trunk_converges(tmp_path: Path) -> None:
     fake, state = await u1_applied(tmp_path)
     files = copy_hub_and_spokes(tmp_path)
