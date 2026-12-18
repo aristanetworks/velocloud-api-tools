@@ -289,6 +289,17 @@ def test_classes_on_a_row_without_a_class_block_start_from_the_ui_block() -> Non
     ]
 
 
+def test_a_new_class_without_a_static_sla_is_sent_with_a_zero_sla() -> None:
+    data = capture("chk-wan-e.01-add-link")
+    voice = ServiceClass(dscp=("EF",), bandwidth_pct=100, default=True)
+    _, after = edited_link(
+        data, classes_of_service=ClassesOfService(classes={"voice": voice})
+    )
+    [row] = after["classesOfService"]["classesOfService"]
+    assert row["staticSLA"] == {"latencyMs": 0, "jitterMs": 0, "lossPct": 0}
+    assert after["staticSlaEnabled"] is False
+
+
 def test_a_rename_keeps_the_row_and_its_ids() -> None:
     data = capture("chk-wan-e.01-add-link")
     link = reading(data)["chk-wan-l1"].model_copy(update={"renamed_from": "chk-wan-l1"})

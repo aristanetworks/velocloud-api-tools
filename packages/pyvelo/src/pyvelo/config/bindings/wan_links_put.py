@@ -36,6 +36,7 @@ from pyvelo.core.json import Json, copy_json, is_dict, json_strings
 type _Write = Callable[[dict[str, Json], WanLink], None]
 
 _USER_DEFINED: Final = "USER_DEFINED"
+_NO_SLA: Final = StaticSla(latency_ms=0, jitter_ms=0, loss_pct=0)
 _MEASURED: Final[Mapping[str, str]] = {"slow_start": "SLOW_START", "burst": "STATIC"}
 
 
@@ -113,6 +114,8 @@ def _class_row(
     }
     if found.static_sla is not None:
         row["staticSLA"] = _sla(found.static_sla, lambda number: number)
+    elif held is None:
+        row["staticSLA"] = _sla(_NO_SLA, lambda number: number)
     return row
 
 
