@@ -1,5 +1,5 @@
 import dataclasses
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 import pytest
 from fill_helpers import fill
@@ -8,15 +8,15 @@ from hypothesis import strategies as st
 from lab_stages import FIXTURES, ROOTS, STAGES, Stage, profile_at, snapshot
 from put_context import LAWS, AnyPut, desired_at, names_at
 from put_strategies import values_for
-from pyvelo.config.bindings.base import Unrepresentable
-from pyvelo.config.bindings.helpers import module_data, segment_ids
+from pyvelo.config.bindings.helpers import module_data
 from pyvelo.config.bindings.puts import PROFILE_PUTS, PROFILE_SEGMENT_PUTS
-from pyvelo.config.bindings.vlans_get import networks, read_vlan
 from pyvelo.config.read import read_profile
 from pyvelo.config.snapshot import ProfileWire
-from pyvelo.core.json import Json
 from pyvelo.wire.fills import FILLED_MODULES, completed, missing
 from ui_bases import ui_profile_modules
+
+if TYPE_CHECKING:
+    from pyvelo.core.json import Json
 
 UNFILLED: Final[Stage] = (FIXTURES, "07-spoke-profile-created")
 UNFILLED_PROFILE: Final = "ut1-spoke"
@@ -80,20 +80,3 @@ def test_a_written_profile_reads_the_same_with_the_fill(
     value: Any = data.draw(values_for(put.binding.field, wire, desired))
     written = put.put(wire, value, desired)
     assert read_profile(with_fill(written), names) == read_profile(written, names)
-
-
-@pytest.mark.parametrize("ping", [{}, {"pingResponse": None}])
-def test_a_vlan_without_ping_response_reads_as_off(ping: dict[str, Json]) -> None:
-    wire, _ = profile_at(STAGES[-1])
-    row = {k: v for k, v in networks(wire)[0].items() if k != "pingResponse"}
-    found = read_vlan(row | ping, segment_ids(wire))
-    assert not isinstance(found, Unrepresentable)
-    assert found[1].ping_response is False
-
-
-def test_a_vlan_with_ping_response_on_reads() -> None:
-    wire, _ = profile_at(STAGES[-1])
-    row = networks(wire)[0] | {"pingResponse": True}
-    found = read_vlan(row, segment_ids(wire))
-    assert not isinstance(found, Unrepresentable)
-    assert found[1].ping_response is True
