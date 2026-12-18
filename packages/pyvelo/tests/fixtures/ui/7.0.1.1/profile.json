@@ -4980,7 +4980,7 @@
               "broadcastSsid": true,
               "securityMode": "WPA2Personal",
               "cwp": false,
-              "passphrase": "vcsecret",
+              "passphrase": "<redacted>",
               "vlanIds": [
                 1
               ],
@@ -5007,7 +5007,7 @@
               "ssid": "vc-wifi-guest",
               "broadcastSsid": true,
               "securityMode": "WPA2Personal",
-              "passphrase": "vcsecret",
+              "passphrase": "<redacted>",
               "disabled": true,
               "cwp": false,
               "authenticationType": "none",
@@ -6341,7 +6341,7 @@
               "broadcastSsid": true,
               "securityMode": "WPA2Personal",
               "cwp": false,
-              "passphrase": "vcsecret",
+              "passphrase": "<redacted>",
               "vlanIds": [
                 1
               ],
@@ -6368,7 +6368,7 @@
               "ssid": "vc-wifi-guest",
               "broadcastSsid": true,
               "securityMode": "WPA2Personal",
-              "passphrase": "vcsecret",
+              "passphrase": "<redacted>",
               "disabled": true,
               "cwp": false,
               "authenticationType": "none",
@@ -7164,7 +7164,7 @@
               "broadcastSsid": true,
               "securityMode": "WPA2Personal",
               "cwp": false,
-              "passphrase": "vcsecret",
+              "passphrase": "<redacted>",
               "vlanIds": [
                 1
               ],
@@ -7191,7 +7191,7 @@
               "ssid": "vc-wifi-guest",
               "broadcastSsid": true,
               "securityMode": "WPA2Personal",
-              "passphrase": "vcsecret",
+              "passphrase": "<redacted>",
               "disabled": true,
               "cwp": false,
               "authenticationType": "none",
@@ -7826,7 +7826,7 @@
               "broadcastSsid": true,
               "securityMode": "WPA2Personal",
               "cwp": false,
-              "passphrase": "vcsecret",
+              "passphrase": "<redacted>",
               "vlanIds": [
                 1
               ],
@@ -7853,7 +7853,7 @@
               "ssid": "vc-wifi-guest",
               "broadcastSsid": true,
               "securityMode": "WPA2Personal",
-              "passphrase": "vcsecret",
+              "passphrase": "<redacted>",
               "disabled": true,
               "cwp": false,
               "authenticationType": "none",
@@ -8533,7 +8533,7 @@
               "broadcastSsid": true,
               "securityMode": "WPA2Personal",
               "cwp": false,
-              "passphrase": "vcsecret",
+              "passphrase": "<redacted>",
               "vlanIds": [
                 1
               ],
@@ -8560,7 +8560,7 @@
               "ssid": "vc-wifi-guest",
               "broadcastSsid": true,
               "securityMode": "WPA2Personal",
-              "passphrase": "vcsecret",
+              "passphrase": "<redacted>",
               "disabled": true,
               "cwp": false,
               "authenticationType": "none",
@@ -9287,7 +9287,7 @@
               "broadcastSsid": true,
               "securityMode": "WPA2Personal",
               "cwp": false,
-              "passphrase": "vcsecret",
+              "passphrase": "<redacted>",
               "vlanIds": [
                 1
               ],
@@ -9316,7 +9316,7 @@
               "ssid": "vc-wifi-guest",
               "broadcastSsid": true,
               "securityMode": "WPA2Personal",
-              "passphrase": "vcsecret",
+              "passphrase": "<redacted>",
               "disabled": true,
               "cwp": true,
               "authenticationType": "none",
@@ -10315,7 +10315,7 @@
               "broadcastSsid": true,
               "securityMode": "WPA2Personal",
               "cwp": false,
-              "passphrase": "vcsecret",
+              "passphrase": "<redacted>",
               "vlanIds": [
                 1
               ],
@@ -10344,7 +10344,7 @@
               "ssid": "vc-wifi-guest",
               "broadcastSsid": true,
               "securityMode": "WPA2Personal",
-              "passphrase": "vcsecret",
+              "passphrase": "<redacted>",
               "disabled": true,
               "cwp": true,
               "authenticationType": "none",
@@ -11697,7 +11697,7 @@
             "users": [
               {
                 "name": "admin",
-                "passphrase": "velocloud",
+                "passphrase": "<redacted>",
                 "authAlg": "MD5",
                 "privacy": false,
                 "encrAlg": "DES"
