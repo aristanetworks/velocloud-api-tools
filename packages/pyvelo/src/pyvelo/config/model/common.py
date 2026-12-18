@@ -228,7 +228,7 @@ def names_of(names: Iterable[str]) -> str:
     return ", ".join(names) or "(none)"
 
 
-def listed(names: Iterable[str]) -> str:
+def _listed(names: Iterable[str]) -> str:
     """*names*, sorted, as "both A and B" or "A, B and C"."""
     *rest, last = sorted(names)
     return (
@@ -247,5 +247,5 @@ def rename_message(
     if stated_in is not None:
         return f"{stated_in} still states {old}; remove it or drop renamed_from"
     if len(renamed_to) > 1:
-        return f"{old} is renamed to {listed(renamed_to)}"
+        return f"{old} is renamed to {_listed(renamed_to)}"
     return None
