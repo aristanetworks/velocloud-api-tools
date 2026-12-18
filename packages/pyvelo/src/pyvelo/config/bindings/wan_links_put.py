@@ -6,7 +6,7 @@ reading does not show (a VLAN ID with custom VLAN off, say) stay as stored.
 """
 
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from functools import cache
@@ -31,7 +31,7 @@ from pyvelo.config.model.wan_link import (
     WanLink,
 )
 from pyvelo.config.snapshot import EdgeWire
-from pyvelo.core.json import Json, copy_json, is_dict
+from pyvelo.core.json import Json, copy_json, is_dict, json_strings
 
 type _Write = Callable[[dict[str, Json], WanLink], None]
 
@@ -240,6 +240,37 @@ def _by_row(
     return found
 
 
+def _used_ids(rows: Iterable[dict[str, Json]]) -> dict[str, str]:
+    """A label for each user link and class in *rows*, by the ID settings use."""
+    found: dict[str, str] = {}
+    for row in rows:
+        if (name := _user_name(row)) is None:
+            continue
+        label = f"WAN link {name!r}"
+        if isinstance(link_id := row.get("internalId"), str):
+            found[link_id] = label
+        for item in rows_at(as_object(row.get("classesOfService")), "classesOfService"):
+            if isinstance(class_id := item.get("id"), str):
+                found[class_id] = f"{label} class {item.get('name')!r}"
+    return found
+
+
+def _refuse_dangling(
+    held: Mapping[str, str],
+    written: Iterable[dict[str, Json]],
+    others: Mapping[str, dict[str, Json]],
+) -> None:
+    removed = held.keys() - _used_ids(written).keys()
+    if not removed:
+        return
+    for module, settings in others.items():
+        if used := sorted(removed & set(json_strings(settings))):
+            raise PutError(
+                f"{held[used[0]]} would be removed, but the edge's {module} module"
+                " still uses it; remove that use first"
+            )
+
+
 def put_wan_links(
     wire: EdgeWire, value: Mapping[str, WanLink] | None, ctx: Desired
 ) -> EdgeWire:
@@ -251,6 +282,7 @@ def put_wan_links(
         if not is_dict(data):
             raise PutError("the WAN module holds no data object")
         rows = rows_at(data, "links")
+        held = _used_ids(rows)
         discovered = discovered_ports(rows)
         for name, link in (value or {}).items():
             if message := on_discovered_port(name, link, discovered):
@@ -263,6 +295,15 @@ def put_wan_links(
             _patch,
             _stamp,
             ordered=False,
+        )
+        _refuse_dangling(
+            held,
+            written,
+            {
+                other: settings
+                for other, settings in wire.modules.items()
+                if other != "WAN"
+            },
         )
         if written or "links" in data:
             data["links"] = list[Json](written)

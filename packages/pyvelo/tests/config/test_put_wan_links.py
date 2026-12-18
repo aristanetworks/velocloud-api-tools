@@ -6,7 +6,7 @@ from typing import Any, Final, NamedTuple
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from lab_stages import SPOKE_EDGES_STAGE, readable
+from lab_stages import SPOKE_EDGES_STAGE, edited, readable
 from put_context import LAWS, desired_at
 from put_frames import PUT_FRAMES, frame_violations
 from put_strategies import values_for
@@ -304,6 +304,44 @@ def test_a_rename_to_a_name_already_held_edits_that_link_and_deletes_the_old_one
     link = held["chk-wan-l2"].model_copy(update={"renamed_from": "chk-wan-l1"})
     _, written = put(data, {"chk-wan-l2": link})
     assert links(written) == [data["links"][1]]
+
+
+def put_beside(
+    data: Any, value: dict[str, WanLink], qos: Any
+) -> tuple[EdgeWire, EdgeWire]:
+    wire, _ = spoke_with(data)
+    wire = edited(wire, lambda modules: modules.update(QOS={"data": qos}))
+    return wire, WAN_LINKS_PUT.put(wire, value, CTX)
+
+
+def test_deleting_a_link_another_setting_uses_is_refused() -> None:
+    data = capture("chk-wan-e.05-two-ports")
+    kept = reading(data)["chk-wan-l1"]
+    used = {"segments": [{"rules": [{"linkInternalLogicalId": "x"}]}]}
+    _, written = put_beside(data, {"chk-wan-l1": kept}, used)
+    assert links(written) == [data["links"][0]]
+    gone = data["links"][1]["internalId"]
+    used["segments"][0]["rules"][0]["linkInternalLogicalId"] = gone
+    with pytest.raises(PutError, match="'chk-wan-l2' would be removed, but the edge's"):
+        put_beside(data, {"chk-wan-l1": kept}, used)
+
+
+def test_renaming_a_class_another_setting_uses_is_refused() -> None:
+    data = capture("chk-wan-e.03-cos")
+    (name, link), *_ = reading(data).items()
+    cos = link.classes_of_service
+    assert cos is not None
+    old, *_ = cos.classes
+    classes = {("x" if n == old else n): c for n, c in cos.classes.items()}
+    update = {"classes_of_service": cos.model_copy(update={"classes": classes})}
+    renamed = {name: link.model_copy(update=update)}
+    held = {
+        c["name"]: c["id"]
+        for c in data["links"][0]["classesOfService"]["classesOfService"]
+    }
+    used = {"segments": [{"rules": [{"linkCosLogicalId": held[old]}]}]}
+    with pytest.raises(PutError, match=f"class {old!r} would be removed"):
+        put_beside(data, renamed, used)
 
 
 def test_two_links_renamed_from_one_are_refused() -> None:

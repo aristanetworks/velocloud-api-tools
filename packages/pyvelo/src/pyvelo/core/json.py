@@ -1,6 +1,6 @@
 """JSON values, the absent marker, and the equality and copy helpers over them."""
 
-from collections.abc import Hashable
+from collections.abc import Hashable, Iterator
 from typing import Final, TypeIs, cast, final, override
 
 type Json = None | bool | int | float | str | list[Json] | dict[str, Json]
@@ -65,6 +65,18 @@ def json_token(value: Json) -> Hashable:
     if is_dict(value):
         return ("dict", frozenset((k, json_token(v)) for k, v in value.items()))
     return value
+
+
+def json_strings(value: Json) -> Iterator[str]:
+    """Every string value inside *value*; object keys are not values."""
+    if isinstance(value, str):
+        yield value
+    elif is_dict(value):
+        for item in value.values():
+            yield from json_strings(item)
+    elif is_list(value):
+        for item in value:
+            yield from json_strings(item)
 
 
 def copy_json[V: Value](value: V, copies: dict[int, Json] | None = None) -> V:
