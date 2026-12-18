@@ -404,10 +404,15 @@ def parse_gateway_logical_id(v: Any) -> uuid.UUID:
     raise ValueError(message)
 
 
+def gateway_logical_id_text(v: uuid.UUID) -> str:
+    """A gateway's logical ID as the VCO writes it."""
+    return f"{GATEWAY_PREFIX}{v}"
+
+
 type GatewayLogicalId = Annotated[
     uuid.UUID,
     BeforeValidator(parse_gateway_logical_id),
-    PlainSerializer(lambda v: f"{GATEWAY_PREFIX}{v}", return_type=str),
+    PlainSerializer(gateway_logical_id_text, return_type=str),
 ]
 
 
@@ -434,6 +439,34 @@ class ProfileId(IdentityKey[ProfileIdentity]):
 @dataclass(frozen=True)
 class ProfileName(IdentityKey[ProfileIdentity]):
     """The key of a profile by its name."""
+
+    value: str
+
+
+# ---------------------------------------------------------------------------
+# Enterprise
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class EnterpriseIdentity:
+    """An enterprise by its ``enterprise_id``, ``logical_id`` and name."""
+
+    enterprise_id: int
+    logical_id: uuid.UUID
+    name: str
+
+
+@dataclass(frozen=True)
+class EnterpriseId(IdentityKey[EnterpriseIdentity]):
+    """The key of an enterprise by its ``enterprise_id``."""
+
+    value: int
+
+
+@dataclass(frozen=True)
+class EnterpriseName(IdentityKey[EnterpriseIdentity]):
+    """The key of an enterprise by its name."""
 
     value: str
 

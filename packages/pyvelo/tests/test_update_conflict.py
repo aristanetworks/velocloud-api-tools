@@ -34,9 +34,14 @@ from pyvelo.client.schemas.configuration import (
     QosConfigurationModule,
     UpdateConfigurationModule,
 )
-from pyvelo.testing import ModuleStore, make_module_json
+from pyvelo.testing import (
+    MockVcoClientFactory,
+    ModuleStore,
+    make_jsonrpc_response,
+    make_module_json,
+)
 
-from ._type_support import JsonObject, JsonRpcResponseFactory, MockVcoClientFactory
+from ._type_support import JsonObject
 
 UNKNOWN_MODULE_ERROR: JsonObject = {
     "code": -32003,
@@ -158,10 +163,10 @@ async def test_precondition_failure_is_a_conflict(
 
 
 async def test_zero_rows_with_version_is_a_conflict(
-    mock_vco_client: MockVcoClientFactory, json_rpc_response: JsonRpcResponseFactory
+    mock_vco_client: MockVcoClientFactory,
 ) -> None:
     client = await mock_vco_client(
-        lambda _: httpx2.Response(200, json=json_rpc_response({"rows": 0}))
+        lambda _: httpx2.Response(200, json=make_jsonrpc_response({"rows": 0}))
     )
     with pytest.raises(ConfigConflictError) as exc:
         _ = await client.update_configuration_module(req("1700"))
@@ -174,10 +179,10 @@ async def test_zero_rows_with_version_is_a_conflict(
 
 
 async def test_zero_rows_without_version_is_not(
-    mock_vco_client: MockVcoClientFactory, json_rpc_response: JsonRpcResponseFactory
+    mock_vco_client: MockVcoClientFactory,
 ) -> None:
     client = await mock_vco_client(
-        lambda _: httpx2.Response(200, json=json_rpc_response({"rows": 0}))
+        lambda _: httpx2.Response(200, json=make_jsonrpc_response({"rows": 0}))
     )
     assert await client.update_configuration_module(req(None)) is None
 
@@ -185,21 +190,20 @@ async def test_zero_rows_without_version_is_not(
 @pytest.mark.parametrize("version", ["1700", None])
 async def test_one_row_is_a_write(
     mock_vco_client: MockVcoClientFactory,
-    json_rpc_response: JsonRpcResponseFactory,
     version: str | None,
 ) -> None:
     client = await mock_vco_client(
-        lambda _: httpx2.Response(200, json=json_rpc_response({"rows": 1}))
+        lambda _: httpx2.Response(200, json=make_jsonrpc_response({"rows": 1}))
     )
     assert await client.update_configuration_module(req(version)) is None
 
 
 async def test_result_error_stays_an_operation_error(
-    mock_vco_client: MockVcoClientFactory, json_rpc_response: JsonRpcResponseFactory
+    mock_vco_client: MockVcoClientFactory,
 ) -> None:
     client = await mock_vco_client(
         lambda _: httpx2.Response(
-            200, json=json_rpc_response({"error": "validation failed"})
+            200, json=make_jsonrpc_response({"error": "validation failed"})
         )
     )
     with pytest.raises(VcoOperationError):
@@ -207,11 +211,11 @@ async def test_result_error_stays_an_operation_error(
 
 
 async def test_result_error_with_zero_rows_is_not_a_conflict(
-    mock_vco_client: MockVcoClientFactory, json_rpc_response: JsonRpcResponseFactory
+    mock_vco_client: MockVcoClientFactory,
 ) -> None:
     client = await mock_vco_client(
         lambda _: httpx2.Response(
-            200, json=json_rpc_response({"rows": 0, "error": "validation failed"})
+            200, json=make_jsonrpc_response({"rows": 0, "error": "validation failed"})
         )
     )
     with pytest.raises(VcoOperationError):
@@ -221,12 +225,11 @@ async def test_result_error_with_zero_rows_is_not_a_conflict(
 @pytest.mark.parametrize("version", ["1700", None])
 async def test_unknown_module_is_still_an_operation_error(
     mock_vco_client: MockVcoClientFactory,
-    json_rpc_response: JsonRpcResponseFactory,
     version: str | None,
 ) -> None:
     client = await mock_vco_client(
         lambda _: httpx2.Response(
-            200, json=json_rpc_response(error=UNKNOWN_MODULE_ERROR)
+            200, json=make_jsonrpc_response(error=UNKNOWN_MODULE_ERROR)
         )
     )
     with pytest.raises(VcoOperationError) as exc:
@@ -235,7 +238,7 @@ async def test_unknown_module_is_still_an_operation_error(
 
 
 async def test_error_response_mentioning_version_is_not_a_conflict(
-    mock_vco_client: MockVcoClientFactory, json_rpc_response: JsonRpcResponseFactory
+    mock_vco_client: MockVcoClientFactory,
 ) -> None:
     """Only the precondition error is a stale version.
 
@@ -244,7 +247,7 @@ async def test_error_response_mentioning_version_is_not_a_conflict(
     client = await mock_vco_client(
         lambda _: httpx2.Response(
             200,
-            json=json_rpc_response(
+            json=make_jsonrpc_response(
                 error={"code": -32000, "message": "unsupported schema version"}
             ),
         )
@@ -280,13 +283,12 @@ async def test_asked_for_data_and_got_a_row_count(
 )
 async def test_a_result_that_is_neither_raises(
     mock_vco_client: MockVcoClientFactory,
-    json_rpc_response: JsonRpcResponseFactory,
     *,
     return_data: bool,
     answer: JsonObject,
 ) -> None:
     client = await mock_vco_client(
-        lambda _: httpx2.Response(200, json=json_rpc_response(answer))
+        lambda _: httpx2.Response(200, json=make_jsonrpc_response(answer))
     )
     with pytest.raises(VcoOperationError, match="neither"):
         _ = await client.update_configuration_module(
@@ -309,7 +311,6 @@ async def send_insert(client: VcoClient) -> object:
 @pytest.mark.parametrize("send", [send_update, send_insert])
 async def test_a_known_module_row_that_fails_validation_raises_its_error(
     mock_vco_client: MockVcoClientFactory,
-    json_rpc_response: JsonRpcResponseFactory,
     send: Callable[[VcoClient], Awaitable[object]],
 ) -> None:
     """A row the models know by name is validated as a module, as on any read."""
@@ -317,7 +318,7 @@ async def test_a_known_module_row_that_fails_validation_raises_its_error(
         "firewall", ["not an object"], module_id=7, configuration_id=10
     )
     client = await mock_vco_client(
-        lambda _: httpx2.Response(200, json=json_rpc_response(row))
+        lambda _: httpx2.Response(200, json=make_jsonrpc_response(row))
     )
     with pytest.raises(ValidationError) as exc:
         _ = await send(client)
@@ -366,12 +367,11 @@ PRECONDITION_ERROR: JsonObject = {
 @pytest.mark.parametrize("status", [400, 409, 412])
 async def test_precondition_failure_in_an_http_error_is_a_conflict(
     mock_vco_client: MockVcoClientFactory,
-    json_rpc_response: JsonRpcResponseFactory,
     status: int,
 ) -> None:
     client = await mock_vco_client(
         lambda _: httpx2.Response(
-            status, json=json_rpc_response(error=PRECONDITION_ERROR)
+            status, json=make_jsonrpc_response(error=PRECONDITION_ERROR)
         )
     )
     with pytest.raises(ConfigConflictError) as exc:
@@ -386,10 +386,10 @@ async def test_precondition_failure_in_an_http_error_is_a_conflict(
 
 
 async def test_any_other_http_error_of_an_update_is_an_http_error(
-    mock_vco_client: MockVcoClientFactory, json_rpc_response: JsonRpcResponseFactory
+    mock_vco_client: MockVcoClientFactory,
 ) -> None:
     answers = [
-        httpx2.Response(400, json=json_rpc_response(error=UNKNOWN_MODULE_ERROR)),
+        httpx2.Response(400, json=make_jsonrpc_response(error=UNKNOWN_MODULE_ERROR)),
         httpx2.Response(502, text="<html>Bad Gateway</html>"),
         httpx2.Response(400, json=[1, 2]),
     ]
@@ -400,10 +400,12 @@ async def test_any_other_http_error_of_an_update_is_an_http_error(
 
 
 async def test_the_same_body_from_another_operation_is_an_http_error(
-    mock_vco_client: MockVcoClientFactory, json_rpc_response: JsonRpcResponseFactory
+    mock_vco_client: MockVcoClientFactory,
 ) -> None:
     client = await mock_vco_client(
-        lambda _: httpx2.Response(412, json=json_rpc_response(error=PRECONDITION_ERROR))
+        lambda _: httpx2.Response(
+            412, json=make_jsonrpc_response(error=PRECONDITION_ERROR)
+        )
     )
     with pytest.raises(VcoHttpError):
         _ = await client.insert_configuration_module(qos_insert())

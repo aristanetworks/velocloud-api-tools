@@ -11,9 +11,7 @@ from pyvelo.client.schemas.configuration import (
 )
 from pyvelo.client.schemas.edge import DeleteEdge
 from pyvelo.core import RowsModifiedConfirmation
-from pyvelo.testing import ModuleStore
-
-from ._type_support import MockVcoClientFactory
+from pyvelo.testing import MockVcoClientFactory, ModuleStore
 
 
 class TestUpdateConfigurationModuleErrors:

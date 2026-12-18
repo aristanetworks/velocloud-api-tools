@@ -1,11 +1,18 @@
-"""Names for the IDs frames carry, from pyvelo's resolvers."""
+"""Names for the IDs frames carry, from pyvelo's resolvers.
+
+Name lookups, each loaded at most once per reader:
+
+- edges_links: the enterprise's edges and links.
+- apps: the application catalog.
+- segments: the enterprise's network segments.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import uuid
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from pyvelo.core.identity import (
     ApplicationId,
@@ -14,7 +21,9 @@ from pyvelo.core.identity import (
     LinkId,
     LinkInternalId,
     SegmentId,
+    SegmentLogicalId,
 )
+from pyvelo.frames.id_columns import SEGMENT_ID, SEGMENT_NAME
 from pyvelo.resolvers.application import ApplicationResolver
 from pyvelo.resolvers.base import ResolutionError, ResolverContext, ResolverRegistry
 from pyvelo.resolvers.edge import EdgeResolver
@@ -31,6 +40,17 @@ if TYPE_CHECKING:
         LinkIdentity,
         SegmentIdentity,
     )
+
+type NameLookup = Literal["edges_links", "apps", "segments"]
+
+
+def segment_cells(
+    segment: SegmentIdentity | None, segment_id: int | None = None
+) -> dict[str, object]:
+    """*segment*'s ID and name cells; unresolved, *segment_id* and a null name."""
+    if segment is None:
+        return {SEGMENT_ID.name: segment_id, SEGMENT_NAME.name: None}
+    return {SEGMENT_ID.name: segment.segment_id, SEGMENT_NAME.name: segment.name}
 
 
 def edge_by_logical_id(
@@ -177,6 +197,18 @@ class Names:
             return self.segments.lookup_key(SegmentId(segment_number))
         except ResolutionError:
             self._warn(f"segment {segment_number} not found")
+            return None
+
+    def segment_by_logical_id(self, logical_id: uuid.UUID) -> SegmentIdentity | None:
+        """The segment with *logical_id*, else None."""
+        if self.segments is None:
+            return None
+        try:
+            return self.segments.lookup_key(SegmentLogicalId(logical_id))
+        except ResolutionError:
+            self._warn(
+                f"segment logical ID {logical_id} not found; segment_id left null"
+            )
             return None
 
     def edge(self, logical_id: str) -> EdgeIdentity | None:

@@ -22,10 +22,8 @@ from pyvelo.core.identity import (
 from pyvelo.resolvers.base import ResolverContext, ResolverRegistry
 from pyvelo.resolvers.network_service import NetworkServiceResolver
 from pyvelo.resolvers.segment import SegmentResolver
-from pyvelo.testing import ModuleStore, make_segment_resolver
+from pyvelo.testing import MockVcoClientFactory, ModuleStore, make_segment_resolver
 from pyvelo.testing.fixtures import make_network_service_resolver
-
-from ._type_support import MockVcoClientFactory
 
 DNS_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 AUTH_A = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"

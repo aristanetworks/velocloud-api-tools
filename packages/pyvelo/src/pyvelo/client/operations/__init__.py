@@ -4,6 +4,7 @@ Each mixin's methods send one kind of portal request through the client's
 ``portal`` methods and return its typed result.
 """
 
+from pyvelo.client.operations._tagging import vco_method_of
 from pyvelo.client.operations.alert import AlertMixin
 from pyvelo.client.operations.branding import BrandingMixin
 from pyvelo.client.operations.composite_role import CompositeRoleMixin
@@ -56,4 +57,5 @@ __all__ = [
     "ServiceMixin",
     "SoftwareUpdateMixin",
     "SystemMixin",
+    "vco_method_of",
 ]

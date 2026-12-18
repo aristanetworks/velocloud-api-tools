@@ -12,6 +12,7 @@ from pydantic import MISSING, BaseModel, ValidationError
 from pyvelo.client import FilterError
 from pyvelo.client.enums.link_quality import TrafficType
 from pyvelo.client.enums.monitoring import DegradationDetailsSortAttribute
+from pyvelo.client.filters.report import QuickSearchReport
 from pyvelo.client.filters.spec import (
     Field,
     FilterSpec,
@@ -49,8 +50,9 @@ from pyvelo.client.schemas.monitoring import (
 from pyvelo.core.base import ApiFilterTree, ApiTreeFilter
 from pyvelo.core.filters import All, Any_, F, Filter, S, SortKey
 from pyvelo.core.identity import EdgeIdentity, LinkIdentity, ResolutionError
+from pyvelo.testing import MockVcoClientFactory
 
-from ._type_support import JsonObject, MockVcoClientFactory, parse_json_object
+from ._type_support import JsonObject, parse_json_object
 
 INTERVAL = LinkInsightsInterval(
     start=dt.datetime(2026, 8, 1, tzinfo=dt.UTC),
@@ -205,6 +207,28 @@ async def test_count_sends_the_server_filter(
         "value": "Com",
     }
     assert recorder.sent[0]["_count"] is True
+
+
+async def test_count_sends_the_quick_search(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    recorder = _Recorder({"totalCount": 3})
+    client = await mock_vco_client(recorder)
+
+    assert (
+        await client.count_link_degradation_details(_details(), quick_search="Com") == 3
+    )
+    assert recorder.sent[0]["quickSearch"] == "Com"
+
+
+async def test_count_refuses_a_request_that_sets_quick_search(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    client = await mock_vco_client(_pages([]))
+    request = _details().model_copy(update={"quick_search": "Com"})
+
+    with pytest.raises(FilterError, match="quick_search"):
+        _ = await client.count_link_degradation_details(request)
 
 
 async def test_count_refuses_a_condition_pyvelo_would_apply(
@@ -1520,3 +1544,26 @@ async def test_summary_returns_its_result_beside_the_filter_report(
     assert read.filter_report is not None
     assert read.filter_report.sent == (F.isp == "A",)
     assert unfiltered.filter_report is None
+
+
+async def test_details_quick_search_is_sent_as_given_and_reported(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    recorder = _pages([])
+    client = await mock_vco_client(recorder)
+    paged = client.get_link_degradation_details(_details(), quick_search="50%_isp")
+    _ = await paged.collect(100)
+    assert recorder.sent[0]["quickSearch"] == "50%_isp"
+    assert paged.filter_report is not None
+    quick = GetLinkDegradationDetails.filterable.quick_search
+    assert quick is not None
+    assert paged.filter_report.quick_search == QuickSearchReport(
+        "50%_isp", quick.fields
+    )
+
+
+def test_details_quick_search_over_255_characters_is_refused() -> None:
+    with pytest.raises(FilterError, match="255"):
+        _ = split(
+            None, GetLinkDegradationDetails.filterable, None, quick_search="x" * 256
+        )

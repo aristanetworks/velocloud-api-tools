@@ -1,4 +1,7 @@
-"""Testing helpers for pyvelo and its dependents: ``ModuleStore``, ``MockVcoClient``."""
+"""Testing helpers for pyvelo and its dependents.
+
+``ModuleStore``, ``MockVcoClient`` and ``MockVcoClientFactory``.
+"""
 
 from pyvelo.testing.answers import (
     ANSWERS,
@@ -12,10 +15,11 @@ from pyvelo.testing.fixtures import (
     FakeEdge,
     FakeSegment,
     FakeSegmentData,
+    MockVcoClientFactory,
+    SegmentSpec,
     make_module_json,
     make_network_service_resolver,
     make_segment_resolver,
-    mock_vco_client_factory,
     network_segment_wire,
 )
 from pyvelo.testing.jsonrpc import (
@@ -44,10 +48,12 @@ __all__ = [
     "FakeSegment",
     "FakeSegmentData",
     "MockVcoClient",
+    "MockVcoClientFactory",
     "ModuleStore",
     "ObjectStore",
     "Rewrite",
     "RpcError",
+    "SegmentSpec",
     "StoreHook",
     "as_stored",
     "configuration_row",
@@ -57,7 +63,6 @@ __all__ = [
     "make_network_service_resolver",
     "make_segment_resolver",
     "make_transport",
-    "mock_vco_client_factory",
     "module_row",
     "network_segment_wire",
     "store_of",

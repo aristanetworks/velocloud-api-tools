@@ -2,17 +2,14 @@ import pytest
 from pydantic import MISSING, ValidationError
 from pyvelo.client import FilterError
 from pyvelo.client.enums.event import EventCategory
+from pyvelo.client.filters.report import QuickSearchReport
 from pyvelo.client.filters.translate import split
 from pyvelo.client.schemas.event import GetEnterpriseEvents
 from pyvelo.client.vco_client import VcoClient
 from pyvelo.core.filters import F, S
+from pyvelo.testing import MockVcoClientFactory
 
-from ._type_support import (
-    JsonObject,
-    JsonValue,
-    MockVcoClientFactory,
-    paged_rows_handler,
-)
+from ._type_support import JsonObject, JsonValue, paged_rows_handler
 
 
 def _row(id_: int, **overrides: JsonValue) -> JsonObject:
@@ -28,11 +25,6 @@ def _row(id_: int, **overrides: JsonValue) -> JsonObject:
         "edgeName": "edge-a",
     }
     return {**row, **overrides}
-
-
-@pytest.fixture
-def sent() -> list[JsonObject]:
-    return []
 
 
 @pytest.fixture
@@ -306,3 +298,15 @@ async def test_a_row_with_an_unknown_event_type_is_still_read(
     rows.append(_row(4, event="NOT_AN_EVENT", edgeId=7, category="SYSTEM", message="m"))
     collected = await client.get_enterprise_events(GetEnterpriseEvents()).collect(10)
     assert [item.event for item in collected.items][-1] == "NOT_AN_EVENT"
+
+
+async def test_quick_search_is_sent_and_reported(
+    client: VcoClient, sent: list[JsonObject]
+) -> None:
+    paged = client.get_enterprise_events(GetEnterpriseEvents(), quick_search="wan")
+    _ = await paged
+    assert sent[0]["quickSearch"] == "wan"
+    assert paged.filter_report is not None
+    quick = GetEnterpriseEvents.filterable.quick_search
+    assert quick is not None
+    assert paged.filter_report.quick_search == QuickSearchReport("wan", quick.fields)

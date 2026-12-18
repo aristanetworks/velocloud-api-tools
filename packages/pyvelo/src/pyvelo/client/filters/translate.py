@@ -26,6 +26,8 @@ missing value is tested as null.
 | ``widen`` | ``every`` joins parts lacking a top-level ``field`` test; in ``widened`` |
 | ``vco_only`` | a condition or sort key on it left to pyvelo is refused |
 | ``default_sort`` | taken for a ``None`` or empty sort; in ``sort_sent`` |
+| ``quick_search`` | escaped per ``literal``, sent, reported; refused on a request |
+| ``text_retested`` | a sent text condition is also a client part, in both lists |
 """
 
 import operator
@@ -46,8 +48,9 @@ from uuid import UUID
 
 from pydantic import MISSING
 
-from pyvelo.client.filters.report import FilterReport, report_or_none
+from pyvelo.client.filters.report import FilterReport, QuickSearchReport, report_or_none
 from pyvelo.client.filters.spec import (
+    BoolType,
     Client,
     DateType,
     EnumOf,
@@ -134,10 +137,17 @@ class Split[W](NamedTuple):
     sort_key: SortKeyFn | None
     report: FilterReport
     rank: str | None = None
+    quick_search: str | None = None
+    searchable: bool = False
 
     def request[R: VcoModel](self, request: R) -> R:
         """*request* carrying the VCO's filter, request fields and sort keys."""
-        update: dict[str, object] = dict(self.params)
+        update: dict[str, object] = {
+            **self.params,
+            **(
+                {} if self.quick_search is None else {"quick_search": self.quick_search}
+            ),
+        }
         if self.server is not None:
             update["filters"] = self.server
         if self.sort_by:
@@ -161,6 +171,7 @@ class Split[W](NamedTuple):
                     f"as sent but silently dropped. Request fields: "
                     f"{', '.join(map(repr, fields))}"
                 )
+        self._refuse_set_quick_search(request)
         for name in self.params:
             if getattr(request, name) is not MISSING:
                 raise FilterError(
@@ -172,6 +183,18 @@ class Split[W](NamedTuple):
             checked = type(request).model_validate({**dict(request), **self.params})
             update.update({name: getattr(checked, name) for name in self.params})
         return request.model_copy(update=update) if update else request
+
+    def _refuse_set_quick_search(self, request: VcoModel) -> None:
+        if getattr(request, "quick_search", MISSING) is not MISSING:
+            how = (
+                "pass the quick_search= keyword instead"
+                if self.searchable
+                else "this read has no quick search"
+            )
+            raise FilterError(
+                f"the request sets 'quick_search', which the read owns so it can "
+                f"escape and report it: {how}"
+            )
 
     def apply[T](self, paged: "Paged[T]") -> "Paged[T]":
         """*paged* filtered and sorted by pyvelo's part, recording the report if any."""
@@ -361,6 +384,28 @@ def _partition(
     return parts
 
 
+def _sample(field_: Field) -> Scalar:
+    if field_.server_values:
+        return min(field_.server_values)
+    match field_.type:
+        case EnumOf() as enum_of:
+            return enum_of.values[0]
+        case TextType():
+            return "x"
+        case DateType():
+            return "2026-01-01T00:00:00Z"
+        case BoolType():
+            return True
+        case _:
+            return 1
+
+
+def in_reaches_vco(spec: FilterSpec[Any], name: str) -> bool:
+    """Whether an ``in`` on *name*, beside the spec's defaults, is sent to the VCO."""
+    condition = Condition(field=name, op="in", value=[_sample(spec.field(name))])
+    return condition in _partition(_with_defaults(condition, spec), spec).sent
+
+
 def _server_names(spec: FilterSpec[Any]) -> list[str]:
     return [f.name for f in spec.fields if not isinstance(f.where, Client)]
 
@@ -463,6 +508,19 @@ def _widenings(server: list[Filter], spec: FilterSpec[Any]) -> list[Filter]:
     return widenings
 
 
+def _refuse_nested_root_only(server: Sequence[Filter], spec: FilterSpec[Any]) -> None:
+    for node in server:
+        if isinstance(node, Condition):
+            continue
+        for condition in iter_conditions(node):
+            if spec.field(condition.field).root_only:
+                raise FilterError(
+                    f"the VCO reads {condition.field!r} only at the top level of its "
+                    f"filter and refuses the call when it is inside a group. Test "
+                    f"{condition.field!r} at the top level, outside any group"
+                )
+
+
 def _refuse_vco_only(
     local: Sequence[Filter], server: Sequence[Filter], spec: FilterSpec[Any]
 ) -> None:
@@ -536,6 +594,7 @@ def split[W](
     ids: IdentityLookup | None,
     *,
     sort: Sort | None = None,
+    quick_search: str | None = None,
 ) -> Split[W]:
     """Check *filter* and *sort* against *spec*; split them into the VCO's and pyvelo's.
 
@@ -548,6 +607,7 @@ def split[W](
     pyvelo, an ``Any_`` holding one whole.
     """
     _refuse_bare_sort_key(sort, spec)
+    sent_text, quick_report = _quick_text(quick_search, spec) or (None, None)
     sort = sort or list(spec.default_sort)
     children = _with_defaults(filter, spec)
     for child in children:
@@ -564,6 +624,7 @@ def split[W](
     params = {
         name: _values(condition, spec, ids) for name, condition in parts.params.items()
     }
+    _refuse_nested_root_only(parts.server, spec)
     widenings = _widenings(parts.server, spec)
     sent_server = [*parts.server, *widenings]
     server = (
@@ -571,13 +632,15 @@ def split[W](
         if sent_server
         else None
     )
-    predicate = _compile(All(all=parts.local), spec, ids) if parts.local else None
+    local = [*parts.local, *_retested(parts.server, spec)]
+    predicate = _compile(All(all=local), spec, ids) if local else None
     report = FilterReport(
         tuple(parts.sent),
-        tuple(parts.local),
+        tuple(local),
         sorts.sent,
         sorts.local,
         tuple(widenings),
+        quick_report,
     )
     sort_by = (
         [spec.sort_item(name, direction) for name, direction in sorts.keys]
@@ -585,8 +648,56 @@ def split[W](
         else []
     )
     return Split(
-        server, params, predicate, sort_by, sorts.client_key, report, sorts.rank
+        server,
+        params,
+        predicate,
+        sort_by,
+        sorts.client_key,
+        report,
+        sorts.rank,
+        sent_text,
+        spec.quick_search is not None,
     )
+
+
+def _retested(server: Iterable[Filter], spec: FilterSpec[Any]) -> list[Filter]:
+    if not spec.text_retested:
+        return []
+    return [
+        node
+        for node in server
+        if any(
+            isinstance(spec.field(c.field).type, TextType)
+            for c in iter_conditions(node)
+        )
+    ]
+
+
+def _quick_text(
+    text: str | None, spec: FilterSpec[Any]
+) -> tuple[str, QuickSearchReport] | None:
+    if text is None:
+        return None
+    declared = spec.quick_search
+    if declared is None:
+        raise FilterError(
+            "this read has no quick search: the text would be dropped, not searched"
+        )
+    if not isinstance(text, str):  # pyright: ignore[reportUnnecessaryIsInstance]  # untyped callers
+        raise FilterError(  # pyright: ignore[reportUnreachable]  # untyped callers
+            f"quick_search must be text, not {type(text).__name__}"
+        )
+    if not text.strip():
+        raise FilterError("quick_search is blank, which would match every row")
+    sent = text
+    if declared.literal == "escape":
+        sent = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    if declared.max_length is not None and len(sent) > declared.max_length:
+        raise FilterError(
+            f"quick_search is {len(sent)} characters as sent; the VCO takes at most "
+            f"{declared.max_length}, and would cut or refuse the rest"
+        )
+    return sent, QuickSearchReport(text, declared.fields)
 
 
 def _getter(field_: Field) -> Callable[[object], object]:

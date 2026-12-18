@@ -13,7 +13,6 @@ from typing import Annotated, Any, ClassVar, Final, Literal
 from pydantic import (
     MISSING,
     BeforeValidator,
-    ConfigDict,
     Discriminator,
     Field,
     PlainSerializer,
@@ -21,6 +20,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pydantic.json_schema import SkipJsonSchema
 
 from pyvelo.client.enums.edge import (
     EdgeState,
@@ -83,7 +83,7 @@ from pyvelo.client.enums.metrics import (
 )
 from pyvelo.client.filters.request import FilterableRequest
 from pyvelo.client.filters.spec import Field as FilterField
-from pyvelo.client.filters.spec import FilterSpec
+from pyvelo.client.filters.spec import FilterSpec, QuickSearch
 from pyvelo.client.filters.wire import FLAT_OPS, FlatWire, SortItem
 from pyvelo.client.schemas.firewall_filter_spec import (
     EDGE_SUMMARY_DEFAULT_RANK,
@@ -112,6 +112,7 @@ from pyvelo.client.schemas.flow_filter_spec import (
 from pyvelo.client.schemas.monitoring import (
     GetEnterpriseEdgeLinkStatus,
     GetEnterpriseEdgeLinkStatusResultItem,
+    MetricSummary,
 )
 from pyvelo.core import Alias, ApiInterval, VcoModel, VcoTimestamp
 from pyvelo.core.base import PaginatedVcoModel
@@ -166,6 +167,8 @@ class SdwanEdgePeerPathLink(VcoModel):
     link_name: str | None | MISSING = MISSING
     device_logical_id: uuid.UUID | None | MISSING = MISSING
     device_name: str | None | MISSING = MISSING
+    interface_name: str | None | MISSING = MISSING
+    network_type: str | None | MISSING = MISSING
     should_omit_standby: bool | MISSING = MISSING
 
 
@@ -183,12 +186,13 @@ class SdwanEdgePeerPathMetricsItem(SdwanEdgePeerPathPair):
 
 class PathTimeSeries(VcoModel):
     data: list[float | None]
-    min_: Annotated[float | MISSING, Alias("min")] = MISSING
-    max_: Annotated[float | MISSING, Alias("max")] = MISSING
+    avg: float | None | MISSING = MISSING
+    min_: Annotated[float | None | MISSING, Alias("min")] = MISSING
+    max_: Annotated[float | None | MISSING, Alias("max")] = MISSING
     metric: SdwanPeerPathMetric
     start_time: VcoTimestamp
     tick_interval: float
-    total: float | MISSING = MISSING
+    total: float | None | MISSING = MISSING
 
 
 class SdwanEdgePeerPathSeriesItem(SdwanEdgePeerPathPair):
@@ -484,18 +488,18 @@ class GetEdgeStatusMetrics(VcoModel):
 
 
 class EdgeStatusMetricsResult(VcoModel):
-    tunnel_count: dict[str, float] | MISSING = MISSING
-    cpu_pct: dict[str, float] | MISSING = MISSING
-    memory_pct: dict[str, float] | MISSING = MISSING
-    flow_count: dict[str, float] | MISSING = MISSING
-    handoff_queue_drops: dict[str, float] | MISSING = MISSING
-    tunnel_count_v6: dict[str, float] | MISSING = MISSING
-    cpu_core_temp: dict[str, float] | MISSING = MISSING
-    route_count: dict[str, float] | MISSING = MISSING
-    route_count_v6: dict[str, float] | MISSING = MISSING
-    nat_count: dict[str, float] | MISSING = MISSING
-    flow_util_pct: dict[str, float] | MISSING = MISSING
-    tunnel_util_pct: dict[str, float] | MISSING = MISSING
+    tunnel_count: MetricSummary | MISSING = MISSING
+    cpu_pct: MetricSummary | MISSING = MISSING
+    memory_pct: MetricSummary | MISSING = MISSING
+    flow_count: MetricSummary | MISSING = MISSING
+    handoff_queue_drops: MetricSummary | MISSING = MISSING
+    tunnel_count_v6: MetricSummary | MISSING = MISSING
+    cpu_core_temp: MetricSummary | MISSING = MISSING
+    route_count: MetricSummary | MISSING = MISSING
+    route_count_v6: MetricSummary | MISSING = MISSING
+    nat_count: MetricSummary | MISSING = MISSING
+    flow_util_pct: MetricSummary | MISSING = MISSING
+    tunnel_util_pct: MetricSummary | MISSING = MISSING
     total: int | MISSING = MISSING
 
 
@@ -556,12 +560,30 @@ class EdgeLinkMetricsLink(VcoModel):
     effective_state: LinkEffectiveState | None | MISSING = MISSING
 
 
+def _zero_to_none(v: object) -> object:
+    # VCO bug: a null column comes back as 0
+    return None if v == 0 and not isinstance(v, bool) else v
+
+
 class EdgeLinkMetricsItem(VcoModel):
     link_id: Annotated[int | MISSING, Resolvable(LinkIdentity, lambda i: i.id)] = (
         MISSING
     )
     name: str | MISSING = MISSING
     link: EdgeLinkMetricsLink | MISSING = MISSING
+    link_logical_id: str | MISSING = MISSING
+    state: Annotated[LinkState | None | MISSING, BeforeValidator(_zero_to_none)] = (
+        MISSING
+    )
+    uptime_pct: float | None | MISSING = MISSING
+    seconds_up: int | None | MISSING = MISSING
+    seconds_down: int | None | MISSING = MISSING
+    seconds_unknown: int | None | MISSING = MISSING
+    total_flaps: int | None | MISSING = MISSING
+    current_state: LinkState | None | MISSING = MISSING
+    current_state_since: VcoTimestamp | None | MISSING = MISSING
+    count: int | MISSING = MISSING
+    metrics: dict[str, float | None] | MISSING = MISSING
 
     bytes_rx: int | MISSING = MISSING
     bytes_tx: int | MISSING = MISSING
@@ -621,25 +643,17 @@ class EdgeLinkMetricsItem(VcoModel):
     best_loss_pct_tx: float | MISSING = MISSING
     bps_of_best_path_rx: float | MISSING = MISSING
     bps_of_best_path_tx: float | MISSING = MISSING
-    best_bw_kbps_rx: float | MISSING = MISSING
-    best_bw_kbps_tx: float | MISSING = MISSING
 
     signal_strength: float | MISSING = MISSING
     score_tx: float | MISSING = MISSING
     score_rx: float | MISSING = MISSING
-    auto_dual_mode: str | None | MISSING = MISSING
+    auto_dual_mode: Annotated[str | None | MISSING, BeforeValidator(_zero_to_none)] = (
+        MISSING
+    )
     max_interval_bps_rx: float | MISSING = MISSING
     max_interval_bps_tx: float | MISSING = MISSING
     min_interval_bps_rx: float | MISSING = MISSING
     min_interval_bps_tx: float | MISSING = MISSING
-
-    @field_validator("auto_dual_mode", mode="before")
-    @classmethod
-    def _coerce_auto_dual_mode(cls, v: object) -> object:
-        # VCO bug: null column is coerced to 0
-        if v == 0:
-            return None
-        return v
 
 
 # ---------------------------------------------------------------------------
@@ -733,6 +747,9 @@ class GetEdgeFlowVisibilityMetrics(PaginatedVcoModel, FilterableRequest):
         sort_item=FlowVisibilitySortSpec.of,
         ranks=RANKS,
         text_match_ignores_case=False,
+        quick_search=QuickSearch(
+            ("source_ip", "dest_ip", "dest_fqdn", "dest_domain"), "escape"
+        ),
     )
     enterprise_id: int | MISSING = MISSING
     edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)] = Field(
@@ -742,7 +759,7 @@ class GetEdgeFlowVisibilityMetrics(PaginatedVcoModel, FilterableRequest):
     limit: int | MISSING = MISSING
     sort: FlowVisibilityMetric | MISSING = MISSING
     metrics: list[FlowVisibilityMetric] | MISSING = MISSING
-    quick_search: str | MISSING = MISSING
+    quick_search: SkipJsonSchema[str | MISSING] = MISSING
     filters: FlowVisibilityFilters | MISSING = MISSING
     sort_by: list[FlowVisibilitySortSpec] | MISSING = MISSING
 
@@ -765,66 +782,42 @@ class GetEdgeLinkSeries(VcoModel):
 
 
 class LinkNumericTimeSeries(VcoModel):
-    data: list[float]
+    data: list[float | None]
     metric: LinkMetric
     start_time: VcoTimestamp
     tick_interval: float
-    min_: Annotated[float | MISSING, Alias("min")] = MISSING
-    max_: Annotated[float | MISSING, Alias("max")] = MISSING
-    total: float | MISSING = MISSING
-
-    @model_validator(mode="before")
-    @classmethod
-    def _coerce_none(cls, values: Any) -> Any:
-        return _coerce_none_in_series(values, float("nan"))
-
-
-def _coerce_none_in_series(values: Any, default: str | float) -> Any:
-    if not isinstance(values, dict):
-        return values
-    data = values.get("data")
-    if data is not None:
-        values["data"] = [default if v is None else v for v in data]
-    for field in ("min", "max", "total"):
-        if field in values and values[field] is None:
-            values[field] = default
-    return values
+    min_: Annotated[float | None | MISSING, Alias("min")] = MISSING
+    max_: Annotated[float | None | MISSING, Alias("max")] = MISSING
+    total: float | None | MISSING = MISSING
 
 
 class LinkStateTimeSeries(VcoModel):
-    data: list[LinkState]
-    metric: LinkMetric
+    data: list[LinkState | None]
+    metric: Literal["state"]
     start_time: VcoTimestamp
     tick_interval: float
-    min_: Annotated[LinkState | MISSING, Alias("min")] = MISSING
-    max_: Annotated[LinkState | MISSING, Alias("max")] = MISSING
-    total: LinkState | MISSING = MISSING
-
-    @model_validator(mode="before")
-    @classmethod
-    def _coerce_none(cls, values: Any) -> Any:
-        return _coerce_none_in_series(values, LinkState.UNKNOWN)
+    min_: Annotated[LinkState | None | MISSING, Alias("min")] = MISSING
+    max_: Annotated[LinkState | None | MISSING, Alias("max")] = MISSING
+    total: LinkState | None | MISSING = MISSING
 
 
 class LinkAutoDualModeTimeSeries(VcoModel):
-    data: list[AutoDualMode]
-    metric: LinkMetric
+    data: list[AutoDualMode | None]
+    metric: Literal[LinkMetric.AUTO_DUAL_MODE]
     start_time: VcoTimestamp
     tick_interval: float
-    min_: Annotated[AutoDualMode | MISSING, Alias("min")] = MISSING
-    max_: Annotated[AutoDualMode | MISSING, Alias("max")] = MISSING
-    total: AutoDualMode | MISSING = MISSING
+    min_: Annotated[AutoDualMode | None | MISSING, Alias("min")] = MISSING
+    max_: Annotated[AutoDualMode | None | MISSING, Alias("max")] = MISSING
+    total: AutoDualMode | None | MISSING = MISSING
 
-    @model_validator(mode="before")
-    @classmethod
-    def _coerce_none(cls, values: Any) -> Any:
-        return _coerce_none_in_series(values, AutoDualMode.NA)
+
+_STATE: Final = "state"
 
 
 def _link_time_series_discriminator(v: Any) -> str:
     metric = v.get("metric", "") if isinstance(v, dict) else getattr(v, "metric", "")
-    if metric == LinkMetric.STATE:
-        return "state"
+    if metric == _STATE:
+        return _STATE
     if metric == LinkMetric.AUTO_DUAL_MODE:
         return "auto_dual_mode"
     return "numeric"
@@ -832,7 +825,7 @@ def _link_time_series_discriminator(v: Any) -> str:
 
 type LinkTimeSeries = Annotated[
     Annotated[LinkNumericTimeSeries, Tag("numeric")]
-    | Annotated[LinkStateTimeSeries, Tag("state")]
+    | Annotated[LinkStateTimeSeries, Tag(_STATE)]
     | Annotated[LinkAutoDualModeTimeSeries, Tag("auto_dual_mode")],
     Discriminator(_link_time_series_discriminator),
 ]
@@ -845,8 +838,21 @@ class EdgeLinkSeriesItem(VcoModel):
     edge_id: Annotated[int | MISSING, Resolvable(EdgeIdentity, lambda i: i.id)] = (
         MISSING
     )
+    name: str | MISSING = MISSING
     link: EdgeLinkMetricsLink | MISSING = MISSING
     series: list[LinkTimeSeries] | MISSING = MISSING
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_unsummed_series(cls, values: Any) -> Any:
+        # the VCO's "other" item can hold unsummed series as strings
+        if (
+            isinstance(values, dict)
+            and values.get("name") == "other"
+            and any(not isinstance(s, dict) for s in values.get("series") or [])
+        ):
+            return {k: v for k, v in values.items() if k != "series"}
+        return values
 
 
 # ---------------------------------------------------------------------------
@@ -865,28 +871,22 @@ class GetEdgeStatusSeries(VcoModel):
 
 
 class EdgeStatusSeriesPoint(VcoModel):
-    """One tick in a getEdgeStatusSeries response.
-
-    Each item in the ``series`` array is a flat snapshot at a point in time,
-    with metric values as top-level keys rather than the {metric, data[]}
-    format used by getEdgeStatusSeries.
-    """
-
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="allow")
+    """One point of an edge status series."""
 
     start_time: VcoTimestamp
+    end_time: VcoTimestamp | MISSING = MISSING
+    tunnel_count: float | None | MISSING = MISSING
     cpu_pct: float | None | MISSING = MISSING
     memory_pct: float | None | MISSING = MISSING
     flow_count: float | None | MISSING = MISSING
-    tunnel_count: float | None | MISSING = MISSING
-    tunnel_count_v6: float | None | MISSING = MISSING
     handoff_queue_drops: float | None | MISSING = MISSING
+    tunnel_count_v6: float | None | MISSING = MISSING
+    cpu_core_temp: float | None | MISSING = MISSING
     route_count: float | None | MISSING = MISSING
     route_count_v6: float | None | MISSING = MISSING
     nat_count: float | None | MISSING = MISSING
     flow_util_pct: float | None | MISSING = MISSING
     tunnel_util_pct: float | None | MISSING = MISSING
-    cpu_core_temp: float | None | MISSING = MISSING
 
 
 class EdgeStatusSeriesResult(VcoModel):
@@ -914,6 +914,18 @@ class GetEdgeAppSeries(FilterableRequest):
     max_samples: int | MISSING = MISSING
     resolve_application_names: bool | MISSING = MISSING
     filters: list[EdgeFlowFilter] | MISSING = MISSING
+
+
+def _coerce_none_in_series(values: Any, default: str | float) -> Any:
+    if not isinstance(values, dict):
+        return values
+    data = values.get("data")
+    if data is not None:
+        values["data"] = [default if v is None else v for v in data]
+    for field in ("min", "max", "total"):
+        if field in values and values[field] is None:
+            values[field] = default
+    return values
 
 
 class AppTimeSeries(VcoModel):
@@ -1115,16 +1127,25 @@ class GetEdgeNetworkInterfaceMetrics(VcoModel):
 
 
 class EdgeNetworkInterfaceMetricsItem(VcoModel):
-    name: str | MISSING = MISSING
-    interface: str | MISSING = MISSING
-    bytes_in: int | MISSING = MISSING
-    bytes_out: int | MISSING = MISSING
-    packets_in: int | MISSING = MISSING
-    packets_out: int | MISSING = MISSING
-    errors_in: int | MISSING = MISSING
-    errors_out: int | MISSING = MISSING
-    drops_in: int | MISSING = MISSING
-    drops_out: int | MISSING = MISSING
+    enterprise_logical_id: uuid.UUID | None | MISSING = MISSING
+    edge_logical_id: uuid.UUID | None | MISSING = MISSING
+    interface_name: str | None | MISSING = MISSING
+    interface_type: str | None | MISSING = MISSING
+    state: InterfaceState | None | MISSING = MISSING
+    bytes_rx: int | None | MISSING = MISSING
+    bytes_tx: int | None | MISSING = MISSING
+    packets_rx: int | None | MISSING = MISSING
+    packets_tx: int | None | MISSING = MISSING
+    dropped_rx: int | None | MISSING = MISSING
+    dropped_tx: int | None | MISSING = MISSING
+    errors_rx: int | None | MISSING = MISSING
+    errors_tx: int | None | MISSING = MISSING
+    avg_pkt_size_rx: int | None | MISSING = MISSING
+    avg_pkt_size_tx: int | None | MISSING = MISSING
+    total_bytes: int | None | MISSING = MISSING
+    total_packets: int | None | MISSING = MISSING
+    total_dropped: int | None | MISSING = MISSING
+    total_errors: int | None | MISSING = MISSING
 
 
 # ---------------------------------------------------------------------------
@@ -1144,33 +1165,23 @@ class GetEdgeNetworkInterfaceSeries(VcoModel):
 
 
 class NetworkInterfaceNumericTimeSeries(VcoModel):
-    data: list[float]
+    data: list[float | None]
     metric: NetworkInterfaceMetric
     start_time: VcoTimestamp
     tick_interval: float
-    min_: Annotated[float | MISSING, Alias("min")] = MISSING
-    max_: Annotated[float | MISSING, Alias("max")] = MISSING
-    total: float | MISSING = MISSING
-
-    @model_validator(mode="before")
-    @classmethod
-    def _coerce_none(cls, values: Any) -> Any:
-        return _coerce_none_in_series(values, float("nan"))
+    min_: Annotated[float | None | MISSING, Alias("min")] = MISSING
+    max_: Annotated[float | None | MISSING, Alias("max")] = MISSING
+    total: float | None | MISSING = MISSING
 
 
 class NetworkInterfaceStateTimeSeries(VcoModel):
-    data: list[InterfaceState]
+    data: list[InterfaceState | None]
     metric: NetworkInterfaceMetric
     start_time: VcoTimestamp
     tick_interval: float
-    min_: Annotated[InterfaceState | MISSING, Alias("min")] = MISSING
-    max_: Annotated[InterfaceState | MISSING, Alias("max")] = MISSING
-    total: InterfaceState | MISSING = MISSING
-
-    @model_validator(mode="before")
-    @classmethod
-    def _coerce_none(cls, values: Any) -> Any:
-        return _coerce_none_in_series(values, InterfaceState.UNKNOWN)
+    min_: Annotated[InterfaceState | None | MISSING, Alias("min")] = MISSING
+    max_: Annotated[InterfaceState | None | MISSING, Alias("max")] = MISSING
+    total: InterfaceState | None | MISSING = MISSING
 
 
 def _interface_time_series_discriminator(v: Any) -> str:
@@ -1189,7 +1200,6 @@ type NetworkInterfaceTimeSeries = Annotated[
 
 class EdgeNetworkInterfaceSeriesItem(VcoModel):
     name: str | MISSING = MISSING
-    interface: str | MISSING = MISSING
     series: list[NetworkInterfaceTimeSeries] | MISSING = MISSING
 
 
@@ -1251,7 +1261,7 @@ class GetEdgeAppLinkSeries(FilterableRequest):
     links: list[int] | MISSING = MISSING
     filters: list[EdgeFlowFilter] | MISSING = MISSING
     max_samples: int | MISSING = MISSING
-    """Honoured by the VCO, though its published schema leaves it out."""
+    """Honored by the VCO, though its published schema leaves it out."""
 
 
 class EdgeAppLinkSeriesItem(VcoModel):
@@ -1390,6 +1400,9 @@ class GetAggregateEdgeLinkMetrics(VcoModel):
 
 
 class AggregateEdgeLinkMetricsLink(VcoModel):
+    enterprise_logical_id: uuid.UUID | None | MISSING = MISSING
+    edge_logical_id: uuid.UUID | None | MISSING = MISSING
+    link_logical_id: str | None | MISSING = MISSING
     enterprise_name: str | None | MISSING = MISSING
     enterprise_id: int | None | MISSING = MISSING
     enterprise_proxy_id: int | None | MISSING = MISSING
@@ -1433,6 +1446,11 @@ class AggregateEdgeLinkMetricsItem(VcoModel):
     )
     name: str | MISSING = MISSING
     link: AggregateEdgeLinkMetricsLink | MISSING = MISSING
+    link_logical_id: str | MISSING = MISSING
+    edge_logical_id: uuid.UUID | MISSING = MISSING
+    state: Annotated[LinkState | None | MISSING, BeforeValidator(_zero_to_none)] = (
+        MISSING
+    )
 
     bytes_rx: int | MISSING = MISSING
     bytes_tx: int | MISSING = MISSING
@@ -1492,13 +1510,13 @@ class AggregateEdgeLinkMetricsItem(VcoModel):
     best_loss_pct_tx: float | MISSING = MISSING
     bps_of_best_path_rx: float | MISSING = MISSING
     bps_of_best_path_tx: float | MISSING = MISSING
-    best_bw_kbps_rx: float | MISSING = MISSING
-    best_bw_kbps_tx: float | MISSING = MISSING
 
     signal_strength: float | MISSING = MISSING
     score_tx: float | MISSING = MISSING
     score_rx: float | MISSING = MISSING
-    auto_dual_mode: str | MISSING = MISSING
+    auto_dual_mode: Annotated[str | None | MISSING, BeforeValidator(_zero_to_none)] = (
+        MISSING
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1515,15 +1533,14 @@ class GetGatewayStatusMetrics(VcoModel):
 
 
 class GatewayStatusMetricsResult(VcoModel):
-    tunnel_count: dict[str, float] | MISSING = MISSING
-    tunnel_count_v6: Annotated[dict[str, float] | MISSING, Alias("tunnelCountV6")] = (
-        MISSING
-    )
-    cpu_pct: dict[str, float] | MISSING = MISSING
-    memory_pct: dict[str, float] | MISSING = MISSING
-    flow_count: dict[str, float] | MISSING = MISSING
-    handoff_queue_drops: dict[str, float] | MISSING = MISSING
-    connected_edges: dict[str, float] | MISSING = MISSING
+    tunnel_count: MetricSummary | MISSING = MISSING
+    tunnel_count_v6: MetricSummary | MISSING = MISSING
+    cpu_pct: MetricSummary | MISSING = MISSING
+    memory_pct: MetricSummary | MISSING = MISSING
+    flow_count: MetricSummary | MISSING = MISSING
+    handoff_queue_drops: MetricSummary | MISSING = MISSING
+    connected_edges: MetricSummary | MISSING = MISSING
+    total: int | MISSING = MISSING
 
 
 # ---------------------------------------------------------------------------
@@ -1541,15 +1558,17 @@ class GetGatewayStatusSeries(VcoModel):
 
 
 class GatewayStatusSeriesItem(VcoModel):
-    """Flat metric snapshot returned by gateway status series endpoints.
+    """One point of a gateway status series."""
 
-    Unlike HealthStatsTimeSeries (which has data/metric/tickInterval structure),
-    gateway status series items are flat dicts with startTime and metric values
-    like cpuPct, memoryPct, connectedEdges, etc.
-    """
-
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="allow")
-    start_time: VcoTimestamp | MISSING = MISSING
+    start_time: VcoTimestamp
+    end_time: VcoTimestamp | MISSING = MISSING
+    tunnel_count: float | None | MISSING = MISSING
+    tunnel_count_v6: float | None | MISSING = MISSING
+    cpu_pct: float | None | MISSING = MISSING
+    memory_pct: float | None | MISSING = MISSING
+    flow_count: float | None | MISSING = MISSING
+    handoff_queue_drops: float | None | MISSING = MISSING
+    connected_edges: float | None | MISSING = MISSING
 
 
 class GatewayStatusSeriesResult(VcoModel):
@@ -1891,17 +1910,18 @@ class GetNsdTunnelStats(VcoModel):
 
 
 class NsdTunnelStatsSeries(VcoModel):
-    data: list[float | None]
+    data: list[int | None]
     metric: NsdTunnelStatsMetric
     start_time: VcoTimestamp
     tick_interval: float
-    min_: Annotated[float | None | MISSING, Alias("min")] = MISSING
-    max_: Annotated[float | None | MISSING, Alias("max")] = MISSING
-    total: float | None | MISSING = MISSING
+    min_: Annotated[int | None | MISSING, Alias("min")] = MISSING
+    max_: Annotated[int | None | MISSING, Alias("max")] = MISSING
+    total: int | None | MISSING = MISSING
 
 
 class NsdTunnelStatsResultItem(VcoModel):
-    dc_public_ip: str | MISSING = MISSING
+    data_center_public_ip: str | MISSING = MISSING
+    gateway_ip: str | None | MISSING = MISSING
     series: list[NsdTunnelStatsSeries] | MISSING = MISSING
 
 
@@ -1922,6 +1942,8 @@ class GetNsdEdgeTunnelStats(VcoModel):
 
 class NsdEdgeTunnelStatsResultItem(VcoModel):
     nvs_public_ip: str | MISSING = MISSING
+    edge_logical_id: uuid.UUID | MISSING = MISSING
+    edge_ip: str | None | MISSING = MISSING
     series: list[NsdTunnelStatsSeries] | MISSING = MISSING
 
 

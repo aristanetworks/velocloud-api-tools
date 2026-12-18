@@ -12,6 +12,7 @@ from pyvelo.resolvers.base import (
     resolve_name,
 )
 from pyvelo.resolvers.edge import EdgeResolver
+from pyvelo.resolvers.enterprise import EnterpriseResolver, enterprise_logical_id
 from pyvelo.resolvers.hub import HubResolver
 from pyvelo.resolvers.license import LicenseResolver
 from pyvelo.resolvers.link import LinkResolver
@@ -25,6 +26,7 @@ __all__ = [
     "ApplicationResolver",
     "BaseResolver",
     "EdgeResolver",
+    "EnterpriseResolver",
     "HubResolver",
     "LicenseResolver",
     "LinkResolver",
@@ -37,5 +39,6 @@ __all__ = [
     "ResolverRegistry",
     "SegmentResolver",
     "ServiceGroupResolver",
+    "enterprise_logical_id",
     "resolve_name",
 ]

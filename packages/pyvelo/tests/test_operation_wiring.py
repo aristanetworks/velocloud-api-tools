@@ -58,12 +58,12 @@ _PAGED_OPERATIONS = {
     "EventMixin.get_enterprise_events",
     "EventMixin.get_operator_events",
     "EventMixin.get_proxy_events",
-    "FirewallMixin.get_enterprise_firewall_logs_list",
     "SoftwareUpdateMixin.get_software_updates_list",
     "SoftwareUpdateMixin.get_firmware_updates_list",
     "MonitoringMixin.get_link_degradation_details",
     "MetricsMixin.get_edge_flow_visibility_metrics",
     "MonitoringMixin.get_wss_location_creation_status",
+    "FirewallMixin.get_firewall_logs",
 }
 
 
@@ -161,6 +161,18 @@ _OPERATIONS_DIR = (
 )
 
 
+def _declared_methods(source_path: Path) -> list[tuple[str, str, int]]:
+    return [
+        ("declared", node.args[0].value, node.lineno)
+        for node in ast.walk(ast.parse(source_path.read_text()))
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "vco_method"
+        and isinstance(node.args[0], ast.Constant)
+        and isinstance(node.args[0].value, str)
+    ]
+
+
 def _extract_api_calls(source_path: Path) -> list[tuple[str, str, int]]:
     """Extract (call_type, method_string, lineno) from portal()/rest() calls.
 
@@ -220,13 +232,16 @@ def _collect_all_api_calls() -> list[tuple[str, str, str, int]]:
     for py_file in sorted(_OPERATIONS_DIR.rglob("*.py")):
         if py_file.name.startswith("_"):
             continue
-        for call_type, method_str, lineno in _extract_api_calls(py_file):
+        found = [*_extract_api_calls(py_file), *_declared_methods(py_file)]
+        for call_type, method_str, lineno in found:
             rel = py_file.relative_to(_OPERATIONS_DIR)
             results.append((str(rel), call_type, method_str, lineno))
     return results
 
 
 _ALL_API_CALLS = _collect_all_api_calls()
+
+_GROUP_METHOD_CALLS = frozenset({"portal", "declared"})
 
 
 class TestPortalMethodNames:
@@ -238,14 +253,14 @@ class TestPortalMethodNames:
 
     @pytest.mark.parametrize(
         ("file", "call_type", "method_str", "lineno"),
-        [c for c in _ALL_API_CALLS if c[1] == "portal"],
-        ids=[f"{c[0]}:{c[3]}" for c in _ALL_API_CALLS if c[1] == "portal"],
+        [c for c in _ALL_API_CALLS if c[1] in _GROUP_METHOD_CALLS],
+        ids=[f"{c[0]}:{c[3]}" for c in _ALL_API_CALLS if c[1] in _GROUP_METHOD_CALLS],
     )
     def test_portal_method_format(
         self, file: str, call_type: str, method_str: str, lineno: int
     ) -> None:
         """Portal method strings should follow 'domain/methodName' format."""
-        assert call_type == "portal"
+        assert call_type in _GROUP_METHOD_CALLS
         parts = method_str.split("/")
         assert len(parts) == 2, (
             f"{file}:{lineno}: portal method '{method_str}' "
@@ -315,6 +330,7 @@ _TRANSPORT_CALLS = frozenset(
         "paged",
         "rest",
         "rest_list",
+        "search",
     }
 )
 
@@ -351,5 +367,37 @@ def test_every_api_call_is_an_operation_of_a_mixin() -> None:
         str(path.relative_to(_OPERATIONS_DIR)): calls
         for path in sorted(_OPERATIONS_DIR.rglob("*.py"))
         if (calls := _transport_calls_outside_mixins(path))
+    }
+    assert found == {}
+
+
+def _operation_named(node: ast.expr) -> str:
+    match node:
+        case ast.Attribute(attr=name) | ast.Name(id=name):
+            return name
+        case _:
+            return ast.unparse(node)
+
+
+def _foreign_methods_sent(source_path: Path) -> list[str]:
+    tree = ast.parse(source_path.read_text())
+    return [
+        f"{function.name} sends the method of {named}"
+        for function in ast.walk(tree)
+        if isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef)
+        for statement in function.body
+        for node in ast.walk(statement)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "vco_method_of"
+        and (named := _operation_named(node.args[0])) != function.name
+    ]
+
+
+def test_an_operation_sends_the_vco_method_it_declares() -> None:
+    found = {
+        str(path.relative_to(_OPERATIONS_DIR)): sent
+        for path in sorted(_OPERATIONS_DIR.rglob("*.py"))
+        if (sent := _foreign_methods_sent(path))
     }
     assert found == {}

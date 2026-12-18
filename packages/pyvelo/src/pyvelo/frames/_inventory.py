@@ -9,32 +9,37 @@ from typing import TYPE_CHECKING, Final, NamedTuple
 
 import polars as pl
 
-from pyvelo.client.enums.edge import EdgeField
+from pyvelo.client.enums.edge import EdgeField, GetEnterpriseEdgeListWith
+from pyvelo.client.schemas.enterprise import GetEnterpriseEdgeList
 from pyvelo.core import value_or
-from pyvelo.core.identity import link_name
+from pyvelo.core.base import missing_if_none
+from pyvelo.core.identity import ProfileIdentity, link_name
 from pyvelo.frames._collect import cut_warnings
-from pyvelo.frames.columns import UTC_TIMESTAMP, Col, declared_frame
+from pyvelo.frames.columns import UTC_TIMESTAMP, Col, Output, declared_frame
 from pyvelo.frames.id_columns import (
     EDGE_ID,
     EDGE_LOGICAL_ID,
     EDGE_NAME,
     ENTERPRISE_ID,
-    ENTITY_KEYS,
     INTERFACE,
     ISP,
     LINK_ID,
     LINK_LOGICAL_ID,
     LINK_NAME,
+    PROFILE_ID,
+    PROFILE_NAME,
 )
-from pyvelo.frames.meta import ColumnMeta
+from pyvelo.frames.meta import ENTITY_KEYS, ColumnMeta
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Iterable, Mapping, Sequence
 
     from pyvelo.client.paged import Collected, Paged
+    from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.client.schemas.edge import EdgeLink, Site
     from pyvelo.client.schemas.enterprise import (
         EnterpriseEdgeLink,
+        GetEnterpriseEdgeListItem,
         GetEnterpriseEdgesItem,
     )
     from pyvelo.frames.frame import Frame
@@ -106,7 +111,13 @@ def attr(name: str, dtype: type[pl.DataType] | pl.DataType, description: str) ->
 
 
 SITE_ID: Final = Col(
-    ColumnMeta(name="site_id", role="id", agg="none", description="The site's VCO ID."),
+    ColumnMeta(
+        name="site_id",
+        role="id",
+        agg="none",
+        refers_to="site",
+        description="The site's VCO ID.",
+    ),
     pl.Int64,
 )
 SITE_LATITUDE: Final = attr("site_latitude", pl.Float64, "The site's latitude.")
@@ -134,6 +145,14 @@ EDGE_COLUMNS: Final[Sequence[Col]] = (
     SITE_LONGITUDE,
     TIME_ZONE,
 )
+
+PROFILE_COLUMNS: Final = (PROFILE_ID, PROFILE_NAME)
+"""The columns ``with_profile`` adds to the edge snapshot."""
+
+EDGES: Final = Output("edge", (*EDGE_COLUMNS, *PROFILE_COLUMNS))
+
+_PROFILE_PAGE: Final = 200
+"""Edges named in one request of the profile read, and its page size."""
 
 _EDGE_FIELDS: Final = {
     "edge_id": "id_",
@@ -166,6 +185,38 @@ def site_coordinates(site: Site | None) -> tuple[float | None, float | None]:
     return float(lat), float(lon)
 
 
+async def read_edge_profiles(
+    client: VcoClientProtocol, enterprise_id: int | None, edge_ids: Sequence[int]
+) -> dict[int, ProfileIdentity]:
+    """The profile of each of *edge_ids* the VCO reports, read 200 edges a request."""
+    profiles: dict[int, ProfileIdentity] = {}
+    for start in range(0, len(edge_ids), _PROFILE_PAGE):
+        request = GetEnterpriseEdgeList(
+            enterprise_id=missing_if_none(enterprise_id),
+            with_=[GetEnterpriseEdgeListWith.CONFIGURATION],
+            edge_ids=list(edge_ids[start : start + _PROFILE_PAGE]),
+            limit=_PROFILE_PAGE,
+        )
+        for item in await client.get_enterprise_edge_list(request):
+            edge_id, profile = value_or(item.id_, None), _profile(item)
+            if edge_id is not None and profile is not None:
+                profiles[edge_id] = profile
+    return profiles
+
+
+def _profile(item: GetEnterpriseEdgeListItem) -> ProfileIdentity | None:
+    configuration = value_or(item.configuration, None)
+    assigned = (
+        None if configuration is None else value_or(configuration.enterprise, None)
+    )
+    if assigned is None:
+        return None
+    profile_id, name = value_or(assigned.id_, None), value_or(assigned.name, None)
+    if profile_id is None or name is None:
+        return None
+    return ProfileIdentity(name=name, id=profile_id)
+
+
 def _edge_row(
     item: GetEnterpriseEdgesItem, reader_enterprise_id: int | None
 ) -> dict[str, object]:
@@ -187,24 +238,53 @@ def edges_frame(  # noqa: PLR0913 (one keyword per frame field)
     source: Source,
     warnings: Sequence[str] = (),
     filters: AppliedFilter | None = None,
+    with_profile: bool,
+    profiles: Mapping[int, ProfileIdentity],
 ) -> Frame:
-    """The edge snapshot of *items*."""
+    """The edge snapshot of *items*; *with_profile* adds each edge's profile."""
     rows = [_edge_row(item, reader_enterprise_id) for item in items]
     enterprise_ids = [r["enterprise_id"] for r in rows]
+    columns = list(EDGE_COLUMNS)
+    warnings = list(warnings)
+    if with_profile:
+        columns.extend(PROFILE_COLUMNS)
+        warnings.extend(_add_profiles(rows, profiles))
     return declared_frame(
         rows,
-        EDGE_COLUMNS,
+        columns,
         kind="snapshot",
-        entity="edge",
-        grain=list(ENTITY_KEYS["edge"]),
+        entity=EDGES.entity,
+        grain=list(ENTITY_KEYS[EDGES.entity]),
         enterprise_id=frame_enterprise_id(
             reader_enterprise_id, [i for i in enterprise_ids if isinstance(i, int)]
         ),
         as_of=as_of,
         source=source,
-        warnings=list(warnings),
+        warnings=warnings,
         filters=filters,
     )
+
+
+def _add_profiles(
+    rows: Sequence[dict[str, object]], profiles: Mapping[int, ProfileIdentity]
+) -> list[str]:
+    missing = 0
+    for row in rows:
+        edge_id = row[EDGE_ID.name]
+        profile = profiles.get(edge_id) if isinstance(edge_id, int) else None
+        if profile is None:
+            missing += 1
+        row[PROFILE_ID.name] = None if profile is None else profile.id
+        row[PROFILE_NAME.name] = None if profile is None else profile.name
+    if not missing:
+        return []
+    return [profile_warning(missing)]
+
+
+def profile_warning(missing: int) -> str:
+    """The warning for *missing* edges the profile read gave no profile."""
+    edges = "edge" if missing == 1 else "edges"
+    return f"{missing} {edges} got no profile from the VCO; profile columns are null"
 
 
 LINK_COLUMNS: Final[Sequence[Col]] = (
@@ -222,6 +302,9 @@ LINK_COLUMNS: Final[Sequence[Col]] = (
     attr("link_type", pl.Utf8, "The link's network type: Ethernet, wireless or Wi-Fi."),
     attr("last_active", UTC_TIMESTAMP, "When the link was last active."),
 )
+
+
+LINKS: Final = Output("link", tuple(LINK_COLUMNS))
 
 
 def _link_row(
@@ -305,10 +388,10 @@ def links_frame(  # noqa: PLR0913 (one keyword per frame field)
     """The link snapshot of *rows*."""
     return declared_frame(
         rows,
-        LINK_COLUMNS,
+        LINKS.columns,
         kind="snapshot",
-        entity="link",
-        grain=list(ENTITY_KEYS["link"]),
+        entity=LINKS.entity,
+        grain=list(ENTITY_KEYS[LINKS.entity]),
         enterprise_id=frame_enterprise_id(
             reader_enterprise_id,
             [i for r in rows if isinstance(i := r["enterprise_id"], int)],

@@ -6,21 +6,19 @@ from typing import TYPE_CHECKING, Final
 
 import polars as pl
 
-from pyvelo.core import value_or
 from pyvelo.frames._inventory import attr, plain
-from pyvelo.frames._time import utc_now
-from pyvelo.frames.columns import UTC_TIMESTAMP, Col, declared_frame
+from pyvelo.frames._time import interval_end
+from pyvelo.frames.columns import UTC_TIMESTAMP, Col, Output, declared_frame
 from pyvelo.frames.id_columns import (
     EDGE_ID,
     EDGE_NAME,
     ENTERPRISE_ID,
     ENTERPRISE_NAME,
-    ENTITY_KEYS,
     EVENT_ID,
     EVENT_LOGICAL_ID,
     SEGMENT_NAME,
 )
-from pyvelo.frames.meta import ColumnMeta
+from pyvelo.frames.meta import ENTITY_KEYS, ColumnMeta
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -63,6 +61,9 @@ EVENT_COLUMNS: Final[tuple[Col, ...]] = (
 )
 
 
+EVENTS: Final = Output("event", EVENT_COLUMNS)
+
+
 def _text(value: object) -> object:
     return None if value == "" else plain(value)
 
@@ -99,13 +100,13 @@ def events_frame(  # noqa: PLR0913 (one keyword per frame field)
     filters: AppliedFilter | None,
 ) -> Frame:
     """One row per event in VCO order; *interval* is the window asked for."""
-    end = value_or(interval.end, None) or utc_now()
+    end = interval_end(interval)
     return declared_frame(
         [_event_row(item, enterprise_id) for item in items],
-        EVENT_COLUMNS,
+        EVENTS.columns,
         kind="events",
-        entity="event",
-        grain=list(ENTITY_KEYS["event"]),
+        entity=EVENTS.entity,
+        grain=list(ENTITY_KEYS[EVENTS.entity]),
         enterprise_id=enterprise_id,
         interval_start=interval.start,
         interval_end=end,

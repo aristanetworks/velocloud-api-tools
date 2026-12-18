@@ -48,7 +48,6 @@ from pyvelo.client.schemas.monitoring import (
     GetNetworkGatewayStatusResultItem,
     GetVpnSiteStatusResultItem,
     MetricSummary,
-    NniIdentifier,
     NvsDataCenter,
     TunnelStateCounts,
 )
@@ -485,11 +484,6 @@ class TestAggregateSubModels:
         assert data[0].event == "EDGE_DOWN"
         assert meta_data.more is True
         assert meta_data.limit == 100
-
-    def test_nni_identifier(self) -> None:
-        nni = NniIdentifier.model_validate({"gatewayId": "123", "nniId": "456"})
-        assert nni.gateway_id == "123"
-        assert nni.nni_id == "456"
 
 
 # --- Gateway health stats ---
@@ -1305,18 +1299,6 @@ class TestDegradationDetailsValidation:
         with pytest.raises(ValidationError):
             _ = GetLinkDegradationDetails.model_validate(
                 {"interval": _INTERVAL, "limit": 2049}
-            )
-
-    def test_quick_search_at_255_character_limit(self) -> None:
-        req = GetLinkDegradationDetails.model_validate(
-            {"interval": _INTERVAL, "quickSearch": "x" * 255}
-        )
-        assert req.quick_search == "x" * 255
-
-    def test_quick_search_over_255_rejected(self) -> None:
-        with pytest.raises(ValidationError):
-            _ = GetLinkDegradationDetails.model_validate(
-                {"interval": _INTERVAL, "quickSearch": "x" * 256}
             )
 
     @pytest.mark.parametrize("token_field", ["nextPageLink", "prevPageLink"])

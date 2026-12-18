@@ -30,7 +30,6 @@ class GenericMixin(Protocol):
         - /enterprise/getEnterpriseUsers - List users
         - /metrics/getEdgeLinkMetrics - Get link metrics
         - /event/getEnterpriseEvents - Get events
-        - /firewall/getEnterpriseFirewallLogs - Get firewall logs
 
         Returns:
             API response

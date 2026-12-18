@@ -193,14 +193,13 @@ def _setup_axes(ax: Axes) -> None:
 def plot_link_series(df: pl.DataFrame) -> Figure:
     """Plot each link's received and sent bytes over time."""
     fig, ax = plt.subplots(figsize=(10, 4))
-    links = cast("list[object]", df["link_name"].unique().to_list())
-    for link in links:
-        ldf = df.filter(pl.col("link_name") == link).sort("timestamp")
+    for _, ldf in df.sort("ts").group_by("link_id", maintain_order=True):
+        link = ldf["link_name"][0] or ldf["link_id"][0]
         if "bytes_rx" in ldf.columns:
-            _ = ax.plot(ldf["timestamp"], ldf["bytes_rx"], label=f"{link} RX")  # pyright: ignore[reportUnknownMemberType]  # Matplotlib exposes flexible style kwargs.
+            _ = ax.plot(ldf["ts"], ldf["bytes_rx"], label=f"{link} RX")  # pyright: ignore[reportUnknownMemberType]  # Matplotlib exposes flexible style kwargs.
         if "bytes_tx" in ldf.columns:
             _ = ax.plot(  # pyright: ignore[reportUnknownMemberType]  # Matplotlib exposes flexible style kwargs.
-                ldf["timestamp"], ldf["bytes_tx"], label=f"{link} TX", linestyle="--"
+                ldf["ts"], ldf["bytes_tx"], label=f"{link} TX", linestyle="--"
             )
     _ = ax.set_ylabel("Bytes")  # pyright: ignore[reportUnknownMemberType]  # Matplotlib exposes flexible style kwargs.
     ax.yaxis.set_major_formatter(FuncFormatter(_format_bytes_tick))
@@ -213,16 +212,14 @@ def plot_link_series(df: pl.DataFrame) -> Figure:
 def plot_health_series(df: pl.DataFrame) -> Figure:
     """Plot CPU and memory percent, and the flow count on a second axis."""
     fig, ax1 = plt.subplots(figsize=(10, 4))
-    df = df.sort("timestamp")
+    df = df.sort("ts")
 
     has_pct = False
     if "cpu_pct" in df.columns and df["cpu_pct"].is_not_null().any():
-        _ = ax1.plot(df["timestamp"], df["cpu_pct"], label="CPU %", color="tab:red")  # pyright: ignore[reportUnknownMemberType]  # Matplotlib exposes flexible style kwargs.
+        _ = ax1.plot(df["ts"], df["cpu_pct"], label="CPU %", color="tab:red")  # pyright: ignore[reportUnknownMemberType]  # Matplotlib exposes flexible style kwargs.
         has_pct = True
     if "memory_pct" in df.columns and df["memory_pct"].is_not_null().any():
-        _ = ax1.plot(
-            df["timestamp"], df["memory_pct"], label="Memory %", color="tab:blue"
-        )  # pyright: ignore[reportUnknownMemberType]  # Matplotlib exposes flexible style kwargs.
+        _ = ax1.plot(df["ts"], df["memory_pct"], label="Memory %", color="tab:blue")  # pyright: ignore[reportUnknownMemberType]  # Matplotlib exposes flexible style kwargs.
         has_pct = True
 
     if has_pct:
@@ -233,7 +230,7 @@ def plot_health_series(df: pl.DataFrame) -> Figure:
     if "flow_count" in df.columns and df["flow_count"].is_not_null().any():
         ax2 = ax1.twinx()  # pyright: ignore[reportUnknownMemberType]  # Matplotlib leaves axes class options open-ended.
         _ = ax2.plot(  # pyright: ignore[reportUnknownMemberType]  # Matplotlib exposes flexible style kwargs.
-            df["timestamp"],
+            df["ts"],
             df["flow_count"],
             label="Flows",
             color="tab:green",

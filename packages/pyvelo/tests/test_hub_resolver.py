@@ -22,10 +22,8 @@ from pyvelo.core.identity import (
 )
 from pyvelo.resolvers.base import ResolverContext, ResolverRegistry
 from pyvelo.resolvers.hub import HubResolver
-from pyvelo.testing import ModuleStore
+from pyvelo.testing import MockVcoClientFactory, ModuleStore
 from pyvelo.testing.fixtures import make_hub_resolver
-
-from ._type_support import MockVcoClientFactory
 
 GET_EDGES = "enterprise/getEnterpriseEdgeList"
 GET_SERVICES = "enterprise/getEnterpriseServices"

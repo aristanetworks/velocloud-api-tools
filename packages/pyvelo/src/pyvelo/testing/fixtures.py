@@ -2,13 +2,13 @@
 
 import uuid
 from collections.abc import Callable, Iterable, Sequence
-from typing import Any
+from typing import Any, NotRequired, TypedDict
 from unittest.mock import AsyncMock
 
 import httpx2
 from pydantic import MISSING
 
-from pyvelo.client import VcoClient
+from pyvelo.client import RequestObserver, VcoClient
 from pyvelo.client.enums.enterprise import EnterpriseServiceType, NetworkSegmentType
 from pyvelo.client.schemas.enterprise import (
     AnyEnterpriseService,
@@ -130,22 +130,25 @@ class FakeEdge:
         self.logical_id: uuid.UUID = logical_id
 
 
-async def make_segment_resolver(segments: list[dict[str, Any]]) -> SegmentResolver:
-    """Build a ``SegmentResolver`` populated from a list of segment dicts.
+class SegmentSpec(TypedDict):
+    """One segment for ``make_segment_resolver``."""
 
-    Expected dict keys: ``name``, ``segment_id``, optionally ``object_id``
-    and ``segment_logical_id``.
-    """
+    name: str
+    segment_id: int
+    object_id: NotRequired[int | None]
+    segment_logical_id: NotRequired[uuid.UUID | str]
+
+
+async def make_segment_resolver(segments: Sequence[SegmentSpec]) -> SegmentResolver:
+    """Build a ``SegmentResolver`` that holds *segments*."""
     parsed = [
         NetworkSegment.model_validate(
             network_segment_wire(
                 seg["name"],
                 seg["segment_id"],
                 object_id=seg.get("object_id"),
-                logical_id=(
-                    uuid.UUID(str(seg["segment_logical_id"]))
-                    if "segment_logical_id" in seg
-                    else uuid.UUID(int=0)
+                logical_id=uuid.UUID(
+                    str(seg.get("segment_logical_id", uuid.UUID(int=0)))
                 ),
             )
         )
@@ -248,21 +251,20 @@ async def make_hub_resolver(
     return resolver
 
 
-def mock_vco_client_factory() -> Callable[..., Any]:
-    """Return an async factory that builds a ``VcoClient`` over a MockTransport.
+class MockVcoClientFactory:
+    """The ``mock_vco_client`` fixture: builds clients of a fake VCO."""
 
-    Matches the call signature used by the legacy ``mock_vco_client`` fixture
-    in both packages' conftests.
-    """
-
-    async def _factory(
+    async def __call__(  # noqa: PLR0913 (mirrors the VcoClient options)
+        self,
         handler: Callable[[httpx2.Request], httpx2.Response],
         *,
         max_retries: int = 5,
         max_concurrent_requests: int | None = None,
         max_requests_per_window: int | None = None,
         read_only: bool = False,
+        request_observer: RequestObserver | None = None,
     ) -> VcoClient:
+        """A client of a fake VCO that answers each request with *handler*."""
         return VcoClient(
             "test.velocloud.net",
             "test-token",
@@ -271,6 +273,5 @@ def mock_vco_client_factory() -> Callable[..., Any]:
             max_requests_per_window=max_requests_per_window,
             transport=make_transport(handler),
             read_only=read_only,
+            request_observer=request_observer,
         )
-
-    return _factory

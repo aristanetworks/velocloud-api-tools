@@ -28,13 +28,21 @@ class SoftwareUpdateMixin(Protocol):
         *,
         filters: Filter | None = None,
         sort: Sort | None = None,
+        quick_search: str | None = None,
     ) -> Paged[GenericSoftwareUpdateResult]:
         """Read the software images available to edges.
 
         The VCO applies what it can of *filters* and *sort*; pyvelo applies the rest
-        and records the split as the read's ``filter_report``.
+        and records the split as the read's ``filter_report``, with *quick_search*,
+        which is matched literally.
         """
-        plan = split(filters, GetSoftwareUpdatesList.filterable, None, sort=sort)
+        plan = split(
+            filters,
+            GetSoftwareUpdatesList.filterable,
+            None,
+            sort=sort,
+            quick_search=quick_search,
+        )
         return plan.apply(
             self.paged(
                 "softwareUpdate/getSoftwareUpdatesList",
@@ -50,13 +58,21 @@ class SoftwareUpdateMixin(Protocol):
         *,
         filters: Filter | None = None,
         sort: Sort | None = None,
+        quick_search: str | None = None,
     ) -> Paged[GenericSoftwareUpdateResult]:
         """Read the firmware images available to edges.
 
         The VCO applies what it can of *filters* and *sort*; pyvelo applies the rest
-        and records the split as the read's ``filter_report``.
+        and records the split as the read's ``filter_report``, with *quick_search*,
+        which is matched literally.
         """
-        plan = split(filters, GetFirmwareUpdatesList.filterable, None, sort=sort)
+        plan = split(
+            filters,
+            GetFirmwareUpdatesList.filterable,
+            None,
+            sort=sort,
+            quick_search=quick_search,
+        )
         return plan.apply(
             self.paged(
                 "softwareUpdate/getFirmwareUpdatesList",

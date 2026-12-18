@@ -4,6 +4,7 @@ from uuid import UUID
 
 import pytest
 from firewall_ranks import VCO_RANK_NAMES
+from frame_helpers import assert_same_schema, meta_of
 from pyvelo.client import FilterError
 from pyvelo.core import ApiInterval
 from pyvelo.core.filters import F, S
@@ -11,10 +12,11 @@ from pyvelo.core.identity import EdgeIdentity
 from pyvelo.frames import reader as reader_module
 from pyvelo.frames.enums import EnterpriseFirewallType, FirewallType
 from pyvelo.frames.frame import Frame
-from pyvelo.frames.meta import Display, FrameMeta
+from pyvelo.frames.meta import Display
 from pyvelo.frames.reader import FrameReader
+from pyvelo.testing import MockVcoClientFactory
 
-from ._type_support import JsonObject, JsonValue, MockVcoClientFactory, recorder
+from ._type_support import JsonObject, JsonValue, recorder
 from .test_firewall_filters import EDGE_LOGICAL, INTERVAL, Ids
 
 type FrameCall = Callable[..., Awaitable[Frame]]
@@ -41,11 +43,6 @@ async def _reader(
     return FrameReader(await mock_vco_client(recorder(sent, result)), enterprise_id=1)
 
 
-def _meta(frame: Frame) -> FrameMeta:
-    assert frame.meta is not None
-    return frame.meta
-
-
 async def test_firewall_idps_frame_reports_its_filter_and_default_rank(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
@@ -56,7 +53,7 @@ async def test_firewall_idps_frame_reports_its_filter_and_default_rank(
         INTERVAL, IDPS, filters=F.source_ip == "10.0.0.1"
     )
 
-    meta = _meta(frame)
+    meta = meta_of(frame)
     assert meta.filters is not None
     assert meta.filters.sent == [F.source_ip == "10.0.0.1"]
     assert meta.filters.sort_sent == [S.threats_count.desc()]
@@ -80,7 +77,7 @@ async def test_firewall_frames_declare_counts_as_unsummable_measures(
 ) -> None:
     reader = await _reader(mock_vco_client, [])
 
-    meta = _meta(await reader.get_enterprise_firewall_metrics(INTERVAL, type_))
+    meta = meta_of(await reader.get_enterprise_firewall_metrics(INTERVAL, type_))
 
     threats = meta.column("threats_count")
     assert (threats.role, threats.unit, threats.agg) == ("measure", "count", "none")
@@ -104,7 +101,7 @@ async def test_firewall_frame_with_edge_logical_id_keys_by_it(
         INTERVAL, URL_CATEGORY, with_=["edgeLogicalId"]
     )
 
-    assert _meta(frame).grain == ["name", "edge_logical_id"]
+    assert meta_of(frame).grain == ["name", "edge_logical_id"]
     assert frame.rows[0]["edge_logical_id"] == str(EDGE_LOGICAL)
     with pytest.raises(ValueError, match=r"^with_ 'edgeLogicalId' is not sent"):
         _ = await reader.get_enterprise_firewall_metrics(
@@ -124,8 +121,8 @@ async def test_idps_with_sends_its_values_and_declares_their_columns(
     )
 
     assert sent[0]["with"] == ["signatureId", "threatImpactAlias"]
-    assert _meta(frame).column("threat_impact_alias").role == "attribute"
-    assert _meta(frame).grain == ["name"]
+    assert meta_of(frame).column("threat_impact_alias").role == "attribute"
+    assert meta_of(frame).grain == ["name"]
 
 
 @pytest.mark.parametrize(
@@ -188,7 +185,7 @@ async def test_firewall_frame_reports_its_default_rank_without_a_filter(
     sent: list[JsonObject] = []
     reader = await _reader(mock_vco_client, sent)
 
-    meta = _meta(await reader.get_enterprise_firewall_metrics(INTERVAL, URL_CATEGORY))
+    meta = meta_of(await reader.get_enterprise_firewall_metrics(INTERVAL, URL_CATEGORY))
 
     assert meta.filters is not None
     assert meta.filters.sort_sent == [S.threats_count.desc()]
@@ -236,7 +233,7 @@ async def test_firewall_edge_id_resolves_only_when_named(
     assert sent[1]["filters"] == [
         {"field": "edgeLogicalId", "op": "is", "value": str(EDGE_LOGICAL)}
     ]
-    assert _meta(frame).filters is not None
+    assert meta_of(frame).filters is not None
 
 
 async def test_empty_firewall_frame_keeps_columns_and_report(
@@ -251,7 +248,7 @@ async def test_empty_firewall_frame_keeps_columns_and_report(
         filters=F.segment_logical_id == "seg",
     )
 
-    meta = _meta(frame)
+    meta = meta_of(frame)
     assert frame.rows == []
     assert frame.columns == [
         "name",
@@ -286,7 +283,7 @@ async def test_edge_url_category_frame_takes_filters(
         {"field": "sourceIp", "op": "is", "value": "10.0.0.2"},
     ]
     assert sent[0]["sort"] == "urlsBlockedCount"
-    meta = _meta(frame)
+    meta = meta_of(frame)
     assert (meta.entity, meta.grain) == ("firewall_url_category", ["name"])
     assert meta.filters is not None
     assert meta.filters.sort_sent == [S.urls_blocked_count.desc()]
@@ -410,11 +407,10 @@ async def test_ranks_only_firewall_frames_declare_columns_and_report_the_rank(
     full = await call(await _reader(mock_vco_client, sent, FULL_ROWS))
     empty = await call(await _reader(mock_vco_client, [], []))
 
-    assert full.columns == empty.columns
-    assert full.to_polars().schema == empty.to_polars().schema
+    assert_same_schema(full, empty)
     assert [row["name"] for row in full.rows] == ["a"]
     assert empty.rows == []
-    meta = _meta(full)
+    meta = meta_of(full)
     assert (meta.kind, meta.entity, meta.grain) == ("totals", entity, ["name"])
     assert (meta.interval_start, meta.interval_end) == (INTERVAL.start, INTERVAL.end)
     assert meta.filters is not None
@@ -445,7 +441,7 @@ async def test_ranks_only_firewall_frames_send_and_report_a_rank_they_are_given(
 
     frame = await call(reader, sort=[getattr(S, rank).desc()])
 
-    filters = _meta(frame).filters
+    filters = meta_of(frame).filters
     assert filters is not None
     assert filters.sort_sent == [getattr(S, rank).desc()]
     wire = {**VCO_RANK_NAMES["malicious_ip"], **VCO_RANK_NAMES["url_reputation"]}
@@ -498,7 +494,7 @@ async def test_ranks_only_enterprise_frames_send_with_and_edge_logical_ids(
 
     assert sent[0]["with"] == ["edgeLogicalId"]
     assert sent[0]["edgeLogicalIds"] == [str(EDGE_LOGICAL)]
-    assert _meta(frame).grain == ["name", "edge_logical_id"]
+    assert meta_of(frame).grain == ["name", "edge_logical_id"]
     assert frame.rows[0]["edge_logical_id"] == str(EDGE_LOGICAL)
 
 
@@ -517,7 +513,7 @@ async def test_url_reputation_frame_ranks_by_a_risk_count(
     )
 
     assert sent[0]["sort"] == "urlsHighRiskCount"
-    meta = _meta(frame)
+    meta = meta_of(frame)
     assert meta.filters is not None
     assert meta.filters.sort_sent == [S.urls_high_risk_count.desc()]
     assert frame.columns == [
@@ -562,7 +558,7 @@ async def test_edge_summary_sends_and_reports_the_rank_it_is_given(
         INTERVAL, EDGE_SUMMARY, sort=[S.total_threats_count.desc()]
     )
 
-    filters = _meta(frame).filters
+    filters = meta_of(frame).filters
     assert filters is not None
     assert filters.sort_sent == [S.total_threats_count.desc()]
     assert [s["sort"] for s in sent] == ["totalActions"]
@@ -692,7 +688,7 @@ async def test_edge_summary_frame_flattens_each_action_count(
     ).get_enterprise_firewall_metrics(INTERVAL, EDGE_SUMMARY)
 
     assert full.columns == empty.columns == SUMMARY_COLUMNS
-    assert full.to_polars().schema == empty.to_polars().schema
+    assert_same_schema(full, empty)
     first, second = full.rows
     assert first["edge_id"] == 7
     assert first["edge_logical_id"] == str(EDGE_LOGICAL)
@@ -704,10 +700,10 @@ async def test_edge_summary_frame_flattens_each_action_count(
     assert second["idps_prevented_threats_count"] is None
     assert second["malicious_ip_threats_count"] is None
     assert second["url_category_threats_count"] is None
-    meta = _meta(full)
+    meta = meta_of(full)
     assert (meta.kind, meta.entity, meta.grain) == (
         "totals",
-        "firewall_edge",
+        "edge",
         ["edge_logical_id"],
     )
     assert meta.filters is not None
@@ -745,10 +741,9 @@ async def test_edge_count_frame_is_one_row_of_counts(
 
     assert full.rows == [{"total_edges_count": 13, "impacted_edges_count": 1}]
     assert empty.rows == []
-    assert full.columns == empty.columns
-    assert full.to_polars().schema == empty.to_polars().schema
-    meta = _meta(full)
-    assert (meta.kind, meta.entity, meta.grain) == ("totals", "firewall_edge_count", [])
+    assert_same_schema(full, empty)
+    meta = meta_of(full)
+    assert (meta.kind, meta.entity, meta.grain) == ("totals", "enterprise", [])
     assert (meta.interval_start, meta.interval_end) == (INTERVAL.start, INTERVAL.end)
     assert meta.filters is None
     assert meta.source.method == "get_enterprise_firewall_metrics"
@@ -831,8 +826,7 @@ async def test_idps_series_frame_declares_its_columns_full_or_empty(
         1, INTERVAL, 2
     )
 
-    assert full.columns == empty.columns
-    assert full.to_polars().schema == empty.to_polars().schema
+    assert_same_schema(full, empty)
     assert full.columns == [
         "ts",
         "name",
@@ -846,7 +840,7 @@ async def test_idps_series_frame_declares_its_columns_full_or_empty(
         ("high", 5),
         ("high", None),
     ]
-    meta = _meta(full)
+    meta = meta_of(full)
     assert (meta.kind, meta.entity, meta.grain) == (
         "series",
         "firewall_idps",
@@ -854,5 +848,5 @@ async def test_idps_series_frame_declares_its_columns_full_or_empty(
     )
     assert meta.bucket_s == 300
     assert meta.source.method == "get_edge_firewall_series"
-    assert _meta(empty).kind == "series"
+    assert meta_of(empty).kind == "series"
     assert all(c.display is not None for c in meta.columns)

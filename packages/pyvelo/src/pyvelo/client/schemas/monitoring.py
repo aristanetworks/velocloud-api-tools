@@ -57,6 +57,7 @@ from pyvelo.client.filters.spec import (
     EnumOf,
     FilterSpec,
     Number,
+    QuickSearch,
     Text,
     client,
     server,
@@ -154,8 +155,8 @@ class EventAggregateMetadata(VcoModel):
 
 
 class NniIdentifier(VcoModel):
-    gateway_id: str | None | MISSING = MISSING
-    nni_id: str | None | MISSING = MISSING
+    gateway_logical_id: GatewayLogicalId
+    segment_logical_id: uuid.UUID
 
 
 # --- Existing schemas (getEnterpriseEdgeLinkStatus) ---
@@ -647,15 +648,17 @@ class GetEnterpriseNniMetrics(VcoModel):
 
 
 class GetEnterpriseNniMetricsResultItem(VcoModel):
-    gateway_id: Annotated[
-        int | None | MISSING, Resolvable(GatewayIdentity, lambda i: i.id)
-    ] = MISSING
-    gateway_name: str | None | MISSING = MISSING
-    nni_id: int | None | MISSING = MISSING
+    gateway_logical_id: GatewayLogicalId
+    segment_logical_id: uuid.UUID
+    vni_id: int | MISSING = MISSING
     bytes_rx: int | None | MISSING = MISSING
     bytes_tx: int | None | MISSING = MISSING
     packets_rx: int | None | MISSING = MISSING
     packets_tx: int | None | MISSING = MISSING
+    errors_rx: int | None | MISSING = MISSING
+    errors_tx: int | None | MISSING = MISSING
+    drops_rx: int | None | MISSING = MISSING
+    drops_tx: int | None | MISSING = MISSING
 
 
 # --- getEnterpriseNniSeries ---
@@ -670,13 +673,21 @@ class GetEnterpriseNniSeries(VcoModel):
     nnis: list[NniIdentifier] | MISSING = MISSING
 
 
+class NniTimeSeries(VcoModel):
+    metric: NniMetric
+    start_time: VcoTimestamp
+    tick_interval: float
+    data: list[int | None]
+    min_: Annotated[int | None | MISSING, Alias("min")] = MISSING
+    max_: Annotated[int | None | MISSING, Alias("max")] = MISSING
+    total: int | None | MISSING = MISSING
+
+
 class GetEnterpriseNniSeriesResultItem(VcoModel):
-    gateway_id: Annotated[
-        int | None | MISSING, Resolvable(GatewayIdentity, lambda i: i.id)
-    ] = MISSING
-    gateway_name: str | None | MISSING = MISSING
-    nni_id: int | None | MISSING = MISSING
-    series: list[dict[str, Any]] | None | MISSING = MISSING
+    gateway_logical_id: GatewayLogicalId
+    segment_logical_id: uuid.UUID
+    vni_id: int | MISSING = MISSING
+    series: list[NniTimeSeries] | MISSING = MISSING
 
 
 # --- getNetworkGatewayStatus ---
@@ -1144,9 +1155,7 @@ class GetLinkDegradationDetails(LinkInsightsRequest, PaginatedVcoModel):
     interval: LinkInsightsInterval
     limit: Annotated[int | MISSING, Field(ge=1, le=2048)] = MISSING
     sort_by: SkipJsonSchema[list[DegradationDetailsSortItem] | MISSING] = MISSING
-    quick_search: Annotated[str | MISSING, Field(min_length=1, max_length=255)] = (
-        MISSING
-    )
+    quick_search: SkipJsonSchema[str | MISSING] = MISSING
     prev_page_link: Annotated[str | MISSING, Field(min_length=1)] = MISSING
     count: Annotated[bool | MISSING, Alias("_count")] = MISSING
 
@@ -1182,6 +1191,20 @@ class GetLinkDegradationDetails(LinkInsightsRequest, PaginatedVcoModel):
         item_type=DegradationDetailItem,
         local_text_when=_FIELDS_MAKING_CONTAINS_CASE_SENSITIVE,
         sort_item=DegradationDetailsSortItem.of,
+        quick_search=QuickSearch(
+            (
+                "link_name",
+                "edge_name",
+                "interface",
+                "link_ip_address",
+                "isp",
+                "wan_link_type",
+                "wan_link_mode",
+                "traffic_type",
+            ),
+            "native",
+            max_length=255,
+        ),
     )
 
     @field_validator("next_page_link")

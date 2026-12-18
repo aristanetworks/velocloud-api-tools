@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from enum import IntEnum
 from typing import TYPE_CHECKING, Final, TypedDict
 
-from pyvelo.core import ApiInterval, value_or
+from pyvelo.core import EPOCH, ApiInterval, value_or
 from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, IRREGULAR
 
 if TYPE_CHECKING:
@@ -32,7 +32,6 @@ INTERVAL_ALIGNED_DAYS: Final = (
     " the last sample may be partial"
 )
 DEFAULT_MAX_SAMPLES: Final = 1024
-_EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
 _STEP: Final = timedelta(milliseconds=STEP_MS)
 _FINE_AGE: Final = timedelta(days=14)
 _HOURLY_AGE: Final = timedelta(days=90)
@@ -106,7 +105,7 @@ class AlignedInterval:
 
 def floor_to(moment: datetime, size: timedelta) -> datetime:
     """*moment* moved back to a whole multiple of *size* since the Unix epoch."""
-    return moment - (moment - _EPOCH) % size
+    return moment - (moment - EPOCH) % size
 
 
 def ceil_to(moment: datetime, size: timedelta) -> datetime:
@@ -118,6 +117,11 @@ def ceil_to(moment: datetime, size: timedelta) -> datetime:
 def utc_now() -> datetime:
     """The current time in UTC."""
     return datetime.now(UTC)
+
+
+def interval_end(interval: ApiInterval) -> datetime:
+    """*interval*'s end, or now when it has none."""
+    return value_or(interval.end, None) or utc_now()
 
 
 def align_interval(
@@ -251,13 +255,17 @@ def series_span(
     start: datetime,
     end: datetime,
     expected_steps: int | None = None,
+    warnings: Sequence[str] = (),
 ) -> SeriesSpan:
     """The span and bucket of *grids*, or *start* to *end* as asked without any."""
     if not grids:
         bucket = None if expected_steps is None else expected_steps * STEP_MS // 1000
-        warnings = [INTERVAL_AS_REQUESTED, *([IRREGULAR] if bucket is None else [])]
+        irregular = [IRREGULAR] if bucket is None else []
         return SeriesSpan(
-            interval_start=start, interval_end=end, bucket_s=bucket, warnings=warnings
+            interval_start=start,
+            interval_end=end,
+            bucket_s=bucket,
+            warnings=[INTERVAL_AS_REQUESTED, *irregular, *warnings],
         )
     common = common_grid(grids)
     bucket = None if common is None else common.bucket_s(expected_steps)
@@ -265,5 +273,5 @@ def series_span(
         interval_start=min(g.start for g in grids),
         interval_end=max(g.end for g in grids),
         bucket_s=bucket,
-        warnings=[] if bucket is not None else [IRREGULAR],
+        warnings=[*([IRREGULAR] if bucket is None else []), *warnings],
     )

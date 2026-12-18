@@ -13,9 +13,9 @@ from pyvelo.frames._names import (
     load_segments,
 )
 from pyvelo.frames.reader import FrameReader
+from pyvelo.testing import MockVcoClientFactory
 
 from ._replay import Replay
-from ._type_support import MockVcoClientFactory
 
 APPS = "configuration/getApplications"
 SEGMENTS = "enterprise/getEnterpriseNetworkSegments"
@@ -47,15 +47,15 @@ async def test_names_load_each_resolver_once(
 ) -> None:
     reader, replay = await _reader(mock_vco_client)
     first, second = await asyncio.gather(
-        reader._names(apps=True),  # pyright: ignore[reportPrivateUsage]
-        reader._names(apps=True),  # pyright: ignore[reportPrivateUsage]
+        reader._names("apps"),  # pyright: ignore[reportPrivateUsage]
+        reader._names("apps"),  # pyright: ignore[reportPrivateUsage]
     )
     assert first.apps is second.apps
     assert first.segments is None
     assert first.ids is None
     assert _methods(replay) == [APPS]
-    names = await reader._names(segments=True)  # pyright: ignore[reportPrivateUsage]
-    again = await reader._names(apps=True, segments=True)  # pyright: ignore[reportPrivateUsage]
+    names = await reader._names("segments")  # pyright: ignore[reportPrivateUsage]
+    again = await reader._names("apps", "segments")  # pyright: ignore[reportPrivateUsage]
     assert names.segments is again.segments
     assert again.apps is first.apps
     assert _methods(replay) == [APPS, SEGMENTS]
@@ -83,8 +83,8 @@ async def test_failed_load_is_not_cached(
 
     reader = FrameReader(await mock_vco_client(handler), enterprise_id=1)
     with pytest.raises(VcoOperationError, match="catalog unavailable"):
-        _ = await reader._names(apps=True)  # pyright: ignore[reportPrivateUsage]
-    names = await reader._names(apps=True)  # pyright: ignore[reportPrivateUsage]
+        _ = await reader._names("apps")  # pyright: ignore[reportPrivateUsage]
+    names = await reader._names("apps")  # pyright: ignore[reportPrivateUsage]
     assert names.app(4094) is not None
     assert answers == [APPS, APPS]
 

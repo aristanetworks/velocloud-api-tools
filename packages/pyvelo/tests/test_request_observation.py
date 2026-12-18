@@ -4,17 +4,15 @@ import asyncio
 import json
 import os
 import stat
-from collections.abc import AsyncGenerator, Awaitable, Callable
-from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
-from typing import Literal, TypedDict, Unpack, cast
+from typing import TYPE_CHECKING, Literal, cast
 from unittest.mock import patch
 
 import httpx2
 import pytest
 from pydantic import ValidationError
-from pyvelo.client import RequestObservation, RequestObserver, VcoClient
+from pyvelo.client import RequestObservation, VcoClient
 from pyvelo.client.enums.edge import (
     GetEdgesWith,
     GetEdgeWith,
@@ -36,8 +34,12 @@ from pyvelo.client.schemas.enterprise import (
 )
 from pyvelo.client.schemas.enterprise_proxy import GetEnterpriseProxyProperty
 from pyvelo.core import PaginatedVcoModel, VcoModel
+from pyvelo.testing import MockVcoClientFactory
 
 from ._type_support import parse_json_object
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
 
 
 class Request(VcoModel):
@@ -52,28 +54,9 @@ class Result(VcoModel):
     value: int
 
 
-class ClientOptions(TypedDict, total=False):
-    max_retries: int
-    max_concurrent_requests: int | None
-    max_requests_per_window: int | None
-
-
-@asynccontextmanager
-async def observed_client(
-    handler: Callable[[httpx2.Request], httpx2.Response],
-    observer: RequestObserver,
-    **options: Unpack[ClientOptions],
-) -> AsyncGenerator[VcoClient]:
-    yield VcoClient(
-        "example.test",
-        "private-token",
-        request_observer=observer,
-        transport=httpx2.MockTransport(handler),
-        **options,
-    )
-
-
-async def test_retry_after_and_limiter_waits_match_actual_attempts() -> None:
+async def test_retry_after_and_limiter_waits_match_actual_attempts(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
     clock: list[float] = [0.0]
     sleeps: list[float] = []
     records: list[RequestObservation] = []
@@ -94,10 +77,10 @@ async def test_retry_after_and_limiter_waits_match_actual_attempts() -> None:
         patch("pyvelo.client.vco_client.time.monotonic", side_effect=lambda: clock[0]),
         patch("pyvelo.client.vco_client.asyncio.sleep", side_effect=sleep),
     ):
-        async with observed_client(
-            handle, records.append, max_requests_per_window=1
-        ) as client:
-            assert (await client.portal("test/get", Request(), Result)).value == 1
+        client = await mock_vco_client(
+            handle, request_observer=records.append, max_requests_per_window=1
+        )
+        assert (await client.portal("test/get", Request(), Result)).value == 1
     record = records[0]
     assert len(records) == 1
     assert len(calls) == record.http_attempts == 2
@@ -112,12 +95,13 @@ async def test_retry_after_and_limiter_waits_match_actual_attempts() -> None:
     assert record.max_retries == 5
     assert record.last_http_status == 200
     assert sleeps == pytest.approx([2.5, 2.3])
-    assert "private-token" not in json.dumps(asdict(record))
+    assert "test-token" not in json.dumps(asdict(record))
     assert record.rpc_method == "test/get"
 
 
 @pytest.mark.parametrize("variant", ["portal", "list", "paginated"])
 async def test_exhaustion_records_all_attempts_with_no_extra_retry(
+    mock_vco_client: MockVcoClientFactory,
     variant: Literal["portal", "list", "paginated"],
 ) -> None:
     records: list[RequestObservation] = []
@@ -127,22 +111,22 @@ async def test_exhaustion_records_all_attempts_with_no_extra_retry(
         pass
 
     with patch("pyvelo.client.vco_client.asyncio.sleep", side_effect=sleep):
-        async with observed_client(
+        client = await mock_vco_client(
             lambda _: httpx2.Response(429, headers={"Retry-After": "0"}),
-            records.append,
+            request_observer=records.append,
             max_retries=2,
-        ) as client:
-            client.on_exchange(exchanges.append)
-            attempt: Awaitable[object]
-            match variant:
-                case "portal":
-                    attempt = client.portal("test/get", Request(), Result)
-                case "list":
-                    attempt = client.portal_list("test/list", Request(), Result)
-                case "paginated":
-                    attempt = client.paged("test/page", PageRequest(), Result)
-            with pytest.raises(VcoRateLimitError) as error:
-                _ = await attempt
+        )
+        client.on_exchange(exchanges.append)
+        attempt: Awaitable[object]
+        match variant:
+            case "portal":
+                attempt = client.portal("test/get", Request(), Result)
+            case "list":
+                attempt = client.portal_list("test/list", Request(), Result)
+            case "paginated":
+                attempt = client.paged("test/page", PageRequest(), Result)
+        with pytest.raises(VcoRateLimitError) as error:
+            _ = await attempt
     record = records[0]
     assert error.value.attempts == record.http_attempts == record.http_429_count == 3
     assert len(record.retry_delays) == 2
@@ -152,22 +136,26 @@ async def test_exhaustion_records_all_attempts_with_no_extra_retry(
     assert [exchange.result_type for exchange in exchanges] == [None, None, Result]
 
 
-async def test_timeout_is_one_attempt_and_does_not_trigger_retries() -> None:
+async def test_timeout_is_one_attempt_and_does_not_trigger_retries(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
     records: list[RequestObservation] = []
 
     def handle(request: httpx2.Request) -> httpx2.Response:
         raise httpx2.ReadTimeout("private diagnostic", request=request)
 
-    async with observed_client(handle, records.append) as client:
-        with pytest.raises(httpx2.ReadTimeout):
-            _ = await client.portal("test/get", Request(), Result)
+    client = await mock_vco_client(handle, request_observer=records.append)
+    with pytest.raises(httpx2.ReadTimeout):
+        _ = await client.portal("test/get", Request(), Result)
     assert records[0].http_attempts == 1
     assert records[0].outcome == "transport_error"
     assert records[0].last_http_status is None
     assert "private diagnostic" not in repr(records)
 
 
-async def test_cancelled_retry_wait_is_accounted_and_not_retried() -> None:
+async def test_canceled_retry_wait_is_accounted_and_not_retried(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
     records: list[RequestObservation] = []
     sleeping = asyncio.Event()
 
@@ -176,23 +164,24 @@ async def test_cancelled_retry_wait_is_accounted_and_not_retried() -> None:
         _ = await asyncio.Event().wait()
 
     with patch("pyvelo.client.vco_client.asyncio.sleep", side_effect=sleep):
-        async with observed_client(
-            lambda _: httpx2.Response(429, headers={"Retry-After": "3"}), records.append
-        ) as client:
-            task = asyncio.create_task(client.portal("test/get", Request(), Result))
-            _ = await sleeping.wait()
-            _ = task.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await task
+        client = await mock_vco_client(
+            lambda _: httpx2.Response(429, headers={"Retry-After": "3"}),
+            request_observer=records.append,
+        )
+        task = asyncio.create_task(client.portal("test/get", Request(), Result))
+        _ = await sleeping.wait()
+        _ = task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
     assert records[0].http_attempts == 1
-    assert records[0].outcome == "cancelled"
+    assert records[0].outcome == "canceled"
     assert records[0].retry_delays == (3.0,)
     assert records[0].retry_wait_seconds >= 0
 
 
-async def test_pagination_records_separate_source_requests_and_cursor_presence() -> (
-    None
-):
+async def test_pagination_records_separate_source_requests_and_cursor_presence(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
     records: list[RequestObservation] = []
 
     def handle(request: httpx2.Request) -> httpx2.Response:
@@ -213,13 +202,11 @@ async def test_pagination_records_separate_source_requests_and_cursor_presence()
             },
         )
 
-    async with observed_client(handle, records.append) as client:
-        pages = [
-            page.data
-            async for page in client.portal_paginated(
-                "test/list", PageRequest(), Result
-            )
-        ]
+    client = await mock_vco_client(handle, request_observer=records.append)
+    pages = [
+        page.data
+        async for page in client.portal_paginated("test/list", PageRequest(), Result)
+    ]
     assert len(pages) == len(records) == 2
     assert sum(r.http_attempts for r in records) == 2
     assert [r.has_cursor for r in records] == [False, True]
@@ -227,34 +214,37 @@ async def test_pagination_records_separate_source_requests_and_cursor_presence()
 
 
 async def test_observer_failure_does_not_change_source_result_or_log_exception(
+    mock_vco_client: MockVcoClientFactory,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     def observer(_record: RequestObservation) -> None:
         raise ValueError("private credential")
 
-    async with observed_client(
-        lambda _: httpx2.Response(200, json={"result": {"value": 1}}), observer
-    ) as client:
-        assert (await client.portal("test/get", Request(), Result)).value == 1
+    client = await mock_vco_client(
+        lambda _: httpx2.Response(200, json={"result": {"value": 1}}),
+        request_observer=observer,
+    )
+    assert (await client.portal("test/get", Request(), Result)).value == 1
     assert "private credential" not in caplog.text
     assert "observer failed" in caplog.text
 
 
 async def test_observer_preparation_failure_preserves_source_error(
+    mock_vco_client: MockVcoClientFactory,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     records: list[RequestObservation] = []
     failure = httpx2.InvalidURL("original transport error")
-    async with observed_client(
-        lambda _: httpx2.Response(200), records.append
-    ) as client:
-        with patch.object(VcoClientProtocol, "_send_request", side_effect=failure):
-            send_request = cast(
-                "Callable[[str, str], Awaitable[httpx2.Response]]",
-                client._send_request,  # pyright: ignore[reportPrivateUsage]  # observation is made in the transport call
-            )
-            with pytest.raises(httpx2.InvalidURL) as error:
-                _ = await send_request("POST", "https://[invalid")
+    client = await mock_vco_client(
+        lambda _: httpx2.Response(200), request_observer=records.append
+    )
+    with patch.object(VcoClientProtocol, "_send_request", side_effect=failure):
+        send_request = cast(
+            "Callable[[str, str], Awaitable[httpx2.Response]]",
+            client._send_request,  # pyright: ignore[reportPrivateUsage]  # observation is made in the transport call
+        )
+        with pytest.raises(httpx2.InvalidURL) as error:
+            _ = await send_request("POST", "https://[invalid")
     assert error.value is failure
     assert records == []
     assert "observer failed" in caplog.text
@@ -274,32 +264,34 @@ async def test_uninitialized_client_records_no_http_attempt() -> None:
     assert records[0].http_attempts == 0
 
 
-async def test_observation_strips_host_query_and_payload() -> None:
+async def test_observation_strips_host_query_and_payload(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
     records: list[RequestObservation] = []
-    async with observed_client(
-        lambda _: httpx2.Response(200), records.append
-    ) as client:
-        send_request = cast(
-            "Callable[[str, str], Awaitable[httpx2.Response]]",
-            client._send_request,  # pyright: ignore[reportPrivateUsage]  # observation is made in the transport call
-        )
-        _ = await send_request(
-            "GET", "https://example.test/rest/test?token=private-query"
-        )
+    client = await mock_vco_client(
+        lambda _: httpx2.Response(200), request_observer=records.append
+    )
+    send_request = cast(
+        "Callable[[str, str], Awaitable[httpx2.Response]]",
+        client._send_request,  # pyright: ignore[reportPrivateUsage]  # observation is made in the transport call
+    )
+    _ = await send_request("GET", "https://example.test/rest/test?token=private-query")
     assert records[0].endpoint == "/rest/test"
     assert "private-query" not in repr(records)
 
 
-async def test_rpc_error_is_distinct_from_http_success() -> None:
+async def test_rpc_error_is_distinct_from_http_success(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
     records: list[RequestObservation] = []
-    async with observed_client(
+    client = await mock_vco_client(
         lambda _: httpx2.Response(
             200, json={"error": {"code": 1, "message": "failed"}}
         ),
-        records.append,
-    ) as client:
-        with pytest.raises(VcoOperationError):
-            _ = await client.portal("test/get", Request(), Result)
+        request_observer=records.append,
+    )
+    with pytest.raises(VcoOperationError):
+        _ = await client.portal("test/get", Request(), Result)
     assert records[0].outcome == "http_response"
     assert records[0].last_http_status == 200
 
@@ -308,6 +300,7 @@ async def test_rpc_error_is_distinct_from_http_success() -> None:
     "terminal", ["http_error", "success", "validation", "rpc_error"]
 )
 async def test_exchange_hook_observes_retries_and_typed_terminal_response(
+    mock_vco_client: MockVcoClientFactory,
     terminal: Literal["http_error", "success", "validation", "rpc_error"],
 ) -> None:
     replies = [
@@ -322,20 +315,20 @@ async def test_exchange_hook_observes_retries_and_typed_terminal_response(
         }[terminal],
     ]
     exchanges: list[Exchange] = []
-    async with observed_client(lambda _: replies.pop(0), lambda _: None) as client:
-        client.on_exchange(exchanges.append)
-        match terminal:
-            case "http_error":
-                with pytest.raises(VcoHttpError):
-                    _ = await client.portal_list("test/list", Request(), Result)
-            case "success":
-                assert (await client.portal("test/get", Request(), Result)).value == 1
-            case "validation":
-                with pytest.raises(ValidationError):
-                    _ = await client.portal("test/get", Request(), Result)
-            case "rpc_error":
-                with pytest.raises(VcoOperationError):
-                    _ = await client.paged("test/page", PageRequest(), Result)
+    client = await mock_vco_client(lambda _: replies.pop(0))
+    client.on_exchange(exchanges.append)
+    match terminal:
+        case "http_error":
+            with pytest.raises(VcoHttpError):
+                _ = await client.portal_list("test/list", Request(), Result)
+        case "success":
+            assert (await client.portal("test/get", Request(), Result)).value == 1
+        case "validation":
+            with pytest.raises(ValidationError):
+                _ = await client.portal("test/get", Request(), Result)
+        case "rpc_error":
+            with pytest.raises(VcoOperationError):
+                _ = await client.paged("test/page", PageRequest(), Result)
 
     assert replies == []
     assert [exchange.index for exchange in exchanges] == [0, 1]
@@ -349,7 +342,9 @@ async def test_exchange_hook_observes_retries_and_typed_terminal_response(
     assert (exchanges[1].validation_error is not None) == (terminal == "validation")
 
 
-async def test_file_dumps_protect_sensitive_exchanges(tmp_path: Path) -> None:
+async def test_file_dumps_protect_sensitive_exchanges(
+    mock_vco_client: MockVcoClientFactory, tmp_path: Path
+) -> None:
     wire_canary = "synthetic-wire-canary"
     decode_canary = "synthetic-decode-canary"
     opaque_canary = "synthetic-opaque-canary"
@@ -372,20 +367,20 @@ async def test_file_dumps_protect_sensitive_exchanges(tmp_path: Path) -> None:
             200, json={"result": {"value": 3, "metadata": {"api_token": wire_canary}}}
         )
 
-    async with observed_client(handle, lambda _: None) as client:
-        client.enable_dump(tmp_path)
-        _ = await client.update_enterprise_service(
-            UpdateEnterpriseService(
-                id_=1,
-                update=EnterpriseServiceFields(data={"sharedSecret": wire_canary}),
-            )
+    client = await mock_vco_client(handle)
+    client.enable_dump(tmp_path)
+    _ = await client.update_enterprise_service(
+        UpdateEnterpriseService(
+            id_=1,
+            update=EnterpriseServiceFields(data={"sharedSecret": wire_canary}),
         )
-        assert await client.decode_enterprise_key(42, decode_canary) == decode_canary
-        with pytest.raises(VcoHttpError):
-            _ = await client.portal(
-                "configuration/updateConfigurationModule", Request(), Result
-            )
-        assert (await client.portal("test/benign", Request(), Result)).value == 3
+    )
+    assert await client.decode_enterprise_key(42, decode_canary) == decode_canary
+    with pytest.raises(VcoHttpError):
+        _ = await client.portal(
+            "configuration/updateConfigurationModule", Request(), Result
+        )
+    assert (await client.portal("test/benign", Request(), Result)).value == 3
 
     paths = sorted(tmp_path.glob("*.json"))
     assert len(paths) == 8
@@ -401,6 +396,7 @@ async def test_file_dumps_protect_sensitive_exchanges(tmp_path: Path) -> None:
 
 
 async def test_file_dumps_protect_edge_drafts_and_proxy_properties(
+    mock_vco_client: MockVcoClientFactory,
     tmp_path: Path,
 ) -> None:
     canary = "synthetic-wrapper-canary"
@@ -418,16 +414,16 @@ async def test_file_dumps_protect_edge_drafts_and_proxy_properties(
             result = {"id": 1, "name": "property", "value": canary}
         return httpx2.Response(200, json={"result": result})
 
-    async with observed_client(handle, lambda _: None) as client:
-        client.enable_dump(tmp_path)
-        service = await client.enable_edge_hub(
-            EnableEdgeHub(id_=1, configuration_id=2, module_id=3, segment_object_id=4)
-        )
-        assert service.draft_data == canary
-        prop = await client.get_enterprise_proxy_property(
-            GetEnterpriseProxyProperty(name="property")
-        )
-        assert prop.value == canary
+    client = await mock_vco_client(handle)
+    client.enable_dump(tmp_path)
+    service = await client.enable_edge_hub(
+        EnableEdgeHub(id_=1, configuration_id=2, module_id=3, segment_object_id=4)
+    )
+    assert service.draft_data == canary
+    prop = await client.get_enterprise_proxy_property(
+        GetEnterpriseProxyProperty(name="property")
+    )
+    assert prop.value == canary
 
     paths = sorted(tmp_path.glob("*_resp.json"))
     assert len(paths) == 2
@@ -435,7 +431,9 @@ async def test_file_dumps_protect_edge_drafts_and_proxy_properties(
         assert canary not in path.read_text(encoding="utf-8")
 
 
-async def test_edge_dumps_omit_configuration_and_keep_inventory(tmp_path: Path) -> None:
+async def test_edge_dumps_omit_configuration_and_keep_inventory(
+    mock_vco_client: MockVcoClientFactory, tmp_path: Path
+) -> None:
     canary = "synthetic-edge-reference"
 
     def handle(request: httpx2.Request) -> httpx2.Response:
@@ -461,17 +459,17 @@ async def test_edge_dumps_omit_configuration_and_keep_inventory(tmp_path: Path) 
             200, json={"result": {"data": [edge], "metaData": {"more": False}}}
         )
 
-    async with observed_client(handle, lambda _: None) as client:
-        client.enable_dump(tmp_path)
-        edge = await client.get_edge(
-            GetEdge(id_=7, with_=[GetEdgeWith.CONFIGURATION_WITH_MODULES])
-        )
-        edges = await client.get_enterprise_edges(
-            GetEnterpriseEdges(with_=[GetEdgesWith.CONFIGURATION])
-        )
-        edge_list = await client.get_enterprise_edge_list(
-            GetEnterpriseEdgeList(with_=[GetEnterpriseEdgeListWith.CONFIGURATION])
-        )
+    client = await mock_vco_client(handle)
+    client.enable_dump(tmp_path)
+    edge = await client.get_edge(
+        GetEdge(id_=7, with_=[GetEdgeWith.CONFIGURATION_WITH_MODULES])
+    )
+    edges = await client.get_enterprise_edges(
+        GetEnterpriseEdges(with_=[GetEdgesWith.CONFIGURATION])
+    )
+    edge_list = await client.get_enterprise_edge_list(
+        GetEnterpriseEdgeList(with_=[GetEnterpriseEdgeListWith.CONFIGURATION])
+    )
     assert edge.name == edges[0].name == edge_list[0].name == "Branch Edge"
     dumps = sorted(tmp_path.glob("*_resp.json"))
     assert len(dumps) == 3

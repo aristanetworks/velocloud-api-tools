@@ -1,8 +1,6 @@
 """Tests for the public discriminated-union model types."""
 
-import pytest
 from pydantic import TypeAdapter
-from pyvelo.client.enums.edge import EdgeState
 from pyvelo.client.models.enterprise.object_group import (
     AddressGroupEntry,
     DomainAddressEntry,
@@ -12,18 +10,6 @@ from pyvelo.client.models.enterprise.object_group import (
     TcpUdpPortEntry,
 )
 from pyvelo.client.models.enterprise.service_data import TacacsServiceData
-from pyvelo.client.schemas.edge_filters import (
-    EdgeActivationStateFilter,
-    EdgeDateNullFilter,
-    EdgeDateValueFilter,
-    EdgeFilters,
-    EdgeFiltersAnd,
-    EdgeFiltersOr,
-    EdgeHaStateFilter,
-    EdgeStateFilter,
-    EdgeStringNullFilter,
-    EdgeStringValueFilter,
-)
 from pyvelo.client.schemas.enterprise import AnyEnterpriseService, TacacsService
 
 
@@ -78,74 +64,6 @@ class TestPortGroupEntry:
     def test_existing_model_instance_is_accepted(self) -> None:
         entry = TcpUdpPortEntry(proto=6, port_low=80, port_high=443)
         assert TypeAdapter(PortGroupEntry).validate_python(entry) is entry
-
-
-class TestEdgeFilterUnions:
-    @pytest.mark.parametrize(
-        ("payload", "expected_type"),
-        [
-            (
-                {"field": "activationState", "operator": "is", "value": "ACTIVATED"},
-                EdgeActivationStateFilter,
-            ),
-            (
-                {"field": "edgeState", "operator": "is", "value": "CONNECTED"},
-                EdgeStateFilter,
-            ),
-            (
-                {"field": "haState", "operator": "is", "value": "FAILED"},
-                EdgeHaStateFilter,
-            ),
-            (
-                {"field": "name", "operator": "contains", "value": "dc"},
-                EdgeStringValueFilter,
-            ),
-            (
-                {"field": "name", "operator": "isNull"},
-                EdgeStringNullFilter,
-            ),
-            (
-                {"field": "created", "operator": "is", "value": "2024-01-01"},
-                EdgeDateValueFilter,
-            ),
-            (
-                {"field": "created", "operator": "isNull"},
-                EdgeDateNullFilter,
-            ),
-            (
-                {"fieldName": "edgeState", "operator": "is", "value": "CONNECTED"},
-                EdgeStateFilter,
-            ),
-        ],
-    )
-    def test_edge_field_selects_variant(
-        self, payload: object, expected_type: type
-    ) -> None:
-        result = TypeAdapter(EdgeFilters).validate_python(payload)
-        assert isinstance(result, expected_type)
-
-    def test_groups_and_bare_filters_are_accepted(self) -> None:
-        adapter = TypeAdapter(EdgeFilters)
-        and_group = adapter.validate_python(
-            {"and": [{"field": "edgeState", "operator": "is", "value": "CONNECTED"}]}
-        )
-        or_group = adapter.validate_python(
-            {
-                "or": [
-                    {"field": "name", "operator": "is", "value": "Branch"},
-                    {"field": "created", "operator": "isNull"},
-                ]
-            }
-        )
-        assert isinstance(and_group, EdgeFiltersAnd)
-        assert isinstance(or_group, EdgeFiltersOr)
-
-    def test_bare_filter_instance_is_accepted(self) -> None:
-        edge_state = EdgeStateFilter(
-            field="edgeState", operator="is", value=EdgeState.CONNECTED
-        )
-        result = TypeAdapter(EdgeFilters).validate_python(edge_state)
-        assert result is edge_state
 
 
 def test_a_port_entry_without_a_protocol_takes_the_old_defaults() -> None:

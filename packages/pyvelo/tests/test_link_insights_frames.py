@@ -2,7 +2,7 @@ import uuid
 from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, cast, get_args
 
 import polars as pl
 import pytest
@@ -18,9 +18,10 @@ from pyvelo.frames._link_insights import (
     COUNT_COLUMNS,
     DEGRADATION_COLUMNS,
     OTHERS_NAME,
-    VIEW_KEY,
+    VIEWS,
     ZERO_UUID,
     InsightsContext,
+    ResolvedView,
     SummaryRows,
     degradation_summary_frame,
     degradation_summary_rows,
@@ -155,7 +156,7 @@ def test_summary_rows_match_the_summary_frame(summary: _Summary) -> None:
     rows_of, frame_of = summary
     ctx = _ctx(_recorded_ids())
     rows, frame = rows_of(ctx), frame_of(ctx)
-    assert [c.name for c in rows.columns] == frame.columns
+    assert [c.name for c in rows.output.columns] == frame.columns
     assert [{n: r.get(n) for n in frame.columns} for r in rows.rows] == frame.rows
     assert rows.others == _meta(frame).others
     assert rows.others is not None
@@ -164,7 +165,7 @@ def test_summary_rows_match_the_summary_frame(summary: _Summary) -> None:
 
 
 def test_view_keys_and_count_columns() -> None:
-    assert VIEW_KEY == {
+    assert {v: facts.key_column for v, facts in VIEWS.items()} == {
         LINK: "link_internal_id",
         EDGE: "edge_logical_id",
         ISP: "isp",
@@ -239,6 +240,11 @@ def test_degradation_edge_view_warns_on_split_edges() -> None:
             "name changed within the interval"
         )
     ]
+
+
+def test_views_that_resolve_ids_are_the_resolved_view_type() -> None:
+    flagged = {view for view, record in VIEWS.items() if record.resolves_ids}
+    assert flagged == set(get_args(ResolvedView.__value__))
 
 
 def test_degradation_link_view_resolves_ids() -> None:
@@ -351,6 +357,15 @@ def test_degradation_stages() -> None:
     first = both.rows[0]
     assert first["degradation_min_after_total"] == raw_both["after"]["totalMinutes"]
     assert first["degradation_min_before_fair"] == raw_both["before"]["fairMinutes"]
+
+    before_only = _deg_frame("deg_link_both", ["before"])
+    assert _measures(_meta(before_only)) == [
+        c.name for c in DEGRADATION_COLUMNS["before"]
+    ]
+    assert (
+        before_only.rows[0]["degradation_min_before_fair"]
+        == (raw_both["before"]["fairMinutes"])
+    )
 
     after = _deg_frame("deg_link_after", ["after"])
     meta = _meta(after)

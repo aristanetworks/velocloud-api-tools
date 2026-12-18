@@ -24,9 +24,9 @@ from pyvelo.client.schemas.monitoring import GetEnterpriseEdgeLinkStatus
 from pyvelo.core import ApiInterval, VcoModel
 from pyvelo.frames import FrameReader
 from pyvelo.frames.enums import EnterpriseFirewallType, FirewallType, FlowGroupBy
-from pyvelo.testing import make_transport, mock_vco_client_factory
+from pyvelo.testing import MockVcoClientFactory, make_transport
 
-from ._type_support import MockVcoClientFactory, parse_json_object
+from ._type_support import parse_json_object
 
 _INTERVAL = ApiInterval(start=datetime(2026, 1, 1, tzinfo=UTC))
 _CLOSED = ApiInterval(
@@ -127,15 +127,13 @@ async def test_read_only_flag_is_exposed(
         "test-token",
         transport=make_transport(_recording_handler(sent, {})),
     )
-    from_factory = await mock_vco_client_factory()(
-        _recording_handler(sent, {}), read_only=True
-    )
-    from_fixture = await mock_vco_client(_recording_handler(sent, {}))
+    read_only = await mock_vco_client(_recording_handler(sent, {}), read_only=True)
+    writable = await mock_vco_client(_recording_handler(sent, {}))
 
     assert _read_only_client(sent, {}).read_only is True
-    assert from_factory.read_only is True
+    assert read_only.read_only is True
     assert default.read_only is False
-    assert from_fixture.read_only is False
+    assert writable.read_only is False
 
 
 def _method_sources() -> set[Path]:
@@ -171,6 +169,7 @@ def _reader_calls() -> dict[str, list[tuple[tuple[Any, ...], dict[str, Any]]]]:
         "collect_configurations": [((), {})],
         "collect_edges": [((), {})],
         "collect_events": [((_INTERVAL,), {})],
+        "collect_firewall_logs": [((_INTERVAL,), {})],
         "collect_link_degradation_details": [((_CLOSED,), {})],
         "collect_links": [((), {})],
         "get_aggregate_link_metrics": [((_INTERVAL,), {})],

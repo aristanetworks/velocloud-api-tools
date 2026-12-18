@@ -5,16 +5,20 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, NamedTuple
 
-from pyvelo.client.enums.monitoring import DegradationViewBy
 from pyvelo.frames._buckets import INTERVAL_CUT, INTERVAL_WIDENED
 from pyvelo.frames._inventory import attr
-from pyvelo.frames._link_insights import COUNT_COLUMNS, VIEW_KEY, ZERO_UUID
-from pyvelo.frames.columns import UTC_TIMESTAMP, Col, declared_frame
+from pyvelo.frames._link_insights import (
+    COUNT_COLUMNS,
+    VIEWS,
+    ZERO_UUID,
+)
+from pyvelo.frames.columns import UTC_TIMESTAMP, Col, Output, declared_frame
 from pyvelo.frames.meta import ColumnMeta
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
+    from pyvelo.client.enums.monitoring import DegradationViewBy
     from pyvelo.frames._buckets import Bucket, BucketGrid
     from pyvelo.frames._link_insights import InsightsContext, SummaryRows
     from pyvelo.frames.frame import Frame
@@ -37,12 +41,6 @@ BUCKET_END: Final = attr(
     " at the interval's edges and on DST days.",
 )
 
-_LABELS: Final[Mapping[DegradationViewBy, tuple[str, ...]]] = {
-    DegradationViewBy.LINK: ("edge_name", "link_name"),
-    DegradationViewBy.EDGE: ("edge_name",),
-    DegradationViewBy.ISP: ("isp",),
-}
-
 __all__ = [
     "BUCKET_END",
     "BUCKET_ROW_LIMIT",
@@ -53,13 +51,16 @@ __all__ = [
     "SERIES_IN_FLIGHT",
     "ZERO_FILLED",
     "ChosenItems",
+    "bucket_series",
     "chosen_items",
     "series_frame",
 ]
 
 
 def _labels(row: Mapping[str, object], view: DegradationViewBy) -> str:
-    names = [str(row[c]) for c in _LABELS[view] if row.get(c) not in (None, "")]
+    names = [
+        str(row[c]) for c in VIEWS[view].label_columns if row.get(c) not in (None, "")
+    ]
     return "/".join(names) or "(unnamed)"
 
 
@@ -78,7 +79,7 @@ class ChosenItems:
 
 def chosen_items(ranking: SummaryRows, view: DegradationViewBy) -> ChosenItems:
     """The ranking's first row per distinct filter key, in order."""
-    key = VIEW_KEY[view]
+    key = VIEWS[view].key_column
     rows: dict[str, Mapping[str, object]] = {}
     warnings: list[str] = []
     for row in ranking.rows:
@@ -97,6 +98,12 @@ def _series_column(col: Col) -> Col:
     if col.name not in COUNT_COLUMNS:
         return col
     return Col(col.meta.model_copy(update={"agg": "none"}), col.dtype)
+
+
+def bucket_series(ranking: Output) -> Output:
+    """The output of a bucketed series over the items the summary *ranking* ranks."""
+    columns = (BUCKET_START, BUCKET_END, *(_series_column(c) for c in ranking.columns))
+    return Output(ranking.entity, columns)
 
 
 def _zero_row(
@@ -142,7 +149,9 @@ def _bucket_rows(
     folded = summary.others is not None
     for k in missing:
         zero = _zero_row(
-            chosen.rows[k], summary.columns, frozenset() if folded else zero_columns
+            chosen.rows[k],
+            summary.output.columns,
+            frozenset() if folded else zero_columns,
         )
         ranked.append((order[k], {**zero, **times}))
     ranked.sort(key=lambda pair: pair[0])
@@ -169,7 +178,7 @@ def series_frame(  # noqa: PLR0913 (the ranking, the buckets and the request)
     ctx: InsightsContext,
 ) -> Frame:
     """One row per bucket and chosen item, zero-filled where the VCO sent none."""
-    key = VIEW_KEY[view]
+    key = VIEWS[view].key_column
     rows: list[dict[str, object]] = []
     bucket_warnings: list[str] = []
     limit_warnings: list[str] = []
@@ -192,11 +201,12 @@ def series_frame(  # noqa: PLR0913 (the ranking, the buckets and the request)
         *([FOLDED] if folded else []),
         *([ZERO_FILLED] if filled else []),
     ]
+    output = bucket_series(ranking.output)
     return declared_frame(
         rows,
-        [BUCKET_START, BUCKET_END, *(_series_column(c) for c in ranking.columns)],
+        output.columns,
         kind="series",
-        entity=view.value,
+        entity=output.entity,
         grain=["ts", *ranking.grain],
         enterprise_id=ctx.enterprise_id,
         interval_start=grid.start,

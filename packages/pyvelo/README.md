@@ -32,7 +32,7 @@ pyvelo = { git = "https://github.com/aristanetworks/velocloud-api-tools.git", su
 | `pyvelo.wire` | Raw VCO data for bindings: device families (`pyvelo.wire.families`) and new-item templates (`template`) |
 | `pyvelo.resolvers.base` | `Resolver` Protocol (one type parameter, the identity), `BaseResolver`, `ResolverRegistry` (`lookup`, `lookup_by`, `resolve`, `find`, `identities`), `ResolverContext`, `ResolutionError` |
 | `pyvelo.resolvers.*` | Concrete resolvers: edge, segment, profile, address_group, application, service_group, license, link, network_service, hub |
-| `pyvelo.testing` | Test fixtures: `FakeEdge`, `FakeSegment`, `mock_vco_client_factory`, `make_jsonrpc_response`, `make_transport`; `MockVcoClient` and `ModuleStore`, a fake VCO that holds configuration module rows and serves their reads and writes (`store_of`, `as_stored`), storing what the VCO would store by the answers recorded in `vco_answers.json` (`ANSWERS`, `ERRORS`); `network_segment_wire`, one item of a `getEnterpriseNetworkSegments` answer in wire keys, to parse with `NetworkSegment.model_validate` and hand a segment resolver as the VCO gives it (`make_segment_resolver` builds one) |
+| `pyvelo.testing` | Test fixtures: `FakeEdge`, `FakeSegment`, `MockVcoClientFactory`, `make_jsonrpc_response`, `make_transport`; `MockVcoClient` and `ModuleStore`, a fake VCO that holds configuration module rows and serves their reads and writes (`store_of`, `as_stored`), storing what the VCO would store by the answers recorded in `vco_answers.json` (`ANSWERS`, `ERRORS`); `network_segment_wire`, one item of a `getEnterpriseNetworkSegments` answer in wire keys, to parse with `NetworkSegment.model_validate` and hand a segment resolver as the VCO gives it (`make_segment_resolver` builds one) |
 
 `VcoClient(host, token)` strips the whitespace around the token. A token that
 is empty, or has a line break, a tab, another control character or a non-ASCII
@@ -131,7 +131,12 @@ kept but clamped to the largest page.
 without a filter has no scan budget. With one, the budget is `10 * max_items`
 rows in `collect` and 20,000 rows in the other modes. `.within(n)` sets the
 budget; `0` means unlimited. A read stopped by the budget sets `truncated`
-with reason `scan_budget`; one stopped by `max_items` uses `max_items`.
+with reason `scan_budget`; one stopped by `max_items` uses `max_items`. A read
+that reaches its end with fewer rows than the VCO counted sets `truncated` with
+reason `short_of_count`, and `missing` says how many rows it lacks. Only the
+firewall log read counts them: rows a hit reply's single millisecond still lacks
+after its window is read again in halves, and rows a row reply counts past an
+empty last page.
 
 To leave an `async for` early, wrap it so the read is closed at once:
 

@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Protocol, cast
+from contextvars import ContextVar
+from typing import TYPE_CHECKING, NamedTuple, Protocol, cast
 
 import httpx2
 from pydantic import MISSING, BaseModel
@@ -13,9 +14,9 @@ from pyvelo.client.paged import Paged
 from pyvelo.core import PaginatedResult, PaginationMetadata
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
+    from collections.abc import AsyncGenerator, Callable, Sequence
 
-    from pyvelo.client import VcoClient
+    from pyvelo.client import RequestObservation
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.client.schemas.enterprise import (
         EnterpriseEdgeLink,
@@ -28,7 +29,6 @@ if TYPE_CHECKING:
     )
     from pyvelo.core import PaginatedVcoModel
     from pyvelo.core.filters import Filter, Sort
-    from pyvelo.resolvers.segment import SegmentResolver
 
 type JsonScalar = None | bool | int | float | str
 type JsonValue = JsonScalar | list[JsonValue] | dict[str, JsonValue]
@@ -69,33 +69,6 @@ class GetEnterpriseEdgeLinksRead(Protocol):
         filters: Filter | None = None,
         sort: Sort | None = None,
     ) -> Paged[EnterpriseEdgeLink]: ...
-
-
-class JsonRpcResponseFactory(Protocol):
-    def __call__(
-        self,
-        result: JsonValue = None,
-        error: JsonObject | None = None,
-        id_: int = 1,
-    ) -> JsonObject: ...
-
-
-class MockVcoClientFactory(Protocol):
-    def __call__(
-        self,
-        handler: Callable[[httpx2.Request], httpx2.Response],
-        *,
-        max_retries: int = 5,
-        max_concurrent_requests: int | None = None,
-        max_requests_per_window: int | None = None,
-        read_only: bool = False,
-    ) -> Awaitable[VcoClient]: ...
-
-
-class SegmentResolverFactory(Protocol):
-    def __call__(
-        self, segments: Sequence[Mapping[str, object]]
-    ) -> Awaitable[SegmentResolver]: ...
 
 
 def parse_json_object(content: bytes | str) -> JsonObject:
@@ -264,3 +237,19 @@ def require_present[T](value: T | MISSING) -> T:
     if value is MISSING:
         raise AssertionError("expected a present model field")
     return value
+
+
+CALLER_TAG: ContextVar[str | None] = ContextVar("caller_tag", default=None)
+
+
+class TaggedObservation(NamedTuple):
+    observation: RequestObservation
+    caller_tag: str | None
+
+
+class CallerTagObserver:
+    def __init__(self) -> None:
+        self.seen: list[TaggedObservation] = []
+
+    def __call__(self, observation: RequestObservation) -> None:
+        self.seen.append(TaggedObservation(observation, CALLER_TAG.get()))

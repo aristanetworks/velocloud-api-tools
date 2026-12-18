@@ -5,12 +5,14 @@ import httpx2
 import pytest
 from pydantic import ValidationError
 from pyvelo.client import FilterError, VcoClient
+from pyvelo.client.filters.report import QuickSearchReport
 from pyvelo.client.filters.translate import split
 from pyvelo.client.paged import Paged
 from pyvelo.client.schemas.event import GetOperatorEventsList, GetProxyEventsList
 from pyvelo.core.filters import F, Filter, S, Sort
+from pyvelo.testing import MockVcoClientFactory
 
-from ._type_support import JsonObject, MockVcoClientFactory, parse_json_object
+from ._type_support import JsonObject, parse_json_object
 
 NEWEST_FIRST = [{"attribute": "eventTime", "type": "DESC"}]
 
@@ -290,11 +292,12 @@ def test_proxy_events_need_enterprise_proxy_id() -> None:
 async def test_operator_request_fields_on_the_wire(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
-    case = CASES[0]
-    request = GetOperatorEventsList(
-        network_id=1, gateway_id=[3], quick_search="up", limit=10
-    )
-    params = await _sent(mock_vco_client, case, request)
+    sent: list[JsonObject] = []
+    client = await mock_vco_client(_recording_vco(sent))
+    request = GetOperatorEventsList(network_id=1, gateway_id=[3], limit=10)
+    _ = await client.get_operator_events(request, quick_search="up").collect(10)
+    params = sent[0]["params"]
+    assert isinstance(params, dict)
     assert params["networkId"] == 1
     assert params["gatewayId"] == [3]
     assert params["quickSearch"] == "up"
@@ -305,3 +308,29 @@ def test_a_refused_id_test_does_not_point_to_the_interval(case: Case) -> None:
     with pytest.raises(FilterError) as raised:
         _ = split(getattr(F, case.id_field).not_in([3]), case.spec, None)
     assert "interval" not in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    ("read_name", "request_"),
+    [
+        ("get_operator_events", GetOperatorEventsList(network_id=1)),
+        ("get_proxy_events", GetProxyEventsList(enterprise_proxy_id=1)),
+    ],
+    ids=["operator", "proxy"],
+)
+async def test_quick_search_is_sent_and_reported(
+    read_name: str,
+    request_: GetOperatorEventsList | GetProxyEventsList,
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    sent: list[JsonObject] = []
+    client = await mock_vco_client(_recording_vco(sent))
+    paged = getattr(client, read_name)(request_, quick_search="gw")
+    _ = await paged.collect(10)
+    params = sent[0]["params"]
+    assert isinstance(params, dict)
+    assert params["quickSearch"] == "gw"
+    assert paged.filter_report is not None
+    quick = request_.filterable.quick_search
+    assert quick is not None
+    assert paged.filter_report.quick_search == QuickSearchReport("gw", quick.fields)

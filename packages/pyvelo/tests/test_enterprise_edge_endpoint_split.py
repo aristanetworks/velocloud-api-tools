@@ -5,13 +5,15 @@ import pytest
 from pydantic import ValidationError
 from pyvelo.client import Paged, VcoClient
 from pyvelo.client.enums.edge import GetEdgesWith, GetEnterpriseEdgeListWith
+from pyvelo.client.schemas.edge_filter_spec import EdgeListSortItem
 from pyvelo.client.schemas.enterprise import (
     GetEnterpriseEdgeList,
     GetEnterpriseEdgeListItem,
     GetEnterpriseEdges,
 )
+from pyvelo.testing import MockVcoClientFactory
 
-from ._type_support import JsonValue, MockVcoClientFactory, parse_json_object
+from ._type_support import JsonValue, parse_json_object
 
 
 class TestEnterpriseEdgeWithEnums:
@@ -56,20 +58,14 @@ class TestEnterpriseEdgeWithEnums:
 
     def test_edge_list_request_serializes_documented_helper_fields(self) -> None:
         req = GetEnterpriseEdgeList(
-            enterprise_id=1,
-            prev_page_link="previous",
-            sort_by=[{"attribute": "name", "type": "ASC"}],
-            count=True,
-            quick_search={"term": "branch"},
+            enterprise_id=1, prev_page_link="previous", count=True
         )
 
         dumped = req.model_dump(by_alias=True)
 
         assert dumped["enterpriseId"] == 1
         assert dumped["prevPageLink"] == "previous"
-        assert dumped["sortBy"] == [{"attribute": "name", "type": "ASC"}]
         assert dumped["_count"] is True
-        assert dumped["quickSearch"] == {"term": "branch"}
 
 
 class TestGetEnterpriseEdgeListOperation:
@@ -87,7 +83,7 @@ class TestGetEnterpriseEdgeListOperation:
         assert result == []
         client.paged.assert_called_once_with(
             "enterprise/getEnterpriseEdgeList",
-            request,
+            request.model_copy(update={"sort_by": [EdgeListSortItem.of("id", "ASC")]}),
             GetEnterpriseEdgeListItem,
         )
 

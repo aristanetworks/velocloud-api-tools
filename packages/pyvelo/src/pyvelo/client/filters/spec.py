@@ -5,7 +5,7 @@ MCP filter schema. Each ``Field`` has a pyvelo name (a frame column), a value ty
 where-kind.
 
 Value types, with the operators each allows by default (``Field.ops`` narrows them to
-what the VCO honours):
+what the VCO honors):
 
 | type | value | default operators |
 | --- | --- | --- |
@@ -33,9 +33,14 @@ Declarations that shape what is sent beyond the caller's filter and sort:
 | ``server_values`` | ``Field`` | the only values the VCO filters; others tested here |
 | ``server_ops`` | ``Field`` | the only operators the VCO filters; others tested here |
 | ``vco_only`` | ``Field`` | a server field pyvelo cannot test; the rest refused |
+| ``root_only`` | ``Field`` | a server field the VCO reads at the top level only |
 | ``widen`` | ``FilterSpec`` | ``Widen``s lifting a narrowing the VCO makes itself |
 | ``default_sort`` | ``FilterSpec`` | sent and reported when the caller gives no sort |
 | ``ranks`` | ``FilterSpec`` | metrics the VCO ranks by, descending, as ``sort`` |
+| ``quick_search`` | ``FilterSpec`` | a ``QuickSearch``: fields, ``literal`` form |
+
+``literal`` matches the text literally: ``escape`` escapes backslash, ``%`` and ``_``,
+``native`` sends the text as given.
 """
 
 import hashlib
@@ -266,6 +271,17 @@ def client(accessor: str) -> Client:
     return Client(_named("client", accessor))
 
 
+type _ServerFlag = Literal["root_only", "vco_only"]
+
+_SERVER_ONLY: Final[Mapping[_ServerFlag, str]] = {
+    "root_only": "only a condition sent to the VCO has a top level to keep it at",
+    "vco_only": (
+        "only the VCO's filter object could apply it, so its conditions would be "
+        "dropped"
+    ),
+}
+
+
 @dataclass(frozen=True)
 class Field:
     """One filterable field of a read, its type and where it is filtered."""
@@ -293,6 +309,9 @@ class Field:
     vco_only: bool = dataclass_field(default=False, kw_only=True)
     """Filtered and sorted by the VCO alone: pyvelo cannot read it on the items, so a
     condition or sort key the VCO cannot take is refused."""
+    root_only: bool = dataclass_field(default=False, kw_only=True)
+    """The VCO reads this field only at the top level of its filter, so a condition
+    sent inside a group is refused."""
 
     def __post_init__(self) -> None:
         """Refuse operators the type does not allow and a bad sort, value or op set."""
@@ -311,17 +330,24 @@ class Field:
         self._check_ops()
         self._check_server_ops()
         self._check_vco_only()
+        self._check_root_only()
+
+    def _require_server(self, flag: _ServerFlag) -> None:
+        if not isinstance(self.where, Server):
+            raise FilterError(
+                f"field {self.name!r} is {flag} but is filtered by "
+                f"{type(self.where).__name__.lower()}: {_SERVER_ONLY[flag]}. Declare "
+                f"it with server(...)"
+            )
+
+    def _check_root_only(self) -> None:
+        if self.root_only:
+            self._require_server("root_only")
 
     def _check_vco_only(self) -> None:
         if not self.vco_only:
             return
-        if not isinstance(self.where, Server):
-            raise FilterError(
-                f"field {self.name!r} is vco_only but is filtered by "
-                f"{type(self.where).__name__.lower()}: only the VCO's filter object "
-                f"could apply it, so its conditions would be dropped. Declare it "
-                f"with server(...)"
-            )
+        self._require_server("vco_only")
         if self.item is not None:
             raise FilterError(
                 f"field {self.name!r} is vco_only and declares item {self.item!r}: "
@@ -618,6 +644,15 @@ def _probe(field: str, op: Op) -> Condition:
 
 
 @dataclass(frozen=True)
+class QuickSearch:
+    """The request fields a quick search covers, and how its text is sent literally."""
+
+    fields: tuple[str, ...]
+    literal: Literal["escape", "native"]
+    max_length: int | None = None
+
+
+@dataclass(frozen=True)
 class FilterSpec[W]:
     """The filterable fields of one read method and the form the VCO takes them in."""
 
@@ -633,6 +668,9 @@ class FilterSpec[W]:
     text_equality_ignores_case: bool = dataclass_field(default=False, kw_only=True)
     """The VCO's text ``==``, ``!=``, ``in`` and ``not_in`` ignore case, so pyvelo's
     do too; otherwise pyvelo's are exact."""
+    text_retested: bool = dataclass_field(default=False, kw_only=True)
+    """The VCO's text tests may match rows pyvelo's would not, so pyvelo tests every
+    text condition it sends again."""
     text_match_ignores_case: bool = dataclass_field(default=True, kw_only=True)
     """The VCO's ``contains``, ``starts_with`` and their kin ignore case, so pyvelo's
     do too; otherwise pyvelo's are exact."""
@@ -649,6 +687,8 @@ class FilterSpec[W]:
     """Sent when the caller gives no sort; every key is one the VCO sorts."""
     ranks: Mapping[str, str] = dataclass_field(default_factory=dict, kw_only=True)
     """Sort names the VCO ranks by, descending only, sent as the request's ``sort``."""
+    quick_search: QuickSearch | None = dataclass_field(default=None, kw_only=True)
+    """The text search the VCO offers, with how its text is sent literally."""
 
     @property
     def ranks_only(self) -> bool:
@@ -843,3 +883,17 @@ class FilterSpec[W]:
                 _group_schema("any", ref),
             ],
         }
+
+    def quick_search_schema(self) -> JsonObject | None:
+        """The JSON Schema of this read's quick search text, or None without one."""
+        declared = self.quick_search
+        if declared is None:
+            return None
+        schema: JsonObject = {
+            "type": "string",
+            "minLength": 1,
+            "description": "Text to find in " + ", ".join(declared.fields),
+        }
+        if declared.max_length is not None:
+            schema["maxLength"] = declared.max_length
+        return schema

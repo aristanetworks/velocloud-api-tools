@@ -11,14 +11,15 @@ from pydantic import MISSING
 
 from pyvelo.client.enums.link_quality import QualityState, TrafficType
 from pyvelo.core import value_or
-from pyvelo.frames._flow_columns import link_identity_cells
+from pyvelo.frames._edge import edge_cells, link_cells
 from pyvelo.frames._link_insights import (
     LINK_IDENTITY_COLUMNS,
     STAGES,
     TRAFFIC_TYPE,
 )
-from pyvelo.frames._time import IRREGULAR, Grid, utc_now
-from pyvelo.frames.columns import TS, Col, declared_frame
+from pyvelo.frames._time import IRREGULAR, Grid, interval_end
+from pyvelo.frames.columns import TS, Col, Output, declared_frame
+from pyvelo.frames.id_columns import LINK_INTERNAL_ID
 from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, ColumnMeta, Facets, Vantage
 
 if TYPE_CHECKING:
@@ -89,6 +90,9 @@ QOE_SERIES_COLUMNS: Final[tuple[Col, ...]] = (
 )
 
 
+QOE_SERIES: Final = Output("link", QOE_SERIES_COLUMNS)
+
+
 def _ms(timestamp: int) -> datetime:
     return datetime.fromtimestamp(timestamp / 1000, tz=UTC)
 
@@ -126,16 +130,11 @@ def _sample_rows(
 
 def _link_cells(internal_id: str, ctx: QoeContext, names: Names) -> dict[str, object]:
     link = names.link(internal_id)
-    edge = names.edge_by_id(ctx.edge_id)
-    cells: dict[str, object] = {c.name: None for c in LINK_IDENTITY_COLUMNS}
     return (
-        cells
-        | link_identity_cells(link, edge)
-        | {
-            "enterprise_id": ctx.enterprise_id,
-            "edge_id": ctx.edge_id,
-            "link_internal_id": internal_id,
-        }
+        {c.name: None for c in LINK_IDENTITY_COLUMNS}
+        | edge_cells(ctx.enterprise_id, ctx.edge_id, names)
+        | link_cells(link)
+        | {LINK_INTERNAL_ID.name: internal_id}
     )
 
 
@@ -163,7 +162,7 @@ def _time_meta(
     if not runs:
         meta: dict[str, object] = {
             "interval_start": ctx.interval.start,
-            "interval_end": value_or(ctx.interval.end, None) or utc_now(),
+            "interval_end": interval_end(ctx.interval),
             "bucket_s": None,
         }
         return meta, [INTERVAL_AS_REQUESTED, IRREGULAR]
@@ -199,9 +198,9 @@ def qoe_frame(
     meta, warnings = _time_meta(entries, ctx)
     return declared_frame(
         rows,
-        QOE_SERIES_COLUMNS,
+        QOE_SERIES.columns,
         kind="series",
-        entity="link",
+        entity=QOE_SERIES.entity,
         grain=_GRAIN,
         enterprise_id=ctx.enterprise_id,
         source=ctx.source,
