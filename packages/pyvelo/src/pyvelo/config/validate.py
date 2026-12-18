@@ -196,6 +196,12 @@ def _edge_problems(documents: Documents) -> Iterator[Problem]:
             section = profile.models.get(edge.model)
             yield from _interface_problems(file, edge, profile, section)
             yield from _wan_link_port_problems(file, edge, profile, section)
+        if edge.wan_links == {}:
+            yield Problem(
+                file,
+                "wan_links",
+                "an empty wan_links is not supported yet; leave it out",
+            )
         if edge.licence is None and documents.target.licence is None:
             yield Problem(
                 file,

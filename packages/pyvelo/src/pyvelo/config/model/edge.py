@@ -170,7 +170,7 @@ class Edge(UserModel):
     )
     """The Edge's own settings per segment, by segment name."""
     wan_links: Annotated[dict[Name, WanLink] | None, OwnedWhenStated()] = None
-    """User-defined WAN links, by name; absent leaves them, {} removes them all."""
+    """User-defined WAN links, by name, owned whole when stated; absent leaves them."""
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:

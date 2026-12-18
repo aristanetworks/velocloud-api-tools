@@ -31,6 +31,7 @@ from pyvelo.config.ownership import KeyedMap, Ordered, Set
 from pyvelo.config.problems import DocumentError
 from pyvelo.config.state import state_after, with_changes
 from pyvelo.config.steps import Write
+from pyvelo.config.validate import check
 from pyvelo.core.json import ABSENT
 from schedule_documents import DEFAULTED
 from schedule_helpers import HUB, HUB_AND_SPOKES, SPOKE, stage_read
@@ -130,8 +131,24 @@ def _refuses_empty_default_rules(tmp_path: Path) -> None:
     )
 
 
+def _refuses_empty_wan_links(tmp_path: Path) -> None:
+    root = tmp_path / "docs"
+    shutil.copytree(HUB_AND_SPOKES, root)
+    edge = root / "edges" / "ut1-spoke-1.yaml"
+    _ = edge.write_text(
+        edge.read_text(encoding="utf-8") + "wan_links: {}\n", encoding="utf-8"
+    )
+    with pytest.raises(DocumentError) as raised:
+        _ = check(load_documents(root))
+    assert any(
+        p.location == "wan_links" and "not supported" in p.message
+        for p in raised.value.problems
+    )
+
+
 EMPTY_REFUSED: Final[Mapping[tuple[str, str], Callable[[Path], None]]] = {
     ("Segment", "default_rules"): _refuses_empty_default_rules,
+    ("Edge", "wan_links"): _refuses_empty_wan_links,
 }
 
 
@@ -149,9 +166,10 @@ def optional_collections() -> set[tuple[str, type[BaseModel], str]]:
     return found
 
 
-def test_default_rules_are_the_only_optional_collection_binding_field() -> None:
+def test_the_optional_collection_binding_fields() -> None:
     assert {(k, f) for k, _, f in optional_collections()} == {
-        ("Profile", "default_rules")
+        ("Profile", "default_rules"),
+        ("Edge", "wan_links"),
     }
 
 
