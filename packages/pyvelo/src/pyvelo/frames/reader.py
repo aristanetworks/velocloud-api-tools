@@ -160,7 +160,11 @@ from pyvelo.frames._names import (
 )
 from pyvelo.frames._nni import nni_series_frame, nni_totals_frame
 from pyvelo.frames._nsd import nsd_metrics, nsd_series_frame
-from pyvelo.frames._path import path_series_frame, path_totals_frame
+from pyvelo.frames._path import (
+    PATH_SERIES_MAX_SAMPLES,
+    path_series_frame,
+    path_totals_frame,
+)
 from pyvelo.frames._qoe import QoeContext, qoe_frame
 from pyvelo.frames._time import align_interval, five_minute_grid, utc_now
 from pyvelo.frames.declarations import (
@@ -741,7 +745,15 @@ class FrameReader:
         """Series of *paths* to a peer, a row per path (or per peer) and sample.
 
         *interval* is sent on whole 5-minute samples as in ``get_edge_link_series``.
+        The VCO returns at most 1024 path samples, so a larger *max_samples* is
+        refused.
         """
+        if max_samples is not None and max_samples > PATH_SERIES_MAX_SAMPLES:
+            msg = (
+                f"max_samples: path series return at most {PATH_SERIES_MAX_SAMPLES}"
+                f" samples; give {PATH_SERIES_MAX_SAMPLES} or fewer"
+            )
+            raise ValueError(msg)
         grid = five_minute_grid(interval, max_samples)
         view = view_by or PathSeriesViewBy.PATH
         requested = metrics or list(SdwanPeerPathMetric)

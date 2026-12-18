@@ -499,3 +499,14 @@ async def test_path_series_sends_an_unaligned_interval_on_the_5_minute_grid() ->
         12,
     )
     assert "interval aligned to 5 minutes" in meta_of(frame).warnings
+
+
+async def test_path_series_refuses_more_samples_than_the_vco_returns() -> None:
+    stub = Stub([])
+
+    with pytest.raises(ValueError, match="at most 1024"):
+        await _reader_for(stub).get_edge_path_series(
+            1, WINDOW, uuid.UUID(GATEWAY), [PAIR], max_samples=1025
+        )
+
+    assert stub.sent == []

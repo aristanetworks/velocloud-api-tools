@@ -106,6 +106,9 @@ _MEANS: Final[dict[str, tuple[str, Unit, str]]] = {
 }
 
 
+PATH_SERIES_MAX_SAMPLES: Final = 1024
+
+
 def _score(name: str, *, peer: bool) -> Col:
     stage, metric = _SCORE_COLUMNS[name]
     highest = peer and stage == "after"
