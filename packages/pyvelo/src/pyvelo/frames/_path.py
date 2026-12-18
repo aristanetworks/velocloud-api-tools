@@ -49,6 +49,7 @@ if TYPE_CHECKING:
     )
     from pyvelo.frames._edge import EdgeReadContext
     from pyvelo.frames._names import Names
+    from pyvelo.frames._time import SentGrid
     from pyvelo.frames.frame import Frame
     from pyvelo.frames.meta import Stage, Unit
 
@@ -245,6 +246,7 @@ def path_series_frame(  # noqa: PLR0913 (the parts of one frame)
     peer_logical_id: uuid.UUID,
     ctx: EdgeReadContext,
     names: Names,
+    grid: SentGrid,
 ) -> Frame:
     """One row per path, or for the whole peer, and sample time."""
     peer = view_by == PathSeriesViewBy.PEER
@@ -253,6 +255,5 @@ def path_series_frame(  # noqa: PLR0913 (the parts of one frame)
         (cells(item, peer_logical_id, ctx, names), item.time_series) for item in items
     ]
     measures = path_measures(metrics, peer=peer)
-    return edge_series_frame(
-        entries, path_series(measures, view_by), measures, ctx=ctx, names=names
-    )
+    output = path_series(measures, view_by)
+    return edge_series_frame(entries, output, measures, ctx=ctx, names=names, grid=grid)

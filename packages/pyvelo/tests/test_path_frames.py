@@ -9,6 +9,7 @@ import pytest
 from frame_helpers import assert_same_schema, fake_ids, meta_of
 from pyvelo.client.enums.metrics import PathSeriesViewBy, SdwanPeerPathMetric
 from pyvelo.client.schemas.metrics import (
+    GetEdgeSdwanPeerPathSeries,
     LinkPair,
     SdwanEdgePeerPathMetricsItem,
     SdwanEdgePeerPathSeriesItem,
@@ -141,6 +142,7 @@ def _series(metric: str, data: list[float | None], **summary: float) -> dict[str
 class Stub:
     def __init__(self, items: list[dict[str, Any]]) -> None:
         self.items = items
+        self.sent: list[GetEdgeSdwanPeerPathSeries] = []
 
     async def get_edge_sdwan_peer_path_metrics(
         self, _request: object
@@ -148,8 +150,9 @@ class Stub:
         return [SdwanEdgePeerPathMetricsItem.model_validate(i) for i in self.items]
 
     async def get_edge_sdwan_peer_path_series(
-        self, _request: object
+        self, request: GetEdgeSdwanPeerPathSeries
     ) -> list[SdwanEdgePeerPathSeriesItem]:
+        self.sent.append(request)
         return [SdwanEdgePeerPathSeriesItem.model_validate(i) for i in self.items]
 
 
@@ -158,8 +161,8 @@ def ids(monkeypatch: pytest.MonkeyPatch) -> None:
     fake_ids(monkeypatch, EDGE)
 
 
-def _reader(items: list[dict[str, Any]]) -> FrameReader:
-    client = cast("VcoClientProtocol", cast("object", Stub(items)))
+def _reader(items: list[dict[str, Any]], stub: Stub | None = None) -> FrameReader:
+    client = cast("VcoClientProtocol", cast("object", stub or Stub(items)))
     return FrameReader(client, enterprise_id=7)
 
 
@@ -473,3 +476,22 @@ async def test_path_read_for_an_unknown_edge_warns() -> None:
     )
 
     assert "edge 2 not found" in meta_of(frame).warnings
+
+
+async def test_path_series_sends_an_unaligned_interval_on_the_5_minute_grid() -> None:
+    stub = Stub([])
+    off = ApiInterval(
+        start=START + timedelta(seconds=55), end=START + timedelta(hours=1)
+    )
+
+    frame = await _reader([], stub).get_edge_path_series(
+        1, off, uuid.UUID(GATEWAY), [PAIR]
+    )
+
+    sent = stub.sent[0]
+    assert (sent.interval.start, sent.interval.end, sent.max_samples) == (
+        START,
+        START + timedelta(hours=1),
+        12,
+    )
+    assert "interval aligned to 5 minutes" in meta_of(frame).warnings

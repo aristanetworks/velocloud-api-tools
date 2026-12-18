@@ -62,6 +62,7 @@ if TYPE_CHECKING:
     from pyvelo.core import ApiInterval
     from pyvelo.frames._edge import EdgeReadContext
     from pyvelo.frames._names import Names
+    from pyvelo.frames._time import SentGrid
     from pyvelo.frames.frame import Frame
     from pyvelo.frames.meta import Source, Stat, Unit
 
@@ -296,6 +297,7 @@ def edge_link_series_frame(
     *,
     ctx: EdgeReadContext,
     names: Names,
+    grid: SentGrid,
 ) -> Frame:
     """One row per link and sample time."""
     measures = link_measures(metrics, LinkMetric)
@@ -303,7 +305,7 @@ def edge_link_series_frame(
         (_identity(item, ctx, names), value_or(item.series, [])) for item in items
     ]
     return edge_series_frame(
-        entries, edge_link_series(measures), measures, ctx=ctx, names=names
+        entries, edge_link_series(measures), measures, ctx=ctx, names=names, grid=grid
     )
 
 

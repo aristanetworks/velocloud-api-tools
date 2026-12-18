@@ -400,19 +400,19 @@ async def read_edge_flow_series(  # noqa: PLR0913 (one argument per VCO request 
 ) -> tuple[Reported[list[Any]], AlignedInterval, int]:
     """The VCO's flow series items, the interval sent, and 5-minute steps per sample."""
     _refuse_series_ignored(group_by, metrics=metrics)
-    interval, steps = sample_grid(interval, max_samples)
+    grid = sample_grid(interval, max_samples)
     sampled: dict[str, Any] = {
-        "interval": interval.api,
+        "interval": grid.interval.api,
         "enterprise_id": _given(enterprise_id),
         "metrics": _convert_metrics(group_by, metrics),
         "edge_id": edge_id,
         "limit": _given(limit),
-        "max_samples": interval.steps // steps,
+        "max_samples": grid.max_samples,
     }
     items = await _flow_call(EDGE_FLOW_SERIES_CALLS, group_by).send(
         client, sampled, filters, sort
     )
-    return items, interval, steps
+    return items, grid.interval, grid.steps
 
 
 def _parents(ctx: FlowContext) -> tuple[Col, ...]:

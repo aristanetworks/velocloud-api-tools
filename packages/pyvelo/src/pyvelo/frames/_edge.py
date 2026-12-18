@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from pyvelo.core.identity import EdgeIdentity, LinkIdentity
     from pyvelo.frames._metric_series import MetricSeries
     from pyvelo.frames._names import Names
+    from pyvelo.frames._time import SentGrid
     from pyvelo.frames.frame import Frame
     from pyvelo.frames.meta import Source
 
@@ -104,15 +105,16 @@ def edge_totals_frame(
     )
 
 
-def edge_series_frame(
+def edge_series_frame(  # noqa: PLR0913 (the parts of one frame)
     entries: Sequence[tuple[Mapping[str, object], Sequence[MetricSeries]]],
     output: Output,
     measures: Sequence[Col],
     *,
     ctx: EdgeReadContext,
     names: Names,
+    grid: SentGrid,
 ) -> Frame:
-    """A series frame of *output*, a row per sample time, seen from the edge."""
+    """A series frame of *output* on the sent *grid*, a row per sample time."""
     return metric_series_frame(
         entries,
         output,
@@ -120,6 +122,7 @@ def edge_series_frame(
         enterprise_id=ctx.enterprise_id,
         source=ctx.source,
         vantage=ctx.vantage,
-        interval=ctx.interval,
-        warnings=names.warnings,
+        interval=grid.interval.api,
+        warnings=[*names.warnings, *grid.warnings],
+        expected_steps=grid.steps,
     )

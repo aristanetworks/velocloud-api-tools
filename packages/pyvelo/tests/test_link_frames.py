@@ -8,7 +8,11 @@ import polars as pl
 import pytest
 from frame_helpers import assert_same_schema, fake_ids, meta_of
 from pyvelo.client.enums.metrics import LinkMetric
-from pyvelo.client.schemas.metrics import EdgeLinkMetricsItem, EdgeLinkSeriesItem
+from pyvelo.client.schemas.metrics import (
+    EdgeLinkMetricsItem,
+    EdgeLinkSeriesItem,
+    GetEdgeLinkSeries,
+)
 from pyvelo.core import ApiInterval
 from pyvelo.core.identity import EdgeIdentity, LinkIdentity
 from pyvelo.frames.meta import Source, Vantage
@@ -37,11 +41,13 @@ OTHER = {"name": "other", "linkId": -1, "count": 2, "metrics": {"bytesRx": 9}}
 class Stub:
     def __init__(self, items: list[Any]) -> None:
         self.items = items
+        self.sent: list[GetEdgeLinkSeries] = []
 
     async def get_edge_link_metrics(self, _request: object) -> list[Any]:
         return [EdgeLinkMetricsItem.model_validate(i) for i in self.items]
 
-    async def get_edge_link_series(self, _request: object) -> list[Any]:
+    async def get_edge_link_series(self, request: GetEdgeLinkSeries) -> list[Any]:
+        self.sent.append(request)
         return [EdgeLinkSeriesItem.model_validate(i) for i in self.items]
 
 
@@ -56,8 +62,10 @@ def ids(monkeypatch: pytest.MonkeyPatch) -> None:
     fake_ids(monkeypatch, EDGE, LINK)
 
 
-def _reader(items: list[Any], enterprise_id: int | None = 7) -> FrameReader:
-    client = cast("VcoClientProtocol", cast("object", Stub(items)))
+def _reader(
+    items: list[Any], enterprise_id: int | None = 7, stub: Stub | None = None
+) -> FrameReader:
+    client = cast("VcoClientProtocol", cast("object", stub or Stub(items)))
     return FrameReader(client, enterprise_id=enterprise_id)
 
 
@@ -158,12 +166,78 @@ async def test_link_series_keeps_null_samples() -> None:
     assert meta_of(frame).grain == ["enterprise_id", "edge_id", "link_id", "ts"]
 
 
-async def test_link_series_seven_day_tick_gives_591_s_buckets() -> None:
+async def test_link_series_tick_off_the_sent_steps_is_irregular() -> None:
     item = _link(series=[_series("bytesRx", [1, 2], tick=591000)])
 
     frame = await _reader([item]).get_edge_link_series(1, INTERVAL)
 
-    assert meta_of(frame).bucket_s == 591
+    assert meta_of(frame).bucket_s is None
+    assert "irregular" in meta_of(frame).warnings
+
+
+async def test_link_series_sends_an_unaligned_interval_on_the_5_minute_grid() -> None:
+    stub = Stub([_link(series=[_series("bytesRx", [1, 2])])])
+    off = ApiInterval(
+        start=START + timedelta(seconds=55),
+        end=START + timedelta(minutes=9, seconds=55),
+    )
+
+    frame = await _reader([], stub=stub).get_edge_link_series(1, off)
+
+    sent = stub.sent[0]
+    assert (sent.interval.start, sent.interval.end, sent.max_samples) == (
+        START,
+        START + timedelta(minutes=10),
+        2,
+    )
+    meta = meta_of(frame)
+    assert (meta.interval_start, meta.interval_end, meta.bucket_s) == (
+        START,
+        START + timedelta(minutes=10),
+        300,
+    )
+    assert "interval aligned to 5 minutes" in meta.warnings
+
+
+async def test_link_series_sends_an_aligned_interval_unchanged() -> None:
+    stub = Stub([_link(series=[_series("bytesRx", [1] * 288)])])
+
+    frame = await _reader([], stub=stub).get_edge_link_series(1, INTERVAL)
+
+    sent = stub.sent[0]
+    assert (sent.interval.start, sent.interval.end, sent.max_samples) == (
+        INTERVAL.start,
+        INTERVAL.end,
+        288,
+    )
+    assert "interval aligned to 5 minutes" not in meta_of(frame).warnings
+
+
+async def test_link_series_max_samples_sends_whole_5_minute_steps() -> None:
+    stub = Stub([_link(series=[_series("bytesRx", [1, 2], tick=900000)])])
+    two_hours = ApiInterval(start=START, end=START + timedelta(hours=2))
+
+    frame = await _reader([], stub=stub).get_edge_link_series(
+        1, two_hours, max_samples=10
+    )
+
+    assert stub.sent[0].max_samples == 8
+    assert meta_of(frame).bucket_s == 900
+
+
+async def test_link_series_keeps_an_unpublished_last_sample_as_nulls() -> None:
+    items = [
+        _link(series=[_series("bytesRx", [5, None])]),
+        {"linkId": 2, "series": [_series("bytesRx", [7, None])]},
+    ]
+
+    frame = await _reader(items).get_edge_link_series(
+        1, INTERVAL, metrics=[LinkMetric.BYTES_RX]
+    )
+
+    rows = [(r["link_id"], r["ts"], r["bytes_rx"]) for r in frame]
+    last = START + timedelta(minutes=5)
+    assert rows == [(1, START, 5), (1, last, None), (2, START, 7), (2, last, None)]
 
 
 async def test_link_series_empty_read_has_interval_as_requested() -> None:
@@ -176,7 +250,7 @@ async def test_link_series_empty_read_has_interval_as_requested() -> None:
 
     assert empty.columns == full.columns
     assert "interval as requested" in meta_of(empty).warnings
-    assert "irregular" in meta_of(empty).warnings
+    assert meta_of(empty).bucket_s == 300
 
 
 async def test_auto_dual_mode_int_is_null_in_frame() -> None:
