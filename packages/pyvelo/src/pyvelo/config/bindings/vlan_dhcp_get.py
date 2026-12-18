@@ -1,30 +1,47 @@
 """A VLAN row's DHCP: its pool, and its server with options, relay or off."""
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import timedelta
 from ipaddress import IPv4Address, IPv4Network
-from typing import Final, NotRequired, TypedDict
+from typing import Final, NotRequired, TypedDict, get_args
 
 from pyvelo.config.bindings.base import Read, Unrepresentable
 from pyvelo.config.bindings.helpers import built, expect, read_each
 from pyvelo.config.flatten import render_value
-from pyvelo.config.model.vlan import (
+from pyvelo.config.model.dhcp_option import (
     DHCP_OPTION_ADAPTER,
-    Dhcp,
     DhcpAddressesOption,
+    DhcpAddressOption,
+    DhcpDomainOption,
+    DhcpFlagOption,
     DhcpNamesOption,
     DhcpNumberOption,
-    DhcpOff,
     DhcpOption,
-    DhcpRelay,
-    DhcpServer,
     DhcpTextOption,
 )
+from pyvelo.config.model.vlan import Dhcp, DhcpOff, DhcpRelay, DhcpServer
 from pyvelo.core.json import ABSENT, Json, copy_json, is_dict, is_list, whole
-from pyvelo.wire.dhcp_options import dhcp_preset
+from pyvelo.wire.dhcp_options import (
+    CUSTOM_INTEGER_KINDS,
+    INTEGER_WIDTHS,
+    CatalogOption,
+    DhcpOptionKind,
+    DhcpOptionType,
+    catalog_option,
+    is_dhcp_option_type,
+)
 
 _IPV4_BITS: Final = 32
+_ONE_ITEM_KINDS: Final = frozenset(
+    kind
+    for model in (DhcpAddressOption, DhcpDomainOption)
+    for kind in get_args(model.model_fields["type"].annotation)
+)
+_FLAG_KINDS: Final = frozenset(get_args(DhcpFlagOption.model_fields["type"].annotation))
+_WHOLE_NUMBER: Final = re.compile(r"-?[0-9]+")
+_FLAGS: Final[Mapping[int, bool]] = {0: False, 1: True}
 NO_RELAY: Final[Mapping[str, Json]] = {
     "enabled": False,
     "servers": [],
@@ -86,42 +103,104 @@ class DhcpWire(TypedDict):
     dhcpRelay: NotRequired[_RelayWire]
 
 
+def _wire_value(option: DhcpOption) -> Json:
+    match option:
+        case DhcpAddressesOption() | DhcpNamesOption():
+            return [str(item) for item in option.value]
+        case DhcpAddressOption() | DhcpDomainOption():
+            return [str(option.value)]
+        case DhcpNumberOption():
+            return str(option.value)
+        case DhcpFlagOption():
+            return "1" if option.value else "0"
+        case DhcpTextOption():
+            return option.value
+
+
 def option_row(option: DhcpOption) -> dict[str, Json]:
     """The stored form of *option*; a preset carries its definition as metaData."""
-    value: Json
-    match option:
-        case DhcpAddressesOption():
-            value = [str(address) for address in option.value]
-        case DhcpNamesOption():
-            value = list(option.value)
-        case DhcpNumberOption():
-            value = str(option.value)
-        case DhcpTextOption():
-            value = option.value
-    row: dict[str, Json] = {"option": option.code, "type": option.type, "value": value}
-    if (preset := dhcp_preset(option.code)) is not None:
-        row["metaData"] = copy_json(dict(preset.meta_data))
+    known = catalog_option(option.code)
+    row: dict[str, Json] = {
+        "option": option.code,
+        "type": option.type if known is None else known.wire_type,
+        "value": _wire_value(option),
+    }
+    if known is not None and known.meta_data is not None:
+        row["metaData"] = copy_json(dict(known.meta_data))
     return row
+
+
+class _OptionFields(TypedDict):
+    """A stored option's fields, as the user model takes them."""
+
+    code: int
+    type: Json
+    value: Json
+
+
+def _integer(value: Json) -> Json:
+    if isinstance(value, str) and _WHOLE_NUMBER.fullmatch(value):
+        return int(value)
+    return value
+
+
+def _flag(value: Json) -> Json:
+    number = whole(_integer(value))
+    return value if number is None or number not in _FLAGS else _FLAGS[number]
+
+
+def _value(kind: DhcpOptionKind | DhcpOptionType, value: Json) -> Json:
+    if kind in INTEGER_WIDTHS or kind in CUSTOM_INTEGER_KINDS:
+        return _integer(value)
+    return _flag(value) if kind in _FLAG_KINDS else value
+
+
+def _known_fields(
+    label: str, code: int, wire_type: Json, value: Json, known: CatalogOption
+) -> Read[_OptionFields]:
+    if wire_type != known.wire_type:
+        shown = wire_type if isinstance(wire_type, str) else render_value(wire_type)
+        return Unrepresentable(
+            f"{label}: option {code} is stored as {shown};"
+            f" pyvelo writes {known.wire_type}"
+        )
+    if known.kind in _ONE_ITEM_KINDS:
+        if not is_list(value) or len(value) != 1:
+            return Unrepresentable(
+                f"{label}: option {code}: value is {render_value(value)},"
+                " not a one-item list"
+            )
+        value = value[0]
+    return {"code": code, "type": known.kind, "value": _value(known.kind, value)}
+
+
+def _fields(label: str, stored: dict[str, Json]) -> Read[_OptionFields]:
+    code, wire_type = stored.get("option"), stored.get("type")
+    value = stored.get("value")
+    number = whole(code)
+    if number is None:
+        return Unrepresentable(f"{label}: option is {render_value(code)}")
+    known = catalog_option(number)
+    if known is not None:
+        return _known_fields(label, number, wire_type, value, known)
+    if is_dhcp_option_type(wire_type):
+        value = _value(wire_type, value)
+    return {"code": number, "type": wire_type, "value": value}
 
 
 def _option(label: str, stored: Json) -> Read[DhcpOption]:
     if not is_dict(stored):
         return Unrepresentable(f"{label}: {render_value(stored)} is not an option")
-    option = built(
-        label,
-        lambda: DHCP_OPTION_ADAPTER.validate_python(
-            {
-                "code": stored.get("option"),
-                "type": stored.get("type"),
-                "value": stored.get("value"),
-            }
-        ),
-    )
+    fields = _fields(label, stored)
+    if isinstance(fields, Unrepresentable):
+        return fields
+    option = built(label, lambda: DHCP_OPTION_ADAPTER.validate_python(fields))
     if isinstance(option, Unrepresentable):
         return option
     written = option_row(option)
     seen = stored
-    if isinstance(option, DhcpNumberOption) and whole(stored.get("value")) is not None:
+    numeric = isinstance(option, DhcpNumberOption | DhcpFlagOption)
+    if numeric and whole(stored.get("value")) is not None:
         seen = stored | {"value": written["value"]}
     if problem := expect(label, seen, written):
         return problem

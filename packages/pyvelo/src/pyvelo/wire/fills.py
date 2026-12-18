@@ -8,7 +8,6 @@ Legend:
   object exists and the key is absent.
 """
 
-import json
 import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
@@ -18,6 +17,7 @@ from importlib.resources import files
 from typing import Final, Literal, NamedTuple, TypeIs, get_args
 
 from pyvelo.core.json import Json, copy_json, is_dict, is_list
+from pyvelo.wire import resource_json
 
 type FilledModule = Literal["deviceSettings", "QOS"]
 type Level = Literal["top", "lan", "segment", "segment.vpn", "segment.dns"]
@@ -116,7 +116,7 @@ def _levels(source: str, name: str, raw: Json) -> Mapping[Level, Mapping[str, Js
 @cache
 def _load(contract: Contract) -> Fill:
     source = ".".join(map(str, contract)) + ".json"
-    raw: Json = json.loads(_FOLDER.joinpath(source).read_text(encoding="utf-8"))
+    raw = resource_json("fills", source)
     if not is_dict(raw) or raw.keys() != {"release", "captured", "modules"}:
         raise ValueError(f"fill {source}: not release, captured and modules")
     release, captured, modules = raw["release"], raw["captured"], raw["modules"]

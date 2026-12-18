@@ -8,10 +8,11 @@ from collections.abc import Mapping, Sequence
 from contextlib import ExitStack
 from io import StringIO
 from pathlib import Path, PurePosixPath
-from typing import NamedTuple
+from typing import NamedTuple, final, override
 
 from pydantic import BaseModel, ValidationError
 from ruamel.yaml import YAML
+from ruamel.yaml.emitter import RoundTripEmitter
 
 from pyvelo.config.flatten import FieldPath, flatten, render_path
 from pyvelo.config.load import validation_problems
@@ -41,8 +42,23 @@ class WriteRefused(Exception):  # noqa: N818 (a refusal, not a failure)
         self.reason = reason
 
 
+@final
+class _Emitter(RoundTripEmitter):
+    """ruamel.yaml's emitter, with the line end an end-of-line comment writes kept."""
+
+    @override
+    def write_post_comment(self, event: object) -> bool:
+        """Write *event*'s end-of-line comment; the next item starts a new line."""
+        written = super().write_post_comment(event)
+        # ruamel.yaml 0.19.1 keeps "directly after the dash" set past a flow item's
+        # comment when a comment opens the list, and joins the next item onto one line.
+        self.no_newline = False
+        return written
+
+
 def _yaml() -> YAML:
     yaml = YAML()
+    yaml.Emitter = _Emitter
     yaml.preserve_quotes = True
     yaml.indent(mapping=2, sequence=4, offset=2)
     yaml.width = 4096
