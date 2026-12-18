@@ -44,6 +44,7 @@ LAN_PAIRS: Final = (
     _vlan_ui("06-options", "07a-new-per-edge"),
     _vlan_ui("07a-new-per-edge", "07b-new-shared"),
     _vlan_ui("07b-new-shared", "08-shared-advertise"),
+    _vlan_ui("08-shared-advertise", "09-edge-address", VLAN_UI_EDGE),
     _vlan_ui("09-edge-address", "10-fixed-ip", VLAN_UI_EDGE),
     provisioned("17-spoke-edges", SPOKE_1),
     provisioned("17-spoke-edges", SPOKE_2),

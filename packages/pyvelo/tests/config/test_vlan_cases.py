@@ -10,6 +10,7 @@ from put_context import desired_at
 from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.bindings.edge_vlans_get import EDGE_VLANS
+from pyvelo.config.bindings.helpers import as_object
 from pyvelo.config.bindings.puts import EDGE_VLANS_PUT
 from pyvelo.config.bindings.vlan_dhcp_get import NO_RELAY
 from pyvelo.config.bindings.vlans_get import networks, vlan_id_of
@@ -45,6 +46,7 @@ EDGE_ROWS: Final = (
     "edge fixed IPs under relay or off",
     "edge row vs profile",
     "edge prefix after a UI save",
+    "edge first address",
 )
 SHARED: Final = Vlan(
     vlan_id=30, addressing=Shared(mode="shared", address=IPv4Interface("10.9.30.1/24"))
@@ -250,6 +252,20 @@ CAMERA_NO_NOTE_ROW: Final[dict[str, Json]] = {
     "lanIp": "10.71.1.21",
 }
 SHARED_VLAN_ID: Final = 30
+OSPF: Final[dict[str, Json]] = {"enabled": False}
+DHCP: Final = as_object(dhcp_table()["dhcp"])
+INHERITED: Final[dict[str, Json]] = {
+    "override": False,
+    "ospf": OSPF | {"override": False},
+    "dhcp": DHCP | {"override": False},
+}
+FIRST: Final[dict[str, Value]] = {
+    "cidrIp": None,
+    "fixedIp": ABSENT,
+    "override": ABSENT,
+    "ospf": ABSENT,
+    **dhcp_table(),
+}
 
 
 class EdgeReadCase(NamedTuple):
@@ -397,6 +413,12 @@ EDGE_READS: Final = (
         UNADDRESSED | {"cidrPrefix": 16},
         ": cidrPrefix is 16 but there is no cidrIp",
     ),
+    EdgeReadCase(
+        "edge first address",
+        INHERITED | {"fixedIp": []},
+        ADDRESSED,
+        profile=dhcp_table() | {"ospf": OSPF},
+    ),
 )
 EDGE_WRITES: Final = (
     EdgeWriteCase(
@@ -452,6 +474,27 @@ EDGE_WRITES: Final = (
         None,
         {"cidrPrefix": None},
         stored=UNADDRESSED | {"cidrPrefix": 16},
+    ),
+    EdgeWriteCase(
+        "edge first address",
+        ADDRESSED,
+        INHERITED | {"fixedIp": []},
+        stored=FIRST,
+        profile=dhcp_table() | {"ospf": OSPF},
+    ),
+    EdgeWriteCase(
+        "edge first address",
+        WITH_PRINTER,
+        {"override": False, "ospf": ABSENT, "fixedIp": [PRINTER_ROW]},
+        stored=FIRST,
+        profile=dhcp_table() | {"ospf": ABSENT},
+    ),
+    EdgeWriteCase(
+        "edge first address",
+        ADDRESSED,
+        {"dhcp": DHCP, "override": False, "ospf": OSPF | {"override": False}},
+        stored=dhcp_table(),
+        profile=dhcp_table(),
     ),
 )
 

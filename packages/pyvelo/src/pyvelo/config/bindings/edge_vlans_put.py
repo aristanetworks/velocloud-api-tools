@@ -77,6 +77,14 @@ def _wanted(
     return found
 
 
+def _inherit(row: dict[str, Json], made: Mapping[str, Json]) -> None:
+    row["override"] = False
+    if is_dict(dhcp := row.get("dhcp")):
+        dhcp["override"] = False
+    if is_dict(ospf := made.get("ospf")):
+        row["ospf"] = copy_json(ospf) | {"override": False}
+
+
 def _patch(row: dict[str, Json], wanted: _Wanted) -> None:
     if wanted.length is None:
         return
@@ -87,6 +95,9 @@ def _patch(row: dict[str, Json], wanted: _Wanted) -> None:
             prefix = wanted.made.get("cidrPrefix")
         row |= {"cidrIp": None, "cidrPrefix": prefix}
     else:
+        if row.get("cidrIp") is None:
+            _inherit(row, wanted.made)
+            row.setdefault("fixedIp", [])
         row |= {"cidrIp": str(address.address.ip), "cidrPrefix": wanted.length}
     fixed = () if address is None else address.fixed
     if wanted.served and not _stores_fixed(row, fixed):
@@ -104,9 +115,8 @@ def _created(
     profile: ProfileWire, family: str, vlan_id: int, wanted: _Wanted
 ) -> dict[str, Json]:
     row = copy_json(wanted.made) | {"override": False}
-    for key in ("dhcp", "ospf"):
-        if wanted.length is not None and is_dict(inner := row.get(key)):
-            inner["override"] = False
+    if wanted.length is not None:
+        _inherit(row, wanted.made)
     row["interfaces"] = list[Json](vlan_ports(profile, family, vlan_id))
     _patch(row, wanted)
     return row

@@ -54,6 +54,9 @@ EDGE_VLAN_KEYS: Final = frozenset(
         "numDhcpAddr",
         "staticReserved",
         "fixedIp",
+        "override",
+        "dhcp.override",
+        "ospf",
     }
 )
 EDGE_INTERFACE_KEYS: Final = frozenset(
