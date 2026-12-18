@@ -160,9 +160,13 @@ from pyvelo.frames._names import (
 )
 from pyvelo.frames._nni import nni_series_frame, nni_totals_frame
 from pyvelo.frames._nsd import nsd_metrics, nsd_series_frame
-from pyvelo.frames._path import path_series_frame, path_totals_frame
+from pyvelo.frames._path import (
+    path_series_frame,
+    path_totals_frame,
+    refuse_too_many_path_samples,
+)
 from pyvelo.frames._qoe import QoeContext, qoe_frame
-from pyvelo.frames._time import align_interval, utc_now
+from pyvelo.frames._time import align_interval, five_minute_grid, utc_now
 from pyvelo.frames.declarations import (
     AGGREGATE_LINK_METRICS,
     COLLECT_EDGES,
@@ -416,7 +420,7 @@ class FrameReader:
             metrics=metrics,
             filters=filters,
         )
-        read, sent, steps = await read_edge_flow_series(
+        read, grid = await read_edge_flow_series(
             self._client,
             edge_id,
             ctx.interval,
@@ -429,11 +433,16 @@ class FrameReader:
             filters=filters,
         )
         ctx = dataclasses.replace(
-            ctx, interval=sent, filters=applied_filter(read.filter_report)
+            ctx, interval=grid.interval, filters=applied_filter(read.filter_report)
         )
         names = await self._names(*FLOW_NAMES.get(group_by, ()))
         return edge_flow_series_frame(
-            read.result, group_by, metrics, ctx=ctx, names=names, expected_steps=steps
+            read.result,
+            group_by,
+            metrics,
+            ctx=ctx,
+            names=names,
+            expected_steps=grid.steps,
         )
 
     # -----------------------------------------------------------------------
@@ -541,14 +550,23 @@ class FrameReader:
         *,
         metrics: list[LinkMetric] | None = None,
         links: list[LinkRef] | None = None,
+        max_samples: int | None = None,
     ) -> Frame:
-        """An edge's link series over *interval*, one row per WAN link and sample."""
+        """An edge's link series over *interval*, one row per WAN link and sample.
+
+        *interval* without an end runs to now. It is widened to whole 5 minutes,
+        and its start may move earlier so that each of at most *max_samples*
+        (default 1024) samples is whole 5-minute steps. A sample the VCO has not
+        published yet comes back as nulls.
+        """
+        grid = five_minute_grid(interval, max_samples)
         request = GetEdgeLinkSeries(
             edge_id=edge_id,
-            interval=interval,
+            interval=grid.interval.api,
             enterprise_id=self._enterprise_or_missing,
             metrics=metrics or MISSING,
             links=links or MISSING,
+            max_samples=grid.max_samples,
         )
         result = await self._client.get_edge_link_series(request)
         ctx = self._edge_context(
@@ -557,12 +575,14 @@ class FrameReader:
             interval,
             metrics=metrics,
             links=links,
+            max_samples=max_samples,
         )
         return edge_link_series_frame(
             result,
             metrics,
             ctx=ctx,
             names=await self._names("edges_links", when=bool(result)),
+            grid=grid,
         )
 
     def _edge_context(
@@ -649,13 +669,17 @@ class FrameReader:
         metrics: list[NetworkInterfaceMetric] | None = None,
         max_samples: int | None = None,
     ) -> Frame:
-        """An edge's interface counter series, one row per interface and sample."""
+        """An edge's interface counter series, one row per interface and sample.
+
+        *interval* is sent on whole 5-minute samples as in ``get_edge_link_series``.
+        """
+        grid = five_minute_grid(interval, max_samples)
         request = GetEdgeNetworkInterfaceSeries(
             edge_id=edge_id,
-            interval=interval,
+            interval=grid.interval.api,
             enterprise_id=self._enterprise_or_missing,
             metrics=metrics or MISSING,
-            max_samples=missing_if_none(max_samples),
+            max_samples=grid.max_samples,
         )
         result = await self._client.get_edge_network_interface_series(request)
         ctx = self._edge_context(
@@ -670,6 +694,7 @@ class FrameReader:
             metrics,
             ctx=ctx,
             names=await self._names("edges_links", when=bool(result)),
+            grid=grid,
         )
 
     # -----------------------------------------------------------------------
@@ -722,18 +747,25 @@ class FrameReader:
         metrics: list[SdwanPeerPathMetric] | None = None,
         max_samples: int | None = None,
     ) -> Frame:
-        """Series of *paths* to a peer, a row per path (or per peer) and sample."""
+        """Series of *paths* to a peer, a row per path (or per peer) and sample.
+
+        *interval* is sent on whole 5-minute samples as in ``get_edge_link_series``.
+        The VCO returns at most 1024 path samples, so a larger *max_samples* is
+        refused.
+        """
+        refuse_too_many_path_samples(max_samples)
+        grid = five_minute_grid(interval, max_samples)
         view = view_by or PathSeriesViewBy.PATH
         requested = metrics or list(SdwanPeerPathMetric)
         request = GetEdgeSdwanPeerPathSeries(
             edge_id=edge_id,
-            interval=interval,
+            interval=grid.interval.api,
             enterprise_id=self._enterprise_or_missing,
             peer_logical_id=peer_logical_id,
             paths=paths,
             metrics=requested,
             view_by=view,
-            max_samples=missing_if_none(max_samples),
+            max_samples=grid.max_samples,
         )
         result = await self._client.get_edge_sdwan_peer_path_series(request)
         ctx = self._edge_context(
@@ -753,6 +785,7 @@ class FrameReader:
             peer_logical_id=peer_logical_id,
             ctx=ctx,
             names=await self._names("edges_links", when=bool(result)),
+            grid=grid,
         )
 
     # -----------------------------------------------------------------------

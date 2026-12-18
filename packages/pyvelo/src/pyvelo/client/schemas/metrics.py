@@ -778,6 +778,7 @@ class GetEdgeLinkSeries(VcoModel):
     sort: LinkMetric | MISSING = MISSING
     metrics: list[LinkMetric] | MISSING = MISSING
     links: list[int] | MISSING = MISSING
+    max_samples: int | MISSING = MISSING
 
 
 class LinkNumericTimeSeries(VcoModel):

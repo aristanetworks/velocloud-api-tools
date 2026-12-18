@@ -71,7 +71,7 @@ if TYPE_CHECKING:
     from pyvelo.core.filters import Filter, Sort
     from pyvelo.frames._flow_columns import FlowGroup
     from pyvelo.frames._names import NameLookup, Names
-    from pyvelo.frames._time import AlignedInterval
+    from pyvelo.frames._time import AlignedInterval, SentGrid
     from pyvelo.frames.columns import Col
     from pyvelo.frames.frame import Frame
     from pyvelo.frames.meta import AppliedFilter, Source
@@ -397,22 +397,22 @@ async def read_edge_flow_series(  # noqa: PLR0913 (one argument per VCO request 
     sort: Sort | None = None,
     metrics: list[FlowMetric] | None = None,
     filters: Filter | None = None,
-) -> tuple[Reported[list[Any]], AlignedInterval, int]:
-    """The VCO's flow series items, the interval sent, and 5-minute steps per sample."""
+) -> tuple[Reported[list[Any]], SentGrid]:
+    """The VCO's flow series items and the grid they were sent on."""
     _refuse_series_ignored(group_by, metrics=metrics)
-    interval, steps = sample_grid(interval, max_samples)
+    grid = sample_grid(interval, max_samples)
     sampled: dict[str, Any] = {
-        "interval": interval.api,
+        "interval": grid.interval.api,
         "enterprise_id": _given(enterprise_id),
         "metrics": _convert_metrics(group_by, metrics),
         "edge_id": edge_id,
         "limit": _given(limit),
-        "max_samples": interval.steps // steps,
+        "max_samples": grid.max_samples,
     }
     items = await _flow_call(EDGE_FLOW_SERIES_CALLS, group_by).send(
         client, sampled, filters, sort
     )
-    return items, interval, steps
+    return items, grid
 
 
 def _parents(ctx: FlowContext) -> tuple[Col, ...]:
@@ -445,8 +445,7 @@ def _flow_frame(  # noqa: PLR0913 (the parts of one frame)
     parents = _parents(ctx)
     output = flow_output(group, parents, measures, series=series)
     warnings: list[str] = meta.pop("warnings")
-    if ctx.interval.changed:
-        warnings.append(ctx.interval.granularity.note)
+    warnings.extend(ctx.interval.warnings)
     if ctx.vantage is None:
         warnings.append(VANTAGE_UNKNOWN)
     return declared_frame(

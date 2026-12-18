@@ -49,6 +49,7 @@ if TYPE_CHECKING:
     )
     from pyvelo.frames._edge import EdgeReadContext
     from pyvelo.frames._names import Names
+    from pyvelo.frames._time import SentGrid
     from pyvelo.frames.frame import Frame
     from pyvelo.frames.meta import Stage, Unit
 
@@ -103,6 +104,19 @@ _MEANS: Final[dict[str, tuple[str, Unit, str]]] = {
     "jitter": ("jitter_ms", "ms", "Mean jitter"),
     "packet_loss": ("packet_loss_pct", "pct", "Mean packet loss"),
 }
+
+
+_PATH_SERIES_MAX_SAMPLES: Final = 1024
+
+
+def refuse_too_many_path_samples(max_samples: int | None) -> None:
+    """Refuse a sample count over the most the VCO returns for path series."""
+    if max_samples is not None and max_samples > _PATH_SERIES_MAX_SAMPLES:
+        msg = (
+            f"max_samples: path series return at most {_PATH_SERIES_MAX_SAMPLES}"
+            f" samples; give {_PATH_SERIES_MAX_SAMPLES} or fewer"
+        )
+        raise ValueError(msg)
 
 
 def _score(name: str, *, peer: bool) -> Col:
@@ -245,6 +259,7 @@ def path_series_frame(  # noqa: PLR0913 (the parts of one frame)
     peer_logical_id: uuid.UUID,
     ctx: EdgeReadContext,
     names: Names,
+    grid: SentGrid,
 ) -> Frame:
     """One row per path, or for the whole peer, and sample time."""
     peer = view_by == PathSeriesViewBy.PEER
@@ -253,6 +268,5 @@ def path_series_frame(  # noqa: PLR0913 (the parts of one frame)
         (cells(item, peer_logical_id, ctx, names), item.time_series) for item in items
     ]
     measures = path_measures(metrics, peer=peer)
-    return edge_series_frame(
-        entries, path_series(measures, view_by), measures, ctx=ctx, names=names
-    )
+    output = path_series(measures, view_by)
+    return edge_series_frame(entries, output, measures, ctx=ctx, names=names, grid=grid)

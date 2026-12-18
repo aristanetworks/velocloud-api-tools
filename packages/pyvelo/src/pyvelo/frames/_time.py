@@ -1,8 +1,7 @@
-"""The grids flow series are sent on: interval alignment and sample widths.
+"""The grids edge series are sent on: interval alignment and sample widths.
 
-A flow series comes back exact only on the VCO's grid for its data: 5 minutes
-for recent data, whole UTC hours for samples of an hour or more or a start over
-14 days ago, and whole UTC days for a start over 90 days ago.
+Flow series take the VCO's 5-minute, hourly or daily grid; link, path and
+interface series take whole 5-minute samples at every age.
 """
 
 from __future__ import annotations
@@ -10,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from enum import IntEnum
-from typing import TYPE_CHECKING, Final, TypedDict
+from typing import TYPE_CHECKING, Final, NamedTuple, TypedDict
 
 from pyvelo.core import EPOCH, ApiInterval, value_or
 from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, IRREGULAR
@@ -46,10 +45,12 @@ __all__ = [
     "AlignedInterval",
     "Granularity",
     "Grid",
+    "SentGrid",
     "align_interval",
     "bucket_steps",
     "ceil_to",
     "common_grid",
+    "five_minute_grid",
     "floor_to",
     "sample_grid",
     "series_span",
@@ -101,6 +102,11 @@ class AlignedInterval:
     def steps(self) -> int:
         """The number of 5-minute steps."""
         return (self.end - self.start) // _STEP
+
+    @property
+    def warnings(self) -> list[str]:
+        """The note for an interval that moved, else none."""
+        return [self.granularity.note] if self.changed else []
 
 
 def floor_to(moment: datetime, size: timedelta) -> datetime:
@@ -183,21 +189,54 @@ def _granularity(start: datetime, width_steps: int, now: datetime) -> Granularit
     return Granularity.FIVE_MINUTES
 
 
+class SentGrid(NamedTuple):
+    """The interval to send and its 5-minute steps per sample."""
+
+    interval: AlignedInterval
+    steps: int
+
+    @property
+    def max_samples(self) -> int:
+        """The sample count to send."""
+        return self.interval.steps // self.steps
+
+    @property
+    def warnings(self) -> list[str]:
+        """The note for an interval that moved, else none."""
+        return self.interval.warnings
+
+
+def _on_grid(
+    interval: AlignedInterval, granularity: Granularity, max_samples: int | None
+) -> SentGrid:
+    snapped = _snap(interval, granularity)
+    fewest = bucket_steps(snapped.steps, max_samples)
+    steps = -(-fewest // granularity) * granularity
+    sent = widen_to(snapped, steps)
+    return SentGrid(replace(sent, changed=sent.changed or steps != fewest), steps)
+
+
 def sample_grid(
     interval: AlignedInterval, max_samples: int | None, *, now: datetime | None = None
-) -> tuple[AlignedInterval, int]:
-    """The interval to send on the VCO's grid, and 5-minute steps per sample."""
+) -> SentGrid:
+    """The interval to send on the VCO's flow grid, and 5-minute steps per sample."""
     moment = now or utc_now()
     granularity = Granularity.FIVE_MINUTES
     while True:
-        snapped = _snap(interval, granularity)
-        fewest = bucket_steps(snapped.steps, max_samples)
-        steps = -(-fewest // granularity) * granularity
-        sent = widen_to(snapped, steps)
-        needed = _granularity(sent.start, steps, moment)
+        grid = _on_grid(interval, granularity, max_samples)
+        needed = _granularity(grid.interval.start, grid.steps, moment)
         if needed <= granularity:
-            return replace(sent, changed=sent.changed or steps != fewest), steps
+            return grid
         granularity = needed
+
+
+def five_minute_grid(
+    interval: ApiInterval, max_samples: int | None, *, now: datetime | None = None
+) -> SentGrid:
+    """*interval* on whole 5-minute steps, with at most *max_samples* samples."""
+    return _on_grid(
+        align_interval(interval, now=now), Granularity.FIVE_MINUTES, max_samples
+    )
 
 
 @dataclass(frozen=True)

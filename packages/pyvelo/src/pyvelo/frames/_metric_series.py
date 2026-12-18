@@ -80,10 +80,13 @@ def metric_series_frame(  # noqa: PLR0913 (the parts of one frame)
     grain: Sequence[str] | None = None,
     warnings: Sequence[str] = (),
     merge_rows: MergeRows | None = None,
+    expected_steps: int | None = None,
 ) -> Frame:
     """A series frame of *output*, a row per entry and sample time of *measures*."""
     rows, grids = metric_series_rows(entries, measures)
-    span = series_span(grids, interval.start, interval_end(interval), warnings=warnings)
+    span = series_span(
+        grids, interval.start, interval_end(interval), expected_steps, warnings
+    )
     keys = ENTITY_KEYS[output.entity] if grain is None else grain
     return declared_frame(
         rows if merge_rows is None else merge_rows(rows),

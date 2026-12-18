@@ -2,25 +2,26 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any, cast, final
+from typing import TYPE_CHECKING, Any, final
 
 import polars as pl
 import pytest
-from frame_helpers import assert_same_schema, fake_ids, meta_of
+from frame_helpers import assert_same_schema, fake_ids, meta_of, stub_reader
 from pyvelo.client.enums.metrics import PathSeriesViewBy, SdwanPeerPathMetric
 from pyvelo.client.schemas.metrics import (
+    GetEdgeSdwanPeerPathSeries,
     LinkPair,
     SdwanEdgePeerPathMetricsItem,
     SdwanEdgePeerPathSeriesItem,
 )
 from pyvelo.core import ApiInterval
 from pyvelo.core.identity import EdgeIdentity
+from pyvelo.frames._time import INTERVAL_ALIGNED
 from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, IRREGULAR
-from pyvelo.frames.reader import FrameReader
 
 if TYPE_CHECKING:
-    from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.frames.frame import Frame
+    from pyvelo.frames.reader import FrameReader
 
 START = datetime(2026, 1, 1, tzinfo=UTC)
 WINDOW = ApiInterval(start=START, end=START + timedelta(hours=1))
@@ -141,6 +142,7 @@ def _series(metric: str, data: list[float | None], **summary: float) -> dict[str
 class Stub:
     def __init__(self, items: list[dict[str, Any]]) -> None:
         self.items = items
+        self.sent: list[GetEdgeSdwanPeerPathSeries] = []
 
     async def get_edge_sdwan_peer_path_metrics(
         self, _request: object
@@ -148,8 +150,9 @@ class Stub:
         return [SdwanEdgePeerPathMetricsItem.model_validate(i) for i in self.items]
 
     async def get_edge_sdwan_peer_path_series(
-        self, _request: object
+        self, request: GetEdgeSdwanPeerPathSeries
     ) -> list[SdwanEdgePeerPathSeriesItem]:
+        self.sent.append(request)
         return [SdwanEdgePeerPathSeriesItem.model_validate(i) for i in self.items]
 
 
@@ -159,8 +162,7 @@ def ids(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _reader(items: list[dict[str, Any]]) -> FrameReader:
-    client = cast("VcoClientProtocol", cast("object", Stub(items)))
-    return FrameReader(client, enterprise_id=7)
+    return stub_reader(Stub(items))
 
 
 async def _totals(
@@ -473,3 +475,33 @@ async def test_path_read_for_an_unknown_edge_warns() -> None:
     )
 
     assert "edge 2 not found" in meta_of(frame).warnings
+
+
+async def test_path_series_sends_an_unaligned_interval_on_the_5_minute_grid() -> None:
+    stub = Stub([])
+    off = ApiInterval(
+        start=START + timedelta(seconds=55), end=START + timedelta(hours=1)
+    )
+
+    frame = await stub_reader(stub).get_edge_path_series(
+        1, off, uuid.UUID(GATEWAY), [PAIR]
+    )
+
+    sent = stub.sent[0]
+    assert (sent.interval.start, sent.interval.end, sent.max_samples) == (
+        START,
+        START + timedelta(hours=1),
+        12,
+    )
+    assert INTERVAL_ALIGNED in meta_of(frame).warnings
+
+
+async def test_path_series_refuses_more_samples_than_the_vco_returns() -> None:
+    stub = Stub([])
+
+    with pytest.raises(ValueError, match="at most 1024"):
+        await stub_reader(stub).get_edge_path_series(
+            1, WINDOW, uuid.UUID(GATEWAY), [PAIR], max_samples=1025
+        )
+
+    assert stub.sent == []

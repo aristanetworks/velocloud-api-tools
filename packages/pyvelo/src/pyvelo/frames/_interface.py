@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     )
     from pyvelo.frames._edge import EdgeReadContext
     from pyvelo.frames._names import Names
+    from pyvelo.frames._time import SentGrid
     from pyvelo.frames.frame import Frame
 
 INTERFACE_TYPE: Final = attr(
@@ -138,6 +139,7 @@ def interface_series_frame(
     *,
     ctx: EdgeReadContext,
     names: Names,
+    grid: SentGrid,
 ) -> Frame:
     """One row per interface and sample time."""
     measures = interface_measures(metrics)
@@ -146,5 +148,5 @@ def interface_series_frame(
         for item in items
     ]
     return edge_series_frame(
-        entries, interface_series(measures), measures, ctx=ctx, names=names
+        entries, interface_series(measures), measures, ctx=ctx, names=names, grid=grid
     )

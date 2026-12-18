@@ -2,21 +2,22 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any, cast, final
+from typing import TYPE_CHECKING, Any, final
 
 import pytest
-from frame_helpers import assert_same_schema, fake_ids, meta_of
+from frame_helpers import assert_same_schema, fake_ids, meta_of, stub_reader
 from pyvelo.client.schemas.metrics import (
     EdgeNetworkInterfaceMetricsItem,
     EdgeNetworkInterfaceSeriesItem,
+    GetEdgeNetworkInterfaceSeries,
 )
 from pyvelo.core import ApiInterval
 from pyvelo.core.identity import EdgeIdentity
+from pyvelo.frames._time import INTERVAL_ALIGNED
 from pyvelo.frames.display_names import METRIC_NAMES, display_for
-from pyvelo.frames.reader import FrameReader
 
 if TYPE_CHECKING:
-    from pyvelo.client.protocol import VcoClientProtocol
+    from pyvelo.frames.reader import FrameReader
 
 START = datetime(2025, 12, 14, tzinfo=UTC)
 INTERVAL = ApiInterval(start=START, end=datetime(2025, 12, 15, tzinfo=UTC))
@@ -36,11 +37,15 @@ ITEM = {
 class Stub:
     def __init__(self, items: list[Any]) -> None:
         self.items = items
+        self.sent: list[GetEdgeNetworkInterfaceSeries] = []
 
     async def get_edge_network_interface_metrics(self, _request: object) -> list[Any]:
         return [EdgeNetworkInterfaceMetricsItem.model_validate(i) for i in self.items]
 
-    async def get_edge_network_interface_series(self, _request: object) -> list[Any]:
+    async def get_edge_network_interface_series(
+        self, request: GetEdgeNetworkInterfaceSeries
+    ) -> list[Any]:
+        self.sent.append(request)
         return [EdgeNetworkInterfaceSeriesItem.model_validate(i) for i in self.items]
 
 
@@ -50,8 +55,7 @@ def ids(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _reader(items: list[Any]) -> FrameReader:
-    client = cast("VcoClientProtocol", cast("object", Stub(items)))
-    return FrameReader(client, enterprise_id=7)
+    return stub_reader(Stub(items))
 
 
 def _series(metric: str, data: list[Any], tick: int = 590918) -> dict[str, Any]:
@@ -169,3 +173,21 @@ async def test_interface_series_interface_without_data_leaves_the_span() -> None
         START,
         START + timedelta(minutes=10),
     )
+
+
+async def test_interface_series_sends_whole_5_minute_samples() -> None:
+    stub = Stub([])
+    off = ApiInterval(
+        start=START + timedelta(minutes=2), end=START + timedelta(hours=2, minutes=5)
+    )
+
+    frame = await stub_reader(stub).get_edge_interface_series(1, off, max_samples=10)
+
+    sent = stub.sent[0]
+    assert (sent.interval.start, sent.max_samples) == (
+        START - timedelta(minutes=10),
+        9,
+    )
+    meta = meta_of(frame)
+    assert meta.bucket_s == 900
+    assert INTERVAL_ALIGNED in meta.warnings
