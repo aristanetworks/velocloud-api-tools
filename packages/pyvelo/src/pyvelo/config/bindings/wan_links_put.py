@@ -9,6 +9,7 @@ import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
+from functools import cache
 from ipaddress import IPv4Address
 from typing import Final, NamedTuple
 
@@ -113,6 +114,11 @@ def _class_row(
     return row
 
 
+@cache
+def _ui_class_block() -> dict[str, Json]:
+    return as_object(stamped("wan_link_row")["classesOfService"])
+
+
 def _service(row: dict[str, Json], link: WanLink) -> None:
     classes = link.classes_of_service
     row["classesofServiceEnabled"] = classes is not None
@@ -121,9 +127,7 @@ def _service(row: dict[str, Json], link: WanLink) -> None:
         if link.static_sla is not None:
             row["staticSLA"] = _sla(link.static_sla, _text)
         return
-    block = as_object(row.get("classesOfService")) or as_object(
-        stamped("wan_link_row")["classesOfService"]
-    )
+    block = as_object(row.get("classesOfService")) or copy_json(_ui_class_block())
     held = {r.get("name"): r for r in rows_at(block, "classesOfService")}
     rows = [_class_row(held.get(name), name, c) for name, c in classes.classes.items()]
     written: dict[str, Json] = {**block, "classesOfService": list[Json](rows)}
