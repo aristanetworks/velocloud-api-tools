@@ -580,8 +580,6 @@ class MonitoringMixin(Protocol):
             EnterpriseGatewayRouteTableConfigResult,
         )
 
-    # --- Link Insights endpoints (VCO 7.0+) ---
-
     @domain_tag(PM_QOE)
     @vco_method("monitoring/getLinkInsightsOverviewInfo", since=_LINK_INSIGHTS)
     async def get_link_insights_overview(

@@ -32,6 +32,18 @@ LINK_INSIGHTS_METHODS = [
     "monitoring/getLinkDegradationSummary",
     "monitoring/getLinkDegradationDetails",
 ]
+LINK_INSIGHTS = Availability(since=V7_0_0)
+INTERFACES = Availability(since=FeatureRelease(6, 4))
+BOUNDED_READS = {
+    "get_edge_interface_metrics": INTERFACES,
+    "get_edge_interface_series": INTERFACES,
+    "get_link_insights_overview": LINK_INSIGHTS,
+    "get_link_degradation_summary": LINK_INSIGHTS,
+    "get_link_degradation_series": LINK_INSIGHTS,
+    "get_link_flap_summary": LINK_INSIGHTS,
+    "get_link_flap_series": LINK_INSIGHTS,
+    "collect_link_degradation_details": LINK_INSIGHTS,
+}
 ARGUMENT_DEPENDENT_READS = {
     "get_edge_flow_metrics",
     "get_edge_flow_series",
@@ -90,6 +102,12 @@ def test_an_answer_without_a_version_is_refused() -> None:
         (V7_0_1, None, "7.0.1.2", True),
         (V7_0_1, None, "7.0.1.1M", False),
         (V7_0_1, None, "7.0.2.1M", True),
+        (FeatureRelease(7, 0, 2), None, "7.0.2.1F", True),
+        (FeatureRelease(7, 0, 3), None, "7.0.2.1F", False),
+        (FeatureRelease(7, 0, 2), None, "7.0.3.1M", True),
+        (FeatureRelease(7, 0, 2), None, "7.0.3.4M", True),
+        (FeatureRelease(7, 0, 3), None, "7.0.3.1M", False),
+        (FeatureRelease(7, 0, 4), None, "7.0.3.1M", False),
         (V7_0_0, None, "7.1.0.1M", True),
         (None, V7_0_1, "7.0.0.5F", True),
         (None, V7_0_1, "7.0.1.0F", False),
@@ -172,8 +190,9 @@ def test_reads_whose_methods_depend_on_arguments_have_no_one_availability() -> N
 
 
 @pytest.mark.parametrize("name", sorted(set(READS) - ARGUMENT_DEPENDENT_READS))
-def test_every_other_read_has_an_availability(name: str) -> None:
-    assert isinstance(read_availability(READS[name]), Availability)
+def test_every_other_read_has_its_methods_availability(name: str) -> None:
+    expected = BOUNDED_READS.get(name, EVERY_VERSION)
+    assert read_availability(READS[name]) == expected
 
 
 def test_a_choice_of_one_method_is_refused() -> None:
@@ -203,3 +222,15 @@ def test_a_bound_at_or_before_the_oldest_supported_release_is_refused(
         _ = Availability(since=bound)
     with pytest.raises(VcoVersionError, match="every version"):
         _ = Availability(removed_in=bound)
+
+
+def test_a_suffix_before_7_is_refused_when_built() -> None:
+    with pytest.raises(VcoVersionError, match="no suffix"):
+        _ = VcoVersion(6, 4, 0, 0, "M")
+
+
+def test_ranges_that_share_no_version_have_no_overlap() -> None:
+    with pytest.raises(VcoVersionError, match="share no version"):
+        _ = Availability(since=V7_0_0).overlap(
+            Availability(removed_in=FeatureRelease(6, 4))
+        )

@@ -33,8 +33,8 @@ def _declared() -> Mapping[str, Availability]:
 def method_availability(method: str) -> Availability:
     """The VCO versions with *method*, named ``group/method``.
 
-    A method no operation declares versions for is in every version; a name pyvelo
-    never sends raises LookupError.
+    A method pyvelo sends whose operation declares no versions is assumed to be in
+    every version; a name pyvelo never sends raises LookupError.
     """
     declared = _declared()
     if method in declared:

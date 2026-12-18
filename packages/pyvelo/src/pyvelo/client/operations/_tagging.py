@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Final, Protocol, cast
 
-from pyvelo.core.versions import EVERY_VERSION, Availability, FeatureRelease
+from pyvelo.core.versions import Availability, FeatureRelease
 
 # ---------------------------------------------------------------------------
 # Domain tag constants
@@ -91,8 +91,8 @@ def vco_method_of(operation: Callable[..., object]) -> str:
 
 
 def availability_of(operation: Callable[..., object]) -> Availability:
-    """The VCO versions with the method *operation* sends; every one when undeclared."""
-    found: object = getattr(operation, _AVAILABILITY, EVERY_VERSION)
+    """The VCO versions with the method *operation* sends, as declared."""
+    found: object = getattr(operation, _AVAILABILITY, None)
     if not isinstance(found, Availability):
-        raise TypeError(f"{operation!r} holds no availability")
+        raise TypeError(f"{operation!r} declares no VCO method")
     return found

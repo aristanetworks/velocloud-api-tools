@@ -5,8 +5,10 @@ Legend:
   bug fixes raise the last two numbers, so every ``a.b.*`` has the features of ``a.b``.
 - new format: versions from 7.0 on, ``a.b.c.d`` with an optional ``F`` or ``M``
   suffix. ``a.b.c.0F`` is a feature release and its bug fixes raise the last number;
-  a version without a suffix is read as one of these. A version ending in ``M`` is
-  not a feature release: it has the features of the feature release before it.
+  a version without a suffix is read as one of these, though it compares unequal to
+  the same version written with ``F``. A version ending in ``M`` is not a feature
+  release: it has the features of the feature release before it, so ``7.0.3.xM``
+  has those of ``7.0.2`` and an M line's ``a.b.c`` has no feature release of its own.
 """
 
 import re
@@ -22,7 +24,7 @@ _SUFFIXES: Final[Mapping[str, Suffix]] = {"": "", "F": "F", "M": "M"}
 
 
 class VcoVersionError(ValueError):
-    """A VCO version or feature release pyvelo cannot read."""
+    """A malformed or contradictory VCO version, feature release or availability."""
 
 
 @dataclass(frozen=True, order=True)
@@ -63,6 +65,11 @@ class VcoVersion:
     fix: int
     suffix: Suffix
 
+    def __post_init__(self) -> None:
+        """Refuse a suffix before 7.0."""
+        if self.major < _NEW_FORMAT_FROM and self.suffix:
+            raise VcoVersionError(f"{self}: versions before 7.0 have no suffix")
+
     @classmethod
     def parse(cls, text: str) -> Self:
         """The version *text* names; VcoVersionError when it is not one."""
@@ -70,12 +77,7 @@ class VcoVersion:
         if found is None:
             raise VcoVersionError(f"{text!r} is not a VCO version a.b.c.d[F|M]")
         suffix = _SUFFIXES[found[5]]
-        version = cls(
-            int(found[1]), int(found[2]), int(found[3]), int(found[4]), suffix
-        )
-        if version.major < _NEW_FORMAT_FROM and suffix:
-            raise VcoVersionError(f"{text!r}: versions before 7.0 have no suffix")
-        return version
+        return cls(int(found[1]), int(found[2]), int(found[3]), int(found[4]), suffix)
 
     @override
     def __str__(self) -> str:
@@ -127,10 +129,16 @@ class Availability:
         )
 
     def overlap(self, other: "Availability") -> "Availability":
-        """The versions both cover: the later ``since``, the earlier ``removed_in``."""
+        """The versions both cover: the later ``since``, the earlier ``removed_in``.
+
+        VcoVersionError when the two share no version.
+        """
         sinces = [r for r in (self.since, other.since) if r is not None]
         removals = [r for r in (self.removed_in, other.removed_in) if r is not None]
-        return Availability(max(sinces, default=None), min(removals, default=None))
+        since, removed_in = max(sinces, default=None), min(removals, default=None)
+        if since is not None and removed_in is not None and removed_in <= since:
+            raise VcoVersionError(f"{self} and {other} share no version")
+        return Availability(since, removed_in)
 
 
 EVERY_VERSION: Final = Availability()
