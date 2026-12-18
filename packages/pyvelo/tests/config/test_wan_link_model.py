@@ -55,12 +55,12 @@ def edge(wan_links: dict[str, Any] | None) -> dict[str, Any]:
     return data if wan_links is None else data | {"wan_links": wan_links}
 
 
-def changed(base: dict[str, Any], path: tuple[str, ...], value: Any) -> dict[str, Any]:
+def changed(base: dict[str, Any], path: tuple[str, ...], *, to: Any) -> dict[str, Any]:
     if not path:
-        return value
+        return to
     head, *rest = path
     inner = base.get(head, {})
-    return base | {head: changed(inner, tuple(rest), value)}
+    return base | {head: changed(inner, tuple(rest), to=to)}
 
 
 def refused(wan_links: dict[str, Any]) -> str:
@@ -75,7 +75,9 @@ def test_a_link_reads_as_written_with_ports_and_tags_sorted() -> None:
     assert dumped == PRIVATE | {
         "interfaces": ["GE3", "GE4"],
         "classes_of_service": changed(
-            PRIVATE["classes_of_service"], ("classes", "data", "dscp"), ["AF11", "AF12"]
+            PRIVATE["classes_of_service"],
+            ("classes", "data", "dscp"),
+            to=["AF11", "AF12"],
         ),
     }
 
@@ -120,7 +122,7 @@ def test_wan_links_absent_is_none_and_stated_empty_is_empty() -> None:
             "wan_links.a.sdwan_reachable: only a private link has sdwan_reachable",
         ),
         (
-            {"a": changed(PRIVATE, ("sdwan_reachable",), False)},
+            {"a": changed(PRIVATE, ("sdwan_reachable",), to=False)},
             "wan_links.a.backup_reachable: backup_reachable applies only with",
         ),
         (
@@ -136,24 +138,26 @@ def test_wan_links_absent_is_none_and_stated_empty_is_empty() -> None:
             "wan_links.a.static_sla: with classes_of_service, state static_sla on each",
         ),
         (
-            {"a": changed(PRIVATE, (*VOICE, "default"), True)},
-            "wan_links.a.classes_of_service.classes: exactly one class is the default;"
-            " found 2",
+            {"a": changed(PRIVATE, (*VOICE, "default"), to=True)},
+            (
+                "wan_links.a.classes_of_service.classes: exactly one class is the"
+                " default; found 2"
+            ),
         ),
         (
-            {"a": changed(PRIVATE, (*VOICE, "dscp"), ["EF", "AF11"])},
+            {"a": changed(PRIVATE, (*VOICE, "dscp"), to=["EF", "AF11"])},
             "classes: DSCP tag AF11 is in more than one class",
         ),
         (
-            {"a": changed(PRIVATE, (*VOICE, "static_sla"), None)},
+            {"a": changed(PRIVATE, (*VOICE, "static_sla"), to=None)},
             "classes: state static_sla on every class or on none",
         ),
         (
-            {"a": changed(PRIVATE, (*VOICE, "bandwidth_pct"), 101)},
+            {"a": changed(PRIVATE, (*VOICE, "bandwidth_pct"), to=101)},
             "bandwidth_pct\n  Input should be less than or equal to 100",
         ),
         (
-            {"a": changed(PRIVATE, (*VOICE, "dscp"), ["XX"])},
+            {"a": changed(PRIVATE, (*VOICE, "dscp"), to=["XX"])},
             "dscp.0\n  Input should be 'CS0'",
         ),
         (
@@ -161,7 +165,7 @@ def test_wan_links_absent_is_none_and_stated_empty_is_empty() -> None:
                 "a": changed(
                     PRIVATE,
                     ("classes_of_service", "classes"),
-                    {
+                    to={
                         f"c{n}": {"dscp": [f"CS{n}"], "bandwidth_pct": 1}
                         | {"default": n == 0}
                         for n in range(8)
