@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 from typing import NamedTuple
 
+from pydantic import ValidationError
+
 from pyvelo.config.bindings.base import Names, Source
 from pyvelo.config.bindings.desired import Desired, PutError
 from pyvelo.config.bindings.helpers import module_data
@@ -117,7 +119,7 @@ def put_data(
     """The data *step*'s put leaves in its module before any fill; None if unbuilt."""
     try:
         put = _put(step, fetched, context)
-    except PutError:
+    except (PutError, ValidationError):
         return None
     return module_data(put.after, module_of(step.source))
 

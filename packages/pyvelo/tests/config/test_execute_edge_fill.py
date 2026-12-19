@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, Final
 
+import pytest
 from config_strategies import edges
 from execute_helpers import (
     U1,
@@ -22,6 +23,7 @@ from fill_helpers import fill
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from lab_stages import SPOKE_EDGES_STAGE
+from pydantic import BaseModel, ValidationError
 from pyvelo.config.bindings.helpers import as_object, module_data
 from pyvelo.config.compliance import completing_steps, edge_profile_data
 from pyvelo.config.execute_context import Context
@@ -114,6 +116,24 @@ def spoke_line_of(context: Context, step: Write) -> str:
         put=lambda write: put_data(write, context.snapshot, context),
     )
     return render_step(steps[0])
+
+
+class _Port(BaseModel):
+    speed: int
+
+
+def _refused(*_: object, new: bool) -> None:
+    _Port.model_validate({"speed": "fast", "new": new})
+
+
+async def test_a_write_the_model_refuses_has_no_plan_time_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    context = await spoke_context(tmp_path)
+    monkeypatch.setattr("pyvelo.config.execute_write.written", _refused)
+    with pytest.raises(ValidationError):
+        _refused(new=False)
+    assert put_data(spoke_write(context), context.snapshot, context) is None
 
 
 async def test_an_edge_write_fills_every_vlan_row_and_every_routed_row(
