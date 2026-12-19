@@ -2,7 +2,7 @@
 
 import functools
 from collections.abc import Callable, Iterable, Mapping
-from ipaddress import IPv4Interface
+from ipaddress import IPv4Address, IPv4Interface, IPv4Network
 from typing import Final, cast
 
 from pydantic import TypeAdapter, ValidationError
@@ -20,6 +20,7 @@ from pyvelo.wire.fills import EdgeModule
 UNSUPPORTED: Final = "edge overrides are not supported yet"
 SEGMENT_REF: Final = "deviceSettings:segment"
 IPV4_BITS: Final = 32
+_ALL_ONES: Final = (1 << IPV4_BITS) - 1
 
 
 def as_object(value: Json) -> dict[str, Json]:
@@ -190,6 +191,31 @@ def expect(
 def cidr(ip: str, prefix: int | str) -> IPv4Interface:
     """An address with its prefix length, or with a dotted mask."""
     return IPv4Interface(f"{ip}/{prefix}")
+
+
+def _mask_length(mask: str | int) -> Read[int]:
+    text = str(mask)
+    if text.isdecimal() and str(int(text)) == text and int(text) <= IPV4_BITS:
+        return int(text)
+    try:
+        hosts = ~int(IPv4Address(text)) & _ALL_ONES
+    except ValueError:
+        return Unrepresentable(f"{text} is no IPv4 netmask or prefix length")
+    if hosts & (hosts + 1):
+        return Unrepresentable("a non-contiguous mask is not a supported form")
+    return IPV4_BITS - hosts.bit_length()
+
+
+def ipv4_prefix(at: str, ip: str, mask: str | int) -> Read[IPv4Network]:
+    """*ip* under a prefix length or a contiguous dotted mask, host bits cleared."""
+    try:
+        address = IPv4Address(ip)
+    except ValueError:
+        return Unrepresentable(f"{at}: {ip} is no IPv4 address")
+    length = _mask_length(mask)
+    if isinstance(length, Unrepresentable):
+        return Unrepresentable(f"{at}: {length.reason}")
+    return IPv4Network((address, length), strict=False)
 
 
 def ipv4_interface(

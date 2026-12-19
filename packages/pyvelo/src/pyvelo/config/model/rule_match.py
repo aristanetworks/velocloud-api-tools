@@ -10,6 +10,7 @@ from typing import Annotated, Final, Literal, Self, get_args
 from pydantic import Discriminator, Tag, model_validator
 
 from pyvelo.config.model.common import FieldProblem, Name, Ports, UserModel, refuse
+from pyvelo.config.model.service_group import PROTOCOLS
 from pyvelo.config.ownership import Ref
 
 type Protocol = Literal["tcp", "udp", "gre", "icmp"]
@@ -17,6 +18,13 @@ type Side = Literal["source", "destination"]
 type _PortsField = Literal["source_ports", "destination_ports"]
 type _Excluded = _PortsField | Literal["protocol"]
 
+PROTOCOL_NUMBERS: Final[Mapping[Protocol, int]] = {
+    "tcp": PROTOCOLS["tcp"],
+    "udp": PROTOCOLS["udp"],
+    "gre": 47,
+    "icmp": PROTOCOLS["icmp"],
+}
+"""Each protocol's IP protocol number, as a rule stores it."""
 _PORTLESS: Final[frozenset[Protocol]] = frozenset({"gre", "icmp"})
 _PORTS_FIELDS: Final[tuple[_PortsField, ...]] = get_args(_PortsField.__value__)
 _GROUP_EXCLUDES: Final[Mapping[Side, tuple[_Excluded, ...]]] = {

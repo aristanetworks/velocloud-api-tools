@@ -185,33 +185,6 @@ def test_a_firewall_rule_to_an_unknown_address_group_is_unrepresentable() -> Non
     )
 
 
-def test_a_firewall_rule_to_a_prefix_with_host_bits_is_unrepresentable() -> None:
-    def change(segment: Any) -> None:
-        rule(segment, "AllowAny")["match"].update(dip="10.1.0.1", dsm="255.255.0.0")
-
-    assert firewall(changed("16-rules", "firewall", change)) == Unrepresentable(
-        "firewall rule 'AllowAny': destination 10.1.0.1/255.255.0.0 is no prefix"
-    )
-
-
-def test_firewall_rule_matching_a_port_is_unrepresentable() -> None:
-    def change(segment: Any) -> None:
-        rule(segment, "block-x")["match"]["dport_low"] = 443
-
-    assert firewall(changed("16-rules", "firewall", change)) == Unrepresentable(
-        "firewall rule 'block-x' match: dport_low is 443, not -1"
-    )
-
-
-def test_a_firewall_rule_from_a_source_prefix_is_unrepresentable() -> None:
-    def change(segment: Any) -> None:
-        rule(segment, "AllowAny")["match"].update(sip="10.1.0.0", ssm="255.255.0.0")
-
-    assert firewall(changed("16-rules", "firewall", change)) == Unrepresentable(
-        'firewall rule \'AllowAny\' match: sip is "10.1.0.0", not "any"'
-    )
-
-
 def test_a_logged_firewall_rule_is_unrepresentable() -> None:
     def change(segment: Any) -> None:
         rule(segment, "block-x")["loggingEnabled"] = True
@@ -417,15 +390,6 @@ def test_a_policy_rule_matching_a_port_group_is_unrepresentable() -> None:
 
     assert policy(changed("16-rules", "QOS", change)) == Unrepresentable(
         "business policy rule 'critical-app' match: has key dPortGroup"
-    )
-
-
-def test_a_firewall_rule_with_an_unknown_match_key_is_unrepresentable() -> None:
-    def change(segment: Any) -> None:
-        rule(segment, "block-x")["match"]["sPortGroup"] = "web-ports"
-
-    assert firewall(changed("16-rules", "firewall", change)) == Unrepresentable(
-        "firewall rule 'block-x' match: has key sPortGroup"
     )
 
 

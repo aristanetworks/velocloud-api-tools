@@ -1,6 +1,5 @@
 """Reads of a profile's outbound firewall rules per segment."""
 
-from ipaddress import IPv4Network
 from typing import Final
 
 from pyvelo.config.bindings.base import (
@@ -17,16 +16,22 @@ from pyvelo.config.bindings.helpers import (
     unknown_key,
 )
 from pyvelo.config.bindings.rules_get import (
-    DESTINATION_KEYS,
+    PROTOCOL_KEY,
     RULE_KEYS,
+    SIDE_KEYS,
+    TRAFFIC_KEYS,
     TYPICAL_MATCH,
     TYPICAL_MATCH_IF_PRESENT,
     V6_KEYS,
+    application_name,
     read_rules,
-    rule_destination,
+    read_traffic,
 )
-from pyvelo.config.model.profile import Endpoint, FirewallMatch, FirewallRule
+from pyvelo.config.flatten import render_value
+from pyvelo.config.model.profile import FirewallMatch, FirewallRule
+from pyvelo.config.model.rule_match import PROTOCOL_NUMBERS
 from pyvelo.config.snapshot import ProfileWire
+from pyvelo.core.base import is_int
 from pyvelo.core.json import Json, is_list
 
 TYPICAL_RULE: Final[dict[str, Json]] = {
@@ -38,26 +43,50 @@ TYPICAL_RULE_IF_PRESENT: Final[dict[str, Json]] = {
     "loggingEnabled": False,
     "securityServiceGroup": None,
 }
-TYPICAL_FIREWALL_MATCH: Final[dict[str, Json]] = {"appid": -1, **TYPICAL_MATCH}
+TYPICAL_FIREWALL_MATCH: Final[dict[str, Json]] = {
+    k: v for k, v in TYPICAL_MATCH.items() if k not in TRAFFIC_KEYS
+}
 TYPICAL_FIREWALL_MATCH_IF_PRESENT: Final[dict[str, Json]] = {
     **TYPICAL_MATCH_IF_PRESENT,
-    "dPortGroup": None,
     "smac": "any",
     "vlan_type": "end-to-end",
 }
-IPV4_PREFIX_MATCH: Final[dict[str, Json]] = {
+IPV4_MATCH: Final[dict[str, Json]] = {
     **{k: v for k, v in TYPICAL_FIREWALL_MATCH.items() if k not in V6_KEYS},
     "ipVersion": "IPv4",
 }
+FIREWALL_MATCH_KEYS: Final = frozenset({*TRAFFIC_KEYS, "appid"})
 ACTIONS: Final = ("allow", "deny")
 
 
-def _typical_match(
-    match: dict[str, Json], destination: Read[Endpoint | None]
-) -> dict[str, Json]:
-    if isinstance(destination, IPv4Network) and match.get("ipVersion") == "IPv4":
-        return IPV4_PREFIX_MATCH
-    return TYPICAL_FIREWALL_MATCH
+def _ipv4(match: dict[str, Json]) -> bool:
+    """Whether *match* is an IPv4 rule that a prefix or ICMP explains."""
+    return match.get("ipVersion") == "IPv4" and (
+        match.get(PROTOCOL_KEY) == PROTOCOL_NUMBERS["icmp"]
+        or any(match.get(keys.ip) != "any" for keys in SIDE_KEYS.values())
+    )
+
+
+def _match(label: str, match: dict[str, Json], names: Names) -> Read[FirewallMatch]:
+    ipv4 = _ipv4(match)
+    typical = IPV4_MATCH if ipv4 else TYPICAL_FIREWALL_MATCH
+    at = f"{label} match"
+    if problem := unknown_key(
+        at, match, FIREWALL_MATCH_KEYS, typical, TYPICAL_FIREWALL_MATCH_IF_PRESENT
+    ) or expect(at, match, typical, TYPICAL_FIREWALL_MATCH_IF_PRESENT):
+        return problem
+    app_id = match.get("appid")
+    if not is_int(app_id):
+        return Unrepresentable(f"{at}: appid is {render_value(app_id)}, not an ID")
+    application = application_name(label, app_id, names)
+    if isinstance(application, Unrepresentable):
+        return application
+    traffic = read_traffic(label, match, names)
+    if isinstance(traffic, Unrepresentable):
+        return traffic
+    if traffic["protocol"] == "icmp" and not ipv4:
+        return Unrepresentable(f"{label}: icmp on a rule that is not IPv4 only")
+    return built(label, lambda: FirewallMatch(application=application, **traffic))
 
 
 def read_rule(row: Json, names: Names) -> Read[FirewallRule]:
@@ -67,39 +96,23 @@ def read_rule(row: Json, names: Names) -> Read[FirewallRule]:
     if not isinstance(name, str):
         return Unrepresentable("firewall rule: a rule without a name")
     label = f"firewall rule {name!r}"
-    match, verdict = as_object(item.get("match")), as_object(item.get("action"))
-    destination = rule_destination(label, match, names)
-    typical = _typical_match(match, destination)
+    verdict = as_object(item.get("action"))
     if problem := (
         unknown_key(label, item, RULE_KEYS, TYPICAL_RULE, TYPICAL_RULE_IF_PRESENT)
-        or unknown_key(
-            f"{label} match",
-            match,
-            DESTINATION_KEYS,
-            typical,
-            TYPICAL_FIREWALL_MATCH_IF_PRESENT,
-        )
         or unknown_key(f"{label} action", verdict, ("allow_or_deny",))
         or expect(label, item, TYPICAL_RULE, TYPICAL_RULE_IF_PRESENT)
-        or expect(
-            f"{label} match",
-            match,
-            typical,
-            TYPICAL_FIREWALL_MATCH_IF_PRESENT,
-        )
     ):
         return problem
     action = verdict.get("allow_or_deny")
     if action not in ACTIONS:
         return Unrepresentable(f"{label}: action {action!r} is not allow or deny")
-    if isinstance(destination, Unrepresentable):
-        return destination
+    match = _match(label, as_object(item.get("match")), names)
+    if isinstance(match, Unrepresentable):
+        return match
     return built(
         label,
         lambda: FirewallRule(
-            name=name,
-            match=FirewallMatch(destination=destination),
-            action="allow" if action == "allow" else "deny",
+            name=name, match=match, action="allow" if action == "allow" else "deny"
         ),
     )
 
