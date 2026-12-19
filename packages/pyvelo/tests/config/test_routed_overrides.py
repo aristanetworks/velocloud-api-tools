@@ -292,6 +292,10 @@ UNSUPPORTED_ROWS: Final[dict[str, tuple[dict[str, Json], str]]] = {
     ),
     "lag": ({"lacp": {}}, "overriding a LAG port is not supported yet"),
     "flag": ({"natDirect": True}, "natDirect is true, not false"),
+    "overlay": (
+        {"wanOverlay": "SOMETHING"},
+        'wanOverlay "SOMETHING" is not supported yet',
+    ),
 }
 
 
@@ -394,8 +398,17 @@ def test_a_link_reads_on_a_port_the_edge_takes_over_as_wan() -> None:
     )
 
 
-def test_a_link_on_a_held_override_port_holds_the_links() -> None:
+def test_a_link_reads_on_a_held_override_port_by_its_stored_overlay() -> None:
     wire, _ = hub()
-    assert links_of(with_link_on(pppoe_ge5(wire), "GE5")) == Unrepresentable(
-        "WAN link 'isp-a': GE5 is not a routed wan port on the edge"
+    assert links_of(with_link_on(pppoe_ge5(wire), "GE5")) == {
+        "isp-a": WanLink(mode="public", interfaces=("GE5",))
+    }
+
+
+def test_a_link_on_a_held_port_with_an_unknown_overlay_holds_the_links() -> None:
+    wire, _ = hub()
+    held = pppoe_ge5(wire)
+    routed(held, "GE5")["wanOverlay"] = "SOMETHING"
+    assert links_of(with_link_on(held, "GE5")) == Unrepresentable(
+        "WAN link 'isp-a': port GE5: addressing.type \"PPPOE\" is not supported yet"
     )
