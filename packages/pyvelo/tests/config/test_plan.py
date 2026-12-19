@@ -207,15 +207,78 @@ def test_schema_rejects_unknown_kind(capsys: pytest.CaptureFixture[str]) -> None
     capsys.readouterr()
 
 
-HUB_QOS_LACKS: Final = (
-    "Profile ut1-hub QOS lacks blocks a UI save adds: qoe\n"
-    "1 profile module lacks blocks a UI save adds; a completing run adds them\n"
+ROUTED: Final = "models.routedInterfaces."
+
+
+def lacks(module: str, *blocks: str) -> str:
+    return f"Profile {module} lacks blocks a UI save adds: {', '.join(blocks)}\n"
+
+
+STAGE_18_LACKS: Final = (
+    lacks(
+        "ut1-hub deviceSettings",
+        *(
+            ROUTED + block
+            for block in (
+                "multicast (5 rows)",
+                "trusted (5 rows)",
+                "rpf (5 rows)",
+                "evdslModemAttached (5 rows)",
+                "radiusAuthentication (5 rows)",
+                "advertise (5 rows)",
+                "underlayAccounting (5 rows)",
+                "l2.losDetection (6 rows)",
+                "l2.probeInterval (5 rows)",
+                "ospf.exclusionRoutes (8 rows)",
+                "ospf.enableBfd (6 rows)",
+                "v6Detail.clientPrefixDelegation (5 rows)",
+                "v6Detail.addressing.interfaceAddress (5 rows)",
+                "v6Detail.addressing.tag (6 rows)",
+                "v6Detail.addressing.tagLogicalId (5 rows)",
+                "v6Detail.ospf.authentication (8 rows)",
+                "v6Detail.ospf.authId (8 rows)",
+                "v6Detail.ospf.authPassphrase (8 rows)",
+                "v6Detail.ospf.md5Authentication (8 rows)",
+                "v6Detail.ospf.exclusionRoutes (8 rows)",
+            )
+        ),
+    )
+    + lacks("ut1-hub QOS", "qoe")
+    + lacks(
+        "ut1-spoke deviceSettings",
+        *(
+            ROUTED + block
+            for block in (
+                "multicast (6 rows)",
+                "trusted (6 rows)",
+                "rpf (6 rows)",
+                "evdslModemAttached (6 rows)",
+                "radiusAuthentication (6 rows)",
+                "advertise (6 rows)",
+                "underlayAccounting (6 rows)",
+                "l2.losDetection (6 rows)",
+                "l2.probeInterval (6 rows)",
+                "ospf.enableBfd (6 rows)",
+                "ospf.exclusionRoutes (6 rows)",
+                "v6Detail.clientPrefixDelegation (6 rows)",
+                "v6Detail.addressing.interfaceAddress (6 rows)",
+                "v6Detail.addressing.tag (6 rows)",
+                "v6Detail.addressing.tagLogicalId (6 rows)",
+                "v6Detail.ospf.authentication (6 rows)",
+                "v6Detail.ospf.authId (6 rows)",
+                "v6Detail.ospf.authPassphrase (6 rows)",
+                "v6Detail.ospf.md5Authentication (6 rows)",
+                "v6Detail.ospf.exclusionRoutes (6 rows)",
+            )
+        ),
+    )
+    + "3 profile modules lack blocks a UI save adds; a completing run adds them\n"
 )
 
 
 @pytest.mark.parametrize(
     ("stage", "status", "compliance"),
-    [("01-address-group", 0, ""), ("18-spoke2-guest-override", 4, HUB_QOS_LACKS)],
+    [("01-address-group", 0, ""), ("18-spoke2-guest-override", 4, STAGE_18_LACKS)],
 )
 def test_observe_command_prints_observations_and_compliance(
     stage: str, status: int, compliance: str, capsys: pytest.CaptureFixture[str]

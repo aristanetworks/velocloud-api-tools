@@ -11,8 +11,9 @@ from pyvelo.config.bindings.base import Read, Unrepresentable
 from pyvelo.config.flatten import render_value
 from pyvelo.config.identity import ConfiguredWire
 from pyvelo.config.load import validation_problems
-from pyvelo.config.snapshot import Module
-from pyvelo.core.json import ABSENT, Json, Value, is_dict, is_list, same_json
+from pyvelo.config.snapshot import EdgeWire, Module
+from pyvelo.core.json import ABSENT, Json, Value, dig, is_dict, is_list, same_json
+from pyvelo.wire.fills import EdgeModule
 
 UNSUPPORTED: Final = "edge overrides are not supported yet"
 SEGMENT_REF: Final = "deviceSettings:segment"
@@ -33,9 +34,7 @@ def as_list(value: Json) -> list[Json]:
 
 def rows_at(value: Json, *path: str) -> list[dict[str, Json]]:
     """The object rows of the array at *path* in *value*; none if the path is absent."""
-    for key in path:
-        value = value.get(key) if is_dict(value) else None
-    return [row for row in as_list(value) if is_dict(row)]
+    return [row for row in as_list(dig(value, *path)) if is_dict(row)]
 
 
 def module_data(wire: ConfiguredWire, name: Module) -> dict[str, Json]:
@@ -44,6 +43,11 @@ def module_data(wire: ConfiguredWire, name: Module) -> dict[str, Json]:
     if not is_dict(data):
         raise TypeError(f"module {name} holds no data object")
     return data
+
+
+def edge_profile_data(wire: EdgeWire, module: EdgeModule) -> dict[str, Json]:
+    """The data of *module* in *wire*'s profile; empty when it has no profile."""
+    return {} if wire.profile is None else module_data(wire.profile, module)
 
 
 def module_refs(module: Mapping[str, Json], ref: str) -> list[dict[str, Json]]:

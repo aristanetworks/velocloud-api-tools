@@ -1,6 +1,6 @@
 {
   "release": "7.0.1.2",
-  "captured": "2026-12-16",
+  "captured": "2026-12-18",
   "modules": {
     "deviceSettings": {
       "top": {
@@ -43,6 +43,49 @@
           "voice": {"latency": {"red": 65, "yellow": 25}}
         }
       }
+    }
+  },
+  "routed_rows": {
+    "routed": {},
+    "routed.l2": {
+      "losDetection": false,
+      "probeInterval": "3"
+    },
+    "routed.ospf": {
+      "enableBfd": false,
+      "exclusionRoutes": []
+    },
+    "routed.v6Detail": {
+      "clientPrefixDelegation": {"enabled": false, "tag": null, "tagLogicalId": null}
+    },
+    "routed.v6Detail.addressing": {
+      "interfaceAddress": null,
+      "tag": null,
+      "tagLogicalId": null
+    },
+    "routed.v6Detail.ospf": {
+      "authentication": false,
+      "authId": 0,
+      "authPassphrase": "",
+      "md5Authentication": false,
+      "exclusionRoutes": [],
+      "enableBfd": false
+    }
+  },
+  "edge_modules": {
+    "deviceSettings": {
+      "vlan": {
+        "override": false,
+        "fixedIp": [],
+        "ospf": {"enabled": false}
+      },
+      "vlan.dhcp": {
+        "override": false
+      },
+      "vlan.ospf": {
+        "override": false
+      },
+      "from_profile_row": ["ospf"]
     }
   }
 }

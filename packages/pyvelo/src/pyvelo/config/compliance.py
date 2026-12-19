@@ -3,34 +3,40 @@
 complying = a read profile module holds every key of the release's fill.
 """
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Final, NamedTuple
 
 from pyvelo.config.bindings.base import Source
-from pyvelo.config.bindings.helpers import module_data
+from pyvelo.config.bindings.helpers import edge_profile_data, module_data
+from pyvelo.config.bindings.module_writes import module_payload
 from pyvelo.config.completion import Decision, FillAction, Inputs, WriteKind, decide
 from pyvelo.config.load import Documents
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.plan import resource_order
 from pyvelo.config.read import Holds
 from pyvelo.config.snapshot import Snapshot
-from pyvelo.config.state import EMPTY, ModuleKey, State
+from pyvelo.config.state import EMPTY, Completion, ModuleKey, State
 from pyvelo.config.steps import Step, Write, holding
+from pyvelo.core.json import Json, same_json
 from pyvelo.wire.fills import (
     FILLED_MODULES,
     Fill,
     FilledModule,
-    WirePath,
+    LackedBlock,
     blocks_added,
+    blocks_added_after_put,
+    contract_of,
+    edge_blocks_added,
     fill_for,
+    is_edge_module,
     is_filled_module,
-    missing,
+    lacking_blocks,
     newest_fill,
 )
 
-type Lacking = Mapping[ResourceKey, Mapping[FilledModule, tuple[WirePath, ...]]]
-"""Per read profile, each module that does not comply and the fill's paths it lacks."""
+type Lacking = Mapping[ResourceKey, Mapping[FilledModule, tuple[LackedBlock, ...]]]
+"""Per read profile, each module that does not comply and the fill's blocks it lacks."""
 
 
 def release_fill(snapshot: Snapshot) -> Fill | None:
@@ -42,11 +48,11 @@ def noncomplying(snapshot: Snapshot, fill: Fill | None) -> Lacking:
     """The read profile modules that do not comply with *fill*; none with no fill."""
     if fill is None:
         return {}
-    found: dict[ResourceKey, dict[FilledModule, tuple[WirePath, ...]]] = {}
+    found: dict[ResourceKey, dict[FilledModule, tuple[LackedBlock, ...]]] = {}
     for name, wire in snapshot.profiles.items():
         for module in fill.modules:
-            if paths := missing(module, module_data(wire, module), fill):
-                found.setdefault(ResourceKey("Profile", name), {})[module] = paths
+            if blocks := lacking_blocks(module, module_data(wire, module), fill):
+                found.setdefault(ResourceKey("Profile", name), {})[module] = blocks
     return found
 
 
@@ -56,6 +62,15 @@ def _write_kind(
     if not any(w.source == module for w in writes):
         return WriteKind.NONE
     return WriteKind.ORDINARY if read else WriteKind.CREATION
+
+
+def _of_fill(completion: Completion | None, fill: Fill) -> bool:
+    """*completion* records *fill*: its contract and its capture day."""
+    return (
+        completion is not None
+        and completion.fill_captured == fill.captured
+        and contract_of(completion.release) == contract_of(fill.release)
+    )
 
 
 def _hold_reason(holds: Holds, key: ModuleKey) -> str | None:
@@ -99,7 +114,7 @@ def decisions(  # noqa: PLR0913 (the table's inputs, each from its own part of t
             inputs = Inputs(
                 in_files=in_files,
                 write=_write_kind(module, written, read=read),
-                recorded=read and at in state.completed,
+                recorded=read and _of_fill(state.completed.get(at), fill),
                 complies=in_files and read and module not in lacking.get(key, {}),
                 completing=completing and _hold_reason(holds, at) is None,
             )
@@ -149,19 +164,60 @@ def filling_of(
     return Filling(source, fill)
 
 
+class PutModule(NamedTuple):
+    """The data and refs a write's put leaves in its module, before any fill."""
+
+    data: dict[str, Json]
+    refs: dict[str, Json]
+
+
+type PutData = Callable[[Write], PutModule | None]
+"""What a write's put leaves in its module, before any fill; None if unknown."""
+
+
+def _edge_completing(step: Write, fill: Fill, read: Snapshot, put: PutData) -> Write:
+    wire = read.edges.get(step.resource.name)
+    module = step.source
+    if wire is None or not is_edge_module(module) or (found := put(step)) is None:
+        return step
+    _, held, held_refs = module_payload(wire, module)
+    if same_json(found.data, held) and same_json(found.refs, held_refs):
+        return replace(step, completes=())
+    profile = edge_profile_data(wire, module)
+    blocks = edge_blocks_added(module, found.data, held, profile, fill)
+    return replace(step, completes=blocks)
+
+
 def _completing(
-    step: Step, decided: Mapping[ModuleKey, Decision], fill: Fill | None, read: Snapshot
+    step: Step,
+    decided: Mapping[ModuleKey, Decision],
+    fill: Fill | None,
+    read: Snapshot,
+    put: PutData,
 ) -> Step:
-    if not isinstance(step, Write):
+    if isinstance(step, Write) and step.resource.kind == "Edge" and fill is not None:
+        return _edge_completing(step, fill, read, put)
+    if (
+        not isinstance(step, Write)
+        or fill is None
+        or not is_filled_module(step.source)
+        or ModuleKey(step.resource, step.source) not in decided
+    ):
         return step
-    found = filling_of(decided, fill, step.resource, step.source)
-    if found is None:
-        return step
+    module = step.source
     wire = read.profiles.get(step.resource.name)
+    filling = filling_of(decided, fill, step.resource, module)
     if wire is None:
-        return replace(step, completes=None)
-    data = module_data(wire, found.module)
-    return replace(step, completes=blocks_added(found.module, data, found.fill))
+        return step if filling is None else replace(step, completes=None)
+    held = module_data(wire, module)
+    built = put(step)
+    if filling is not None:
+        blocks = blocks_added(module, held if built is None else built.data, fill)
+    elif built is None:
+        return step
+    else:
+        blocks = blocks_added_after_put(module, built.data, held, fill)
+    return replace(step, completes=blocks)
 
 
 def completing_steps(
@@ -169,18 +225,26 @@ def completing_steps(
     decided: Mapping[ModuleKey, Decision],
     fill: Fill | None,
     read: Snapshot,
+    *,
+    put: PutData,
 ) -> tuple[Step, ...]:
-    """*steps* with *decided*'s no-op writes, each write naming the blocks it adds."""
+    """*steps* with *decided*'s no-op writes, each write naming the blocks it adds.
+
+    The blocks are those the module lacks after the write's put, as *put* gives it;
+    the module as read when *put* cannot build it. An edge write its put changes
+    names the blocks it adds to rows the put leaves as read.
+    """
     return tuple(
-        _completing(step, decided, fill, read) for step in no_op_writes(steps, decided)
+        _completing(step, decided, fill, read, put)
+        for step in no_op_writes(steps, decided)
     )
 
 
 class Listed(NamedTuple):
     """A module listed as not complying."""
 
-    paths: tuple[WirePath, ...]
-    """The fill's paths it lacks."""
+    blocks: tuple[LackedBlock, ...]
+    """The fill's blocks it lacks."""
     held: str | None
     """Why the read holds it, when it does: a completing run leaves it as it is."""
 
@@ -259,6 +323,17 @@ _COMPLETING: Final[Mapping[tuple[bool, bool], str]] = {
 """What a completing run does, by (any listed module held, every one held)."""
 
 
+def _block_text(lacked: LackedBlock) -> str:
+    name = ".".join(lacked.block)
+    match lacked.rows:
+        case None:
+            return name
+        case 1:
+            return f"{name} (1 row)"
+        case rows:
+            return f"{name} ({rows} rows)"
+
+
 def _lines(found: Compliance) -> Iterator[str]:
     if not found.known:
         yield (
@@ -266,8 +341,8 @@ def _lines(found: Compliance) -> Iterator[str]:
             " neither checked nor completed"
         )
         return
-    for key, (paths, held) in found.listed.items():
-        lacks = ", ".join(".".join(path) for path in paths)
+    for key, (blocks, held) in found.listed.items():
+        lacks = ", ".join(_block_text(lacked) for lacked in blocks)
         reason = "" if held is None else f" (held: {held})"
         label = f"{key.resource.label} {key.module}"
         yield f"{label} lacks blocks a UI save adds: {lacks}{reason}"

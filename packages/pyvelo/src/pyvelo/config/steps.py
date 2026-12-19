@@ -80,7 +80,10 @@ class Write:
     phase: Phase
     creation: bool = False
     completes: Completes = ()
-    """The blocks of a UI save the write adds; None for a module not yet read."""
+    """The blocks of a UI save the write adds; None for a module not yet read.
+
+    An edge write names only those it adds to rows it does not otherwise change.
+    """
     resent: Mapping[FieldPath, Json] = field(default_factory=dict[FieldPath, Json])
     """First-reading leaves a rewrite sends again, as the run first read them."""
 

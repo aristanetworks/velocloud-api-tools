@@ -14,6 +14,7 @@ from pyvelo.config.model.profile import Access, Interface, ModelSettings, Routed
 from pyvelo.config.model.vlan import DhcpServer, PerEdge, Shared, Vlan
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.core.json import Json
+from pyvelo.wire import routed_rows
 from pyvelo.wire.families import FAMILIES
 
 WAN: Final = Routed(mode="routed", role="wan", addressing="dhcp")
@@ -371,7 +372,7 @@ def test_routed_tables_are_the_stage_03_rows() -> None:
     wan = [r for r in routed if r["wanOverlay"] == "AUTO_DISCOVERED"]
     assert [r["name"] for r in lan] == ["GE4"]
     assert_tables_from(
-        routed, interface_rows.TYPICAL_ROUTED, interface_rows.IF_PRESENT_ROUTED
+        routed, interface_rows.TYPICAL_ROUTED, routed_rows.IF_PRESENT_ROUTED
     )
     assert_tables_from([r["l2"] for r in routed], interface_rows.TYPICAL_L2)
     assert_tables_from([r["ospf"] for r in routed], interface_rows.TYPICAL_OSPF)
@@ -380,8 +381,8 @@ def test_routed_tables_are_the_stage_03_rows() -> None:
         interface_rows.TYPICAL_ADDRESSING,
         interface_rows.IF_PRESENT_ADDRESSING,
     )
-    assert_tables_from(wan, interface_rows.TYPICAL_WAN, interface_rows.IF_PRESENT_WAN)
-    assert_tables_from(lan, interface_rows.TYPICAL_LAN, interface_rows.IF_PRESENT_LAN)
+    assert_tables_from(wan, interface_rows.TYPICAL_WAN, routed_rows.IF_PRESENT_WAN)
+    assert_tables_from(lan, interface_rows.TYPICAL_LAN, routed_rows.IF_PRESENT_LAN)
 
 
 def test_two_vlans_with_one_vlan_id_are_unrepresentable() -> None:

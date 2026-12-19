@@ -104,9 +104,6 @@ def _created(
     profile: ProfileWire, family: str, vlan_id: int, wanted: _Wanted
 ) -> dict[str, Json]:
     row = copy_json(wanted.made) | {"override": False}
-    for key in ("dhcp", "ospf"):
-        if wanted.length is not None and is_dict(inner := row.get(key)):
-            inner["override"] = False
     row["interfaces"] = list[Json](vlan_ports(profile, family, vlan_id))
     _patch(row, wanted)
     return row

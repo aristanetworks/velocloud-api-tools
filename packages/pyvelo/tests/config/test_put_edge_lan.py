@@ -3,6 +3,7 @@ from ipaddress import IPv4Address, IPv4Interface
 from typing import Any, Final
 
 import pytest
+from fill_helpers import edge_filled, row_named
 from lab_pair_rows import provisioned
 from lab_pairs import derived_before
 from lab_stages import SPOKE_EDGES_STAGE, edge_at, edited, profile_at, readable
@@ -40,12 +41,12 @@ def hub_1(stage: str) -> EdgeWire:
 
 
 def row(wire: Any, name: str) -> dict[str, Json]:
-    return next(r for r in networks(wire) if r["name"] == name)
+    return row_named(networks(wire), name)
 
 
 def routed(wire: EdgeWire, port: str) -> Any:
     data: Any = wire.modules["deviceSettings"]["data"]
-    return next(r for r in data["routedInterfaces"] if r["name"] == port)
+    return row_named(data["routedInterfaces"], port)
 
 
 def put_vlans_at(wire: EdgeWire, value: dict[str, EdgeVlan], stage: str) -> EdgeWire:
@@ -69,14 +70,15 @@ def test_edge_puts_are_registered() -> None:
 
 def test_new_edge_rows_copy_the_profile_row_and_derive_ports() -> None:
     before = derived_before(provisioned(SPOKE_EDGES_STAGE, SPOKE_1))
-    written = put_vlans_at(before, {"corp": CORP, "guest": GUEST}, SPOKE_EDGES_STAGE)
+    put = put_vlans_at(before, {"corp": CORP, "guest": GUEST}, SPOKE_EDGES_STAGE)
+    written, stored = edge_filled(put), edge_filled(spoke_1())
     assert [r["interfaces"] for r in networks(written)] == [
         ["GE1", "GE2"],
         ["GE2"],
         ["GE2"],
     ]
     for name in ("corp", "guest", "voice"):
-        assert differences(row(spoke_1(), name), row(written, name)) == []
+        assert differences(row(stored, name), row(written, name)) == []
 
 
 def test_removing_an_address_keeps_the_stored_prefix() -> None:
@@ -209,7 +211,7 @@ def test_an_unchanged_port_keeps_its_stored_addressing(key: str, stored: Json) -
 
     def restored(modules: Any) -> None:
         data = modules["deviceSettings"]["data"]
-        ge4 = next(r for r in data["routedInterfaces"] if r["name"] == "GE4")
+        ge4 = row_named(data["routedInterfaces"], "GE4")
         ge4["addressing"][key] = stored
 
     wire = edited(hub_1(stage), restored)

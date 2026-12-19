@@ -19,7 +19,7 @@ from pyvelo.testing import ModuleStore
 type Row = dict[str, Any]
 
 TEMPLATE: Final[Stage] = (WRITE_CHECKS, "07-firewall-on-create.0-setup")
-UNSAVED_SETTINGS: Final = RUN / "modules" / "e323c7661c7f9a43.json"
+UNSAVED_SETTINGS: Final = RUN / "modules" / "fe9799d659fec1a0.json"
 LICENCE: Final = "lab-licence"
 SERVICE_TYPES: Final = frozenset({"edgeHub", "cloudSecurityService"})
 LICENCE_STAGE: Final = "04-hub-edge-provisioned"

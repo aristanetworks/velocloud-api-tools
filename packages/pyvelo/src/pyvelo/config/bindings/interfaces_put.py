@@ -6,14 +6,7 @@ from typing import Final, Literal
 from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.desired import Desired, PutError
 from pyvelo.config.bindings.helpers import as_object
-from pyvelo.config.bindings.interface_rows import (
-    ADDRESSING,
-    IF_PRESENT_LAN,
-    IF_PRESENT_WAN,
-    ROLES,
-    TYPICAL_LAN,
-    TYPICAL_WAN,
-)
+from pyvelo.config.bindings.interface_rows import ADDRESSING, TYPICAL_BY_ROLE
 from pyvelo.config.bindings.interfaces_get import INTERFACES
 from pyvelo.config.bindings.put_helpers import (
     rebuilt,
@@ -32,8 +25,9 @@ from pyvelo.config.model.profile import (
     Trunk,
 )
 from pyvelo.config.snapshot import ProfileWire
-from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.core.json import Json, dig, is_dict, is_list
 from pyvelo.wire import TemplateName
+from pyvelo.wire.routed_rows import IF_PRESENT_BY_ROLE, ROLES
 
 SWITCHED: Final = ("lan", "interfaces")
 ROUTED: Final = ("routedInterfaces",)
@@ -49,9 +43,7 @@ PORT_TEMPLATES: Final[Mapping[tuple[PortKind, str], TemplateName]] = {
 
 
 def _rows(block: dict[str, Json], family: str, path: tuple[str, ...]) -> list[Json]:
-    at: Json = block
-    for key in path:
-        at = at.get(key) if is_dict(at) else None
+    at = dig(block, *path)
     if not is_list(at):
         raise PutError(f"models.{family} has no {'.'.join(path)} list")
     return at
@@ -123,16 +115,11 @@ def _switched(
 
 
 def _routed(wire: ProfileWire, row: dict[str, Json], mode: Routed) -> None:
-    wan = mode.role == "wan"
     overlay = OVERLAYS[mode.role]
-    row |= {
-        "disabled": False,
-        "wanOverlay": overlay,
-        **(TYPICAL_WAN if wan else TYPICAL_LAN),
-    }
-    if not wan:
+    row |= {"disabled": False, "wanOverlay": overlay, **TYPICAL_BY_ROLE[mode.role]}
+    if mode.role == "lan":
         row["segmentId"] = segment_id(wire, mode.segment or GLOBAL_SEGMENT)
-    if_present = IF_PRESENT_WAN if wan else IF_PRESENT_LAN
+    if_present = IF_PRESENT_BY_ROLE[mode.role]
     row |= {key: value for key, value in if_present.items() if key in row}
     if is_dict(v6 := row.get("v6Detail")):
         v6["wanOverlay"] = overlay

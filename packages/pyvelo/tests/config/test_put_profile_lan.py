@@ -4,6 +4,7 @@ from ipaddress import IPv4Interface
 from typing import Any, Final
 
 import pytest
+from fill_helpers import row_named, rows_by_name
 from lab_stages import edited, profile_at, readable
 from put_context import desired_at
 from pyvelo.config.bindings.desired import PutError
@@ -48,13 +49,13 @@ def data(wire: ProfileWire) -> Any:
 
 
 def network(wire: ProfileWire, name: str) -> dict[str, Json]:
-    return next(row for row in networks(wire) if row["name"] == name)
+    return row_named(networks(wire), name)
 
 
 def ports(wire: ProfileWire, path: str, family: str = "edge6X0") -> dict[str, Any]:
     block = data(wire)["models"][family]
     rows = block["lan"]["interfaces"] if path == "switched" else block[path]
-    return {row["name"]: row for row in rows}
+    return rows_by_name(rows)
 
 
 def with_port(stage: str, port: str, mode: Interface) -> dict[str, ModelSettings]:
@@ -206,12 +207,8 @@ def with_edge510_port(
 def test_enabling_a_disabled_port_as_the_other_kind_needs_a_template() -> None:
     wire = edited(
         spoke("10-vlans"),
-        lambda m: next(
-            row
-            for row in m["deviceSettings"]["data"]["models"]["edge510"][
-                "routedInterfaces"
-            ]
-            if row["name"] == "GE3"
+        lambda m: row_named(
+            m["deviceSettings"]["data"]["models"]["edge510"]["routedInterfaces"], "GE3"
         ).update(disabled=True),
     )
     value = with_edge510_port(wire, "GE3", Access(mode="access", vlan="corp"))

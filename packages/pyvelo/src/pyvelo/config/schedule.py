@@ -229,5 +229,7 @@ def schedule_offline(desired: Documents) -> Schedule:
     decided = stateless_decisions(
         NOTHING_READ, desired, found.steps, fill=fill, lacking={}
     )
-    steps = completing_steps(found.steps, decided, fill, NOTHING_READ)
+    steps = completing_steps(
+        found.steps, decided, fill, NOTHING_READ, put=lambda _write: None
+    )
     return replace(found, steps=steps)

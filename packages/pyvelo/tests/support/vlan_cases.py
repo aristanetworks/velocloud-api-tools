@@ -2,6 +2,7 @@ from collections.abc import Mapping, Sequence
 from ipaddress import IPv4Address
 from typing import Final, NamedTuple
 
+from fill_helpers import rows_by_name
 from lab_stages import VLAN_UI, Change, edited, profile_at, readable
 from put_context import desired_at
 from pyvelo.config.bindings.base import Unrepresentable
@@ -86,7 +87,7 @@ def check_read(case: ReadCase) -> None:
 def check_write(case: WriteCase) -> None:
     stored = edited(WIRE[0], row_changed(1, case.stored))
     written = put_vlans(stored, case.vlans, desired_at(STAGE, VLAN_UI))
-    rows = {row["name"]: row for row in networks(written)}
+    rows = rows_by_name(networks(written))
     found = {
         name: {k: rows[name][k] for k in keys} for name, keys in case.writes.items()
     }

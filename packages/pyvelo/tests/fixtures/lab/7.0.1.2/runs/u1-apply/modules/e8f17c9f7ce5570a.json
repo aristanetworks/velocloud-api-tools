@@ -1,1 +1,0 @@
-{"configurationId":11975,"data":[{"ip":"10.99.0.0","mask":"255.255.0.0","rule_type":"prefix"}],"enterpriseObjectId":33549,"logicalId":"d153f378-e4e6-535f-afda-72a0e25e31c8","moduleId":60011,"name":"ut1-dc-servers","object":"PROPERTY","ref":"objectGroup:addressGroup","segmentLogicalId":null,"segmentObjectId":null,"type":"address_group"}

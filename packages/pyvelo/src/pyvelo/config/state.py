@@ -46,10 +46,12 @@ class ModuleKey(NamedTuple):
 
 
 class Completion(NamedTuple):
-    """The release whose fill completed a module, and the day it did."""
+    """The release whose fill completed a module, the day it did, and which fill."""
 
     release: str
     on: date
+    fill_captured: date | None
+    """The `captured` day of the fill completed; None on records older than it."""
 
 
 @dataclass(frozen=True)

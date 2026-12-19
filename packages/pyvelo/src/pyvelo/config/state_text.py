@@ -17,7 +17,9 @@ from pyvelo.wire.fills import is_filled_module
 
 _UNSAFE = re.compile("[\x7f-\x9f\u2028\u2029]")
 _PLAIN = re.compile("[A-Za-z_][^:#\x00-\x1f\x7f-\x9f\u2028\u2029]*")
-_PLAIN_COMPLETION = re.compile(r"[0-9][0-9A-Za-z.]* [0-9]{4}-[0-9]{2}-[0-9]{2}")
+_DAY = r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
+_PLAIN_COMPLETION = re.compile(rf"[0-9][0-9A-Za-z.]* {_DAY}(?: fill {_DAY})?")
+_FILL_SUFFIX = re.compile(rf" fill ({_DAY})\Z")
 _KEYWORDS = frozenset({"true", "false", "null", "yes", "no", "on", "off", "y", "n"})
 
 
@@ -160,14 +162,19 @@ def ids_of(data: dict[str, Json]) -> dict[ResourceKey, int | None]:
 
 
 def _completion(label: str, value: Json) -> Completion:
-    release, _, on = value.rpartition(" ") if isinstance(value, str) else ("", "", "")
+    text = value if isinstance(value, str) else ""
+    suffix = _FILL_SUFFIX.search(text)
+    if suffix is not None:
+        text = text[: suffix.start()]
+    release, _, on = text.rpartition(" ")
     try:
         day = date.fromisoformat(on)
+        fill = None if suffix is None else date.fromisoformat(suffix[1])
     except ValueError as error:
         raise BadLineError(label, f"expected a release and a date: {error}") from error
     if not release:
         raise BadLineError(label, "expected a release before the date")
-    return Completion(release, day)
+    return Completion(release, day, fill)
 
 
 def completed_of(data: dict[str, Json]) -> dict[ModuleKey, Completion]:
@@ -201,6 +208,8 @@ def completed_text(lines: Mapping[ModuleKey, Completion]) -> str:
 
 def _completion_text(completion: Completion) -> str:
     text = f"{completion.release} {completion.on.isoformat()}"
+    if completion.fill_captured is not None:
+        text += f" fill {completion.fill_captured.isoformat()}"
     return text if _PLAIN_COMPLETION.fullmatch(text) else json_text(text)
 
 

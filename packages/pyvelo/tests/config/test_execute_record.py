@@ -411,7 +411,10 @@ async def test_a_verified_completing_write_records_one_line(tmp_path: Path) -> N
     done = await execute(steps, context, store)
     assert (done.sent, done.stop) == (1, None)
     assert context.snapshot.release is not None
-    completion = Completion(context.snapshot.release, context.today)
+    assert context.fill is not None
+    completion = Completion(
+        context.snapshot.release, context.today, context.fill.captured
+    )
     assert store.load().completed == {SETTINGS: completion}
     assert writes(fake)
 
@@ -469,6 +472,18 @@ async def test_completion_decisions_without_a_release_send_nothing(
     context.decisions = {SETTINGS: FILLED}
     fake.calls.clear()
     with pytest.raises(LifecycleError, match="need the VCO's release"):
+        await execute(steps_of(context, LEASE_8), context, store)
+    assert writes(fake) == []
+
+
+async def test_completion_decisions_without_a_fill_send_nothing(
+    tmp_path: Path,
+) -> None:
+    fake, store, context = await applied(tmp_path, LEASE_8)
+    context.fill = None
+    context.decisions = {SETTINGS: FILLED}
+    fake.calls.clear()
+    with pytest.raises(LifecycleError, match=r"fill; nothing sent"):
         await execute(steps_of(context, LEASE_8), context, store)
     assert writes(fake) == []
 

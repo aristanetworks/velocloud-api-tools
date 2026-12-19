@@ -10,12 +10,14 @@ from fake_vco_behaviours import GROUP_REF, NotModelled, Row, group_ids_used
 from fake_vco_groups import DELETE_GROUP
 from fake_vco_hubs import DELETE_PROFILE
 from fake_vco_renames import RENAME_EDGE, RENAME_PROFILE, UPDATE_GROUP
+from fill_helpers import completed_settings, row_named, rows_by_name
 from lab_replay import lab_edge_module
 from lab_stages import FIXTURES, VLAN_UI, WRITE_CHECKS, stage_json
 from pyvelo.client.enums.edge import ModelNumber
 from pyvelo.client.schemas.edge import CreateEdge, EnableEdgeBackHaul, EnableEdgeHub
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.testing.answers import ERRORS
+from pyvelo.wire.fills import completed, newest_fill
 from wire_approx import comparable
 
 HUB_REF = "deviceSettings:vpn:edgeHub"
@@ -251,7 +253,7 @@ def test_a_vlan_id_change_drops_the_edge_address_as_the_lab_does() -> None:
     start = found(stage, WRITE_CHECKS)
     sent = module(start, "profiles", "chk-2-p")
     data = copy.deepcopy(sent["data"])
-    (guest,) = (n for n in data["lan"]["networks"] if n["name"] == "guest")
+    guest = row_named(data["lan"]["networks"], "guest")
     guest["vlanId"] = 30
     data["models"]["edge6X0"]["lan"]["interfaces"][1]["vlanIds"] = [30]
     assert "result" in save(fake, sent, data, sent["refs"])
@@ -261,15 +263,16 @@ def test_a_vlan_id_change_drops_the_edge_address_as_the_lab_does() -> None:
     assert (rows[30]["cidrIp"], rows[30]["cidrPrefix"]) == (None, None)
 
 
+def ge5_of(rows: list[Row]) -> Row:
+    return row_named(rows, "GE5")
+
+
 def hub_with_ge5(change: Callable[[Row], None]) -> tuple[FakeVco, Row, Row]:
     stage = "04-hub-edge-provisioned"
     fake, start = FakeVco(stage), found(stage)
     sent = module(start, "profiles", "ut1-hub")
     data = copy.deepcopy(sent["data"])
-    (ge5,) = (
-        r for r in data["models"]["edge6X0"]["routedInterfaces"] if r["name"] == "GE5"
-    )
-    change(ge5)
+    change(ge5_of(data["models"]["edge6X0"]["routedInterfaces"]))
     edge = module(start, "edges", "ut1-hub-1")
     return fake, edge, {**sent, "data": data}
 
@@ -278,19 +281,98 @@ def test_a_profile_interface_change_reaches_the_edges_copied_row() -> None:
     fake, edge, profile = hub_with_ge5(lambda r: r.update(disabled=True))
     assert "result" in save(fake, profile, profile["data"], profile["refs"])
     rows = held(fake, edge["configurationId"])["data"]["routedInterfaces"]
-    (ge5,) = (r for r in rows if r["name"] == "GE5")
-    assert ge5["disabled"] is True
+    assert ge5_of(rows)["disabled"] is True
 
 
 def test_a_profile_interface_change_over_an_edited_edge_row_is_not_modelled() -> None:
     fake, edge, profile = hub_with_ge5(lambda r: r.update(disabled=True))
     settings = held(fake, edge["configurationId"])
     data = copy.deepcopy(settings["data"])
-    (ge5,) = (r for r in data["routedInterfaces"] if r["name"] == "GE5")
-    ge5["mtu"] = 1400
+    ge5_of(data["routedInterfaces"])["mtu"] = 1400
     assert "result" in save(fake, settings, data, settings.get("refs"))
     with pytest.raises(NotModelled, match="'GE5' that an edge changed"):
         _ = save(fake, profile, profile["data"], profile["refs"])
+
+
+def routed_by_name(data: Row) -> dict[str, Row]:
+    return rows_by_name(copy.deepcopy(data["routedInterfaces"]))
+
+
+def routed_rows(fake: FakeVco, edge: Row) -> dict[str, Row]:
+    return routed_by_name(held(fake, edge["configurationId"])["data"])
+
+
+def filled_edge(fake: FakeVco, edge: Row, profile: Row) -> Row:
+    settings = held(fake, edge["configurationId"])
+    data = completed_settings(settings["data"], profile["data"])
+    assert "result" in save(fake, settings, data, settings.get("refs"))
+    return copy.deepcopy(held(fake, edge["configurationId"]))
+
+
+def test_a_profile_write_only_filling_routed_rows_leaves_the_edges_rows() -> None:
+    fake, edge, profile = hub_with_ge5(lambda _: None)
+    before = routed_rows(fake, edge)
+    data = completed("deviceSettings", profile["data"], newest_fill())
+    assert "result" in save(fake, profile, data, profile["refs"])
+    assert routed_rows(fake, edge) == before
+
+
+def test_a_profile_interface_change_rewrites_a_filled_edge_row() -> None:
+    fake, edge, profile = hub_with_ge5(lambda r: r.update(disabled=True))
+    filled = filled_edge(fake, edge, profile)
+    assert "result" in save(fake, profile, profile["data"], profile["refs"])
+    ge5 = ge5_of(profile["data"]["models"]["edge6X0"]["routedInterfaces"])
+    rows = routed_rows(fake, edge)
+    assert rows["GE5"] == ge5
+    kept = rows_by_name(filled["data"]["routedInterfaces"])
+    assert rows | {"GE5": None} == kept | {"GE5": None}
+
+
+def vlans(data: Row) -> dict[int, Row]:
+    return {n["vlanId"]: n for n in data["lan"]["networks"]}
+
+
+def spoke_vlan_write(
+    change: Callable[[dict[int, Row]], None],
+) -> tuple[Row, Row, Row]:
+    stage = "34-cbh-off"
+    fake, start = FakeVco(stage), found(stage)
+    sent = module(start, "profiles", "ut1-spoke")
+    edge = module(start, "edges", "ut1-spoke-2")
+    before = filled_edge(fake, edge, sent)
+    data = copy.deepcopy(sent["data"])
+    change(vlans(data))
+    assert "result" in save(fake, sent, data, sent["refs"])
+    return before, held(fake, edge["configurationId"]), data
+
+
+def ospf_on_30_and_none_on_10(rows: dict[int, Row]) -> None:
+    rows[30]["ospf"] = {"enabled": True, "area": 0, "passiveInterface": False}
+    del rows[10]["ospf"], rows[10]["override"]
+
+
+def test_a_profile_vlan_write_takes_the_profile_rows_ospf_and_drops_dhcp_override() -> (
+    None
+):
+    before, after, profile = spoke_vlan_write(ospf_on_30_and_none_on_10)
+    was, now = vlans(before["data"]), vlans(after["data"])
+    assert now[30]["ospf"] == vlans(profile)[30]["ospf"]
+    assert (now[10]["ospf"], now[10]["override"]) == (was[10]["ospf"], False)
+    assert was[10]["dhcp"]["override"] is False
+    assert all("override" not in now[v]["dhcp"] for v in (10, 30))
+    assert now[20] == was[20]
+
+
+def test_a_profile_vlan_write_keeps_the_edges_filled_routed_rows() -> None:
+    def lease(rows: dict[int, Row]) -> None:
+        rows[30]["dhcp"]["leaseTimeSeconds"] = 3600
+
+    before, after, profile = spoke_vlan_write(lease)
+    kept = routed_by_name(after["data"])
+    assert kept == routed_by_name(before["data"])
+    profile_rows = routed_by_name(profile["models"]["edge6X0"])
+    assert "losDetection" not in profile_rows["GE3"]["l2"]
+    assert "losDetection" in kept["GE3"]["l2"]
 
 
 def test_a_profile_vpn_change_adds_empty_nsd_routes_to_its_edges() -> None:

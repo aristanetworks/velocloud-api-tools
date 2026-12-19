@@ -38,6 +38,7 @@ from pyvelo.config.model.policy import (
 from pyvelo.config.model.vlan import Vlan
 from pyvelo.config.ownership import Ordered, OwnedWhenStated, Ref
 from pyvelo.wire.families import PortMode
+from pyvelo.wire.routed_rows import PortRole
 
 __all__ = [
     "Access",
@@ -108,7 +109,7 @@ class Routed(UserModel):
 
     mode: Literal["routed"]
     """A routed port with its own address."""
-    role: Literal["lan", "wan"]
+    role: PortRole
     """lan for a routed LAN port, wan for an internet or private WAN link."""
     addressing: Literal["dhcp", "static"]
     """dhcp to take an address from the link, static to set it on each Edge."""

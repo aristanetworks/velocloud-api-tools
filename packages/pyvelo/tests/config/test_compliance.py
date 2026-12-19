@@ -19,7 +19,7 @@ from pyvelo.config.load import Documents
 from pyvelo.config.read import Holds
 from pyvelo.config.state import EMPTY, ModuleKey
 from pyvelo.config.steps import Write
-from pyvelo.wire.fills import newest_fill
+from pyvelo.wire.fills import LackedBlock, newest_fill
 from schedule_helpers import HUB, SPOKE
 
 READ: Final = replace(snapshot(SPOKE_EDGES_STAGE), release=RELEASE)
@@ -67,7 +67,7 @@ def test_a_completing_run_writes_no_profile_outside_the_files() -> None:
     decided = completing(U1.without((HUB,)), {})
     assert decided[HUB_QOS].fill is FillAction.NONE
     assert not decided[HUB_QOS].listed
-    assert no_op_writes((), decided) == ()
+    assert HUB not in {step.resource for step in no_op_writes((), decided)}
 
 
 def test_a_held_module_is_marked_and_the_count_says_what_a_completing_run_adds() -> (
@@ -77,7 +77,8 @@ def test_a_held_module_is_marked_and_the_count_says_what_a_completing_run_adds()
         HUB_QOS: no_write(completing=False),
         ModuleKey(SPOKE, "QOS"): no_write(completing=False),
     }
-    qoe: Lacking = {HUB: {"QOS": (("qoe",),)}, SPOKE: {"QOS": (("qoe",),)}}
+    lacks = (LackedBlock(("qoe",), None),)
+    qoe: Lacking = {HUB: {"QOS": lacks}, SPOKE: {"QOS": lacks}}
     found = compliance(RELEASE, listed, qoe, {HUB: {(): OUTSIDE}}, fill=fill())
     assert render_compliance(found) == (
         f"Profile ut1-hub QOS lacks blocks a UI save adds: qoe (held: {OUTSIDE})\n"
