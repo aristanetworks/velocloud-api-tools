@@ -9,11 +9,20 @@ from pyvelo.config.flatten import FieldPath, Flat, render_path
 from pyvelo.config.load import Documents
 from pyvelo.config.location import Location
 from pyvelo.config.model import ResourceKey
-from pyvelo.config.model.profile import COMMENTS_ONLY_ADDED, FirewallRule, Profile
-from pyvelo.core.json import Json, Value, is_dict, is_list
+from pyvelo.config.model.profile import (
+    COMMENTS_ONLY_ADDED,
+    FirewallRule,
+    Profile,
+    only_adds,
+)
+from pyvelo.core.json import Json, Value, dig, is_dict, is_list
 
 _FIREWALL: Final = "firewall"
 _COMMENTS: Final = "comments"
+
+
+class CommentsRefused(Exception):  # noqa: N818 (a refusal, not a failure)
+    """A run that would drop or reorder a rule's comments, or that lacks an author."""
 
 
 def _rule_path(segment: str, rule: FirewallRule) -> FieldPath:
@@ -36,20 +45,13 @@ def _messages(leaf: Value) -> tuple[str, ...]:
     return tuple(m for m in found if isinstance(m, str)) if is_list(found) else ()
 
 
-def _is_prefix(start: tuple[str, ...], messages: tuple[str, ...]) -> bool:
-    return messages[: len(start)] == start
-
-
-def _stated(profile: Profile) -> Iterator[tuple[FieldPath, tuple[str, ...]]]:
+def _rules(profile: Profile) -> Iterator[tuple[FieldPath, tuple[str, ...] | None]]:
     for name, segment in profile.segments.items():
         for rule in segment.firewall:
-            if rule.comments is not None:
-                yield _rule_path(name, rule), rule.comments
+            yield _rule_path(name, rule), rule.comments
 
 
 def _kept(rule: FirewallRule, seen: Flat, segment: str) -> FirewallRule:
-    if rule.comments is not None:
-        return rule
     held = _messages(seen.leaves.get(_rule_path(segment, rule)))
     return rule.model_copy(update={"comments": held}) if held else rule
 
@@ -58,12 +60,16 @@ def with_comments_kept(profile: Profile, seen: Flat | None) -> Profile:
     """*profile* with each rule that leaves comments out given the VCO's."""
     if seen is None:
         return profile
-    segments = {
-        name: segment.model_copy(
-            update={"firewall": tuple(_kept(r, seen, name) for r in segment.firewall)}
+    segments = dict(profile.segments)
+    for name, segment in profile.segments.items():
+        rules = tuple(
+            r if r.comments is not None else _kept(r, seen, name)
+            for r in segment.firewall
         )
-        for name, segment in profile.segments.items()
-    }
+        if rules != segment.firewall:
+            segments[name] = segment.model_copy(update={_FIREWALL: rules})
+    if segments == profile.segments:
+        return profile
     return profile.model_copy(update={"segments": segments})
 
 
@@ -72,14 +78,23 @@ def _with_messages(leaf: dict[str, Json], messages: tuple[str, ...]) -> dict[str
     return {**kept, _COMMENTS: list(messages)} if messages else kept
 
 
-def reappended(
+def _previous_messages(
+    wanted: tuple[str, ...] | None, held: tuple[str, ...]
+) -> tuple[str, ...] | None:
+    """The VCO's comments where the files leave them out or list more after them."""
+    if wanted is None or (len(held) < len(wanted) and only_adds(held, wanted)):
+        return held
+    return None
+
+
+def with_previous_comments(
     previous: Mapping[ResourceKey, Flat],
     desired: Documents,
     observed: Mapping[ResourceKey, Flat],
 ) -> dict[ResourceKey, Flat]:
-    """*previous* with the VCO's comments where they start the files' list.
+    """*previous* with the VCO's comments on each rule that leaves them out.
 
-    The files' comments after the VCO's then compare as a change to apply.
+    Also where the VCO's start the files' list: the rest then compares as a change.
     """
     taken = dict(previous)
     for key, flat in previous.items():
@@ -87,13 +102,50 @@ def reappended(
         if not isinstance(stated, Profile) or seen is None:
             continue
         leaves = dict(flat.leaves)
-        for path, wanted in _stated(stated):
-            held, leaf = _messages(seen.leaves.get(path)), leaves.get(path)
-            if len(held) < len(wanted) and _is_prefix(held, wanted) and is_dict(leaf):
+        for path, wanted in _rules(stated):
+            held = _previous_messages(wanted, _messages(seen.leaves.get(path)))
+            leaf = leaves.get(path)
+            if held is not None and is_dict(leaf):
                 leaves[path] = _with_messages(leaf, held)
         if leaves != flat.leaves:
             taken[key] = replace(flat, leaves=leaves)
     return taken
+
+
+def _states_comments(stated: Json, path: FieldPath) -> bool:
+    """Whether the files' document *stated* lists the rule at *path* with comments."""
+    rules = dig(stated, *path[:-1])
+    name = path[-1]
+    if not is_list(rules):
+        return True
+    found = next((r for r in rules if is_dict(r) and r.get("name") == name), None)
+    return not is_dict(found) or _COMMENTS in found
+
+
+def unmanaged_dropped(
+    key: ResourceKey, stated: Json, observed: Mapping[FieldPath, Value]
+) -> dict[FieldPath, Value]:
+    """*observed* without the comments of each rule *stated* lists without them."""
+    return {
+        path: _with_messages(value, ())
+        if _is_rule(key, path) and is_dict(value) and not _states_comments(stated, path)
+        else value
+        for path, value in observed.items()
+    }
+
+
+def only_adds_message(key: ResourceKey, path: FieldPath) -> str:
+    """The refusal of the rule at *path* of *key* for dropping a comment."""
+    return f"{key.label} {render_path(path)}: {COMMENTS_ONLY_ADDED}"
+
+
+def drops_comments(key: ResourceKey, change: FieldChange) -> bool:
+    """Whether writing *change* would drop, reword or reorder a rule's comments."""
+    return (
+        _is_rule(key, change.path)
+        and is_dict(change.desired)
+        and not only_adds(_messages(change.observed), _messages(change.desired))
+    )
 
 
 def _written(
@@ -101,24 +153,18 @@ def _written(
 ) -> Iterator[tuple[ResourceKey, FieldChange]]:
     for comparison in comparisons:
         for change in comparison.changes:
-            if (
-                change.outcome is FieldOutcome.APPLY
-                and _is_rule(comparison.key, change.path)
-                and is_dict(change.desired)
+            if change.outcome is FieldOutcome.APPLY and _is_rule(
+                comparison.key, change.path
             ):
                 yield comparison.key, change
-
-
-class CommentsRefused(Exception):  # noqa: N818 (a refusal, not a failure)
-    """Rules a run would write without the VCO's comments first, in order."""
 
 
 def check_comments(comparisons: Iterable[ResourceComparison]) -> None:
     """Refuses each rule written whose comments do not start with the VCO's."""
     refused = [
-        f"{key.label} {render_path(change.path)}: {COMMENTS_ONLY_ADDED}"
+        only_adds_message(key, change.path)
         for key, change in _written(comparisons)
-        if not _is_prefix(_messages(change.observed), _messages(change.desired))
+        if drops_comments(key, change)
     ]
     if refused:
         raise CommentsRefused("\n".join(refused))

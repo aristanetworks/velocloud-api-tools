@@ -2,12 +2,9 @@
 
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import UTC, datetime
 from pathlib import Path
 
-from pyvelo.client.exceptions import VcoError
 from pyvelo.client.protocol import VcoClientProtocol
-from pyvelo.config.bindings.desired import CommentStamp
 from pyvelo.config.compliance import completing_steps
 from pyvelo.config.execute import execute
 from pyvelo.config.execute_write import put_data
@@ -15,7 +12,6 @@ from pyvelo.config.life import Life
 from pyvelo.config.load import Documents
 from pyvelo.config.plan import resource_order
 from pyvelo.config.plan_run import plan_run, selected, unix_ms
-from pyvelo.config.rule_comments import adds_comments
 from pyvelo.config.run_report import RunReport, stuck_of
 from pyvelo.config.selection import (
     NOTHING_CHOSEN,
@@ -51,25 +47,11 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
         version=version,
         complete=complete,
         rolled_back=rolled_back,
+        stamps_comments=True,
     )
     if isinstance(planned, RunReport):
         return planned
     context = planned.context
-    if adds_comments(planned.plan.resources, context.scheduled):
-        try:
-            owner = await client.token_owner()
-        except VcoError as error:
-            refused = f"the author of the comments the run adds is not found: {error}"
-            return RunReport(
-                planned.plan,
-                None,
-                refused,
-                planned.claims,
-                None,
-                planned.guarded,
-                files=documents.files,
-            )
-        context.comment_stamp = CommentStamp.at(datetime.now(UTC), owner.username)
     unverified = (
         *sorted(planned.claims.claimed, key=resource_order),
         *sorted(planned.lives.keys(Life.UNMARKED), key=resource_order),

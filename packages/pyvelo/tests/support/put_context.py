@@ -30,7 +30,7 @@ REGISTRIES: Final = {
 
 @functools.cache
 def desired_at(stage: str, root: Path = FIXTURES) -> Desired:
-    return Desired.of(snapshot(stage, root), version=VERSION)
+    return Desired.of(snapshot(stage, root), version=VERSION, comment_stamp=None)
 
 
 @functools.cache

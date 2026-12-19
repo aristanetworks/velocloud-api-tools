@@ -77,7 +77,7 @@ class Desired:
         snapshot: Snapshot,
         version: str,
         *,
-        comment_stamp: CommentStamp | None = None,
+        comment_stamp: CommentStamp | None,
     ) -> Self:
         """The IDs *snapshot* holds, stamped with *version* and *comment_stamp*."""
         return cls(

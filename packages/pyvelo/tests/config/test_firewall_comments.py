@@ -6,7 +6,7 @@ from pathlib import Path, PurePosixPath
 from typing import Final
 
 import pytest
-from api_tokens import AUTHOR, OWNER_READS, TOKEN_READS
+from api_tokens import AUTHOR, ENTERPRISE_OWNER_READS, REFUSED_SCOPE_READS
 from execute_helpers import ids_of, run, u1_applied, writes
 from fake_vco import UPDATE, FakeVco, held
 from lab_stages import profile_at
@@ -22,10 +22,14 @@ from pyvelo.config.compare import FieldOutcome
 from pyvelo.config.flatten import render_path
 from pyvelo.config.load import Documents
 from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.model.profile import FirewallMatch, FirewallRule
+from pyvelo.config.model.profile import (
+    COMMENTS_ONLY_ADDED,
+    FirewallMatch,
+    FirewallRule,
+)
 from pyvelo.config.run import roll_back
 from pyvelo.config.run_report import RunReport
-from pyvelo.config.selection import Named
+from pyvelo.config.selection import EVERYTHING, Named, SelectionRefused
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.core.json import Json
@@ -44,7 +48,6 @@ UI_B: Final[dict[str, Json]] = {**UI_ENTRY, "message": "b"}
 RULE: Final = ("segments", GLOBAL_SEGMENT, "firewall", "block-x")
 SPOKE_FILE: Final = PurePosixPath("profiles/ut1-spoke.yaml")
 DATE: Final = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z")
-ONLY_ADDED: Final = "comments can only be added"
 
 
 def block_x(*comments: str, action: str = "deny") -> FirewallRule:
@@ -144,7 +147,9 @@ def test_a_put_that_drops_rewords_or_reorders_a_comment_is_refused(
     stated: tuple[str, ...],
 ) -> None:
     wire = spoke_with(comments=[UI_ENTRY, UI_B])
-    with pytest.raises(PutError, match=f"firewall rule 'block-x': {ONLY_ADDED}"):
+    with pytest.raises(
+        PutError, match=f"firewall rule 'block-x': {COMMENTS_ONLY_ADDED}"
+    ):
         _ = put(wire, block_x(*stated))
 
 
@@ -169,7 +174,9 @@ def set_vco_comments(fake: FakeVco, root: Path, entries: list[Json]) -> None:
 
 
 def owner_reads(fake: FakeVco) -> int:
-    return sum(fake.count(method) for method in (*TOKEN_READS, *OWNER_READS))
+    return sum(
+        fake.count(method) for method in (*REFUSED_SCOPE_READS, *ENTERPRISE_OWNER_READS)
+    )
 
 
 async def test_apply_appends_comments_with_the_run_time_and_token_owner(
@@ -200,7 +207,12 @@ async def test_the_owner_is_looked_up_once_per_client_and_only_to_add(
             spoke_rules(*comments), client, store, commit="t", version=lambda: "v"
         )
         assert report.ok, report
-    assert [fake.count(m) for m in (*TOKEN_READS, *OWNER_READS)] == [1, 1, 1, 1]
+    assert [fake.count(m) for m in (*REFUSED_SCOPE_READS, *ENTERPRISE_OWNER_READS)] == [
+        1,
+        1,
+        1,
+        1,
+    ]
     assert messages(spoke_entries(fake, root)) == ["a", "b"]
 
 
@@ -208,17 +220,30 @@ async def test_comments_left_out_keep_the_vcos_and_show_no_drift(
     tmp_path: Path,
 ) -> None:
     fake, root = await u1_applied(tmp_path)
+    assert (await run(fake, spoke_rules(), root)).ok
     set_vco_comments(fake, root, [UI_ENTRY])
     sent = len(writes(fake))
     report = await run(fake, spoke_rules(), root)
     assert report.ok, report
     assert report.plan is not None
-    assert all(
-        c.outcome is not FieldOutcome.DRIFT
-        for r in report.plan.resources
-        for c in r.changes
-    )
+    assert [c.path for r in report.plan.resources for c in r.changes] == []
     assert len(writes(fake)) == sent
+    assert spoke_entries(fake, root) == [UI_ENTRY]
+    assert owner_reads(fake) == 0
+
+
+async def test_a_rule_that_leaves_comments_out_is_changed_keeping_the_vcos(
+    tmp_path: Path,
+) -> None:
+    fake, root = await u1_applied(tmp_path)
+    assert (await run(fake, spoke_rules(), root)).ok
+    set_vco_comments(fake, root, [UI_ENTRY])
+    allowed = with_spoke_rules(firewall=(block_x(action="allow"),))
+    sent = len(writes(fake))
+    report = await run(fake, allowed, root)
+    assert report.ok, report
+    assert writes(fake)[sent:] == [UPDATE]
+    assert vco_rule(fake, root)["action"] == {"allow_or_deny": "allow"}
     assert spoke_entries(fake, root) == [UI_ENTRY]
     assert owner_reads(fake) == 0
 
@@ -232,7 +257,10 @@ async def test_stated_comments_the_vco_does_not_start_with_are_refused(
     for stated in (("b", "a"), ("a",), ("a", "x")):
         report = await run(fake, spoke_rules(*stated), root)
         assert report.refused is not None
-        assert f"Profile ut1-spoke {render_path(RULE)}: {ONLY_ADDED}" in report.refused
+        assert (
+            f"Profile ut1-spoke {render_path(RULE)}: {COMMENTS_ONLY_ADDED}"
+            in report.refused
+        )
     assert len(writes(fake)) == sent
 
 
@@ -272,11 +300,15 @@ async def test_rolling_back_a_comment_added_in_the_vco_is_refused(
 ) -> None:
     fake, root, _ = await drifted(tmp_path)
     sent = len(writes(fake))
-    report = await roll_back(
-        spoke_rules("a"), fake.client(), root, (Named(SPOKE, RULE),), commit="back"
-    )
-    assert report.refused is not None
-    assert ONLY_ADDED in report.refused
+    for selection in ((Named(SPOKE, RULE),), EVERYTHING):
+        with pytest.raises(SelectionRefused) as refused:
+            _ = await roll_back(
+                spoke_rules("a"), fake.client(), root, selection, commit="back"
+            )
+        rule = f"Profile ut1-spoke {render_path(RULE)}"
+        assert refused.value.problems == (
+            f"{rule}: {COMMENTS_ONLY_ADDED}; nothing to rollback",
+        )
     assert len(writes(fake)) == sent
 
 
@@ -312,3 +344,23 @@ async def test_a_failed_owner_lookup_fails_the_run_before_any_write(
     assert len(writes(fake)) == sent
     assert (await run(fake, spoke_rules("a"), root)).ok
     assert messages(spoke_entries(fake, root)) == ["a"]
+
+
+async def test_adopting_a_rule_that_leaves_comments_out_keeps_them_out(
+    tmp_path: Path,
+) -> None:
+    folder = copy_hub_and_spokes(tmp_path)
+    fake, root = await u1_applied(tmp_path)
+    assert (await run(fake, load(folder), root)).ok
+    set_vco_comments(fake, root, [UI_ENTRY])
+    vco_rule(fake, root)["action"] = {"allow_or_deny": "allow"}
+    result = await adopt(
+        load(folder), fake.client(), root, (Named(SPOKE, RULE),), directory=folder
+    )
+    assert isinstance(result, Adopted)
+    text = (folder / SPOKE_FILE).read_text()
+    assert "comments" not in text
+    assert "        action: allow\n" in text
+    report = await run(fake, load(folder), root)
+    assert report.ok, report
+    assert spoke_entries(fake, root) == [UI_ENTRY]

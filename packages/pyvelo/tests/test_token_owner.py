@@ -5,7 +5,7 @@ from typing import final
 
 import httpx2
 import pytest
-from api_tokens import TOKEN_UUID, jwt_with
+from api_tokens import TOKEN, TOKEN_UUID, jwt_with
 from pyvelo.client.exceptions import VcoError, VcoTokenOwnerError
 from pyvelo.client.schemas.api_token import (
     EnterpriseOwner,
@@ -25,8 +25,6 @@ from ._type_support import JsonObject, JsonValue, parse_json_object
 OTHER_UUID = "00000000-0000-0000-0000-00000000bbbb"
 SCOPES = ["network", "enterpriseProxy", "enterprise"]
 
-
-TOKEN = jwt_with({"tokenUuid": TOKEN_UUID})
 
 ENTERPRISE_ROW: JsonObject = {
     "tokenUuid": TOKEN_UUID,

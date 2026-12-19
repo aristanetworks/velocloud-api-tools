@@ -10,8 +10,11 @@ from pyvelo.testing import make_jsonrpc_response
 TOKEN_UUID: Final = "00000000-0000-0000-0000-00000000aaaa"
 AUTHOR: Final = "author@example.invalid"
 USER_ID: Final = 7
-TOKEN_READS: Final = ("network/getApiTokens", "enterpriseProxy/getApiTokens")
-OWNER_READS: Final = ("enterprise/getApiTokens", "enterpriseUser/getEnterpriseUser")
+REFUSED_SCOPE_READS: Final = ("network/getApiTokens", "enterpriseProxy/getApiTokens")
+ENTERPRISE_OWNER_READS: Final = (
+    "enterprise/getApiTokens",
+    "enterpriseUser/getEnterpriseUser",
+)
 
 
 def jwt_with(claims: Mapping[str, Json]) -> str:
@@ -43,7 +46,7 @@ def refused(message: str) -> httpx2.Response:
 
 
 def token_answer(method: str) -> httpx2.Response | None:
-    if method in TOKEN_READS:
+    if method in REFUSED_SCOPE_READS:
         return refused("not allowed for an enterprise token")
     if method in OWNER_ANSWERS:
         result = copy_json(OWNER_ANSWERS[method])

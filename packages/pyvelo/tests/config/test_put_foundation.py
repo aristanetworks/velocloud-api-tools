@@ -254,7 +254,7 @@ def test_an_identity_business_policy_put_adds_no_refs_key() -> None:
 
 def test_desired_names_edges_groups_and_applications() -> None:
     found = snapshot("20-spoke1-css-automation")
-    desired = Desired.of(found, "1797200000000")
+    desired = Desired.of(found, "1797200000000", comment_stamp=None)
     hub = found.edges["ut1-hub-1"].record
     assert desired.edge("ut1-hub-1").logical_id == hub["logicalId"]
     assert desired.edge("ut1-hub-1").id == hub["id"]
@@ -265,7 +265,9 @@ def test_desired_names_edges_groups_and_applications() -> None:
 
 
 def test_desired_refuses_an_unknown_name() -> None:
-    desired = Desired.of(snapshot("20-spoke1-css-automation"), "1797200000000")
+    desired = Desired.of(
+        snapshot("20-spoke1-css-automation"), "1797200000000", comment_stamp=None
+    )
     with pytest.raises(PutError, match="no edge named 'nope'"):
         desired.edge("nope")
 
@@ -276,7 +278,7 @@ def test_desired_refuses_an_ambiguous_application_name() -> None:
         found, applications={**found.applications, max(found.applications) + 1: "Box"}
     )
     with pytest.raises(PutError, match="'Box' names more than one application"):
-        Desired.of(found, "1797200000000").application("Box")
+        Desired.of(found, "1797200000000", comment_stamp=None).application("Box")
 
 
 def test_segment_entry_refuses_an_unknown_segment() -> None:

@@ -87,7 +87,7 @@ async def sent(stage: str, op: Operation) -> tuple[FakeVco, int | None]:
         fake.client(),
         op,
         found,
-        Desired.of(found, "v"),
+        Desired.of(found, "v", comment_stamp=None),
         ids={},
     )
     return fake, made
@@ -130,7 +130,7 @@ async def test_hub_role_calls_take_the_same_ids(op: Operation, method: str) -> N
             fake.client(),
             op,
             found,
-            Desired.of(found, "v"),
+            Desired.of(found, "v", comment_stamp=None),
             ids={},
         )
     called, params = fake.calls[-1]
@@ -183,7 +183,7 @@ async def test_assign_profile_records_its_request() -> None:
         fake.client(),
         AssignProfile(SPOKE_2, HUB),
         found,
-        Desired.of(found, "v"),
+        Desired.of(found, "v", comment_stamp=None),
         ids={},
     )
     method, params = fake.calls[-1]
@@ -243,7 +243,14 @@ async def update_stored(
     data: list[dict[str, Json]], op: Operation, *, also: tuple[GroupUpdate, ...] = ()
 ) -> Json:
     fake, found = await group_stored_as(data)
-    _ = await send(fake.client(), op, found, Desired.of(found, "v"), ids={}, also=also)
+    _ = await send(
+        fake.client(),
+        op,
+        found,
+        Desired.of(found, "v", comment_stamp=None),
+        ids={},
+        also=also,
+    )
     [(method, params)] = fake.calls
     assert method == UPDATE_GROUP
     return params["data"]
@@ -318,7 +325,7 @@ async def test_another_failure_deleting_a_group_is_not_mapped() -> None:
             fake.client(),
             DeleteAddressGroup(GROUP),
             found,
-            Desired.of(found, "v"),
+            Desired.of(found, "v", comment_stamp=None),
             ids={},
         )
 
@@ -332,7 +339,7 @@ async def test_an_unknown_hub_is_named() -> None:
             fake.client(),
             EnableHub(SPOKE, ghost, GLOBAL_SEGMENT),
             found,
-            Desired.of(found, "v"),
+            Desired.of(found, "v", comment_stamp=None),
             ids={},
         )
     assert fake.calls[-1][0] != ENABLE_HUB
@@ -350,7 +357,7 @@ async def test_a_profile_without_device_settings_is_named() -> None:
             fake.client(),
             EnableHub(SPOKE, HUB_1, GLOBAL_SEGMENT),
             found,
-            Desired.of(found, "v"),
+            Desired.of(found, "v", comment_stamp=None),
             ids={},
         )
 
@@ -376,7 +383,7 @@ async def test_a_segment_with_no_object_id_stops_the_call() -> None:
             fake.client(),
             EnableHub(SPOKE, HUB_1, GLOBAL_SEGMENT),
             found,
-            Desired.of(found, "v"),
+            Desired.of(found, "v", comment_stamp=None),
             ids={},
         )
 
@@ -392,7 +399,7 @@ async def test_an_address_group_row_that_is_not_an_object_stops_the_call(
             fake.client(),
             UpdateAddressGroupPrefixes(GROUP, PREFIXES),
             found,
-            Desired.of(found, "v"),
+            Desired.of(found, "v", comment_stamp=None),
             ids={},
         )
 
@@ -406,7 +413,7 @@ async def test_an_unknown_licence_is_named() -> None:
             fake.client(),
             op,
             found,
-            Desired.of(found, "v"),
+            Desired.of(found, "v", comment_stamp=None),
             ids={},
         )
 
@@ -452,7 +459,7 @@ async def test_a_profile_or_edge_rename_sends_its_id_and_new_name(
         fake.client(),
         op,
         found,
-        Desired.of(found, "v"),
+        Desired.of(found, "v", comment_stamp=None),
         ids=ids,
     )
     assert made is None
@@ -475,7 +482,7 @@ async def test_a_group_rename_sends_its_entries_as_read() -> None:
         fake.client(),
         RenameAddressGroup(new, GROUP.name),
         found,
-        Desired.of(found, "v"),
+        Desired.of(found, "v", comment_stamp=None),
         ids={new: number},
     )
     assert fake.calls == [
@@ -500,7 +507,7 @@ async def test_a_rename_with_no_object_read_under_the_recorded_id_is_not_sent(
             fake.client(),
             op,
             found,
-            Desired.of(found, "v"),
+            Desired.of(found, "v", comment_stamp=None),
             ids={op.resource: other},
         )
     with pytest.raises(OperationError, match="with the ID recorded"):
@@ -508,7 +515,7 @@ async def test_a_rename_with_no_object_read_under_the_recorded_id_is_not_sent(
             fake.client(),
             op,
             found,
-            Desired.of(found, "v"),
+            Desired.of(found, "v", comment_stamp=None),
             ids={},
         )
     assert fake.calls == []
@@ -520,7 +527,7 @@ async def test_a_sent_rename_reads_back_as_renamed(old: ResourceKey) -> None:
     found = await snapshot_of(fake, DOCS)
     ids = {new_key(old): ids_by_name(old.kind, found)[old.name]}
     op = RENAMES[old.kind](new_key(old), old.name)
-    ctx = Desired.of(found, "v")
+    ctx = Desired.of(found, "v", comment_stamp=None)
     _ = await send(
         fake.client(),
         op,
@@ -558,7 +565,9 @@ async def service_group_call(op: Operation) -> tuple[FakeVco, int]:
     found = await snapshot_of(fake, replace(DOCS, service_groups={WEB.name: WEB}))
     fake.calls.clear()
     ids = {WEB_KEY: made.id_}
-    _ = await send(fake.client(), op, found, Desired.of(found, "v"), ids=ids)
+    _ = await send(
+        fake.client(), op, found, Desired.of(found, "v", comment_stamp=None), ids=ids
+    )
     return fake, made.id_
 
 

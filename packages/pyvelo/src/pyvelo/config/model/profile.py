@@ -170,6 +170,11 @@ COMMENTS_ONLY_ADDED: Final = (
 )
 
 
+def only_adds(stored: tuple[str, ...], stated: tuple[str, ...]) -> bool:
+    """Whether *stated* starts with the *stored* comments, in order."""
+    return stated[: len(stored)] == stored
+
+
 class FirewallRule(UserModel):
     """A firewall rule."""
 

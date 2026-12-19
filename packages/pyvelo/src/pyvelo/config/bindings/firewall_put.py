@@ -23,7 +23,7 @@ from pyvelo.config.bindings.rules_put import (
     write_traffic,
 )
 from pyvelo.config.model.common import ANY_NUMBER
-from pyvelo.config.model.profile import COMMENTS_ONLY_ADDED, FirewallRule
+from pyvelo.config.model.profile import COMMENTS_ONLY_ADDED, FirewallRule, only_adds
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.core.json import Json
 from pyvelo.wire.fills import completed, newest_fill
@@ -37,7 +37,7 @@ def _comments(
         return
     entries = as_list(row.get(COMMENTS_KEY))
     held = comment_messages(entries)
-    if held is None or rule.comments[: len(held)] != held:
+    if held is None or not only_adds(held, rule.comments):
         raise PutError(f"{label}: {COMMENTS_ONLY_ADDED}")
     added = rule.comments[len(held) :]
     if not added:
