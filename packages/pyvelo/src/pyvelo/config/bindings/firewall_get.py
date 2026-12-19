@@ -25,10 +25,8 @@ from pyvelo.config.bindings.rules_get import (
     read_rules,
     read_traffic,
 )
-from pyvelo.config.flatten import render_value
 from pyvelo.config.model.profile import FirewallMatch, FirewallRule
 from pyvelo.config.snapshot import ProfileWire
-from pyvelo.core.base import is_int
 from pyvelo.core.json import ABSENT, Json, is_list
 
 TYPICAL_RULE: Final[dict[str, Json]] = {
@@ -40,16 +38,16 @@ TYPICAL_RULE_IF_PRESENT: Final[dict[str, Json]] = {
     "loggingEnabled": False,
     "securityServiceGroup": None,
 }
-TYPICAL_FIREWALL_MATCH: Final[dict[str, Json]] = {
+_TYPICAL_FIREWALL_MATCH: Final[dict[str, Json]] = {
     k: v for k, v in TYPICAL_MATCH.items() if k not in TRAFFIC_KEYS
 }
-TYPICAL_FIREWALL_MATCH_IF_PRESENT: Final[dict[str, Json]] = {
+_TYPICAL_FIREWALL_MATCH_IF_PRESENT: Final[dict[str, Json]] = {
     **TYPICAL_MATCH_IF_PRESENT,
     "smac": "any",
     "vlan_type": "end-to-end",
 }
 _IPV4_MATCH: Final[dict[str, Json]] = {
-    **{k: v for k, v in TYPICAL_FIREWALL_MATCH.items() if k not in V6_KEYS},
+    **{k: v for k, v in _TYPICAL_FIREWALL_MATCH.items() if k not in V6_KEYS},
     "ipVersion": "IPv4",
 }
 _FIREWALL_MATCH_KEYS: Final = frozenset({*TRAFFIC_KEYS, "appid"})
@@ -77,16 +75,13 @@ def _family_problem(
 
 def _match(label: str, match: dict[str, Json], names: Names) -> Read[FirewallMatch]:
     ipv4 = _is_ipv4_rule(match)
-    typical = _IPV4_MATCH if ipv4 else TYPICAL_FIREWALL_MATCH
+    typical = _IPV4_MATCH if ipv4 else _TYPICAL_FIREWALL_MATCH
     at = f"{label} match"
     if problem := unknown_key(
-        at, match, _FIREWALL_MATCH_KEYS, typical, TYPICAL_FIREWALL_MATCH_IF_PRESENT
-    ) or expect(at, match, typical, TYPICAL_FIREWALL_MATCH_IF_PRESENT):
+        at, match, _FIREWALL_MATCH_KEYS, typical, _TYPICAL_FIREWALL_MATCH_IF_PRESENT
+    ) or expect(at, match, typical, _TYPICAL_FIREWALL_MATCH_IF_PRESENT):
         return problem
-    app_id = match.get("appid", ABSENT)
-    if not is_int(app_id):
-        return Unrepresentable(f"{at}: appid is {render_value(app_id)}, not an ID")
-    application = application_name(label, app_id, names)
+    application = application_name(label, match.get("appid", ABSENT), names)
     if isinstance(application, Unrepresentable):
         return application
     traffic = read_traffic(label, match, names)

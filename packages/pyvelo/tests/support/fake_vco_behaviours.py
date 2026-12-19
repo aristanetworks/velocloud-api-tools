@@ -6,7 +6,7 @@ from typing import Any, Final, NamedTuple, Protocol, Self, cast
 
 from fill_helpers import completed_settings, rows_by_name
 from lab_stages import FIXTURES, entries, stage_json
-from pyvelo.config.bindings.helpers import as_object, rows_at
+from pyvelo.config.bindings.helpers import as_object, module_refs, rows_at
 from pyvelo.config.bindings.rules_get import SIDE_KEYS
 from pyvelo.config.bindings.rules_put import GROUP_REFS
 from pyvelo.core.json import Json, is_dict, is_list
@@ -270,9 +270,7 @@ def _on_rule_write(new: Row, old: Row | None) -> None:
         return
     used = group_ids_used(new.get("data"))
     for ref in (r for r in GROUP_REFS if r in refs):
-        held = refs[ref]
-        rows = cast("list[Row]", held if isinstance(held, list) else [held])
-        kept = [row for row in rows if row.get("logicalId") in used]
+        kept = [row for row in module_refs(new, ref) if row.get("logicalId") in used]
         if kept:
             refs[ref] = kept[0] if len(kept) == 1 else kept
         else:

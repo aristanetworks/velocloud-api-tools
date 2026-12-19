@@ -103,14 +103,13 @@ def _what(
     label: str, match: dict[str, Json], names: Names
 ) -> Read[tuple[str | None, str | None]]:
     app_id, class_id = match.get("appid"), match.get("classid")
-    if not is_int(app_id) or not is_int(class_id):
-        key, value = ("appid", app_id) if not is_int(app_id) else ("classid", class_id)
-        return Unrepresentable(
-            f"{label} match: {key} is {render_value(value)}, not an ID"
-        )
     application = application_name(label, app_id, names)
     if isinstance(application, Unrepresentable):
         return application
+    if not is_int(app_id) or not is_int(class_id):
+        return Unrepresentable(
+            f"{label} match: classid is {render_value(class_id)}, not an ID"
+        )
     own = names.application_categories.get(app_id)
     category = names.categories.get(class_id)
     if class_id not in (ANY_NUMBER, own) and category is None:

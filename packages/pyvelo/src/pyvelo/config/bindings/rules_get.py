@@ -7,11 +7,10 @@ from typing import Final, NamedTuple, TypedDict
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
 from pyvelo.config.bindings.helpers import built, ipv4_prefix, read_each
 from pyvelo.config.flatten import render_value
-from pyvelo.config.model.common import PortRange, Ports
-from pyvelo.config.model.profile import Endpoint, GroupRef
-from pyvelo.config.model.rule_match import PROTOCOL_NUMBERS, IpProtocol, Side
+from pyvelo.config.model.common import IpProtocol, PortRange, Ports, number_or_range
+from pyvelo.config.model.rule_match import PROTOCOL_NUMBERS, Endpoint, GroupRef, Side
 from pyvelo.core.base import is_int
-from pyvelo.core.json import Json, is_dict
+from pyvelo.core.json import Absent, Json, is_dict
 
 ANY_HOST: Final = "255.255.255.255"
 _ANY_MASKS: Final = ("any", ANY_HOST)
@@ -182,9 +181,13 @@ def _ports(label: str, match: Mapping[str, Json], side: Side) -> Read[Ports | No
         )
     if low == high == ANY_NUMBER:
         return None
-    if low == high:
-        return low
-    return built(f"{label} {side} ports", lambda: PortRange(low=low, high=high))
+    return number_or_range(
+        low,
+        high,
+        lambda low, high: built(
+            f"{label} {side} ports", lambda: PortRange(low=low, high=high)
+        ),
+    )
 
 
 def _protocol(label: str, match: Mapping[str, Json]) -> Read[IpProtocol | None]:
@@ -225,8 +228,14 @@ def read_traffic(label: str, match: Mapping[str, Json], names: Names) -> Read[Tr
     )
 
 
-def application_name(label: str, app_id: int, names: Names) -> Read[str | None]:
+def application_name(
+    label: str, app_id: Json | Absent, names: Names
+) -> Read[str | None]:
     """The application *app_id* names; None for -1, any application."""
+    if not is_int(app_id):
+        return Unrepresentable(
+            f"{label} match: appid is {render_value(app_id)}, not an ID"
+        )
     if app_id == ANY_NUMBER:
         return None
     application = names.applications.get(app_id)

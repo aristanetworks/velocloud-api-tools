@@ -5,6 +5,7 @@ from typing import Any, Final
 import pytest
 from lab_stages import edited, profile_at, readable, snapshot
 from put_context import desired_at
+from pydantic import ValidationError
 from pyvelo.config.bindings.business_policy_get import (
     BUSINESS_POLICY,
     DEFAULT_RULE_ACTIONS,
@@ -285,18 +286,17 @@ def test_removing_a_rule_drops_only_its_row() -> None:
 
 
 @pytest.mark.parametrize(
-    ("match", "unwritten"),
+    "stated",
     [
-        (PolicyMatch(application="Skype", protocol="udp"), "protocol"),
-        (
-            PolicyMatch(destination=GroupRef(service_group="web")),
-            "destination.service_group",
-        ),
+        {"source": IPv4Network("10.0.0.0/8")},
+        {"protocol": "udp"},
+        {"source_ports": 53},
+        {"destination_ports": 53},
+        {"destination": GroupRef(service_group="web")},
     ],
 )
-def test_a_match_field_the_put_cannot_write_is_refused(
-    match: PolicyMatch, unwritten: str
+def test_a_match_field_business_policy_cannot_write_is_refused_on_load(
+    stated: dict[str, Any],
 ) -> None:
-    unwritable = NEW_RULE.model_copy(update={"match": match})
-    with pytest.raises(PutError, match=f"'r1': {unwritten} cannot be written yet"):
-        put("30-default-rules-saved", (unwritable,))
+    with pytest.raises(ValidationError, match="not supported for business policy"):
+        PolicyMatch(application="Skype", **stated)

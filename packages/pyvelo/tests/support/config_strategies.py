@@ -8,7 +8,7 @@ from typing import Any, Final, get_args
 
 from hypothesis import strategies as st
 from pyvelo.config.model import AddressGroup, Edge, Profile, ServiceGroup, Target
-from pyvelo.config.model.common import GLOBAL_SEGMENT, PortRange, lan_ports
+from pyvelo.config.model.common import GLOBAL_SEGMENT, IpProtocol, PortRange, lan_ports
 from pyvelo.config.model.dhcp_option import DHCP_OPTION_ADAPTER, DhcpOption
 from pyvelo.config.model.edge import (
     Bgp,
@@ -42,7 +42,7 @@ from pyvelo.config.model.profile import (
     Trunk,
     Vpn,
 )
-from pyvelo.config.model.rule_match import Endpoint, IpProtocol
+from pyvelo.config.model.rule_match import Endpoint
 from pyvelo.config.model.service_group import IcmpMatch
 from pyvelo.config.model.vlan import (
     DhcpOff,
@@ -309,16 +309,6 @@ def service_groups(draw: st.DrawFn, name: str) -> ServiceGroup:
 
 
 @functools.cache
-def _destinations(
-    groups: tuple[str, ...],
-) -> st.SearchStrategy[IPv4Network | GroupRef | None]:
-    prefix: st.SearchStrategy[IPv4Network | GroupRef] = NETWORKS
-    if groups:
-        prefix |= st.sampled_from(groups).map(lambda n: GroupRef(address_group=n))
-    return st.none() | prefix
-
-
-@functools.cache
 def _endpoints(
     groups: tuple[str, ...], service_groups: tuple[str, ...]
 ) -> st.SearchStrategy[Endpoint | None]:
@@ -433,7 +423,7 @@ def business_policy(
     names = draw(_subsets(RULE_NAMES, max_size=3))
     maybe_application = _maybe(tuple(applications))
     maybe_category = _maybe(tuple(categories))
-    destinations = _destinations(tuple(groups))
+    destinations = _endpoints(tuple(groups), ())
     backhaul_hubs = _subsets(tuple(hubs), min_size=1)
     rules: list[BusinessPolicyRule] = []
     for name in names:

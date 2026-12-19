@@ -44,8 +44,9 @@ GLOBAL_SEGMENT: Final = "Global Segment"
 PROBLEMS: Final = "config_problems"
 
 type FieldProblem = tuple[FieldPath, str]
-type NumberedProtocol = Literal["tcp", "udp", "gre", "icmp", "icmpv6"]
-IP_PROTOCOL_NUMBERS: Final[Mapping[NumberedProtocol, int]] = {
+type IpProtocol = Literal["tcp", "udp", "gre", "icmp"]
+type _NumberedProtocol = IpProtocol | Literal["icmpv6"]
+IP_PROTOCOL_NUMBERS: Final[Mapping[_NumberedProtocol, int]] = {
     "tcp": 6,
     "udp": 17,
     "gre": 47,
@@ -245,6 +246,13 @@ type Ports = NumberOrRange[PortNumber, PortRange]
 def number_bounds(value: int | NumberRange) -> tuple[int, int]:
     """The lowest and highest value of *value*; a single number is both."""
     return (value, value) if isinstance(value, int) else (value.low, value.high)
+
+
+def number_or_range[R](
+    low: int, high: int, make_range: Callable[[int, int], R]
+) -> int | R:
+    """*low* when it equals *high*, else the range *make_range* builds."""
+    return low if low == high else make_range(low, high)
 
 
 def number_text(value: int | NumberRange) -> str:

@@ -1,6 +1,6 @@
 """Writes shared by the firewall and business policy rules."""
 
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from ipaddress import IPv4Network
 from typing import Final, NamedTuple
 
@@ -17,8 +17,13 @@ from pyvelo.config.bindings.rules_get import (
     read_endpoint,
 )
 from pyvelo.config.model.common import number_bounds
-from pyvelo.config.model.profile import Endpoint, GroupRef
-from pyvelo.config.model.rule_match import PROTOCOL_NUMBERS, RuleMatch, Side
+from pyvelo.config.model.rule_match import (
+    PROTOCOL_NUMBERS,
+    Endpoint,
+    GroupRef,
+    RuleMatch,
+    Side,
+)
 from pyvelo.core.json import Json, is_dict
 
 ADDRESS_GROUP_REF: Final = "objectGroup:addressGroup"
@@ -61,16 +66,6 @@ def rule_name(row: dict[str, Json]) -> str | None:
     return name if isinstance(name, str) else None
 
 
-def refuse_unwritten(label: str, match: RuleMatch, *, written: Collection[str]) -> None:
-    """Refuses *match* if it states a field other than *written*."""
-    stated = set(match.model_dump(exclude_defaults=True)) - set(written)
-    destination = match.destination
-    if isinstance(destination, GroupRef) and destination.service_group is not None:
-        stated.add("destination.service_group")
-    if stated:
-        raise PutError(f"{label}: {', '.join(sorted(stated))} cannot be written yet")
-
-
 def write_side(
     match: dict[str, Json],
     side: Side,
@@ -107,12 +102,12 @@ def write_side(
 
 
 def write_ip_version(
-    match: dict[str, Json], *, ipv4: bool, v6_keys: Iterable[str] = V6_KEYS
+    match: dict[str, Json], *, ipv4: bool, ipv4_dropped_keys: Iterable[str] = V6_KEYS
 ) -> None:
-    """Sets *match*'s IP version: IPv4 drops *v6_keys*; both matches any IPv6."""
+    """Sets *match*'s IP version; IPv4 drops *ipv4_dropped_keys*, else any IPv6."""
     if ipv4:
         match["ipVersion"] = "IPv4"
-        for key in v6_keys:
+        for key in ipv4_dropped_keys:
             match.pop(key, None)
     else:
         match |= {"ipVersion": "IPv4v6", **dict.fromkeys(sorted(V6_KEYS), "any")}
@@ -126,7 +121,10 @@ def write_traffic(
     *,
     null_unset_group: bool,
 ) -> None:
-    """Sets *match*'s sides, protocol and ports to *wanted*'s; a side read so stays."""
+    """Sets *match*'s sides, protocol and ports to *wanted*'s.
+
+    A side that already reads as wanted is left as stored.
+    """
     for side, end in wanted.sides.items():
         if read_endpoint(label, match, ctx.names, side) != end:
             write_side(match, side, end, ctx, null_unset_group=null_unset_group)

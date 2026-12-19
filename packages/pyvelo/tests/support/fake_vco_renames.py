@@ -3,8 +3,9 @@ from collections.abc import Callable, Mapping, MutableMapping
 from typing import Final
 
 from fake_vco_behaviours import RULE_MODULES, Fake, NotModelled
+from pyvelo.config.bindings.helpers import module_refs
 from pyvelo.config.bindings.rules_put import GROUP_REFS
-from pyvelo.core.json import Json, copy_json, is_dict, is_list
+from pyvelo.core.json import Json, copy_json, is_dict
 from pyvelo.testing import ModuleStore
 
 RENAME_PROFILE: Final = "configuration/updateConfiguration"
@@ -42,11 +43,9 @@ def _on_group_update(
     del result
     group = store.objects[_record_id(params)]
     for module in (m for m in store.rows.values() if m.get("name") in RULE_MODULES):
-        refs = module.get("refs")
         for ref in GROUP_REFS:
-            held = refs.get(ref) if is_dict(refs) else None
-            for row in held if is_list(held) else [held]:
-                if is_dict(row) and row.get("enterpriseObjectId") == group["id"]:
+            for row in module_refs(module, ref):
+                if row.get("enterpriseObjectId") == group["id"]:
                     row |= {"name": group["name"], "data": copy_json(group["data"])}
 
 

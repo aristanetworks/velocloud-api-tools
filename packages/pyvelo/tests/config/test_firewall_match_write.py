@@ -1,13 +1,13 @@
 import dataclasses
 from ipaddress import IPv4Network
-from typing import Any, Final
+from typing import Final
 
 import pytest
 from lab_stages import edited, profile_at, readable
 from put_context import desired_at
 from pyvelo.config.bindings.desired import Desired, PutError
 from pyvelo.config.bindings.firewall_get import FIREWALL
-from pyvelo.config.bindings.helpers import module_refs
+from pyvelo.config.bindings.helpers import as_object, module_refs, rows_at
 from pyvelo.config.bindings.puts import FIREWALL_PUT
 from pyvelo.config.bindings.rules_put import ADDRESS_GROUP_REF, SERVICE_GROUP_REF
 from pyvelo.config.model.common import GLOBAL_SEGMENT, PortRange
@@ -54,10 +54,10 @@ def written(*rules: FirewallRule, wire: ProfileWire | None = None) -> ProfileWir
     return FIREWALL_PUT.put(start, {GLOBAL_SEGMENT: (*rules, ALLOW_ANY)}, context())
 
 
-def rule_match(wire: ProfileWire, name: str = "r1") -> dict[str, Any]:
-    data: Any = wire.modules["firewall"]["data"]
-    rows = data["segments"][0]["outbound"]
-    return next(r for r in rows if r["name"] == name)["match"]
+def rule_match(wire: ProfileWire, name: str = "r1") -> dict[str, Json]:
+    segment = rows_at(wire.modules["firewall"], "data", "segments")[0]
+    row = next(r for r in rows_at(segment, "outbound") if r["name"] == name)
+    return as_object(row["match"])
 
 
 def deny(match: FirewallMatch, name: str = "r1") -> FirewallRule:
@@ -189,9 +189,9 @@ def test_a_rule_naming_what_the_vco_lacks_is_refused(
 
 
 def test_a_rule_using_an_unknown_service_group_id_is_refused() -> None:
-    def change(modules: Any) -> None:
-        stale = [{"name": "old", "match": {"dPortGroup": "00000000-dead"}}]
-        modules["firewall"]["data"]["inbound"] = stale
+    def change(modules: dict[str, dict[str, Json]]) -> None:
+        stale: Json = [{"name": "old", "match": {"dPortGroup": "00000000-dead"}}]
+        as_object(modules["firewall"]["data"])["inbound"] = stale
 
     stale = edited(profile_at(STAGE)[0], change)
     with pytest.raises(

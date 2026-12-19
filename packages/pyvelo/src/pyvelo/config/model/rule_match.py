@@ -12,6 +12,7 @@ from pydantic import Discriminator, Tag, model_validator
 from pyvelo.config.model.common import (
     IP_PROTOCOL_NUMBERS,
     FieldProblem,
+    IpProtocol,
     Name,
     Ports,
     UserModel,
@@ -20,7 +21,6 @@ from pyvelo.config.model.common import (
 )
 from pyvelo.config.ownership import Ref
 
-type IpProtocol = Literal["tcp", "udp", "gre", "icmp"]
 type Side = Literal["source", "destination"]
 type _PortsField = Literal["source_ports", "destination_ports"]
 type _Excluded = _PortsField | Literal["protocol"]
@@ -104,15 +104,12 @@ class RuleMatch(UserModel):
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
-        stated = {
-            name
-            for name, value in {
-                "source_ports": self.source_ports,
-                "destination_ports": self.destination_ports,
-                "protocol": self.protocol,
-            }.items()
-            if value is not None
+        values: Mapping[_Excluded, Ports | IpProtocol | None] = {
+            "source_ports": self.source_ports,
+            "destination_ports": self.destination_ports,
+            "protocol": self.protocol,
         }
+        stated = {name for name, value in values.items() if value is not None}
         problems: list[FieldProblem] = [
             (
                 (name,),
