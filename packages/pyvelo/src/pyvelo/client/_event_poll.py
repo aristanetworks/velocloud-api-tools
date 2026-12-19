@@ -6,7 +6,7 @@
 - seed: a cursor with no ``last_id`` takes the highest ID on the newest page of
   events received before ``repair_through``, or 0 when there is none.
 - live read: the events with an ID above ``last_id`` received before ``until``, the
-  poll's start less the settle time, read in windows of at most an hour of
+  poll's start less the settle time, read in windows of the cursor's ``window`` of
   received time.
 - repair read: the events with an ID up to ``last_id`` received since
   ``repair_through``, to find events the VCO showed some seconds after receiving
@@ -57,7 +57,11 @@ from pyvelo.client.schemas.event import (
     IdOperator,
     IdRule,
 )
-from pyvelo.client.stream_cursor import StreamCursor
+from pyvelo.client.stream_cursor import (
+    LONGEST_WINDOW,
+    SHORTEST_WINDOW,
+    StreamCursor,
+)
 from pyvelo.core import (
     DAY,
     SECOND,
@@ -73,7 +77,9 @@ _REPAIR_INTERVAL: Final = timedelta(minutes=1)
 _EVENT_LAG: Final = DAY
 _AHEAD: Final = DAY
 _POLL_TIME: Final = timedelta(minutes=2)
-_CATCH_UP_WINDOW: Final = timedelta(hours=1)
+_QUICK_STEP_TIME: Final = _POLL_TIME / 8
+_MIN_CADENCE: Final = timedelta(seconds=15)
+_AT_RISK_HEADROOM: Final = DAY
 _SEEN_LIMIT: Final = 10_000
 _SPLITTABLE: Final = frozenset(
     {PageFault.PAGE_FILL, PageFault.PAGES_ENDED, PageFault.ORDER, PageFault.REPEAT}
@@ -103,9 +109,27 @@ class EventBatch:
     cursor: StreamCursor
     """The cursor to poll with next; save it with what was done with the events."""
     gaps: tuple[UnresolvedRange, ...]
-    """Ranges of time the VCO recorded events in that could not be checked, and why."""
+    """Ranges of time the VCO recorded events in that could not be checked, and why.
+
+    Later polls retry each gap, except a ``REPAIR_LIMIT`` one: read it with
+    ``collect_events``."""
     poll_after: datetime
-    """The earliest time, UTC, a next poll can return anything new."""
+    """When to poll next, UTC: this poll's start while ``behind`` with no gaps, else
+    when a next poll can return anything new, at least 15 seconds after this one
+    started."""
+    behind: timedelta
+    """How much received time, up to this poll's start less the settle time, the
+    next cursor has not read yet; zero when caught up."""
+    headroom: timedelta | None
+    """How much longer the next cursor's repair point can stand still before polls
+    refuse the cursor; None when this poll did not estimate the VCO's event ages."""
+
+    @property
+    def at_risk(self) -> bool:
+        """Whether the cursor may be refused before it catches up, or within a day."""
+        if self.headroom is None:
+            return False
+        return self.headroom <= self.behind or self.headroom <= _AT_RISK_HEADROOM
 
 
 class _Received(NamedTuple):
@@ -257,6 +281,8 @@ class _Poller:
     through: datetime
     last_id: int
     repair_through: datetime
+    window: timedelta
+    finished_window: timedelta
     events: list[GetEnterpriseEventsItem] = field(
         default_factory=list[GetEnterpriseEventsItem]
     )
@@ -268,31 +294,36 @@ class _Poller:
         while self.through < self.until:
             if self.reader.out_of_time():
                 gap = UnresolvedRange(self.through, self.until, Unverified.TIME_LIMIT)
-                self._time_out(self.live_gaps, gap)
+                tried = min(self.window, self.until - self.through)
+                self._time_out(self.live_gaps, gap, tried=tried)
                 return
-            if not await self.window(min(self.until, self.through + _CATCH_UP_WINDOW)):
+            ceiling = min(self.until, self.through + self.window)
+            began = self.reader.clock()
+            if not await self.read_window(ceiling):
                 return
+            self.finished_window = self.window
+            if ceiling < self.until and self.reader.clock() - began < _QUICK_STEP_TIME:
+                self.window = min(self.window * 2, LONGEST_WINDOW)
 
-    async def window(self, ceiling: datetime) -> bool:
+    async def read_window(self, ceiling: datetime) -> bool:
         """Repairs when due, then reads the events received before *ceiling*.
 
         False when the poll should stop here.
         """
         repair_end = min(ceiling, self.until - _OVERLAP)
         due = repair_end - self.repair_through >= _REPAIR_INTERVAL
-        repaired = True
         if due:
             match await self.repair():
                 case None:
-                    pass
+                    self.repair_through = min(self.through, self.until - _OVERLAP)
                 case Unverified.TIME_LIMIT as reason:
                     gap = UnresolvedRange(self.repair_through, self.until, reason)
-                    self._time_out(self.repair_gaps, gap)
+                    self._time_out(self.repair_gaps, gap, tried=None)
                     return False
                 case reason:
                     gap = UnresolvedRange(self.repair_through, repair_end, reason)
                     self.repair_gaps.append(gap)
-                    repaired = False
+                    return False
         ask = _Ask(_Received("lesserThan", ceiling), _Ids("greaterThan", self.last_id))
         match await self.reader.scan(self.repair_through, ask):
             case list() as rows:
@@ -303,14 +334,14 @@ class _Poller:
                 self.through = ceiling
             case Unverified.TIME_LIMIT as reason:
                 gap = UnresolvedRange(self.through, self.until, reason)
-                self._time_out(self.live_gaps, gap)
+                self._time_out(self.live_gaps, gap, tried=ceiling - self.through)
                 return False
             case reason:
                 self.live_gaps.append(UnresolvedRange(self.through, self.until, reason))
                 return False
-        if due and repaired:
+        if due:
             self.repair_through = repair_end
-        return repaired
+        return True
 
     async def repair(self) -> GapReason | None:
         """Rereads the events up to ``last_id`` received since ``repair_through``."""
@@ -328,10 +359,23 @@ class _Poller:
             case reason:
                 return reason
 
-    def _time_out(self, gaps: list[UnresolvedRange], gap: UnresolvedRange) -> None:
-        """Keeps *gap* only when the poll moved the cursor nowhere."""
-        if self.through == self.from_through and self.repair_through == self.since:
-            gaps.append(gap)
+    def _time_out(
+        self,
+        gaps: list[UnresolvedRange],
+        gap: UnresolvedRange,
+        *,
+        tried: timedelta | None,
+    ) -> None:
+        """When the poll moved nowhere, keeps *gap* and halves the *tried* window.
+
+        Otherwise the window is the last one a step finished in.
+        """
+        if self.through != self.from_through or self.repair_through != self.since:
+            self.window = self.finished_window
+            return
+        gaps.append(gap)
+        if tried is not None:
+            self.window = max(tried // (2 * SECOND) * SECOND, SHORTEST_WINDOW)
 
     def add(self, rows: Iterable[GetEnterpriseEventsItem]) -> None:
         for row in rows:
@@ -383,15 +427,64 @@ def _poll_bracket(estimate: AgeEstimate) -> AgeBracket:
     return replace(estimate, lower=max(estimate.lower, NO_EVIDENCE_AGE))
 
 
+def _stale_margin(
+    repair_through: datetime, bracket: AgeBracket, deadline: datetime
+) -> timedelta:
+    """How long after *deadline* polls take *repair_through*; negative once refused."""
+    return repair_through - _EVENT_LAG - bracket.oldest_recent(deadline)
+
+
+def _headroom(
+    repair_through: datetime, bracket: AgeBracket, deadline: datetime
+) -> timedelta:
+    return max(_stale_margin(repair_through, bracket, deadline), timedelta(0))
+
+
 def _refuse_stale(
     cursor: StreamCursor, bracket: AgeBracket, deadline: datetime
 ) -> None:
-    if cursor.repair_through - _EVENT_LAG < bracket.oldest_recent(deadline):
+    if _stale_margin(cursor.repair_through, bracket, deadline) < timedelta(0):
         raise StreamCursorError(
             f"this stream cursor stopped at {cursor.repair_through.isoformat()}, too "
             f"long ago to poll on: read the events since then with collect_events and "
             f"start a new cursor where that read ends"
         )
+
+
+class _PollStart(NamedTuple):
+    """When a poll started, and ``until``: that less the settle time."""
+
+    started: datetime
+    until: datetime
+
+
+def _poll_after(
+    cursor: StreamCursor, gaps: Sequence[UnresolvedRange], start: _PollStart
+) -> datetime:
+    started, until = start
+    if gaps:
+        return max(_next_poll(cursor), started + _SETTLE)
+    if cursor.through < until:
+        return started
+    return max(_next_poll(cursor), started + _MIN_CADENCE)
+
+
+def _batch(
+    events: Iterable[GetEnterpriseEventsItem],
+    cursor: StreamCursor,
+    gaps: Sequence[UnresolvedRange],
+    *,
+    start: _PollStart,
+    headroom: timedelta | None,
+) -> EventBatch:
+    return EventBatch(
+        events=tuple(sorted(events, key=lambda row: (row.created, row.logical_id))),
+        cursor=cursor,
+        gaps=tuple(gaps),
+        poll_after=_poll_after(cursor, gaps, start),
+        behind=max(start.until - cursor.through, timedelta(0)),
+        headroom=headroom,
+    )
 
 
 def _limit_gap(
@@ -421,17 +514,19 @@ async def poll_from_cursor(
     scope = ReadScope.of(cursor.event_types, cursor.filters)
     started = floor_to(as_utc(clock()), SECOND)
     until = started - _SETTLE
+    start = _PollStart(started, until)
     if until <= cursor.through:
-        return EventBatch((), cursor, (), _next_poll(cursor))
+        return _batch((), cursor, (), start=start, headroom=None)
     try:
         estimate = await ages.estimate(
             run_estimate, now=started, reuse_no_evidence_for=_KEEP_NO_EVIDENCE
         )
     except READ_ERRORS as error:
         gap = UnresolvedRange(cursor.through, until, read_failure(error))
-        return EventBatch((), cursor, (gap,), started + _SETTLE)
+        return _batch((), cursor, (gap,), start=start, headroom=None)
     deadline = as_utc(clock()) + _POLL_TIME
-    _refuse_stale(cursor, _poll_bracket(estimate), deadline)
+    bracket = _poll_bracket(estimate)
+    _refuse_stale(cursor, bracket, deadline)
     reader = _Reader(
         read_page=read_page,
         scope=_Part(scope.types, scope.edge_ids),
@@ -445,7 +540,8 @@ async def poll_from_cursor(
         seeded = await reader.seed(cursor.repair_through)
         if not isinstance(seeded, int):
             gap = UnresolvedRange(cursor.through, until, seeded)
-            return EventBatch((), cursor, (gap,), started + _SETTLE)
+            headroom = _headroom(cursor.repair_through, bracket, deadline)
+            return _batch((), cursor, (gap,), start=start, headroom=headroom)
         last_id = seeded
     poller = _Poller(
         reader=reader,
@@ -457,6 +553,8 @@ async def poll_from_cursor(
         through=cursor.through,
         last_id=last_id,
         repair_through=cursor.repair_through,
+        window=cursor.window,
+        finished_window=cursor.window,
     )
     await poller.catch_up()
     seen, kept_from = _kept_seen(poller.seen, poller.repair_through)
@@ -471,13 +569,14 @@ async def poll_from_cursor(
             "last_id": poller.last_id,
             "repair_through": kept_from,
             "seen": seen,
+            "window": poller.window,
         }
     )
-    return EventBatch(
-        events=tuple(
-            sorted(poller.events, key=lambda row: (row.created, row.logical_id))
-        ),
-        cursor=next_cursor,
-        gaps=tuple(gaps),
-        poll_after=max(_next_poll(next_cursor), started + _SETTLE if gaps else started),
+    headroom = _headroom(next_cursor.repair_through, bracket, deadline)
+    return _batch(
+        poller.events,
+        next_cursor,
+        gaps,
+        start=start,
+        headroom=headroom,
     )
