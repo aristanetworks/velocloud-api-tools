@@ -224,14 +224,16 @@ class KeyedMaps[W]:
         return self.parts[0].source
 
     def read(self, wire: W, names: Names) -> FieldRead[Read[object]]:
-        """The field as its parts read *wire*: their dicts side by side."""
+        """The field as its parts read *wire*: their dicts side by side.
+
+        A part that cannot be read at all holds the whole field.
+        """
         value: dict[str, object] = {}
         held: dict[tuple[str, ...], str] = {}
         for part in self.parts:
             found = part.get(wire, names)
             if isinstance(found, Unrepresentable):
-                held[part.under] = found.reason
-                continue
+                return FieldRead(found, {})
             keys = by_key(found)
             value[part.under[0]] = keys.value
             held |= {(*part.under, key): why for key, why in keys.held.items()}

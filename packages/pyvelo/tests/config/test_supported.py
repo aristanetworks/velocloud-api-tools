@@ -375,3 +375,14 @@ def test_moving_an_edge_whose_vco_has_a_local_vlan_the_file_drops_is_refused() -
     moved = desired.model_copy(update={"profile": "ut1-hub"})
     [problem] = messages(list(unsupported_changes(moved, observed, held=())))
     assert "turning off the overrides of cams" in problem
+
+
+@pytest.mark.parametrize("field", ["overrides", "local_vlans"])
+def test_moving_an_edge_whose_vco_overrides_cannot_be_read_at_all_is_refused(
+    field: str,
+) -> None:
+    observed = edge_at("17-spoke-edges", "ut1-spoke-2")
+    moved = observed.model_copy(update={"profile": "ut1-hub"})
+    assert messages(list(unsupported_changes(moved, observed, held={(field,)}))) == [
+        f"moving to profile ut1-hub while {field} cannot be read is not supported yet"
+    ]

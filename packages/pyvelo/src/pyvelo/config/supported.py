@@ -17,6 +17,7 @@ from pyvelo.config.problems import Problem
 
 SUPPORTED_VLAN_PREFIXES: Final = range(16, 31)
 PORT_KINDS_CHANGEABLE: Final = frozenset({"edge6X0"})
+_UNIT_FIELDS: Final[tuple[FieldPath, ...]] = (("overrides",), ("local_vlans",))
 
 
 def unsupported(documents: Documents) -> Iterator[Problem]:
@@ -162,6 +163,13 @@ def _edge_changes(
         )
     overridden = _taken_over(observed) | observed.local_vlans.keys()
     stated = _taken_over(desired) | desired.local_vlans.keys()
+    if unread := [render_path(p) for p in _UNIT_FIELDS if p in held]:
+        yield Problem(
+            None,
+            "profile",
+            f"moving to profile {desired.profile} while {' and '.join(unread)}"
+            " cannot be read is not supported yet",
+        )
     if dropped := sorted((overridden | _held_units(held)) - stated):
         yield Problem(
             None,

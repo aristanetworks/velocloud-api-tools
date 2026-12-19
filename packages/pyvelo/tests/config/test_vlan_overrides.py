@@ -9,8 +9,8 @@ from typing import Any, Final
 import pytest
 from lab_stages import edge_at, edited, readable, readable_keys
 from put_context import desired_at
-from pyvelo.config.bindings.base import Names, Unrepresentable
-from pyvelo.config.bindings.edge_overrides_get import VLAN_OVERRIDES
+from pyvelo.config.bindings.base import FieldRead, Names, Unrepresentable
+from pyvelo.config.bindings.edge_overrides_get import EDGE_OVERRIDES, VLAN_OVERRIDES
 from pyvelo.config.bindings.edge_vlan_overrides_get import LOCAL_VLANS
 from pyvelo.config.bindings.edge_vlans_get import EDGE_VLANS
 from pyvelo.config.bindings.puts import (
@@ -165,3 +165,9 @@ def test_an_override_unlike_its_take_over_holds_only_that_vlan() -> None:
     assert readable_keys(LOCAL_VLANS.get(edited(wire, renamed), names)) == {
         "cams": CAMS
     }
+
+
+def test_vlan_overrides_that_cannot_be_read_at_all_hold_every_override() -> None:
+    wire, names = wire_of(TAKE_OVER)
+    found = EDGE_OVERRIDES.read(dataclasses.replace(wire, profile=None), names)
+    assert found == FieldRead(Unrepresentable("the edge has no profile"), {})
