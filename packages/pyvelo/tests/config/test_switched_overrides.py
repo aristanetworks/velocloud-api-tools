@@ -33,7 +33,12 @@ from pyvelo.config.model.edge_vlans import LocalVlan
 from pyvelo.config.model.profile import Access, Disabled, Trunk
 from pyvelo.config.read import read_edge
 from pyvelo.config.snapshot import EdgeWire
-from schedule_edits import SPOKE_FILE
+from schedule_edits import (
+    SPOKE_EDGE_FILES,
+    SPOKE_FILE,
+    remove_guest_addresses,
+    remove_guest_vlan,
+)
 from schedule_helpers import SPOKE_2, copy_hub_and_spokes, edit, load
 from vlan_override_helpers import SPOKE_2_FILE, stated
 
@@ -305,4 +310,46 @@ async def test_switching_a_disabled_routed_port_is_refused_before_any_call(
         "refused: edges/ut1-spoke-2.yaml:overrides.interfaces.GE3: port GE3: the"
         " profile's port is routed; overriding it as access is not supported yet"
     )
+    assert len(writes(fake)) == sent
+
+
+GE2_GUEST: Final = (
+    "overrides:\n  interfaces:\n    GE2: {mode: trunk, vlans: [corp, guest]}\n"
+)
+GUEST_OVERRIDE: Final = "  vlans:\n    guest: {address: 10.2.20.1/24}\n"
+PORT_REFUSAL: Final = (
+    "profiles/ut1-spoke.yaml:vlans.guest: removing VLAN guest (VLAN ID 20) is"
+    " refused while port GE2 of edge ut1-spoke-2 carries it in the VCO, which"
+    " refuses the change; take it off GE2 on the edge first"
+)
+OVERRIDE_REFUSAL: Final = (
+    "profiles/ut1-spoke.yaml:vlans.guest: removing VLAN guest (VLAN ID 20) is"
+    " refused while edge ut1-spoke-2 takes it over in the VCO, which would keep it"
+    " as a local VLAN of the edge; give it back on the edge first"
+)
+
+
+@pytest.mark.parametrize(
+    ("vlan_override", "refused"),
+    [("", [PORT_REFUSAL]), (GUEST_OVERRIDE, [OVERRIDE_REFUSAL, PORT_REFUSAL])],
+)
+async def test_removing_a_vlan_an_edge_port_carries_is_refused_before_any_call(
+    tmp_path: Path, vlan_override: str, refused: list[str]
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    folder = copy_hub_and_spokes(tmp_path)
+    guest = "  guest: {address: 10.2.20.1/24}\n"
+    if vlan_override:
+        edit(folder, SPOKE_2_FILE, guest, "")
+    docs = stated(folder, remove=GE2_INHERITED, add=GE2_GUEST + vlan_override)
+    assert (await run(fake, docs, state)).ok
+    edit(folder, SPOKE_2_FILE, "[corp, guest]", "[corp]")
+    if vlan_override:
+        edit(folder, SPOKE_2_FILE, vlan_override, "")
+    remove_guest_vlan(folder)
+    files = SPOKE_EDGE_FILES[:1] if vlan_override else SPOKE_EDGE_FILES
+    remove_guest_addresses(folder, *files)
+    sent = len(writes(fake))
+    report = await run(fake, load(folder), state)
+    assert report.refused == "\n".join(f"refused: {line}" for line in refused)
     assert len(writes(fake)) == sent
