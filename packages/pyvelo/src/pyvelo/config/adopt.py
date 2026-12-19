@@ -19,7 +19,7 @@ from pyvelo.config.adopt_edits import (
     with_references_renamed,
 )
 from pyvelo.config.compare import OUTSIDE, ResourceComparison
-from pyvelo.config.flatten import FieldPath
+from pyvelo.config.flatten import FieldPath, starts_with
 from pyvelo.config.load import Documents, folder_of
 from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.config.model.common import NAME, RENAMED_FROM
@@ -29,6 +29,7 @@ from pyvelo.config.renames import Moved, renamed_value
 from pyvelo.config.rule_comments import unmanaged_dropped
 from pyvelo.config.run_report import RunReport
 from pyvelo.config.selection import Chosen, Selection
+from pyvelo.config.units import moved_units
 from pyvelo.config.yaml_write import (
     Replacement,
     WriteRefused,
@@ -36,7 +37,7 @@ from pyvelo.config.yaml_write import (
     read_written,
     replace_files,
 )
-from pyvelo.core.json import Json, Value
+from pyvelo.core.json import ABSENT, Json, Value, dig, is_dict
 
 _UNLIKE: Final = "the edits would not give the files the VCO's values here"
 _TAKEN: Final = "a file with the VCO's name exists; move it away to adopt the rename"
@@ -142,20 +143,35 @@ def _field_edits(
     paths: frozenset[FieldPath],
     file: Path,
 ) -> dict[FieldPath, Value]:
-    """The edits that give *file* the VCO's values at *paths*."""
+    """The edits that give *file* the VCO's values at *paths*.
+
+    A unit the VCO moved leaves the side it left whole, not leaf by leaf, with
+    any map that then holds nothing.
+    """
+    outside = [c for c in comparison.changes if c.outcome in OUTSIDE]
     observed = unmanaged_dropped(
-        comparison.key,
-        stated,
-        {
-            c.path: c.observed
-            for c in comparison.changes
-            if c.outcome in OUTSIDE and c.path in paths
-        },
+        comparison.key, stated, {c.path: c.observed for c in outside if c.path in paths}
     )
+    for unit, taken_over in moved_units(comparison.key.kind, outside).items():
+        lost = unit.inherited if taken_over else unit.overridden
+        if any(unit.covers(p) for p in observed):
+            observed = {p: v for p, v in observed.items() if not starts_with(p, lost)}
+            observed[_emptied(stated, lost)] = ABSENT
     edits = adopted_edits(model, stated, observed)
     if wrong := unlike(model, stated, edits, observed):
         raise WriteRefused(file, wrong, _UNLIKE)
     return edits
+
+
+def _emptied(stated: dict[str, Json], path: FieldPath) -> FieldPath:
+    """*path*, or its outermost ancestor in *stated* that holds nothing else."""
+    found = path
+    for size in range(len(path) - 1, 0, -1):
+        node = dig(stated, *path[:size])
+        if not (is_dict(node) and node.keys() == {path[size]}):
+            break
+        found = path[:size]
+    return found
 
 
 def _destination(

@@ -2,6 +2,7 @@
 
 drift = a field the VCO changed since the last apply that the files did not change;
 conflict = a field the VCO and the files both changed, each differently.
+A unit the VCO took over or gave back is one line, not a line per field.
 """
 
 from collections.abc import Iterator, Mapping, Sequence
@@ -9,18 +10,21 @@ from pathlib import PurePosixPath
 from typing import Final, NamedTuple
 
 from pyvelo.config.compare import OUTSIDE, RENAMED_OUTSIDE, FieldChange, FieldOutcome
-from pyvelo.config.flatten import render_path, render_value
+from pyvelo.config.flatten import FieldPath, render_path, render_value
 from pyvelo.config.guard import Guarded
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.model.common import NAME
 from pyvelo.config.plan import Plan
 from pyvelo.config.steps import binding_field, source_of
+from pyvelo.config.units import Unit, moved_units
 from pyvelo.core.json import Value
 
 _GUARDED: Final = (
     "changed outside the run since its last verified step: {}; not overwritten"
 )
 _WAITS: Final = "waits on {}, which changed outside the run"
+_INHERITED: Final = "inherited from the profile"
+_OVERRIDDEN: Final = "overridden"
 
 
 def _shown(value: Value) -> str:
@@ -54,11 +58,20 @@ def drifted(plan: Plan | None) -> tuple[_Drifted, ...]:
     )
 
 
+def _where(key: ResourceKey, files: Mapping[ResourceKey, PurePosixPath]) -> str:
+    file = files.get(key)
+    return key.label if file is None else str(file)
+
+
+def _module(key: ResourceKey, path: FieldPath) -> str:
+    source = source_of(key.kind, binding_field(path))
+    return "" if source is None else f" ({source})"
+
+
 def _drift_line(drift: _Drifted, files: Mapping[ResourceKey, PurePosixPath]) -> str:
     """*drift* as its owning file (or resource), field, module and three values."""
     key, change = drift
-    file = files.get(key)
-    where = key.label if file is None else str(file)
+    where = _where(key, files)
     previous, desired, observed = (
         _shown(v) for v in (change.previous, change.desired, change.observed)
     )
@@ -68,9 +81,36 @@ def _drift_line(drift: _Drifted, files: Mapping[ResourceKey, PurePosixPath]) -> 
         values = f"last applied and files {previous}, VCO {observed}"
     else:
         values = f"last applied {previous}, files {desired}, VCO {observed}"
-    source = source_of(key.kind, binding_field(change.path))
-    module = "" if source is None else f" ({source})"
-    return f"{where} {render_path(change.path)}{module}: {values}"
+    return f"{where} {render_path(change.path)}{_module(key, change.path)}: {values}"
+
+
+def _unit_line(
+    key: ResourceKey,
+    unit: Unit,
+    files: Mapping[ResourceKey, PurePosixPath],
+    *,
+    taken_over: bool,
+) -> str:
+    """The one line of *unit*, which the VCO took over or gave back."""
+    stated, vco = (_INHERITED, _OVERRIDDEN) if taken_over else (_OVERRIDDEN, _INHERITED)
+    at = f"{render_path(unit.inherited)}{_module(key, unit.inherited)}"
+    return f"{_where(key, files)} {at}: last applied and files {stated}, VCO {vco}"
+
+
+def _resource_lines(
+    found: Sequence[_Drifted], files: Mapping[ResourceKey, PurePosixPath]
+) -> Iterator[str]:
+    """The lines of one resource's drifted fields, a moved unit's in one line."""
+    key = found[0].key
+    moved = moved_units(key.kind, (d.change for d in found))
+    shown: set[Unit] = set()
+    for drift in found:
+        unit = next((u for u in moved if u.covers(drift.change.path)), None)
+        if unit is None:
+            yield _drift_line(drift, files)
+        elif unit not in shown:
+            shown.add(unit)
+            yield _unit_line(key, unit, files, taken_over=moved[unit])
 
 
 def drift_lines(
@@ -80,4 +120,8 @@ def drift_lines(
 ) -> Iterator[str]:
     """A line per guarded resource, then one per drifted or conflicting field."""
     yield from (f"{g.key.label}: {guard_reason(g)}" for g in guarded)
-    yield from (_drift_line(d, files) for d in drifted(plan))
+    by_resource: dict[ResourceKey, list[_Drifted]] = {}
+    for drift in drifted(plan):
+        by_resource.setdefault(drift.key, []).append(drift)
+    for found in by_resource.values():
+        yield from _resource_lines(found, files)

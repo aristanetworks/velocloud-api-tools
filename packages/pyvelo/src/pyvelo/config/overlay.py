@@ -1,6 +1,6 @@
 """The user value a module write sends, rebuilt per binding field from leaves."""
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import replace
 from typing import Final, TypeAliasType, get_args
 
@@ -25,7 +25,7 @@ from pyvelo.config.owned import kept
 from pyvelo.config.ownership import Granular, KeyedMap, Kind, Ordered, Set
 from pyvelo.config.read import field_adapter
 from pyvelo.config.state import with_changes
-from pyvelo.config.steps import Write
+from pyvelo.config.steps import Write, is_held_key
 from pyvelo.core.json import ABSENT, Absent, Json, Value, is_list
 
 _RENAMED: Final = RENAMED_FROM[0]
@@ -75,15 +75,26 @@ def resource_of(kind: Kind, leaves: Mapping[FieldPath, Json]) -> Resource:
 
 
 def written(
-    observed: Resource, desired: Resource, write: Write, *, new: bool
+    observed: Resource,
+    desired: Resource,
+    write: Write,
+    *,
+    new: bool,
+    held: Collection[FieldPath],
 ) -> Resource:
-    """*observed* with *write*'s binding fields as the write sends them."""
+    """*observed* with *write*'s binding fields as the write sends them.
+
+    Under each key *held* names, which the reading lacks, the files' value stands
+    in; the put leaves a held key as the VCO has it.
+    """
     fields = set(_locations(desired, write.source))
     leaves: dict[FieldPath, Json] = {}
     if not new:
         fields |= set(_locations(observed, write.source))
         read = flatten(observed)
-        base = replace(read, leaves={**read.leaves, **write.resent})
+        keys = [p for p in held if is_held_key(p)]
+        stand_in = under(flatten(desired).leaves, keys)
+        base = replace(read, leaves={**read.leaves, **stand_in, **write.resent})
         leaves = dict(with_changes(base, write.changes).leaves)
     model = type(observed)
     parts: dict[str, object] = dict(observed)

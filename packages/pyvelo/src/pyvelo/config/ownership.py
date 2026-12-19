@@ -9,6 +9,8 @@ Ref(kind): a reference by name to another resource.
 KeysOf: the keys must exist in another resource's map; cascade removes them with it.
 CreateOnly: fixed after creation.
 OwnedWhenStated: owned while the files state it; absent, the VCO's value is kept.
+TakesOver(inherited): each key is a unit stated whole either here, taken over, or in
+    the map at *inherited*, inherited; a move between the two is one change.
 """
 
 from collections.abc import Iterable
@@ -82,6 +84,13 @@ class KeysOf:
     via: str
     path: tuple[str, ...]
     cascade: bool = False
+
+
+@dataclass(frozen=True)
+class TakesOver:
+    """Each key is a unit taken over from the map at *inherited* in the resource."""
+
+    inherited: tuple[str, ...]
 
 
 type Shape = Granular | Atomic | KeyedMap | Set | Ordered | CreateOnly

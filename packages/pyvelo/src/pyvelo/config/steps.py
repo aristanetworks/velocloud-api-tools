@@ -145,11 +145,16 @@ def holding(
         (
             p
             for p in held
-            if p == (field := binding_field(p))
-            and source_of(kind, field) in {None, source}
+            if not is_held_key(p)
+            and source_of(kind, binding_field(p)) in {None, source}
         ),
         None,
     )
+
+
+def is_held_key(path: FieldPath) -> bool:
+    """Whether the held *path* is one key of a keyed field, below its binding field."""
+    return path != binding_field(path)
 
 
 def creation_steps(key: ResourceKey) -> list[Step]:

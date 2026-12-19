@@ -23,7 +23,7 @@ from pyvelo.config.plan import Plan, resource_order
 from pyvelo.config.renames import Renames
 from pyvelo.config.schedule import Schedule
 from pyvelo.config.schedule_io import render_schedule
-from pyvelo.config.steps import Call, Step, binding_field
+from pyvelo.config.steps import Call, Step, binding_field, is_held_key
 
 
 class Stuck(NamedTuple):
@@ -43,7 +43,10 @@ def _step_fields(step: Step) -> frozenset[FieldPath]:
 def stuck_of(
     scheduled: Schedule, by_key: Mapping[ResourceKey, Life]
 ) -> tuple[Stuck, ...]:
-    """The resources on record that a held field the files change leaves stuck."""
+    """The resources on record that a held field the files change leaves stuck.
+
+    A held key is stuck whatever its field's steps write: its put leaves the key.
+    """
     stepped: dict[ResourceKey, set[FieldPath]] = {}
     for step in scheduled.steps:
         stepped.setdefault(step.resource, set()).update(_step_fields(step))
@@ -51,7 +54,12 @@ def stuck_of(
     for hold in scheduled.held:
         if not same_value(hold.change.previous, hold.change.desired):
             fields = held.setdefault(hold.resource, {})
-            fields.setdefault(binding_field(hold.change.path), set()).add(hold.field)
+            field = (
+                hold.field
+                if is_held_key(hold.field)
+                else binding_field(hold.change.path)
+            )
+            fields.setdefault(field, set()).add(hold.field)
     found: list[Stuck] = []
     for key in sorted(by_key, key=resource_order):
         fields, written = held.get(key, {}), stepped.get(key, set())

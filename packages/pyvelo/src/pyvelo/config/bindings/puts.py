@@ -95,7 +95,10 @@ class SegmentPut[W, T]:
 
 @dataclass(frozen=True)
 class KeyedPut[W, V, T]:
-    """Writes a dict field back one key at a time, leaving the keys the read holds."""
+    """Writes a dict field back one key at a time, leaving the keys the read holds.
+
+    A held key the context releases is written as any other.
+    """
 
     binding: KeyedBinding[W, T]
     keys: Callable[[V], Mapping[str, T]]
@@ -110,8 +113,11 @@ class KeyedPut[W, V, T]:
             raise PutError(f"{self.binding.field}: the read holds it: {read.reason}")
         found = by_key(read)
         wanted = self.keys(value)
+        at = (self.binding.field, *self.binding.under)
+        released = {p[-1] for p in ctx.released if p[:-1] == at}
+        left = found.held.keys() - released
         written = wire
-        for key in sorted((wanted.keys() | found.value.keys()) - found.held.keys()):
+        for key in sorted((wanted.keys() | found.value.keys() | released) - left):
             written = self.put_key(written, key, wanted.get(key, ABSENT), ctx)
         return written
 

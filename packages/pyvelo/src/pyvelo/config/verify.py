@@ -11,6 +11,7 @@ from pyvelo.config.operations import Operation, is_rename
 from pyvelo.config.overlay import binding_fields
 from pyvelo.config.read import Observation, Seen, observed_flat
 from pyvelo.config.snapshot import Module, Snapshot
+from pyvelo.config.steps import is_held_key
 from pyvelo.core.json import ABSENT, Json
 
 
@@ -30,12 +31,17 @@ def _differing(
 def write_problems(
     observation: Observation, value: Resource, source: Module
 ) -> tuple[str, ...]:
-    """The paths under *source*'s binding fields where the reading is not *value*."""
+    """The paths under *source*'s binding fields where the reading is not *value*.
+
+    A key the reading holds is left out: the write left it as the VCO has it.
+    """
     fields = {
         *binding_fields(value, source),
         *binding_fields(observation.value, source),
     }
-    return _differing(observed_flat(observation).leaves, flatten(value).leaves, fields)
+    keys = [p for p in observation.held if is_held_key(p)]
+    sent = {p: v for p, v in flatten(value).leaves.items() if not within(p, keys)}
+    return _differing(observed_flat(observation).leaves, sent, fields)
 
 
 def _written(

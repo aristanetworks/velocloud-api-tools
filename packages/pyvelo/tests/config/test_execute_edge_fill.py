@@ -121,7 +121,7 @@ class _Port(BaseModel):
     speed: int
 
 
-def _refused(*_: object, new: bool) -> None:
+def _refused(*_: object, new: bool, **_options: object) -> None:
     _Port.model_validate({"speed": "fast", "new": new})
 
 

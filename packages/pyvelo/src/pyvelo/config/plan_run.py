@@ -14,7 +14,7 @@ from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.config.bindings.desired import CommentStamp
 from pyvelo.config.completion import CompletionError
 from pyvelo.config.execute_context import Context, PendingRename
-from pyvelo.config.flatten import FieldPath, Flat
+from pyvelo.config.flatten import FieldPath, Flat, within
 from pyvelo.config.guard import Guarded
 from pyvelo.config.identity import ids_by_name, locate_all
 from pyvelo.config.life import Life
@@ -128,17 +128,22 @@ def _rebuilt(seen: Seen, chosen: Chosen) -> dict[ResourceKey, Building]:
 
 
 def _rolled_back(
-    previous: Mapping[ResourceKey, Flat],
-    seen: Seen,
-    fields: Mapping[ResourceKey, frozenset[FieldPath]],
+    previous: Mapping[ResourceKey, Flat], seen: Seen, chosen: Chosen
 ) -> dict[ResourceKey, Flat]:
-    """*previous* with the VCO's value at each of *fields*: those fields then APPLY."""
+    """*previous* with the VCO's value at each chosen field: those fields then APPLY.
+
+    A released unit, unread, is dropped: the files' state of it then APPLY.
+    """
     taken = dict(previous)
-    for key, paths in fields.items():
+    for key, paths in chosen.fields.items():
         if (stored := previous.get(key)) is None:
             continue
         found = observed_flat(seen[key]).leaves if key in seen else {}
         taken[key] = taken_at(stored, found, paths)
+    for key, units in chosen.released.items():
+        if (stored := taken.get(key)) is not None:
+            kept = {p: v for p, v in stored.leaves.items() if not within(p, units)}
+            taken[key] = replace(stored, leaves=kept)
     return taken
 
 
@@ -155,6 +160,19 @@ async def _comment_stamp(
             f"the author of the comments the run adds is not found: {error}"
         ) from error
     return CommentStamp.at(datetime.now(UTC), owner.username)
+
+
+def _unheld(seen: Seen, released: Mapping[ResourceKey, frozenset[FieldPath]]) -> Seen:
+    """*seen* without the holds on each released unit."""
+    return {
+        key: replace(
+            found,
+            held={p: r for p, r in found.held.items() if p not in released[key]},
+        )
+        if key in released
+        else found
+        for key, found in seen.items()
+    }
 
 
 async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
@@ -213,8 +231,9 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
         store.write_building(key, reading)
     guarded = found.guarded
     desired, seen = narrowed(documents, seen, guarded, state.ids)
+    seen = _unheld(seen, rolled_back.released)
     previous = with_previous_comments(
-        _rolled_back(state.previous, seen, rolled_back.fields),
+        _rolled_back(state.previous, seen, rolled_back),
         desired,
         observed_flats(seen),
     )
@@ -295,16 +314,18 @@ async def selected(  # noqa: PLR0913 (the run's inputs, what is named and by whi
     """*selection* resolved against a plan that writes no state under *root*.
 
     A selection the plan refuses raises `SelectionRefused`; a run refused before
-    planning is returned.
+    planning is returned. A run refused after planning releases no held unit.
     """
     planned = await plan_unwritten(documents, client, root, version=version)
     if planned.plan is None:
         return planned
+    held = planned.context.holds if isinstance(planned, Planned) else {}
     picked = chosen(
         selection,
         verb=verb,
         plan=planned.plan,
         guarded=planned.guarded,
         documents=documents,
+        held=held,
     )
     return Selected(planned.plan, picked)
