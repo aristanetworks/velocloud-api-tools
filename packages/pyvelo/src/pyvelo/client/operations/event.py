@@ -5,9 +5,10 @@ The events of an enterprise, a partner or the operator.
 
 from __future__ import annotations
 
+import asyncio
 from asyncio import sleep
 from functools import partial
-from typing import TYPE_CHECKING, Final, Protocol
+from typing import TYPE_CHECKING, Final, Protocol, overload
 
 from pyvelo.client._client_protocol import VcoClientBaseProtocol
 from pyvelo.client._event_age import AgeBracket, AgeEstimate, estimate_age_bracket
@@ -55,7 +56,7 @@ from pyvelo.core import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Awaitable, Callable
+    from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
     from datetime import datetime
 
     from pydantic import MISSING
@@ -63,6 +64,26 @@ if TYPE_CHECKING:
     from pyvelo.client._event_age import EventAgeCache
     from pyvelo.client.paged import Paged
     from pyvelo.core.filters import Filter, Sort
+
+
+async def _poll_with_stop(
+    work: Coroutine[None, None, EventBatch], stop: asyncio.Event
+) -> EventBatch | None:
+    """Interrupt the entire read, including probes, retries and history tasks."""
+    poll = asyncio.create_task(work)
+    signal = asyncio.create_task(stop.wait())
+    try:
+        done, _ = await asyncio.wait(
+            (poll, signal), return_when=asyncio.FIRST_COMPLETED
+        )
+    finally:
+        # Drain both tasks even when the caller cancels this coroutine.
+        _ = signal.cancel()
+        _ = poll.cancel()
+        await asyncio.gather(signal, poll, return_exceptions=True)
+    if signal in done or stop.is_set():
+        return None
+    return poll.result()
 
 
 class EventMixin(Protocol):
@@ -142,7 +163,7 @@ class EventMixin(Protocol):
             max_items=max_items,
         )
 
-    @domain_tag(EVENTS, PM_QOE, EDGE)
+    @overload
     async def poll_events(
         self: _EventClient,
         cursor: str | None = None,
@@ -151,7 +172,30 @@ class EventMixin(Protocol):
         event_types: EventTypeInput | None = None,
         filters: Filter | None = None,
         start: datetime | None = None,
-    ) -> EventBatch:
+        stop: None = None,
+    ) -> EventBatch: ...
+    @overload
+    async def poll_events(
+        self: _EventClient,
+        cursor: str | None = None,
+        *,
+        enterprise_id: int | None = None,
+        event_types: EventTypeInput | None = None,
+        filters: Filter | None = None,
+        start: datetime | None = None,
+        stop: asyncio.Event,
+    ) -> EventBatch | None: ...
+    @domain_tag(EVENTS, PM_QOE, EDGE)
+    async def poll_events(  # noqa: PLR0913 (selection, checkpoint and stop signal)
+        self: _EventClient,
+        cursor: str | None = None,
+        *,
+        enterprise_id: int | None = None,
+        event_types: EventTypeInput | None = None,
+        filters: Filter | None = None,
+        start: datetime | None = None,
+        stop: asyncio.Event | None = None,
+    ) -> EventBatch | None:
         """Read one batch, automatically repairing gaps before returning a checkpoint.
 
         Start with a selection and a receipt time (default now), or pass a saved
@@ -159,12 +203,18 @@ class EventMixin(Protocol):
         Save the returned string with the events, including on empty batches.
         Deduplicate by logical_id on replay. Use poll_after to schedule another poll.
 
+        Setting stop interrupts pending reads and returns None without advancing
+        the checkpoint. Retry with the previous cursor or the same initial start.
+        An empty completed poll still returns an EventBatch.
+
         Recovery searches history up to the present with a day on either side
         for clock skew and delayed receipt. Events outside that allowance or lost
         to retention cannot be recovered. EventRecoveryError carries unchecked
         historical ranges and the original checkpoint. StreamCursorError means
         the checkpoint is invalid or belongs to a different scope.
         """
+        if stop is not None and stop.is_set():
+            return None
         if cursor is None:
             position = StreamCursor.events(
                 self,
@@ -180,7 +230,7 @@ class EventMixin(Protocol):
                 )
             position = StreamCursor.resume(self, cursor, enterprise_id)
         enterprise = missing_if_none(position.enterprise_id)
-        return await reliable_poll(
+        work = reliable_poll(
             position,
             poll=partial(
                 poll_from_cursor,
@@ -199,8 +249,12 @@ class EventMixin(Protocol):
             clock=utc_now,
         )
 
+        if stop is None:
+            return await work
+        return await _poll_with_stop(work, stop)
+
     @domain_tag(EVENTS, PM_QOE, EDGE)
-    async def stream_events(
+    async def stream_events(  # noqa: PLR0913 (selection, checkpoint and stop signal)
         self: _EventClient,
         enterprise_id: int | None = None,
         *,
@@ -208,12 +262,14 @@ class EventMixin(Protocol):
         filters: Filter | None = None,
         start: datetime | None = None,
         cursor: str | None = None,
+        stop: asyncio.Event | None = None,
     ) -> AsyncGenerator[EventBatch]:
         """Yield batches on demand, waiting between polls and catching up immediately.
 
         Supply a selection on first use, then resume with cursor=batch.cursor.
         Empty batches carry checkpoints too. No background task or open request
-        remains while the consumer processes a batch.
+        remains while the consumer processes a batch. Setting stop ends iteration
+        normally, interrupting a wait or a poll without cancelling the consumer.
         """
         batch = await self.poll_events(
             cursor,
@@ -221,13 +277,23 @@ class EventMixin(Protocol):
             event_types=event_types,
             filters=filters,
             start=start,
+            stop=stop,
         )
-        while True:
+        while batch is not None:
             yield batch
+            if stop is not None and stop.is_set():
+                return
             delay = (batch.poll_after - utc_now()).total_seconds()
-            if delay > 0:
+            if delay > 0 and stop is not None:
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=delay)
+                except TimeoutError:
+                    pass
+                else:
+                    return
+            elif delay > 0:
                 await sleep(delay)
-            batch = await self.poll_events(batch.cursor)
+            batch = await self.poll_events(batch.cursor, stop=stop)
 
     @vco_method("event/getEnterpriseEvents")
     async def _read_enterprise_event_page(
