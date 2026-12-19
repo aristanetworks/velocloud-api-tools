@@ -3,6 +3,7 @@ import functools
 from typing import Any, Final
 
 import pytest
+from fill_helpers import fill
 from lab_stages import (
     ROOTS,
     WRITE_CHECKS,
@@ -27,7 +28,7 @@ from pyvelo.config.bindings.resources_ops import CREATION_WRITES
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.read import Observation, read_snapshot
 from pyvelo.config.snapshot import EDGE_MODULES_IF_PRESENT
-from pyvelo.wire import template
+from pyvelo.wire.fills import blocks_added
 
 FIELDS: Final = {
     kind: {
@@ -40,7 +41,6 @@ FIELDS: Final = {
     )
 }
 CREATE_CHECK: Final = (WRITE_CHECKS, "07-firewall-on-create.0-setup")
-SETTINGS_SKIPPED: Final = ("segments", "inbound", "inboundV6")
 CLONED: Final = ResourceKey("Profile", "chk-7-p")
 
 
@@ -108,10 +108,11 @@ def test_put_creation_on_a_cloned_profile() -> None:
     ctx = desired_at(CREATE_CHECK[1], WRITE_CHECKS)
     written = put_creation(wire, "firewall", ctx)
     data: Any = written.modules["firewall"]["data"]
-    settings = {k for k in data if k not in SETTINGS_SKIPPED}
-    expected: Any = template("firewall_settings")
-    assert data["stateful_firewall_enabled"] is True
-    assert settings == expected.keys()
+    assert all(
+        block[:2] == ("segments", "outbound")
+        for block in blocks_added("firewall", data, fill())
+    )
+    assert data["stateful_firewall_enabled"] is False
     assert put_creation(written, "firewall", ctx).modules == written.modules
 
 

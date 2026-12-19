@@ -28,6 +28,7 @@ from pyvelo.wire.fills import (
     newest_fill,
     parse_fill,
 )
+from templates_at import root
 
 ALLOWED_STRINGS: Final = frozenset({"", "deviceSettings:css:provider", "3"})
 MULTICAST_OFF: Final[Json] = {
@@ -68,7 +69,7 @@ ROUTED_BLOCK_DEFAULTS: Final[dict[str, Json]] = {
         "clientPrefixDelegation": {"enabled": False, "tag": None, "tagLogicalId": None},
     },
 }
-WIRE_KEY: Final = re.compile(r"[a-z][A-Za-z0-9]*")
+WIRE_KEY: Final = re.compile(r"[a-z][A-Za-z0-9_]*")
 HEX_RUN: Final = re.compile(r"[0-9a-f]{8}")
 FILL_FILES: Final = tuple(
     entry
@@ -568,3 +569,121 @@ def test_the_lacking_blocks_count_the_rows_that_lack_them() -> None:
     assert found["models.routedInterfaces.trusted"] == 2
     assert found["models.routedInterfaces.rpf"] == 1
     assert found["ha"] is None
+
+
+def api_made_firewall(*rules: Json) -> dict[str, Json]:
+    return {
+        "firewall_enabled": True,
+        "inboundLoggingEnabled": False,
+        "services": {
+            "loggingEnabled": False,
+            "ssh": {"allowSelectedIp": [], "enabled": False},
+            "snmp": {"allowSelectedIp": [], "enabled": False},
+            "localUi": {"allowSelectedIp": [], "enabled": False, "portNumber": 80},
+        },
+        "segments": [{"segment": {"segmentId": 0}, "outbound": list(rules)}],
+        "inbound": [],
+    }
+
+
+def outbound_rule(name: str, **held: Json) -> dict[str, Json]:
+    row: dict[str, Json] = {"name": name, "action": {"allow_or_deny": "allow"}}
+    return row | held
+
+
+def outbound_rows(data: dict[str, Json]) -> list[Json]:
+    rows = object_at(segments(data)[0])["outbound"]
+    assert is_list(rows)
+    return rows
+
+
+def test_an_api_made_firewall_module_lacks_what_a_ui_save_adds() -> None:
+    data = api_made_firewall(outbound_rule("AllowAny"))
+    assert dotted(missing("firewall", data, fill())) == (
+        "atp_enabled",
+        "etm",
+        "firewall_logging_enabled",
+        "networkProtectionSettings",
+        "networkProtectionSettingsV6",
+        "securityFeatures",
+        "statefulFirewallSettings",
+        "statefulFirewallSettingsV6",
+        "stateful_firewall_enabled",
+        "syslog_forwarding",
+        "services.icmp",
+        "services.ssh.allowSelectedIpV6",
+        "services.snmp.allowSelectedIpV6",
+        "services.localUi.allowSelectedIpV6",
+        "segments[0].outbound[0].comments",
+        "segments[0].outbound[0].loggingEnabled",
+        "segments[0].outbound[0].securityServiceGroup",
+    )
+
+
+def test_the_firewall_fill_turns_the_stateful_firewall_off_and_writes_no_rule_id() -> (
+    None
+):
+    done = completed("firewall", api_made_firewall(), fill())
+    assert done["stateful_firewall_enabled"] is False
+    assert object_at(done, "services")["icmp"] == {
+        "allowSelectedIp": [],
+        "allowSelectedIpV6": [],
+        "enabled": False,
+    }
+
+
+def test_the_firewall_fill_states_a_ui_saved_lab_profiles_settings() -> None:
+    stored = object_at(root("16-rules", "ut1-spoke", "firewall"))
+    top = fill().modules["firewall"]["top"]
+    assert {key: stored[key] for key in top} == top
+    icmp = object_at(stored, "services", "icmp")
+    assert fill().modules["firewall"]["services"] == {
+        "icmp": {k: v for k, v in icmp.items() if k != "ruleLogicalId"}
+    }
+
+
+def test_firewall_completion_keeps_every_key_and_value_it_finds() -> None:
+    held = api_made_firewall(
+        outbound_rule("r1", comments="kept", loggingEnabled=True),
+        outbound_rule("AllowAny"),
+    ) | {"stateful_firewall_enabled": True, "networkProtectionSettings": {}}
+    before = copy.deepcopy(held)
+    done = completed("firewall", held, fill())
+    assert held == before
+    assert done["inboundLoggingEnabled"] is False
+    assert done["stateful_firewall_enabled"] is True
+    assert done["networkProtectionSettings"] == {}
+    assert outbound_rows(done) == [
+        outbound_rule(
+            "r1", comments="kept", loggingEnabled=True, securityServiceGroup=None
+        ),
+        outbound_rule(
+            "AllowAny", comments=None, loggingEnabled=False, securityServiceGroup=None
+        ),
+    ]
+    assert missing("firewall", done, fill()) == ()
+
+
+def test_the_firewall_lacking_blocks_count_the_rules_that_lack_them() -> None:
+    data = api_made_firewall(
+        outbound_rule("r1", comments=None), outbound_rule("AllowAny")
+    )
+    found = {
+        ".".join(lacked.block): lacked.rows
+        for lacked in lacking_blocks("firewall", data, fill())
+    }
+    assert found["segments.outbound.comments"] == 1
+    assert found["segments.outbound.loggingEnabled"] == 2
+    assert found["services.ssh.allowSelectedIpV6"] is None
+
+
+def test_a_firewall_put_fills_only_the_rules_it_adds() -> None:
+    read = api_made_firewall(outbound_rule("AllowAny"))
+    put = api_made_firewall(outbound_rule("r1"), outbound_rule("AllowAny"))
+    done = completed_after_put("firewall", put, read, fill())
+    assert outbound_rows(done) == [
+        outbound_rule(
+            "r1", comments=None, loggingEnabled=False, securityServiceGroup=None
+        ),
+        outbound_rule("AllowAny"),
+    ]

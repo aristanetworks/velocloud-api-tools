@@ -44,15 +44,3 @@ def test_default_action_template_has_the_ui_key_set() -> None:
     assert len(defaults) == 4
     for row in defaults:
         assert key_paths(row["action"]) == key_paths(template("default_rule_action"))
-
-
-def test_firewall_settings_template_turns_the_stateful_firewall_on() -> None:
-    found = template("firewall_settings")
-    stored = root("16-rules", "ut1-spoke", "firewall")
-    assert is_dict(found)
-    assert is_dict(stored)
-    assert found["stateful_firewall_enabled"] is True
-    assert stored["stateful_firewall_enabled"] is False
-    for key, value in found.items():
-        if key != "stateful_firewall_enabled":
-            assert value == stored[key], key

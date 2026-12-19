@@ -74,17 +74,12 @@ TEMPLATES: Final[dict[TemplateName, tuple[str, str, str, tuple[str | int, ...]]]
         "object",
         ("data", 0),
     ),
-    "firewall_settings": ("16-rules", "ut1-spoke", "firewall", ()),
 }
 KEPT: Final[dict[str, tuple[tuple[str, ...], ...]]] = {
     "edge_routed_first_address": (("dhcpServer",), ("v6Detail", "dhcpServer")),
 }
-DROPPED: Final[dict[str, frozenset[str]]] = {
-    "firewall_settings": frozenset({"segments", "inbound", "inboundV6"}),
-}
 NO_PASSPHRASE: Final[dict[tuple[str, ...], Json]] = {("ospf", "authPassphrase"): ""}
 SET: Final[dict[str, dict[tuple[str, ...], Json]]] = {
-    "firewall_settings": {("stateful_firewall_enabled",): True},
     "shared_vlan_row": {("advertise",): True},
     "routed_wan_port_edge6X0": NO_PASSPHRASE,
     "routed_lan_port_edge6X0": NO_PASSPHRASE,
@@ -159,8 +154,6 @@ def captured(name: TemplateName) -> Json:
     if name in KEPT:
         item = _kept(item, KEPT[name])
     if is_dict(item):
-        dropped = DROPPED.get(name, frozenset())
-        item = {k: v for k, v in item.items() if k not in dropped}
         _set(item, SET.get(name, {}))
     return unredacted(item)
 

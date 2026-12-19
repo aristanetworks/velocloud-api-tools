@@ -1,14 +1,12 @@
 """Writes of a profile's outbound firewall rules and a new profile's settings."""
 
 from collections.abc import Mapping
-from typing import Final
 
 from pyvelo.config.bindings.desired import Desired
 from pyvelo.config.bindings.firewall_get import read_rule
 from pyvelo.config.bindings.helpers import as_object, rows_at
 from pyvelo.config.bindings.put_helpers import (
     put_keyed,
-    rebuilt,
     segment_entry,
     stamped,
     with_module,
@@ -18,9 +16,7 @@ from pyvelo.config.bindings.rules_put import group_refs, rule_name, write_destin
 from pyvelo.config.model.profile import FirewallRule
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.core.json import Json
-from pyvelo.wire import template
-
-RULE_LISTS: Final = frozenset({"segments", "inbound", "inboundV6"})
+from pyvelo.wire.fills import completed, newest_fill
 
 
 def _patch(row: dict[str, Json], rule: FirewallRule, ctx: Desired) -> None:
@@ -66,18 +62,14 @@ def put_firewall(
 
 
 def put_creation_settings(wire: ProfileWire, ctx: Desired) -> ProfileWire:
-    """*wire* with a new profile's firewall settings in the UI's first-save shape."""
+    """*wire* with a new profile's firewall settings completed with the newest fill.
+
+    The fill's rule keys are left to the write's own fill, after the put.
+    """
     del ctx
 
     def change(module: dict[str, Json]) -> None:
         data = as_object(module.get("data"))
-        lists = {key: data[key] for key in data if key in RULE_LISTS}
-        settings = as_object(
-            rebuilt(
-                template("firewall_settings"),
-                {key: data[key] for key in data if key not in RULE_LISTS},
-            )
-        )
-        module["data"] = settings | {"stateful_firewall_enabled": True} | lists
+        module["data"] = completed("firewall", data, newest_fill(), rows=False)
 
     return with_module(wire, "firewall", change)

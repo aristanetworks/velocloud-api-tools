@@ -4,6 +4,7 @@ from ipaddress import IPv4Network
 from typing import Any, Final
 
 import pytest
+from fill_helpers import fill
 from lab_stages import WRITE_CHECKS, edited, profile_at, readable, snapshot
 from put_context import desired_at, names_at
 from pyvelo.config.bindings.desired import PutError
@@ -21,12 +22,13 @@ from pyvelo.config.bindings.puts import (
 from pyvelo.config.model.common import GLOBAL_SEGMENT, Destination
 from pyvelo.config.model.profile import FirewallMatch, FirewallRule, GroupRef
 from pyvelo.config.snapshot import ProfileWire
-from pyvelo.wire import template
+from pyvelo.wire.fills import blocks_added
 from wire_approx import differences
 
 GROUP_REF: Final = "objectGroup:addressGroup"
 RULE_LISTS: Final = ("segments", "inbound", "inboundV6")
 GROUP: Final = "ut1-dc-servers"
+V6_LISTED: Final = ("ssh", "snmp", "localUi")
 PREFIX_CHECK: Final = "13-firewall-prefix-destination"
 CREATE_CHECK: Final = "07-firewall-on-create.0-setup"
 ALLOW_ANY: Final = FirewallRule(name="AllowAny", match=FirewallMatch(), action="allow")
@@ -57,11 +59,6 @@ def rule(wire: ProfileWire, name: str) -> Any:
 def settings(wire: ProfileWire) -> dict[str, Any]:
     data = firewall(wire)["data"]
     return {k: v for k, v in data.items() if k not in RULE_LISTS}
-
-
-def rule_lists(wire: ProfileWire) -> dict[str, Any]:
-    data = firewall(wire)["data"]
-    return {k: data.get(k) for k in RULE_LISTS}
 
 
 def rule_group(wire: ProfileWire) -> str:
@@ -177,28 +174,41 @@ def test_address_group_put_writes_dotted_masks_in_order() -> None:
     }
 
 
-def test_creation_settings_write_the_template() -> None:
+def test_creation_settings_add_the_fill_and_keep_every_key_read() -> None:
     stage = "15-css-profile"
     wire = spoke(stage)
     written = put_creation_settings(wire, desired_at(stage))
-    expected: Any = template("firewall_settings")
-    assert settings(written).keys() == expected.keys()
-    assert settings(written)["stateful_firewall_enabled"] is True
-    assert "inboundLoggingEnabled" not in firewall(written)["data"]
-    assert rule_lists(written) == rule_lists(wire)
+    read, found = settings(wire), settings(written)
+    assert all(
+        block[:2] == ("segments", "outbound")
+        for block in blocks_added("firewall", firewall(written)["data"], fill())
+    )
+    assert found["stateful_firewall_enabled"] is False
+    assert {k: found[k] for k in read if k != "services"} == {
+        k: v for k, v in read.items() if k != "services"
+    }
+    assert {k: found["services"][k] for k in read["services"]} == {
+        k: v | {"allowSelectedIpV6": []} if k in V6_LISTED else v
+        for k, v in read["services"].items()
+    }
+    names = names_at(stage)
+    assert readable(FIREWALL.get(written, names)) == readable(FIREWALL.get(wire, names))
 
 
 def test_creation_settings_on_a_cloned_profile_match_the_ui() -> None:
     wire = checked(CREATE_CHECK, "chk-7-p")
     names = names_at(CREATE_CHECK, WRITE_CHECKS)
     written = put_creation_settings(wire, desired_at(CREATE_CHECK, WRITE_CHECKS))
-    expected = settings(spoke("16-rules")) | {"stateful_firewall_enabled": True}
-    assert differences(expected, settings(written)) == []
+    assert differences(settings(spoke("16-rules")), settings(written)) == [
+        "services.localUi.allowSelectedIpV6",
+        "services.snmp.allowSelectedIpV6",
+        "services.ssh.allowSelectedIpV6",
+        "inboundLoggingEnabled",
+    ]
     assert (
         settings(written)["services"]["console"]
         == settings(wire)["services"]["console"]
     )
-    assert rule_lists(written) == rule_lists(wire)
     assert readable(FIREWALL.get(written, names)) == readable(FIREWALL.get(wire, names))
 
 

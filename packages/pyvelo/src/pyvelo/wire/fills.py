@@ -3,8 +3,9 @@
 Legend:
 - contract: the API contract a release keeps, named x.y.z (x.y for 6.1 and 6.4);
   one fill file per contract, named by it.
-- level: where in a module a fill's keys go: `top`, `lan`, each entry of
-  `segments` or a segment's `vpn` or `dns`, each VLAN row (`vlan`) or routed
+- level: where in a module a fill's keys go: `top`, `lan`, a firewall service
+  under `services`, each entry of `segments` or a segment's `vpn` or `dns`, each
+  outbound firewall rule of a segment (`outbound`), each VLAN row (`vlan`) or routed
   port row (`routed`), or an object under such a row. A key goes only where
   its parent object exists and the key is absent.
 - side: whether a fill applies to a profile's module or an edge's. A level's
@@ -33,14 +34,19 @@ from pyvelo.wire.routed_rows import (
     ROLES,
 )
 
-type FilledModule = Literal["deviceSettings", "QOS"]
+type FilledModule = Literal["deviceSettings", "QOS", "firewall"]
 type EdgeModule = Literal["deviceSettings"]
 type Level = Literal[
     "top",
     "lan",
+    "services",
+    "services.ssh",
+    "services.snmp",
+    "services.localUi",
     "segment",
     "segment.vpn",
     "segment.dns",
+    "outbound",
     "vlan",
     "vlan.dhcp",
     "vlan.ospf",
@@ -88,7 +94,10 @@ _ROUTED_TABLE_KEYS: Final[frozenset[str]] = frozenset(
 
 class _Place(NamedTuple):
     rows: Mapping[Side, WirePath]
-    """Per side it applies to, the row list its parents are under (`*` for each key).
+    """Per side it applies to, the row list its parents are under.
+
+    Before the last part, `*` steps into each value of an object and a list's
+    name into each of its entries.
 
     An empty path places the parents at the module itself.
     """
@@ -107,9 +116,10 @@ class _Place(NamedTuple):
 _PROFILE_ONLY: Final[Mapping[Side, WirePath]] = {"profile": ()}
 _SEGMENTS: Final[Mapping[Side, WirePath]] = {"profile": ("segments",)}
 _SEGMENT_ID: Final = ("segment", "segmentId")
+_OUTBOUND_ROWS: Final[Mapping[Side, WirePath]] = {"profile": ("segments", "outbound")}
 _VLAN_ROWS: Final[Mapping[Side, WirePath]] = {"edge": ("lan", "networks")}
 _VLAN_ID: Final = ("vlanId",)
-_PORT: Final = ("name",)
+_NAME: Final = ("name",)
 _ROUTED_ROWS: Final[Mapping[Side, WirePath]] = {
     "edge": ("routedInterfaces",),
     "profile": ("models", "*", "routedInterfaces"),
@@ -117,9 +127,14 @@ _ROUTED_ROWS: Final[Mapping[Side, WirePath]] = {
 _PLACES: Final[Mapping[Level, _Place]] = {
     "top": _Place(_PROFILE_ONLY),
     "lan": _Place(_PROFILE_ONLY, under=("lan",)),
+    "services": _Place(_PROFILE_ONLY, under=("services",)),
+    "services.ssh": _Place(_PROFILE_ONLY, under=("services", "ssh")),
+    "services.snmp": _Place(_PROFILE_ONLY, under=("services", "snmp")),
+    "services.localUi": _Place(_PROFILE_ONLY, under=("services", "localUi")),
     "segment": _Place(_SEGMENTS, row_id=_SEGMENT_ID),
     "segment.vpn": _Place(_SEGMENTS, under=("vpn",), row_id=_SEGMENT_ID),
     "segment.dns": _Place(_SEGMENTS, under=("dns",), row_id=_SEGMENT_ID),
+    "outbound": _Place(_OUTBOUND_ROWS, row_id=_NAME),
     "vlan": _Place(
         _VLAN_ROWS, skips_overrides=True, takes_profile_row=True, row_id=_VLAN_ID
     ),
@@ -129,15 +144,15 @@ _PLACES: Final[Mapping[Level, _Place]] = {
     "vlan.ospf": _Place(
         _VLAN_ROWS, under=("ospf",), skips_overrides=True, row_id=_VLAN_ID
     ),
-    "routed": _Place(_ROUTED_ROWS, by_role=True, row_id=_PORT),
-    "routed.l2": _Place(_ROUTED_ROWS, under=("l2",), row_id=_PORT),
-    "routed.ospf": _Place(_ROUTED_ROWS, under=("ospf",), row_id=_PORT),
-    "routed.v6Detail": _Place(_ROUTED_ROWS, under=("v6Detail",), row_id=_PORT),
+    "routed": _Place(_ROUTED_ROWS, by_role=True, row_id=_NAME),
+    "routed.l2": _Place(_ROUTED_ROWS, under=("l2",), row_id=_NAME),
+    "routed.ospf": _Place(_ROUTED_ROWS, under=("ospf",), row_id=_NAME),
+    "routed.v6Detail": _Place(_ROUTED_ROWS, under=("v6Detail",), row_id=_NAME),
     "routed.v6Detail.addressing": _Place(
-        _ROUTED_ROWS, under=("v6Detail", "addressing"), row_id=_PORT
+        _ROUTED_ROWS, under=("v6Detail", "addressing"), row_id=_NAME
     ),
     "routed.v6Detail.ospf": _Place(
-        _ROUTED_ROWS, under=("v6Detail", "ospf"), row_id=_PORT
+        _ROUTED_ROWS, under=("v6Detail", "ospf"), row_id=_NAME
     ),
 }
 
@@ -159,7 +174,7 @@ class Fill:
     release: str
     """The VCO release the blocks were captured on."""
     captured: date
-    """The day of the capture."""
+    """The day that identifies this fill in completion records."""
     modules: Mapping[FilledModule, Blocks]
     """Per profile module and level, each added key and its default value.
 
@@ -349,6 +364,23 @@ def newest_fill() -> Fill:
     return _load(max(_available()))
 
 
+def _listed(
+    path: WirePath, key: str, child: Json
+) -> Iterator[tuple[WirePath, dict[str, Json]]]:
+    for n, entry in enumerate(child if is_list(child) else []):
+        if is_dict(entry):
+            yield (*path, f"{key}[{n}]"), entry
+
+
+def _entries(
+    path: WirePath, key: str, child: Json
+) -> Iterator[tuple[WirePath, Mapping[str, Json]]]:
+    if is_dict(child):
+        yield (*path, key), child
+    else:
+        yield from _listed(path, key, child)
+
+
 def _rows_at(
     data: Mapping[str, Json], rows: WirePath
 ) -> Iterator[tuple[WirePath, dict[str, Json]]]:
@@ -356,18 +388,15 @@ def _rows_at(
     bases: list[tuple[WirePath, Mapping[str, Json]]] = [((), data)]
     for part in objects:
         bases = [
-            ((*path, key), child)
+            found
             for path, base in bases
             for key, child in (
                 base.items() if part == "*" else [(part, base.get(part))]
             )
-            if is_dict(child)
+            for found in _entries(path, key, child)
         ]
     for path, base in bases:
-        entries = base.get(listed)
-        for n, entry in enumerate(entries if is_list(entries) else []):
-            if is_dict(entry):
-                yield (*path, f"{listed}[{n}]"), entry
+        yield from _listed(path, listed, base.get(listed))
 
 
 class _Parent(NamedTuple):
@@ -542,10 +571,20 @@ def blocks_added(
 
 
 def completed(
-    module: FilledModule, data: Mapping[str, Json], fill: Fill
+    module: FilledModule, data: Mapping[str, Json], fill: Fill, *, rows: bool = True
 ) -> dict[str, Json]:
-    """A copy of *data* with the fill's missing blocks added, nothing else changed."""
-    return _complete(fill.modules.get(module, {}), data)
+    """A copy of *data* with the fill's missing blocks added, nothing else changed.
+
+    With *rows* False, the levels on row lists are left out.
+    """
+    levels = fill.modules.get(module, {})
+    if not rows:
+        levels = {
+            level: blocks
+            for level, blocks in levels.items()
+            if not _PLACES[level].rows["profile"]
+        }
+    return _complete(levels, data)
 
 
 def completed_after_put(
@@ -556,7 +595,8 @@ def completed_after_put(
 ) -> dict[str, Json]:
     """A copy of *data*, as a put left it, with the gaps the put made filled.
 
-    Rows are matched by ID (a port's name, a segment's ID), not position: a key
+    Rows are matched by ID (a port's name, a segment's ID, a rule's name), not
+    position; an outbound rule's segment entry is matched by position. A key
     *read* already lacked in the same row stays absent, as does one in a row
     with no ID.
     """
