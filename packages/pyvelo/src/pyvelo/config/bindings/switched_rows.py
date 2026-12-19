@@ -9,6 +9,7 @@ Effective ports: the edge's switched rows, then the profile's rows it does not
 """
 
 from collections.abc import Mapping, Sequence
+from typing import Literal
 
 from pyvelo.config.bindings.base import Read, Unrepresentable
 from pyvelo.config.bindings.desired import PutError
@@ -24,7 +25,11 @@ from pyvelo.config.bindings.helpers import (
 )
 from pyvelo.config.bindings.interface_rows import RowContext, read_switched
 from pyvelo.config.bindings.interfaces_put import ROUTED, SWITCHED, set_switched
-from pyvelo.config.bindings.override_rows import NOT_YET, profile_row
+from pyvelo.config.bindings.override_rows import (
+    NOT_YET,
+    profile_row,
+    take_over_refusal,
+)
 from pyvelo.config.bindings.put_helpers import edge_family_of, with_module
 from pyvelo.config.bindings.vlans_get import (
     is_local,
@@ -56,21 +61,34 @@ def profile_switched_row(
     return profile_row(wire, family, port, rows=SWITCHED)
 
 
+type TakenOverAs = Literal["routed", "switched", "access", "trunk", "disabled"]
+
+
 def capability_refusal(
-    wire: EdgeWire, family: str, port: str, mode: PortOverride
+    wire: EdgeWire, family: str, port: str, mode: TakenOverAs
 ) -> str | None:
     """Why *port* cannot be taken over as *mode*: it would change switched or routed."""
     routed = profile_row(wire, family, port) is not None
     switched = profile_switched_row(wire, family, port) is not None
-    if isinstance(mode, Routed):
+    if mode == "routed":
         if routed or not switched:
             return None
         return f"the profile's port is switched; overriding it as routed {NOT_YET}"
     if switched:
         return None
     if routed:
-        return f"the profile's port is routed; overriding it as {mode.mode} {NOT_YET}"
+        return f"the profile's port is routed; overriding it as {mode} {NOT_YET}"
     return "the profile has no row for this port"
+
+
+def override_refusal(
+    wire: EdgeWire, family: str, port: str, mode: PortOverride
+) -> str | None:
+    """Why *port* cannot be taken over as *mode*, or None when it can."""
+    if reason := capability_refusal(wire, family, port, mode.mode):
+        return reason
+    made = profile_row(wire, family, port) if isinstance(mode, Routed) else None
+    return None if made is None else take_over_refusal(made)
 
 
 def port_vlan_names(wire: EdgeWire) -> dict[int, tuple[str, ...]]:

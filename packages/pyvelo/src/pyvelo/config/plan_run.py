@@ -12,8 +12,7 @@ from typing import Final, NamedTuple
 from pyvelo.client.exceptions import VcoError
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.config.bindings.desired import CommentStamp
-from pyvelo.config.bindings.override_rows import profile_row, take_over_refusal
-from pyvelo.config.bindings.switched_rows import capability_refusal
+from pyvelo.config.bindings.switched_rows import override_refusal
 from pyvelo.config.completion import CompletionError
 from pyvelo.config.execute_context import Context, PendingRename
 from pyvelo.config.flatten import FieldPath, Flat, render_path, within
@@ -24,7 +23,6 @@ from pyvelo.config.lifecycle import LifecycleError, life_of
 from pyvelo.config.lives import Lives, facts_of, lives
 from pyvelo.config.load import Documents
 from pyvelo.config.model import RESOURCES, ResourceKey
-from pyvelo.config.model.profile import Routed
 from pyvelo.config.observe import ObserveError, read_catalogue, read_release
 from pyvelo.config.pending import Claims, claims
 from pyvelo.config.plan import Plan
@@ -187,11 +185,7 @@ def _take_over_problems(documents: Documents, snapshot: Snapshot) -> Iterator[st
     for name, edge, wire in edges_on_their_profile(documents, snapshot):
         file = documents.files.get(ResourceKey("Edge", name))
         for port, mode in edge.port_overrides.items():
-            made = profile_row(wire, edge.model, port)
-            reason = capability_refusal(wire, edge.model, port, mode)
-            if reason is None and made is not None and isinstance(mode, Routed):
-                reason = take_over_refusal(made)
-            if reason is not None:
+            if reason := override_refusal(wire, edge.model, port, mode):
                 at = render_path(("overrides", "interfaces", port))
                 yield str(Problem(file, at, f"port {port}: {reason}"))
 

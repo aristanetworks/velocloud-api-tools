@@ -6,12 +6,11 @@ from pyvelo.config.bindings.override_rows import (
     is_sfp,
     override_row,
     profile_row,
-    take_over_refusal,
 )
 from pyvelo.config.bindings.put_helpers import edge_family_of, segment_id, with_module
 from pyvelo.config.bindings.switched_rows import (
-    capability_refusal,
     given_back_switched,
+    override_refusal,
     put_switched_override,
 )
 from pyvelo.config.model.edge_overrides import PortOverride
@@ -31,15 +30,13 @@ def put_override_port(
             " neither interfaces nor overrides.interfaces"
         )
     family = edge_family_of(wire)
-    if reason := capability_refusal(wire, family, port, want):
+    if reason := override_refusal(wire, family, port, want):
         raise PutError(f"port {port}: {reason}")
     if not isinstance(want, Routed):
         return put_switched_override(wire, family, port, want)
     made = profile_row(wire, family, port)
     if made is None:
         raise PutError(f"the profile has no routed row for port {port}")
-    if reason := take_over_refusal(made):
-        raise PutError(f"port {port}: {reason}")
     segment = -1 if want.segment is None else segment_id(wire, want.segment)
 
     def change(module: dict[str, Json]) -> None:
