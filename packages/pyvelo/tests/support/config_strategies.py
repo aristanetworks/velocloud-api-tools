@@ -13,13 +13,13 @@ from pyvelo.config.model.common import GLOBAL_SEGMENT, IpProtocol, PortRange, la
 from pyvelo.config.model.dhcp_option import DHCP_OPTION_ADAPTER, DhcpOption
 from pyvelo.config.model.edge import (
     Bgp,
-    EdgeInterface,
     EdgeSegment,
     EdgeVlan,
     FilterRule,
     FixedIp,
     Neighbor,
 )
+from pyvelo.config.model.edge_overrides import EdgeInterface
 from pyvelo.config.model.policy import (
     DEFAULT_RULES,
     DefaultRuleAction,

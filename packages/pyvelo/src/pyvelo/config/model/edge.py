@@ -1,10 +1,10 @@
-"""An Edge: its profile, model, per-edge addresses, per-segment BGP and WAN links."""
+"""An Edge: profile, model, per-edge addresses, BGP, WAN links and overrides."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from ipaddress import IPv4Address, IPv4Interface, IPv4Network
 from typing import Annotated, Final, Literal, NamedTuple, Self
 
-from pydantic import Field, StringConstraints, model_validator
+from pydantic import Field, StringConstraints, field_validator, model_validator
 
 from pyvelo.config.flatten import FieldPath, render_path
 from pyvelo.config.model.common import (
@@ -19,6 +19,12 @@ from pyvelo.config.model.common import (
     port_problems,
     refuse,
     repeated_problem,
+)
+from pyvelo.config.model.edge_overrides import (
+    EdgeInterface,
+    EdgeOverrides,
+    RoutedOverride,
+    gateway_problems,
 )
 from pyvelo.config.model.wan_link import WanLink, wan_link_problems
 from pyvelo.config.ownership import CreateOnly, KeysOf, OwnedWhenStated, Ref
@@ -90,15 +96,6 @@ def _fixed_problems(vlan: EdgeVlan) -> list[FieldProblem]:
     return problems
 
 
-class EdgeInterface(UserModel):
-    """The Edge's own settings for a port."""
-
-    address: IPv4Interface | None = None
-    """A static address and prefix length for the port, such as 192.0.2.2/30."""
-    gateway: IPv4Address | None = None
-    """The next hop for the port; needs an address and lies in its network."""
-
-
 class FilterRule(UserModel):
     """One rule of a BGP route filter."""
 
@@ -164,19 +161,43 @@ class Edge(UserModel):
     ] = Field(default_factory=dict[Name, EdgeVlan])
     """Addresses for the profile's per_edge VLANs, by VLAN name."""
     interfaces: dict[str, EdgeInterface]
-    """Every wired and SFP port of the model, by port name; write GE1: {} for none."""
+    """Every wired and SFP port not in overrides, by port name; GE1: {} for none."""
     segments: dict[SegmentName, EdgeSegment] = Field(
         default_factory=dict[SegmentName, EdgeSegment]
     )
     """The Edge's own settings per segment, by segment name."""
     wan_links: Annotated[dict[Name, WanLink] | None, OwnedWhenStated()] = None
     """User-defined WAN links, by name, owned whole when stated; absent leaves them."""
+    overrides: EdgeOverrides | None = None
+    """What the Edge takes over from its profile; absent takes over nothing."""
+
+    @property
+    def port_overrides(self) -> Mapping[str, RoutedOverride]:
+        """The ports the Edge takes over, by port name; empty when none."""
+        return {} if self.overrides is None else self.overrides.interfaces
+
+    @field_validator("overrides")
+    @classmethod
+    def _nothing_is_absent(cls, value: EdgeOverrides | None) -> EdgeOverrides | None:
+        return None if value == EdgeOverrides() else value
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
-        problems = port_problems(("interfaces",), self.model, self.interfaces)
+        overridden = self.port_overrides
+        ports = (*self.interfaces, *overridden)
+        problems = port_problems(("interfaces",), self.model, ports)
+        problems += [
+            (
+                ("overrides", "interfaces", port),
+                (
+                    f"{port} is also in interfaces; state it once: in interfaces"
+                    " to inherit the profile's port or here to take it over"
+                ),
+            )
+            for port in sorted(self.interfaces.keys() & overridden.keys())
+        ]
         for port, interface in self.interfaces.items():
-            problems += _gateway_problems(port, interface)
+            problems += gateway_problems(("interfaces", port), interface)
         for name, segment in self.segments.items():
             if segment.bgp is not None:
                 problems += _filter_problems(("segments", name, "bgp"), segment.bgp)
@@ -184,25 +205,6 @@ class Edge(UserModel):
             problems += wan_link_problems(("wan_links",), self.wan_links)
         refuse(problems)
         return self
-
-
-def _gateway_problems(port: str, interface: EdgeInterface) -> list[FieldProblem]:
-    at = ("interfaces", port, "gateway")
-    if interface.gateway is None:
-        return []
-    if interface.address is None:
-        return [(at, "a gateway needs an address; add address or drop gateway")]
-    if interface.gateway not in interface.address.network:
-        return [
-            (
-                at,
-                (
-                    f"{interface.gateway} is outside {interface.address.network};"
-                    " write a gateway in the address's network"
-                ),
-            )
-        ]
-    return []
 
 
 def _filter_problems(path: FieldPath, bgp: Bgp) -> list[FieldProblem]:

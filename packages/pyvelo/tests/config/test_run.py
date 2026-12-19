@@ -22,7 +22,7 @@ from pyvelo.config.guard import Guarded
 from pyvelo.config.load import Documents
 from pyvelo.config.model import Edge, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.model.edge import EdgeInterface
+from pyvelo.config.model.edge_overrides import EdgeInterface
 from pyvelo.config.pending import Claims
 from pyvelo.config.plan import Plan
 from pyvelo.config.run import apply

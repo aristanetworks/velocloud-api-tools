@@ -33,6 +33,33 @@ def unsupported(documents: Documents) -> Iterator[Problem]:
                     render_path(("vlans", vlan_name, "addressing", field)),
                     f"VLAN {vlan_name}: a /{length} prefix is not supported yet",
                 )
+    for name, edge in documents.edges.items():
+        yield from _override_problems(documents, name, edge)
+
+
+def _override_problems(
+    documents: Documents, name: str, edge: Edge
+) -> Iterator[Problem]:
+    file = documents.files.get(ResourceKey("Edge", name))
+    if edge.port_overrides:
+        yield Problem(
+            file,
+            "overrides.interfaces",
+            "writing edge overrides is not supported yet",
+        )
+    profile = documents.profiles.get(edge.profile)
+    section = None if profile is None else profile.models.get(edge.model)
+    if profile is None or section is None:
+        return
+    for port in edge.port_overrides:
+        inherited = section.interfaces.get(port)
+        if inherited is not None and not isinstance(inherited, Routed):
+            yield Problem(
+                file,
+                render_path(("overrides", "interfaces", port)),
+                f"{port} is {inherited.mode} on profile {profile.name}; overriding"
+                " it as routed is not supported yet",
+            )
 
 
 def _kind(port: Interface) -> str | None:

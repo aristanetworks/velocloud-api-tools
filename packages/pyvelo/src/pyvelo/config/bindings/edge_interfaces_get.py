@@ -24,7 +24,7 @@ from pyvelo.config.bindings.interface_rows import (
 from pyvelo.config.bindings.interfaces_get import INTERFACES
 from pyvelo.config.bindings.resources_get import edge_family
 from pyvelo.config.model.common import lan_ports
-from pyvelo.config.model.edge import EdgeInterface
+from pyvelo.config.model.edge_overrides import EdgeInterface
 from pyvelo.config.model.profile import Interface, Routed
 from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import Json

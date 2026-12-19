@@ -1,9 +1,9 @@
 """Checks across files: references, edge completeness and hub VPN."""
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import PurePosixPath
 
-from pyvelo.config.flatten import render_path
+from pyvelo.config.flatten import FieldPath, render_path
 from pyvelo.config.load import Documents
 from pyvelo.config.markers import (
     MarkerSite,
@@ -14,7 +14,8 @@ from pyvelo.config.markers import (
 )
 from pyvelo.config.model import Edge, Profile, Resource, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT, names_of
-from pyvelo.config.model.profile import Access, ModelSettings, Routed, Trunk
+from pyvelo.config.model.edge_overrides import RoutedOverride
+from pyvelo.config.model.profile import Access, Interface, ModelSettings, Routed, Trunk
 from pyvelo.config.model.vlan import DhcpServer, PerEdge
 from pyvelo.config.ownership import KeysOf, Kind
 from pyvelo.config.problems import DocumentError, Problem
@@ -247,6 +248,14 @@ def _hub_problems(documents: Documents) -> Iterator[Problem]:
                     )
 
 
+def _routed_segments(
+    path: FieldPath, ports: Mapping[str, Interface | RoutedOverride]
+) -> Iterator[tuple[str, str]]:
+    for port, mode in ports.items():
+        if isinstance(mode, Routed) and mode.segment is not None:
+            yield mode.segment, render_path((*path, port, "segment"))
+
+
 def _segments_used(
     documents: Documents,
 ) -> Iterator[tuple[str, PurePosixPath | None, str]]:
@@ -257,14 +266,16 @@ def _segments_used(
         for vlan_name, vlan in profile.vlans.items():
             yield vlan.segment, file, render_path(("vlans", vlan_name, "segment"))
         for model, section in profile.models.items():
-            for port, mode in section.interfaces.items():
-                if isinstance(mode, Routed) and mode.segment is not None:
-                    path = ("models", model, "interfaces", port, "segment")
-                    yield mode.segment, file, render_path(path)
+            path = ("models", model, "interfaces")
+            for segment, at in _routed_segments(path, section.interfaces):
+                yield segment, file, at
     for name, edge in documents.edges.items():
         file = documents.files.get(ResourceKey("Edge", name))
         for segment in edge.segments:
             yield segment, file, render_path(("segments", segment))
+        path = ("overrides", "interfaces")
+        for segment, at in _routed_segments(path, edge.port_overrides):
+            yield segment, file, at
 
 
 def _segment_problems(documents: Documents) -> Iterator[Problem]:
