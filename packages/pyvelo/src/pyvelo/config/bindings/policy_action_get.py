@@ -69,10 +69,11 @@ TYPICAL_SCHEDULER: Final[dict[str, Json]] = {
     "queueLen": -1,
 }
 NO_NAT: Final[dict[str, Json]] = {"destIp": "no", "sourceIp": "no"}
+NO_NAT_V6: Final[dict[str, Json]] = {"natV6": NO_NAT}
 ACTION_FILLER: Final[dict[str, Json]] = {
     "routePolicy": "auto",
     "nat": NO_NAT,
-    "natV6": NO_NAT,
+    **NO_NAT_V6,
     "userDisableConditionalBh": False,
     "natIpVersion": None,
 }

@@ -43,7 +43,7 @@ from pyvelo.config.model.profile import (
     Trunk,
     Vpn,
 )
-from pyvelo.config.model.rule_match import Endpoint
+from pyvelo.config.model.rule_match import Endpoint, RuleMatch
 from pyvelo.config.model.service_group import IcmpMatch
 from pyvelo.config.model.vlan import (
     DhcpOff,
@@ -440,14 +440,13 @@ def business_policy(  # noqa: PLR0913 (one keyword per name list a rule draws fr
     for name in names:
         application = draw(maybe_application)
         category = None if application else draw(maybe_category)
+        drawn = draw(traffic)
         match = PolicyMatch(
             application=application,
             category=category,
-            ip_version="ipv4",
-            **draw(traffic),
+            ip_version="ipv4" if RuleMatch(**drawn).needs_ipv4 else draw(IP_VERSIONS),
+            **drawn,
         )
-        if not match.needs_ipv4:
-            match = match.model_copy(update={"ip_version": draw(IP_VERSIONS)})
         fields = draw(ACTION_FIELDS)
         scopes = SCOPES[fields["routes"].edges == "multi-path"]
         if hubs and draw(BOOLEANS):

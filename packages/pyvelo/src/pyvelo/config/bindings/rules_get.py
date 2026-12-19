@@ -12,11 +12,13 @@ from pyvelo.config.model.rule_match import PROTOCOL_NUMBERS, Endpoint, GroupRef,
 from pyvelo.core.base import is_int
 from pyvelo.core.json import Absent, Json, is_dict
 
+V6_KEYS: Final = frozenset({"sipV6", "dipV6"})
+ANY_IPV6: Final[Mapping[str, Json]] = dict.fromkeys(sorted(V6_KEYS), "any")
 ANY_HOST: Final = "255.255.255.255"
 _ANY_MASKS: Final = ("any", ANY_HOST)
 TYPICAL_MATCH: Final[dict[str, Json]] = {
+    **ANY_IPV6,
     "classid": -1,
-    "dipV6": "any",
     "dport_high": -1,
     "dport_low": -1,
     "dscp": -1,
@@ -26,7 +28,6 @@ TYPICAL_MATCH: Final[dict[str, Json]] = {
     "os_version": -1,
     "proto": -1,
     "sip": "any",
-    "sipV6": "any",
     "sport_high": -1,
     "sport_low": -1,
     "svlan": -1,
@@ -37,8 +38,6 @@ TYPICAL_MATCH_IF_PRESENT: Final[dict[str, Json]] = {
     "sInterface": "",
     "s_rule_type": "prefix",
 }
-V6_KEYS: Final = frozenset({"sipV6", "dipV6"})
-ANY_IPV6: Final[Mapping[str, Json]] = dict.fromkeys(sorted(V6_KEYS), "any")
 RULE_KEYS: Final = frozenset({"name", "match", "action", "ruleLogicalId"})
 ANY_NUMBER: Final = -1
 PROTOCOL_KEY: Final = "proto"

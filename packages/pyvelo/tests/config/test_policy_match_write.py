@@ -8,7 +8,7 @@ from pyvelo.config.bindings.helpers import as_object, module_refs, rows_at
 from pyvelo.config.bindings.puts import BUSINESS_POLICY_PUT
 from pyvelo.config.bindings.rules_put import ADDRESS_GROUP_REF, SERVICE_GROUP_REF
 from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.model.policy import BusinessPolicyRule, PolicyAction, PolicyMatch
+from pyvelo.config.model.policy import BusinessPolicyRule, PolicyMatch
 from pyvelo.config.model.rule_match import GroupRef
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.core.json import Json
@@ -21,6 +21,8 @@ from rule_match_cases import (
     SG,
     WEB_GROUP,
     context,
+    key_sets,
+    rule,
 )
 
 STAGE: Final = "16-rules"
@@ -40,12 +42,6 @@ MATCHES: Final[list[PolicyMatch]] = [
 ]  # fmt: skip
 
 
-def rule(match: PolicyMatch, name: str = "r1") -> BusinessPolicyRule:
-    return BusinessPolicyRule(
-        name=name, match=match, action=PolicyAction(priority="low")
-    )
-
-
 def written(*rules: BusinessPolicyRule, wire: ProfileWire | None = None) -> ProfileWire:
     start = profile_at(STAGE)[0] if wire is None else wire
     return BUSINESS_POLICY_PUT.put(start, {GLOBAL_SEGMENT: rules}, context(STAGE))
@@ -58,10 +54,6 @@ def rule_row(wire: ProfileWire, name: str = "r1") -> dict[str, Json]:
 
 def rule_match(wire: ProfileWire, name: str = "r1") -> dict[str, Json]:
     return as_object(rule_row(wire, name)["match"])
-
-
-def key_sets(row: dict[str, Json]) -> tuple[set[str], set[str]]:
-    return set(as_object(row["match"])), set(as_object(row["action"]))
 
 
 def read_back(wire: ProfileWire) -> tuple[BusinessPolicyRule, ...]:

@@ -21,6 +21,7 @@ from rule_match_cases import (
     WEB_GROUP,
     WEB_ROW,
     context,
+    key_sets,
 )
 
 STAGE: Final = "15-css-profile"
@@ -59,10 +60,6 @@ def rule_match(wire: ProfileWire, name: str = "r1") -> dict[str, Json]:
 
 def deny(match: FirewallMatch, name: str = "r1") -> FirewallRule:
     return FirewallRule(name=name, match=match, action="deny")
-
-
-def key_sets(row: dict[str, Json]) -> tuple[set[str], set[str]]:
-    return set(as_object(row["match"])), set(as_object(row["action"]))
 
 
 def read_back(wire: ProfileWire) -> tuple[FirewallRule, ...]:

@@ -4,7 +4,10 @@ from typing import Final, Literal
 
 from put_context import desired_at
 from pyvelo.config.bindings.desired import Desired
+from pyvelo.config.bindings.helpers import as_object
+from pyvelo.config.model import ServiceGroup
 from pyvelo.config.model.common import PortRange
+from pyvelo.config.model.policy import BusinessPolicyRule, PolicyAction, PolicyMatch
 from pyvelo.config.model.rule_match import GroupRef
 from pyvelo.core.json import Json
 
@@ -25,6 +28,19 @@ WEB_GROUP: Final = GroupRef(service_group="web")
 NET_62: Final = IPv4Network("10.62.1.0/24")
 NET_61: Final = IPv4Network("10.61.0.0/16")
 HIGH_RANGE: Final = PortRange(low=1024, high=2048)
+WEB_SERVICES: Final = ServiceGroup(
+    kind="ServiceGroup", name="web", tcp=(443,), udp=(53,)
+)
+
+
+def rule(match: PolicyMatch, name: str = "r1") -> BusinessPolicyRule:
+    return BusinessPolicyRule(
+        name=name, match=match, action=PolicyAction(priority="low")
+    )
+
+
+def key_sets(row: dict[str, Json]) -> tuple[set[str], set[str]]:
+    return set(as_object(row["match"])), set(as_object(row["action"]))
 
 
 def ports(side: Literal["s", "d"], low: int, high: int) -> dict[str, Json]:

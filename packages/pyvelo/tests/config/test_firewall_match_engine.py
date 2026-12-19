@@ -9,12 +9,10 @@ from pyvelo.config.model import ServiceGroup
 from pyvelo.config.model.common import PortRange
 from pyvelo.config.model.profile import FirewallMatch, FirewallRule, GroupRef
 from pyvelo.config.model.service_group import IcmpMatch
+from rule_match_cases import DC_SERVERS, WEB_GROUP, WEB_SERVICES
 from schedule_documents import with_spoke_rules
 
-WEB: Final = ServiceGroup(kind="ServiceGroup", name="web", tcp=(443,), udp=(53,))
 PING: Final = ServiceGroup(kind="ServiceGroup", name="ping", icmp=(IcmpMatch(type=8),))
-DC: Final = GroupRef(address_group="ut1-dc-servers")
-WEB_REF: Final = GroupRef(service_group="web")
 PING_REF: Final = GroupRef(service_group="ping")
 
 
@@ -23,7 +21,7 @@ def deny(name: str, match: FirewallMatch) -> FirewallRule:
 
 
 FIRST: Final = (
-    deny("dc-web", FirewallMatch(source=DC, destination=WEB_REF)),
+    deny("dc-web", FirewallMatch(source=DC_SERVERS, destination=WEB_GROUP)),
     deny(
         "lab-ssh",
         FirewallMatch(
@@ -38,7 +36,7 @@ FIRST: Final = (
     deny("no-salesforce", FirewallMatch(application="Salesforce")),
 )
 CHANGED: Final = (
-    deny("dc-web", FirewallMatch(source=PING_REF, destination=WEB_REF)),
+    deny("dc-web", FirewallMatch(source=PING_REF, destination=WEB_GROUP)),
     deny(
         "lab-ssh",
         FirewallMatch(
@@ -49,7 +47,7 @@ CHANGED: Final = (
         ),
     ),
     deny("tunnels", FirewallMatch(protocol="gre", application="Salesforce")),
-    deny("pings", FirewallMatch(destination=DC)),
+    deny("pings", FirewallMatch(destination=DC_SERVERS)),
 )
 WITHOUT_WEB: Final = (
     deny("dc-web", FirewallMatch(source=PING_REF)),
@@ -62,11 +60,13 @@ async def test_firewall_rules_on_every_match_field_are_added_changed_and_removed
 ) -> None:
     fake, root = await u1_applied(tmp_path)
 
-    added = await applied_writes(fake, with_spoke_rules(WEB, firewall=FIRST), root)
+    added = await applied_writes(
+        fake, with_spoke_rules(WEB_SERVICES, firewall=FIRST), root
+    )
     assert added == [INSERT_GROUP, UPDATE]
 
     changed = await applied_writes(
-        fake, with_spoke_rules(WEB, PING, firewall=CHANGED), root
+        fake, with_spoke_rules(WEB_SERVICES, PING, firewall=CHANGED), root
     )
     assert changed == [INSERT_GROUP, UPDATE]
 

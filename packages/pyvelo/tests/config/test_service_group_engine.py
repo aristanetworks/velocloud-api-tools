@@ -16,10 +16,10 @@ from pyvelo.config.model import ServiceGroup
 from pyvelo.config.model.common import PortRange
 from pyvelo.config.model.service_group import IcmpMatch
 from pyvelo.core.json import Json
+from rule_match_cases import WEB_SERVICES
 from schedule_documents import GROUP_ONLY
 from schedule_helpers import HUB_AND_SPOKES
 
-WEB: Final = ServiceGroup(kind="ServiceGroup", name="web", tcp=(443,), udp=(53,))
 WEB_FILE: Final = "objects/service-groups/web.yaml"
 WEB_TEXT: Final = "kind: ServiceGroup\nname: web\ntcp: [443]\nudp: [53]\n"
 TCP_443: Final[dict[str, Json]] = {"proto": 6, "port_low": 443, "port_high": 443}
@@ -49,12 +49,12 @@ async def test_a_service_group_is_created_changed_renamed_and_deleted(
     tmp_path: Path,
 ) -> None:
     fake = FakeVco()
-    assert await applied_writes(fake, only(WEB), tmp_path) == [
+    assert await applied_writes(fake, only(WEB_SERVICES), tmp_path) == [
         "enterprise/insertObjectGroup"
     ]
     assert await port_groups(fake) == [("web", [TCP_443, UDP_53])]
 
-    changed = WEB.model_copy(
+    changed = WEB_SERVICES.model_copy(
         update={"tcp": (PortRange(low=8000, high=8100),), "icmp": (IcmpMatch(type=8),)}
     )
     since = len(fake.calls)
@@ -79,10 +79,10 @@ async def test_swapping_130_udp_ports_for_130_tcp_ports_sends_one_update_of_130_
     tmp_path: Path,
 ) -> None:
     fake, ports = FakeVco(), tuple(range(1000, 1130))
-    udp = WEB.model_copy(update={"tcp": (), "udp": ports})
+    udp = WEB_SERVICES.model_copy(update={"tcp": (), "udp": ports})
     _ = await applied_writes(fake, only(udp), tmp_path)
     since = len(fake.calls)
-    tcp = WEB.model_copy(update={"tcp": ports, "udp": ()})
+    tcp = WEB_SERVICES.model_copy(update={"tcp": ports, "udp": ()})
     assert await applied_writes(fake, only(tcp), tmp_path) == [UPDATE_GROUP]
     [(_, params)] = sent_since(fake, since)
     assert params["data"] == [
@@ -161,7 +161,9 @@ def test_adopt_selected_with_service_group_writes_a_file_that_loads(
         "kind: ServiceGroup\nname: web\ntcp: [443]\nudp: []\nicmp:\n  - {type: 8}\n"
     )
     loaded = load_documents(folder).service_groups["web"]
-    assert loaded == WEB.model_copy(update={"udp": (), "icmp": (IcmpMatch(type=8),)})
+    assert loaded == WEB_SERVICES.model_copy(
+        update={"udp": (), "icmp": (IcmpMatch(type=8),)}
+    )
     assert main(["apply", *common, "--commit", "c2"], client=fake.client()) == 0
     assert len(writes(fake)) == sent
 

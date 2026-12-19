@@ -19,7 +19,7 @@ from pyvelo.config.bindings.helpers import (
     unknown_key,
 )
 from pyvelo.config.bindings.policy_action_get import (
-    NO_NAT,
+    NO_NAT_V6,
     Place,
     action_keys,
     read_action,
@@ -58,19 +58,18 @@ IP_VERSIONS: Final[dict[str, Literal["both", "ipv4"]]] = {
 }
 POLICY_IPV6: Final = Ipv6Keys(
     match={**ANY_IPV6, "dip_prenat_enabledV6": 0, "sip_prenat_enabledV6": 0},
-    action={"natV6": NO_NAT},
+    action=NO_NAT_V6,
 )
 TYPICAL_POLICY_MATCH: Final[dict[str, Json]] = {
     k: v
     for k, v in TYPICAL_MATCH.items()
-    if k not in {"classid", "ipVersion", "dipV6", "sipV6"}
+    if k not in {"classid", "ipVersion", *V6_KEYS}
 }
 POLICY_MATCH_FILLER: Final[dict[str, Json]] = {
     **TYPICAL_MATCH_IF_PRESENT,
     "dip_prenat_enabled": 0,
-    "dip_prenat_enabledV6": 0,
     "sip_prenat_enabled": 0,
-    "sip_prenat_enabledV6": 0,
+    **{k: v for k, v in POLICY_IPV6.match.items() if k not in V6_KEYS},
 }
 _TYPICAL_RULE_MATCH: Final[dict[str, Json]] = {
     k: v for k, v in TYPICAL_POLICY_MATCH.items() if k not in TRAFFIC_KEYS
