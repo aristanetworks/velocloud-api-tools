@@ -2,21 +2,24 @@
 
 import re
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from ipaddress import IPv4Network
-from typing import Annotated, ClassVar, Final
+from typing import Annotated, ClassVar, Final, Literal, Self
 
 from pydantic import (
     AfterValidator,
     BaseModel,
     ConfigDict,
+    Discriminator,
     Field,
     PlainSerializer,
     PlainValidator,
     StringConstraints,
+    Tag,
     WithJsonSchema,
+    model_validator,
 )
 from pydantic_core import PydanticCustomError
 
@@ -145,6 +148,58 @@ type Duration = Annotated[
 type SortedSet[T: (str, IPv4Network)] = Annotated[
     tuple[T, ...], AfterValidator(_sorted_unique), Set()
 ]
+
+
+def _range_text(low: int, high: int) -> str:
+    return f"{{low: {low}, high: {high}}}"
+
+
+class NumberRange(UserModel):
+    """Whole numbers from low to high; a single value is written alone."""
+
+    low: int
+    """The lowest value in the range."""
+    high: int
+    """The highest value in the range; above low."""
+
+    @model_validator(mode="after")
+    def _ordered(self) -> Self:
+        if self.low > self.high:
+            swapped = _range_text(self.high, self.low)
+            raise ValueError(f"low is above high; write {swapped}")
+        if self.low == self.high:
+            raise ValueError(f"a range of one value; write {self.low}")
+        return self
+
+    @property
+    def text(self) -> str:
+        """The range as a file writes it."""
+        return _range_text(self.low, self.high)
+
+
+def _number_or_range(value: object) -> Literal["number", "range"]:
+    return "range" if isinstance(value, Mapping | NumberRange) else "number"
+
+
+type NumberOrRange[N: int, R: NumberRange] = Annotated[
+    Annotated[N, Tag("number")] | Annotated[R, Tag("range")],
+    Discriminator(_number_or_range),
+]
+"""One value or a range of values; errors name the branch the value took."""
+type PortNumber = Annotated[int, Field(strict=True, ge=0, le=65535)]
+
+
+class PortRange(NumberRange):
+    """A range of ports, such as {low: 8000, high: 8100}."""
+
+    low: PortNumber
+    """The lowest port, 0-65535."""
+    high: PortNumber
+    """The highest port, 0-65535; above low."""
+
+
+type Ports = NumberOrRange[PortNumber, PortRange]
+"""One port, such as 443, or a range of ports, such as {low: 8000, high: 8100}."""
 
 
 class GroupRef(UserModel):
