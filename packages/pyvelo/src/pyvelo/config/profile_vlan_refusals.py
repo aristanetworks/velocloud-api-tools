@@ -1,7 +1,7 @@
-"""Profile VLAN changes the VCO would carry into a managed edge's own VLAN rows.
+"""Profile VLAN changes the VCO would carry into a managed edge's override rows.
 
-own row = an edge VLAN row with `override` true: a take-over of a profile VLAN, or a
-    local VLAN when the profile has no row with its VLAN ID.
+override row = an edge VLAN row with `override` true: a take-over of a profile VLAN,
+    or a local VLAN when the profile has no row with its VLAN ID.
 """
 
 from collections.abc import Iterator, Mapping
@@ -19,7 +19,7 @@ from pyvelo.core.json import Json
 def profile_vlan_problems(
     documents: Documents, snapshot: Snapshot
 ) -> Iterator[Problem]:
-    """Each profile VLAN removed or added while a managed edge has an own row for it."""
+    """Each profile VLAN removed, renumbered or added over a managed edge's row."""
     for name, edge in documents.edges.items():
         wire = snapshot.edges.get(name)
         profile = documents.profiles.get(edge.profile)
@@ -31,28 +31,46 @@ def profile_vlan_problems(
         had = vlan_names(wire.profile)
         new = {n: v.vlan_id for n, v in profile.vlans.items() if v.vlan_id not in had}
         kept = {v.vlan_id for v in profile.vlans.values()}
-        for row in _own_rows(wire):
+        for row in _override_rows(wire):
             vlan_id = vlan_id_of(row)
             if vlan_id is None:
                 continue
             if vlan_id in had:
                 if vlan_id not in kept:
-                    yield _removed(file, ", ".join(had[vlan_id]), vlan_id, edge.name)
+                    yield from _taken_away(file, had[vlan_id], new, vlan_id, edge.name)
             else:
                 yield from _added(file, new, edge.name, row.get("name"), vlan_id)
 
 
-def _own_rows(wire: EdgeWire) -> Iterator[Mapping[str, Json]]:
+def _override_rows(wire: EdgeWire) -> Iterator[Mapping[str, Json]]:
     return (row for row in networks(wire) if row.get("override") is True)
 
 
-def _removed(file: PurePosixPath | None, name: str, vlan_id: int, edge: str) -> Problem:
-    return Problem(
+def _taken_away(
+    file: PurePosixPath | None,
+    names: tuple[str, ...],
+    new: Mapping[str, int],
+    vlan_id: int,
+    edge: str,
+) -> Iterator[Problem]:
+    if renumbered := [name for name in names if name in new]:
+        for name in renumbered:
+            yield Problem(
+                file,
+                render_path(("vlans", name, "vlan_id")),
+                f"changing the VLAN ID of VLAN {name} from {vlan_id} to {new[name]} is"
+                f" refused while edge {edge} takes it over in the VCO, which would keep"
+                f" VLAN ID {vlan_id} as a local VLAN of the edge; give it back on the"
+                " edge first",
+            )
+        return
+    name = ", ".join(names)
+    yield Problem(
         file,
         render_path(("vlans", name)),
         f"removing VLAN {name} (VLAN ID {vlan_id}) is refused while edge {edge} takes"
-        " it over in the VCO, which would keep it as the edge's own VLAN; give it back"
-        " on the edge first",
+        " it over in the VCO, which would keep it as a local VLAN of the edge; give it"
+        " back on the edge first",
     )
 
 
@@ -60,17 +78,27 @@ def _added(
     file: PurePosixPath | None,
     new: Mapping[str, int],
     edge: str,
-    own: Json,
+    local: Json,
     vlan_id: int,
 ) -> Iterator[Problem]:
     for name, new_id in new.items():
-        same = "VLAN ID" if new_id == vlan_id else "name" if name == own else None
-        if same is None:
+        if new_id == vlan_id:
+            same = "VLAN ID"
+            outcome = (
+                "which would turn the local VLAN into a take-over of the profile's"
+            )
+        elif name == local:
+            same = "name"
+            outcome = (
+                f"which would leave the edge two VLANs named {name}, which its file"
+                " cannot state"
+            )
+        else:
             continue
         yield Problem(
             file,
             render_path(("vlans", name)),
             f"adding VLAN {name} (VLAN ID {new_id}) is refused while edge {edge} has"
-            f" its own VLAN {own} with the same {same} in the VCO, which would take"
-            " the profile's VLAN over in its place; remove it from the edge first",
+            f" local VLAN {local} (VLAN ID {vlan_id}) with the same {same} in the VCO,"
+            f" {outcome}; remove it from the edge first",
         )

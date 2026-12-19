@@ -5,6 +5,7 @@ import pytest
 from execute_helpers import converged, run, u1_applied, writes
 from schedule_edits import (
     SPOKE_EDGE_FILES,
+    SPOKE_FILE,
     add_lab_vlan,
     remove_guest_addresses,
     remove_guest_vlan,
@@ -88,17 +89,51 @@ async def test_removing_a_profile_vlan_an_edge_takes_over_is_refused_before_any_
     assert report.refused == (
         f"refused: profiles/{profile}.yaml:vlans.guest: removing VLAN guest (VLAN ID"
         " 20) is refused while edge ut1-spoke-2 takes it over in the VCO, which would"
-        " keep it as the edge's own VLAN; give it back on the edge first"
+        " keep it as a local VLAN of the edge; give it back on the edge first"
+    )
+    assert len(writes(fake)) == sent
+
+
+async def test_changing_a_vlan_id_an_edge_takes_over_is_refused_before_any_call(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    folder = copy_hub_and_spokes(tmp_path)
+    assert (await run(fake, stated(folder, remove=GUEST, add=GUEST_OVERRIDE), state)).ok
+    edit(folder, SPOKE_FILE, "vlan_id: 20\n", "vlan_id: 21\n")
+    sent = len(writes(fake))
+    report = await run(fake, load(folder), state)
+    assert report.refused == (
+        "refused: profiles/ut1-spoke.yaml:vlans.guest.vlan_id: changing the VLAN ID"
+        " of VLAN guest from 20 to 21 is refused while edge ut1-spoke-2 takes it over"
+        " in the VCO, which would keep VLAN ID 20 as a local VLAN of the edge; give it"
+        " back on the edge first"
     )
     assert len(writes(fake)) == sent
 
 
 @pytest.mark.parametrize(
-    ("name", "vlan_id", "same"),
-    [("edgeonly", 40, "VLAN ID"), ("lab", 50, "name")],
+    ("name", "vlan_id", "same", "outcome"),
+    [
+        (
+            "edgeonly",
+            40,
+            "VLAN ID",
+            "which would turn the local VLAN into a take-over of the profile's",
+        ),
+        (
+            "lab",
+            50,
+            "name",
+            (
+                "which would leave the edge two VLANs named lab, which its file"
+                " cannot state"
+            ),
+        ),
+    ],
 )
 async def test_adding_a_profile_vlan_an_edge_has_locally_is_refused_before_any_call(
-    tmp_path: Path, name: str, vlan_id: int, same: str
+    tmp_path: Path, name: str, vlan_id: int, same: str, outcome: str
 ) -> None:
     fake, state = await u1_applied(tmp_path)
     ui_add_edge_only(fake, state)
@@ -109,9 +144,7 @@ async def test_adding_a_profile_vlan_an_edge_has_locally_is_refused_before_any_c
     report = await run(fake, load(folder), state)
     assert report.refused == (
         f"refused: profiles/ut1-spoke.yaml:vlans.lab: adding VLAN lab (VLAN ID 40) is"
-        f" refused while edge ut1-spoke-2 has its own VLAN {name} with the same"
-        f" {same} in the VCO,"
-        " which would take the profile's VLAN over in its place; remove it from the"
-        " edge first"
+        f" refused while edge ut1-spoke-2 has local VLAN {name} (VLAN ID {vlan_id})"
+        f" with the same {same} in the VCO, {outcome}; remove it from the edge first"
     )
     assert len(writes(fake)) == sent
