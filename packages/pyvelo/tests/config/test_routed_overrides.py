@@ -8,7 +8,7 @@ import pytest
 from fill_helpers import row_named
 from lab_stages import LAB, edge_at, edited, readable
 from put_context import desired_at
-from pyvelo.config.bindings.base import Unrepresentable
+from pyvelo.config.bindings.base import Read, Unrepresentable
 from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.bindings.edge_interfaces_get import EDGE_INTERFACES
 from pyvelo.config.bindings.edge_overrides_get import PORT_OVERRIDES
@@ -389,7 +389,7 @@ def with_link_on(wire: EdgeWire, port: str) -> EdgeWire:
     return dataclasses.replace(wire, modules=modules)
 
 
-def links_of(wire: EdgeWire) -> object:
+def links_of(wire: EdgeWire) -> Read[dict[str, WanLink] | None]:
     return WAN_LINKS.get(wire, edge_at(STAGE, "ut1-hub-1")[1])
 
 
