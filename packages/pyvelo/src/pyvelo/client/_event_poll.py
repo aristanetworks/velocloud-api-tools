@@ -1,18 +1,25 @@
 """Polling an enterprise's events from a stream cursor: each new event once.
 
 - received time: an event's ``created``, the second the VCO received it.
-- bucket: the events received in one minute, ten seconds or one second, selected by
-  one newest-first read (recent and archived rows as in ``_event_age``).
-- first read: the buckets since the cursor's ``through``, ten seconds at a time.
-- recheck: the buckets since ``complete_before``, read again to find events the VCO
-  showed some seconds after receiving them.
+- event ID: the ``id`` of a recent row (recent and archived rows as in
+  ``_event_age``); IDs rise with received time.
+- first read: a cursor with no ``last_id`` reads the events received since
+  ``repair_through``; when they fill more than a page, it reads only those up to the
+  highest ID on the first page, and the next poll reads on from there.
+- live read: the events with an ID above ``last_id`` received before ``until``, the
+  poll's start less the settle time.
+- repair read: the events with an ID up to ``last_id`` received since
+  ``repair_through``, to find events the VCO showed some seconds after receiving
+  them.
 - lookback: how long before its received time an event may have happened.
 """
 
+import operator
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
-from typing import Final, Self
+from enum import Enum, auto
+from typing import Final, NamedTuple
 from uuid import UUID
 
 from pydantic import MISSING
@@ -33,6 +40,7 @@ from pyvelo.client._event_slices import (
     ReadScope,
     UnresolvedRange,
     Unverified,
+    checked_page,
     newest_first_request,
     read_failure,
     read_newest_first,
@@ -42,37 +50,45 @@ from pyvelo.client._event_slices import (
 from pyvelo.client.exceptions import StreamCursorError
 from pyvelo.client.filters.translate import Predicate
 from pyvelo.client.schemas.event import (
-    EVENT_PAGE_LIMIT,
+    CreatedOperator,
     CreatedRule,
-    CreatedSpan,
     EventTypes,
     GetEnterpriseEventPage,
     GetEnterpriseEventsItem,
+    IdOperator,
+    IdRule,
 )
-from pyvelo.client.stream_cursor import RecheckStep, StreamCursor
+from pyvelo.client.stream_cursor import StreamCursor
 from pyvelo.core import (
     DAY,
     SECOND,
     ApiInterval,
-    PaginatedResult,
     as_utc,
     floor_to,
     missing_if_none,
 )
 
 _SETTLE: Final = timedelta(seconds=15)
-_RECHECK_LAG: Final = timedelta(seconds=60)
-_LOOKBACK: Final = DAY
+_OVERLAP: Final = timedelta(minutes=2)
+_REPAIR_INTERVAL: Final = timedelta(minutes=1)
+_EVENT_LAG: Final = DAY
 _AHEAD: Final = DAY
 _POLL_TIME: Final = timedelta(minutes=2)
 _SEEN_LIMIT: Final = 10_000
-_FIRST_STEP: Final = 10
-_FINER: Final[Mapping[CreatedSpan, CreatedSpan]] = {60: 10, 10: 1}
-_BUCKETS_PER_MINUTE: Final = 60 // _FIRST_STEP
+_SPLITTABLE: Final = frozenset(
+    {PageFault.PAGE_FILL, PageFault.PAGES_ENDED, PageFault.ORDER, PageFault.REPEAT}
+)
 _KEEP_NO_EVIDENCE: Final = timedelta(minutes=15)
 _NO_EVIDENCE_FLOOR: Final = AgeBracket(
     lower=NO_EVIDENCE_AGE, upper=None, likely_days=None
 )
+# Event rule operators are not filter-tree operators, so the filter tables don't fit.
+_HOLDS: Final[Mapping[CreatedOperator | IdOperator, Callable[[float, float], bool]]] = {
+    "greaterOrEquals": operator.ge,
+    "greaterThan": operator.gt,
+    "lesserOrEquals": operator.le,
+    "lesserThan": operator.lt,
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,199 +108,197 @@ class EventBatch:
     """The earliest time, UTC, a next poll can return anything new."""
 
 
+class _Received(NamedTuple):
+    """A bound on the received time of the events a read asks for."""
+
+    op: CreatedOperator
+    when: datetime
+
+
+class _Ids(NamedTuple):
+    """A bound on the IDs of the events a read asks for."""
+
+    op: IdOperator
+    event_id: int
+
+
 @dataclass(frozen=True, slots=True)
-class _Bucket:
-    """The events received in ``seconds`` from ``start``, of some types and edges."""
+class _Ask:
+    """The events one read asks for, by received time and ID."""
 
-    start: datetime
-    seconds: CreatedSpan
-    types: EventTypes
-    edge_ids: tuple[int, ...] | None
+    received: _Received
+    ids: _Ids | None
 
-    @property
-    def end(self) -> datetime:
-        return self.start + self.seconds * SECOND
+    def rules(self) -> list[CreatedRule | IdRule]:
+        created = CreatedRule.at(*self.received)
+        return [created] if self.ids is None else [created, IdRule.of(*self.ids)]
 
-    def finer(self) -> tuple[Self, ...] | None:
-        """The bucket in smaller buckets, or None when it is one second."""
-        seconds = _FINER.get(self.seconds)
-        if seconds is None:
-            return None
-        return tuple(
-            replace(self, start=self.start + offset * SECOND, seconds=seconds)
-            for offset in range(0, self.seconds, seconds)
+    def holds(self, row: GetEnterpriseEventsItem) -> bool:
+        """Whether *row*, a recent row, is one this read asks for."""
+        op, when = self.received
+        if not _HOLDS[op](row.created.timestamp(), when.timestamp()):
+            return False
+        return self.ids is None or _HOLDS[self.ids.op](
+            _event_id(row), self.ids.event_id
         )
 
 
 @dataclass(frozen=True, slots=True)
-class _Found:
-    """A bucket's rows, checked."""
+class _Part:
+    """The event types and edges one request of a read selects."""
 
-    rows: tuple[GetEnterpriseEventsItem, ...]
+    types: EventTypes
+    edge_ids: tuple[int, ...] | None
+
+
+class _Reach(Enum):
+    """How far a first or live read got."""
+
+    UNTIL = auto()
+    """Every event received before ``until`` was read."""
+    ONE_PAGE = auto()
+    """A first read found every event since ``repair_through`` on one page."""
+    ID_CAP = auto()
+    """A first read read only up to the highest ID on its first page."""
 
 
 @dataclass(frozen=True, slots=True)
-class _Finer:
-    """The buckets to read instead of one that could not be checked whole."""
-
-    parts: tuple[_Bucket, ...]
-
-
-type _Verdict = _Found | _Finer | Unverified | PageFault
+class _Read:
+    rows: list[GetEnterpriseEventsItem]
+    reach: _Reach
 
 
-@dataclass(slots=True)
-class _Load:
-    """Whether the first read read a first page, and whether one was crowded."""
-
-    read_first_page: bool = False
-    crowded: bool = False
-
-
-def _measured(read_page: PageReader, load: _Load) -> PageReader:
-    async def measured(
-        request: GetEnterpriseEventPage,
-    ) -> PaginatedResult[GetEnterpriseEventsItem]:
-        reply = await read_page(request)
-        if request.next_page_link is MISSING:
-            load.read_first_page = True
-            load.crowded |= (
-                reply.metadata.more
-                or len(reply.data) * _BUCKETS_PER_MINUTE > EVENT_PAGE_LIMIT
-            )
-        return reply
-
-    return measured
+def _event_id(row: GetEnterpriseEventsItem) -> int:
+    """The ID of a row the page checks kept as recent, which always has one."""
+    event_id = row.id_
+    if not isinstance(event_id, int):
+        raise TypeError(f"a recent event row has an ID, got {event_id!r}")
+    return event_id
 
 
-def _next_poll(cursor: StreamCursor) -> datetime:
-    """The earliest time a poll of *cursor* has a bucket to read."""
-    first = floor_to(cursor.through, _FIRST_STEP * SECOND) + _FIRST_STEP * SECOND
-    candidates = [first + _SETTLE]
-    if cursor.complete_before < cursor.through:
-        step = cursor.recheck_step * SECOND
-        recheck = floor_to(cursor.complete_before, step) + step + _RECHECK_LAG
-        candidates.append(recheck + _SETTLE)
-    return min(candidates)
-
-
-def _verdict(part: _Bucket, found: NewestFirst) -> _Verdict:
-    """*part*'s rows, the buckets to read instead, or why it can't be checked."""
+def _found(
+    part: _Part, ask: _Ask, found: NewestFirst
+) -> list[GetEnterpriseEventsItem] | GapReason:
+    """*found*'s rows, or why they can't be trusted."""
     if found.archived:
         return Unverified.UNCHECKABLE
-    match found.fault:
-        case None:
-            pass
-        case PageFault.TIME_LIMIT:
-            return Unverified.TIME_LIMIT
-        case PageFault.PAGE_FILL | PageFault.PAGES_ENDED:
-            finer = part.finer() or scope_halves(part)
-            return Unverified.CROWDED_SECOND if finer is None else _Finer(finer)
-        case fault:
-            return fault
-    if any(not part.start <= row.created < part.end for row in found.rows):
-        return Unverified.WRONG_TIMES
-    return _Found(found.rows)
+    if found.fault is not None:
+        return found.fault
+    if not all(ask.holds(row) for row in found.rows):
+        return Unverified.NOT_ASKED_FOR
+    return scoped_rows(found.rows, part.edge_ids)
 
 
 @dataclass(slots=True)
 class _Poller:
-    scope: ReadScope
+    read_page: PageReader
+    scope: _Part
     keep: Predicate | None
     enterprise_id: int | MISSING
     clock: Callable[[], datetime]
     interval_end: datetime
     deadline: datetime
+    since: datetime
+    until: datetime
     seen: dict[UUID, datetime]
     events: list[GetEnterpriseEventsItem] = field(
         default_factory=list[GetEnterpriseEventsItem]
     )
-    gaps: list[UnresolvedRange] = field(default_factory=list[UnresolvedRange])
+
+    async def first(self) -> _Read | GapReason:
+        """The events received since ``since``, up to an ID cap when they are many."""
+        ask = _Ask(_Received("greaterOrEquals", self.since), None)
+        if self.clock() >= self.deadline:
+            return Unverified.TIME_LIMIT
+        try:
+            reply = await self.read_page(self._request(self.scope, self.since, ask))
+        except READ_ERRORS as error:
+            return read_failure(error)
+        if self.clock() > self.deadline:
+            return Unverified.TIME_LIMIT
+        found = _found(self.scope, ask, checked_page(reply, (), set()))
+        if not isinstance(found, list):
+            return found
+        if not reply.metadata.more:
+            return _Read(found, _Reach.ONE_PAGE)
+        ceiling = max(_event_id(row) for row in found)
+        capped = await self.scan(
+            self.since, replace(ask, ids=_Ids("lesserOrEquals", ceiling))
+        )
+        return capped if not isinstance(capped, list) else _Read(capped, _Reach.ID_CAP)
 
     async def scan(
-        self, start: datetime, end: datetime, seconds: CreatedSpan, read: PageReader
-    ) -> datetime:
-        """Read the buckets from *start* to *end*; returns how far all were read."""
-        if start >= end:
-            return start
-        position = start
-        bucket_start = floor_to(start, seconds * SECOND)
-        while bucket_start < end:
-            root = _Bucket(bucket_start, seconds, self.scope.types, self.scope.edge_ids)
-            rows = await self._bucket(root, start, end, read)
-            if not isinstance(rows, list):
-                self.gaps.append(UnresolvedRange(position, end, rows))
-                return position
-            bucket_end = min(root.end, end)
-            self._add(rows, position, bucket_end)
-            position = bucket_end
-            bucket_start = root.end
-        return position
-
-    async def _bucket(
-        self, root: _Bucket, start: datetime, end: datetime, read: PageReader
+        self, start: datetime, ask: _Ask
     ) -> list[GetEnterpriseEventsItem] | GapReason:
-        pending = [root]
+        """Every event *ask* selects; a part that cannot be checked is split."""
+        pending = [self.scope]
         rows: list[GetEnterpriseEventsItem] = []
         while pending:
             part = pending.pop()
-            if part.start >= end or part.end <= start:
-                continue
             if self.clock() >= self.deadline:
                 return Unverified.TIME_LIMIT
             try:
                 found = await read_newest_first(
-                    read,
-                    self._request(part, start),
+                    self.read_page,
+                    self._request(part, start, ask),
                     clock=self.clock,
                     deadline=self.deadline,
                 )
             except READ_ERRORS as error:
                 return read_failure(error)
-            match _verdict(part, found):
-                case _Found(rows=found_rows):
-                    rows.extend(scoped_rows(found_rows, part.edge_ids))
-                case _Finer(parts=parts):
-                    pending.extend(reversed(parts))
-                case reason:
-                    return reason
+            if found.fault is PageFault.TIME_LIMIT:
+                return Unverified.TIME_LIMIT
+            if found.fault in _SPLITTABLE and not found.archived:
+                halves = scope_halves(part)
+                if halves is not None:
+                    pending.extend(reversed(halves))
+                    continue
+            checked = _found(part, ask, found)
+            if not isinstance(checked, list):
+                return checked
+            rows.extend(checked)
         return rows
 
-    def _request(self, part: _Bucket, start: datetime) -> GetEnterpriseEventPage:
+    def _request(
+        self, part: _Part, start: datetime, ask: _Ask
+    ) -> GetEnterpriseEventPage:
         return newest_first_request(
             self.enterprise_id,
             types=part.types,
             edge_ids=part.edge_ids,
-            received=CreatedRule.within(part.start, part.seconds),
-            interval=ApiInterval(
-                start=max(part.start, start) - _LOOKBACK, end=self.interval_end
-            ),
+            rules=ask.rules(),
+            interval=ApiInterval(start=start - _EVENT_LAG, end=self.interval_end),
         )
 
-    def _add(
-        self, rows: Iterable[GetEnterpriseEventsItem], start: datetime, end: datetime
-    ) -> None:
+    def add(self, rows: Iterable[GetEnterpriseEventsItem]) -> None:
         for row in rows:
-            if not start <= row.created < end or row.logical_id in self.seen:
+            if not self.since <= row.created < self.until:
+                continue
+            if row.logical_id in self.seen:
                 continue
             if self.keep is None or self.keep(row):
                 self.seen[row.logical_id] = row.created
                 self.events.append(row)
 
 
-def _kept_seen(
-    seen: Mapping[UUID, datetime], complete_before: datetime
-) -> tuple[list[tuple[UUID, datetime]], datetime]:
-    """The seen events a later recheck can meet, at most ``_SEEN_LIMIT`` of them.
+def _next_poll(cursor: StreamCursor) -> datetime:
+    """The earliest time a poll of *cursor* has a second of events to read."""
+    return cursor.through + SECOND + _SETTLE
 
-    Past it, the oldest seconds are dropped whole and *complete_before* moves past them.
+
+def _kept_seen(
+    seen: Mapping[UUID, datetime], repair_through: datetime
+) -> tuple[list[tuple[UUID, datetime]], datetime]:
+    """The seen events a later repair read can meet, at most ``_SEEN_LIMIT`` of them.
+
+    Past it, the oldest seconds are dropped whole and *repair_through* moves past them.
     """
     kept = sorted(
-        ((key, created) for key, created in seen.items() if created >= complete_before),
+        ((key, created) for key, created in seen.items() if created >= repair_through),
         key=lambda item: (item[1], item[0]),
     )
     if len(kept) <= _SEEN_LIMIT:
-        return kept, complete_before
+        return kept, repair_through
     last_dropped = kept[len(kept) - _SEEN_LIMIT - 1][1]
     return [item for item in kept if item[1] > last_dropped], last_dropped + SECOND
 
@@ -309,24 +323,33 @@ def _poll_bracket(estimate: AgeEstimate) -> AgeBracket:
 def _refuse_stale(
     cursor: StreamCursor, bracket: AgeBracket, deadline: datetime
 ) -> None:
-    if cursor.complete_before - _LOOKBACK < bracket.oldest_recent(deadline):
+    if cursor.repair_through - _EVENT_LAG < bracket.oldest_recent(deadline):
         raise StreamCursorError(
-            f"this stream cursor stopped at {cursor.complete_before.isoformat()}, too "
+            f"this stream cursor stopped at {cursor.repair_through.isoformat()}, too "
             f"long ago to poll on: read the events since then with collect_events and "
             f"start a new cursor where that read ends"
         )
 
 
 def _limit_gap(
-    rechecked: datetime,
-    complete_before: datetime,
-    recheck_gaps: Sequence[UnresolvedRange],
+    repaired: datetime,
+    repair_through: datetime,
+    repair_gaps: Sequence[UnresolvedRange],
 ) -> UnresolvedRange | None:
-    """The gap the seen limit leaves, after any gap the recheck already reported."""
-    start = max((gap.end for gap in recheck_gaps), default=rechecked)
-    if complete_before <= start:
+    """The gap the seen limit leaves, after any gap the repair already reported."""
+    start = max((gap.end for gap in repair_gaps), default=repaired)
+    if repair_through <= start:
         return None
-    return UnresolvedRange(start, complete_before, Unverified.RECHECK_LIMIT)
+    return UnresolvedRange(start, repair_through, Unverified.REPAIR_LIMIT)
+
+
+def _highest_id(
+    rows: Iterable[GetEnterpriseEventsItem], until: datetime, last_id: int | None
+) -> int | None:
+    ids = [_event_id(row) for row in rows if row.created < until]
+    if last_id is not None:
+        ids.append(last_id)
+    return max(ids, default=None)
 
 
 async def poll_from_cursor(
@@ -339,53 +362,78 @@ async def poll_from_cursor(
 ) -> EventBatch:
     """The events the VCO received since *cursor*'s last poll, each once.
 
-    Refuses a stale cursor or an uncheckable VCO; unchecked buckets become gaps.
+    Refuses a stale cursor or an uncheckable VCO; reads that fail become gaps.
     """
     scope = ReadScope.of(cursor.event_types, cursor.filters)
     started = floor_to(as_utc(clock()), SECOND)
-    if started < (ready := _next_poll(cursor)):
-        return EventBatch((), cursor, (), ready)
+    until = started - _SETTLE
+    if until <= cursor.through:
+        return EventBatch((), cursor, (), _next_poll(cursor))
     try:
         estimate = await ages.estimate(
             run_estimate, now=started, reuse_no_evidence_for=_KEEP_NO_EVIDENCE
         )
     except READ_ERRORS as error:
-        gap = UnresolvedRange(cursor.complete_before, started, read_failure(error))
+        gap = UnresolvedRange(cursor.through, until, read_failure(error))
         return EventBatch((), cursor, (gap,), started + _SETTLE)
     deadline = as_utc(clock()) + _POLL_TIME
     _refuse_stale(cursor, _poll_bracket(estimate), deadline)
     poller = _Poller(
-        scope=scope,
+        read_page=read_page,
+        scope=_Part(scope.types, scope.edge_ids),
         keep=scope.newest_first_test(),
         enterprise_id=missing_if_none(cursor.enterprise_id),
         clock=clock,
         interval_end=started + _AHEAD,
         deadline=deadline,
+        since=cursor.repair_through,
+        until=until,
         seen={event.logical_id: event.created for event in cursor.seen},
     )
-    first_end = floor_to(started - _SETTLE, _FIRST_STEP * SECOND)
-    load = _Load()
-    through = await poller.scan(
-        cursor.through, first_end, _FIRST_STEP, _measured(read_page, load)
+    through, last_id, repair_through = (
+        cursor.through,
+        cursor.last_id,
+        cursor.repair_through,
     )
-    step: RecheckStep = cursor.recheck_step
-    if load.read_first_page:
-        step = _FIRST_STEP if load.crowded else 60
-    recheck_end = min(cursor.through, floor_to(first_end - _RECHECK_LAG, step * SECOND))
-    first_gaps = len(poller.gaps)
-    rechecked = await poller.scan(cursor.complete_before, recheck_end, step, read_page)
-    if rechecked == cursor.through:
-        # A bucket first read after the recheck lag needs no recheck.
-        rechecked = max(rechecked, min(through, first_end - _RECHECK_LAG))
-    seen, complete_before = _kept_seen(poller.seen, rechecked)
-    limit_gap = _limit_gap(rechecked, complete_before, poller.gaps[first_gaps:])
-    gaps = tuple(poller.gaps) if limit_gap is None else (*poller.gaps, limit_gap)
+    gaps: list[UnresolvedRange] = []
+    if last_id is None:
+        read = await poller.first()
+    else:
+        live = _Ask(_Received("lesserThan", until), _Ids("greaterThan", last_id))
+        scanned = await poller.scan(repair_through, live)
+        read = _Read(scanned, _Reach.UNTIL) if isinstance(scanned, list) else scanned
+    if isinstance(read, _Read):
+        poller.add(read.rows)
+        last_id = _highest_id(read.rows, until, last_id)
+        if read.reach is not _Reach.ID_CAP:
+            through = until
+        if read.reach is _Reach.ONE_PAGE:
+            repair_through = max(repair_through, until - _OVERLAP)
+    else:
+        gaps.append(UnresolvedRange(cursor.through, until, read))
+    live_gaps = len(gaps)
+    repair_end = min(through, until - _OVERLAP)
+    if last_id is not None and repair_end - repair_through >= _REPAIR_INTERVAL:
+        repair = _Ask(
+            _Received("greaterOrEquals", repair_through),
+            _Ids("lesserOrEquals", last_id),
+        )
+        match await poller.scan(repair_through, repair):
+            case list() as rows:
+                poller.add(rows)
+                repair_through = repair_end
+            case reason:
+                gaps.append(UnresolvedRange(repair_through, repair_end, reason))
+    seen, kept_from = _kept_seen(poller.seen, repair_through)
+    limit_gap = _limit_gap(repair_through, kept_from, gaps[live_gaps:])
+    if limit_gap is not None:
+        gaps.append(limit_gap)
     next_cursor = StreamCursor.model_validate(
         dict(cursor)
         | {
-            "through": through,
-            "complete_before": complete_before,
-            "recheck_step": step,
+            "through": max(through, kept_from),
+            "last_id": last_id,
+            "repair_through": kept_from,
             "seen": seen,
         }
     )
@@ -394,6 +442,6 @@ async def poll_from_cursor(
             sorted(poller.events, key=lambda row: (row.created, row.logical_id))
         ),
         cursor=next_cursor,
-        gaps=gaps,
+        gaps=tuple(gaps),
         poll_after=max(_next_poll(next_cursor), started + _SETTLE if gaps else started),
     )

@@ -47,7 +47,6 @@ from pyvelo.core import SECOND, as_utc, ceil_to, utc_now
 from pyvelo.core.filters import Filter
 
 type StreamKind = Literal["events"]
-type RecheckStep = Literal[10, 60]
 
 _VERSION: Final = 1
 _FINGERPRINT_CHARS: Final = 32
@@ -172,11 +171,13 @@ class StreamCursor(BaseModel):
     filters: Filter | None = None
     """The filter every poll applies, in the form ``collect_events`` takes."""
     through: _Second
-    """The polls have looked for the events the VCO recorded up to this second."""
-    complete_before: _Second
+    """Events recorded before this second were read or reported as a gap.
+
+    Later polls read on from ``last_id``."""
+    last_id: Annotated[StrictInt, Field(gt=0)] | None = None
+    """The highest event ID a poll has read; None until a poll reads one."""
+    repair_through: _Second
     """Every event the VCO recorded before this second was returned or in a gap."""
-    recheck_step: RecheckStep = 60
-    """The seconds a poll reads at once when it looks again at recent events."""
     seen: tuple[_SeenEvent, ...] = ()
     """Events already returned that a later poll could meet again, oldest first."""
 
@@ -215,18 +216,14 @@ class StreamCursor(BaseModel):
 
     @model_validator(mode="after")
     def _check_cursor(self) -> Self:
-        if self.complete_before > self.through:
+        if self.repair_through > self.through:
             raise ValueError(
                 f"a cursor is complete only up to where it has read, got "
-                f"{self.complete_before} after {self.through}"
+                f"{self.repair_through} after {self.through}"
             )
-        if any(
-            not self.complete_before <= event.created < self.through
-            for event in self.seen
-        ):
+        if any(event.created < self.repair_through for event in self.seen):
             raise ValueError(
-                "a cursor's seen events were recorded from complete_before up to "
-                "through"
+                "a cursor's seen events were recorded at or after repair_through"
             )
         ReadScope.of(self.event_types, self.filters)
         return self
@@ -259,7 +256,7 @@ class StreamCursor(BaseModel):
             event_types=None if event_types is None else tuple(event_types),
             filters=filters,
             through=first,
-            complete_before=first,
+            repair_through=first,
         )
 
     @override

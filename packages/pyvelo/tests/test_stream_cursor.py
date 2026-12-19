@@ -32,8 +32,8 @@ def _full_cursor() -> StreamCursor:
             F.edge_id.in_([3, 4]) & ((F.severity == "ALERT") | F.message.is_null())
         ),
         through=_START + timedelta(minutes=5),
-        complete_before=_START + timedelta(minutes=3),
-        recheck_step=10,
+        last_id=48_211,
+        repair_through=_START + timedelta(minutes=3),
         seen=(
             _SeenEvent(uuid.UUID(int=3), _START + timedelta(minutes=4, seconds=7)),
             _SeenEvent(uuid.UUID(int=1), _START + timedelta(minutes=3)),
@@ -131,9 +131,10 @@ def test_a_new_cursor_starts_at_the_next_whole_second_with_nothing_seen() -> Non
         start=_START + timedelta(microseconds=1),
     )
 
-    assert cursor.through == cursor.complete_before == _START + timedelta(seconds=1)
-    assert (cursor.vco, cursor.enterprise_id, cursor.seen) == (
+    assert cursor.through == cursor.repair_through == _START + timedelta(seconds=1)
+    assert (cursor.vco, cursor.enterprise_id, cursor.last_id, cursor.seen) == (
         _CLIENT.vco_fingerprint,
+        None,
         None,
         (),
     )
@@ -243,8 +244,10 @@ def test_an_unknown_kind_is_refused(form: _Form) -> None:
         {"filters": {"field": "edge_id", "op": "like", "value": 3}},
         {"through": "2026-12-01T09:30:00"},
         {"through": "2026-12-01T09:30:00.500000Z"},
-        {"complete_before": "2026-12-01T09:40:00Z"},
-        {"recheck_step": 30},
+        {"repair_through": "2026-12-01T09:40:00Z"},
+        {"last_id": 0},
+        {"last_id": "48211"},
+        {"last_id": True},
         {"seen": {"2026-12-01T09:33:00Z": ["not-an-id"]}},
         {"seen": [["not-an-id", "2026-12-01T09:33:00Z"]]},
         {"position": 1},
@@ -258,15 +261,9 @@ def test_a_cursor_that_cannot_be_used_is_refused(
         load(edited(_full_cursor(), **changes))
 
 
-@pytest.mark.parametrize(
-    "created",
-    [_START + timedelta(minutes=2, seconds=59), _START + timedelta(minutes=5)],
-    ids=["before-complete-before", "at-through"],
-)
-def test_a_cursor_refuses_seen_events_outside_its_recheck_range(
-    created: datetime,
-) -> None:
+def test_a_cursor_refuses_seen_events_before_its_repair_point() -> None:
     cursor = _full_cursor()
+    created = _START + timedelta(minutes=2, seconds=59)
     seen = (_SeenEvent(uuid.UUID(int=9), created),)
     with pytest.raises(ValueError, match="seen events"):
         _ = _with(cursor, seen=seen)

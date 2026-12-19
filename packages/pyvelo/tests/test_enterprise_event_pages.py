@@ -1,6 +1,6 @@
 import json
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Any
 
 import httpx2
 import pytest
@@ -16,6 +16,7 @@ from pyvelo.client.schemas.event import (
     EventTypeRule,
     GetEnterpriseEventPage,
     GetEnterpriseEvents,
+    IdRule,
 )
 from pyvelo.core import DAY, HOUR, SECOND, ApiInterval, utc_now
 from pyvelo.core.filters import F
@@ -106,31 +107,22 @@ def test_an_unknown_created_operator_is_refused() -> None:
 
 def test_created_value_is_utc_to_the_second() -> None:
     plus_two = datetime.fromisoformat("2026-01-01T02:30:05.900+02:00")
-    assert CreatedRule.at("greaterThan", plus_two).values == ("2026-01-01 00:30:05",)
+    assert CreatedRule.at("greaterOrEquals", plus_two).values == (
+        "2026-01-01 00:30:05",
+    )
     with pytest.raises(ValueError, match="aware"):
-        CreatedRule.at("greaterThan", datetime(2026, 1, 1))  # noqa: DTZ001 (the naive time is the case)
+        CreatedRule.at("greaterOrEquals", datetime(2026, 1, 1))  # noqa: DTZ001 (the naive time is the case)
 
 
-@pytest.mark.parametrize(
-    ("seconds", "op", "value"),
-    [
-        (1, "is", "2026-01-01 00:30:20"),
-        (10, "startsWith", "2026-01-01 00:30:2"),
-        (60, "startsWith", "2026-01-01 00:30"),
-    ],
-)
-def test_a_received_span_is_one_rule(
-    seconds: Literal[1, 10, 60], op: str, value: str
-) -> None:
-    start = datetime(2026, 1, 1, 0, 30, 20 if seconds < 60 else 0, tzinfo=UTC)
-    rule = CreatedRule.within(start, seconds)
-    assert (rule.op, rule.values) == (op, (value,))
-
-
-@pytest.mark.parametrize("seconds", [10, 60])
-def test_a_received_span_off_its_grid_is_refused(seconds: Literal[10, 60]) -> None:
-    with pytest.raises(ValueError, match="on its grid"):
-        _ = CreatedRule.within(datetime(2026, 1, 1, 0, 30, 25, tzinfo=UTC), seconds)
+def test_an_id_rule_sends_the_id_as_a_number() -> None:
+    rule = IdRule.of("greaterThan", 48_211)
+    assert rule.model_dump(mode="json", by_alias=True) == {
+        "field": "id",
+        "op": "greaterThan",
+        "values": [48_211],
+    }
+    with pytest.raises(ValidationError):
+        IdRule.model_validate({"op": "lessThan", "values": [1]})
 
 
 async def test_a_page_parses_rows_with_and_without_id(
