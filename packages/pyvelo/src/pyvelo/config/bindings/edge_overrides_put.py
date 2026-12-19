@@ -1,4 +1,4 @@
-"""Writes of the routed ports an edge takes over from its profile, each row whole."""
+"""Writes of the ports an edge takes over from its profile, each row whole."""
 
 from pyvelo.config.bindings.desired import Desired, PutError
 from pyvelo.config.bindings.edge_interfaces_put import edge_family_of, routed_by_name
@@ -10,6 +10,10 @@ from pyvelo.config.bindings.override_rows import (
     take_over_refusal,
 )
 from pyvelo.config.bindings.put_helpers import segment_id, with_module
+from pyvelo.config.bindings.switched_rows import (
+    capability_refusal,
+    put_switched_override,
+)
 from pyvelo.config.model.edge_overrides import EdgeOverrides, PortOverride
 from pyvelo.config.model.profile import Routed
 from pyvelo.config.snapshot import EdgeWire
@@ -31,11 +35,11 @@ def put_override_port(
             f"port {port}: the edge takes it over, and the file lists it in"
             " neither interfaces nor overrides.interfaces"
         )
-    if not isinstance(want, Routed):
-        raise PutError(
-            f"port {port}: overriding it as {want.mode} is not supported yet"
-        )
     family = edge_family_of(wire)
+    if reason := capability_refusal(wire, family, port, want):
+        raise PutError(f"port {port}: {reason}")
+    if not isinstance(want, Routed):
+        return put_switched_override(wire, family, port, want)
     made = profile_row(wire, family, port)
     if made is None:
         raise PutError(f"the profile has no routed row for port {port}")

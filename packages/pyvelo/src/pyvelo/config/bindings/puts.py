@@ -222,8 +222,8 @@ EDGE_PUTS: Final[tuple[ResourcePut[EdgeWire], ...]] = checked_puts(
     (
         EDGE_VLANS_PUT,
         EDGE_INTERFACES_PUT,
-        EDGE_OVERRIDES_PUT,
         LOCAL_VLANS_PUT,
+        EDGE_OVERRIDES_PUT,
         WAN_LINKS_PUT,
     ),
     EDGE,

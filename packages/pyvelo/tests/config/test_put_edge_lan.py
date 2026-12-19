@@ -10,7 +10,6 @@ from lab_stages import (
     SPOKE_EDGES_STAGE,
     edge_at,
     edited,
-    profile_at,
     readable,
     readable_keys,
 )
@@ -18,7 +17,6 @@ from put_context import desired_at
 from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.bindings.edge_interfaces_get import EDGE_INTERFACES
 from pyvelo.config.bindings.edge_vlans_get import EDGE_VLANS
-from pyvelo.config.bindings.edge_vlans_put import vlan_ports
 from pyvelo.config.bindings.puts import (
     EDGE_INTERFACES_PUT,
     EDGE_OVERRIDES_PUT,
@@ -27,6 +25,7 @@ from pyvelo.config.bindings.puts import (
     LOCAL_VLANS_PUT,
     WAN_LINKS_PUT,
 )
+from pyvelo.config.bindings.switched_rows import vlan_ports
 from pyvelo.config.bindings.vlan_dhcp_get import dhcp_pool
 from pyvelo.config.bindings.vlans_get import VLANS, networks
 from pyvelo.config.bindings.vlans_put import put_vlans
@@ -64,22 +63,24 @@ def put_vlans_at(wire: EdgeWire, value: dict[str, EdgeVlan], stage: str) -> Edge
 
 
 def test_vlan_ports_skips_a_port_row_without_a_name() -> None:
-    profile = profile_at(SPOKE_EDGES_STAGE, "ut1-spoke")[0]
-    assert vlan_ports(profile, "edge6X0", 10) == ["GE1", "GE2"]
+    wire, _ = edge_at(SPOKE_EDGES_STAGE, SPOKE_1.name)
+    assert vlan_ports(wire, 10) == ["GE1", "GE2"]
 
     def drop(modules: dict[str, Any]) -> None:
         lan = modules["deviceSettings"]["data"]["models"]["edge6X0"]["lan"]
         del lan["interfaces"][0]["name"]
 
-    assert vlan_ports(edited(profile, drop), "edge6X0", 10) == ["GE2"]
+    assert wire.profile is not None
+    profile = edited(wire.profile, drop)
+    assert vlan_ports(dataclasses.replace(wire, profile=profile), 10) == ["GE2"]
 
 
 def test_edge_puts_are_registered() -> None:
     assert EDGE_PUTS == (
         EDGE_VLANS_PUT,
         EDGE_INTERFACES_PUT,
-        EDGE_OVERRIDES_PUT,
         LOCAL_VLANS_PUT,
+        EDGE_OVERRIDES_PUT,
         WAN_LINKS_PUT,
     )
 

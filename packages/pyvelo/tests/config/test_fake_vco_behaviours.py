@@ -414,8 +414,10 @@ def cams_added(data: Row) -> None:
 
 
 def edge_only_50(data: Row) -> None:
-    row = copy.deepcopy(vlans(data)[20]) | {"vlanId": 50, "name": "edgeonly"}
-    data["lan"]["networks"].append(row)
+    row = copy.deepcopy(vlans(data)[20])
+    data["lan"]["networks"].append(
+        row | {"vlanId": 50, "name": "edgeonly", "interfaces": []}
+    )
 
 
 def own_port_on_20(data: Row) -> None:
@@ -441,7 +443,7 @@ def test_a_profile_vlan_delete_leaves_an_edge_override_row_as_the_vco_does() -> 
         "ut1-spoke-2", own_port_on_20, guest_removed
     )
     assert "result" in answer
-    assert after[20] == before[20]
+    assert after[20] == before[20] | {"interfaces": []}
 
 
 def test_a_profile_vlan_write_keeps_an_edge_only_row_as_the_vco_does() -> None:
@@ -474,6 +476,27 @@ def test_a_profile_vlan_delete_an_edge_port_names_is_refused_as_the_vco_does() -
         }
     ]
     assert after == before
+
+
+def ge2_taken_over_with_50(data: Row) -> None:
+    edge_only_50(data)
+    data["lan"]["interfaces"] = [
+        {"name": "GE2", "portMode": "trunk", "vlanIds": [10, 20, 30, 50]}
+    ]
+
+
+def ge1_on_guest(data: Row) -> None:
+    ports = data["models"]["edge6X0"]["lan"]["interfaces"]
+    row_named(ports, "GE1")["vlanIds"] = [20]
+
+
+def test_a_profile_port_change_lists_each_vlans_ports_edge_rows_first() -> None:
+    _, after, answer = spoke_profile_write(
+        "ut1-spoke-2", ge2_taken_over_with_50, ge1_on_guest
+    )
+    assert "result" in answer
+    ports = {vlan: row["interfaces"] for vlan, row in after.items()}
+    assert ports == {10: ["GE2"], 20: ["GE2", "GE1"], 30: ["GE2"], 50: ["GE2"]}
 
 
 def test_a_profile_vlan_write_keeps_the_edges_filled_routed_rows() -> None:

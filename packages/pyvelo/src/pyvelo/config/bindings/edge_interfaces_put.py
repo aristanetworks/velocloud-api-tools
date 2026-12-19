@@ -14,6 +14,7 @@ from pyvelo.config.bindings.override_rows import (
 )
 from pyvelo.config.bindings.put_helpers import fill_absent, stamped, with_module
 from pyvelo.config.bindings.resources_get import edge_family
+from pyvelo.config.bindings.switched_rows import given_back_switched
 from pyvelo.config.model.edge_overrides import EdgeInterface
 from pyvelo.config.model.profile import Interface, Routed
 from pyvelo.config.snapshot import EdgeWire
@@ -58,6 +59,21 @@ def routed_by_name(module: dict[str, Json]) -> dict[str, dict[str, Json]]:
     return {name: row for row in rows if isinstance(name := row.get("name"), str)}
 
 
+def _give_back(
+    wire: EdgeWire,
+    family: str,
+    port: str,
+    want: EdgeInterface,
+    row: dict[str, Json],
+) -> None:
+    profile = profile_row(wire, family, port)
+    if profile is None:
+        raise PutError(f"the profile has no routed row for port {port}")
+    given_back = inherited_row(profile, want, stored=row)
+    row.clear()
+    row.update(given_back)
+
+
 def put_edge_port(
     wire: EdgeWire, port: str, want: EdgeInterface | Absent, ctx: Desired
 ) -> EdgeWire:
@@ -76,18 +92,15 @@ def put_edge_port(
         raise PutError(f"port {port}: the profile sets no static address")
 
     def change(module: dict[str, Json]) -> None:
+        if given_back_switched(module, port):
+            return
         row = routed_by_name(module).get(port)
         if row is None:
             if want == EdgeInterface():
                 return
             raise PutError(f"the edge has no routed row for port {port}")
         if row.get("override") is True:
-            profile = profile_row(wire, family, port)
-            if profile is None:
-                raise PutError(f"the profile has no routed row for port {port}")
-            given_back = inherited_row(profile, want, stored=row)
-            row.clear()
-            row.update(given_back)
+            _give_back(wire, family, port, want, row)
             return
         if not static or ("override" in row and read_port(port, row, made) == want):
             return

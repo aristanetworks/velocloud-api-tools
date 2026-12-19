@@ -5,6 +5,8 @@ import pytest
 from pydantic import BaseModel, Field
 from pyvelo.config.flatten import flatten, item_type, marked, under, within
 from pyvelo.config.model import RESOURCES, ServiceGroup
+from pyvelo.config.model_path import model_steps
+from pyvelo.config.overlay import field_value
 from pyvelo.config.ownership import (
     Atomic,
     CreateOnly,
@@ -15,8 +17,6 @@ from pyvelo.config.ownership import (
     Set,
     Tagged,
 )
-from pyvelo.config.model_path import model_steps
-from pyvelo.config.overlay import field_value
 from schedule_documents import DOCS
 
 WEB = ServiceGroup(kind="ServiceGroup", name="web", tcp=(443,))

@@ -90,6 +90,30 @@ def _ports(model: Row, vlan: object) -> list[str]:
     ]
 
 
+def _switched(profile_data: Row, edge: Row) -> list[Row]:
+    return (_model(profile_data, edge).get("lan") or {}).get("interfaces") or []
+
+
+def _list_vlan_ports(data: Row, model: Row) -> None:
+    own = (data.get("lan") or {}).get("interfaces") or []
+    taken = {port["name"] for port in own}
+    rest = (model.get("lan") or {}).get("interfaces") or []
+    ports = [*own, *(p for p in rest if p["name"] not in taken)]
+    for row in _networks(data):
+        row["interfaces"] = _ports({"lan": {"interfaces": ports}}, row["vlanId"])
+
+
+def _rewrite_lan(
+    data: Row, networks: tuple[list[Row], list[Row]], model: Row, *, ports_moved: bool
+) -> None:
+    before, after = networks
+    if before != after:
+        lan = data.setdefault("lan", {})
+        _rewrite_networks(lan, before, after, model, _keep_edge_fill)
+    if before != after or ports_moved:
+        _list_vlan_ports(data, model)
+
+
 def _edge_row(profile_row: Row, model: Row, held: Row | None = None) -> Row:
     kept = {k: held[k] for k in EDGE_KEPT if k in held} if held else {}
     vlan = profile_row["vlanId"]
@@ -303,9 +327,8 @@ def _on_profile_write(store: ModuleStore, new: Row, old: Row | None) -> None:
         data["routedInterfaces"] = _refreshed_routed(
             data.get("routedInterfaces") or [], change
         )
-        if before != after:
-            lan = data.setdefault("lan", {})
-            _rewrite_networks(lan, before, after, change.model, _keep_edge_fill)
+        moved = _switched(old["data"], edge) != _switched(new["data"], edge)
+        _rewrite_lan(data, (before, after), change.model, ports_moved=moved)
         if vpn_changed:
             _with_nsd_routes(data)
 

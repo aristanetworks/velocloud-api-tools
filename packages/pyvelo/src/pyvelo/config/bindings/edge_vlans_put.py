@@ -10,9 +10,9 @@ from dataclasses import dataclass
 from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.desired import Desired, PutError
 from pyvelo.config.bindings.edge_vlans_get import unaddressed_prefix
-from pyvelo.config.bindings.helpers import as_list, as_object, module_data, rows_at
+from pyvelo.config.bindings.helpers import rows_at
 from pyvelo.config.bindings.put_helpers import lan_block, put_keyed, with_module
-from pyvelo.config.bindings.resources_get import edge_family
+from pyvelo.config.bindings.switched_rows import vlan_ports
 from pyvelo.config.bindings.vlan_dhcp_get import dhcp_pool
 from pyvelo.config.bindings.vlan_override_rows import (
     fixed_ip_rows,
@@ -24,7 +24,7 @@ from pyvelo.config.bindings.vlans_get import VLANS, networks, vlan_id_of
 from pyvelo.config.model.edge_vlans import EdgeVlan, FixedIp
 from pyvelo.config.model.vlan import DhcpServer, PerEdge
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
-from pyvelo.core.json import Json, copy_json, is_dict
+from pyvelo.core.json import Json, copy_json
 
 
 @dataclass(frozen=True)
@@ -39,20 +39,6 @@ class _Wanted:
 def _stores_fixed(row: dict[str, Json], fixed: tuple[FixedIp, ...]) -> bool:
     stored = fixed_ips("edge row", row)
     return not isinstance(stored, Unrepresentable) and stored == fixed
-
-
-def vlan_ports(profile: ProfileWire, family: str, vlan_id: int) -> list[str]:
-    """The profile's enabled switched ports of *family* carrying *vlan_id*, in order."""
-    block = as_object(module_data(profile, "deviceSettings").get("models")).get(family)
-    if not is_dict(block):
-        raise PutError(f"the profile has no {family} ports")
-    return [
-        name
-        for row in rows_at(block, "lan", "interfaces")
-        if isinstance(name := row.get("name"), str)
-        and row.get("disabled") is not True
-        and vlan_id in as_list(row.get("vlanIds"))
-    ]
 
 
 def _wanted(
@@ -105,11 +91,9 @@ def _patched(row: dict[str, Json], wanted: _Wanted) -> dict[str, Json]:
     return found
 
 
-def _created(
-    profile: ProfileWire, family: str, vlan_id: int, wanted: _Wanted
-) -> dict[str, Json]:
+def _created(wire: EdgeWire, vlan_id: int, wanted: _Wanted) -> dict[str, Json]:
     row = copy_json(wanted.made) | {"override": False}
-    row["interfaces"] = list[Json](vlan_ports(profile, family, vlan_id))
+    row["interfaces"] = vlan_ports(wire, vlan_id)
     _patch(row, wanted)
     return row
 
@@ -160,10 +144,7 @@ def put_edge_vlans(
         raise PutError(f"the edge has no row for VLAN {', '.join(missing)}")
 
     def stamp(vlan_id: int, one: _Wanted) -> dict[str, Json]:
-        family = edge_family(wire)
-        if isinstance(family, Unrepresentable):
-            raise PutError(family.reason)
-        return _created(profile, family, vlan_id, one)
+        return _created(wire, vlan_id, one)
 
     def change(module: dict[str, Json]) -> None:
         lan = lan_block(module)
