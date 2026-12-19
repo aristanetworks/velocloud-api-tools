@@ -8,7 +8,6 @@ from fake_vco import (
     CLONE,
     EDGE_LIST,
     PROVISION,
-    UNFILLED_RELEASE,
     UPDATE,
     FakeVco,
     held,
@@ -23,12 +22,12 @@ from lab_replay import (
     recorded,
     recording,
 )
+from lab_vco import RELEASE
 from pyvelo.client import VcoClient
 from pyvelo.config.run import apply
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.core.json import Json
 from pyvelo.testing import make_transport
-from pyvelo.wire.fills import fill_for
 from schedule_documents import DOCS
 from wire_approx import comparable
 
@@ -69,7 +68,7 @@ def same(lab: Json, fake: Json) -> list[str]:
 
 
 async def fake_run(tmp_path: Path) -> list[Exchange]:
-    fake = FakeVco(release=UNFILLED_RELEASE)
+    fake = FakeVco(release=RELEASE)
     seen: list[Exchange] = []
 
     def handler(request: httpx2.Request) -> httpx2.Response:
@@ -91,10 +90,6 @@ async def fake_run(tmp_path: Path) -> list[Exchange]:
     )
     assert report.ok
     return seen
-
-
-def test_the_lab_runs_are_replayed_under_a_release_with_no_fill() -> None:
-    assert fill_for(UNFILLED_RELEASE) is None
 
 
 async def test_the_fake_matches_the_lab_run_step_by_step(tmp_path: Path) -> None:
