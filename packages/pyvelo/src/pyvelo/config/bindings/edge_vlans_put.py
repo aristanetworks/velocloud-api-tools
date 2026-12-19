@@ -1,176 +1,160 @@
-"""Writes of an edge's own addresses on its profile's VLANs into its LAN networks.
+"""Write inherited, overridden and local VLANs in the same LAN network list."""
 
-A row with `override` true is the overrides' or local VLANs' put's, unless the file
-lists its VLAN here: then it is given back to the profile.
-"""
+from collections.abc import Iterable, Mapping
+from typing import final
 
-from collections.abc import Mapping
-from dataclasses import dataclass
-
-from pyvelo.config.bindings.base import Unrepresentable
-from pyvelo.config.bindings.desired import Desired, PutError
+from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.bindings.edge_vlans_get import (
+    ProfileVlan,
     ProfileVlans,
-    profile_vlans,
     unaddressed_prefix,
 )
 from pyvelo.config.bindings.helpers import rows_at
-from pyvelo.config.bindings.put_helpers import lan_block, put_keyed, with_module
+from pyvelo.config.bindings.put_helpers import lan_block, segment_id
 from pyvelo.config.bindings.switched_rows import vlan_ports
 from pyvelo.config.bindings.vlan_dhcp_get import dhcp_pool
 from pyvelo.config.bindings.vlan_override_rows import (
     fixed_ip_rows,
     fixed_ips,
     inherited_vlan_row,
+    local_base,
     own_keys,
+    taken_over_row,
 )
-from pyvelo.config.bindings.vlans_get import networks, vlan_id_of
-from pyvelo.config.model.edge_vlans import EdgeVlan, FixedIp
+from pyvelo.config.bindings.vlans_get import is_local, vlan_id_of
+from pyvelo.config.model.edge_vlans import EdgeVlan, LocalVlan, VlanOverride
 from pyvelo.config.model.vlan import DhcpServer, PerEdge
 from pyvelo.config.snapshot import EdgeWire
-from pyvelo.core.json import Json, copy_json
+from pyvelo.config.supported import SHARED_VLAN_OVERRIDE
+from pyvelo.core.json import Absent, Json, copy_json
+
+type _Row = dict[str, Json]
 
 
-@dataclass(frozen=True)
-class _Wanted:
-    name: str
-    made: dict[str, Json]
-    length: int | None
-    address: EdgeVlan | None
-    served: bool
-
-
-def _stores_fixed(row: dict[str, Json], fixed: tuple[FixedIp, ...]) -> bool:
-    stored = fixed_ips("edge row", row)
-    return not isinstance(stored, Unrepresentable) and stored == fixed
-
-
-def profile_vlans_to_put(wire: EdgeWire, ctx: Desired) -> ProfileVlans:
-    """The VLANs of the edge's profile, or PutError when they cannot be read."""
-    found = profile_vlans(wire, ctx.names)
-    if found is None:
-        raise PutError("the edge has no profile")
-    if isinstance(found, Unrepresentable):
-        raise PutError(found.reason)
-    return found
-
-
-def _wanted(
-    wire: EdgeWire, value: Mapping[str, EdgeVlan], ctx: Desired
-) -> dict[int, _Wanted]:
-    vlans = profile_vlans_to_put(wire, ctx).by_id.values()
-    if unknown := sorted(set(value) - {vlan.name for vlan in vlans}):
-        raise PutError(f"the profile has no VLAN {', '.join(unknown)}")
-    found: dict[int, _Wanted] = {}
-    for name, vlan, made in vlans:
-        addressing = vlan.addressing
-        length = addressing.prefix_length if isinstance(addressing, PerEdge) else None
-        if name in value and length is None:
+def _address(row: _Row, taken: ProfileVlan, address: EdgeVlan | None) -> None:
+    name, vlan, made = taken
+    if not isinstance(vlan.addressing, PerEdge):
+        if address is not None:
             raise PutError(f"VLAN {name!r} is shared: the edge has no own address")
-        address = value.get(name)
-        served = isinstance(vlan.dhcp, DhcpServer)
-        if address is not None and address.fixed and not served:
-            raise PutError(f"VLAN {name!r}: fixed IPs need the profile's DHCP server")
-        found[vlan.vlan_id] = _Wanted(name, made, length, address, served)
-    return found
-
-
-def _patch(row: dict[str, Json], wanted: _Wanted) -> None:
-    if wanted.length is None:
         return
-    if (address := wanted.address) is None:
+    length = vlan.addressing.prefix_length
+    if address is None:
         prefix = row.get("cidrPrefix")
-        if not unaddressed_prefix(prefix, wanted.made, wanted.length):
-            prefix = wanted.made.get("cidrPrefix")
+        if not unaddressed_prefix(prefix, made, length):
+            prefix = made.get("cidrPrefix")
         row |= {"cidrIp": None, "cidrPrefix": prefix}
-        row |= dhcp_pool(wanted.length).wire()
+        row |= dhcp_pool(length).wire()
     else:
         row |= own_keys(address)
     fixed = () if address is None else address.fixed
-    if wanted.served and not _stores_fixed(row, fixed):
-        row["fixedIp"] = fixed_ip_rows(fixed)
+    if isinstance(vlan.dhcp, DhcpServer):
+        if fixed_ips("edge row", row) != fixed:
+            row["fixedIp"] = fixed_ip_rows(fixed)
+    elif fixed:
+        raise PutError(f"VLAN {name!r}: fixed IPs need the profile's DHCP server")
 
 
-def _patched(row: dict[str, Json], wanted: _Wanted) -> dict[str, Json]:
-    if row.get("override") is True:
-        found = inherited_vlan_row(
-            wanted.made, stored=row, per_edge=wanted.length is not None
+@final
+class VlanRows:
+    """Index working rows once, keeping their wire order across edits."""
+
+    def __init__(self, wire: EdgeWire, module: _Row, profile: ProfileVlans) -> None:
+        """Index the private copy of the LAN rows by VLAN ID."""
+        self.wire = wire
+        self.profile = profile
+        self.lan = lan_block(module)
+        self.rows = rows_at(self.lan, "networks")
+        self.by_id = {vlan_id_of(row): row for row in self.rows}
+        self.by_name = {v.name: v for v in profile.by_id.values()}
+
+    def addresses(self, value: Mapping[str, EdgeVlan]) -> None:
+        """Address inherited rows, giving back any VLAN named in the inherited map."""
+        if unknown := sorted(value.keys() - self.by_name.keys()):
+            raise PutError(f"the profile has no VLAN {', '.join(unknown)}")
+        plain = {
+            vlan_id_of(row) for row in self.rows if row.get("override") is not True
+        }
+        vlans = self.profile.by_id
+        if extra := sorted(i for i in plain if isinstance(i, int) and i not in vlans):
+            ids = ", ".join(map(str, extra))
+            raise PutError(f"the edge has a row for VLAN {ids} the profile lacks")
+        missing = [v.name for i, v in vlans.items() if i not in self.by_id]
+        if self.rows and missing:
+            raise PutError(f"the edge has no row for VLAN {', '.join(missing)}")
+        for vlan_id, taken in vlans.items():
+            row = self.by_id.get(vlan_id)
+            if row is None:
+                row = copy_json(taken.made)
+                row["override"] = False
+                row["interfaces"] = [*vlan_ports(self.wire, vlan_id)]
+                self.rows.append(row)
+                self.by_id[vlan_id] = row
+            elif row.get("override") is True:
+                if taken.name not in value:
+                    continue
+                self._inherit(row, taken)
+            _address(row, taken, value.get(taken.name))
+        self.lan["networks"] = list[Json](self.rows)
+
+    @staticmethod
+    def _inherit(row: _Row, taken: ProfileVlan) -> None:
+        new = inherited_vlan_row(
+            taken.made, stored=row, per_edge=isinstance(taken.vlan.addressing, PerEdge)
         )
-    else:
-        found = copy_json(row)
-    _patch(found, wanted)
-    return found
+        row.clear()
+        row.update(new)
 
+    def override(self, name: str, want: VlanOverride | Absent) -> None:
+        """Replace a profile VLAN or return it to the profile."""
+        if (taken := self.by_name.get(name)) is None:
+            raise PutError(f"the profile has no VLAN {name}")
+        vlan_id = taken.vlan.vlan_id
+        row = self.by_id.get(vlan_id)
+        if isinstance(want, Absent):
+            if row is not None and row.get("override") is True:
+                self._inherit(row, taken)
+            return
+        if not isinstance(taken.vlan.addressing, PerEdge):
+            raise PutError(f"VLAN {name}: {SHARED_VLAN_OVERRIDE}")
+        self._replace(row, taken.made, vlan_id, want)
 
-def _created(wire: EdgeWire, vlan_id: int, wanted: _Wanted) -> dict[str, Json]:
-    row = copy_json(wanted.made) | {"override": False}
-    row["interfaces"] = [*vlan_ports(wire, vlan_id)]
-    _patch(row, wanted)
-    return row
-
-
-def _kept_taken_over(
-    rows: list[dict[str, Json]],
-    found: Mapping[int, _Wanted],
-    value: Mapping[str, EdgeVlan],
-) -> set[int]:
-    """The profile VLANs the edge takes over that *value* does not give back."""
-    taken: set[int] = set()
-    for row in rows:
-        vlan_id = vlan_id_of(row)
-        if vlan_id is None or row.get("override") is not True:
-            continue
-        one = found.get(vlan_id)
-        if one is not None and one.name not in value:
-            taken.add(vlan_id)
-    return taken
-
-
-def put_edge_vlans(
-    wire: EdgeWire, value: Mapping[str, EdgeVlan], ctx: Desired
-) -> EdgeWire:
-    """*wire* with its rows for the profile's VLANs addressed as *value*.
-
-    A row the edge takes over is left, unless *value* gives it back.
-    """
-    found = _wanted(wire, value, ctx)
-    rows = networks(wire)
-    taken = _kept_taken_over(rows, found, value)
-    wanted = {i: w for i, w in found.items() if i not in taken}
-
-    def key(row: dict[str, Json]) -> int | None:
-        vlan_id = vlan_id_of(row)
-        return vlan_id if vlan_id in wanted else None
-
-    held = {vlan_id_of(row) for row in rows}
-    missing = [str(w.made.get("name")) for i, w in wanted.items() if i not in held]
-    plain = {vlan_id_of(row) for row in rows if row.get("override") is not True}
-    if unknown := sorted(i for i in plain if isinstance(i, int) and i not in found):
-        ids = ", ".join(map(str, unknown))
-        raise PutError(f"the edge has a row for VLAN {ids} the profile lacks")
-    if rows and missing:
-        raise PutError(f"the edge has no row for VLAN {', '.join(missing)}")
-
-    def stamp(vlan_id: int, one: _Wanted) -> dict[str, Json]:
-        return _created(wire, vlan_id, one)
-
-    def change(module: dict[str, Json]) -> None:
-        lan = lan_block(module)
-        lan["networks"] = list[Json](
-            put_keyed(
-                rows_at(lan, "networks"),
-                wanted,
-                key,
-                lambda row, one: _patched(row, one) == row,
-                lambda row, one: _replace(row, _patched(row, one)),
-                stamp,
-                ordered=False,
+    def local(self, changes: Iterable[tuple[str, LocalVlan | Absent]]) -> None:
+        """Match local VLANs by name, even when the VLAN ID changes."""
+        local = {
+            name: row
+            for row in self.rows
+            if is_local(row, self.profile.by_id)
+            and isinstance(name := row.get("name"), str)
+        }
+        for name, want in changes:
+            row = local.get(name)
+            if isinstance(want, Absent):
+                if row is not None:
+                    self.rows.remove(row)
+                continue
+            if want.vlan_id in self.profile.by_id:
+                raise PutError(
+                    f"local VLAN {name}: the profile has VLAN ID {want.vlan_id}"
+                )
+            self._replace(
+                row, local_base(name, want.vlan_id, row or {}), want.vlan_id, want
             )
+        self.lan["networks"] = list[Json](self.rows)
+
+    def _replace(
+        self, row: _Row | None, base: _Row, vlan_id: int, want: VlanOverride
+    ) -> None:
+        stored: _Row = (
+            row
+            if row is not None
+            else {"interfaces": [*vlan_ports(self.wire, vlan_id)]}
         )
-
-    return with_module(wire, "deviceSettings", change)
-
-
-def _replace(row: dict[str, Json], new: dict[str, Json]) -> None:
-    row.clear()
-    row.update(new)
+        updated = taken_over_row(
+            base, want, segment_id(self.wire, want.segment), stored=stored
+        )
+        if row is None:
+            self.rows.append(updated)
+            self.lan["networks"] = list[Json](self.rows)
+        else:
+            row.clear()
+            row.update(updated)

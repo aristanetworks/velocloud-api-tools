@@ -153,14 +153,19 @@ def _on(entry: dict[str, Json], value: Bgp, version: str) -> None:
 
 def put_bgp(wire: EdgeWire, value: Mapping[str, Bgp | None], ctx: Desired) -> EdgeWire:
     """*wire* with BGP in each segment named made *value*; None turns it off."""
+    return with_module(
+        wire, "deviceSettings", lambda module: apply_bgp(module, value, ctx.version)
+    )
 
-    def change(module: dict[str, Json]) -> None:
-        data = as_object(module.get("data"))
-        for segment, bgp in value.items():
-            entry = segment_entry(data, segment, "deviceSettings")
-            if bgp is not None:
-                _on(entry, bgp, ctx.version)
-            elif is_dict(block := entry.get("bgp")):
-                block["enabled"] = False
 
-    return with_module(wire, "deviceSettings", change)
+def apply_bgp(
+    module: dict[str, Json], value: Mapping[str, Bgp | None], version: str
+) -> None:
+    """Apply BGP to the working device settings."""
+    data = as_object(module.get("data"))
+    for segment, bgp in value.items():
+        entry = segment_entry(data, segment, "deviceSettings")
+        if bgp is not None:
+            _on(entry, bgp, version)
+        elif is_dict(block := entry.get("bgp")):
+            block["enabled"] = False

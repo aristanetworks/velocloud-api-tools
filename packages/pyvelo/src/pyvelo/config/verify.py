@@ -29,17 +29,24 @@ def _differing(
 
 
 def write_problems(
-    observation: Observation, value: Resource, source: Module
+    observation: Observation,
+    value: Resource,
+    source: Module,
+    *,
+    preserved: Collection[FieldPath] = (),
 ) -> tuple[str, ...]:
     """The paths under *source*'s binding fields where the reading is not *value*.
 
-    A key the reading holds is left out: the write left it as the VCO has it.
+    Only keys held before the write and deliberately left alone may stay unreadable.
     """
     fields = {
         *binding_fields(value, source),
         *binding_fields(observation.value, source),
     }
-    keys = [p for p in observation.held if is_held_key(p)]
+    keys = {p for p in observation.held if is_held_key(p) and p in preserved}
+    unread = sorted(p for p in observation.held if within(p, fields) and p not in keys)
+    if unread:
+        return tuple(map(render_path, unread))
     sent = {p: v for p, v in flatten(value).leaves.items() if not within(p, keys)}
     return _differing(observed_flat(observation).leaves, sent, fields)
 

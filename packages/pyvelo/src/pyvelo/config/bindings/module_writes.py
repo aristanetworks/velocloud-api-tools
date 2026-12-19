@@ -5,17 +5,21 @@ from typing import Any, Final
 
 from pydantic import BaseModel
 
+from pyvelo.config.bindings.bgp_put import apply_bgp
 from pyvelo.config.bindings.desired import Desired, PutError
+from pyvelo.config.bindings.edge_lan import EdgeLan
+from pyvelo.config.bindings.edge_lan_put import LanEdit
 from pyvelo.config.bindings.firewall_put import put_creation_settings
+from pyvelo.config.bindings.put_helpers import with_module
 from pyvelo.config.bindings.puts import (
     EDGE_PUTS,
     EDGE_SEGMENT_PUTS,
     PROFILE_PUTS,
     PROFILE_SEGMENT_PUTS,
-    ResourcePut,
+    Put,
     SegmentPut,
 )
-from pyvelo.config.bindings.switched_rows import with_vlan_ports
+from pyvelo.config.bindings.switched_rows import reconcile_vlan_ports
 from pyvelo.config.identity import ConfiguredWire, wire_of
 from pyvelo.config.model import Edge, Profile, ResourceKey
 from pyvelo.config.owned import kept
@@ -29,7 +33,7 @@ CREATION_PUTS: Final[Mapping[Module, Callable[[ProfileWire, Desired], ProfileWir
 
 def _puts(
     wire: ConfiguredWire,
-) -> tuple[ResourcePut[Any] | SegmentPut[Any, Any], ...]:
+) -> tuple[Put[Any, Any] | SegmentPut[Any, Any], ...]:
     if isinstance(wire, ProfileWire):
         return (*PROFILE_PUTS, *PROFILE_SEGMENT_PUTS)
     return (*EDGE_PUTS, *EDGE_SEGMENT_PUTS)
@@ -40,9 +44,32 @@ def _stated(model: BaseModel, field: str) -> bool:
 
 
 def put_source[W: ConfiguredWire](
-    wire: W, source: Module, value: Profile | Edge, ctx: Desired
+    wire: W,
+    source: Module,
+    value: Profile | Edge,
+    ctx: Desired,
+    *,
+    lan: EdgeLan | None = None,
 ) -> W:
     """*wire* with every registered put of module *source* writing *value*'s fields."""
+    if isinstance(wire, EdgeWire) and source == "deviceSettings":
+        if not isinstance(value, Edge):
+            raise PutError("edge device settings need an edge")
+
+        def change(module: dict[str, Json]) -> None:
+            edit = LanEdit(lan or EdgeLan(wire, ctx.names), module, ctx.released)
+            edit.addresses(value.vlans)
+            edit.interfaces(value.interfaces)
+            edit.local(value.local_vlans)
+            edit.overrides(value.overrides)
+            reconcile_vlan_ports(wire, module)
+            apply_bgp(
+                module,
+                {s: g.bgp for s, g in value.segments.items() if _stated(g, "bgp")},
+                ctx.version,
+            )
+
+        return with_module(wire, source, change)
     written: W = wire
     for put in _puts(wire):
         if put.binding.source != source:
@@ -54,9 +81,6 @@ def put_source[W: ConfiguredWire](
             written = put.put(written, stated, ctx)
         elif _stated(value, field):
             written = put.put(written, getattr(value, field), ctx)
-    if isinstance(written, EdgeWire) and source == "deviceSettings":
-        # The VCO stores VLAN rows' ports as sent: derive them once every put is done.
-        return with_vlan_ports(written)
     return written
 
 

@@ -12,9 +12,7 @@ from fake_vco_seed import Row
 from lab_stages import edge_at, edited, readable, readable_keys
 from put_context import desired_at
 from pyvelo.config.bindings.base import FieldRead, Names, Unrepresentable
-from pyvelo.config.bindings.edge_overrides_get import EDGE_OVERRIDES, VLAN_OVERRIDES
-from pyvelo.config.bindings.edge_vlan_overrides_get import LOCAL_VLANS
-from pyvelo.config.bindings.edge_vlans_get import EDGE_VLANS
+from pyvelo.config.bindings.edge_lan import EDGE_OVERRIDES, EdgeLan
 from pyvelo.config.bindings.puts import (
     EDGE_OVERRIDES_PUT,
     EDGE_VLANS_PUT,
@@ -85,11 +83,11 @@ NAMES: Final = {1: "Corporate", 10: "corp", 20: "guest"}
 def test_a_captured_edge_reads_its_vlans_overrides_and_local_vlans(case: str) -> None:
     wire, names = wire_of(case)
     inherited, taken_over, local = READ[case]
-    assert readable(EDGE_VLANS.get(wire, names)) == {
+    assert readable(EdgeLan(wire, names).addresses) == {
         NAMES[i]: EdgeVlan(address=at(case, i)) for i in inherited
     }
-    assert readable_keys(VLAN_OVERRIDES.get(wire, names)) == taken_over
-    assert readable_keys(LOCAL_VLANS.get(wire, names)) == local
+    assert readable_keys(EdgeLan(wire, names).networks.taken) == taken_over
+    assert readable_keys(EdgeLan(wire, names).networks.local) == local
 
 
 def put_all(
@@ -111,14 +109,14 @@ def rows_by_id(wire: EdgeWire) -> dict[Json, Row]:
 @pytest.mark.parametrize("case", READ)
 def test_writing_what_a_captured_edge_reads_rebuilds_each_row(case: str) -> None:
     wire, names = wire_of(case)
-    vlans = readable(EDGE_VLANS.get(wire, names))
+    vlans = readable(EdgeLan(wire, names).addresses)
     _, taken_over, local = READ[case]
     assert rows_by_id(put_all(wire, vlans, taken_over, local)) == rows_by_id(wire)
 
 
 def test_a_take_over_writes_the_row_the_api_stored() -> None:
     wire, names = wire_of(SETUP)
-    vlans = readable(EDGE_VLANS.get(wire, names))
+    vlans = readable(EdgeLan(wire, names).addresses)
     del vlans["guest"]
     written = rows_by_id(put_all(wire, vlans, {"guest": GUEST}, {"cams": CAMS}))
     stored = rows_by_id(wire_of(TAKE_OVER)[0])
@@ -130,7 +128,7 @@ def test_a_take_over_writes_the_row_the_api_stored() -> None:
 
 def test_an_override_off_writes_the_row_the_api_stored() -> None:
     wire, names = wire_of(LEASE_OVER)
-    vlans = readable(EDGE_VLANS.get(wire, names)) | {
+    vlans = readable(EdgeLan(wire, names).addresses) | {
         "guest": EdgeVlan(address=at(OFF, 20))
     }
     written = rows_by_id(put_all(wire, vlans, {}, {"cams": CAMS}))
@@ -145,7 +143,7 @@ def test_an_override_with_a_child_flag_off_is_still_an_override() -> None:
             if row["vlanId"] == 20:
                 row["dhcp"]["override"] = False
 
-    found = VLAN_OVERRIDES.get(edited(wire, child_off), names)
+    found = EdgeLan(edited(wire, child_off), names).networks.taken
     assert readable_keys(found) == {"guest": GUEST}
 
 
@@ -157,14 +155,14 @@ def test_an_override_unlike_its_take_over_holds_only_that_vlan() -> None:
             if row["vlanId"] == 20:
                 row["name"] = "lobby"
 
-    found = readable(VLAN_OVERRIDES.get(edited(wire, renamed), names))
+    found = readable(EdgeLan(edited(wire, renamed), names).networks.taken)
     assert found == {
         "guest": Unrepresentable(
             'VLAN 20 \'guest\': name is "lobby", not "guest"; an override that'
             " changes it is not supported yet"
         )
     }
-    assert readable_keys(LOCAL_VLANS.get(edited(wire, renamed), names)) == {
+    assert readable_keys(EdgeLan(edited(wire, renamed), names).networks.local) == {
         "cams": CAMS
     }
 

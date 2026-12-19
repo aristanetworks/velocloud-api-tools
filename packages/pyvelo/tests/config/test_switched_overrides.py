@@ -17,7 +17,7 @@ from lab_stages import LAB, edge_at, edited
 from put_context import taking_over, written_at
 from pydantic import TypeAdapter
 from pyvelo.config.bindings.base import Unrepresentable
-from pyvelo.config.bindings.edge_overrides_get import PORT_OVERRIDES
+from pyvelo.config.bindings.edge_lan import EdgeLan
 from pyvelo.config.bindings.helpers import (
     as_object,
     edge_profile_data,
@@ -190,7 +190,7 @@ def test_a_capability_change_or_wireless_row_holds_only_its_port() -> None:
         modules["deviceSettings"]["data"]["routedInterfaces"].append(ge1)
 
     changed = edited(with_edge_rows(wire, ge2, ge3, wireless), routed_ge1)
-    found = PORT_OVERRIDES.get(changed, edge_at(STAGE, SPOKE)[1])
+    found = EdgeLan(changed, edge_at(STAGE, SPOKE)[1]).ports
     assert isinstance(found, dict)
     held = {
         port: value.reason
@@ -353,3 +353,53 @@ async def test_removing_a_vlan_an_edge_port_carries_is_refused_before_any_call(
     report = await run(fake, load(folder), state)
     assert report.refused == "\n".join(f"refused: {line}" for line in refused)
     assert len(writes(fake)) == sent
+
+
+def test_replacing_a_local_vlan_on_a_trunk_uses_the_original_port_read() -> None:
+    wire, edge = spoke()
+    trunk = Trunk(mode="trunk", vlans=("cams", "corp"))
+    initial = taking_over(edge, GE2=trunk).model_copy(
+        update={"local_vlans": {"cams": CAMS}}
+    )
+    before = written_at(STAGE, wire, initial)
+    target = taking_over(edge, GE2=TRUNK)
+    after = written_at(STAGE, before, target)
+    assert row_named(rows_at(lan(after), "interfaces"), "GE2")["vlanIds"] == [10, 20]
+    assert read_edge(after, edge_at(STAGE, SPOKE)[1]).value == target
+    assert ports_by_vlan(before)[40] == ["GE2"]
+
+
+async def test_removing_a_local_vlan_and_retargeting_its_trunk_converges(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    folder = copy_hub_and_spokes(tmp_path)
+    assert (await run(fake, taken_over(folder), state)).ok
+    edit(
+        folder,
+        SPOKE_2_FILE,
+        TAKE_OVER_GE2,
+        "overrides:\n  interfaces:\n"
+        "    GE2: {mode: trunk, vlans: [corp, guest], untagged: corp}\n",
+    )
+    docs = load(folder)
+    assert (await run(fake, docs, state)).ok
+    [ge2] = spoke_2_lan(fake, state)["interfaces"]
+    assert ge2["vlanIds"] == [10, 20]
+    assert vco_ports(fake, state) == {10: ["GE1", "GE2"], 20: ["GE2"], 30: []}
+    assert await converged(fake, docs, state)
+
+
+def test_renumbering_a_local_vlan_updates_an_unchanged_trunk() -> None:
+    wire, edge = spoke()
+    trunk = Trunk(mode="trunk", vlans=("cams", "corp"))
+    initial = taking_over(edge, GE2=trunk).model_copy(
+        update={"local_vlans": {"cams": CAMS}}
+    )
+    before = written_at(STAGE, wire, initial)
+    renumbered = CAMS.model_copy(update={"vlan_id": 50})
+    target = initial.model_copy(update={"local_vlans": {"cams": renumbered}})
+    after = written_at(STAGE, before, target)
+    assert row_named(rows_at(lan(after), "interfaces"), "GE2")["vlanIds"] == [10, 50]
+    assert ports_by_vlan(after)[50] == ["GE2"]
+    assert read_edge(after, edge_at(STAGE, SPOKE)[1]).value == target

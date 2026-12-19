@@ -1,9 +1,9 @@
 """Reads of an edge's own addresses on its profile's per-edge VLANs."""
 
 from collections.abc import Mapping
-from typing import Final, NamedTuple, NotRequired, TypedDict
+from typing import NamedTuple, NotRequired, TypedDict
 
-from pyvelo.config.bindings.base import Binding, Names, Read, Unrepresentable
+from pyvelo.config.bindings.base import Names, Read, Unrepresentable
 from pyvelo.config.bindings.helpers import as_object, overrides, segment_ids, typed
 from pyvelo.config.bindings.vlan_override_rows import OWN_KEYS, fixed_ips, read_own
 from pyvelo.config.bindings.vlans_get import VLANS, networks, read_vlan, vlan_id_of
@@ -108,10 +108,6 @@ class ProfileVlans(NamedTuple):
         vlan_id = vlan_id_of(row)
         return None if vlan_id is None else self.by_id.get(vlan_id)
 
-    def named(self, name: str) -> ProfileVlan | None:
-        """The profile VLAN named *name*, if any."""
-        return next((vlan for vlan in self.by_id.values() if vlan.name == name), None)
-
 
 def profile_vlans(wire: EdgeWire, names: Names) -> Read[ProfileVlans] | None:
     """The VLANs of the edge's profile; None for an edge with no profile."""
@@ -147,13 +143,14 @@ def _edge_vlan(
     return own if isinstance(own, Unrepresentable) else (name, own)
 
 
-def _edge_vlans(wire: EdgeWire, names: Names) -> Read[dict[str, EdgeVlan]]:
+def edge_vlans(
+    wire: EdgeWire, found: Read[ProfileVlans] | None
+) -> Read[dict[str, EdgeVlan]]:
     """The edge's own values on its profile's VLANs; one bad row holds them all.
 
     Rows with `override` true are the edge's overrides and local VLANs.
     """
     rows = networks(wire)
-    found = profile_vlans(wire, names)
     if found is None:
         return Unrepresentable("the edge has VLAN rows but no profile") if rows else {}
     if isinstance(found, Unrepresentable):
@@ -185,8 +182,3 @@ def _not_carried(missing: list[str]) -> str:
     return (
         f"the edge does not carry VLANs {', '.join(missing)}: it has no rows for them"
     )
-
-
-EDGE_VLANS: Final = Binding[EdgeWire, dict[str, EdgeVlan]](
-    "vlans", _edge_vlans, "deviceSettings"
-)

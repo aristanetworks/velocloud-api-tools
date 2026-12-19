@@ -3,19 +3,20 @@
 import functools
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
-from typing import Final, Protocol
+from typing import Final
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from pyvelo.config import bindings
 from pyvelo.config.bindings.base import (
-    FieldRead,
+    FieldReader,
     Names,
     PerKey,
     Read,
     Unrepresentable,
     by_key,
 )
+from pyvelo.config.bindings.edge_lan import EdgeLan, LanField
 from pyvelo.config.bindings.helpers import refusal
 from pyvelo.config.bindings.vpn_get import hub_objects, shown_roles
 from pyvelo.config.flatten import (
@@ -128,13 +129,6 @@ def _assemble[M: BaseModel](
     return kind.model_construct(None, **parts), held
 
 
-class _Reader[W](Protocol):
-    @property
-    def field(self) -> str: ...
-
-    def read(self, wire: W, names: Names) -> FieldRead[Read[object]]: ...
-
-
 def _by_segment(by_field: Mapping[str, PerKey[object]]) -> _Segments:
     found: dict[str, dict[str, Read[object]]] = {}
     held: dict[FieldPath, str] = {}
@@ -151,11 +145,20 @@ def _by_segment(by_field: Mapping[str, PerKey[object]]) -> _Segments:
     return _Reads(found, held)
 
 
-def _by_field[W](registry: Iterable[_Reader[W]], wire: W, names: Names) -> _Fields:
+def _by_field[W](
+    registry: Iterable[FieldReader[W, object]],
+    wire: W,
+    names: Names,
+    lan: EdgeLan | None = None,
+) -> _Fields:
     found: dict[str, Read[object]] = {}
     held: dict[FieldPath, str] = {}
     for binding in registry:
-        read = binding.read(wire, names)
+        read = (
+            binding.select(lan)
+            if lan and isinstance(binding, LanField)
+            else binding.read(wire, names)
+        )
         found[binding.field] = read.value
         held |= {(binding.field, *path): r for path, r in read.held.items()}
     return _Reads(found, held)
@@ -182,10 +185,16 @@ def read_profile(
 
 def read_edge(wire: EdgeWire, names: Names) -> Observation:
     """An edge as its registered bindings read it."""
+    return read_edge_view(EdgeLan(wire, names))
+
+
+def read_edge_view(lan: EdgeLan) -> Observation:
+    """Read an edge using the same original rows as the writer."""
+    wire, names = lan.wire, lan.names
     value, held = _assemble(
         Edge,
         {"kind": "Edge", "name": vco_name(wire.record)},
-        _by_field(bindings.EDGE, wire, names),
+        _by_field(bindings.EDGE, wire, names, lan),
         EdgeSegment,
         _by_segment({b.field: b.get(wire, names) for b in bindings.EDGE_SEGMENT}),
     )

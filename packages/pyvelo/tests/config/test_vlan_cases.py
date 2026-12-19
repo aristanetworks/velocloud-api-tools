@@ -9,7 +9,7 @@ from lab_stages import VLAN_UI, edge_at, edited, readable
 from put_context import desired_at
 from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.desired import PutError
-from pyvelo.config.bindings.edge_vlans_get import EDGE_VLANS
+from pyvelo.config.bindings.edge_lan import EdgeLan
 from pyvelo.config.bindings.puts import EDGE_VLANS_PUT
 from pyvelo.config.bindings.vlan_dhcp_get import NO_RELAY
 from pyvelo.config.bindings.vlans_get import networks, vlan_id_of
@@ -485,7 +485,7 @@ def _edge_wire(
 @pytest.mark.parametrize("case", EDGE_READS, ids=lambda c: f"{c.row}-{c.wire}")
 def test_edge_vlan_row_reads(case: EdgeReadCase) -> None:
     wire = _edge_wire(case.vlan_id, case.wire, case.profile)
-    found = EDGE_VLANS.get(wire, EDGE_WIRE[1])
+    found = EdgeLan(wire, EDGE_WIRE[1]).addresses
     if isinstance(case.reads, str):
         label = "Corporate" if case.vlan_id == 1 else "sh"
         reason = f"VLAN {case.vlan_id} {label!r}{case.reads}"
@@ -501,7 +501,7 @@ def test_edge_vlan_writes(case: EdgeWriteCase) -> None:
     written = EDGE_VLANS_PUT.put(wire, value, desired_at(EDGE_STAGE, VLAN_UI))
     (row,) = (r for r in networks(written) if vlan_id_of(r) == 1)
     assert {k: row.get(k, ABSENT) for k in case.writes} == case.writes
-    assert readable(EDGE_VLANS.get(written, EDGE_WIRE[1])) == value
+    assert readable(EdgeLan(written, EDGE_WIRE[1]).addresses) == value
 
 
 def test_an_edge_write_refuses_fixed_ips_under_relay() -> None:

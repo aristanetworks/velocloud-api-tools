@@ -6,9 +6,10 @@ reached edge = an edge of the port's device family on the profile after the run:
 """
 
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from functools import cached_property
 from itertools import groupby
-from typing import Final, NamedTuple
+from typing import Final, Literal, NamedTuple
 
 from pyvelo.client.enums.edge import EdgeState, GetEnterpriseEdgeListWith
 from pyvelo.client.protocol import VcoClientProtocol
@@ -17,8 +18,8 @@ from pyvelo.client.schemas.enterprise import (
     GetEnterpriseEdgeList,
     GetEnterpriseEdgeListItem,
 )
-from pyvelo.config.bindings.base import Names, Unrepresentable
-from pyvelo.config.bindings.edge_overrides_get import override_ports
+from pyvelo.config.bindings.base import Unrepresentable
+from pyvelo.config.bindings.edge_interfaces_get import override_ports
 from pyvelo.config.bindings.wan_links_get import (
     LinkDiscovery,
     link_ports,
@@ -46,18 +47,13 @@ class _Direction(NamedTuple):
     """What an overlay change from *before* strands on an edge, and how to clear it."""
 
     before: WanOverlay
-    stranded: LinkDiscovery
     remedy: str
     """How else than an override an edge stops blocking the change, on the port."""
 
 
 _DIRECTIONS: Final[Mapping[WanOverlay, _Direction]] = {
-    "user_defined": _Direction(
-        "auto_detected", "AUTO_DISCOVERED", "give it a user-defined WAN link"
-    ),
-    "auto_detected": _Direction(
-        "user_defined", "USER_DEFINED", "remove its user-defined WAN link"
-    ),
+    "user_defined": _Direction("auto_detected", "give it a user-defined WAN link"),
+    "auto_detected": _Direction("user_defined", "remove its user-defined WAN link"),
 }
 _LINK_WORDS: Final[Mapping[LinkDiscovery, str]] = {
     "AUTO_DISCOVERED": "an auto-detected",
@@ -83,7 +79,8 @@ class _Change(NamedTuple):
     overlay: WanOverlay
 
 
-class _Reached(NamedTuple):
+@dataclass(frozen=True)
+class _Reached:
     """A reached edge: what the edge list shows of it, and its file when managed."""
 
     name: str
@@ -94,6 +91,30 @@ class _Reached(NamedTuple):
     file: Edge | None
     record: Mapping[str, Json] | None
     """The record to read the edge's configuration by; None when it is not made."""
+
+    @cached_property
+    def stated(self) -> frozenset[str] | None:
+        """User-defined links after the run, or None to keep the VCO links."""
+        links = self.file.wan_links if self.file else None
+        return linked_ports(links) if links is not None else None
+
+    def needs_config(self, change: _Change) -> bool:
+        """Whether the edge list and desired file leave this change undecided."""
+        if self.family != change.family or self.state is EdgeState.NEVER_ACTIVATED:
+            return False
+        if self.file and change.port in self.file.port_overrides:
+            return False
+        if (
+            change.overlay == "user_defined"
+            and self.stated
+            and change.port in self.stated
+        ):
+            return False
+        return (
+            self.state not in _CONNECTED
+            or self.recent_ports is None
+            or change.port in self.recent_ports
+        )
 
 
 def _overlay_changes(
@@ -177,7 +198,6 @@ class _Reads:
     enterprise_id: int
     removed: frozenset[str]
     """The edges the run deletes."""
-    wires: dict[str, EdgeWire] = field(default_factory=dict[str, EdgeWire])
 
     async def listed(self, what: str, where: Filter) -> list[GetEnterpriseEdgeListItem]:
         """The edge list's rows *where* holds, with configuration and recent links."""
@@ -190,14 +210,12 @@ class _Reads:
 
     async def wire_of(self, edge: _Reached) -> EdgeWire | None:
         """The edge's VCO configuration, from the snapshot or read; None if unmade."""
-        found = self.snapshot.edges.get(edge.name) or self.wires.get(edge.name)
+        found = self.snapshot.edges.get(edge.name)
         if found is not None or edge.record is None:
             return found
-        wire = await read_edge(
+        return await read_edge(
             self.client, edge.record, self.enterprise_id, self.snapshot.profiles
         )
-        self.wires[edge.name] = wire
-        return wire
 
     async def reached(
         self, documents: Documents, change: _Change, families: frozenset[Family]
@@ -265,61 +283,54 @@ def _unlisted(name: str, file: Edge, wire: EdgeWire | None) -> _Reached:
     return _Reached(name, file.model, None, None, file, wire.record)
 
 
-def _overrides_in_vco(edge: _Reached, wire: EdgeWire, names: Names, port: str) -> bool:
-    """Whether the VCO override of *port* stays: any unmanaged, or a held one kept."""
-    overridden = override_ports(wire, names)
-    if isinstance(overridden, Unrepresentable) or port not in overridden:
-        return False
-    return edge.file is None or isinstance(overridden[port], Unrepresentable)
+class _Evidence(NamedTuple):
+    """Ports exempt from the change and links currently stored on the edge."""
+
+    exempt: frozenset[str]
+    user: frozenset[str]
+    auto: frozenset[str]
 
 
-def _stated_links(edge: _Reached) -> frozenset[str] | None:
-    """The ports of the user-defined links the edge's file states; None if unstated."""
-    links = edge.file.wan_links if edge.file is not None else None
-    return linked_ports(links) if links is not None else None
-
-
-def _safe_unread(edge: _Reached, change: _Change) -> bool:
-    """Whether *edge* is safe by what the edge list and its file show."""
-    if edge.state is EdgeState.NEVER_ACTIVATED:
-        return True
-    port, stated = change.port, _stated_links(edge)
-    if edge.file is not None and (
-        port in edge.file.port_overrides
-        or (change.overlay == "user_defined" and stated is not None and port in stated)
-    ):
-        return True
-    return (
-        edge.state in _CONNECTED
-        and edge.recent_ports is not None
-        and port not in edge.recent_ports
+def _evidence(edge: _Reached, wire: EdgeWire | None) -> _Evidence:
+    rows = wan_link_rows(wire) if wire else []
+    overrides = override_ports(wire) if wire else {}
+    if isinstance(overrides, Unrepresentable):
+        overrides = {}
+    # Unmanaged and unreadable overrides survive the run.
+    exempt = frozenset(
+        port
+        for port, mode in overrides.items()
+        if edge.file is None or isinstance(mode, Unrepresentable)
+    )
+    return _Evidence(
+        exempt, link_ports(rows, "USER_DEFINED"), link_ports(rows, "AUTO_DISCOVERED")
     )
 
 
-def _why(
-    edge: _Reached, change: _Change, wire: EdgeWire | None, names: Names
-) -> str | None:
-    """Why *edge* is not safe, by its VCO configuration too; None when it is."""
+type _Risk = LinkDiscovery | Literal["in_use"]
+
+
+def _risk(edge: _Reached, change: _Change, evidence: _Evidence) -> _Risk | None:
+    """Decide a change that needs configuration evidence, without I/O."""
     port = change.port
-    if wire is not None and _overrides_in_vco(edge, wire, names, port):
+    if port in evidence.exempt:
         return None
-    rows = wan_link_rows(wire) if wire is not None else []
-    stated = _stated_links(edge)
-    kept = stated if stated is not None else link_ports(rows, "USER_DEFINED")
+    kept = evidence.user if edge.stated is None else edge.stated
     if change.overlay == "user_defined" and port in kept:
         return None
     if edge.state in _CONNECTED and edge.recent_ports is not None:
+        return "in_use" if port in edge.recent_ports else None
+    if change.overlay == "user_defined":
+        return "AUTO_DISCOVERED" if port in evidence.auto else None
+    # A stored user link still matters when this run moves it off the port.
+    return "USER_DEFINED" if port in evidence.user or port in kept else None
+
+
+def _reason(edge: _Reached, port: str, risk: _Risk) -> str:
+    if risk == "in_use":
         return f"edge {edge.name} is connected and uses a WAN link on {port}"
-    stranded = _DIRECTIONS[change.overlay].stranded
-    on_port = link_ports(rows, stranded)
-    if stranded == "USER_DEFINED" and stated is not None:
-        # The VCO's links count even when the file drops them in this run.
-        on_port |= stated
-    if port not in on_port:
-        return None
     state = edge.state.value.lower() if edge.state is not None else "not connected"
-    link = _LINK_WORDS[stranded]
-    return f"edge {edge.name} is {state} and has {link} WAN link on {port}"
+    return f"edge {edge.name} is {state} and has {_LINK_WORDS[risk]} WAN link on {port}"
 
 
 def _problem(documents: Documents, change: _Change, reasons: Sequence[str]) -> Problem:
@@ -358,20 +369,21 @@ async def stranding_problems(
         if comparison.key.kind == "Edge" and comparison.action is Action.REMOVE
     )
     reads = _Reads(client, snapshot, snapshot.enterprise_id, removed)
-    names = Names.of(snapshot)
     problems: list[Problem] = []
     for _, grouped in groupby(changes, key=lambda change: change.profile):
         its = list(grouped)
         families = frozenset(change.family for change in its)
         reached = await reads.reached(documents, its[0], families)
-        for change in its:
-            reasons = [
-                why
-                for edge in reached
-                if edge.family == change.family and not _safe_unread(edge, change)
-                if (why := _why(edge, change, await reads.wire_of(edge), names))
-                is not None
-            ]
-            if reasons:
-                problems.append(_problem(documents, change, reasons))
+        reasons: dict[_Change, list[str]] = {change: [] for change in its}
+        for edge in reached:
+            pending = [change for change in its if edge.needs_config(change)]
+            if not pending:
+                continue
+            evidence = _evidence(edge, await reads.wire_of(edge))
+            for change in pending:
+                if risk := _risk(edge, change, evidence):
+                    reasons[change].append(_reason(edge, change.port, risk))
+        problems.extend(
+            _problem(documents, change, why) for change, why in reasons.items() if why
+        )
     return problems

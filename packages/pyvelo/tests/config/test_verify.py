@@ -120,3 +120,17 @@ def test_a_rename_still_read_under_the_old_name_is_a_problem() -> None:
         "no Profile named 'ut1-spoke-x' is read",
         "Profile 'ut1-spoke' is still read",
     )
+
+
+def test_a_port_that_becomes_unreadable_during_a_write_fails_verification() -> None:
+    seen = SEEN[SPOKE_1]
+    path = ("interfaces", "GE2")
+    after = replace(seen, held={path: "unresolved VLAN"})
+    assert write_problems(after, seen.value, "deviceSettings") == ("interfaces.GE2",)
+
+
+def test_verification_allows_a_deliberately_preserved_port() -> None:
+    seen = SEEN[SPOKE_1]
+    path = ("interfaces", "GE2")
+    after = replace(seen, held={path: "unsupported port"})
+    assert write_problems(after, seen.value, "deviceSettings", preserved={path}) == ()

@@ -14,7 +14,7 @@ from pyvelo.config.bindings.base import (
     PerKey,
     Unrepresentable,
 )
-from pyvelo.config.bindings.edge_interfaces_get import EDGE_INTERFACES
+from pyvelo.config.bindings.edge_lan import EDGE_INTERFACES
 from pyvelo.config.bindings.resources_get import EDGE_LICENCE
 from pyvelo.config.model import AddressGroup, Edge, Profile, ResourceKey
 from pyvelo.config.model.profile import Segment
