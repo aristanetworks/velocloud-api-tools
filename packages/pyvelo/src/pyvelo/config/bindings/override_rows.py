@@ -3,10 +3,11 @@
 Take-over row: the profile's row for the port with the take-over keys it lacks
     added, `override: true`, and the override's role, addressing, segment and
     edge values; the same rule on every device family.
-    A port the edge has addressed keeps the DHCP server keys of its first
-    address.
+    It keeps the edge's DHCP server settings; a port the edge addresses for
+    the first time gets the DHCP server keys of a first address.
 Inherited row: the profile's row for the port, `override: false`, with the
-    edge's own address.
+    edge's own address and DHCP server settings; a DHCP server block the
+    take-over added is dropped.
 """
 
 from collections.abc import Mapping
@@ -34,6 +35,7 @@ from pyvelo.config.model.edge_overrides import EdgeInterface, RoutedOverride
 from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import ABSENT, Json, Value, copy_json, dig, is_dict, same_json
 from pyvelo.wire.routed_rows import (
+    EDGE_DHCP,
     IF_PRESENT_BY_ROLE,
     IGNORED,
     OVERLAYS,
@@ -112,21 +114,35 @@ def _address(label: str, addressing: _Addressing) -> Read[EdgeInterface]:
     return built(label, lambda: EdgeInterface(address=address, gateway=via))
 
 
-def _keep_ignored(row: dict[str, Json], stored: Mapping[str, Json]) -> None:
-    for key in IGNORED & stored.keys():
-        row[key] = copy_json(stored[key])
-
-
 def _options_listed(row: dict[str, Json]) -> None:
     # The UI's take-over stores the first address's null DHCP options as [].
     if is_dict(server := row.get("dhcpServer")) and server.get("options") is None:
         server["options"] = []
 
 
-def with_first_address(row: dict[str, Json]) -> None:
-    """Add to take-over *row*, in place, the keys an edge's first address writes."""
-    fill_absent(row, stamped("edge_routed_first_address"))
-    _options_listed(row)
+def _added_by_take_over(path: FieldPath, value: Json) -> bool:
+    first = stamped("edge_routed_first_address")
+    added = [dig(first, *path), dig(dict(TAKE_OVER), *path)]
+    if is_dict(server := added[0]) and "options" in server:
+        added.append({**server, "options": []})
+    return any(same_json(value, one) for one in added)
+
+
+def _keep_edge_local(
+    row: dict[str, Json], stored: Mapping[str, Json], *, given_back: bool
+) -> None:
+    for key in IGNORED:
+        if key in stored:
+            row[key] = copy_json(stored[key])
+        else:
+            row.pop(key, None)
+    for path in EDGE_DHCP:
+        *parent, key = path
+        source, target = dig(dict(stored), *parent), dig(row, *parent)
+        if not is_dict(source) or key not in source or not is_dict(target):
+            continue
+        if not (given_back and _added_by_take_over(path, source[key])):
+            target[key] = copy_json(source[key])
 
 
 def override_row(
@@ -145,8 +161,9 @@ def override_row(
     *parent, dropped = TAKE_OVER_DROPS
     if is_dict(under := dig(row, *parent)):
         under.pop(dropped, None)
-    if "dhcpServer" in stored:
-        with_first_address(row)
+    own_dhcp = "dhcpServer" in stored
+    if not own_dhcp and port.address is not None:
+        fill_absent(row, stamped("edge_routed_first_address"))
     overlay = OVERLAYS[port.role]
     row |= {
         **TYPICAL_BY_ROLE[port.role],
@@ -163,7 +180,9 @@ def override_row(
         addressing = row["addressing"] = {}
     addressing["type"] = _WIRE_ADDRESSING[port.addressing]
     address_row(addressing, port)
-    _keep_ignored(row, stored)
+    _keep_edge_local(row, stored, given_back=False)
+    if own_dhcp or port.address is not None:
+        _options_listed(row)
     return row
 
 
@@ -176,7 +195,7 @@ def inherited_row(
     row["override"] = False
     if interface.address is not None and is_dict(addressing := row.get("addressing")):
         address_row(addressing, interface)
-    _keep_ignored(row, stored)
+    _keep_edge_local(row, stored, given_back=True)
     return row
 
 
@@ -194,7 +213,8 @@ def _first_difference(
     return None if same_json(found, made) else (at, found, made)
 
 
-def _unsupported(row: Mapping[str, Json]) -> str | None:
+def take_over_refusal(row: Mapping[str, Json]) -> str | None:
+    """Why routed row *row* cannot be taken over, or None when it can."""
     if is_lag(row):
         return f"overriding a LAG port {_NOT_YET}"
     if (tag := row.get("vlanId")) is not None:
@@ -249,7 +269,7 @@ def read_override(
     """Edge row *row*, which takes over profile row *made*, or why not."""
     if made is None:
         return Unrepresentable(f"{label}: the profile has no routed row for this port")
-    if reason := _unsupported(row):
+    if reason := take_over_refusal(row):
         return Unrepresentable(f"{label}: {reason}")
     stated = _stated(label, row, segments)
     if isinstance(stated, Unrepresentable):

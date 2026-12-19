@@ -1,3 +1,4 @@
+from dataclasses import replace
 from ipaddress import IPv4Interface
 from typing import Final
 
@@ -113,7 +114,7 @@ def test_the_lab_documents_refuse_nothing() -> None:
         problem
         for key, resource in documents.resources()
         for problem in unsupported_changes(
-            resource, observed[key].value if key in observed else None
+            resource, observed[key].value if key in observed else None, held=()
         )
     ] == []
 
@@ -122,7 +123,7 @@ def test_adding_a_family_the_profile_lacks_is_refused() -> None:
     read = profile_at("11-spoke-prune-models", "ut1-spoke")
     section = profile_at("10-vlans", "ut1-spoke").models["edge840"]
     desired = read.model_copy(update={"models": {**read.models, "edge840": section}})
-    found = list(unsupported_changes(desired, read))
+    found = list(unsupported_changes(desired, read, held=()))
     assert messages(found) == ["adding device family edge840 is not supported yet"]
     assert found[0].location == "models.edge840"
 
@@ -130,7 +131,7 @@ def test_adding_a_family_the_profile_lacks_is_refused() -> None:
 def test_pruning_a_family_passes() -> None:
     desired = profile_at("11-spoke-prune-models", "ut1-spoke")
     observed = profile_at("10-vlans", "ut1-spoke")
-    assert list(unsupported_changes(desired, observed)) == []
+    assert list(unsupported_changes(desired, observed, held=())) == []
 
 
 def test_a_port_changing_kind_outside_edge6x0_is_refused() -> None:
@@ -144,7 +145,7 @@ def test_a_port_changing_kind_outside_edge6x0_is_refused() -> None:
     desired = observed.model_copy(
         update={"models": {**observed.models, "edge840": changed}}
     )
-    found = messages(list(unsupported_changes(desired, observed)))
+    found = messages(list(unsupported_changes(desired, observed, held=())))
     message = f"edge840 {port}: changing a port between switched and routed"
     assert found == [f"{message} is not supported yet"]
 
@@ -179,7 +180,7 @@ def test_a_role_change_outside_the_changeable_families_is_refused(
     desired = observed.model_copy(
         update={"models": {**observed.models, family: changed}}
     )
-    found = list(unsupported_changes(desired, observed))
+    found = list(unsupported_changes(desired, observed, held=()))
     assert messages(found) == expected
     assert [p.location for p in found] == [
         f"models.{family}.interfaces.GE3" for _ in expected
@@ -189,7 +190,7 @@ def test_a_role_change_outside_the_changeable_families_is_refused(
 def test_an_edge6x0_port_changing_kind_passes() -> None:
     desired = profile_at("03-hub-ge4-routed", "ut1-hub")
     observed = profile_at("02-hub-profile-created", "ut1-hub")
-    assert list(unsupported_changes(desired, observed)) == []
+    assert list(unsupported_changes(desired, observed, held=())) == []
 
 
 def test_removing_an_edge_interface_address_is_refused() -> None:
@@ -198,7 +199,7 @@ def test_removing_an_edge_interface_address_is_refused() -> None:
     desired = observed.model_copy(
         update={"interfaces": {**observed.interfaces, "GE4": bare}}
     )
-    found = list(unsupported_changes(desired, observed))
+    found = list(unsupported_changes(desired, observed, held=()))
     assert messages(found) == [
         "GE4: removing an edge interface address is not supported yet"
     ]
@@ -207,7 +208,10 @@ def test_removing_an_edge_interface_address_is_refused() -> None:
 
 def test_a_new_resource_refuses_nothing() -> None:
     assert (
-        list(unsupported_changes(edge_at("17-spoke-edges", "ut1-spoke-1"), None)) == []
+        list(
+            unsupported_changes(edge_at("17-spoke-edges", "ut1-spoke-1"), None, held=())
+        )
+        == []
     )
 
 
@@ -230,21 +234,26 @@ def test_moving_an_address_into_an_override_is_not_removing_it() -> None:
         mode="routed", role="lan", addressing="static", address=address
     )
     desired = overriding(observed, "GE4", static)
-    assert list(unsupported_changes(desired, observed)) == []
-    assert list(unsupported_changes(observed, desired)) == []
+    assert list(unsupported_changes(desired, observed, held=())) == []
+    assert list(unsupported_changes(observed, desired, held=())) == []
 
 
 def test_overriding_a_static_port_as_dhcp_is_not_removing_its_address() -> None:
     observed = edge_at("05-hub-edge-ge4-bgp", "ut1-hub-1")
     assert (
-        list(unsupported_changes(overriding(observed, "GE4", GE4_DHCP), observed)) == []
+        list(
+            unsupported_changes(
+                overriding(observed, "GE4", GE4_DHCP), observed, held=()
+            )
+        )
+        == []
     )
 
 
 def test_moving_an_edge_that_states_an_override_is_refused() -> None:
     observed = edge_at("05-hub-edge-ge4-bgp", "ut1-hub-1")
     desired = overriding(observed, "GE4", GE4_DHCP, profile="ut1-spoke")
-    found = list(unsupported_changes(desired, observed))
+    found = list(unsupported_changes(desired, observed, held=()))
     assert messages(found) == [
         (
             "moving to profile ut1-spoke while overriding GE4 is not supported yet;"
@@ -257,7 +266,7 @@ def test_moving_an_edge_that_states_an_override_is_refused() -> None:
 def test_moving_an_edge_without_overrides_refuses_nothing() -> None:
     observed = edge_at("05-hub-edge-ge4-bgp", "ut1-hub-1")
     desired = observed.model_copy(update={"profile": "ut1-spoke"})
-    assert list(unsupported_changes(desired, observed)) == []
+    assert list(unsupported_changes(desired, observed, held=())) == []
 
 
 def test_a_move_with_overrides_refuses_the_schedule_before_any_call() -> None:
@@ -277,10 +286,37 @@ def test_moving_an_edge_whose_vco_overrides_a_port_the_file_gives_back_is_refuse
     desired = edge_at("05-hub-edge-ge4-bgp", "ut1-hub-1")
     observed = overriding(desired, "GE4", GE4_DHCP)
     moved = desired.model_copy(update={"profile": "ut1-spoke"})
-    found = list(unsupported_changes(moved, observed))
+    found = list(unsupported_changes(moved, observed, held=()))
     assert messages(found) == [
         (
             "moving to profile ut1-spoke while turning off the overrides of GE4 is"
             " not supported yet; turn them off in a run before the move"
         )
     ]
+
+
+def test_moving_an_edge_whose_vco_override_cannot_be_read_is_refused() -> None:
+    desired = edge_at("05-hub-edge-ge4-bgp", "ut1-hub-1")
+    moved = desired.model_copy(update={"profile": "ut1-spoke"})
+    held = {("interfaces", "GE5"), ("overrides", "interfaces", "GE5")}
+    assert messages(list(unsupported_changes(moved, desired, held=held))) == [
+        (
+            "moving to profile ut1-spoke while turning off the overrides of GE5 is"
+            " not supported yet; turn them off in a run before the move"
+        )
+    ]
+
+
+def test_a_move_over_a_held_vco_override_refuses_the_schedule_before_any_call() -> None:
+    hub = DOCS.edges["ut1-hub-1"]
+    docs = with_edge(DOCS, hub.model_copy(update={"profile": "ut1-spoke"}))
+    key = ResourceKey("Edge", "ut1-hub-1")
+    held = {("overrides", "interfaces", "GE5"): "cannot be read"}
+    seen = {**SEEN, key: replace(SEEN[key], held=held)}
+    assert refusal(lambda: schedule(plan_offline(docs), docs, seen)).problems == (
+        (
+            "Edge ut1-hub-1: moving to profile ut1-spoke while turning off the"
+            " overrides of GE5 is not supported yet; turn them off in a run before"
+            " the move"
+        ),
+    )

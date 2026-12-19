@@ -51,6 +51,8 @@ ROLES: Final[Mapping[Json, PortRole]] = {
 OVERLAYS: Final[Mapping[PortRole, Json]] = {role: wire for wire, role in ROLES.items()}
 IGNORED: Final = frozenset({"vnfInsertion"})
 """Keys pyvelo neither reads nor sets on a routed row: a write keeps the row's own."""
+EDGE_DHCP: Final = (("dhcpServer",), ("v6Detail", "dhcpServer"))
+"""The edge's own DHCP server and relay settings on a routed row: a write keeps them."""
 LAG_ONLY: Final = frozenset({"lacp", "slaveInterfaces"})
 IF_PRESENT_ADDRESSING: Final[dict[str, Json]] = {
     "interfaceAddress": None,

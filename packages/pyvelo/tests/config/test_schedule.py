@@ -155,7 +155,10 @@ def test_a_refused_plan_is_not_scheduled(monkeypatch: pytest.MonkeyPatch) -> Non
 def test_unsupported_changes_refuse_the_schedule(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def one_problem(desired: Resource, observed: Resource | None) -> Iterator[Problem]:
+    def one_problem(
+        desired: Resource, observed: Resource | None, *, held: object
+    ) -> Iterator[Problem]:
+        del held
         if desired.name == SPOKE_1.name and observed is None:
             yield Problem(None, "", "not writable yet")
 

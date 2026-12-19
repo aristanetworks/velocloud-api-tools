@@ -5,10 +5,10 @@ unsupported decides from the documents alone; unsupported_changes needs the obse
 resource.
 """
 
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from typing import Final
 
-from pyvelo.config.flatten import render_path
+from pyvelo.config.flatten import FieldPath, render_path
 from pyvelo.config.load import Documents
 from pyvelo.config.model import Edge, Profile, Resource, ResourceKey
 from pyvelo.config.model.profile import Access, Interface, Routed, Trunk
@@ -90,7 +90,20 @@ def _profile_changes(desired: Profile, observed: Profile) -> Iterator[Problem]:
                     )
 
 
-def _edge_changes(desired: Edge, observed: Edge) -> Iterator[Problem]:
+def _held_overrides(held: Collection[FieldPath]) -> set[str]:
+    ports: set[str] = set()
+    for path in held:
+        match path:
+            case ("overrides", "interfaces", port):
+                ports.add(port)
+            case _:
+                pass
+    return ports
+
+
+def _edge_changes(
+    desired: Edge, observed: Edge, held: Collection[FieldPath]
+) -> Iterator[Problem]:
     for port, was in observed.interfaces.items():
         now = desired.interfaces.get(port)
         if was.address is not None and now is not None and now.address is None:
@@ -109,7 +122,8 @@ def _edge_changes(desired: Edge, observed: Edge) -> Iterator[Problem]:
             f" {', '.join(desired.port_overrides)} is not supported yet;"
             " move the edge in a run that states no overrides",
         )
-    if dropped := sorted(observed.port_overrides.keys() - desired.port_overrides):
+    overridden = observed.port_overrides.keys() | _held_overrides(held)
+    if dropped := sorted(overridden - desired.port_overrides.keys()):
         yield Problem(
             None,
             "profile",
@@ -120,10 +134,10 @@ def _edge_changes(desired: Edge, observed: Edge) -> Iterator[Problem]:
 
 
 def unsupported_changes(
-    desired: Resource, observed: Resource | None
+    desired: Resource, observed: Resource | None, *, held: Collection[FieldPath]
 ) -> Iterator[Problem]:
-    """The changes from *observed* to *desired* that v1 cannot write yet."""
+    """The changes from *observed*, with *held* unread, that v1 cannot write yet."""
     if isinstance(desired, Profile) and isinstance(observed, Profile):
         yield from _profile_changes(desired, observed)
     elif isinstance(desired, Edge) and isinstance(observed, Edge):
-        yield from _edge_changes(desired, observed)
+        yield from _edge_changes(desired, observed, held)

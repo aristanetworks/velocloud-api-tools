@@ -172,18 +172,20 @@ def _wan_link_port_problems(
 ) -> Iterator[Problem]:
     if section is None or edge.wan_links is None:
         return
-    wan_ports = [
-        port
+    roles = {
+        port: mode.role
         for port, mode in section.interfaces.items()
-        if isinstance(mode, Routed) and mode.role == "wan"
-    ]
+        if isinstance(mode, Routed)
+    } | {port: override.role for port, override in edge.port_overrides.items()}
+    wan_ports = [port for port, role in roles.items() if role == "wan"]
+    where = f"profile {profile.name}" if not edge.port_overrides else "this edge"
     for name, link in edge.wan_links.items():
         for port in link.interfaces:
             if port not in wan_ports:
                 yield Problem(
                     file,
                     render_path(("wan_links", name, "interfaces")),
-                    f"{port} is not a routed wan port on profile {profile.name};"
+                    f"{port} is not a routed wan port on {where};"
                     f" name one of: {names_of(wan_ports)}",
                 )
 

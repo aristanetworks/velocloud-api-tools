@@ -7,7 +7,7 @@ from pyvelo.config.bindings.override_rows import (
     is_sfp,
     override_row,
     profile_row,
-    with_first_address,
+    take_over_refusal,
 )
 from pyvelo.config.bindings.put_helpers import segment_id, with_module
 from pyvelo.config.model.edge_overrides import EdgeOverrides, RoutedOverride
@@ -34,6 +34,8 @@ def put_override_port(
     made = profile_row(wire, family, port)
     if made is None:
         raise PutError(f"the profile has no routed row for port {port}")
+    if reason := take_over_refusal(made):
+        raise PutError(f"port {port}: {reason}")
     segment = -1 if want.segment is None else segment_id(wire, want.segment)
 
     def change(module: dict[str, Json]) -> None:
@@ -41,8 +43,6 @@ def put_override_port(
         row = override_row(
             made, want, segment, sfp=is_sfp(family, port), stored=stored or {}
         )
-        if want.address is not None:
-            with_first_address(row)
         if stored is not None:
             stored.clear()
             stored.update(row)

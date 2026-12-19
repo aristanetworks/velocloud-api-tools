@@ -15,6 +15,7 @@ from fake_vco import FakeVco
 from fill_helpers import row_named
 from pyvelo.config.adopt import Adopted, adopt
 from pyvelo.config.bindings.override_rows import override_row
+from pyvelo.config.bindings.put_helpers import fill_absent, stamped
 from pyvelo.config.drift_report import drift_lines
 from pyvelo.config.load import Documents
 from pyvelo.config.model.edge_overrides import RoutedOverride
@@ -58,11 +59,15 @@ def ui_give_back(fake: FakeVco, state: Path, port: str) -> None:
     row_named(spoke_2_rows(fake, state), port)["override"] = False
 
 
-def overriding_ge3(folder: Path) -> Documents:
-    edit(folder, SPOKE_2_FILE, "  GE3: {}\n", "")
+def overriding(folder: Path, port: str) -> Documents:
+    edit(folder, SPOKE_2_FILE, f"  {port}: {{}}\n", "")
     with (folder / SPOKE_2_FILE).open("a") as file:
-        _ = file.write(OVERRIDES_YAML)
+        _ = file.write(OVERRIDES_YAML.replace("GE3", port))
     return load(folder)
+
+
+def overriding_ge3(folder: Path) -> Documents:
+    return overriding(folder, "GE3")
 
 
 async def lines(fake: FakeVco, docs: Documents, state: Path) -> list[str]:
@@ -119,12 +124,14 @@ async def test_a_change_inside_a_stated_override_is_a_line_per_field(
     fake, state = await u1_applied(tmp_path)
     docs = overriding_ge3(copy_hub_and_spokes(tmp_path))
     assert (await run(fake, docs, state)).ok
-    row_named(spoke_2_rows(fake, state), "GE3")["addressing"]["type"] = "STATIC"
-    row_named(spoke_2_rows(fake, state), "GE3")["addressing"] |= {
+    ge3 = row_named(spoke_2_rows(fake, state), "GE3")
+    ge3["addressing"] |= {
+        "type": "STATIC",
         "cidrIp": "192.0.2.2",
         "cidrPrefix": 30,
         "netmask": "255.255.255.252",
     }
+    fill_absent(ge3, stamped("edge_routed_first_address"))
     assert await lines(fake, docs, state) == [
         (
             f"{SPOKE_2_FILE} overrides.interfaces.GE3.address (deviceSettings): last"
@@ -263,4 +270,18 @@ async def test_a_wanted_change_under_a_held_port_is_stuck(tmp_path: Path) -> Non
     assert row_named(spoke_2_rows(fake, state), "GE4")["override"] is True
     sent = len(writes(fake))
     assert (await run(fake, load(folder), state)).stuck == stuck
+    assert len(writes(fake)) == sent
+
+
+async def test_taking_over_a_lag_port_is_refused_before_any_call(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    docs = overriding(copy_hub_and_spokes(tmp_path), "LAG1")
+    sent = len(writes(fake))
+    report = await run(fake, docs, state)
+    assert report.refused == (
+        "refused: edges/ut1-spoke-2.yaml:overrides.interfaces.LAG1: port LAG1:"
+        " overriding a LAG port is not supported yet"
+    )
     assert len(writes(fake)) == sent

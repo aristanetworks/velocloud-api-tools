@@ -558,6 +558,31 @@ def override(root: Path, file: PurePosixPath, line: str, port: str) -> None:
         stream.write(f"overrides:\n  interfaces:\n    {port}\n")
 
 
+def test_a_wan_link_follows_the_role_an_override_gives_its_port(root: Path) -> None:
+    edit(root, HUB_1, "  GE3: {}\n", "")
+    override(
+        root,
+        HUB_1,
+        "  GE4: {address: 192.0.2.2/30}\n",
+        "GE4: {mode: routed, role: wan, addressing: dhcp}\n"
+        "    GE3: {mode: routed, role: lan, addressing: dhcp}",
+    )
+    with (root / HUB_1).open("a") as file:
+        file.write(
+            "wan_links:\n"
+            "  isp-a: {mode: public, interfaces: [GE4]}\n"
+            "  isp-b: {mode: public, interfaces: [GE3]}\n"
+        )
+    assert found(root) == (
+        Problem(
+            HUB_1,
+            "wan_links.isp-b.interfaces",
+            "GE3 is not a routed wan port on this edge; name one of:"
+            " GE1, GE2, GE4, GE5, GE6, LAG1, LAG2, SFP1, SFP2",
+        ),
+    )
+
+
 def test_a_profile_static_port_overridden_needs_no_inherited_address(
     root: Path,
 ) -> None:

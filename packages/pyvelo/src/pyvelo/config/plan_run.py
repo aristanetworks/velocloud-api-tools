@@ -3,7 +3,7 @@
 import shutil
 import tempfile
 import time
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -12,9 +12,10 @@ from typing import Final, NamedTuple
 from pyvelo.client.exceptions import VcoError
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.config.bindings.desired import CommentStamp
+from pyvelo.config.bindings.override_rows import profile_row, take_over_refusal
 from pyvelo.config.completion import CompletionError
 from pyvelo.config.execute_context import Context, PendingRename
-from pyvelo.config.flatten import FieldPath, Flat, within
+from pyvelo.config.flatten import FieldPath, Flat, render_path, within
 from pyvelo.config.guard import Guarded
 from pyvelo.config.identity import ids_by_name, locate_all
 from pyvelo.config.life import Life
@@ -25,6 +26,7 @@ from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.config.observe import ObserveError, read_catalogue, read_release
 from pyvelo.config.pending import Claims, claims
 from pyvelo.config.plan import Plan
+from pyvelo.config.problems import Problem
 from pyvelo.config.read import (
     Seen,
     building_of,
@@ -53,7 +55,7 @@ from pyvelo.config.selection import (
     Verb,
     chosen,
 )
-from pyvelo.config.snapshot import Snapshot
+from pyvelo.config.snapshot import Snapshot, vco_name
 from pyvelo.config.state import (
     Building,
     State,
@@ -175,6 +177,27 @@ def _unheld(seen: Seen, released: Mapping[ResourceKey, frozenset[FieldPath]]) ->
     }
 
 
+def _take_over_problems(documents: Documents, snapshot: Snapshot) -> Iterator[str]:
+    for name, edge in documents.edges.items():
+        wire = snapshot.edges.get(name)
+        if wire is None or wire.profile is None:
+            continue
+        if vco_name(wire.profile.record) != edge.profile:
+            continue
+        file = documents.files.get(ResourceKey("Edge", name))
+        for port in edge.port_overrides:
+            made = profile_row(wire, edge.model, port)
+            if made is not None and (reason := take_over_refusal(made)):
+                at = render_path(("overrides", "interfaces", port))
+                yield str(Problem(file, at, f"port {port}: {reason}"))
+
+
+def _refuse_take_overs(documents: Documents, snapshot: Snapshot) -> None:
+    """Refuse taking over a port v1 cannot take over yet, before any call."""
+    if refused := tuple(_take_over_problems(documents, snapshot)):
+        raise ScheduleRefused("refused", refused)
+
+
 async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     documents: Documents,
     client: VcoClientProtocol,
@@ -242,6 +265,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     managed = stated | {*state.ids, *renames.moved}
     try:
         check_comments(planned.resources)
+        _refuse_take_overs(desired, snapshot)
         scheduled = _unblocked(
             schedule(planned, desired, seen, foreign_references(snapshot, managed)),
             found.keys(Life.GUARDED, Life.WAITING),

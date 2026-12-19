@@ -9,8 +9,10 @@ from fill_helpers import row_named
 from lab_stages import LAB, edge_at, edited, readable
 from put_context import desired_at
 from pyvelo.config.bindings.base import Unrepresentable
+from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.bindings.edge_interfaces_get import EDGE_INTERFACES
 from pyvelo.config.bindings.edge_overrides_get import EDGE_OVERRIDES
+from pyvelo.config.bindings.edge_overrides_put import put_override_port
 from pyvelo.config.bindings.module_writes import put_source
 from pyvelo.config.bindings.override_rows import (
     is_sfp,
@@ -62,16 +64,18 @@ def profile_routed(wire: EdgeWire, port: str) -> Any:
     return row_named(blocks["edge6X0"]["routedInterfaces"], port)
 
 
-def ge5_static_in_profile(wire: EdgeWire) -> EdgeWire:
+def in_profile(wire: EdgeWire, port: str, change: Any) -> EdgeWire:
     assert wire.profile is not None
 
-    def static(modules: Any) -> None:
+    def changed(modules: Any) -> None:
         blocks = modules["deviceSettings"]["data"]["models"]
-        row_named(blocks["edge6X0"]["routedInterfaces"], "GE5")["addressing"][
-            "type"
-        ] = "STATIC"
+        change(row_named(blocks["edge6X0"]["routedInterfaces"], port))
 
-    return dataclasses.replace(wire, profile=edited(wire.profile, static))
+    return dataclasses.replace(wire, profile=edited(wire.profile, changed))
+
+
+def ge5_static_in_profile(wire: EdgeWire) -> EdgeWire:
+    return in_profile(wire, "GE5", lambda row: row["addressing"].update(type="STATIC"))
 
 
 def hub() -> tuple[EdgeWire, Edge]:
@@ -280,3 +284,69 @@ def test_a_take_over_the_model_cannot_state_holds_its_port(
     found = readable(EDGE_OVERRIDES.get(after, edge_at(STAGE, "ut1-hub-1")[1]))
     assert isinstance(held := found["GE3"], Unrepresentable)
     assert reason in held.reason
+
+
+UNTAKEABLE: Final[dict[str, tuple[str, dict[str, Json], str]]] = {
+    "lag": ("LAG1", {}, "port LAG1: overriding a LAG port is not supported yet"),
+    "vlan-tag": (
+        "GE3",
+        {"vlanId": 10},
+        "port GE3: a VLAN tag (vlanId 10) is not supported yet",
+    ),
+    "subinterfaces": (
+        "GE3",
+        {"subinterfaces": [{}]},
+        "port GE3: a port with subinterfaces is not supported yet",
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("port", "keys", "reason"), UNTAKEABLE.values(), ids=UNTAKEABLE
+)
+def test_the_put_refuses_a_take_over_the_ui_cannot_make(
+    port: str, keys: dict[str, Json], reason: str
+) -> None:
+    wire = in_profile(hub()[0], port, lambda row: row.update(keys))
+    with pytest.raises(PutError) as refused:
+        put_override_port(wire, port, UI_WAN_DHCP, desired_at(STAGE))
+    assert str(refused.value) == reason
+
+
+def serving_dhcp_on_ge4(wire: EdgeWire) -> EdgeWire:
+    def serve(modules: Any) -> None:
+        row = routed_in(modules, "GE4")
+        row["dhcpServer"] |= {"enabled": True, "numDhcpAddr": 1}
+        row["dhcpServer"]["dhcpRelay"] = {"enabled": False, "servers": []}
+        row["v6Detail"]["dhcpServer"] = {"enabled": True, "numDhcpAddr": 5}
+
+    return edited(wire, serve)
+
+
+def routed_in(modules: Any, port: str) -> Any:
+    return row_named(modules["deviceSettings"]["data"]["routedInterfaces"], port)
+
+
+def test_the_edge_dhcp_server_survives_a_take_over_and_a_give_back() -> None:
+    wire, edge = hub()
+    serving = serving_dhcp_on_ge4(wire)
+    stored = copy.deepcopy(routed(serving, "GE4"))
+    ge4 = LAN_STATIC.model_copy(update={"address": IPv4Interface("192.0.2.2/30")})
+    taken = written(serving, taking_over(edge, GE4=ge4))
+    assert routed(taken, "GE4")["dhcpServer"] == {**stored["dhcpServer"], "options": []}
+    assert (
+        routed(taken, "GE4")["v6Detail"]["dhcpServer"]
+        == stored["v6Detail"]["dhcpServer"]
+    )
+    assert read_back(taken).value.port_overrides == {"GE4": ge4}
+    back = routed(written(taken, edge), "GE4")
+    assert back["dhcpServer"] == {**stored["dhcpServer"], "options": []}
+    assert back["v6Detail"]["dhcpServer"] == stored["v6Detail"]["dhcpServer"]
+
+
+def test_an_ignored_key_the_edge_row_lacks_is_not_written() -> None:
+    wire, edge = hub()
+    wire = in_profile(wire, "GE3", lambda row: row.update(vnfInsertion=False))
+    assert "vnfInsertion" not in routed(wire, "GE3")
+    after = written(wire, taking_over(edge, GE3=LAN_STATIC))
+    assert "vnfInsertion" not in routed(after, "GE3")
