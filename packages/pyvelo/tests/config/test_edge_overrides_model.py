@@ -69,7 +69,7 @@ REFUSED: Final[list[tuple[dict[str, Any], str, str]]] = [
     ),
     (
         {"mode": "trunk", "vlans": ["corp"], "untagged": "guest"},
-        "untagged",
+        "trunk.untagged",
         "'guest' is not one of the trunk's vlans; write drop or one of corp",
     ),
 ]

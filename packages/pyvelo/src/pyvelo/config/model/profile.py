@@ -103,6 +103,22 @@ class Trunk(UserModel):
     untagged: Literal["drop"] | Name = "drop"
     """drop to drop untagged frames, or the VLAN they belong to, from vlans."""
 
+    @model_validator(mode="after")
+    def _untagged_carried(self) -> Self:
+        if self.untagged not in {"drop", *self.vlans}:
+            refuse(
+                [
+                    (
+                        ("untagged",),
+                        (
+                            f"{self.untagged!r} is not one of the trunk's vlans;"
+                            f" write drop or one of {', '.join(self.vlans)}"
+                        ),
+                    )
+                ]
+            )
+        return self
+
 
 class Routed(UserModel):
     """A routed port."""
@@ -291,7 +307,6 @@ class Profile(UserModel):
                     )
                 )
             problems += unknown_vlans(at, interface, self.vlans, "the profile's vlans")
-            problems += untagged_problems(at, interface)
         return problems
 
 
@@ -315,24 +330,6 @@ def unknown_vlans(
             (
                 f"unknown VLAN {', '.join(unknown)};"
                 f" name one of {whose}: {names_of(known)}"
-            ),
-        )
-    ]
-
-
-def untagged_problems(at: FieldPath, interface: Interface) -> list[FieldProblem]:
-    """What is wrong with the untagged VLAN of port *interface* at *at*, if a trunk."""
-    if not isinstance(interface, Trunk) or interface.untagged in {
-        "drop",
-        *interface.vlans,
-    }:
-        return []
-    return [
-        (
-            (*at, "untagged"),
-            (
-                f"{interface.untagged!r} is not one of the trunk's vlans;"
-                f" write drop or one of {', '.join(interface.vlans)}"
             ),
         )
     ]
