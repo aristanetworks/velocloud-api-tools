@@ -1254,10 +1254,6 @@ class GetEnterpriseApiTokens(VcoModel):
     enterprise_id: int | MISSING = MISSING
 
 
-class EnterpriseApiTokenResult(VcoModel):
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="allow")
-
-
 # --- get_enterprise_security_objects (enterprise/getSecurityObjects) ---
 
 

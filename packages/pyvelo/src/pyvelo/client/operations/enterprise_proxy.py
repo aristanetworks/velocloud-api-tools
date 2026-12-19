@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Protocol
 
 from pyvelo.client.operations._tagging import ADMIN, domain_tag
+from pyvelo.client.schemas.api_token import ApiTokenRow
 from pyvelo.client.schemas.enterprise_export import (
     ExportMetadataResult,
     GetExportMetadata,
@@ -36,6 +37,7 @@ from pyvelo.client.schemas.enterprise_proxy import (
     EnterpriseProxyUserResult,
     GetEnterpriseProxies,
     GetEnterpriseProxy,
+    GetEnterpriseProxyApiTokens,
     GetEnterpriseProxyCapabilities,
     GetEnterpriseProxyCloneableEnterprises,
     GetEnterpriseProxyConfigurations,
@@ -249,6 +251,15 @@ class EnterpriseProxyMixin(Protocol):
             "enterpriseProxy/getEnterpriseProxyProperty",
             request,
             EnterpriseProxyPropertyResult,
+        )
+
+    @domain_tag(ADMIN)
+    async def get_enterprise_proxy_api_tokens(
+        self: VcoClientBaseProtocol, request: GetEnterpriseProxyApiTokens
+    ) -> Sequence[ApiTokenRow]:
+        """Get the API tokens provisioned for a partner (MSP)."""
+        return await self.portal_list(
+            "enterpriseProxy/getApiTokens", request, ApiTokenRow
         )
 
     @domain_tag(ADMIN)

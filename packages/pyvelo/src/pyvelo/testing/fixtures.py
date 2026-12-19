@@ -263,11 +263,12 @@ class MockVcoClientFactory:
         max_requests_per_window: int | None = None,
         read_only: bool = False,
         request_observer: RequestObserver | None = None,
+        token: str = "test-token",  # noqa: S107 (a fixed test value)
     ) -> VcoClient:
         """A client of a fake VCO that answers each request with *handler*."""
         return VcoClient(
             "test.velocloud.net",
-            "test-token",
+            token,
             max_retries=max_retries,
             max_concurrent_requests=max_concurrent_requests,
             max_requests_per_window=max_requests_per_window,

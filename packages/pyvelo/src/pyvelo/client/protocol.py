@@ -57,6 +57,7 @@ from pyvelo.client.operations.role import RoleMixin
 from pyvelo.client.operations.service import ServiceMixin
 from pyvelo.client.operations.software_update import SoftwareUpdateMixin
 from pyvelo.client.operations.system import SystemMixin
+from pyvelo.client.operations.token_owner import TokenOwnerMixin
 from pyvelo.client.operations.websocket import RemoteDiagnosticsMixin
 from pyvelo.client.paged import Paged
 from pyvelo.client.schemas.search import SearchReply
@@ -224,6 +225,7 @@ class VcoClientProtocol(
     ServiceMixin,
     SoftwareUpdateMixin,
     SystemMixin,
+    TokenOwnerMixin,
     RemoteDiagnosticsMixin,
     Protocol,
 ):

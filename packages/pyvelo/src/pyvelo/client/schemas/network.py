@@ -42,15 +42,7 @@ class GetNetworkEnterprisesResultItem(VcoModel):
 
 
 class GetNetworkApiTokens(VcoModel):
-    network_id: int
-
-
-class GetNetworkApiTokensResultItem(VcoModel):
-    id_: Annotated[int | None | MISSING, Alias("id")] = MISSING
-    name: str | None | MISSING = MISSING
-    created: VcoTimestamp | None | MISSING = MISSING
-    expiration: VcoTimestamp | None | MISSING = MISSING
-    user_id: int | None | MISSING = MISSING
+    network_id: int | MISSING = MISSING
 
 
 # --- getEligibleReplacementGateways ---

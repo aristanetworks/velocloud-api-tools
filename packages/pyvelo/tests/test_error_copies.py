@@ -19,7 +19,7 @@ from pyvelo.client.exceptions import (
     VcoRateLimitError,
     VcoReadOnlyError,
     VcoScanBudgetError,
-    VcoUserTypeUnknownError,
+    VcoTokenOwnerError,
     VcoWebSocketConnectionError,
     VcoWebSocketDisconnectedError,
     VcoWebSocketError,
@@ -72,7 +72,7 @@ def test_every_error_of_the_module_round_trips() -> None:
         VcoWebSocketTimeoutError("slow", timeout=2.5),
         VcoWebSocketDisconnectedError("gone"),
         VcoWebSocketValidationError("rejected"),
-        VcoUserTypeUnknownError(),
+        VcoTokenOwnerError("no token claim"),
         VcoCredentialsError("VCO_HOST is not set"),
         ConfigConflictError(1, "v1", "the VCO refused the version"),
     ]

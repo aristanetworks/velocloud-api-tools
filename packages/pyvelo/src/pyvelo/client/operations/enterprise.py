@@ -1,8 +1,7 @@
 """The client's ``enterprise/`` and ``enterpriseUser/`` methods.
 
 An enterprise's Edges, configurations, services, object groups, segments,
-properties, alerts, routes and users, the hub roles of a cluster, and
-``determine_user_type``.
+properties, alerts, routes and users, and the hub roles of a cluster.
 """
 
 from __future__ import annotations
@@ -12,12 +11,9 @@ from typing import TYPE_CHECKING, Any, Final, Protocol, overload
 from pydantic import MISSING, RootModel
 
 from pyvelo.client._client_protocol import VcoClientBaseProtocol
-from pyvelo.client.enums import UserType
 from pyvelo.client.enums.edge import EdgeField, GetEdgesWith
 from pyvelo.client.exceptions import (
     VcoEmptyResultError,
-    VcoError,
-    VcoUserTypeUnknownError,
 )
 from pyvelo.client.filters.report import Reported, report_or_none
 from pyvelo.client.filters.translate import item_keys, local_names, split
@@ -34,6 +30,7 @@ from pyvelo.client.operations._tagging import (
     vco_method,
     vco_method_of,
 )
+from pyvelo.client.schemas.api_token import ApiTokenRow
 from pyvelo.client.schemas.configuration import (
     EnterpriseConfigurationProfile,
 )
@@ -59,7 +56,6 @@ from pyvelo.client.schemas.enterprise import (
     EnterpriseAddressResult,
     EnterpriseAlertConfigurationResult,
     EnterpriseAllAlertsRecipientsResult,
-    EnterpriseApiTokenResult,
     EnterpriseCapabilitiesResult,
     EnterpriseDefaultOperatorConfigurationResult,
     EnterpriseDistributedCostCalculationResult,
@@ -139,10 +135,6 @@ from pyvelo.client.schemas.enterprise import (
     UrlCategoryFilteringObjectGroup,
     UrlReputationFilteringObjectGroup,
 )
-from pyvelo.client.schemas.enterprise_proxy import (
-    EnterpriseProxyResult,
-    GetEnterpriseProxy,
-)
 from pyvelo.client.schemas.enterprise_user import (
     EnterpriseUserApiTokenItem,
     EnterpriseUserResult,
@@ -154,10 +146,6 @@ from pyvelo.client.schemas.enterprise_user import (
 from pyvelo.client.schemas.event import (
     EnterpriseAlertItem,
     GetEnterpriseAlertsList,
-)
-from pyvelo.client.schemas.network import (
-    GetNetworkEnterprises,
-    GetNetworkEnterprisesResultItem,
 )
 from pyvelo.core import InsertionConfirmation, RowsModifiedConfirmation
 
@@ -1024,7 +1012,7 @@ class EnterpriseMixin(Protocol):
     async def get_enterprise_api_tokens(
         self: VcoClientBaseProtocol,
         request: GetEnterpriseApiTokens,
-    ) -> Sequence[EnterpriseApiTokenResult]:
+    ) -> Sequence[ApiTokenRow]:
         """Get all API tokens provisioned for an enterprise.
 
         Returns all API tokens that have been created within the specified enterprise
@@ -1042,7 +1030,7 @@ class EnterpriseMixin(Protocol):
         return await self.portal_list(
             "enterprise/getApiTokens",
             request,
-            EnterpriseApiTokenResult,
+            ApiTokenRow,
         )
 
     @domain_tag(SECURITY, CONFIG)
@@ -1261,55 +1249,6 @@ class EnterpriseMixin(Protocol):
             request,
             EnterpriseUsersStatusResult,
         )
-
-    async def determine_user_type(self: VcoClientBaseProtocol) -> UserType:
-        """Determine which kind of user the authenticated token belongs to.
-
-        The user is an enterprise, MSP, or operator user.
-
-        Probes three endpoints in order with empty requests (the VCO infers identity
-        from the token context). Short-circuits on the first successful response.
-
-        Returns:
-            UserType.ENTERPRISE, UserType.MSP, or UserType.OPERATOR
-
-        Raises:
-            VcoError: If all three probes fail (token may be invalid or expired).
-        """
-        try:
-            await self.portal_list(
-                "network/getNetworkEnterprises",
-                GetNetworkEnterprises(),
-                GetNetworkEnterprisesResultItem,
-            )
-        except VcoError:
-            pass
-        else:
-            return UserType.OPERATOR
-
-        try:
-            await self.portal(
-                "enterpriseProxy/getEnterpriseProxy",
-                GetEnterpriseProxy(),
-                EnterpriseProxyResult,
-            )
-        except VcoError:
-            pass
-        else:
-            return UserType.MSP
-
-        try:
-            await self.portal(
-                "enterprise/getEnterprise",
-                GetEnterprise(),
-                EnterpriseResult,
-            )
-        except VcoError:
-            pass
-        else:
-            return UserType.ENTERPRISE
-
-        raise VcoUserTypeUnknownError
 
     # --- Cluster Hub Enable/Disable ---
 

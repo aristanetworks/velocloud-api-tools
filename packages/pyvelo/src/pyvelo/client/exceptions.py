@@ -247,12 +247,8 @@ class VcoWebSocketValidationError(VcoWebSocketError):
     """
 
 
-class VcoUserTypeUnknownError(VcoError):
-    """Raised when none of the user-type probe endpoints succeed."""
-
-    def __init__(self) -> None:
-        """The error, with a fixed message: every probe failed."""
-        super().__init__("Unable to determine user type: all probes failed")
+class VcoTokenOwnerError(VcoError):
+    """Raised when the API token's owner cannot be found."""
 
 
 class VcoCredentialsError(VcoError):

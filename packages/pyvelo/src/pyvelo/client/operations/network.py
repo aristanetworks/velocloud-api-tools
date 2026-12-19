@@ -9,11 +9,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Protocol
 
 from pyvelo.client.operations._tagging import SYSTEM, domain_tag
+from pyvelo.client.schemas.api_token import ApiTokenRow
 from pyvelo.client.schemas.network import (
     GetEligibleReplacementGateways,
     GetEligibleReplacementGatewaysResultItem,
     GetNetworkApiTokens,
-    GetNetworkApiTokensResultItem,
     GetNetworkCloneableEnterprises,
     GetNetworkCloneableEnterprisesResultItem,
     GetNetworkConfigurations,
@@ -61,7 +61,7 @@ class NetworkMixin(Protocol):
     @domain_tag(SYSTEM)
     async def get_network_api_tokens(
         self: VcoClientBaseProtocol, request: GetNetworkApiTokens
-    ) -> Sequence[GetNetworkApiTokensResultItem]:
+    ) -> Sequence[ApiTokenRow]:
         """Get all API tokens provisioned at the network (operator) level.
 
         Returns all API tokens created within the specified network/operator context.
@@ -77,7 +77,7 @@ class NetworkMixin(Protocol):
         return await self.portal_list(
             "network/getApiTokens",
             request,
-            GetNetworkApiTokensResultItem,
+            ApiTokenRow,
         )
 
     @domain_tag(SYSTEM)
