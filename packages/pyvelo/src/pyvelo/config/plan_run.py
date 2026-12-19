@@ -3,7 +3,7 @@
 import shutil
 import tempfile
 import time
-from collections.abc import Callable, Collection, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -69,6 +69,7 @@ from pyvelo.config.state import (
     taken_at,
 )
 from pyvelo.config.state_folder import FolderStore
+from pyvelo.config.wan_overlay_guard import stranding_problems
 
 _NO_CLAIMS: Final = Claims({}, frozenset())
 
@@ -190,10 +191,13 @@ def _take_over_problems(documents: Documents, snapshot: Snapshot) -> Iterator[st
                 yield str(Problem(file, at, f"port {port}: {reason}"))
 
 
-def _refuse_before_any_call(documents: Documents, snapshot: Snapshot) -> None:
-    """Refuse a port take-over v1 cannot make, or a profile VLAN change edges block."""
-    profile_vlans = map(str, profile_vlan_problems(documents, snapshot))
-    if refused := (*_take_over_problems(documents, snapshot), *profile_vlans):
+def _refuse_before_any_call(
+    documents: Documents, snapshot: Snapshot, stranding: Iterable[Problem]
+) -> None:
+    """Refuse a port take-over v1 cannot make, or a profile change edges block."""
+    profile_vlans = profile_vlan_problems(documents, snapshot)
+    blocked = map(str, (*profile_vlans, *stranding))
+    if refused := (*_take_over_problems(documents, snapshot), *blocked):
         raise ScheduleRefused("refused", refused)
 
 
@@ -264,7 +268,8 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     managed = stated | {*state.ids, *renames.moved}
     try:
         check_comments(planned.resources)
-        _refuse_before_any_call(desired, snapshot)
+        stranding = await stranding_problems(client, desired, snapshot)
+        _refuse_before_any_call(desired, snapshot, stranding)
         scheduled = _unblocked(
             schedule(planned, desired, seen, foreign_references(snapshot, managed)),
             found.keys(Life.GUARDED, Life.WAITING),
@@ -286,7 +291,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
             prepared.context.comment_stamp = await _comment_stamp(
                 client, planned, prepared.context.scheduled
             )
-    except (ScheduleRefused, CompletionError, CommentsRefused) as error:
+    except (ScheduleRefused, CompletionError, CommentsRefused, ObserveError) as error:
         return RunReport(
             planned, None, str(error), made, None, guarded, files=documents.files
         )
