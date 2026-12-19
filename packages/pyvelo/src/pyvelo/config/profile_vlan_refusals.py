@@ -36,18 +36,21 @@ def profile_vlan_problems(
         had = vlan_names(wire.profile)
         new = {n: v.vlan_id for n, v in profile.vlans.items() if v.vlan_id not in had}
         kept = {v.vlan_id for v in profile.vlans.values()}
+        taken_over: set[int] = set()
         for row in _override_rows(wire):
             vlan_id = vlan_id_of(row)
             if vlan_id is None:
                 continue
             if vlan_id in had:
                 if vlan_id not in kept:
+                    taken_over.add(vlan_id)
                     held = _TakenOver(edge.name)
                     yield from _taken_away(file, had[vlan_id], new, vlan_id, held)
             else:
                 yield from _added(file, new, edge.name, row.get("name"), vlan_id)
+        # The VCO accepts the change for a port whose VLAN the edge also takes over.
         for port, vlan_id in _port_vlans(wire):
-            if vlan_id in had and vlan_id not in kept:
+            if vlan_id in had and vlan_id not in kept and vlan_id not in taken_over:
                 held = _Carried(edge.name, port)
                 yield from _taken_away(file, had[vlan_id], new, vlan_id, held)
 

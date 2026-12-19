@@ -331,7 +331,7 @@ OVERRIDE_REFUSAL: Final = (
 
 @pytest.mark.parametrize(
     ("vlan_override", "refused"),
-    [("", [PORT_REFUSAL]), (GUEST_OVERRIDE, [OVERRIDE_REFUSAL, PORT_REFUSAL])],
+    [("", [PORT_REFUSAL]), (GUEST_OVERRIDE, [OVERRIDE_REFUSAL])],
 )
 async def test_removing_a_vlan_an_edge_port_carries_is_refused_before_any_call(
     tmp_path: Path, vlan_override: str, refused: list[str]
