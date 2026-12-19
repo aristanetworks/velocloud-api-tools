@@ -156,7 +156,7 @@ def test_a_failed_write_leaves_the_old_file(
         ("applied.yaml", "commit: 5\n"),
         ("ids.yaml", "Edge a: false\n"),
         ("ids.yaml", "Profile: 5\n"),
-        ("completed.yaml", "Profile ut1-spoke firewall: 7.0.1.2 2026-12-16\n"),
+        ("completed.yaml", "Profile ut1-spoke WAN: 7.0.1.2 2026-12-16\n"),
         ("completed.yaml", "Gadget ut1-spoke QOS: 7.0.1.2 2026-12-16\n"),
         ("completed.yaml", "Edge ut1-edge QOS: 7.0.1.2 2026-12-16\n"),
         ("completed.yaml", "Profile ut1-spoke QOS: 7.0.1.2\n"),

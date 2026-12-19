@@ -60,7 +60,7 @@ def test_a_lab_profile_reads_the_same_with_the_fill(stage: Stage, name: str) -> 
 
 def test_the_ui_profile_reads_the_same_with_the_fill() -> None:
     wire, names = ui_profile(), names_at(STAGES[-1])
-    assert unfilled_modules(wire) == ["deviceSettings"]
+    assert unfilled_modules(wire) == ["deviceSettings", "firewall"]
     assert read_profile(with_fill(wire), names) == read_profile(wire, names)
 
 

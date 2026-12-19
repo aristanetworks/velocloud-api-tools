@@ -208,6 +208,9 @@ def test_schema_rejects_unknown_kind(capsys: pytest.CaptureFixture[str]) -> None
 
 
 ROUTED: Final = "models.routedInterfaces."
+V6_LISTS: Final = tuple(
+    f"services.{service}.allowSelectedIpV6" for service in ("ssh", "snmp", "localUi")
+)
 
 
 def lacks(module: str, *blocks: str) -> str:
@@ -245,6 +248,24 @@ STAGE_18_LACKS: Final = (
     )
     + lacks("ut1-hub QOS", "qoe")
     + lacks(
+        "ut1-hub firewall",
+        "atp_enabled",
+        "etm",
+        "firewall_logging_enabled",
+        "networkProtectionSettings",
+        "networkProtectionSettingsV6",
+        "securityFeatures",
+        "statefulFirewallSettings",
+        "statefulFirewallSettingsV6",
+        "stateful_firewall_enabled",
+        "syslog_forwarding",
+        "services.icmp",
+        *V6_LISTS,
+        "segments.outbound.comments (1 row)",
+        "segments.outbound.loggingEnabled (1 row)",
+        "segments.outbound.securityServiceGroup (1 row)",
+    )
+    + lacks(
         "ut1-spoke deviceSettings",
         *(
             ROUTED + block
@@ -272,7 +293,8 @@ STAGE_18_LACKS: Final = (
             )
         ),
     )
-    + "3 profile modules lack blocks a UI save adds; a completing run adds them\n"
+    + lacks("ut1-spoke firewall", *V6_LISTS, "segments.outbound.loggingEnabled (1 row)")
+    + "5 profile modules lack blocks a UI save adds; a completing run adds them\n"
 )
 
 

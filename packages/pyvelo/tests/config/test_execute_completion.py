@@ -46,6 +46,7 @@ from schedule_helpers import HUB, SPOKE
 from segment_helpers import unreadable_default_rule
 
 SPOKE_SETTINGS: Final = ModuleKey(SPOKE, "deviceSettings")
+COMPLETED_IN_STAGE: Final[tuple[FilledModule, ...]] = ("deviceSettings", "firewall")
 FILLED: Final = {
     ModuleKey(profile, module) for profile in (HUB, SPOKE) for module in FILLED_MODULES
 }
@@ -71,14 +72,16 @@ def edit_module(fake: FakeVco, profile: str, edit: Callable[[Row], None]) -> Non
     fake.store.other_writer(module_row(fake, profile)["id"], edit)
 
 
-def fill_settings(row: Row) -> None:
-    row["data"] = completed("deviceSettings", row["data"], fill())
-
-
 def complying_stage() -> FakeVco:
     fake = FakeVco(SPOKE_EDGES_STAGE)
     for profile in (HUB.name, SPOKE.name):
-        edit_module(fake, profile, fill_settings)
+        for module in COMPLETED_IN_STAGE:
+            fake.store.other_writer(
+                module_row(fake, profile, module)["id"],
+                lambda row, module=module: row.update(
+                    data=completed(module, row["data"], fill())
+                ),
+            )
     return fake
 
 
@@ -116,12 +119,20 @@ async def test_u1_from_empty_completes_each_profile_module_and_then_converges(
     report = await run(fake, DOCS, tmp_path)
     assert report.ok
     assert [line.split(" (")[0] for line in completes_lines(report)] == [
+        "write Profile ut1-hub firewall",
         "write Profile ut1-hub deviceSettings",
         "write Profile ut1-hub QOS",
+        "write Profile ut1-hub firewall",
+        "write Profile ut1-spoke firewall",
         "write Profile ut1-spoke deviceSettings",
         "write Profile ut1-spoke QOS",
+        "write Profile ut1-spoke firewall",
     ]
-    assert completes_lines(report)[1] == (
+    assert completes_lines(report)[0] == (
+        "write Profile ut1-hub firewall (creation settings)"
+        " (completes: adds the blocks a UI save adds)"
+    )
+    assert completes_lines(report)[2] == (
         "write Profile ut1-hub QOS (completes: adds the blocks a UI save adds)"
     )
     for profile in (HUB.name, SPOKE.name):
@@ -551,3 +562,31 @@ async def test_a_completing_run_still_reports_a_profile_stuck_behind_a_held_modu
     assert [s.key for s in report.stuck] == [SPOKE]
     assert not report.ok
     assert not (tmp_path / DOCS.target.name / "applied.yaml").exists()
+
+
+async def test_a_firewall_module_lacking_blocks_is_listed_then_completed(
+    tmp_path: Path,
+) -> None:
+    fake = complying_stage()
+    fake.store.other_writer(
+        module_row(fake, SPOKE.name, "firewall")["id"],
+        lambda row: row["data"]["services"]["ssh"].pop("allowSelectedIpV6"),
+    )
+    await record_all(fake, U1, FolderStore(tmp_path, DOCS.target.name))
+    report = await run(fake, U1, tmp_path)
+    assert (
+        "Profile ut1-spoke firewall lacks blocks a UI save adds:"
+        " services.ssh.allowSelectedIpV6"
+    ) in rendered(report).splitlines()
+    assert writes(fake) == []
+    report = await run(fake, U1, tmp_path, complete=True)
+    assert report.ok
+    assert completes_lines(report) == [
+        "write Profile ut1-hub QOS (completes: added qoe)",
+        (
+            "write Profile ut1-spoke firewall"
+            " (completes: added services.ssh.allowSelectedIpV6)"
+        ),
+    ]
+    assert lacking(fake, SPOKE.name, "firewall") == ()
+    assert ModuleKey(SPOKE, "firewall") in completed_in(tmp_path)
