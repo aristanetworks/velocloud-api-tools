@@ -7,6 +7,7 @@ from typing import Final
 import httpx2
 import pytest
 import yaml
+from api_tokens import TOKEN
 from execute_helpers import ids_of, store_text
 from fake_vco import ENABLE_BACKHAUL, FakeVco, rpc
 from fake_vco_ui import ui_rename_profile, ui_save_vlan_address
@@ -69,6 +70,7 @@ COMMAND_CHAINS: Final = (
     ("service-group-chain", _drift_runs(4), {}),
     ("firewall-match-chain", _drift_runs(5), {}),
     ("business-policy-match-chain", _drift_runs(5), {}),
+    ("firewall-comments-chain", _drift_runs(4), {}),
 )
 
 
@@ -102,7 +104,7 @@ def recording_client(fake: FakeVco, seen: list[Exchange]) -> VcoClient:
 
     return VcoClient(
         "vco.example.invalid",
-        "test-token",
+        TOKEN,
         max_retries=0,
         transport=make_transport(handler),
         read_only=False,
@@ -153,7 +155,6 @@ def test_the_fake_matches_every_recorded_lab_command_chain(
     tmp_path: Path,
 ) -> None:
     fake, seen = FakeVco(release=RELEASE), list[Exchange]()
-    client = recording_client(fake, seen)
     folder, state = tmp_path / "files", tmp_path / "state"
     ids, found, stated = Ids(), list[str](), set[str]()
     for run in chain(name):
@@ -167,7 +168,8 @@ def test_the_fake_matches_every_recorded_lab_command_chain(
         if (edit := edits.get(run.label)) is not None:
             edit(fake, state)
         seen.clear()
-        _ = main([words[0], str(folder), "--state", str(state), *words[1:]], client)
+        command = [words[0], str(folder), "--state", str(state), *words[1:]]
+        _ = main(command, recording_client(fake, seen))
         found += exchange_differences(ids, run.exchanges, seen, run.label)
         files = {k: v for k, v in store_text(folder).items() if k != "target.yaml"}
         found += [f"{run.label}: files differ"] if files != run.files else []

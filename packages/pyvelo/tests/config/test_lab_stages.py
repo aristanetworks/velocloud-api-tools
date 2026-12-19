@@ -80,7 +80,8 @@ def test_stages_hold_no_secret_values() -> None:
     assert found
     assert all(value == "<redacted>" for value in found)
     texts = [s for path in files for s in strings(json.loads(path.read_text()))]
-    assert [s for s in texts if "@" in s and s != "<redacted>"] == []
+    invented = ("<redacted>", "@example.invalid")
+    assert [s for s in texts if "@" in s and not s.endswith(invented)] == []
 
 
 def test_last_stage_names_the_build() -> None:

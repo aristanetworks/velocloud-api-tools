@@ -36,6 +36,7 @@ NAMES_WITH_IDS: Final = {
     HUB_NAME: ("configuration", "module", "object"),
     VNF_NAME: ("edge",),
 }
+COMMENT_DATE: Final = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$")
 UUID: Final = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 )
@@ -249,6 +250,8 @@ class Ids:
         if (key in TABLES or key == "id") and type(lab) is int and type(fake) is int:
             return self.same(_table(key, at), lab, fake)
         if isinstance(lab, str) and isinstance(fake, str):
+            if key == "date" and COMMENT_DATE.match(lab) and COMMENT_DATE.match(fake):
+                return self.same("commentDate", lab, fake)
             if UUID.match(lab) and UUID.match(fake):
                 return self.same("logicalId", lab, fake)
             named = self._named(lab, fake)
