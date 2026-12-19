@@ -29,6 +29,7 @@ from pyvelo.config.bindings.interface_rows import (
     TYPICAL_ADDRESSING,
     TYPICAL_BY_ROLE,
 )
+from pyvelo.config.bindings.interfaces_put import ROUTED
 from pyvelo.config.bindings.put_helpers import fill_absent, stamped
 from pyvelo.config.flatten import FieldPath, render_path, render_value
 from pyvelo.config.model.common import lan_ports
@@ -52,7 +53,7 @@ from pyvelo.wire.routed_rows import (
 _WIRE_ADDRESSING: Final[Mapping[Literal["dhcp", "static"], Json]] = {
     kind: wire for wire, kind in ADDRESSING.items()
 }
-_NOT_YET: Final = "is not supported yet"
+NOT_YET: Final = "is not supported yet"
 
 
 class _Addressing(TypedDict):
@@ -63,11 +64,13 @@ class _Addressing(TypedDict):
     netmask: str | None
 
 
-def profile_row(wire: EdgeWire, family: str, port: str) -> dict[str, Json] | None:
-    """The routed row of *port* in the profile's block for *family*, if it has one."""
+def profile_row(
+    wire: EdgeWire, family: str, port: str, rows: tuple[str, ...] = ROUTED
+) -> dict[str, Json] | None:
+    """The row of *port* in the profile's *rows* for *family*, if it has one."""
     data = edge_profile_data(wire, "deviceSettings")
-    rows = rows_at(data, "models", family, "routedInterfaces")
-    return next((row for row in rows if row.get("name") == port), None)
+    found = rows_at(data, "models", family, *rows)
+    return next((row for row in found if row.get("name") == port), None)
 
 
 def is_sfp(family: str, port: str) -> bool:
@@ -203,11 +206,11 @@ def inherited_row(
 def take_over_refusal(row: Mapping[str, Json]) -> str | None:
     """Why routed row *row* cannot be taken over, or None when it can."""
     if is_lag(row):
-        return f"overriding a LAG port {_NOT_YET}"
+        return f"overriding a LAG port {NOT_YET}"
     if (tag := row.get("vlanId")) is not None:
-        return f"a VLAN tag (vlanId {render_value(tag)}) {_NOT_YET}"
+        return f"a VLAN tag (vlanId {render_value(tag)}) {NOT_YET}"
     if row.get("subinterfaces"):
-        return f"a port with subinterfaces {_NOT_YET}"
+        return f"a port with subinterfaces {NOT_YET}"
     return None
 
 
@@ -227,11 +230,11 @@ def _stated(
     kind = ADDRESSING.get(addressing.get("type"))
     if kind is None:
         shown = render_value(addressing.get("type", ABSENT))
-        return Unrepresentable(f"{label}: addressing.type {shown} {_NOT_YET}")
+        return Unrepresentable(f"{label}: addressing.type {shown} {NOT_YET}")
     overlay = PORT_OVERLAYS.get(row.get("wanOverlay"))
     if overlay is None:
         shown = render_value(row.get("wanOverlay", ABSENT))
-        return Unrepresentable(f"{label}: wanOverlay {shown} {_NOT_YET}")
+        return Unrepresentable(f"{label}: wanOverlay {shown} {NOT_YET}")
     role = overlay.role
     segment_id = row.get("segmentId")
     if not isinstance(segment_id, int) or (
@@ -283,6 +286,6 @@ def read_override(
         path, found, wanted = difference
         return Unrepresentable(
             f"{label}: {render_path(path)} is {render_value(found)}, not"
-            f" {render_value(wanted)}; an override that changes it {_NOT_YET}"
+            f" {render_value(wanted)}; an override that changes it {NOT_YET}"
         )
     return port

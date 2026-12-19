@@ -9,6 +9,7 @@ Keep: an item whose reading already equals the desired value stays the same obje
 import dataclasses
 from collections.abc import Callable, Mapping, Sequence
 
+from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.bindings.helpers import (
     SEGMENT_REF,
@@ -18,7 +19,9 @@ from pyvelo.config.bindings.helpers import (
     segment_ids,
     segment_name,
 )
+from pyvelo.config.bindings.resources_get import edge_family
 from pyvelo.config.identity import ConfiguredWire
+from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import Json, copy_json, is_dict
 from pyvelo.wire import TemplateName, template
 
@@ -200,3 +203,11 @@ def laid_over(top: dict[str, Json], base: dict[str, Json]) -> dict[str, Json]:
             else copy_json(value)
         )
     return merged
+
+
+def edge_family_of(wire: EdgeWire) -> str:
+    """The edge's device family, or PutError when its model names none."""
+    family = edge_family(wire)
+    if isinstance(family, Unrepresentable):
+        raise PutError(family.reason)
+    return family

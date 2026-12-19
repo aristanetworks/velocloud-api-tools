@@ -16,13 +16,14 @@ from pyvelo.config.flatten import (
     item_type,
     render_path,
     shape_of,
+    tagged_member,
     under,
 )
 from pyvelo.config.location import Location
 from pyvelo.config.model import RESOURCES, Resource, segments_of
 from pyvelo.config.model.common import RENAMED_FROM
 from pyvelo.config.owned import kept
-from pyvelo.config.ownership import Granular, KeyedMap, Kind, Ordered, Set
+from pyvelo.config.ownership import Granular, KeyedMap, Kind, Ordered, Set, Tagged
 from pyvelo.config.read import field_adapter
 from pyvelo.config.state import with_changes
 from pyvelo.config.steps import Write, is_held_key
@@ -189,6 +190,11 @@ def _built(
     match shape:
         case Granular() if is_model(core):
             built: Json = _model(core, path, leaves)
+        case Tagged(key=key):
+            member = tagged_member(core, key, leaves.get((*path, key)))
+            if member is None:
+                raise PutError(f"{render_path(path)} holds no {key} to tell its kind")
+            built = _model(member, path, leaves)
         case KeyedMap():
             keys = dict.fromkeys(p[depth] for p in leaves if len(p) > depth)
             built = {

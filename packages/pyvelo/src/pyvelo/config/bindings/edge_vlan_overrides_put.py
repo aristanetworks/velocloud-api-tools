@@ -4,11 +4,10 @@ from collections.abc import Callable
 
 from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.desired import Desired, PutError
-from pyvelo.config.bindings.edge_interfaces_put import edge_family_of
 from pyvelo.config.bindings.edge_vlans_get import ProfileVlans, profile_vlans
-from pyvelo.config.bindings.edge_vlans_put import vlan_ports
 from pyvelo.config.bindings.helpers import rows_at
 from pyvelo.config.bindings.put_helpers import lan_block, segment_id, with_module
+from pyvelo.config.bindings.switched_rows import vlan_ports
 from pyvelo.config.bindings.vlan_override_rows import (
     inherited_vlan_row,
     local_base,
@@ -86,17 +85,10 @@ def put_override_vlan(
         segment = segment_id(wire, want.segment)
         if row is not None:
             return taken_over_row(made, want, segment, stored=row)
-        ports = vlan_ports_of(wire, vlan_id)
+        ports = vlan_ports(wire, vlan_id)
         return taken_over_row(made, want, segment, stored={"interfaces": ports})
 
     return _with_row(wire, lambda row: vlan_id_of(row) == vlan_id, write)
-
-
-def vlan_ports_of(wire: EdgeWire, vlan_id: int) -> list[Json]:
-    """The edge's ports that carry *vlan_id*, from its profile's switched ports."""
-    if wire.profile is None:
-        raise PutError("the edge has no profile")
-    return list[Json](vlan_ports(wire.profile, edge_family_of(wire), vlan_id))
 
 
 def put_local_vlan(
@@ -114,7 +106,7 @@ def put_local_vlan(
     def write(row: _Row | None) -> _Row | None:
         if isinstance(want, Absent):
             return None
-        stored = row or {"interfaces": vlan_ports_of(wire, want.vlan_id)}
+        stored = row or {"interfaces": vlan_ports(wire, want.vlan_id)}
         base = local_base(name, want.vlan_id, row or {})
         return taken_over_row(base, want, segment_id(wire, want.segment), stored=stored)
 

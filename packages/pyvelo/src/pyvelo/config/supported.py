@@ -11,7 +11,8 @@ from typing import Final
 from pyvelo.config.flatten import FieldPath, render_path
 from pyvelo.config.load import Documents
 from pyvelo.config.model import Edge, Profile, Resource, ResourceKey
-from pyvelo.config.model.profile import Access, Interface, Routed, Trunk
+from pyvelo.config.model.edge_overrides import PortOverride
+from pyvelo.config.model.profile import Access, Disabled, Interface, Routed, Trunk
 from pyvelo.config.model.vlan import PerEdge, Shared, prefix_length
 from pyvelo.config.problems import Problem
 
@@ -72,14 +73,14 @@ def _override_problems(
             )
     if (section := profile.models.get(edge.model)) is None:
         return
-    for port in edge.port_overrides:
+    for port, override in edge.port_overrides.items():
         inherited = section.interfaces.get(port)
-        if inherited is not None and not isinstance(inherited, Routed):
+        if inherited is not None and _capability_changed(inherited, override):
             yield Problem(
                 file,
                 render_path(("overrides", "interfaces", port)),
                 f"{port} is {inherited.mode} on profile {profile.name}; overriding"
-                " it as routed is not supported yet",
+                f" it as {override.mode} is not supported yet",
             )
 
 
@@ -87,6 +88,18 @@ def _kind(port: Interface) -> str | None:
     if isinstance(port, Access | Trunk):
         return "switched"
     return "routed" if isinstance(port, Routed) else None
+
+
+def _capability_changed(inherited: Interface, override: PortOverride) -> bool:
+    """Whether *override* makes a routed port switched or the reverse.
+
+    A disabled profile port may be stored either way, so only an override as
+    routed is refused here; the snapshot's profile row decides the rest.
+    """
+    routed = isinstance(override, Routed)
+    if isinstance(inherited, Disabled):
+        return routed
+    return routed != isinstance(inherited, Routed)
 
 
 def _change(was: Interface | None, now: Interface) -> str | None:

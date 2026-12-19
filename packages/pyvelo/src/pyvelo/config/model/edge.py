@@ -23,10 +23,11 @@ from pyvelo.config.model.common import (
 from pyvelo.config.model.edge_overrides import (
     EdgeInterface,
     EdgeOverrides,
-    RoutedOverride,
+    PortOverride,
     gateway_problems,
 )
 from pyvelo.config.model.edge_vlans import EdgeVlan, LocalVlan, VlanOverride
+from pyvelo.config.model.profile import untagged_problems
 from pyvelo.config.model.wan_link import WanLink, wan_link_problems
 from pyvelo.config.ownership import CreateOnly, KeysOf, OwnedWhenStated, Ref
 
@@ -122,7 +123,7 @@ class Edge(UserModel):
     """What the Edge takes over from its profile; absent takes over nothing."""
 
     @property
-    def port_overrides(self) -> Mapping[str, RoutedOverride]:
+    def port_overrides(self) -> Mapping[str, PortOverride]:
         """The ports the Edge takes over, by port name; empty when none."""
         return {} if self.overrides is None else self.overrides.interfaces
 
@@ -157,6 +158,8 @@ class Edge(UserModel):
         ]
         for port, interface in self.interfaces.items():
             problems += gateway_problems(("interfaces", port), interface)
+        for port, override in overridden.items():
+            problems += untagged_problems(("overrides", "interfaces", port), override)
         problems += self._vlan_problems()
         for name, segment in self.segments.items():
             if segment.bgp is not None:

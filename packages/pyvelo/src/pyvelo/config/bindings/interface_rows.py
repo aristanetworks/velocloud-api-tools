@@ -101,7 +101,9 @@ def _vlan_list(label: str, ids: Json, at: RowContext) -> Read[tuple[str, ...]]:
     return tuple(found)
 
 
-def read_switched(label: str, raw: dict[str, Json], at: RowContext) -> Read[Interface]:
+def read_switched(
+    label: str, raw: dict[str, Json], at: RowContext
+) -> Read[Access | Trunk]:
     """A switched port row as an access or trunk port, or why not."""
     row = typed(label, raw, _Switched)
     if isinstance(row, Unrepresentable):

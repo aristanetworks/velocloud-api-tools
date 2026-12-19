@@ -1,7 +1,7 @@
-"""Writes of the routed ports an edge takes over from its profile, each row whole."""
+"""Writes of the ports an edge takes over from its profile, each row whole."""
 
 from pyvelo.config.bindings.desired import Desired, PutError
-from pyvelo.config.bindings.edge_interfaces_put import edge_family_of, routed_by_name
+from pyvelo.config.bindings.edge_interfaces_put import routed_by_name
 from pyvelo.config.bindings.helpers import as_object
 from pyvelo.config.bindings.override_rows import (
     is_sfp,
@@ -9,19 +9,24 @@ from pyvelo.config.bindings.override_rows import (
     profile_row,
     take_over_refusal,
 )
-from pyvelo.config.bindings.put_helpers import segment_id, with_module
-from pyvelo.config.model.edge_overrides import EdgeOverrides, RoutedOverride
+from pyvelo.config.bindings.put_helpers import edge_family_of, segment_id, with_module
+from pyvelo.config.bindings.switched_rows import (
+    capability_refusal,
+    put_switched_override,
+)
+from pyvelo.config.model.edge_overrides import EdgeOverrides, PortOverride
+from pyvelo.config.model.profile import Routed
 from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import Absent, Json, is_list
 
 
-def ports_taken_over(value: EdgeOverrides | None) -> dict[str, RoutedOverride]:
+def ports_taken_over(value: EdgeOverrides | None) -> dict[str, PortOverride]:
     """The ports *value* takes over, by port name."""
     return {} if value is None else value.interfaces
 
 
 def put_override_port(
-    wire: EdgeWire, port: str, want: RoutedOverride | Absent, ctx: Desired
+    wire: EdgeWire, port: str, want: PortOverride | Absent, ctx: Desired
 ) -> EdgeWire:
     """*wire* with *port*'s row taking over the profile's row as *want* states."""
     del ctx
@@ -31,6 +36,10 @@ def put_override_port(
             " neither interfaces nor overrides.interfaces"
         )
     family = edge_family_of(wire)
+    if reason := capability_refusal(wire, family, port, want):
+        raise PutError(f"port {port}: {reason}")
+    if not isinstance(want, Routed):
+        return put_switched_override(wire, family, port, want)
     made = profile_row(wire, family, port)
     if made is None:
         raise PutError(f"the profile has no routed row for port {port}")

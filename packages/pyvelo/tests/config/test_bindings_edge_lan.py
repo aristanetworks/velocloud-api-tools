@@ -1,10 +1,9 @@
-import copy
 import dataclasses
 from ipaddress import IPv4Address, IPv4Interface
 from typing import Any, Final
 
 import pytest
-from lab_stages import WRITE_CHECKS, Change, edge_at, edited, snapshot
+from lab_stages import WRITE_CHECKS, Change, edge_at, edited
 from pyvelo.config.bindings import edge_interfaces_get
 from pyvelo.config.bindings.base import Binding, Names, PerKey, Read, Unrepresentable
 from pyvelo.config.bindings.edge_interfaces_get import EDGE_INTERFACES
@@ -275,24 +274,6 @@ def test_a_row_taken_over_unlike_the_ui_holds_only_its_port() -> None:
     assert observed.held["overrides", "interfaces", "GE4"].startswith(
         "port GE4: trusted is true"
     )
-
-
-def test_edge_switched_port_row_is_unrepresentable() -> None:
-    stage = "17-spoke-edges"
-    spoke = snapshot(stage).profiles["ut1-spoke"]
-    data: Any = spoke.modules["deviceSettings"]["data"]
-    profile_rows = data["models"]["edge6X0"]["lan"]["interfaces"]
-    ge2 = copy.deepcopy(row(profile_rows, "name", "GE2"))
-
-    def edge_ge2(data: Any) -> None:
-        data["lan"]["interfaces"] = [ge2]
-
-    wire, names = changed(stage, "ut1-spoke-1", edge_ge2)
-    assert read_edge(wire, names).held == {
-        ("interfaces",): (
-            "edge sets switched port GE2: edge overrides are not supported yet"
-        )
-    }
 
 
 @pytest.mark.parametrize("key", ["interfaceAddress", "tagLogicalId"])

@@ -14,6 +14,7 @@ from typing import (
 )
 
 from pydantic import BaseModel
+from pydantic.fields import FieldInfo
 
 from pyvelo.config.ownership import (
     Atomic,
@@ -23,6 +24,7 @@ from pyvelo.config.ownership import (
     Ordered,
     Set,
     Shape,
+    Tagged,
     is_shape,
     owned_when_stated,
 )
@@ -161,9 +163,10 @@ class _Walk:
             if owned_when_stated(marks):
                 self.left.add(path)
             return
+        if (model := _model_of(core, shape, value)) is not None:
+            self.model(model, value, path)
+            return
         match shape:
-            case Granular() if is_model(core):
-                self.model(core, value, path)
             case KeyedMap() if is_dict(value):
                 for key, item in value.items():
                     self.value(item_type(core), (), item, (*path, key))
@@ -179,6 +182,16 @@ class _Walk:
                 self.leaves[path] = value
 
 
+def _model_of(core: object, shape: Shape, value: Json) -> type[BaseModel] | None:
+    match shape:
+        case Granular() if is_model(core):
+            return core
+        case Tagged(key=key) if is_dict(value):
+            return tagged_member(core, key, value.get(key))
+        case _:
+            return None
+
+
 def marked(
     annotation: object, metadata: Iterable[object] = ()
 ) -> tuple[object, tuple[object, ...]]:
@@ -190,6 +203,30 @@ def marked(
 def is_model(core: object) -> TypeIs[type[BaseModel]]:
     """Whether *core* is a Pydantic model class."""
     return isinstance(core, type) and issubclass(core, BaseModel)
+
+
+def tagged_member(core: object, key: str, tag: object) -> type[BaseModel] | None:
+    """The model of union *core* whose field *key* takes *tag*, if one does."""
+    return next(
+        (
+            member
+            for member in get_args(core)
+            if is_model(member) and tag in get_args(member.model_fields[key].annotation)
+        ),
+        None,
+    )
+
+
+def tagged_field(core: object, name: str) -> FieldInfo | None:
+    """Field *name* of the first model of union *core* that has one, if any does."""
+    return next(
+        (
+            member.model_fields[name]
+            for member in get_args(core)
+            if is_model(member) and name in member.model_fields
+        ),
+        None,
+    )
 
 
 def shape_of(

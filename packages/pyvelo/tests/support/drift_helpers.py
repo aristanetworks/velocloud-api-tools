@@ -1,0 +1,41 @@
+from pathlib import Path
+
+from execute_helpers import converged, run, writes
+from fake_vco import FakeVco
+from pyvelo.config.adopt import Adopted, adopt
+from pyvelo.config.drift_report import drift_lines
+from pyvelo.config.load import Documents
+from pyvelo.config.run import roll_back
+from pyvelo.config.run_report import RunReport
+from pyvelo.config.selection import Named
+from schedule_helpers import load
+
+
+async def lines(fake: FakeVco, docs: Documents, state: Path) -> list[str]:
+    report = await run(fake, docs, state)
+    return [*drift_lines(report.plan, report.guarded, report.files)]
+
+
+async def adopted(
+    fake: FakeVco, docs: Documents, folder: Path, state: Path, *named: Named
+) -> Adopted | RunReport:
+    return await adopt(
+        docs, fake.client(), state, named, directory=folder, version=lambda: "v"
+    )
+
+
+async def rolled(
+    fake: FakeVco, docs: Documents, state: Path, *named: Named
+) -> RunReport:
+    return await roll_back(
+        docs, fake.client(), state, named, commit="back", version=lambda: "v"
+    )
+
+
+async def adopted_converge(fake: FakeVco, folder: Path, state: Path) -> bool:
+    sent = len(writes(fake))
+    return (
+        (await run(fake, load(folder), state)).ok
+        and len(writes(fake)) == sent
+        and await converged(fake, load(folder), state)
+    )

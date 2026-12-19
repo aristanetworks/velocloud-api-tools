@@ -37,6 +37,7 @@ def test_an_edge_file_without_overrides_overrides_nothing() -> None:
 def test_a_static_lan_override_takes_the_global_segment_by_default() -> None:
     gateway = {"gateway": "192.0.2.10"}
     port = hub_edge({"GE3": LAN_STATIC | ADDRESS | gateway}).port_overrides["GE3"]
+    assert isinstance(port, RoutedOverride)
     assert port.segment == "Global Segment"
     assert port.address == IPv4Interface("192.0.2.9/29")
 
@@ -53,23 +54,24 @@ OUTSIDE: Final = (
     "198.51.100.1 is outside 192.0.2.8/29; write a gateway in the address's network"
 )
 WAN_SEGMENT: Final = "a wan port belongs to no segment; drop segment"
-LATER: Final = "overriding a port as {} is not supported yet"
 OUTSIDE_GATEWAY: Final = {"gateway": "198.51.100.1"}
 REFUSED: Final[list[tuple[dict[str, Any], str, str]]] = [
-    (LAN_STATIC, "address", NEEDS),
-    (LAN_STATIC | {"gateway": "192.0.2.1"}, "address", NEEDS),
-    (LAN_STATIC | ADDRESS | OUTSIDE_GATEWAY, "gateway", OUTSIDE),
-    (WAN_DHCP | ADDRESS, "address", DROP.format("address")),
-    (WAN_DHCP | {"gateway": "192.0.2.1"}, "gateway", DROP.format("gateway")),
-    (WAN_DHCP | {"segment": "Global Segment"}, "segment", WAN_SEGMENT),
+    (LAN_STATIC, "routed.address", NEEDS),
+    (LAN_STATIC | {"gateway": "192.0.2.1"}, "routed.address", NEEDS),
+    (LAN_STATIC | ADDRESS | OUTSIDE_GATEWAY, "routed.gateway", OUTSIDE),
+    (WAN_DHCP | ADDRESS, "routed.address", DROP.format("address")),
+    (WAN_DHCP | {"gateway": "192.0.2.1"}, "routed.gateway", DROP.format("gateway")),
+    (WAN_DHCP | {"segment": "Global Segment"}, "routed.segment", WAN_SEGMENT),
     (
         LAN_STATIC | ADDRESS | {"overlay": "user_defined"},
-        "overlay",
+        "routed.overlay",
         "a lan port carries no WAN links; drop overlay",
     ),
-    ({"mode": "access", "vlan": "corp"}, "mode", LATER.format("access")),
-    ({"mode": "trunk", "vlans": ["corp"]}, "mode", LATER.format("trunk")),
-    ({"mode": "disabled"}, "mode", LATER.format("disabled")),
+    (
+        {"mode": "trunk", "vlans": ["corp"], "untagged": "guest"},
+        "untagged",
+        "'guest' is not one of the trunk's vlans; write drop or one of corp",
+    ),
 ]
 
 
@@ -78,6 +80,20 @@ def test_an_override_port_is_refused(
     port: dict[str, Any], field: str, message: str
 ) -> None:
     assert refusals({"GE3": port}) == [f"overrides.interfaces.GE3.{field}: {message}"]
+
+
+@pytest.mark.parametrize(
+    "port",
+    [
+        {"mode": "access", "vlan": "cams"},
+        {"mode": "trunk", "vlans": ["corp", "cams"], "untagged": "cams"},
+        {"mode": "disabled"},
+    ],
+)
+def test_a_switched_override_states_the_profiles_port_modes(
+    port: dict[str, Any],
+) -> None:
+    assert hub_edge({"GE1": port}).port_overrides["GE1"].mode == port["mode"]
 
 
 def test_a_port_both_inherited_and_overridden_is_refused() -> None:

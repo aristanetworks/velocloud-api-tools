@@ -1,5 +1,6 @@
 """A configuration profile: segments, VLANs, per-model interfaces and rules."""
 
+from collections.abc import Collection
 from typing import Annotated, Final, Literal, Self, cast
 
 from pydantic import Field, StringConstraints, model_validator
@@ -289,37 +290,49 @@ class Profile(UserModel):
                         ),
                     )
                 )
-            match interface:
-                case Access(vlan=vlan):
-                    problems += self._unknown_vlans((*at, "vlan"), (vlan,))
-                case Trunk(vlans=vlans, untagged=untagged):
-                    problems += self._unknown_vlans((*at, "vlans"), vlans)
-                    if untagged != "drop" and untagged not in vlans:
-                        problems.append(
-                            (
-                                (*at, "untagged"),
-                                (
-                                    f"{untagged!r} is not one of the trunk's"
-                                    f" vlans; write drop or one of {', '.join(vlans)}"
-                                ),
-                            )
-                        )
-                case _:
-                    pass
+            problems += unknown_vlans(at, interface, self.vlans, "the profile's vlans")
+            problems += untagged_problems(at, interface)
         return problems
 
-    def _unknown_vlans(
-        self, at: FieldPath, names: tuple[str, ...]
-    ) -> list[FieldProblem]:
-        unknown = [n for n in names if n not in self.vlans]
-        if not unknown:
+
+def unknown_vlans(
+    at: FieldPath, interface: Interface, known: Collection[str], whose: str
+) -> list[FieldProblem]:
+    """The VLANs switched port *interface* at *at* names outside *known*, *whose*."""
+    match interface:
+        case Access(vlan=vlan):
+            field, names = "vlan", (vlan,)
+        case Trunk(vlans=vlans):
+            field, names = "vlans", vlans
+        case _:
             return []
-        return [
+    unknown = [n for n in names if n not in known]
+    if not unknown:
+        return []
+    return [
+        (
+            (*at, field),
             (
-                at,
-                (
-                    f"unknown VLAN {', '.join(unknown)}; name one of the"
-                    f" profile's vlans: {names_of(self.vlans)}"
-                ),
-            )
-        ]
+                f"unknown VLAN {', '.join(unknown)};"
+                f" name one of {whose}: {names_of(known)}"
+            ),
+        )
+    ]
+
+
+def untagged_problems(at: FieldPath, interface: Interface) -> list[FieldProblem]:
+    """What is wrong with the untagged VLAN of port *interface* at *at*, if a trunk."""
+    if not isinstance(interface, Trunk) or interface.untagged in {
+        "drop",
+        *interface.vlans,
+    }:
+        return []
+    return [
+        (
+            (*at, "untagged"),
+            (
+                f"{interface.untagged!r} is not one of the trunk's vlans;"
+                f" write drop or one of {', '.join(interface.vlans)}"
+            ),
+        )
+    ]

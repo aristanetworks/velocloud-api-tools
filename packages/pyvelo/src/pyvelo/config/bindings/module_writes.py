@@ -15,6 +15,7 @@ from pyvelo.config.bindings.puts import (
     ResourcePut,
     SegmentPut,
 )
+from pyvelo.config.bindings.switched_rows import with_vlan_ports
 from pyvelo.config.identity import ConfiguredWire, wire_of
 from pyvelo.config.model import Edge, Profile, ResourceKey
 from pyvelo.config.owned import kept
@@ -42,7 +43,7 @@ def put_source[W: ConfiguredWire](
     wire: W, source: Module, value: Profile | Edge, ctx: Desired
 ) -> W:
     """*wire* with every registered put of module *source* writing *value*'s fields."""
-    written = wire
+    written: W = wire
     for put in _puts(wire):
         if put.binding.source != source:
             continue
@@ -53,6 +54,9 @@ def put_source[W: ConfiguredWire](
             written = put.put(written, stated, ctx)
         elif _stated(value, field):
             written = put.put(written, getattr(value, field), ctx)
+    if isinstance(written, EdgeWire) and source == "deviceSettings":
+        # The VCO stores VLAN rows' ports as sent: derive them once every put is done.
+        return with_vlan_ports(written)
     return written
 
 
