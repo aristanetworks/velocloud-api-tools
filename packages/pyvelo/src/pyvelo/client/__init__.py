@@ -1,9 +1,9 @@
 """VeloCloud API client."""
 
-from pyvelo.client._event_poll import EventBatch
+from pyvelo.client._event_pages import PageFault
+from pyvelo.client._event_poll import EventBatch, RecoveredEvents
 from pyvelo.client._event_slices import (
     EnterpriseEvents,
-    PageFault,
     ReadFailed,
     UnresolvedRange,
     Unverified,
@@ -82,6 +82,7 @@ __all__ = [
     "Paged",
     "PendingDiagnostic",
     "ReadFailed",
+    "RecoveredEvents",
     "RefsDroppedError",
     "RefsNotLoadedError",
     "RequestObservation",

@@ -16,8 +16,9 @@ from pyvelo.client._event_age import (
     EventAgeCache,
     NoBracket,
 )
+from pyvelo.client._event_pages import PageFault
 from pyvelo.client._event_poll import poll_from_cursor
-from pyvelo.client._event_slices import PageFault, ReadFailed, Unverified
+from pyvelo.client._event_slices import ReadFailed, Unverified
 from pyvelo.client.enums.event import EventType
 from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.schemas.event import (
@@ -27,13 +28,12 @@ from pyvelo.client.schemas.event import (
     GetEnterpriseEventsItem,
     IdRule,
 )
-from pyvelo.client.stream_cursor import vco_fingerprint
 from pyvelo.core import HOUR, missing_or
 from pyvelo.core.filters import F, Filter
 from pyvelo.testing import MockVcoClientFactory, make_transport
 
 _T0 = datetime(2026, 12, 31, 23, 50, tzinfo=UTC)
-_VCO = vco_fingerprint("vco.example.net")
+_CLIENT = VcoClient("vco.example.net", "test-token")
 _BRACKET = AgeBracket(
     lower=timedelta(days=29), upper=timedelta(days=31), likely_days=30
 )
@@ -54,15 +54,13 @@ def _cursor(
     last_id: int | None = None,
     window: timedelta = HOUR,
 ) -> StreamCursor:
-    return StreamCursor(
-        vco=_VCO,
-        enterprise_id=7,
-        event_types=None if event_types is None else tuple(event_types),
-        filters=filters,
-        through=start,
-        last_id=last_id,
-        repair_through=start,
-        window=window,
+    cursor = StreamCursor.events(
+        _CLIENT, 7, event_types=event_types, filters=filters, start=start
+    )
+    if last_id is None:
+        return cursor
+    return cursor.advance(
+        through=start, last_id=last_id, repair_through=start, seen=(), window=window
     )
 
 
@@ -587,7 +585,7 @@ async def test_headroom_shrinks_while_a_cursor_stands_still_until_it_is_refused(
     assert later.at_risk
     [edge] = await _poll_at(vco, cursor, [headroom.total_seconds()])
     assert (edge.headroom, edge.at_risk) == (timedelta(0), True)
-    with pytest.raises(StreamCursorError, match="collect_events"):
+    with pytest.raises(StreamCursorError, match="recover_events"):
         _ = await _poll_at(vco, cursor, [headroom.total_seconds() + 1])
 
 
@@ -602,7 +600,7 @@ async def test_a_cursor_further_behind_than_its_headroom_is_at_risk() -> None:
 
 async def test_a_vco_whose_events_cannot_be_checked_is_refused() -> None:
     vco = PollVco(now=_at(60))
-    with pytest.raises(StreamCursorError, match="collect_events"):
+    with pytest.raises(StreamCursorError, match="recover_events"):
         _ = await _poll(vco, _cursor(), _Ages(NoBracket.UNKNOWN))
     assert vco.requests == []
 
@@ -625,7 +623,7 @@ async def test_without_evidence_a_cursor_reaching_past_seven_days_is_refused(
     cursor = _cursor(start=_T0 - timedelta(days=days))
     ages = _Ages(estimate)
     if refused:
-        with pytest.raises(StreamCursorError, match="collect_events"):
+        with pytest.raises(StreamCursorError, match="recover_events"):
             _ = await _poll(vco, cursor, ages)
         assert vco.requests == []
     else:
@@ -641,7 +639,7 @@ async def test_a_bracket_below_seven_days_limits_the_cursor(
     cursor = _cursor(start=_T0 - timedelta(days=days))
     ages = _Ages(AgeBracket(timedelta(days=3), timedelta(days=5), None))
     if refused:
-        with pytest.raises(StreamCursorError, match="collect_events"):
+        with pytest.raises(StreamCursorError, match="recover_events"):
             _ = await _poll(vco, cursor, ages)
     else:
         _ = await _poll(vco, cursor, ages)
@@ -723,7 +721,7 @@ async def test_a_cursor_stopped_too_long_ago_is_refused(
     vco = PollVco(now=_T0, tick=timedelta(minutes=1))
     cursor = _cursor(start=_T0 - timedelta(days=days))
     if refused:
-        with pytest.raises(StreamCursorError, match="collect_events"):
+        with pytest.raises(StreamCursorError, match="recover_events"):
             _ = await _poll(vco, cursor)
         assert vco.requests == []
     else:

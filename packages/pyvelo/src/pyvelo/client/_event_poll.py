@@ -32,19 +32,20 @@ from pyvelo.client._event_age import (
     NoBracket,
     is_recent,
 )
-from pyvelo.client._event_slices import (
-    GapReason,
+from pyvelo.client._event_pages import (
     NewestFirst,
     PageFault,
     PageReader,
-    ReadScope,
-    UnresolvedRange,
-    Unverified,
     newest_first_request,
-    read_failure,
     read_newest_first,
     scope_halves,
     scoped_rows,
+)
+from pyvelo.client._event_slices import (
+    GapReason,
+    UnresolvedRange,
+    Unverified,
+    read_failure,
 )
 from pyvelo.client.exceptions import StreamCursorError
 from pyvelo.client.filters.translate import Predicate
@@ -60,6 +61,7 @@ from pyvelo.client.schemas.event import (
 from pyvelo.client.stream_cursor import (
     LONGEST_WINDOW,
     SHORTEST_WINDOW,
+    SeenEvent,
     StreamCursor,
 )
 from pyvelo.core import (
@@ -98,6 +100,22 @@ _HOLDS: Final[Mapping[CreatedOperator | IdOperator, Callable[[float, float], boo
 
 
 @dataclass(frozen=True, slots=True)
+class RecoveredEvents:
+    """Events in receipt order and any unchecked event-time ranges in the backfill."""
+
+    events: tuple[GetEnterpriseEventsItem, ...]
+    unresolved: tuple[UnresolvedRange, ...]
+
+
+def recovery_interval(start: datetime, end: datetime, *, now: datetime) -> ApiInterval:
+    """Event-time search bounds for a settled receipt interval."""
+    first, stop = as_utc(start), as_utc(end)
+    if first >= stop or stop > as_utc(now) - _SETTLE:
+        raise ValueError("recovery needs start < end and an end settled for 15 seconds")
+    return ApiInterval(start=first - _EVENT_LAG, end=stop + _AHEAD)
+
+
+@dataclass(frozen=True, slots=True)
 class EventBatch:
     """What one poll returned: the new events, the next cursor, and any gaps."""
 
@@ -112,7 +130,7 @@ class EventBatch:
     """Ranges of time the VCO recorded events in that could not be checked, and why.
 
     Later polls retry each gap, except a ``REPAIR_LIMIT`` one: read it with
-    ``collect_events``."""
+    ``recover_events``."""
     poll_after: datetime
     """When to poll next, UTC: this poll's start while ``behind`` with no gaps, else
     when a next poll can return anything new, at least 15 seconds after this one
@@ -395,19 +413,22 @@ def _next_poll(cursor: StreamCursor) -> datetime:
 
 def _kept_seen(
     seen: Mapping[UUID, datetime], repair_through: datetime
-) -> tuple[list[tuple[UUID, datetime]], datetime]:
+) -> tuple[tuple[SeenEvent, ...], datetime]:
     """The seen events a later repair read can meet, at most ``_SEEN_LIMIT`` of them.
 
     Past it, the oldest seconds are dropped whole and *repair_through* moves past them.
     """
-    kept = sorted(
-        ((key, created) for key, created in seen.items() if created >= repair_through),
-        key=lambda item: (item[1], item[0]),
+    kept = tuple(
+        SeenEvent(key, created)
+        for key, created in seen.items()
+        if created >= repair_through
     )
     if len(kept) <= _SEEN_LIMIT:
         return kept, repair_through
-    last_dropped = kept[len(kept) - _SEEN_LIMIT - 1][1]
-    return [item for item in kept if item[1] > last_dropped], last_dropped + SECOND
+    last_dropped = sorted(event.created for event in kept)[-_SEEN_LIMIT - 1]
+    return tuple(
+        event for event in kept if event.created > last_dropped
+    ), last_dropped + SECOND
 
 
 def _poll_bracket(estimate: AgeEstimate) -> AgeBracket:
@@ -418,7 +439,7 @@ def _poll_bracket(estimate: AgeEstimate) -> AgeBracket:
     if estimate is NoBracket.UNKNOWN:
         raise StreamCursorError(
             "this VCO's enterprise events cannot be checked complete as they are "
-            "polled, so pyvelo does not poll them: read them with collect_events"
+            "polled, so pyvelo does not poll them: read them with recover_events"
         )
     if isinstance(estimate, NoBracket):
         return _NO_EVIDENCE_FLOOR
@@ -446,7 +467,7 @@ def _refuse_stale(
     if _stale_margin(cursor.repair_through, bracket, deadline) < timedelta(0):
         raise StreamCursorError(
             f"this stream cursor stopped at {cursor.repair_through.isoformat()}, too "
-            f"long ago to poll on: read the events since then with collect_events and "
+            f"long ago to poll on: read the events since then with recover_events and "
             f"start a new cursor where that read ends"
         )
 
@@ -511,7 +532,7 @@ async def poll_from_cursor(
 
     Refuses a stale cursor or an uncheckable VCO; reads that fail become gaps.
     """
-    scope = ReadScope.of(cursor.event_types, cursor.filters)
+    scope = cursor.poll_scope
     started = floor_to(as_utc(clock()), SECOND)
     until = started - _SETTLE
     start = _PollStart(started, until)
@@ -545,7 +566,7 @@ async def poll_from_cursor(
         last_id = seeded
     poller = _Poller(
         reader=reader,
-        keep=scope.newest_first_test(),
+        keep=scope.keep,
         since=cursor.repair_through,
         until=until,
         seen={event.logical_id: event.created for event in cursor.seen},
@@ -562,15 +583,12 @@ async def poll_from_cursor(
     limit_gap = _limit_gap(poller.repair_through, kept_from, poller.repair_gaps)
     if limit_gap is not None:
         gaps.append(limit_gap)
-    next_cursor = StreamCursor.model_validate(
-        dict(cursor)
-        | {
-            "through": max(poller.through, kept_from),
-            "last_id": poller.last_id,
-            "repair_through": kept_from,
-            "seen": seen,
-            "window": poller.window,
-        }
+    next_cursor = cursor.advance(
+        through=max(poller.through, kept_from),
+        last_id=poller.last_id,
+        repair_through=kept_from,
+        seen=seen,
+        window=poller.window,
     )
     headroom = _headroom(next_cursor.repair_through, bracket, deadline)
     return _batch(
