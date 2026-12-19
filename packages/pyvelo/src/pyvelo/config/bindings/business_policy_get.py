@@ -22,14 +22,14 @@ from pyvelo.config.bindings.policy_action_get import Place, action_keys, read_ac
 from pyvelo.config.bindings.rules_get import (
     ANY_HOST,
     ANY_NUMBER,
-    DESTINATION_KEYS,
     RULE_KEYS,
+    TRAFFIC_KEYS,
     TYPICAL_MATCH,
     TYPICAL_MATCH_IF_PRESENT,
     V6_KEYS,
     application_name,
     read_rules,
-    rule_destination,
+    read_traffic,
 )
 from pyvelo.config.flatten import render_value
 from pyvelo.config.model.policy import (
@@ -63,6 +63,12 @@ POLICY_MATCH_FILLER: Final[dict[str, Json]] = {
     "sip_prenat_enabled": 0,
     "sip_prenat_enabledV6": 0,
 }
+_TYPICAL_RULE_MATCH: Final[dict[str, Json]] = {
+    k: v for k, v in TYPICAL_POLICY_MATCH.items() if k not in TRAFFIC_KEYS
+}
+_RULE_MATCH_KEYS: Final = frozenset(
+    {*TRAFFIC_KEYS, "appid", "classid", "ipVersion", *V6_KEYS}
+)
 ENCRYPTED: Final[dict[str, Json]] = {"edgeToEdgeEncryption": True}
 DEFAULT_MATCH: Final[dict[str, Json]] = {
     **TYPICAL_POLICY_MATCH,
@@ -123,14 +129,10 @@ def _what(
 def _match(
     label: str, match: dict[str, Json], action: dict[str, Json], names: Names
 ) -> Read[PolicyMatch]:
+    at = f"{label} match"
     if problem := unknown_key(
-        f"{label} match",
-        match,
-        ("appid", "classid", "ipVersion", "dipV6", "sipV6"),
-        DESTINATION_KEYS,
-        TYPICAL_POLICY_MATCH,
-        POLICY_MATCH_FILLER,
-    ) or expect(f"{label} match", match, TYPICAL_POLICY_MATCH, POLICY_MATCH_FILLER):
+        at, match, _RULE_MATCH_KEYS, _TYPICAL_RULE_MATCH, POLICY_MATCH_FILLER
+    ) or expect(at, match, _TYPICAL_RULE_MATCH, POLICY_MATCH_FILLER):
         return problem
     version = _family(label, match, action)
     if isinstance(version, Unrepresentable):
@@ -138,17 +140,17 @@ def _match(
     what = _what(label, match, names)
     if isinstance(what, Unrepresentable):
         return what
-    destination = rule_destination(label, match, names)
-    if isinstance(destination, Unrepresentable):
-        return destination
+    traffic = read_traffic(label, match, names)
+    if isinstance(traffic, Unrepresentable):
+        return traffic
     application, category = what
     return built(
         label,
         lambda: PolicyMatch(
             application=application,
             category=category,
-            destination=destination,
             ip_version=version,
+            **traffic,
         ),
     )
 

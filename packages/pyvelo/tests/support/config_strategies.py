@@ -7,6 +7,7 @@ from ipaddress import IPv4Address, IPv4Interface, IPv4Network
 from typing import Any, Final, get_args
 
 from hypothesis import strategies as st
+from pyvelo.config.bindings.rules_get import Traffic
 from pyvelo.config.model import AddressGroup, Edge, Profile, ServiceGroup, Target
 from pyvelo.config.model.common import GLOBAL_SEGMENT, IpProtocol, PortRange, lan_ports
 from pyvelo.config.model.dhcp_option import DHCP_OPTION_ADAPTER, DhcpOption
@@ -323,12 +324,9 @@ def _endpoints(
 
 
 @st.composite
-def _firewall_match(
-    draw: st.DrawFn,
-    groups: tuple[str, ...],
-    service_groups: tuple[str, ...],
-    applications: tuple[str, ...],
-) -> FirewallMatch:
+def _traffic(
+    draw: st.DrawFn, groups: tuple[str, ...], service_groups: tuple[str, ...]
+) -> Traffic:
     endpoints = _endpoints(groups, service_groups)
     source, destination = draw(endpoints), draw(endpoints)
     protocol = (
@@ -339,13 +337,25 @@ def _firewall_match(
         None if portless or isinstance(end, GroupRef) else draw(st.none() | PORTS)
         for end in (source, destination)
     )
-    return FirewallMatch(
-        application=draw(_maybe(applications)),
+    return Traffic(
         source=source,
         destination=destination,
         protocol=protocol,
         source_ports=source_ports,
         destination_ports=destination_ports,
+    )
+
+
+@st.composite
+def _firewall_match(
+    draw: st.DrawFn,
+    groups: tuple[str, ...],
+    service_groups: tuple[str, ...],
+    applications: tuple[str, ...],
+) -> FirewallMatch:
+    return FirewallMatch(
+        application=draw(_maybe(applications)),
+        **draw(_traffic(groups, service_groups)),
     )
 
 
@@ -412,10 +422,11 @@ BACKHAUL_SCOPE: Final = st.just("internet")
 
 
 @st.composite
-def business_policy(
+def business_policy(  # noqa: PLR0913 (one keyword per name list a rule draws from)
     draw: st.DrawFn,
     groups: Sequence[str] = (),
     *,
+    service_groups: Sequence[str] = (),
     applications: Sequence[str] = APPLICATIONS,
     categories: Sequence[str] = CATEGORIES,
     hubs: Sequence[str] = (),
@@ -423,13 +434,20 @@ def business_policy(
     names = draw(_subsets(RULE_NAMES, max_size=3))
     maybe_application = _maybe(tuple(applications))
     maybe_category = _maybe(tuple(categories))
-    destinations = _endpoints(tuple(groups), ())
+    traffic = _traffic(tuple(groups), tuple(service_groups))
     backhaul_hubs = _subsets(tuple(hubs), min_size=1)
     rules: list[BusinessPolicyRule] = []
     for name in names:
         application = draw(maybe_application)
         category = None if application else draw(maybe_category)
-        destination = draw(destinations)
+        match = PolicyMatch(
+            application=application,
+            category=category,
+            ip_version="ipv4",
+            **draw(traffic),
+        )
+        if not match.needs_ipv4:
+            match = match.model_copy(update={"ip_version": draw(IP_VERSIONS)})
         fields = draw(ACTION_FIELDS)
         scopes = SCOPES[fields["routes"].edges == "multi-path"]
         if hubs and draw(BOOLEANS):
@@ -441,16 +459,7 @@ def business_policy(
         rules.append(
             BusinessPolicyRule(
                 name=name,
-                match=PolicyMatch(
-                    application=application,
-                    category=category,
-                    destination=destination,
-                    ip_version=(
-                        "ipv4"
-                        if isinstance(destination, IPv4Network)
-                        else draw(IP_VERSIONS)
-                    ),
-                ),
+                match=match,
                 action=PolicyAction.model_validate({"scope": draw(scopes), **fields}),
             )
         )
@@ -615,7 +624,7 @@ def profiles(
         if cloud
         else None,
         firewall=draw(firewall(groups, service_groups=service_groups)),
-        business_policy=draw(business_policy(groups)),
+        business_policy=draw(business_policy(groups, service_groups=service_groups)),
         default_rules=draw(default_rules()),
     )
     return Profile(

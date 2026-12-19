@@ -38,7 +38,6 @@ TYPICAL_MATCH_IF_PRESENT: Final[dict[str, Json]] = {
     "s_rule_type": "prefix",
 }
 V6_KEYS: Final = frozenset({"sipV6", "dipV6"})
-DESTINATION_KEYS: Final = frozenset({"dip", "dsm", "ssm", "dAddressGroup"})
 RULE_KEYS: Final = frozenset({"name", "match", "action", "ruleLogicalId"})
 ANY_NUMBER: Final = -1
 PROTOCOL_KEY: Final = "proto"
@@ -101,15 +100,6 @@ def _any_mask(
     if mask in _ANY_MASKS:
         return None
     return Unrepresentable(f'{label} match: {key} is {render_value(mask)}, not "any"')
-
-
-def rule_destination(
-    label: str, match: Mapping[str, Json], names: Names
-) -> Read[Endpoint | None]:
-    """A rule's destination: groups, a prefix or None; its source is any."""
-    return _any_mask(label, match, "ssm") or read_endpoint(
-        label, match, names, "destination"
-    )
 
 
 def _group(
