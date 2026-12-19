@@ -15,6 +15,7 @@ import asyncio
 import heapq
 import logging
 from collections.abc import Awaitable, Callable, Coroutine, Iterable, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import Enum, StrEnum
@@ -51,6 +52,7 @@ from pyvelo.client.schemas.event import (
     GetEnterpriseEventPage,
     GetEnterpriseEvents,
     GetEnterpriseEventsItem,
+    IdRule,
 )
 from pyvelo.core import (
     DAY,
@@ -137,18 +139,16 @@ def newest_first_request(
     *,
     types: EventTypes,
     edge_ids: tuple[int, ...] | None,
-    received: CreatedRule,
+    rules: Iterable[CreatedRule | IdRule],
     interval: ApiInterval,
 ) -> GetEnterpriseEventPage:
-    """The first page request of the newest-first read *received* selects."""
-    rules: list[EventRule] = (
-        [received] if types is None else [EventTypeRule.of(types), received]
-    )
+    """The first page request of the newest-first read *rules* select."""
+    sent: list[EventRule] = [] if types is None else [EventTypeRule.of(types)]
     return GetEnterpriseEventPage(
         enterprise_id=enterprise_id,
         interval=interval,
         edge_id=_sent_edge_ids(edge_ids),
-        filter=EventPageFilter(rules=rules, limit=EVENT_PAGE_LIMIT),
+        filter=EventPageFilter(rules=[*sent, *rules], limit=EVENT_PAGE_LIMIT),
     )
 
 
@@ -215,8 +215,8 @@ class Unverified(StrEnum):
     CROWDED_SECOND = "too many events in one second to check"
     LATE_ARRIVALS = "events recorded after their month ended could not be checked"
     UNCHECKABLE = "the VCO returned events that could not be checked"
-    WRONG_TIMES = "the VCO returned events recorded outside the time asked for"
-    RECHECK_LIMIT = "too many recent events to look at again"
+    NOT_ASKED_FOR = "the VCO returned events outside the IDs and times asked for"
+    REPAIR_LIMIT = "too many events returned since the repair point to look at again"
 
 
 class PageFault(StrEnum):
@@ -660,7 +660,7 @@ class _SliceReader:
             self.enterprise_id,
             types=part.types,
             edge_ids=part.edge_ids,
-            received=CreatedRule.at("greaterOrEquals", job.month_end - DAY),
+            rules=[CreatedRule.at("greaterOrEquals", job.month_end - DAY)],
             interval=ApiInterval(
                 start=part.start, end=min(job.month_end + DAY, floor_to(now, SECOND))
             ),
@@ -709,7 +709,7 @@ def scoped_rows(
 
 @dataclass(frozen=True, slots=True)
 class NewestFirst:
-    """The recent rows of a newest-first read, and whether its pages were trusted."""
+    """The recent rows of a newest-first read or page, and whether they were trusted."""
 
     rows: tuple[GetEnterpriseEventsItem, ...]
     """The recent rows read, newest first, up to the first archived row or fault."""
@@ -735,22 +735,36 @@ async def read_newest_first(
     page_request = request
     while True:
         reply = await read_page(page_request)
-        recent = _recent_prefix(reply.data)
-        if recent is None:
-            return NewestFirst(tuple(rows), PageFault.ORDER, archived=True)
-        archived = len(recent) < len(reply.data)
-        if (fault := _page_fault(reply, recent, rows[-1:], ids)) is not None:
-            return NewestFirst(tuple(rows), fault, archived)
+        page = checked_page(reply, rows[-1:], ids)
+        if page.fault is not None:
+            return NewestFirst(tuple(rows), page.fault, page.archived)
         if clock() > deadline:
-            return NewestFirst(tuple(rows), PageFault.TIME_LIMIT, archived)
-        rows.extend(recent)
-        ids.update(row.id_ for row in recent)
-        if archived or not reply.metadata.more:
-            return NewestFirst(tuple(rows), None, archived)
+            return NewestFirst(tuple(rows), PageFault.TIME_LIMIT, page.archived)
+        rows.extend(page.rows)
+        ids.update(row.id_ for row in page.rows)
+        if page.archived or not reply.metadata.more:
+            return NewestFirst(tuple(rows), None, page.archived)
         cursor = reply.metadata.next_page_link
         if cursor is None:
-            return NewestFirst(tuple(rows), PageFault.PAGES_ENDED, archived)
+            return NewestFirst(tuple(rows), PageFault.PAGES_ENDED, page.archived)
         page_request = request.model_copy(update={"next_page_link": cursor})
+
+
+def checked_page(
+    reply: PaginatedResult[GetEnterpriseEventsItem],
+    previous: Sequence[GetEnterpriseEventsItem],
+    ids: AbstractSet[int | MISSING],
+) -> NewestFirst:
+    """The recent rows leading one newest-first page, checked after *previous*.
+
+    *ids* are the IDs of the rows read before it.
+    """
+    recent = _recent_prefix(reply.data)
+    if recent is None:
+        return NewestFirst((), PageFault.ORDER, archived=True)
+    archived = len(recent) < len(reply.data)
+    fault = _page_fault(reply, recent, previous, ids)
+    return NewestFirst(tuple(recent), fault, archived)
 
 
 def _recent_prefix(
@@ -767,7 +781,7 @@ def _page_fault(
     reply: PaginatedResult[GetEnterpriseEventsItem],
     recent: Sequence[GetEnterpriseEventsItem],
     previous: Sequence[GetEnterpriseEventsItem],
-    ids: set[int | MISSING],
+    ids: AbstractSet[int | MISSING],
 ) -> PageFault | None:
     """Why a sweep's page can't be trusted, or None."""
     if reply.metadata.limit != EVENT_PAGE_LIMIT:

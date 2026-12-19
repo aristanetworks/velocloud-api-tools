@@ -20,12 +20,9 @@ from pyvelo.client._event_poll import poll_from_cursor
 from pyvelo.client._event_slices import PageFault, ReadFailed, Unverified
 from pyvelo.client.enums.event import EventType
 from pyvelo.client.exceptions import VcoOperationError
-from pyvelo.client.schemas.event import (
-    EVENT_PAGE_LIMIT,
-    CreatedRule,
-    GetEnterpriseEventsItem,
-)
+from pyvelo.client.schemas.event import EVENT_PAGE_LIMIT, GetEnterpriseEventsItem
 from pyvelo.client.stream_cursor import vco_fingerprint
+from pyvelo.core import missing_or
 from pyvelo.core.filters import F, Filter
 from pyvelo.testing import MockVcoClientFactory, make_transport
 
@@ -48,6 +45,7 @@ def _cursor(
     start: datetime = _T0,
     event_types: Sequence[EventType] | None = None,
     filters: Filter | None = None,
+    last_id: int | None = None,
 ) -> StreamCursor:
     return StreamCursor(
         vco=_VCO,
@@ -55,7 +53,8 @@ def _cursor(
         event_types=None if event_types is None else tuple(event_types),
         filters=filters,
         through=start,
-        complete_before=start,
+        last_id=last_id,
+        repair_through=start,
     )
 
 
@@ -112,14 +111,6 @@ async def _poll_at(
         batches.append(batch)
         cursor = batch.cursor
     return batches
-
-
-def _ten_seconds(seconds: int) -> str:
-    return CreatedRule.within(_at(seconds), 10).values[0]
-
-
-def _minute(seconds: int) -> str:
-    return CreatedRule.within(_at(seconds), 60).values[0]
 
 
 def _ids(batches: Iterable[EventBatch]) -> list[UUID]:
@@ -226,11 +217,8 @@ async def test_events_already_returned_are_not_returned_again() -> None:
     assert len(_ids(batches)) == len(set(_ids(batches))) == 4
 
 
-@pytest.mark.parametrize("cut_wider_than", [None, 1])
-async def test_a_burst_bigger_than_a_page_in_one_second_comes_back_whole(
-    cut_wider_than: int | None,
-) -> None:
-    vco = PollVco(now=_T0, paging_cut_wider_than=cut_wider_than)
+async def test_a_burst_bigger_than_a_page_in_one_second_comes_back_whole() -> None:
+    vco = PollVco(now=_T0)
     burst = _burst(_at(13))
     vco.add(*burst)
     [batch] = await _poll_at(vco, _cursor(), [40])
@@ -238,84 +226,171 @@ async def test_a_burst_bigger_than_a_page_in_one_second_comes_back_whole(
     assert sorted(_ids([batch])) == sorted(row.logical_id for row in burst)
 
 
+async def test_a_first_read_past_a_page_stops_at_its_top_id_and_reads_on_by_id() -> (
+    None
+):
+    vco = PollVco(now=_T0)
+    burst = vco.add(*_burst(_at(13)))
+    late = vco.add(_row(_at(20), happened=timedelta(hours=-2)))
+    capped, next_poll = await _poll_at(vco, _cursor(), [40, 41])
+    assert capped.gaps == ()
+    assert sorted(_ids([capped])) == sorted(row.logical_id for row in burst)
+    assert capped.cursor.through == _T0
+    assert capped.cursor.last_id == max(missing_or(row.id_, 0) for row in burst)
+    assert capped.poll_after == _at(40)
+    assert _ids([next_poll]) == [row.logical_id for row in late]
+    assert next_poll.cursor.through == _at(26)
+
+
 @pytest.mark.parametrize(
     ("event_types", "gaps"),
     [(_TYPES[:2], 0), (None, 1)],
     ids=["split-by-type", "every-type"],
 )
-async def test_a_second_too_crowded_to_check_is_split_by_type_else_a_gap(
+async def test_a_read_too_crowded_to_check_is_split_by_type_else_a_gap(
     event_types: Sequence[EventType] | None, gaps: int
 ) -> None:
-    vco = PollVco(now=_T0, paging_cut_wider_than=0)
+    vco = PollVco(now=_T0, pages_end_for_wide_reads=True)
     vco.add(*_burst(_at(13)))
-    [batch] = await _poll_at(vco, _cursor(event_types=event_types), [40])
-    assert [gap.reason for gap in batch.gaps] == [Unverified.CROWDED_SECOND] * gaps
+    cursor = _cursor(event_types=event_types)
+    [batch] = await _poll_at(vco, cursor, [40])
+    assert [gap.reason for gap in batch.gaps] == [PageFault.PAGES_ENDED] * gaps
     assert len(batch.events) == (_BURST if gaps == 0 else 0)
+    if gaps:
+        assert batch.cursor == cursor
 
 
-async def test_a_crowded_poll_rechecks_ten_seconds_at_a_time_until_calm() -> None:
+async def test_a_live_read_too_crowded_to_check_is_split_by_type() -> None:
+    vco = PollVco(now=_T0, pages_end_for_wide_reads=True)
+    burst = vco.add(*_burst(_at(13)))
+    [batch] = await _poll_at(vco, _cursor(event_types=_TYPES[:2], last_id=1), [40])
+    assert batch.gaps == ()
+    assert sorted(_ids([batch])) == sorted(row.logical_id for row in burst)
+    assert batch.cursor.through == _at(25)
+
+
+async def test_new_events_are_read_by_id_and_returned_once() -> None:
     vco = PollVco(now=_T0)
-    _crowd_first_ninety_seconds(vco)
-    cursor = _cursor()
-    steps: list[int] = []
-    rechecked: list[str] = []
-    for seconds in (40, 110, 400):
-        vco.now = _at(seconds)
-        sent = len(vco.requests)
-        batch = await _poll(vco, cursor)
-        cursor = batch.cursor
-        steps.append(cursor.recheck_step)
-        if seconds == 110:
-            rechecked = [
-                vco.received_rule(r).values[0]
-                for r in vco.requests[sent:]
-                if r.next_page_link is MISSING
-            ][-2:]
-    assert steps == [10, 10, 60]
-    assert rechecked == [_ten_seconds(0), _ten_seconds(10)]
+    first = vco.add(_row(_at(5)))
+    [bootstrap] = await _poll_at(vco, _cursor(), [30])
+    second = vco.add(_row(_at(20)), _row(_at(28)))
+    batches = await _poll_at(vco, bootstrap.cursor, [40, 50, 300])
+    assert _ids([bootstrap]) == [row.logical_id for row in first]
+    assert [_ids([batch]) for batch in batches] == [
+        [second[0].logical_id],
+        [second[1].logical_id],
+        [],
+    ]
+    assert batches[1].cursor.last_id == second[1].id_
 
 
-async def test_a_failed_bucket_is_a_gap_and_holds_the_cursor_back() -> None:
-    vco = PollVco(now=_T0, failing={_ten_seconds(10): 1})
-    rows = [_row(_at(seconds)) for seconds in (5, 15, 25)]
-    vco.add(*rows)
-    failed, retried = await _poll_at(vco, _cursor(), [60, 70])
+async def test_an_event_shown_after_a_higher_id_is_returned_by_the_repair_once() -> (
+    None
+):
+    vco = PollVco(now=_T0)
+    hidden = vco.add(_row(_at(5)), shown_after=timedelta(seconds=40))
+    shown = vco.add(_row(_at(10)))
+    batches = await _poll_at(vco, _cursor(), [30, 60, 200, 300, 500])
+    assert [_ids([batch]) for batch in batches] == [
+        [shown[0].logical_id],
+        [],
+        [hidden[0].logical_id],
+        [],
+        [],
+    ]
+    assert [batch.cursor.repair_through for batch in batches] == [
+        _T0,
+        _T0,
+        _at(65),
+        _at(165),
+        _at(365),
+    ]
+
+
+async def test_a_failed_live_read_is_a_gap_and_holds_the_cursor_back() -> None:
+    vco = PollVco(now=_T0)
+    vco.add(_row(_at(5)))
+    [bootstrap] = await _poll_at(vco, _cursor(), [30])
+    rows = vco.add(_row(_at(20)), _row(_at(25)))
+    vco.failing["greaterThan"] = 1
+    failed, retried = await _poll_at(vco, bootstrap.cursor, [60, 80])
     [gap] = failed.gaps
-    assert (gap.start, gap.end) == (_at(10), _at(40))
+    assert (gap.start, gap.end) == (_at(15), _at(45))
     assert gap.reason == ReadFailed("VcoOperationError", "boom")
-    assert failed.cursor.through == _at(10)
+    assert failed.cursor == bootstrap.cursor
     assert failed.poll_after == _at(75)
-    assert _ids([failed, retried]) == [row.logical_id for row in rows]
+    assert _ids([retried]) == [row.logical_id for row in rows]
+
+
+@pytest.mark.parametrize(
+    ("without_ids", "reason"),
+    [(True, Unverified.UNCHECKABLE), (False, PageFault.ORDER)],
+    ids=["without-ids", "out-of-order"],
+)
+async def test_a_page_without_ids_or_out_of_order_is_a_gap_and_holds_the_cursor(
+    *, without_ids: bool, reason: Unverified | PageFault
+) -> None:
+    vco = PollVco(now=_T0)
+    vco.add(_row(_at(5)))
+    [bootstrap] = await _poll_at(vco, _cursor(), [30])
+    rows = vco.add(_row(_at(35)), _row(_at(36), happened=timedelta(minutes=-9)))
+    vco.rows_without_ids, vco.rows_out_of_order = without_ids, not without_ids
+    [failed] = await _poll_at(vco, bootstrap.cursor, [60])
+    assert [(gap.start, gap.end, gap.reason) for gap in failed.gaps] == [
+        (_at(15), _at(45), reason)
+    ]
+    assert (failed.events, failed.cursor) == ((), bootstrap.cursor)
+    vco.rows_without_ids = vco.rows_out_of_order = False
+    [retried] = await _poll_at(vco, failed.cursor, [70])
+    assert _ids([retried]) == [row.logical_id for row in rows]
 
 
 async def test_rows_that_cannot_be_checked_are_a_gap() -> None:
-    vco = PollVco(
-        now=_T0, retention=timedelta(hours=1), prefix_reads_drop_archived=False
-    )
+    vco = PollVco(now=_T0, retention=timedelta(hours=1))
     vco.add(_row(_at(5), happened=timedelta(hours=-2)))
     [batch] = await _poll_at(vco, _cursor(), [30])
     assert [gap.reason for gap in batch.gaps] == [Unverified.UNCHECKABLE]
     assert (batch.events, batch.cursor.through) == ((), _T0)
 
 
-async def test_rows_received_outside_their_bucket_are_a_gap() -> None:
+async def test_rows_received_outside_the_times_asked_for_are_a_gap() -> None:
     vco = PollVco(now=_T0, zone=timedelta(hours=1))
     vco.add(_row(_at(5) - timedelta(hours=1)), _row(_at(5)))
     [batch] = await _poll_at(vco, _cursor(), [30])
-    assert [gap.reason for gap in batch.gaps] == [Unverified.WRONG_TIMES]
+    assert [gap.reason for gap in batch.gaps] == [Unverified.NOT_ASKED_FOR]
     assert (batch.events, batch.cursor.through) == ((), _T0)
 
 
-async def test_a_slow_poll_stops_at_the_time_limit_with_a_gap() -> None:
-    vco = PollVco(now=_T0, tick=timedelta(seconds=50))
-    [batch] = await _poll_at(vco, _cursor(), [600])
-    [gap] = batch.gaps
-    assert (gap.start, gap.end, gap.reason) == (
-        _at(20),
-        _at(580),
-        Unverified.TIME_LIMIT,
+async def test_rows_outside_the_ids_asked_for_are_a_gap() -> None:
+    vco = PollVco(now=_T0)
+    vco.add(_row(_at(5)))
+    [bootstrap] = await _poll_at(vco, _cursor(), [30])
+    vco.ignores_id_rules = True
+    [batch] = await _poll_at(vco, bootstrap.cursor, [60])
+    assert [gap.reason for gap in batch.gaps] == [Unverified.NOT_ASKED_FOR]
+    assert batch.cursor == bootstrap.cursor
+
+
+async def test_a_quiet_first_read_moves_the_repair_point_to_the_overlap() -> None:
+    vco = PollVco(now=_T0)
+    [batch] = await _poll_at(vco, _cursor(), [300])
+    cursor = batch.cursor
+    assert (cursor.through, cursor.repair_through, cursor.last_id) == (
+        _at(285),
+        _at(165),
+        None,
     )
-    assert batch.cursor.through == _at(20)
+
+
+@pytest.mark.parametrize("last_id", [None, 1], ids=["first-read", "live-read"])
+async def test_a_slow_poll_stops_at_the_time_limit_with_a_gap(
+    last_id: int | None,
+) -> None:
+    vco = PollVco(now=_T0, tick=timedelta(minutes=3))
+    [batch] = await _poll_at(vco, _cursor(last_id=last_id), [600])
+    [gap] = batch.gaps
+    assert (gap.start, gap.end, gap.reason) == (_T0, _at(585), Unverified.TIME_LIMIT)
+    assert batch.cursor.through == _T0
 
 
 async def test_a_poll_with_nothing_to_read_sends_nothing() -> None:
@@ -323,17 +398,17 @@ async def test_a_poll_with_nothing_to_read_sends_nothing() -> None:
     cursor = _cursor()
 
     ages = _Ages(AssertionError())
-    vco.now = _at(24)
+    vco.now = _at(15)
     batch = await _poll(vco, cursor, ages)
-    assert (batch.cursor, batch.poll_after, vco.requests) == (cursor, _at(25), [])
+    assert (batch.cursor, batch.poll_after, vco.requests) == (cursor, _at(16), [])
     assert ages.runs == 0
 
 
-async def test_poll_after_is_when_the_next_bucket_settles() -> None:
+async def test_poll_after_is_when_the_next_second_settles() -> None:
     vco = PollVco(now=_T0)
     [batch] = await _poll_at(vco, _cursor(), [37])
-    assert batch.cursor.through == _at(20)
-    assert batch.poll_after == _at(45)
+    assert batch.cursor.through == _at(22)
+    assert batch.poll_after == _at(38)
 
 
 async def test_a_vco_whose_events_cannot_be_checked_is_refused() -> None:
@@ -392,7 +467,7 @@ async def test_a_failed_estimate_is_a_gap_and_the_cursor_stays() -> None:
     [gap] = batch.gaps
     assert (gap.start, gap.end, gap.reason) == (
         _T0,
-        _at(30),
+        _at(15),
         ReadFailed("VcoOperationError", "boom"),
     )
     assert (batch.events, batch.cursor, batch.poll_after) == ((), cursor, _at(45))
@@ -411,38 +486,31 @@ async def test_no_evidence_is_estimated_again_only_after_fifteen_minutes(
     assert ages.runs == 2
 
 
-async def test_a_cursor_off_the_minute_grid_rechecks_nothing_before_its_start() -> None:
+async def test_a_failed_repair_holds_the_cursor_and_a_later_poll_returns_it() -> None:
     vco = PollVco(now=_T0)
-    [batch] = await _poll_at(vco, _cursor(start=_at(50)), [140])
-    minute = CreatedRule.within(_T0, 60).values
-    assert vco.requests
-    assert all(vco.received_rule(r).values != minute for r in vco.requests)
-    assert batch.cursor.complete_before == _at(60)
-
-
-async def test_a_failed_recheck_holds_the_cursor_and_a_later_poll_returns_it() -> None:
-    vco = PollVco(now=_T0, failing={_minute(0): 1})
-    row = _row(_at(5))
-    vco.add(row, shown_after=timedelta(seconds=40))
-    first, failed, retried = await _poll_at(vco, _cursor(), [30, 200, 300])
+    hidden = vco.add(_row(_at(5)), shown_after=timedelta(seconds=40))
+    vco.add(_row(_at(10)))
+    [first] = await _poll_at(vco, _cursor(), [30])
+    vco.failing["lesserOrEquals"] = 1
+    failed, retried = await _poll_at(vco, first.cursor, [200, 300])
     [gap] = failed.gaps
-    assert (gap.start, gap.end) == (_T0, _at(10))
+    assert (gap.start, gap.end) == (_T0, _at(65))
     assert gap.reason == ReadFailed("VcoOperationError", "boom")
-    assert failed.cursor.complete_before == _T0
-    assert _ids([first, failed, retried]) == [row.logical_id]
+    assert failed.cursor.repair_through == _T0
+    assert (failed.events, _ids([retried])) == ((), [hidden[0].logical_id])
 
 
-async def test_the_seen_limit_adds_no_gap_over_a_failed_recheck(
+async def test_the_seen_limit_adds_no_gap_over_a_failed_repair(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     vco = PollVco(now=_T0)
     vco.add(*(_row(_at(seconds)) for seconds in range(1, 9)))
     [first] = await _poll_at(vco, _cursor(), [30])
     monkeypatch.setattr(event_poll, "_SEEN_LIMIT", 5)
-    vco.failing[_minute(0)] = 1
+    vco.failing["lesserOrEquals"] = 1
     [failed] = await _poll_at(vco, first.cursor, [200])
-    assert [(gap.start, gap.end) for gap in failed.gaps] == [(_T0, _at(10))]
-    assert failed.cursor.complete_before == _at(4)
+    assert [(gap.start, gap.end) for gap in failed.gaps] == [(_T0, _at(65))]
+    assert failed.cursor.repair_through == _at(4)
 
 
 @pytest.mark.parametrize(("days", "refused"), [(27, False), (28, True)])
@@ -460,7 +528,7 @@ async def test_a_cursor_stopped_too_long_ago_is_refused(
         assert vco.requests
 
 
-async def test_seen_events_past_the_limit_end_their_recheck_with_a_gap(
+async def test_seen_events_past_the_limit_end_their_repair_with_a_gap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(event_poll, "_SEEN_LIMIT", 5)
@@ -471,9 +539,9 @@ async def test_seen_events_past_the_limit_end_their_recheck_with_a_gap(
     assert [event.created for event in batch.cursor.seen] == [
         _at(seconds) for seconds in range(4, 9)
     ]
-    assert batch.cursor.complete_before == _at(4)
+    assert batch.cursor.repair_through == _at(4)
     [gap] = batch.gaps
-    assert (gap.start, gap.end, gap.reason) == (_T0, _at(4), Unverified.RECHECK_LIMIT)
+    assert (gap.start, gap.end, gap.reason) == (_T0, _at(4), Unverified.REPAIR_LIMIT)
 
 
 async def test_the_scope_sends_its_types_and_edge_and_filters_the_rest() -> None:
@@ -529,7 +597,7 @@ async def test_a_client_polls_a_saved_cursor_on_any_client_of_its_vco(
         await other.poll_events(first.cursor)
 
 
-async def test_a_cursor_a_day_behind_catches_up_without_a_recheck_gap(
+async def test_a_cursor_a_day_behind_catches_up_without_a_repair_gap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(event_poll, "_SEEN_LIMIT", 50)
@@ -554,16 +622,16 @@ async def test_a_cursor_a_day_behind_catches_up_without_a_recheck_gap(
 
 
 async def test_a_polled_event_has_its_edge_when_its_read_named_one() -> None:
-    vco = PollVco(now=_T0, paging_cut_wider_than=0)
-    burst = _burst(_at(13))
-    calm = _row(_at(25), edge_id=2)
-    vco.add(*burst, calm)
+    vco = PollVco(now=_T0, pages_end_for_wide_reads=True)
+    burst = vco.add(*_burst(_at(13)))
     cursor = _cursor(filters=F.edge_id.in_([1, 2]))
-    [batch] = await _poll_at(vco, cursor, [50])
-    assert batch.gaps == ()
-    edges = {row.logical_id: row.edge_id for row in batch.events}
+    [split] = await _poll_at(vco, cursor, [50])
+    calm = vco.add(_row(_at(60), edge_id=2))
+    [whole] = await _poll_at(vco, split.cursor, [90])
+    assert (split.gaps, whole.gaps) == ((), ())
+    edges = {row.logical_id: row.edge_id for row in (*split.events, *whole.events)}
     assert edges == {row.logical_id: row.edge_id for row in burst} | {
-        calm.logical_id: MISSING
+        calm[0].logical_id: MISSING
     }
 
 
