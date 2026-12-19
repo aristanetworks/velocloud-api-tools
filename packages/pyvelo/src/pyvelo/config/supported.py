@@ -99,12 +99,20 @@ def _profile_changes(desired: Profile, observed: Profile) -> Iterator[Problem]:
 def _edge_changes(desired: Edge, observed: Edge) -> Iterator[Problem]:
     for port, was in observed.interfaces.items():
         now = desired.interfaces.get(port)
-        if was.address is not None and (now is None or now.address is None):
+        if was.address is not None and now is not None and now.address is None:
             yield Problem(
                 None,
                 render_path(("interfaces", port, "address")),
                 f"{port}: removing an edge interface address is not supported yet",
             )
+    if desired.profile != observed.profile and desired.port_overrides:
+        yield Problem(
+            None,
+            "profile",
+            f"moving to profile {desired.profile} while overriding"
+            f" {', '.join(desired.port_overrides)} is not supported yet;"
+            " move the edge in a run that states no overrides",
+        )
 
 
 def unsupported_changes(

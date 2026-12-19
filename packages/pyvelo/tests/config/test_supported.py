@@ -1,20 +1,27 @@
 from ipaddress import IPv4Interface
+from typing import Final
 
 import pytest
 from lab_stages import snapshot
 from pyvelo.config.bindings.interfaces_put import PORT_TEMPLATES
 from pyvelo.config.load import Documents, load_documents
 from pyvelo.config.model import Edge, Profile, ResourceKey
+from pyvelo.config.model.edge_overrides import EdgeOverrides, RoutedOverride
 from pyvelo.config.model.profile import Access, Routed
+from pyvelo.config.plan import plan_offline
 from pyvelo.config.problems import Problem
 from pyvelo.config.read import read_snapshot
+from pyvelo.config.schedule import schedule
 from pyvelo.config.supported import (
     PORT_KINDS_CHANGEABLE,
     unsupported,
     unsupported_changes,
 )
 from pyvelo.config.validate import validate
-from schedule_helpers import HUB_AND_SPOKES
+from schedule_documents import DOCS, SEEN, with_edge
+from schedule_helpers import HUB_AND_SPOKES, refusal
+
+GE4_DHCP: Final = RoutedOverride(mode="routed", role="wan", addressing="dhcp")
 
 
 def profile_at(stage: str, name: str) -> Profile:
@@ -206,3 +213,59 @@ def test_a_new_resource_refuses_nothing() -> None:
 
 def test_every_changeable_port_family_has_templates() -> None:
     assert {family for _, family in PORT_TEMPLATES} == PORT_KINDS_CHANGEABLE
+
+
+def overriding(edge: Edge, port: str, override: RoutedOverride, **update: str) -> Edge:
+    interfaces = {p: i for p, i in edge.interfaces.items() if p != port}
+    overrides = EdgeOverrides(interfaces={port: override})
+    return edge.model_copy(
+        update={"interfaces": interfaces, "overrides": overrides, **update}
+    )
+
+
+def test_moving_an_address_into_an_override_is_not_removing_it() -> None:
+    observed = edge_at("05-hub-edge-ge4-bgp", "ut1-hub-1")
+    address = observed.interfaces["GE4"].address
+    static = RoutedOverride(
+        mode="routed", role="lan", addressing="static", address=address
+    )
+    desired = overriding(observed, "GE4", static)
+    assert list(unsupported_changes(desired, observed)) == []
+    assert list(unsupported_changes(observed, desired)) == []
+
+
+def test_overriding_a_static_port_as_dhcp_is_not_removing_its_address() -> None:
+    observed = edge_at("05-hub-edge-ge4-bgp", "ut1-hub-1")
+    assert (
+        list(unsupported_changes(overriding(observed, "GE4", GE4_DHCP), observed)) == []
+    )
+
+
+def test_moving_an_edge_that_states_an_override_is_refused() -> None:
+    observed = edge_at("05-hub-edge-ge4-bgp", "ut1-hub-1")
+    desired = overriding(observed, "GE4", GE4_DHCP, profile="ut1-spoke")
+    found = list(unsupported_changes(desired, observed))
+    assert messages(found) == [
+        (
+            "moving to profile ut1-spoke while overriding GE4 is not supported yet;"
+            " move the edge in a run that states no overrides"
+        )
+    ]
+    assert found[0].location == "profile"
+
+
+def test_moving_an_edge_without_overrides_refuses_nothing() -> None:
+    observed = edge_at("05-hub-edge-ge4-bgp", "ut1-hub-1")
+    desired = observed.model_copy(update={"profile": "ut1-spoke"})
+    assert list(unsupported_changes(desired, observed)) == []
+
+
+def test_a_move_with_overrides_refuses_the_schedule_before_any_call() -> None:
+    hub = DOCS.edges["ut1-hub-1"]
+    docs = with_edge(DOCS, overriding(hub, "GE4", GE4_DHCP, profile="ut1-spoke"))
+    assert refusal(lambda: schedule(plan_offline(docs), docs, SEEN)).problems == (
+        (
+            "Edge ut1-hub-1: moving to profile ut1-spoke while overriding GE4 is not"
+            " supported yet; move the edge in a run that states no overrides"
+        ),
+    )

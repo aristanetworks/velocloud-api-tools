@@ -201,16 +201,16 @@ def schedule(
     def steps(c: ResourceComparison, paths: Iterable[FieldPath] = ()) -> ResourceSteps:
         return steps_for(c, wanted.get(c.key), observed.get(c.key), set(paths))
 
-    found: Found = {key: steps(c) for key, c in comparisons.items()}
-    _refuse(
-        f"{r.resource.label}: {r.reason}" for s in found.values() for r in s.refused
-    )
     _refuse(
         f"{key.label}: {problem.message}"
         for key, c in comparisons.items()
         if any(ch.outcome is not FieldOutcome.HELD for ch in c.changes)
         and (value := wanted.get(key)) is not None
         for problem in supported.unsupported_changes(value, seen_value(observed, key))
+    )
+    found: Found = {key: steps(c) for key, c in comparisons.items()}
+    _refuse(
+        f"{r.resource.label}: {r.reason}" for s in found.values() for r in s.refused
     )
     for key, paths in covered(found, comparisons, wanted, observed).items():
         found[key] = steps(comparisons[key], paths)
