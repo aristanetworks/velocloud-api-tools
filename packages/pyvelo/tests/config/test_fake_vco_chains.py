@@ -58,6 +58,13 @@ UI_EDITS_BEFORE: Final[Mapping[str, UiEdit]] = {
     "drift-4": _profile_rename("ut1-spoke", "ut1-branch"),
     "drift-5": _profile_rename("ut1-branch", "ut1-elsewhere"),
 }
+SERVICE_GROUP_COMMANDS: Final[Mapping[str, tuple[str, ...]]] = {
+    f"drift-{n}": ("drift",) for n in range(1, 5)
+}
+COMMAND_CHAINS: Final = (
+    ("drift-chain", DRIFT_COMMANDS, UI_EDITS_BEFORE),
+    ("service-group-chain", SERVICE_GROUP_COMMANDS, {}),
+)
 
 
 def by_hand(fake: FakeVco, history: list[Exchange]) -> Exchange:
@@ -131,20 +138,28 @@ async def test_the_fake_matches_every_recorded_lab_run(
     assert await replayed(name, tmp_path) == []
 
 
-def test_the_fake_matches_the_recorded_lab_drift_chain(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("name", "commands", "edits"), COMMAND_CHAINS, ids=[c[0] for c in COMMAND_CHAINS]
+)
+def test_the_fake_matches_every_recorded_lab_command_chain(
+    name: str,
+    commands: Mapping[str, tuple[str, ...]],
+    edits: Mapping[str, UiEdit],
+    tmp_path: Path,
+) -> None:
     fake, seen = FakeVco(release=RELEASE), list[Exchange]()
     client = recording_client(fake, seen)
     folder, state = tmp_path / "files", tmp_path / "state"
     ids, found, stated = Ids(), list[str](), set[str]()
-    for run in chain("drift-chain"):
-        words = DRIFT_COMMANDS.get(run.label, ("apply", "--commit", run.label))
+    for run in chain(name):
+        words = commands.get(run.label, ("apply", "--commit", run.label))
         if words[0] == "adopt":
             stated = set(run.files)
         else:
             stated |= run.files.keys()
             shutil.rmtree(folder, ignore_errors=True)
             _ = files_of(run, folder, stated - run.files.keys())
-        if (edit := UI_EDITS_BEFORE.get(run.label)) is not None:
+        if (edit := edits.get(run.label)) is not None:
             edit(fake, state)
         seen.clear()
         _ = main([words[0], str(folder), "--state", str(state), *words[1:]], client)
