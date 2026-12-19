@@ -139,10 +139,16 @@ def holding(
     """The first of *held* that holds *source*.
 
     A held path with no source (the whole value, whole segments, an identity field)
-    holds every source.
+    holds every source. A held key of a keyed field holds none: its put leaves the key.
     """
     return next(
-        (p for p in held if source_of(kind, binding_field(p)) in {None, source}), None
+        (
+            p
+            for p in held
+            if p == (field := binding_field(p))
+            and source_of(kind, field) in {None, source}
+        ),
+        None,
     )
 
 

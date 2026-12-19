@@ -2,7 +2,10 @@
 
 Put: writes one field's user-model value back into a profile's or edge's wire JSON,
     paired with the binding that reads it; it returns a new wire and leaves the input.
-Segment put: as a put, for a segment binding; it writes only the segments named.
+Segment put: as a put, for a keyed binding in a segment registry; it writes only the
+    segments named.
+Keyed put: as a put, for a keyed binding over a dict field; it writes the field one
+    key at a time and leaves each key the read holds as the wire has it.
 """
 
 from collections.abc import Callable, Mapping
@@ -21,7 +24,12 @@ from pyvelo.config.bindings.address_group_put import (
     put_address_group_domains,
     put_address_group_prefixes,
 )
-from pyvelo.config.bindings.base import Binding, SegmentBinding
+from pyvelo.config.bindings.base import (
+    Binding,
+    KeyedBinding,
+    Unrepresentable,
+    by_key,
+)
 from pyvelo.config.bindings.bgp_get import BGP
 from pyvelo.config.bindings.bgp_put import put_bgp
 from pyvelo.config.bindings.business_policy_get import (
@@ -34,7 +42,7 @@ from pyvelo.config.bindings.business_policy_put import (
 )
 from pyvelo.config.bindings.cloud_security_get import CLOUD_SECURITY
 from pyvelo.config.bindings.cloud_security_put import put_cloud_security
-from pyvelo.config.bindings.desired import Desired
+from pyvelo.config.bindings.desired import Desired, PutError
 from pyvelo.config.bindings.edge_interfaces_get import EDGE_INTERFACES
 from pyvelo.config.bindings.edge_interfaces_put import put_edge_interfaces
 from pyvelo.config.bindings.edge_vlans_get import EDGE_VLANS
@@ -61,7 +69,7 @@ from pyvelo.config.bindings.wan_links_get import WAN_LINKS
 from pyvelo.config.bindings.wan_links_put import put_wan_links
 from pyvelo.config.model.service_group import ICMP_FIELDS, PORT_FIELDS
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
-from pyvelo.core.json import Json
+from pyvelo.core.json import ABSENT, Absent, Json
 
 
 @dataclass(frozen=True)
@@ -76,8 +84,28 @@ class Put[W, T]:
 class SegmentPut[W, T]:
     """Writes one field of each segment named back into the slice *binding* reads."""
 
-    binding: SegmentBinding[W, T]
+    binding: KeyedBinding[W, T]
     put: Callable[[W, Mapping[str, T], Desired], W]
+
+
+@dataclass(frozen=True)
+class KeyedPut[W, T]:
+    """Writes a dict field back one key at a time, leaving the keys the read holds."""
+
+    binding: KeyedBinding[W, T]
+    put_key: Callable[[W, str, T | Absent, Desired], W]
+    """Writes one key's value into a wire, or removes the key when given ABSENT."""
+
+    def put(self, wire: W, value: Mapping[str, T], ctx: Desired) -> W:
+        """*wire* with each key of *value* written and each other read key removed."""
+        read = self.binding.get(wire, ctx.names)
+        if isinstance(read, Unrepresentable):
+            raise PutError(f"{self.binding.field}: the read holds it: {read.reason}")
+        keys = by_key(read)
+        written = wire
+        for key in sorted((value.keys() | keys.value.keys()) - keys.held.keys()):
+            written = self.put_key(written, key, value.get(key, ABSENT), ctx)
+        return written
 
 
 def checked_puts[P: (Put[Any, Any], SegmentPut[Any, Any])](

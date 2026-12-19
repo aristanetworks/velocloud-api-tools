@@ -1,14 +1,21 @@
 """Read a snapshot into user-model resources, holding what the model cannot state."""
 
 import functools
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
-from typing import Final
+from typing import Final, Protocol
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from pyvelo.config import bindings
-from pyvelo.config.bindings.base import Names, Read, Unrepresentable
+from pyvelo.config.bindings.base import (
+    FieldRead,
+    Names,
+    PerKey,
+    Read,
+    Unrepresentable,
+    by_key,
+)
 from pyvelo.config.bindings.helpers import refusal
 from pyvelo.config.bindings.vpn_get import hub_objects, shown_roles
 from pyvelo.config.flatten import (
@@ -78,23 +85,26 @@ def _parts(
 
 
 @dataclass(frozen=True)
-class _Segments:
-    found: Mapping[str, Mapping[str, Read[object]]]
+class _Reads[T]:
+    found: Mapping[str, T]
     held: Mapping[FieldPath, str]
 
 
-_NO_SEGMENTS: Final = _Segments({}, {})
+type _Segments = _Reads[Mapping[str, Read[object]]]
+type _Fields = _Reads[Read[object]]
+
+_NO_SEGMENTS: Final[_Segments] = _Reads({}, {})
 
 
 def _assemble[M: BaseModel](
     kind: type[M],
     fixed: Mapping[str, Json],
-    fields: Mapping[str, Read[object]],
+    fields: _Fields,
     segment_kind: type[BaseModel] | None = None,
     segments: _Segments = _NO_SEGMENTS,
 ) -> tuple[M, dict[FieldPath, str]]:
-    held: dict[FieldPath, str] = dict(segments.held)
-    parts = {**fixed, **_parts(kind, fields, (), held)}
+    held: dict[FieldPath, str] = {**fields.held, **segments.held}
+    parts = {**fixed, **_parts(kind, fields.found, (), held)}
     segment_parts: dict[str, dict[str, object]] = {}
     if segment_kind is not None:
         segment_parts = {
@@ -118,18 +128,37 @@ def _assemble[M: BaseModel](
     return kind.model_construct(None, **parts), held
 
 
-def _by_segment(
-    by_field: Mapping[str, Read[Mapping[str, Read[object]]]],
-) -> _Segments:
+class _Reader[W](Protocol):
+    @property
+    def field(self) -> str: ...
+
+    def read(self, wire: W, names: Names) -> FieldRead[Read[object]]: ...
+
+
+def _by_segment(by_field: Mapping[str, PerKey[object]]) -> _Segments:
     found: dict[str, dict[str, Read[object]]] = {}
     held: dict[FieldPath, str] = {}
     for field, results in by_field.items():
         if isinstance(results, Unrepresentable):
             _ = held.setdefault(("segments",), results.reason)
             continue
-        for segment, result in results.items():
-            found.setdefault(segment, {})[field] = result
-    return _Segments(found, held)
+        keys = by_key(results)
+        for segment in results:
+            _ = found.setdefault(segment, {})
+        for segment, result in keys.value.items():
+            found[segment][field] = result
+        held |= {("segments", s, field): r for s, r in keys.held.items()}
+    return _Reads(found, held)
+
+
+def _by_field[W](registry: Iterable[_Reader[W]], wire: W, names: Names) -> _Fields:
+    found: dict[str, Read[object]] = {}
+    held: dict[FieldPath, str] = {}
+    for binding in registry:
+        read = binding.read(wire, names)
+        found[binding.field] = read.value
+        held |= {(binding.field, key): r for key, r in read.held.items()}
+    return _Reads(found, held)
 
 
 def read_profile(
@@ -140,7 +169,7 @@ def read_profile(
     value, held = _assemble(
         Profile,
         {"kind": "Profile", "name": name},
-        {b.field: b.get(wire, names) for b in bindings.PROFILE},
+        _by_field(bindings.PROFILE, wire, names),
         Segment,
         _by_segment({b.field: b.get(wire, names) for b in bindings.PROFILE_SEGMENT}),
     )
@@ -156,7 +185,7 @@ def read_edge(wire: EdgeWire, names: Names) -> Observation:
     value, held = _assemble(
         Edge,
         {"kind": "Edge", "name": vco_name(wire.record)},
-        {b.field: b.get(wire, names) for b in bindings.EDGE},
+        _by_field(bindings.EDGE, wire, names),
         EdgeSegment,
         _by_segment({b.field: b.get(wire, names) for b in bindings.EDGE_SEGMENT}),
     )
@@ -174,7 +203,7 @@ def read_object_group(
     value, held = _assemble(
         RESOURCES[kind],
         {"kind": kind, "name": vco_name(row)},
-        reading.fields(row, names),
+        _Reads(reading.fields(row, names), {}),
     )
     if held and reading.held_whole:
         return Observation(value, {(): "; ".join(dict.fromkeys(held.values()))})
