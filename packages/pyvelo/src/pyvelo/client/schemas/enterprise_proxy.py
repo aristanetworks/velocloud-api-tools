@@ -286,6 +286,13 @@ class EnterpriseProxyPropertyResult(VcoModel):
     modified: VcoTimestamp | None | MISSING = MISSING
 
 
+# --- get_enterprise_proxy_api_tokens (enterpriseProxy/getApiTokens) ---
+
+
+class GetEnterpriseProxyApiTokens(VcoModel):
+    enterprise_proxy_id: int | MISSING = MISSING
+
+
 # --- get_enterprise_proxy_user (enterpriseProxy/getEnterpriseProxyUser) ---
 
 

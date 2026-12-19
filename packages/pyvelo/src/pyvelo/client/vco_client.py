@@ -73,6 +73,7 @@ class VcoClient(VcoClientProtocol):
         self._exchange_hook: ExchangeHook | None = exchange_hook
         self._request_observer: RequestObserver | None = request_observer
         self._ws_cleanup_tasks: set[asyncio.Task[None]] = set()
+        self._token_owner_lock: asyncio.Lock = asyncio.Lock()
         self._transport: httpx2.AsyncBaseTransport | None = transport
         if transport is not None:
             self._http: httpx2.AsyncClient | None = self._new_http_client()

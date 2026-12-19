@@ -66,6 +66,7 @@ READ_METHODS: Final[frozenset[str]] = frozenset(
         "enterprise/getSecurityObjects",
         "enterpriseExport/getExportMetadata",
         "enterpriseImport/getImportResult",
+        "enterpriseProxy/getApiTokens",
         "enterpriseProxy/getEnterpriseProxies",
         "enterpriseProxy/getEnterpriseProxy",
         "enterpriseProxy/getEnterpriseProxyCapabilities",
