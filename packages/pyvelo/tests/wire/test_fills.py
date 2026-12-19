@@ -46,7 +46,7 @@ ROUTED_COMMON: Final[dict[str, Json]] = {
     "evdslModemAttached": False,
     "radiusAuthentication": {"aclCheck": False, "enabled": False, "macBypass": []},
 }
-ROUTED_FILLED: Final[dict[str, Json]] = {
+ROUTED_BLOCK_DEFAULTS: Final[dict[str, Json]] = {
     "l2": {"MTU": 1500, "losDetection": False, "probeInterval": "3"},
     "ospf": {"enabled": False, "enableBfd": False, "exclusionRoutes": []},
     "v6Detail": {
@@ -359,7 +359,7 @@ def test_a_routed_row_gets_the_common_keys_and_any_role_keys_the_fill_has(
     done = complete_edge(edge_settings([], [routed_row("GE3", overlay)]))
     assert edge_rows(done, "routedInterfaces") == [
         {"name": "GE3", "wanOverlay": overlay}
-        | ROUTED_FILLED
+        | ROUTED_BLOCK_DEFAULTS
         | ROUTED_COMMON
         | role_keys
     ]
@@ -442,7 +442,7 @@ def test_a_profiles_model_routed_rows_lack_the_routed_keys() -> None:
     done = completed("deviceSettings", held, fill())
     assert edge_rows(done, "models", "edge6X0", "routedInterfaces")[1] == (
         {"name": "GE4", "wanOverlay": "DISABLED"}
-        | ROUTED_FILLED
+        | ROUTED_BLOCK_DEFAULTS
         | ROUTED_COMMON
         | {"advertise": True, "underlayAccounting": False}
     )

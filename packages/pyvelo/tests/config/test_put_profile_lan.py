@@ -4,6 +4,7 @@ from ipaddress import IPv4Interface
 from typing import Any, Final
 
 import pytest
+from fill_helpers import row_named
 from lab_stages import edited, profile_at, readable
 from put_context import desired_at
 from pyvelo.config.bindings.desired import PutError
@@ -48,7 +49,7 @@ def data(wire: ProfileWire) -> Any:
 
 
 def network(wire: ProfileWire, name: str) -> dict[str, Json]:
-    return next(row for row in networks(wire) if row["name"] == name)
+    return row_named(networks(wire), name)
 
 
 def ports(wire: ProfileWire, path: str, family: str = "edge6X0") -> dict[str, Any]:

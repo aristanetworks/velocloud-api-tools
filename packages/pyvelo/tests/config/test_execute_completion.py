@@ -2,7 +2,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import date
 from pathlib import Path
-from typing import Any, Final
+from typing import Final
 
 import pytest
 from execute_helpers import (
@@ -18,7 +18,8 @@ from execute_helpers import (
     writes,
 )
 from fake_vco import UPDATE, FakeVco, held
-from fill_helpers import fill, missing
+from fake_vco_behaviours import Row
+from fill_helpers import fill, missing, rows_by_name
 from lab_stages import SPOKE_EDGES_STAGE
 from lab_vco import RELEASE
 from pyvelo.config import compliance as compliance_module
@@ -43,8 +44,6 @@ from pyvelo.wire.fills import FILLED_MODULES, FilledModule, completed
 from schedule_documents import DOCS, with_guest_lease, with_profile
 from schedule_helpers import HUB, SPOKE
 from segment_helpers import unreadable_default_rule
-
-type Row = dict[str, Any]
 
 SPOKE_SETTINGS: Final = ModuleKey(SPOKE, "deviceSettings")
 FILLED: Final = {
@@ -247,7 +246,7 @@ def with_ge1_routed(profile: Profile) -> Profile:
 
 
 def routed_rows(data: Row) -> dict[str, Row]:
-    return {row["name"]: row for row in data["models"]["edge6X0"]["routedInterfaces"]}
+    return rows_by_name(data["models"]["edge6X0"]["routedInterfaces"])
 
 
 async def test_a_port_made_routed_carries_the_fill_and_a_key_already_missing_stays(

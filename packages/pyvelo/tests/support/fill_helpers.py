@@ -1,4 +1,4 @@
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 
 from pyvelo.config.bindings.helpers import edge_profile_data, module_data
 from pyvelo.config.bindings.put_helpers import with_module
@@ -27,6 +27,14 @@ def missing(
     return tuple(
         gap.path for gap in _all_gaps(fill.modules.get(module, {}), dict(data))
     )
+
+
+def row_named[R: Mapping[str, object]](rows: Iterable[R], name: str) -> R:
+    return next(row for row in rows if row["name"] == name)
+
+
+def rows_by_name[R: Mapping[str, object]](rows: Iterable[R]) -> dict[str, R]:
+    return {str(row["name"]): row for row in rows}
 
 
 def edge_filled[W: Wire](wire: W) -> W:

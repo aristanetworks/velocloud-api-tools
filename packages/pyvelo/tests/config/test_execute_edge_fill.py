@@ -4,7 +4,7 @@ from dataclasses import replace
 from ipaddress import IPv4Interface
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Any, Final
+from typing import Final
 
 import pytest
 from config_strategies import edges
@@ -19,7 +19,8 @@ from execute_helpers import (
     steps_of,
 )
 from fake_vco import UPDATE, FakeVco
-from fill_helpers import fill
+from fake_vco_behaviours import Row
+from fill_helpers import fill, row_named
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from lab_stages import SPOKE_EDGES_STAGE
@@ -36,11 +37,10 @@ from pyvelo.core.json import copy_json
 from pyvelo.wire.fills import completed_edge
 from schedule_helpers import SPOKE_1
 
-type Row = dict[str, Any]
 type Edit = Callable[[Row], None]
 
 NEW_CORP: Final = EdgeVlan(address=IPv4Interface("10.1.10.2/24"))
-ROUTED_FILLED: Final = (
+ROUTED_KEYS_ADDED: Final = (
     "multicast",
     "radiusAuthentication",
     "rpf",
@@ -58,7 +58,7 @@ def corp_moved_guest_dropped() -> Documents:
 
 
 def network(data: Row, name: str) -> Row:
-    return next(row for row in data["lan"]["networks"] if row["name"] == name)
+    return row_named(data["lan"]["networks"], name)
 
 
 def spoke_settings(fake: FakeVco) -> Row:
@@ -150,7 +150,7 @@ async def test_an_edge_write_fills_every_vlan_row_and_every_routed_row(
         assert (row["override"], row["fixedIp"]) == (False, [])
         assert (row["dhcp"]["override"], row["ospf"]["override"]) == (False, False)
     for row in data["routedInterfaces"]:
-        assert all(key in row for key in ROUTED_FILLED), row["name"]
+        assert all(key in row for key in ROUTED_KEYS_ADDED), row["name"]
         assert row["v6Detail"]["clientPrefixDelegation"] is not None
         lag = row["name"].startswith("LAG")
         assert ("lacp" in row, "slaveInterfaces" in row) == (lag, lag)

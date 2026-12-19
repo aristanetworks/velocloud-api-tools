@@ -3,7 +3,7 @@ from ipaddress import IPv4Address, IPv4Interface
 from typing import Any, Final
 
 import pytest
-from fill_helpers import edge_filled
+from fill_helpers import edge_filled, row_named
 from lab_pair_rows import provisioned
 from lab_pairs import derived_before
 from lab_stages import SPOKE_EDGES_STAGE, edge_at, edited, profile_at, readable
@@ -41,7 +41,7 @@ def hub_1(stage: str) -> EdgeWire:
 
 
 def row(wire: Any, name: str) -> dict[str, Json]:
-    return next(r for r in networks(wire) if r["name"] == name)
+    return row_named(networks(wire), name)
 
 
 def routed(wire: EdgeWire, port: str) -> Any:

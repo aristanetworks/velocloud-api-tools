@@ -2,7 +2,7 @@ import copy
 import functools
 import uuid
 from collections.abc import Callable, Mapping
-from typing import Any, Final, Protocol, cast
+from typing import Any, Final, NamedTuple, Protocol, cast
 
 from lab_stages import FIXTURES, entries, stage_json
 from pyvelo.config.bindings.helpers import as_object, rows_at
@@ -41,7 +41,9 @@ PROVISIONED_WAN: Final[Row] = {"data": {}, "metadata": {}, "schemaVersion": "3.0
 REPORTED: Final = ("isp", "publicIpAddress", "lastActive", "networks")
 MBPS_KEYS: Final = ("upstreamMbps", "downstreamMbps")
 CLASS_ROWS: Final = ("classesOfService", "classesOfService")
-VLAN_FILL: Final = frozenset(newest_fill().edge_modules[SETTINGS].levels["vlan"])
+VLAN_FILL: Final = frozenset(newest_fill().edge_modules[SETTINGS].levels["vlan"]) - set(
+    EDGE_KEPT
+)
 
 
 class Fake(Protocol):
@@ -104,7 +106,7 @@ def _rewritten(
     return out
 
 
-def _keep_edge_fill(rows: list[Row], held: Mapping[object, Row]) -> None:
+def _keep_edge_fill(rows: list[Row], held: Mapping[int, Row]) -> None:
     for row in rows:
         if not row.get("override"):
             old = held.get(row["vlanId"], {})
@@ -113,19 +115,41 @@ def _keep_edge_fill(rows: list[Row], held: Mapping[object, Row]) -> None:
             )
 
 
-def _filled(row: Row | None) -> Json:
+def _filled(row: Row | None) -> Row | None:
     if row is None:
         return None
-    return completed_edge(SETTINGS, {"routedInterfaces": [row]}, {}, newest_fill())
+    data = completed_edge(SETTINGS, {"routedInterfaces": [row]}, {}, newest_fill())
+    (filled,) = rows_at(data, "routedInterfaces")
+    return filled
 
 
 def _routed(model: Row) -> dict[str, Row]:
     return {row["name"]: row for row in model.get("routedInterfaces") or []}
 
 
-def _refreshed_routed(
-    held: list[Row], was: dict[str, Row], now: dict[str, Row]
-) -> list[Row]:
+class _ModelChange(NamedTuple):
+    model: Row
+    """The profile's model block after the write."""
+    was: dict[str, Row]
+    now: dict[str, Row]
+    filled_was: dict[str, Row | None]
+    filled_now: dict[str, Row | None]
+
+    @classmethod
+    def of(cls, old_data: Row, new_data: Row, edge: Row) -> "_ModelChange":
+        model = _model(new_data, edge)
+        was, now = _routed(_model(old_data, edge)), _routed(model)
+        return cls(
+            model,
+            was,
+            now,
+            {name: _filled(row) for name, row in was.items()},
+            {name: _filled(row) for name, row in now.items()},
+        )
+
+
+def _refreshed_routed(held: list[Row], change: _ModelChange) -> list[Row]:
+    was, now = change.was, change.now
     rows = {row["name"]: row for row in held}
     out: list[Row] = []
     for name, row in now.items():
@@ -134,8 +158,8 @@ def _refreshed_routed(
             raise NotModelled(
                 f"a profile write keeping interface {name!r} an edge lacks"
             )
-        before = _filled(was.get(name))
-        if kept is not None and before == _filled(row):
+        before = change.filled_was.get(name)
+        if kept is not None and before == change.filled_now[name]:
             out.append(kept)
         elif kept is None or _filled(kept) == before:
             out.append(copy.deepcopy(row))
@@ -150,6 +174,19 @@ def _refreshed_routed(
                 raise NotModelled(f"a profile write dropping interface {name!r}")
             out.append(kept)
     return out
+
+
+def _rewrite_networks(
+    lan: Row,
+    before: list[Row],
+    after: list[Row],
+    model: Row,
+    keep: Callable[[list[Row], Mapping[int, Row]], None],
+) -> None:
+    rows = _networks({"lan": lan})
+    held = {row["vlanId"]: row for row in rows}
+    lan["networks"] = _rewritten(rows, before, after, model)
+    keep(lan["networks"], held)
 
 
 def _vpn(data: Row) -> list[object]:
@@ -188,20 +225,22 @@ def _on_profile_write(store: ModuleStore, new: Row, old: Row | None) -> None:
         return
     before, after = _networks(old["data"]), _networks(new["data"])
     vpn_changed = _vpn(old["data"]) != _vpn(new["data"])
+    changes: dict[object, _ModelChange] = {}
     for edge_config, edge_id in edge_configs.items():
         if store.stacks[edge_id][1] != config_id:
             continue
         edge = store.edges[edge_id]
         data = store.module_row(edge_config, SETTINGS)["data"]
-        was, now = _model(old["data"], edge), _model(new["data"], edge)
+        number = edge.get("modelNumber")
+        if number not in changes:
+            changes[number] = _ModelChange.of(old["data"], new["data"], edge)
+        change = changes[number]
         data["routedInterfaces"] = _refreshed_routed(
-            data.get("routedInterfaces") or [], _routed(was), _routed(now)
+            data.get("routedInterfaces") or [], change
         )
         if before != after:
             lan = data.setdefault("lan", {})
-            held = {row["vlanId"]: row for row in _networks({"lan": lan})}
-            lan["networks"] = _rewritten(_networks({"lan": lan}), before, after, now)
-            _keep_edge_fill(lan["networks"], held)
+            _rewrite_networks(lan, before, after, change.model, _keep_edge_fill)
         if vpn_changed:
             _with_nsd_routes(data)
 
@@ -248,7 +287,7 @@ def _area(rows: list[Row], value: object | None = None) -> None:
                 ospf["area"] = value
 
 
-def _keep_override_flags(rows: list[Row], held: Mapping[object, Row]) -> None:
+def _keep_override_flags(rows: list[Row], held: Mapping[int, Row]) -> None:
     for row in rows:
         old = held.get(row["vlanId"], {})
         for key in MOVE_KEPT_FLAGS:
@@ -266,11 +305,7 @@ def assign(store: ModuleStore, params: dict[str, Any]) -> Row:
     data = store.module_row(edge_config, SETTINGS)["data"]
     lan = data.setdefault("lan", {})
     model = _model(now, store.edges[edge_id])
-    held = {row["vlanId"]: row for row in _networks({"lan": lan})}
-    lan["networks"] = _rewritten(
-        _networks({"lan": lan}), _networks(was), _networks(now), model
-    )
-    _keep_override_flags(lan["networks"], held)
+    _rewrite_networks(lan, _networks(was), _networks(now), model, _keep_override_flags)
     _area(lan["networks"])
     _area(data.get("routedInterfaces") or [], 0)
     store.stacks[edge_id] = (edge_config, profile)
