@@ -9,7 +9,7 @@ from pyvelo.wire.fills import (
     Fill,
     FilledModule,
     WirePath,
-    _all_gaps,
+    _all_gaps,  # pyright: ignore[reportPrivateUsage] (the oracle walks the fill's gaps)
     completed_edge,
     fill_for,
 )

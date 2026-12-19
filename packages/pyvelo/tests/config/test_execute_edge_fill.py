@@ -247,10 +247,11 @@ def test_every_edge_settings_write_carries_the_fill_and_converges() -> None:
             assert asyncio.run(run(fake, docs, root)).ok
             profiles = profile_settings_of_edge_rows(fake)
             for method, params in sent_since(fake, since):
-                if method == UPDATE and params["id"] in profiles:
+                if method == UPDATE and (number := params["id"]) in profiles:
+                    assert isinstance(number, int)
                     data = as_object(as_object(params["_update"]).get("data"))
-                    assert completed_settings(data, profiles[params["id"]]) == data
-                    seen.append(params["id"])
+                    assert completed_settings(data, profiles[number]) == data
+                    seen.append(number)
             assert asyncio.run(converged(fake, docs, root))
 
     check()
