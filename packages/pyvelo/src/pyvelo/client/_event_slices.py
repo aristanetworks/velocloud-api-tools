@@ -19,7 +19,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import Enum, StrEnum
 from itertools import pairwise, takewhile
-from typing import TYPE_CHECKING, Final, Self, TypeGuard, final
+from typing import TYPE_CHECKING, Final, Protocol, Self, TypeGuard, final
 
 from pydantic import MISSING
 
@@ -47,6 +47,7 @@ from pyvelo.client.schemas.event import (
     EventPageFilter,
     EventRule,
     EventTypeRule,
+    EventTypes,
     GetEnterpriseEventPage,
     GetEnterpriseEvents,
     GetEnterpriseEventsItem,
@@ -73,6 +74,16 @@ from pyvelo.core.filters import (
 if TYPE_CHECKING:
     from uuid import UUID
 
+    from _typeshed import DataclassInstance
+
+    class _Scoped(DataclassInstance, Protocol):
+        @property
+        def types(self) -> EventTypes: ...
+
+        @property
+        def edge_ids(self) -> tuple[int, ...] | None: ...
+
+
 _LOG: Final = logging.getLogger(__name__)
 _EDGE_FIELD: Final = "edge_id"
 _LATEST_RECEIPT: Final = 2 * DAY
@@ -81,6 +92,12 @@ _SLICES_IN_FLIGHT: Final = 4
 _OLDEST_FIRST: Final = (SortKey(field="event_time", dir="asc"),)
 
 type _Path = tuple[int, ...]
+
+
+type PageReader = Callable[
+    [GetEnterpriseEventPage], Awaitable[PaginatedResult[GetEnterpriseEventsItem]]
+]
+"""Reads one page of the newest-first enterprise event read."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,17 +110,12 @@ class EventReads:
     """One page of the read, oldest first, with its cursor."""
     count: Callable[[EnterpriseEventCount], Awaitable[int]]
     """The VCO's count of the events a read's request selects."""
-    sweep_page: Callable[
-        [GetEnterpriseEventPage], Awaitable[PaginatedResult[GetEnterpriseEventsItem]]
-    ]
+    sweep_page: PageReader
     """One page of the newest-first read that sweeps send, with its cursor."""
 
 
 def _is_edge_id(value: Scalar) -> TypeGuard[int]:
     return type(value) is int and value > 0
-
-
-type _Types = tuple[EventType | str, ...] | None
 
 
 def _halved[T](
@@ -115,6 +127,40 @@ def _halved[T](
     return values[:middle], values[middle:]
 
 
+def _sent_edge_ids(edge_ids: tuple[int, ...] | None) -> list[int] | MISSING:
+    """The ``edgeId`` a read of *edge_ids* sends; MISSING for the whole enterprise."""
+    return MISSING if edge_ids is None else list(edge_ids)
+
+
+def newest_first_request(
+    enterprise_id: int | MISSING,
+    *,
+    types: EventTypes,
+    edge_ids: tuple[int, ...] | None,
+    received: CreatedRule,
+    interval: ApiInterval,
+) -> GetEnterpriseEventPage:
+    """The first page request of the newest-first read *received* selects."""
+    rules: list[EventRule] = (
+        [received] if types is None else [EventTypeRule.of(types), received]
+    )
+    return GetEnterpriseEventPage(
+        enterprise_id=enterprise_id,
+        interval=interval,
+        edge_id=_sent_edge_ids(edge_ids),
+        filter=EventPageFilter(rules=rules, limit=EVENT_PAGE_LIMIT),
+    )
+
+
+def scope_halves[S: _Scoped](part: S) -> tuple[S, S] | None:
+    """*part* with its types in halves, else its edges; None when neither splits."""
+    if (types := _halved(part.types)) is not None:
+        return replace(part, types=types[0]), replace(part, types=types[1])
+    if (edges := _halved(part.edge_ids)) is not None:
+        return replace(part, edge_ids=edges[0]), replace(part, edge_ids=edges[1])
+    return None
+
+
 @dataclass(frozen=True, slots=True)
 class _EventSlice:
     """A part of a read: ``[start, end)``, and the event types and edges it reads."""
@@ -123,7 +169,7 @@ class _EventSlice:
     """The first second read, UTC."""
     end: datetime
     """The second after the last one read, UTC."""
-    types: _Types = None
+    types: EventTypes = None
     """The event types read; None for every type."""
     edge_ids: tuple[int, ...] | None = None
     """The edges read; None for the whole enterprise."""
@@ -148,11 +194,6 @@ class _EventSlice:
                 f"a slice's edges are positive edge IDs, got {self.edge_ids!r}"
             )
 
-    @property
-    def sent_edge_ids(self) -> list[int] | MISSING:
-        """The ``edgeId`` this slice's reads send; MISSING for the whole enterprise."""
-        return MISSING if self.edge_ids is None else list(self.edge_ids)
-
     def halves(self) -> tuple[Self, Self] | None:
         """Two slices that together read this one, or None when it can't be split.
 
@@ -163,15 +204,7 @@ class _EventSlice:
         if seconds > 1:
             middle = self.start + seconds // 2 * SECOND
             return replace(self, end=middle), replace(self, start=middle)
-        return self.scope_halves()
-
-    def scope_halves(self) -> tuple[Self, Self] | None:
-        """This slice's types in halves, else its edges; None when neither splits."""
-        if (types := _halved(self.types)) is not None:
-            return replace(self, types=types[0]), replace(self, types=types[1])
-        if (edges := _halved(self.edge_ids)) is not None:
-            return replace(self, edge_ids=edges[0]), replace(self, edge_ids=edges[1])
-        return None
+        return scope_halves(self)
 
 
 class Unverified(StrEnum):
@@ -181,10 +214,13 @@ class Unverified(StrEnum):
     TIME_LIMIT = "the events were not read within the time allowed"
     CROWDED_SECOND = "too many events in one second to check"
     LATE_ARRIVALS = "events recorded after their month ended could not be checked"
+    UNCHECKABLE = "the VCO returned events that could not be checked"
+    WRONG_TIMES = "the VCO returned events recorded outside the time asked for"
+    RECHECK_LIMIT = "too many recent events to look at again"
 
 
-class _LateCheck(StrEnum):
-    """Why a sweep's pages could not be trusted; callers see ``LATE_ARRIVALS``."""
+class PageFault(StrEnum):
+    """Why the pages of a newest-first read could not be trusted."""
 
     ORDER = "events came back out of order"
     REPEAT = "an event came back twice"
@@ -214,6 +250,10 @@ class ReadFailed:
         return f"the read failed ({detail})"
 
 
+type GapReason = Unverified | PageFault | ReadFailed
+"""Why a time range's events could not be checked complete."""
+
+
 @dataclass(frozen=True, slots=True)
 class UnresolvedRange:
     """A time range whose events could not be checked complete, and why."""
@@ -222,16 +262,16 @@ class UnresolvedRange:
     """The range's first second, UTC."""
     end: datetime
     """The second after the range's last one, UTC."""
-    reason: Unverified | ReadFailed
+    reason: GapReason
     """Why its events could not be checked; those that were read are kept."""
 
     @property
     def text(self) -> str:
         """The range, in UTC, and why its events may be incomplete."""
         reason = (
-            self.reason.value
-            if isinstance(self.reason, Unverified)
-            else self.reason.text
+            self.reason.text
+            if isinstance(self.reason, ReadFailed)
+            else self.reason.value
         )
         return (
             f"events from {self.start.isoformat()} to {self.end.isoformat()} "
@@ -280,7 +320,7 @@ class _Sweep:
 
     def halves(self) -> tuple[Self, Self] | None:
         """Two sweeps that together read this one, by type then edge, or None."""
-        halves = self.part.scope_halves()
+        halves = scope_halves(self.part)
         if halves is None:
             return None
         return replace(self, part=halves[0]), replace(self, part=halves[1])
@@ -328,14 +368,15 @@ class _Route(Enum):
 def _route(part: _EventSlice, bracket: AgeBracket | None, now: datetime) -> _Route:
     if bracket is None:
         return _Route.UNKNOWN
-    if part.start >= now + _SLICE_TIME + CLOCK_MARGIN - bracket.lower:
+    if part.start >= bracket.oldest_recent(now + _SLICE_TIME):
         return _Route.RECENT
     if bracket.upper is not None and part.end < now - CLOCK_MARGIN - bracket.upper:
         return _Route.ARCHIVED
     return _Route.UNKNOWN
 
 
-def _reason(error: Exception) -> ReadFailed:
+def read_failure(error: Exception) -> ReadFailed:
+    """*error* as a failed read: its type, and the VCO's message when it sent one."""
     match error:
         case VcoOperationError():
             message = error.error
@@ -489,11 +530,11 @@ class _Plans:
     """The read's filter plan for each type set, made once each."""
 
     filters: Filter | None
-    _made: dict[_Types, Split[ApiFilterTree]] = field(
-        default_factory=dict[_Types, Split[ApiFilterTree]], init=False
+    _made: dict[EventTypes, Split[ApiFilterTree]] = field(
+        default_factory=dict[EventTypes, Split[ApiFilterTree]], init=False
     )
 
-    def of(self, types: _Types) -> Split[ApiFilterTree]:
+    def of(self, types: EventTypes) -> Split[ApiFilterTree]:
         """The plan for *filters* ANDed with *types*; refuses a filter it can't send."""
         if (plan := self._made.get(types)) is not None:
             return plan
@@ -531,13 +572,13 @@ class _SliceReader:
         page = GetEnterpriseEvents(
             enterprise_id=self.enterprise_id,
             interval=ApiInterval(start=part.start, end=part.end),
-            edge_id=part.sent_edge_ids,
+            edge_id=_sent_edge_ids(part.edge_ids),
             limit=EVENT_PAGE_LIMIT,
         )
         count = EnterpriseEventCount(
             enterprise_id=self.enterprise_id,
             interval=ApiInterval(start=part.start, end=part.end - SECOND),
-            edge_id=part.sent_edge_ids,
+            edge_id=_sent_edge_ids(part.edge_ids),
         )
         return _Requests(
             page=plan.request(page), count=plan.request(count), keep=plan.client
@@ -557,7 +598,7 @@ class _SliceReader:
         try:
             return await self._read(part, route, requests, now + _SLICE_TIME)
         except READ_ERRORS as error:
-            return _Outcome(unresolved=(_unresolved(part, _reason(error)),))
+            return _Outcome(unresolved=(_unresolved(part, read_failure(error)),))
 
     async def _read(
         self, part: _EventSlice, route: _Route, requests: _Requests, deadline: datetime
@@ -615,29 +656,26 @@ class _SliceReader:
         """*job*'s late arrivals, the halves to sweep instead, or why it failed."""
         now = self.clock()
         part = job.part
-        received = CreatedRule.at("greaterOrEquals", job.month_end - DAY)
-        rules: list[EventRule] = (
-            [received]
-            if part.types is None
-            else [EventTypeRule.of(part.types), received]
-        )
-        request = GetEnterpriseEventPage(
-            enterprise_id=self.enterprise_id,
+        request = newest_first_request(
+            self.enterprise_id,
+            types=part.types,
+            edge_ids=part.edge_ids,
+            received=CreatedRule.at("greaterOrEquals", job.month_end - DAY),
             interval=ApiInterval(
                 start=part.start, end=min(job.month_end + DAY, floor_to(now, SECOND))
             ),
-            edge_id=part.sent_edge_ids,
-            filter=EventPageFilter(rules=rules, limit=EVENT_PAGE_LIMIT),
         )
         try:
-            rows, fault = await self._swept(request, now + _SLICE_TIME)
+            swept = await read_newest_first(
+                self.reads.sweep_page,
+                request,
+                clock=self.clock,
+                deadline=now + _SLICE_TIME,
+            )
         except READ_ERRORS as error:
-            return _Outcome(unresolved=(_unresolved(part, _reason(error)),))
-        match part.edge_ids:
-            case (edge_id,):
-                rows = [row.model_copy(update={"edge_id": edge_id}) for row in rows]
-            case _:
-                pass
+            return _Outcome(unresolved=(_unresolved(part, read_failure(error)),))
+        rows = scoped_rows(swept.rows, part.edge_ids)
+        fault = swept.fault
         if fault is None:
             return _Outcome(rows=_kept(part, rows, self.sweep_keep))
         halves = job.halves()
@@ -654,29 +692,65 @@ class _SliceReader:
             unresolved=(_unresolved(part, Unverified.LATE_ARRIVALS),),
         )
 
-    async def _swept(
-        self, request: GetEnterpriseEventPage, deadline: datetime
-    ) -> tuple[list[GetEnterpriseEventsItem], _LateCheck | None]:
-        rows: list[GetEnterpriseEventsItem] = []
-        ids: set[int | MISSING] = set()
-        page_request = request
-        while True:
-            reply = await self.reads.sweep_page(page_request)
-            recent = _recent_prefix(reply.data)
-            if recent is None:
-                return rows, _LateCheck.ORDER
-            if (fault := _page_fault(reply, recent, rows[-1:], ids)) is not None:
-                return rows, fault
-            if self.clock() > deadline:
-                return rows, _LateCheck.TIME_LIMIT
-            rows.extend(recent)
-            ids.update(row.id_ for row in recent)
-            if len(recent) < len(reply.data) or not reply.metadata.more:
-                return rows, None
-            cursor = reply.metadata.next_page_link
-            if cursor is None:
-                return rows, _LateCheck.PAGES_ENDED
-            page_request = request.model_copy(update={"next_page_link": cursor})
+
+def scoped_rows(
+    rows: Iterable[GetEnterpriseEventsItem], edge_ids: tuple[int, ...] | None
+) -> list[GetEnterpriseEventsItem]:
+    """*rows* of a newest-first read, given the ``edge_id`` when *edge_ids* names one.
+
+    The newest-first read returns no ``edge_id``.
+    """
+    match edge_ids:
+        case (edge_id,):
+            return [row.model_copy(update={"edge_id": edge_id}) for row in rows]
+        case _:
+            return list(rows)
+
+
+@dataclass(frozen=True, slots=True)
+class NewestFirst:
+    """The recent rows of a newest-first read, and whether its pages were trusted."""
+
+    rows: tuple[GetEnterpriseEventsItem, ...]
+    """The recent rows read, newest first, up to the first archived row or fault."""
+    fault: PageFault | None
+    """Why a page could not be trusted; None when every page passed its checks."""
+    archived: bool
+    """Whether a page read held an archived row."""
+
+
+async def read_newest_first(
+    read_page: PageReader,
+    request: GetEnterpriseEventPage,
+    *,
+    clock: Callable[[], datetime],
+    deadline: datetime,
+) -> NewestFirst:
+    """The recent rows *request* selects, page by page, until an archived row.
+
+    Checks each page: order, no repeated ``id``, full pages, read by *deadline*.
+    """
+    rows: list[GetEnterpriseEventsItem] = []
+    ids: set[int | MISSING] = set()
+    page_request = request
+    while True:
+        reply = await read_page(page_request)
+        recent = _recent_prefix(reply.data)
+        if recent is None:
+            return NewestFirst(tuple(rows), PageFault.ORDER, archived=True)
+        archived = len(recent) < len(reply.data)
+        if (fault := _page_fault(reply, recent, rows[-1:], ids)) is not None:
+            return NewestFirst(tuple(rows), fault, archived)
+        if clock() > deadline:
+            return NewestFirst(tuple(rows), PageFault.TIME_LIMIT, archived)
+        rows.extend(recent)
+        ids.update(row.id_ for row in recent)
+        if archived or not reply.metadata.more:
+            return NewestFirst(tuple(rows), None, archived)
+        cursor = reply.metadata.next_page_link
+        if cursor is None:
+            return NewestFirst(tuple(rows), PageFault.PAGES_ENDED, archived)
+        page_request = request.model_copy(update={"next_page_link": cursor})
 
 
 def _recent_prefix(
@@ -694,19 +768,19 @@ def _page_fault(
     recent: Sequence[GetEnterpriseEventsItem],
     previous: Sequence[GetEnterpriseEventsItem],
     ids: set[int | MISSING],
-) -> _LateCheck | None:
+) -> PageFault | None:
     """Why a sweep's page can't be trusted, or None."""
     if reply.metadata.limit != EVENT_PAGE_LIMIT:
-        return _LateCheck.PAGE_SIZE
+        return PageFault.PAGE_SIZE
     size = len(reply.data)
     if size > EVENT_PAGE_LIMIT or (reply.metadata.more and size < EVENT_PAGE_LIMIT):
-        return _LateCheck.PAGE_FILL
+        return PageFault.PAGE_FILL
     times = [row.event_time for row in (*previous, *recent)]
     if any(earlier < later for earlier, later in pairwise(times)):
-        return _LateCheck.ORDER
+        return PageFault.ORDER
     page_ids = [row.id_ for row in recent]
     if len(set(page_ids)) < len(page_ids) or not ids.isdisjoint(page_ids):
-        return _LateCheck.REPEAT
+        return PageFault.REPEAT
     return None
 
 
@@ -755,6 +829,33 @@ def _sweep_keep(plan: Split[ApiFilterTree]) -> Predicate | None:
     return item_test(All(all=parts) if parts else None, EVENT_READ_FILTERS, None)
 
 
+@dataclass(frozen=True, slots=True)
+class ReadScope:
+    """An event read's types and filters, checked, with the filter plans it sends."""
+
+    types: EventTypes
+    """The event types read; None for every type."""
+    plans: _Plans
+    """The filter plan for each type set."""
+    edge_ids: tuple[int, ...] | None
+    """The edges read; None for the whole enterprise."""
+
+    @classmethod
+    def of(
+        cls, types: Iterable[EventType | str] | None, filters: Filter | None
+    ) -> Self:
+        """The scope of *types* and *filters*; refuses no types or a bad filter."""
+        type_set = None if types is None else tuple(types)
+        if type_set == ():
+            raise ValueError(EMPTY_EVENT_TYPES)
+        plans = _Plans(filters)
+        return cls(type_set, plans, _edge_ids(plans.of(type_set)))
+
+    def newest_first_test(self) -> Predicate | None:
+        """The test pyvelo applies to newest-first rows: every filter but the edges."""
+        return _sweep_keep(self.plans.of(None))
+
+
 @dataclass(slots=True)
 class _Tally:
     rows: int = 0
@@ -799,13 +900,10 @@ async def read_sliced_events(  # noqa: PLR0913 (the read's whole scope, all keyw
     asked_end = None if end is None else ceil_to(as_utc(end), SECOND)
     if asked_end is not None and first >= asked_end:
         raise ValueError(f"an event read starts before it ends, got {start} to {end}")
-    type_set = None if types is None else tuple(types)
-    if type_set == ():
-        raise ValueError(EMPTY_EVENT_TYPES)
-    plans = _Plans(filters)
-    plan = plans.of(type_set)
-    edge_ids = _edge_ids(plan)
-    sweep_keep = _sweep_keep(plans.of(None))
+    scope = ReadScope.of(types, filters)
+    plans = scope.plans
+    plan = plans.of(scope.types)
+    sweep_keep = scope.newest_first_test()
     now = as_utc(clock())
     clamped = floor_to(now, SECOND)
     if asked_end is not None:
@@ -820,7 +918,7 @@ async def read_sliced_events(  # noqa: PLR0913 (the read's whole scope, all keyw
             filter_report=plan.report,
             scanned=0,
         )
-    root = _EventSlice(first, clamped, type_set, edge_ids)
+    root = _EventSlice(first, clamped, scope.types, scope.edge_ids)
     tally = _Tally()
     reader = _SliceReader(
         EventReads(

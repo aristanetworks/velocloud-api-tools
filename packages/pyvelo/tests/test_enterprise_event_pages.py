@@ -1,6 +1,6 @@
 import json
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 import httpx2
 import pytest
@@ -109,6 +109,28 @@ def test_created_value_is_utc_to_the_second() -> None:
     assert CreatedRule.at("greaterThan", plus_two).values == ("2026-01-01 00:30:05",)
     with pytest.raises(ValueError, match="aware"):
         CreatedRule.at("greaterThan", datetime(2026, 1, 1))  # noqa: DTZ001 (the naive time is the case)
+
+
+@pytest.mark.parametrize(
+    ("seconds", "op", "value"),
+    [
+        (1, "is", "2026-01-01 00:30:20"),
+        (10, "startsWith", "2026-01-01 00:30:2"),
+        (60, "startsWith", "2026-01-01 00:30"),
+    ],
+)
+def test_a_received_span_is_one_rule(
+    seconds: Literal[1, 10, 60], op: str, value: str
+) -> None:
+    start = datetime(2026, 1, 1, 0, 30, 20 if seconds < 60 else 0, tzinfo=UTC)
+    rule = CreatedRule.within(start, seconds)
+    assert (rule.op, rule.values) == (op, (value,))
+
+
+@pytest.mark.parametrize("seconds", [10, 60])
+def test_a_received_span_off_its_grid_is_refused(seconds: Literal[10, 60]) -> None:
+    with pytest.raises(ValueError, match="on its grid"):
+        _ = CreatedRule.within(datetime(2026, 1, 1, 0, 30, 25, tzinfo=UTC), seconds)
 
 
 async def test_a_page_parses_rows_with_and_without_id(

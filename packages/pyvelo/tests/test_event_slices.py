@@ -8,7 +8,7 @@ from typing import Any, Literal, TypedDict, Unpack
 from uuid import UUID
 
 import pytest
-from event_rows import event_item
+from event_rows import event_item, newest_first_page
 from pydantic import MISSING
 from pyvelo.client._event_age import AgeBracket
 from pyvelo.client._event_slices import (
@@ -310,7 +310,7 @@ class _FakeVco:
         types = _sweep_types(request)
         edges = _sweep_edges(request)
         received = _received_from(request)
-        selected = [
+        return [
             row
             for row in self.rows
             if start <= row.event_time <= end
@@ -319,15 +319,16 @@ class _FakeVco:
             and (types is None or row.event in types)
             and (edges is None or row.edge_id in edges)
         ]
-        selected.sort(key=lambda row: row.event_time, reverse=True)
-        selected.sort(key=lambda row: not self._recent(row.event_time))
-        return [
-            row.model_copy(
-                update={"edge_id": MISSING}
-                | ({} if self._recent(row.event_time) else {"id_": MISSING})
-            )
-            for row in selected
-        ]
+
+    def _swept_page(
+        self, rows: list[GetEnterpriseEventsItem], limit: int, offset: int
+    ) -> PaginatedResult[GetEnterpriseEventsItem]:
+        return newest_first_page(
+            rows,
+            recent=lambda row: self._recent(row.event_time),
+            limit=limit,
+            offset=offset,
+        )
 
     def _fault_of(self, request: GetEnterpriseEventPage, offset: int) -> _Fault | None:
         wide = (
@@ -345,10 +346,10 @@ class _FakeVco:
         rows = self._swept_rows(request)
         limit = request.filter.limit
         offset = int(missing_or(request.next_page_link, "0"))
-        data = rows[offset : offset + limit]
-        more = offset + limit < len(rows)
-        meta = PaginationMetadata(
-            limit=limit, more=more, next_page_link=str(offset + limit) if more else None
+        page = self._swept_page(rows, limit, offset)
+        data, meta = page.data, page.metadata
+        previous = (
+            self._swept_page(rows, limit, offset - limit).data[-1:] if offset else []
         )
         match self._fault_of(request, offset):
             case None:
@@ -358,9 +359,7 @@ class _FakeVco:
             case "error":
                 raise VcoOperationError("event/getEnterpriseEvents", "boom")
             case page_fault:
-                data, meta = _PAGE_FAULTS[page_fault](
-                    data, meta, rows[max(offset - 1, 0) : offset]
-                )
+                data, meta = _PAGE_FAULTS[page_fault](data, meta, previous)
         return PaginatedResult[GetEnterpriseEventsItem](metadata=meta, data=data)
 
 

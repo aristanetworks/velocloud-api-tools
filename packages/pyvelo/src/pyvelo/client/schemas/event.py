@@ -5,7 +5,7 @@ filters and sorts in the common form, declared by each request's ``filterable``.
 """
 
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from datetime import datetime
 from typing import Annotated, Any, ClassVar, Final, Literal, Self
@@ -180,10 +180,18 @@ class EventCount(VcoModel):
     count: int
 
 
-type CreatedOperator = Literal["greaterOrEquals", "greaterThan", "lesserOrEquals"]
+type CreatedOperator = Literal[
+    "greaterOrEquals", "greaterThan", "lesserOrEquals", "is", "startsWith"
+]
+type CreatedSpan = Literal[1, 10, 60]
+"""A span of ``created`` seconds one rule can select: a second, ten, or a minute."""
 
 _CREATED_TIME_FORMAT: Final = "%Y-%m-%d %H:%M:%S"
+_CREATED_PREFIX: Final[Mapping[CreatedSpan, int]] = {10: 18, 60: 16}
 
+
+type EventTypes = tuple[EventType | str, ...] | None
+"""The event types a read or poll selects; None for every type."""
 
 EMPTY_EVENT_TYPES: Final = (
     "an event type set needs at least one type: pass None to read every type"
@@ -214,6 +222,21 @@ class CreatedRule(VcoModel):
     def at(cls, op: CreatedOperator, when: datetime) -> Self:
         """The rule comparing the time the VCO received an event with *when*."""
         return cls(op=op, values=(as_utc(when).strftime(_CREATED_TIME_FORMAT),))
+
+    @classmethod
+    def within(cls, start: datetime, seconds: CreatedSpan) -> Self:
+        """The rule keeping events the VCO received in the *seconds* from *start*.
+
+        *start* is a whole multiple of *seconds*, UTC.
+        """
+        moment = as_utc(start)
+        if moment.microsecond or moment.timestamp() % seconds:
+            raise ValueError(f"a {seconds}-second span starts on its grid, got {start}")
+        text = moment.strftime(_CREATED_TIME_FORMAT)
+        prefix = _CREATED_PREFIX.get(seconds)
+        if prefix is None:
+            return cls(op="is", values=(text,))
+        return cls(op="startsWith", values=(text[:prefix],))
 
 
 type EventRule = Annotated[EventTypeRule | CreatedRule, Field(discriminator="field")]
