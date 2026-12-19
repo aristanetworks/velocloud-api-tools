@@ -512,15 +512,12 @@ async def test_create_service_group_writes_tcp_udp_icmp_then_icmpv6_rows() -> No
         ),
     ],
 )
-async def test_a_service_group_update_sends_its_name_and_every_row(
+async def test_a_service_group_update_sends_every_row_without_its_name(
     op: Operation, data: list[Json]
 ) -> None:
     fake, number = await service_group_call(op)
     assert fake.calls == [
-        (
-            "enterprise/updateObjectGroup",
-            {"id": number, "enterpriseId": 1, "name": WEB.name, "data": data},
-        )
+        (UPDATE_GROUP, {"id": number, "enterpriseId": 1, "data": data})
     ]
 
 
