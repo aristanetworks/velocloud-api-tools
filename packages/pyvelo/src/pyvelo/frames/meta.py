@@ -308,7 +308,8 @@ class AppliedFilter(BaseModel, frozen=True, use_attribute_docstrings=True):
     matched: int | None = None
     """Rows kept, on a paged read."""
     truncated_reason: TruncationReason | None = None
-    """Why a paged read did not return every row; null when it did."""
+    """Why a read did not return, or could not check it returned, every row; null
+    when it did."""
     sort_sent: list[SortKey] = []
     """Sort keys the VCO applied, in order."""
     sort_local: list[SortKey] = []

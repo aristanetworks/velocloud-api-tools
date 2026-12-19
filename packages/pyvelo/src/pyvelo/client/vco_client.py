@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 import httpx2
 from pydantic import SecretStr
 
+from pyvelo.client._event_age import EventAgeCache
 from pyvelo.client.auth import clean_token
 from pyvelo.client.exceptions import VcoRateLimitError
 from pyvelo.client.protocol import ExchangeHook, VcoClientProtocol
@@ -99,6 +100,7 @@ class VcoClient(VcoClientProtocol):
             self._rate_limit = None
 
         self._rate_lock: asyncio.Lock = asyncio.Lock()
+        self._event_age: EventAgeCache = EventAgeCache()
         self._window_start: float = time.monotonic()
         self._window_count: int = 0
 

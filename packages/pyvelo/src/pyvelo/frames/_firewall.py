@@ -50,7 +50,7 @@ from pyvelo.client.schemas.metrics import (
     GetEnterpriseFirewallUrlCategoryMetrics,
     GetEnterpriseFirewallUrlReputationMetrics,
 )
-from pyvelo.core import VcoModel, value_or
+from pyvelo.core import VcoModel, utc_now, value_or
 from pyvelo.core.base import missing_if_none
 from pyvelo.frames._calls import VcoCall
 from pyvelo.frames._helpers import (
@@ -61,7 +61,7 @@ from pyvelo.frames._helpers import (
     without_synthetic_other,
 )
 from pyvelo.frames._inventory import plain
-from pyvelo.frames._time import Grid, series_span, utc_now
+from pyvelo.frames._time import Grid, series_span
 from pyvelo.frames.columns import TS, Col, Output, declared_frame
 from pyvelo.frames.display_names import METRIC_NAMES, SEPARATOR
 from pyvelo.frames.enums import EnterpriseFirewallType, FirewallType

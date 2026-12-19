@@ -16,7 +16,9 @@ if TYPE_CHECKING:
     from pyvelo.client.filters.report import FilterReport
 
 type Fetch = Callable[[PaginatedVcoModel], AsyncGenerator[PaginatedResult[Any]]]
-type TruncationReason = Literal["max_items", "scan_budget", "short_of_count"]
+type TruncationReason = Literal[
+    "max_items", "scan_budget", "short_of_count", "unverified"
+]
 
 FILTERED_SCAN_BUDGET = 20_000
 COLLECT_SCAN_FACTOR = 10

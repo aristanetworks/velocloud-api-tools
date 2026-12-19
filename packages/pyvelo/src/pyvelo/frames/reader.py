@@ -22,6 +22,7 @@ from typing import Any, ClassVar, Final
 from pydantic import MISSING
 
 from pyvelo.client.enums.edge import GetEdgesWith
+from pyvelo.client.enums.event import EventType
 from pyvelo.client.enums.metrics import (
     AggregateEdgeLinkMetric,
     BasicMetricViewBy,
@@ -42,7 +43,6 @@ from pyvelo.client.filters.spec import FilterSpec, IdOf
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import EnterpriseConfigurationProfile
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
-from pyvelo.client.schemas.event import GetEnterpriseEvents
 from pyvelo.client.schemas.firewall_log import GetFirewallLogs
 from pyvelo.client.schemas.link_quality import GetLinkQualityEvents
 from pyvelo.client.schemas.metrics import (
@@ -73,14 +73,14 @@ from pyvelo.client.schemas.monitoring import (
     LinkInsightsInterval,
 )
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
-from pyvelo.core import ApiInterval, value_or
+from pyvelo.core import ApiInterval, utc_now, value_or
 from pyvelo.core.base import ApiFilterTree, missing_if_none
 from pyvelo.core.filters import FieldRef, Filter, Scalar, Sort, iter_conditions
 from pyvelo.core.identity import ProfileIdentity
 from pyvelo.frames._buckets import Bucket, bucket_grid
-from pyvelo.frames._collect import applied_filter, cut_warnings
+from pyvelo.frames._collect import applied_filter, collected_filter, cut_warnings
 from pyvelo.frames._edge import EdgeReadContext, edge_cells
-from pyvelo.frames._events import events_frame
+from pyvelo.frames._events import event_read_filter, event_read_warnings, events_frame
 from pyvelo.frames._firewall import (
     RankedRead,
     edge_count_frame,
@@ -166,7 +166,7 @@ from pyvelo.frames._path import (
     refuse_too_many_path_samples,
 )
 from pyvelo.frames._qoe import QoeContext, qoe_frame
-from pyvelo.frames._time import align_interval, five_minute_grid, utc_now
+from pyvelo.frames._time import align_interval, five_minute_grid
 from pyvelo.frames.declarations import (
     AGGREGATE_LINK_METRICS,
     COLLECT_EDGES,
@@ -1255,35 +1255,41 @@ class FrameReader:
         self,
         interval: ApiInterval,
         *,
+        event_types: list[EventType | str] | None = None,
         filters: Filter | None = None,
-        sort: Sort | None = None,
-        max_items: int = 10_000,
+        max_items: int | None = 10_000,
     ) -> Frame:
-        """The enterprise's events over *interval*, newest first, up to *max_items*.
+        """Every event of the enterprise in *interval* once, oldest first.
 
-        What the VCO cannot filter or sort pyvelo does here, within the read's scan
-        budget. A read cut by *max_items* or the scan budget adds a warning.
+        The frame's interval ends no later than the moment the read starts.
+        *event_types* limits the read to those types; *filters* is ANDed in, and an
+        ``edge_id`` ``==`` or ``in`` condition ANDed in scopes it to those edges.
+        *max_items* keeps the earliest events, None every one; a cut adds a warning
+        naming where it stopped. A part of the interval whose events could not be
+        checked complete adds a warning with its time range and the reason. Gaps as
+        in ``VcoClient.read_enterprise_events``.
         """
         source = _source(
             "collect_events",
             interval=interval,
+            event_types=event_types,
             filters=filters,
-            sort=sort,
             max_items=max_items,
         )
-        request = GetEnterpriseEvents(
-            enterprise_id=self._enterprise_or_missing,
-            interval=interval,
+        result = await self._client.read_enterprise_events(
+            self._enterprise_or_missing,
+            interval,
+            event_types=event_types,
+            filters=filters,
+            max_items=max_items,
         )
-        paged = self._client.get_enterprise_events(request, filters=filters, sort=sort)
-        collected = await paged.collect(max_items)
         return events_frame(
-            collected.items,
+            result.rows,
             enterprise_id=self._enterprise_id,
-            interval=interval,
+            interval=ApiInterval(start=result.start, end=result.end),
             source=source,
-            warnings=cut_warnings(collected, max_items),
-            filters=applied_filter(paged.filter_report, collected),
+            warnings=event_read_warnings(result, max_items),
+            filters=event_read_filter(result),
         )
 
     @declared(COLLECT_FIREWALL_LOGS)
@@ -1315,7 +1321,7 @@ class FrameReader:
         return firewall_log_frame(
             collected.items,
             interval=interval,
-            filters=applied_filter(bare, collected),
+            filters=collected_filter(bare, collected),
             report=report,
             warnings=warnings,
             source=source,
@@ -1372,7 +1378,7 @@ class FrameReader:
             as_of=as_of,
             source=source,
             warnings=cut_warnings(collected, max_items),
-            filters=applied_filter(paged.filter_report, collected),
+            filters=collected_filter(paged.filter_report, collected),
             with_profile=with_profile,
             profiles=profiles,
         )
@@ -1408,7 +1414,7 @@ class FrameReader:
             as_of=as_of,
             source=source,
             warnings=read.warnings,
-            filters=applied_filter(links.filter_report, read.collected),
+            filters=collected_filter(links.filter_report, read.collected),
         )
 
     # -----------------------------------------------------------------------
@@ -1843,7 +1849,7 @@ class FrameReader:
         )
         collected = await paged.collect(max_items)
         ctx = dataclasses.replace(
-            ctx, filters=applied_filter(paged.filter_report, collected)
+            ctx, filters=collected_filter(paged.filter_report, collected)
         )
         return details_frame(
             collected.items, ctx, warnings=cut_warnings(collected, max_items)

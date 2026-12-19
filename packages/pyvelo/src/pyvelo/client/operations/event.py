@@ -5,9 +5,16 @@ The events of an enterprise, a partner or the operator.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Protocol
+from functools import partial
+from typing import TYPE_CHECKING, Final, Protocol
 
 from pyvelo.client._client_protocol import VcoClientBaseProtocol
+from pyvelo.client._event_age import AgeBracket, estimate_age_bracket
+from pyvelo.client._event_slices import (
+    EnterpriseEvents,
+    EventReads,
+    read_sliced_events,
+)
 from pyvelo.client.filters.translate import split
 from pyvelo.client.operations._tagging import (
     EDGE,
@@ -18,6 +25,11 @@ from pyvelo.client.operations._tagging import (
     vco_method_of,
 )
 from pyvelo.client.schemas.event import (
+    EVENT_PAGE_LIMIT,
+    EnterpriseEventCount,
+    EventCount,
+    EventPageFilter,
+    GetEnterpriseEventPage,
     GetEnterpriseEvents,
     GetEnterpriseEventsItem,
     GetOperatorEventsList,
@@ -25,8 +37,15 @@ from pyvelo.client.schemas.event import (
     OperatorEventItem,
     ProxyEventItem,
 )
+from pyvelo.core import ApiInterval, PaginatedResult, missing_or, utc_now
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+    from datetime import datetime
+
+    from pydantic import MISSING
+
+    from pyvelo.client.enums.event import EventType
     from pyvelo.client.paged import Paged
     from pyvelo.core.filters import Filter, Sort
 
@@ -63,6 +82,103 @@ class EventMixin(Protocol):
                 plan.request(request),
                 GetEnterpriseEventsItem,
             )
+        )
+
+    @domain_tag(EVENTS, PM_QOE, EDGE)
+    async def read_enterprise_events(
+        self: _EventClient,
+        enterprise_id: int | MISSING,
+        interval: ApiInterval,
+        *,
+        event_types: Iterable[EventType | str] | None = None,
+        filters: Filter | None = None,
+        max_items: int | None = 10_000,
+    ) -> EnterpriseEvents:
+        """Every event of the enterprise in *interval* once, oldest first by event time.
+
+        *enterprise_id* is MISSING with a token scoped to one enterprise. The end is
+        clamped to the moment the read starts; with no end, the read runs to then.
+        *event_types* limits the read to those types, and *filters* is ANDed in:
+        pyvelo applies what the VCO cannot. An ``edge_id`` ``==`` or ``in`` condition
+        ANDed in, with positive edge IDs, scopes the read to those edges; any other
+        test of ``edge_id`` is refused. With *max_items*, the result is the
+        earliest *max_items* events and ``stopped_at`` is where it stopped; None reads
+        the whole interval. Parts of the interval whose events could not be checked
+        complete are in ``unresolved``, with the reason; the events read there are
+        kept. Two gaps: an event the VCO records after its part of the interval was
+        read is missed, and an event the VCO received in a later calendar month than
+        it happened may have no ``edge_id`` unless the filter names exactly one edge.
+        """
+        return await read_sliced_events(
+            EventReads(
+                page=self._read_enterprise_event_list_page,
+                count=self._count_enterprise_events,
+                sweep_page=self._read_enterprise_event_page,
+            ),
+            enterprise_id,
+            start=interval.start,
+            end=missing_or(interval.end, None),
+            types=event_types,
+            filters=filters,
+            bracket=partial(self._event_age_bracket, enterprise_id),
+            clock=utc_now,
+            max_items=max_items,
+        )
+
+    @vco_method("event/getEnterpriseEvents")
+    async def _read_enterprise_event_page(
+        self: VcoClientBaseProtocol, request: GetEnterpriseEventPage
+    ) -> PaginatedResult[GetEnterpriseEventsItem]:
+        """One page of the enterprise's events, newest first, with its cursor."""
+        return await self.portal(
+            vco_method_of(_EventClient._read_enterprise_event_page),
+            request,
+            PaginatedResult[GetEnterpriseEventsItem],
+        )
+
+    @vco_method("event/getEnterpriseEventsList")
+    async def _read_enterprise_event_list_page(
+        self: VcoClientBaseProtocol, request: GetEnterpriseEvents
+    ) -> PaginatedResult[GetEnterpriseEventsItem]:
+        """One page of the enterprise's events in *request*'s order, with its cursor."""
+        return await self.portal(
+            vco_method_of(_EventClient._read_enterprise_event_list_page),
+            request,
+            PaginatedResult[GetEnterpriseEventsItem],
+        )
+
+    @vco_method("event/getEnterpriseEventsList")
+    async def _count_enterprise_events(
+        self: VcoClientBaseProtocol, request: EnterpriseEventCount
+    ) -> int:
+        """The VCO's count of the events *request* selects."""
+        reply = await self.portal(
+            vco_method_of(_EventClient._count_enterprise_events),
+            request,
+            EventCount,
+        )
+        return reply.count
+
+    async def _event_age_bracket(
+        self: _EventClient, enterprise_id: int | MISSING
+    ) -> AgeBracket | None:
+        """The VCO's event age bracket, or None when unknown; read on first use."""
+
+        async def read_probe(
+            start: datetime, end: datetime
+        ) -> list[GetEnterpriseEventsItem]:
+            page = await self._read_enterprise_event_page(
+                GetEnterpriseEventPage(
+                    enterprise_id=enterprise_id,
+                    interval=ApiInterval(start=start, end=end),
+                    filter=EventPageFilter(rules=[], limit=EVENT_PAGE_LIMIT),
+                )
+            )
+            return page.data
+
+        cache = self._event_age  # pyright: ignore[reportPrivateUsage] (the client's slot for this mixin)
+        return await cache.bracket(
+            partial(estimate_age_bracket, read_probe, clock=utc_now)
         )
 
     @domain_tag(EVENTS)
@@ -122,3 +238,10 @@ class EventMixin(Protocol):
 
 class _EventClient(VcoClientBaseProtocol, EventMixin, Protocol):
     """The transport and the event operations, together."""
+
+
+ENTERPRISE_EVENT_READS: Final = (
+    vco_method_of(_EventClient._read_enterprise_event_list_page),  # pyright: ignore[reportPrivateUsage] (declared in this module)
+    vco_method_of(_EventClient._read_enterprise_event_page),  # pyright: ignore[reportPrivateUsage] (declared in this module)
+)
+"""The VCO methods ``read_enterprise_events`` sends."""

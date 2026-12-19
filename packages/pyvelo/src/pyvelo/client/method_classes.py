@@ -84,6 +84,7 @@ READ_METHODS: Final[frozenset[str]] = frozenset(
         "enterpriseUser/getApiTokens",
         "enterpriseUser/getEnterpriseUser",
         "enterpriseUser/getEnterpriseUsersStatus",
+        "event/getEnterpriseEvents",
         "event/getEnterpriseEventsList",
         "event/getOperatorEventsList",
         "event/getProxyEventsList",

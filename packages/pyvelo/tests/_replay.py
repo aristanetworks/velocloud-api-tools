@@ -22,6 +22,10 @@ def recording(name: str, folder: str = "link_insights") -> dict[str, Any]:
     return cast("dict[str, Any]", recording_document(name, folder)["result"])
 
 
+def recorded_rows(folder: str, *names: str) -> list[dict[str, Any]]:
+    return [row for name in names for row in recording(name, folder)["data"]]
+
+
 def missing_paths(raw: Any, dumped: Any, path: str = "") -> list[str]:
     if isinstance(raw, dict):
         if not isinstance(dumped, dict):

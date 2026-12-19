@@ -29,6 +29,8 @@ This package is split into these submodules:
 - filters: the common filter and sort form, its builders and parsers
 - mending: the patches that mend an error, as data, and the one that makes a hub a
   backhaul hub
+- times: whole seconds, hours and days, a time moved to a grid, the current UTC time
+  and the refusal of a time with no time zone
 - versions: VcoVersion, the version a VCO reports; FeatureRelease; and Availability,
   the feature releases an API method is in
 
@@ -243,6 +245,7 @@ from .references import (
     union,
 )
 from .secrets import HIDDEN, hide_secrets, restore_secrets
+from .times import DAY, HOUR, SECOND, as_utc, ceil_to, floor_to, utc_now
 from .versions import (
     EVERY_VERSION,
     OLDEST_SUPPORTED,
@@ -261,10 +264,13 @@ from .walk import (
 )
 
 __all__ = [
+    "DAY",
     "EPOCH",
     "EVERY_VERSION",
     "HIDDEN",
+    "HOUR",
     "OLDEST_SUPPORTED",
+    "SECOND",
     "Additive",
     "AddressGroupId",
     "AddressGroupIdentity",
@@ -417,11 +423,13 @@ __all__ = [
     "VcoVersionError",
     "add",
     "address_path",
+    "as_utc",
     "at",
     "backhaul_hub_mending",
     "bind_layers",
     "can_hold",
     "can_hold_field",
+    "ceil_to",
     "changed_kind",
     "check_references",
     "check_time_is_never",
@@ -432,6 +440,7 @@ __all__ = [
     "field_kind",
     "field_models",
     "fill_new_item_ids",
+    "floor_to",
     "get_fixed_list",
     "get_hub_role",
     "get_key_spec",
@@ -481,6 +490,7 @@ __all__ = [
     "shown_value",
     "union",
     "unwrap",
+    "utc_now",
     "value_or",
     "vco_keys",
     "walk_fields",

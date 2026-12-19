@@ -33,9 +33,10 @@ from pyvelo.client.enums.monitoring import DegradationViewBy
 from pyvelo.client.filters.spec import FilterSpec
 from pyvelo.client.filters.translate import in_reaches_vco
 from pyvelo.client.operations import vco_method_of
+from pyvelo.client.operations.event import ENTERPRISE_EVENT_READS
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.enterprise import EDGE_LINK_FILTERS, GetEnterpriseEdges
-from pyvelo.client.schemas.event import GetEnterpriseEvents
+from pyvelo.client.schemas.event import EVENT_READ_FILTERS
 from pyvelo.client.schemas.firewall_log_filter_spec import firewall_log_spec
 from pyvelo.client.schemas.metrics import (
     GetEnterpriseFlowMetrics,
@@ -695,8 +696,8 @@ NNI_SERIES: Final = ReadDecl(
 COLLECT_EVENTS: Final = ReadDecl(
     kind="events",
     output=EVENTS,
-    filters=GetEnterpriseEvents.filterable,
-    calls=Calls(_methods_of(VcoClientProtocol.get_enterprise_events), "per_page"),
+    filters=EVENT_READ_FILTERS,
+    calls=Calls(ENTERPRISE_EVENT_READS, "per_page"),
 )
 
 COLLECT_FIREWALL_LOGS: Final = ReadDecl(

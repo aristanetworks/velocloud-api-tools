@@ -116,6 +116,7 @@ REPLIES: Mapping[str, object] = {
     vco_method_of(VcoClientProtocol.get_enterprise_edges): PAGE,
     vco_method_of(VcoClientProtocol.get_enterprise_edge_list): PAGE,
     vco_method_of(VcoClientProtocol.get_enterprise_events): PAGE,
+    "event/getEnterpriseEvents": {**PAGE, "metadata": {"more": False, "limit": 2048}},
     vco_method_of(VcoClientProtocol.get_link_degradation_details): PAGE,
     vco_method_of(VcoClientProtocol.get_applications): {
         "all": CATALOG,

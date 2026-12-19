@@ -7,6 +7,7 @@ from pydantic import BaseModel
 from pyvelo.client import schemas
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdgeList, GetEnterpriseEdges
 from pyvelo.client.schemas.event import (
+    EnterpriseEventCount,
     GetEnterpriseEvents,
     GetOperatorEventsList,
     GetProxyEventsList,
@@ -59,6 +60,15 @@ _UPDATE_FIELDS = (
     "bastion_state",
     "file_name",
 )
+_ENTERPRISE_EVENT_FIELDS = (
+    "event",
+    "severity",
+    "username",
+    "detail",
+    "segment_name",
+    "message",
+    "edge_name",
+)
 _SEARCHED_FIELDS: dict[type[BaseModel], tuple[str, ...]] = {
     GetEnterpriseEdges: (
         "name",
@@ -86,15 +96,8 @@ _SEARCHED_FIELDS: dict[type[BaseModel], tuple[str, ...]] = {
         "operator_profile",
         "analytics_mode",
     ),
-    GetEnterpriseEvents: (
-        "event",
-        "severity",
-        "username",
-        "detail",
-        "segment_name",
-        "message",
-        "edge_name",
-    ),
+    GetEnterpriseEvents: _ENTERPRISE_EVENT_FIELDS,
+    EnterpriseEventCount: _ENTERPRISE_EVENT_FIELDS,
     GetOperatorEventsList: ("event", "gateway_name", "username", "severity", "message"),
     GetProxyEventsList: (
         "event",
