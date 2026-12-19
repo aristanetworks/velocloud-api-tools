@@ -3,6 +3,8 @@
 Take-over row: the profile's row for the port with the take-over keys it lacks
     added, `override: true`, and the override's role, addressing, segment and
     edge values; the same rule on every device family.
+    A port the edge has addressed keeps the DHCP server keys of its first
+    address.
 Inherited row: the profile's row for the port, `override: false`, with the
     edge's own address.
 """
@@ -25,7 +27,7 @@ from pyvelo.config.bindings.interface_rows import (
     TYPICAL_ADDRESSING,
     TYPICAL_BY_ROLE,
 )
-from pyvelo.config.bindings.put_helpers import fill_absent
+from pyvelo.config.bindings.put_helpers import fill_absent, stamped
 from pyvelo.config.flatten import FieldPath, render_path, render_value
 from pyvelo.config.model.common import lan_ports
 from pyvelo.config.model.edge_overrides import EdgeInterface, RoutedOverride
@@ -115,6 +117,18 @@ def _keep_ignored(row: dict[str, Json], stored: Mapping[str, Json]) -> None:
         row[key] = copy_json(stored[key])
 
 
+def _options_listed(row: dict[str, Json]) -> None:
+    # The UI's take-over stores the first address's null DHCP options as [].
+    if is_dict(server := row.get("dhcpServer")) and server.get("options") is None:
+        server["options"] = []
+
+
+def with_first_address(row: dict[str, Json]) -> None:
+    """Add to take-over *row*, in place, the keys an edge's first address writes."""
+    fill_absent(row, stamped("edge_routed_first_address"))
+    _options_listed(row)
+
+
 def override_row(
     made: Mapping[str, Json],
     port: RoutedOverride,
@@ -131,6 +145,8 @@ def override_row(
     *parent, dropped = TAKE_OVER_DROPS
     if is_dict(under := dig(row, *parent)):
         under.pop(dropped, None)
+    if "dhcpServer" in stored:
+        with_first_address(row)
     overlay = OVERLAYS[port.role]
     row |= {
         **TYPICAL_BY_ROLE[port.role],
@@ -252,7 +268,9 @@ def read_override(
     if isinstance(port, Unrepresentable):
         return port
     expected = override_row(made, port, stated.segment_id, sfp=sfp, stored=row)
-    if difference := _first_difference(dict(row), expected):
+    as_stored = copy_json(dict(row))
+    _options_listed(as_stored)
+    if difference := _first_difference(as_stored, expected):
         path, found, wanted = difference
         return Unrepresentable(
             f"{label}: {render_path(path)} is {render_value(found)}, not"

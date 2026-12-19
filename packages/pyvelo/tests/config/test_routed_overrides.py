@@ -1,7 +1,7 @@
 import copy
 import dataclasses
 import json
-from ipaddress import IPv4Interface
+from ipaddress import IPv4Address, IPv4Interface
 from typing import Any, Final
 
 import pytest
@@ -33,6 +33,9 @@ UI_TAKEOVERS: Final = [
     json.loads(line)
     for line in (LAB / "overrides" / "ui_takeover.jsonl").read_text().splitlines()
 ]
+UI_ADDRESSED: Final = json.loads(
+    (LAB / "overrides" / "ui_takeover_addressed.jsonl").read_text()
+)
 UI_WAN_DHCP: Final = RoutedOverride(mode="routed", role="wan", addressing="dhcp")
 LAN_STATIC: Final = RoutedOverride(
     mode="routed",
@@ -105,6 +108,36 @@ def test_a_ui_take_over_reads_and_is_rebuilt_as_the_ui_wrote_it(case: Any) -> No
     assert isinstance(found, RoutedOverride)
     built = override_row(case["profile"], found, -1, sfp=sfp, stored=case["ui"])
     assert built == case["ui"]
+
+
+def test_an_addressed_ui_take_over_reads_and_is_rebuilt() -> None:
+    profile, ui = UI_ADDRESSED["profile"], UI_ADDRESSED["ui"]
+    found = read_override("port", ui, profile, {0: "Global Segment"}, sfp=False)
+    assert found == RoutedOverride(
+        mode="routed",
+        role="lan",
+        addressing="static",
+        segment="Global Segment",
+        address=IPv4Interface("192.0.2.6/30"),
+        gateway=IPv4Address("192.0.2.5"),
+    )
+    assert isinstance(found, RoutedOverride)
+    assert override_row(profile, found, 0, sfp=False, stored=ui) == ui
+
+
+def test_an_addressed_take_over_with_null_dhcp_options_reads() -> None:
+    profile, ui = UI_ADDRESSED["profile"], copy.deepcopy(UI_ADDRESSED["ui"])
+    ui["dhcpServer"]["options"] = None
+    found = read_override("port", ui, profile, {0: "Global Segment"}, sfp=False)
+    assert isinstance(found, RoutedOverride)
+
+
+def test_a_static_override_is_written_with_the_dhcp_server_keys_the_ui_stores() -> None:
+    wire, edge = hub()
+    row = routed(written(wire, taking_over(edge, GE3=LAN_STATIC)), "GE3")
+    ui = UI_ADDRESSED["ui"]
+    assert row["dhcpServer"] == ui["dhcpServer"]
+    assert row["v6Detail"]["dhcpServer"] == ui["v6Detail"]["dhcpServer"]
 
 
 P1_CASES: Final = {

@@ -266,7 +266,9 @@ def test_an_inherited_row_keeps_no_addressing_type_of_its_own() -> None:
 
 def test_a_row_taken_over_unlike_the_ui_holds_only_its_port() -> None:
     def override_ge4(data: Any) -> None:
-        row(data["routedInterfaces"], "name", "GE4")["override"] = True
+        ge4 = row(data["routedInterfaces"], "name", "GE4")
+        ge4["override"] = True
+        ge4["dhcpServer"]["enabled"] = True
 
     observed = read_edge(*changed("05-hub-edge-ge4-bgp", "ut1-hub-1", override_ge4))
     assert set(observed.held) == {
@@ -274,7 +276,7 @@ def test_a_row_taken_over_unlike_the_ui_holds_only_its_port() -> None:
         ("overrides", "interfaces", "GE4"),
     }
     assert observed.held["overrides", "interfaces", "GE4"].startswith(
-        "port GE4: dhcpServer is "
+        "port GE4: dhcpServer.enabled is true"
     )
 
 
