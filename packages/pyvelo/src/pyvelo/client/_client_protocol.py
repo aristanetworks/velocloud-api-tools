@@ -39,6 +39,9 @@ class VcoClientBaseProtocol(Protocol):
     @property
     def read_only(self) -> bool: ...
 
+    @property
+    def vco_fingerprint(self) -> str: ...
+
     def _http_client(self) -> httpx2.AsyncClient: ...
 
     async def portal[T: BaseModel](

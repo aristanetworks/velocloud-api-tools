@@ -58,6 +58,7 @@ from pyvelo.client.operations.system import SystemMixin
 from pyvelo.client.operations.websocket import RemoteDiagnosticsMixin
 from pyvelo.client.paged import Paged
 from pyvelo.client.schemas.search import SearchReply
+from pyvelo.client.stream_cursor import vco_fingerprint
 from pyvelo.core import (
     JsonRpcRequest,
     JsonRpcResponse,
@@ -192,6 +193,11 @@ class VcoClientProtocol(
     def read_only(self) -> bool:
         """True when the client refuses every method that can change VCO state."""
         return self._read_only
+
+    @property
+    def vco_fingerprint(self) -> str:
+        """A fingerprint of this client's VCO, as stream cursors hold it."""
+        return vco_fingerprint(self._vco_fqdn)
 
     def _refuse_writes(self, method: str) -> None:
         if self._read_only and not is_read(method):
