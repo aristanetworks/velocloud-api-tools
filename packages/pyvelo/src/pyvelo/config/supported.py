@@ -158,22 +158,18 @@ def _edge_changes(
             )
     if desired.profile == observed.profile:
         return
-    if taken := _taken_over(desired):
-        yield Problem(
-            None,
-            "profile",
-            f"moving to profile {desired.profile} while overriding"
-            f" {', '.join(sorted(taken))} is not supported yet;"
-            " move the edge in a run that states no overrides",
-        )
-    if desired.local_vlans:
-        yield Problem(
-            None,
-            "profile",
-            f"moving to profile {desired.profile} with local VLANs"
-            f" {', '.join(desired.local_vlans)} is not supported yet;"
-            " move the edge in a run that states none",
-        )
+    stated_units = (
+        ("while overriding", sorted(_taken_over(desired)), "no overrides"),
+        ("with local VLANs", list(desired.local_vlans), "none"),
+    )
+    for held_as, names, remedy in stated_units:
+        if names:
+            yield Problem(
+                None,
+                "profile",
+                f"moving to profile {desired.profile} {held_as} {', '.join(names)}"
+                f" is not supported yet; move the edge in a run that states {remedy}",
+            )
     overridden = _taken_over(observed) | observed.local_vlans.keys()
     stated = _taken_over(desired) | desired.local_vlans.keys()
     if unread := [render_path(p) for p in _UNIT_FIELDS if p in held]:

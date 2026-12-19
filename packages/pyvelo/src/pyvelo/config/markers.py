@@ -3,7 +3,7 @@
 import functools
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from typing import cast, get_origin
+from typing import NamedTuple, cast, get_origin
 
 from pydantic import BaseModel
 
@@ -176,19 +176,32 @@ def keys_of_site(kind: Kind, path: FieldPath) -> KeysOfSite:
     return sites[kind, path]
 
 
+class _MarkedField(NamedTuple):
+    owner: type[BaseModel]
+    path: FieldPath
+    core: object
+    marks: tuple[object, ...]
+
+
+def _marked_fields(model: type[BaseModel], path: FieldPath) -> Iterator[_MarkedField]:
+    for name, info in model.model_fields.items():
+        core, marks = marked(info.annotation, info.metadata)
+        yield _MarkedField(model, (*path, name), core, marks)
+        if is_model(core):
+            yield from _marked_fields(core, (*path, name))
+
+
 def _keys_of(
     kind: Kind, model: type[BaseModel], path: FieldPath
 ) -> Iterator[KeysOfSite]:
-    for name, info in model.model_fields.items():
-        core, marks = marked(info.annotation, info.metadata)
-        for marker in marks:
+    for field in _marked_fields(model, path):
+        for marker in field.marks:
             if isinstance(marker, KeysOf):
                 target = _via_kind(RESOURCES[kind], marker)
-                yield KeysOfSite(kind, (*path, name), marker, target)
-        if is_model(core):
-            yield from _keys_of(kind, core, (*path, name))
-        elif _items_hold_keys_of(core):
-            raise TypeError(f"{model.__name__}.{name} holds a KeysOf in its items")
+                yield KeysOfSite(kind, field.path, marker, target)
+        if _items_hold_keys_of(field.core):
+            name = f"{field.owner.__name__}.{field.path[-1]}"
+            raise TypeError(f"{name} holds a KeysOf in its items")
 
 
 def _items_hold_keys_of(core: object) -> bool:
@@ -203,10 +216,8 @@ def _items_hold_keys_of(core: object) -> bool:
 
 
 def _holds_keys_of(model: type[BaseModel]) -> bool:
-    for info in model.model_fields.values():
-        core, marks = marked(info.annotation, info.metadata)
-        if any(isinstance(mark, KeysOf) for mark in marks):
-            return True
-        if (is_model(core) and _holds_keys_of(core)) or _items_hold_keys_of(core):
-            return True
-    return False
+    return any(
+        any(isinstance(mark, KeysOf) for mark in field.marks)
+        or _items_hold_keys_of(field.core)
+        for field in _marked_fields(model, ())
+    )
