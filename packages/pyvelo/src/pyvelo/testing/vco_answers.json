@@ -132,6 +132,21 @@
         }
       },
       "source": "codes recorded 2026-12-19; paths and messages not recorded; the rest assumed as the DS00000010 answer"
+    },
+    {
+      "method": "configuration/updateConfigurationModule",
+      "condition": "VLAN ID [<id>] cannot be removed, in use by edge [<edge> (<port>)]",
+      "answer": {
+        "code": -32003,
+        "message": "validationError",
+        "data": {
+          "valid": false,
+          "error": [
+            {"path": "ospf.<id>", "message": "", "code": "VLAN0000001"}
+          ]
+        }
+      },
+      "source": "code, path and message recorded 2026-12-17 on a profile VLAN delete; the JSON-RPC message assumed as the DS00000010 answer"
     }
   ],
   "reads": [

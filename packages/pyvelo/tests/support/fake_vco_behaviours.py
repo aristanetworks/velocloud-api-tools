@@ -25,6 +25,9 @@ VNF_REF: Final = "deviceSettings:vnfs:edge"
 INSERT: Final = "configuration/insertConfigurationModule"
 MISSING_ADDRESS: Final = "Missing cidr IP address VLAN id [<id>]"
 STATIC_UNADDRESSED: Final = "edge routed port inherited as STATIC without an address"
+VLAN_IN_USE: Final = (
+    "VLAN ID [<id>] cannot be removed, in use by edge [<edge> (<port>)]"
+)
 EDGE_KEPT: Final = (
     "cidrIp",
     "cidrPrefix",
@@ -100,9 +103,13 @@ def _rewritten(
     new = {row["vlanId"]: row for row in after}
     out: list[Row] = []
     for row in edge:
-        if row["vlanId"] in new:
-            keep = row.get("override")
-            out.append(row if keep else _edge_row(new[row["vlanId"]], model, row))
+        vlan = row["vlanId"]
+        if row.get("override"):
+            if vlan in new:
+                row["name"] = new[vlan]["name"]
+            out.append(row)
+        elif vlan in new:
+            out.append(_edge_row(new[vlan], model, row))
     if old != set(new):
         held = {row["vlanId"] for row in out}
         missing = [v for v in new if v not in held]
@@ -242,12 +249,46 @@ def _static_unaddressed(data: Row) -> list[object]:
     ]
 
 
+def _in_use(
+    store: ModuleStore, edge_id: int, data: Row, removed: set[int]
+) -> RpcError | None:
+    if not removed:
+        return None
+    taken = {row["vlanId"] for row in _networks(data) if row.get("override")}
+    used = [
+        (vlan, port["name"])
+        for port in (data.get("lan") or {}).get("interfaces") or []
+        for vlan in port.get("vlanIds") or []
+        if vlan in removed and vlan not in taken
+    ]
+    if not used:
+        return None
+    if len(used) > 1:
+        raise NotModelled(f"a profile VLAN delete that edge ports {used} use")
+    (vlan, port), name = used[0], store.edges[edge_id]["name"]
+    found = _recorded(VLAN_IN_USE)
+    for entry in found["data"]["error"]:
+        entry["path"] = f"ospf.{vlan}"
+        entry["message"] = (
+            VLAN_IN_USE.replace("<id>", str(vlan))
+            .replace("<edge>", name)
+            .replace("<port>", port)
+        )
+    return RpcError(found["code"], found["message"], found["data"])
+
+
 def _on_profile_write(store: ModuleStore, new: Row, old: Row | None) -> None:
     config_id = new.get("configurationId")
     edge_configs = _edge_configurations(store)
     if old is None or new.get("name") != SETTINGS or config_id in edge_configs:
         return
     before, after = _networks(old["data"]), _networks(new["data"])
+    removed = {r["vlanId"] for r in before} - {r["vlanId"] for r in after}
+    for edge_config, edge_id in edge_configs.items():
+        if store.stacks[edge_id][1] == config_id:
+            data = store.module_row(edge_config, SETTINGS)["data"]
+            if (refusal := _in_use(store, edge_id, data, removed)) is not None:
+                raise refusal
     vpn_changed = _vpn(old["data"]) != _vpn(new["data"])
     changes: dict[str | None, _ModelChange] = {}
     for edge_config, edge_id in edge_configs.items():
