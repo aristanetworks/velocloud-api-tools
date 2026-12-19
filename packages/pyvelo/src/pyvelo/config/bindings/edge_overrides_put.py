@@ -1,8 +1,7 @@
 """Writes of the ports an edge takes over from its profile, each row whole."""
 
 from pyvelo.config.bindings.desired import Desired, PutError
-from pyvelo.config.bindings.edge_interfaces_put import routed_by_name
-from pyvelo.config.bindings.helpers import as_object
+from pyvelo.config.bindings.edge_interfaces_put import append_routed, routed_by_name
 from pyvelo.config.bindings.override_rows import (
     is_sfp,
     override_row,
@@ -18,7 +17,7 @@ from pyvelo.config.bindings.switched_rows import (
 from pyvelo.config.model.edge_overrides import EdgeOverrides, PortOverride
 from pyvelo.config.model.profile import Routed
 from pyvelo.config.snapshot import EdgeWire
-from pyvelo.core.json import Absent, Json, is_list
+from pyvelo.core.json import Absent, Json
 
 
 def ports_taken_over(value: EdgeOverrides | None) -> dict[str, PortOverride]:
@@ -58,9 +57,6 @@ def put_override_port(
             stored.clear()
             stored.update(row)
             return
-        rows = as_object(module.get("data")).get("routedInterfaces")
-        if not is_list(rows):
-            raise PutError("the edge's device settings hold no routed rows")
-        rows.append(row)
+        append_routed(module, row)
 
     return with_module(wire, "deviceSettings", change)

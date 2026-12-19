@@ -13,7 +13,14 @@ from pyvelo.config.model import ResourceKey
 from pyvelo.config.model.profile import Trunk
 from pyvelo.config.selection import Named, SelectionRefused
 from schedule_documents import DOCS
-from schedule_helpers import SPOKE, SPOKE_2, copy_hub_and_spokes, edit, load
+from schedule_helpers import (
+    HUB_1,
+    SPOKE,
+    SPOKE_2,
+    copy_hub_and_spokes,
+    edit,
+    load,
+)
 from vlan_override_helpers import SPOKE_2_FILE, spoke_2_networks
 
 GE2: Final = ("interfaces", "GE2")
@@ -250,3 +257,26 @@ async def test_rolling_back_a_routed_take_over_made_switched_drops_the_switched_
     assert named(data["lan"]["interfaces"], "GE3") == []
     assert named(data["routedInterfaces"], "GE3") == applied
     assert await converged(fake, docs, state)
+
+
+async def test_rolling_back_a_routed_port_made_switched_rebuilds_its_inherited_row(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    applied = named(edge_settings(fake, state, HUB_1)["routedInterfaces"], "GE4")
+    ui_made_switched(fake, state, "GE4", HUB_1)
+    assert (await rolled(fake, DOCS, state, Named(HUB_1, ("interfaces", "GE4")))).ok
+    data = edge_settings(fake, state, HUB_1)
+    assert named(data["lan"].get("interfaces"), "GE4") == []
+    assert named(data["routedInterfaces"], "GE4") == applied
+    assert await converged(fake, DOCS, state)
+
+
+async def test_rolling_back_a_switched_port_made_routed_drops_the_routed_row(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    ui_made_routed(fake, state, "GE2")
+    assert (await rolled(fake, DOCS, state, Named(SPOKE_2, GE2))).ok
+    assert named(edge_settings(fake, state)["routedInterfaces"], "GE2") == []
+    assert await converged(fake, DOCS, state)
