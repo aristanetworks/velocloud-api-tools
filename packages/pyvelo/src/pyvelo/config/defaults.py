@@ -1,4 +1,4 @@
-"""Values the files leave out: a new edge's licence comes from target.yaml."""
+"""Values the files leave out: an edge's licence, a firewall rule's comments."""
 
 from collections.abc import Mapping
 from dataclasses import replace
@@ -6,6 +6,7 @@ from dataclasses import replace
 from pyvelo.config.flatten import Flat
 from pyvelo.config.load import Documents
 from pyvelo.config.model import Edge, ResourceKey
+from pyvelo.config.rule_comments import with_comments_kept
 
 
 def _edge(desired: Documents, observed: Mapping[ResourceKey, Flat], name: str) -> Edge:
@@ -22,6 +23,13 @@ def _edge(desired: Documents, observed: Mapping[ResourceKey, Flat], name: str) -
 def with_defaults(
     desired: Documents, observed: Mapping[ResourceKey, Flat]
 ) -> Documents:
-    """*desired* with each edge's missing licence: the VCO's, else the target's."""
+    """*desired* with each edge's missing licence and each rule's missing comments.
+
+    A licence is the VCO's, else the target's; comments are the VCO's.
+    """
     edges = {name: _edge(desired, observed, name) for name in desired.edges}
-    return replace(desired, edges=edges)
+    profiles = {
+        name: with_comments_kept(profile, observed.get(ResourceKey("Profile", name)))
+        for name, profile in desired.profiles.items()
+    }
+    return replace(desired, edges=edges, profiles=profiles)

@@ -14,6 +14,7 @@ from typing import NamedTuple
 
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.config.bindings.base import Source
+from pyvelo.config.bindings.desired import CommentStamp
 from pyvelo.config.compare import ResourceComparison
 from pyvelo.config.completion import Decision
 from pyvelo.config.compliance import Filling, filling_of
@@ -68,6 +69,8 @@ class Context:
         default_factory=dict[ResourceKey, PendingRename]
     )
     """The renames still to verify, by the new key."""
+    comment_stamp: CommentStamp | None = None
+    """The date and author of the comments the run adds; None when it adds none."""
 
     def filling(self, key: ResourceKey, source: Source) -> Filling | None:
         """The module and fill a write of *key*'s *source* carries; None for none."""

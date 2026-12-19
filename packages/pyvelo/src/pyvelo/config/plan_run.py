@@ -22,9 +22,20 @@ from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.config.observe import ObserveError, read_catalogue, read_release
 from pyvelo.config.pending import Claims, claims
 from pyvelo.config.plan import Plan
-from pyvelo.config.read import Seen, building_of, observed_flat, read_snapshot
+from pyvelo.config.read import (
+    Seen,
+    building_of,
+    observed_flat,
+    observed_flats,
+    read_snapshot,
+)
 from pyvelo.config.referrers import foreign_references
 from pyvelo.config.renames import Renames
+from pyvelo.config.rule_comments import (
+    CommentsRefused,
+    check_comments,
+    reappended,
+)
 from pyvelo.config.run_context import Prepared, context_of, narrowed, reader
 from pyvelo.config.run_renames import RenameError, rekeyed_run, resolved
 from pyvelo.config.run_report import RunReport
@@ -181,11 +192,16 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
         store.write_building(key, reading)
     guarded = found.guarded
     desired, seen = narrowed(documents, seen, guarded, state.ids)
-    previous = _rolled_back(state.previous, seen, rolled_back.fields)
+    previous = reappended(
+        _rolled_back(state.previous, seen, rolled_back.fields),
+        desired,
+        observed_flats(seen),
+    )
     planned = plan_from(desired, previous, seen, state.engine_created, found.compared)
     stated = {key for key, _ in documents.resources()}
     managed = stated | {*state.ids, *renames.moved}
     try:
+        check_comments(planned.resources)
         scheduled = _unblocked(
             schedule(planned, desired, seen, foreign_references(snapshot, managed)),
             found.keys(Life.GUARDED, Life.WAITING),
@@ -203,7 +219,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
             observations=seen,
             complete=complete,
         )
-    except (ScheduleRefused, CompletionError) as error:
+    except (ScheduleRefused, CompletionError, CommentsRefused) as error:
         return RunReport(
             planned, None, str(error), made, None, guarded, files=documents.files
         )

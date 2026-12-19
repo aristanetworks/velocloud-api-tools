@@ -2,9 +2,14 @@
 
 from collections.abc import Mapping
 
-from pyvelo.config.bindings.desired import Desired
-from pyvelo.config.bindings.firewall_get import FIREWALL_IPV6, read_rule
-from pyvelo.config.bindings.helpers import as_object, rows_at
+from pyvelo.config.bindings.desired import Desired, PutError
+from pyvelo.config.bindings.firewall_get import (
+    COMMENTS_KEY,
+    FIREWALL_IPV6,
+    comment_messages,
+    read_rule,
+)
+from pyvelo.config.bindings.helpers import as_list, as_object, rows_at
 from pyvelo.config.bindings.put_helpers import (
     put_keyed,
     segment_entry,
@@ -18,10 +23,28 @@ from pyvelo.config.bindings.rules_put import (
     write_traffic,
 )
 from pyvelo.config.model.common import ANY_NUMBER
-from pyvelo.config.model.profile import FirewallRule
+from pyvelo.config.model.profile import COMMENTS_ONLY_ADDED, FirewallRule
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.core.json import Json
 from pyvelo.wire.fills import completed, newest_fill
+
+
+def _comments(
+    label: str, row: dict[str, Json], rule: FirewallRule, ctx: Desired
+) -> None:
+    """Appends the rule's comments the row lacks; stored entries stay as read."""
+    if rule.comments is None:
+        return
+    entries = as_list(row.get(COMMENTS_KEY))
+    held = comment_messages(entries)
+    if held is None or rule.comments[: len(held)] != held:
+        raise PutError(f"{label}: {COMMENTS_ONLY_ADDED}")
+    added = rule.comments[len(held) :]
+    if not added:
+        return
+    if ctx.comment_stamp is None:
+        raise PutError(f"{label}: the run has no author for the comments it adds")
+    row[COMMENTS_KEY] = [*entries, *map(ctx.comment_stamp.entry, added)]
 
 
 def _patch(row: dict[str, Json], rule: FirewallRule, ctx: Desired) -> None:
@@ -30,6 +53,7 @@ def _patch(row: dict[str, Json], rule: FirewallRule, ctx: Desired) -> None:
     match = as_object(row.get("match"))
     wanted = rule.match
     label = f"firewall rule {rule.name!r}"
+    _comments(label, row, rule, ctx)
     write_traffic(label, match, wanted, ctx, null_unset_group=True)
     application = wanted.application
     match |= {

@@ -1,7 +1,8 @@
-"""What a put needs beyond the wire: IDs by name, and the write's version stamp."""
+"""What a put needs beyond the wire: IDs by name, and the run's stamps."""
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Self
 
 from pyvelo.config.bindings.base import Names
@@ -35,8 +36,28 @@ def named_or_refused[V](kind: str, found: Mapping[str, V], name: str) -> V:
 
 
 @dataclass(frozen=True)
+class CommentStamp:
+    """The date and author a run gives each comment it adds."""
+
+    date: str
+    """The run's time, UTC ISO 8601 with milliseconds and Z."""
+    author: str
+    """The API token owner's username."""
+
+    @classmethod
+    def at(cls, time: datetime, author: str) -> Self:
+        """The stamp of a run started at *time* by *author*."""
+        text = time.astimezone(UTC).isoformat(timespec="milliseconds")
+        return cls(text.removesuffix("+00:00") + "Z", author)
+
+    def entry(self, message: str) -> dict[str, Json]:
+        """The stored comment for *message*."""
+        return {"message": message, "date": self.date, "author": self.author}
+
+
+@dataclass(frozen=True)
 class Desired:
-    """IDs by name for the objects user values name, and the write's version stamp."""
+    """IDs by name for the objects user values name, and the run's stamps."""
 
     edges: Mapping[str, EdgeIds]
     address_groups: Mapping[str, dict[str, Json]]
@@ -47,10 +68,18 @@ class Desired:
     cloud_security_services: Mapping[str, dict[str, Json]]
     names: Names
     version: str
+    comment_stamp: CommentStamp | None = None
+    """What each added comment carries; None when the run adds none."""
 
     @classmethod
-    def of(cls, snapshot: Snapshot, version: str) -> Self:
-        """The IDs *snapshot* holds, stamped with *version*."""
+    def of(
+        cls,
+        snapshot: Snapshot,
+        version: str,
+        *,
+        comment_stamp: CommentStamp | None = None,
+    ) -> Self:
+        """The IDs *snapshot* holds, stamped with *version* and *comment_stamp*."""
         return cls(
             edges={
                 name: EdgeIds(vco_id(edge.record), str(edge.record["logicalId"]))
@@ -68,6 +97,7 @@ class Desired:
             },
             names=Names.of(snapshot),
             version=version,
+            comment_stamp=comment_stamp,
         )
 
     def edge(self, name: str) -> EdgeIds:

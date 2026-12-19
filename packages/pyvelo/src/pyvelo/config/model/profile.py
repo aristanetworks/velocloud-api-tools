@@ -2,7 +2,7 @@
 
 from typing import Annotated, Final, Literal, Self, cast
 
-from pydantic import Field, model_validator
+from pydantic import Field, StringConstraints, model_validator
 
 from pyvelo.config.flatten import FieldPath
 from pyvelo.config.model.common import (
@@ -165,6 +165,11 @@ class FirewallMatch(RuleMatch):
     """The traffic a firewall rule matches; with nothing given, any traffic."""
 
 
+COMMENTS_ONLY_ADDED: Final = (
+    "comments can only be added; list the VCO's comments first, in order"
+)
+
+
 class FirewallRule(UserModel):
     """A firewall rule."""
 
@@ -174,6 +179,11 @@ class FirewallRule(UserModel):
     """The traffic the rule applies to."""
     action: Literal["allow", "deny"]
     """allow or deny the matched traffic."""
+    comments: Annotated[
+        tuple[Annotated[str, StringConstraints(min_length=1)], ...] | None,
+        Field(min_length=1, exclude_if=lambda value: value is None),
+    ] = None
+    """The rule's comments, oldest first; absent keeps the VCO's, stated only adds."""
 
 
 class Segment(UserModel):
