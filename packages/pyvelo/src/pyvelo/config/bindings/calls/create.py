@@ -11,7 +11,7 @@ from pyvelo.client.schemas.license import GetEnterpriseEdgeLicenses
 from pyvelo.client.schemas.profiles import CreateProfile as CreateProfileRequest
 from pyvelo.config.bindings.calls.ids import (
     OperationError,
-    group_data,
+    created_data,
     group_type,
     id_of,
 )
@@ -71,9 +71,7 @@ async def send_create(
                 InsertObjectGroup(
                     name=op.resource.name,
                     type_=group_type(op.resource),
-                    data=group_data(
-                        {"name": op.resource.name, "data": []}, op, ctx, None
-                    ),
+                    data=created_data({"name": op.resource.name, "data": []}, op, ctx),
                     enterprise_id=enterprise,
                 )
             )

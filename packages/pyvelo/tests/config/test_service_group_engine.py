@@ -168,3 +168,32 @@ def test_adopt_selected_with_service_group_writes_a_file_that_loads(
     assert loaded == WEB.model_copy(update={"udp": (), "icmp": (IcmpMatch(type=8),)})
     assert main(["apply", *common, "--commit", "c2"], client=fake.client()) == 0
     assert len(writes(fake)) == sent
+
+
+def test_rollback_of_one_field_keeps_drift_on_another(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake, common = applied_web(tmp_path)
+    asyncio.run(edit_web(fake, [TCP_443, ECHO]))
+    _ = capsys.readouterr()
+    udp = ["rollback", *common, "service-group", "web", "udp", "--commit", "c2"]
+    assert main(udp, client=fake.client()) == 5
+    out = capsys.readouterr().out
+    assert out.startswith("build\n  1. update ServiceGroup web udp\n")
+    assert f"{WEB_FILE} icmp (object)" in out
+    assert asyncio.run(port_groups(fake)) == [("web", [TCP_443, UDP_53, ECHO])]
+
+
+def test_apply_of_one_field_keeps_drift_on_another(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake, common = applied_web(tmp_path)
+    asyncio.run(edit_web(fake, [TCP_443, UDP_53, ECHO]))
+    _ = (Path(common[0]) / WEB_FILE).write_text(WEB_TEXT.replace("443", "8443"))
+    _ = capsys.readouterr()
+    assert main(["apply", *common, "--commit", "c2"], client=fake.client()) == 5
+    out = capsys.readouterr().out
+    assert out.startswith("build\n  1. update ServiceGroup web tcp\n")
+    assert f"{WEB_FILE} icmp (object)" in out
+    tcp = {**TCP_443, "port_low": 8443, "port_high": 8443}
+    assert asyncio.run(port_groups(fake)) == [("web", [tcp, UDP_53, ECHO])]

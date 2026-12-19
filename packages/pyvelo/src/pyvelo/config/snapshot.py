@@ -130,7 +130,7 @@ def vco_name(row: Mapping[str, Json]) -> str:
 
 def modules_by_name(rows: Iterable[Json]) -> dict[str, dict[str, Json]]:
     """Module rows, by module name."""
-    return {vco_name(row): row for row in map(_object, rows)}
+    return by_name(map(_object, rows))
 
 
 def _required(

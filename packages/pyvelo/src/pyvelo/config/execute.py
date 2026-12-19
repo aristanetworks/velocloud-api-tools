@@ -32,8 +32,8 @@ from pyvelo.config.execute_record import (
 )
 from pyvelo.config.execute_write import ModuleWrite, build_write, module_of
 from pyvelo.config.flatten import FieldPath, flatten, under
-from pyvelo.config.model import Resource
 from pyvelo.config.observe import ObserveError
+from pyvelo.config.operations.change import GroupUpdate
 from pyvelo.config.read import Seen, building_of, read_snapshot
 from pyvelo.config.snapshot import Snapshot
 from pyvelo.config.state import Sending, StateStore
@@ -129,20 +129,29 @@ class _Run:
         elif write is StoreWrite.MARK_SENDING:
             self.store.write_building(key, building_of(self.seen.get(key), sending))
 
+    def _later_updates(self, step: Call, index: int) -> tuple[GroupUpdate, ...]:
+        return tuple(
+            later.operation
+            for later in self.steps[index + 1 :]
+            if isinstance(later, Call)
+            and later.resource == step.resource
+            and ops.is_group_update(later.operation)
+        )
+
     async def _send(
         self,
         step: Call,
         ctx: Desired,
-        desired: Resource | None,
         leaves: Mapping[FieldPath, Json],
+        also: Sequence[GroupUpdate],
     ) -> int | None:
         op, key, context = step.operation, step.resource, self.context
-        fields = call_fields(op)
+        fields = call_fields(op).union(*map(call_fields, also))
         self._before(step, Sending(fields, under(leaves, fields)))
         ids = self.store.id_lines() if ops.is_rename(op) else {}
         try:
             made = await send(
-                context.client, op, context.snapshot, ctx, ids=ids, desired=desired
+                context.client, op, context.snapshot, ctx, ids=ids, also=also
             )
         except _MAYBE_SENT as error:
             self.sent += 1
@@ -157,16 +166,22 @@ class _Run:
         await self._reread(sent=True)
         return made
 
-    async def _call(self, step: Call) -> None:
+    async def _call(self, step: Call, index: int) -> None:
         op, context = step.operation, self.context
         desired = context.desired.get(step.resource)
         leaves = {} if desired is None else flatten(desired).leaves
         ctx = Desired.of(context.snapshot, context.version())
-        try:
-            sends = not unchanged(op, context.snapshot, ctx, desired)
-        except _FAILED as error:
-            raise _Stopped(f"cannot build the call: {error}; nothing sent") from error
-        made = await self._send(step, ctx, desired, leaves) if sends else None
+        also: tuple[GroupUpdate, ...] = ()
+        sends = True
+        if ops.is_group_update(op):
+            also = self._later_updates(step, index)
+            try:
+                sends = not unchanged(op, context.snapshot, ctx, also=also)
+            except _FAILED as error:
+                raise _Stopped(
+                    f"cannot build the call: {error}; nothing sent"
+                ) from error
+        made = await self._send(step, ctx, leaves, also) if sends else None
         if problems := call_problems(
             op, context.snapshot, made, seen=self.seen, desired=leaves
         ):
@@ -229,7 +244,7 @@ class _Run:
         step, sent, before = self.steps[index], self.sent, self.seen
         try:
             if isinstance(step, Call):
-                await self._call(step)
+                await self._call(step, index)
             else:
                 await self._write(step, index)
         except _Stopped as stopped:

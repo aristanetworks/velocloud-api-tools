@@ -20,7 +20,7 @@ from fake_vco_behaviours import NotModelled
 from fake_vco_renames import RENAME_EDGE, RENAME_PROFILE, UPDATE_GROUP
 from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.exceptions import VcoOperationError
-from pyvelo.client.schemas.enterprise import InsertObjectGroup
+from pyvelo.client.schemas.enterprise import InsertObjectGroup, UpdateObjectGroup
 from pyvelo.config.bindings.calls import ids, send, write_module
 from pyvelo.config.bindings.calls.ids import OperationError
 from pyvelo.config.bindings.desired import Desired
@@ -35,6 +35,7 @@ from pyvelo.config.observe import observe
 from pyvelo.config.operations import Operation
 from pyvelo.config.operations.change import (
     AssignProfile,
+    GroupUpdate,
     SetDeviceSecretsOff,
     UpdateAddressGroupDomains,
     UpdateAddressGroupPrefixes,
@@ -63,6 +64,7 @@ from pyvelo.config.operations.rename import (
     RenameServiceGroup,
 )
 from pyvelo.config.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
+from pyvelo.config.snapshot import Snapshot
 from pyvelo.config.verify import call_problems
 from pyvelo.core.json import Json
 from schedule_documents import DOCS
@@ -87,7 +89,6 @@ async def sent(stage: str, op: Operation) -> tuple[FakeVco, int | None]:
         found,
         Desired.of(found, "v"),
         ids={},
-        desired=DOCS.get(op.resource),
     )
     return fake, made
 
@@ -131,7 +132,6 @@ async def test_hub_role_calls_take_the_same_ids(op: Operation, method: str) -> N
             found,
             Desired.of(found, "v"),
             ids={},
-            desired=DOCS.get(op.resource),
         )
     called, params = fake.calls[-1]
     assert called == method
@@ -185,7 +185,6 @@ async def test_assign_profile_records_its_request() -> None:
         found,
         Desired.of(found, "v"),
         ids={},
-        desired=None,
     )
     method, params = fake.calls[-1]
     assert method == MOVE
@@ -217,13 +216,62 @@ async def test_create_address_group_writes_addresses_then_domains() -> None:
     ]
 
 
+STORED_PREFIX: Final[dict[str, Json]] = {
+    "ip": "10.98.0.0",
+    "mask": "255.255.0.0",
+    "rule_type": "prefix",
+}
+WRITTEN_PREFIX: Final[dict[str, Json]] = {
+    "ip": "10.9.0.0",
+    "mask": "255.255.255.0",
+    "rule_type": "prefix",
+}
+
+
+async def group_stored_as(data: list[dict[str, Json]]) -> tuple[FakeVco, Snapshot]:
+    fake = FakeVco("17-spoke-edges")
+    number = ids_by_name("AddressGroup", await snapshot_of(fake, DOCS))[GROUP.name]
+    _ = await fake.client().update_object_group(
+        UpdateObjectGroup(id_=number, data=data, enterprise_id=1)
+    )
+    found = await snapshot_of(fake, DOCS)
+    fake.calls.clear()
+    return fake, found
+
+
+async def update_stored(
+    data: list[dict[str, Json]], op: Operation, *, also: tuple[GroupUpdate, ...] = ()
+) -> Json:
+    fake, found = await group_stored_as(data)
+    _ = await send(fake.client(), op, found, Desired.of(found, "v"), ids={}, also=also)
+    [(method, params)] = fake.calls
+    assert method == UPDATE_GROUP
+    return params["data"]
+
+
 async def test_update_address_group_domains_keeps_its_address_rows() -> None:
     op = UpdateAddressGroupDomains(GROUP, ("login.example.com",))
-    method, params = await last_call("17-spoke-edges", op)
-    assert method == "enterprise/updateObjectGroup"
-    assert params["data"] == [
-        {"ip": "10.99.0.0", "mask": "255.255.0.0", "rule_type": "prefix"},
+    assert await update_stored([STORED_PREFIX], op) == [
+        STORED_PREFIX,
         {"domain": "login.example.com"},
+    ]
+
+
+async def test_update_address_group_prefixes_keeps_a_domain_row_it_cannot_read() -> (
+    None
+):
+    held: dict[str, Json] = {"domain": "*.example.org"}
+    op = UpdateAddressGroupPrefixes(GROUP, PREFIXES)
+    assert await update_stored([STORED_PREFIX, held], op) == [WRITTEN_PREFIX, held]
+
+
+async def test_one_update_also_sends_the_runs_later_changes_to_the_group() -> None:
+    stored: list[dict[str, Json]] = [STORED_PREFIX, {"domain": "old.example.com"}]
+    later = UpdateAddressGroupDomains(GROUP, ("new.example.com",))
+    op = UpdateAddressGroupPrefixes(GROUP, PREFIXES)
+    assert await update_stored(stored, op, also=(later,)) == [
+        WRITTEN_PREFIX,
+        {"domain": "new.example.com"},
     ]
 
 
@@ -272,7 +320,6 @@ async def test_another_failure_deleting_a_group_is_not_mapped() -> None:
             found,
             Desired.of(found, "v"),
             ids={},
-            desired=None,
         )
 
 
@@ -287,7 +334,6 @@ async def test_an_unknown_hub_is_named() -> None:
             found,
             Desired.of(found, "v"),
             ids={},
-            desired=None,
         )
     assert fake.calls[-1][0] != ENABLE_HUB
 
@@ -306,7 +352,6 @@ async def test_a_profile_without_device_settings_is_named() -> None:
             found,
             Desired.of(found, "v"),
             ids={},
-            desired=None,
         )
 
 
@@ -333,7 +378,6 @@ async def test_a_segment_with_no_object_id_stops_the_call() -> None:
             found,
             Desired.of(found, "v"),
             ids={},
-            desired=None,
         )
 
 
@@ -350,7 +394,6 @@ async def test_an_address_group_row_that_is_not_an_object_stops_the_call(
             found,
             Desired.of(found, "v"),
             ids={},
-            desired=DOCS.get(GROUP),
         )
 
 
@@ -365,7 +408,6 @@ async def test_an_unknown_licence_is_named() -> None:
             found,
             Desired.of(found, "v"),
             ids={},
-            desired=DOCS.get(op.resource),
         )
 
 
@@ -412,7 +454,6 @@ async def test_a_profile_or_edge_rename_sends_its_id_and_new_name(
         found,
         Desired.of(found, "v"),
         ids=ids,
-        desired=DOCS.get(op.resource),
     )
     assert made is None
     assert fake.calls == [
@@ -436,7 +477,6 @@ async def test_a_group_rename_sends_its_entries_as_read() -> None:
         found,
         Desired.of(found, "v"),
         ids={new: number},
-        desired=None,
     )
     assert fake.calls == [
         (
@@ -462,7 +502,6 @@ async def test_a_rename_with_no_object_read_under_the_recorded_id_is_not_sent(
             found,
             Desired.of(found, "v"),
             ids={op.resource: other},
-            desired=None,
         )
     with pytest.raises(OperationError, match="with the ID recorded"):
         _ = await send(
@@ -471,7 +510,6 @@ async def test_a_rename_with_no_object_read_under_the_recorded_id_is_not_sent(
             found,
             Desired.of(found, "v"),
             ids={},
-            desired=DOCS.get(op.resource),
         )
     assert fake.calls == []
 
@@ -489,7 +527,6 @@ async def test_a_sent_rename_reads_back_as_renamed(old: ResourceKey) -> None:
         followed(found, ids),
         ctx,
         ids=ids,
-        desired=DOCS.get(op.resource),
     )
     reread = await observe(
         fake.client(),
@@ -521,9 +558,7 @@ async def service_group_call(op: Operation) -> tuple[FakeVco, int]:
     found = await snapshot_of(fake, replace(DOCS, service_groups={WEB.name: WEB}))
     fake.calls.clear()
     ids = {WEB_KEY: made.id_}
-    _ = await send(
-        fake.client(), op, found, Desired.of(found, "v"), ids=ids, desired=WEB
-    )
+    _ = await send(fake.client(), op, found, Desired.of(found, "v"), ids=ids)
     return fake, made.id_
 
 
@@ -536,7 +571,7 @@ async def test_create_service_group_writes_tcp_udp_icmp_then_icmpv6_rows() -> No
         udp=(53,),
         tcp=(PortRange(low=8000, high=8100), 443),
     )
-    op = CreateServiceGroup(ResourceKey("ServiceGroup", "new"), group.entries())
+    op = CreateServiceGroup(ResourceKey("ServiceGroup", "new"), group)
     _, params = await last_call("17-spoke-edges", op)
     assert (params["name"], params["type"]) == ("new", "port_group")
     assert params["data"] == [

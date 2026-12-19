@@ -1,5 +1,6 @@
 """The calls that change a resource that exists, hub roles included."""
 
+from collections.abc import Sequence
 from typing import assert_never
 
 from pyvelo.client.protocol import VcoClientProtocol
@@ -13,17 +14,17 @@ from pyvelo.client.schemas.edge import (
 from pyvelo.client.schemas.enterprise import UpdateObjectGroup
 from pyvelo.config.bindings.calls.ids import (
     OperationError,
-    group_data,
     group_row,
     id_of,
+    updated_data,
     wire_named,
 )
 from pyvelo.config.bindings.desired import Desired
 from pyvelo.config.bindings.put_helpers import segment_row
-from pyvelo.config.model import Resource
 from pyvelo.config.operations import Change
 from pyvelo.config.operations.change import (
     AssignProfile,
+    GroupUpdate,
     SetDeviceSecretsOff,
     UpdateAddressGroupDomains,
     UpdateAddressGroupPrefixes,
@@ -63,16 +64,16 @@ def _role_request[R: (EnableEdgeHub, EnableEdgeBackHaul, DisableEdgeBackHaul)](
     )
 
 
-async def send_change(  # noqa: PLR0913 (the call's inputs and the files' value)
+async def send_change(  # noqa: PLR0913 (the call's inputs and the later group updates)
     client: VcoClientProtocol,
     op: Change,
     snapshot: Snapshot,
     ctx: Desired,
     enterprise: int,
     *,
-    desired: Resource | None,
+    also: Sequence[GroupUpdate],
 ) -> None:
-    """Make *op*'s call; *desired* is the files' value of its resource."""
+    """Make *op*'s call; a group update also sends *also*, the run's later ones."""
     match op:
         case SetDeviceSecretsOff():
             _ = await client.set_secure_device_secrets_option(
@@ -101,7 +102,7 @@ async def send_change(  # noqa: PLR0913 (the call's inputs and the files' value)
                 UpdateObjectGroup(
                     id_=vco_id(row),
                     enterprise_id=enterprise,
-                    data=group_data(row, op, ctx, desired),
+                    data=updated_data(row, op, ctx, also=also),
                 )
             )
         case EnableHub():

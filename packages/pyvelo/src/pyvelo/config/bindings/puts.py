@@ -49,7 +49,9 @@ from pyvelo.config.bindings.resources_get import (
 )
 from pyvelo.config.bindings.service_group_wire import (
     SERVICE_GROUP_BINDINGS,
-    put_service_group,
+    field_put,
+    with_icmp_types,
+    with_ports,
 )
 from pyvelo.config.bindings.vlans_get import VLANS
 from pyvelo.config.bindings.vlans_put import put_vlans
@@ -57,7 +59,7 @@ from pyvelo.config.bindings.vpn_get import VPN
 from pyvelo.config.bindings.vpn_put import put_vpn
 from pyvelo.config.bindings.wan_links_get import WAN_LINKS
 from pyvelo.config.bindings.wan_links_put import put_wan_links
-from pyvelo.config.model.service_group import PROTOCOLS
+from pyvelo.config.model.service_group import ICMP_FIELDS, PORT_FIELDS
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import Json
 
@@ -141,9 +143,15 @@ ADDRESS_GROUP_PUTS: Final[tuple[Put[dict[str, Json], Any], ...]] = checked_puts(
     (ADDRESS_GROUP_PREFIXES_PUT, ADDRESS_GROUP_DOMAINS_PUT), ADDRESS_GROUP
 )
 SERVICE_GROUP_PUTS: Final[tuple[Put[dict[str, Json], Any], ...]] = checked_puts(
-    tuple(
-        Put(SERVICE_GROUP_BINDINGS[field], put_service_group(field))
-        for field in PROTOCOLS
+    (
+        *(
+            Put(SERVICE_GROUP_BINDINGS[f], field_put(with_ports, f))
+            for f in PORT_FIELDS
+        ),
+        *(
+            Put(SERVICE_GROUP_BINDINGS[f], field_put(with_icmp_types, f))
+            for f in ICMP_FIELDS
+        ),
     ),
     SERVICE_GROUP,
 )

@@ -123,10 +123,6 @@ def sorted_entries[T, K: (str, IPv4Network, tuple[int, ...])](
     return AfterValidator(check)
 
 
-def _itself[T: (str, IPv4Network)](member: T) -> T:
-    return member
-
-
 type Name = Annotated[str, StringConstraints(pattern=_NAME)]
 RenamedFrom = Annotated[
     Name | None,
@@ -161,7 +157,7 @@ type Duration = Annotated[
     ),
 ]
 type SortedSet[T: (str, IPv4Network)] = Annotated[
-    tuple[T, ...], sorted_entries(_itself, str), Set()
+    tuple[T, ...], sorted_entries(lambda member: member, str), Set()
 ]
 
 

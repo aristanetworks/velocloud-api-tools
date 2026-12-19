@@ -8,7 +8,7 @@ from pyvelo.client.schemas.configuration import DeleteConfiguration
 from pyvelo.client.schemas.edge import DeleteEdge as DeleteEdgeRequest
 from pyvelo.client.schemas.enterprise import DeleteObjectGroup
 from pyvelo.config.bindings.calls.ids import OperationError, group_row, id_of
-from pyvelo.config.model import KIND_NOUNS
+from pyvelo.config.model import kind_noun
 from pyvelo.config.operations.delete import (
     Delete,
     DeleteAddressGroup,
@@ -51,7 +51,7 @@ async def send_delete(
                 ):
                     raise
                 raise OperationError(
-                    f"{KIND_NOUNS[op.resource.kind][0]} {op.resource.name} is still"
+                    f"{kind_noun(op.resource.kind)} {op.resource.name} is still"
                     " used by a rule"
                     " outside these files; remove that rule first"
                 ) from error

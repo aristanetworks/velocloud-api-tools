@@ -10,10 +10,10 @@ from pyvelo.client.schemas.enterprise import (
 )
 from pyvelo.config.bindings.base import Names
 from pyvelo.config.bindings.desired import Desired
-from pyvelo.config.bindings.service_group_wire import put_service_group
+from pyvelo.config.bindings.puts import SERVICE_GROUP_PUTS
 from pyvelo.config.flatten import flatten
 from pyvelo.config.model import ServiceGroup
-from pyvelo.config.model.service_group import PROTOCOLS, Entry, EntryField
+from pyvelo.config.model.service_group import PROTOCOLS, EntryField
 from pyvelo.config.read import read_object_group
 from pyvelo.config.snapshot import NOTHING_READ
 from pyvelo.core.json import Json
@@ -111,10 +111,13 @@ def test_rows_in_another_order_read_as_the_same_group() -> None:
     assert flatten(first) == flatten(again)
 
 
-def entries_of(stored: dict[str, Json]) -> dict[EntryField, tuple[Entry, ...]]:
+def read_group(stored: dict[str, Json]) -> ServiceGroup:
     group = read_object_group("ServiceGroup", stored, NAMES).value
     assert isinstance(group, ServiceGroup)
-    return dict(group.entries())
+    return group
+
+
+PUTS: Final = {put.binding.field: put.put for put in SERVICE_GROUP_PUTS}
 
 
 @pytest.mark.parametrize("field", PROTOCOLS)
@@ -123,12 +126,11 @@ def test_each_put_reads_back_and_keeps_the_other_fields(
     field: EntryField, data: list[Json]
 ) -> None:
     stored = row(port(UDP, 53), port(TCP, 443), icmp(ICMPV6, 1, None, None))
-    before = entries_of(stored)
-    wanted = entries_of(row(*data))[field]
-    written = put_service_group(field)(stored, wanted, Desired.of(NOTHING_READ, "v"))
-    after = entries_of(written)
-    assert after == {**before, field: wanted}
-    if wanted != before[field]:
+    before = read_group(stored)
+    wanted = dict(read_group(row(*data)))[field]
+    written = PUTS[field](stored, wanted, Desired.of(NOTHING_READ, "v"))
+    assert read_group(written) == before.model_copy(update={field: wanted})
+    if wanted != dict(before)[field]:
         rows = written["data"]
         assert isinstance(rows, list)
         protocols = [r["proto"] for r in rows if isinstance(r, dict)]

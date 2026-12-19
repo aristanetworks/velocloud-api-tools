@@ -3,7 +3,7 @@
 from abc import ABC
 from dataclasses import dataclass
 from ipaddress import IPv4Network
-from typing import ClassVar, override
+from typing import ClassVar, Final, override
 
 from pyvelo.config.flatten import FieldPath, render_path
 from pyvelo.config.model import ResourceKey
@@ -87,7 +87,7 @@ class _UpdateObjectGroup(OperationRecord, ABC):
 
 @dataclass(frozen=True)
 class UpdateAddressGroupPrefixes(_UpdateObjectGroup):
-    """Replace an address group's prefixes, keeping its domains."""
+    """Replace an address group's prefixes; the run's other changes to it go along."""
 
     writes: ClassVar[FieldPath | None] = ("prefixes",)
     prefixes: tuple[IPv4Network, ...]
@@ -95,7 +95,7 @@ class UpdateAddressGroupPrefixes(_UpdateObjectGroup):
 
 @dataclass(frozen=True)
 class UpdateAddressGroupDomains(_UpdateObjectGroup):
-    """Replace an address group's domains, keeping its prefixes."""
+    """Replace an address group's domains; the run's other changes to it go along."""
 
     writes: ClassVar[FieldPath | None] = ("domains",)
     domains: tuple[str, ...]
@@ -115,9 +115,6 @@ class UpdateServiceGroupIcmpTypes(_UpdateObjectGroup, ABC):
 
     field: ClassVar[IcmpField]
     entries: tuple[IcmpMatch, ...]
-
-
-type UpdateServiceGroupEntries = UpdateServiceGroupPorts | UpdateServiceGroupIcmpTypes
 
 
 @dataclass(frozen=True)
@@ -150,3 +147,19 @@ class UpdateServiceGroupIcmpv6(UpdateServiceGroupIcmpTypes):
 
     field: ClassVar[IcmpField] = "icmpv6"
     writes: ClassVar[FieldPath | None] = ("icmpv6",)
+
+
+type GroupUpdate = (
+    UpdateAddressGroupPrefixes
+    | UpdateAddressGroupDomains
+    | UpdateServiceGroupTcp
+    | UpdateServiceGroupUdp
+    | UpdateServiceGroupIcmp
+    | UpdateServiceGroupIcmpv6
+)
+GROUP_UPDATES: Final = (
+    UpdateAddressGroupPrefixes,
+    UpdateAddressGroupDomains,
+    UpdateServiceGroupPorts,
+    UpdateServiceGroupIcmpTypes,
+)

@@ -86,7 +86,7 @@ def create_operation(key: ResourceKey, resource: Resource) -> Operation:
         case AddressGroup():
             return CreateAddressGroup(key, resource.prefixes, resource.domains)
         case ServiceGroup():
-            return CreateServiceGroup(key, resource.entries())
+            return CreateServiceGroup(key, resource)
 
 
 def delete_operation(key: ResourceKey) -> Operation:

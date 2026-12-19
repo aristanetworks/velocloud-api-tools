@@ -1,6 +1,6 @@
 """IDs and rows an operation's call names, resolved from the latest snapshot."""
 
-from ipaddress import IPv4Network
+from collections.abc import Sequence
 from typing import assert_never
 
 from pyvelo.client.enums.enterprise import ObjectGroupType
@@ -11,20 +11,17 @@ from pyvelo.config.bindings.address_group_put import (
 from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.desired import Desired
 from pyvelo.config.bindings.helpers import group_label, group_rows
-from pyvelo.config.bindings.service_group_wire import service_group_rows
-from pyvelo.config.identity import Wire, ids_by_name, wire_of
-from pyvelo.config.model import (
-    KIND_NOUNS,
-    AddressGroup,
-    Resource,
-    ResourceKey,
-    ServiceGroup,
+from pyvelo.config.bindings.service_group_wire import (
+    with_icmp_types,
+    with_ports,
+    with_service_group,
 )
-from pyvelo.config.operations import Operation
+from pyvelo.config.identity import Wire, ids_by_name, wire_of
+from pyvelo.config.model import ResourceKey, kind_noun
 from pyvelo.config.operations.change import (
+    GroupUpdate,
     UpdateAddressGroupDomains,
     UpdateAddressGroupPrefixes,
-    UpdateServiceGroupEntries,
     UpdateServiceGroupIcmpTypes,
     UpdateServiceGroupPorts,
 )
@@ -65,14 +62,12 @@ def wire_named(snapshot: Snapshot, key: ResourceKey) -> Wire:
         raise _missing(key) from error
 
 
-def _noun(key: ResourceKey) -> str:
-    return KIND_NOUNS[key.kind][0]
-
-
 def as_group_row(wire: Wire, key: ResourceKey) -> dict[str, Json]:
     """*wire*, read for *key*, as an object group's row."""
     if not is_dict(wire):
-        raise OperationError(f"{key.label} is not read as one {_noun(key)} row")
+        raise OperationError(
+            f"{key.label} is not read as one {kind_noun(key.kind)} row"
+        )
     return wire
 
 
@@ -105,71 +100,56 @@ def group_entries(row: dict[str, Json], key: ResourceKey) -> list[dict[str, Json
     return rows
 
 
-def _in_files[G: (AddressGroup, ServiceGroup)](
-    kind: type[G], desired: Resource | None, key: ResourceKey
-) -> G:
-    if not isinstance(desired, kind):
-        raise OperationError(f"the files state no {_noun(key)} {key.name!r}")
-    return desired
-
-
-def _address_group(
-    row: dict[str, Json],
-    prefixes: tuple[IPv4Network, ...],
-    domains: tuple[str, ...],
-    ctx: Desired,
-) -> dict[str, Json]:
-    with_prefixes = put_address_group_prefixes(row, prefixes, ctx)
-    return put_address_group_domains(with_prefixes, domains, ctx)
-
-
-def group_data(
-    row: dict[str, Json],
-    op: CreateAddressGroup
-    | UpdateAddressGroupPrefixes
-    | UpdateAddressGroupDomains
-    | CreateServiceGroup
-    | UpdateServiceGroupEntries,
-    ctx: Desired,
-    desired: Resource | None,
+def created_data(
+    row: dict[str, Json], op: CreateAddressGroup | CreateServiceGroup, ctx: Desired
 ) -> list[dict[str, Json]]:
-    """The data rows the object group *row* is written with for *op*.
-
-    An update also writes the group's other fields as *desired*, the files' group,
-    states them, so the first update a run sends leaves the later ones nothing to send.
-    """
+    """The data rows a new object group, *row*, is written with for *op*."""
     match op:
         case CreateAddressGroup():
-            written = _address_group(row, op.prefixes, op.domains, ctx)
-        case UpdateAddressGroupPrefixes():
-            group = _in_files(AddressGroup, desired, op.resource)
-            written = _address_group(row, op.prefixes, group.domains, ctx)
-        case UpdateAddressGroupDomains():
-            group = _in_files(AddressGroup, desired, op.resource)
-            written = _address_group(row, group.prefixes, op.domains, ctx)
+            with_prefixes = put_address_group_prefixes(row, op.prefixes, ctx)
+            written = put_address_group_domains(with_prefixes, op.domains, ctx)
         case CreateServiceGroup():
-            written = service_group_rows(row, dict(op.entries))
-        case UpdateServiceGroupPorts() | UpdateServiceGroupIcmpTypes():
-            group = _in_files(ServiceGroup, desired, op.resource)
-            values = dict((*group.entries(), (op.field, op.entries)))
-            written = service_group_rows(row, values)
+            written = with_service_group(row, op.group)
         case _:
             assert_never(op)
     return group_entries(written, op.resource)
 
 
-def unchanged(
-    op: Operation, snapshot: Snapshot, ctx: Desired, desired: Resource | None
-) -> bool:
-    """Whether *op* would write an object group's rows as the VCO already holds them."""
+def _updated(row: dict[str, Json], op: GroupUpdate, ctx: Desired) -> dict[str, Json]:
     match op:
-        case (
-            UpdateAddressGroupPrefixes()
-            | UpdateAddressGroupDomains()
-            | UpdateServiceGroupPorts()
-            | UpdateServiceGroupIcmpTypes()
-        ):
-            row = group_row(snapshot, op.resource)
-            return group_data(row, op, ctx, desired) == group_entries(row, op.resource)
+        case UpdateAddressGroupPrefixes():
+            return put_address_group_prefixes(row, op.prefixes, ctx)
+        case UpdateAddressGroupDomains():
+            return put_address_group_domains(row, op.domains, ctx)
+        case UpdateServiceGroupPorts():
+            return with_ports(row, op.field, op.entries)
+        case UpdateServiceGroupIcmpTypes():
+            return with_icmp_types(row, op.field, op.entries)
         case _:
-            return False
+            assert_never(op)
+
+
+def updated_data(
+    row: dict[str, Json],
+    op: GroupUpdate,
+    ctx: Desired,
+    *,
+    also: Sequence[GroupUpdate],
+) -> list[dict[str, Json]]:
+    """The data rows object group *row* is written with for *op* and *also*.
+
+    *also* is the run's later updates of the same group, sent in this one call; every
+    other field keeps its rows as read.
+    """
+    written = row
+    for update in (op, *also):
+        written = _updated(written, update, ctx)
+    return group_entries(written, op.resource)
+
+
+def unchanged(
+    op: GroupUpdate, snapshot: Snapshot, ctx: Desired, *, also: Sequence[GroupUpdate]
+) -> bool:
+    """Whether *op* and *also* would write the rows the VCO already holds."""
+    row = group_row(snapshot, op.resource)
+    return updated_data(row, op, ctx, also=also) == group_entries(row, op.resource)

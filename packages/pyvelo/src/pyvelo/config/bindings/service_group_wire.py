@@ -1,7 +1,7 @@
 """A service group's stored rows: one per entry, read into its fields and written."""
 
 from collections.abc import Callable, Mapping
-from typing import Final, TypedDict, get_args
+from typing import Final, TypedDict
 
 from pydantic import ConfigDict, TypeAdapter, ValidationError, with_config
 
@@ -10,29 +10,27 @@ from pyvelo.config.bindings.desired import Desired, PutError
 from pyvelo.config.bindings.helpers import group_label, group_rows, refusal, typed
 from pyvelo.config.bindings.resources_get import by_row
 from pyvelo.config.flatten import render_value
-from pyvelo.config.model.common import number_bounds
+from pyvelo.config.model.common import Ports, number_bounds
 from pyvelo.config.model.service_group import (
+    ICMP_FIELDS,
+    PORT_FIELDS,
     PROTOCOLS,
-    Entry,
     EntryField,
+    IcmpField,
     IcmpMatch,
     IcmpSet,
     PortField,
     PortSet,
+    ServiceGroup,
 )
 from pyvelo.core.json import Json, copy_json, is_dict
 
 _PORT_KEYS: Final = frozenset({"port_low", "port_high"})
 _ICMP_KEYS: Final = frozenset({"type", "code_low", "code_high"})
 _FIELDS: Final[Mapping[int, EntryField]] = {n: f for f, n in PROTOCOLS.items()}
-_PORT_FIELDS: Final[frozenset[str]] = frozenset(get_args(PortField.__value__))
 _KIND: Final = "ServiceGroup"
-_ADAPTERS: Final[Mapping[EntryField, TypeAdapter[PortSet] | TypeAdapter[IcmpSet]]] = {
-    "tcp": TypeAdapter[PortSet](PortSet),
-    "udp": TypeAdapter[PortSet](PortSet),
-    "icmp": TypeAdapter[IcmpSet](IcmpSet),
-    "icmpv6": TypeAdapter[IcmpSet](IcmpSet),
-}
+_PORT_SET: Final = TypeAdapter[PortSet](PortSet)
+_ICMP_SET: Final = TypeAdapter[IcmpSet](IcmpSet)
 
 
 @with_config(ConfigDict(extra="forbid"))
@@ -100,11 +98,14 @@ def _grouped(row: Mapping[str, Json]) -> Read[_Grouped]:
     return found
 
 
-def _field_value(
-    row: Mapping[str, Json], field: EntryField, stored: list[dict[str, Json]]
-) -> Read[_FieldValue]:
+def _parsed[V](
+    row: Mapping[str, Json],
+    field: EntryField,
+    stored: list[dict[str, Json]],
+    read: Callable[[str, dict[str, Json]], Read[Json]],
+    adapter: TypeAdapter[V],
+) -> Read[V]:
     label = group_label(_KIND, row)
-    read = _port_entry if field in _PORT_FIELDS else _icmp_entry
     entries: list[Json] = []
     for value in stored:
         entry = read(f"{label} row {render_value(value)}", value)
@@ -112,9 +113,21 @@ def _field_value(
             return entry
         entries.append(entry)
     try:
-        return _ADAPTERS[field].validate_python(tuple(entries))
+        return adapter.validate_python(tuple(entries))
     except ValidationError as error:
         return Unrepresentable(f"{label} {field}: {refusal(error)}")
+
+
+def _ports(
+    row: Mapping[str, Json], field: PortField, stored: list[dict[str, Json]]
+) -> Read[tuple[Ports, ...]]:
+    return _parsed(row, field, stored, _port_entry, _PORT_SET)
+
+
+def _icmp_types(
+    row: Mapping[str, Json], field: IcmpField, stored: list[dict[str, Json]]
+) -> Read[tuple[IcmpMatch, ...]]:
+    return _parsed(row, field, stored, _icmp_entry, _ICMP_SET)
 
 
 def service_group_fields(row: dict[str, Json]) -> Mapping[str, Read[_FieldValue]]:
@@ -122,7 +135,9 @@ def service_group_fields(row: dict[str, Json]) -> Mapping[str, Read[_FieldValue]
     grouped = _grouped(row)
     if isinstance(grouped, Unrepresentable):
         return dict.fromkeys(PROTOCOLS, grouped)
-    return {field: _field_value(row, field, rows) for field, rows in grouped.items()}
+    ports = {field: _ports(row, field, grouped[field]) for field in PORT_FIELDS}
+    icmp = {field: _icmp_types(row, field, grouped[field]) for field in ICMP_FIELDS}
+    return {**ports, **icmp}
 
 
 def _binding(field: EntryField) -> Binding[dict[str, Json], _FieldValue]:
@@ -135,50 +150,77 @@ SERVICE_GROUP_BINDINGS: Final = {field: _binding(field) for field in PROTOCOLS}
 """Each entry field's binding, in the order a write lists the rows."""
 
 
-def _row(protocol: int, entry: Entry) -> dict[str, Json]:
-    if isinstance(entry, IcmpMatch):
-        low, high = (None, None) if entry.code is None else number_bounds(entry.code)
-        return {
-            "proto": protocol,
-            "type": entry.type,
-            "code_low": low,
-            "code_high": high,
-        }
-    low, high = number_bounds(entry)
-    return {"proto": protocol, "port_low": low, "port_high": high}
+def _port_rows(field: PortField, entries: tuple[Ports, ...]) -> list[dict[str, Json]]:
+    return [
+        {"proto": PROTOCOLS[field], "port_low": low, "port_high": high}
+        for low, high in map(number_bounds, entries)
+    ]
 
 
-def service_group_rows(
-    row: dict[str, Json], values: Mapping[EntryField, tuple[Entry, ...]]
+def _icmp_row(protocol: int, entry: IcmpMatch) -> dict[str, Json]:
+    low, high = (None, None) if entry.code is None else number_bounds(entry.code)
+    return {"proto": protocol, "type": entry.type, "code_low": low, "code_high": high}
+
+
+def _icmp_rows(
+    field: IcmpField, entries: tuple[IcmpMatch, ...]
+) -> list[dict[str, Json]]:
+    return [_icmp_row(PROTOCOLS[field], entry) for entry in entries]
+
+
+def _with_field[F: EntryField, V](
+    row: dict[str, Json],
+    field: F,
+    value: V,
+    read: Callable[[Mapping[str, Json], F, list[dict[str, Json]]], Read[V]],
+    rows: Callable[[F, V], list[dict[str, Json]]],
 ) -> dict[str, Json]:
-    """A copy of group *row* stating *values*; rows of other or equal fields kept.
-
-    The rows are written TCP, UDP, ICMP, then ICMPv6.
-    """
     grouped = _grouped(row)
     if isinstance(grouped, Unrepresentable):
         raise PutError(grouped.reason)
-    changed = {
-        field: [_row(PROTOCOLS[field], entry) for entry in value]
-        for field, value in values.items()
-        if _field_value(row, field, grouped[field]) != value
-    }
     written = copy_json(row)
-    if changed:
-        by_field = {**grouped, **changed}
+    if read(row, field, grouped[field]) != value:
+        by_field = {**grouped, field: rows(field, value)}
         written["data"] = [copy_json(r) for f in PROTOCOLS for r in by_field[f]]
     return written
 
 
-def put_service_group(
-    field: EntryField,
-) -> Callable[[dict[str, Json], tuple[Entry, ...], Desired], dict[str, Json]]:
-    """The put of service group entry field *field*."""
+def with_ports(
+    row: dict[str, Json], field: PortField, entries: tuple[Ports, ...]
+) -> dict[str, Json]:
+    """A copy of group *row* holding *entries* as its *field* rows; other rows kept.
 
-    def put(
-        row: dict[str, Json], value: tuple[Entry, ...], ctx: Desired
-    ) -> dict[str, Json]:
+    The rows are written TCP, UDP, ICMP, then ICMPv6.
+    """
+    return _with_field(row, field, entries, _ports, _port_rows)
+
+
+def with_icmp_types(
+    row: dict[str, Json], field: IcmpField, entries: tuple[IcmpMatch, ...]
+) -> dict[str, Json]:
+    """A copy of group *row* holding *entries* as its *field* rows; other rows kept.
+
+    The rows are written TCP, UDP, ICMP, then ICMPv6.
+    """
+    return _with_field(row, field, entries, _icmp_types, _icmp_rows)
+
+
+def with_service_group(row: dict[str, Json], group: ServiceGroup) -> dict[str, Json]:
+    """A copy of group *row* holding every entry field of *group*."""
+    for field in PORT_FIELDS:
+        row = with_ports(row, field, group.ports(field))
+    for field in ICMP_FIELDS:
+        row = with_icmp_types(row, field, group.icmp_types(field))
+    return row
+
+
+def field_put[F: EntryField, V](
+    write: Callable[[dict[str, Json], F, V], dict[str, Json]], field: F
+) -> Callable[[dict[str, Json], V, Desired], dict[str, Json]]:
+    """The put of service group entry field *field*, written by *write*."""
+
+    def put(row: dict[str, Json], value: V, ctx: Desired) -> dict[str, Json]:
         del ctx
-        return service_group_rows(row, {field: value})
+        return write(row, field, value)
 
     return put

@@ -1,7 +1,7 @@
 """A named group of ports and ICMP types that rules can match."""
 
 from collections.abc import Mapping
-from typing import Annotated, Final, Literal, Self
+from typing import Annotated, Final, Literal, Self, get_args
 
 from pydantic import Field, model_validator
 
@@ -9,7 +9,6 @@ from pyvelo.config.model.common import (
     Name,
     NumberOrRange,
     NumberRange,
-    PortRange,
     Ports,
     RenamedFrom,
     UserModel,
@@ -29,6 +28,8 @@ PROTOCOLS: Final[Mapping[EntryField, int]] = {
     "icmpv6": 58,
 }
 """Each entry field's IP protocol number, in the order a write lists the rows."""
+PORT_FIELDS: Final[tuple[PortField, ...]] = get_args(PortField.__value__)
+ICMP_FIELDS: Final[tuple[IcmpField, ...]] = get_args(IcmpField.__value__)
 _MOST_ENTRIES: Final = 256
 _ANY_CODE: Final = (-1, -1)
 
@@ -64,8 +65,6 @@ def _icmp_key(entry: IcmpMatch) -> tuple[int, ...]:
     return (entry.type, *code)
 
 
-type Entry = int | PortRange | IcmpMatch
-"""One entry of a service group: a port, a port range, or an ICMP match."""
 type PortSet = Annotated[tuple[Ports, ...], sorted_entries(number_bounds, number_text)]
 type IcmpSet = Annotated[
     tuple[IcmpMatch, ...], sorted_entries(_icmp_key, lambda entry: entry.text)
@@ -91,19 +90,19 @@ class ServiceGroup(UserModel):
     icmpv6: IcmpSet = ()
     """ICMPv6 types, each with an optional code or code range; absent: none."""
 
-    def entries(self) -> tuple[tuple[EntryField, tuple[Entry, ...]], ...]:
-        """Each entry field with its entries, in the order a write lists the rows."""
-        values: Mapping[EntryField, tuple[Entry, ...]] = {
-            "tcp": self.tcp,
-            "udp": self.udp,
-            "icmp": self.icmp,
-            "icmpv6": self.icmpv6,
-        }
-        return tuple((field, values[field]) for field in PROTOCOLS)
+    def ports(self, field: PortField) -> tuple[Ports, ...]:
+        """The entries of port field *field*."""
+        return self.tcp if field == "tcp" else self.udp
+
+    def icmp_types(self, field: IcmpField) -> tuple[IcmpMatch, ...]:
+        """The entries of ICMP field *field*."""
+        return self.icmp if field == "icmp" else self.icmpv6
 
     @model_validator(mode="after")
     def _entries(self) -> Self:
-        count = len(self.tcp) + len(self.udp) + len(self.icmp) + len(self.icmpv6)
+        count = sum(len(self.ports(f)) for f in PORT_FIELDS) + sum(
+            len(self.icmp_types(f)) for f in ICMP_FIELDS
+        )
         if not count:
             refuse([((), "the group is empty; list tcp, udp, icmp or icmpv6 entries")])
         if count > _MOST_ENTRIES:

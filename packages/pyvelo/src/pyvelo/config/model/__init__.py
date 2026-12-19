@@ -27,6 +27,7 @@ __all__ = [
     "Wanted",
     "json_schemas",
     "kind_named",
+    "kind_noun",
     "segments_of",
 ]
 
@@ -43,16 +44,26 @@ RESOURCES: Final[
 }
 """Each kind's model, in the order plans list them."""
 _KINDS: Final[Mapping[str, Kind]] = {kind: kind for kind in RESOURCES}
+
+
+def _nouns(kind: Kind) -> tuple[str, str]:
+    one = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", kind).lower()
+    return one, f"{one}s"
+
+
 KIND_NOUNS: Final[Mapping[Kind, tuple[str, str]]] = {
-    kind: (noun, f"{noun}s")
-    for kind in RESOURCES
-    if (noun := re.sub(r"(?<=[a-z])(?=[A-Z])", " ", kind).lower())
+    kind: _nouns(kind) for kind in RESOURCES
 }
 """Each kind as text names one and many of it: address group, address groups."""
 KIND_WORDS: Final[Mapping[str, Kind]] = {
     one.replace(" ", "-"): kind for kind, (one, _) in KIND_NOUNS.items()
 }
 """Each kind as a command line's lowercase word: profile, edge, address-group."""
+
+
+def kind_noun(kind: Kind) -> str:
+    """One of *kind* as text, such as address group."""
+    return KIND_NOUNS[kind][0]
 
 
 def kind_named(text: str) -> Kind | None:

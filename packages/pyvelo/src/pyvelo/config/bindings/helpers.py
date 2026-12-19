@@ -11,7 +11,7 @@ from pyvelo.config.bindings.base import Read, Unrepresentable
 from pyvelo.config.flatten import render_value
 from pyvelo.config.identity import ConfiguredWire
 from pyvelo.config.load import validation_problems
-from pyvelo.config.model import KIND_NOUNS
+from pyvelo.config.model import kind_noun
 from pyvelo.config.ownership import ObjectGroupKind
 from pyvelo.config.snapshot import EdgeWire, Module
 from pyvelo.core.json import ABSENT, Json, Value, dig, is_dict, is_list, same_json
@@ -226,7 +226,7 @@ def built[M](label: str, make: Callable[[], M]) -> Read[M]:
 
 def group_label(kind: ObjectGroupKind, row: Mapping[str, Json]) -> str:
     """Object group *row* named as text, such as address group 'dc'."""
-    return f"{KIND_NOUNS[kind][0]} {row.get('name')!r}"
+    return f"{kind_noun(kind)} {row.get('name')!r}"
 
 
 def group_rows(kind: ObjectGroupKind, row: Mapping[str, Json]) -> Read[list[Json]]:

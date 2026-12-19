@@ -109,7 +109,7 @@ SAMPLES: Final[dict[type[Operation], Operation]] = {
     RenameProfile: RenameProfile(SPOKE, "ut1-spoke-0"),
     RenameEdge: RenameEdge(SPOKE_1, "ut1-spoke-0"),
     RenameAddressGroup: RenameAddressGroup(GROUP, "ut1-dc-0"),
-    CreateServiceGroup: CreateServiceGroup(SERVICES, WEB.entries()),
+    CreateServiceGroup: CreateServiceGroup(SERVICES, WEB),
     UpdateServiceGroupTcp: UpdateServiceGroupTcp(SERVICES, (443,)),
     UpdateServiceGroupUdp: UpdateServiceGroupUdp(SERVICES, (53,)),
     UpdateServiceGroupIcmp: UpdateServiceGroupIcmp(SERVICES, ECHO),

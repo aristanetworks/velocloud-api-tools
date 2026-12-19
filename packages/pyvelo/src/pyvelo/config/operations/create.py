@@ -6,7 +6,7 @@ from typing import ClassVar, Final, override
 
 from pyvelo.config.flatten import FieldPath
 from pyvelo.config.model import ResourceKey
-from pyvelo.config.model.service_group import Entry, EntryField
+from pyvelo.config.model.service_group import ServiceGroup
 from pyvelo.config.operations.record import (
     Created,
     OperationRecord,
@@ -100,8 +100,7 @@ class CreateServiceGroup(OperationRecord):
     created: ClassVar[Created | None] = "whole"
     verified_by: ClassVar[VerifiedBy] = "created"
     resource: ResourceKey
-    entries: tuple[tuple[EntryField, tuple[Entry, ...]], ...]
-    """Each entry field with its entries, in the order a write lists the rows."""
+    group: ServiceGroup
 
     @override
     def needs(self) -> frozenset[ResourceKey]:
