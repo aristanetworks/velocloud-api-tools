@@ -58,6 +58,7 @@ class Names:
 
     edges: Mapping[str, str]
     address_groups: Mapping[str, str]
+    service_groups: Mapping[str, str]
     applications: Mapping[int, str]
     categories: Mapping[int, str]
     application_categories: Mapping[int, int]
@@ -70,6 +71,7 @@ class Names:
         return cls(
             edges=snapshot.edge_names,
             address_groups=snapshot.address_group_names,
+            service_groups=snapshot.service_group_names,
             applications=snapshot.applications,
             categories=snapshot.categories,
             application_categories=snapshot.application_categories,

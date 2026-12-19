@@ -1,9 +1,12 @@
 import shutil
 from pathlib import Path, PurePosixPath
+from typing import NamedTuple
 
 import pytest
+from pyvelo.config.flatten import flatten, under, within
 from pyvelo.config.load import load_documents
 from pyvelo.config.model import ResourceKey
+from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.problems import DocumentError, Problem
 from pyvelo.config.yaml import load_yaml
 from schedule_documents import DOCS
@@ -218,3 +221,112 @@ def test_each_in_file_problem_is_its_own_problem(root: Path) -> None:
         ),
     )
     assert len(str(caught.value).splitlines()) == 2
+
+
+EMPTY = "the key is empty; give a value or leave the key out"
+FIREWALL_RULE = "destination: {address_group: ut1-dc-servers}"
+
+
+class EmptyKey(NamedTuple):
+    file: str
+    old: str
+    new: str
+    location: str
+
+
+@pytest.mark.parametrize("empty", ["", " null", " ~"])
+@pytest.mark.parametrize(
+    "case",
+    [
+        EmptyKey("target.yaml", "name: lab\n", "name: lab\nretire:{}\n", "retire"),
+        EmptyKey(
+            "objects/address-groups/ut1-dc-servers.yaml",
+            "prefixes:",
+            "domains:{}\nprefixes:",
+            "domains",
+        ),
+        EmptyKey("edges/ut1-spoke-1.yaml", "  GE1: {}", "  GE1:{}", "interfaces.GE1"),
+        EmptyKey(
+            str(SPOKE),
+            "dhcp: {mode: server, lease: 24h}\n  guest:",
+            "dhcp:{}\n  guest:",
+            "vlans.corp.dhcp",
+        ),
+        EmptyKey(
+            str(SPOKE),
+            FIREWALL_RULE,
+            "destination:{}",
+            'segments["Global Segment"].firewall["0"].match.destination',
+        ),
+    ],
+)
+def test_a_key_stated_empty_is_refused_at_its_path(
+    root: Path, empty: str, case: EmptyKey
+) -> None:
+    edit(root, case.file, case.old, case.new.format(empty))
+    expected = Problem(PurePosixPath(case.file), case.location, EMPTY)
+    assert problems_of(root) == (expected,)
+
+
+def test_an_absent_ordinary_field_is_its_none_value_and_owned(root: Path) -> None:
+    edit(root, str(SPOKE), FIREWALL_RULE, "{}")
+    segment = load_documents(root).profiles["ut1-spoke"].segments[GLOBAL_SEGMENT]
+    assert segment.firewall[0].match.destination is None
+    flat = flatten(segment)
+    assert flat.leaves[("firewall", "block-x")] == {
+        "name": "block-x",
+        "match": {"destination": None},
+        "action": "deny",
+    }
+    assert flat.left == {("default_rules",)}
+
+
+def test_an_absent_owned_when_stated_field_is_left_to_the_vco(root: Path) -> None:
+    profile = load_documents(root).profiles["ut1-spoke"]
+    assert profile.segments[GLOBAL_SEGMENT].default_rules is None
+    assert ("segments", GLOBAL_SEGMENT, "default_rules") in flatten(profile).left
+
+
+def test_an_empty_collection_is_stated_empty_and_owned(root: Path) -> None:
+    edit(
+        root,
+        str(SPOKE),
+        "    business_policy:\n      - name: critical-app\n        match:\n"
+        "          application: Salesforce\n        action:\n          priority: high\n"
+        "          routes: {edges: auto, nsds: auto}\n",
+        "    business_policy: []\n",
+    )
+    profile = load_documents(root).profiles["ut1-spoke"]
+    assert profile.segments[GLOBAL_SEGMENT].business_policy == ()
+    rules = ("segments", GLOBAL_SEGMENT, "business_policy")
+    flat = flatten(profile)
+    assert not within(rules, flat.left)
+    assert not under(flat.leaves, [rules])
+
+
+EMPTY_ITEM = "the list item is empty; give a value or remove the item"
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        EmptyKey(
+            "objects/address-groups/ut1-dc-servers.yaml",
+            "prefixes: [10.99.0.0/16]",
+            "prefixes:\n  - 10.99.0.0/16\n  -\n",
+            'prefixes["1"]',
+        ),
+        EmptyKey(
+            str(SPOKE),
+            "vlans: [corp, guest, voice]",
+            "vlans: [corp, ~, voice]",
+            'models.edge6X0.interfaces.GE2.vlans["1"]',
+        ),
+    ],
+)
+def test_a_list_item_stated_empty_is_refused_at_its_path(
+    root: Path, case: EmptyKey
+) -> None:
+    edit(root, case.file, case.old, case.new)
+    expected = Problem(PurePosixPath(case.file), case.location, EMPTY_ITEM)
+    assert problems_of(root) == (expected,)

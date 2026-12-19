@@ -46,6 +46,7 @@ def documents_with_corp_prefix(length: int) -> Documents:
     return Documents(
         target=base.target,
         address_groups={},
+        service_groups={},
         profiles={"ut1-spoke": spoke.model_copy(update={"vlans": vlans})},
         edges={},
         files={},
@@ -82,6 +83,7 @@ def test_a_shared_vlan_prefix_outside_the_checked_range_is_refused() -> None:
     only = Documents(
         target=docs.target,
         address_groups={},
+        service_groups={},
         profiles={"ut1-spoke": changed},
         edges={},
         files={},

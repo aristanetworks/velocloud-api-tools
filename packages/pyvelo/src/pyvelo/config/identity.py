@@ -60,6 +60,8 @@ def wires_of(kind: Kind, snapshot: Snapshot) -> Mapping[str, Wire]:
             return snapshot.edges
         case "AddressGroup":
             return snapshot.address_groups
+        case "ServiceGroup":
+            return snapshot.service_groups
 
 
 def wire_of(snapshot: Snapshot, key: ResourceKey) -> Wire:
@@ -182,7 +184,8 @@ def followed(snapshot: Snapshot, ids: Mapping[ResourceKey, int]) -> Snapshot:
     profiles = _recorded_names("Profile", read, ids)
     edges = _recorded_names("Edge", read, ids)
     groups = _recorded_names("AddressGroup", read, ids)
-    if not (profiles or edges or groups):
+    services = _recorded_names("ServiceGroup", read, ids)
+    if not (profiles or edges or groups or services):
         return read
     return replace(
         read,
@@ -192,9 +195,13 @@ def followed(snapshot: Snapshot, ids: Mapping[ResourceKey, int]) -> Snapshot:
             for name, edge in _filed(read.edges, edges).items()
         },
         address_groups=_filed(read.address_groups, groups),
+        service_groups=_filed(read.service_groups, services),
         edge_names=_named_by_logical_id(read.edge_names, read.edges.values(), edges),
         address_group_names=_named_by_logical_id(
             read.address_group_names, read.address_groups.values(), groups
+        ),
+        service_group_names=_named_by_logical_id(
+            read.service_group_names, read.service_groups.values(), services
         ),
         raw=read,
     )

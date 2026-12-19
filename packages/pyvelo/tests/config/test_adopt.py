@@ -154,6 +154,24 @@ def test_adopting_writes_no_value_the_model_gives_unless_the_files_state_it(
     assert flatten(load(folder).profiles[SPOKE.name]).leaves == vco
 
 
+def test_adopting_a_field_the_vco_cleared_leaves_its_key_out(
+    tmp_path: Path,
+) -> None:
+    spoke = DOCS.profiles[SPOKE.name]
+    stated: object = spoke.model_dump(mode="json", exclude_unset=True)
+    assert is_dict(stated)
+    cleared = FirewallRule.model_validate(
+        {"name": "block-x", "match": {}, "action": "deny"}
+    )
+    rule = (*FIREWALL, "block-x")
+    edits = adopted_edits(Profile, stated, {rule: cleared.model_dump(mode="json")})
+    assert edits == {rule: {"name": "block-x", "match": {}, "action": "deny"}}
+    folder = copy_hub_and_spokes(tmp_path)
+    write_yaml(folder / SPOKE_FILE, Profile, edits)
+    segment = load(folder).profiles[SPOKE.name].segments[GLOBAL_SEGMENT]
+    assert segment.firewall == (cleared,)
+
+
 async def test_adopting_a_resource_guarded_while_being_built_is_refused_by_adopt(
     tmp_path: Path,
 ) -> None:

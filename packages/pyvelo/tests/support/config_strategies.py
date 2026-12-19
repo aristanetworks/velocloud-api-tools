@@ -7,8 +7,8 @@ from ipaddress import IPv4Address, IPv4Interface, IPv4Network
 from typing import Any, Final, get_args
 
 from hypothesis import strategies as st
-from pyvelo.config.model import AddressGroup, Edge, Profile, Target
-from pyvelo.config.model.common import GLOBAL_SEGMENT, lan_ports
+from pyvelo.config.model import AddressGroup, Edge, Profile, ServiceGroup, Target
+from pyvelo.config.model.common import GLOBAL_SEGMENT, PortRange, lan_ports
 from pyvelo.config.model.dhcp_option import DHCP_OPTION_ADAPTER, DhcpOption
 from pyvelo.config.model.edge import (
     Bgp,
@@ -42,6 +42,7 @@ from pyvelo.config.model.profile import (
     Trunk,
     Vpn,
 )
+from pyvelo.config.model.service_group import IcmpMatch
 from pyvelo.config.model.vlan import (
     DhcpOff,
     DhcpRelay,
@@ -65,6 +66,7 @@ from pyvelo.wire.families import SUPPORTED_FAMILIES
 VLAN_NAMES = ("a.b", "x y", "lan")
 RULE_NAMES = ("r1", "r.2", "r 3", "r/4")
 GROUP_NAMES = ("g1", "g.2", "g 3")
+SERVICE_GROUP_NAMES = ("s1", "s.2")
 EDGE_NAMES = ("e1", "e.2", "e 3")
 FILTER_NAMES = ("f1", "f.2")
 LEASES = (3600, 7200, 86400)
@@ -95,6 +97,7 @@ class Drawn:
     profile: Profile
     edges: tuple[Edge, ...]
     address_groups: tuple[AddressGroup, ...]
+    service_groups: tuple[ServiceGroup, ...]
 
 
 NETWORKS: Final = st.builds(
@@ -270,6 +273,36 @@ def address_groups(draw: st.DrawFn, name: str | None = None) -> AddressGroup:
         name=name or draw(_one_of(GROUP_NAMES)),
         prefixes=tuple(prefixes),
         domains=tuple(domains),
+    )
+
+
+PORTS: Final = st.integers(0, 65535) | st.builds(
+    lambda low, span: PortRange(low=low, high=low + span),
+    st.integers(0, 65000),
+    st.integers(1, 535),
+)
+ICMP_MATCHES: Final = st.builds(
+    IcmpMatch, type=st.integers(0, 254), code=st.none() | st.integers(0, 254)
+)
+
+
+def _entry_lists[T](entries: st.SearchStrategy[T]) -> st.SearchStrategy[list[T]]:
+    return st.lists(entries, max_size=3, unique_by=repr)
+
+
+@st.composite
+def service_groups(draw: st.DrawFn, name: str) -> ServiceGroup:
+    tcp, udp = draw(_entry_lists(PORTS)), draw(_entry_lists(PORTS))
+    icmp, icmpv6 = draw(_entry_lists(ICMP_MATCHES)), draw(_entry_lists(ICMP_MATCHES))
+    if not (tcp or udp or icmp or icmpv6):
+        tcp = [draw(PORTS)]
+    return ServiceGroup(
+        kind="ServiceGroup",
+        name=name,
+        tcp=tuple(tcp),
+        udp=tuple(udp),
+        icmp=tuple(icmp),
+        icmpv6=tuple(icmpv6),
     )
 
 
@@ -695,5 +728,9 @@ def documents(draw: st.DrawFn, profile_name: str | None = None) -> Drawn:
         edges=drawn,
         address_groups=tuple(
             draw(address_groups(name=n)) for n in _group_names(profile)
+        ),
+        service_groups=tuple(
+            draw(service_groups(name=n))
+            for n in draw(_subsets(SERVICE_GROUP_NAMES, max_size=2))
         ),
     )

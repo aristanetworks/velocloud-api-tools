@@ -4,6 +4,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, Literal
 
+from pyvelo.client.enums.enterprise import ObjectGroupType
+from pyvelo.config.ownership import ObjectGroupKind
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.wire.families import family_of
 
@@ -26,6 +28,11 @@ LICENCE: Final = frozenset({"id", "name"})
 OBJECT_ROW: Final = frozenset(
     {"id", "logicalId", "name", "type", "object", "edgeId", "parentGroupId", "data"}
 )
+OBJECT_GROUP_TYPES: Final[Mapping[ObjectGroupKind, ObjectGroupType]] = {
+    "AddressGroup": ObjectGroupType.ADDRESS_GROUP,
+    "ServiceGroup": ObjectGroupType.PORT_GROUP,
+}
+"""The VCO object group type of each object group kind."""
 type Module = Literal["deviceSettings", "QOS", "firewall", "WAN"]
 
 PROFILE_MODULES: Final[frozenset[Module]] = frozenset(
@@ -54,11 +61,12 @@ class EdgeWire:
 
 @dataclass(frozen=True)
 class Snapshot:
-    """Profiles, edges and address groups by name, services, the catalogue, names."""
+    """Profiles, edges and object groups by name, services, the catalogue, names."""
 
     profiles: Mapping[str, ProfileWire]
     edges: Mapping[str, EdgeWire]
     address_groups: Mapping[str, dict[str, Json]]
+    service_groups: Mapping[str, dict[str, Json]]
     services: tuple[dict[str, Json], ...]
     applications: Mapping[int, str]
     """Application names by application ID."""
@@ -70,6 +78,8 @@ class Snapshot:
     """Every listed edge's name by logical ID, read or not."""
     address_group_names: Mapping[str, str]
     """Every listed address group's name by logical ID, read or not."""
+    service_group_names: Mapping[str, str]
+    """Every listed service group's name by logical ID, read or not."""
     edge_families: Mapping[str, str]
     """Every listed edge's device family by edge name, read or not."""
     enterprise_id: int | None = None
@@ -85,7 +95,7 @@ class Snapshot:
         return self if self.raw is None else self.raw
 
 
-NOTHING_READ: Final = Snapshot({}, {}, {}, (), {}, {}, {}, {}, {}, {})
+NOTHING_READ: Final = Snapshot({}, {}, {}, {}, (), {}, {}, {}, {}, {}, {}, {})
 """What an offline plan reads: nothing, and no release."""
 
 
@@ -120,7 +130,7 @@ def vco_name(row: Mapping[str, Json]) -> str:
 
 def modules_by_name(rows: Iterable[Json]) -> dict[str, dict[str, Json]]:
     """Module rows, by module name."""
-    return {vco_name(row): row for row in map(_object, rows)}
+    return by_name(map(_object, rows))
 
 
 def _required(
@@ -187,6 +197,11 @@ def edge_from_stack(
     return edge_wire(record, _listed_modules(own), found)
 
 
+def by_name(rows: Iterable[dict[str, Json]]) -> dict[str, dict[str, Json]]:
+    """Object rows, by name."""
+    return {vco_name(row): row for row in rows}
+
+
 def names_by_logical_id(rows: Iterable[Mapping[str, Json]]) -> dict[str, str]:
     """Each row's name, by its logical ID."""
     return {str(row["logicalId"]): vco_name(row) for row in rows}
@@ -234,15 +249,19 @@ def snapshot_from_json(
             profiles[profile] if isinstance(profile, str) else None,
         )
     groups = object_rows(_rows(stage["address_groups"]))
+    # Stages recorded before service groups were read hold no service_groups key.
+    service_groups = object_rows(_rows(stage.get("service_groups", [])))
     return Snapshot(
         profiles=profiles,
         edges=edges,
-        address_groups={vco_name(row): row for row in groups},
+        address_groups=by_name(groups),
+        service_groups=by_name(service_groups),
         services=tuple(object_rows(_rows(stage["services"]))),
         applications=dict(applications),
         categories=dict(categories),
         application_categories=dict(application_categories),
         edge_names=names_by_logical_id(edge.record for edge in edges.values()),
         address_group_names=names_by_logical_id(groups),
+        service_group_names=names_by_logical_id(service_groups),
         edge_families=families_by_name(edge.record for edge in edges.values()),
     )

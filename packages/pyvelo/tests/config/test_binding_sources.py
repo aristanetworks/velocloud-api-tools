@@ -13,7 +13,7 @@ from pyvelo.config.bindings import (
 )
 from pyvelo.config.bindings.base import Names, Source
 from pyvelo.config.model import AddressGroup
-from pyvelo.config.read import read_address_group
+from pyvelo.config.read import read_object_group
 from pyvelo.config.snapshot import (
     EDGE_MODULES,
     EDGE_MODULES_IF_PRESENT,
@@ -88,7 +88,7 @@ def test_module_sources_are_modules_the_snapshot_keeps() -> None:
 def test_address_groups_read_through_their_registry() -> None:
     found = snapshot("01-address-group")
     row = found.address_groups["ut1-dc-servers"]
-    read = read_address_group(row, Names.of(found))
+    read = read_object_group("AddressGroup", row, Names.of(found))
     assert read.value == AddressGroup(
         kind="AddressGroup",
         name="ut1-dc-servers",

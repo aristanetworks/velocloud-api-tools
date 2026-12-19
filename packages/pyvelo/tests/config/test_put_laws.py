@@ -31,6 +31,7 @@ from pyvelo.config.bindings.puts import (
     INTERFACES_PUT,
     PROFILE_PUTS,
     PROFILE_SEGMENT_PUTS,
+    SERVICE_GROUP_PUTS,
     SegmentPut,
 )
 from pyvelo.config.identity import Wire
@@ -49,6 +50,7 @@ KINDED: Final[tuple[tuple[str, AnyPut], ...]] = (
     *(("Profile", p) for p in (*PROFILE_PUTS, *PROFILE_SEGMENT_PUTS)),
     *(("Edge", p) for p in (*EDGE_PUTS, *EDGE_SEGMENT_PUTS)),
     *(("AddressGroup", p) for p in ADDRESS_GROUP_PUTS),
+    *(("ServiceGroup", p) for p in SERVICE_GROUP_PUTS),
 )
 SPOKE_2_HELD: Final = frozenset((SPOKE_2, f) for f in ("vlans", "interfaces", "bgp"))
 

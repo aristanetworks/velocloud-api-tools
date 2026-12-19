@@ -1,5 +1,6 @@
 """Reading the objects the files and recorded IDs name from a VCO into a snapshot."""
 
+import asyncio
 from collections import Counter
 from collections.abc import Awaitable, Mapping, Sequence
 from typing import Final
@@ -7,7 +8,7 @@ from typing import Final
 import httpx2
 
 from pyvelo.client.enums.edge import GetEnterpriseEdgeListWith
-from pyvelo.client.enums.enterprise import EnterpriseServiceType, ObjectGroupType
+from pyvelo.client.enums.enterprise import EnterpriseServiceType
 from pyvelo.client.enums.profiles import GetConfigurationWith
 from pyvelo.client.exceptions import VcoError
 from pyvelo.client.protocol import VcoClientProtocol
@@ -25,12 +26,14 @@ from pyvelo.client.schemas.enterprise import (
 )
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 from pyvelo.client.schemas.system import GetVersionInfo
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.ownership import Kind
+from pyvelo.config.model import KIND_NOUNS, ResourceKey
+from pyvelo.config.ownership import Kind, ObjectGroupKind
 from pyvelo.config.snapshot import (
+    OBJECT_GROUP_TYPES,
     EdgeWire,
     ProfileWire,
     Snapshot,
+    by_name,
     edge_from_stack,
     families_by_name,
     modules_by_name,
@@ -48,11 +51,6 @@ _SERVICES: Final = (
     (EnterpriseServiceType.EDGE_HUB, "hub"),
     (EnterpriseServiceType.CLOUD_SECURITY_SERVICE, "cloud security"),
 )
-_WORDS: Final[Mapping[Kind, tuple[str, str]]] = {
-    "Profile": ("profile", "profiles"),
-    "Edge": ("edge", "edges"),
-    "AddressGroup": ("address group", "address groups"),
-}
 
 
 class ObserveError(Exception):
@@ -77,7 +75,7 @@ def _chosen(
     chosen = [r for r in rows if vco_name(r) in named or vco_id(r) in recorded]
     for name, count in sorted(Counter(vco_name(r) for r in chosen).items()):
         if count > 1:
-            one, many = _WORDS[kind]
+            one, many = KIND_NOUNS[kind]
             raise ObserveError(
                 f"which {one} to change is ambiguous: {count} {many} are named"
                 f" {name!r}; nothing is changed until one is renamed"
@@ -145,11 +143,19 @@ async def observe(  # noqa: PLR0913 (the reads' inputs and the two read once per
             )
         ),
     )
-    groups = await _read(
-        "the address groups",
-        client.get_object_group_rows(
-            GetObjectGroups(enterprise_id=own, type_=ObjectGroupType.ADDRESS_GROUP)
-        ),
+    group_rows = await asyncio.gather(
+        *(
+            _read(
+                f"the {KIND_NOUNS[kind][1]}",
+                client.get_object_group_rows(
+                    GetObjectGroups(enterprise_id=own, type_=group_type)
+                ),
+            )
+            for kind, group_type in OBJECT_GROUP_TYPES.items()
+        )
+    )
+    groups: dict[ObjectGroupKind, list[dict[str, Json]]] = dict(
+        zip(OBJECT_GROUP_TYPES, group_rows, strict=True)
     )
     services = [
         row
@@ -163,7 +169,10 @@ async def observe(  # noqa: PLR0913 (the reads' inputs and the two read once per
     ]
     chosen_profiles = _chosen("Profile", listed_profiles, names, ids)
     chosen_edges = _chosen("Edge", listed_edges, names, ids)
-    chosen_groups = _chosen("AddressGroup", groups, names, ids)
+    chosen_groups = {
+        kind: by_name(object_rows(_chosen(kind, rows, names, ids)))
+        for kind, rows in groups.items()
+    }
     if catalogue is None:
         catalogue = await _catalogue(client, own)
     failures: list[str] = []
@@ -190,13 +199,15 @@ async def observe(  # noqa: PLR0913 (the reads' inputs and the two read once per
     return Snapshot(
         profiles=profiles,
         edges=edges,
-        address_groups={vco_name(r): r for r in object_rows(chosen_groups)},
+        address_groups=chosen_groups["AddressGroup"],
+        service_groups=chosen_groups["ServiceGroup"],
         services=tuple(object_rows(services)),
         applications={a.id_: a.display_name for a in catalogue.applications},
         categories=category_names(catalogue.application_classes),
         application_categories={a.id_: a.class_ for a in catalogue.applications},
         edge_names=names_by_logical_id(listed_edges),
-        address_group_names=names_by_logical_id(groups),
+        address_group_names=names_by_logical_id(groups["AddressGroup"]),
+        service_group_names=names_by_logical_id(groups["ServiceGroup"]),
         edge_families=families_by_name(listed_edges),
         enterprise_id=own,
         release=release,

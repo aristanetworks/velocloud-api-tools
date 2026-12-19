@@ -119,6 +119,10 @@ def renamed_in_vco(found: Snapshot, old: ResourceKey, new: str) -> Snapshot:
             row = found.address_groups[old.name] | name
             groups = _moved(found.address_groups, old.name, new, row)
             return dataclasses.replace(found, address_groups=groups)
+        case "ServiceGroup":
+            row = found.service_groups[old.name] | name
+            groups = _moved(found.service_groups, old.name, new, row)
+            return dataclasses.replace(found, service_groups=groups)
 
 
 def profile_at(

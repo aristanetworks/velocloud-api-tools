@@ -29,6 +29,7 @@ RUN: Final = LAB / "runs" / "u1-apply"
 OURS: Final = "ut1-"
 EDGE_SPECIFIC: Final = "Edge Specific Profile"
 UNRECORDED: Final = frozenset({VERSION_READ})
+SERVICE_GROUP_READ: Final = ("enterprise/getObjectGroups", "port_group")
 HUB_NAME: Final = re.compile(r"^(.+)_(\d+)_(\d+)_(\d+)$")
 VNF_NAME: Final = re.compile(r"^(Edge VNF)-(\d+)-\d+$")
 NAMES_WITH_IDS: Final = {
@@ -306,11 +307,22 @@ def lab_edge_module(which: str) -> Row:
     return module
 
 
+def _service_group_read(exchange: Exchange) -> bool:
+    return (exchange.method, exchange.params.get("type")) == SERVICE_GROUP_READ
+
+
 def exchange_differences(
     ids: Ids, lab: tuple[Exchange, ...], fake: list[Exchange], label: str
 ) -> list[str]:
-    lab = tuple(e for e in lab if e.method not in UNRECORDED)
-    fake = [e for e in fake if e.method not in UNRECORDED]
+    recorded_with_service_groups = any(_service_group_read(e) for e in lab)
+
+    def compared(exchange: Exchange) -> bool:
+        return exchange.method not in UNRECORDED and (
+            recorded_with_service_groups or not _service_group_read(exchange)
+        )
+
+    lab = tuple(e for e in lab if compared(e))
+    fake = [e for e in fake if compared(e)]
     methods = [e.method for e in lab], [e.method for e in fake]
     found = [] if methods[0] == methods[1] else [f"{label}: methods {methods}"]
     for n, (want, got) in enumerate(zip(lab, fake, strict=False), start=1):

@@ -1,20 +1,33 @@
 """IDs and rows an operation's call names, resolved from the latest snapshot."""
 
+from collections.abc import Sequence
 from typing import assert_never
 
+from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.config.bindings.address_group_put import (
     put_address_group_domains,
     put_address_group_prefixes,
 )
+from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.desired import Desired
+from pyvelo.config.bindings.helpers import group_label, group_rows
+from pyvelo.config.bindings.service_group_wire import (
+    with_icmp_types,
+    with_ports,
+    with_service_group,
+)
 from pyvelo.config.identity import Wire, ids_by_name, wire_of
-from pyvelo.config.model import ResourceKey
+from pyvelo.config.model import ResourceKey, kind_noun
 from pyvelo.config.operations.change import (
+    GroupUpdate,
     UpdateAddressGroupDomains,
     UpdateAddressGroupPrefixes,
+    UpdateServiceGroupIcmpTypes,
+    UpdateServiceGroupPorts,
 )
-from pyvelo.config.operations.create import CreateAddressGroup
-from pyvelo.config.snapshot import Snapshot
+from pyvelo.config.operations.create import CreateAddressGroup, CreateServiceGroup
+from pyvelo.config.ownership import ObjectGroupKind, is_object_group
+from pyvelo.config.snapshot import OBJECT_GROUP_TYPES, Snapshot
 from pyvelo.core.json import Json, is_dict
 
 
@@ -50,47 +63,93 @@ def wire_named(snapshot: Snapshot, key: ResourceKey) -> Wire:
 
 
 def as_group_row(wire: Wire, key: ResourceKey) -> dict[str, Json]:
-    """*wire*, read for *key*, as an address group's row."""
+    """*wire*, read for *key*, as an object group's row."""
     if not is_dict(wire):
-        raise OperationError(f"{key.label} is not an address group")
+        raise OperationError(
+            f"{key.label} is not read as one {kind_noun(key.kind)} row"
+        )
     return wire
 
 
 def group_row(snapshot: Snapshot, key: ResourceKey) -> dict[str, Json]:
-    """The address group *key*'s row."""
+    """The object group *key*'s row."""
     return as_group_row(wire_named(snapshot, key), key)
 
 
-def _data_rows(data: Json) -> list[dict[str, Json]]:
-    if not isinstance(data, list):
-        raise OperationError("an address group's data is not a list")
-    rows = [r for r in data if isinstance(r, dict)]
+def _group_kind(key: ResourceKey) -> ObjectGroupKind:
+    if not is_object_group(key.kind):
+        raise OperationError(f"{key.label} is not an object group")
+    return key.kind
+
+
+def group_type(key: ResourceKey) -> ObjectGroupType:
+    """The VCO object group type of *key*'s kind."""
+    return OBJECT_GROUP_TYPES[_group_kind(key)]
+
+
+def group_entries(row: dict[str, Json], key: ResourceKey) -> list[dict[str, Json]]:
+    """The data rows the object group *key*'s *row* holds, as read."""
+    kind = _group_kind(key)
+    data = group_rows(kind, row)
+    if isinstance(data, Unrepresentable):
+        raise OperationError(data.reason)
+    rows = [r for r in data if is_dict(r)]
     if len(rows) != len(data):
-        raise OperationError(
-            "an address group's data holds a row that is not an object"
-        )
+        label = group_label(kind, row)
+        raise OperationError(f"{label}: data holds a row that is not an object")
     return rows
 
 
-def group_entries(row: dict[str, Json]) -> list[dict[str, Json]]:
-    """The data rows the address group *row* holds, as read."""
-    return _data_rows(row.get("data"))
-
-
-def group_data(
-    row: dict[str, Json],
-    op: CreateAddressGroup | UpdateAddressGroupPrefixes | UpdateAddressGroupDomains,
-    ctx: Desired,
+def created_data(
+    row: dict[str, Json], op: CreateAddressGroup | CreateServiceGroup, ctx: Desired
 ) -> list[dict[str, Json]]:
-    """The data rows the address group *row* is written with for *op*."""
+    """The data rows a new object group, *row*, is written with for *op*."""
     match op:
         case CreateAddressGroup():
             with_prefixes = put_address_group_prefixes(row, op.prefixes, ctx)
             written = put_address_group_domains(with_prefixes, op.domains, ctx)
-        case UpdateAddressGroupPrefixes():
-            written = put_address_group_prefixes(row, op.prefixes, ctx)
-        case UpdateAddressGroupDomains():
-            written = put_address_group_domains(row, op.domains, ctx)
+        case CreateServiceGroup():
+            written = with_service_group(row, op.group)
         case _:
             assert_never(op)
-    return group_entries(written)
+    return group_entries(written, op.resource)
+
+
+def _updated(row: dict[str, Json], op: GroupUpdate, ctx: Desired) -> dict[str, Json]:
+    match op:
+        case UpdateAddressGroupPrefixes():
+            return put_address_group_prefixes(row, op.prefixes, ctx)
+        case UpdateAddressGroupDomains():
+            return put_address_group_domains(row, op.domains, ctx)
+        case UpdateServiceGroupPorts():
+            return with_ports(row, op.field, op.entries)
+        case UpdateServiceGroupIcmpTypes():
+            return with_icmp_types(row, op.field, op.entries)
+        case _:
+            assert_never(op)
+
+
+def updated_data(
+    row: dict[str, Json],
+    op: GroupUpdate,
+    ctx: Desired,
+    *,
+    also: Sequence[GroupUpdate],
+) -> list[dict[str, Json]]:
+    """The data rows object group *row* is written with for *op* and *also*.
+
+    *also* is the run's later updates of the same group, sent in this one call; every
+    other field keeps its rows as read.
+    """
+    written = row
+    for update in (op, *also):
+        written = _updated(written, update, ctx)
+    return group_entries(written, op.resource)
+
+
+def unchanged(
+    op: GroupUpdate, snapshot: Snapshot, ctx: Desired, *, also: Sequence[GroupUpdate]
+) -> bool:
+    """Whether *op* and *also* would write the rows the VCO already holds."""
+    row = group_row(snapshot, op.resource)
+    return updated_data(row, op, ctx, also=also) == group_entries(row, op.resource)

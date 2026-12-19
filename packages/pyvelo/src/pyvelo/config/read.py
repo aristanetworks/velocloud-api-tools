@@ -22,7 +22,6 @@ from pyvelo.config.flatten import (
 from pyvelo.config.identity import Wire, wire_of, wires_of
 from pyvelo.config.model import (
     RESOURCES,
-    AddressGroup,
     Edge,
     Profile,
     Resource,
@@ -31,6 +30,7 @@ from pyvelo.config.model import (
 from pyvelo.config.model.edge import EdgeSegment
 from pyvelo.config.model.profile import Segment
 from pyvelo.config.operations import Operation
+from pyvelo.config.ownership import Kind, ObjectGroupKind, is_object_group
 from pyvelo.config.plan import resource_order
 from pyvelo.config.snapshot import EdgeWire, ProfileWire, Snapshot, vco_name
 from pyvelo.config.state import Building, Sending
@@ -166,22 +166,29 @@ def read_edge(wire: EdgeWire, names: Names) -> Observation:
     return Observation(value, held)
 
 
-def read_address_group(row: dict[str, Json], names: Names) -> Observation:
-    """An address group as its registered bindings read its object row."""
+def read_object_group(
+    kind: ObjectGroupKind, row: dict[str, Json], names: Names
+) -> Observation:
+    """An object group of *kind* as its registered reading reads its object row."""
+    reading = bindings.OBJECT_GROUPS[kind]
     value, held = _assemble(
-        AddressGroup,
-        {"kind": "AddressGroup", "name": vco_name(row)},
-        {b.field: b.get(row, names) for b in bindings.ADDRESS_GROUP},
+        RESOURCES[kind],
+        {"kind": kind, "name": vco_name(row)},
+        reading.fields(row, names),
     )
+    if held and reading.held_whole:
+        return Observation(value, {(): "; ".join(dict.fromkeys(held.values()))})
     return Observation(value, held)
 
 
-def _read(filed_as: str, wire: Wire, names: Names) -> Observation:
+def _read(kind: Kind, filed_as: str, wire: Wire, names: Names) -> Observation:
     if isinstance(wire, ProfileWire):
         return read_profile(wire, names, filed_as=filed_as)
     if isinstance(wire, EdgeWire):
         return read_edge(wire, names)
-    return read_address_group(wire, names)
+    if not is_object_group(kind):
+        raise TypeError(f"{kind} {filed_as!r} is held as an object row")
+    return read_object_group(kind, wire, names)
 
 
 def read_resource(
@@ -192,14 +199,14 @@ def read_resource(
         wire = wire_of(snapshot, key)
     except KeyError:
         return None
-    return _read(key.name, wire, names)
+    return _read(key.kind, key.name, wire, names)
 
 
 def read_snapshot(snapshot: Snapshot) -> dict[ResourceKey, Observation]:
-    """Every address group, profile and edge in *snapshot*, read."""
+    """Every object group, profile and edge in *snapshot*, read."""
     names = Names.of(snapshot)
     return {
-        ResourceKey(kind, name): _read(name, wire, names)
+        ResourceKey(kind, name): _read(kind, name, wire, names)
         for kind in RESOURCES
         for name, wire in wires_of(kind, snapshot).items()
     }

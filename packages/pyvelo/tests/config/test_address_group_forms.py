@@ -15,7 +15,7 @@ from pyvelo.config.bindings.resources_get import (
     address_group_prefixes,
 )
 from pyvelo.config.model import AddressGroup
-from pyvelo.config.read import read_address_group
+from pyvelo.config.read import read_object_group
 from pyvelo.core.json import Json
 
 STAGE: Final = "16-rules"
@@ -88,7 +88,7 @@ TWO_AS_ONE: Final = (
 
 
 def test_entries_reading_as_one_prefix_read_as_it_once() -> None:
-    observation = read_address_group(group(*TWO_AS_ONE), names_at(STAGE))
+    observation = read_object_group("AddressGroup", group(*TWO_AS_ONE), names_at(STAGE))
     assert observation.held == {}
     assert isinstance(observation.value, AddressGroup)
     assert observation.value.prefixes == nets("10.62.1.0/24", "10.62.3.7/32")
@@ -122,8 +122,8 @@ def test_a_domain_entry_with_other_keys_holds_the_domains() -> None:
 
 
 def test_a_domain_only_group_reads_no_prefixes_and_keeps_case() -> None:
-    observation = read_address_group(
-        group(DOMAIN, {"domain": "example.com"}), names_at(STAGE)
+    observation = read_object_group(
+        "AddressGroup", group(DOMAIN, {"domain": "example.com"}), names_at(STAGE)
     )
     assert observation.held == {}
     assert isinstance(observation.value, AddressGroup)
@@ -132,7 +132,9 @@ def test_a_domain_only_group_reads_no_prefixes_and_keeps_case() -> None:
 
 
 def test_a_mixed_group_reads_both() -> None:
-    observation = read_address_group(group(EXACT, DOMAIN, PREFIX), names_at(STAGE))
+    observation = read_object_group(
+        "AddressGroup", group(EXACT, DOMAIN, PREFIX), names_at(STAGE)
+    )
     assert observation.held == {}
     assert isinstance(observation.value, AddressGroup)
     assert observation.value.prefixes == nets("10.62.1.0/24", "10.62.3.7/32")
@@ -140,8 +142,8 @@ def test_a_mixed_group_reads_both() -> None:
 
 
 def test_a_wildcard_domain_read_from_the_vco_is_held() -> None:
-    observation = read_address_group(
-        group(PREFIX, {"domain": "*.example.org"}), names_at(STAGE)
+    observation = read_object_group(
+        "AddressGroup", group(PREFIX, {"domain": "*.example.org"}), names_at(STAGE)
     )
     assert list(observation.held) == [("domains",)]
 

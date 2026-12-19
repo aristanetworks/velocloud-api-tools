@@ -10,10 +10,16 @@ from typing import Final, TypeIs
 
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.operations.change import (
+    GROUP_UPDATES,
     AssignProfile,
+    GroupUpdate,
     SetDeviceSecretsOff,
     UpdateAddressGroupDomains,
     UpdateAddressGroupPrefixes,
+    UpdateServiceGroupIcmp,
+    UpdateServiceGroupIcmpv6,
+    UpdateServiceGroupTcp,
+    UpdateServiceGroupUdp,
 )
 from pyvelo.config.operations.create import CREATES, Create
 from pyvelo.config.operations.delete import DELETES, Delete
@@ -35,6 +41,10 @@ type Change = (
     | AssignProfile
     | UpdateAddressGroupPrefixes
     | UpdateAddressGroupDomains
+    | UpdateServiceGroupTcp
+    | UpdateServiceGroupUdp
+    | UpdateServiceGroupIcmp
+    | UpdateServiceGroupIcmpv6
     | EnableHub
     | EnableBackhaul
     | DisableBackhaul
@@ -58,6 +68,11 @@ def is_delete(op: Operation) -> TypeIs[Delete]:
 def is_rename(op: Operation) -> TypeIs[Rename]:
     """Whether *op* renames its resource."""
     return isinstance(op, _RENAMES)
+
+
+def is_group_update(op: Operation) -> TypeIs[GroupUpdate]:
+    """Whether *op* replaces fields of an object group that exists."""
+    return isinstance(op, GROUP_UPDATES)
 
 
 def phase_of(op: Operation) -> Phase:

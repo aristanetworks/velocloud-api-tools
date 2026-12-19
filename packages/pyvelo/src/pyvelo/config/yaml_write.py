@@ -15,7 +15,7 @@ from ruamel.yaml import YAML
 from ruamel.yaml.emitter import RoundTripEmitter
 
 from pyvelo.config.flatten import FieldPath, flatten, render_path
-from pyvelo.config.load import validation_problems
+from pyvelo.config.load import empty_values, validation_problems
 from pyvelo.config.model_path import PathRefused
 from pyvelo.config.problems import DocumentError
 from pyvelo.config.yaml import load_yaml
@@ -180,22 +180,26 @@ def _comment_lines(text: str, outside: Sequence[range] = ()) -> list[str]:
     ]
 
 
-def _as_written(text: str, file: Path) -> dict[str, Json]:
+def _loaded(text: str, file: Path, what: str) -> Json:
     try:
         document = load_yaml(text, PurePosixPath(file.name))
     except DocumentError as error:
-        raise WriteRefused(file, (), f"the file does not load: {error}") from error
+        raise WriteRefused(file, (), f"{what} does not load: {error}") from error
+    if empty := empty_values(document):
+        path, message = empty[0]
+        raise WriteRefused(file, (path,), f"{what} does not load: {message}")
+    return document
+
+
+def _as_written(text: str, file: Path) -> dict[str, Json]:
+    document = _loaded(text, file, "the file")
     if not is_dict(document):
         raise WriteRefused(file, (), "the document is not a mapping")
     return document
 
 
 def _read_back(text: str, file: Path) -> object:
-    try:
-        return load_yaml(text, PurePosixPath(file.name))
-    except DocumentError as error:
-        reason = f"the written file does not load: {error}"
-        raise WriteRefused(file, (), reason) from error
+    return _loaded(text, file, "the written file")
 
 
 def _validated(

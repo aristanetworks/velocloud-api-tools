@@ -8,7 +8,7 @@ from typing import Final, NamedTuple, Self
 
 from pydantic import ValidationError
 
-from pyvelo.config.flatten import render_path
+from pyvelo.config.flatten import FieldPath, render_path
 from pyvelo.config.model import (
     RESOURCES,
     AddressGroup,
@@ -16,13 +16,14 @@ from pyvelo.config.model import (
     Profile,
     Resource,
     ResourceKey,
+    ServiceGroup,
     Target,
 )
-from pyvelo.config.model.common import PROBLEMS, FieldProblem
+from pyvelo.config.model.common import PROBLEMS, FieldProblem, is_union_tag
 from pyvelo.config.ownership import Kind
 from pyvelo.config.problems import DocumentError, Problem
 from pyvelo.config.yaml import load_yaml
-from pyvelo.core.json import Json
+from pyvelo.core.json import Json, is_dict, is_list
 
 TARGET_FILE: Final = PurePosixPath("target.yaml")
 """The target file, under the root."""
@@ -30,6 +31,7 @@ _FOLDERS: dict[Kind, PurePosixPath] = {
     "Profile": PurePosixPath("profiles"),
     "Edge": PurePosixPath("edges"),
     "AddressGroup": PurePosixPath("objects/address-groups"),
+    "ServiceGroup": PurePosixPath("objects/service-groups"),
 }
 _KINDS: dict[tuple[str, ...], Kind] = {
     folder.parts: kind for kind, folder in _FOLDERS.items()
@@ -42,8 +44,12 @@ def folder_of(kind: Kind) -> PurePosixPath:
 
 
 _MISPLACED = (
-    "YAML files belong in target.yaml, profiles/, edges/ or objects/address-groups/"
+    "YAML files belong in target.yaml, profiles/, edges/, objects/address-groups/"
+    " or objects/service-groups/"
 )
+
+_EMPTY_KEY = "the key is empty; give a value or leave the key out"
+_EMPTY_ITEM = "the list item is empty; give a value or remove the item"
 
 
 class StatedRename(NamedTuple):
@@ -61,6 +67,7 @@ class Documents:
 
     target: Target
     address_groups: Mapping[str, AddressGroup]
+    service_groups: Mapping[str, ServiceGroup]
     profiles: Mapping[str, Profile]
     edges: Mapping[str, Edge]
     files: Mapping[ResourceKey, PurePosixPath]
@@ -68,6 +75,7 @@ class Documents:
     def _groups(self) -> dict[Kind, Mapping[str, Resource]]:
         return {
             "AddressGroup": self.address_groups,
+            "ServiceGroup": self.service_groups,
             "Profile": self.profiles,
             "Edge": self.edges,
         }
@@ -97,6 +105,7 @@ class Documents:
         return replace(
             self,
             address_groups=kept("AddressGroup", self.address_groups),
+            service_groups=kept("ServiceGroup", self.service_groups),
             profiles=kept("Profile", self.profiles),
             edges=kept("Edge", self.edges),
             files={k: f for k, f in self.files.items() if k not in keys},
@@ -129,7 +138,7 @@ def validation_problems(
     """One problem per message in *error*, at its field path."""
     problems: list[Problem] = []
     for item in error.errors(include_url=False):
-        loc = tuple(str(part) for part in item["loc"])
+        loc = tuple(str(part) for part in item["loc"] if not is_union_tag(part))
         if item["type"] == PROBLEMS:
             pairs: tuple[FieldProblem, ...] = item.get("ctx", {})["problems"]
             problems += [
@@ -142,6 +151,25 @@ def validation_problems(
         else:
             problems.append(Problem(file, render_path(loc), item["msg"]))
     return problems
+
+
+def _empty(value: Json, path: FieldPath) -> Iterator[FieldProblem]:
+    if is_dict(value):
+        items = [(key, item, _EMPTY_KEY) for key, item in value.items()]
+    elif is_list(value):
+        items = [(str(at), item, _EMPTY_ITEM) for at, item in enumerate(value)]
+    else:
+        return
+    for key, item, message in items:
+        if item is None:
+            yield (*path, key), message
+        else:
+            yield from _empty(item, (*path, key))
+
+
+def empty_values(document: Json) -> list[FieldProblem]:
+    """Each key or list item *document* states with no value, which files never do."""
+    return list(_empty(document, ()))
 
 
 def _mapping(
@@ -157,6 +185,9 @@ def _mapping(
         return None
     if not isinstance(data, dict):
         problems.append(Problem(file, "", "a file holds one mapping"))
+        return None
+    if empty := empty_values(data):
+        problems.extend(Problem(file, render_path(p), m) for p, m in empty)
         return None
     return data
 
@@ -190,13 +221,17 @@ def _read(
         return None
 
 
+def _of_kind[R: Resource](
+    found: Mapping[ResourceKey, Resource], model: type[R]
+) -> dict[str, R]:
+    return {key.name: r for key, r in found.items() if isinstance(r, model)}
+
+
 def load_documents(root: Path) -> Documents:
     """Load every file under *root*; raises DocumentError listing all problems."""
     problems: list[Problem] = []
     target: Target | None = None
-    address_groups: dict[str, AddressGroup] = {}
-    profiles: dict[str, Profile] = {}
-    edges: dict[str, Edge] = {}
+    found: dict[ResourceKey, Resource] = {}
     files: dict[ResourceKey, PurePosixPath] = {}
     first_by_folded: dict[tuple[str, str], PurePosixPath] = {}
     for file in _yaml_files(root):
@@ -216,12 +251,7 @@ def load_documents(root: Path) -> Documents:
                 problems.append(Problem(file, "name", message))
                 continue
             first_by_folded[folded] = file
-            if isinstance(resource, AddressGroup):
-                address_groups[key.name] = resource
-            elif isinstance(resource, Profile):
-                profiles[key.name] = resource
-            else:
-                edges[key.name] = resource
+            found[key] = resource
             files[key] = file
     if not (root / TARGET_FILE).is_file() and not any(
         p.file == TARGET_FILE for p in problems
@@ -231,8 +261,9 @@ def load_documents(root: Path) -> Documents:
         raise DocumentError(tuple(problems))
     return Documents(
         target=target,
-        address_groups=address_groups,
-        profiles=profiles,
-        edges=edges,
+        address_groups=_of_kind(found, AddressGroup),
+        service_groups=_of_kind(found, ServiceGroup),
+        profiles=_of_kind(found, Profile),
+        edges=_of_kind(found, Edge),
         files=files,
     )

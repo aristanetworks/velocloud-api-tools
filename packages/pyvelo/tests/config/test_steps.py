@@ -134,6 +134,10 @@ def test_field_operations_cover_the_operation_fields() -> None:
         ("Edge", "licence"),
         ("AddressGroup", "prefixes"),
         ("AddressGroup", "domains"),
+        ("ServiceGroup", "tcp"),
+        ("ServiceGroup", "udp"),
+        ("ServiceGroup", "icmp"),
+        ("ServiceGroup", "icmpv6"),
     }
 
 

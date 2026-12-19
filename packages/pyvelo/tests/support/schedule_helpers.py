@@ -88,7 +88,9 @@ def solo_example() -> tuple[Target, Drawn]:
     edge = docs.edges["ut1-hub-1"].model_copy(
         update={"name": "solo-1", "profile": "solo", "segments": {}}
     )
-    return docs.target, Drawn(profile=profile, edges=(edge,), address_groups=())
+    return docs.target, Drawn(
+        profile=profile, edges=(edge,), address_groups=(), service_groups=()
+    )
 
 
 def copy_hub_and_spokes(tmp_path: Path) -> Path:
