@@ -495,15 +495,6 @@ def _complete(
     return copy
 
 
-def missing(
-    module: FilledModule, data: Mapping[str, Json], fill: Fill
-) -> tuple[WirePath, ...]:
-    """The wire paths of the fill's blocks *data* lacks, as `segments[n]` paths."""
-    return tuple(
-        gap.path for gap in _all_gaps(fill.modules.get(module, {}), dict(data))
-    )
-
-
 def _block(gap: _Gap, side: Side) -> Block:
     place = _PLACES[gap.level]
     rows = place.rows[side]

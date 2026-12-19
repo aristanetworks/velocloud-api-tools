@@ -10,6 +10,7 @@ import pytest
 from fill_helpers import (
     edge_settings,
     fill,
+    missing,
     profile_settings,
     routed_row,
     vlan_row,
@@ -24,7 +25,6 @@ from pyvelo.wire.fills import (
     contract_of,
     fill_for,
     lacking_blocks,
-    missing,
     newest_fill,
     parse_fill,
 )

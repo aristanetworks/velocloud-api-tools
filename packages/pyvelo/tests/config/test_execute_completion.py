@@ -18,7 +18,7 @@ from execute_helpers import (
     writes,
 )
 from fake_vco import UPDATE, FakeVco, held
-from fill_helpers import fill
+from fill_helpers import fill, missing
 from lab_stages import SPOKE_EDGES_STAGE
 from lab_vco import RELEASE
 from pyvelo.config import compliance as compliance_module
@@ -39,7 +39,7 @@ from pyvelo.config.schedule_io import render_schedule
 from pyvelo.config.state import Completion, ModuleKey
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.steps import Write, render_step
-from pyvelo.wire.fills import FILLED_MODULES, FilledModule, completed, missing
+from pyvelo.wire.fills import FILLED_MODULES, FilledModule, completed
 from schedule_documents import DOCS, with_guest_lease, with_profile
 from schedule_helpers import HUB, SPOKE
 from segment_helpers import unreadable_default_rule
