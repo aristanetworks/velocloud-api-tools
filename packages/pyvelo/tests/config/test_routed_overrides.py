@@ -11,7 +11,7 @@ from put_context import desired_at
 from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.bindings.edge_interfaces_get import EDGE_INTERFACES
-from pyvelo.config.bindings.edge_overrides_get import EDGE_OVERRIDES
+from pyvelo.config.bindings.edge_overrides_get import PORT_OVERRIDES
 from pyvelo.config.bindings.edge_overrides_put import put_override_port
 from pyvelo.config.bindings.module_writes import put_source
 from pyvelo.config.bindings.override_rows import (
@@ -245,7 +245,7 @@ def test_a_static_override_needs_its_address_to_read() -> None:
         "cidrPrefix": None,
         "netmask": None,
     }
-    found = readable(EDGE_OVERRIDES.get(after, edge_at(STAGE, "ut1-hub-1")[1]))
+    found = readable(PORT_OVERRIDES.get(after, edge_at(STAGE, "ut1-hub-1")[1]))
     assert isinstance(found["GE3"], Unrepresentable)
     assert "a static port needs an address" in found["GE3"].reason
 
@@ -308,7 +308,7 @@ def test_a_take_over_the_model_cannot_state_holds_its_port(
     wire, edge = hub()
     after = written(wire, taking_over(edge, GE3=LAN_STATIC))
     routed(after, "GE3").update(keys)
-    found = readable(EDGE_OVERRIDES.get(after, edge_at(STAGE, "ut1-hub-1")[1]))
+    found = readable(PORT_OVERRIDES.get(after, edge_at(STAGE, "ut1-hub-1")[1]))
     assert isinstance(held := found["GE3"], Unrepresentable)
     assert reason in held.reason
 

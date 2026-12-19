@@ -5,7 +5,7 @@ unsupported decides from the documents alone; unsupported_changes needs the obse
 resource.
 """
 
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Collection, Iterator
 from typing import Final
 
 from pyvelo.config.flatten import FieldPath, render_path
@@ -16,10 +16,6 @@ from pyvelo.config.model.vlan import PerEdge, Shared, prefix_length
 from pyvelo.config.problems import Problem
 
 SUPPORTED_VLAN_PREFIXES: Final = range(16, 31)
-_NOT_YET_VLANS: Final[Mapping[FieldPath, str]] = {
-    ("overrides", "vlans"): "taking over a profile VLAN",
-    ("local_vlans",): "a local VLAN",
-}
 PORT_KINDS_CHANGEABLE: Final = frozenset({"edge6X0"})
 
 
@@ -48,12 +44,6 @@ def _edge_prefix_problems(
     file = documents.files.get(ResourceKey("Edge", name))
     for path, vlans in edge.vlan_maps:
         for vlan_name, vlan in vlans.items():
-            if (not_yet := _NOT_YET_VLANS.get(path)) is not None:
-                at = render_path((*path, vlan_name))
-                yield Problem(file, at, f"{not_yet} is not supported yet")
-            elif vlan.pool is not None:
-                at = render_path((*path, vlan_name, "pool"))
-                yield Problem(file, at, "an edge DHCP pool is not supported yet")
             length = vlan.address.network.prefixlen
             if length not in SUPPORTED_VLAN_PREFIXES:
                 yield Problem(

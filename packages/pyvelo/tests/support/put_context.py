@@ -74,7 +74,7 @@ def readings(wire: Wire, names: Names) -> Readings:
         )
     if isinstance(wire, EdgeWire):
         return Readings(
-            {b.field: b.get(wire, names) for b in bindings.EDGE},
+            {b.field: b.read(wire, names).value for b in bindings.EDGE},
             {b.field: b.get(wire, names) for b in bindings.EDGE_SEGMENT},
         )
     return Readings({b.field: b.get(wire, names) for b in bindings.ADDRESS_GROUP}, {})

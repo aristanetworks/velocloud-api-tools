@@ -1,4 +1,5 @@
 import copy
+import dataclasses
 from ipaddress import IPv4Address, IPv4Interface
 from typing import Any, Final
 
@@ -11,7 +12,7 @@ from pyvelo.config.bindings.edge_vlans_get import EDGE_VLANS
 from pyvelo.config.bindings.interfaces_get import INTERFACES
 from pyvelo.config.model.common import lan_ports
 from pyvelo.config.model.edge_overrides import EdgeInterface
-from pyvelo.config.model.edge_vlans import EdgeVlan
+from pyvelo.config.model.edge_vlans import EdgeVlan, Pool
 from pyvelo.config.model.profile import ModelSettings
 from pyvelo.config.read import read_edge
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
@@ -89,17 +90,13 @@ def test_spoke_edges_list_every_port_with_no_address() -> None:
     assert read_interfaces("17-spoke-edges", "ut1-spoke-2") == NO_ADDRESSES
 
 
-def test_an_overridden_edge_vlan_holds_the_edge_vlans() -> None:
-    reason = (
-        "VLAN 20 'guest': override is true; the row is protected from profile"
-        " writes, and edge overrides are not supported yet"
-    )
-    assert read_vlans("18-spoke2-guest-override", "ut1-spoke-2") == Unrepresentable(
-        reason
-    )
+def test_an_overridden_edge_vlan_is_left_to_the_overrides() -> None:
+    assert read_vlans("18-spoke2-guest-override", "ut1-spoke-2") == {
+        "corp": SPOKE_2_VLANS["corp"]
+    }
     assert read_vlans("18-spoke2-guest-override", "ut1-spoke-1") == SPOKE_1_VLANS
     observation = read_edge(*edge_at("18-spoke2-guest-override", "ut1-spoke-2"))
-    assert observation.held == {("vlans",): reason}
+    assert observation.held == {}
 
 
 def held_vlans(change: Change) -> dict[tuple[str, ...], str]:
@@ -154,12 +151,12 @@ def test_edge_row_with_another_shared_address_holds_vlans() -> None:
     }
 
 
-def test_edge_address_with_another_prefix_length_holds_vlans() -> None:
+def test_an_edge_prefix_whose_netmask_disagrees_holds_vlans() -> None:
     def corp_25(data: Any) -> None:
         row(data["lan"]["networks"], "vlanId", 10)["cidrPrefix"] = 25
 
     assert held_vlans(corp_25) == {
-        ("vlans",): "VLAN 10 'corp': cidrPrefix is 25, not the profile's 24"
+        ("vlans",): "VLAN 10 'corp': netmask is \"255.255.255.0\", not 255.255.255.128"
     }
 
 
@@ -344,13 +341,20 @@ def test_a_port_address_with_a_text_prefix_and_a_numeric_gateway_reads() -> None
     }
 
 
-def test_an_edge_prefix_and_pool_the_profile_lacks_hold_vlans_as_kept() -> None:
+def test_an_edge_prefix_and_pool_the_profile_lacks_read_as_the_edges() -> None:
     wire, names = edge_at("03-edge-prefix.3-profile-rewrite", "chk-3-e", WRITE_CHECKS)
-    assert EDGE_VLANS.get(wire, names) == Unrepresentable(
-        "VLAN 10 'corp': the edge's own prefix or DHCP pool differs from the"
-        " profile's; profile writes keep it, and the model states only the"
-        " profile's prefix length"
-    )
+
+    def corp_only(modules: Any) -> None:
+        networks = modules["deviceSettings"]["data"]["lan"]["networks"]
+        networks.remove(row(networks, "vlanId", 1))
+
+    assert wire.profile is not None
+    wire = dataclasses.replace(wire, profile=edited(wire.profile, corp_only))
+    assert EDGE_VLANS.get(wire, names) == {
+        "corp": EdgeVlan(
+            address=IPv4Interface("10.42.10.1/25"), pool=Pool(start=13, size=100)
+        )
+    }
 
 
 def test_a_per_edge_vlan_removed_from_the_profile_leaves_the_edge() -> None:

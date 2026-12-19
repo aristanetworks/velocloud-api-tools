@@ -18,7 +18,7 @@ from pyvelo.config.model.policy import (
 )
 from pyvelo.config.model.profile import FirewallMatch, Segment
 from pyvelo.config.read import observed_flat, read_snapshot
-from pyvelo.core.json import ABSENT, Json
+from pyvelo.core.json import ABSENT, Absent, Json
 from schedule_documents import DOCS
 from schedule_helpers import HUB, HUB_1, SPOKE, SPOKE_1, SPOKE_2
 
@@ -129,14 +129,32 @@ def policy_entries(key: ResourceKey, *first: str) -> dict[Entry, Json]:
     return {**found, (key, segment("business_policy")): list(names)}
 
 
-EXPECTED: Final[Mapping[Entry, Json | Mark]] = {
+SPOKE_2_GUEST: Final[Mapping[str, Json]] = {
+    "address": "10.2.20.1/24",
+    "advertise": True,
+    "dhcp": {
+        "mode": "server",
+        "lease": "1h",
+        "options": [{"code": 119, "type": "domains", "value": ["ut1.local"]}],
+    },
+    "dns_proxy": True,
+    "fixed": [],
+    "ping_response": True,
+    "segment": "Global Segment",
+}
+EXPECTED: Final[Mapping[Entry, Json | Mark | Absent]] = {
     (HUB, segment("firewall")): ["AllowAny"],
     (HUB, segment("firewall", "AllowAny")): ALLOW_ANY,
     **policy_entries(HUB),
     (SPOKE, segment("firewall")): ["block-x", "AllowAny"],
     (SPOKE, segment("firewall", "AllowAny")): ALLOW_ANY,
     **policy_entries(SPOKE, "critical-app"),
-    (SPOKE_2, ("vlans",)): HELD,
+    (SPOKE_2, ("vlans", "guest", "address")): ABSENT,
+    (SPOKE_2, ("vlans", "guest", "fixed")): ABSENT,
+    **{
+        (SPOKE_2, ("overrides", "vlans", "guest", field)): value
+        for field, value in SPOKE_2_GUEST.items()
+    },
     (HUB_1, ("licence",)): LICENCE,
     (SPOKE_1, ("licence",)): LICENCE,
     (SPOKE_2, ("licence",)): LICENCE,

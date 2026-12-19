@@ -300,7 +300,7 @@ STAGE_18_LACKS: Final = (
 
 @pytest.mark.parametrize(
     ("stage", "status", "compliance"),
-    [("01-address-group", 0, ""), ("18-spoke2-guest-override", 4, STAGE_18_LACKS)],
+    [("01-address-group", 0, ""), ("18-spoke2-guest-override", 0, STAGE_18_LACKS)],
 )
 def test_observe_command_prints_observations_and_compliance(
     stage: str, status: int, compliance: str, capsys: pytest.CaptureFixture[str]

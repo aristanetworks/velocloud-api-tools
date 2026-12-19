@@ -17,7 +17,7 @@ from pyvelo.config.model.common import GLOBAL_SEGMENT, names_of
 from pyvelo.config.model.edge_overrides import RoutedOverride, effective_routed
 from pyvelo.config.model.edge_vlans import VlanOverride
 from pyvelo.config.model.profile import Access, Interface, ModelSettings, Routed, Trunk
-from pyvelo.config.model.vlan import DhcpServer, PerEdge
+from pyvelo.config.model.vlan import DhcpServer
 from pyvelo.config.ownership import KeysOf, Kind
 from pyvelo.config.problems import DocumentError, Problem
 from pyvelo.config.supported import unsupported
@@ -108,17 +108,6 @@ def _vlan_problems(
                 render_path(("vlans", name)),
                 f"VLAN {name} is per-edge on profile {profile.name}{carried};"
                 f" state its address{why}",
-            )
-        elif isinstance(vlan.addressing, PerEdge) and (
-            (address := edge.vlans[name].address).network.prefixlen
-            != vlan.addressing.prefix_length
-        ):
-            yield Problem(
-                file,
-                render_path(("vlans", name, "address")),
-                f"VLAN {name}'s address {address} has prefix length"
-                f" {address.network.prefixlen}; profile {profile.name} gives it"
-                f" {vlan.addressing.prefix_length}",
             )
         elif mode == "shared" and stated:
             yield Problem(

@@ -6,6 +6,8 @@ Keyed binding: as a binding, with one result per key, or one Unrepresentable tha
     result is that segment's field; in a resource registry the keys are those of the
     dict it reads (the field's value, or a dict within it), and a key the model
     cannot state holds only that key.
+Keyed maps binding: reads a field made of several keyed dicts, each by its own keyed
+    binding, holding per key in each.
 Unrepresentable: wire data in a binding's slice that the user model cannot state;
     the read holds the binding's whole slice, or one key of a keyed binding's, and
     names the item and value.
@@ -28,7 +30,7 @@ Names: the names of the edges, address groups, applications and categories that 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from functools import cached_property
-from typing import Final, Literal, Self
+from typing import Final, Literal, Protocol, Self
 
 from pyvelo.config.snapshot import EdgeWire, Module, Snapshot
 from pyvelo.core.json import Json, is_dict
@@ -167,3 +169,70 @@ class KeyedBinding[W, T]:
         return FieldRead(
             value, {(*self.under, key): why for key, why in keys.held.items()}
         )
+
+
+class KeyedPart[W](Protocol):
+    """A keyed binding as a part of a keyed maps binding reads it."""
+
+    @property
+    def field(self) -> str:
+        """The field the part reads."""
+        ...
+
+    @property
+    def source(self) -> Source:
+        """The source the part reads from."""
+        ...
+
+    @property
+    def under(self) -> tuple[str, ...]:
+        """Where the part's dict lies in the field's value."""
+        ...
+
+    @property
+    def get(self) -> Callable[[W, Names], PerKey[object]]:
+        """The part's read, per key."""
+        ...
+
+
+@dataclass(frozen=True)
+class KeyedMaps[W]:
+    """Reads a field made of keyed dicts, one keyed binding per dict.
+
+    Each part reads the same field from the same source, `under` its dict's name.
+    """
+
+    parts: tuple[KeyedPart[W], ...]
+
+    def __post_init__(self) -> None:
+        """Refuse parts that read different fields, or lie deeper than one dict."""
+        first = self.parts[0]
+        for part in self.parts:
+            if (part.field, part.source) != (first.field, first.source):
+                raise ValueError("the parts of a keyed maps binding read one field")
+            if len(part.under) != 1:
+                raise ValueError(f"{part.field}: a part lies under one dict name")
+
+    @property
+    def field(self) -> str:
+        """The field every part reads."""
+        return self.parts[0].field
+
+    @property
+    def source(self) -> Source:
+        """The source every part reads from."""
+        return self.parts[0].source
+
+    def read(self, wire: W, names: Names) -> FieldRead[Read[object]]:
+        """The field as its parts read *wire*: their dicts side by side."""
+        value: dict[str, object] = {}
+        held: dict[tuple[str, ...], str] = {}
+        for part in self.parts:
+            found = part.get(wire, names)
+            if isinstance(found, Unrepresentable):
+                held[part.under] = found.reason
+                continue
+            keys = by_key(found)
+            value[part.under[0]] = keys.value
+            held |= {(*part.under, key): why for key, why in keys.held.items()}
+        return FieldRead(value, held)

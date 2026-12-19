@@ -332,6 +332,21 @@ def spoke_2_with(**update: object) -> Documents:
 CAMS: Final = LocalVlan(vlan_id=40, address=IPv4Interface("10.2.40.1/26"))
 
 
+def test_an_edge_vlan_address_outside_the_checked_range_is_refused() -> None:
+    narrow = CAMS.model_copy(update={"address": IPv4Interface("10.2.40.1/31")})
+    docs = spoke_2_with(local_vlans={"cams": narrow})
+    assert messages(list(unsupported(docs))) == [
+        "VLAN cams: a /31 prefix is not supported yet"
+    ]
+
+
+def test_overriding_a_shared_vlan_is_refused() -> None:
+    voice = VlanOverride(address=IPv4Interface("172.16.30.1/24"))
+    docs = spoke_2_with(overrides=EdgeOverrides(vlans={"voice": voice}))
+    shared = "VLAN voice is shared on profile ut1-spoke; overriding a shared VLAN"
+    assert messages(list(unsupported(docs))) == [f"{shared} is not supported yet"]
+
+
 GUEST_TAKEN: Final = EdgeOverrides(
     vlans={"guest": VlanOverride(address=IPv4Interface("10.2.20.1/24"))}
 )

@@ -55,7 +55,11 @@ READ_FRAMES: Final[tuple[tuple[str, str, Changes], ...]] = (
     ),
     ("13-ge1-off-vlan1", "14-delete-vlan1", {SPOKE: (("vlans", "Corporate"),)}),
     ("14-delete-vlan1", "15-css-profile", {SPOKE: (segment("cloud_security"),)}),
-    ("17-spoke-edges", "18-spoke2-guest-override", {SPOKE_2: (("vlans",),)}),
+    (
+        "17-spoke-edges",
+        "18-spoke2-guest-override",
+        {SPOKE_2: (("vlans", "guest"), ("overrides", "vlans", "guest"))},
+    ),
     ("20-spoke1-css-automation", "22-remove-block-x", {SPOKE: (segment("firewall"),)}),
     ("27-delete-box-rule", "28-default-rules-undeletable", {}),
     ("28-default-rules-undeletable", "29-seeded-rules-saved", {}),

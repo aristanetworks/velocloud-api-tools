@@ -6,6 +6,7 @@ from decimal import Decimal
 from ipaddress import IPv4Address, IPv4Interface, IPv4Network
 from typing import Any, Final, get_args
 
+from hypothesis import assume
 from hypothesis import strategies as st
 from pyvelo.config.bindings.rules_get import Traffic
 from pyvelo.config.model import AddressGroup, Edge, Profile, ServiceGroup, Target
@@ -13,7 +14,14 @@ from pyvelo.config.model.common import GLOBAL_SEGMENT, IpProtocol, PortRange, la
 from pyvelo.config.model.dhcp_option import DHCP_OPTION_ADAPTER, DhcpOption
 from pyvelo.config.model.edge import Bgp, EdgeSegment, FilterRule, Neighbor
 from pyvelo.config.model.edge_overrides import EdgeInterface, RoutedOverride
-from pyvelo.config.model.edge_vlans import EdgeVlan, FixedIp
+from pyvelo.config.model.edge_vlans import (
+    EdgeVlan,
+    FixedIp,
+    LocalVlan,
+    Pool,
+    VlanOverride,
+    default_pool,
+)
 from pyvelo.config.model.policy import (
     DEFAULT_RULES,
     DefaultRuleAction,
@@ -803,3 +811,65 @@ def documents(draw: st.DrawFn, profile_name: str | None = None) -> Drawn:
         ),
         service_groups=tuple(draw(service_groups(name=n)) for n in service_names),
     )
+
+
+@st.composite
+def _pool(draw: st.DrawFn, network: IPv4Network) -> Pool:
+    hosts = network.num_addresses - 2
+    start = draw(st.integers(1, hosts))
+    pool = Pool(
+        start=start,
+        size=draw(st.integers(1, hosts - start + 1)),
+        reserved=draw(st.sampled_from((0, 10))),
+    )
+    assume(pool != default_pool(network.prefixlen))
+    return pool
+
+
+@st.composite
+def own_vlan(draw: st.DrawFn, *, served: bool) -> EdgeVlan:
+    found = draw(edge_vlan(draw(VLAN_LENGTHS), served=served))
+    pool = draw(st.none() | _pool(found.address.network))
+    return found.model_copy(update={"pool": pool})
+
+
+@st.composite
+def vlan_override(draw: st.DrawFn, segments: Sequence[str]) -> VlanOverride:
+    dhcp = draw(DHCP)
+    own = draw(own_vlan(served=isinstance(dhcp, DhcpServer)))
+    return VlanOverride(
+        segment=draw(st.sampled_from(segments)),
+        dhcp=dhcp,
+        ping_response=draw(BOOLEANS),
+        dns_proxy=draw(BOOLEANS),
+        advertise=draw(BOOLEANS),
+        address=own.address,
+        pool=own.pool,
+        fixed=own.fixed,
+    )
+
+
+@st.composite
+def local_vlans(
+    draw: st.DrawFn,
+    segments: Sequence[str],
+    *,
+    taken_names: Sequence[str],
+    taken_ids: Sequence[int],
+) -> dict[str, LocalVlan]:
+    free = tuple(n for n in VLAN_NAMES if n not in taken_names)
+    names = draw(_subsets(free, max_size=2))
+    ids = draw(
+        st.lists(
+            VLAN_IDS.filter(lambda i: i not in taken_ids),
+            min_size=len(names),
+            max_size=len(names),
+            unique=True,
+        )
+    )
+    return {
+        name: LocalVlan.model_validate(
+            {**dict(draw(vlan_override(segments))), "vlan_id": vlan_id}
+        )
+        for name, vlan_id in zip(names, ids, strict=True)
+    }
