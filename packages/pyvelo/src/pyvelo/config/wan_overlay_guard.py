@@ -1,7 +1,8 @@
 """Refusing a profile port's overlay change that would strand an edge's WAN link.
 
 reached edge = an edge of the port's device family on the profile after the run: on
-    it in the VCO and not moved off by its file, or moved onto it by its file.
+    it in the VCO and neither moved off nor deleted by the run, or moved onto it by
+    its file.
 """
 
 from collections.abc import Iterator, Mapping, Sequence
@@ -82,7 +83,8 @@ class _Reached(NamedTuple):
     name: str
     family: Family
     state: EdgeState | None
-    recent_ports: frozenset[str]
+    recent_ports: frozenset[str] | None
+    """The ports of the edge's recent links; None when the edge list gave none."""
     file: Edge | None
     record: Mapping[str, Json] | None
     """The record to read the edge's configuration by; None when it is not made."""
@@ -139,7 +141,11 @@ def _profile_id(row: GetEnterpriseEdgeListItem) -> int | None:
 
 
 def _reached(row: GetEnterpriseEdgeListItem, name: str, file: Edge | None) -> _Reached:
-    edge_id, model = row.id_, str(row.model_number)
+    edge_id, model = row.id_, row.model_number
+    if not isinstance(edge_id, int) or not isinstance(model, str):
+        raise ObserveError(
+            f"cannot read edge {name!r}: the edge list gives no id or model number"
+        )
     links = row.recent_links
     return _Reached(
         name=name,
@@ -147,14 +153,12 @@ def _reached(row: GetEnterpriseEdgeListItem, name: str, file: Edge | None) -> _R
         # The client keeps enum fields as their plain string values.
         state=EdgeState(row.edge_state) if isinstance(row.edge_state, str) else None,
         recent_ports=frozenset(
-            link.interface
-            for link in (links if isinstance(links, list) else [])
-            if isinstance(link.interface, str)
-        ),
-        file=file,
-        record={"id": edge_id, "name": name, "modelNumber": model}
-        if isinstance(edge_id, int)
+            link.interface for link in links if isinstance(link.interface, str)
+        )
+        if isinstance(links, list)
         else None,
+        file=file,
+        record={"id": edge_id, "name": name, "modelNumber": model},
     )
 
 
@@ -165,6 +169,8 @@ class _Reads:
     client: VcoClientProtocol
     snapshot: Snapshot
     enterprise_id: int
+    removed: frozenset[str]
+    """The edges the run deletes."""
     wires: dict[str, EdgeWire] = field(default_factory=dict[str, EdgeWire])
 
     async def listed(self, what: str, where: Filter) -> list[GetEnterpriseEdgeListItem]:
@@ -202,8 +208,11 @@ class _Reads:
         for row in listed:
             name = filed.get(row.id_) if isinstance(row.id_, int) else None
             file = documents.edges.get(name) if name is not None else None
-            if _profile_id(row) == change.profile_id and (
-                file is None or file.profile == profile
+            on = _profile_id(row)
+            if (
+                (on is None or on == change.profile_id)
+                and (file is None or file.profile == profile)
+                and name not in self.removed
             ):
                 reached.append(_reached(row, name or str(row.name), file))
         on_profile = {edge.name for edge in reached}
@@ -246,17 +255,16 @@ class _Reads:
 def _unlisted(name: str, file: Edge, wire: EdgeWire | None) -> _Reached:
     """An edge moving on that the edge list does not show; never activated if unmade."""
     if wire is None:
-        unmade = EdgeState.NEVER_ACTIVATED
-        return _Reached(name, file.model, unmade, frozenset(), file, None)
-    return _Reached(name, file.model, None, frozenset(), file, wire.record)
+        return _Reached(name, file.model, EdgeState.NEVER_ACTIVATED, None, file, None)
+    return _Reached(name, file.model, None, None, file, wire.record)
 
 
 def _overrides_in_vco(edge: _Reached, wire: EdgeWire, names: Names, port: str) -> bool:
-    """Whether an unmanaged edge overrides *port* in the VCO."""
+    """Whether the VCO override of *port* stays: any unmanaged, or a held one kept."""
     overridden = override_ports(wire, names)
-    if isinstance(overridden, Unrepresentable) or edge.file is not None:
+    if isinstance(overridden, Unrepresentable) or port not in overridden:
         return False
-    return port in overridden
+    return edge.file is None or isinstance(overridden[port], Unrepresentable)
 
 
 def _stated_links(edge: _Reached) -> frozenset[str] | None:
@@ -275,7 +283,11 @@ def _safe_unread(edge: _Reached, change: _Change) -> bool:
         or (change.overlay == "user_defined" and stated is not None and port in stated)
     ):
         return True
-    return edge.state in _CONNECTED and port not in edge.recent_ports
+    return (
+        edge.state in _CONNECTED
+        and edge.recent_ports is not None
+        and port not in edge.recent_ports
+    )
 
 
 def _why(
@@ -290,10 +302,14 @@ def _why(
     kept = stated if stated is not None else link_ports(rows, "USER_DEFINED")
     if change.overlay == "user_defined" and port in kept:
         return None
-    if edge.state in _CONNECTED:
+    if edge.state in _CONNECTED and edge.recent_ports is not None:
         return f"edge {edge.name} is connected and uses a WAN link on {port}"
     stranded = _DIRECTIONS[change.overlay].stranded
-    if port not in link_ports(rows, stranded):
+    on_port = link_ports(rows, stranded)
+    if stranded == "USER_DEFINED" and stated is not None:
+        # The VCO's links count even when the file drops them in this run.
+        on_port |= stated
+    if port not in on_port:
         return None
     state = edge.state.value.lower() if edge.state is not None else "not connected"
     link = _LINK_WORDS[stranded]
@@ -332,7 +348,12 @@ async def stranding_problems(
         return []
     if snapshot.enterprise_id is None:
         raise ObserveError("cannot read the profile's edges: no enterprise was read")
-    reads = _Reads(client, snapshot, snapshot.enterprise_id)
+    removed = frozenset(
+        comparison.key.name
+        for comparison in plan.resources
+        if comparison.key.kind == "Edge" and comparison.action is Action.REMOVE
+    )
+    reads = _Reads(client, snapshot, snapshot.enterprise_id, removed)
     names = Names.of(snapshot)
     problems: list[Problem] = []
     for _, grouped in groupby(changes, key=lambda change: change.profile):

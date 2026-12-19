@@ -92,12 +92,16 @@ def with_links(fake: FakeVco, edge: int, *links: tuple[LinkDiscovery, str]) -> N
     )
 
 
-def overriding(fake: FakeVco, edge: int, port: str) -> None:
+def overriding(
+    fake: FakeVco, edge: int, port: str, *, unreadable: bool = False
+) -> None:
     module = own_module(fake, edge, "deviceSettings")
 
     def take_over(row: dict[str, Json]) -> None:
         taken = row_named(rows_at(row, "data", "routedInterfaces"), port)
         taken["override"] = True
+        if unreadable:
+            object_at(taken["addressing"])["type"] = "PPPOE"
 
     fake.store.other_writer(vco_id(module), take_over)
 
@@ -374,6 +378,42 @@ async def test_to_auto_detected_counts_an_edge_moving_on_and_not_one_moving_off(
     ) in message
 
 
+async def test_to_user_defined_judges_a_connected_edge_without_recent_links_by_links(
+    tmp_path: Path,
+) -> None:
+    fake, files, state = await to_user_defined_run(tmp_path)
+    edge = other_edge(fake, "other-1", EdgeState.CONNECTED)
+    fake.store.edges[edge]["recentLinks"] = None
+    with_links(fake, edge, ("AUTO_DISCOVERED", "GE3"))
+    message = await refused(fake, files, state)
+    assert (
+        "edge other-1 is connected and has an auto-detected WAN link on GE3;" in message
+    )
+
+
+async def test_to_user_defined_refuses_an_edge_listed_without_a_model_number(
+    tmp_path: Path,
+) -> None:
+    fake, files, state = await to_user_defined_run(tmp_path)
+    edge = other_edge(fake, "other-1", EdgeState.CONNECTED, ["GE4"])
+    fake.store.edges[edge]["modelNumber"] = None
+    message = await refused(fake, files, state)
+    assert (
+        "cannot read edge 'other-1': the edge list gives no id or model number"
+        in message
+    )
+
+
+async def test_to_user_defined_judges_an_edge_listed_without_its_profile(
+    tmp_path: Path,
+) -> None:
+    fake, files, state = await to_user_defined_run(tmp_path)
+    edge = other_edge(fake, "other-1", EdgeState.CONNECTED, ["GE3"])
+    del fake.store.stacks[edge]
+    message = await refused(fake, files, state)
+    assert "cannot read edge 'other-1'" in message
+
+
 async def test_to_user_defined_reads_the_edges_moving_on_in_one_list(
     tmp_path: Path,
 ) -> None:
@@ -391,3 +431,58 @@ async def test_to_user_defined_reads_the_edges_moving_on_in_one_list(
         set_state(fake, spoke, EdgeState.CONNECTED, ["GE4"])
     assert (await run(fake, load(files), state)).ok
     assert len(guard_reads(fake)) == 2
+
+
+async def test_an_edge_the_run_deletes_does_not_block_an_overlay_change(
+    tmp_path: Path,
+) -> None:
+    fake, files, state = await user_defined_applied(tmp_path)
+    to_auto_detected(files)
+    (files / SPOKES[1]).unlink()
+    with (files / "target.yaml").open("a") as target:
+        _ = target.write("retire:\n  edges: [ut1-spoke-2]\n")
+    set_state(fake, "ut1-spoke-2", EdgeState.CONNECTED, ["GE3"])
+    assert (await run(fake, load(files), state)).ok
+
+
+async def test_to_auto_detected_passes_a_managed_edge_whose_override_is_unreadable(
+    tmp_path: Path,
+) -> None:
+    fake, files, state = await user_defined_applied(tmp_path)
+    to_auto_detected(files)
+    overriding(fake, edge_id(fake, "ut1-spoke-1"), "GE3", unreadable=True)
+    set_state(fake, "ut1-spoke-1", EdgeState.CONNECTED, ["GE3"])
+    assert (await run(fake, load(files), state)).ok
+
+
+async def test_to_auto_detected_counts_a_user_link_the_file_adds_on_the_port(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    files = copy_hub_and_spokes(tmp_path)
+    add_spoke_b(files)
+    edit(files, SPOKES[0], "profile: ut1-spoke\n", "profile: ut1-spoke-b\n")
+    give_links(files, SPOKES[1:])
+    to_user_defined(files)
+    assert (await run(fake, load(files), state)).ok
+    edit(files, SPOKES[0], "profile: ut1-spoke-b\n", "profile: ut1-spoke\n")
+    give_links(files, SPOKES[:1])
+    to_auto_detected(files)
+    set_state(fake, "ut1-spoke-1", EdgeState.OFFLINE)
+    message = await refused(fake, files, state)
+    assert "edge ut1-spoke-1 is offline and has a user-defined WAN link on GE3;" in (
+        message
+    )
+
+
+async def test_to_auto_detected_counts_a_user_link_the_file_moves_off_the_port(
+    tmp_path: Path,
+) -> None:
+    fake, files, state = await user_defined_applied(tmp_path)
+    to_auto_detected(files)
+    edit(files, SPOKES[0], "interfaces: [GE3]", "interfaces: [GE4]")
+    set_state(fake, "ut1-spoke-1", EdgeState.OFFLINE)
+    message = await refused(fake, files, state)
+    assert "edge ut1-spoke-1 is offline and has a user-defined WAN link on GE3;" in (
+        message
+    )

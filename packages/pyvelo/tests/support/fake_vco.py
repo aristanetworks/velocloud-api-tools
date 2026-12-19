@@ -172,7 +172,9 @@ class FakeVco:
         recent = "recentLinks" in as_list(params.get("with"))
         for row in answer["data"]:
             held = self.store.edges[row["id"]]
-            row.update(deviceFamily=family_of(row["modelNumber"]).upper(), **PENDING)
+            row.update(PENDING)
+            if "modelNumber" in row:
+                row["deviceFamily"] = family_of(row["modelNumber"]).upper()
             row.update({key: held[key] for key in PENDING if key in held})
             if "licenses" in held:
                 row["licenses"] = held["licenses"]
