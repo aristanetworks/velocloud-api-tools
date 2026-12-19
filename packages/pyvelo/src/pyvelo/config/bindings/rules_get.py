@@ -5,10 +5,20 @@ from ipaddress import IPv4Network
 from typing import Final, NamedTuple, TypedDict
 
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
+from pyvelo.config.bindings.desired import Desired
 from pyvelo.config.bindings.helpers import built, ipv4_prefix, read_each
 from pyvelo.config.flatten import render_value
-from pyvelo.config.model.common import IpProtocol, PortRange, Ports, number_or_range
+from pyvelo.config.model import kind_noun
+from pyvelo.config.model.common import (
+    ANY_NUMBER,
+    IpProtocol,
+    PortRange,
+    Ports,
+    number_or_range,
+    protocols_by_number,
+)
 from pyvelo.config.model.rule_match import PROTOCOL_NUMBERS, Endpoint, GroupRef, Side
+from pyvelo.config.ownership import Kind
 from pyvelo.core.base import is_int
 from pyvelo.core.json import Absent, Json, is_dict
 
@@ -39,11 +49,10 @@ TYPICAL_MATCH_IF_PRESENT: Final[dict[str, Json]] = {
     "s_rule_type": "prefix",
 }
 RULE_KEYS: Final = frozenset({"name", "match", "action", "ruleLogicalId"})
-ANY_NUMBER: Final = -1
 PROTOCOL_KEY: Final = "proto"
-_PROTOCOLS: Final[Mapping[int, IpProtocol]] = {
-    number: protocol for protocol, number in PROTOCOL_NUMBERS.items()
-}
+_PROTOCOLS: Final = protocols_by_number(PROTOCOL_NUMBERS)
+ADDRESS_GROUP_REF: Final = "objectGroup:addressGroup"
+SERVICE_GROUP_REF: Final = "objectGroup:portGroup"
 
 
 class Ipv6Keys(NamedTuple):
@@ -100,6 +109,39 @@ class Traffic(TypedDict):
     destination_ports: Ports | None
 
 
+class GroupKind(NamedTuple):
+    """What a rule side says about one kind of group it can name."""
+
+    kind: Kind
+    ref: str
+    key: Callable[[SideKeys], str]
+    names: Callable[[Names], Mapping[str, str]]
+    named: Callable[[GroupRef], str | None]
+    desired: Callable[[Desired], Mapping[str, dict[str, Json]]]
+
+
+GROUP_KINDS: Final[tuple[GroupKind, ...]] = (
+    GroupKind(
+        "AddressGroup",
+        ADDRESS_GROUP_REF,
+        lambda keys: keys.address_group,
+        lambda names: names.address_groups,
+        lambda end: end.address_group,
+        lambda desired: desired.address_groups,
+    ),
+    GroupKind(
+        "ServiceGroup",
+        SERVICE_GROUP_REF,
+        lambda keys: keys.service_group,
+        lambda names: names.service_groups,
+        lambda end: end.service_group,
+        lambda desired: desired.service_groups,
+    ),
+)
+GROUP_REFS: Final = frozenset(group.ref for group in GROUP_KINDS)
+"""The ref names of the groups a rule names."""
+
+
 def _any_mask(
     label: str, match: Mapping[str, Json], key: str
 ) -> Unrepresentable | None:
@@ -130,16 +172,18 @@ def _prefix(label: str, side: Side, ip: Json, mask: Json) -> Read[IPv4Network]:
 def _groups(
     label: str, match: Mapping[str, Json], names: Names, keys: SideKeys
 ) -> Read[tuple[str | None, str | None]]:
-    address = _group(
-        label, "address group", names.address_groups, match.get(keys.address_group)
-    )
-    if isinstance(address, Unrepresentable):
-        return address
-    service = _group(
-        label, "service group", names.service_groups, match.get(keys.service_group)
-    )
-    if isinstance(service, Unrepresentable):
-        return service
+    found: list[str | None] = []
+    for group in GROUP_KINDS:
+        name = _group(
+            label,
+            kind_noun(group.kind),
+            group.names(names),
+            match.get(group.key(keys)),
+        )
+        if isinstance(name, Unrepresentable):
+            return name
+        found.append(name)
+    address, service = found
     return address, service
 
 

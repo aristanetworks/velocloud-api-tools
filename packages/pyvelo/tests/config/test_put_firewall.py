@@ -19,7 +19,7 @@ from pyvelo.config.bindings.puts import (
     FIREWALL_PUT,
     PROFILE_SEGMENT_PUTS,
 )
-from pyvelo.config.bindings.rules_put import ADDRESS_GROUP_REF
+from pyvelo.config.bindings.rules_get import ADDRESS_GROUP_REF
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.profile import Endpoint, FirewallMatch, FirewallRule, GroupRef
 from pyvelo.config.snapshot import ProfileWire

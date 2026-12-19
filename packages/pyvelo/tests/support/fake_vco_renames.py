@@ -4,7 +4,7 @@ from typing import Final
 
 from fake_vco_behaviours import RULE_MODULES, Fake, NotModelled
 from pyvelo.config.bindings.helpers import module_refs
-from pyvelo.config.bindings.rules_put import GROUP_REFS
+from pyvelo.config.bindings.rules_get import GROUP_REFS
 from pyvelo.core.json import Json, copy_json, is_dict
 from pyvelo.testing import ModuleStore
 

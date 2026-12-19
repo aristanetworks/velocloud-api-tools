@@ -1,63 +1,32 @@
 """Writes shared by the firewall and business policy rules."""
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Iterator
 from ipaddress import IPv4Network
-from typing import Final, NamedTuple
+from typing import Final
 
-from pyvelo.config.bindings.desired import Desired, PutError, by_name
+from pyvelo.config.bindings.desired import Desired, PutError, named_or_refused
 from pyvelo.config.bindings.helpers import module_refs
 from pyvelo.config.bindings.put_helpers import put_refs, ref_row, required
 from pyvelo.config.bindings.rules_get import (
     ANY_HOST,
-    ANY_NUMBER,
+    GROUP_KINDS,
     PROTOCOL_KEY,
     SIDE_KEYS,
+    GroupKind,
     Ipv6Keys,
-    SideKeys,
     read_endpoint,
 )
-from pyvelo.config.model.common import number_bounds
+from pyvelo.config.model import kind_noun
+from pyvelo.config.model.common import ANY_NUMBER, number_bounds
 from pyvelo.config.model.rule_match import (
     PROTOCOL_NUMBERS,
     Endpoint,
-    GroupRef,
     RuleMatch,
     Side,
 )
 from pyvelo.core.json import Json, copy_json, is_dict
 
-ADDRESS_GROUP_REF: Final = "objectGroup:addressGroup"
-SERVICE_GROUP_REF: Final = "objectGroup:portGroup"
 _PREFIX_RULE_TYPE: Final = "prefix"
-
-
-class _GroupFamily(NamedTuple):
-    ref: str
-    noun: str
-    key: Callable[[SideKeys], str]
-    named: Callable[[GroupRef], str | None]
-    groups: Callable[[Desired], Mapping[str, dict[str, Json]]]
-
-
-_FAMILIES: Final[tuple[_GroupFamily, ...]] = (
-    _GroupFamily(
-        ADDRESS_GROUP_REF,
-        "address group",
-        lambda keys: keys.address_group,
-        lambda end: end.address_group,
-        lambda ctx: ctx.address_groups,
-    ),
-    _GroupFamily(
-        SERVICE_GROUP_REF,
-        "service group",
-        lambda keys: keys.service_group,
-        lambda end: end.service_group,
-        lambda ctx: ctx.service_groups,
-    ),
-)
-
-GROUP_REFS: Final = frozenset(family.ref for family in _FAMILIES)
-"""The ref names of the groups a rule names."""
 
 
 def rule_name(row: dict[str, Json]) -> str | None:
@@ -80,7 +49,7 @@ def write_side(
     group states the other as null.
     """
     keys = SIDE_KEYS[side]
-    for key in (family.key(keys) for family in _FAMILIES):
+    for key in (group.key(keys) for group in GROUP_KINDS):
         if match.get(key) is not None:
             del match[key]
     match[keys.rule_type] = _PREFIX_RULE_TYPE
@@ -90,15 +59,14 @@ def write_side(
     match |= {keys.ip: "any", keys.mask: ANY_HOST}
     if end is None:
         return
-    for family in _FAMILIES:
-        name = family.named(end)
+    for group in GROUP_KINDS:
+        name = group.named(end)
         if name is not None:
-            group = by_name(family.noun, family.groups(ctx), name)
-            match[family.key(keys)] = required(
-                group, "logicalId", f"{family.noun} {name}"
-            )
+            noun = kind_noun(group.kind)
+            row = named_or_refused(noun, group.desired(ctx), name)
+            match[group.key(keys)] = required(row, "logicalId", f"{noun} {name}")
         elif null_unset_group:
-            match[family.key(keys)] = None
+            match[group.key(keys)] = None
 
 
 def write_ip_version(
@@ -153,13 +121,13 @@ def _used_groups(node: Json, keys: frozenset[str]) -> Iterator[str]:
             yield from _used_groups(item, keys)
 
 
-def _family_refs(module: dict[str, Json], family: _GroupFamily, ctx: Desired) -> None:
+def _family_refs(module: dict[str, Json], family: GroupKind, ctx: Desired) -> None:
     keys = frozenset(family.key(side) for side in SIDE_KEYS.values())
     used = dict.fromkeys(_used_groups(module.get("data"), keys))
-    by_id = {str(row.get("logicalId")): row for row in family.groups(ctx).values()}
+    by_id = {str(row.get("logicalId")): row for row in family.desired(ctx).values()}
     unknown = [logical_id for logical_id in used if logical_id not in by_id]
     if unknown:
-        raise PutError(f"no {family.noun} has logicalId {unknown[0]!r}")
+        raise PutError(f"no {kind_noun(family.kind)} has logicalId {unknown[0]!r}")
     kept = [
         row
         for row in module_refs(module, family.ref)
@@ -176,5 +144,5 @@ def _family_refs(module: dict[str, Json], family: _GroupFamily, ctx: Desired) ->
 
 def group_refs(module: dict[str, Json], ctx: Desired) -> None:
     """Sets *module*'s group ref rows to one per address and service group it uses."""
-    for family in _FAMILIES:
+    for family in GROUP_KINDS:
         _family_refs(module, family, ctx)

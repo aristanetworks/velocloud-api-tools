@@ -6,7 +6,7 @@ from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.bindings.firewall_get import FIREWALL
 from pyvelo.config.bindings.helpers import as_object, module_refs, rows_at
 from pyvelo.config.bindings.puts import FIREWALL_PUT
-from pyvelo.config.bindings.rules_put import ADDRESS_GROUP_REF, SERVICE_GROUP_REF
+from pyvelo.config.bindings.rules_get import ADDRESS_GROUP_REF, SERVICE_GROUP_REF
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.profile import FirewallMatch, FirewallRule, GroupRef
 from pyvelo.config.snapshot import ProfileWire

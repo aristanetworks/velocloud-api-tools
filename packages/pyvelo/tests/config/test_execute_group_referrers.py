@@ -7,7 +7,7 @@ from execute_helpers import chain, converged, run, store_text, u1_applied
 from fake_vco import UPDATE, FakeVco, rpc
 from fake_vco_behaviours import Row, group_ids_used
 from fake_vco_groups import DELETE_GROUP
-from pyvelo.config.bindings.rules_put import ADDRESS_GROUP_REF
+from pyvelo.config.bindings.rules_get import ADDRESS_GROUP_REF
 from schedule_helpers import load
 
 GROUP: Final = "ut1-guest-blocked"

@@ -64,6 +64,7 @@ def stage_json(stage: str, root: Path = FIXTURES) -> dict[str, Json]:
                 name: json.loads(module(digest, root))
                 for name, digest in hashes.items()
             }
+    found.setdefault("service_groups", [])
     return found
 
 

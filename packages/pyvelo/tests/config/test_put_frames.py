@@ -6,7 +6,7 @@ from put_context import desired_at
 from put_frames import PUT_FRAMES, frame_violations
 from pyvelo.config.bindings.interfaces_get import INTERFACES
 from pyvelo.config.bindings.interfaces_put import put_models
-from pyvelo.config.bindings.rules_put import ADDRESS_GROUP_REF
+from pyvelo.config.bindings.rules_get import ADDRESS_GROUP_REF
 from pyvelo.config.model.profile import ModelSettings, Routed
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.core.json import Json

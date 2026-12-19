@@ -7,6 +7,7 @@ import uuid
 from collections.abc import Callable, Mapping
 from typing import Any, Final, Protocol, cast
 
+from pyvelo.core.json import is_dict, is_list
 from pyvelo.testing.answers import RpcError, validation_error
 
 type Handler = Callable[[dict[str, Any]], object]
@@ -65,7 +66,7 @@ def _derived_dns(data: dict[str, Any]) -> dict[str, Any]:
 
 def _port_row_problem(row: object) -> str | None:
     """Why the VCO refuses a service group row, as it says it."""
-    fields = cast("dict[str, Any]", row) if isinstance(row, dict) else {}
+    fields = row if is_dict(row) else {}
     proto = fields.get("proto")
     if proto in _ICMP_PROTOCOLS:
         if any(key not in fields for key in _ICMP_KEYS):
@@ -188,24 +189,13 @@ class ObjectStore:
         )
         return found if found is not None and found["object"] == kind else None
 
-    def _named(self, kind: str, type_: str, name: str) -> bool:
-        """Whether *name* is taken; service names are compared ignoring case."""
-        folded = kind == _SERVICE
+    def _named(self, kind: str, type_: str, name: str, *, folded: bool = False) -> bool:
+        """Whether an object of *kind* and *type_* has *name*; *folded* ignores case."""
+        wanted = name.casefold() if folded else name
         return any(
             o["object"] == kind
             and o["type"] == type_
-            and (
-                o["name"].casefold() == name.casefold() if folded else o["name"] == name
-            )
-            for o in self.store.objects.values()
-        )
-
-    def _named_folded(self, type_: str, name: str) -> bool:
-        """Whether an object group of *type_* has *name*, ignoring case."""
-        return any(
-            o["object"] == _GROUP
-            and o["type"] == type_
-            and o["name"].casefold() == name.casefold()
+            and (o["name"].casefold() if folded else o["name"]) == wanted
             for o in self.store.objects.values()
         )
 
@@ -315,7 +305,7 @@ class ObjectStore:
         self._write()
         if type_ == "authentication" and data.get("type") != "Radius":
             raise self._refused("")
-        if self._named(_SERVICE, type_, name):
+        if self._named(_SERVICE, type_, name, folded=True):
             raise self._validation(
                 "name", "Name must be unique", "INSERT_ENTERPRISE_SERVICE_0005"
             )
@@ -407,9 +397,9 @@ class ObjectStore:
         ]
 
     def _check_rows(self, type_: str, data: object) -> None:
-        if type_ != _PORT_GROUP or not isinstance(data, list):
+        if type_ != _PORT_GROUP or not is_list(data):
             return
-        rows = cast("list[object]", data)
+        rows = data
         if len(rows) > _MOST_PORT_ROWS:
             raise self._refused("Number of rules greater than 256")
         for row in rows:
@@ -426,7 +416,7 @@ class ObjectStore:
             raise self._validation("type", f"unknown object group type {type_}")
         if self._named(_GROUP, type_, name):
             raise self._refused("Name must be Unique")
-        if type_ == _PORT_GROUP and self._named_folded(type_, name):
+        if type_ == _PORT_GROUP and self._named(_GROUP, type_, name, folded=True):
             raise self._refused("Internal error")
         self._check_rows(type_, data)
         row = self._new_object(_GROUP, type_, name, data, params.get("description"))
