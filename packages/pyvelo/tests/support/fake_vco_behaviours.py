@@ -107,10 +107,9 @@ def _rewrite_lan(
     data: Row, networks: tuple[list[Row], list[Row]], model: Row, *, ports_moved: bool
 ) -> None:
     before, after = networks
-    if before != after:
+    if before != after or ports_moved:
         lan = data.setdefault("lan", {})
         _rewrite_networks(lan, before, after, model, _keep_edge_fill)
-    if before != after or ports_moved:
         _list_vlan_ports(data, model)
 
 

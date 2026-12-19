@@ -499,6 +499,30 @@ def test_a_profile_port_change_lists_each_vlans_ports_edge_rows_first() -> None:
     assert ports == {10: ["GE2"], 20: ["GE2", "GE1"], 30: ["GE2"], 50: ["GE2"]}
 
 
+def dhcp_and_ospf_override(rows: dict[int, Row]) -> dict[int, tuple[object, object]]:
+    return {
+        vlan: (row["dhcp"].get("override"), row["ospf"].get("override"))
+        for vlan, row in rows.items()
+    }
+
+
+def test_a_profile_port_change_drops_inherited_vlan_rows_dhcp_and_ospf_override() -> (
+    None
+):
+    before, after, answer = spoke_profile_write("ut1-spoke-2", unchanged, ge1_on_guest)
+    assert "result" in answer
+    assert dhcp_and_ospf_override(before) == {
+        10: (False, False),
+        20: (True, True),
+        30: (None, None),
+    }
+    assert dhcp_and_ospf_override(after) == {
+        10: (None, None),
+        20: (True, True),
+        30: (None, None),
+    }
+
+
 def test_a_profile_vlan_write_keeps_the_edges_filled_routed_rows() -> None:
     def lease(rows: dict[int, Row]) -> None:
         rows[30]["dhcp"]["leaseTimeSeconds"] = 3600
