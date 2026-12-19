@@ -12,6 +12,7 @@ import zlib
 from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta
 from enum import Enum, auto
+from functools import cached_property
 from typing import (
     Annotated,
     ClassVar,
@@ -40,9 +41,10 @@ from pydantic import (
 )
 
 from pyvelo.client._client_protocol import VcoClientBaseProtocol
-from pyvelo.client._event_slices import ReadScope
+from pyvelo.client._event_pages import PollScope
 from pyvelo.client.enums.event import EventType
 from pyvelo.client.exceptions import StreamCursorError
+from pyvelo.client.schemas.event import EventTypeInput, event_type_set
 from pyvelo.core import DAY, HOUR, SECOND, as_utc, ceil_to, utc_now
 from pyvelo.core.filters import Filter
 
@@ -57,6 +59,7 @@ _UUID_CHARS: Final = 22
 _MAX_BODY: Final = 4 * 1024 * 1024
 _SECOND_FORMAT: Final = "%Y-%m-%dT%H:%M:%SZ"
 _DEFAULT_PORT: Final = ":443"
+_FILTER: Final = TypeAdapter[Filter](Filter)
 _JSON_OBJECT: Final = TypeAdapter[dict[str, JsonValue]](dict[str, JsonValue])
 _SEEN_WIRE: Final = TypeAdapter[dict[str, list[str]]](dict[str, list[str]])
 _KINDS: Final = get_args(StreamKind.__value__)
@@ -104,11 +107,22 @@ class _SeenIds(Enum):
     SHORT = auto()
 
 
-class _SeenEvent(NamedTuple):
+class SeenEvent(NamedTuple):
     """An event a poll returned: its ``logicalId`` and the second it was recorded."""
 
     logical_id: UUID
     created: _Second
+
+
+def _ordered_seen(events: Iterable[SeenEvent]) -> tuple[SeenEvent, ...]:
+    """One receipt time per logical ID, in stable receipt order."""
+    unique: dict[UUID, SeenEvent] = {}
+    for event in events:
+        if unique.setdefault(event.logical_id, event) != event:
+            raise ValueError("conflicting receipt times for a seen event")
+    return tuple(
+        sorted(unique.values(), key=lambda event: (event.created, event.logical_id))
+    )
 
 
 def _encoded(data: bytes) -> str:
@@ -170,7 +184,10 @@ class StreamCursor(BaseModel):
     """
 
     model_config: ClassVar[ConfigDict] = ConfigDict(
-        frozen=True, extra="forbid", use_attribute_docstrings=True
+        serialize_by_alias=True,
+        frozen=True,
+        extra="forbid",
+        use_attribute_docstrings=True,
     )
 
     kind: StreamKind = "events"
@@ -181,8 +198,8 @@ class StreamCursor(BaseModel):
     """The enterprise polled; None with an API token scoped to one enterprise."""
     event_types: _CursorEventTypes = None
     """The event types polled; None for every type."""
-    filters: Filter | None = None
-    """The filter every poll applies, in the form ``collect_events`` takes."""
+    filter_json: bytes | None = Field(default=None, alias="filters", repr=False)
+    """Immutable filter snapshot. The cursor wire format still holds a filter tree."""
     through: _Second
     """Events recorded before this second were read or reported as a gap.
 
@@ -191,10 +208,44 @@ class StreamCursor(BaseModel):
     """The highest event ID a poll has read, 0 when none; None before the first poll."""
     repair_through: _Second
     """Every event the VCO recorded before this second was returned or in a gap."""
-    seen: tuple[_SeenEvent, ...] = ()
+    seen: tuple[SeenEvent, ...] = ()
     """Events already returned that a later poll could meet again, oldest first."""
     window: _Window = HOUR
     """How much received time a poll reads in one step; polls adjust it."""
+
+    @field_validator("filter_json", mode="before", json_schema_input_type=Filter | None)
+    @classmethod
+    def _freeze_filter(cls, value: object) -> bytes | None:
+        if value is None:
+            return None
+        tree = (
+            _FILTER.validate_json(value)
+            if isinstance(value, bytes)
+            else _FILTER.validate_python(value)
+        )
+        return _FILTER.dump_json(tree)
+
+    @property
+    def filters(self) -> Filter | None:
+        """A fresh copy of the cursor's filter tree, including its list values."""
+        return (
+            None
+            if self.filter_json is None
+            else _FILTER.validate_json(self.filter_json)
+        )
+
+    @field_serializer("filter_json")
+    def _dump_filter(self, _value: bytes | None) -> Filter | None:
+        return self.filters
+
+    @cached_property
+    def _scope(self) -> PollScope:
+        return PollScope.of(self.event_types, self.filters)
+
+    @property
+    def poll_scope(self) -> PollScope:
+        """The scope checked at construction and reused when polling."""
+        return self._scope
 
     @field_validator("seen", mode="before")
     @classmethod
@@ -209,16 +260,12 @@ class StreamCursor(BaseModel):
 
     @field_validator("seen")
     @classmethod
-    def _order_seen(cls, seen: tuple[_SeenEvent, ...]) -> tuple[_SeenEvent, ...]:
-        return tuple(
-            sorted(
-                dict.fromkeys(seen), key=lambda event: (event.created, event.logical_id)
-            )
-        )
+    def _order_seen(cls, seen: tuple[SeenEvent, ...]) -> tuple[SeenEvent, ...]:
+        return _ordered_seen(seen)
 
     @field_serializer("seen", when_used="json")
     def _group_seen(
-        self, seen: tuple[_SeenEvent, ...], info: FieldSerializationInfo
+        self, seen: tuple[SeenEvent, ...], info: FieldSerializationInfo
     ) -> dict[str, list[str]]:
         short = info.context is _SeenIds.SHORT
         groups: dict[str, list[str]] = {}
@@ -240,7 +287,7 @@ class StreamCursor(BaseModel):
             raise ValueError(
                 "a cursor's seen events were recorded at or after repair_through"
             )
-        ReadScope.of(self.event_types, self.filters)
+        _ = self.poll_scope
         return self
 
     @override
@@ -253,7 +300,7 @@ class StreamCursor(BaseModel):
         client: VcoClientBaseProtocol,
         enterprise_id: int | None = None,
         *,
-        event_types: Iterable[EventType | str] | None = None,
+        event_types: EventTypeInput | None = None,
         filters: Filter | None = None,
         start: datetime | None = None,
     ) -> Self:
@@ -268,10 +315,33 @@ class StreamCursor(BaseModel):
         return cls(
             vco=client.vco_fingerprint,
             enterprise_id=enterprise_id,
-            event_types=None if event_types is None else tuple(event_types),
-            filters=filters,
+            event_types=None if event_types is None else event_type_set(event_types),
+            filters=None if filters is None else _FILTER.dump_json(filters),
             through=first,
             repair_through=first,
+        )
+
+    def advance(
+        self,
+        *,
+        through: datetime,
+        last_id: int | None,
+        repair_through: datetime,
+        seen: tuple[SeenEvent, ...],
+        window: timedelta,
+    ) -> Self:
+        """Validate the next polling position without changing the stream scope."""
+        return type(self)(
+            kind=self.kind,
+            vco=self.vco,
+            enterprise_id=self.enterprise_id,
+            event_types=self.event_types,
+            filters=self.filter_json,
+            through=through,
+            last_id=last_id,
+            repair_through=repair_through,
+            seen=seen,
+            window=window,
         )
 
     @override
@@ -337,6 +407,21 @@ class StreamCursor(BaseModel):
             raise StreamCursorError(
                 f"the stream cursor holds a cursor pyvelo cannot use: {error}"
             ) from error
+
+    @classmethod
+    def resume(
+        cls, client: VcoClientBaseProtocol, token: str, enterprise_id: int | None
+    ) -> Self:
+        """Accept a saved checkpoint in either format, only in its original scope."""
+        cursor = (
+            cls.from_json(token)
+            if token.lstrip().startswith("{")
+            else cls.from_compact(token)
+        )
+        cursor.check_vco(client)
+        if enterprise_id is not None and cursor.enterprise_id != enterprise_id:
+            raise StreamCursorError("this checkpoint belongs to another enterprise")
+        return cursor
 
     def check_vco(self, client: VcoClientBaseProtocol) -> None:
         """Refuse *client* when its VCO is not the one this cursor polls."""

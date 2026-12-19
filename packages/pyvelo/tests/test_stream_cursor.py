@@ -5,14 +5,15 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from pydantic import JsonValue
-from pyvelo.client import StreamCursor, StreamCursorError, VcoClient
-from pyvelo.client.enums.event import EventType
-from pyvelo.client.stream_cursor import (
+from pyvelo.client import StreamCursorError, VcoClient
+from pyvelo.client._stream_cursor import (
+    SeenEvent,
+    StreamCursor,
     _opened,  # pyright: ignore[reportPrivateUsage] (the compact form)
     _sealed,  # pyright: ignore[reportPrivateUsage] (the compact form)
-    _SeenEvent,  # pyright: ignore[reportPrivateUsage] (the seen type)
 )
-from pyvelo.core.filters import F, Filter
+from pyvelo.client.enums.event import EventType
+from pyvelo.core.filters import Condition, F, Filter
 
 _HOST = "vco.example.net"
 _OTHER_HOST = "vco2.example.net"
@@ -24,20 +25,22 @@ _COMPACT_CHARS = frozenset(
 
 
 def _full_cursor() -> StreamCursor:
-    return StreamCursor(
-        vco=_CLIENT.vco_fingerprint,
+    return StreamCursor.events(
+        _CLIENT,
+        start=_START,
         enterprise_id=7,
         event_types=(EventType.LINK_DEAD, "EDGE_DOWN"),
         filters=(
             F.edge_id.in_([3, 4]) & ((F.severity == "ALERT") | F.message.is_null())
         ),
+    ).advance(
         through=_START + timedelta(minutes=5),
         last_id=48_211,
         repair_through=_START + timedelta(minutes=3),
         seen=(
-            _SeenEvent(uuid.UUID(int=3), _START + timedelta(minutes=4, seconds=7)),
-            _SeenEvent(uuid.UUID(int=1), _START + timedelta(minutes=3)),
-            _SeenEvent(uuid.UUID(int=2), _START + timedelta(minutes=3)),
+            SeenEvent(uuid.UUID(int=3), _START + timedelta(minutes=4, seconds=7)),
+            SeenEvent(uuid.UUID(int=1), _START + timedelta(minutes=3)),
+            SeenEvent(uuid.UUID(int=2), _START + timedelta(minutes=3)),
         ),
         window=timedelta(minutes=7),
     )
@@ -116,7 +119,7 @@ def test_seen_events_are_kept_once_oldest_first() -> None:
 
 def test_a_thousand_seen_events_fit_in_a_short_compact_form() -> None:
     seen = tuple(
-        _SeenEvent(uuid.uuid4(), _START + timedelta(minutes=3, seconds=n % 100))
+        SeenEvent(uuid.uuid4(), _START + timedelta(minutes=3, seconds=n % 100))
         for n in range(1000)
     )
 
@@ -146,7 +149,7 @@ def test_a_new_cursor_starts_at_the_next_whole_second_with_nothing_seen() -> Non
 
 
 def test_a_new_cursor_starts_now_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("pyvelo.client.stream_cursor.utc_now", lambda: _START)
+    monkeypatch.setattr("pyvelo.client._stream_cursor.utc_now", lambda: _START)
 
     assert StreamCursor.events(_CLIENT).through == _START
 
@@ -271,7 +274,7 @@ def test_a_cursor_that_cannot_be_used_is_refused(
 def test_a_cursor_refuses_seen_events_before_its_repair_point() -> None:
     cursor = _full_cursor()
     created = _START + timedelta(minutes=2, seconds=59)
-    seen = (_SeenEvent(uuid.UUID(int=9), created),)
+    seen = (SeenEvent(uuid.UUID(int=9), created),)
     with pytest.raises(ValueError, match="seen events"):
         _ = _with(cursor, seen=seen)
     second = created.strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -294,3 +297,32 @@ def test_a_cursor_is_refused_by_a_client_of_another_vco() -> None:
     with pytest.raises(StreamCursorError, match="another VCO"):
         loaded.check_vco(VcoClient(_OTHER_HOST, "test-token"))
     loaded.check_vco(VcoClient("VCO.Example.NET.:443", "test-token"))
+
+
+def test_cursor_filter_is_an_immutable_snapshot() -> None:
+    condition = F.edge_id.in_([1])
+    cursor = StreamCursor.events(_CLIENT, filters=condition, start=_START)
+    saved = {cursor}
+    original = cursor.to_json()
+    assert isinstance(condition.value, list)
+    condition.value.append(2)
+    assert cursor.to_json() == original
+    exposed = cursor.filters
+    assert isinstance(exposed, Condition)
+    assert isinstance(exposed.value, list)
+    exposed.value.append(3)
+    assert cursor.to_json() == original
+    assert cursor in saved
+
+
+@pytest.mark.parametrize("single", ["EDGE_DOWN", EventType.EDGE_DOWN])
+def test_single_event_type(single: str) -> None:
+    cursor = StreamCursor.events(_CLIENT, event_types=single)
+    assert cursor.event_types == (EventType.EDGE_DOWN,)
+
+
+def test_conflicting_seen_times_are_refused() -> None:
+    cursor = _full_cursor()
+    other = SeenEvent(cursor.seen[0].logical_id, cursor.through)
+    with pytest.raises(ValueError, match="conflicting"):
+        _with(cursor, seen=(*cursor.seen, other))

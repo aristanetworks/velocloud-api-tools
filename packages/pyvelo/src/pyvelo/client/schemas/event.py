@@ -186,6 +186,8 @@ type IdOperator = Literal["greaterThan", "lesserOrEquals"]
 _CREATED_TIME_FORMAT: Final = "%Y-%m-%d %H:%M:%S"
 
 
+type EventTypeInput = str | Iterable[EventType | str]
+
 type EventTypes = tuple[EventType | str, ...] | None
 """The event types a read or poll selects; None for every type."""
 
@@ -195,18 +197,23 @@ EMPTY_EVENT_TYPES: Final = (
 """The refusal of an empty set of event types."""
 
 
+def event_type_set(types: EventTypeInput) -> tuple[EventType | str, ...]:
+    """One name or a nonempty iterable of names, preserving first occurrence."""
+    values = (types,) if isinstance(types, str) else tuple(dict.fromkeys(types))
+    if not values:
+        raise ValueError(EMPTY_EVENT_TYPES)
+    return values
+
+
 class EventTypeRule(VcoModel):
     field: Literal["event"] = "event"
     op: Literal["is"] = "is"
     values: list[str]
 
     @classmethod
-    def of(cls, types: Iterable[EventType | str]) -> Self:
+    def of(cls, types: EventTypeInput) -> Self:
         """The rule keeping the events of *types*, which must not be empty."""
-        values = [str(t) for t in types]
-        if not values:
-            raise ValueError(EMPTY_EVENT_TYPES)
-        return cls(values=values)
+        return cls(values=list(event_type_set(types)))
 
 
 class CreatedRule(VcoModel):

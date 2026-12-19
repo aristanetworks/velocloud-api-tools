@@ -22,7 +22,6 @@ from typing import Any, ClassVar, Final
 from pydantic import MISSING
 
 from pyvelo.client.enums.edge import GetEdgesWith
-from pyvelo.client.enums.event import EventType
 from pyvelo.client.enums.metrics import (
     AggregateEdgeLinkMetric,
     BasicMetricViewBy,
@@ -43,6 +42,7 @@ from pyvelo.client.filters.spec import FilterSpec, IdOf
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import EnterpriseConfigurationProfile
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
+from pyvelo.client.schemas.event import EventTypeInput, event_type_set
 from pyvelo.client.schemas.firewall_log import GetFirewallLogs
 from pyvelo.client.schemas.link_quality import GetLinkQualityEvents
 from pyvelo.client.schemas.metrics import (
@@ -1255,20 +1255,22 @@ class FrameReader:
         self,
         interval: ApiInterval,
         *,
-        event_types: list[EventType | str] | None = None,
+        event_types: EventTypeInput | None = None,
         filters: Filter | None = None,
         max_items: int | None = 10_000,
     ) -> Frame:
         """Every event of the enterprise in *interval* once, oldest first.
 
         The frame's interval ends no later than the moment the read starts.
-        *event_types* limits the read to those types; *filters* is ANDed in, and an
+        *event_types* accepts one name or an iterable. *filters* is ANDed in. An
         ``edge_id`` ``==`` or ``in`` condition ANDed in scopes it to those edges.
         *max_items* keeps the earliest events, None every one; a cut adds a warning
         naming where it stopped. A part of the interval whose events could not be
         checked complete adds a warning with its time range and the reason. Gaps as
         in ``VcoClient.read_enterprise_events``.
         """
+        if event_types is not None:
+            event_types = list(event_type_set(event_types))
         source = _source(
             "collect_events",
             interval=interval,
