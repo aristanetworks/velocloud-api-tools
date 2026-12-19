@@ -4,17 +4,27 @@ from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
 
 from pyvelo.config.compare import (
+    OUTSIDE,
     Action,
     FieldChange,
     FieldOutcome,
     ResourceComparison,
     compare_resource,
+    reapplied,
 )
 from pyvelo.config.defaults import with_defaults
-from pyvelo.config.flatten import FieldPath, Flat, flatten, render_path, render_value
+from pyvelo.config.flatten import (
+    FieldPath,
+    Flat,
+    flatten,
+    render_path,
+    render_value,
+    starts_with,
+)
 from pyvelo.config.life import NOT_YET_RECORDED, Life
 from pyvelo.config.load import Documents
-from pyvelo.config.model import RESOURCES, ResourceKey
+from pyvelo.config.markers import keys_of_sites, via_name
+from pyvelo.config.model import RESOURCES, ResourceKey, Wanted
 from pyvelo.core.json import ABSENT
 
 
@@ -30,6 +40,51 @@ def resource_order(key: ResourceKey) -> tuple[int, str]:
     return tuple(RESOURCES).index(key.kind), key.name
 
 
+def _entry(change: FieldChange, path: FieldPath) -> str | None:
+    """The map entry under *path* that *change* is in, if it is under *path*."""
+    inside = starts_with(change.path, path) and len(change.path) > len(path)
+    return change.path[len(path)] if inside else None
+
+
+def _converged_entries(comparison: ResourceComparison, path: FieldPath) -> set[str]:
+    return {
+        entry
+        for c in comparison.changes
+        if c.outcome is FieldOutcome.CONVERGED
+        and (entry := _entry(c, path)) is not None
+    }
+
+
+def _dropped_by_converged(
+    comparisons: Mapping[ResourceKey, ResourceComparison], models: Wanted
+) -> dict[ResourceKey, set[FieldPath]]:
+    """Per referrer, the values the VCO dropped under a converged entry."""
+    found: dict[ResourceKey, set[FieldPath]] = {}
+    for site in (s for s in keys_of_sites() if s.marker.cascade):
+        path, marker = site.path, site.marker
+        entries = {
+            key.name: _converged_entries(comparison, marker.path)
+            for key, comparison in comparisons.items()
+            if key.kind == site.target
+        }
+        for referrer, comparison in comparisons.items():
+            if referrer.kind != site.referrer:
+                continue
+            name = via_name(models.get(referrer), path, marker)
+            if name is None:
+                continue
+            converged = entries.get(name, set())
+            if paths := {
+                c.path
+                for c in comparison.changes
+                if c.outcome in OUTSIDE
+                and c.observed is ABSENT
+                and _entry(c, path) in converged
+            }:
+                found[referrer] = found.get(referrer, set()) | paths
+    return found
+
+
 def plan(  # noqa: PLR0913 (the files, three readings, the holds and the lives)
     desired: Documents,
     previous: Mapping[ResourceKey, Flat],
@@ -40,12 +95,12 @@ def plan(  # noqa: PLR0913 (the files, three readings, the holds and the lives)
     lives: Mapping[ResourceKey, Life],
 ) -> Plan:
     """One comparison per resource in the files, previous or observed; no old no-ops."""
-    defaulted = with_defaults(desired, observed)
-    wanted = {key: flatten(resource) for key, resource in defaulted.resources()}
+    models = dict(with_defaults(desired, observed).resources())
+    wanted = {key: flatten(resource) for key, resource in models.items()}
     keys = sorted(wanted.keys() | previous.keys() | observed.keys(), key=resource_order)
     retired = desired.target.retire.keys()
-    comparisons = (
-        compare_resource(
+    comparisons = {
+        key: compare_resource(
             key,
             previous.get(key),
             wanted.get(key),
@@ -56,11 +111,13 @@ def plan(  # noqa: PLR0913 (the files, three readings, the holds and the lives)
             retired=key in retired,
         )
         for key in keys
-    )
+    }
+    for key, paths in _dropped_by_converged(comparisons, models).items():
+        comparisons[key] = reapplied(comparisons[key], paths)
     return Plan(
         tuple(
             c
-            for c in comparisons
+            for c in comparisons.values()
             if c.action is not Action.NONE or c.life in NOT_YET_RECORDED
         )
     )

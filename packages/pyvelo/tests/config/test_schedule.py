@@ -32,6 +32,7 @@ from schedule_documents import (
 from schedule_edits import (
     SPOKE_EDGE_FILES,
     SPOKE_FILE,
+    change_corp_vlan_id,
     remove_guest_addresses,
 )
 from schedule_helpers import (
@@ -42,6 +43,7 @@ from schedule_helpers import (
     SPOKE_1,
     SPOKE_2,
     copy_hub_and_spokes,
+    edit,
     load,
     observed,
     planned,
@@ -238,3 +240,22 @@ def test_an_edge_removal_its_profile_rewrites_is_written_in_the_build(
         SPOKE_1.name: ("build", guest),
         SPOKE_2.name: ("build", guest),
     }
+
+
+def moved_guest_address(root: Path) -> None:
+    edit(
+        root,
+        SPOKE_EDGE_FILES[0],
+        "guest: {address: 10.1.20.1/24}",
+        "guest: {address: 10.1.20.9/24}",
+    )
+
+
+def test_a_rewrite_merges_into_the_edges_own_write(tmp_path: Path) -> None:
+    result = edited(tmp_path, change_corp_vlan_id, moved_guest_address)
+    (write,) = (
+        s for s in result.steps if isinstance(s, Write) and s.resource == SPOKE_1
+    )
+    assert write.phase == "build"
+    assert [c.path for c in write.changes] == [("vlans", "guest", "address")]
+    assert write.resent[("vlans", "corp", "address")] == "10.1.10.1/24"

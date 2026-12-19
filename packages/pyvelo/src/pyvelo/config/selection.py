@@ -11,13 +11,14 @@ from types import MappingProxyType
 from typing import Final, Literal, override
 
 from pyvelo.config.compare import (
+    OUTSIDE,
     RENAMED_OUTSIDE,
     Action,
     FieldOutcome,
     RefusalKind,
     ResourceComparison,
 )
-from pyvelo.config.drift_report import OUTSIDE, guard_reason
+from pyvelo.config.drift_report import guard_reason
 from pyvelo.config.flatten import (
     FieldPath,
     overlaps,

@@ -1,6 +1,7 @@
 from pathlib import Path
 from typing import Final
 
+import pytest
 from execute_helpers import (
     context_for,
     converged,
@@ -14,7 +15,14 @@ from execute_helpers import (
     u1_applied,
     writes,
 )
-from fake_vco import DISABLE_HUB, ENABLE_BACKHAUL, ENABLE_HUB, UPDATE, FakeVco
+from fake_vco import (
+    DISABLE_HUB,
+    ENABLE_BACKHAUL,
+    ENABLE_HUB,
+    SERVICES_READ,
+    UPDATE,
+    FakeVco,
+)
 from pyvelo.config.compare import RefusalKind
 from pyvelo.config.load import Documents
 from pyvelo.config.model import ResourceKey
@@ -35,9 +43,17 @@ from schedule_edits import (
     turn_spoke_vpn_off,
     two_hubs,
 )
-from schedule_helpers import SPOKE, SPOKE_1, copy_hub_and_spokes, load, renamed
+from schedule_helpers import (
+    SPOKE,
+    SPOKE_1,
+    copy_hub_and_spokes,
+    edit,
+    load,
+    renamed,
+)
 
 SPOKE_WRITE: Final = "write Profile ut1-spoke deviceSettings"
+CORP_ADDRESS: Final = "corp: {address: 10.1.10.1/24}"
 ROLE_CALL: Final = "enable backhaul ut1-hub-2 on Profile ut1-spoke (Global Segment)"
 
 
@@ -88,6 +104,61 @@ async def test_a_vlan_id_change_stopped_before_the_edge_writes_resumes(
     assert first.executed is not None
     assert first.executed.done == 1
     await applies_and_converges(fake, docs, state)
+
+
+@pytest.mark.parametrize("lost", [True, False], ids=["answer lost", "re-read failed"])
+async def test_a_vlan_id_change_whose_profile_write_was_not_confirmed_resumes(
+    tmp_path: Path, *, lost: bool
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    files = copy_hub_and_spokes(tmp_path)
+    change_corp_vlan_id(files)
+    docs = load(files)
+    updates = fake.count(UPDATE)
+    if lost:
+        fake.lose_next(UPDATE)
+    else:
+        fake.fail_next(SERVICES_READ, nth=6)
+    first = await run(fake, docs, state)
+    assert fake.count(UPDATE) == updates + 1
+    assert first.executed is not None
+    assert first.executed.done == 0
+    assert first.executed.stop is not None
+    assert first.executed.stop.rendered == SPOKE_WRITE
+    await applies_and_converges(fake, docs, state)
+
+
+async def test_an_edge_address_changed_with_a_lost_vlan_id_write_is_written(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    files = copy_hub_and_spokes(tmp_path)
+    change_corp_vlan_id(files)
+    edit(files, SPOKE_EDGE_FILES[0], CORP_ADDRESS, "corp: {address: 10.1.10.9/24}")
+    docs = load(files)
+    fake.lose_next(UPDATE)
+    assert (await run(fake, docs, state)).executed is not None
+    await applies_and_converges(fake, docs, state)
+    edge_configuration = fake.store.stacks[ids_of(state)[SPOKE_1]][0]
+    assert network_named(fake, edge_configuration, "corp")["cidrIp"] == "10.1.10.9"
+
+
+async def test_an_edge_address_set_in_the_vco_after_a_lost_vlan_id_write_stays_drift(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    files = copy_hub_and_spokes(tmp_path)
+    change_corp_vlan_id(files)
+    docs = load(files)
+    fake.lose_next(UPDATE)
+    assert (await run(fake, docs, state)).executed is not None
+    edge_configuration = fake.store.stacks[ids_of(state)[SPOKE_1]][0]
+    network_named(fake, edge_configuration, "corp").update(
+        cidrIp="10.1.10.5", cidrPrefix=24
+    )
+    again = await run(fake, docs, state)
+    assert not again.ok
+    assert network_named(fake, edge_configuration, "corp")["cidrIp"] == "10.1.10.5"
 
 
 async def test_a_vlan_id_change_keeps_an_edge_address_drifted_in_the_vco(
