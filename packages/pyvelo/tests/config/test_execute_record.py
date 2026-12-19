@@ -124,7 +124,9 @@ def test_a_new_resource_gets_its_building_reading_until_its_last_step(
 def test_a_recorded_resource_gets_previous_with_the_steps_changes(
     tmp_path: Path,
 ) -> None:
-    docs = with_profile(DEFAULTED, with_guest_lease(DEFAULTED.profiles["ut1-spoke"], 8))
+    docs = with_profile(
+        DEFAULTED, with_guest_lease(DEFAULTED.profiles["ut1-spoke"], 12)
+    )
     seen = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
     previous = recorded(seen)
     context, seen = context_at(SPOKE_EDGES_STAGE, docs, previous)
@@ -140,12 +142,14 @@ def test_a_recorded_resource_gets_previous_with_the_steps_changes(
 
     after = {**seen, SPOKE: Observation(docs.profiles["ut1-spoke"], {})}
     record_step(write, last=True, context=context, store=store, observations=after)
-    assert store.load().previous[SPOKE].leaves[GUEST_DHCP] == _server("8h")
+    assert store.load().previous[SPOKE].leaves[GUEST_DHCP] == _server("12h")
     assert store.load().building == {}
 
 
 def test_a_last_step_records_only_what_the_vco_then_shows(tmp_path: Path) -> None:
-    docs = with_profile(DEFAULTED, with_guest_lease(DEFAULTED.profiles["ut1-spoke"], 8))
+    docs = with_profile(
+        DEFAULTED, with_guest_lease(DEFAULTED.profiles["ut1-spoke"], 12)
+    )
     seen = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
     previous = recorded(seen)
     context, seen = context_at(SPOKE_EDGES_STAGE, docs, previous)
@@ -166,7 +170,9 @@ def test_a_last_step_records_only_what_the_vco_then_shows(tmp_path: Path) -> Non
 def test_a_last_step_keeps_the_stored_value_where_the_vco_does_not_show_it(
     tmp_path: Path,
 ) -> None:
-    docs = with_profile(DEFAULTED, with_guest_lease(DEFAULTED.profiles["ut1-spoke"], 8))
+    docs = with_profile(
+        DEFAULTED, with_guest_lease(DEFAULTED.profiles["ut1-spoke"], 12)
+    )
     seen = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
     rolled_back = recorded(seen)
     spoke = rolled_back[SPOKE]
@@ -209,7 +215,7 @@ def test_a_converged_resource_without_steps_is_recorded(tmp_path: Path) -> None:
     assert flatten(DEFAULTED.profiles["ut1-spoke"]).leaves[GUEST_DHCP] == _server("4h")
     assert observed_flat(seen[SPOKE]).leaves[GUEST_DHCP] == _server("4h")
     previous = recorded(seen)
-    stale = Flat({**previous[SPOKE].leaves, GUEST_DHCP: _server("8h")}, frozenset())
+    stale = Flat({**previous[SPOKE].leaves, GUEST_DHCP: _server("12h")}, frozenset())
     context, seen = context_at(SPOKE_EDGES_STAGE, DEFAULTED, {**previous, SPOKE: stale})
 
     record_unstepped(context, FolderStore(tmp_path / "stepped", "lab"), {SPOKE}, seen)
@@ -257,7 +263,9 @@ def test_only_scheduled_new_resources_get_their_building_reading(
 
 
 def test_held_paths_are_those_the_plan_read(tmp_path: Path) -> None:
-    docs = with_profile(DEFAULTED, with_guest_lease(DEFAULTED.profiles["ut1-spoke"], 8))
+    docs = with_profile(
+        DEFAULTED, with_guest_lease(DEFAULTED.profiles["ut1-spoke"], 12)
+    )
     after = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
     previous = recorded(after)
     held = Observation(after[SPOKE].value, {("models",): "unreadable"})
@@ -338,11 +346,11 @@ def test_a_change_another_step_reached_is_recorded(tmp_path: Path) -> None:
     seen = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
     spoke = seen[SPOKE].value
     assert isinstance(spoke, Profile)
-    docs = with_profile(DEFAULTED, with_guest_lease(DEFAULTED.profiles[SPOKE.name], 8))
+    docs = with_profile(DEFAULTED, with_guest_lease(DEFAULTED.profiles[SPOKE.name], 12))
     context, _ = context_at(SPOKE_EDGES_STAGE, docs, recorded(seen))
-    reached = Observation(with_guest_lease(spoke, 8), {})
+    reached = Observation(with_guest_lease(spoke, 12), {})
     unreadable = Observation(reached.value, {("vlans",): "unreadable"})
-    for after, lease in ((seen[SPOKE], "4h"), (unreadable, "4h"), (reached, "8h")):
+    for after, lease in ((seen[SPOKE], "4h"), (unreadable, "4h"), (reached, "12h")):
         store = FolderStore(tmp_path / lease / str(len(after.held)), "lab")
         record_unstepped(context, store, (), {**seen, SPOKE: after})
         previous = store.load().previous.get(SPOKE)
@@ -352,7 +360,9 @@ def test_a_change_another_step_reached_is_recorded(tmp_path: Path) -> None:
 def test_a_path_an_earlier_step_recorded_and_the_last_step_lost_keeps_the_runs_start(
     tmp_path: Path,
 ) -> None:
-    docs = with_profile(DEFAULTED, with_guest_lease(DEFAULTED.profiles["ut1-spoke"], 8))
+    docs = with_profile(
+        DEFAULTED, with_guest_lease(DEFAULTED.profiles["ut1-spoke"], 12)
+    )
     seen = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
     previous = recorded(seen)
     context, seen = context_at(SPOKE_EDGES_STAGE, docs, previous)
@@ -365,7 +375,7 @@ def test_a_path_an_earlier_step_recorded_and_the_last_step_lost_keeps_the_runs_s
     store = FolderStore(tmp_path, "lab")
     after = {**seen, SPOKE: Observation(docs.profiles["ut1-spoke"], {})}
     record_step(write, last=False, context=context, store=store, observations=after)
-    assert store.load().previous[SPOKE].leaves[GUEST_DHCP] == _server("8h")
+    assert store.load().previous[SPOKE].leaves[GUEST_DHCP] == _server("12h")
     record_step(write, last=True, context=context, store=store, observations=seen)
     assert (
         store.load().previous[SPOKE].leaves[GUEST_DHCP]

@@ -336,7 +336,7 @@ async def test_a_rename_with_another_change_in_one_run(tmp_path: Path) -> None:
         files,
         "profiles/ut1-spoke.yaml",
         "dhcp: {mode: server, lease: 4h}",
-        "dhcp: {mode: server, lease: 8h}",
+        "dhcp: {mode: server, lease: 12h}",
     )
     docs, sent = spoke_renamed(files), len(writes(fake))
     report = await run(fake, docs, state)

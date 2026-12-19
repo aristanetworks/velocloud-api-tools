@@ -154,7 +154,7 @@ def test_removing_a_vlan_beside_a_drifted_vlan_drops_the_edges_entries() -> None
     spoke = SEEN[SPOKE].value
     assert isinstance(spoke, Profile)
     corp = spoke.vlans["corp"]
-    lease = corp.dhcp.model_copy(update={"lease": timedelta(hours=8)})
+    lease = corp.dhcp.model_copy(update={"lease": timedelta(hours=12)})
     vlans = {**spoke.vlans, "corp": corp.model_copy(update={"dhcp": lease})}
     seen = {**SEEN, SPOKE: Observation(spoke.model_copy(update={"vlans": vlans}), {})}
     p = planned(docs, seen, SEEN)

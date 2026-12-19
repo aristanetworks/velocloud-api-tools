@@ -27,6 +27,7 @@ from pyvelo.config.observe import ObserveError, read_catalogue, read_release
 from pyvelo.config.pending import Claims, claims
 from pyvelo.config.plan import Plan
 from pyvelo.config.problems import Problem
+from pyvelo.config.profile_vlan_refusals import profile_vlan_problems
 from pyvelo.config.read import (
     Seen,
     building_of,
@@ -192,9 +193,10 @@ def _take_over_problems(documents: Documents, snapshot: Snapshot) -> Iterator[st
                 yield str(Problem(file, at, f"port {port}: {reason}"))
 
 
-def _refuse_take_overs(documents: Documents, snapshot: Snapshot) -> None:
-    """Refuse taking over a port v1 cannot take over yet, before any call."""
-    if refused := tuple(_take_over_problems(documents, snapshot)):
+def _refuse_before_any_call(documents: Documents, snapshot: Snapshot) -> None:
+    """Refuse a port take-over v1 cannot make, or a profile VLAN change edges block."""
+    profile_vlans = map(str, profile_vlan_problems(documents, snapshot))
+    if refused := (*_take_over_problems(documents, snapshot), *profile_vlans):
         raise ScheduleRefused("refused", refused)
 
 
@@ -265,7 +267,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     managed = stated | {*state.ids, *renames.moved}
     try:
         check_comments(planned.resources)
-        _refuse_take_overs(desired, snapshot)
+        _refuse_before_any_call(desired, snapshot)
         scheduled = _unblocked(
             schedule(planned, desired, seen, foreign_references(snapshot, managed)),
             found.keys(Life.GUARDED, Life.WAITING),

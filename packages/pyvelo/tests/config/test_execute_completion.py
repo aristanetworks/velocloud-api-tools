@@ -359,7 +359,7 @@ async def test_a_complete_module_with_no_record_is_written_as_is_and_recorded(
     fake, root = await u1_applied(tmp_path)
     (root / DOCS.target.name / "completed.yaml").unlink()
     before = module_row(fake, SPOKE.name)["data"].keys()
-    spoke = with_guest_lease(DOCS.profiles[SPOKE.name], 8)
+    spoke = with_guest_lease(DOCS.profiles[SPOKE.name], 12)
     report = await run(fake, with_profile(DOCS, spoke), root)
     assert report.ok
     assert UPDATE in writes(fake)
@@ -543,7 +543,7 @@ async def test_a_profile_is_stuck_behind_a_held_module_while_another_is_written(
         lambda row: unreadable_default_rule(row["data"]["segments"][0]),
     )
     await record_all(fake, U1, FolderStore(tmp_path, DOCS.target.name))
-    spoke = with_guest_lease(U1.profiles[SPOKE.name], 8)
+    spoke = with_guest_lease(U1.profiles[SPOKE.name], 12)
     stated = spoke.segments[GLOBAL_SEGMENT]
     rules = tuple(r for r in stated.business_policy if r.name != "Gaming")
     segment = stated.model_copy(update={"business_policy": rules})

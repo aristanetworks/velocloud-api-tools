@@ -2,7 +2,7 @@
 
 from datetime import timedelta
 from ipaddress import IPv4Address, IPv4Interface
-from typing import Annotated, Literal
+from typing import Annotated, Final, Literal
 
 from pydantic import AfterValidator, Field
 
@@ -12,6 +12,7 @@ from pyvelo.config.model.common import (
     SegmentName,
     UserModel,
     VlanId,
+    render_duration,
     repeated_problem,
 )
 from pyvelo.config.model.dhcp_option import DhcpOptions
@@ -54,15 +55,31 @@ def prefix_length(addressing: PerEdge | Shared) -> int:
     return addressing.address.network.prefixlen
 
 
+_LEASES: Final = tuple(
+    timedelta(seconds=seconds) for seconds in (900, 3600, 14400, 43200, 86400, 604800)
+)
+"""The DHCP leases the VCO accepts on a VLAN; it refuses any other."""
+
+
+def _accepted_lease(lease: timedelta) -> timedelta:
+    if lease not in _LEASES:
+        accepted = ", ".join(map(render_duration, _LEASES))
+        raise ValueError(
+            f"a lease of {render_duration(lease)} is refused by the VCO;"
+            f" write one of {accepted}"
+        )
+    return lease
+
+
 class DhcpServer(UserModel):
     """The Edge serves DHCP on the VLAN."""
 
     mode: Literal["server"]
     """Always server."""
-    lease: Duration = Field(
+    lease: Annotated[Duration, AfterValidator(_accepted_lease)] = Field(
         default=timedelta(hours=24), json_schema_extra={"default": "24h"}
     )
-    """How long a lease lasts, such as 24h, 90m or 3600 (seconds)."""
+    """How long a lease lasts: one of 15m, 1h, 4h, 12h, 24h or 7d."""
     options: DhcpOptions = ()
     """The DHCP options served, in order; each code once."""
 

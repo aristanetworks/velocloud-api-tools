@@ -100,7 +100,8 @@ def _duration(value: object) -> timedelta:
     return timedelta(seconds=seconds)
 
 
-def _render_duration(value: timedelta) -> str:
+def render_duration(value: timedelta) -> str:
+    """*value* as a file writes it, in its largest whole unit, such as 24h."""
     seconds = int(value.total_seconds())
     unit, size = next((u, s) for u, s in _SHOWN.items() if seconds % s == 0)
     return f"{seconds // size}{unit}"
@@ -165,7 +166,7 @@ type VlanId = Annotated[int, Field(ge=1, le=4094)]
 type Duration = Annotated[
     timedelta,
     PlainValidator(_duration),
-    PlainSerializer(_render_duration, return_type=str),
+    PlainSerializer(render_duration, return_type=str),
     WithJsonSchema(
         {
             "anyOf": [

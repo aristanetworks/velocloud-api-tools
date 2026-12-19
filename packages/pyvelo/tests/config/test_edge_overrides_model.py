@@ -116,6 +116,8 @@ def spoke_refusals(extra: dict[str, Any]) -> list[str]:
 CAMS: Final = {"vlan_id": 40, "address": "10.2.40.1/26"}
 
 
+TWO_HOURS: Final = {"mode": "server", "lease": "2h"}
+LEASE_REFUSED: Final = "a lease of 2h is refused by the VCO; write one of 15m, 1h,"
 FIXED_9: Final = [{"mac": "00:00:5e:00:53:01", "address": "10.2.40.9"}]
 
 
@@ -145,6 +147,18 @@ FIXED_9: Final = [{"mac": "00:00:5e:00:53:01", "address": "10.2.40.9"}]
                 }
             },
             "local_vlans.cams.fixed: DHCP is off; fixed IPs need the DHCP server",
+        ),
+        (
+            {
+                "overrides": {
+                    "vlans": {"guest": {"address": "10.2.20.1/24", "dhcp": TWO_HOURS}}
+                }
+            },
+            f"overrides.vlans.guest.dhcp.server.lease: {LEASE_REFUSED}",
+        ),
+        (
+            {"local_vlans": {"cams": CAMS | {"dhcp": TWO_HOURS}}},
+            f"local_vlans.cams.dhcp.server.lease: {LEASE_REFUSED}",
         ),
     ],
 )
