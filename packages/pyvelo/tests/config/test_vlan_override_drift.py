@@ -3,16 +3,14 @@ from pathlib import Path
 from typing import Final
 
 import pytest
-from execute_helpers import converged, run, u1_applied, writes
+from drift_helpers import adopted, adopted_converge, lines, rolled
+from execute_helpers import converged, run, u1_applied
 from fake_vco import FakeVco
-from pyvelo.config.adopt import Adopted, adopt
-from pyvelo.config.drift_report import drift_lines
+from pyvelo.config.adopt import Adopted
 from pyvelo.config.load import Documents
-from pyvelo.config.run import roll_back
-from pyvelo.config.run_report import RunReport
 from pyvelo.config.selection import Named, SelectionRefused
 from schedule_documents import DOCS
-from schedule_helpers import SPOKE_2, copy_hub_and_spokes, load
+from schedule_helpers import SPOKE_2, copy_hub_and_spokes
 from vlan_override_helpers import (
     SPOKE_2_FILE,
     spoke_2_networks,
@@ -54,36 +52,6 @@ def hold(fake: FakeVco, state: Path, vlan_id: int) -> None:
     spoke_2_vlan(fake, state, vlan_id)["unknownKey"] = 1
 
 
-async def lines(fake: FakeVco, docs: Documents, state: Path) -> list[str]:
-    report = await run(fake, docs, state)
-    return [*drift_lines(report.plan, report.guarded, report.files)]
-
-
-async def adopted(
-    fake: FakeVco, docs: Documents, folder: Path, state: Path, *named: Named
-) -> Adopted | RunReport:
-    return await adopt(
-        docs, fake.client(), state, named, directory=folder, version=lambda: "v"
-    )
-
-
-async def rolled(
-    fake: FakeVco, docs: Documents, state: Path, *named: Named
-) -> RunReport:
-    return await roll_back(
-        docs, fake.client(), state, named, commit="back", version=lambda: "v"
-    )
-
-
-async def quiet(fake: FakeVco, folder: Path, state: Path) -> bool:
-    sent = len(writes(fake))
-    return (
-        (await run(fake, load(folder), state)).ok
-        and len(writes(fake)) == sent
-        and await converged(fake, load(folder), state)
-    )
-
-
 async def test_a_take_over_made_in_the_vco_is_one_drift_line(tmp_path: Path) -> None:
     fake, state = await u1_applied(tmp_path)
     ui_take_over(fake, state)
@@ -120,7 +88,7 @@ async def test_adopting_a_take_over_moves_the_vlan_into_overrides(
     assert (folder / SPOKE_2_FILE).read_text() == (
         before.replace(GUEST_LINE, "") + GUEST_OVERRIDE
     )
-    assert await quiet(fake, folder, state)
+    assert await adopted_converge(fake, folder, state)
 
 
 async def test_adopting_a_give_back_moves_the_vlan_out_of_overrides(
@@ -135,7 +103,7 @@ async def test_adopting_a_give_back_moves_the_vlan_out_of_overrides(
     result = await adopted(fake, docs, folder, state, Named(SPOKE_2, OVERRIDE_GUEST))
     assert isinstance(result, Adopted)
     assert (folder / SPOKE_2_FILE).read_text() == before
-    assert await quiet(fake, folder, state)
+    assert await adopted_converge(fake, folder, state)
 
 
 async def test_adopting_a_vlan_made_in_the_vco_writes_it_into_local_vlans(
@@ -150,7 +118,7 @@ async def test_adopting_a_vlan_made_in_the_vco_writes_it_into_local_vlans(
     assert (folder / SPOKE_2_FILE).read_text() == before + (
         "local_vlans:\n  edgeonly: {address: 10.1.50.1/24, vlan_id: 50}\n"
     )
-    assert await quiet(fake, folder, state)
+    assert await adopted_converge(fake, folder, state)
 
 
 async def test_adopting_a_held_vlan_is_refused(tmp_path: Path) -> None:

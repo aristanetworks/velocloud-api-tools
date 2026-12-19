@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import Final
 
 import pytest
+from drift_helpers import rolled
 from execute_helpers import (
     built_then_edited,
     converged,
@@ -22,8 +23,6 @@ from fake_vco_renames import RENAME_PROFILE
 from fake_vco_ui import ui_rename_profile
 from pyvelo.config.load import Documents
 from pyvelo.config.model.common import NAME
-from pyvelo.config.run import roll_back
-from pyvelo.config.run_report import RunReport
 from pyvelo.config.selection import Named, SelectionRefused
 from pyvelo.config.state_folder import FolderStore
 from schedule_documents import DOCS, retiring, with_guest_lease, with_profile
@@ -33,14 +32,6 @@ ADDRESS: Final = ("vlans", "corp", "address")
 SEGMENT: Final = "Global Segment"
 GUEST_DHCP: Final = ("vlans", "guest", "dhcp")
 LEASE_8: Final = with_profile(DOCS, with_guest_lease(DOCS.profiles[SPOKE.name], 12))
-
-
-async def rolled(
-    fake: FakeVco, docs: Documents, root: Path, *named: Named
-) -> RunReport:
-    return await roll_back(
-        docs, fake.client(), root, named, commit="back", version=lambda: "v"
-    )
 
 
 async def test_rolling_back_drift_writes_the_files_value_back(tmp_path: Path) -> None:

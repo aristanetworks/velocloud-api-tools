@@ -3,6 +3,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any, Final
 
 import pytest
+from drift_helpers import adopted, adopted_converge, lines, rolled
 from execute_helpers import (
     converged,
     device_settings_row,
@@ -13,14 +14,12 @@ from execute_helpers import (
 )
 from fake_vco import FakeVco
 from fill_helpers import row_named
-from pyvelo.config.adopt import Adopted, adopt
+from pyvelo.config.adopt import Adopted
 from pyvelo.config.bindings.override_rows import override_row
 from pyvelo.config.bindings.put_helpers import fill_absent, stamped
-from pyvelo.config.drift_report import drift_lines
 from pyvelo.config.load import Documents
 from pyvelo.config.model.edge_overrides import RoutedOverride
-from pyvelo.config.run import roll_back
-from pyvelo.config.run_report import RunReport, Stuck
+from pyvelo.config.run_report import Stuck
 from pyvelo.config.selection import Named, SelectionRefused
 from schedule_documents import DOCS
 from schedule_helpers import SPOKE, SPOKE_2, copy_hub_and_spokes, edit, load
@@ -70,38 +69,8 @@ def overriding_ge3(folder: Path) -> Documents:
     return overriding(folder, "GE3")
 
 
-async def lines(fake: FakeVco, docs: Documents, state: Path) -> list[str]:
-    report = await run(fake, docs, state)
-    return [*drift_lines(report.plan, report.guarded, report.files)]
-
-
-async def adopted(
-    fake: FakeVco, docs: Documents, folder: Path, state: Path, *named: Named
-) -> Adopted | RunReport:
-    return await adopt(
-        docs, fake.client(), state, named, directory=folder, version=lambda: "v"
-    )
-
-
-async def adopted_converge(fake: FakeVco, folder: Path, state: Path) -> bool:
-    sent = len(writes(fake))
-    return (
-        (await run(fake, load(folder), state)).ok
-        and len(writes(fake)) == sent
-        and await converged(fake, load(folder), state)
-    )
-
-
 def ge3_row(fake: FakeVco, state: Path) -> Any:
     return copy.deepcopy(row_named(spoke_2_rows(fake, state), "GE3"))
-
-
-async def rolled(
-    fake: FakeVco, docs: Documents, state: Path, *named: Named
-) -> RunReport:
-    return await roll_back(
-        docs, fake.client(), state, named, commit="back", version=lambda: "v"
-    )
 
 
 async def test_a_take_over_made_in_the_vco_is_one_drift_line(tmp_path: Path) -> None:
