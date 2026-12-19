@@ -8,7 +8,7 @@ import httpx2
 import pytest
 import yaml
 from execute_helpers import ids_of, store_text
-from fake_vco import ENABLE_BACKHAUL, UNFILLED_RELEASE, FakeVco, rpc
+from fake_vco import ENABLE_BACKHAUL, FakeVco, rpc
 from fake_vco_ui import ui_rename_profile, ui_save_vlan_address
 from lab_replay import Exchange, Ids, LabRun, chain, exchange_differences
 from lab_vco import RELEASE
@@ -18,12 +18,10 @@ from pyvelo.config.model import ResourceKey
 from pyvelo.config.run import apply
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.testing import make_transport
-from pyvelo.wire.fills import fill_for
 from schedule_helpers import HUB_AND_SPOKES, SPOKE_1, load, write
 
 DISABLE_BACKHAUL: Final = "edge/disableEdgeForBackHaul"
 CHAINS: Final = ("s3e-chain", "s3e-two-hubs", "change-chain")
-RECORDED_BEFORE_COMPLETION: Final = frozenset({"s3e-two-hubs"})
 type UiEdit = Callable[[FakeVco, Path], None]
 
 
@@ -100,8 +98,7 @@ def recording_client(fake: FakeVco, seen: list[Exchange]) -> VcoClient:
 
 
 async def replayed(name: str, tmp_path: Path) -> list[str]:
-    release = UNFILLED_RELEASE if name in RECORDED_BEFORE_COMPLETION else RELEASE
-    fake, seen = FakeVco(release=release), list[Exchange]()
+    fake, seen = FakeVco(release=RELEASE), list[Exchange]()
     history = list[Exchange]()
     client = recording_client(fake, seen)
     store, ids, found = FolderStore(tmp_path / "state", "lab"), Ids(), list[str]()
@@ -125,10 +122,6 @@ async def replayed(name: str, tmp_path: Path) -> list[str]:
         history += seen
         found += exchange_differences(ids, run.exchanges, seen, run.label)
     return found
-
-
-def test_runs_recorded_before_completion_replay_under_a_release_with_no_fill() -> None:
-    assert fill_for(UNFILLED_RELEASE) is None
 
 
 @pytest.mark.parametrize("name", CHAINS)

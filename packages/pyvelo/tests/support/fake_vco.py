@@ -43,7 +43,6 @@ ENABLE_HUB: Final = "edge/enableEdgeForEdgeHub"
 ENABLE_BACKHAUL: Final = "edge/enableEdgeForBackHaul"
 DISABLE_HUB: Final = "edge/disableEdgeForEdgeHub"
 DISABLE_BACKHAUL: Final = "edge/disableEdgeForBackHaul"
-UNFILLED_RELEASE: Final = "6.4.0.0"
 PENDING: Final = {"activationState": "PENDING", "edgeState": "NEVER_ACTIVATED"}
 
 
