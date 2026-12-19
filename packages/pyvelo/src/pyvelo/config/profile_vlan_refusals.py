@@ -12,32 +12,54 @@ from typing import NamedTuple
 
 from pyvelo.config.bindings.helpers import as_list, module_data
 from pyvelo.config.bindings.switched_rows import edge_switched_rows
-from pyvelo.config.bindings.vlans_get import networks, vlan_id_of, vlan_names
+from pyvelo.config.bindings.vlans_get import (
+    override_networks,
+    vlan_id_of,
+    vlan_names,
+)
 from pyvelo.config.flatten import render_path
 from pyvelo.config.load import Documents
 from pyvelo.config.model import ResourceKey
+from pyvelo.config.model.edge import Edge
 from pyvelo.config.problems import Problem
 from pyvelo.config.snapshot import EdgeWire, Snapshot, vco_name
-from pyvelo.core.json import Json, whole
+from pyvelo.core.json import whole
+
+
+class ManagedEdge(NamedTuple):
+    """A managed edge's file and its wire, on the profile its file names."""
+
+    name: str
+    edge: Edge
+    wire: EdgeWire
+
+
+def edges_on_their_profile(
+    documents: Documents, snapshot: Snapshot
+) -> Iterator[ManagedEdge]:
+    """Each managed edge the VCO has on the profile its file names."""
+    for name, edge in documents.edges.items():
+        wire = snapshot.edges.get(name)
+        if wire is None or wire.profile is None:
+            continue
+        if vco_name(wire.profile.record) == edge.profile:
+            yield ManagedEdge(name, edge, wire)
 
 
 def profile_vlan_problems(
     documents: Documents, snapshot: Snapshot
 ) -> Iterator[Problem]:
     """Each profile VLAN removed, renumbered or added over a managed edge's row."""
-    for name, edge in documents.edges.items():
-        wire = snapshot.edges.get(name)
+    for _, edge, wire in edges_on_their_profile(documents, snapshot):
         profile = documents.profiles.get(edge.profile)
-        if wire is None or wire.profile is None or profile is None:
-            continue
-        if vco_name(wire.profile.record) != edge.profile:
+        if wire.profile is None or profile is None:
             continue
         file = documents.files.get(ResourceKey("Profile", profile.name))
         had = vlan_names(wire.profile)
         new = {n: v.vlan_id for n, v in profile.vlans.items() if v.vlan_id not in had}
         kept = {v.vlan_id for v in profile.vlans.values()}
         taken_over: set[int] = set()
-        for row in _override_rows(wire):
+        for row in override_networks(wire):
             vlan_id = vlan_id_of(row)
             if vlan_id is None:
                 continue
@@ -55,10 +77,6 @@ def profile_vlan_problems(
             if vlan_id in had and vlan_id not in kept and vlan_id not in taken_over:
                 held = _Carried(edge.name, port)
                 yield from _taken_away(file, had[vlan_id], new, vlan_id, held)
-
-
-def _override_rows(wire: EdgeWire) -> Iterator[Mapping[str, Json]]:
-    return (row for row in networks(wire) if row.get("override") is True)
 
 
 def _port_vlans(wire: EdgeWire) -> Iterator[tuple[str, int]]:

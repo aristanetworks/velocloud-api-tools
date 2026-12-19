@@ -2,9 +2,8 @@
 
 from collections.abc import Callable
 
-from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.desired import Desired, PutError
-from pyvelo.config.bindings.edge_vlans_get import ProfileVlans, profile_vlans
+from pyvelo.config.bindings.edge_vlans_put import profile_vlans_to_put
 from pyvelo.config.bindings.helpers import rows_at
 from pyvelo.config.bindings.put_helpers import lan_block, segment_id, with_module
 from pyvelo.config.bindings.switched_rows import vlan_ports
@@ -13,28 +12,13 @@ from pyvelo.config.bindings.vlan_override_rows import (
     local_base,
     taken_over_row,
 )
-from pyvelo.config.bindings.vlans_get import vlan_id_of
-from pyvelo.config.model.edge_overrides import EdgeOverrides
+from pyvelo.config.bindings.vlans_get import is_local, vlan_id_of
 from pyvelo.config.model.edge_vlans import LocalVlan, VlanOverride
 from pyvelo.config.model.vlan import PerEdge
 from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import Absent, Json
 
 type _Row = dict[str, Json]
-
-
-def vlans_taken_over(value: EdgeOverrides | None) -> dict[str, VlanOverride]:
-    """The profile VLANs *value* takes over, by VLAN name."""
-    return {} if value is None else value.vlans
-
-
-def _profile(wire: EdgeWire, ctx: Desired) -> ProfileVlans:
-    found = profile_vlans(wire, ctx.names)
-    if found is None:
-        raise PutError("the edge has no profile")
-    if isinstance(found, Unrepresentable):
-        raise PutError(found.reason)
-    return found
 
 
 def _with_row(
@@ -67,9 +51,7 @@ def put_override_vlan(
 
     Absent gives a row the edge takes over back to the profile, keeping its address.
     """
-    taken = next(
-        (v for v in _profile(wire, ctx).by_id.values() if v.name == name), None
-    )
+    taken = profile_vlans_to_put(wire, ctx).named(name)
     if taken is None:
         raise PutError(f"the profile has no VLAN {name}")
     vlan_id, made = taken.vlan.vlan_id, taken.made
@@ -95,13 +77,12 @@ def put_local_vlan(
     wire: EdgeWire, name: str, want: LocalVlan | Absent, ctx: Desired
 ) -> EdgeWire:
     """*wire* with local VLAN *name*'s row made *want*, or dropped when absent."""
-    found = _profile(wire, ctx)
+    found = profile_vlans_to_put(wire, ctx)
     if not isinstance(want, Absent) and want.vlan_id in found.by_id:
         raise PutError(f"local VLAN {name}: the profile has VLAN ID {want.vlan_id}")
 
     def matches(row: _Row) -> bool:
-        local = row.get("override") is True and found.of(row) is None
-        return local and row.get("name") == name
+        return is_local(row, found.by_id) and row.get("name") == name
 
     def write(row: _Row | None) -> _Row | None:
         if isinstance(want, Absent):

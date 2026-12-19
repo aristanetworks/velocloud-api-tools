@@ -29,7 +29,10 @@ from pyvelo.config.observe import ObserveError, read_catalogue, read_release
 from pyvelo.config.pending import Claims, claims
 from pyvelo.config.plan import Plan
 from pyvelo.config.problems import Problem
-from pyvelo.config.profile_vlan_refusals import profile_vlan_problems
+from pyvelo.config.profile_vlan_refusals import (
+    edges_on_their_profile,
+    profile_vlan_problems,
+)
 from pyvelo.config.read import (
     Seen,
     building_of,
@@ -58,7 +61,7 @@ from pyvelo.config.selection import (
     Verb,
     chosen,
 )
-from pyvelo.config.snapshot import Snapshot, vco_name
+from pyvelo.config.snapshot import Snapshot
 from pyvelo.config.state import (
     Building,
     State,
@@ -181,12 +184,7 @@ def _unheld(seen: Seen, released: Mapping[ResourceKey, frozenset[FieldPath]]) ->
 
 
 def _take_over_problems(documents: Documents, snapshot: Snapshot) -> Iterator[str]:
-    for name, edge in documents.edges.items():
-        wire = snapshot.edges.get(name)
-        if wire is None or wire.profile is None:
-            continue
-        if vco_name(wire.profile.record) != edge.profile:
-            continue
+    for name, edge, wire in edges_on_their_profile(documents, snapshot):
         file = documents.files.get(ResourceKey("Edge", name))
         for port, mode in edge.port_overrides.items():
             made = profile_row(wire, edge.model, port)

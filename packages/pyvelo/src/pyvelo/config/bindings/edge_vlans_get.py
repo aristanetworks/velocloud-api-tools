@@ -108,6 +108,10 @@ class ProfileVlans(NamedTuple):
         vlan_id = vlan_id_of(row)
         return None if vlan_id is None else self.by_id.get(vlan_id)
 
+    def named(self, name: str) -> ProfileVlan | None:
+        """The profile VLAN named *name*, if any."""
+        return next((vlan for vlan in self.by_id.values() if vlan.name == name), None)
+
 
 def profile_vlans(wire: EdgeWire, names: Names) -> Read[ProfileVlans] | None:
     """The VLANs of the edge's profile; None for an edge with no profile."""
@@ -115,7 +119,7 @@ def profile_vlans(wire: EdgeWire, names: Names) -> Read[ProfileVlans] | None:
         return None
     vlans = VLANS.get(wire.profile, names)
     if isinstance(vlans, Unrepresentable):
-        return Unrepresentable("the profile's VLANs cannot be read")
+        return Unrepresentable(f"the profile's VLANs cannot be read: {vlans.reason}")
     made = {row.get("vlanId"): row for row in networks(wire.profile)}
     by_id = {
         vlan.vlan_id: ProfileVlan(name, vlan, made[vlan.vlan_id])
@@ -170,8 +174,7 @@ def _edge_vlans(wire: EdgeWire, names: Names) -> Read[dict[str, EdgeVlan]]:
         seen.add(name)
         if own is not None:
             addressed[name] = own
-    names_found = {v.name for v in found.by_id.values()}
-    if missing := sorted(names_found - seen):
+    if missing := sorted({v.name for v in found.by_id.values()} - seen):
         return Unrepresentable(_not_carried(missing))
     return addressed
 

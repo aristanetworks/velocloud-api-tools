@@ -15,7 +15,7 @@ from pyvelo.config.bindings.edge_vlans_get import (
     ProfileVlans,
     profile_vlans,
 )
-from pyvelo.config.bindings.helpers import built
+from pyvelo.config.bindings.helpers import built, segment_id_in
 from pyvelo.config.bindings.vlan_override_rows import (
     WholeVlan,
     local_base,
@@ -23,7 +23,11 @@ from pyvelo.config.bindings.vlan_override_rows import (
     taken_over_row,
     unchanged,
 )
-from pyvelo.config.bindings.vlans_get import networks, vlan_id_of
+from pyvelo.config.bindings.vlans_get import (
+    is_local,
+    override_networks,
+    vlan_id_of,
+)
 from pyvelo.config.model.edge_vlans import LocalVlan, VlanOverride
 from pyvelo.config.model.vlan import Shared
 from pyvelo.config.snapshot import EdgeWire
@@ -33,7 +37,7 @@ type _Rows = list[dict[str, Json]]
 
 
 def _override_rows(wire: EdgeWire, names: Names) -> Read[tuple[_Rows, ProfileVlans]]:
-    rows = [row for row in networks(wire) if row.get("override") is True]
+    rows = override_networks(wire)
     found = profile_vlans(wire, names)
     if found is None:
         empty = ProfileVlans({}, {})
@@ -54,7 +58,9 @@ def _whole[V: VlanOverride](
     value = built(label, lambda: make(fields))
     if isinstance(value, Unrepresentable):
         return value
-    segment = next(i for i, name in segments.items() if name == value.segment)
+    segment = segment_id_in(segments, value.segment)
+    if segment is None:
+        return Unrepresentable(f"{label}: no segment named {value.segment!r}")
     expected = taken_over_row(base, value, segment, stored=raw)
     return unchanged(label, raw, expected) or value
 
@@ -114,7 +120,7 @@ def local_vlans(wire: EdgeWire, names: Names) -> PerKey[LocalVlan]:
             return Unrepresentable(
                 f"an override VLAN row's vlanId is {raw.get('vlanId')!r}"
             )
-        if found.of(raw) is not None:
+        if not is_local(raw, found.by_id):
             continue
         name = raw.get("name")
         if not isinstance(name, str):

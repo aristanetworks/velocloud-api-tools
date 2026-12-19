@@ -14,15 +14,10 @@ from pyvelo.config.bindings.switched_rows import (
     given_back_switched,
     put_switched_override,
 )
-from pyvelo.config.model.edge_overrides import EdgeOverrides, PortOverride
+from pyvelo.config.model.edge_overrides import PortOverride
 from pyvelo.config.model.profile import Routed
 from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import Absent, Json
-
-
-def ports_taken_over(value: EdgeOverrides | None) -> dict[str, PortOverride]:
-    """The ports *value* takes over, by port name."""
-    return {} if value is None else value.interfaces
 
 
 def put_override_port(

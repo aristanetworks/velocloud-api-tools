@@ -40,6 +40,28 @@ def rows_at(value: Json, *path: str) -> list[dict[str, Json]]:
     return [row for row in as_list(dig(value, *path)) if is_dict(row)]
 
 
+def _is_named(row: Json, name: str) -> bool:
+    return is_dict(row) and row.get("name") == name
+
+
+def named_row(rows: Iterable[Json], name: str) -> dict[str, Json] | None:
+    """The first object row in *rows* whose `name` is *name*, if any."""
+    return next((row for row in rows if is_dict(row) and _is_named(row, name)), None)
+
+
+def without_named(rows: Iterable[Json], name: str) -> list[Json]:
+    """*rows* without the object rows whose `name` is *name*."""
+    return [row for row in rows if not _is_named(row, name)]
+
+
+def with_named(rows: Iterable[Json], name: str, new: dict[str, Json]) -> list[Json]:
+    """*rows* with each object row named *name* replaced by *new*, or *new* added."""
+    found = list(rows)
+    if not any(_is_named(row, name) for row in found):
+        return [*found, new]
+    return [new if _is_named(row, name) else row for row in found]
+
+
 def module_data(wire: ConfiguredWire, name: Module) -> dict[str, Json]:
     """The data of module *name*, which the snapshot keeps only as an object."""
     data = wire.modules[name].get("data")
@@ -149,6 +171,11 @@ def segment_ids(wire: ConfiguredWire) -> dict[int, str]:
         if is_dict(entry) and isinstance(segment_id, int):
             found[segment_id] = segment_name(entry)
     return found
+
+
+def segment_id_in(segments: Mapping[int, str], segment: str) -> int | None:
+    """The ID *segments* gives segment *segment*, if it names one."""
+    return next((found for found, name in segments.items() if name == segment), None)
 
 
 @functools.cache

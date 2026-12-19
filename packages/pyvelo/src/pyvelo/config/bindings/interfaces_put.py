@@ -5,7 +5,12 @@ from typing import Final, Literal
 
 from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.desired import Desired, PutError
-from pyvelo.config.bindings.helpers import as_object
+from pyvelo.config.bindings.helpers import (
+    as_object,
+    named_row,
+    with_named,
+    without_named,
+)
 from pyvelo.config.bindings.interface_rows import ADDRESSING, TYPICAL_BY_ROLE
 from pyvelo.config.bindings.interfaces_get import INTERFACES
 from pyvelo.config.bindings.put_helpers import (
@@ -54,10 +59,6 @@ def _rows(block: dict[str, Json], family: str, path: tuple[str, ...]) -> list[Js
     return at
 
 
-def _find(rows: list[Json], port: str) -> dict[str, Json] | None:
-    return next((r for r in rows if is_dict(r) and r.get("name") == port), None)
-
-
 def port_template(kind: PortKind, family: str) -> dict[str, Json] | None:
     """Port template for *kind* in *family*, or None where none was captured."""
     name = PORT_TEMPLATES.get((kind, family))
@@ -73,7 +74,7 @@ def _placed(
     kind: PortKind = (
         "switched" if switched else "routed_lan" if mode.role == "lan" else "routed_wan"
     )
-    if (row := _find(rows, port)) is not None:
+    if (row := named_row(rows, port)) is not None:
         role = ROLES.get(row.get("wanOverlay"))
         if isinstance(mode, Routed) and role not in {None, mode.role}:
             if (template := port_template(kind, family)) is None:
@@ -82,9 +83,9 @@ def _placed(
                     " LAN and WAN is not supported yet"
                 )
             row = as_object(rebuilt(template, row))
-            rows[:] = [row if is_dict(r) and r.get("name") == port else r for r in rows]
+            rows[:] = with_named(rows, port, row)
         return row
-    if _find(others, port) is None:
+    if named_row(others, port) is None:
         raise PutError(f"models.{family} has no row for port {port}")
     if (template := port_template(kind, family)) is None:
         raise PutError(
@@ -92,7 +93,7 @@ def _placed(
             " routed is not supported yet"
         )
     row = template | {"name": port}
-    others[:] = [r for r in others if not (is_dict(r) and r.get("name") == port)]
+    others[:] = without_named(others, port)
     rows.append(row)
     return row
 
@@ -144,7 +145,7 @@ def _port(  # noqa: PLR0913, PLR0917 (where the row is, and what it becomes)
     match mode:
         case Disabled():
             rows = _rows(block, family, SWITCHED) + _rows(block, family, ROUTED)
-            row = _find(rows, port)
+            row = named_row(rows, port)
             if row is None:
                 raise PutError(f"models.{family} has no row for port {port}")
             row["disabled"] = True

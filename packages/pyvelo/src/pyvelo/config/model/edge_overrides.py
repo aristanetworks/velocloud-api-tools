@@ -91,6 +91,16 @@ class EdgeOverrides(UserModel):
     """Profile VLANs taken over, by VLAN name; each left out of vlans."""
 
 
+def ports_taken_over(overrides: EdgeOverrides | None) -> Mapping[str, PortOverride]:
+    """The ports *overrides* takes over, by port name; empty when none."""
+    return {} if overrides is None else overrides.interfaces
+
+
+def vlans_taken_over(overrides: EdgeOverrides | None) -> Mapping[str, VlanOverride]:
+    """The profile VLANs *overrides* takes over, by VLAN name; empty when none."""
+    return {} if overrides is None else overrides.vlans
+
+
 def effective_routed(
     inherited: Mapping[str, Interface], overrides: Mapping[str, PortOverride]
 ) -> dict[str, Routed]:

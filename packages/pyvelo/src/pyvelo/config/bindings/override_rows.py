@@ -21,6 +21,7 @@ from pyvelo.config.bindings.helpers import (
     expect,
     first_difference,
     ipv4_interface,
+    named_row,
     rows_at,
     typed,
 )
@@ -69,8 +70,7 @@ def profile_row(
 ) -> dict[str, Json] | None:
     """The row of *port* in the profile's *rows* for *family*, if it has one."""
     data = edge_profile_data(wire, "deviceSettings")
-    found = rows_at(data, "models", family, *rows)
-    return next((row for row in found if row.get("name") == port), None)
+    return named_row(rows_at(data, "models", family, *rows), port)
 
 
 def is_sfp(family: str, port: str) -> bool:
