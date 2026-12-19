@@ -4,13 +4,14 @@ import uuid
 from collections.abc import Callable, Mapping
 from typing import Any, Final, NamedTuple, Protocol, cast
 
+from fill_helpers import completed_settings
 from lab_stages import FIXTURES, entries, stage_json
 from pyvelo.config.bindings.helpers import as_object, rows_at
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.testing import ModuleStore
 from pyvelo.testing.answers import ERRORS, RpcError
 from pyvelo.wire.families import block_key
-from pyvelo.wire.fills import completed_edge, newest_fill
+from pyvelo.wire.fills import newest_fill
 
 type Row = dict[str, Any]
 
@@ -118,8 +119,9 @@ def _keep_edge_fill(rows: list[Row], held: Mapping[int, Row]) -> None:
 def _filled(row: Row | None) -> Row | None:
     if row is None:
         return None
-    data = completed_edge(SETTINGS, {"routedInterfaces": [row]}, {}, newest_fill())
-    (filled,) = rows_at(data, "routedInterfaces")
+    (filled,) = rows_at(
+        completed_settings({"routedInterfaces": [row]}), "routedInterfaces"
+    )
     return filled
 
 

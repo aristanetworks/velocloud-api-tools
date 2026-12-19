@@ -8,6 +8,7 @@ from typing import Final
 
 import pytest
 from fill_helpers import (
+    completed_settings,
     edge_settings,
     fill,
     missing,
@@ -21,7 +22,6 @@ from pyvelo.wire.fills import (
     blocks_added,
     completed,
     completed_after_put,
-    completed_edge,
     contract_of,
     fill_for,
     lacking_blocks,
@@ -262,9 +262,7 @@ def edge_rows(done: dict[str, Json], *path: str) -> list[Json]:
 def complete_edge(
     edge: dict[str, Json], profile: dict[str, Json] | None = None
 ) -> dict[str, Json]:
-    return completed_edge(
-        "deviceSettings", edge, profile or profile_settings([]), fill()
-    )
+    return completed_settings(edge, profile or profile_settings([]))
 
 
 def test_an_edge_vlan_row_gets_the_row_keys_a_ui_save_writes() -> None:

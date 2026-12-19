@@ -10,14 +10,14 @@ from fake_vco_behaviours import GROUP_REF, NotModelled, Row, group_ids_used
 from fake_vco_groups import DELETE_GROUP
 from fake_vco_hubs import DELETE_PROFILE
 from fake_vco_renames import RENAME_EDGE, RENAME_PROFILE, UPDATE_GROUP
-from fill_helpers import row_named, rows_by_name
+from fill_helpers import completed_settings, row_named, rows_by_name
 from lab_replay import lab_edge_module
 from lab_stages import FIXTURES, VLAN_UI, WRITE_CHECKS, stage_json
 from pyvelo.client.enums.edge import ModelNumber
 from pyvelo.client.schemas.edge import CreateEdge, EnableEdgeBackHaul, EnableEdgeHub
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.testing.answers import ERRORS
-from pyvelo.wire.fills import completed, completed_edge, newest_fill
+from pyvelo.wire.fills import completed, newest_fill
 from wire_approx import comparable
 
 HUB_REF = "deviceSettings:vpn:edgeHub"
@@ -304,9 +304,7 @@ def routed_rows(fake: FakeVco, edge: Row) -> dict[str, Row]:
 
 def filled_edge(fake: FakeVco, edge: Row, profile: Row) -> Row:
     settings = held(fake, edge["configurationId"])
-    data = completed_edge(
-        "deviceSettings", settings["data"], profile["data"], newest_fill()
-    )
+    data = completed_settings(settings["data"], profile["data"])
     assert "result" in save(fake, settings, data, settings.get("refs"))
     return copy.deepcopy(held(fake, edge["configurationId"]))
 

@@ -20,7 +20,7 @@ from execute_helpers import (
 )
 from fake_vco import UPDATE, FakeVco
 from fake_vco_behaviours import Row
-from fill_helpers import fill, row_named
+from fill_helpers import completed_settings, row_named
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from lab_stages import SPOKE_EDGES_STAGE
@@ -34,7 +34,6 @@ from pyvelo.config.model.edge import EdgeVlan
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.steps import Write, render_step
 from pyvelo.core.json import copy_json
-from pyvelo.wire.fills import completed_edge
 from schedule_helpers import SPOKE_1
 
 type Edit = Callable[[Row], None]
@@ -68,13 +67,12 @@ def spoke_settings(fake: FakeVco) -> Row:
     return device_settings_row(fake, fake.store.stacks[edge_id][0])
 
 
-def edge_settings_ids(fake: FakeVco) -> set[int]:
-    edge_configurations = {config for config, _ in fake.store.stacks.values()}
+def profile_settings_of_edge_rows(fake: FakeVco) -> dict[int, Row]:
     return {
-        number
-        for number, row in fake.store.rows.items()
-        if row["name"] == "deviceSettings"
-        and row["configurationId"] in edge_configurations
+        device_settings_row(fake, edge_config)["id"]: device_settings_row(
+            fake, profile_config
+        )["data"]
+        for edge_config, profile_config in fake.store.stacks.values()
     }
 
 
@@ -156,7 +154,7 @@ async def test_an_edge_write_fills_every_vlan_row_and_every_routed_row(
         assert ("lacp" in row, "slaveInterfaces" in row) == (lag, lag)
     wire = context.snapshot.edges[SPOKE_1.name]
     profile = edge_profile_data(wire, "deviceSettings")
-    assert completed_edge("deviceSettings", data, profile, fill()) == data
+    assert completed_settings(data, profile) == data
 
 
 async def test_an_edge_vlan_row_without_ospf_takes_the_profile_rows(
@@ -235,20 +233,25 @@ def drawn_edge_values(draw: st.DrawFn) -> Documents:
     return replace(U1, edges=drawn)
 
 
-@settings(max_examples=max(settings().max_examples // 4, 10), deadline=None)
-@given(drawn_edge_values())
-def test_every_edge_settings_write_carries_the_fill_and_converges(
-    docs: Documents,
-) -> None:
-    with TemporaryDirectory() as folder:
-        root = Path(folder)
-        fake = FakeVco(SPOKE_EDGES_STAGE)
-        asyncio.run(record_all(fake, U1, FolderStore(root, U1.target.name)))
-        since = len(fake.calls)
-        assert asyncio.run(run(fake, docs, root)).ok
-        settings_ids = edge_settings_ids(fake)
-        for method, params in sent_since(fake, since):
-            if method == UPDATE and params["id"] in settings_ids:
-                data = as_object(as_object(params["_update"]).get("data"))
-                assert completed_edge("deviceSettings", data, {}, fill()) == data
-        assert asyncio.run(converged(fake, docs, root))
+def test_every_edge_settings_write_carries_the_fill_and_converges() -> None:
+    seen: list[int] = []
+
+    @settings(max_examples=max(settings().max_examples // 4, 10), deadline=None)
+    @given(drawn_edge_values())
+    def check(docs: Documents) -> None:
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            fake = FakeVco(SPOKE_EDGES_STAGE)
+            asyncio.run(record_all(fake, U1, FolderStore(root, U1.target.name)))
+            since = len(fake.calls)
+            assert asyncio.run(run(fake, docs, root)).ok
+            profiles = profile_settings_of_edge_rows(fake)
+            for method, params in sent_since(fake, since):
+                if method == UPDATE and params["id"] in profiles:
+                    data = as_object(as_object(params["_update"]).get("data"))
+                    assert completed_settings(data, profiles[params["id"]]) == data
+                    seen.append(params["id"])
+            assert asyncio.run(converged(fake, docs, root))
+
+    check()
+    assert seen

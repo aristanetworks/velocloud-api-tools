@@ -37,14 +37,17 @@ def rows_by_name[R: Mapping[str, object]](rows: Iterable[R]) -> dict[str, R]:
     return {str(row["name"]): row for row in rows}
 
 
+def completed_settings(
+    edge: Mapping[str, Json], profile: Mapping[str, Json] | None = None
+) -> dict[str, Json]:
+    return completed_edge("deviceSettings", edge, profile or {}, fill())
+
+
 def edge_filled[W: Wire](wire: W) -> W:
     if not isinstance(wire, EdgeWire) or "deviceSettings" not in wire.modules:
         return wire
-    data = completed_edge(
-        "deviceSettings",
-        module_data(wire, "deviceSettings"),
-        edge_profile_data(wire, "deviceSettings"),
-        fill(),
+    data = completed_settings(
+        module_data(wire, "deviceSettings"), edge_profile_data(wire, "deviceSettings")
     )
     return with_module(wire, "deviceSettings", lambda found: found.update(data=data))
 
