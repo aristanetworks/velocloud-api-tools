@@ -18,7 +18,6 @@ if TYPE_CHECKING:
 
     import httpx2
 
-    from pyvelo.client._event_age import EventAgeCache
     from pyvelo.client.paged import Paged
     from pyvelo.client.schemas.search import SearchReply
     from pyvelo.core import PaginatedResult, PaginatedVcoModel, VcoModel
@@ -34,7 +33,6 @@ class VcoClientBaseProtocol(Protocol):
     _vco_fqdn: str
     _ws_cache: Any
     _ws_cleanup_tasks: set[asyncio.Task[None]]
-    _event_age: EventAgeCache
 
     @property
     def read_only(self) -> bool: ...

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypedDict, Unpack
 
 import polars as pl
 import pytest
-from event_rows import EventsVco, event_wire
+from event_rows import EventRowFields, EventsVco, event_wire
+from pyvelo.client import EventRecoveryError, StreamCursorError
 from pyvelo.client._event_slices import (
     EnterpriseEvents,
     ReadFailed,
@@ -14,9 +15,9 @@ from pyvelo.client._event_slices import (
 from pyvelo.client.enums.event import EventType
 from pyvelo.client.filters.report import FilterReport
 from pyvelo.client.filters.spec import FilterError
-from pyvelo.client.schemas.event import CreatedRule
+from pyvelo.client.schemas.event import CreatedRule, EventTypeInput
 from pyvelo.core import ApiInterval
-from pyvelo.core.filters import F, S
+from pyvelo.core.filters import F, Filter, S
 from pyvelo.frames._events import (
     EVENT_COLUMNS,
     event_read_filter,
@@ -69,21 +70,27 @@ def _recorded() -> list[dict[str, Any]]:
     return sorted(rows, key=lambda row: row["eventTime"])
 
 
-def _hourly(count: int, **fields: Any) -> list[dict[str, Any]]:
+def _hourly(count: int, **fields: Unpack[EventRowFields]) -> list[dict[str, Any]]:
     return [
-        event_wire(event_time=START + timedelta(hours=1 + i), **fields)
+        event_wire(**{**fields, "event_time": START + timedelta(hours=1 + i)})
         for i in range(count)
     ]
+
+
+class _ReadOptions(TypedDict, total=False):
+    event_types: EventTypeInput
+    filters: Filter
+    max_items: int | None
 
 
 async def _collect(
     mock_vco_client: MockVcoClientFactory,
     vco: EventsVco,
     interval: ApiInterval = WINDOW,
-    **kwargs: Any,
+    **options: Unpack[_ReadOptions],
 ) -> Frame:
     reader = FrameReader(await mock_vco_client(vco.handler), enterprise_id=1)
-    return await reader.collect_events(interval, **kwargs)
+    return await reader.collect_events(interval, **options)
 
 
 async def test_events_frame_from_recorded_rows_oldest_first(
@@ -168,8 +175,12 @@ async def test_every_request_is_observed_in_the_callers_context(
     assert {seen.caller_tag for seen in observer.seen} == {"events-read"}
 
 
+@pytest.mark.parametrize(
+    "types", [[EventType.EDGE_DOWN], "EDGE_DOWN", EventType.EDGE_DOWN]
+)
 async def test_event_types_and_filters_are_sent_or_applied_and_recorded(
     mock_vco_client: MockVcoClientFactory,
+    types: EventTypeInput,
 ) -> None:
     rows = [
         *_hourly(3, event="EDGE_DOWN", category="SYSTEM", edge_id=5),
@@ -180,7 +191,7 @@ async def test_event_types_and_filters_are_sent_or_applied_and_recorded(
     vco = EventsVco(rows)
     scope, system = F.edge_id == 5, F.category == "SYSTEM"
     frame = await _collect(
-        mock_vco_client, vco, event_types=[EventType.EDGE_DOWN], filters=scope & system
+        mock_vco_client, vco, event_types=types, filters=scope & system
     )
     assert len(frame) == 3
     [listed, *_] = vco.sent(LIST)
@@ -333,3 +344,57 @@ def test_a_read_cut_at_max_items_reports_max_items_and_every_warning() -> None:
         f"truncated at max_items=4; the last event kept is from {stopped.isoformat()}",
         gap.text,
     ]
+
+
+async def test_recovery_selects_by_receipt_and_preserves_scope(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    start = START + timedelta(hours=2)
+    end = start + timedelta(days=1)
+    earlier = start - timedelta(minutes=7)
+    vco = EventsVco(
+        [
+            event_wire(event_time=earlier, created=start, edge_id=1),
+            event_wire(event_time=start, created=end, edge_id=1),
+            event_wire(event_time=start, created=start, edge_id=2),
+            event_wire(event_time=start, created=start, edge_id=1, event="EDGE_UP"),
+        ]
+    )
+    client = await mock_vco_client(vco.handler)
+    result = await client.poll_events(
+        enterprise_id=1, filters=F.edge_id == 1, event_types="EDGE_DOWN", start=start
+    )
+    assert [row.event_time for row in result.events] == [earlier]
+    assert isinstance(result.cursor, str)
+    assert result.behind > timedelta(0)
+    next_batch = await client.poll_events(result.cursor)
+    assert [row.created for row in next_batch.events] == [end]
+    assert next_batch.behind < result.behind
+
+
+async def test_recovery_reports_unverified_history(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    vco = EventsVco([event_wire(event_time=START)], failing=True)
+    client = await mock_vco_client(vco.handler)
+    with pytest.raises(EventRecoveryError) as failed:
+        await client.poll_events(enterprise_id=1, start=START)
+    assert failed.value.unresolved
+    vco.failing = False
+    retried = await client.poll_events(failed.value.cursor)
+    assert [row.event_time for row in retried.events] == [START]
+
+
+async def test_resume_refuses_scope_changes_before_reading(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    vco = EventsVco([])
+    client = await mock_vco_client(vco.handler)
+    batch = await client.poll_events(enterprise_id=1)
+    with pytest.raises(StreamCursorError):
+        await client.poll_events(batch.cursor, enterprise_id=2)
+    with pytest.raises(StreamCursorError):
+        await client.poll_events(batch.cursor, filters=F.edge_id == 1)
+    with pytest.raises(StreamCursorError):
+        await client.poll_events("bad checkpoint")
+    assert not vco.requests

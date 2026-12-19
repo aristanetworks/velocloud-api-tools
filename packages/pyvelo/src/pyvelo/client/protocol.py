@@ -20,7 +20,7 @@ from typing import Any, Literal, Protocol, Self, cast
 import httpx2
 from pydantic import BaseModel, SecretStr, ValidationError
 
-from pyvelo.client._event_age import EventAgeCache
+from pyvelo.client._stream_cursor import vco_fingerprint
 from pyvelo.client.auth import VcoAuth
 from pyvelo.client.exceptions import (
     VcoApiError,
@@ -58,7 +58,6 @@ from pyvelo.client.operations.system import SystemMixin
 from pyvelo.client.operations.websocket import RemoteDiagnosticsMixin
 from pyvelo.client.paged import Paged
 from pyvelo.client.schemas.search import SearchReply
-from pyvelo.client.stream_cursor import vco_fingerprint
 from pyvelo.core import (
     JsonRpcRequest,
     JsonRpcResponse,
@@ -187,7 +186,6 @@ class VcoClientProtocol(
     _ws_cache: Any = None
     _ws_cleanup_tasks: set[asyncio.Task[None]]
     _read_only: bool = False
-    _event_age: EventAgeCache
 
     @property
     def read_only(self) -> bool:

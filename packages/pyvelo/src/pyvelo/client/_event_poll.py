@@ -32,21 +32,29 @@ from pyvelo.client._event_age import (
     NoBracket,
     is_recent,
 )
-from pyvelo.client._event_slices import (
-    GapReason,
+from pyvelo.client._event_pages import (
     NewestFirst,
     PageFault,
     PageReader,
-    ReadScope,
-    UnresolvedRange,
-    Unverified,
     newest_first_request,
-    read_failure,
     read_newest_first,
     scope_halves,
     scoped_rows,
 )
-from pyvelo.client.exceptions import StreamCursorError
+from pyvelo.client._event_slices import (
+    EnterpriseEvents,
+    GapReason,
+    UnresolvedRange,
+    Unverified,
+    read_failure,
+)
+from pyvelo.client._stream_cursor import (
+    LONGEST_WINDOW,
+    SHORTEST_WINDOW,
+    SeenEvent,
+    StreamCursor,
+)
+from pyvelo.client.exceptions import StreamCursorError, VcoError
 from pyvelo.client.filters.translate import Predicate
 from pyvelo.client.schemas.event import (
     CreatedOperator,
@@ -56,11 +64,6 @@ from pyvelo.client.schemas.event import (
     GetEnterpriseEventsItem,
     IdOperator,
     IdRule,
-)
-from pyvelo.client.stream_cursor import (
-    LONGEST_WINDOW,
-    SHORTEST_WINDOW,
-    StreamCursor,
 )
 from pyvelo.core import (
     DAY,
@@ -97,39 +100,62 @@ _HOLDS: Final[Mapping[CreatedOperator | IdOperator, Callable[[float, float], boo
 }
 
 
+class EventRecoveryError(VcoError):
+    """Backfill failed. Retry from cursor after checking unresolved ranges."""
+
+    def __init__(self, cursor: str, unresolved: tuple[UnresolvedRange, ...]) -> None:
+        """Keep the original checkpoint and unchecked event-time ranges."""
+        self.cursor: str = cursor
+        self.unresolved: tuple[UnresolvedRange, ...] = unresolved
+        super().__init__(f"event recovery left {len(unresolved)} ranges unverified")
+
+
 @dataclass(frozen=True, slots=True)
-class EventBatch:
-    """What one poll returned: the new events, the next cursor, and any gaps."""
+class _Batch[C]:
+    """A batch and the position from which the next poll continues."""
 
     events: tuple[GetEnterpriseEventsItem, ...]
-    """Each new event once, oldest ``created`` first, ties by ``logicalId``.
-
-    An event's ``edge_id`` is set only when the poll, or the part of it that read
-    the event, reads exactly one edge."""
-    cursor: StreamCursor
-    """The cursor to poll with next; save it with what was done with the events."""
-    gaps: tuple[UnresolvedRange, ...]
-    """Ranges of time the VCO recorded events in that could not be checked, and why.
-
-    Later polls retry each gap, except a ``REPAIR_LIMIT`` one: read it with
-    ``collect_events``."""
+    """New events in receipt order, ties by logical ID."""
+    cursor: C
+    """Save with processed events and pass unchanged to the next poll."""
     poll_after: datetime
-    """When to poll next, UTC: this poll's start while ``behind`` with no gaps, else
-    when a next poll can return anything new, at least 15 seconds after this one
-    started."""
+    """When to poll again in UTC. A stream waits automatically."""
     behind: timedelta
     """How much received time, up to this poll's start less the settle time, the
     next cursor has not read yet; zero when caught up."""
     headroom: timedelta | None
-    """How much longer the next cursor's repair point can stand still before polls
-    refuse the cursor; None when this poll did not estimate the VCO's event ages."""
+    """Time left before the checkpoint needs historical backfill, if estimated."""
 
     @property
     def at_risk(self) -> bool:
-        """Whether the cursor may be refused before it catches up, or within a day."""
+        """Whether backfill may be needed before catch-up or within a day."""
         if self.headroom is None:
             return False
         return self.headroom <= self.behind or self.headroom <= _AT_RISK_HEADROOM
+
+
+@dataclass(frozen=True, slots=True)
+class EventBatch(_Batch[str]):
+    """A verified batch. Its opaque checkpoint includes the stream selection."""
+
+
+@dataclass(frozen=True, slots=True)
+class PollResult(_Batch[StreamCursor]):
+    """Internal poll attempt. Only complete results may become public batches."""
+
+    gaps: tuple[UnresolvedRange, ...]
+
+    def verified(self) -> EventBatch:
+        """Encode the position only once the poll has no outstanding gaps."""
+        if self.gaps:
+            raise ValueError("cannot checkpoint an incomplete poll")
+        return EventBatch(
+            self.events,
+            self.cursor.to_compact(),
+            self.poll_after,
+            self.behind,
+            self.headroom,
+        )
 
 
 class _Received(NamedTuple):
@@ -395,19 +421,22 @@ def _next_poll(cursor: StreamCursor) -> datetime:
 
 def _kept_seen(
     seen: Mapping[UUID, datetime], repair_through: datetime
-) -> tuple[list[tuple[UUID, datetime]], datetime]:
+) -> tuple[tuple[SeenEvent, ...], datetime]:
     """The seen events a later repair read can meet, at most ``_SEEN_LIMIT`` of them.
 
     Past it, the oldest seconds are dropped whole and *repair_through* moves past them.
     """
-    kept = sorted(
-        ((key, created) for key, created in seen.items() if created >= repair_through),
-        key=lambda item: (item[1], item[0]),
+    kept = tuple(
+        SeenEvent(key, created)
+        for key, created in seen.items()
+        if created >= repair_through
     )
     if len(kept) <= _SEEN_LIMIT:
         return kept, repair_through
-    last_dropped = kept[len(kept) - _SEEN_LIMIT - 1][1]
-    return [item for item in kept if item[1] > last_dropped], last_dropped + SECOND
+    last_dropped = sorted(event.created for event in kept)[-_SEEN_LIMIT - 1]
+    return tuple(
+        event for event in kept if event.created > last_dropped
+    ), last_dropped + SECOND
 
 
 def _poll_bracket(estimate: AgeEstimate) -> AgeBracket:
@@ -418,7 +447,7 @@ def _poll_bracket(estimate: AgeEstimate) -> AgeBracket:
     if estimate is NoBracket.UNKNOWN:
         raise StreamCursorError(
             "this VCO's enterprise events cannot be checked complete as they are "
-            "polled, so pyvelo does not poll them: read them with collect_events"
+            "polled, so historical recovery is required"
         )
     if isinstance(estimate, NoBracket):
         return _NO_EVIDENCE_FLOOR
@@ -446,8 +475,7 @@ def _refuse_stale(
     if _stale_margin(cursor.repair_through, bracket, deadline) < timedelta(0):
         raise StreamCursorError(
             f"this stream cursor stopped at {cursor.repair_through.isoformat()}, too "
-            f"long ago to poll on: read the events since then with collect_events and "
-            f"start a new cursor where that read ends"
+            f"long ago to poll without historical recovery"
         )
 
 
@@ -476,8 +504,8 @@ def _batch(
     *,
     start: _PollStart,
     headroom: timedelta | None,
-) -> EventBatch:
-    return EventBatch(
+) -> PollResult:
+    return PollResult(
         events=tuple(sorted(events, key=lambda row: (row.created, row.logical_id))),
         cursor=cursor,
         gaps=tuple(gaps),
@@ -506,12 +534,12 @@ async def poll_from_cursor(
     ages: EventAgeCache,
     run_estimate: Callable[[], Awaitable[AgeEstimate]],
     clock: Callable[[], datetime],
-) -> EventBatch:
+) -> PollResult:
     """The events the VCO received since *cursor*'s last poll, each once.
 
     Refuses a stale cursor or an uncheckable VCO; reads that fail become gaps.
     """
-    scope = ReadScope.of(cursor.event_types, cursor.filters)
+    scope = cursor.poll_scope
     started = floor_to(as_utc(clock()), SECOND)
     until = started - _SETTLE
     start = _PollStart(started, until)
@@ -545,7 +573,7 @@ async def poll_from_cursor(
         last_id = seeded
     poller = _Poller(
         reader=reader,
-        keep=scope.newest_first_test(),
+        keep=scope.keep,
         since=cursor.repair_through,
         until=until,
         seen={event.logical_id: event.created for event in cursor.seen},
@@ -562,15 +590,12 @@ async def poll_from_cursor(
     limit_gap = _limit_gap(poller.repair_through, kept_from, poller.repair_gaps)
     if limit_gap is not None:
         gaps.append(limit_gap)
-    next_cursor = StreamCursor.model_validate(
-        dict(cursor)
-        | {
-            "through": max(poller.through, kept_from),
-            "last_id": poller.last_id,
-            "repair_through": kept_from,
-            "seen": seen,
-            "window": poller.window,
-        }
+    next_cursor = cursor.advance(
+        through=max(poller.through, kept_from),
+        last_id=poller.last_id,
+        repair_through=kept_from,
+        seen=seen,
+        window=poller.window,
     )
     headroom = _headroom(next_cursor.repair_through, bracket, deadline)
     return _batch(
@@ -580,3 +605,121 @@ async def poll_from_cursor(
         start=start,
         headroom=headroom,
     )
+
+
+async def _history(
+    read: Callable[[ApiInterval], Awaitable[EnterpriseEvents]],
+    cursor: StreamCursor,
+    start: datetime,
+    end: datetime,
+) -> tuple[GetEnterpriseEventsItem, ...]:
+    """Read by event time, allowing for lag, then select by receipt time."""
+    interval = ApiInterval(start=start - _EVENT_LAG, end=end + _AHEAD)
+    seen = {event.logical_id for event in cursor.seen}
+    unresolved: tuple[UnresolvedRange, ...] = ()
+    for _ in range(2):
+        try:
+            history = await read(interval)
+        except READ_ERRORS as error:
+            unresolved = (
+                UnresolvedRange(start - _EVENT_LAG, end + _AHEAD, read_failure(error)),
+            )
+        else:
+            unresolved = history.unresolved
+            if not unresolved:
+                return tuple(
+                    row
+                    for row in history.rows
+                    if start <= row.created < end and row.logical_id not in seen
+                )
+    raise EventRecoveryError(cursor.to_compact(), unresolved)
+
+
+def _settled_prefix(
+    cursor: StreamCursor,
+    rows: tuple[GetEnterpriseEventsItem, ...],
+    verified_until: datetime,
+    now: datetime,
+) -> EventBatch:
+    """Keep the overlap intact when too many recent IDs would fill a checkpoint."""
+    started = floor_to(as_utc(now), SECOND)
+    until = started - _SETTLE
+    end = min(verified_until, until - _OVERLAP)
+    if end <= cursor.through:
+        # Retry from the original checkpoint when the next step can make progress.
+        repair_due = max(
+            cursor.through + SECOND, cursor.repair_through + _REPAIR_INTERVAL
+        )
+        retry = max(started + _MIN_CADENCE, repair_due + _OVERLAP + _SETTLE)
+        return EventBatch((), cursor.to_compact(), retry, until - cursor.through, None)
+    position = cursor.advance(
+        through=end,
+        last_id=None,
+        repair_through=end,
+        seen=(),
+        window=cursor.window,
+    )
+    return _batch(
+        (row for row in rows if row.created < end),
+        position,
+        (),
+        start=_PollStart(started, until),
+        headroom=None,
+    ).verified()
+
+
+async def reliable_poll(
+    cursor: StreamCursor,
+    *,
+    poll: Callable[[StreamCursor], Awaitable[PollResult]],
+    read: Callable[[ApiInterval], Awaitable[EnterpriseEvents]],
+    clock: Callable[[], datetime],
+) -> EventBatch:
+    """Retry a transient fault, then backfill from the last durable checkpoint."""
+    for _ in range(2):
+        try:
+            result = await poll(cursor)
+        except StreamCursorError:
+            # Parsing and VCO checks happen before polling. Here only the age
+            # check can refuse a cursor, so switch to history immediately.
+            break
+        match result.gaps:
+            case ():
+                return result.verified()
+            case (UnresolvedRange(start, _, Unverified.REPAIR_LIMIT),):
+                # Nothing from this attempt is committed. Re-read the fresh
+                # tail by ID after it settles instead of scanning days of
+                # history on every burst. Only release verified older rows.
+                return _settled_prefix(cursor, result.events, start, clock())
+            case (UnresolvedRange(_, _, Unverified.TIME_LIMIT),) if (
+                result.cursor.window < cursor.window and not result.events
+            ):
+                # No interval was consumed. Keep the smaller step for the next
+                # attempt instead of doing a much wider historical read.
+                return replace(result, gaps=(), poll_after=clock()).verified()
+            case _:
+                continue
+
+    # A stale position or persistent fault must not skip a partially read window.
+    # Limit each checkpoint to one day and keep the usual recent overlap.
+    started = floor_to(as_utc(clock()), SECOND)
+    until = started - _SETTLE
+    first = cursor.repair_through
+    end = min(until, max(cursor.through, first + DAY))
+    rows = await _history(read, cursor, first, end)
+    repair = max(first, min(end, until - _OVERLAP))
+    seen = {event.logical_id: event.created for event in cursor.seen}
+    seen.update((row.logical_id, row.created) for row in rows)
+    kept, trimmed = _kept_seen(seen, repair)
+    if trimmed > repair:
+        return _settled_prefix(cursor, rows, repair, started)
+    resumed = cursor.advance(
+        through=end,
+        last_id=None,
+        repair_through=repair,
+        seen=kept,
+        window=cursor.window,
+    )
+    return _batch(
+        rows, resumed, (), start=_PollStart(started, until), headroom=None
+    ).verified()

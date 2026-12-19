@@ -1,14 +1,16 @@
+import json
 import random
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+import httpx2
 import pytest
 from event_poll_vco import PollVco
-from event_rows import event_item
+from event_rows import EventsVco, event_item, event_wire
 from pydantic import MISSING
-from pyvelo.client import EventBatch, StreamCursor, StreamCursorError, VcoClient
+from pyvelo.client import EventBatch, StreamCursorError, VcoClient
 from pyvelo.client import _event_poll as event_poll
 from pyvelo.client._event_age import (
     AgeBracket,
@@ -16,8 +18,10 @@ from pyvelo.client._event_age import (
     EventAgeCache,
     NoBracket,
 )
-from pyvelo.client._event_poll import poll_from_cursor
-from pyvelo.client._event_slices import PageFault, ReadFailed, Unverified
+from pyvelo.client._event_pages import PageFault
+from pyvelo.client._event_poll import PollResult, poll_from_cursor
+from pyvelo.client._event_slices import ReadFailed, Unverified
+from pyvelo.client._stream_cursor import StreamCursor
 from pyvelo.client.enums.event import EventType
 from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.schemas.event import (
@@ -27,13 +31,12 @@ from pyvelo.client.schemas.event import (
     GetEnterpriseEventsItem,
     IdRule,
 )
-from pyvelo.client.stream_cursor import vco_fingerprint
 from pyvelo.core import HOUR, missing_or
 from pyvelo.core.filters import F, Filter
 from pyvelo.testing import MockVcoClientFactory, make_transport
 
 _T0 = datetime(2026, 12, 31, 23, 50, tzinfo=UTC)
-_VCO = vco_fingerprint("vco.example.net")
+_CLIENT = VcoClient("vco.example.net", "test-token")
 _BRACKET = AgeBracket(
     lower=timedelta(days=29), upper=timedelta(days=31), likely_days=30
 )
@@ -54,15 +57,13 @@ def _cursor(
     last_id: int | None = None,
     window: timedelta = HOUR,
 ) -> StreamCursor:
-    return StreamCursor(
-        vco=_VCO,
-        enterprise_id=7,
-        event_types=None if event_types is None else tuple(event_types),
-        filters=filters,
-        through=start,
-        last_id=last_id,
-        repair_through=start,
-        window=window,
+    cursor = StreamCursor.events(
+        _CLIENT, 7, event_types=event_types, filters=filters, start=start
+    )
+    if last_id is None:
+        return cursor
+    return cursor.advance(
+        through=start, last_id=last_id, repair_through=start, seen=(), window=window
     )
 
 
@@ -102,7 +103,7 @@ class _Ages:
 
 async def _poll(
     vco: PollVco, cursor: StreamCursor, ages: _Ages | None = None
-) -> EventBatch:
+) -> PollResult:
     ages = _Ages() if ages is None else ages
     return await poll_from_cursor(
         vco.read_page, cursor, ages=ages.cache, run_estimate=ages.run, clock=vco.clock
@@ -111,8 +112,8 @@ async def _poll(
 
 async def _poll_at(
     vco: PollVco, cursor: StreamCursor, times: Iterable[float]
-) -> list[EventBatch]:
-    batches: list[EventBatch] = []
+) -> list[PollResult]:
+    batches: list[PollResult] = []
     for seconds in times:
         vco.now = _at(seconds)
         batch = await _poll(vco, cursor)
@@ -121,7 +122,7 @@ async def _poll_at(
     return batches
 
 
-def _ids(batches: Iterable[EventBatch]) -> list[UUID]:
+def _ids(batches: Iterable[EventBatch | PollResult]) -> list[UUID]:
     return [row.logical_id for batch in batches for row in batch.events]
 
 
@@ -152,7 +153,7 @@ async def test_many_polls_return_every_event_once(seed: int) -> None:
     vco = PollVco(now=_T0)
     rows = _random_rows(rng, vco)
     cursor = _cursor()
-    batches: list[EventBatch] = []
+    batches: list[PollResult] = []
     while vco.now < _at(20 * 60):
         vco.now += timedelta(seconds=rng.randrange(3, 40))
         batch = await _poll(vco, cursor)
@@ -181,7 +182,7 @@ async def test_a_saved_cursor_goes_on_where_it_stopped_on_a_new_client() -> None
         (StreamCursor.to_compact, StreamCursor.from_compact),
     ]
     cursor = _cursor()
-    saved: list[EventBatch] = []
+    saved: list[PollResult] = []
     for index, seconds in enumerate(times):
         dump, load = forms[index % 2]
         new_client = PollVco(now=_at(seconds), stored=shared.stored)
@@ -304,7 +305,7 @@ async def test_a_window_too_dense_for_one_poll_halves_until_polls_move_on() -> N
     vco = PollVco(now=_T0, tick_per_row=timedelta(milliseconds=100))
     rows = vco.add(*(_row(start + timedelta(seconds=s)) for s in range(2 * 3600)))
     cursor = _cursor(start=start, last_id=1)
-    batches: list[EventBatch] = []
+    batches: list[PollResult] = []
     while cursor.through <= rows[-1].created:
         assert len(batches) < 20
         vco.now += timedelta(seconds=20)
@@ -357,7 +358,7 @@ async def test_a_backlog_too_big_for_one_poll_clears_over_several() -> None:
         *(_row(start + timedelta(seconds=s)) for s in range(0, 6 * 3600, 10))
     )
     cursor = _cursor(start=start)
-    batches: list[EventBatch] = []
+    batches: list[PollResult] = []
     while cursor.through <= rows[-1].created:
         vco.now += timedelta(seconds=20)
         started = vco.now
@@ -587,7 +588,7 @@ async def test_headroom_shrinks_while_a_cursor_stands_still_until_it_is_refused(
     assert later.at_risk
     [edge] = await _poll_at(vco, cursor, [headroom.total_seconds()])
     assert (edge.headroom, edge.at_risk) == (timedelta(0), True)
-    with pytest.raises(StreamCursorError, match="collect_events"):
+    with pytest.raises(StreamCursorError, match="historical"):
         _ = await _poll_at(vco, cursor, [headroom.total_seconds() + 1])
 
 
@@ -602,7 +603,7 @@ async def test_a_cursor_further_behind_than_its_headroom_is_at_risk() -> None:
 
 async def test_a_vco_whose_events_cannot_be_checked_is_refused() -> None:
     vco = PollVco(now=_at(60))
-    with pytest.raises(StreamCursorError, match="collect_events"):
+    with pytest.raises(StreamCursorError, match="historical"):
         _ = await _poll(vco, _cursor(), _Ages(NoBracket.UNKNOWN))
     assert vco.requests == []
 
@@ -625,7 +626,7 @@ async def test_without_evidence_a_cursor_reaching_past_seven_days_is_refused(
     cursor = _cursor(start=_T0 - timedelta(days=days))
     ages = _Ages(estimate)
     if refused:
-        with pytest.raises(StreamCursorError, match="collect_events"):
+        with pytest.raises(StreamCursorError, match="historical"):
             _ = await _poll(vco, cursor, ages)
         assert vco.requests == []
     else:
@@ -641,7 +642,7 @@ async def test_a_bracket_below_seven_days_limits_the_cursor(
     cursor = _cursor(start=_T0 - timedelta(days=days))
     ages = _Ages(AgeBracket(timedelta(days=3), timedelta(days=5), None))
     if refused:
-        with pytest.raises(StreamCursorError, match="collect_events"):
+        with pytest.raises(StreamCursorError, match="historical"):
             _ = await _poll(vco, cursor, ages)
     else:
         _ = await _poll(vco, cursor, ages)
@@ -723,7 +724,7 @@ async def test_a_cursor_stopped_too_long_ago_is_refused(
     vco = PollVco(now=_T0, tick=timedelta(minutes=1))
     cursor = _cursor(start=_T0 - timedelta(days=days))
     if refused:
-        with pytest.raises(StreamCursorError, match="collect_events"):
+        with pytest.raises(StreamCursorError, match="historical"):
             _ = await _poll(vco, cursor)
         assert vco.requests == []
     else:
@@ -778,11 +779,11 @@ async def test_a_client_polls_a_saved_cursor_on_any_client_of_its_vco(
     client = await mock_vco_client(vco.handler, read_only=True)
     cursor = StreamCursor.events(client, 7, start=_T0)
     vco.now = _at(120)
-    first = await client.poll_events(cursor)
+    first = await client.poll_events(cursor.to_json())
     vco.now = _at(400)
     forms = {
-        "json": StreamCursor.from_json(first.cursor.to_json()),
-        "compact": StreamCursor.from_compact(first.cursor.to_compact()),
+        "json": StreamCursor.from_compact(first.cursor).to_json(),
+        "compact": first.cursor,
     }
     later: dict[str, EventBatch] = {}
     for form, saved in forms.items():
@@ -790,7 +791,6 @@ async def test_a_client_polls_a_saved_cursor_on_any_client_of_its_vco(
         later[form] = await new_client.poll_events(saved)
 
     assert later["json"] == later["compact"]
-    assert (first.gaps, later["json"].gaps) == ((), ())
     assert _ids([first]) == [row.logical_id for row in rows[:3]]
     assert _ids([first, later["json"]]) == [row.logical_id for row in rows]
     other = VcoClient(
@@ -810,7 +810,7 @@ async def test_a_cursor_a_day_behind_catches_up_without_a_repair_gap(
         *(_row(start + timedelta(minutes=minutes)) for minutes in range(0, 1440, 5))
     )
     cursor = _cursor(start=start)
-    batches: list[EventBatch] = []
+    batches: list[PollResult] = []
     for seconds in (0, 120, 240):
         vco.now = _at(seconds)
         sent = len(vco.requests)
@@ -844,3 +844,99 @@ async def test_a_page_of_the_wrong_size_is_a_gap_that_names_it() -> None:
     [batch] = await _poll_at(vco, _cursor(last_id=1), [30])
     assert [gap.reason for gap in batch.gaps] == [PageFault.PAGE_SIZE]
     assert len(vco.requests) == 1
+
+
+async def test_stream_retries_and_resumes_after_consumer_demand(
+    mock_vco_client: MockVcoClientFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vco = PollVco(now=_at(30))
+    monkeypatch.setattr("pyvelo.client.operations.event.utc_now", vco.clock)
+    delays: list[float] = []
+
+    async def wait(seconds: float) -> None:
+        delays.append(seconds)
+        vco.now += timedelta(seconds=seconds)
+
+    monkeypatch.setattr("pyvelo.client.operations.event.sleep", wait)
+    rows = vco.add(_row(_at(1)), _row(_at(20)), _row(_at(22), event=EventType.EDGE_UP))
+    vco.failing["greaterThan"] = 1
+    client = await mock_vco_client(vco.handler, read_only=True)
+    stream = client.stream_events(7, event_types="EDGE_DOWN", start=_T0)
+    first = await anext(stream)
+    assert [e.logical_id for e in first.events] == [rows[0].logical_id]
+    assert not delays
+    assert isinstance(first.cursor, str)
+    second = await anext(stream)
+    assert delays == [15]
+    assert [e.logical_id for e in second.events] == [rows[1].logical_id]
+    await stream.aclose()
+    resumed = client.stream_events(cursor=first.cursor)
+    assert await anext(resumed) == second
+    await resumed.aclose()
+
+
+@pytest.mark.parametrize("overflow", [True, False], ids=["repair-limit", "failed-live"])
+async def test_automatic_repair_delivers_overlapping_events_once(
+    mock_vco_client: MockVcoClientFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    overflow: bool,
+) -> None:
+    vco = PollVco(now=_at(30))
+    monkeypatch.setattr("pyvelo.client.operations.event.utc_now", vco.clock)
+    first, late, second, third = [_row(_at(s)) for s in (1, 2, 20, 21)]
+    vco.add(first, second, third)
+    history = EventsVco(
+        [
+            event_wire(
+                logical_id=row.logical_id,
+                created=row.created,
+                event_time=row.event_time,
+            )
+            for row in (first, late, second, third)
+        ]
+    )
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if json.loads(request.content)["method"] == "event/getEnterpriseEventsList":
+            return history.handler(request)
+        return vco.handler(request)
+
+    client = await mock_vco_client(handler, read_only=True)
+    initial = await client.poll_events(enterprise_id=7, start=_T0)
+    assert _ids([initial]) == [first.logical_id]
+    if overflow:
+        monkeypatch.setattr(event_poll, "_SEEN_LIMIT", 1)
+    else:
+        vco.failing["greaterThan"] = 2
+    vco.now = _at(60)
+    repaired = await client.poll_events(initial.cursor)
+    assert bool(history.requests) != overflow
+    if overflow:
+        # Re-read the overlap before dropping IDs.
+        assert not repaired.events
+        assert repaired.cursor == initial.cursor
+        vco.now = repaired.poll_after
+        vco.add(late, numbered_at=_at(2))
+        repaired = await client.poll_events(repaired.cursor)
+    assert _ids([repaired]) == [late.logical_id, second.logical_id, third.logical_id]
+    vco.now = _at(300)
+    if not overflow:
+        vco.add(late, numbered_at=_at(2))
+    resumed = await client.poll_events(repaired.cursor)
+    assert not resumed.events
+
+
+async def test_burst_keeps_the_settled_prefix_and_replays_the_tail(
+    mock_vco_client: MockVcoClientFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(event_poll, "_SEEN_LIMIT", 1)
+    vco = PollVco(now=_at(240))
+    monkeypatch.setattr("pyvelo.client.operations.event.utc_now", vco.clock)
+    rows = vco.add(*(_row(_at(s)) for s in (1, 2, 120, 121)))
+    client = await mock_vco_client(vco.handler)
+    prefix = await client.poll_events(enterprise_id=7, start=_T0)
+    assert _ids([prefix]) == [row.logical_id for row in rows[:2]]
+    vco.now = _at(420)
+    tail = await client.poll_events(prefix.cursor)
+    assert _ids([prefix, tail]) == [row.logical_id for row in rows]
