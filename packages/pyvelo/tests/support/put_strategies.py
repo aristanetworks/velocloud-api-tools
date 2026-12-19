@@ -8,10 +8,12 @@ from config_strategies import (
     business_policy,
     default_rules,
     edge_interface,
-    edge_vlan,
     firewall,
+    local_vlans,
     models,
+    pooled_edge_vlan,
     routed_override,
+    vlan_override,
     vlans,
 )
 from hypothesis import strategies as st
@@ -19,17 +21,18 @@ from put_frame_rows import segment_entries
 from put_frames import data_of, kind_of
 from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.desired import Desired
-from pyvelo.config.bindings.helpers import as_list, as_object, segment_name
+from pyvelo.config.bindings.helpers import as_list, as_object, rows_at, segment_name
 from pyvelo.config.bindings.interfaces_get import INTERFACES
 from pyvelo.config.bindings.override_rows import profile_row
 from pyvelo.config.bindings.resources_get import edge_family
-from pyvelo.config.bindings.vlans_get import VLANS, vlan_names
+from pyvelo.config.bindings.vlans_get import VLANS, vlan_id_of, vlan_names
 from pyvelo.config.bindings.vpn_get import hub_services
 from pyvelo.config.identity import Wire
 from pyvelo.config.model.common import lan_ports
 from pyvelo.config.model.edge_overrides import EdgeOverrides, RoutedOverride
+from pyvelo.config.model.edge_vlans import VlanOverride
 from pyvelo.config.model.profile import CloudSecurity, Interface, Routed, Vpn
-from pyvelo.config.model.vlan import DhcpServer, PerEdge
+from pyvelo.config.model.vlan import DhcpServer, PerEdge, Vlan
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
 from pyvelo.wire.routed_rows import is_lag
 from wan_link_strategies import wan_links
@@ -85,18 +88,35 @@ def _edge_profile(wire: Wire) -> tuple[EdgeWire, ProfileWire]:
     return wire, wire.profile
 
 
-def _edge_vlans(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
+def _profile_vlans(wire: Wire, ctx: Desired) -> dict[str, Vlan]:
     _, profile = _edge_profile(wire)
     found = VLANS.get(profile, ctx.names)
     if isinstance(found, Unrepresentable):
         raise TypeError(found.reason)
+    return found
+
+
+def _overridden(wire: Wire) -> set[int | None]:
+    return {
+        vlan_id_of(row)
+        for row in rows_at(data_of(wire, "deviceSettings"), "lan", "networks")
+        if row.get("override") is True
+    }
+
+
+def _per_edge(wire: Wire, ctx: Desired) -> dict[str, Vlan]:
+    taken = _overridden(wire)
+    return {
+        name: vlan
+        for name, vlan in _profile_vlans(wire, ctx).items()
+        if isinstance(vlan.addressing, PerEdge) and vlan.vlan_id not in taken
+    }
+
+
+def _edge_vlans(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
     per_edge = {
-        name: st.none()
-        | edge_vlan(
-            vlan.addressing.prefix_length, served=isinstance(vlan.dhcp, DhcpServer)
-        )
-        for name, vlan in found.items()
-        if isinstance(vlan.addressing, PerEdge)
+        name: st.none() | pooled_edge_vlan(served=isinstance(vlan.dhcp, DhcpServer))
+        for name, vlan in _per_edge(wire, ctx).items()
     }
     return st.fixed_dictionaries(per_edge).map(
         lambda drawn: {name: v for name, v in drawn.items() if v is not None}
@@ -125,8 +145,11 @@ def _edge_interfaces(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
     )
 
 
-def _taken_over(ports: dict[str, RoutedOverride]) -> EdgeOverrides | None:
-    return EdgeOverrides(interfaces=ports) if ports else None
+def _taken_over(
+    drawn: tuple[dict[str, RoutedOverride], dict[str, VlanOverride]],
+) -> EdgeOverrides | None:
+    ports, vlans = drawn
+    return EdgeOverrides(interfaces=ports, vlans=vlans) if ports or vlans else None
 
 
 def _edge_overrides(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
@@ -139,8 +162,29 @@ def _edge_overrides(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
         and (row := profile_row(edge, family, port)) is not None
         and not is_lag(row)
     ]
-    port = routed_override(segments_in(wire, "deviceSettings"))
-    return st.dictionaries(st.sampled_from(ports), port, max_size=3).map(_taken_over)
+    segments = segments_in(wire, "deviceSettings")
+    port = routed_override(segments)
+    names = [
+        name
+        for name, vlan in _profile_vlans(wire, ctx).items()
+        if isinstance(vlan.addressing, PerEdge)
+    ]
+    vlan = vlan_override(segments)
+    return st.tuples(
+        st.dictionaries(st.sampled_from(ports), port, max_size=3),
+        st.dictionaries(st.sampled_from(names), vlan, max_size=2)
+        if names
+        else st.just({}),
+    ).map(_taken_over)
+
+
+def _local_vlans(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
+    found = _profile_vlans(wire, ctx)
+    return local_vlans(
+        segments_in(wire, "deviceSettings"),
+        taken_names=tuple(found),
+        taken_ids=tuple(v.vlan_id for v in found.values()),
+    )
 
 
 def _wan_links(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
@@ -287,6 +331,7 @@ VALUES: Final[dict[tuple[str, str], Values]] = {
     ("Edge", "vlans"): _edge_vlans,
     ("Edge", "interfaces"): _edge_interfaces,
     ("Edge", "overrides"): _edge_overrides,
+    ("Edge", "local_vlans"): _local_vlans,
     ("Edge", "wan_links"): _wan_links,
     ("Edge", "bgp"): _bgp,
     ("AddressGroup", "prefixes"): _prefixes,

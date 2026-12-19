@@ -70,7 +70,7 @@ def _dropped_by_converged(
         for referrer, comparison in comparisons.items():
             if referrer.kind != site.referrer:
                 continue
-            name = via_name(models.get(referrer), path, marker)
+            name = via_name(models.get(referrer), marker)
             if name is None:
                 continue
             converged = entries.get(name, set())

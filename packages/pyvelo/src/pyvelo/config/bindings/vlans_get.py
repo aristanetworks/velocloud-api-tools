@@ -1,5 +1,6 @@
 """Reads of a profile's VLANs from its device settings' LAN networks."""
 
+from collections.abc import Mapping
 from ipaddress import IPv4Address, IPv4Network
 from typing import Final, NotRequired, TypedDict
 
@@ -165,7 +166,7 @@ def read_vlan(raw: dict[str, Json], segments: dict[int, str]) -> Read[tuple[str,
     return vlan if isinstance(vlan, Unrepresentable) else (str(raw["name"]), vlan)
 
 
-def vlan_id_of(row: dict[str, Json]) -> int | None:
+def vlan_id_of(row: Mapping[str, Json]) -> int | None:
     """The VLAN row's ID, the key VLAN puts match rows by."""
     return whole(row.get("vlanId"))
 

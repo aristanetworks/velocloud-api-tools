@@ -43,7 +43,7 @@ CHANGED: Final = (
 )
 POLICY: Final[FieldPath] = ("segments", GLOBAL_SEGMENT, "business_policy")
 CORP_DHCP: Final[FieldPath] = ("vlans", "corp", "dhcp")
-EIGHT_HOURS: Final[Json] = {"mode": "server", "lease": "8h"}
+TWELVE_HOURS: Final[Json] = {"mode": "server", "lease": "12h"}
 LICENCES: Final = "license/getEnterpriseEdgeLicenses"
 
 
@@ -62,7 +62,7 @@ def with_rule_priority(profile: Profile, priority: str) -> Profile:
 def spoke_changed(*, lease: bool = False, rule: bool = False) -> Documents:
     spoke = U1.profiles["ut1-spoke"]
     if lease:
-        spoke = with_guest_lease(spoke, 8)
+        spoke = with_guest_lease(spoke, 12)
     if rule:
         spoke = with_rule_priority(spoke, "low")
     return with_profile(U1, spoke)
@@ -382,15 +382,15 @@ async def test_a_held_field_keeps_its_previous_value(tmp_path: Path) -> None:
     store = FolderStore(tmp_path, "lab")
     await record_all(fake, U1, store)
     recorded = store.load().previous[SPOKE]
-    assert recorded.leaves[CORP_DHCP] != EIGHT_HOURS
+    assert recorded.leaves[CORP_DHCP] != TWELVE_HOURS
     store.write_resource(
-        SPOKE, Flat({**recorded.leaves, CORP_DHCP: EIGHT_HOURS}, recorded.fixed)
+        SPOKE, Flat({**recorded.leaves, CORP_DHCP: TWELVE_HOURS}, recorded.fixed)
     )
     context = await context_for(fake, docs, store)
     context.holds = {SPOKE: {CORP_DHCP: "unreadable"}}
     done = await execute(steps_of(context, docs), context, store)
     assert done.stop is None
-    assert store.load().previous[SPOKE].leaves[CORP_DHCP] == EIGHT_HOURS
+    assert store.load().previous[SPOKE].leaves[CORP_DHCP] == TWELVE_HOURS
 
 
 async def test_a_drifted_leaf_in_a_written_field_is_kept(tmp_path: Path) -> None:
@@ -412,7 +412,7 @@ async def test_a_drifted_leaf_in_a_written_field_is_kept(tmp_path: Path) -> None
     assert done.stop is None
     assert done.sent == 1
     assert stored_lease(fake, settings, "corp") == 3600
-    assert stored_lease(fake, settings, "guest") == 8 * 3600
+    assert stored_lease(fake, settings, "guest") == 12 * 3600
 
 
 async def test_a_verify_mismatch_stops(tmp_path: Path) -> None:

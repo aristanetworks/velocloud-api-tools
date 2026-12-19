@@ -226,6 +226,14 @@ Edge ut1-spoke-2
   licence = "VMware SD-WAN by VeloCloud POC edition, applicable to Any region, has a bandwidth up to 10 Gbps and is valid for 60 Months"
   model = "edge6X0"
   name = "ut1-spoke-2"
+  overrides.vlans.guest.address = "10.2.20.1/24"
+  overrides.vlans.guest.advertise = true
+  overrides.vlans.guest.dhcp = {"lease":"1h","mode":"server","options":[{"code":119,"type":"domains","value":["ut1.local"]}]}
+  overrides.vlans.guest.dns_proxy = true
+  overrides.vlans.guest.fixed = []
+  overrides.vlans.guest.ping_response = true
+  overrides.vlans.guest.segment = "Global Segment"
   profile = "ut1-spoke"
   version = 1
-  ? vlans: VLAN 20 'guest': override is true; the row is protected from profile writes, and edge overrides are not supported yet
+  vlans.corp.address = "10.2.10.1/24"
+  vlans.corp.fixed = []

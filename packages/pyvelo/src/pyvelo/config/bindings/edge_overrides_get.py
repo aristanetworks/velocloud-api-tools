@@ -1,19 +1,22 @@
-"""Reads of the routed ports an edge takes over from its profile."""
+"""Reads of the routed ports and VLANs an edge takes over from its profile."""
 
 from typing import Final
 
 from pyvelo.config.bindings.base import (
     KeyedBinding,
+    KeyedMaps,
     Names,
     PerKey,
     Read,
     Unrepresentable,
 )
+from pyvelo.config.bindings.edge_vlan_overrides_get import vlan_overrides
 from pyvelo.config.bindings.helpers import module_data, rows_at, segment_ids
 from pyvelo.config.bindings.override_rows import is_sfp, profile_row, read_override
 from pyvelo.config.bindings.resources_get import edge_family
 from pyvelo.config.model.common import lan_ports
 from pyvelo.config.model.edge_overrides import RoutedOverride
+from pyvelo.config.model.edge_vlans import VlanOverride
 from pyvelo.config.snapshot import EdgeWire
 
 
@@ -47,6 +50,10 @@ def override_ports(wire: EdgeWire, names: Names) -> PerKey[RoutedOverride]:
     return found
 
 
-EDGE_OVERRIDES: Final = KeyedBinding[EdgeWire, RoutedOverride](
+PORT_OVERRIDES: Final = KeyedBinding[EdgeWire, RoutedOverride](
     "overrides", override_ports, "deviceSettings", under=("interfaces",)
 )
+VLAN_OVERRIDES: Final = KeyedBinding[EdgeWire, VlanOverride](
+    "overrides", vlan_overrides, "deviceSettings", under=("vlans",)
+)
+EDGE_OVERRIDES: Final = KeyedMaps[EdgeWire]((PORT_OVERRIDES, VLAN_OVERRIDES))

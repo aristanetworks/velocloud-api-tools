@@ -47,7 +47,7 @@ def observed_documents(stage: str) -> Documents:
 
 
 U1: Final = observed_documents(SPOKE_EDGES_STAGE)
-LEASE_8: Final = with_profile(U1, with_guest_lease(U1.profiles["ut1-spoke"], 8))
+LEASE_8: Final = with_profile(U1, with_guest_lease(U1.profiles["ut1-spoke"], 12))
 
 
 async def record_all(fake: FakeVco, docs: Documents, store: StateStore) -> None:

@@ -32,7 +32,7 @@ from schedule_helpers import HUB_1, SPOKE, SPOKE_2
 ADDRESS: Final = ("vlans", "corp", "address")
 SEGMENT: Final = "Global Segment"
 GUEST_DHCP: Final = ("vlans", "guest", "dhcp")
-LEASE_8: Final = with_profile(DOCS, with_guest_lease(DOCS.profiles[SPOKE.name], 8))
+LEASE_8: Final = with_profile(DOCS, with_guest_lease(DOCS.profiles[SPOKE.name], 12))
 
 
 async def rolled(
@@ -70,7 +70,7 @@ async def test_rolling_back_a_conflict_applies_the_files_value(tmp_path: Path) -
         for n in device_settings_row(fake, made)["data"]["lan"]["networks"]
         if n["name"] == "guest"
     )
-    assert guest["dhcp"]["leaseTimeSeconds"] == 8 * 3600
+    assert guest["dhcp"]["leaseTimeSeconds"] == 12 * 3600
     assert await converged(fake, LEASE_8, state)
 
 

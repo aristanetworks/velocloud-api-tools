@@ -48,7 +48,7 @@ def test_a_matching_reading_has_no_write_problems() -> None:
 def test_write_problems_names_the_differing_paths() -> None:
     seen = stage_read(SPOKE_EDGES_STAGE, SPOKE)
     assert isinstance(seen.value, Profile)
-    value = with_guest_lease(seen.value, 8)
+    value = with_guest_lease(seen.value, 12)
     assert write_problems(seen, value, "deviceSettings") == ("vlans.guest.dhcp",)
     assert write_problems(seen, value, "QOS") == ()
 

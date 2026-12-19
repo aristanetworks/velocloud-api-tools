@@ -276,7 +276,7 @@ async def test_a_conflicting_change_refuses_the_run_and_prints_as_a_drift_line(
     fake, root = await u1_applied(tmp_path)
     made = FolderStore(root, "lab").load().ids[SPOKE]
     shorten_guest_lease(fake, made)
-    docs = with_profile(DOCS, with_guest_lease(DOCS.profiles[SPOKE.name], 8))
+    docs = with_profile(DOCS, with_guest_lease(DOCS.profiles[SPOKE.name], 12))
     report = await run(fake, docs, root)
     assert report.refused == (
         "refused: Profile ut1-spoke vlans.guest.dhcp: last applied, files and"
@@ -285,7 +285,7 @@ async def test_a_conflicting_change_refuses_the_run_and_prints_as_a_drift_line(
     assert render_report(report) == (
         f"{report.refused}\nprofiles/ut1-spoke.yaml vlans.guest.dhcp"
         ' (deviceSettings): last applied {"lease":"4h","mode":"server","options":[]},'
-        ' files {"lease":"8h","mode":"server","options":[]},'
+        ' files {"lease":"12h","mode":"server","options":[]},'
         ' VCO {"lease":"1h","mode":"server","options":[]}\n'
     )
 

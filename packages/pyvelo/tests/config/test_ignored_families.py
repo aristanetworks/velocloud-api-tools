@@ -92,7 +92,7 @@ async def test_no_profile_is_written_where_the_enterprise_has_edge1000_edges(
         if record["name"] == "ut1-spoke-1":
             record["modelNumber"] = "edge1000"
     sent = len(fake.calls)
-    spoke = with_guest_lease(DOCS.profiles["ut1-spoke"], 8)
+    spoke = with_guest_lease(DOCS.profiles["ut1-spoke"], 12)
     report = await run(fake, with_profile(DOCS, spoke), tmp_path)
     assert not report.ok
     assert writes(fake, sent) == []

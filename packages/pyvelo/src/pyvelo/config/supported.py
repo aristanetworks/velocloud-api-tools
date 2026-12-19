@@ -12,11 +12,12 @@ from pyvelo.config.flatten import FieldPath, render_path
 from pyvelo.config.load import Documents
 from pyvelo.config.model import Edge, Profile, Resource, ResourceKey
 from pyvelo.config.model.profile import Access, Interface, Routed, Trunk
-from pyvelo.config.model.vlan import PerEdge, prefix_length
+from pyvelo.config.model.vlan import PerEdge, Shared, prefix_length
 from pyvelo.config.problems import Problem
 
 SUPPORTED_VLAN_PREFIXES: Final = range(16, 31)
 PORT_KINDS_CHANGEABLE: Final = frozenset({"edge6X0"})
+_UNIT_FIELDS: Final[tuple[FieldPath, ...]] = (("overrides",), ("local_vlans",))
 
 
 def unsupported(documents: Documents) -> Iterator[Problem]:
@@ -35,6 +36,22 @@ def unsupported(documents: Documents) -> Iterator[Problem]:
                 )
     for name, edge in documents.edges.items():
         yield from _override_problems(documents, name, edge)
+        yield from _edge_prefix_problems(documents, name, edge)
+
+
+def _edge_prefix_problems(
+    documents: Documents, name: str, edge: Edge
+) -> Iterator[Problem]:
+    file = documents.files.get(ResourceKey("Edge", name))
+    for path, vlans in edge.vlan_maps:
+        for vlan_name, vlan in vlans.items():
+            length = vlan.address.network.prefixlen
+            if length not in SUPPORTED_VLAN_PREFIXES:
+                yield Problem(
+                    file,
+                    render_path((*path, vlan_name, "address")),
+                    f"VLAN {vlan_name}: a /{length} prefix is not supported yet",
+                )
 
 
 def _override_problems(
@@ -42,8 +59,18 @@ def _override_problems(
 ) -> Iterator[Problem]:
     file = documents.files.get(ResourceKey("Edge", name))
     profile = documents.profiles.get(edge.profile)
-    section = None if profile is None else profile.models.get(edge.model)
-    if profile is None or section is None:
+    if profile is None:
+        return
+    for vlan_name in edge.vlan_overrides:
+        vlan = profile.vlans.get(vlan_name)
+        if vlan is not None and isinstance(vlan.addressing, Shared):
+            yield Problem(
+                file,
+                render_path(("overrides", "vlans", vlan_name)),
+                f"VLAN {vlan_name} is shared on profile {profile.name}; overriding"
+                " a shared VLAN is not supported yet",
+            )
+    if (section := profile.models.get(edge.model)) is None:
         return
     for port in edge.port_overrides:
         inherited = section.interfaces.get(port)
@@ -90,15 +117,19 @@ def _profile_changes(desired: Profile, observed: Profile) -> Iterator[Problem]:
                     )
 
 
-def _held_overrides(held: Collection[FieldPath]) -> set[str]:
-    ports: set[str] = set()
+def _taken_over(edge: Edge) -> set[str]:
+    return {*edge.port_overrides, *edge.vlan_overrides}
+
+
+def _held_units(held: Collection[FieldPath]) -> set[str]:
+    found: set[str] = set()
     for path in held:
         match path:
-            case ("overrides", "interfaces", port):
-                ports.add(port)
+            case ("overrides", "interfaces" | "vlans", name) | ("local_vlans", name):
+                found.add(name)
             case _:
                 pass
-    return ports
+    return found
 
 
 def _edge_changes(
@@ -114,16 +145,32 @@ def _edge_changes(
             )
     if desired.profile == observed.profile:
         return
-    if desired.port_overrides:
+    if taken := _taken_over(desired):
         yield Problem(
             None,
             "profile",
             f"moving to profile {desired.profile} while overriding"
-            f" {', '.join(desired.port_overrides)} is not supported yet;"
+            f" {', '.join(sorted(taken))} is not supported yet;"
             " move the edge in a run that states no overrides",
         )
-    overridden = observed.port_overrides.keys() | _held_overrides(held)
-    if dropped := sorted(overridden - desired.port_overrides.keys()):
+    if desired.local_vlans:
+        yield Problem(
+            None,
+            "profile",
+            f"moving to profile {desired.profile} with local VLANs"
+            f" {', '.join(desired.local_vlans)} is not supported yet;"
+            " move the edge in a run that states none",
+        )
+    overridden = _taken_over(observed) | observed.local_vlans.keys()
+    stated = _taken_over(desired) | desired.local_vlans.keys()
+    if unread := [render_path(p) for p in _UNIT_FIELDS if p in held]:
+        yield Problem(
+            None,
+            "profile",
+            f"moving to profile {desired.profile} while {' and '.join(unread)}"
+            " cannot be read is not supported yet",
+        )
+    if dropped := sorted((overridden | _held_units(held)) - stated):
         yield Problem(
             None,
             "profile",

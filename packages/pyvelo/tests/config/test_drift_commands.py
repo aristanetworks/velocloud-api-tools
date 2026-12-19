@@ -76,7 +76,7 @@ def test_drift_prints_a_conflict_with_its_refusal(
     made = FolderStore(state, "lab").load().ids[SPOKE]
     shorten_guest_lease(fake, made)
     spoke = folder / "profiles" / "ut1-spoke.yaml"
-    _ = spoke.write_text(spoke.read_text().replace("lease: 4h", "lease: 8h"))
+    _ = spoke.write_text(spoke.read_text().replace("lease: 4h", "lease: 12h"))
     stored = store_text(state)
     assert main(["drift", *common], client=fake.client()) == 3
     assert capsys.readouterr().out == (
@@ -84,7 +84,7 @@ def test_drift_prints_a_conflict_with_its_refusal(
         " VCO all differ\n"
         "profiles/ut1-spoke.yaml vlans.guest.dhcp (deviceSettings): last applied"
         ' {"lease":"4h","mode":"server","options":[]},'
-        ' files {"lease":"8h","mode":"server","options":[]},'
+        ' files {"lease":"12h","mode":"server","options":[]},'
         ' VCO {"lease":"1h","mode":"server","options":[]}\n'
     )
     assert store_text(state) == stored

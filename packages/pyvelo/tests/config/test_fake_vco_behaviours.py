@@ -2,7 +2,7 @@ import copy
 import json
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 
 import pytest
 from fake_vco import MOVE, UPDATE, FakeVco, held, rpc
@@ -373,6 +373,107 @@ def test_a_profile_vlan_write_takes_the_profile_rows_ospf_and_drops_dhcp_overrid
     assert was[10]["dhcp"]["override"] is False
     assert all("override" not in now[v]["dhcp"] for v in (10, 30))
     assert now[20] == was[20]
+
+
+class _SpokeWrite(NamedTuple):
+    before: dict[int, Row]
+    after: dict[int, Row]
+    answer: Row
+
+
+def spoke_profile_write(
+    edge: str,
+    prepare_edge_rows: Callable[[Row], None],
+    change: Callable[[Row], None],
+) -> _SpokeWrite:
+    stage = "34-cbh-off"
+    fake, start = FakeVco(stage), found(stage)
+    sent = module(start, "profiles", "ut1-spoke")
+    config = module(start, "edges", edge)["configurationId"]
+    prepare_edge_rows(held(fake, config)["data"])
+    before = copy.deepcopy(vlans(held(fake, config)["data"]))
+    data = copy.deepcopy(sent["data"])
+    change(data)
+    answer = save(fake, sent, data, sent["refs"])
+    return _SpokeWrite(before, vlans(held(fake, config)["data"]), answer)
+
+
+def guest_removed(data: Row) -> None:
+    data["lan"]["networks"] = [n for n in data["lan"]["networks"] if n["vlanId"] != 20]
+    for port in data["models"]["edge6X0"]["lan"]["interfaces"]:
+        port["vlanIds"] = [v for v in port.get("vlanIds") or [] if v != 20]
+
+
+def renamed_guest(data: Row) -> None:
+    vlans(data)[20]["name"] = "guests"
+
+
+def cams_added(data: Row) -> None:
+    cams = copy.deepcopy(vlans(data)[30]) | {"vlanId": 50, "name": "cams"}
+    data["lan"]["networks"].append(cams)
+
+
+def edge_only_50(data: Row) -> None:
+    row = copy.deepcopy(vlans(data)[20]) | {"vlanId": 50, "name": "edgeonly"}
+    data["lan"]["networks"].append(row)
+
+
+def own_port_on_20(data: Row) -> None:
+    data["lan"]["interfaces"] = [{"name": "GE1", "disabled": True, "vlanIds": [20]}]
+
+
+def unchanged(_: Row) -> None:
+    pass
+
+
+def voice_lease_changed(data: Row) -> None:
+    vlans(data)[30]["dhcp"]["leaseTimeSeconds"] = 3600
+
+
+def test_a_profile_vlan_rename_renames_an_edge_override_row_as_the_vco_does() -> None:
+    before, after, answer = spoke_profile_write("ut1-spoke-2", unchanged, renamed_guest)
+    assert "result" in answer
+    assert after[20] == before[20] | {"name": "guests"}
+
+
+def test_a_profile_vlan_delete_leaves_an_edge_override_row_as_the_vco_does() -> None:
+    before, after, answer = spoke_profile_write(
+        "ut1-spoke-2", own_port_on_20, guest_removed
+    )
+    assert "result" in answer
+    assert after[20] == before[20]
+
+
+def test_a_profile_vlan_write_keeps_an_edge_only_row_as_the_vco_does() -> None:
+    before, after, answer = spoke_profile_write(
+        "ut1-spoke-2", edge_only_50, voice_lease_changed
+    )
+    assert "result" in answer
+    assert after[50] == before[50]
+
+
+def test_a_profile_vlan_added_over_an_edge_only_row_takes_it_over_as_the_vco_does() -> (
+    None
+):
+    before, after, answer = spoke_profile_write("ut1-spoke-2", edge_only_50, cams_added)
+    assert "result" in answer
+    assert after[50] == before[50] | {"name": "cams"}
+
+
+def test_a_profile_vlan_delete_an_edge_port_names_is_refused_as_the_vco_does() -> None:
+    before, after, answer = spoke_profile_write(
+        "ut1-spoke-1", own_port_on_20, guest_removed
+    )
+    assert answer["error"]["data"]["error"] == [
+        {
+            "path": "ospf.20",
+            "message": (
+                "VLAN ID [20] cannot be removed, in use by edge [ut1-spoke-1 (GE1)]"
+            ),
+            "code": "VLAN0000001",
+        }
+    ]
+    assert after == before
 
 
 def test_a_profile_vlan_write_keeps_the_edges_filled_routed_rows() -> None:
