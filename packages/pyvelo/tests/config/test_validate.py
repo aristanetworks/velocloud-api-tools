@@ -657,3 +657,40 @@ def test_an_override_with_a_user_defined_overlay_needs_a_link(root: Path) -> Non
     )
     link_ge3(root, SPOKE_2)
     assert found(root) == ()
+
+
+GUEST_OVERRIDE: Final = "overrides:\n  vlans:\n    guest: {address: 10.2.20.1/25}\n"
+GUEST_ADDRESS: Final = "  guest: {address: 10.2.20.1/24}\n"
+
+
+def test_a_vlan_both_inherited_and_taken_over_is_refused(root: Path) -> None:
+    (root / SPOKE_2).write_text((root / SPOKE_2).read_text() + GUEST_OVERRIDE)
+    with pytest.raises(DocumentError, match=r"overrides\.vlans\.guest: guest is also"):
+        load_documents(root)
+
+
+LOCAL_GUEST: Final = "guest: {vlan_id: 40, address: 10.2.40.1/24}"
+LOCAL_20: Final = "cams: {vlan_id: 20, address: 10.2.40.1/24}"
+
+
+@pytest.mark.parametrize(
+    ("local", "where", "problem"),
+    [
+        (LOCAL_GUEST, "local_vlans.guest", "profile ut1-spoke has a VLAN named guest;"),
+        (
+            LOCAL_20,
+            "local_vlans.cams.vlan_id",
+            "profile ut1-spoke's VLAN guest has VLAN ID 20;",
+        ),
+    ],
+)
+def test_a_local_vlan_the_profile_has_is_refused(
+    root: Path, local: str, where: str, problem: str
+) -> None:
+    (root / SPOKE_2).write_text(
+        (root / SPOKE_2).read_text() + f"local_vlans:\n  {local}\n"
+    )
+    assert any(
+        (p.file, p.location) == (SPOKE_2, where) and p.message.startswith(problem)
+        for p in found(root)
+    )

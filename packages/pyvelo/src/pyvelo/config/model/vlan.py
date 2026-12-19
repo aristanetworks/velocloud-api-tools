@@ -24,6 +24,7 @@ __all__ = [
     "PerEdge",
     "Shared",
     "Vlan",
+    "VlanSettings",
     "prefix_length",
 ]
 
@@ -95,15 +96,11 @@ class DhcpOff(UserModel):
 Dhcp = DhcpServer | DhcpRelay | DhcpOff
 
 
-class Vlan(UserModel):
-    """A VLAN on the profile's Edges."""
+class VlanSettings(UserModel):
+    """A VLAN's settings apart from its ID and addressing."""
 
-    vlan_id: VlanId
-    """The 802.1Q VLAN ID, 1 to 4094; unique within the profile."""
     segment: SegmentName = GLOBAL_SEGMENT
     """The segment the VLAN belongs to, by name."""
-    addressing: Annotated[PerEdge | Shared, Field(discriminator="mode")]
-    """Where the Edge's address comes from: per_edge or shared."""
     dhcp: Annotated[Dhcp, Field(discriminator="mode")] = DhcpServer(mode="server")
     """DHCP on the VLAN: server, relay or off."""
     ping_response: bool = True
@@ -112,3 +109,12 @@ class Vlan(UserModel):
     """Whether the Edge acts as DNS proxy for the VLAN's clients."""
     advertise: bool = True
     """Whether the Edge advertises the VLAN's network to the overlay."""
+
+
+class Vlan(VlanSettings):
+    """A VLAN on the profile's Edges."""
+
+    vlan_id: VlanId
+    """The 802.1Q VLAN ID, 1 to 4094; unique within the profile."""
+    addressing: Annotated[PerEdge | Shared, Field(discriminator="mode")]
+    """Where the Edge's address comes from: per_edge or shared."""

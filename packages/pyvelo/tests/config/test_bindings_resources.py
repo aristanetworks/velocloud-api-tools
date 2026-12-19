@@ -19,8 +19,8 @@ from pyvelo.config.bindings.resources_get import (
 )
 from pyvelo.config.model import Edge
 from pyvelo.config.model.common import lan_ports
-from pyvelo.config.model.edge import EdgeVlan
 from pyvelo.config.model.edge_overrides import EdgeInterface
+from pyvelo.config.model.edge_vlans import EdgeVlan
 from pyvelo.config.read import observed_flat, read_edge, read_object_group
 from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import Json

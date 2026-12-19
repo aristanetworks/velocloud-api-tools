@@ -19,7 +19,7 @@ from pyvelo.config.bindings.helpers import (
 from pyvelo.config.bindings.vlan_dhcp_get import DhcpPool
 from pyvelo.config.bindings.vlans_get import VLANS, networks, read_vlan
 from pyvelo.config.flatten import render_value
-from pyvelo.config.model.edge import EdgeVlan, FixedIp
+from pyvelo.config.model.edge_vlans import EdgeVlan, FixedIp
 from pyvelo.config.model.vlan import DhcpServer, PerEdge, Vlan
 from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import Json, is_dict

@@ -75,7 +75,7 @@ class Ref:
 
 @dataclass(frozen=True)
 class KeysOf:
-    """Keys of the map at *path* in the resource that the field *via* names.
+    """Keys of the map at *path* in the resource that the top-level field *via* names.
 
     With *cascade*, a write of the target that removes a key also removes each
     referrer's entry for it (the VCO does this for edge VLAN rows).

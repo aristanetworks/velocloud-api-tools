@@ -7,6 +7,7 @@ from pydantic import ValidationError
 from pyvelo.config.load import validation_problems
 from pyvelo.config.model import Edge
 from pyvelo.config.model.edge_overrides import RoutedOverride
+from pyvelo.config.model.edge_vlans import Pool
 from schedule_helpers import HUB_AND_SPOKES
 
 LAN_STATIC: Final = {"mode": "routed", "role": "lan", "addressing": "static"}
@@ -99,3 +100,70 @@ def test_every_port_is_listed_in_interfaces_or_overrides() -> None:
 def test_an_override_port_the_model_lacks_is_refused() -> None:
     [problem] = refusals({"GE9": WAN_DHCP})
     assert problem.startswith("interfaces: unknown GE9;")
+
+
+def spoke_edge(extra: dict[str, Any]) -> Edge:
+    data = yaml.safe_load((HUB_AND_SPOKES / "edges/ut1-spoke-2.yaml").read_text())
+    return Edge.model_validate(data | extra)
+
+
+def spoke_refusals(extra: dict[str, Any]) -> list[str]:
+    with pytest.raises(ValidationError) as caught:
+        _ = spoke_edge(extra)
+    return [str(p) for p in validation_problems(caught.value, None)]
+
+
+CAMS: Final = {"vlan_id": 40, "address": "10.2.40.1/26"}
+
+
+FIXED_9: Final = [{"mac": "00:00:5e:00:53:01", "address": "10.2.40.9"}]
+
+
+@pytest.mark.parametrize(
+    ("extra", "refused"),
+    [
+        (
+            {"overrides": {"vlans": {"corp": {"address": "10.2.10.1/24"}}}},
+            "overrides.vlans.corp: corp is also in vlans; state it once",
+        ),
+        (
+            {"local_vlans": {"cams": CAMS, "cams2": CAMS}},
+            "local_vlans: VLAN ID 40 is used by cams, cams2",
+        ),
+        (
+            {"local_vlans": {"cams": CAMS | {"pool": {"start": 50, "size": 20}}}},
+            "local_vlans.cams.pool: the pool ends at offset 69, past the last host",
+        ),
+        (
+            {"local_vlans": {"cams": CAMS | {"pool": {"start": 13, "size": 50}}}},
+            "local_vlans.cams.pool: the pool is the one a /26 takes; leave pool out",
+        ),
+        (
+            {
+                "local_vlans": {
+                    "cams": CAMS | {"dhcp": {"mode": "off"}, "fixed": FIXED_9}
+                }
+            },
+            "local_vlans.cams.fixed: DHCP is off; fixed IPs need the DHCP server",
+        ),
+    ],
+)
+def test_an_edge_vlan_stated_wrongly_is_refused(
+    extra: dict[str, Any], refused: str
+) -> None:
+    [problem] = spoke_refusals(extra)
+    assert refused in problem
+
+
+def test_an_edge_states_its_vlans_whole_with_any_prefix_and_pool() -> None:
+    pool = {"start": 10, "size": 20}
+    edge = spoke_edge(
+        {
+            "vlans": {"corp": {"address": "10.2.10.1/25", "pool": pool}},
+            "overrides": {"vlans": {"guest": {"address": "10.2.20.1/25"}}},
+            "local_vlans": {"cams": CAMS},
+        }
+    )
+    assert edge.vlans["corp"].pool == Pool(start=10, size=20)
+    assert edge.vlan_overrides["guest"].address == IPv4Interface("10.2.20.1/25")
+    assert edge.local_vlans["cams"].vlan_id == 40

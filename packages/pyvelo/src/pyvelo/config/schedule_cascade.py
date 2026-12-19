@@ -63,8 +63,8 @@ def covered(
             if marker.cascade and key.kind == site.target
         }
         for referrer, comparison in comparisons.items():
-            name = via_name(wanted.get(referrer), path, marker)
-            seen = via_name(seen_value(observed, referrer), path, marker)
+            name = via_name(wanted.get(referrer), marker)
+            seen = via_name(seen_value(observed, referrer), marker)
             if referrer.kind != site.referrer or name is None or name != seen:
                 continue
             entries = gone.get(name, set())
@@ -154,10 +154,10 @@ def add_rewrites(
             and _reshapes(steps, marker.path, comparisons.get(key))
         }
         for referrer, value in wanted.items():
-            name = via_name(value, path, marker)
+            name = via_name(value, marker)
             if referrer.kind != kind or name is None:
                 continue
-            via = (*path[:-1], marker.via)
+            via = (marker.via,)
             moved = comparisons.get(referrer)
             if name not in changed and via not in _applied(moved):
                 continue

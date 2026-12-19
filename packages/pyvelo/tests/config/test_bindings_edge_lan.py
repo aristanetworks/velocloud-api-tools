@@ -10,8 +10,8 @@ from pyvelo.config.bindings.edge_interfaces_get import EDGE_INTERFACES
 from pyvelo.config.bindings.edge_vlans_get import EDGE_VLANS
 from pyvelo.config.bindings.interfaces_get import INTERFACES
 from pyvelo.config.model.common import lan_ports
-from pyvelo.config.model.edge import EdgeVlan
 from pyvelo.config.model.edge_overrides import EdgeInterface
+from pyvelo.config.model.edge_vlans import EdgeVlan
 from pyvelo.config.model.profile import ModelSettings
 from pyvelo.config.read import read_edge
 from pyvelo.config.snapshot import EdgeWire, ProfileWire

@@ -7,7 +7,7 @@ from pyvelo.config.compare import Action, FieldChange, FieldOutcome, ResourceCom
 from pyvelo.config.life import Life
 from pyvelo.config.model import Profile, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.model.edge import EdgeVlan
+from pyvelo.config.model.edge_vlans import EdgeVlan
 from pyvelo.config.operations.change import AssignProfile, SetDeviceSecretsOff
 from pyvelo.config.operations.create import (
     CreateAddressGroup,

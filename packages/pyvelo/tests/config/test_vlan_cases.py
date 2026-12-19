@@ -13,7 +13,7 @@ from pyvelo.config.bindings.edge_vlans_get import EDGE_VLANS
 from pyvelo.config.bindings.puts import EDGE_VLANS_PUT
 from pyvelo.config.bindings.vlan_dhcp_get import NO_RELAY
 from pyvelo.config.bindings.vlans_get import networks, vlan_id_of
-from pyvelo.config.model.edge import EdgeVlan, FixedIp
+from pyvelo.config.model.edge_vlans import EdgeVlan, FixedIp
 from pyvelo.config.model.vlan import DhcpOff, DhcpRelay, DhcpServer, Shared, Vlan
 from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import ABSENT, Json, Value

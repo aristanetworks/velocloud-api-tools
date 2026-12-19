@@ -16,10 +16,10 @@ from pyvelo.config.ownership import KeysOf, Ref
 
 
 def test_keys_of_sites() -> None:
+    profile_vlans = KeysOf("profile", ("vlans",), cascade=True)
     assert keys_of_sites() == (
-        KeysOfSite(
-            "Edge", ("vlans",), KeysOf("profile", ("vlans",), cascade=True), "Profile"
-        ),
+        KeysOfSite("Edge", ("vlans",), profile_vlans, "Profile"),
+        KeysOfSite("Edge", ("overrides", "vlans"), profile_vlans, "Profile"),
     )
 
 
@@ -49,9 +49,13 @@ class _Lan(BaseModel):
     vlans: Annotated[dict[str, int], KeysOf("owner", ("vlans",))]
 
 
+class _NestedLan(BaseModel):
+    vlans: Annotated[dict[str, int], KeysOf("profile", ("vlans",))]
+
+
 class _Nested(BaseModel):
     profile: Annotated[str, Ref("Edge")]
-    lan: _Lan
+    lan: _NestedLan
 
 
 class _InMap(BaseModel):
@@ -91,12 +95,12 @@ def resources(monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, type[BaseMo
     keys_of_site.cache_clear()
 
 
-def test_a_keys_of_in_a_nested_model_resolves_its_via_beside_it(
+def test_a_keys_of_in_a_nested_model_resolves_its_via_at_the_resource(
     resources: dict[str, type[BaseModel]],
 ) -> None:
     resources["Edge"] = _Nested
     site = keys_of_site("Edge", ("lan", "vlans"))
-    assert (site.path, site.target) == (("lan", "vlans"), "Profile")
+    assert (site.path, site.target) == (("lan", "vlans"), "Edge")
 
 
 @pytest.mark.parametrize(

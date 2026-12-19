@@ -12,7 +12,7 @@ from ipaddress import IPv4Address, IPv4Network
 from typing import ClassVar, Final, NotRequired, TypedDict
 
 from pyvelo.config.bindings.base import Read, Unrepresentable
-from pyvelo.config.bindings.helpers import IPV4_BITS, built, expect, read_each
+from pyvelo.config.bindings.helpers import built, expect, read_each
 from pyvelo.config.flatten import render_value
 from pyvelo.config.model.dhcp_option import (
     DHCP_OPTION_ADAPTER,
@@ -25,6 +25,7 @@ from pyvelo.config.model.dhcp_option import (
     DhcpOption,
     DhcpTextOption,
 )
+from pyvelo.config.model.edge_vlans import default_pool
 from pyvelo.config.model.vlan import Dhcp, DhcpOff, DhcpRelay, DhcpServer
 from pyvelo.core.json import ABSENT, Json, copy_json, is_dict, is_list, whole
 from pyvelo.wire.dhcp_options import (
@@ -68,12 +69,11 @@ class DhcpPool:
 
 def dhcp_pool(prefix_length: int) -> DhcpPool:
     """The DHCP pool every VLAN of *prefix_length* takes."""
-    if not 0 < prefix_length < IPV4_BITS - 1:
+    pool = default_pool(prefix_length)
+    if pool is None:
         raise ValueError(f"a /{prefix_length} has no DHCP host range")
-    hosts = 2 ** (IPV4_BITS - prefix_length) - 2
-    base = 1 + min(12, hosts // 2)
     netmask = str(IPv4Network((0, prefix_length)).netmask)
-    return DhcpPool(netmask, base, hosts - base + 1, 10)
+    return DhcpPool(netmask, pool.start, pool.size, pool.reserved)
 
 
 def pool_problem(

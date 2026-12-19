@@ -11,15 +11,9 @@ from pyvelo.config.bindings.rules_get import Traffic
 from pyvelo.config.model import AddressGroup, Edge, Profile, ServiceGroup, Target
 from pyvelo.config.model.common import GLOBAL_SEGMENT, IpProtocol, PortRange, lan_ports
 from pyvelo.config.model.dhcp_option import DHCP_OPTION_ADAPTER, DhcpOption
-from pyvelo.config.model.edge import (
-    Bgp,
-    EdgeSegment,
-    EdgeVlan,
-    FilterRule,
-    FixedIp,
-    Neighbor,
-)
+from pyvelo.config.model.edge import Bgp, EdgeSegment, FilterRule, Neighbor
 from pyvelo.config.model.edge_overrides import EdgeInterface, RoutedOverride
+from pyvelo.config.model.edge_vlans import EdgeVlan, FixedIp
 from pyvelo.config.model.policy import (
     DEFAULT_RULES,
     DefaultRuleAction,

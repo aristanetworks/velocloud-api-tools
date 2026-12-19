@@ -155,11 +155,9 @@ def _via_kind(model: type[BaseModel], marker: KeysOf) -> Kind:
     raise TypeError(f"{model.__name__}.{marker.via} is not a Ref field")
 
 
-def via_name(resource: BaseModel | None, path: FieldPath, marker: KeysOf) -> str | None:
-    """The name the via field of the `KeysOf` at *path* of *resource* holds."""
-    holder: object = resource
-    for name in (*path[:-1], marker.via):
-        holder = _attribute(holder, name)
+def via_name(resource: BaseModel | None, marker: KeysOf) -> str | None:
+    """The name *resource*'s via field of *marker* holds."""
+    holder = _attribute(resource, marker.via)
     return holder if isinstance(holder, str) else None
 
 
@@ -185,20 +183,30 @@ def _keys_of(
         core, marks = marked(info.annotation, info.metadata)
         for marker in marks:
             if isinstance(marker, KeysOf):
-                target = _via_kind(model, marker)
+                target = _via_kind(RESOURCES[kind], marker)
                 yield KeysOfSite(kind, (*path, name), marker, target)
         if is_model(core):
             yield from _keys_of(kind, core, (*path, name))
-        elif _items_hold_keys_of(kind, core):
+        elif _items_hold_keys_of(core):
             raise TypeError(f"{model.__name__}.{name} holds a KeysOf in its items")
 
 
-def _items_hold_keys_of(kind: Kind, core: object) -> bool:
+def _items_hold_keys_of(core: object) -> bool:
     if get_origin(core) not in {dict, tuple}:
         return False
     item, marks = marked(item_type(core))
     return (
         any(isinstance(mark, KeysOf) for mark in marks)
-        or (is_model(item) and any(_keys_of(kind, item, ())))
-        or _items_hold_keys_of(kind, item)
+        or (is_model(item) and _holds_keys_of(item))
+        or _items_hold_keys_of(item)
     )
+
+
+def _holds_keys_of(model: type[BaseModel]) -> bool:
+    for info in model.model_fields.values():
+        core, marks = marked(info.annotation, info.metadata)
+        if any(isinstance(mark, KeysOf) for mark in marks):
+            return True
+        if (is_model(core) and _holds_keys_of(core)) or _items_hold_keys_of(core):
+            return True
+    return False
