@@ -12,7 +12,7 @@ from pyvelo.config.bindings.base import (
     Unrepresentable,
     by_key,
 )
-from pyvelo.config.bindings.edge_lan import EdgeLan, LanField
+from pyvelo.config.bindings.edge_lan import EdgeLan, EdgeReadingField
 from pyvelo.config.bindings.helpers import (
     as_list,
     built,
@@ -343,6 +343,6 @@ def _wan_links(lan: EdgeLan) -> Read[dict[str, WanLink] | None]:
     return _checked(links, ports, link_ports(rows, "AUTO_DISCOVERED"))
 
 
-WAN_LINKS: Final = LanField[dict[str, WanLink] | None](
+WAN_LINKS: Final = EdgeReadingField[dict[str, WanLink] | None](
     "wan_links", lambda lan: FieldRead(_wan_links(lan), {}), "WAN"
 )

@@ -101,8 +101,8 @@ class EdgeLan:
 
 
 @dataclass(frozen=True)
-class LanField[T]:
-    """An edge field that needs the original port or VLAN rows."""
+class EdgeReadingField[T]:
+    """An edge field read from the one reading of the edge its other fields share."""
 
     field: str
     select: Callable[[EdgeLan], FieldRead[Read[T]]]
@@ -113,13 +113,15 @@ class LanField[T]:
         return self.select(EdgeLan(wire, names))
 
 
-EDGE_VLANS: Final = LanField[dict[str, EdgeVlan]](
+EDGE_VLANS: Final = EdgeReadingField[dict[str, EdgeVlan]](
     "vlans", lambda lan: FieldRead(lan.addresses, {})
 )
-EDGE_INTERFACES: Final = LanField[dict[str, EdgeInterface]](
+EDGE_INTERFACES: Final = EdgeReadingField[dict[str, EdgeInterface]](
     "interfaces", lambda lan: keyed_field(lan.interfaces)
 )
-LOCAL_VLANS: Final = LanField[dict[str, LocalVlan]](
+LOCAL_VLANS: Final = EdgeReadingField[dict[str, LocalVlan]](
     "local_vlans", lambda lan: keyed_field(lan.networks.local)
 )
-EDGE_OVERRIDES: Final = LanField[EdgeOverrides | None]("overrides", EdgeLan.overrides)
+EDGE_OVERRIDES: Final = EdgeReadingField[EdgeOverrides | None](
+    "overrides", EdgeLan.overrides
+)

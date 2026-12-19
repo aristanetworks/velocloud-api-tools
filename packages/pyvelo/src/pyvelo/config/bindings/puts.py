@@ -4,7 +4,9 @@ Put: writes one field's user-model value back into a profile's or edge's wire JS
     paired with the binding that reads it; it returns a new wire and leaves the input.
 Segment put: as a put, for a keyed binding in a segment registry; it writes only the
     segments named.
-LAN put: edits one field of the shared edge device settings.
+LAN put: writes one field of an edge's LAN (its VLANs, ports and overrides) as a step
+    of one edit of its device settings, read from one reading of the wire as fetched;
+    the steps of one write share that edit.
 """
 
 from collections.abc import Callable, Mapping
@@ -46,14 +48,13 @@ from pyvelo.config.bindings.edge_lan import (
     EDGE_VLANS,
     LOCAL_VLANS,
     EdgeLan,
-    LanField,
+    EdgeReadingField,
 )
-from pyvelo.config.bindings.edge_lan_put import LanEdit
+from pyvelo.config.bindings.edge_lan_put import LanEdit, LanStep, put_lan
 from pyvelo.config.bindings.firewall_get import FIREWALL
 from pyvelo.config.bindings.firewall_put import put_firewall
 from pyvelo.config.bindings.interfaces_get import INTERFACES
 from pyvelo.config.bindings.interfaces_put import put_models
-from pyvelo.config.bindings.put_helpers import with_module
 from pyvelo.config.bindings.resources_get import (
     ADDRESS_GROUP_DOMAINS,
     ADDRESS_GROUP_PREFIXES,
@@ -91,21 +92,28 @@ class SegmentPut[W, T]:
     put: Callable[[W, Mapping[str, T], Desired], W]
 
 
-def _lan_put[T](
-    binding: LanField[T], apply: Callable[[LanEdit, T], None]
-) -> Put[EdgeWire, T]:
-    """Run an individual field edit with the same copy boundary as a whole write."""
+@dataclass(frozen=True)
+class LanPut[W: EdgeWire, T]:
+    """Writes one field of an edge's LAN as a step of one LAN edit."""
 
-    def put(wire: EdgeWire, value: T, ctx: Desired) -> EdgeWire:
-        def change(module: dict[str, Json]) -> None:
-            apply(LanEdit(EdgeLan(wire, ctx.names), module, ctx.released), value)
+    binding: EdgeReadingField[T]
+    apply: Callable[[LanEdit, T], None]
 
-        return with_module(wire, "deviceSettings", change)
+    def step(self, value: T) -> LanStep:
+        """The step that writes *value* into a LAN edit."""
+        return lambda edit: self.apply(edit, value)
 
-    return Put(binding, put)
+    def put(self, wire: W, value: T, ctx: Desired) -> W:
+        """*wire* with this field alone written."""
+        return put_lan(
+            wire, EdgeLan(wire, ctx.names), (self.step(value),), ctx.released
+        )
 
 
-def checked_puts[P: Put[Any, Any] | SegmentPut[Any, Any]](
+type ResourcePut[W] = Put[W, Any] | LanPut[Any, Any]
+
+
+def checked_puts[P: ResourcePut[Any] | SegmentPut[Any, Any]](
     puts: tuple[P, ...], registry: tuple[object, ...]
 ) -> tuple[P, ...]:
     """*puts*, or ValueError if a binding is unregistered, repeated or out of order."""
@@ -131,10 +139,10 @@ def checked_puts[P: Put[Any, Any] | SegmentPut[Any, Any]](
 
 VLANS_PUT: Final = Put(VLANS, put_vlans)
 INTERFACES_PUT: Final = Put(INTERFACES, put_models)
-EDGE_VLANS_PUT: Final = _lan_put(EDGE_VLANS, LanEdit.addresses)
-EDGE_INTERFACES_PUT: Final = _lan_put(EDGE_INTERFACES, LanEdit.interfaces)
-LOCAL_VLANS_PUT: Final = _lan_put(LOCAL_VLANS, LanEdit.local)
-EDGE_OVERRIDES_PUT: Final = _lan_put(EDGE_OVERRIDES, LanEdit.overrides)
+EDGE_VLANS_PUT: Final = LanPut(EDGE_VLANS, LanEdit.addresses)
+EDGE_INTERFACES_PUT: Final = LanPut(EDGE_INTERFACES, LanEdit.interfaces)
+LOCAL_VLANS_PUT: Final = LanPut(LOCAL_VLANS, LanEdit.local)
+EDGE_OVERRIDES_PUT: Final = LanPut(EDGE_OVERRIDES, LanEdit.overrides)
 WAN_LINKS_PUT: Final = Put(WAN_LINKS, put_wan_links)
 BGP_PUT: Final = SegmentPut(BGP, put_bgp)
 VPN_PUT: Final = SegmentPut(VPN, put_vpn)
@@ -160,7 +168,7 @@ PROFILE_SEGMENT_PUTS: Final[tuple[SegmentPut[ProfileWire, Any], ...]] = checked_
     ),
     PROFILE_SEGMENT,
 )
-EDGE_PUTS: Final[tuple[Put[EdgeWire, Any], ...]] = checked_puts(
+EDGE_PUTS: Final[tuple[ResourcePut[EdgeWire], ...]] = checked_puts(
     (
         EDGE_VLANS_PUT,
         EDGE_INTERFACES_PUT,
@@ -189,7 +197,7 @@ SERVICE_GROUP_PUTS: Final[tuple[Put[dict[str, Json], Any], ...]] = checked_puts(
     ),
     SERVICE_GROUP,
 )
-ALL_PUTS: Final[tuple[Put[Any, Any] | SegmentPut[Any, Any], ...]] = (
+ALL_PUTS: Final[tuple[ResourcePut[Any] | SegmentPut[Any, Any], ...]] = (
     *PROFILE_PUTS,
     *PROFILE_SEGMENT_PUTS,
     *EDGE_PUTS,

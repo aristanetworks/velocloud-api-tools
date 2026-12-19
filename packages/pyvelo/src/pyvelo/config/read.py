@@ -1,7 +1,7 @@
 """Read a snapshot into user-model resources, holding what the model cannot state."""
 
 import functools
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Final
 
@@ -9,6 +9,7 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from pyvelo.config import bindings
 from pyvelo.config.bindings.base import (
+    FieldRead,
     FieldReader,
     Names,
     PerKey,
@@ -16,7 +17,7 @@ from pyvelo.config.bindings.base import (
     Unrepresentable,
     by_key,
 )
-from pyvelo.config.bindings.edge_lan import EdgeLan, LanField
+from pyvelo.config.bindings.edge_lan import EdgeLan, EdgeReadingField
 from pyvelo.config.bindings.helpers import refusal
 from pyvelo.config.bindings.vpn_get import hub_objects, shown_roles
 from pyvelo.config.flatten import (
@@ -147,21 +148,24 @@ def _by_segment(by_field: Mapping[str, PerKey[object]]) -> _Segments:
 
 def _by_field[W](
     registry: Iterable[FieldReader[W, object]],
-    wire: W,
-    names: Names,
-    lan: EdgeLan | None = None,
+    read: Callable[[FieldReader[W, object]], FieldRead[Read[object]]],
 ) -> _Fields:
     found: dict[str, Read[object]] = {}
     held: dict[FieldPath, str] = {}
     for binding in registry:
-        read = (
-            binding.select(lan)
-            if lan and isinstance(binding, LanField)
-            else binding.read(wire, names)
-        )
-        found[binding.field] = read.value
-        held |= {(binding.field, *path): r for path, r in read.held.items()}
+        result = read(binding)
+        found[binding.field] = result.value
+        held |= {(binding.field, *path): r for path, r in result.held.items()}
     return _Reads(found, held)
+
+
+def _edge_field(
+    lan: EdgeLan, binding: FieldReader[EdgeWire, object]
+) -> FieldRead[Read[object]]:
+    """*binding*'s field, from the edge's one reading when it reads from there."""
+    if isinstance(binding, EdgeReadingField):
+        return binding.select(lan)
+    return binding.read(lan.wire, lan.names)
 
 
 def read_profile(
@@ -172,7 +176,7 @@ def read_profile(
     value, held = _assemble(
         Profile,
         {"kind": "Profile", "name": name},
-        _by_field(bindings.PROFILE, wire, names),
+        _by_field(bindings.PROFILE, lambda binding: binding.read(wire, names)),
         Segment,
         _by_segment({b.field: b.get(wire, names) for b in bindings.PROFILE_SEGMENT}),
     )
@@ -194,7 +198,7 @@ def read_edge_view(lan: EdgeLan) -> Observation:
     value, held = _assemble(
         Edge,
         {"kind": "Edge", "name": vco_name(wire.record)},
-        _by_field(bindings.EDGE, wire, names, lan),
+        _by_field(bindings.EDGE, functools.partial(_edge_field, lan)),
         EdgeSegment,
         _by_segment({b.field: b.get(wire, names) for b in bindings.EDGE_SEGMENT}),
     )

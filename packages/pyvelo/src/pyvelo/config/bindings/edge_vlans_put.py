@@ -64,7 +64,8 @@ class VlanRows:
         self.profile = profile
         self.lan = lan_block(module)
         self.rows = rows_at(self.lan, "networks")
-        self.by_id = {vlan_id_of(row): row for row in self.rows}
+        self.by_id: dict[int | None, _Row] = {}
+        self._store()
         self.by_name = {v.name: v for v in profile.by_id.values()}
 
     def addresses(self, value: Mapping[str, EdgeVlan]) -> None:
@@ -94,7 +95,12 @@ class VlanRows:
                     continue
                 self._inherit(row, taken)
             _address(row, taken, value.get(taken.name))
+        self._store()
+
+    def _store(self) -> None:
+        """Write the rows back to the LAN block and index them by their current IDs."""
         self.lan["networks"] = list[Json](self.rows)
+        self.by_id = {vlan_id_of(row): row for row in self.rows}
 
     @staticmethod
     def _inherit(row: _Row, taken: ProfileVlan) -> None:
@@ -139,7 +145,7 @@ class VlanRows:
             self._replace(
                 row, local_base(name, want.vlan_id, row or {}), want.vlan_id, want
             )
-        self.lan["networks"] = list[Json](self.rows)
+        self._store()
 
     def _replace(
         self, row: _Row | None, base: _Row, vlan_id: int, want: VlanOverride
@@ -154,7 +160,7 @@ class VlanRows:
         )
         if row is None:
             self.rows.append(updated)
-            self.lan["networks"] = list[Json](self.rows)
+            self._store()
         else:
             row.clear()
             row.update(updated)
