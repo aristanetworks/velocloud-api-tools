@@ -268,7 +268,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     managed = stated | {*state.ids, *renames.moved}
     try:
         check_comments(planned.resources)
-        stranding = await stranding_problems(client, desired, snapshot)
+        stranding = await stranding_problems(client, desired, snapshot, planned)
         _refuse_before_any_call(desired, snapshot, stranding)
         scheduled = _unblocked(
             schedule(planned, desired, seen, foreign_references(snapshot, managed)),

@@ -1,13 +1,16 @@
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, Final
+from typing import Final
 
 from execute_helpers import run, u1_applied
-from fake_vco import EDGE_LIST, PROVISION, FakeVco, held, rpc, snapshot_of
+from fake_vco import EDGE_LIST, PROVISION, FakeVco, held, rpc
 from fill_helpers import row_named
-from pyvelo.config.bindings.helpers import as_list
-from pyvelo.config.wan_overlay_guard import stranding_problems
-from pyvelo.core.json import Json
+from pyvelo.client.enums.edge import EdgeState
+from pyvelo.config.bindings.helpers import as_list, rows_at
+from pyvelo.config.bindings.wan_links_get import LinkDiscovery
+from pyvelo.config.plan_run import Planned, plan_unwritten
+from pyvelo.config.snapshot import vco_id
+from pyvelo.core.json import Json, is_dict
 from schedule_edits import add_spoke_b
 from schedule_helpers import copy_hub_and_spokes, edit, load
 
@@ -44,16 +47,20 @@ def edge_id(fake: FakeVco, name: str) -> int:
     return found
 
 
-def set_state(fake: FakeVco, name: str, state: str, recent: Sequence[str] = ()) -> None:
-    activation = "PENDING" if state == "NEVER_ACTIVATED" else "ACTIVATED"
+def set_state(
+    fake: FakeVco, name: str, state: EdgeState, recent: Sequence[str] = ()
+) -> None:
+    activation = "PENDING" if state is EdgeState.NEVER_ACTIVATED else "ACTIVATED"
     fake.store.edges[edge_id(fake, name)].update(
-        edgeState=state,
+        edgeState=state.value,
         activationState=activation,
         recentLinks=[{"interface": port, "state": "STABLE"} for port in recent],
     )
 
 
-def other_edge(fake: FakeVco, name: str, state: str, recent: Sequence[str] = ()) -> int:
+def other_edge(
+    fake: FakeVco, name: str, state: EdgeState, recent: Sequence[str] = ()
+) -> int:
     params = {
         "configurationId": profile_id(fake),
         "name": name,
@@ -65,26 +72,34 @@ def other_edge(fake: FakeVco, name: str, state: str, recent: Sequence[str] = ())
     return found
 
 
-def own_module(fake: FakeVco, edge: int, which: str) -> dict[str, Any]:
+def own_module(fake: FakeVco, edge: int, which: str) -> dict[str, Json]:
     return held(fake, fake.store.stacks[edge].edge, which)
 
 
-def with_links(fake: FakeVco, edge: int, *links: tuple[str, str]) -> None:
-    rows = [
+def object_at(value: Json) -> dict[str, Json]:
+    assert is_dict(value)
+    return value
+
+
+def with_links(fake: FakeVco, edge: int, *links: tuple[LinkDiscovery, str]) -> None:
+    rows: list[Json] = [
         {"name": f"link-{port}", "discovery": discovery, "interfaces": [port]}
         for discovery, port in links
     ]
     module = own_module(fake, edge, "WAN")
-    fake.store.other_writer(module["id"], lambda row: row["data"].update(links=rows))
+    fake.store.other_writer(
+        vco_id(module), lambda row: object_at(row["data"]).update(links=rows)
+    )
 
 
 def overriding(fake: FakeVco, edge: int, port: str) -> None:
     module = own_module(fake, edge, "deviceSettings")
 
-    def take_over(row: dict[str, Any]) -> None:
-        row_named(row["data"]["routedInterfaces"], port)["override"] = True
+    def take_over(row: dict[str, Json]) -> None:
+        taken = row_named(rows_at(row, "data", "routedInterfaces"), port)
+        taken["override"] = True
 
-    fake.store.other_writer(module["id"], take_over)
+    fake.store.other_writer(vco_id(module), take_over)
 
 
 def stack_reads(fake: FakeVco, edge: int) -> int:
@@ -126,7 +141,7 @@ def guard_reads(fake: FakeVco) -> list[dict[str, Json]]:
 
 async def test_to_user_defined_passes_a_never_activated_edge(tmp_path: Path) -> None:
     fake, files, state = await to_user_defined_run(tmp_path)
-    edge = other_edge(fake, "other-1", "NEVER_ACTIVATED")
+    edge = other_edge(fake, "other-1", EdgeState.NEVER_ACTIVATED)
     with_links(fake, edge, ("AUTO_DISCOVERED", "GE3"))
     assert (await run(fake, load(files), state)).ok
 
@@ -135,7 +150,7 @@ async def test_to_user_defined_passes_an_edge_overriding_the_port(
     tmp_path: Path,
 ) -> None:
     fake, files, state = await to_user_defined_run(tmp_path)
-    overriding(fake, other_edge(fake, "other-1", "CONNECTED", ["GE3"]), "GE3")
+    overriding(fake, other_edge(fake, "other-1", EdgeState.CONNECTED, ["GE3"]), "GE3")
     assert (await run(fake, load(files), state)).ok
 
 
@@ -143,7 +158,7 @@ async def test_to_user_defined_passes_an_edge_with_a_user_defined_link_on_the_po
     tmp_path: Path,
 ) -> None:
     fake, files, state = await to_user_defined_run(tmp_path)
-    edge = other_edge(fake, "other-1", "CONNECTED", ["GE3"])
+    edge = other_edge(fake, "other-1", EdgeState.CONNECTED, ["GE3"])
     with_links(fake, edge, ("USER_DEFINED", "GE3"))
     assert (await run(fake, load(files), state)).ok
 
@@ -152,7 +167,7 @@ async def test_to_user_defined_passes_a_connected_edge_using_other_ports(
     tmp_path: Path,
 ) -> None:
     fake, files, state = await to_user_defined_run(tmp_path)
-    edge = other_edge(fake, "other-1", "CONNECTED", ["GE4"])
+    edge = other_edge(fake, "other-1", EdgeState.CONNECTED, ["GE4"])
     assert (await run(fake, load(files), state)).ok
     assert len(guard_reads(fake)) == 1
     assert stack_reads(fake, edge) == 0
@@ -162,7 +177,7 @@ async def test_to_user_defined_passes_an_offline_edge_with_no_discovered_link_on
     tmp_path: Path,
 ) -> None:
     fake, files, state = await to_user_defined_run(tmp_path)
-    edge = other_edge(fake, "other-1", "OFFLINE")
+    edge = other_edge(fake, "other-1", EdgeState.OFFLINE)
     with_links(fake, edge, ("AUTO_DISCOVERED", "GE4"))
     assert (await run(fake, load(files), state)).ok
 
@@ -171,12 +186,12 @@ async def test_to_user_defined_passes_edges_each_safe_another_way(
     tmp_path: Path,
 ) -> None:
     fake, files, state = await to_user_defined_run(tmp_path)
-    _ = other_edge(fake, "other-1", "NEVER_ACTIVATED")
-    overriding(fake, other_edge(fake, "other-2", "CONNECTED", ["GE3"]), "GE3")
-    linked = other_edge(fake, "other-3", "DEGRADED", ["GE3"])
+    _ = other_edge(fake, "other-1", EdgeState.NEVER_ACTIVATED)
+    overriding(fake, other_edge(fake, "other-2", EdgeState.CONNECTED, ["GE3"]), "GE3")
+    linked = other_edge(fake, "other-3", EdgeState.DEGRADED, ["GE3"])
     with_links(fake, linked, ("USER_DEFINED", "GE3"))
-    _ = other_edge(fake, "other-4", "CONNECTED", ["GE4"])
-    offline = other_edge(fake, "other-5", "OFFLINE")
+    _ = other_edge(fake, "other-4", EdgeState.CONNECTED, ["GE4"])
+    offline = other_edge(fake, "other-5", EdgeState.OFFLINE)
     with_links(fake, offline, ("AUTO_DISCOVERED", "GE5"))
     assert (await run(fake, load(files), state)).ok
 
@@ -185,10 +200,10 @@ async def test_to_user_defined_is_refused_while_edges_would_lose_a_link_in_use(
     tmp_path: Path,
 ) -> None:
     fake, files, state = await to_user_defined_run(tmp_path)
-    _ = other_edge(fake, "other-1", "NEVER_ACTIVATED")
+    _ = other_edge(fake, "other-1", EdgeState.NEVER_ACTIVATED)
     for name in ("other-2", "other-3", "other-4"):
-        _ = other_edge(fake, name, "CONNECTED", ["GE3"])
-    offline = other_edge(fake, "other-5", "OFFLINE")
+        _ = other_edge(fake, name, EdgeState.CONNECTED, ["GE3"])
+    offline = other_edge(fake, "other-5", EdgeState.OFFLINE)
     with_links(fake, offline, ("AUTO_DISCOVERED", "GE3"))
     message = await refused(fake, files, state)
     assert (
@@ -207,7 +222,7 @@ async def test_to_user_defined_names_an_offline_edge_with_a_discovered_link(
     tmp_path: Path,
 ) -> None:
     fake, files, state = await to_user_defined_run(tmp_path)
-    offline = other_edge(fake, "other-1", "OFFLINE")
+    offline = other_edge(fake, "other-1", EdgeState.OFFLINE)
     with_links(fake, offline, ("AUTO_DISCOVERED", "GE3"))
     message = await refused(fake, files, state)
     assert "1 edge on the profile: edge other-1 is offline and has an" in message
@@ -218,13 +233,11 @@ async def test_to_user_defined_ignores_an_edge_of_another_family(
     tmp_path: Path,
 ) -> None:
     fake, files, state = await to_user_defined_run(tmp_path)
-    edge = other_edge(fake, "other-1", "CONNECTED", ["GE3"])
+    edge = other_edge(fake, "other-1", EdgeState.CONNECTED, ["GE3"])
     fake.store.edges[edge]["modelNumber"] = "edge840"
-    docs = load(files)
-    snapshot = await snapshot_of(fake, docs)
-    assert await stranding_problems(fake.client(), docs, snapshot) == []
+    planned = await plan_unwritten(load(files), fake.client(), state)
+    assert isinstance(planned, Planned)
     assert len(guard_reads(fake)) == 1
-    del state
 
 
 async def test_to_user_defined_passes_a_managed_edge_overriding_the_port_this_run(
@@ -240,7 +253,7 @@ async def test_to_user_defined_passes_a_managed_edge_overriding_the_port_this_ru
             "overrides:\n  interfaces:\n"
             "    GE3: {mode: routed, role: wan, addressing: dhcp}\n"
         )
-    set_state(fake, "ut1-spoke-1", "CONNECTED", ["GE3"])
+    set_state(fake, "ut1-spoke-1", EdgeState.CONNECTED, ["GE3"])
     assert (await run(fake, load(files), state)).ok
 
 
@@ -248,7 +261,7 @@ async def test_to_user_defined_passes_a_managed_edge_given_a_link_this_run(
     tmp_path: Path,
 ) -> None:
     fake, files, state = await to_user_defined_run(tmp_path)
-    set_state(fake, "ut1-spoke-1", "CONNECTED", ["GE3"])
+    set_state(fake, "ut1-spoke-1", EdgeState.CONNECTED, ["GE3"])
     assert (await run(fake, load(files), state)).ok
 
 
@@ -258,7 +271,7 @@ async def test_a_run_without_an_overlay_change_reads_no_edge_links(
     fake, state = await u1_applied(tmp_path)
     files = copy_hub_and_spokes(tmp_path)
     give_links(files)
-    edge = other_edge(fake, "other-1", "CONNECTED", ["GE3"])
+    edge = other_edge(fake, "other-1", EdgeState.CONNECTED, ["GE3"])
     assert (await run(fake, load(files), state)).ok
     assert guard_reads(fake) == []
     assert stack_reads(fake, edge) == 0
@@ -269,10 +282,10 @@ async def test_to_auto_detected_passes_edges_each_safe_another_way(
 ) -> None:
     fake, files, state = await user_defined_applied(tmp_path)
     to_auto_detected(files)
-    _ = other_edge(fake, "other-1", "NEVER_ACTIVATED")
-    overriding(fake, other_edge(fake, "other-2", "CONNECTED", ["GE3"]), "GE3")
-    _ = other_edge(fake, "other-3", "CONNECTED", ["GE4"])
-    offline = other_edge(fake, "other-4", "OFFLINE")
+    _ = other_edge(fake, "other-1", EdgeState.NEVER_ACTIVATED)
+    overriding(fake, other_edge(fake, "other-2", EdgeState.CONNECTED, ["GE3"]), "GE3")
+    _ = other_edge(fake, "other-3", EdgeState.CONNECTED, ["GE4"])
+    offline = other_edge(fake, "other-4", EdgeState.OFFLINE)
     with_links(fake, offline, ("USER_DEFINED", "GE4"), ("AUTO_DISCOVERED", "GE3"))
     assert (await run(fake, load(files), state)).ok
     assert len(guard_reads(fake)) == 2
@@ -281,7 +294,7 @@ async def test_to_auto_detected_passes_edges_each_safe_another_way(
 async def test_to_auto_detected_passes_a_never_activated_edge(tmp_path: Path) -> None:
     fake, files, state = await user_defined_applied(tmp_path)
     to_auto_detected(files)
-    edge = other_edge(fake, "other-1", "NEVER_ACTIVATED")
+    edge = other_edge(fake, "other-1", EdgeState.NEVER_ACTIVATED)
     with_links(fake, edge, ("USER_DEFINED", "GE3"))
     assert (await run(fake, load(files), state)).ok
 
@@ -291,7 +304,7 @@ async def test_to_auto_detected_passes_an_edge_overriding_the_port(
 ) -> None:
     fake, files, state = await user_defined_applied(tmp_path)
     to_auto_detected(files)
-    edge = other_edge(fake, "other-1", "OFFLINE")
+    edge = other_edge(fake, "other-1", EdgeState.OFFLINE)
     with_links(fake, edge, ("USER_DEFINED", "GE3"))
     overriding(fake, edge, "GE3")
     assert (await run(fake, load(files), state)).ok
@@ -302,7 +315,7 @@ async def test_to_auto_detected_passes_a_connected_edge_using_other_ports(
 ) -> None:
     fake, files, state = await user_defined_applied(tmp_path)
     to_auto_detected(files)
-    _ = other_edge(fake, "other-1", "CONNECTED", ["GE4"])
+    _ = other_edge(fake, "other-1", EdgeState.CONNECTED, ["GE4"])
     assert (await run(fake, load(files), state)).ok
 
 
@@ -311,7 +324,7 @@ async def test_to_auto_detected_passes_an_offline_edge_with_no_user_link_on_it(
 ) -> None:
     fake, files, state = await user_defined_applied(tmp_path)
     to_auto_detected(files)
-    edge = other_edge(fake, "other-1", "OFFLINE")
+    edge = other_edge(fake, "other-1", EdgeState.OFFLINE)
     with_links(fake, edge, ("USER_DEFINED", "GE4"))
     assert (await run(fake, load(files), state)).ok
 
@@ -321,7 +334,7 @@ async def test_to_auto_detected_is_refused_for_a_connected_edge_using_the_port(
 ) -> None:
     fake, files, state = await user_defined_applied(tmp_path)
     to_auto_detected(files)
-    edge = other_edge(fake, "other-1", "CONNECTED", ["GE3"])
+    edge = other_edge(fake, "other-1", EdgeState.CONNECTED, ["GE3"])
     with_links(fake, edge, ("USER_DEFINED", "GE3"))
     message = await refused(fake, files, state)
     assert (
@@ -336,7 +349,7 @@ async def test_to_auto_detected_is_refused_for_an_offline_edge_with_a_user_link(
 ) -> None:
     fake, files, state = await user_defined_applied(tmp_path)
     to_auto_detected(files)
-    edge = other_edge(fake, "other-1", "OFFLINE")
+    edge = other_edge(fake, "other-1", EdgeState.OFFLINE)
     with_links(fake, edge, ("USER_DEFINED", "GE3"))
     message = await refused(fake, files, state)
     assert "edge other-1 is offline and has a user-defined WAN link on GE3;" in message
@@ -353,9 +366,28 @@ async def test_to_auto_detected_counts_an_edge_moving_on_and_not_one_moving_off(
     edit(files, SPOKES[1], "profile: ut1-spoke\n", "profile: ut1-spoke-b\n")
     to_auto_detected(files)
     for spoke in ("ut1-spoke-1", "ut1-spoke-2"):
-        set_state(fake, spoke, "CONNECTED", ["GE3"])
+        set_state(fake, spoke, EdgeState.CONNECTED, ["GE3"])
     message = await refused(fake, files, state)
     assert (
         "1 edge on the profile: edge ut1-spoke-1 is connected and uses a WAN link"
         " on GE3;"
     ) in message
+
+
+async def test_to_user_defined_reads_the_edges_moving_on_in_one_list(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    files = copy_hub_and_spokes(tmp_path)
+    add_spoke_b(files)
+    for spoke in SPOKES:
+        edit(files, spoke, "profile: ut1-spoke\n", "profile: ut1-spoke-b\n")
+    assert (await run(fake, load(files), state)).ok
+    for spoke in SPOKES:
+        edit(files, spoke, "profile: ut1-spoke-b\n", "profile: ut1-spoke\n")
+    give_links(files)
+    to_user_defined(files)
+    for spoke in ("ut1-spoke-1", "ut1-spoke-2"):
+        set_state(fake, spoke, EdgeState.CONNECTED, ["GE4"])
+    assert (await run(fake, load(files), state)).ok
+    assert len(guard_reads(fake)) == 2

@@ -12,31 +12,31 @@ from typing import Final, NamedTuple
 from pyvelo.client.enums.edge import EdgeState, GetEnterpriseEdgeListWith
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import Configuration, EnterpriseConfiguration
-from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
 from pyvelo.client.schemas.enterprise import (
     GetEnterpriseEdgeList,
     GetEnterpriseEdgeListItem,
 )
 from pyvelo.config.bindings.base import Names, Unrepresentable
 from pyvelo.config.bindings.edge_overrides_get import override_ports
-from pyvelo.config.bindings.helpers import rows_at
-from pyvelo.config.bindings.interfaces_get import INTERFACES
-from pyvelo.config.bindings.wan_links_get import LinkDiscovery, link_ports
+from pyvelo.config.bindings.wan_links_get import (
+    LinkDiscovery,
+    link_ports,
+    wan_link_rows,
+)
+from pyvelo.config.compare import Action, FieldOutcome, ResourceComparison
 from pyvelo.config.flatten import render_path
 from pyvelo.config.load import Documents
 from pyvelo.config.model import ResourceKey
+from pyvelo.config.model.common import Family
 from pyvelo.config.model.edge import Edge
 from pyvelo.config.model.profile import Routed
-from pyvelo.config.observe import ObserveError, checked_read
+from pyvelo.config.model.wan_link import linked_ports
+from pyvelo.config.observe import ObserveError, checked_read, read_edge
+from pyvelo.config.plan import Plan
 from pyvelo.config.problems import Problem
-from pyvelo.config.snapshot import (
-    EdgeWire,
-    Snapshot,
-    edge_from_stack,
-    vco_id,
-    vco_name,
-)
+from pyvelo.config.snapshot import EdgeWire, Snapshot, vco_id, vco_name
 from pyvelo.core.filters import F, Filter
+from pyvelo.core.json import Json, is_dict
 from pyvelo.wire.families import family_of
 from pyvelo.wire.routed_rows import WanOverlay
 
@@ -58,10 +58,10 @@ _LINK_WORDS: Final[Mapping[LinkDiscovery, str]] = {
 }
 _CONNECTED: Final = frozenset({EdgeState.CONNECTED, EdgeState.DEGRADED})
 _SHOWN: Final = 3
-_WITH: Final = [
+_WITH: Final = (
     GetEnterpriseEdgeListWith.CONFIGURATION,
     GetEnterpriseEdgeListWith.RECENT_LINKS,
-]
+)
 
 
 class _Change(NamedTuple):
@@ -71,7 +71,7 @@ class _Change(NamedTuple):
     vco_name: str
     """The profile's name in the VCO, before a rename the run makes."""
     profile_id: int
-    family: str
+    family: Family
     port: str
     overlay: WanOverlay
 
@@ -80,45 +80,55 @@ class _Reached(NamedTuple):
     """A reached edge: what the edge list shows of it, and its file when managed."""
 
     name: str
-    edge_id: int | None
-    model_number: str
+    family: Family
     state: EdgeState | None
     recent_ports: frozenset[str]
     file: Edge | None
-
-    @property
-    def family(self) -> str:
-        """The edge's device family."""
-        return (
-            self.file.model if self.file is not None else family_of(self.model_number)
-        )
+    record: Mapping[str, Json] | None
+    """The record to read the edge's configuration by; None when it is not made."""
 
 
-def _changes(documents: Documents, snapshot: Snapshot) -> Iterator[_Change]:
-    names = Names.of(snapshot)
-    for name, profile in documents.profiles.items():
-        wire = snapshot.profiles.get(name)
-        stored = INTERFACES.get(wire, names) if wire is not None else None
-        if wire is None or stored is None or isinstance(stored, Unrepresentable):
-            continue
-        for family, settings in profile.models.items():
-            before = stored[family].interfaces if family in stored else {}
-            for port, mode in settings.interfaces.items():
-                old = before.get(port)
-                if (
-                    isinstance(mode, Routed)
-                    and isinstance(old, Routed)
-                    and mode.role == old.role == "wan"
-                    and mode.overlay != old.overlay
-                ):
-                    yield _Change(
-                        name,
-                        vco_name(wire.record),
-                        vco_id(wire.record),
-                        family,
-                        port,
-                        mode.overlay,
-                    )
+def _overlay_changes(
+    comparison: ResourceComparison, documents: Documents, snapshot: Snapshot
+) -> Iterator[_Change]:
+    name = comparison.key.name
+    profile, wire = documents.profiles.get(name), snapshot.profiles.get(name)
+    if profile is None or wire is None or comparison.action is not Action.UPDATE:
+        return
+    for change in comparison.changes:
+        match change.path:
+            case ("models", family, "interfaces", port):
+                pass
+            case _:
+                continue
+        settings = profile.models.get(family)
+        mode = settings.interfaces.get(port) if settings is not None else None
+        old = change.observed
+        if (
+            change.outcome is FieldOutcome.APPLY
+            and isinstance(mode, Routed)
+            and mode.role == "wan"
+            and is_dict(old)
+            and old.get("role") == "wan"
+            and old.get("overlay") == _DIRECTIONS[mode.overlay].before
+        ):
+            yield _Change(
+                name,
+                vco_name(wire.record),
+                vco_id(wire.record),
+                family,
+                port,
+                mode.overlay,
+            )
+
+
+def _changes(plan: Plan, documents: Documents, snapshot: Snapshot) -> list[_Change]:
+    return [
+        change
+        for comparison in plan.resources
+        if comparison.key.kind == "Profile"
+        for change in _overlay_changes(comparison, documents, snapshot)
+    ]
 
 
 def _profile_id(row: GetEnterpriseEdgeListItem) -> int | None:
@@ -129,17 +139,22 @@ def _profile_id(row: GetEnterpriseEdgeListItem) -> int | None:
 
 
 def _reached(row: GetEnterpriseEdgeListItem, name: str, file: Edge | None) -> _Reached:
-    links = row.recent_links if isinstance(row.recent_links, list) else []
+    edge_id, model = row.id_, str(row.model_number)
+    links = row.recent_links
     return _Reached(
         name=name,
-        edge_id=row.id_ if isinstance(row.id_, int) else None,
-        model_number=str(row.model_number),
+        family=file.model if file is not None else family_of(model),
         # The client keeps enum fields as their plain string values.
         state=EdgeState(row.edge_state) if isinstance(row.edge_state, str) else None,
         recent_ports=frozenset(
-            link.interface for link in links if isinstance(link.interface, str)
+            link.interface
+            for link in (links if isinstance(links, list) else [])
+            if isinstance(link.interface, str)
         ),
         file=file,
+        record={"id": edge_id, "name": name, "modelNumber": model}
+        if isinstance(edge_id, int)
+        else None,
     )
 
 
@@ -154,7 +169,9 @@ class _Reads:
 
     async def listed(self, what: str, where: Filter) -> list[GetEnterpriseEdgeListItem]:
         """The edge list's rows *where* holds, with configuration and recent links."""
-        request = GetEnterpriseEdgeList(enterprise_id=self.enterprise_id, with_=_WITH)
+        request = GetEnterpriseEdgeList(
+            enterprise_id=self.enterprise_id, with_=list(_WITH)
+        )
         return await checked_read(
             what, self.client.get_enterprise_edge_list(request, filters=where)
         )
@@ -162,29 +179,16 @@ class _Reads:
     async def wire_of(self, edge: _Reached) -> EdgeWire | None:
         """The edge's VCO configuration, from the snapshot or read; None if unmade."""
         found = self.snapshot.edges.get(edge.name) or self.wires.get(edge.name)
-        if found is not None or edge.edge_id is None:
+        if found is not None or edge.record is None:
             return found
-        record = {
-            "id": edge.edge_id,
-            "name": edge.name,
-            "modelNumber": edge.model_number,
-        }
-        request = GetEdgeConfigurationStack(
-            edge_id=edge.edge_id, enterprise_id=self.enterprise_id
+        wire = await read_edge(
+            self.client, edge.record, self.enterprise_id, self.snapshot.profiles
         )
-        stack = await checked_read(
-            f"edge {edge.name!r}",
-            self.client.get_edge_configuration_stack_rows(request),
-        )
-        try:
-            wire = edge_from_stack(record, stack, self.snapshot.profiles)
-        except (ValueError, TypeError) as error:
-            raise ObserveError(f"cannot read edge {edge.name!r}: {error}") from error
         self.wires[edge.name] = wire
         return wire
 
     async def reached(
-        self, documents: Documents, change: _Change, families: frozenset[str]
+        self, documents: Documents, change: _Change, families: frozenset[Family]
     ) -> list[_Reached]:
         """The profile's reached edges of *families*: its own, then those moving on."""
         profile = change.profile
@@ -203,41 +207,72 @@ class _Reads:
             ):
                 reached.append(_reached(row, name or str(row.name), file))
         on_profile = {edge.name for edge in reached}
-        for name, file in documents.edges.items():
-            moving_on = file.profile == profile and name not in on_profile
-            if moving_on and file.model in families:
-                reached.append(await self._moving_on(name, file))
+        moving_on = {
+            name: file
+            for name, file in documents.edges.items()
+            if file.profile == profile
+            and name not in on_profile
+            and file.model in families
+        }
+        reached += await self._moving_on(moving_on)
         return [edge for edge in reached if edge.family in families]
 
-    async def _moving_on(self, name: str, file: Edge) -> _Reached:
-        wire = self.snapshot.edges.get(name)
-        if wire is None:
-            unmade = EdgeState.NEVER_ACTIVATED
-            return _Reached(name, None, "", unmade, frozenset(), file)
-        edge_id = vco_id(wire.record)
-        rows = await self.listed(f"edge {name!r}", F.edge_id == edge_id)
-        found = [_reached(row, name, file) for row in rows if row.id_ == edge_id]
-        model = str(wire.record.get("modelNumber"))
-        return (
-            found[0]
-            if found
-            else _Reached(name, edge_id, model, None, frozenset(), file)
+    async def _moving_on(self, files: Mapping[str, Edge]) -> list[_Reached]:
+        made = {
+            name: wire
+            for name in files
+            if (wire := self.snapshot.edges.get(name)) is not None
+        }
+        by_id = {vco_id(wire.record): name for name, wire in made.items()}
+        named = [vco_name(wire.record) for wire in made.values()]
+        rows = (
+            await self.listed(
+                "the edges moving onto the profile", F.edge_name.in_([*named])
+            )
+            if named
+            else []
         )
+        found = {
+            name: _reached(row, name, files[name])
+            for row in rows
+            if isinstance(row.id_, int) and (name := by_id.get(row.id_)) is not None
+        }
+        return [
+            found.get(name) or _unlisted(name, file, made.get(name))
+            for name, file in files.items()
+        ]
 
 
-def _stated_link_ports(file: Edge) -> frozenset[str]:
-    links = file.wan_links or {}
-    return frozenset(port for link in links.values() for port in link.interfaces)
+def _unlisted(name: str, file: Edge, wire: EdgeWire | None) -> _Reached:
+    """An edge moving on that the edge list does not show; never activated if unmade."""
+    if wire is None:
+        unmade = EdgeState.NEVER_ACTIVATED
+        return _Reached(name, file.model, unmade, frozenset(), file, None)
+    return _Reached(name, file.model, None, frozenset(), file, wire.record)
+
+
+def _overrides_in_vco(edge: _Reached, wire: EdgeWire, names: Names, port: str) -> bool:
+    """Whether an unmanaged edge overrides *port* in the VCO."""
+    overridden = override_ports(wire, names)
+    if isinstance(overridden, Unrepresentable) or edge.file is not None:
+        return False
+    return port in overridden
+
+
+def _stated_links(edge: _Reached) -> frozenset[str] | None:
+    """The ports of the user-defined links the edge's file states; None if unstated."""
+    links = edge.file.wan_links if edge.file is not None else None
+    return linked_ports(links) if links is not None else None
 
 
 def _safe_unread(edge: _Reached, change: _Change) -> bool:
     """Whether *edge* is safe by what the edge list and its file show."""
     if edge.state is EdgeState.NEVER_ACTIVATED:
         return True
-    file, port = edge.file, change.port
-    if file is not None and (
-        port in file.port_overrides
-        or (change.overlay == "user_defined" and port in _stated_link_ports(file))
+    port, stated = change.port, _stated_links(edge)
+    if edge.file is not None and (
+        port in edge.file.port_overrides
+        or (change.overlay == "user_defined" and stated is not None and port in stated)
     ):
         return True
     return edge.state in _CONNECTED and port not in edge.recent_ports
@@ -248,16 +283,12 @@ def _why(
 ) -> str | None:
     """Why *edge* is not safe, by its VCO configuration too; None when it is."""
     port = change.port
-    if edge.file is None and wire is not None:
-        overridden = override_ports(wire, names)
-        if not isinstance(overridden, Unrepresentable) and port in overridden:
-            return None
-    rows = rows_at(wire.modules.get("WAN", {}), "data", "links") if wire else []
-    if edge.file is not None and edge.file.wan_links is not None:
-        users = _stated_link_ports(edge.file)
-    else:
-        users = link_ports(rows, "USER_DEFINED")
-    if change.overlay == "user_defined" and port in users:
+    if wire is not None and _overrides_in_vco(edge, wire, names, port):
+        return None
+    rows = wan_link_rows(wire) if wire is not None else []
+    stated = _stated_links(edge)
+    kept = stated if stated is not None else link_ports(rows, "USER_DEFINED")
+    if change.overlay == "user_defined" and port in kept:
         return None
     if edge.state in _CONNECTED:
         return f"edge {edge.name} is connected and uses a WAN link on {port}"
@@ -274,28 +305,29 @@ def _problem(documents: Documents, change: _Change, reasons: Sequence[str]) -> P
     shown = "; ".join(reasons[:_SHOWN])
     more = f"; and {count - _SHOWN} more" if count > _SHOWN else ""
     edges = f"{count} edge{'s' if count != 1 else ''}"
+    direction = _DIRECTIONS[change.overlay]
     remedy = f"override {port} on each such edge"
     if change.overlay == "user_defined":
         remedy += f" or give it a user-defined WAN link on {port}"
-    before = _DIRECTIONS[change.overlay].before
     return Problem(
         documents.files.get(ResourceKey("Profile", change.profile)),
         render_path(("models", change.family, "interfaces", port, "overlay")),
-        f"changing {port}'s overlay from {before} to {change.overlay} is refused"
-        f" while it would strand a WAN link of {edges} on the profile:"
+        f"changing {port}'s overlay from {direction.before} to {change.overlay} is"
+        f" refused while it would strand a WAN link of {edges} on the profile:"
         f" {shown}{more}; {remedy} first",
     )
 
 
 async def stranding_problems(
-    client: VcoClientProtocol, documents: Documents, snapshot: Snapshot
+    client: VcoClientProtocol, documents: Documents, snapshot: Snapshot, plan: Plan
 ) -> list[Problem]:
     """Each profile port overlay change that would strand a reached edge's WAN link.
 
-    Reads nothing unless a profile port's overlay changes; then the profile's edges
-    with their recent links, and the configuration of each edge they do not clear.
+    Reads nothing unless the plan changes a profile port's overlay; then the
+    profile's edges with their recent links, and the configuration of each edge
+    they do not clear.
     """
-    changes = list(_changes(documents, snapshot))
+    changes = _changes(plan, documents, snapshot)
     if not changes:
         return []
     if snapshot.enterprise_id is None:
