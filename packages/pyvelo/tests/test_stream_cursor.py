@@ -39,6 +39,7 @@ def _full_cursor() -> StreamCursor:
             _SeenEvent(uuid.UUID(int=1), _START + timedelta(minutes=3)),
             _SeenEvent(uuid.UUID(int=2), _START + timedelta(minutes=3)),
         ),
+        window=timedelta(minutes=7),
     )
 
 
@@ -98,6 +99,7 @@ def test_the_json_form_is_readable_and_is_the_cursor_text() -> None:
     payload = json.loads(cursor.to_json())
 
     assert str(cursor) == cursor.to_json()
+    assert payload["window"] == "PT7M"
     assert payload["seen"] == {
         "2026-12-01T09:33:00Z": [str(uuid.UUID(int=1)), str(uuid.UUID(int=2))],
         "2026-12-01T09:34:07Z": [str(uuid.UUID(int=3))],
@@ -138,6 +140,7 @@ def test_a_new_cursor_starts_at_the_next_whole_second_with_nothing_seen() -> Non
         None,
         (),
     )
+    assert cursor.window == timedelta(hours=1)
     assert cursor.event_types == ("EDGE_DOWN",)
     assert StreamCursor.from_json(cursor.to_json()) == cursor
 
@@ -250,6 +253,10 @@ def test_an_unknown_kind_is_refused(form: _Form) -> None:
         {"last_id": True},
         {"seen": {"2026-12-01T09:33:00Z": ["not-an-id"]}},
         {"seen": [["not-an-id", "2026-12-01T09:33:00Z"]]},
+        {"window": "PT59S"},
+        {"window": "P1DT1S"},
+        {"window": 90.5},
+        {"window": "an hour"},
         {"position": 1},
     ],
 )
