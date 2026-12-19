@@ -503,7 +503,11 @@ def test_the_profile_schema_lists_the_policy_fields() -> None:
     assert set(defs["PolicyMatch"]["properties"]) == {
         "application",
         "category",
+        "source",
         "destination",
+        "protocol",
+        "source_ports",
+        "destination_ports",
         "ip_version",
     }
     assert set(defs["PolicyAction"]["properties"]) == {

@@ -7,10 +7,8 @@ from pydantic import Field, model_validator
 from pyvelo.config.flatten import FieldPath
 from pyvelo.config.model.common import (
     GLOBAL_SEGMENT,
-    Destination,
     Family,
     FieldProblem,
-    GroupRef,
     Name,
     RenamedFrom,
     RuleName,
@@ -35,6 +33,7 @@ from pyvelo.config.model.policy import (
     policy_problems,
     steering_port_problems,
 )
+from pyvelo.config.model.rule_match import Endpoint, GroupRef, RuleMatch
 from pyvelo.config.model.vlan import Vlan
 from pyvelo.config.ownership import Ordered, OwnedWhenStated, Ref
 from pyvelo.wire.families import PortMode
@@ -45,8 +44,8 @@ __all__ = [
     "BusinessPolicyRule",
     "CloudSecurity",
     "DefaultRuleAction",
-    "Destination",
     "Disabled",
+    "Endpoint",
     "FirewallMatch",
     "FirewallRule",
     "GroupRef",
@@ -162,11 +161,8 @@ class ModelSettings(UserModel):
     """Every wired and SFP port of the model, by port name, such as GE1 or SFP1."""
 
 
-class FirewallMatch(UserModel):
-    """The traffic a firewall rule matches."""
-
-    destination: Destination | None = None
-    """A prefix or an address group; absent matches any destination."""
+class FirewallMatch(RuleMatch):
+    """The traffic a firewall rule matches; with nothing given, any traffic."""
 
 
 class FirewallRule(UserModel):

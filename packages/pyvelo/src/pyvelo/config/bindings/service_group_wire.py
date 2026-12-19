@@ -10,7 +10,7 @@ from pyvelo.config.bindings.desired import Desired, PutError
 from pyvelo.config.bindings.helpers import group_label, group_rows, refusal, typed
 from pyvelo.config.bindings.resources_get import by_row
 from pyvelo.config.flatten import render_value
-from pyvelo.config.model.common import Ports, number_bounds
+from pyvelo.config.model.common import Ports, number_bounds, number_or_range
 from pyvelo.config.model.service_group import (
     ICMP_FIELDS,
     PORT_FIELDS,
@@ -48,8 +48,8 @@ class _IcmpRow(TypedDict):
     code_high: int | None
 
 
-def _number_or_range(low: int, high: int) -> Json:
-    return low if low == high else {"low": low, "high": high}
+def _range_row(low: int, high: int) -> Json:
+    return {"low": low, "high": high}
 
 
 def _port_entry(at: str, value: dict[str, Json]) -> Read[Json]:
@@ -58,7 +58,7 @@ def _port_entry(at: str, value: dict[str, Json]) -> Read[Json]:
     row = typed(at, value, _PortRow)
     if isinstance(row, Unrepresentable):
         return row
-    return _number_or_range(row["port_low"], row["port_high"])
+    return number_or_range(row["port_low"], row["port_high"], _range_row)
 
 
 def _icmp_entry(at: str, value: dict[str, Json]) -> Read[Json]:
@@ -72,7 +72,7 @@ def _icmp_entry(at: str, value: dict[str, Json]) -> Read[Json]:
         return {"type": row["type"]}
     if low is None or high is None:
         return Unrepresentable(f"{at}: one end of the code range is blank")
-    return {"type": row["type"], "code": _number_or_range(low, high)}
+    return {"type": row["type"], "code": number_or_range(low, high, _range_row)}
 
 
 type _Grouped = dict[EntryField, list[dict[str, Json]]]

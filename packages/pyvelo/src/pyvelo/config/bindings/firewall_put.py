@@ -11,8 +11,13 @@ from pyvelo.config.bindings.put_helpers import (
     stamped,
     with_module,
 )
-from pyvelo.config.bindings.rules_get import rule_destination
-from pyvelo.config.bindings.rules_put import group_refs, rule_name, write_destination
+from pyvelo.config.bindings.rules_get import ANY_NUMBER
+from pyvelo.config.bindings.rules_put import (
+    group_refs,
+    rule_name,
+    write_ip_version,
+    write_traffic,
+)
 from pyvelo.config.model.profile import FirewallRule
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.core.json import Json
@@ -23,9 +28,15 @@ def _patch(row: dict[str, Json], rule: FirewallRule, ctx: Desired) -> None:
     row["name"] = rule.name
     row["action"] = as_object(row.get("action")) | {"allow_or_deny": rule.action}
     match = as_object(row.get("match"))
+    wanted = rule.match
     label = f"firewall rule {rule.name!r}"
-    if rule_destination(label, match, ctx.names) != rule.match.destination:
-        write_destination(match, rule.match.destination, ctx)
+    write_traffic(label, match, wanted, ctx, null_unset_group=True)
+    application = wanted.application
+    match |= {
+        "appid": ANY_NUMBER if application is None else ctx.application(application),
+        "classid": ANY_NUMBER,
+    }
+    write_ip_version(match, ipv4=wanted.needs_ipv4)
     row["match"] = match
 
 

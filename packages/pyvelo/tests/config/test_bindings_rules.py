@@ -137,17 +137,20 @@ def test_removing_block_x_reads_allow_any_alone() -> None:
     assert firewall(profile_at("22-remove-block-x")) == (ALLOW_ANY,)
 
 
-def test_a_firewall_rule_to_a_prefix_reads_the_prefix() -> None:
+@pytest.mark.parametrize(
+    ("keys", "side"), [(("dip", "dsm"), "destination"), (("sip", "ssm"), "source")]
+)
+def test_a_prefix_on_a_rule_for_both_ip_versions_is_unrepresentable(
+    keys: tuple[str, str], side: str
+) -> None:
     def change(segment: Any) -> None:
         match = rule(segment, "block-x")["match"]
         del match["dAddressGroup"]
-        match.update(dip="10.1.0.0", dsm="255.255.0.0")
+        match.update(dict(zip(keys, ("10.1.0.0", "255.255.0.0"), strict=True)))
 
-    assert firewall(changed("16-rules", "firewall", change)) == (
-        BLOCK_X.model_copy(
-            update={"match": FirewallMatch(destination=IPv4Network("10.1.0.0/16"))}
-        ),
-        ALLOW_ANY,
+    assert firewall(changed("16-rules", "firewall", change)) == Unrepresentable(
+        f"firewall rule 'block-x': an IPv4 prefix {side} on a rule for both IP"
+        " versions, which the VCO refuses"
     )
 
 
@@ -172,7 +175,8 @@ def test_an_ipv4_only_rule_to_any_destination_is_unrepresentable() -> None:
         match["ipVersion"] = "IPv4"
 
     assert firewall(changed("16-rules", "firewall", change)) == Unrepresentable(
-        "firewall rule 'AllowAny' match: dipV6 is absent, not \"any\""
+        "firewall rule 'AllowAny': an IPv4-only rule reads only with an IPv4 prefix"
+        " or icmp"
     )
 
 
@@ -182,33 +186,6 @@ def test_a_firewall_rule_to_an_unknown_address_group_is_unrepresentable() -> Non
 
     assert firewall(changed("16-rules", "firewall", change)) == Unrepresentable(
         "firewall rule 'block-x': no address group has logicalId 'nope'"
-    )
-
-
-def test_a_firewall_rule_to_a_prefix_with_host_bits_is_unrepresentable() -> None:
-    def change(segment: Any) -> None:
-        rule(segment, "AllowAny")["match"].update(dip="10.1.0.1", dsm="255.255.0.0")
-
-    assert firewall(changed("16-rules", "firewall", change)) == Unrepresentable(
-        "firewall rule 'AllowAny': destination 10.1.0.1/255.255.0.0 is no prefix"
-    )
-
-
-def test_firewall_rule_matching_a_port_is_unrepresentable() -> None:
-    def change(segment: Any) -> None:
-        rule(segment, "block-x")["match"]["dport_low"] = 443
-
-    assert firewall(changed("16-rules", "firewall", change)) == Unrepresentable(
-        "firewall rule 'block-x' match: dport_low is 443, not -1"
-    )
-
-
-def test_a_firewall_rule_from_a_source_prefix_is_unrepresentable() -> None:
-    def change(segment: Any) -> None:
-        rule(segment, "AllowAny")["match"].update(sip="10.1.0.0", ssm="255.255.0.0")
-
-    assert firewall(changed("16-rules", "firewall", change)) == Unrepresentable(
-        'firewall rule \'AllowAny\' match: sip is "10.1.0.0", not "any"'
     )
 
 
@@ -417,15 +394,6 @@ def test_a_policy_rule_matching_a_port_group_is_unrepresentable() -> None:
 
     assert policy(changed("16-rules", "QOS", change)) == Unrepresentable(
         "business policy rule 'critical-app' match: has key dPortGroup"
-    )
-
-
-def test_a_firewall_rule_with_an_unknown_match_key_is_unrepresentable() -> None:
-    def change(segment: Any) -> None:
-        rule(segment, "block-x")["match"]["sPortGroup"] = "web-ports"
-
-    assert firewall(changed("16-rules", "firewall", change)) == Unrepresentable(
-        "firewall rule 'block-x' match: has key sPortGroup"
     )
 
 

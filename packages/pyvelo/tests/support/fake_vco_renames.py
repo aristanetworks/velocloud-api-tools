@@ -2,8 +2,10 @@ import functools
 from collections.abc import Callable, Mapping, MutableMapping
 from typing import Final
 
-from fake_vco_behaviours import GROUP_REF, Fake, NotModelled
-from pyvelo.core.json import Json, is_dict, is_list
+from fake_vco_behaviours import RULE_MODULES, Fake, NotModelled
+from pyvelo.config.bindings.helpers import module_refs
+from pyvelo.config.bindings.rules_put import GROUP_REFS
+from pyvelo.core.json import Json, copy_json, is_dict
 from pyvelo.testing import ModuleStore
 
 RENAME_PROFILE: Final = "configuration/updateConfiguration"
@@ -39,15 +41,12 @@ def _on_group_update(
     store: ModuleStore, params: Mapping[str, Json], result: Json
 ) -> None:
     del result
-    name = params.get("name")
-    if not isinstance(name, str):
-        return
-    for module in (m for m in store.rows.values() if m.get("name") == "firewall"):
-        refs = module.get("refs")
-        held = refs.get(GROUP_REF) if is_dict(refs) else None
-        for row in held if is_list(held) else [held]:
-            if is_dict(row) and row.get("enterpriseObjectId") == params["id"]:
-                row["name"] = name
+    group = store.objects[_record_id(params)]
+    for module in (m for m in store.rows.values() if m.get("name") in RULE_MODULES):
+        for ref in GROUP_REFS:
+            for row in module_refs(module, ref):
+                if row.get("enterpriseObjectId") == group["id"]:
+                    row |= {"name": group["name"], "data": copy_json(group["data"])}
 
 
 RENAME_HANDLERS: Final[

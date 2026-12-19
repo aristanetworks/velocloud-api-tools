@@ -6,7 +6,9 @@ from typing import Any, Final, NamedTuple, Protocol, Self, cast
 
 from fill_helpers import completed_settings, rows_by_name
 from lab_stages import FIXTURES, entries, stage_json
-from pyvelo.config.bindings.helpers import as_object, rows_at
+from pyvelo.config.bindings.helpers import as_object, module_refs, rows_at
+from pyvelo.config.bindings.rules_get import SIDE_KEYS
+from pyvelo.config.bindings.rules_put import GROUP_REFS
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.testing import ModuleStore
 from pyvelo.testing.answers import ERRORS, RpcError
@@ -35,9 +37,12 @@ MOVE_KEPT_FLAGS: Final = ("dhcp", "ospf")
 TEMPLATE_KEPT: Final = ("metadata", "schemaVersion")
 PROFILE_KEPT: Final = ("configurationType", "schemaVersion")
 NSD_ROUTES: Final = ("nsd", "nsdV6")
-GROUP_REF: Final = "objectGroup:addressGroup"
 RULE_MODULES: Final = frozenset({"firewall", QOS})
-RULE_GROUP_KEY: Final = "dAddressGroup"
+RULE_GROUP_KEYS: Final = frozenset(
+    key
+    for keys in SIDE_KEYS.values()
+    for key in (keys.address_group, keys.service_group)
+)
 PROVISIONED_WAN: Final[Row] = {"data": {}, "metadata": {}, "schemaVersion": "3.0.0"}
 REPORTED: Final = ("isp", "publicIpAddress", "lastActive", "networks")
 MBPS_KEYS: Final = ("upstreamMbps", "downstreamMbps")
@@ -250,7 +255,7 @@ def _on_profile_write(store: ModuleStore, new: Row, old: Row | None) -> None:
 def group_ids_used(value: Json) -> set[str]:
     if is_dict(value):
         named = {
-            v for k, v in value.items() if k == RULE_GROUP_KEY and isinstance(v, str)
+            v for k, v in value.items() if k in RULE_GROUP_KEYS and isinstance(v, str)
         }
         return named.union(*map(group_ids_used, value.values()))
     if is_list(value):
@@ -261,20 +266,15 @@ def group_ids_used(value: Json) -> set[str]:
 def _on_rule_write(new: Row, old: Row | None) -> None:
     del old
     refs = new.get("refs")
-    if (
-        new.get("name") not in RULE_MODULES
-        or not isinstance(refs, dict)
-        or GROUP_REF not in refs
-    ):
+    if new.get("name") not in RULE_MODULES or not isinstance(refs, dict):
         return
-    held = refs[GROUP_REF]
     used = group_ids_used(new.get("data"))
-    rows = cast("list[Row]", held if isinstance(held, list) else [held])
-    kept = [row for row in rows if row.get("logicalId") in used]
-    if kept:
-        refs[GROUP_REF] = kept[0] if len(kept) == 1 else kept
-    else:
-        del refs[GROUP_REF]
+    for ref in (r for r in GROUP_REFS if r in refs):
+        kept = [row for row in module_refs(new, ref) if row.get("logicalId") in used]
+        if kept:
+            refs[ref] = kept[0] if len(kept) == 1 else kept
+        else:
+            del refs[ref]
     if not refs:
         del new["refs"]
 

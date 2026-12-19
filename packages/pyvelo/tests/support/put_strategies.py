@@ -182,7 +182,12 @@ def _cloud_security(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
 
 
 def _firewall(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
-    return per_segment(wire, "firewall", firewall(groups=sorted(ctx.address_groups)))
+    rules = firewall(
+        sorted(ctx.address_groups),
+        service_groups=sorted(ctx.service_groups),
+        applications=sorted(ctx.applications),
+    )
+    return per_segment(wire, "firewall", rules)
 
 
 def _business_policy(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:

@@ -6,6 +6,7 @@ from typing import Annotated, Final, Literal, Self, get_args
 from pydantic import Field, model_validator
 
 from pyvelo.config.model.common import (
+    IP_PROTOCOL_NUMBERS,
     Name,
     NumberOrRange,
     NumberRange,
@@ -21,15 +22,12 @@ from pyvelo.config.model.common import (
 type PortField = Literal["tcp", "udp"]
 type IcmpField = Literal["icmp", "icmpv6"]
 type EntryField = PortField | IcmpField
-PROTOCOLS: Final[Mapping[EntryField, int]] = {
-    "tcp": 6,
-    "udp": 17,
-    "icmp": 1,
-    "icmpv6": 58,
-}
-"""Each entry field's IP protocol number, in the order a write lists the rows."""
 PORT_FIELDS: Final[tuple[PortField, ...]] = get_args(PortField.__value__)
 ICMP_FIELDS: Final[tuple[IcmpField, ...]] = get_args(IcmpField.__value__)
+PROTOCOLS: Final[Mapping[EntryField, int]] = {
+    field: IP_PROTOCOL_NUMBERS[field] for field in (*PORT_FIELDS, *ICMP_FIELDS)
+}
+"""Each entry field's IP protocol number, in the order a write lists the rows."""
 _MOST_ENTRIES: Final = 256
 _ANY_CODE: Final = (-1, -1)
 

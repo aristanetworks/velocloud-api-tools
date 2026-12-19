@@ -38,7 +38,7 @@ from put_frames_vpn import (
 from put_frames_wan import WAN_LINK_KEYS, link_rows, without_links
 from pyvelo.config.bindings.cloud_security_get import PROVIDER_REF
 from pyvelo.config.bindings.helpers import as_list, module_refs
-from pyvelo.config.bindings.rules_put import GROUP_REF
+from pyvelo.config.bindings.rules_put import GROUP_REFS
 from pyvelo.config.bindings.vpn_get import HUB_REF
 from pyvelo.config.identity import Wire
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
@@ -115,14 +115,14 @@ PUT_FRAMES: Final[dict[tuple[str, str], Frame]] = {
         segment_rows("outbound"),
         RULE_KEYS,
         without_in_segments("outbound"),
-        frozenset({GROUP_REF}),
+        GROUP_REFS,
     ),
     ("Profile", "business_policy"): Frame(
         "QOS",
         segment_rows("rules"),
         POLICY_RULE_KEYS,
         without_in_segments("rules"),
-        frozenset({GROUP_REF}),
+        GROUP_REFS,
     ),
     ("Profile", "default_rules"): Frame(
         "QOS",

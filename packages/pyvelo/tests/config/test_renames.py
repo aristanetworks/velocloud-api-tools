@@ -8,8 +8,9 @@ from pyvelo.config.flatten import FieldPath, Flat, flatten
 from pyvelo.config.identity import followed
 from pyvelo.config.load import Documents
 from pyvelo.config.model import Profile, ResourceKey
-from pyvelo.config.model.common import GLOBAL_SEGMENT, NAME, GroupRef
+from pyvelo.config.model.common import GLOBAL_SEGMENT, NAME
 from pyvelo.config.model.policy import PolicyAction, PolicyRoutes
+from pyvelo.config.model.rule_match import GroupRef
 from pyvelo.config.operations.roles import EnableBackhaul, EnableHub
 from pyvelo.config.read import observed_flats
 from pyvelo.config.renames import (

@@ -2,20 +2,18 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from ipaddress import IPv4Address, IPv4Network
+from ipaddress import IPv4Network
 from typing import Final, NamedTuple, TypedDict, TypeIs
 
 from pydantic import ConfigDict, with_config
 
 from pyvelo.client.models.enterprise.object_group import AddressRuleType
 from pyvelo.config.bindings.base import Binding, Names, Read, Unrepresentable
-from pyvelo.config.bindings.helpers import IPV4_BITS, group_label, group_rows, typed
+from pyvelo.config.bindings.helpers import group_label, group_rows, ipv4_prefix, typed
 from pyvelo.config.flatten import render_value
 from pyvelo.config.snapshot import EdgeWire, edge_record_family, vco_name
 from pyvelo.core.json import Json, is_dict
 from pyvelo.wire.families import FAMILIES, ignored
-
-_ALL_ONES: Final = (1 << IPV4_BITS) - 1
 
 
 class _Licence(TypedDict):
@@ -132,19 +130,6 @@ def split_entries(row: dict[str, Json]) -> Read[GroupEntries]:
     return entries
 
 
-def _mask_length(mask: str | int) -> Read[int]:
-    text = str(mask)
-    if text.isdecimal() and str(int(text)) == text and int(text) <= IPV4_BITS:
-        return int(text)
-    try:
-        hosts = ~int(IPv4Address(text)) & _ALL_ONES
-    except ValueError:
-        return Unrepresentable(f"{text} is no IPv4 netmask or prefix length")
-    if hosts & (hosts + 1):
-        return Unrepresentable("a non-contiguous mask is not a supported form")
-    return IPV4_BITS - hosts.bit_length()
-
-
 def _prefix(label: str, value: Json) -> Read[IPv4Network]:
     if not is_dict(value):
         return Unrepresentable(f"{label} entry {render_value(value)}: not an object")
@@ -152,14 +137,7 @@ def _prefix(label: str, value: Json) -> Read[IPv4Network]:
     entry = typed(at, value, _Address)
     if isinstance(entry, Unrepresentable):
         return entry
-    try:
-        ip = IPv4Address(entry["ip"])
-    except ValueError:
-        return Unrepresentable(f"{at}: {entry['ip']} is no IPv4 address")
-    length = _mask_length(entry["mask"])
-    if isinstance(length, Unrepresentable):
-        return Unrepresentable(f"{at}: {length.reason}")
-    return IPv4Network((ip, length), strict=False)
+    return ipv4_prefix(at, entry["ip"], entry["mask"])
 
 
 def _domain(label: str, value: dict[str, Json]) -> Read[str]:

@@ -6,7 +6,7 @@ from typing import Any, cast
 
 import pytest
 from fake_vco import MOVE, UPDATE, FakeVco, held, rpc
-from fake_vco_behaviours import GROUP_REF, NotModelled, Row, group_ids_used
+from fake_vco_behaviours import NotModelled, Row, group_ids_used
 from fake_vco_groups import DELETE_GROUP
 from fake_vco_hubs import DELETE_PROFILE
 from fake_vco_renames import RENAME_EDGE, RENAME_PROFILE, UPDATE_GROUP
@@ -15,6 +15,7 @@ from lab_replay import lab_edge_module
 from lab_stages import FIXTURES, VLAN_UI, WRITE_CHECKS, stage_json
 from pyvelo.client.enums.edge import ModelNumber
 from pyvelo.client.schemas.edge import CreateEdge, EnableEdgeBackHaul, EnableEdgeHub
+from pyvelo.config.bindings.rules_put import ADDRESS_GROUP_REF
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.testing.answers import ERRORS
 from pyvelo.wire.fills import completed, newest_fill
@@ -545,14 +546,18 @@ def by_name(rows: dict[int, Row], name: str) -> Row:
     return found
 
 
-def ref_names(fake: FakeVco, ref: str) -> list[str]:
+def ref_rows(fake: FakeVco, ref: str) -> list[Row]:
     return [
-        row["name"]
+        row
         for module in fake.store.rows.values()
         for name, held in (module.get("refs") or {}).items()
         if name == ref
         for row in (held if isinstance(held, list) else [held])
     ]
+
+
+def ref_names(fake: FakeVco, ref: str) -> list[str]:
+    return [row["name"] for row in ref_rows(fake, ref)]
 
 
 def renamed(fake: FakeVco, method: str, number: int, name: str) -> Json:
@@ -589,10 +594,20 @@ def test_renaming_a_group_renames_its_rule_ref_rows_as_the_vco_does() -> None:
         -32603,
         "data object is not an array",
     )
-    assert ref_names(fake, GROUP_REF) == ["ut1-dc-servers"]
+    assert ref_names(fake, ADDRESS_GROUP_REF) == ["ut1-dc-servers"]
     answer = rpc(fake, UPDATE_GROUP, params | {"data": group["data"]})
     assert answer["result"] == {"rows": 1}
-    assert (group["name"], ref_names(fake, GROUP_REF)) == ("ut1-dc", ["ut1-dc"])
+    assert (group["name"], ref_names(fake, ADDRESS_GROUP_REF)) == ("ut1-dc", ["ut1-dc"])
+
+
+def test_changing_a_group_rewrites_its_rule_ref_rows_data_as_the_vco_does() -> None:
+    fake = FakeVco("17-spoke-edges")
+    group = by_name(fake.store.objects, "ut1-dc-servers")
+    data = [{"ip": "10.98.0.0", "mask": "255.255.0.0", "rule_type": "prefix"}]
+    params = {"id": group["id"], "enterpriseId": 1, "data": data}
+    assert rpc(fake, UPDATE_GROUP, params)["result"] == {"rows": 1}
+    rows = ref_rows(fake, ADDRESS_GROUP_REF)
+    assert [(row["name"], row["data"]) for row in rows] == [("ut1-dc-servers", data)]
 
 
 def without_rules_on(value: Json, group: str) -> Json:
@@ -626,7 +641,7 @@ def test_the_fake_refuses_deleting_a_referenced_group_as_the_vco_does() -> None:
         data = without_rules_on(row["data"], group["logicalId"])
         assert data != row["data"]
         assert "result" in save(fake, row, data, row["refs"])
-    assert ref_names(fake, GROUP_REF) == []
+    assert ref_names(fake, ADDRESS_GROUP_REF) == []
     answer = rpc(fake, DELETE_GROUP, {"id": group["id"], "enterpriseId": 1})
     assert answer["result"] == {"rows": 1}
     assert group["id"] not in fake.store.objects

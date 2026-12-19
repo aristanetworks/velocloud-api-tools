@@ -25,7 +25,7 @@ from pydantic import (
 from pydantic_core import PydanticCustomError
 
 from pyvelo.config.flatten import FieldPath, render_path
-from pyvelo.config.ownership import Kind, Ref, Set
+from pyvelo.config.ownership import Kind, Set
 from pyvelo.wire.families import SUPPORTED_FAMILIES, Port, ignored, ports
 
 _NAME: Final = r"^[A-Za-z0-9][A-Za-z0-9 ._-]*$"
@@ -44,6 +44,16 @@ GLOBAL_SEGMENT: Final = "Global Segment"
 PROBLEMS: Final = "config_problems"
 
 type FieldProblem = tuple[FieldPath, str]
+type IpProtocol = Literal["tcp", "udp", "gre", "icmp"]
+type _NumberedProtocol = IpProtocol | Literal["icmpv6"]
+IP_PROTOCOL_NUMBERS: Final[Mapping[_NumberedProtocol, int]] = {
+    "tcp": 6,
+    "udp": 17,
+    "gre": 47,
+    "icmp": 1,
+    "icmpv6": 58,
+}
+"""The IP protocol number of each protocol a rule or a service group names."""
 
 
 class UserModel(BaseModel):
@@ -193,8 +203,15 @@ def is_union_tag(part: str | int) -> bool:
     return isinstance(part, str) and part.startswith("<") and part.endswith(">")
 
 
-def _number_or_range(value: object) -> Literal["<number>", "<range>"]:
-    return _RANGE_TAG if isinstance(value, Mapping | NumberRange) else _NUMBER_TAG
+def tag_by_shape[M: str, O: str](
+    model: type[BaseModel], *, mapping: M, other: O
+) -> Callable[[object], M | O]:
+    """A union's discriminator: *mapping* for a mapping or a *model*, else *other*."""
+
+    def tag(value: object) -> M | O:
+        return mapping if isinstance(value, (Mapping, model)) else other
+
+    return tag
 
 
 def _not_range_text(value: object) -> object:
@@ -206,7 +223,7 @@ def _not_range_text(value: object) -> object:
 
 type NumberOrRange[N: int, R: NumberRange] = Annotated[
     Annotated[N, Tag(_NUMBER_TAG)] | Annotated[R, Tag(_RANGE_TAG)],
-    Discriminator(_number_or_range),
+    Discriminator(tag_by_shape(NumberRange, mapping=_RANGE_TAG, other=_NUMBER_TAG)),
     BeforeValidator(_not_range_text),
 ]
 """One value or a range of values."""
@@ -231,19 +248,16 @@ def number_bounds(value: int | NumberRange) -> tuple[int, int]:
     return (value, value) if isinstance(value, int) else (value.low, value.high)
 
 
+def number_or_range[R](
+    low: int, high: int, make_range: Callable[[int, int], R]
+) -> int | R:
+    """*low* when it equals *high*, else the range *make_range* builds."""
+    return low if low == high else make_range(low, high)
+
+
 def number_text(value: int | NumberRange) -> str:
     """*value* as a file writes it."""
     return str(value) if isinstance(value, int) else value.text
-
-
-class GroupRef(UserModel):
-    """An address group, by name."""
-
-    address_group: Annotated[Name, Ref("AddressGroup")]
-    """An address group, by name."""
-
-
-type Destination = IPv4Network | GroupRef
 
 
 @dataclass(frozen=True)

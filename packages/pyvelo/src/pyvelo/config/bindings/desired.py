@@ -27,7 +27,8 @@ def _unique(by_id: Mapping[int, str]) -> dict[str, int]:
     return {name: id_ for id_, name in by_id.items() if name not in shared}
 
 
-def _named[V](kind: str, found: Mapping[str, V], name: str) -> V:
+def by_name[V](kind: str, found: Mapping[str, V], name: str) -> V:
+    """The *kind* in *found* named *name*, or a refusal naming it."""
     if name not in found:
         raise PutError(f"no {kind} named {name!r}")
     return found[name]
@@ -39,6 +40,7 @@ class Desired:
 
     edges: Mapping[str, EdgeIds]
     address_groups: Mapping[str, dict[str, Json]]
+    service_groups: Mapping[str, dict[str, Json]]
     applications: Mapping[str, int]
     categories: Mapping[str, int]
     application_categories: Mapping[int, int]
@@ -55,6 +57,7 @@ class Desired:
                 for name, edge in snapshot.edges.items()
             },
             address_groups=snapshot.address_groups,
+            service_groups=snapshot.service_groups,
             applications=_unique(snapshot.applications),
             categories=_unique(snapshot.categories),
             application_categories=snapshot.application_categories,
@@ -69,35 +72,20 @@ class Desired:
 
     def edge(self, name: str) -> EdgeIds:
         """The IDs of edge *name*."""
-        return _named("edge", self.edges, name)
-
-    def address_group(self, name: str) -> dict[str, Json]:
-        """The object row of address group *name*."""
-        return _named("address group", self.address_groups, name)
-
-    def address_group_at(self, logical_id: str) -> dict[str, Json] | None:
-        """The object row of the address group whose logicalId is *logical_id*."""
-        return next(
-            (
-                row
-                for row in self.address_groups.values()
-                if row.get("logicalId") == logical_id
-            ),
-            None,
-        )
+        return by_name("edge", self.edges, name)
 
     def application(self, name: str) -> int:
         """The ID of application *name*."""
         if name in self.names.applications.values() and name not in self.applications:
             raise PutError(f"{name!r} names more than one application")
-        return _named("application", self.applications, name)
+        return by_name("application", self.applications, name)
 
     def category(self, name: str) -> int:
         """The ID of application category *name*."""
         if name in self.names.categories.values() and name not in self.categories:
             raise PutError(f"{name!r} names more than one application category")
-        return _named("application category", self.categories, name)
+        return by_name("application category", self.categories, name)
 
     def cloud_security_service(self, name: str) -> dict[str, Json]:
         """The object row of cloud security service *name*."""
-        return _named("cloud security service", self.cloud_security_services, name)
+        return by_name("cloud security service", self.cloud_security_services, name)

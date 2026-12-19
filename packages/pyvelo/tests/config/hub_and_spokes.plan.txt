@@ -34,11 +34,11 @@ create Profile ut1-spoke
   + models.edge6X0.interfaces.SFP2 = {"addressing":"dhcp","mode":"routed","role":"wan","segment":null}
   + name = "ut1-spoke"
   + segments["Global Segment"].business_policy = ["critical-app"]
-  + segments["Global Segment"].business_policy.critical-app = {"action":{"backhaul_hubs":[],"priority":"high","routes":{"edges":"auto","internet":"multi-path","nsds":"auto"},"scope":"any","service_class":"transactional","steering":{"jitter_ms":null,"loss_pct":null,"mode":"auto","port":null,"transport_group":null}},"match":{"application":"Salesforce","category":null,"destination":null,"ip_version":"both"},"name":"critical-app"}
+  + segments["Global Segment"].business_policy.critical-app = {"action":{"backhaul_hubs":[],"priority":"high","routes":{"edges":"auto","internet":"multi-path","nsds":"auto"},"scope":"any","service_class":"transactional","steering":{"jitter_ms":null,"loss_pct":null,"mode":"auto","port":null,"transport_group":null}},"match":{"application":"Salesforce","category":null,"destination":null,"destination_ports":null,"ip_version":"both","protocol":null,"source":null,"source_ports":null},"name":"critical-app"}
   + segments["Global Segment"].cloud_security.deployment = "automated"
   + segments["Global Segment"].cloud_security.service = "zscaler-arista-demo"
   + segments["Global Segment"].firewall = ["block-x"]
-  + segments["Global Segment"].firewall.block-x = {"action":"deny","match":{"destination":{"address_group":"ut1-dc-servers"}},"name":"block-x"}
+  + segments["Global Segment"].firewall.block-x = {"action":"deny","match":{"application":null,"destination":{"address_group":"ut1-dc-servers","service_group":null},"destination_ports":null,"protocol":null,"source":null,"source_ports":null},"name":"block-x"}
   + segments["Global Segment"].vpn.backhaul = ["ut1-hub-1"]
   + segments["Global Segment"].vpn.conditional_backhaul = true
   + segments["Global Segment"].vpn.hubs = ["ut1-hub-1"]

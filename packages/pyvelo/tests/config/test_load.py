@@ -7,6 +7,7 @@ from pyvelo.config.flatten import flatten, under, within
 from pyvelo.config.load import load_documents
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
+from pyvelo.config.model.profile import FirewallMatch
 from pyvelo.config.problems import DocumentError, Problem
 from pyvelo.config.yaml import load_yaml
 from schedule_documents import DOCS
@@ -275,7 +276,7 @@ def test_an_absent_ordinary_field_is_its_none_value_and_owned(root: Path) -> Non
     flat = flatten(segment)
     assert flat.leaves[("firewall", "block-x")] == {
         "name": "block-x",
-        "match": {"destination": None},
+        "match": dict.fromkeys(FirewallMatch.model_fields),
         "action": "deny",
     }
     assert flat.left == {("default_rules",)}

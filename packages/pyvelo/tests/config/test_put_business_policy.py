@@ -5,6 +5,7 @@ from typing import Any, Final
 import pytest
 from lab_stages import edited, profile_at, readable, snapshot
 from put_context import desired_at
+from pydantic import ValidationError
 from pyvelo.config.bindings.business_policy_get import (
     BUSINESS_POLICY,
     DEFAULT_RULE_ACTIONS,
@@ -28,6 +29,7 @@ from pyvelo.config.model.policy import (
     PolicyAction,
     PolicyMatch,
 )
+from pyvelo.config.model.rule_match import GroupRef
 from pyvelo.config.read import read_snapshot
 from pyvelo.config.snapshot import ProfileWire
 from templates_at import key_paths
@@ -245,7 +247,7 @@ def test_a_put_refuses_another_segments_unknown_group() -> None:
 def test_changing_only_the_action_keeps_a_group_rules_match() -> None:
     stage = "20-spoke1-css-automation"
     ctx = desired_at(stage)
-    group = ctx.address_group("ut1-dc-servers")["logicalId"]
+    group = ctx.address_groups["ut1-dc-servers"]["logicalId"]
 
     def change(modules: Any) -> None:
         row(modules["QOS"]["data"]["segments"][0]["rules"], "Box")["match"] |= {
@@ -281,3 +283,20 @@ def test_removing_a_rule_drops_only_its_row() -> None:
     assert rules(wire)[0]["name"] == first.name
     assert rules(written) == rules(wire)[1:]
     assert defaults(written) == defaults(wire)
+
+
+@pytest.mark.parametrize(
+    "stated",
+    [
+        {"source": IPv4Network("10.0.0.0/8")},
+        {"protocol": "udp"},
+        {"source_ports": 53},
+        {"destination_ports": 53},
+        {"destination": GroupRef(service_group="web")},
+    ],
+)
+def test_a_match_field_business_policy_cannot_write_is_refused_on_load(
+    stated: dict[str, Any],
+) -> None:
+    with pytest.raises(ValidationError, match="not supported for business policy"):
+        PolicyMatch(application="Skype", **stated)

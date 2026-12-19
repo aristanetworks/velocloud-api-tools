@@ -1,7 +1,7 @@
 """Reads of a profile's business policy per segment: its rules and its default rules."""
 
 from collections.abc import Callable
-from typing import Final, Literal, TypeIs
+from typing import Final, Literal
 
 from pyvelo.config.bindings.base import (
     Names,
@@ -21,11 +21,13 @@ from pyvelo.config.bindings.helpers import (
 from pyvelo.config.bindings.policy_action_get import Place, action_keys, read_action
 from pyvelo.config.bindings.rules_get import (
     ANY_HOST,
+    ANY_NUMBER,
     DESTINATION_KEYS,
     RULE_KEYS,
     TYPICAL_MATCH,
     TYPICAL_MATCH_IF_PRESENT,
     V6_KEYS,
+    application_name,
     read_rules,
     rule_destination,
 )
@@ -40,6 +42,7 @@ from pyvelo.config.model.policy import (
     PolicyMatch,
 )
 from pyvelo.config.snapshot import ProfileWire
+from pyvelo.core.base import is_int
 from pyvelo.core.json import Json, is_dict, is_list
 
 IP_VERSIONS: Final[dict[str, Literal["both", "ipv4"]]] = {
@@ -96,29 +99,24 @@ def _family(
     return version
 
 
-def _is_id(value: Json) -> TypeIs[int]:
-    return isinstance(value, int) and not isinstance(value, bool)
-
-
 def _what(
     label: str, match: dict[str, Json], names: Names
 ) -> Read[tuple[str | None, str | None]]:
     app_id, class_id = match.get("appid"), match.get("classid")
-    if not _is_id(app_id) or not _is_id(class_id):
-        key, value = ("appid", app_id) if not _is_id(app_id) else ("classid", class_id)
+    application = application_name(label, app_id, names)
+    if isinstance(application, Unrepresentable):
+        return application
+    if not is_int(app_id) or not is_int(class_id):
         return Unrepresentable(
-            f"{label} match: {key} is {render_value(value)}, not an ID"
+            f"{label} match: classid is {render_value(class_id)}, not an ID"
         )
-    application = names.applications.get(app_id)
-    if app_id != -1 and application is None:
-        return Unrepresentable(f"{label}: no application has ID {app_id}")
     own = names.application_categories.get(app_id)
     category = names.categories.get(class_id)
-    if class_id not in (-1, own) and category is None:
+    if class_id not in (ANY_NUMBER, own) and category is None:
         return Unrepresentable(
             f"{label}: no application category has ID {render_value(class_id)}"
         )
-    unstated = class_id in (-1, own)
+    unstated = class_id in (ANY_NUMBER, own)
     return application, None if unstated else category
 
 
