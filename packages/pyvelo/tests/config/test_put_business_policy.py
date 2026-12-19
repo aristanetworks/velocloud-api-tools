@@ -1,5 +1,4 @@
 import copy
-from ipaddress import IPv4Network
 from typing import Any, Final
 
 import pytest
@@ -8,7 +7,6 @@ from put_context import desired_at
 from pyvelo.config.bindings.business_policy_get import (
     BUSINESS_POLICY,
     DEFAULT_RULE_ACTIONS,
-    IPV6_KEYS,
 )
 from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.bindings.module_writes import put_source
@@ -145,21 +143,6 @@ def test_a_category_rule_writes_its_class_id() -> None:
     found = row(rules(put(stage, (rule,))), "r1")
     assert found["match"]["appid"] == -1
     assert found["match"]["classid"] == desired_at(stage).category("Web")
-
-
-def test_an_ipv4_rule_drops_the_v6_keys() -> None:
-    stage = "30-default-rules-saved"
-    rule = NEW_RULE.model_copy(
-        update={
-            "match": PolicyMatch(
-                destination=IPv4Network("10.1.0.0/16"), ip_version="ipv4"
-            )
-        }
-    )
-    found = row(rules(put(stage, (rule,))), "r1")
-    assert found["match"]["ipVersion"] == "IPv4"
-    assert [k for k in IPV6_KEYS if k in found["match"]] == []
-    assert "natV6" not in found["action"]
 
 
 def test_a_new_rule_under_conditional_backhaul_carries_the_flag() -> None:

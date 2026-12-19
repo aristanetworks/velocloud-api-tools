@@ -1,18 +1,15 @@
-from dataclasses import replace
 from ipaddress import IPv4Network
 from pathlib import Path
 from typing import Final
 
-from execute_helpers import converged, run, sent_since, u1_applied
-from fake_vco import UPDATE, FakeVco
+from execute_helpers import applied_writes, u1_applied
+from fake_vco import UPDATE
 from fake_vco_groups import DELETE_GROUP, INSERT_GROUP
-from pyvelo.config.load import Documents
 from pyvelo.config.model import ServiceGroup
-from pyvelo.config.model.common import GLOBAL_SEGMENT, PortRange
+from pyvelo.config.model.common import PortRange
 from pyvelo.config.model.profile import FirewallMatch, FirewallRule, GroupRef
 from pyvelo.config.model.service_group import IcmpMatch
-from schedule_documents import DOCS
-from schedule_helpers import SPOKE
+from schedule_documents import with_spoke_rules
 
 WEB: Final = ServiceGroup(kind="ServiceGroup", name="web", tcp=(443,), udp=(53,))
 PING: Final = ServiceGroup(kind="ServiceGroup", name="ping", icmp=(IcmpMatch(type=8),))
@@ -60,38 +57,23 @@ WITHOUT_WEB: Final = (
 )
 
 
-def with_firewall(rules: tuple[FirewallRule, ...], *groups: ServiceGroup) -> Documents:
-    spoke = DOCS.profiles[SPOKE.name]
-    segment = spoke.segments[GLOBAL_SEGMENT].model_copy(update={"firewall": rules})
-    profile = spoke.model_copy(update={"segments": {GLOBAL_SEGMENT: segment}})
-    return replace(
-        DOCS,
-        profiles={**DOCS.profiles, SPOKE.name: profile},
-        service_groups={group.name: group for group in groups},
-    )
-
-
-async def applied(fake: FakeVco, docs: Documents, root: Path) -> list[str]:
-    since = len(fake.calls)
-    report = await run(fake, docs, root)
-    assert report.ok, report
-    assert await converged(fake, docs, root)
-    return [method for method, _ in sent_since(fake, since)]
-
-
 async def test_firewall_rules_on_every_match_field_are_added_changed_and_removed(
     tmp_path: Path,
 ) -> None:
     fake, root = await u1_applied(tmp_path)
 
-    added = await applied(fake, with_firewall(FIRST, WEB), root)
+    added = await applied_writes(fake, with_spoke_rules(WEB, firewall=FIRST), root)
     assert added == [INSERT_GROUP, UPDATE]
 
-    changed = await applied(fake, with_firewall(CHANGED, WEB, PING), root)
+    changed = await applied_writes(
+        fake, with_spoke_rules(WEB, PING, firewall=CHANGED), root
+    )
     assert changed == [INSERT_GROUP, UPDATE]
 
-    dropped = await applied(fake, with_firewall(WITHOUT_WEB, PING), root)
+    dropped = await applied_writes(
+        fake, with_spoke_rules(PING, firewall=WITHOUT_WEB), root
+    )
     assert dropped == [UPDATE, DELETE_GROUP]
 
-    removed = await applied(fake, with_firewall((), PING), root)
+    removed = await applied_writes(fake, with_spoke_rules(PING, firewall=()), root)
     assert removed == [UPDATE]
