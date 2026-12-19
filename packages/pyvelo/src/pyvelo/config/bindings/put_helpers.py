@@ -45,7 +45,10 @@ def lan_block(module: dict[str, Json]) -> dict[str, Json]:
 
 
 def fill_absent(row: dict[str, Json], template: Mapping[str, Json]) -> None:
-    """Add to *row*, in place and at any depth, each key of *template* it lacks."""
+    """Add to *row*, in place and at any depth, each key of *template* it lacks.
+
+    Unlike `laid_over`, *row* keeps its key order, the added keys coming last.
+    """
     for key, value in template.items():
         if key not in row:
             row[key] = copy_json(value)

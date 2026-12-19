@@ -12,11 +12,10 @@ from pyvelo.config.bindings.base import (
     Unrepresentable,
 )
 from pyvelo.config.bindings.edge_vlan_overrides_get import vlan_overrides
-from pyvelo.config.bindings.helpers import module_data, rows_at, segment_ids
+from pyvelo.config.bindings.helpers import NOT_YET, module_data, rows_at, segment_ids
 from pyvelo.config.bindings.interface_rows import UNMODELLED_TYPES, RowContext
 from pyvelo.config.bindings.interfaces_put import ROUTED
 from pyvelo.config.bindings.override_rows import (
-    NOT_YET,
     is_sfp,
     profile_row,
     read_override,

@@ -31,6 +31,7 @@ from pyvelo.config.bindings.vlans_get import (
 from pyvelo.config.model.edge_vlans import LocalVlan, VlanOverride
 from pyvelo.config.model.vlan import Shared
 from pyvelo.config.snapshot import EdgeWire
+from pyvelo.config.supported import SHARED_VLAN_OVERRIDE
 from pyvelo.core.json import Json
 
 type _Rows = list[dict[str, Json]]
@@ -70,9 +71,7 @@ def _override(
 ) -> Read[VlanOverride]:
     label = f"VLAN {taken.vlan.vlan_id} {taken.name!r}"
     if isinstance(taken.vlan.addressing, Shared):
-        return Unrepresentable(
-            f"{label}: overriding a shared VLAN is not supported yet"
-        )
+        return Unrepresentable(f"{label}: {SHARED_VLAN_OVERRIDE}")
     return _whole(label, raw, taken.made, segments, lambda f: VlanOverride(**f))
 
 

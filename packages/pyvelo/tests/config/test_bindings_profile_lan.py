@@ -374,7 +374,7 @@ def test_routed_port_with_an_unknown_overlay_is_unrepresentable() -> None:
 
     wire, names = changed("03-hub-ge4-routed", "ut1-hub", unknown)
     assert INTERFACES.get(wire, names) == Unrepresentable(
-        "models.edge6X0 port GE1: wanOverlay is SOMETHING"
+        'models.edge6X0 port GE1: wanOverlay "SOMETHING" is not supported yet'
     )
 
 

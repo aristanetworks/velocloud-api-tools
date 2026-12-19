@@ -16,6 +16,7 @@ from pyvelo.config.bindings.vlans_get import is_local, vlan_id_of
 from pyvelo.config.model.edge_vlans import LocalVlan, VlanOverride
 from pyvelo.config.model.vlan import PerEdge
 from pyvelo.config.snapshot import EdgeWire
+from pyvelo.config.supported import SHARED_VLAN_OVERRIDE
 from pyvelo.core.json import Absent, Json
 
 type _Row = dict[str, Json]
@@ -57,7 +58,7 @@ def put_override_vlan(
     vlan_id, made = taken.vlan.vlan_id, taken.made
     per_edge = isinstance(taken.vlan.addressing, PerEdge)
     if not isinstance(want, Absent) and not per_edge:
-        raise PutError(f"VLAN {name}: overriding a shared VLAN is not supported yet")
+        raise PutError(f"VLAN {name}: {SHARED_VLAN_OVERRIDE}")
 
     def write(row: _Row | None) -> _Row | None:
         if isinstance(want, Absent):

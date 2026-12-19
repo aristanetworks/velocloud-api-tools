@@ -8,7 +8,7 @@ from typing import Final, NamedTuple, cast
 from pydantic import TypeAdapter, ValidationError
 
 from pyvelo.config.bindings.base import Read, Unrepresentable
-from pyvelo.config.flatten import FieldPath, render_value
+from pyvelo.config.flatten import FieldPath, render_path, render_value
 from pyvelo.config.identity import ConfiguredWire
 from pyvelo.config.load import validation_problems
 from pyvelo.config.model import kind_noun
@@ -18,6 +18,7 @@ from pyvelo.core.json import ABSENT, Json, Value, dig, is_dict, is_list, same_js
 from pyvelo.wire.fills import EdgeModule
 
 UNSUPPORTED: Final = "edge overrides are not supported yet"
+NOT_YET: Final = "is not supported yet"
 SEGMENT_REF: Final = "deviceSettings:segment"
 IPV4_BITS: Final = 32
 _ALL_ONES: Final = (1 << IPV4_BITS) - 1
@@ -366,3 +367,16 @@ def first_difference(
                 return difference
         return None
     return None if same_json(found, wanted) else Difference(at, found, wanted)
+
+
+def override_change(
+    label: str, found: Value, wanted: Value, *, ignored: Collection[str] = ()
+) -> Unrepresentable | None:
+    """Why stored *found* is not the override row *wanted*: its first difference."""
+    if (difference := first_difference(found, wanted, ignored=ignored)) is None:
+        return None
+    return Unrepresentable(
+        f"{label}: {render_path(difference.path)} is"
+        f" {render_value(difference.found)}, not {render_value(difference.wanted)};"
+        f" an override that changes it {NOT_YET}"
+    )

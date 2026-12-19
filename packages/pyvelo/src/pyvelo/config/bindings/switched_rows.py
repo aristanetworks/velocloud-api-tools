@@ -14,22 +14,19 @@ from typing import Literal
 from pyvelo.config.bindings.base import Read, Unrepresentable
 from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.bindings.helpers import (
+    NOT_YET,
     as_list,
     as_object,
     edge_profile_data,
-    first_difference,
     module_data,
+    override_change,
     rows_at,
     with_named,
     without_named,
 )
 from pyvelo.config.bindings.interface_rows import RowContext, read_switched
 from pyvelo.config.bindings.interfaces_put import ROUTED, SWITCHED, set_switched
-from pyvelo.config.bindings.override_rows import (
-    NOT_YET,
-    profile_row,
-    take_over_refusal,
-)
+from pyvelo.config.bindings.override_rows import profile_row, take_over_refusal
 from pyvelo.config.bindings.put_helpers import edge_family_of, with_module
 from pyvelo.config.bindings.vlans_get import (
     is_local,
@@ -37,7 +34,6 @@ from pyvelo.config.bindings.vlans_get import (
     vlan_id_of,
     vlan_names,
 )
-from pyvelo.config.flatten import render_path, render_value
 from pyvelo.config.model.edge_overrides import PortOverride, SwitchedOverride
 from pyvelo.config.model.profile import Disabled, Routed
 from pyvelo.config.snapshot import EdgeWire
@@ -181,13 +177,7 @@ def read_switched_override(
     if isinstance(mode, Unrepresentable):
         return mode
     expected = switched_override_row(made, mode, _ids(at.vlans))
-    if difference := first_difference(row, expected):
-        path, found, wanted = difference
-        return Unrepresentable(
-            f"{label}: {render_path(path)} is {render_value(found)}, not"
-            f" {render_value(wanted)}; an override that changes it {NOT_YET}"
-        )
-    return mode
+    return override_change(label, row, expected) or mode
 
 
 def _effective(

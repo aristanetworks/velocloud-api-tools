@@ -16,9 +16,9 @@ from pyvelo.config.bindings.base import Read, Unrepresentable
 from pyvelo.config.bindings.helpers import (
     as_object,
     built,
-    first_difference,
     ipv4_interface,
     listed,
+    override_change,
     read_each,
     typed,
     unknown_key,
@@ -27,7 +27,7 @@ from pyvelo.config.bindings.put_helpers import stamped
 from pyvelo.config.bindings.vlan_dhcp_get import DhcpPool, dhcp_pool
 from pyvelo.config.bindings.vlan_dhcp_put import dhcp_table
 from pyvelo.config.bindings.vlans_get import IF_PRESENT, read_vlan
-from pyvelo.config.flatten import render_path, render_value
+from pyvelo.config.flatten import render_value
 from pyvelo.config.model.common import SegmentName
 from pyvelo.config.model.edge_vlans import (
     EdgeVlan,
@@ -276,11 +276,4 @@ def unchanged(
             inner["override"] = True
     if "interfaces" not in raw:
         expected.pop("interfaces", None)
-    if difference := first_difference(as_stored, expected):
-        return Unrepresentable(
-            f"{label}: {render_path(difference.path)} is"
-            f" {render_value(difference.found)}, not"
-            f" {render_value(difference.wanted)}; an override that changes it is"
-            " not supported yet"
-        )
-    return None
+    return override_change(label, as_stored, expected)

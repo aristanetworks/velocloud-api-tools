@@ -17,6 +17,7 @@ from pyvelo.config.model.vlan import PerEdge, Shared, prefix_length
 from pyvelo.config.problems import Problem
 
 SUPPORTED_VLAN_PREFIXES: Final = range(16, 31)
+SHARED_VLAN_OVERRIDE: Final = "overriding a shared VLAN is not supported yet"
 PORT_KINDS_CHANGEABLE: Final = frozenset({"edge6X0"})
 _UNIT_FIELDS: Final[tuple[FieldPath, ...]] = (("overrides",), ("local_vlans",))
 
@@ -68,8 +69,8 @@ def _override_problems(
             yield Problem(
                 file,
                 render_path(("overrides", "vlans", vlan_name)),
-                f"VLAN {vlan_name} is shared on profile {profile.name}; overriding"
-                " a shared VLAN is not supported yet",
+                f"VLAN {vlan_name} is shared on profile {profile.name};"
+                f" {SHARED_VLAN_OVERRIDE}",
             )
     if (section := profile.models.get(edge.model)) is None:
         return

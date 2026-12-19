@@ -5,9 +5,10 @@ from dataclasses import dataclass
 from typing import Final, TypedDict
 
 from pyvelo.config.bindings.base import Read, Unrepresentable
-from pyvelo.config.bindings.helpers import built, expect, typed
+from pyvelo.config.bindings.helpers import NOT_YET, as_object, built, expect, typed
+from pyvelo.config.flatten import render_value
 from pyvelo.config.model.profile import Access, Interface, Routed, Trunk
-from pyvelo.core.json import Json, is_list, whole
+from pyvelo.core.json import ABSENT, Json, is_list, whole
 from pyvelo.wire.routed_rows import (
     IF_PRESENT_ADDRESSING,
     IF_PRESENT_BY_ROLE,
@@ -163,17 +164,20 @@ def _untagged(
             )
 
 
-def _role_and_addressing(
-    label: str, row: _Routed
+def role_and_addressing(
+    label: str, row: Mapping[str, Json]
 ) -> Read[tuple[PortOverlay, PortAddressing]]:
-    overlay = PORT_OVERLAYS.get(row["wanOverlay"])
-    addressing = ADDRESSING.get(row["addressing"].get("type"))
+    """Routed row *row*'s role, overlay and addressing kind, or why not."""
+    addressing = as_object(row.get("addressing"))
+    kind = ADDRESSING.get(addressing.get("type"))
+    if kind is None:
+        shown = render_value(addressing.get("type", ABSENT))
+        return Unrepresentable(f"{label}: addressing.type {shown} {NOT_YET}")
+    overlay = PORT_OVERLAYS.get(row.get("wanOverlay"))
     if overlay is None:
-        return Unrepresentable(f"{label}: wanOverlay is {row['wanOverlay']}")
-    if addressing is None:
-        shown = row["addressing"].get("type")
-        return Unrepresentable(f"{label}: addressing.type is {shown}")
-    return overlay, addressing
+        shown = render_value(row.get("wanOverlay", ABSENT))
+        return Unrepresentable(f"{label}: wanOverlay {shown} {NOT_YET}")
+    return overlay, kind
 
 
 def read_routed(label: str, raw: dict[str, Json], at: RowContext) -> Read[Interface]:
@@ -181,7 +185,7 @@ def read_routed(label: str, raw: dict[str, Json], at: RowContext) -> Read[Interf
     row = typed(label, raw, _Routed)
     if isinstance(row, Unrepresentable):
         return row
-    kind = _role_and_addressing(label, row)
+    kind = role_and_addressing(label, raw)
     if isinstance(kind, Unrepresentable):
         return kind
     (role, overlay), addressing = kind
