@@ -48,6 +48,7 @@ SPOKE: Final = ResourceKey("Profile", "ut1-spoke")
 HUB_1: Final = ResourceKey("Edge", "ut1-hub-1")
 SPOKE_1: Final = ResourceKey("Edge", "ut1-spoke-1")
 SPOKE_2: Final = ResourceKey("Edge", "ut1-spoke-2")
+SPOKE_X: Final = ResourceKey("Profile", "ut1-spoke-x")
 _TEMPLATE_STAGES: Final = (
     ("02-hub-profile-created", HUB),
     ("04-hub-edge-provisioned", HUB_1),
@@ -125,6 +126,18 @@ def renamed(files: Path, old: ResourceKey, new: ResourceKey) -> None:
         files, f"{folder}/{new.name}.yaml", text.replace(f"name: {old.name}\n", named)
     )
     drop(files, f"{folder}/{old.name}.yaml")
+
+
+def spoke_renamed(files: Path) -> Documents:
+    renamed(files, SPOKE, SPOKE_X)
+    for edge in (SPOKE_1, SPOKE_2):
+        edit(
+            files,
+            f"edges/{edge.name}.yaml",
+            "profile: ut1-spoke\n",
+            "profile: ut1-spoke-x\n",
+        )
+    return load(files)
 
 
 def scheduled(

@@ -9,7 +9,7 @@ from schedule_edits import (
     remove_guest_addresses,
     remove_guest_vlan,
 )
-from schedule_helpers import copy_hub_and_spokes, edit, load
+from schedule_helpers import copy_hub_and_spokes, edit, load, spoke_renamed
 from vlan_override_helpers import (
     SPOKE_2_FILE,
     spoke_2_networks,
@@ -72,8 +72,9 @@ async def test_a_run_that_adds_and_removes_a_local_vlan_converges(
     assert 40 not in [row["vlanId"] for row in spoke_2_networks(fake, state)]
 
 
+@pytest.mark.parametrize("profile", ["ut1-spoke", "ut1-spoke-x"])
 async def test_removing_a_profile_vlan_an_edge_takes_over_is_refused_before_any_call(
-    tmp_path: Path,
+    tmp_path: Path, profile: str
 ) -> None:
     fake, state = await u1_applied(tmp_path)
     folder = copy_hub_and_spokes(tmp_path)
@@ -81,10 +82,11 @@ async def test_removing_a_profile_vlan_an_edge_takes_over_is_refused_before_any_
     edit(folder, SPOKE_2_FILE, GUEST_OVERRIDE, "")
     remove_guest_vlan(folder)
     remove_guest_addresses(folder, SPOKE_EDGE_FILES[0])
+    docs = load(folder) if profile == "ut1-spoke" else spoke_renamed(folder)
     sent = len(writes(fake))
-    report = await run(fake, load(folder), state)
+    report = await run(fake, docs, state)
     assert report.refused == (
-        "refused: profiles/ut1-spoke.yaml:vlans.guest: removing VLAN guest (VLAN ID"
+        f"refused: profiles/{profile}.yaml:vlans.guest: removing VLAN guest (VLAN ID"
         " 20) is refused while edge ut1-spoke-2 takes it over in the VCO, which would"
         " keep it as the edge's own VLAN; give it back on the edge first"
     )
