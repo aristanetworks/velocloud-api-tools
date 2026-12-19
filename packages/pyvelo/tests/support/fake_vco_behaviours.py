@@ -7,8 +7,7 @@ from typing import Any, Final, NamedTuple, Protocol, Self, cast
 from fill_helpers import completed_settings, rows_by_name
 from lab_stages import FIXTURES, entries, stage_json
 from pyvelo.config.bindings.helpers import as_object, module_refs, rows_at
-from pyvelo.config.bindings.rules_get import SIDE_KEYS
-from pyvelo.config.bindings.rules_put import GROUP_REFS
+from pyvelo.config.bindings.rules_get import GROUP_REFS, SIDE_KEYS
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.testing import ModuleStore
 from pyvelo.testing.answers import ERRORS, RpcError

@@ -10,7 +10,12 @@ from pyvelo.config.bindings.desired import Desired, PutError
 from pyvelo.config.bindings.helpers import group_label, group_rows, refusal, typed
 from pyvelo.config.bindings.resources_get import by_row
 from pyvelo.config.flatten import render_value
-from pyvelo.config.model.common import Ports, number_bounds, number_or_range
+from pyvelo.config.model.common import (
+    Ports,
+    number_bounds,
+    number_or_range,
+    protocols_by_number,
+)
 from pyvelo.config.model.service_group import (
     ICMP_FIELDS,
     PORT_FIELDS,
@@ -27,7 +32,7 @@ from pyvelo.core.json import Json, copy_json, is_dict
 
 _PORT_KEYS: Final = frozenset({"port_low", "port_high"})
 _ICMP_KEYS: Final = frozenset({"type", "code_low", "code_high"})
-_FIELDS: Final[Mapping[int, EntryField]] = {n: f for f, n in PROTOCOLS.items()}
+_FIELDS: Final = protocols_by_number(PROTOCOLS)
 _KIND: Final = "ServiceGroup"
 _PORT_SET: Final = TypeAdapter[PortSet](PortSet)
 _ICMP_SET: Final = TypeAdapter[IcmpSet](IcmpSet)

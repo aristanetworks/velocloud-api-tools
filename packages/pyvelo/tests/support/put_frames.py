@@ -38,7 +38,7 @@ from put_frames_vpn import (
 from put_frames_wan import WAN_LINK_KEYS, link_rows, without_links
 from pyvelo.config.bindings.cloud_security_get import PROVIDER_REF
 from pyvelo.config.bindings.helpers import as_list, module_refs
-from pyvelo.config.bindings.rules_put import GROUP_REFS
+from pyvelo.config.bindings.rules_get import GROUP_REFS
 from pyvelo.config.bindings.vpn_get import HUB_REF
 from pyvelo.config.identity import Wire
 from pyvelo.config.snapshot import EdgeWire, ProfileWire

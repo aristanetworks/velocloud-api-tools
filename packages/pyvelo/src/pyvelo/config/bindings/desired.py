@@ -27,7 +27,7 @@ def _unique(by_id: Mapping[int, str]) -> dict[str, int]:
     return {name: id_ for id_, name in by_id.items() if name not in shared}
 
 
-def by_name[V](kind: str, found: Mapping[str, V], name: str) -> V:
+def named_or_refused[V](kind: str, found: Mapping[str, V], name: str) -> V:
     """The *kind* in *found* named *name*, or a refusal naming it."""
     if name not in found:
         raise PutError(f"no {kind} named {name!r}")
@@ -72,20 +72,22 @@ class Desired:
 
     def edge(self, name: str) -> EdgeIds:
         """The IDs of edge *name*."""
-        return by_name("edge", self.edges, name)
+        return named_or_refused("edge", self.edges, name)
 
     def application(self, name: str) -> int:
         """The ID of application *name*."""
         if name in self.names.applications.values() and name not in self.applications:
             raise PutError(f"{name!r} names more than one application")
-        return by_name("application", self.applications, name)
+        return named_or_refused("application", self.applications, name)
 
     def category(self, name: str) -> int:
         """The ID of application category *name*."""
         if name in self.names.categories.values() and name not in self.categories:
             raise PutError(f"{name!r} names more than one application category")
-        return by_name("application category", self.categories, name)
+        return named_or_refused("application category", self.categories, name)
 
     def cloud_security_service(self, name: str) -> dict[str, Json]:
         """The object row of cloud security service *name*."""
-        return by_name("cloud security service", self.cloud_security_services, name)
+        return named_or_refused(
+            "cloud security service", self.cloud_security_services, name
+        )

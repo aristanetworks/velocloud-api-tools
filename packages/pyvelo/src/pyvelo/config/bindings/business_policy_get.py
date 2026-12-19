@@ -27,7 +27,6 @@ from pyvelo.config.bindings.policy_action_get import (
 from pyvelo.config.bindings.rules_get import (
     ANY_HOST,
     ANY_IPV6,
-    ANY_NUMBER,
     RULE_KEYS,
     TRAFFIC_KEYS,
     TYPICAL_MATCH,
@@ -39,6 +38,7 @@ from pyvelo.config.bindings.rules_get import (
     read_traffic,
 )
 from pyvelo.config.flatten import render_value
+from pyvelo.config.model.common import ANY_NUMBER
 from pyvelo.config.model.policy import (
     DEFAULT_RULES,
     DEFAULT_SCOPES,

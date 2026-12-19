@@ -293,6 +293,7 @@ def lab_clone() -> Snapshot:
         "profiles": {record["name"]: entry},
         "edges": {},
         "address_groups": [],
+        "service_groups": [],
         "services": [],
     }
     return snapshot_from_json(

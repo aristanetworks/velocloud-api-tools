@@ -6,7 +6,7 @@ from pyvelo.config.bindings.business_policy_get import BUSINESS_POLICY, POLICY_I
 from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.bindings.helpers import as_object, module_refs, rows_at
 from pyvelo.config.bindings.puts import BUSINESS_POLICY_PUT
-from pyvelo.config.bindings.rules_put import ADDRESS_GROUP_REF, SERVICE_GROUP_REF
+from pyvelo.config.bindings.rules_get import ADDRESS_GROUP_REF, SERVICE_GROUP_REF
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.policy import BusinessPolicyRule, PolicyMatch
 from pyvelo.config.model.rule_match import GroupRef

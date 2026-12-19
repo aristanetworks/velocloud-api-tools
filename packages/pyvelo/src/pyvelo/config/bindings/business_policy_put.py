@@ -25,13 +25,13 @@ from pyvelo.config.bindings.put_helpers import (
     stamped,
     with_module,
 )
-from pyvelo.config.bindings.rules_get import ANY_NUMBER
 from pyvelo.config.bindings.rules_put import (
     group_refs,
     rule_name,
     write_ip_version,
     write_traffic,
 )
+from pyvelo.config.model.common import ANY_NUMBER
 from pyvelo.config.model.policy import (
     BusinessPolicyRule,
     DefaultRuleAction,

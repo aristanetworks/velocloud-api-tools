@@ -54,6 +54,15 @@ IP_PROTOCOL_NUMBERS: Final[Mapping[_NumberedProtocol, int]] = {
     "icmpv6": 58,
 }
 """The IP protocol number of each protocol a rule or a service group names."""
+ANY_NUMBER: Final = -1
+"""The number a rule or service group row stores for any protocol, port or code."""
+
+
+def protocols_by_number[P: _NumberedProtocol](
+    protocols: Iterable[P],
+) -> Mapping[int, P]:
+    """The protocol of each IP protocol number, for the *protocols* given."""
+    return {IP_PROTOCOL_NUMBERS[protocol]: protocol for protocol in protocols}
 
 
 class UserModel(BaseModel):

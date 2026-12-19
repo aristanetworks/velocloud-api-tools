@@ -6,6 +6,7 @@ from typing import Annotated, Final, Literal, Self, get_args
 from pydantic import Field, model_validator
 
 from pyvelo.config.model.common import (
+    ANY_NUMBER,
     IP_PROTOCOL_NUMBERS,
     Name,
     NumberOrRange,
@@ -29,7 +30,6 @@ PROTOCOLS: Final[Mapping[EntryField, int]] = {
 }
 """Each entry field's IP protocol number, in the order a write lists the rows."""
 _MOST_ENTRIES: Final = 256
-_ANY_CODE: Final = (-1, -1)
 
 type IcmpNumber = Annotated[int, Field(strict=True, ge=0, le=254)]
 
@@ -59,7 +59,7 @@ class IcmpMatch(UserModel):
 
 
 def _icmp_key(entry: IcmpMatch) -> tuple[int, ...]:
-    code = _ANY_CODE if entry.code is None else number_bounds(entry.code)
+    code = (ANY_NUMBER, ANY_NUMBER) if entry.code is None else number_bounds(entry.code)
     return (entry.type, *code)
 
 
