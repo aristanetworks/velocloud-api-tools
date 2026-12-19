@@ -1,6 +1,6 @@
 """Reads of an edge's own addresses on its ports."""
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection
 from typing import Final, TypedDict
 
 from pyvelo.config.bindings.base import (
@@ -19,7 +19,7 @@ from pyvelo.config.bindings.helpers import (
     typed,
 )
 from pyvelo.config.bindings.interface_rows import TYPICAL_ADDRESSING, UNMODELLED_TYPES
-from pyvelo.config.bindings.interfaces_get import INTERFACES
+from pyvelo.config.bindings.interfaces_get import edge_profile_ports
 from pyvelo.config.bindings.override_rows import read_address
 from pyvelo.config.bindings.resources_get import edge_family
 from pyvelo.config.model.common import lan_ports
@@ -45,17 +45,6 @@ def _family_ports(wire: EdgeWire) -> Read[tuple[str, frozenset[str]]]:
     if isinstance(family, Unrepresentable):
         return family
     return family, frozenset(lan_ports(family))
-
-
-def _profile_ports(
-    wire: EdgeWire, names: Names, family: str
-) -> Read[Mapping[str, Interface]]:
-    models = INTERFACES.get(wire.profile, names) if wire.profile else None
-    if models is None or isinstance(models, Unrepresentable):
-        return Unrepresentable("the profile's ports cannot be read")
-    if family not in models:
-        return Unrepresentable(f"the profile has no {family} ports")
-    return models[family].interfaces
 
 
 def read_port(label: str, raw: dict[str, Json], made: Interface) -> Read[EdgeInterface]:
@@ -107,7 +96,7 @@ def _owned(
     lan: frozenset[str],
     taken: Collection[str],
 ) -> Read[dict[str, EdgeInterface]]:
-    profile = _profile_ports(wire, names, family)
+    profile = edge_profile_ports(wire, names, family)
     found: dict[str, EdgeInterface] = {}
     for raw in _rows(wire, "routedInterfaces"):
         port = raw.get("name")

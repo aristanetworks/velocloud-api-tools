@@ -6,7 +6,7 @@ from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.desired import Desired, PutError
 from pyvelo.config.bindings.edge_interfaces_get import read_port
 from pyvelo.config.bindings.helpers import as_object, rows_at
-from pyvelo.config.bindings.interfaces_get import INTERFACES
+from pyvelo.config.bindings.interfaces_get import edge_profile_ports
 from pyvelo.config.bindings.override_rows import (
     address_row,
     inherited_row,
@@ -23,20 +23,9 @@ from pyvelo.config.bindings.switched_rows import (
     given_back_switched,
 )
 from pyvelo.config.model.edge_overrides import EdgeInterface
-from pyvelo.config.model.profile import Interface, Routed
+from pyvelo.config.model.profile import Routed
 from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import Absent, Json, is_dict, is_list
-
-
-def _profile_ports(
-    wire: EdgeWire, family: str, ctx: Desired
-) -> Mapping[str, Interface]:
-    models = INTERFACES.get(wire.profile, ctx.names) if wire.profile else None
-    if models is None or isinstance(models, Unrepresentable):
-        raise PutError("the profile's ports cannot be read")
-    if family not in models:
-        raise PutError(f"the profile has no {family} ports")
-    return models[family].interfaces
 
 
 def _addressed(row: dict[str, Json], port: str, interface: EdgeInterface) -> None:
@@ -94,7 +83,10 @@ def put_edge_port(
     if isinstance(want, Absent):
         return wire
     family = edge_family_of(wire)
-    made = _profile_ports(wire, family, ctx).get(port)
+    ports = edge_profile_ports(wire, ctx.names, family)
+    if isinstance(ports, Unrepresentable):
+        raise PutError(ports.reason)
+    made = ports.get(port)
     if made is None:
         raise PutError(f"the profile has no port {port}")
     static = isinstance(made, Routed) and made.addressing == "static"
