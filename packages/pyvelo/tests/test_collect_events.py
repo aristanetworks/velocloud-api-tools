@@ -14,6 +14,7 @@ from pyvelo.client._event_slices import (
 from pyvelo.client.enums.event import EventType
 from pyvelo.client.filters.report import FilterReport
 from pyvelo.client.filters.spec import FilterError
+from pyvelo.client.schemas.event import CreatedRule
 from pyvelo.core import ApiInterval
 from pyvelo.core.filters import F, S
 from pyvelo.frames._events import (
@@ -310,7 +311,7 @@ async def test_a_window_over_a_month_end_also_reads_late_arrivals(
         if rule["field"] == "created"
     ]
     day_before = LAST_MONTH - timedelta(days=1)
-    assert received == [[day_before.strftime("%Y-%m-%d %H:%M:%S")]]
+    assert received == [list(CreatedRule.at("greaterOrEquals", day_before).values)]
 
 
 def test_a_read_cut_at_max_items_reports_max_items_and_every_warning() -> None:

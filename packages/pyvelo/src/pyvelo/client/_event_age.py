@@ -48,6 +48,9 @@ READ_ERRORS: Final = (
     ValidationError,
 )
 """The errors an event read can fail with; any other error is the caller's fault."""
+NO_EVIDENCE_AGE: Final = timedelta(days=7)
+"""The retention age a poll assumes when no row read shows a younger one."""
+_NO_REUSE: Final = timedelta(0)
 _BRACKET_FRACTIONS: Final = (1 / 2, 1 / 4, 3 / 4, 1 / 8, 3 / 8, 5 / 8, 7 / 8)
 
 
@@ -69,14 +72,26 @@ class AgeBracket:
     likely_days: int | None
     """The one whole number of days in the bracket, when exactly one fits."""
 
+    def oldest_recent(self, deadline: datetime) -> datetime:
+        """The oldest event time whose rows are surely recent rows up to *deadline*."""
+        return deadline + CLOCK_MARGIN - self.lower
+
 
 class NoBracket(StrEnum):
     """Why an estimate gave no age bracket."""
 
     UNKNOWN = "unknown"
-    """Rows were read, but none was a recent row, or the bounds crossed."""
+    """No recent row was read, and an archived row younger than ``NO_EVIDENCE_AGE``
+    was, or the bounds crossed."""
     NO_ROWS = "no rows"
     """Every window read was empty."""
+    OLD_ROWS_ONLY = "old rows only"
+    """Every row read was an archived row older than ``NO_EVIDENCE_AGE``."""
+
+    @property
+    def is_evidence(self) -> bool:
+        """Whether the outcome holds for the VCO, rather than for the rows read."""
+        return self is NoBracket.UNKNOWN
 
 
 type AgeEstimate = AgeBracket | NoBracket
@@ -135,7 +150,11 @@ class _Bounds:
     def estimate(self) -> AgeEstimate:
         if not self.seen_rows:
             return NoBracket.NO_ROWS
-        if self.lower is None or self.crossed():
+        if self.crossed():
+            return NoBracket.UNKNOWN
+        if self.lower is None:
+            if self.upper is not None and self.upper > NO_EVIDENCE_AGE:
+                return NoBracket.OLD_ROWS_ONLY
             return NoBracket.UNKNOWN
         return AgeBracket(self.lower, self.upper, self.one_whole_day())
 
@@ -164,38 +183,78 @@ async def estimate_age_bracket(
     return bounds.estimate()
 
 
+@dataclass(frozen=True, slots=True)
+class _NoEvidence:
+    outcome: NoBracket
+    at: datetime
+
+
 class EventAgeCache:
     """A client's age bracket: estimated once, then kept for the client's lifetime."""
 
-    __slots__: tuple[str, ...] = ("_bracket", "_lock", "_runs", "_settled")
+    __slots__: tuple[str, ...] = (
+        "_kept",
+        "_last",
+        "_lock",
+        "_no_evidence",
+        "_runs",
+    )
 
     def __init__(self) -> None:
         """A cache with no estimate yet."""
         self._lock: asyncio.Lock = asyncio.Lock()
-        self._bracket: AgeBracket | None = None
-        self._settled: bool = False
+        self._kept: AgeEstimate | None = None
+        self._no_evidence: _NoEvidence | None = None
+        self._last: AgeEstimate | Exception = NoBracket.NO_ROWS
         self._runs: int = 0
 
-    async def bracket(
-        self, estimate: Callable[[], Awaitable[AgeEstimate]]
-    ) -> AgeBracket | None:
-        """The kept bracket, or None when it is unknown; runs *estimate* if needed.
+    async def estimate(
+        self,
+        run_estimate: Callable[[], Awaitable[AgeEstimate]],
+        *,
+        now: datetime,
+        reuse_no_evidence_for: timedelta = _NO_REUSE,
+    ) -> AgeEstimate:
+        """The kept estimate, else one from *run_estimate*, shared by waiting callers.
 
-        Callers that wait while an estimate runs share its outcome. An outcome with
-        no rows, or a read that failed, is no evidence: the call returns None and
-        keeps nothing, so a later call runs an estimate again.
+        A failed read raises and is not kept; no evidence is reused for a while.
         """
         runs_before = self._runs
         async with self._lock:
-            if self._settled or self._runs != runs_before:
-                return self._bracket
+            if self._runs != runs_before:
+                return self._shared()
+            if self._kept is not None:
+                return self._kept
+            if (
+                self._no_evidence is not None
+                and now - self._no_evidence.at < reuse_no_evidence_for
+            ):
+                return self._no_evidence.outcome
             try:
-                outcome = await estimate()
-            except READ_ERRORS:
-                return None
-            finally:
+                outcome = await run_estimate()
+            except READ_ERRORS as error:
                 self._runs += 1
-            if outcome is not NoBracket.NO_ROWS:
-                self._settled = True
-                self._bracket = outcome if isinstance(outcome, AgeBracket) else None
-            return self._bracket
+                self._last = error
+                raise
+            self._runs += 1
+            self._last = outcome
+            if isinstance(outcome, NoBracket) and not outcome.is_evidence:
+                self._no_evidence = _NoEvidence(outcome, now)
+            else:
+                self._kept = outcome
+            return outcome
+
+    def _shared(self) -> AgeEstimate:
+        if isinstance(self._last, Exception):
+            raise self._last
+        return self._last
+
+    async def bracket(
+        self, run_estimate: Callable[[], Awaitable[AgeEstimate]], *, now: datetime
+    ) -> AgeBracket | None:
+        """The kept bracket; None if unknown, without evidence, or the read failed."""
+        try:
+            outcome = await self.estimate(run_estimate, now=now)
+        except READ_ERRORS:
+            return None
+        return outcome if isinstance(outcome, AgeBracket) else None

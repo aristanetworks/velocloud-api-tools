@@ -9,7 +9,8 @@ from functools import partial
 from typing import TYPE_CHECKING, Final, Protocol
 
 from pyvelo.client._client_protocol import VcoClientBaseProtocol
-from pyvelo.client._event_age import AgeBracket, estimate_age_bracket
+from pyvelo.client._event_age import AgeBracket, AgeEstimate, estimate_age_bracket
+from pyvelo.client._event_poll import EventBatch, poll_from_cursor
 from pyvelo.client._event_slices import (
     EnterpriseEvents,
     EventReads,
@@ -37,16 +38,23 @@ from pyvelo.client.schemas.event import (
     OperatorEventItem,
     ProxyEventItem,
 )
-from pyvelo.core import ApiInterval, PaginatedResult, missing_or, utc_now
+from pyvelo.core import (
+    ApiInterval,
+    PaginatedResult,
+    missing_if_none,
+    missing_or,
+    utc_now,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Awaitable, Callable, Iterable
     from datetime import datetime
 
     from pydantic import MISSING
 
     from pyvelo.client.enums.event import EventType
     from pyvelo.client.paged import Paged
+    from pyvelo.client.stream_cursor import StreamCursor
     from pyvelo.core.filters import Filter, Sort
 
 
@@ -125,6 +133,31 @@ class EventMixin(Protocol):
             max_items=max_items,
         )
 
+    @domain_tag(EVENTS, PM_QOE, EDGE)
+    async def poll_events(self: _EventClient, cursor: StreamCursor) -> EventBatch:
+        """The events the VCO recorded since *cursor*'s last poll, each once.
+
+        The cursor, from ``StreamCursor.events``, alone sets what is polled. A gap is
+        a range of the time the VCO recorded events whose events could not be checked;
+        the next cursor stays before it, unless the limit on events a cursor keeps was
+        reached, which is also reported as a gap. Bus publishers commit the next
+        cursor with the publish and deduplicate on ``logical_id``. Save cursors with
+        ``to_json``, or ``to_compact`` for tool calls and buses. A cursor of another
+        VCO raises StreamCursorError; so does one that stopped too long ago, or a VCO
+        whose events can't be checked: catch up with ``collect_events``, then start
+        a new cursor.
+        """
+        cursor.check_vco(self)
+        return await poll_from_cursor(
+            self._read_enterprise_event_page,
+            cursor,
+            ages=self._event_age,  # pyright: ignore[reportPrivateUsage] (the client's slot for this mixin)
+            run_estimate=self._event_age_estimate(
+                missing_if_none(cursor.enterprise_id)
+            ),
+            clock=utc_now,
+        )
+
     @vco_method("event/getEnterpriseEvents")
     async def _read_enterprise_event_page(
         self: VcoClientBaseProtocol, request: GetEnterpriseEventPage
@@ -163,6 +196,15 @@ class EventMixin(Protocol):
         self: _EventClient, enterprise_id: int | MISSING
     ) -> AgeBracket | None:
         """The VCO's event age bracket, or None when unknown; read on first use."""
+        cache = self._event_age  # pyright: ignore[reportPrivateUsage] (the client's slot for this mixin)
+        return await cache.bracket(
+            self._event_age_estimate(enterprise_id), now=utc_now()
+        )
+
+    def _event_age_estimate(
+        self: _EventClient, enterprise_id: int | MISSING
+    ) -> Callable[[], Awaitable[AgeEstimate]]:
+        """An age bracket estimate from the enterprise's events, to run when needed."""
 
         async def read_probe(
             start: datetime, end: datetime
@@ -176,10 +218,7 @@ class EventMixin(Protocol):
             )
             return page.data
 
-        cache = self._event_age  # pyright: ignore[reportPrivateUsage] (the client's slot for this mixin)
-        return await cache.bracket(
-            partial(estimate_age_bracket, read_probe, clock=utc_now)
-        )
+        return partial(estimate_age_bracket, read_probe, clock=utc_now)
 
     @domain_tag(EVENTS)
     def get_operator_events(

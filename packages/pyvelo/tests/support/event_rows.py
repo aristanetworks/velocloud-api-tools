@@ -1,13 +1,16 @@
 import itertools
 import json
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, TypedDict, Unpack
 
 import httpx2
+from pydantic import MISSING
 from pyvelo.client.schemas.event import GetEnterpriseEventsItem
+from pyvelo.core import PaginatedResult, missing_or
+from pyvelo.core.base import PaginationMetadata
 
 EVENT_TIME = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -54,6 +57,31 @@ def event_wire(**fields: Unpack[EventRowFields]) -> dict[str, Any]:
 
 def event_item(**fields: Unpack[EventRowFields]) -> GetEnterpriseEventsItem:
     return GetEnterpriseEventsItem.model_validate(event_wire(**fields))
+
+
+def newest_first_page(
+    rows: Sequence[GetEnterpriseEventsItem],
+    *,
+    recent: Callable[[GetEnterpriseEventsItem], bool],
+    limit: int,
+    offset: int,
+) -> PaginatedResult[GetEnterpriseEventsItem]:
+    ordered = sorted(
+        rows, key=lambda row: (row.event_time, missing_or(row.id_, 0)), reverse=True
+    )
+    page = sorted(ordered[offset : offset + limit], key=lambda row: not recent(row))
+    more = offset + limit < len(ordered)
+    return PaginatedResult[GetEnterpriseEventsItem](
+        metadata=PaginationMetadata(
+            limit=limit, more=more, next_page_link=str(offset + limit) if more else None
+        ),
+        data=[
+            row.model_copy(
+                update={"edge_id": MISSING} | ({} if recent(row) else {"id_": MISSING})
+            )
+            for row in page
+        ],
+    )
 
 
 def _wire_moment(value: str | int) -> datetime:

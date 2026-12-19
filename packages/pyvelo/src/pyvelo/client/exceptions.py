@@ -104,6 +104,10 @@ class VcoReadOnlyError(VcoError):
         )
 
 
+class StreamCursorError(VcoError):
+    """Raised for a stream cursor that cannot be read, or cannot be polled on a VCO."""
+
+
 class VcoApiError(VcoError):
     """Raised when the VCO API returns a JSON-RPC error response."""
 
