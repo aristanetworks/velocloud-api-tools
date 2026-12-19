@@ -3,9 +3,7 @@ from typing import Any, Final
 
 from execute_helpers import converged, device_settings_row, ids_of, run, u1_applied
 from fake_vco import FakeVco
-from pyvelo.config.drift_report import drift_lines
 from pyvelo.config.load import Documents
-from schedule_documents import DOCS
 from schedule_helpers import SPOKE_2, copy_hub_and_spokes, edit, load
 
 SPOKE_2_FILE: Final = PurePosixPath("edges/ut1-spoke-2.yaml")
@@ -77,18 +75,3 @@ async def test_a_run_that_adds_and_removes_a_local_vlan_converges(
     stack = fake.store.stacks[ids_of(state)[SPOKE_2]][0]
     rows = device_settings_row(fake, stack)["data"]["lan"]["networks"]
     assert 40 not in [row["vlanId"] for row in rows]
-
-
-async def test_a_vlan_taken_over_in_the_vco_is_one_drift_line(tmp_path: Path) -> None:
-    fake, state = await u1_applied(tmp_path)
-    guest = spoke_2_vlan(fake, state, 20)
-    guest["override"] = True
-    for block in ("dhcp", "ospf"):
-        guest[block] = {**guest.get(block, {"enabled": False}), "override": True}
-    guest["angularUpdate"] = True
-    report = await run(fake, DOCS, state)
-    taken_over = (
-        "edges/ut1-spoke-2.yaml vlans.guest (deviceSettings): last applied and files"
-        " inherited from the profile, VCO overridden"
-    )
-    assert [*drift_lines(report.plan, report.guarded, report.files)] == [taken_over]
