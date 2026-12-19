@@ -1,57 +1,43 @@
-import dataclasses
-from ipaddress import IPv4Network
 from typing import Final
 
 import pytest
 from lab_stages import profile_at, readable
-from put_context import desired_at
-from pyvelo.config.bindings.business_policy_get import (
-    BUSINESS_POLICY,
-    IPV6_KEYS,
-    IPV6_NAT,
-)
-from pyvelo.config.bindings.desired import Desired, PutError
+from pyvelo.config.bindings.business_policy_get import BUSINESS_POLICY, POLICY_IPV6
+from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.bindings.helpers import as_object, module_refs, rows_at
 from pyvelo.config.bindings.puts import BUSINESS_POLICY_PUT
 from pyvelo.config.bindings.rules_put import ADDRESS_GROUP_REF, SERVICE_GROUP_REF
-from pyvelo.config.model.common import GLOBAL_SEGMENT, PortRange
+from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.policy import BusinessPolicyRule, PolicyAction, PolicyMatch
 from pyvelo.config.model.rule_match import GroupRef
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.core.json import Json
+from rule_match_cases import (
+    DC_SERVERS,
+    GROUP,
+    HIGH_RANGE,
+    NET_61,
+    NET_62,
+    SG,
+    WEB_GROUP,
+    context,
+)
 
 STAGE: Final = "16-rules"
-GROUP: Final = "ut1-dc-servers"
-WEB_ID: Final = "a1b2c3d4-0000-4000-8000-00000000b001"
-WEB_ROW: Final[dict[str, Json]] = {
-    "id": 9101, "logicalId": WEB_ID, "name": "web", "object": "PROPERTY",
-    "type": "port_group", "data": [{"proto": 6, "port_low": 443, "port_high": 443}],
-}  # fmt: skip
-CORP: Final = GroupRef(address_group=GROUP)
-WEB: Final = GroupRef(service_group="web")
-NET_62: Final = IPv4Network("10.62.1.0/24")
-NET_61: Final = IPv4Network("10.61.0.0/16")
-HIGH: Final = PortRange(low=1024, high=2048)
 MATCHES: Final[list[PolicyMatch]] = [
-    PolicyMatch(source=CORP, destination=WEB),
+    PolicyMatch(source=DC_SERVERS, destination=WEB_GROUP),
     PolicyMatch(destination=GroupRef(address_group=GROUP, service_group="web")),
-    PolicyMatch(source=WEB, destination=NET_61, ip_version="ipv4"),
+    PolicyMatch(source=WEB_GROUP, destination=NET_61, ip_version="ipv4"),
     PolicyMatch(source=NET_62, protocol="tcp", destination_ports=22, ip_version="ipv4"),
-    PolicyMatch(protocol="udp", source_ports=HIGH, destination_ports=53),
-    PolicyMatch(destination_ports=HIGH),
+    PolicyMatch(protocol="udp", source_ports=HIGH_RANGE, destination_ports=53),
+    PolicyMatch(destination_ports=HIGH_RANGE),
     PolicyMatch(protocol="gre"),
     PolicyMatch(protocol="icmp", ip_version="ipv4"),
-    PolicyMatch(source=CORP, protocol="icmp", ip_version="ipv4"),
+    PolicyMatch(source=DC_SERVERS, protocol="icmp", ip_version="ipv4"),
     PolicyMatch(protocol="tcp", ip_version="ipv4"),
-    PolicyMatch(application="Box", source=CORP),
+    PolicyMatch(application="Box", source=DC_SERVERS),
     PolicyMatch(category="Web", protocol="tcp", destination_ports=443),
 ]  # fmt: skip
-
-
-def context() -> Desired:
-    ctx = desired_at(STAGE)
-    names = dataclasses.replace(ctx.names, service_groups={WEB_ID: "web"})
-    return dataclasses.replace(ctx, service_groups={"web": WEB_ROW}, names=names)
 
 
 def rule(match: PolicyMatch, name: str = "r1") -> BusinessPolicyRule:
@@ -62,7 +48,7 @@ def rule(match: PolicyMatch, name: str = "r1") -> BusinessPolicyRule:
 
 def written(*rules: BusinessPolicyRule, wire: ProfileWire | None = None) -> ProfileWire:
     start = profile_at(STAGE)[0] if wire is None else wire
-    return BUSINESS_POLICY_PUT.put(start, {GLOBAL_SEGMENT: rules}, context())
+    return BUSINESS_POLICY_PUT.put(start, {GLOBAL_SEGMENT: rules}, context(STAGE))
 
 
 def rule_row(wire: ProfileWire, name: str = "r1") -> dict[str, Json]:
@@ -74,8 +60,12 @@ def rule_match(wire: ProfileWire, name: str = "r1") -> dict[str, Json]:
     return as_object(rule_row(wire, name)["match"])
 
 
+def key_sets(row: dict[str, Json]) -> tuple[set[str], set[str]]:
+    return set(as_object(row["match"])), set(as_object(row["action"]))
+
+
 def read_back(wire: ProfileWire) -> tuple[BusinessPolicyRule, ...]:
-    found = readable(BUSINESS_POLICY.get(wire, context().names))
+    found = readable(BUSINESS_POLICY.get(wire, context(STAGE).names))
     return readable(found[GLOBAL_SEGMENT])
 
 
@@ -93,10 +83,18 @@ def test_rewriting_a_policy_rule_over_another_reads_back_as_the_new_rule(
     assert read_back(wire) == (rule(match),)
 
 
+def test_a_rule_rewritten_from_ipv4_to_both_versions_has_a_new_rules_keys() -> None:
+    ipv4 = rule(PolicyMatch(source=NET_62, ip_version="ipv4"))
+    found = rule_row(written(rule(PolicyMatch()), wire=written(ipv4)))
+    assert key_sets(found) == key_sets(rule_row(written(rule(PolicyMatch()))))
+
+
 def test_a_group_side_writes_only_the_named_group_as_the_ui_does() -> None:
-    found = rule_match(written(rule(PolicyMatch(source=CORP, destination=WEB))))
-    group_id = context().address_groups[GROUP]["logicalId"]
-    assert (found["sAddressGroup"], found["dPortGroup"]) == (group_id, WEB_ID)
+    found = rule_match(
+        written(rule(PolicyMatch(source=DC_SERVERS, destination=WEB_GROUP)))
+    )
+    group_id = context(STAGE).address_groups[GROUP]["logicalId"]
+    assert (found["sAddressGroup"], found["dPortGroup"]) == (group_id, SG)
     assert "sPortGroup" not in found
     assert "dAddressGroup" not in found
     assert (found["sip"], found["ssm"], found["dip"]) == (
@@ -107,7 +105,7 @@ def test_a_group_side_writes_only_the_named_group_as_the_ui_does() -> None:
 
 
 def test_protocol_and_ports_write_the_ui_values() -> None:
-    match = PolicyMatch(protocol="udp", source_ports=HIGH, destination_ports=53)
+    match = PolicyMatch(protocol="udp", source_ports=HIGH_RANGE, destination_ports=53)
     found = rule_match(written(rule(match)))
     keys = ("proto", "sport_low", "sport_high", "dport_low", "dport_high")
     assert [found[k] for k in keys] == [17, 1024, 2048, 53, 53]
@@ -126,15 +124,15 @@ def test_protocol_and_ports_write_the_ui_values() -> None:
 def test_an_ipv4_policy_rule_holds_no_ipv6_keys(match: PolicyMatch) -> None:
     found = rule_row(written(rule(match)))
     assert as_object(found["match"])["ipVersion"] == "IPv4"
-    assert [k for k in IPV6_KEYS if k in as_object(found["match"])] == []
-    assert IPV6_NAT not in as_object(found["action"])
+    assert [k for k in POLICY_IPV6.match if k in as_object(found["match"])] == []
+    assert [k for k in POLICY_IPV6.action if k in as_object(found["action"])] == []
 
 
 def test_rewriting_a_full_policy_rule_to_any_traffic_resets_every_match_key() -> None:
     full = PolicyMatch(
         source=NET_62,
         protocol="tcp",
-        source_ports=HIGH,
+        source_ports=HIGH_RANGE,
         destination_ports=22,
         ip_version="ipv4",
     )
@@ -147,16 +145,16 @@ def test_rewriting_a_full_policy_rule_to_any_traffic_resets_every_match_key() ->
 
 def test_each_group_a_qos_module_uses_gets_one_ref_row_in_its_family() -> None:
     wire = written(
-        rule(PolicyMatch(source=CORP, destination=WEB)),
-        rule(PolicyMatch(destination=CORP), "r2"),
-        rule(PolicyMatch(source=WEB), "r3"),
+        rule(PolicyMatch(source=DC_SERVERS, destination=WEB_GROUP)),
+        rule(PolicyMatch(destination=DC_SERVERS), "r2"),
+        rule(PolicyMatch(source=WEB_GROUP), "r3"),
     )
     module = wire.modules["QOS"]
-    group = context().address_groups[GROUP]
+    group = context(STAGE).address_groups[GROUP]
     assert [r["logicalId"] for r in module_refs(module, ADDRESS_GROUP_REF)] == [
         group["logicalId"]
     ]
-    assert [r["logicalId"] for r in module_refs(module, SERVICE_GROUP_REF)] == [WEB_ID]
+    assert [r["logicalId"] for r in module_refs(module, SERVICE_GROUP_REF)] == [SG]
     dropped = written(wire=wire).modules["QOS"]
     assert module_refs(dropped, SERVICE_GROUP_REF) == []
 

@@ -18,15 +18,22 @@ from pyvelo.config.bindings.helpers import (
     segments_where,
     unknown_key,
 )
-from pyvelo.config.bindings.policy_action_get import Place, action_keys, read_action
+from pyvelo.config.bindings.policy_action_get import (
+    NO_NAT,
+    Place,
+    action_keys,
+    read_action,
+)
 from pyvelo.config.bindings.rules_get import (
     ANY_HOST,
+    ANY_IPV6,
     ANY_NUMBER,
     RULE_KEYS,
     TRAFFIC_KEYS,
     TYPICAL_MATCH,
     TYPICAL_MATCH_IF_PRESENT,
     V6_KEYS,
+    Ipv6Keys,
     application_name,
     read_rules,
     read_traffic,
@@ -49,8 +56,10 @@ IP_VERSIONS: Final[dict[str, Literal["both", "ipv4"]]] = {
     "IPv4v6": "both",
     "IPv4": "ipv4",
 }
-IPV6_KEYS: Final = (*sorted(V6_KEYS), "dip_prenat_enabledV6", "sip_prenat_enabledV6")
-IPV6_NAT: Final = "natV6"
+POLICY_IPV6: Final = Ipv6Keys(
+    match={**ANY_IPV6, "dip_prenat_enabledV6": 0, "sip_prenat_enabledV6": 0},
+    action={"natV6": NO_NAT},
+)
 TYPICAL_POLICY_MATCH: Final[dict[str, Json]] = {
     k: v
     for k, v in TYPICAL_MATCH.items()
@@ -95,11 +104,9 @@ def _family(
     if version is None:
         return Unrepresentable(f"{label} match: ipVersion is {render_value(stated)}")
     if version == "both":
-        return (
-            expect(f"{label} match", match, {"dipV6": "any", "sipV6": "any"}) or version
-        )
-    present = [k for k in IPV6_KEYS if k in match]
-    present += [IPV6_NAT] if IPV6_NAT in action else []
+        return expect(f"{label} match", match, ANY_IPV6) or version
+    present = [k for k in POLICY_IPV6.match if k in match]
+    present += [k for k in POLICY_IPV6.action if k in action]
     if present:
         return Unrepresentable(f"{label}: an {stated} rule has {', '.join(present)}")
     return version

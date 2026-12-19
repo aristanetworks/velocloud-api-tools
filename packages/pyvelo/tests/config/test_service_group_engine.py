@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Final
 
 import pytest
-from execute_helpers import converged, run, sent_since, writes
+from execute_helpers import applied_writes, sent_since, writes
 from fake_vco import FakeVco
 from fake_vco_renames import UPDATE_GROUP
 from pyvelo.client.enums.enterprise import ObjectGroupType
@@ -45,37 +45,33 @@ async def port_groups(fake: FakeVco) -> list[tuple[str, list[Json]]]:
     return [(row["name"], row["data"]) for row in rows]
 
 
-async def applies(fake: FakeVco, docs: Documents, root: Path) -> list[str]:
-    since = len(fake.calls)
-    report = await run(fake, docs, root)
-    assert report.ok, report
-    assert await converged(fake, docs, root)
-    return [m for m, _ in sent_since(fake, since)]
-
-
 async def test_a_service_group_is_created_changed_renamed_and_deleted(
     tmp_path: Path,
 ) -> None:
     fake = FakeVco()
-    assert await applies(fake, only(WEB), tmp_path) == ["enterprise/insertObjectGroup"]
+    assert await applied_writes(fake, only(WEB), tmp_path) == [
+        "enterprise/insertObjectGroup"
+    ]
     assert await port_groups(fake) == [("web", [TCP_443, UDP_53])]
 
     changed = WEB.model_copy(
         update={"tcp": (PortRange(low=8000, high=8100),), "icmp": (IcmpMatch(type=8),)}
     )
     since = len(fake.calls)
-    assert await applies(fake, only(changed), tmp_path) == [UPDATE_GROUP]
+    assert await applied_writes(fake, only(changed), tmp_path) == [UPDATE_GROUP]
     assert all("name" not in params for _, params in sent_since(fake, since))
     ports = {"proto": 6, "port_low": 8000, "port_high": 8100}
     assert await port_groups(fake) == [("web", [ports, UDP_53, ECHO])]
 
     renamed = changed.model_copy(update={"name": "web-2", "renamed_from": "web"})
     since = len(fake.calls)
-    assert await applies(fake, only(renamed), tmp_path) == [UPDATE_GROUP]
+    assert await applied_writes(fake, only(renamed), tmp_path) == [UPDATE_GROUP]
     assert [p["name"] for _, p in sent_since(fake, since)] == ["web-2"]
     assert await port_groups(fake) == [("web-2", [ports, UDP_53, ECHO])]
 
-    assert await applies(fake, only(), tmp_path) == ["enterprise/deleteObjectGroup"]
+    assert await applied_writes(fake, only(), tmp_path) == [
+        "enterprise/deleteObjectGroup"
+    ]
     assert await port_groups(fake) == []
 
 
@@ -84,10 +80,10 @@ async def test_swapping_130_udp_ports_for_130_tcp_ports_sends_one_update_of_130_
 ) -> None:
     fake, ports = FakeVco(), tuple(range(1000, 1130))
     udp = WEB.model_copy(update={"tcp": (), "udp": ports})
-    _ = await applies(fake, only(udp), tmp_path)
+    _ = await applied_writes(fake, only(udp), tmp_path)
     since = len(fake.calls)
     tcp = WEB.model_copy(update={"tcp": ports, "udp": ()})
-    assert await applies(fake, only(tcp), tmp_path) == [UPDATE_GROUP]
+    assert await applied_writes(fake, only(tcp), tmp_path) == [UPDATE_GROUP]
     [(_, params)] = sent_since(fake, since)
     assert params["data"] == [
         {"proto": 6, "port_low": port, "port_high": port} for port in ports

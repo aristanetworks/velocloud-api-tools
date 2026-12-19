@@ -16,11 +16,13 @@ from pyvelo.config.bindings.helpers import (
     unknown_key,
 )
 from pyvelo.config.bindings.rules_get import (
+    ANY_IPV6,
     RULE_KEYS,
     TRAFFIC_KEYS,
     TYPICAL_MATCH,
     TYPICAL_MATCH_IF_PRESENT,
     V6_KEYS,
+    Ipv6Keys,
     application_name,
     read_rules,
     read_traffic,
@@ -50,6 +52,7 @@ _IPV4_MATCH: Final[dict[str, Json]] = {
     **{k: v for k, v in _TYPICAL_FIREWALL_MATCH.items() if k not in V6_KEYS},
     "ipVersion": "IPv4",
 }
+FIREWALL_IPV6: Final = Ipv6Keys(match=ANY_IPV6, action={})
 _FIREWALL_MATCH_KEYS: Final = frozenset({*TRAFFIC_KEYS, "appid"})
 ACTIONS: Final = ("allow", "deny")
 

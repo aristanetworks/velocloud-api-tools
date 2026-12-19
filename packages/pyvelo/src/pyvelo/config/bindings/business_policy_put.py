@@ -4,8 +4,7 @@ from collections.abc import Mapping
 
 from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.business_policy_get import (
-    IPV6_KEYS,
-    IPV6_NAT,
+    POLICY_IPV6,
     conditional_backhaul,
     read_default,
     read_rule,
@@ -99,10 +98,7 @@ def _write_match(
     match["appid"] = app_id
     match["classid"] = _class_id(wanted, app_id, ctx, new=new)
     write_traffic(label, match, wanted, ctx, null_unset_group=False)
-    ipv4 = wanted.ip_version == "ipv4"
-    write_ip_version(match, ipv4=ipv4, ipv4_dropped_keys=IPV6_KEYS)
-    if ipv4:
-        action.pop(IPV6_NAT, None)
+    write_ip_version(match, action, POLICY_IPV6, ipv4=wanted.ip_version == "ipv4")
     row["match"] = match
 
 

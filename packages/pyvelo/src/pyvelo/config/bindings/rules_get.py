@@ -38,12 +38,20 @@ TYPICAL_MATCH_IF_PRESENT: Final[dict[str, Json]] = {
     "s_rule_type": "prefix",
 }
 V6_KEYS: Final = frozenset({"sipV6", "dipV6"})
+ANY_IPV6: Final[Mapping[str, Json]] = dict.fromkeys(sorted(V6_KEYS), "any")
 RULE_KEYS: Final = frozenset({"name", "match", "action", "ruleLogicalId"})
 ANY_NUMBER: Final = -1
 PROTOCOL_KEY: Final = "proto"
 _PROTOCOLS: Final[Mapping[int, IpProtocol]] = {
     number: protocol for protocol, number in PROTOCOL_NUMBERS.items()
 }
+
+
+class Ipv6Keys(NamedTuple):
+    """The keys a rule kind's rule for both IP versions gets and an IPv4 rule drops."""
+
+    match: Mapping[str, Json]
+    action: Mapping[str, Json]
 
 
 class SideKeys(NamedTuple):

@@ -4,7 +4,7 @@ from typing import Any, Final
 import pytest
 from lab_stages import edited, profile_at, readable
 from pyvelo.config.bindings.base import Read, Unrepresentable
-from pyvelo.config.bindings.business_policy_get import BUSINESS_POLICY, IPV6_KEYS
+from pyvelo.config.bindings.business_policy_get import BUSINESS_POLICY, POLICY_IPV6
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.policy import BusinessPolicyRule, PolicyMatch
 from pyvelo.core.json import Json
@@ -28,7 +28,7 @@ DUAL: Final[dict[str, Json]] = {
     "sport_high": -1, "sport_low": -1, "ssm": "255.255.255.255", "svlan": -1,
 }  # fmt: skip
 IPV4: Final[dict[str, Json]] = {
-    **{k: v for k, v in DUAL.items() if k not in IPV6_KEYS},
+    **{k: v for k, v in DUAL.items() if k not in POLICY_IPV6.match},
     "ipVersion": "IPv4",
 }
 
