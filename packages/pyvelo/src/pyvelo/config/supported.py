@@ -58,8 +58,7 @@ def _override_problems(
 ) -> Iterator[Problem]:
     file = documents.files.get(ResourceKey("Edge", name))
     profile = documents.profiles.get(edge.profile)
-    section = None if profile is None else profile.models.get(edge.model)
-    if profile is None or section is None:
+    if profile is None:
         return
     for vlan_name in edge.vlan_overrides:
         vlan = profile.vlans.get(vlan_name)
@@ -70,6 +69,8 @@ def _override_problems(
                 f"VLAN {vlan_name} is shared on profile {profile.name}; overriding"
                 " a shared VLAN is not supported yet",
             )
+    if (section := profile.models.get(edge.model)) is None:
+        return
     for port in edge.port_overrides:
         inherited = section.interfaces.get(port)
         if inherited is not None and not isinstance(inherited, Routed):

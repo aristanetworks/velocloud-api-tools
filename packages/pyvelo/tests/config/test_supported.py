@@ -340,9 +340,10 @@ def test_an_edge_vlan_address_outside_the_checked_range_is_refused() -> None:
     ]
 
 
-def test_overriding_a_shared_vlan_is_refused() -> None:
+@pytest.mark.parametrize("model", ["edge6X0", "edge510"])
+def test_overriding_a_shared_vlan_is_refused(model: str) -> None:
     voice = VlanOverride(address=IPv4Interface("172.16.30.1/24"))
-    docs = spoke_2_with(overrides=EdgeOverrides(vlans={"voice": voice}))
+    docs = spoke_2_with(model=model, overrides=EdgeOverrides(vlans={"voice": voice}))
     shared = "VLAN voice is shared on profile ut1-spoke; overriding a shared VLAN"
     assert messages(list(unsupported(docs))) == [f"{shared} is not supported yet"]
 
