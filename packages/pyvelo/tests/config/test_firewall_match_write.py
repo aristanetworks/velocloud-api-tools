@@ -82,7 +82,7 @@ def test_rewriting_a_rule_over_another_reads_back_as_the_new_rule(
     assert read_back(wire) == (deny(match), ALLOW_ANY)
 
 
-def test_a_rule_the_files_reduce_to_any_traffic_resets_every_match_key() -> None:
+def test_rewriting_a_full_rule_to_any_traffic_resets_every_match_key() -> None:
     full = FirewallMatch(
         source=NET_62, protocol="tcp", source_ports=HIGH, destination_ports=22
     )
@@ -97,9 +97,19 @@ def test_a_rule_the_files_reduce_to_any_traffic_resets_every_match_key() -> None
     assert (found["sipV6"], found["dipV6"]) == ("any", "any")
 
 
+@pytest.mark.parametrize("source", [None, CORP], ids=repr)
+def test_a_rewritten_side_writes_rule_type_prefix_as_the_ui_does(
+    source: GroupRef | None,
+) -> None:
+    wire = written(deny(FirewallMatch(source=NET_62, destination=NET_61)))
+    rule_match(wire).update(s_rule_type="wildcard", d_rule_type="wildcard")
+    found = rule_match(written(deny(FirewallMatch(source=source)), wire=wire))
+    assert (found["s_rule_type"], found["d_rule_type"]) == ("prefix", "prefix")
+
+
 def test_a_group_side_writes_the_unset_group_as_null_as_the_ui_does() -> None:
     found = rule_match(written(deny(FirewallMatch(source=CORP, destination=WEB))))
-    group_id = context().address_group(GROUP)["logicalId"]
+    group_id = context().address_groups[GROUP]["logicalId"]
     assert {k: found[k] for k in ("sAddressGroup", "sPortGroup", "sip", "ssm")} == {
         "sAddressGroup": group_id, "sPortGroup": None, "sip": "any",
         "ssm": "255.255.255.255",
@@ -139,7 +149,7 @@ def test_each_group_a_module_uses_gets_one_ref_row_in_its_family() -> None:
         deny(FirewallMatch(source=WEB), "r3"),
     )
     module = wire.modules["firewall"]
-    group = context().address_group(GROUP)
+    group = context().address_groups[GROUP]
     assert [r["logicalId"] for r in module_refs(module, ADDRESS_GROUP_REF)] == [
         group["logicalId"]
     ]

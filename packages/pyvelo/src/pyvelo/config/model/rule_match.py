@@ -87,14 +87,20 @@ class RuleMatch(UserModel):
         return {"source": self.source_ports, "destination": self.destination_ports}
 
     @property
-    def prefix_sides(self) -> tuple[Side, ...]:
-        """The sides given as an IPv4 prefix."""
-        return tuple(s for s, end in self.sides.items() if isinstance(end, IPv4Network))
+    def ipv4_only_parts(self) -> tuple[str, ...]:
+        """What only an IPv4 rule holds: each side given as a prefix, and icmp."""
+        prefixes = [
+            f"an IPv4 prefix {side}"
+            for side, end in self.sides.items()
+            if isinstance(end, IPv4Network)
+        ]
+        icmp = ["protocol icmp"] if self.protocol == "icmp" else []
+        return (*prefixes, *icmp)
 
     @property
     def needs_ipv4(self) -> bool:
         """Whether the match states what only an IPv4 rule holds: a prefix or icmp."""
-        return bool(self.prefix_sides) or self.protocol == "icmp"
+        return bool(self.ipv4_only_parts)
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:

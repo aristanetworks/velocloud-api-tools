@@ -6,7 +6,7 @@ from lab_stages import profile_at, readable, snapshot
 from put_context import desired_at
 from pyvelo.config.bindings import PROFILE
 from pyvelo.config.bindings.business_policy_get import BUSINESS_POLICY
-from pyvelo.config.bindings.desired import Desired, PutError, group_at
+from pyvelo.config.bindings.desired import Desired, PutError
 from pyvelo.config.bindings.helpers import segment_ids
 from pyvelo.config.bindings.interfaces_get import INTERFACES
 from pyvelo.config.bindings.put_helpers import (
@@ -259,24 +259,15 @@ def test_desired_names_edges_groups_and_applications() -> None:
     assert desired.edge("ut1-hub-1").logical_id == hub["logicalId"]
     assert desired.edge("ut1-hub-1").id == hub["id"]
     assert desired.application("Box") == 767
-    group = desired.address_group("ut1-dc-servers")
+    group = desired.address_groups["ut1-dc-servers"]
     assert group["logicalId"] == "98be9510-8085-537f-aff0-830bccf0e98d"
     assert desired.cloud_security_service("zscaler-arista-demo")["id"] == 30272
-
-
-def test_desired_finds_an_address_group_by_logical_id() -> None:
-    desired = Desired.of(snapshot("20-spoke1-css-automation"), "1797200000000")
-    row = desired.address_group("ut1-dc-servers")
-    assert group_at(desired.address_groups, str(row["logicalId"])) is row
-    assert group_at(desired.address_groups, "nope") is None
 
 
 def test_desired_refuses_an_unknown_name() -> None:
     desired = Desired.of(snapshot("20-spoke1-css-automation"), "1797200000000")
     with pytest.raises(PutError, match="no edge named 'nope'"):
         desired.edge("nope")
-    with pytest.raises(PutError, match="no address group named 'nope'"):
-        desired.address_group("nope")
 
 
 def test_desired_refuses_an_ambiguous_application_name() -> None:

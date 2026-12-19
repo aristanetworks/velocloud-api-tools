@@ -5,8 +5,9 @@ from typing import Final
 from change_sets import sets_in_order
 from execute_helpers import chain, converged, run, store_text, u1_applied
 from fake_vco import UPDATE, FakeVco, rpc
-from fake_vco_behaviours import GROUP_REF, Row, group_ids_used
+from fake_vco_behaviours import Row, group_ids_used
 from fake_vco_groups import DELETE_GROUP
+from pyvelo.config.bindings.rules_put import ADDRESS_GROUP_REF
 from schedule_helpers import load
 
 GROUP: Final = "ut1-guest-blocked"
@@ -32,13 +33,13 @@ def add_foreign_rule(fake: FakeVco) -> None:
         c for c in fake.store.configurations.values() if c["name"] == "ut1-spoke"
     )
     shape = copy.deepcopy(fake.store.module_row(spoke["id"], "firewall"))
-    held = shape["refs"][GROUP_REF]
+    held = shape["refs"][ADDRESS_GROUP_REF]
     shape.update(
         id=FOREIGN_MODULE,
         configurationId=FOREIGN_PROFILE,
         data=only_rules_on(shape["data"], group["logicalId"]),
         refs={
-            GROUP_REF: [
+            ADDRESS_GROUP_REF: [
                 r
                 for r in (held if isinstance(held, list) else [held])
                 if r["logicalId"] == group["logicalId"]

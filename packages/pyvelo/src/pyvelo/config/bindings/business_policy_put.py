@@ -32,6 +32,7 @@ from pyvelo.config.bindings.rules_put import (
     group_refs,
     refuse_unwritten,
     rule_name,
+    write_ip_version,
     write_side,
 )
 from pyvelo.config.model.policy import (
@@ -102,12 +103,9 @@ def _write_match(
         write_side(
             match, "destination", wanted.destination, ctx, null_unset_group=False
         )
-    if wanted.ip_version == "both":
-        match |= {"ipVersion": "IPv4v6", "dipV6": "any", "sipV6": "any"}
-    else:
-        match["ipVersion"] = "IPv4"
-        for key in IPV6_KEYS:
-            match.pop(key, None)
+    ipv4 = wanted.ip_version == "ipv4"
+    write_ip_version(match, ipv4=ipv4, v6_keys=IPV6_KEYS)
+    if ipv4:
         action.pop(IPV6_NAT, None)
     row["match"] = match
 

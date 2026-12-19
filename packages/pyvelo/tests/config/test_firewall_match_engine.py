@@ -5,55 +5,57 @@ from typing import Final
 
 from execute_helpers import converged, run, sent_since, u1_applied
 from fake_vco import UPDATE, FakeVco
-from fake_vco_groups import DELETE_GROUP
+from fake_vco_groups import DELETE_GROUP, INSERT_GROUP
 from pyvelo.config.load import Documents
 from pyvelo.config.model import ServiceGroup
 from pyvelo.config.model.common import GLOBAL_SEGMENT, PortRange
-from pyvelo.config.model.profile import FirewallMatch, FirewallRule
+from pyvelo.config.model.profile import FirewallMatch, FirewallRule, GroupRef
 from pyvelo.config.model.service_group import IcmpMatch
 from schedule_documents import DOCS
 from schedule_helpers import SPOKE
 
-INSERT_GROUP: Final = "enterprise/insertObjectGroup"
 WEB: Final = ServiceGroup(kind="ServiceGroup", name="web", tcp=(443,), udp=(53,))
 PING: Final = ServiceGroup(kind="ServiceGroup", name="ping", icmp=(IcmpMatch(type=8),))
-DC: Final = "ut1-dc-servers"
-WEB_REF: Final = {"service_group": "web"}
+DC: Final = GroupRef(address_group="ut1-dc-servers")
+WEB_REF: Final = GroupRef(service_group="web")
+PING_REF: Final = GroupRef(service_group="ping")
 
 
-def deny(name: str, **match: object) -> FirewallRule:
-    return FirewallRule(
-        name=name, match=FirewallMatch.model_validate(match), action="deny"
-    )
+def deny(name: str, match: FirewallMatch) -> FirewallRule:
+    return FirewallRule(name=name, match=match, action="deny")
 
 
 FIRST: Final = (
-    deny("dc-web", source={"address_group": DC}, destination=WEB_REF),
+    deny("dc-web", FirewallMatch(source=DC, destination=WEB_REF)),
     deny(
         "lab-ssh",
-        source=IPv4Network("10.62.1.0/24"),
-        destination=IPv4Network("10.61.0.0/16"),
-        protocol="tcp",
-        destination_ports=PortRange(low=8000, high=8100),
+        FirewallMatch(
+            source=IPv4Network("10.62.1.0/24"),
+            destination=IPv4Network("10.61.0.0/16"),
+            protocol="tcp",
+            destination_ports=PortRange(low=8000, high=8100),
+        ),
     ),
-    deny("tunnels", protocol="gre"),
-    deny("pings", protocol="icmp"),
-    deny("no-salesforce", application="Salesforce"),
-)  # fmt: skip
+    deny("tunnels", FirewallMatch(protocol="gre")),
+    deny("pings", FirewallMatch(protocol="icmp")),
+    deny("no-salesforce", FirewallMatch(application="Salesforce")),
+)
 CHANGED: Final = (
-    deny("dc-web", source={"service_group": "ping"}, destination=WEB_REF),
+    deny("dc-web", FirewallMatch(source=PING_REF, destination=WEB_REF)),
     deny(
         "lab-ssh",
-        source=IPv4Network("10.62.2.0/24"),
-        protocol="udp",
-        source_ports=1024,
-        destination_ports=53,
+        FirewallMatch(
+            source=IPv4Network("10.62.2.0/24"),
+            protocol="udp",
+            source_ports=1024,
+            destination_ports=53,
+        ),
     ),
-    deny("tunnels", protocol="gre", application="Salesforce"),
-    deny("pings", destination={"address_group": DC}),
-)  # fmt: skip
+    deny("tunnels", FirewallMatch(protocol="gre", application="Salesforce")),
+    deny("pings", FirewallMatch(destination=DC)),
+)
 WITHOUT_WEB: Final = (
-    deny("dc-web", source={"service_group": "ping"}),
+    deny("dc-web", FirewallMatch(source=PING_REF)),
     *CHANGED[1:],
 )
 

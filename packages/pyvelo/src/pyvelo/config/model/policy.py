@@ -72,9 +72,7 @@ class PolicyMatch(RuleMatch):
     def _ipv4_only(self) -> Self:
         if self.ip_version == "ipv4":
             return self
-        needs = [f"an IPv4 prefix {side}" for side in self.prefix_sides]
-        needs += ["protocol icmp"] if self.protocol == "icmp" else []
-        refuse([((), f"{what} needs ip_version ipv4") for what in needs])
+        refuse([((), f"{what} needs ip_version ipv4") for what in self.ipv4_only_parts])
         return self
 
 

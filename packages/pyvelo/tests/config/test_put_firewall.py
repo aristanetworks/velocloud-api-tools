@@ -19,13 +19,13 @@ from pyvelo.config.bindings.puts import (
     FIREWALL_PUT,
     PROFILE_SEGMENT_PUTS,
 )
+from pyvelo.config.bindings.rules_put import ADDRESS_GROUP_REF
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.profile import Endpoint, FirewallMatch, FirewallRule, GroupRef
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.wire.fills import blocks_added
 from wire_approx import differences
 
-GROUP_REF: Final = "objectGroup:addressGroup"
 RULE_LISTS: Final = ("segments", "inbound", "inboundV6")
 GROUP: Final = "ut1-dc-servers"
 V6_LISTED: Final = ("ssh", "snmp", "localUi")
@@ -156,8 +156,8 @@ def test_removing_the_last_group_rule_leaves_refs_null() -> None:
 def test_a_group_rule_adds_its_ref_row() -> None:
     stage = "15-css-profile"
     written = put(spoke(stage), (BLOCK_X, ALLOW_ANY), stage)
-    expected = firewall(spoke("16-rules"))["refs"][GROUP_REF]
-    assert differences(expected, firewall(written)["refs"][GROUP_REF]) == []
+    expected = firewall(spoke("16-rules"))["refs"][ADDRESS_GROUP_REF]
+    assert differences(expected, firewall(written)["refs"][ADDRESS_GROUP_REF]) == []
 
 
 def test_address_group_put_writes_dotted_masks_in_order() -> None:
@@ -221,7 +221,7 @@ def test_a_rules_source_group_keeps_its_ref_row() -> None:
     )
     written = put(wire, (sourced,), stage)
     assert rule(written, "AllowAny")["match"]["sAddressGroup"] == group
-    assert firewall(written)["refs"][GROUP_REF]["logicalId"] == group
+    assert firewall(written)["refs"][ADDRESS_GROUP_REF]["logicalId"] == group
 
 
 def test_a_group_used_only_in_a_segment_the_put_does_not_name_keeps_its_ref_row() -> (
@@ -236,11 +236,13 @@ def test_a_group_used_only_in_a_segment_the_put_does_not_name_keeps_its_ref_row(
     data["segments"].append(other)
     written = put(wire, (ALLOW_ANY,), stage)
     assert group in str(firewall(written)["data"]["segments"][1])
-    assert firewall(written)["refs"][GROUP_REF]["logicalId"] == group
+    assert firewall(written)["refs"][ADDRESS_GROUP_REF]["logicalId"] == group
 
 
 def group_ids(wire: ProfileWire) -> list[str]:
-    return [str(row["logicalId"]) for row in module_refs(firewall(wire), GROUP_REF)]
+    return [
+        str(row["logicalId"]) for row in module_refs(firewall(wire), ADDRESS_GROUP_REF)
+    ]
 
 
 def test_a_put_refuses_another_rules_unknown_group() -> None:
@@ -276,7 +278,7 @@ def test_a_group_ref_row_is_kept_by_logical_id() -> None:
     stage = "20-spoke1-css-automation"
     wire = spoke(stage)
     ctx = desired_at(stage)
-    renamed = ctx.address_group(GROUP) | {"name": "renamed", "description": "x"}
+    renamed = ctx.address_groups[GROUP] | {"name": "renamed", "description": "x"}
     moved = dataclasses.replace(ctx, address_groups={GROUP: renamed})
     written = FIREWALL_PUT.put(wire, {GLOBAL_SEGMENT: (BLOCK_X, ALLOW_ANY)}, moved)
     assert firewall(written)["refs"] == firewall(wire)["refs"]
@@ -299,10 +301,10 @@ def test_changing_only_the_action_keeps_a_prefix_rules_match() -> None:
 def test_a_new_group_ref_row_is_found_by_logical_id_not_name() -> None:
     stage = "20-spoke1-css-automation"
     ctx = desired_at(stage)
-    real = ctx.address_group(GROUP)
+    real = ctx.address_groups[GROUP]
 
     def change(modules: Any) -> None:
-        modules["firewall"]["refs"].pop(GROUP_REF)
+        modules["firewall"]["refs"].pop(ADDRESS_GROUP_REF)
         modules["firewall"]["data"]["inbound"] = [
             {"name": "in", "match": {"dAddressGroup": real["logicalId"]}}
         ]
@@ -313,4 +315,4 @@ def test_a_new_group_ref_row_is_found_by_logical_id_not_name() -> None:
         edited(spoke(stage), change), {GLOBAL_SEGMENT: (ALLOW_ANY,)}, moved
     )
     assert group_ids(written) == [real["logicalId"]]
-    assert module_refs(firewall(written), GROUP_REF)[0]["name"] == real["name"]
+    assert module_refs(firewall(written), ADDRESS_GROUP_REF)[0]["name"] == real["name"]

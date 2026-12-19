@@ -137,9 +137,11 @@ def test_removing_block_x_reads_allow_any_alone() -> None:
     assert firewall(profile_at("22-remove-block-x")) == (ALLOW_ANY,)
 
 
-@pytest.mark.parametrize("keys", [("dip", "dsm"), ("sip", "ssm")])
+@pytest.mark.parametrize(
+    ("keys", "side"), [(("dip", "dsm"), "destination"), (("sip", "ssm"), "source")]
+)
 def test_a_prefix_on_a_rule_for_both_ip_versions_is_unrepresentable(
-    keys: tuple[str, str],
+    keys: tuple[str, str], side: str
 ) -> None:
     def change(segment: Any) -> None:
         match = rule(segment, "block-x")["match"]
@@ -147,8 +149,8 @@ def test_a_prefix_on_a_rule_for_both_ip_versions_is_unrepresentable(
         match.update(dict(zip(keys, ("10.1.0.0", "255.255.0.0"), strict=True)))
 
     assert firewall(changed("16-rules", "firewall", change)) == Unrepresentable(
-        "firewall rule 'block-x': an IPv4 prefix on a rule for both IP versions,"
-        " which the VCO refuses"
+        f"firewall rule 'block-x': an IPv4 prefix {side} on a rule for both IP"
+        " versions, which the VCO refuses"
     )
 
 

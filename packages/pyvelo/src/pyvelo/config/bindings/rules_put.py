@@ -1,10 +1,10 @@
 """Writes shared by the firewall and business policy rules."""
 
-from collections.abc import Callable, Collection, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from ipaddress import IPv4Network
 from typing import Final, NamedTuple
 
-from pyvelo.config.bindings.desired import Desired, PutError, group_at
+from pyvelo.config.bindings.desired import Desired, PutError, by_name
 from pyvelo.config.bindings.helpers import module_refs
 from pyvelo.config.bindings.put_helpers import put_refs, ref_row, required
 from pyvelo.config.bindings.rules_get import (
@@ -12,6 +12,7 @@ from pyvelo.config.bindings.rules_get import (
     ANY_NUMBER,
     PROTOCOL_KEY,
     SIDE_KEYS,
+    V6_KEYS,
     SideKeys,
     read_endpoint,
 )
@@ -30,7 +31,6 @@ class _GroupFamily(NamedTuple):
     noun: str
     key: Callable[[SideKeys], str]
     named: Callable[[GroupRef], str | None]
-    row: Callable[[Desired, str], dict[str, Json]]
     groups: Callable[[Desired], Mapping[str, dict[str, Json]]]
 
 
@@ -40,7 +40,6 @@ _FAMILIES: Final[tuple[_GroupFamily, ...]] = (
         "address group",
         lambda keys: keys.address_group,
         lambda end: end.address_group,
-        Desired.address_group,
         lambda ctx: ctx.address_groups,
     ),
     _GroupFamily(
@@ -48,7 +47,6 @@ _FAMILIES: Final[tuple[_GroupFamily, ...]] = (
         "service group",
         lambda keys: keys.service_group,
         lambda end: end.service_group,
-        Desired.service_group,
         lambda ctx: ctx.service_groups,
     ),
 )
@@ -81,7 +79,7 @@ def write_side(
     *,
     null_unset_group: bool,
 ) -> None:
-    """Sets *match*'s keys of *side* to *end*; None is any address.
+    """Sets *match*'s keys of *side* to *end*, with rule type prefix; None is any.
 
     A group key already null is kept. With *null_unset_group*, a side naming one
     group states the other as null.
@@ -90,12 +88,9 @@ def write_side(
     for key in (family.key(keys) for family in _FAMILIES):
         if match.get(key) is not None:
             del match[key]
+    match[keys.rule_type] = _PREFIX_RULE_TYPE
     if isinstance(end, IPv4Network):
-        match |= {
-            keys.ip: str(end.network_address),
-            keys.mask: str(end.netmask),
-            keys.rule_type: _PREFIX_RULE_TYPE,
-        }
+        match |= {keys.ip: str(end.network_address), keys.mask: str(end.netmask)}
         return
     match |= {keys.ip: "any", keys.mask: ANY_HOST}
     if end is None:
@@ -103,12 +98,24 @@ def write_side(
     for family in _FAMILIES:
         name = family.named(end)
         if name is not None:
-            group = family.row(ctx, name)
+            group = by_name(family.noun, family.groups(ctx), name)
             match[family.key(keys)] = required(
                 group, "logicalId", f"{family.noun} {name}"
             )
         elif null_unset_group:
             match[family.key(keys)] = None
+
+
+def write_ip_version(
+    match: dict[str, Json], *, ipv4: bool, v6_keys: Iterable[str] = V6_KEYS
+) -> None:
+    """Sets *match*'s IP version: IPv4 drops *v6_keys*; both matches any IPv6."""
+    if ipv4:
+        match["ipVersion"] = "IPv4"
+        for key in v6_keys:
+            match.pop(key, None)
+    else:
+        match |= {"ipVersion": "IPv4v6", **dict.fromkeys(sorted(V6_KEYS), "any")}
 
 
 def write_traffic(
@@ -146,9 +153,8 @@ def _used_groups(node: Json, keys: frozenset[str]) -> Iterator[str]:
 def _family_refs(module: dict[str, Json], family: _GroupFamily, ctx: Desired) -> None:
     keys = frozenset(family.key(side) for side in SIDE_KEYS.values())
     used = dict.fromkeys(_used_groups(module.get("data"), keys))
-    known = family.groups(ctx)
-    groups = {logical_id: group_at(known, logical_id) for logical_id in used}
-    unknown = [logical_id for logical_id, group in groups.items() if group is None]
+    by_id = {str(row.get("logicalId")): row for row in family.groups(ctx).values()}
+    unknown = [logical_id for logical_id in used if logical_id not in by_id]
     if unknown:
         raise PutError(f"no {family.noun} has logicalId {unknown[0]!r}")
     kept = [
@@ -158,9 +164,9 @@ def _family_refs(module: dict[str, Json], family: _GroupFamily, ctx: Desired) ->
     ]
     held = {str(row.get("logicalId")) for row in kept}
     new = [
-        ref_row(group, family.ref, None, module)
-        for logical_id, group in groups.items()
-        if logical_id not in held and group is not None
+        ref_row(by_id[logical_id], family.ref, None, module)
+        for logical_id in used
+        if logical_id not in held
     ]
     put_refs(module, family.ref, [*kept, *new])
 

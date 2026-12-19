@@ -7,6 +7,8 @@ from typing import Any, Final, NamedTuple, Protocol, Self, cast
 from fill_helpers import completed_settings, rows_by_name
 from lab_stages import FIXTURES, entries, stage_json
 from pyvelo.config.bindings.helpers import as_object, rows_at
+from pyvelo.config.bindings.rules_get import SIDE_KEYS
+from pyvelo.config.bindings.rules_put import GROUP_REFS
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.testing import ModuleStore
 from pyvelo.testing.answers import ERRORS, RpcError
@@ -35,12 +37,11 @@ MOVE_KEPT_FLAGS: Final = ("dhcp", "ospf")
 TEMPLATE_KEPT: Final = ("metadata", "schemaVersion")
 PROFILE_KEPT: Final = ("configurationType", "schemaVersion")
 NSD_ROUTES: Final = ("nsd", "nsdV6")
-GROUP_REF: Final = "objectGroup:addressGroup"
-SERVICE_GROUP_REF: Final = "objectGroup:portGroup"
-GROUP_REFS: Final = (GROUP_REF, SERVICE_GROUP_REF)
 RULE_MODULES: Final = frozenset({"firewall", QOS})
 RULE_GROUP_KEYS: Final = frozenset(
-    {"sAddressGroup", "dAddressGroup", "sPortGroup", "dPortGroup"}
+    key
+    for keys in SIDE_KEYS.values()
+    for key in (keys.address_group, keys.service_group)
 )
 PROVISIONED_WAN: Final[Row] = {"data": {}, "metadata": {}, "schemaVersion": "3.0.0"}
 REPORTED: Final = ("isp", "publicIpAddress", "lastActive", "networks")

@@ -44,8 +44,8 @@ GLOBAL_SEGMENT: Final = "Global Segment"
 PROBLEMS: Final = "config_problems"
 
 type FieldProblem = tuple[FieldPath, str]
-type IpProtocolName = Literal["tcp", "udp", "gre", "icmp", "icmpv6"]
-IP_PROTOCOL_NUMBERS: Final[Mapping[IpProtocolName, int]] = {
+type NumberedProtocol = Literal["tcp", "udp", "gre", "icmp", "icmpv6"]
+IP_PROTOCOL_NUMBERS: Final[Mapping[NumberedProtocol, int]] = {
     "tcp": 6,
     "udp": 17,
     "gre": 47,

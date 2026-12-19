@@ -69,7 +69,7 @@ def _family_problem(
         return Unrepresentable(
             f"{label}: an IPv4-only rule reads only with an IPv4 prefix or icmp"
         )
-    what = "an IPv4 prefix" if found.prefix_sides else "icmp"
+    what = " and ".join(found.ipv4_only_parts)
     return Unrepresentable(
         f"{label}: {what} on a rule for both IP versions, which the VCO refuses"
     )

@@ -246,7 +246,7 @@ def test_a_put_refuses_another_segments_unknown_group() -> None:
 def test_changing_only_the_action_keeps_a_group_rules_match() -> None:
     stage = "20-spoke1-css-automation"
     ctx = desired_at(stage)
-    group = ctx.address_group("ut1-dc-servers")["logicalId"]
+    group = ctx.address_groups["ut1-dc-servers"]["logicalId"]
 
     def change(modules: Any) -> None:
         row(modules["QOS"]["data"]["segments"][0]["rules"], "Box")["match"] |= {
