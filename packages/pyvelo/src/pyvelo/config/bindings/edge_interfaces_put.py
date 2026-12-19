@@ -12,21 +12,17 @@ from pyvelo.config.bindings.override_rows import (
     inherited_row,
     profile_row,
 )
-from pyvelo.config.bindings.put_helpers import fill_absent, stamped, with_module
-from pyvelo.config.bindings.resources_get import edge_family
+from pyvelo.config.bindings.put_helpers import (
+    edge_family_of,
+    fill_absent,
+    stamped,
+    with_module,
+)
 from pyvelo.config.bindings.switched_rows import given_back_switched
 from pyvelo.config.model.edge_overrides import EdgeInterface
 from pyvelo.config.model.profile import Interface, Routed
 from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import Absent, Json, is_dict
-
-
-def edge_family_of(wire: EdgeWire) -> str:
-    """The edge's device family, or PutError when its model names none."""
-    family = edge_family(wire)
-    if isinstance(family, Unrepresentable):
-        raise PutError(family.reason)
-    return family
 
 
 def _profile_ports(

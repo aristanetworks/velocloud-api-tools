@@ -44,7 +44,7 @@ def override_ports(wire: EdgeWire, names: Names) -> PerKey[PortOverride]:
     rows = [(row, True) for row in routed]
     rows += [(row, False) for row in edge_switched_rows(data)]
     at = RowContext(port_vlan_names(wire), {})
-    segments = segment_ids(wire)
+    segments, lan = segment_ids(wire), lan_ports(family)
     found: dict[str, Read[PortOverride]] = {}
     for raw, is_routed in rows:
         port = raw.get("name")
@@ -53,7 +53,7 @@ def override_ports(wire: EdgeWire, names: Names) -> PerKey[PortOverride]:
         label = f"port {port}"
         if port in found:
             found[port] = Unrepresentable(f"{label}: listed twice")
-        elif raw.get("type") in UNMODELLED_TYPES or port not in lan_ports(family):
+        elif raw.get("type") in UNMODELLED_TYPES or port not in lan:
             found[port] = Unrepresentable(
                 f"{label}: overriding a port that is not wired or SFP {NOT_YET}"
             )

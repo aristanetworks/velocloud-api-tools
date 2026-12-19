@@ -23,8 +23,7 @@ from pyvelo.config.bindings.helpers import (
 from pyvelo.config.bindings.interface_rows import RowContext, read_switched
 from pyvelo.config.bindings.interfaces_put import SWITCHED, set_switched
 from pyvelo.config.bindings.override_rows import NOT_YET, profile_row
-from pyvelo.config.bindings.put_helpers import lan_block, with_module
-from pyvelo.config.bindings.resources_get import edge_family
+from pyvelo.config.bindings.put_helpers import edge_family_of, lan_block, with_module
 from pyvelo.config.bindings.vlans_get import networks, vlan_id_of, vlan_names
 from pyvelo.config.flatten import render_path, render_value
 from pyvelo.config.model.edge_overrides import PortOverride, SwitchedOverride
@@ -170,16 +169,9 @@ def _carrying(ports: Sequence[Mapping[str, Json]], vlan_id: int | None) -> list[
     ]
 
 
-def _family_of(wire: EdgeWire) -> str:
-    family = edge_family(wire)
-    if isinstance(family, Unrepresentable):
-        raise PutError(family.reason)
-    return family
-
-
 def vlan_ports(wire: EdgeWire, vlan_id: int) -> list[Json]:
     """The edge's effective ports that carry *vlan_id*, its own rows first."""
-    profile = _profile_switched_rows(wire, _family_of(wire))
+    profile = _profile_switched_rows(wire, edge_family_of(wire))
     edge = edge_switched_rows(module_data(wire, "deviceSettings"))
     return _carrying(_effective(profile, edge), vlan_id)
 
@@ -189,7 +181,7 @@ def with_vlan_ports[W: EdgeWire](wire: W) -> W:
 
     A row that already lists those ports, in any order, keeps its list.
     """
-    profile = _profile_switched_rows(wire, _family_of(wire))
+    profile = _profile_switched_rows(wire, edge_family_of(wire))
 
     def change(module: dict[str, Json]) -> None:
         data = as_object(module.get("data"))
