@@ -4,13 +4,14 @@ Binding: reads one slice of a profile's or edge's wire JSON into one user-model 
 Keyed binding: as a binding, with one result per key, or one Unrepresentable that
     holds every key. In a segment registry the keys are segment names and each
     result is that segment's field; in a resource registry the keys are those of the
-    dict field it reads, and a key the model cannot state holds only that key.
+    dict it reads (the field's value, or a dict within it), and a key the model
+    cannot state holds only that key.
 Unrepresentable: wire data in a binding's slice that the user model cannot state;
     the read holds the binding's whole slice, or one key of a keyed binding's, and
     names the item and value.
 Read: a binding's result, a user-model value or Unrepresentable.
 Per key: a keyed binding's result.
-Field read: a field as its binding read it, with the keys of it the read holds.
+Field read: a field as its binding read it, with the paths under it the read holds.
 Source: where a change to a binding's field is written: a module of the resource, the
     edge record (changed only by operations) or an address group's object row.
 Built: bindings build user-model values only through helpers.built, so a value the
@@ -47,15 +48,23 @@ type PerKey[T] = Read[Mapping[str, Read[T]]]
 
 @dataclass(frozen=True)
 class FieldRead[T]:
-    """A field as its binding read it, and the keys of it held, with why."""
+    """A field as its binding read it, and the paths under it held, with why."""
 
     value: T
+    held: Mapping[tuple[str, ...], str]
+
+
+@dataclass(frozen=True)
+class KeyReads[T]:
+    """The keys of a per-key result that read, and those held, with why."""
+
+    value: dict[str, T]
     held: Mapping[str, str]
 
 
-def by_key[T](found: Mapping[str, Read[T]]) -> FieldRead[dict[str, T]]:
+def by_key[T](found: Mapping[str, Read[T]]) -> KeyReads[T]:
     """The keys *found* reads, and those it cannot, with why."""
-    return FieldRead(
+    return KeyReads(
         {k: v for k, v in found.items() if not isinstance(v, Unrepresentable)},
         {k: v.reason for k, v in found.items() if isinstance(v, Unrepresentable)},
     )
@@ -143,6 +152,8 @@ class KeyedBinding[W, T]:
     field: str
     get: Callable[[W, Names], PerKey[T]]
     source: Source
+    under: tuple[str, ...] = ()
+    """Where the keyed dict lies in the field's value: () for the value itself."""
 
     def read(self, wire: W, names: Names) -> FieldRead[Read[object]]:
         """The field as this binding reads *wire*, as a dict field, holding per key."""
@@ -150,4 +161,9 @@ class KeyedBinding[W, T]:
         if isinstance(found, Unrepresentable):
             return FieldRead(found, {})
         keys = by_key(found)
-        return FieldRead(keys.value, keys.held)
+        value: object = keys.value
+        for part in reversed(self.under):
+            value = {part: value}
+        return FieldRead(
+            value, {(*self.under, key): why for key, why in keys.held.items()}
+        )

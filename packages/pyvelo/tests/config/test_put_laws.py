@@ -20,7 +20,14 @@ from put_context import (
     resources_at,
     wire_of,
 )
-from put_frames import PUT_FRAMES, data_of, frame_violations, generated, modules_of
+from put_frames import (
+    PUT_FRAMES,
+    data_of,
+    frame_violations,
+    generated,
+    kind_of,
+    modules_of,
+)
 from put_frames_lan import ignored_blocks_deleted
 from put_strategies import stated, values_for
 from pyvelo.config.bindings.puts import (
@@ -35,7 +42,8 @@ from pyvelo.config.bindings.puts import (
     SegmentPut,
 )
 from pyvelo.config.identity import Wire
-from pyvelo.config.model import ResourceKey
+from pyvelo.config.model import RESOURCES, ResourceKey
+from pyvelo.config.read import field_adapter
 from pyvelo.config.snapshot import EDGE_MODULES_IF_PRESENT
 from pyvelo.core.json import Json
 from schedule_helpers import SPOKE_2
@@ -52,7 +60,9 @@ KINDED: Final[tuple[tuple[str, AnyPut], ...]] = (
     *(("AddressGroup", p) for p in ADDRESS_GROUP_PUTS),
     *(("ServiceGroup", p) for p in SERVICE_GROUP_PUTS),
 )
-SPOKE_2_HELD: Final = frozenset((SPOKE_2, f) for f in ("vlans", "interfaces", "bgp"))
+SPOKE_2_HELD: Final = frozenset(
+    (SPOKE_2, f) for f in ("vlans", "interfaces", "overrides", "bgp")
+)
 
 
 def skipped(put: AnyPut, stage: Stage, key: ResourceKey) -> bool:
@@ -102,7 +112,13 @@ def source_module(put: AnyPut, wire: Wire) -> dict[str, Json]:
 
 
 def read(put: AnyPut, wire: Wire, stage: Stage) -> Any:
-    return put.binding.get(wire, names_at(stage[1], stage[0]))
+    names = names_at(stage[1], stage[0])
+    if isinstance(put, SegmentPut):
+        return put.binding.get(wire, names)
+    value = put.binding.read(wire, names).value
+    return field_adapter(RESOURCES[kind_of(wire)], put.binding.field).validate_python(
+        value
+    )
 
 
 def present(put: AnyPut, value: Any) -> Any:

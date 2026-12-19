@@ -552,12 +552,6 @@ def test_wan_link_on_a_port_that_is_not_a_routed_wan_port(root: Path) -> None:
     )
 
 
-def not_written(file: PurePosixPath) -> Problem:
-    return Problem(
-        file, "overrides.interfaces", "writing edge overrides is not supported yet"
-    )
-
-
 def override(root: Path, file: PurePosixPath, line: str, port: str) -> None:
     edit(root, file, line, "")
     with (root / file).open("a") as stream:
@@ -569,14 +563,13 @@ def test_a_profile_static_port_overridden_needs_no_inherited_address(
 ) -> None:
     line = "  GE4: {address: 192.0.2.2/30}\n"
     override(root, HUB_1, line, "GE4: {mode: routed, role: wan, addressing: dhcp}")
-    assert found(root) == (not_written(HUB_1),)
+    assert found(root) == ()
 
 
 def test_an_override_of_a_switched_profile_port_is_refused(root: Path) -> None:
     port = "GE1: {mode: routed, role: lan, addressing: static, address: 10.0.0.1/24}"
     override(root, SPOKE_2, "  GE1: {}\n", port)
     assert found(root) == (
-        not_written(SPOKE_2),
         Problem(
             SPOKE_2,
             "overrides.interfaces.GE1",
@@ -590,7 +583,6 @@ def test_override_segment_other_than_global(root: Path) -> None:
     port = "GE3: {mode: routed, role: lan, addressing: dhcp, segment: Branch}"
     override(root, HUB_1, "  GE3: {}\n", port)
     assert found(root) == (
-        not_written(HUB_1),
         Problem(
             HUB_1,
             "overrides.interfaces.GE3.segment",

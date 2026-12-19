@@ -14,6 +14,7 @@ from pyvelo.config.bindings.business_policy_get import (
 )
 from pyvelo.config.bindings.cloud_security_get import CLOUD_SECURITY
 from pyvelo.config.bindings.edge_interfaces_get import EDGE_INTERFACES
+from pyvelo.config.bindings.edge_overrides_get import EDGE_OVERRIDES
 from pyvelo.config.bindings.edge_rules_get import own_business_policy, own_firewall
 from pyvelo.config.bindings.edge_vlans_get import EDGE_VLANS
 from pyvelo.config.bindings.firewall_get import FIREWALL
@@ -85,7 +86,15 @@ PROFILE_SEGMENT: Final = checked(
     (VPN, CLOUD_SECURITY, FIREWALL, BUSINESS_POLICY, DEFAULT_RULE_ACTIONS), Segment
 )
 EDGE: Final = checked(
-    (EDGE_PROFILE, EDGE_MODEL, EDGE_LICENCE, EDGE_VLANS, EDGE_INTERFACES, WAN_LINKS),
+    (
+        EDGE_PROFILE,
+        EDGE_MODEL,
+        EDGE_LICENCE,
+        EDGE_VLANS,
+        EDGE_INTERFACES,
+        EDGE_OVERRIDES,
+        WAN_LINKS,
+    ),
     Edge,
     FIXED,
 )

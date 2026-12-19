@@ -12,7 +12,7 @@ from pyvelo.config.bindings.puts import (
     EDGE_SEGMENT_PUTS,
     PROFILE_PUTS,
     PROFILE_SEGMENT_PUTS,
-    Put,
+    ResourcePut,
     SegmentPut,
 )
 from pyvelo.config.identity import ConfiguredWire, wire_of
@@ -28,7 +28,7 @@ CREATION_PUTS: Final[Mapping[Module, Callable[[ProfileWire, Desired], ProfileWir
 
 def _puts(
     wire: ConfiguredWire,
-) -> tuple[Put[Any, Any] | SegmentPut[Any, Any], ...]:
+) -> tuple[ResourcePut[Any] | SegmentPut[Any, Any], ...]:
     if isinstance(wire, ProfileWire):
         return (*PROFILE_PUTS, *PROFILE_SEGMENT_PUTS)
     return (*EDGE_PUTS, *EDGE_SEGMENT_PUTS)

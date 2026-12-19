@@ -157,7 +157,7 @@ def _by_field[W](registry: Iterable[_Reader[W]], wire: W, names: Names) -> _Fiel
     for binding in registry:
         read = binding.read(wire, names)
         found[binding.field] = read.value
-        held |= {(binding.field, key): r for key, r in read.held.items()}
+        held |= {(binding.field, *path): r for path, r in read.held.items()}
     return _Reads(found, held)
 
 

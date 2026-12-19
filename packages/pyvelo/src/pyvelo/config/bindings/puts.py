@@ -44,7 +44,12 @@ from pyvelo.config.bindings.cloud_security_get import CLOUD_SECURITY
 from pyvelo.config.bindings.cloud_security_put import put_cloud_security
 from pyvelo.config.bindings.desired import Desired, PutError
 from pyvelo.config.bindings.edge_interfaces_get import EDGE_INTERFACES
-from pyvelo.config.bindings.edge_interfaces_put import put_edge_interfaces
+from pyvelo.config.bindings.edge_interfaces_put import put_edge_port
+from pyvelo.config.bindings.edge_overrides_get import EDGE_OVERRIDES
+from pyvelo.config.bindings.edge_overrides_put import (
+    ports_taken_over,
+    put_override_port,
+)
 from pyvelo.config.bindings.edge_vlans_get import EDGE_VLANS
 from pyvelo.config.bindings.edge_vlans_put import put_edge_vlans
 from pyvelo.config.bindings.firewall_get import FIREWALL
@@ -89,26 +94,32 @@ class SegmentPut[W, T]:
 
 
 @dataclass(frozen=True)
-class KeyedPut[W, T]:
+class KeyedPut[W, V, T]:
     """Writes a dict field back one key at a time, leaving the keys the read holds."""
 
     binding: KeyedBinding[W, T]
+    keys: Callable[[V], Mapping[str, T]]
+    """The keyed dict in the field's value, as the binding's `under` places it."""
     put_key: Callable[[W, str, T | Absent, Desired], W]
     """Writes one key's value into a wire, or removes the key when given ABSENT."""
 
-    def put(self, wire: W, value: Mapping[str, T], ctx: Desired) -> W:
+    def put(self, wire: W, value: V, ctx: Desired) -> W:
         """*wire* with each key of *value* written and each other read key removed."""
         read = self.binding.get(wire, ctx.names)
         if isinstance(read, Unrepresentable):
             raise PutError(f"{self.binding.field}: the read holds it: {read.reason}")
-        keys = by_key(read)
+        found = by_key(read)
+        wanted = self.keys(value)
         written = wire
-        for key in sorted((value.keys() | keys.value.keys()) - keys.held.keys()):
-            written = self.put_key(written, key, value.get(key, ABSENT), ctx)
+        for key in sorted((wanted.keys() | found.value.keys()) - found.held.keys()):
+            written = self.put_key(written, key, wanted.get(key, ABSENT), ctx)
         return written
 
 
-def checked_puts[P: (Put[Any, Any], SegmentPut[Any, Any])](
+type ResourcePut[W] = Put[W, Any] | KeyedPut[W, Any, Any]
+
+
+def checked_puts[P: ResourcePut[Any] | SegmentPut[Any, Any]](
     puts: tuple[P, ...], registry: tuple[object, ...]
 ) -> tuple[P, ...]:
     """*puts*, or ValueError if a binding is unregistered, repeated or out of order."""
@@ -135,7 +146,10 @@ def checked_puts[P: (Put[Any, Any], SegmentPut[Any, Any])](
 VLANS_PUT: Final = Put(VLANS, put_vlans)
 INTERFACES_PUT: Final = Put(INTERFACES, put_models)
 EDGE_VLANS_PUT: Final = Put(EDGE_VLANS, put_edge_vlans)
-EDGE_INTERFACES_PUT: Final = Put(EDGE_INTERFACES, put_edge_interfaces)
+EDGE_INTERFACES_PUT: Final = KeyedPut(EDGE_INTERFACES, dict, put_edge_port)
+EDGE_OVERRIDES_PUT: Final = KeyedPut(
+    EDGE_OVERRIDES, ports_taken_over, put_override_port
+)
 WAN_LINKS_PUT: Final = Put(WAN_LINKS, put_wan_links)
 BGP_PUT: Final = SegmentPut(BGP, put_bgp)
 VPN_PUT: Final = SegmentPut(VPN, put_vpn)
@@ -161,8 +175,8 @@ PROFILE_SEGMENT_PUTS: Final[tuple[SegmentPut[ProfileWire, Any], ...]] = checked_
     ),
     PROFILE_SEGMENT,
 )
-EDGE_PUTS: Final[tuple[Put[EdgeWire, Any], ...]] = checked_puts(
-    (EDGE_VLANS_PUT, EDGE_INTERFACES_PUT, WAN_LINKS_PUT), EDGE
+EDGE_PUTS: Final[tuple[ResourcePut[EdgeWire], ...]] = checked_puts(
+    (EDGE_VLANS_PUT, EDGE_INTERFACES_PUT, EDGE_OVERRIDES_PUT, WAN_LINKS_PUT), EDGE
 )
 EDGE_SEGMENT_PUTS: Final[tuple[SegmentPut[EdgeWire, Any], ...]] = checked_puts(
     (BGP_PUT,), EDGE_SEGMENT
@@ -183,7 +197,7 @@ SERVICE_GROUP_PUTS: Final[tuple[Put[dict[str, Json], Any], ...]] = checked_puts(
     ),
     SERVICE_GROUP,
 )
-ALL_PUTS: Final[tuple[Put[Any, Any] | SegmentPut[Any, Any], ...]] = (
+ALL_PUTS: Final[tuple[ResourcePut[Any] | SegmentPut[Any, Any], ...]] = (
     *PROFILE_PUTS,
     *PROFILE_SEGMENT_PUTS,
     *EDGE_PUTS,

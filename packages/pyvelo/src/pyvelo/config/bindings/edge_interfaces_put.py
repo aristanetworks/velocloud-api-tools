@@ -7,18 +7,30 @@ from pyvelo.config.bindings.desired import Desired, PutError
 from pyvelo.config.bindings.edge_interfaces_get import read_port
 from pyvelo.config.bindings.helpers import as_object, rows_at
 from pyvelo.config.bindings.interfaces_get import INTERFACES
-from pyvelo.config.bindings.put_helpers import stamped, with_module
+from pyvelo.config.bindings.override_rows import (
+    address_row,
+    inherited_row,
+    profile_row,
+)
+from pyvelo.config.bindings.put_helpers import fill_absent, stamped, with_module
 from pyvelo.config.bindings.resources_get import edge_family
 from pyvelo.config.model.edge_overrides import EdgeInterface
 from pyvelo.config.model.profile import Interface, Routed
 from pyvelo.config.snapshot import EdgeWire
-from pyvelo.core.json import Json, copy_json, is_dict
+from pyvelo.core.json import Absent, Json, is_dict
 
 
-def _profile_ports(wire: EdgeWire, ctx: Desired) -> Mapping[str, Interface]:
+def edge_family_of(wire: EdgeWire) -> str:
+    """The edge's device family, or PutError when its model names none."""
     family = edge_family(wire)
     if isinstance(family, Unrepresentable):
         raise PutError(family.reason)
+    return family
+
+
+def _profile_ports(
+    wire: EdgeWire, family: str, ctx: Desired
+) -> Mapping[str, Interface]:
     models = INTERFACES.get(wire.profile, ctx.names) if wire.profile else None
     if models is None or isinstance(models, Unrepresentable):
         raise PutError("the profile's ports cannot be read")
@@ -27,61 +39,58 @@ def _profile_ports(wire: EdgeWire, ctx: Desired) -> Mapping[str, Interface]:
     return models[family].interfaces
 
 
-def _filled(row: dict[str, Json], template: Mapping[str, Json]) -> None:
-    for key, value in template.items():
-        if key not in row:
-            row[key] = copy_json(value)
-        elif is_dict(inner := row[key]) and is_dict(value):
-            _filled(inner, value)
-
-
 def _addressed(row: dict[str, Json], port: str, interface: EdgeInterface) -> None:
-    address = interface.address
-    if address is None:
+    if interface.address is None:
         if "override" in row and as_object(row.get("addressing")).get("cidrIp"):
             raise PutError(f"port {port}: removing its address is not supported yet")
         return
     if not is_dict(addressing := row.get("addressing")):
         raise PutError(f"port {port} has no addressing")
-    addressing |= {
-        "cidrIp": str(address.ip),
-        "cidrPrefix": address.network.prefixlen,
-        "netmask": str(address.netmask),
-        "gateway": None if interface.gateway is None else str(interface.gateway),
-    }
+    address_row(addressing, interface)
     if "override" not in row:
         row["override"] = False
-        _filled(row, stamped("edge_routed_first_address"))
+        fill_absent(row, stamped("edge_routed_first_address"))
 
 
-def put_edge_interfaces(
-    wire: EdgeWire, value: Mapping[str, EdgeInterface], ctx: Desired
+def routed_by_name(module: dict[str, Json]) -> dict[str, dict[str, Json]]:
+    """The edge's routed rows in deviceSettings module *module*, by port name."""
+    rows = rows_at(as_object(module.get("data")), "routedInterfaces")
+    return {name: row for row in rows if isinstance(name := row.get("name"), str)}
+
+
+def put_edge_port(
+    wire: EdgeWire, port: str, want: EdgeInterface | Absent, ctx: Desired
 ) -> EdgeWire:
-    """*wire* with its static routed ports addressed as *value*."""
-    profile = _profile_ports(wire, ctx)
-    if unknown := sorted(set(value) - set(profile)):
-        raise PutError(f"the profile has no port {', '.join(unknown)}")
-    static = {
-        port
-        for port, mode in profile.items()
-        if isinstance(mode, Routed) and mode.addressing == "static"
-    }
-    if owned := sorted(p for p in set(value) - static if value[p] != EdgeInterface()):
-        raise PutError(f"port {', '.join(owned)}: the profile sets no static address")
+    """*wire* with *port* inherited from the profile and addressed as *want*.
+
+    A port the file takes over (*want* absent) is left to the overrides' put.
+    """
+    if isinstance(want, Absent):
+        return wire
+    family = edge_family_of(wire)
+    made = _profile_ports(wire, family, ctx).get(port)
+    if made is None:
+        raise PutError(f"the profile has no port {port}")
+    static = isinstance(made, Routed) and made.addressing == "static"
+    if not static and want != EdgeInterface():
+        raise PutError(f"port {port}: the profile sets no static address")
 
     def change(module: dict[str, Json]) -> None:
-        by_name = {
-            row.get("name"): row
-            for row in rows_at(as_object(module.get("data")), "routedInterfaces")
-        }
-        for port in sorted(static):
-            want = value.get(port, EdgeInterface())
-            if (row := by_name.get(port)) is None:
-                if want == EdgeInterface():
-                    continue
-                raise PutError(f"the edge has no routed row for port {port}")
-            if "override" in row and read_port(port, row, profile[port]) == want:
-                continue
-            _addressed(row, port, want)
+        row = routed_by_name(module).get(port)
+        if row is None:
+            if want == EdgeInterface():
+                return
+            raise PutError(f"the edge has no routed row for port {port}")
+        if row.get("override") is True:
+            profile = profile_row(wire, family, port)
+            if profile is None:
+                raise PutError(f"the profile has no routed row for port {port}")
+            given_back = inherited_row(profile, want, stored=row)
+            row.clear()
+            row.update(given_back)
+            return
+        if not static or ("override" in row and read_port(port, row, made) == want):
+            return
+        _addressed(row, port, want)
 
     return with_module(wire, "deviceSettings", change)

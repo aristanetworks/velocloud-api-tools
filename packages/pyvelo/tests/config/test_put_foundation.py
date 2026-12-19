@@ -339,7 +339,7 @@ def _row_put(rows: Rows, key: str, value: int | Absent, _desired: Desired) -> Ro
     return written
 
 
-ROWS: Final = KeyedPut(KeyedBinding("rows", _rows_by_key, "object"), _row_put)
+ROWS: Final = KeyedPut(KeyedBinding("rows", _rows_by_key, "object"), dict, _row_put)
 STAGE: Final = "20-spoke1-css-automation"
 
 
@@ -362,6 +362,7 @@ def test_a_keyed_put_leaves_a_held_key_absent_from_the_value() -> None:
 def test_a_keyed_put_refuses_a_field_held_whole() -> None:
     whole = KeyedPut(
         KeyedBinding[Rows, int]("rows", lambda _r, _n: Unrepresentable("x"), "object"),
+        dict,
         _row_put,
     )
     with pytest.raises(PutError, match="rows: the read holds it: x"):

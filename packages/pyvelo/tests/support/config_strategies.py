@@ -19,7 +19,7 @@ from pyvelo.config.model.edge import (
     FixedIp,
     Neighbor,
 )
-from pyvelo.config.model.edge_overrides import EdgeInterface
+from pyvelo.config.model.edge_overrides import EdgeInterface, RoutedOverride
 from pyvelo.config.model.policy import (
     DEFAULT_RULES,
     DefaultRuleAction,
@@ -651,6 +651,21 @@ EDGE_INTERFACE_STRATEGIES: Final[Mapping[bool, st.SearchStrategy[EdgeInterface]]
 
 def edge_interface(*, static: bool) -> st.SearchStrategy[EdgeInterface]:
     return EDGE_INTERFACE_STRATEGIES[static]
+
+
+@st.composite
+def routed_override(draw: st.DrawFn, segments: Sequence[str]) -> RoutedOverride:
+    role = draw(st.sampled_from(("lan", "wan")))
+    addressing = draw(st.sampled_from(("dhcp", "static")))
+    own = draw(edge_interface(static=addressing == "static"))
+    return RoutedOverride(
+        mode="routed",
+        role=role,
+        addressing=addressing,
+        segment=draw(st.sampled_from(segments)) if role == "lan" else None,
+        address=own.address,
+        gateway=own.gateway,
+    )
 
 
 MACS: Final = st.tuples(st.binary(min_size=6, max_size=6), BOOLEANS).map(

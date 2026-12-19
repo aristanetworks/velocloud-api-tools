@@ -269,3 +269,18 @@ def test_a_move_with_overrides_refuses_the_schedule_before_any_call() -> None:
             " supported yet; move the edge in a run that states no overrides"
         ),
     )
+
+
+def test_moving_an_edge_whose_vco_overrides_a_port_the_file_gives_back_is_refused() -> (
+    None
+):
+    desired = edge_at("05-hub-edge-ge4-bgp", "ut1-hub-1")
+    observed = overriding(desired, "GE4", GE4_DHCP)
+    moved = desired.model_copy(update={"profile": "ut1-spoke"})
+    found = list(unsupported_changes(moved, observed))
+    assert messages(found) == [
+        (
+            "moving to profile ut1-spoke while turning off the overrides of GE4 is"
+            " not supported yet; turn them off in a run before the move"
+        )
+    ]

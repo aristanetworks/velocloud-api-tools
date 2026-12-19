@@ -4,7 +4,7 @@ from collections.abc import Callable, Mapping
 from ipaddress import IPv4Address, IPv4Interface, IPv4Network
 from typing import Annotated, Final, Literal, NamedTuple, Self
 
-from pydantic import Field, StringConstraints, field_validator, model_validator
+from pydantic import AfterValidator, Field, StringConstraints, model_validator
 
 from pyvelo.config.flatten import FieldPath, render_path
 from pyvelo.config.model.common import (
@@ -140,6 +140,10 @@ class EdgeSegment(UserModel):
     """BGP on the Edge in the segment; absent turns it off."""
 
 
+def _nothing_is_absent(value: EdgeOverrides | None) -> EdgeOverrides | None:
+    return None if value == EdgeOverrides() else value
+
+
 class Edge(UserModel):
     """An Edge and its own settings."""
 
@@ -168,18 +172,15 @@ class Edge(UserModel):
     """The Edge's own settings per segment, by segment name."""
     wan_links: Annotated[dict[Name, WanLink] | None, OwnedWhenStated()] = None
     """User-defined WAN links, by name, owned whole when stated; absent leaves them."""
-    overrides: EdgeOverrides | None = None
+    overrides: Annotated[EdgeOverrides | None, AfterValidator(_nothing_is_absent)] = (
+        None
+    )
     """What the Edge takes over from its profile; absent takes over nothing."""
 
     @property
     def port_overrides(self) -> Mapping[str, RoutedOverride]:
         """The ports the Edge takes over, by port name; empty when none."""
         return {} if self.overrides is None else self.overrides.interfaces
-
-    @field_validator("overrides")
-    @classmethod
-    def _nothing_is_absent(cls, value: EdgeOverrides | None) -> EdgeOverrides | None:
-        return None if value == EdgeOverrides() else value
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:

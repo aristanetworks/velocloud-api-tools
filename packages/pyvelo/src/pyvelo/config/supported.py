@@ -41,12 +41,6 @@ def _override_problems(
     documents: Documents, name: str, edge: Edge
 ) -> Iterator[Problem]:
     file = documents.files.get(ResourceKey("Edge", name))
-    if edge.port_overrides:
-        yield Problem(
-            file,
-            "overrides.interfaces",
-            "writing edge overrides is not supported yet",
-        )
     profile = documents.profiles.get(edge.profile)
     section = None if profile is None else profile.models.get(edge.model)
     if profile is None or section is None:
@@ -105,13 +99,23 @@ def _edge_changes(desired: Edge, observed: Edge) -> Iterator[Problem]:
                 render_path(("interfaces", port, "address")),
                 f"{port}: removing an edge interface address is not supported yet",
             )
-    if desired.profile != observed.profile and desired.port_overrides:
+    if desired.profile == observed.profile:
+        return
+    if desired.port_overrides:
         yield Problem(
             None,
             "profile",
             f"moving to profile {desired.profile} while overriding"
             f" {', '.join(desired.port_overrides)} is not supported yet;"
             " move the edge in a run that states no overrides",
+        )
+    if dropped := sorted(observed.port_overrides.keys() - desired.port_overrides):
+        yield Problem(
+            None,
+            "profile",
+            f"moving to profile {desired.profile} while turning off the overrides"
+            f" of {', '.join(dropped)} is not supported yet; turn them off in a run"
+            " before the move",
         )
 
 

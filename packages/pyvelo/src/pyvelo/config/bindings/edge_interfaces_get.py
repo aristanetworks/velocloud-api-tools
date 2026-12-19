@@ -1,51 +1,40 @@
 """Reads of an edge's own addresses on its ports."""
 
-from collections.abc import Mapping
-from ipaddress import IPv4Address
+from collections.abc import Collection, Mapping
 from typing import Final, TypedDict
 
-from pyvelo.config.bindings.base import Binding, Names, Read, Unrepresentable
+from pyvelo.config.bindings.base import (
+    KeyedBinding,
+    Names,
+    PerKey,
+    Read,
+    Unrepresentable,
+)
+from pyvelo.config.bindings.edge_overrides_get import override_ports
 from pyvelo.config.bindings.helpers import (
     UNSUPPORTED,
-    built,
     expect,
-    ipv4_interface,
     module_data,
     overrides,
     rows_at,
     typed,
 )
-from pyvelo.config.bindings.interface_rows import (
-    ADDRESSING,
-    IF_PRESENT_ADDRESSING,
-    TYPICAL_ADDRESSING,
-    UNMODELLED_TYPES,
-)
+from pyvelo.config.bindings.interface_rows import TYPICAL_ADDRESSING, UNMODELLED_TYPES
 from pyvelo.config.bindings.interfaces_get import INTERFACES
+from pyvelo.config.bindings.override_rows import read_address
 from pyvelo.config.bindings.resources_get import edge_family
 from pyvelo.config.model.common import lan_ports
 from pyvelo.config.model.edge_overrides import EdgeInterface
 from pyvelo.config.model.profile import Interface, Routed
 from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import Json
-
-
-class _Addressing(TypedDict):
-    type: str
-    cidrIp: str | None
-    cidrPrefix: int | str | None
-    gateway: str | int | None
-    netmask: str | None
+from pyvelo.wire.routed_rows import IF_PRESENT_ADDRESSING
 
 
 class _EdgeRouted(TypedDict):
     name: str
     override: Json
     addressing: dict[str, Json]
-
-
-class _Addressed(TypedDict):
-    addressing: _Addressing
 
 
 def _rows(wire: EdgeWire, *path: str) -> list[dict[str, Json]]:
@@ -80,69 +69,70 @@ def _profile_ports(
     return models[family].interfaces
 
 
-def _static(label: str, addressing: _Addressing) -> Read[EdgeInterface]:
-    ip, prefix = addressing["cidrIp"], addressing["cidrPrefix"]
-    if ip is None and prefix is None:
-        if problem := expect(label, addressing, TYPICAL_ADDRESSING):
-            return problem
-        return EdgeInterface()
-    address = ipv4_interface(label, ip, prefix)
-    if isinstance(address, Unrepresentable):
-        return address
-    if addressing["netmask"] != str(address.netmask):
-        return Unrepresentable(
-            f"{label}: netmask is {addressing['netmask']}, not {address.netmask}"
-        )
-    gateway = addressing["gateway"]
-    try:
-        via = None if gateway is None else IPv4Address(gateway)
-    except ValueError:
-        return Unrepresentable(f"{label}: gateway {gateway} is not an IPv4 address")
-    return built(label, lambda: EdgeInterface(address=address, gateway=via))
-
-
 def read_port(label: str, raw: dict[str, Json], made: Interface) -> Read[EdgeInterface]:
-    """The edge's own address on routed row *raw*, whose profile port is *made*."""
-    expected = made.addressing if isinstance(made, Routed) else made.mode
+    """The edge's own address on routed row *raw*, whose profile port is *made*.
+
+    The row's addressing type is not read: the VCO takes the profile's.
+    """
     row = typed(label, raw, _EdgeRouted)
     if isinstance(row, Unrepresentable):
         return row
-    addressed = overrides(label, row["override"]) or typed(label, raw, _Addressed)
-    if isinstance(addressed, Unrepresentable):
-        return addressed
-    addressing = addressed["addressing"]
+    addressing = overrides(label, row["override"]) or row["addressing"]
+    if isinstance(addressing, Unrepresentable):
+        return addressing
     if problem := expect(label, addressing, {}, IF_PRESENT_ADDRESSING):
         return problem
-    kind = ADDRESSING.get(addressing["type"])
-    if kind != expected:
-        return Unrepresentable(
-            f"{label}: addressing.type {addressing['type']} overrides the profile's"
-            f" {expected}"
-        )
-    if kind == "static":
-        return _static(label, addressing)
+    if isinstance(made, Routed) and made.addressing == "static":
+        return read_address(label, addressing)
     return expect(label, addressing, TYPICAL_ADDRESSING) or EdgeInterface()
 
 
-def _edge_interfaces(wire: EdgeWire, names: Names) -> Read[dict[str, EdgeInterface]]:
-    """Every port of the edge's family with its own address; one bad row holds all."""
+def _edge_interfaces(wire: EdgeWire, names: Names) -> PerKey[EdgeInterface]:
+    """Every port of the edge's family with its own address, but those taken over.
+
+    A port whose take-over the edge's overrides cannot state is held here too.
+    """
     ports = _family_ports(wire)
     if isinstance(ports, Unrepresentable):
         return ports
     family, lan = ports
+    taken = override_ports(wire, names)
+    if isinstance(taken, Unrepresentable):
+        return taken
+    found: dict[str, Read[EdgeInterface]] = {
+        port: EdgeInterface() for port in lan_ports(family) if port not in taken
+    }
+    found |= {
+        port: Unrepresentable(f"port {port} is taken over: {override.reason}")
+        for port, override in taken.items()
+        if isinstance(override, Unrepresentable) and port in lan
+    }
+    owned = _owned(wire, names, family, lan, taken.keys())
+    return owned if isinstance(owned, Unrepresentable) else found | owned
+
+
+def _owned(
+    wire: EdgeWire,
+    names: Names,
+    family: str,
+    lan: frozenset[str],
+    taken: Collection[str],
+) -> Read[dict[str, EdgeInterface]]:
     profile = _profile_ports(wire, names, family)
-    found = dict.fromkeys(lan_ports(family), EdgeInterface())
-    owned: set[str] = set()
+    found: dict[str, EdgeInterface] = {}
     for raw in _rows(wire, "routedInterfaces"):
-        if "override" not in raw or raw.get("type") in UNMODELLED_TYPES:
-            continue
         port = raw.get("name")
+        if (
+            "override" not in raw
+            or raw.get("type") in UNMODELLED_TYPES
+            or port in taken
+        ):
+            continue
         label = f"port {port}"
         if not isinstance(port, str) or port not in lan:
             return Unrepresentable(f"{label}: no {family} port has this name")
-        if port in owned:
+        if port in found:
             return Unrepresentable(f"{label}: listed twice")
-        owned.add(port)
         if isinstance(profile, Unrepresentable):
             return Unrepresentable(f"{label}: {profile.reason}")
         interface = read_port(label, raw, profile[port])
@@ -152,6 +142,6 @@ def _edge_interfaces(wire: EdgeWire, names: Names) -> Read[dict[str, EdgeInterfa
     return found
 
 
-EDGE_INTERFACES: Final = Binding[EdgeWire, dict[str, EdgeInterface]](
+EDGE_INTERFACES: Final = KeyedBinding[EdgeWire, EdgeInterface](
     "interfaces", _edge_interfaces, "deviceSettings"
 )
