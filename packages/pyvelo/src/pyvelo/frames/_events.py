@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Final
 
 import polars as pl
 
+from pyvelo.frames._collect import applied_filter, truncated_warning
 from pyvelo.frames._inventory import attr, plain
 from pyvelo.frames._time import interval_end
 from pyvelo.frames.columns import UTC_TIMESTAMP, Col, Output, declared_frame
@@ -23,6 +24,8 @@ from pyvelo.frames.meta import ENTITY_KEYS, ColumnMeta
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from pyvelo.client._event_slices import EnterpriseEvents
+    from pyvelo.client.paged import TruncationReason
     from pyvelo.client.schemas.event import GetEnterpriseEventsItem
     from pyvelo.core import ApiInterval
     from pyvelo.frames.frame import Frame
@@ -113,4 +116,35 @@ def events_frame(  # noqa: PLR0913 (one keyword per frame field)
         source=source,
         warnings=list(warnings),
         filters=filters,
+    )
+
+
+def event_read_warnings(result: EnterpriseEvents, max_items: int | None) -> list[str]:
+    """Where *max_items* cut *result*, then each time range not checked complete."""
+    cut = (
+        []
+        if result.stopped_at is None or max_items is None
+        else [
+            (
+                f"{truncated_warning(max_items)}; the last event kept is from "
+                f"{result.stopped_at.isoformat()}"
+            )
+        ]
+    )
+    return [*cut, *dict.fromkeys(part.text for part in result.unresolved)]
+
+
+def _event_read_cut(result: EnterpriseEvents) -> TruncationReason | None:
+    if result.stopped_at is not None:
+        return "max_items"
+    return "unverified" if result.unresolved else None
+
+
+def event_read_filter(result: EnterpriseEvents) -> AppliedFilter:
+    """The frame's record of where *result*'s filter went and how far it read."""
+    return applied_filter(
+        result.filter_report,
+        scanned=result.scanned,
+        matched=len(result.rows),
+        reason=_event_read_cut(result),
     )

@@ -20,6 +20,7 @@ from typing import Any, Literal, Protocol, Self, cast
 import httpx2
 from pydantic import BaseModel, SecretStr, ValidationError
 
+from pyvelo.client._event_age import EventAgeCache
 from pyvelo.client.auth import VcoAuth
 from pyvelo.client.exceptions import (
     VcoApiError,
@@ -185,6 +186,7 @@ class VcoClientProtocol(
     _ws_cache: Any = None
     _ws_cleanup_tasks: set[asyncio.Task[None]]
     _read_only: bool = False
+    _event_age: EventAgeCache
 
     @property
     def read_only(self) -> bool:

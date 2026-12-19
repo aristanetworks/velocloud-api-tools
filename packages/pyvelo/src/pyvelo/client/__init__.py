@@ -1,5 +1,11 @@
 """VeloCloud API client."""
 
+from pyvelo.client._event_slices import (
+    EnterpriseEvents,
+    ReadFailed,
+    UnresolvedRange,
+    Unverified,
+)
 from pyvelo.client.auth import VcoAuth
 from pyvelo.client.availability import method_availability, parse_vco_version
 from pyvelo.client.credentials import get_vco_credentials
@@ -57,6 +63,7 @@ __all__ = [
     "ConfigConflictError",
     "DanglingReferenceError",
     "DetachedObjectError",
+    "EnterpriseEvents",
     "Exchange",
     "ExchangeHook",
     "FilterError",
@@ -68,12 +75,15 @@ __all__ = [
     "ModuleWriteError",
     "Paged",
     "PendingDiagnostic",
+    "ReadFailed",
     "RefsDroppedError",
     "RefsNotLoadedError",
     "RequestObservation",
     "RequestObserver",
     "SegmentSetError",
     "UnboundError",
+    "UnresolvedRange",
+    "Unverified",
     "VcoApiError",
     "VcoAuth",
     "VcoClient",

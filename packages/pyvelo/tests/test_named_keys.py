@@ -365,6 +365,8 @@ UNREAD = {
     "GetEnterpriseEdges.filters",
     "GetEnterpriseEdgesItem.ha",
     "GetEnterpriseEvents.filters",
+    "EnterpriseEventCount.filters",  # the same field, inherited
+    "EventPageFilter.rules",
     "LinkQualitySampleMetadata.state_map",
     "EdgeLinkSeriesItem.series",
     "EdgeNetworkInterfaceSeriesItem.series",

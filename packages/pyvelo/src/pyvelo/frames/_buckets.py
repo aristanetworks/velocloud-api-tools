@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import MISSING
 
-from pyvelo.frames._time import ceil_to, floor_to, utc_now
+from pyvelo.core import DAY, HOUR, ceil_to, floor_to, utc_now
 
 if TYPE_CHECKING:
     from pyvelo.core import ApiInterval
@@ -22,9 +22,7 @@ INTERVAL_CUT: Final = (
     "interval cut at the last whole hour before now:"
     " the VCO cuts a range at now and refuses one under an hour"
 )
-_HOUR: Final = timedelta(hours=1)
 _CLOCK_SLACK: Final = timedelta(minutes=5)
-_DAY: Final = timedelta(days=1)
 
 __all__ = [
     "INTERVAL_CUT",
@@ -69,11 +67,11 @@ def _local_times(bucket: timedelta) -> tuple[time, ...]:
     if bucket <= timedelta(0):
         msg = "bucket: must be positive; give whole days or hours dividing 24"
         raise ValueError(msg)
-    if bucket % _DAY == timedelta(0):
+    if bucket % DAY == timedelta(0):
         return (time(0),)
-    whole_hours = bucket % _HOUR == timedelta(0)
-    if bucket < _DAY and whole_hours and _DAY % bucket == timedelta(0):
-        step = bucket // _HOUR
+    whole_hours = bucket % HOUR == timedelta(0)
+    if bucket < DAY and whole_hours and DAY % bucket == timedelta(0):
+        step = bucket // HOUR
         return tuple(time(hour) for hour in range(0, 24, step))
     msg = f"bucket: {bucket} is not whole days or 1, 2, 3, 4, 6, 8 or 12 hours"
     raise ValueError(msg)
@@ -104,7 +102,7 @@ def _boundaries(
                 found.append(moment)
                 if len(found) >= MAX_BUCKETS:
                     return found
-        day += day_step * _DAY
+        day += day_step * DAY
 
 
 def bucket_grid(
@@ -126,20 +124,20 @@ def bucket_grid(
     if raw_end <= raw_start:
         msg = "interval: end must be after start; swap them or widen the interval"
         raise ValueError(msg)
-    start = floor_to(raw_start, _HOUR)
-    end = ceil_to(raw_end, _HOUR)
+    start = floor_to(raw_start, HOUR)
+    end = ceil_to(raw_end, HOUR)
     if end - start > MAX_SPAN:
         msg = f"interval: {end - start} is over 31 days once widened to whole hours"
         raise ValueError(msg)
     widened = start != raw_start or end != raw_end
-    last_hour = floor_to((now or utc_now()).astimezone(UTC) - _CLOCK_SLACK, _HOUR)
+    last_hour = floor_to((now or utc_now()).astimezone(UTC) - _CLOCK_SLACK, HOUR)
     cut = end > last_hour
     if cut:
         end = last_hour
     if end <= start:
         msg = "interval: no whole hour before now; give an interval that has one"
         raise ValueError(msg)
-    day_step = max(bucket // _DAY, 1)
+    day_step = max(bucket // DAY, 1)
     found = _boundaries(start, end, times, day_step, zone)
     if len(found) >= MAX_BUCKETS:
         msg = (

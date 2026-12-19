@@ -5,13 +5,17 @@ filters and sorts in the common form, declared by each request's ``filterable``.
 """
 
 import uuid
-from typing import Annotated, Any, ClassVar
+from collections.abc import Iterable
+from dataclasses import replace
+from datetime import datetime
+from typing import Annotated, Any, ClassVar, Final, Literal, Self
 
 from pydantic import (
     MISSING,
     AfterValidator,
     ConfigDict,
     Field,
+    field_validator,
 )
 from pydantic.functional_validators import PlainValidator
 from pydantic.json_schema import SkipJsonSchema
@@ -41,8 +45,10 @@ from pyvelo.core import (
     PaginatedVcoModel,
     VcoModel,
     VcoTimestamp,
+    as_utc,
 )
 from pyvelo.core.fields import Resolvable
+from pyvelo.core.filters import Op
 from pyvelo.core.identity import EdgeIdentity
 
 
@@ -149,6 +155,88 @@ class GetEnterpriseEvents(FilterableRequest, PaginatedVcoModel):
         ),
         item_type=GetEnterpriseEventsItem,
     )
+
+
+_SCOPE_OPS: Final = frozenset[Op]({"==", "in"})
+
+EVENT_READ_FILTERS: Final = replace(
+    GetEnterpriseEvents.filterable,
+    fields=tuple(
+        replace(f, ops=_SCOPE_OPS) if f.name == "edge_id" else f
+        for f in GetEnterpriseEvents.filterable.fields
+    ),
+)
+"""What a complete enterprise event read filters; ``edge_id`` by ``==`` or ``in``."""
+
+EVENT_PAGE_LIMIT: Final = 2048
+"""The most rows asked for in one page of an enterprise event read."""
+
+
+class EnterpriseEventCount(GetEnterpriseEvents):
+    count: Annotated[Literal[True], Alias("_count")] = True
+
+
+class EventCount(VcoModel):
+    count: int
+
+
+type CreatedOperator = Literal["greaterOrEquals", "greaterThan", "lesserOrEquals"]
+
+_CREATED_TIME_FORMAT: Final = "%Y-%m-%d %H:%M:%S"
+
+
+EMPTY_EVENT_TYPES: Final = (
+    "an event type set needs at least one type: pass None to read every type"
+)
+"""The refusal of an empty set of event types."""
+
+
+class EventTypeRule(VcoModel):
+    field: Literal["event"] = "event"
+    op: Literal["is"] = "is"
+    values: list[str]
+
+    @classmethod
+    def of(cls, types: Iterable[EventType | str]) -> Self:
+        """The rule keeping the events of *types*, which must not be empty."""
+        values = [str(t) for t in types]
+        if not values:
+            raise ValueError(EMPTY_EVENT_TYPES)
+        return cls(values=values)
+
+
+class CreatedRule(VcoModel):
+    field: Literal["created"] = "created"
+    op: CreatedOperator
+    values: tuple[str]
+
+    @classmethod
+    def at(cls, op: CreatedOperator, when: datetime) -> Self:
+        """The rule comparing the time the VCO received an event with *when*."""
+        return cls(op=op, values=(as_utc(when).strftime(_CREATED_TIME_FORMAT),))
+
+
+type EventRule = Annotated[EventTypeRule | CreatedRule, Field(discriminator="field")]
+
+
+class EventPageFilter(VcoModel):
+    rules: list[EventRule]
+    limit: int = Field(ge=1)
+
+    @field_validator("rules")
+    @classmethod
+    def _one_rule_per_field(cls, rules: list[EventRule]) -> list[EventRule]:
+        fields = [rule.field for rule in rules]
+        if len(set(fields)) != len(fields):
+            raise ValueError("a filter takes one rule per field")
+        return rules
+
+
+class GetEnterpriseEventPage(PaginatedVcoModel):
+    enterprise_id: int | MISSING = MISSING
+    interval: ApiInterval
+    edge_id: list[int] | int | MISSING = MISSING
+    filter: EventPageFilter
 
 
 # ---------------------------------------------------------------------------

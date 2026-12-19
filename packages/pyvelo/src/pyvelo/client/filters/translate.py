@@ -609,10 +609,7 @@ def split[W](
     _refuse_bare_sort_key(sort, spec)
     sent_text, quick_report = _quick_text(quick_search, spec) or (None, None)
     sort = sort or list(spec.default_sort)
-    children = _with_defaults(filter, spec)
-    for child in children:
-        for condition in iter_conditions(child):
-            _check(condition, spec)
+    children = _checked_children(filter, spec)
     parts = _partition(children, spec, text_local=_text_local(children, sort, spec))
     _refuse_vco_only(parts.local, parts.server, spec)
     if spec.ranked and parts.local:
@@ -658,6 +655,34 @@ def split[W](
         sent_text,
         spec.quick_search is not None,
     )
+
+
+def _checked_children(
+    filter: Filter | None,  # noqa: A002
+    spec: FilterSpec[Any],
+) -> list[Filter]:
+    children = _with_defaults(filter, spec)
+    for child in children:
+        for condition in iter_conditions(child):
+            _check(condition, spec)
+    return children
+
+
+def item_test[W](
+    filter: Filter | None,  # noqa: A002
+    spec: FilterSpec[W],
+    ids: IdentityLookup | None,
+) -> Predicate | None:
+    """*filter*, with the spec's defaults, as one test pyvelo runs on each item.
+
+    For a read that sends none of the filter to the VCO; None when there is nothing to
+    test. A condition pyvelo cannot test is refused.
+    """
+    children = _checked_children(filter, spec)
+    if not children:
+        return None
+    _refuse_vco_only(children, [], spec)
+    return _compile(All(all=children), spec, ids)
 
 
 def _retested(server: Iterable[Filter], spec: FilterSpec[Any]) -> list[Filter]:

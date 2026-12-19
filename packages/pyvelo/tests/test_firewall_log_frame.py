@@ -13,7 +13,7 @@ from pyvelo.client.schemas.search import SearchRow
 from pyvelo.core import ApiInterval
 from pyvelo.core.base import PaginatedResult, PaginationMetadata
 from pyvelo.core.filters import F
-from pyvelo.frames._collect import applied_filter, cut_warnings, scan_budget_warning
+from pyvelo.frames._collect import collected_filter, cut_warnings, scan_budget_warning
 from pyvelo.frames._firewall_log import (
     FIREWALL_LOG_COLUMNS,
     OLDEST_KEPT,
@@ -159,7 +159,7 @@ def test_a_read_cut_by_max_items_is_marked_as_other_frame_reads_are() -> None:
 
     frame = _frame(
         entries,
-        filters=applied_filter(report, collected),
+        filters=collected_filter(report, collected),
         warnings=tuple(cut_warnings(collected, 3)),
     )
 
@@ -178,7 +178,7 @@ def test_a_scan_budget_stop_is_marked_with_its_warning() -> None:
 
     frame = _frame(
         collected.items,
-        filters=applied_filter(
+        filters=collected_filter(
             FilterReport(sent=(), local=(F.session_id == 1,), notes=HIT_NOTES),
             collected,
         ),
@@ -276,7 +276,7 @@ def test_a_read_short_of_its_count_warns_how_many_rows_could_not_be_read() -> No
 
     frame = _frame(
         collected.items,
-        filters=applied_filter(report, collected),
+        filters=collected_filter(report, collected),
         warnings=tuple(cut_warnings(collected, 10)),
     )
 

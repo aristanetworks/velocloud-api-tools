@@ -1,0 +1,201 @@
+"""The age bracket of a VCO's enterprise events, and its cache on the client.
+
+- recent row: an event younger than the retention age; ``event/getEnterpriseEvents``
+  returns it with a positive ``id``.
+- archived row: an event older than the retention age; it comes back with no ``id``.
+- retention age: the age that separates recent rows from archived rows, the same
+  for every enterprise of a VCO.
+- age bracket: what the events read so far show of the retention age.
+"""
+
+import asyncio
+import math
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from enum import StrEnum
+from typing import Final
+
+import httpx2
+from pydantic import MISSING, ValidationError
+
+from pyvelo.client.exceptions import (
+    VcoApiError,
+    VcoHttpError,
+    VcoOperationError,
+    VcoRateLimitError,
+)
+from pyvelo.client.schemas.event import GetEnterpriseEventsItem
+from pyvelo.core import DAY, HOUR, SECOND, floor_to
+
+type ProbeReader = Callable[
+    [datetime, datetime], Awaitable[Sequence[GetEnterpriseEventsItem]]
+]
+"""Reads one page of the enterprise's events whose ``eventTime`` is in a window."""
+
+_FIXED_AGES: Final = tuple(
+    timedelta(days=days)
+    for days in (30, 29, 31, 27, 33, 15, 45, 7, 60, 1, 90, 0.25, 180, 365)
+)
+CLOCK_MARGIN: Final = timedelta(seconds=60)
+"""How far the VCO's clock may be from this machine's."""
+READ_ERRORS: Final = (
+    VcoApiError,
+    VcoOperationError,
+    VcoHttpError,
+    VcoRateLimitError,
+    httpx2.TransportError,
+    ValidationError,
+)
+"""The errors an event read can fail with; any other error is the caller's fault."""
+_BRACKET_FRACTIONS: Final = (1 / 2, 1 / 4, 3 / 4, 1 / 8, 3 / 8, 5 / 8, 7 / 8)
+
+
+def is_recent(row: GetEnterpriseEventsItem) -> bool:
+    """Whether *row* is a recent row: the newest-first read gave it a positive id."""
+    return row.id_ is not MISSING and row.id_ > 0
+
+
+@dataclass(frozen=True, slots=True)
+class AgeBracket:
+    """The retention age lies strictly between ``lower`` and ``upper``."""
+
+    lower: timedelta
+    """The retention age is greater than this: the oldest recent row's age, less the
+    clock margin."""
+    upper: timedelta | None
+    """The retention age is less than this: the youngest archived row's age, plus the
+    clock margin; None when no archived row was seen."""
+    likely_days: int | None
+    """The one whole number of days in the bracket, when exactly one fits."""
+
+
+class NoBracket(StrEnum):
+    """Why an estimate gave no age bracket."""
+
+    UNKNOWN = "unknown"
+    """Rows were read, but none was a recent row, or the bounds crossed."""
+    NO_ROWS = "no rows"
+    """Every window read was empty."""
+
+
+type AgeEstimate = AgeBracket | NoBracket
+
+
+def _next_age(
+    lower: timedelta | None, upper: timedelta | None, tried: set[int]
+) -> timedelta | None:
+    if lower is not None and upper is not None:
+        candidates = [lower + (upper - lower) * f for f in _BRACKET_FRACTIONS]
+    else:
+        candidates = [
+            age
+            for age in _FIXED_AGES
+            if (lower is None or age > lower) and (upper is None or age < upper)
+        ]
+    return next((age for age in candidates if round(age / HOUR) not in tried), None)
+
+
+@dataclass(slots=True)
+class _Bounds:
+    lower: timedelta | None = None
+    upper: timedelta | None = None
+    seen_rows: bool = False
+
+    def fold(
+        self,
+        rows: Sequence[GetEnterpriseEventsItem],
+        *,
+        sent: datetime,
+        received: datetime,
+        margin: timedelta,
+    ) -> None:
+        for row in rows:
+            self.seen_rows = True
+            if row.id_ is MISSING:
+                newer = received + margin - row.event_time
+                self.upper = newer if self.upper is None else min(self.upper, newer)
+            elif is_recent(row):
+                older = sent - margin - row.event_time
+                self.lower = older if self.lower is None else max(self.lower, older)
+
+    def crossed(self) -> bool:
+        return (
+            self.lower is not None
+            and self.upper is not None
+            and self.lower > self.upper
+        )
+
+    def one_whole_day(self) -> int | None:
+        if self.lower is None or self.upper is None:
+            return None
+        first = math.floor(self.lower / DAY) + 1
+        return first if first == math.ceil(self.upper / DAY) - 1 else None
+
+    def estimate(self) -> AgeEstimate:
+        if not self.seen_rows:
+            return NoBracket.NO_ROWS
+        if self.lower is None or self.crossed():
+            return NoBracket.UNKNOWN
+        return AgeBracket(self.lower, self.upper, self.one_whole_day())
+
+
+async def estimate_age_bracket(
+    read_page: ProbeReader,
+    *,
+    clock: Callable[[], datetime],
+    budget: int = 24,
+    margin: timedelta = CLOCK_MARGIN,
+) -> AgeEstimate:
+    """Bracket the retention age with at most *budget* one-day windows of events."""
+    bounds = _Bounds()
+    tried: set[int] = set()
+    for _ in range(budget):
+        age = _next_age(bounds.lower, bounds.upper, tried)
+        if age is None:
+            break
+        tried.add(round(age / HOUR))
+        sent = floor_to(clock(), SECOND)
+        center = floor_to(sent - age, SECOND)
+        rows = await read_page(center - DAY / 2, min(center + DAY / 2, sent))
+        bounds.fold(rows, sent=sent, received=clock(), margin=margin)
+        if bounds.crossed() or bounds.one_whole_day() is not None:
+            break
+    return bounds.estimate()
+
+
+class EventAgeCache:
+    """A client's age bracket: estimated once, then kept for the client's lifetime."""
+
+    __slots__: tuple[str, ...] = ("_bracket", "_lock", "_runs", "_settled")
+
+    def __init__(self) -> None:
+        """A cache with no estimate yet."""
+        self._lock: asyncio.Lock = asyncio.Lock()
+        self._bracket: AgeBracket | None = None
+        self._settled: bool = False
+        self._runs: int = 0
+
+    async def bracket(
+        self, estimate: Callable[[], Awaitable[AgeEstimate]]
+    ) -> AgeBracket | None:
+        """The kept bracket, or None when it is unknown; runs *estimate* if needed.
+
+        Callers that wait while an estimate runs share its outcome. An outcome with
+        no rows, or a read that failed, is no evidence: the call returns None and
+        keeps nothing, so a later call runs an estimate again.
+        """
+        runs_before = self._runs
+        async with self._lock:
+            if self._settled or self._runs != runs_before:
+                return self._bracket
+            try:
+                outcome = await estimate()
+            except READ_ERRORS:
+                return None
+            finally:
+                self._runs += 1
+            if outcome is not NoBracket.NO_ROWS:
+                self._settled = True
+                self._bracket = outcome if isinstance(outcome, AgeBracket) else None
+            return self._bracket

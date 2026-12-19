@@ -4,7 +4,7 @@ from itertools import pairwise
 
 import pytest
 from pydantic import MISSING
-from pyvelo.core import ApiInterval
+from pyvelo.core import ApiInterval, ceil_to, floor_to
 from pyvelo.frames._time import (
     INTERVAL_ALIGNED,
     INTERVAL_ALIGNED_DAYS,
@@ -15,9 +15,7 @@ from pyvelo.frames._time import (
     Grid,
     align_interval,
     bucket_steps,
-    ceil_to,
     five_minute_grid,
-    floor_to,
     sample_grid,
     widen_to,
 )
