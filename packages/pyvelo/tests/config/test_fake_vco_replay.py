@@ -140,7 +140,7 @@ def test_a_clone_holds_the_templates_never_saved_device_settings() -> None:
 def test_provisioning_leaves_the_cloud_security_deployment_unset() -> None:
     fake = FakeVco()
     edge = provision(fake, clone(fake, "ut1-hub"))
-    edge_config, _ = fake.store.stacks[edge["id"]]
+    edge_config = fake.store.stacks[edge["id"]].edge
     want = lab_edge_module("deviceSettings")["data"]["zscaler"]["deployment"]
     deployment = held(fake, edge_config)["data"]["zscaler"]["deployment"]
     assert deployment == want

@@ -5,6 +5,7 @@ import pytest
 from adopt_helpers import recorded_as_converged
 from execute_helpers import (
     built_then_edited,
+    edge_configuration,
     edit_corp_address,
     ids_of,
     rename_group,
@@ -71,7 +72,7 @@ async def test_adopting_drift_writes_the_vcos_value_into_the_files(
 ) -> None:
     fake, state = await u1_applied(tmp_path)
     folder = copy_hub_and_spokes(tmp_path)
-    edit_corp_address(fake, fake.store.stacks[ids_of(state)[SPOKE_2]][0], "10.2.10.5")
+    edit_corp_address(fake, edge_configuration(fake, state, SPOKE_2), "10.2.10.5")
     before = (folder / SPOKE_2_FILE).read_text()
     result = await adopted(fake, DOCS, folder, state, Named(SPOKE_2, ADDRESS))
     assert result.files == {SPOKE_2_FILE: (ADDRESS,)}
@@ -88,7 +89,7 @@ async def test_adopting_a_conflict_writes_the_vcos_value_over_the_files_change(
     fake, state = await u1_applied(tmp_path)
     folder = copy_hub_and_spokes(tmp_path)
     edit(folder, SPOKE_2_FILE, "10.2.10.1/24", "10.2.10.9/24")
-    edit_corp_address(fake, fake.store.stacks[ids_of(state)[SPOKE_2]][0], "10.2.10.5")
+    edit_corp_address(fake, edge_configuration(fake, state, SPOKE_2), "10.2.10.5")
     docs = load(folder)
     assert not (await run(fake, docs, state)).ok
     before = (folder / SPOKE_2_FILE).read_text()
@@ -188,7 +189,7 @@ async def test_adopting_a_retired_resource_changed_in_the_vco_is_refused_by_adop
     tmp_path: Path,
 ) -> None:
     fake, state = await u1_applied(tmp_path)
-    edit_corp_address(fake, fake.store.stacks[ids_of(state)[SPOKE_2]][0], "10.2.10.5")
+    edit_corp_address(fake, edge_configuration(fake, state, SPOKE_2), "10.2.10.5")
     docs = retiring(DOCS, SPOKE_2)
     with pytest.raises(SelectionRefused) as refused:
         _ = await adopted(fake, docs, tmp_path / "unused", state, Named(SPOKE_2))
@@ -269,7 +270,7 @@ async def test_adopting_a_rename_with_other_fields_writes_both_into_the_moved_fi
     edit(expected, SPOKE_2_FILE, "10.2.10.1/24", "10.2.10.5/24")
     renamed(expected, SPOKE_2, new)
     made = ids_of(state)[SPOKE_2]
-    edit_corp_address(fake, fake.store.stacks[made][0], "10.2.10.5")
+    edit_corp_address(fake, fake.store.stacks[made].edge, "10.2.10.5")
     await rename_outside(fake, state, SPOKE_2, new.name)
     result = await adopted(fake, DOCS, folder, state, Named(SPOKE_2))
     assert store_text(folder) == store_text(expected)
@@ -399,7 +400,7 @@ async def test_a_refused_file_leaves_every_file_of_the_adopt_as_it_was(
     edit(folder, SPOKE_2_FILE, guest, guest.replace("{", "{\n    # guests\n    "))
     ids = ids_of(state)
     for edge in (SPOKE_1, SPOKE_2):
-        edit_corp_address(fake, fake.store.stacks[ids[edge]][0], "10.2.10.5")
+        edit_corp_address(fake, fake.store.stacks[ids[edge]].edge, "10.2.10.5")
     files = [folder / SPOKE_1_FILE, folder / SPOKE_2_FILE]
     before = [file.read_text() for file in files]
     named = (Named(SPOKE_1, ADDRESS), Named(SPOKE_2, ADDRESS))

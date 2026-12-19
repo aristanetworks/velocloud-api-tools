@@ -7,6 +7,7 @@ from drift_helpers import adopted, adopted_converge, lines, rolled
 from execute_helpers import (
     converged,
     device_settings_row,
+    edge_configuration,
     ids_of,
     run,
     u1_applied,
@@ -42,7 +43,7 @@ OVERRIDES_YAML: Final = (
 
 
 def spoke_2_rows(fake: FakeVco, state: Path) -> Any:
-    stack = fake.store.stacks[ids_of(state)[SPOKE_2]][0]
+    stack = edge_configuration(fake, state, SPOKE_2)
     return device_settings_row(fake, stack)["data"]["routedInterfaces"]
 
 

@@ -2,7 +2,7 @@ import json
 from pathlib import Path, PurePosixPath
 from typing import Final
 
-from execute_helpers import device_settings_row, ids_of
+from execute_helpers import device_settings_row, edge_configuration
 from fake_vco import FakeVco
 from fake_vco_seed import Row
 from pyvelo.config.load import Documents
@@ -18,7 +18,7 @@ _UI_ROWS: Final = (
 def edge_device_settings(
     fake: FakeVco, state: Path, edge: ResourceKey = SPOKE_2
 ) -> Row:
-    stack = fake.store.stacks[ids_of(state)[edge]][0]
+    stack = edge_configuration(fake, state, edge)
     return device_settings_row(fake, stack)["data"]
 
 

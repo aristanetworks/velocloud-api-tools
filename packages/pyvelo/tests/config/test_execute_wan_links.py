@@ -26,7 +26,7 @@ ISP_B: Final = "  isp-b:\n    mode: public\n    interfaces: [GE4]\n"
 
 def wan_module(fake: FakeVco) -> dict[str, Any]:
     (edge,) = (e for e, row in fake.store.edges.items() if row["name"] == "ut1-spoke-1")
-    return held(fake, fake.store.stacks[edge][0], "WAN")
+    return held(fake, fake.store.stacks[edge].edge, "WAN")
 
 
 def rows(fake: FakeVco) -> list[dict[str, Any]]:
@@ -141,7 +141,7 @@ async def test_a_user_defined_override_and_its_link_are_written_and_converge(
     sent = len(fake.calls)
     assert (await run(fake, load(files), state)).ok
     (edge,) = (e for e, row in fake.store.edges.items() if row["name"] == "ut1-spoke-1")
-    stack = fake.store.stacks[edge][0]
+    stack = fake.store.stacks[edge].edge
     assert {"deviceSettings", "WAN"} <= updated_modules(fake, sent)
     ge3 = row_named(device_settings_row(fake, stack)["data"]["routedInterfaces"], "GE3")
     assert (ge3["override"], ge3["wanOverlay"]) == (True, "USER_DEFINED")

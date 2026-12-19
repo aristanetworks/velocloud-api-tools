@@ -97,7 +97,7 @@ def test_the_ui_save_applied_to_the_captured_edge_gives_the_captured_save() -> N
 def test_the_fakes_ui_save_on_the_captured_edge_holds_what_the_vco_held() -> None:
     fake = FakeVco(BEFORE, root=UI_EDITS)
     ui_save_vlan_address(fake.store, CAPTURED_EDGE, "10.121.10.5")
-    edge_config = fake.store.stacks[CAPTURED_EDGE][0]
+    edge_config = fake.store.stacks[CAPTURED_EDGE].edge
     assert device_settings_row(fake, edge_config)["data"] == device_data(ADDRESS_EDITED)
     analytics = fake.store.module_row(edge_config, ANALYTICS)["data"]
     assert analytics == object_at(edge_modules(ADDRESS_EDITED), ANALYTICS, "data")
@@ -105,7 +105,7 @@ def test_the_fakes_ui_save_on_the_captured_edge_holds_what_the_vco_held() -> Non
 
 def test_a_ui_save_on_an_edge_without_the_captured_vlan_is_not_modelled() -> None:
     fake = FakeVco(BEFORE, root=UI_EDITS)
-    edge_config = fake.store.stacks[CAPTURED_EDGE][0]
+    edge_config = fake.store.stacks[CAPTURED_EDGE].edge
     networks = device_settings_row(fake, edge_config)["data"]["lan"]["networks"]
     networks[:] = [row for row in networks if row["vlanId"] != 10]
     with pytest.raises(NotModelled):
@@ -128,7 +128,7 @@ def test_a_ui_vlan_address_edit_is_adopted_then_rolled_back(
 ) -> None:
     chain = u1(tmp_path, capsys)
     edge = ids_of(chain.state)[SPOKE_1]
-    config = chain.fake.store.stacks[edge][0]
+    config = chain.fake.store.stacks[edge].edge
     ui_save_vlan_address(chain.fake.store, edge, "10.1.10.5")
     assert chain.unwritten("drift") == (
         5,
