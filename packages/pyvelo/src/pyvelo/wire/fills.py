@@ -465,6 +465,15 @@ def _all_gaps(levels: Blocks, data: dict[str, Json]) -> Iterator[_Gap]:
         yield from _gaps(level, blocks, data, "profile", None)
 
 
+def missing(
+    module: FilledModule, data: Mapping[str, Json], fill: Fill
+) -> tuple[WirePath, ...]:
+    """The paths of the blocks *fill* adds to *data* of *module*."""
+    return tuple(
+        gap.path for gap in _all_gaps(fill.modules.get(module, {}), dict(data))
+    )
+
+
 def _fill_in(
     levels: Blocks,
     data: dict[str, Json],

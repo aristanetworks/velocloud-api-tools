@@ -324,7 +324,7 @@ def test_a_profile_interface_change_rewrites_a_filled_edge_row() -> None:
     ge5 = ge5_of(profile["data"]["models"]["edge6X0"]["routedInterfaces"])
     rows = routed_rows(fake, edge)
     assert rows["GE5"] == ge5
-    kept = {r["name"]: r for r in filled["data"]["routedInterfaces"]}
+    kept = rows_by_name(filled["data"]["routedInterfaces"])
     assert rows | {"GE5": None} == kept | {"GE5": None}
 
 

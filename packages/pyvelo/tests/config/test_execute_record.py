@@ -476,6 +476,18 @@ async def test_completion_decisions_without_a_release_send_nothing(
     assert writes(fake) == []
 
 
+async def test_completion_decisions_without_a_fill_send_nothing(
+    tmp_path: Path,
+) -> None:
+    fake, store, context = await applied(tmp_path, LEASE_8)
+    context.fill = None
+    context.decisions = {SETTINGS: FILLED}
+    fake.calls.clear()
+    with pytest.raises(LifecycleError, match=r"fill; nothing sent"):
+        await execute(steps_of(context, LEASE_8), context, store)
+    assert writes(fake) == []
+
+
 async def test_a_fill_with_no_write_of_its_module_stops_the_run_recording_none(
     tmp_path: Path,
 ) -> None:

@@ -107,7 +107,10 @@ def _filled_data(
     source: Module,
     context: Context,
 ) -> dict[str, Json] | None:
-    """The module data *after* holds with the fill its write carries; None for none."""
+    """The data *after* holds with the fill its write carries.
+
+    None when the write carries no fill.
+    """
     fill = context.fill
     if fill is None:
         return None
@@ -156,16 +159,13 @@ def build_write(step: Write, fetched: Snapshot, context: Context) -> ModuleWrite
     key, source = step.resource, module_of(step.source)
     put = _put(step, fetched, context)
     # The fill goes after the put: bindings rebuild rows from templates lacking it.
+    after = _completed(put.read, put.after, key, source, context)
     if isinstance(put, _Creation):
-        after: ProfileWire | EdgeWire = _completed(
-            put.read, put.after, key, source, context
-        )
         reading = read_profile(after, put.names)
         fields = binding_fields(reading.value, source)
         leaves = observed_flat(reading).leaves
         value = None
     else:
-        after = _completed(put.read, put.after, key, source, context)
         fields = binding_fields(put.value, source)
         leaves = flatten(put.value).leaves
         value = put.value

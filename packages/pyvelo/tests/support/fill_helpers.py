@@ -7,9 +7,6 @@ from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import Json
 from pyvelo.wire.fills import (
     Fill,
-    FilledModule,
-    WirePath,
-    _all_gaps,  # pyright: ignore[reportPrivateUsage] (the oracle walks the fill's gaps)
     completed_edge,
     fill_for,
 )
@@ -19,14 +16,6 @@ def fill() -> Fill:
     found = fill_for("7.0.1.2")
     assert found is not None
     return found
-
-
-def missing(
-    module: FilledModule, data: Mapping[str, Json], fill: Fill
-) -> tuple[WirePath, ...]:
-    return tuple(
-        gap.path for gap in _all_gaps(fill.modules.get(module, {}), dict(data))
-    )
 
 
 def row_named[R: Mapping[str, object]](rows: Iterable[R], name: str) -> R:

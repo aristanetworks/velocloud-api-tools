@@ -46,7 +46,7 @@ def row(wire: Any, name: str) -> dict[str, Json]:
 
 def routed(wire: EdgeWire, port: str) -> Any:
     data: Any = wire.modules["deviceSettings"]["data"]
-    return next(r for r in data["routedInterfaces"] if r["name"] == port)
+    return row_named(data["routedInterfaces"], port)
 
 
 def put_vlans_at(wire: EdgeWire, value: dict[str, EdgeVlan], stage: str) -> EdgeWire:
@@ -211,7 +211,7 @@ def test_an_unchanged_port_keeps_its_stored_addressing(key: str, stored: Json) -
 
     def restored(modules: Any) -> None:
         data = modules["deviceSettings"]["data"]
-        ge4 = next(r for r in data["routedInterfaces"] if r["name"] == "GE4")
+        ge4 = row_named(data["routedInterfaces"], "GE4")
         ge4["addressing"][key] = stored
 
     wire = edited(hub_1(stage), restored)

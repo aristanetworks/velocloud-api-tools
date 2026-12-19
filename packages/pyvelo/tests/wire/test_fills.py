@@ -11,7 +11,6 @@ from fill_helpers import (
     completed_settings,
     edge_settings,
     fill,
-    missing,
     profile_settings,
     routed_row,
     vlan_row,
@@ -25,6 +24,7 @@ from pyvelo.wire.fills import (
     contract_of,
     fill_for,
     lacking_blocks,
+    missing,
     newest_fill,
     parse_fill,
 )
@@ -259,14 +259,8 @@ def edge_rows(done: dict[str, Json], *path: str) -> list[Json]:
     return found
 
 
-def complete_edge(
-    edge: dict[str, Json], profile: dict[str, Json] | None = None
-) -> dict[str, Json]:
-    return completed_settings(edge, profile or profile_settings([]))
-
-
 def test_an_edge_vlan_row_gets_the_row_keys_a_ui_save_writes() -> None:
-    done = complete_edge(edge_settings([vlan_row(20)]))
+    done = completed_settings(edge_settings([vlan_row(20)]))
     assert edge_rows(done, "lan", "networks") == [
         {
             "vlanId": 20,
@@ -281,7 +275,7 @@ def test_an_edge_vlan_row_gets_the_row_keys_a_ui_save_writes() -> None:
 def test_an_edge_vlan_row_takes_its_profile_rows_ospf_as_a_copy() -> None:
     ospf: dict[str, Json] = {"enabled": True, "area": 0, "passiveInterface": True}
     profile = profile_settings([vlan_row(20, ospf=ospf), vlan_row(30)])
-    done = complete_edge(edge_settings([vlan_row(20), vlan_row(30)]), profile)
+    done = completed_settings(edge_settings([vlan_row(20), vlan_row(30)]), profile)
     rows = edge_rows(done, "lan", "networks")
     assert [object_at(row, "ospf") for row in rows] == [
         ospf | {"override": False},
@@ -292,7 +286,7 @@ def test_an_edge_vlan_row_takes_its_profile_rows_ospf_as_a_copy() -> None:
 
 def test_an_edge_vlan_row_with_no_profile_row_gets_ospf_off() -> None:
     profile = profile_settings([vlan_row(30, ospf={"enabled": True})])
-    done = complete_edge(edge_settings([vlan_row(20)]), profile)
+    done = completed_settings(edge_settings([vlan_row(20)]), profile)
     assert object_at(edge_rows(done, "lan", "networks")[0], "ospf") == {
         "enabled": False,
         "override": False,
@@ -302,7 +296,7 @@ def test_an_edge_vlan_row_with_no_profile_row_gets_ospf_off() -> None:
 def test_an_edge_override_vlan_row_is_left_as_it_is() -> None:
     row = vlan_row(20, override=True)
     profile = profile_settings([vlan_row(20, ospf={"enabled": True})])
-    done = complete_edge(edge_settings([row]), profile)
+    done = completed_settings(edge_settings([row]), profile)
     assert edge_rows(done, "lan", "networks") == [row]
 
 
@@ -324,7 +318,7 @@ def test_the_edge_fill_keeps_every_value_it_finds() -> None:
     )
     edge = edge_settings([vlan], [routed])
     before = copy.deepcopy(edge)
-    done = complete_edge(edge, profile_settings([vlan_row(20, ospf={"area": 1})]))
+    done = completed_settings(edge, profile_settings([vlan_row(20, ospf={"area": 1})]))
     assert edge == before
     assert edge_rows(done, "lan", "networks") == [vlan]
     row = object_at(edge_rows(done, "routedInterfaces")[0])
@@ -339,7 +333,7 @@ def test_the_edge_fill_keeps_every_value_it_finds() -> None:
 
 def test_an_edge_vlan_row_without_dhcp_gets_none() -> None:
     row: dict[str, Json] = {"vlanId": 20}
-    done = complete_edge(edge_settings([row]))
+    done = completed_settings(edge_settings([row]))
     assert "dhcp" not in object_at(edge_rows(done, "lan", "networks")[0])
 
 
@@ -354,7 +348,7 @@ def test_an_edge_vlan_row_without_dhcp_gets_none() -> None:
 def test_a_routed_row_gets_the_common_keys_and_any_role_keys_the_fill_has(
     overlay: str, role_keys: dict[str, Json]
 ) -> None:
-    done = complete_edge(edge_settings([], [routed_row("GE3", overlay)]))
+    done = completed_settings(edge_settings([], [routed_row("GE3", overlay)]))
     assert edge_rows(done, "routedInterfaces") == [
         {"name": "GE3", "wanOverlay": overlay}
         | ROUTED_BLOCK_DEFAULTS
@@ -369,7 +363,8 @@ def test_a_routed_row_never_gains_lag_only_keys() -> None:
     )
     rows = [
         *edge_rows(
-            complete_edge(edge_settings([], [routed_row("GE3")])), "routedInterfaces"
+            completed_settings(edge_settings([], [routed_row("GE3")])),
+            "routedInterfaces",
         ),
         *edge_rows(
             completed("deviceSettings", profile, fill()),
@@ -388,7 +383,7 @@ def test_a_routed_row_never_gains_lag_only_keys() -> None:
 
 def test_only_a_null_client_prefix_delegation_counts_as_absent() -> None:
     row = routed_row("GE3", v6Detail={"clientPrefixDelegation": None, "ospf": None})
-    done = complete_edge(edge_settings([], [row]))
+    done = completed_settings(edge_settings([], [row]))
     assert object_at(edge_rows(done, "routedInterfaces")[0], "v6Detail") == {
         "clientPrefixDelegation": {"enabled": False, "tag": None, "tagLogicalId": None},
         "ospf": None,
@@ -398,8 +393,8 @@ def test_only_a_null_client_prefix_delegation_counts_as_absent() -> None:
 def test_a_completed_edge_module_completes_to_itself() -> None:
     profile = profile_settings([vlan_row(20, ospf={"enabled": True})])
     edge = edge_settings([vlan_row(1), vlan_row(20)], [routed_row("GE3")])
-    done = complete_edge(edge, profile)
-    assert complete_edge(done, profile) == done
+    done = completed_settings(edge, profile)
+    assert completed_settings(done, profile) == done
 
 
 def test_a_profiles_model_routed_rows_lack_the_routed_keys() -> None:

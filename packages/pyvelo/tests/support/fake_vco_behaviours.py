@@ -2,9 +2,9 @@ import copy
 import functools
 import uuid
 from collections.abc import Callable, Mapping
-from typing import Any, Final, NamedTuple, Protocol, cast
+from typing import Any, Final, NamedTuple, Protocol, Self, cast
 
-from fill_helpers import completed_settings
+from fill_helpers import completed_settings, rows_by_name
 from lab_stages import FIXTURES, entries, stage_json
 from pyvelo.config.bindings.helpers import as_object, rows_at
 from pyvelo.core.json import Json, is_dict, is_list
@@ -126,7 +126,7 @@ def _filled(row: Row | None) -> Row | None:
 
 
 def _routed(model: Row) -> dict[str, Row]:
-    return {row["name"]: row for row in model.get("routedInterfaces") or []}
+    return rows_by_name(model.get("routedInterfaces") or [])
 
 
 class _ModelChange(NamedTuple):
@@ -138,7 +138,7 @@ class _ModelChange(NamedTuple):
     filled_now: dict[str, Row | None]
 
     @classmethod
-    def of(cls, old_data: Row, new_data: Row, edge: Row) -> "_ModelChange":
+    def of(cls, old_data: Row, new_data: Row, edge: Row) -> Self:
         model = _model(new_data, edge)
         was, now = _routed(_model(old_data, edge)), _routed(model)
         return cls(
@@ -152,7 +152,7 @@ class _ModelChange(NamedTuple):
 
 def _refreshed_routed(held: list[Row], change: _ModelChange) -> list[Row]:
     was, now = change.was, change.now
-    rows = {row["name"]: row for row in held}
+    rows = rows_by_name(held)
     out: list[Row] = []
     for name, row in now.items():
         kept = rows.get(name)
@@ -227,7 +227,7 @@ def _on_profile_write(store: ModuleStore, new: Row, old: Row | None) -> None:
         return
     before, after = _networks(old["data"]), _networks(new["data"])
     vpn_changed = _vpn(old["data"]) != _vpn(new["data"])
-    changes: dict[object, _ModelChange] = {}
+    changes: dict[str | None, _ModelChange] = {}
     for edge_config, edge_id in edge_configs.items():
         if store.stacks[edge_id][1] != config_id:
             continue

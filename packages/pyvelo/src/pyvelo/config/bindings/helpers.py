@@ -13,6 +13,7 @@ from pyvelo.config.identity import ConfiguredWire
 from pyvelo.config.load import validation_problems
 from pyvelo.config.snapshot import EdgeWire, Module
 from pyvelo.core.json import ABSENT, Json, Value, dig, is_dict, is_list, same_json
+from pyvelo.wire.fills import EdgeModule
 
 UNSUPPORTED: Final = "edge overrides are not supported yet"
 SEGMENT_REF: Final = "deviceSettings:segment"
@@ -44,7 +45,7 @@ def module_data(wire: ConfiguredWire, name: Module) -> dict[str, Json]:
     return data
 
 
-def edge_profile_data(wire: EdgeWire, module: Module) -> dict[str, Json]:
+def edge_profile_data(wire: EdgeWire, module: EdgeModule) -> dict[str, Json]:
     """The data of *module* in *wire*'s profile; empty when it has no profile."""
     return {} if wire.profile is None else module_data(wire.profile, module)
 

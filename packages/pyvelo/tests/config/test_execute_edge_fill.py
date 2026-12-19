@@ -26,7 +26,8 @@ from hypothesis import strategies as st
 from lab_stages import SPOKE_EDGES_STAGE
 from pydantic import BaseModel, ValidationError
 from pyvelo.config.bindings.helpers import as_object, edge_profile_data, module_data
-from pyvelo.config.compliance import completing_steps
+from pyvelo.config.bindings.module_writes import module_payload
+from pyvelo.config.compliance import PutModule, completing_steps
 from pyvelo.config.execute_context import Context
 from pyvelo.config.execute_write import ModuleWrite, build_write, put_data
 from pyvelo.config.load import Documents
@@ -67,7 +68,7 @@ def spoke_settings(fake: FakeVco) -> Row:
     return device_settings_row(fake, fake.store.stacks[edge_id][0])
 
 
-def profile_settings_of_edge_rows(fake: FakeVco) -> dict[int, Row]:
+def profile_settings_by_edge_row(fake: FakeVco) -> dict[int, Row]:
     return {
         device_settings_row(fake, edge_config)["id"]: device_settings_row(
             fake, profile_config
@@ -219,6 +220,27 @@ async def test_an_edge_write_whose_put_changes_nothing_sends_no_fill(
     assert spoke_line_of(context, step) == "write Edge ut1-spoke-1 deviceSettings"
 
 
+async def test_an_edge_write_changing_only_refs_names_the_blocks_it_carries(
+    tmp_path: Path,
+) -> None:
+    context = await spoke_context(tmp_path, edge=voice_without_ospf)
+    step = spoke_write(context)
+    _, held, held_refs = module_payload(
+        context.snapshot.edges[SPOKE_1.name], "deviceSettings"
+    )
+    changed_refs = held_refs | {"added": {"id": 1}}
+    steps = completing_steps(
+        (step,),
+        context.decisions,
+        context.fill,
+        context.snapshot,
+        put=lambda _: PutModule(held, changed_refs),
+    )
+    assert render_step(steps[0]).startswith(
+        "write Edge ut1-spoke-1 deviceSettings (completes: added lan.networks.ospf,"
+    )
+
+
 @st.composite
 def drawn_edge_values(draw: st.DrawFn) -> Documents:
     drawn = {
@@ -245,7 +267,7 @@ def test_every_edge_settings_write_carries_the_fill_and_converges() -> None:
             asyncio.run(record_all(fake, U1, FolderStore(root, U1.target.name)))
             since = len(fake.calls)
             assert asyncio.run(run(fake, docs, root)).ok
-            profiles = profile_settings_of_edge_rows(fake)
+            profiles = profile_settings_by_edge_row(fake)
             for method, params in sent_since(fake, since):
                 if method == UPDATE and (number := params["id"]) in profiles:
                     assert isinstance(number, int)
