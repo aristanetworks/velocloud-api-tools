@@ -6,7 +6,7 @@ from lab_stages import profile_at, readable, snapshot
 from put_context import desired_at
 from pyvelo.config.bindings import PROFILE
 from pyvelo.config.bindings.business_policy_get import BUSINESS_POLICY
-from pyvelo.config.bindings.desired import Desired, PutError
+from pyvelo.config.bindings.desired import Desired, PutError, group_at
 from pyvelo.config.bindings.helpers import segment_ids
 from pyvelo.config.bindings.interfaces_get import INTERFACES
 from pyvelo.config.bindings.put_helpers import (
@@ -267,8 +267,8 @@ def test_desired_names_edges_groups_and_applications() -> None:
 def test_desired_finds_an_address_group_by_logical_id() -> None:
     desired = Desired.of(snapshot("20-spoke1-css-automation"), "1797200000000")
     row = desired.address_group("ut1-dc-servers")
-    assert desired.address_group_at(str(row["logicalId"])) is row
-    assert desired.address_group_at("nope") is None
+    assert group_at(desired.address_groups, str(row["logicalId"])) is row
+    assert group_at(desired.address_groups, "nope") is None
 
 
 def test_desired_refuses_an_unknown_name() -> None:

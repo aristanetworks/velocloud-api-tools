@@ -21,6 +21,7 @@ from pyvelo.config.bindings.helpers import (
 from pyvelo.config.bindings.policy_action_get import Place, action_keys, read_action
 from pyvelo.config.bindings.rules_get import (
     ANY_HOST,
+    ANY_NUMBER,
     DESTINATION_KEYS,
     RULE_KEYS,
     TYPICAL_MATCH,
@@ -112,11 +113,11 @@ def _what(
         return application
     own = names.application_categories.get(app_id)
     category = names.categories.get(class_id)
-    if class_id not in (-1, own) and category is None:
+    if class_id not in (ANY_NUMBER, own) and category is None:
         return Unrepresentable(
             f"{label}: no application category has ID {render_value(class_id)}"
         )
-    unstated = class_id in (-1, own)
+    unstated = class_id in (ANY_NUMBER, own)
     return application, None if unstated else category
 
 

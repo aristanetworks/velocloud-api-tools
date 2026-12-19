@@ -42,6 +42,7 @@ from pyvelo.config.model.profile import (
     Trunk,
     Vpn,
 )
+from pyvelo.config.model.rule_match import Endpoint, IpProtocol
 from pyvelo.config.model.service_group import IcmpMatch
 from pyvelo.config.model.vlan import (
     DhcpOff,
@@ -281,6 +282,7 @@ PORTS: Final = st.integers(0, 65535) | st.builds(
     st.integers(0, 65000),
     st.integers(1, 535),
 )
+IP_PROTOCOLS: Final = st.sampled_from(get_args(IpProtocol.__value__))
 ICMP_MATCHES: Final = st.builds(
     IcmpMatch, type=st.integers(0, 254), code=st.none() | st.integers(0, 254)
 )
@@ -316,16 +318,59 @@ def _destinations(
     return st.none() | prefix
 
 
+@functools.cache
+def _endpoints(
+    groups: tuple[str, ...], service_groups: tuple[str, ...]
+) -> st.SearchStrategy[Endpoint | None]:
+    refs = [
+        GroupRef(address_group=address, service_group=service)
+        for address in (None, *groups)
+        for service in (None, *service_groups)
+        if address is not None or service is not None
+    ]
+    found: st.SearchStrategy[Endpoint | None] = st.none() | NETWORKS
+    return found | st.sampled_from(refs) if refs else found
+
+
 @st.composite
-def firewall(draw: st.DrawFn, groups: Sequence[str] = ()) -> tuple[FirewallRule, ...]:
+def _firewall_match(
+    draw: st.DrawFn,
+    groups: tuple[str, ...],
+    service_groups: tuple[str, ...],
+    applications: tuple[str, ...],
+) -> FirewallMatch:
+    endpoints = _endpoints(groups, service_groups)
+    source, destination = draw(endpoints), draw(endpoints)
+    protocol = (
+        None if isinstance(destination, GroupRef) else draw(st.none() | IP_PROTOCOLS)
+    )
+    portless = protocol in ("gre", "icmp")
+    source_ports, destination_ports = (
+        None if portless or isinstance(end, GroupRef) else draw(st.none() | PORTS)
+        for end in (source, destination)
+    )
+    return FirewallMatch(
+        application=draw(_maybe(applications)),
+        source=source,
+        destination=destination,
+        protocol=protocol,
+        source_ports=source_ports,
+        destination_ports=destination_ports,
+    )
+
+
+@st.composite
+def firewall(
+    draw: st.DrawFn,
+    groups: Sequence[str] = (),
+    *,
+    service_groups: Sequence[str] = (),
+    applications: Sequence[str] = APPLICATIONS,
+) -> tuple[FirewallRule, ...]:
     names = draw(_subsets(RULE_NAMES, max_size=3))
-    destinations = _destinations(tuple(groups))
+    matches = _firewall_match(tuple(groups), tuple(service_groups), tuple(applications))
     return tuple(
-        FirewallRule(
-            name=name,
-            match=FirewallMatch(destination=draw(destinations)),
-            action=draw(FIREWALL_ACTIONS),
-        )
+        FirewallRule(name=name, match=draw(matches), action=draw(FIREWALL_ACTIONS))
         for name in names
     )
 
@@ -561,6 +606,7 @@ def profiles(
     name: str | None = None,
     hubs: Sequence[str] = (),
     groups: Sequence[str] = (),
+    service_groups: Sequence[str] = (),
 ) -> Profile:
     drawn_vlans = draw(vlans())
     chosen_hubs = draw(_subsets(tuple(hubs))) if hubs else []
@@ -578,7 +624,7 @@ def profiles(
         cloud_security=CloudSecurity(service="zscaler", deployment="automated")
         if cloud
         else None,
-        firewall=draw(firewall(groups)),
+        firewall=draw(firewall(groups, service_groups=service_groups)),
         business_policy=draw(business_policy(groups)),
         default_rules=draw(default_rules()),
     )
@@ -712,8 +758,8 @@ def _group_names(profile: Profile) -> list[str]:
         name
         for s in profile.segments.values()
         for r in (*s.firewall, *s.business_policy)
-        if isinstance(r.match.destination, GroupRef)
-        and (name := r.match.destination.address_group) is not None
+        for end in r.match.sides.values()
+        if isinstance(end, GroupRef) and (name := end.address_group) is not None
     ]
     return sorted(set(named))
 
@@ -722,7 +768,15 @@ def _group_names(profile: Profile) -> list[str]:
 def documents(draw: st.DrawFn, profile_name: str | None = None) -> Drawn:
     edge_names = draw(_subsets(EDGE_NAMES, min_size=1))
     groups = draw(_subsets(GROUP_NAMES, max_size=3))
-    profile = draw(profiles(name=profile_name, hubs=edge_names, groups=groups))
+    service_names = draw(_subsets(SERVICE_GROUP_NAMES, max_size=2))
+    profile = draw(
+        profiles(
+            name=profile_name,
+            hubs=edge_names,
+            groups=groups,
+            service_groups=service_names,
+        )
+    )
     drawn = tuple(draw(edges(profile, name=n, licensed=True)) for n in edge_names)
     return Drawn(
         profile=profile,
@@ -730,8 +784,5 @@ def documents(draw: st.DrawFn, profile_name: str | None = None) -> Drawn:
         address_groups=tuple(
             draw(address_groups(name=n)) for n in _group_names(profile)
         ),
-        service_groups=tuple(
-            draw(service_groups(name=n))
-            for n in draw(_subsets(SERVICE_GROUP_NAMES, max_size=2))
-        ),
+        service_groups=tuple(draw(service_groups(name=n)) for n in service_names),
     )

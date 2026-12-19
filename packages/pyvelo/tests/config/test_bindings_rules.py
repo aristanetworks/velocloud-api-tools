@@ -137,17 +137,18 @@ def test_removing_block_x_reads_allow_any_alone() -> None:
     assert firewall(profile_at("22-remove-block-x")) == (ALLOW_ANY,)
 
 
-def test_a_firewall_rule_to_a_prefix_reads_the_prefix() -> None:
+@pytest.mark.parametrize("keys", [("dip", "dsm"), ("sip", "ssm")])
+def test_a_prefix_on_a_rule_for_both_ip_versions_is_unrepresentable(
+    keys: tuple[str, str],
+) -> None:
     def change(segment: Any) -> None:
         match = rule(segment, "block-x")["match"]
         del match["dAddressGroup"]
-        match.update(dip="10.1.0.0", dsm="255.255.0.0")
+        match.update(dict(zip(keys, ("10.1.0.0", "255.255.0.0"), strict=True)))
 
-    assert firewall(changed("16-rules", "firewall", change)) == (
-        BLOCK_X.model_copy(
-            update={"match": FirewallMatch(destination=IPv4Network("10.1.0.0/16"))}
-        ),
-        ALLOW_ANY,
+    assert firewall(changed("16-rules", "firewall", change)) == Unrepresentable(
+        "firewall rule 'block-x': an IPv4 prefix on a rule for both IP versions,"
+        " which the VCO refuses"
     )
 
 
@@ -172,7 +173,8 @@ def test_an_ipv4_only_rule_to_any_destination_is_unrepresentable() -> None:
         match["ipVersion"] = "IPv4"
 
     assert firewall(changed("16-rules", "firewall", change)) == Unrepresentable(
-        "firewall rule 'AllowAny' match: dipV6 is absent, not \"any\""
+        "firewall rule 'AllowAny': an IPv4-only rule reads only with an IPv4 prefix"
+        " or icmp"
     )
 
 

@@ -36,8 +36,12 @@ TEMPLATE_KEPT: Final = ("metadata", "schemaVersion")
 PROFILE_KEPT: Final = ("configurationType", "schemaVersion")
 NSD_ROUTES: Final = ("nsd", "nsdV6")
 GROUP_REF: Final = "objectGroup:addressGroup"
+SERVICE_GROUP_REF: Final = "objectGroup:portGroup"
+GROUP_REFS: Final = (GROUP_REF, SERVICE_GROUP_REF)
 RULE_MODULES: Final = frozenset({"firewall", QOS})
-RULE_GROUP_KEY: Final = "dAddressGroup"
+RULE_GROUP_KEYS: Final = frozenset(
+    {"sAddressGroup", "dAddressGroup", "sPortGroup", "dPortGroup"}
+)
 PROVISIONED_WAN: Final[Row] = {"data": {}, "metadata": {}, "schemaVersion": "3.0.0"}
 REPORTED: Final = ("isp", "publicIpAddress", "lastActive", "networks")
 MBPS_KEYS: Final = ("upstreamMbps", "downstreamMbps")
@@ -250,7 +254,7 @@ def _on_profile_write(store: ModuleStore, new: Row, old: Row | None) -> None:
 def group_ids_used(value: Json) -> set[str]:
     if is_dict(value):
         named = {
-            v for k, v in value.items() if k == RULE_GROUP_KEY and isinstance(v, str)
+            v for k, v in value.items() if k in RULE_GROUP_KEYS and isinstance(v, str)
         }
         return named.union(*map(group_ids_used, value.values()))
     if is_list(value):
@@ -261,20 +265,17 @@ def group_ids_used(value: Json) -> set[str]:
 def _on_rule_write(new: Row, old: Row | None) -> None:
     del old
     refs = new.get("refs")
-    if (
-        new.get("name") not in RULE_MODULES
-        or not isinstance(refs, dict)
-        or GROUP_REF not in refs
-    ):
+    if new.get("name") not in RULE_MODULES or not isinstance(refs, dict):
         return
-    held = refs[GROUP_REF]
     used = group_ids_used(new.get("data"))
-    rows = cast("list[Row]", held if isinstance(held, list) else [held])
-    kept = [row for row in rows if row.get("logicalId") in used]
-    if kept:
-        refs[GROUP_REF] = kept[0] if len(kept) == 1 else kept
-    else:
-        del refs[GROUP_REF]
+    for ref in (r for r in GROUP_REFS if r in refs):
+        held = refs[ref]
+        rows = cast("list[Row]", held if isinstance(held, list) else [held])
+        kept = [row for row in rows if row.get("logicalId") in used]
+        if kept:
+            refs[ref] = kept[0] if len(kept) == 1 else kept
+        else:
+            del refs[ref]
     if not refs:
         del new["refs"]
 

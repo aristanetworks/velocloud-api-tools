@@ -212,13 +212,15 @@ def test_creation_settings_on_a_cloned_profile_match_the_ui() -> None:
     assert readable(FIREWALL.get(written, names)) == readable(FIREWALL.get(wire, names))
 
 
-def test_a_group_used_by_a_kept_rules_source_keeps_its_ref_row() -> None:
+def test_a_rules_source_group_keeps_its_ref_row() -> None:
     stage = "20-spoke1-css-automation"
     wire = spoke(stage)
-    kept = rule(wire, "AllowAny")
     group = rule_group(wire)
-    kept["match"]["sAddressGroup"] = group
-    written = put(wire, (ALLOW_ANY,), stage)
+    sourced = ALLOW_ANY.model_copy(
+        update={"match": FirewallMatch(source=GroupRef(address_group=GROUP))}
+    )
+    written = put(wire, (sourced,), stage)
+    assert rule(written, "AllowAny")["match"]["sAddressGroup"] == group
     assert firewall(written)["refs"][GROUP_REF]["logicalId"] == group
 
 
@@ -283,13 +285,7 @@ def test_a_group_ref_row_is_kept_by_logical_id() -> None:
 def test_changing_only_the_action_keeps_a_prefix_rules_match() -> None:
     stage = f"{PREFIX_CHECK}.1-prefix-dotted-mask"
     names = names_at(stage, WRITE_CHECKS)
-
-    def change(modules: Any) -> None:
-        for row in modules["firewall"]["data"]["segments"][0]["outbound"]:
-            if row["name"] == "chk-13-x":
-                row["match"] |= {"ipVersion": "IPv4v6", "sipV6": "any", "dipV6": "any"}
-
-    wire = edited(checked(stage, "chk-13-p"), change)
+    wire = checked(stage, "chk-13-p")
     prefix_rule = readable(readable(FIREWALL.get(wire, names))[GLOBAL_SEGMENT])[0]
     assert prefix_rule.match.destination == IPv4Network("10.98.0.0/16")
     allowed = prefix_rule.model_copy(update={"action": "allow"})
@@ -318,27 +314,3 @@ def test_a_new_group_ref_row_is_found_by_logical_id_not_name() -> None:
     )
     assert group_ids(written) == [real["logicalId"]]
     assert module_refs(firewall(written), GROUP_REF)[0]["name"] == real["name"]
-
-
-@pytest.mark.parametrize(
-    ("match", "unwritten"),
-    [
-        (
-            FirewallMatch(protocol="tcp", destination_ports=22),
-            "destination_ports, protocol",
-        ),
-        (FirewallMatch(source=IPv4Network("10.62.0.0/16")), "source"),
-        (FirewallMatch(application="Salesforce"), "application"),
-        (
-            FirewallMatch(destination=GroupRef(service_group="web")),
-            "destination.service_group",
-        ),
-    ],
-)
-def test_a_match_field_the_put_cannot_write_is_refused(
-    match: FirewallMatch, unwritten: str
-) -> None:
-    stage = "15-css-profile"
-    unwritable = FirewallRule(name="r1", match=match, action="deny")
-    with pytest.raises(PutError, match=f"'r1': {unwritten} cannot be written yet"):
-        put(spoke(stage), (unwritable, ALLOW_ANY), stage)

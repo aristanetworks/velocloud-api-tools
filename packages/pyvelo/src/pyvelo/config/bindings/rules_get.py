@@ -9,12 +9,12 @@ from pyvelo.config.bindings.helpers import built, ipv4_prefix, read_each
 from pyvelo.config.flatten import render_value
 from pyvelo.config.model.common import PortRange, Ports
 from pyvelo.config.model.profile import Endpoint, GroupRef
-from pyvelo.config.model.rule_match import PROTOCOL_NUMBERS, Protocol, Side
+from pyvelo.config.model.rule_match import PROTOCOL_NUMBERS, IpProtocol, Side
 from pyvelo.core.base import is_int
 from pyvelo.core.json import Json, is_dict
 
 ANY_HOST: Final = "255.255.255.255"
-ANY_MASKS: Final = ("any", ANY_HOST)
+_ANY_MASKS: Final = ("any", ANY_HOST)
 TYPICAL_MATCH: Final[dict[str, Json]] = {
     "classid": -1,
     "dipV6": "any",
@@ -43,7 +43,7 @@ DESTINATION_KEYS: Final = frozenset({"dip", "dsm", "ssm", "dAddressGroup"})
 RULE_KEYS: Final = frozenset({"name", "match", "action", "ruleLogicalId"})
 ANY_NUMBER: Final = -1
 PROTOCOL_KEY: Final = "proto"
-_PROTOCOLS: Final[Mapping[int, Protocol]] = {
+_PROTOCOLS: Final[Mapping[int, IpProtocol]] = {
     number: protocol for protocol, number in PROTOCOL_NUMBERS.items()
 }
 
@@ -57,14 +57,27 @@ class SideKeys(NamedTuple):
     service_group: str
     port_low: str
     port_high: str
+    rule_type: str
 
 
 SIDE_KEYS: Final[Mapping[Side, SideKeys]] = {
     "source": SideKeys(
-        "sip", "ssm", "sAddressGroup", "sPortGroup", "sport_low", "sport_high"
+        "sip",
+        "ssm",
+        "sAddressGroup",
+        "sPortGroup",
+        "sport_low",
+        "sport_high",
+        "s_rule_type",
     ),
     "destination": SideKeys(
-        "dip", "dsm", "dAddressGroup", "dPortGroup", "dport_low", "dport_high"
+        "dip",
+        "dsm",
+        "dAddressGroup",
+        "dPortGroup",
+        "dport_low",
+        "dport_high",
+        "d_rule_type",
     ),
 }
 TRAFFIC_KEYS: Final = frozenset(
@@ -77,7 +90,7 @@ class Traffic(TypedDict):
 
     source: Endpoint | None
     destination: Endpoint | None
-    protocol: Protocol | None
+    protocol: IpProtocol | None
     source_ports: Ports | None
     destination_ports: Ports | None
 
@@ -86,7 +99,7 @@ def _any_mask(
     label: str, match: Mapping[str, Json], key: str
 ) -> Unrepresentable | None:
     mask = match.get(key)
-    if mask in ANY_MASKS:
+    if mask in _ANY_MASKS:
         return None
     return Unrepresentable(f'{label} match: {key} is {render_value(mask)}, not "any"')
 
@@ -174,7 +187,7 @@ def _ports(label: str, match: Mapping[str, Json], side: Side) -> Read[Ports | No
     return built(f"{label} {side} ports", lambda: PortRange(low=low, high=high))
 
 
-def _protocol(label: str, match: Mapping[str, Json]) -> Read[Protocol | None]:
+def _protocol(label: str, match: Mapping[str, Json]) -> Read[IpProtocol | None]:
     number = match.get(PROTOCOL_KEY)
     if number == ANY_NUMBER:
         return None

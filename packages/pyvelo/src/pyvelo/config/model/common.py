@@ -44,6 +44,15 @@ GLOBAL_SEGMENT: Final = "Global Segment"
 PROBLEMS: Final = "config_problems"
 
 type FieldProblem = tuple[FieldPath, str]
+type IpProtocolName = Literal["tcp", "udp", "gre", "icmp", "icmpv6"]
+IP_PROTOCOL_NUMBERS: Final[Mapping[IpProtocolName, int]] = {
+    "tcp": 6,
+    "udp": 17,
+    "gre": 47,
+    "icmp": 1,
+    "icmpv6": 58,
+}
+"""The IP protocol number of each protocol a rule or a service group names."""
 
 
 class UserModel(BaseModel):
@@ -193,8 +202,15 @@ def is_union_tag(part: str | int) -> bool:
     return isinstance(part, str) and part.startswith("<") and part.endswith(">")
 
 
-def _number_or_range(value: object) -> Literal["<number>", "<range>"]:
-    return _RANGE_TAG if isinstance(value, Mapping | NumberRange) else _NUMBER_TAG
+def tag_by_shape[M: str, O: str](
+    model: type[BaseModel], *, mapping: M, other: O
+) -> Callable[[object], M | O]:
+    """A union's discriminator: *mapping* for a mapping or a *model*, else *other*."""
+
+    def tag(value: object) -> M | O:
+        return mapping if isinstance(value, (Mapping, model)) else other
+
+    return tag
 
 
 def _not_range_text(value: object) -> object:
@@ -206,7 +222,7 @@ def _not_range_text(value: object) -> object:
 
 type NumberOrRange[N: int, R: NumberRange] = Annotated[
     Annotated[N, Tag(_NUMBER_TAG)] | Annotated[R, Tag(_RANGE_TAG)],
-    Discriminator(_number_or_range),
+    Discriminator(tag_by_shape(NumberRange, mapping=_RANGE_TAG, other=_NUMBER_TAG)),
     BeforeValidator(_not_range_text),
 ]
 """One value or a range of values."""

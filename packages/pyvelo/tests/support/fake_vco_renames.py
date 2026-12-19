@@ -2,7 +2,7 @@ import functools
 from collections.abc import Callable, Mapping, MutableMapping
 from typing import Final
 
-from fake_vco_behaviours import GROUP_REF, Fake, NotModelled
+from fake_vco_behaviours import GROUP_REFS, Fake, NotModelled
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.testing import ModuleStore
 
@@ -44,10 +44,11 @@ def _on_group_update(
         return
     for module in (m for m in store.rows.values() if m.get("name") == "firewall"):
         refs = module.get("refs")
-        held = refs.get(GROUP_REF) if is_dict(refs) else None
-        for row in held if is_list(held) else [held]:
-            if is_dict(row) and row.get("enterpriseObjectId") == params["id"]:
-                row["name"] = name
+        for ref in GROUP_REFS:
+            held = refs.get(ref) if is_dict(refs) else None
+            for row in held if is_list(held) else [held]:
+                if is_dict(row) and row.get("enterpriseObjectId") == params["id"]:
+                    row["name"] = name
 
 
 RENAME_HANDLERS: Final[

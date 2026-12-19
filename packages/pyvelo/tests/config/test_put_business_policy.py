@@ -28,6 +28,7 @@ from pyvelo.config.model.policy import (
     PolicyAction,
     PolicyMatch,
 )
+from pyvelo.config.model.rule_match import GroupRef
 from pyvelo.config.read import read_snapshot
 from pyvelo.config.snapshot import ProfileWire
 from templates_at import key_paths
@@ -283,9 +284,19 @@ def test_removing_a_rule_drops_only_its_row() -> None:
     assert defaults(written) == defaults(wire)
 
 
-def test_a_match_field_the_put_cannot_write_is_refused() -> None:
-    unwritable = NEW_RULE.model_copy(
-        update={"match": PolicyMatch(application="Skype", protocol="udp")}
-    )
-    with pytest.raises(PutError, match="'r1': protocol cannot be written yet"):
+@pytest.mark.parametrize(
+    ("match", "unwritten"),
+    [
+        (PolicyMatch(application="Skype", protocol="udp"), "protocol"),
+        (
+            PolicyMatch(destination=GroupRef(service_group="web")),
+            "destination.service_group",
+        ),
+    ],
+)
+def test_a_match_field_the_put_cannot_write_is_refused(
+    match: PolicyMatch, unwritten: str
+) -> None:
+    unwritable = NEW_RULE.model_copy(update={"match": match})
+    with pytest.raises(PutError, match=f"'r1': {unwritten} cannot be written yet"):
         put("30-default-rules-saved", (unwritable,))

@@ -1,5 +1,5 @@
 import dataclasses
-from typing import Final
+from typing import Final, Literal
 
 import pytest
 from pyvelo.config.bindings.base import Names, Unrepresentable
@@ -72,7 +72,7 @@ def ui(**keys: Json) -> dict[str, Json]:
     return {**UI_DUAL, **keys}
 
 
-def ports(side: str, low: int, high: int) -> dict[str, Json]:
+def ports(side: Literal["s", "d"], low: int, high: int) -> dict[str, Json]:
     return {f"{side}port_low": low, f"{side}port_high": high}
 
 
@@ -144,8 +144,11 @@ HELD: Final[list[tuple[dict[str, Json], str]]] = [
         f"destination names a group, and {BOTH}",
     ),
     (dual(sAddressGroup=AG, **ports("s", 22, 22)), f"source names a group, and {BOTH}"),
-    (dual(proto=1), "icmp on a rule that is not IPv4 only"),
-    (ipv4(proto=6), 'dipV6 is absent, not "any"'),
+    (dual(proto=1), "icmp on a rule for both IP versions"),
+    (dual(**SOURCE_24), "an IPv4 prefix on a rule for both IP versions"),
+    (dual(dip="10.61.0.0", dsm="16"), "an IPv4 prefix on a rule for both IP versions"),
+    (ipv4(proto=6), "an IPv4-only rule reads only with an IPv4 prefix or icmp"),
+    ({k: v for k, v in DUAL.items() if k != "appid"}, "appid is absent, not an ID"),
     (dual(proto=47, **ports("d", 443, 443)), "protocol gre has no ports"),
     (dual(appid=9002), "no application has ID 9002"),
     (

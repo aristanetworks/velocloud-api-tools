@@ -9,23 +9,28 @@ from typing import Annotated, Final, Literal, Self, get_args
 
 from pydantic import Discriminator, Tag, model_validator
 
-from pyvelo.config.model.common import FieldProblem, Name, Ports, UserModel, refuse
-from pyvelo.config.model.service_group import PROTOCOLS
+from pyvelo.config.model.common import (
+    IP_PROTOCOL_NUMBERS,
+    FieldProblem,
+    Name,
+    Ports,
+    UserModel,
+    refuse,
+    tag_by_shape,
+)
 from pyvelo.config.ownership import Ref
 
-type Protocol = Literal["tcp", "udp", "gre", "icmp"]
+type IpProtocol = Literal["tcp", "udp", "gre", "icmp"]
 type Side = Literal["source", "destination"]
 type _PortsField = Literal["source_ports", "destination_ports"]
 type _Excluded = _PortsField | Literal["protocol"]
 
-PROTOCOL_NUMBERS: Final[Mapping[Protocol, int]] = {
-    "tcp": PROTOCOLS["tcp"],
-    "udp": PROTOCOLS["udp"],
-    "gre": 47,
-    "icmp": PROTOCOLS["icmp"],
+_IP_PROTOCOLS: Final[tuple[IpProtocol, ...]] = get_args(IpProtocol.__value__)
+PROTOCOL_NUMBERS: Final[Mapping[IpProtocol, int]] = {
+    protocol: IP_PROTOCOL_NUMBERS[protocol] for protocol in _IP_PROTOCOLS
 }
 """Each protocol's IP protocol number, as a rule stores it."""
-_PORTLESS: Final[frozenset[Protocol]] = frozenset({"gre", "icmp"})
+_PORTLESS: Final[frozenset[IpProtocol]] = frozenset({"gre", "icmp"})
 _PORTS_FIELDS: Final[tuple[_PortsField, ...]] = get_args(_PortsField.__value__)
 _GROUP_EXCLUDES: Final[Mapping[Side, tuple[_Excluded, ...]]] = {
     "source": ("source_ports",),
@@ -48,13 +53,9 @@ class GroupRef(UserModel):
         return self
 
 
-def _prefix_or_groups(value: object) -> Literal["<prefix>", "<groups>"]:
-    return "<groups>" if isinstance(value, Mapping | GroupRef) else "<prefix>"
-
-
 type Endpoint = Annotated[
     Annotated[IPv4Network, Tag("<prefix>")] | Annotated[GroupRef, Tag("<groups>")],
-    Discriminator(_prefix_or_groups),
+    Discriminator(tag_by_shape(GroupRef, mapping="<groups>", other="<prefix>")),
 ]
 """One side of a rule: an IPv4 prefix, or groups by name."""
 
@@ -68,7 +69,7 @@ class RuleMatch(UserModel):
     """An IPv4 prefix or groups; absent matches any source."""
     destination: Endpoint | None = None
     """An IPv4 prefix or groups; absent matches any destination."""
-    protocol: Protocol | None = None
+    protocol: IpProtocol | None = None
     """tcp, udp, gre or icmp; absent matches any protocol."""
     source_ports: Ports | None = None
     """One source port or a range; absent matches any source port."""
@@ -81,9 +82,19 @@ class RuleMatch(UserModel):
         return {"source": self.source, "destination": self.destination}
 
     @property
+    def side_ports(self) -> Mapping[Side, Ports | None]:
+        """The source and the destination ports, by side."""
+        return {"source": self.source_ports, "destination": self.destination_ports}
+
+    @property
     def prefix_sides(self) -> tuple[Side, ...]:
         """The sides given as an IPv4 prefix."""
         return tuple(s for s, end in self.sides.items() if isinstance(end, IPv4Network))
+
+    @property
+    def needs_ipv4(self) -> bool:
+        """Whether the match states what only an IPv4 rule holds: a prefix or icmp."""
+        return bool(self.prefix_sides) or self.protocol == "icmp"
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:

@@ -32,7 +32,7 @@ from pyvelo.config.bindings.rules_put import (
     group_refs,
     refuse_unwritten,
     rule_name,
-    write_destination,
+    write_side,
 )
 from pyvelo.config.model.policy import (
     BusinessPolicyRule,
@@ -99,7 +99,9 @@ def _write_match(
     match["appid"] = app_id
     match["classid"] = _class_id(wanted, app_id, ctx, new=new)
     if rule_destination(label, match, ctx.names) != wanted.destination:
-        write_destination(match, wanted.destination, ctx)
+        write_side(
+            match, "destination", wanted.destination, ctx, null_unset_group=False
+        )
     if wanted.ip_version == "both":
         match |= {"ipVersion": "IPv4v6", "dipV6": "any", "sipV6": "any"}
     else:

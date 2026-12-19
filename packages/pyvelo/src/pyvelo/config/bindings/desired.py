@@ -33,12 +33,22 @@ def _named[V](kind: str, found: Mapping[str, V], name: str) -> V:
     return found[name]
 
 
+def group_at(
+    groups: Mapping[str, dict[str, Json]], logical_id: str
+) -> dict[str, Json] | None:
+    """The object row in *groups* whose logicalId is *logical_id*, if any."""
+    return next(
+        (row for row in groups.values() if row.get("logicalId") == logical_id), None
+    )
+
+
 @dataclass(frozen=True)
 class Desired:
     """IDs by name for the objects user values name, and the write's version stamp."""
 
     edges: Mapping[str, EdgeIds]
     address_groups: Mapping[str, dict[str, Json]]
+    service_groups: Mapping[str, dict[str, Json]]
     applications: Mapping[str, int]
     categories: Mapping[str, int]
     application_categories: Mapping[int, int]
@@ -55,6 +65,7 @@ class Desired:
                 for name, edge in snapshot.edges.items()
             },
             address_groups=snapshot.address_groups,
+            service_groups=snapshot.service_groups,
             applications=_unique(snapshot.applications),
             categories=_unique(snapshot.categories),
             application_categories=snapshot.application_categories,
@@ -75,16 +86,9 @@ class Desired:
         """The object row of address group *name*."""
         return _named("address group", self.address_groups, name)
 
-    def address_group_at(self, logical_id: str) -> dict[str, Json] | None:
-        """The object row of the address group whose logicalId is *logical_id*."""
-        return next(
-            (
-                row
-                for row in self.address_groups.values()
-                if row.get("logicalId") == logical_id
-            ),
-            None,
-        )
+    def service_group(self, name: str) -> dict[str, Json]:
+        """The object row of service group *name*."""
+        return _named("service group", self.service_groups, name)
 
     def application(self, name: str) -> int:
         """The ID of application *name*."""

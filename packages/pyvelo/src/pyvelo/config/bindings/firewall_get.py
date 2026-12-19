@@ -16,9 +16,7 @@ from pyvelo.config.bindings.helpers import (
     unknown_key,
 )
 from pyvelo.config.bindings.rules_get import (
-    PROTOCOL_KEY,
     RULE_KEYS,
-    SIDE_KEYS,
     TRAFFIC_KEYS,
     TYPICAL_MATCH,
     TYPICAL_MATCH_IF_PRESENT,
@@ -29,10 +27,9 @@ from pyvelo.config.bindings.rules_get import (
 )
 from pyvelo.config.flatten import render_value
 from pyvelo.config.model.profile import FirewallMatch, FirewallRule
-from pyvelo.config.model.rule_match import PROTOCOL_NUMBERS
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.core.base import is_int
-from pyvelo.core.json import Json, is_list
+from pyvelo.core.json import ABSENT, Json, is_list
 
 TYPICAL_RULE: Final[dict[str, Json]] = {
     "hostedLoggingEnabled": False,
@@ -51,31 +48,42 @@ TYPICAL_FIREWALL_MATCH_IF_PRESENT: Final[dict[str, Json]] = {
     "smac": "any",
     "vlan_type": "end-to-end",
 }
-IPV4_MATCH: Final[dict[str, Json]] = {
+_IPV4_MATCH: Final[dict[str, Json]] = {
     **{k: v for k, v in TYPICAL_FIREWALL_MATCH.items() if k not in V6_KEYS},
     "ipVersion": "IPv4",
 }
-FIREWALL_MATCH_KEYS: Final = frozenset({*TRAFFIC_KEYS, "appid"})
+_FIREWALL_MATCH_KEYS: Final = frozenset({*TRAFFIC_KEYS, "appid"})
 ACTIONS: Final = ("allow", "deny")
 
 
-def _ipv4(match: dict[str, Json]) -> bool:
-    """Whether *match* is an IPv4 rule that a prefix or ICMP explains."""
-    return match.get("ipVersion") == "IPv4" and (
-        match.get(PROTOCOL_KEY) == PROTOCOL_NUMBERS["icmp"]
-        or any(match.get(keys.ip) != "any" for keys in SIDE_KEYS.values())
+def _is_ipv4_rule(match: dict[str, Json]) -> bool:
+    return match.get("ipVersion") == "IPv4"
+
+
+def _family_problem(
+    label: str, found: FirewallMatch, *, ipv4: bool
+) -> Unrepresentable | None:
+    if found.needs_ipv4 == ipv4:
+        return None
+    if ipv4:
+        return Unrepresentable(
+            f"{label}: an IPv4-only rule reads only with an IPv4 prefix or icmp"
+        )
+    what = "an IPv4 prefix" if found.prefix_sides else "icmp"
+    return Unrepresentable(
+        f"{label}: {what} on a rule for both IP versions, which the VCO refuses"
     )
 
 
 def _match(label: str, match: dict[str, Json], names: Names) -> Read[FirewallMatch]:
-    ipv4 = _ipv4(match)
-    typical = IPV4_MATCH if ipv4 else TYPICAL_FIREWALL_MATCH
+    ipv4 = _is_ipv4_rule(match)
+    typical = _IPV4_MATCH if ipv4 else TYPICAL_FIREWALL_MATCH
     at = f"{label} match"
     if problem := unknown_key(
-        at, match, FIREWALL_MATCH_KEYS, typical, TYPICAL_FIREWALL_MATCH_IF_PRESENT
+        at, match, _FIREWALL_MATCH_KEYS, typical, TYPICAL_FIREWALL_MATCH_IF_PRESENT
     ) or expect(at, match, typical, TYPICAL_FIREWALL_MATCH_IF_PRESENT):
         return problem
-    app_id = match.get("appid")
+    app_id = match.get("appid", ABSENT)
     if not is_int(app_id):
         return Unrepresentable(f"{at}: appid is {render_value(app_id)}, not an ID")
     application = application_name(label, app_id, names)
@@ -84,9 +92,10 @@ def _match(label: str, match: dict[str, Json], names: Names) -> Read[FirewallMat
     traffic = read_traffic(label, match, names)
     if isinstance(traffic, Unrepresentable):
         return traffic
-    if traffic["protocol"] == "icmp" and not ipv4:
-        return Unrepresentable(f"{label}: icmp on a rule that is not IPv4 only")
-    return built(label, lambda: FirewallMatch(application=application, **traffic))
+    found = built(label, lambda: FirewallMatch(application=application, **traffic))
+    if isinstance(found, Unrepresentable):
+        return found
+    return _family_problem(label, found, ipv4=ipv4) or found
 
 
 def read_rule(row: Json, names: Names) -> Read[FirewallRule]:
