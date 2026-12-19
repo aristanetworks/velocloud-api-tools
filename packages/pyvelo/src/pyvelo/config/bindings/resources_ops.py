@@ -5,7 +5,7 @@ from ipaddress import IPv4Network
 from typing import Final, TypeIs
 
 from pyvelo.config.bindings.base import Source
-from pyvelo.config.bindings.field_ops import ResourceFieldOperations
+from pyvelo.config.bindings.field_ops import FieldOperations, ResourceFieldOperations
 from pyvelo.config.model import (
     AddressGroup,
     Edge,
@@ -14,8 +14,8 @@ from pyvelo.config.model import (
     ResourceKey,
     ServiceGroup,
 )
-from pyvelo.config.model.common import PortRange
-from pyvelo.config.model.service_group import Entry, IcmpMatch
+from pyvelo.config.model.common import PortRange, Ports
+from pyvelo.config.model.service_group import EntryField, IcmpMatch
 from pyvelo.config.operations import Operation, Outcomes, Refused
 from pyvelo.config.operations.change import (
     AssignProfile,
@@ -26,7 +26,6 @@ from pyvelo.config.operations.change import (
     UpdateServiceGroupIcmpv6,
     UpdateServiceGroupTcp,
     UpdateServiceGroupUdp,
-    entry_field,
 )
 from pyvelo.config.operations.create import (
     CreateAddressGroup,
@@ -140,22 +139,21 @@ domain_operations: Final = ResourceFieldOperations(
 """Updates an existing address group's domains."""
 
 
-def _is_entries(value: object) -> TypeIs[tuple[Entry, ...]]:
+def _is_ports(value: object) -> TypeIs[tuple[Ports, ...]]:
     if not isinstance(value, tuple):
         return False
     items: tuple[object, ...] = value
-    return all(
-        type(item) is int or isinstance(item, PortRange | IcmpMatch) for item in items
-    )
+    return all(type(item) is int or isinstance(item, PortRange) for item in items)
 
 
-SERVICE_GROUP_OPERATIONS: Final = {
-    entry_field(update): ResourceFieldOperations(_is_entries, _update(update))
-    for update in (
-        UpdateServiceGroupTcp,
-        UpdateServiceGroupUdp,
-        UpdateServiceGroupIcmp,
-        UpdateServiceGroupIcmpv6,
-    )
+SERVICE_GROUP_OPERATIONS: Final[Mapping[EntryField, FieldOperations]] = {
+    **{
+        update.field: ResourceFieldOperations(_is_ports, _update(update))
+        for update in (UpdateServiceGroupTcp, UpdateServiceGroupUdp)
+    },
+    **{
+        update.field: ResourceFieldOperations(_is_tuple_of(IcmpMatch), _update(update))
+        for update in (UpdateServiceGroupIcmp, UpdateServiceGroupIcmpv6)
+    },
 }
 """Updates each entry field of an existing service group, by field."""

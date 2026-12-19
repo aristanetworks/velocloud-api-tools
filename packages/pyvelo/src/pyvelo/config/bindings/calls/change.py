@@ -20,13 +20,15 @@ from pyvelo.config.bindings.calls.ids import (
 )
 from pyvelo.config.bindings.desired import Desired
 from pyvelo.config.bindings.put_helpers import segment_row
+from pyvelo.config.model import Resource
 from pyvelo.config.operations import Change
 from pyvelo.config.operations.change import (
     AssignProfile,
     SetDeviceSecretsOff,
     UpdateAddressGroupDomains,
     UpdateAddressGroupPrefixes,
-    UpdateServiceGroupEntries,
+    UpdateServiceGroupIcmpTypes,
+    UpdateServiceGroupPorts,
 )
 from pyvelo.config.operations.roles import (
     DisableBackhaul,
@@ -61,14 +63,16 @@ def _role_request[R: (EnableEdgeHub, EnableEdgeBackHaul, DisableEdgeBackHaul)](
     )
 
 
-async def send_change(
+async def send_change(  # noqa: PLR0913 (the call's inputs and the files' value)
     client: VcoClientProtocol,
     op: Change,
     snapshot: Snapshot,
     ctx: Desired,
     enterprise: int,
+    *,
+    desired: Resource | None,
 ) -> None:
-    """Make *op*'s call."""
+    """Make *op*'s call; *desired* is the files' value of its resource."""
     match op:
         case SetDeviceSecretsOff():
             _ = await client.set_secure_device_secrets_option(
@@ -89,14 +93,15 @@ async def send_change(
         case (
             UpdateAddressGroupPrefixes()
             | UpdateAddressGroupDomains()
-            | UpdateServiceGroupEntries()
+            | UpdateServiceGroupPorts()
+            | UpdateServiceGroupIcmpTypes()
         ):
             row = group_row(snapshot, op.resource)
             _ = await client.update_object_group(
                 UpdateObjectGroup(
                     id_=vco_id(row),
                     enterprise_id=enterprise,
-                    data=group_data(row, op, ctx),
+                    data=group_data(row, op, ctx, desired),
                 )
             )
         case EnableHub():

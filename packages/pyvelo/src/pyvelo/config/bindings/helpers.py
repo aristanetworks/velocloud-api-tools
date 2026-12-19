@@ -11,6 +11,8 @@ from pyvelo.config.bindings.base import Read, Unrepresentable
 from pyvelo.config.flatten import render_value
 from pyvelo.config.identity import ConfiguredWire
 from pyvelo.config.load import validation_problems
+from pyvelo.config.model import KIND_NOUNS
+from pyvelo.config.ownership import ObjectGroupKind
 from pyvelo.config.snapshot import EdgeWire, Module
 from pyvelo.core.json import ABSENT, Json, Value, dig, is_dict, is_list, same_json
 from pyvelo.wire.fills import EdgeModule
@@ -220,6 +222,21 @@ def built[M](label: str, make: Callable[[], M]) -> Read[M]:
         return make()
     except ValidationError as error:
         return Unrepresentable(f"{label}: {refusal(error)}")
+
+
+def group_label(kind: ObjectGroupKind, row: Mapping[str, Json]) -> str:
+    """Object group *row* named as text, such as address group 'dc'."""
+    return f"{KIND_NOUNS[kind][0]} {row.get('name')!r}"
+
+
+def group_rows(kind: ObjectGroupKind, row: Mapping[str, Json]) -> Read[list[Json]]:
+    """The data rows object group *row* holds, or why its data is not a list."""
+    data = row.get("data")
+    if not is_list(data):
+        return Unrepresentable(
+            f"{group_label(kind, row)}: data is {data!r}, not a list of rows"
+        )
+    return data
 
 
 def listed(label: str, key: str, value: Json) -> Read[list[Json]]:

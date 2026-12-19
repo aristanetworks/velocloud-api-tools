@@ -81,7 +81,14 @@ async def sent(stage: str, op: Operation) -> tuple[FakeVco, int | None]:
     fake = FakeVco(stage)
     found = await snapshot_of(fake, DOCS)
     fake.calls.clear()
-    made = await send(fake.client(), op, found, Desired.of(found, "v"), ids={})
+    made = await send(
+        fake.client(),
+        op,
+        found,
+        Desired.of(found, "v"),
+        ids={},
+        desired=DOCS.get(op.resource),
+    )
     return fake, made
 
 
@@ -118,7 +125,14 @@ async def test_hub_role_calls_take_the_same_ids(op: Operation, method: str) -> N
     found = await snapshot_of(fake, DOCS)
     fake.calls.clear()
     with suppress(NotModelled):
-        _ = await send(fake.client(), op, found, Desired.of(found, "v"), ids={})
+        _ = await send(
+            fake.client(),
+            op,
+            found,
+            Desired.of(found, "v"),
+            ids={},
+            desired=DOCS.get(op.resource),
+        )
     called, params = fake.calls[-1]
     assert called == method
     assert params == {
@@ -171,6 +185,7 @@ async def test_assign_profile_records_its_request() -> None:
         found,
         Desired.of(found, "v"),
         ids={},
+        desired=None,
     )
     method, params = fake.calls[-1]
     assert method == MOVE
@@ -257,6 +272,7 @@ async def test_another_failure_deleting_a_group_is_not_mapped() -> None:
             found,
             Desired.of(found, "v"),
             ids={},
+            desired=None,
         )
 
 
@@ -271,6 +287,7 @@ async def test_an_unknown_hub_is_named() -> None:
             found,
             Desired.of(found, "v"),
             ids={},
+            desired=None,
         )
     assert fake.calls[-1][0] != ENABLE_HUB
 
@@ -289,6 +306,7 @@ async def test_a_profile_without_device_settings_is_named() -> None:
             found,
             Desired.of(found, "v"),
             ids={},
+            desired=None,
         )
 
 
@@ -315,6 +333,7 @@ async def test_a_segment_with_no_object_id_stops_the_call() -> None:
             found,
             Desired.of(found, "v"),
             ids={},
+            desired=None,
         )
 
 
@@ -331,6 +350,7 @@ async def test_an_address_group_row_that_is_not_an_object_stops_the_call(
             found,
             Desired.of(found, "v"),
             ids={},
+            desired=DOCS.get(GROUP),
         )
 
 
@@ -339,7 +359,14 @@ async def test_an_unknown_licence_is_named() -> None:
     found = await snapshot_of(fake, DOCS)
     op = ProvisionEdge(SPOKE_1, SPOKE, "edge6X0", "no-such-licence")
     with pytest.raises(OperationError, match="no licence named 'no-such-licence'"):
-        _ = await send(fake.client(), op, found, Desired.of(found, "v"), ids={})
+        _ = await send(
+            fake.client(),
+            op,
+            found,
+            Desired.of(found, "v"),
+            ids={},
+            desired=DOCS.get(op.resource),
+        )
 
 
 async def test_write_module_sends_data_and_refs() -> None:
@@ -379,7 +406,14 @@ async def test_a_profile_or_edge_rename_sends_its_id_and_new_name(
     ids = {op.resource if recorded_new else old: number}
     fake.calls.clear()
     found = followed(found, ids)
-    made = await send(fake.client(), op, found, Desired.of(found, "v"), ids=ids)
+    made = await send(
+        fake.client(),
+        op,
+        found,
+        Desired.of(found, "v"),
+        ids=ids,
+        desired=DOCS.get(op.resource),
+    )
     assert made is None
     assert fake.calls == [
         (
@@ -402,6 +436,7 @@ async def test_a_group_rename_sends_its_entries_as_read() -> None:
         found,
         Desired.of(found, "v"),
         ids={new: number},
+        desired=None,
     )
     assert fake.calls == [
         (
@@ -422,10 +457,22 @@ async def test_a_rename_with_no_object_read_under_the_recorded_id_is_not_sent(
     fake.calls.clear()
     with pytest.raises(OperationError, match="with the ID recorded"):
         _ = await send(
-            fake.client(), op, found, Desired.of(found, "v"), ids={op.resource: other}
+            fake.client(),
+            op,
+            found,
+            Desired.of(found, "v"),
+            ids={op.resource: other},
+            desired=None,
         )
     with pytest.raises(OperationError, match="with the ID recorded"):
-        _ = await send(fake.client(), op, found, Desired.of(found, "v"), ids={})
+        _ = await send(
+            fake.client(),
+            op,
+            found,
+            Desired.of(found, "v"),
+            ids={},
+            desired=DOCS.get(op.resource),
+        )
     assert fake.calls == []
 
 
@@ -436,7 +483,14 @@ async def test_a_sent_rename_reads_back_as_renamed(old: ResourceKey) -> None:
     ids = {new_key(old): ids_by_name(old.kind, found)[old.name]}
     op = RENAMES[old.kind](new_key(old), old.name)
     ctx = Desired.of(found, "v")
-    _ = await send(fake.client(), op, followed(found, ids), ctx, ids=ids)
+    _ = await send(
+        fake.client(),
+        op,
+        followed(found, ids),
+        ctx,
+        ids=ids,
+        desired=DOCS.get(op.resource),
+    )
     reread = await observe(
         fake.client(),
         enterprise=DOCS.target.enterprise,
@@ -467,7 +521,9 @@ async def service_group_call(op: Operation) -> tuple[FakeVco, int]:
     found = await snapshot_of(fake, replace(DOCS, service_groups={WEB.name: WEB}))
     fake.calls.clear()
     ids = {WEB_KEY: made.id_}
-    _ = await send(fake.client(), op, found, Desired.of(found, "v"), ids=ids)
+    _ = await send(
+        fake.client(), op, found, Desired.of(found, "v"), ids=ids, desired=WEB
+    )
     return fake, made.id_
 
 
@@ -522,14 +578,15 @@ async def test_a_service_group_update_sends_every_row_without_its_name(
 
 
 async def test_a_service_group_rename_sends_its_rows_as_read() -> None:
-    fake, number = await service_group_call(RenameServiceGroup(WEB_KEY, WEB.name))
+    renamed = ResourceKey("ServiceGroup", "web-2")
+    fake, number = await service_group_call(RenameServiceGroup(renamed, WEB.name))
     assert fake.calls == [
         (
             UPDATE_GROUP,
             {
                 "id": number,
                 "enterpriseId": 1,
-                "name": WEB.name,
+                "name": renamed.name,
                 "data": [UDP_53, TCP_443],
             },
         )

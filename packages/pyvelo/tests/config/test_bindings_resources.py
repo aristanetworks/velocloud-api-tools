@@ -20,7 +20,7 @@ from pyvelo.config.bindings.resources_get import (
 from pyvelo.config.model import Edge
 from pyvelo.config.model.common import lan_ports
 from pyvelo.config.model.edge import EdgeInterface, EdgeVlan
-from pyvelo.config.read import observed_flat, read_address_group, read_edge
+from pyvelo.config.read import observed_flat, read_edge, read_object_group
 from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import Json
 
@@ -53,7 +53,7 @@ def test_address_group_reads_its_prefixes() -> None:
     assert row["data"] == [
         {"ip": "10.99.0.0", "mask": "255.255.0.0", "rule_type": "prefix"}
     ]
-    observation = read_address_group(row, group_names())
+    observation = read_object_group("AddressGroup", row, group_names())
     assert observation.value.model_dump() == {
         "kind": "AddressGroup",
         "version": 1,
@@ -72,7 +72,9 @@ def test_address_group_with_a_range_rule_type_is_unrepresentable() -> None:
         " Input should be 'exact', 'prefix', 'netmask' or 'wildcard'"
     )
     assert address_group_prefixes(row) == Unrepresentable(reason)
-    assert read_address_group(row, group_names()).held == {("prefixes",): reason}
+    assert read_object_group("AddressGroup", row, group_names()).held == {
+        ("prefixes",): reason
+    }
 
 
 def test_address_group_entry_with_host_bits_reads_as_its_network() -> None:
@@ -84,7 +86,7 @@ def test_address_group_entry_with_host_bits_reads_as_its_network() -> None:
 def test_address_group_with_empty_data_is_held_whole() -> None:
     row = group_row()
     row["data"] = []
-    observation = read_address_group(row, group_names())
+    observation = read_object_group("AddressGroup", row, group_names())
     assert observation.held == {
         (): "prefixes: the group is empty; list prefixes or domains"
     }

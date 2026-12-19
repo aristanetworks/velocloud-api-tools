@@ -19,7 +19,9 @@ from pyvelo.config.model.common import (
     sorted_entries,
 )
 
-type EntryField = Literal["tcp", "udp", "icmp", "icmpv6"]
+type PortField = Literal["tcp", "udp"]
+type IcmpField = Literal["icmp", "icmpv6"]
+type EntryField = PortField | IcmpField
 PROTOCOLS: Final[Mapping[EntryField, int]] = {
     "tcp": 6,
     "udp": 17,
@@ -91,12 +93,13 @@ class ServiceGroup(UserModel):
 
     def entries(self) -> tuple[tuple[EntryField, tuple[Entry, ...]], ...]:
         """Each entry field with its entries, in the order a write lists the rows."""
-        return (
-            ("tcp", self.tcp),
-            ("udp", self.udp),
-            ("icmp", self.icmp),
-            ("icmpv6", self.icmpv6),
-        )
+        values: Mapping[EntryField, tuple[Entry, ...]] = {
+            "tcp": self.tcp,
+            "udp": self.udp,
+            "icmp": self.icmp,
+            "icmpv6": self.icmpv6,
+        }
+        return tuple((field, values[field]) for field in PROTOCOLS)
 
     @model_validator(mode="after")
     def _entries(self) -> Self:

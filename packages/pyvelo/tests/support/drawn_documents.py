@@ -25,9 +25,18 @@ def as_documents(target: Target, drawn: Drawn) -> Documents:
             for g in drawn.address_groups
         }
     )
+    files.update(
+        {
+            ResourceKey("ServiceGroup", g.name): PurePosixPath(
+                f"objects/service-groups/{g.name}.yaml"
+            )
+            for g in drawn.service_groups
+        }
+    )
     return Documents(
         target=target,
         address_groups={g.name: g for g in drawn.address_groups},
+        service_groups={g.name: g for g in drawn.service_groups},
         profiles={drawn.profile.name: drawn.profile},
         edges={e.name: e for e in drawn.edges},
         files=files,

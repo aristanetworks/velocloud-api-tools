@@ -107,11 +107,13 @@ async def test_a_prefix_update_converges(tmp_path: Path) -> None:
     assert await converged(fake, docs, state)
 
 
-async def test_a_prefix_and_domain_update_converges_with_both(tmp_path: Path) -> None:
+async def test_a_prefix_and_domain_change_sends_one_update_and_converges(
+    tmp_path: Path,
+) -> None:
     fake, state = await u1_applied(tmp_path)
     docs = load(edited(tmp_path, (add_a_prefix, add_a_domain)))
     assert (await run(fake, docs, state)).ok
-    assert writes(fake).count(UPDATE_GROUP) == 2
+    assert writes(fake).count(UPDATE_GROUP) == 1
     assert await converged(fake, docs, state)
 
 

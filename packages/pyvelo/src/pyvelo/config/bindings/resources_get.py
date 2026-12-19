@@ -9,10 +9,10 @@ from pydantic import ConfigDict, with_config
 
 from pyvelo.client.models.enterprise.object_group import AddressRuleType
 from pyvelo.config.bindings.base import Binding, Names, Read, Unrepresentable
-from pyvelo.config.bindings.helpers import IPV4_BITS, typed
+from pyvelo.config.bindings.helpers import IPV4_BITS, group_label, group_rows, typed
 from pyvelo.config.flatten import render_value
 from pyvelo.config.snapshot import EdgeWire, edge_record_family, vco_name
-from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.core.json import Json, is_dict
 from pyvelo.wire.families import FAMILIES, ignored
 
 _ALL_ONES: Final = (1 << IPV4_BITS) - 1
@@ -120,11 +120,9 @@ def is_domain_entry(value: Json) -> TypeIs[dict[str, Json]]:
 
 def split_entries(row: dict[str, Json]) -> Read[GroupEntries]:
     """The address group's data rows: domain rows, and every other row as an address."""
-    data = row.get("data")
-    if not is_list(data):
-        return Unrepresentable(
-            f"{_group_label(row)}: data is {data!r}, not a list of entries"
-        )
+    data = group_rows("AddressGroup", row)
+    if isinstance(data, Unrepresentable):
+        return data
     entries = GroupEntries([], [])
     for value in data:
         if is_domain_entry(value):
@@ -132,10 +130,6 @@ def split_entries(row: dict[str, Json]) -> Read[GroupEntries]:
         else:
             entries.addresses.append(value)
     return entries
-
-
-def _group_label(row: dict[str, Json]) -> str:
-    return f"address group {row['name']!r}"
 
 
 def _mask_length(mask: str | int) -> Read[int]:
@@ -184,7 +178,7 @@ def _entries[E: Json, T: (IPv4Network, str)](
         return entries
     found: list[T] = []
     for value in kind(entries):
-        parsed = parse(_group_label(row), value)
+        parsed = parse(group_label("AddressGroup", row), value)
         if isinstance(parsed, Unrepresentable):
             return parsed
         found.append(parsed)
@@ -202,10 +196,12 @@ def address_group_domains(row: dict[str, Json]) -> Read[tuple[str, ...]]:
     return _entries(row, lambda entries: entries.domains, _domain)
 
 
-def _by_row[T](
-    read: Callable[[dict[str, Json]], Read[T]],
-) -> Callable[[dict[str, Json], Names], Read[T]]:
-    def get(row: dict[str, Json], names: Names) -> Read[T]:
+def by_row[T](
+    read: Callable[[dict[str, Json]], T],
+) -> Callable[[dict[str, Json], Names], T]:
+    """*read* as a binding's get, which needs no names."""
+
+    def get(row: dict[str, Json], names: Names) -> T:
         del names
         return read(row)
 
@@ -213,8 +209,8 @@ def _by_row[T](
 
 
 ADDRESS_GROUP_PREFIXES: Final = Binding[dict[str, Json], tuple[IPv4Network, ...]](
-    "prefixes", _by_row(address_group_prefixes), "object"
+    "prefixes", by_row(address_group_prefixes), "object"
 )
 ADDRESS_GROUP_DOMAINS: Final = Binding[dict[str, Json], tuple[str, ...]](
-    "domains", _by_row(address_group_domains), "object"
+    "domains", by_row(address_group_domains), "object"
 )

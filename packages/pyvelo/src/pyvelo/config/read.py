@@ -166,31 +166,19 @@ def read_edge(wire: EdgeWire, names: Names) -> Observation:
     return Observation(value, held)
 
 
-_HELD_WHOLE: Final[frozenset[ObjectGroupKind]] = frozenset({"ServiceGroup"})
-"""Kinds a reading holds whole when any field is held: one stored list feeds all."""
-
-
-def _read_object_group(
+def read_object_group(
     kind: ObjectGroupKind, row: dict[str, Json], names: Names
 ) -> Observation:
+    """An object group of *kind* as its registered reading reads its object row."""
+    reading = bindings.OBJECT_GROUPS[kind]
     value, held = _assemble(
         RESOURCES[kind],
         {"kind": kind, "name": vco_name(row)},
-        {b.field: b.get(row, names) for b in bindings.OBJECT_GROUPS[kind]},
+        reading.fields(row, names),
     )
-    if held and kind in _HELD_WHOLE:
+    if held and reading.held_whole:
         return Observation(value, {(): "; ".join(dict.fromkeys(held.values()))})
     return Observation(value, held)
-
-
-def read_address_group(row: dict[str, Json], names: Names) -> Observation:
-    """An address group as its registered bindings read its object row."""
-    return _read_object_group("AddressGroup", row, names)
-
-
-def read_service_group(row: dict[str, Json], names: Names) -> Observation:
-    """A service group as its bindings read its row; held whole if a part is held."""
-    return _read_object_group("ServiceGroup", row, names)
 
 
 def _read(kind: Kind, filed_as: str, wire: Wire, names: Names) -> Observation:
@@ -200,7 +188,7 @@ def _read(kind: Kind, filed_as: str, wire: Wire, names: Names) -> Observation:
         return read_edge(wire, names)
     if not is_object_group(kind):
         raise TypeError(f"{kind} {filed_as!r} is held as an object row")
-    return _read_object_group(kind, wire, names)
+    return read_object_group(kind, wire, names)
 
 
 def read_resource(

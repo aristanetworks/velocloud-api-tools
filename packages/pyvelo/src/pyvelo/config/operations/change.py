@@ -7,7 +7,8 @@ from typing import ClassVar, override
 
 from pyvelo.config.flatten import FieldPath, render_path
 from pyvelo.config.model import ResourceKey
-from pyvelo.config.model.service_group import PROTOCOLS, Entry, EntryField
+from pyvelo.config.model.common import Ports
+from pyvelo.config.model.service_group import IcmpField, IcmpMatch, PortField
 from pyvelo.config.operations.record import (
     Created,
     OperationRecord,
@@ -101,45 +102,51 @@ class UpdateAddressGroupDomains(_UpdateObjectGroup):
 
 
 @dataclass(frozen=True)
-class UpdateServiceGroupEntries(_UpdateObjectGroup, ABC):
-    """Replace one entry field of a service group, keeping its other entries."""
+class UpdateServiceGroupPorts(_UpdateObjectGroup, ABC):
+    """Replace a service group's TCP or UDP entries."""
 
-    entries: tuple[Entry, ...]
-
-    @property
-    def field(self) -> EntryField:
-        """The entry field the update replaces."""
-        return entry_field(type(self))
+    field: ClassVar[PortField]
+    entries: tuple[Ports, ...]
 
 
 @dataclass(frozen=True)
-class UpdateServiceGroupTcp(UpdateServiceGroupEntries):
+class UpdateServiceGroupIcmpTypes(_UpdateObjectGroup, ABC):
+    """Replace a service group's ICMP or ICMPv6 entries."""
+
+    field: ClassVar[IcmpField]
+    entries: tuple[IcmpMatch, ...]
+
+
+type UpdateServiceGroupEntries = UpdateServiceGroupPorts | UpdateServiceGroupIcmpTypes
+
+
+@dataclass(frozen=True)
+class UpdateServiceGroupTcp(UpdateServiceGroupPorts):
     """Replace a service group's TCP entries."""
 
+    field: ClassVar[PortField] = "tcp"
     writes: ClassVar[FieldPath | None] = ("tcp",)
 
 
 @dataclass(frozen=True)
-class UpdateServiceGroupUdp(UpdateServiceGroupEntries):
+class UpdateServiceGroupUdp(UpdateServiceGroupPorts):
     """Replace a service group's UDP entries."""
 
+    field: ClassVar[PortField] = "udp"
     writes: ClassVar[FieldPath | None] = ("udp",)
 
 
 @dataclass(frozen=True)
-class UpdateServiceGroupIcmp(UpdateServiceGroupEntries):
+class UpdateServiceGroupIcmp(UpdateServiceGroupIcmpTypes):
     """Replace a service group's ICMP entries."""
 
+    field: ClassVar[IcmpField] = "icmp"
     writes: ClassVar[FieldPath | None] = ("icmp",)
 
 
 @dataclass(frozen=True)
-class UpdateServiceGroupIcmpv6(UpdateServiceGroupEntries):
+class UpdateServiceGroupIcmpv6(UpdateServiceGroupIcmpTypes):
     """Replace a service group's ICMPv6 entries."""
 
+    field: ClassVar[IcmpField] = "icmpv6"
     writes: ClassVar[FieldPath | None] = ("icmpv6",)
-
-
-def entry_field(update: type[UpdateServiceGroupEntries]) -> EntryField:
-    """The entry field *update* replaces."""
-    return next(field for field in PROTOCOLS if (field,) == update.writes)

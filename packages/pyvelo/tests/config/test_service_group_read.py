@@ -10,10 +10,11 @@ from pyvelo.client.schemas.enterprise import (
 )
 from pyvelo.config.bindings.base import Names
 from pyvelo.config.bindings.desired import Desired
-from pyvelo.config.bindings.puts import SERVICE_GROUP_PUTS
+from pyvelo.config.bindings.service_group_wire import put_service_group
 from pyvelo.config.flatten import flatten
 from pyvelo.config.model import ServiceGroup
-from pyvelo.config.read import read_service_group
+from pyvelo.config.model.service_group import PROTOCOLS, Entry, EntryField
+from pyvelo.config.read import read_object_group
 from pyvelo.config.snapshot import NOTHING_READ
 from pyvelo.core.json import Json
 from pyvelo.testing import MockVcoClient
@@ -86,7 +87,7 @@ HELD: Final[list[tuple[list[Json], str]]] = [
 def test_a_stored_service_group_reads_as_its_entries(
     data: list[Json], fields: dict[str, Any]
 ) -> None:
-    observation = read_service_group(row(*data), NAMES)
+    observation = read_object_group("ServiceGroup", row(*data), NAMES)
     expected = ServiceGroup.model_validate(
         {"kind": "ServiceGroup", "name": "web", **fields}
     )
@@ -98,34 +99,40 @@ def test_a_stored_service_group_reads_as_its_entries(
 def test_a_stored_service_group_the_files_cannot_state_is_held_whole(
     data: list[Json], reason: str
 ) -> None:
-    held = read_service_group(row(*data), NAMES).held
+    held = read_object_group("ServiceGroup", row(*data), NAMES).held
     assert list(held) == [()]
     assert reason in held[()]
 
 
 def test_rows_in_another_order_read_as_the_same_group() -> None:
     rows = [port(TCP, 443), port(TCP, 22), port(UDP, 53), icmp(ICMP, 8, None, None)]
-    first = read_service_group(row(*rows), NAMES).value
-    again = read_service_group(row(*reversed(rows)), NAMES).value
+    first = read_object_group("ServiceGroup", row(*rows), NAMES).value
+    again = read_object_group("ServiceGroup", row(*reversed(rows)), NAMES).value
     assert flatten(first) == flatten(again)
 
 
-@pytest.mark.parametrize("put", SERVICE_GROUP_PUTS, ids=lambda put: put.binding.field)
+def entries_of(stored: dict[str, Json]) -> dict[EntryField, tuple[Entry, ...]]:
+    group = read_object_group("ServiceGroup", stored, NAMES).value
+    assert isinstance(group, ServiceGroup)
+    return dict(group.entries())
+
+
+@pytest.mark.parametrize("field", PROTOCOLS)
 @pytest.mark.parametrize("data", [data for data, _ in READS])
 def test_each_put_reads_back_and_keeps_the_other_fields(
-    put: Any, data: list[Json]
+    field: EntryField, data: list[Json]
 ) -> None:
     stored = row(port(UDP, 53), port(TCP, 443), icmp(ICMPV6, 1, None, None))
-    before = read_service_group(stored, NAMES).value
-    wanted = getattr(read_service_group(row(*data), NAMES).value, put.binding.field)
-    written = put.put(stored, wanted, Desired.of(NOTHING_READ, "v"))
-    after = read_service_group(written, NAMES).value
-    assert getattr(after, put.binding.field) == wanted
-    others = {f for f in ("tcp", "udp", "icmp", "icmpv6") if f != put.binding.field}
-    assert all(getattr(after, f) == getattr(before, f) for f in others)
-    if wanted != getattr(before, put.binding.field):
-        protocols = [r["proto"] for r in written["data"]]
-        assert protocols == sorted(protocols, key=[TCP, UDP, ICMP, ICMPV6].index)
+    before = entries_of(stored)
+    wanted = entries_of(row(*data))[field]
+    written = put_service_group(field)(stored, wanted, Desired.of(NOTHING_READ, "v"))
+    after = entries_of(written)
+    assert after == {**before, field: wanted}
+    if wanted != before[field]:
+        rows = written["data"]
+        assert isinstance(rows, list)
+        protocols = [r["proto"] for r in rows if isinstance(r, dict)]
+        assert protocols == [p for p in PROTOCOLS.values() for q in protocols if q == p]
     else:
         assert written == stored
 

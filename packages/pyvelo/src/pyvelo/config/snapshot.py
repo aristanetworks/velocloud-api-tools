@@ -249,6 +249,7 @@ def snapshot_from_json(
             profiles[profile] if isinstance(profile, str) else None,
         )
     groups = object_rows(_rows(stage["address_groups"]))
+    # Stages recorded before service groups were read hold no service_groups key.
     service_groups = object_rows(_rows(stage.get("service_groups", [])))
     return Snapshot(
         profiles=profiles,

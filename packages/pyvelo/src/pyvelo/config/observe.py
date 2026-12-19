@@ -1,5 +1,6 @@
 """Reading the objects the files and recorded IDs name from a VCO into a snapshot."""
 
+import asyncio
 from collections import Counter
 from collections.abc import Awaitable, Mapping, Sequence
 from typing import Final
@@ -142,15 +143,20 @@ async def observe(  # noqa: PLR0913 (the reads' inputs and the two read once per
             )
         ),
     )
-    groups: dict[ObjectGroupKind, list[dict[str, Json]]] = {
-        kind: await _read(
-            f"the {KIND_NOUNS[kind][1]}",
-            client.get_object_group_rows(
-                GetObjectGroups(enterprise_id=own, type_=group_type)
-            ),
+    group_rows = await asyncio.gather(
+        *(
+            _read(
+                f"the {KIND_NOUNS[kind][1]}",
+                client.get_object_group_rows(
+                    GetObjectGroups(enterprise_id=own, type_=group_type)
+                ),
+            )
+            for kind, group_type in OBJECT_GROUP_TYPES.items()
         )
-        for kind, group_type in OBJECT_GROUP_TYPES.items()
-    }
+    )
+    groups: dict[ObjectGroupKind, list[dict[str, Json]]] = dict(
+        zip(OBJECT_GROUP_TYPES, group_rows, strict=True)
+    )
     services = [
         row
         for service_type, label in _SERVICES

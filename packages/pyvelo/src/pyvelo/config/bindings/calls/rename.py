@@ -77,7 +77,7 @@ async def send_rename(
                     id_=number,
                     enterprise_id=enterprise,
                     name=name,
-                    data=group_entries(row),
+                    data=group_entries(row, op.resource),
                 )
             )
         case _:

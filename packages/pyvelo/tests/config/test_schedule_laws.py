@@ -52,7 +52,7 @@ def test_every_generated_change_is_safe(target: Target, data: st.DataObject) -> 
         kept.append(
             data.draw(edges(d2.profile, drawn.name, licensed=True, model=model))
         )
-    d2 = Drawn(d2.profile, tuple(kept), d2.address_groups)
+    d2 = Drawn(d2.profile, tuple(kept), d2.address_groups, d2.service_groups)
     docs1, docs2 = as_documents(target, d1), as_documents(target, d2)
     stated = {key for key, _ in docs2.resources()}
     docs2 = retiring(docs2, *(key for key, _ in docs1.resources() if key not in stated))

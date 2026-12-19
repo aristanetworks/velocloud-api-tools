@@ -64,7 +64,7 @@ async def test_a_service_group_is_created_changed_renamed_and_deleted(
         update={"tcp": (PortRange(low=8000, high=8100),), "icmp": (IcmpMatch(type=8),)}
     )
     since = len(fake.calls)
-    assert await applies(fake, only(changed), tmp_path) == [UPDATE_GROUP] * 2
+    assert await applies(fake, only(changed), tmp_path) == [UPDATE_GROUP]
     assert all("name" not in params for _, params in sent_since(fake, since))
     ports = {"proto": 6, "port_low": 8000, "port_high": 8100}
     assert await port_groups(fake) == [("web", [ports, UDP_53, ECHO])]
@@ -77,6 +77,21 @@ async def test_a_service_group_is_created_changed_renamed_and_deleted(
 
     assert await applies(fake, only(), tmp_path) == ["enterprise/deleteObjectGroup"]
     assert await port_groups(fake) == []
+
+
+async def test_swapping_130_udp_ports_for_130_tcp_ports_sends_one_update_of_130_rows(
+    tmp_path: Path,
+) -> None:
+    fake, ports = FakeVco(), tuple(range(1000, 1130))
+    udp = WEB.model_copy(update={"tcp": (), "udp": ports})
+    _ = await applies(fake, only(udp), tmp_path)
+    since = len(fake.calls)
+    tcp = WEB.model_copy(update={"tcp": ports, "udp": ()})
+    assert await applies(fake, only(tcp), tmp_path) == [UPDATE_GROUP]
+    [(_, params)] = sent_since(fake, since)
+    assert params["data"] == [
+        {"proto": 6, "port_low": port, "port_high": port} for port in ports
+    ]
 
 
 def web_folder(root: Path) -> Path:

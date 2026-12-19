@@ -1,6 +1,7 @@
 """The registered bindings, by what they read into."""
 
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Final, NamedTuple, Protocol
 
 from pydantic import BaseModel
@@ -23,13 +24,12 @@ from pyvelo.config.bindings.resources_get import (
     EDGE_LICENCE,
     EDGE_MODEL,
     EDGE_PROFILE,
+    by_row,
     ignored_family,
 )
 from pyvelo.config.bindings.service_group_wire import (
-    SERVICE_GROUP_ICMP,
-    SERVICE_GROUP_ICMPV6,
-    SERVICE_GROUP_TCP,
-    SERVICE_GROUP_UDP,
+    SERVICE_GROUP_BINDINGS,
+    service_group_fields,
 )
 from pyvelo.config.bindings.vlans_get import VLANS
 from pyvelo.config.bindings.vpn_get import VPN
@@ -94,15 +94,34 @@ ADDRESS_GROUP: Final = checked(
     (ADDRESS_GROUP_PREFIXES, ADDRESS_GROUP_DOMAINS), AddressGroup, FIXED
 )
 SERVICE_GROUP: Final = checked(
-    (SERVICE_GROUP_TCP, SERVICE_GROUP_UDP, SERVICE_GROUP_ICMP, SERVICE_GROUP_ICMPV6),
-    ServiceGroup,
-    FIXED,
+    tuple(SERVICE_GROUP_BINDINGS.values()), ServiceGroup, FIXED
 )
-OBJECT_GROUPS: Final[Mapping[ObjectGroupKind, tuple[ObjectGroupBinding, ...]]] = {
-    "AddressGroup": ADDRESS_GROUP,
-    "ServiceGroup": SERVICE_GROUP,
+
+
+def _each_binding(
+    registry: tuple[ObjectGroupBinding, ...],
+) -> Callable[[dict[str, Json], Names], Mapping[str, Read[object]]]:
+    def read(row: dict[str, Json], names: Names) -> Mapping[str, Read[object]]:
+        return {b.field: b.get(row, names) for b in registry}
+
+    return read
+
+
+@dataclass(frozen=True)
+class ObjectGroupReading:
+    """How an object group kind's row is read into its fields."""
+
+    fields: Callable[[dict[str, Json], Names], Mapping[str, Read[object]]]
+    """Every binding field's reading of the row."""
+    held_whole: bool
+    """Whether one held field holds the whole group, since one stored list feeds all."""
+
+
+OBJECT_GROUPS: Final[Mapping[ObjectGroupKind, ObjectGroupReading]] = {
+    "AddressGroup": ObjectGroupReading(_each_binding(ADDRESS_GROUP), held_whole=False),
+    "ServiceGroup": ObjectGroupReading(by_row(service_group_fields), held_whole=True),
 }
-"""Each object group kind's bindings, all read from the group's object row."""
+"""Each object group kind's reading of its object row."""
 RECORD_FIELDS: Final = frozenset(b.field for b in EDGE if b.source == "record")
 EDGE_GUARDS: Final[list[EdgeGuard]] = [
     ignored_family,

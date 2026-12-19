@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING, Any, Final, cast, final
 
 import httpx2
 from fake_vco_behaviours import assign, install
-from fake_vco_groups import DELETE_GROUP, group_delete_refusal
 from fake_vco_hubs import install as install_hubs
 from fake_vco_renames import RENAME_HANDLERS
 from fake_vco_renames import install as install_renames
@@ -21,7 +20,6 @@ from pyvelo.config.snapshot import Snapshot
 from pyvelo.core.json import Json, copy_json
 from pyvelo.testing import (
     ModuleStore,
-    make_error_response,
     make_jsonrpc_response,
     make_transport,
 )
@@ -100,8 +98,6 @@ class FakeVco:
         if number in self._fail.get(method, ()):
             error = {"code": -32603, "message": "simulated failure"}
             return httpx2.Response(200, json=make_jsonrpc_response(error=error))
-        if (refused := self._refused(method, params)) is not None:
-            return refused
         if method in self._unchanged:
             answered = self._serve_unchanged(request, method, params)
         else:
@@ -109,14 +105,6 @@ class FakeVco:
         if number in self._lose.get(method, ()):
             raise httpx2.ReadTimeout("the answer was lost", request=request)
         return answered
-
-    def _refused(self, method: str, params: dict[str, Json]) -> httpx2.Response | None:
-        refusal = (
-            group_delete_refusal(self.store, params) if method == DELETE_GROUP else None
-        )
-        if refusal is None:
-            return None
-        return httpx2.Response(200, json=make_error_response(refusal))
 
     def _serve(
         self, request: httpx2.Request, method: str, params: dict[str, Json]

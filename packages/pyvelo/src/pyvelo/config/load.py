@@ -2,7 +2,7 @@
 
 import os
 from collections.abc import Collection, Iterable, Iterator, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Final, NamedTuple, Self
 
@@ -67,12 +67,10 @@ class Documents:
 
     target: Target
     address_groups: Mapping[str, AddressGroup]
+    service_groups: Mapping[str, ServiceGroup]
     profiles: Mapping[str, Profile]
     edges: Mapping[str, Edge]
     files: Mapping[ResourceKey, PurePosixPath]
-    service_groups: Mapping[str, ServiceGroup] = field(
-        default_factory=dict[str, ServiceGroup]
-    )
 
     def _groups(self) -> dict[Kind, Mapping[str, Resource]]:
         return {

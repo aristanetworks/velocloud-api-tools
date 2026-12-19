@@ -4,7 +4,7 @@ step = one scheduled call or module write; verified = re-read and found as
 written; stop = where and why a run ended before its last step.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
 
@@ -14,7 +14,7 @@ from pydantic import ValidationError
 from pyvelo.client.exceptions import VcoError, VcoOperationError
 from pyvelo.config import operations as ops
 from pyvelo.config.bindings.calls import send, write_module
-from pyvelo.config.bindings.calls.ids import OperationError, enterprise_of
+from pyvelo.config.bindings.calls.ids import OperationError, enterprise_of, unchanged
 from pyvelo.config.bindings.desired import Desired, PutError
 from pyvelo.config.bindings.module_writes import module_changed
 from pyvelo.config.execute_completion import (
@@ -31,7 +31,8 @@ from pyvelo.config.execute_record import (
     store_write_unsent,
 )
 from pyvelo.config.execute_write import ModuleWrite, build_write, module_of
-from pyvelo.config.flatten import flatten, under
+from pyvelo.config.flatten import FieldPath, flatten, under
+from pyvelo.config.model import Resource
 from pyvelo.config.observe import ObserveError
 from pyvelo.config.read import Seen, building_of, read_snapshot
 from pyvelo.config.snapshot import Snapshot
@@ -39,6 +40,7 @@ from pyvelo.config.state import Sending, StateStore
 from pyvelo.config.steps import Call, Step, Write, render_step
 from pyvelo.config.store_writes import StoreWrite
 from pyvelo.config.verify import call_problems, write_problems
+from pyvelo.core.json import Json
 
 _FAILED: Final = (
     VcoError,
@@ -127,28 +129,44 @@ class _Run:
         elif write is StoreWrite.MARK_SENDING:
             self.store.write_building(key, building_of(self.seen.get(key), sending))
 
-    async def _call(self, step: Call) -> None:
+    async def _send(
+        self,
+        step: Call,
+        ctx: Desired,
+        desired: Resource | None,
+        leaves: Mapping[FieldPath, Json],
+    ) -> int | None:
         op, key, context = step.operation, step.resource, self.context
         fields = call_fields(op)
-        desired = context.desired.get(key)
-        leaves = {} if desired is None else flatten(desired).leaves
-        create = ops.is_create(op)
         self._before(step, Sending(fields, under(leaves, fields)))
-        ctx = Desired.of(context.snapshot, context.version())
         ids = self.store.id_lines() if ops.is_rename(op) else {}
         try:
-            made = await send(context.client, op, context.snapshot, ctx, ids=ids)
+            made = await send(
+                context.client, op, context.snapshot, ctx, ids=ids, desired=desired
+            )
         except _MAYBE_SENT as error:
             self.sent += 1
             raise _lost(error) from error
         except _FAILED as error:
             raise _Stopped(f"the call failed: {error}; nothing sent") from error
         self.sent += 1
-        if create:
+        if ops.is_create(op):
             if made is None:
                 raise _Stopped("the step was sent, but the VCO answered no ID")
             self.store.set_id(key, made)
         await self._reread(sent=True)
+        return made
+
+    async def _call(self, step: Call) -> None:
+        op, context = step.operation, self.context
+        desired = context.desired.get(step.resource)
+        leaves = {} if desired is None else flatten(desired).leaves
+        ctx = Desired.of(context.snapshot, context.version())
+        try:
+            sends = not unchanged(op, context.snapshot, ctx, desired)
+        except _FAILED as error:
+            raise _Stopped(f"cannot build the call: {error}; nothing sent") from error
+        made = await self._send(step, ctx, desired, leaves) if sends else None
         if problems := call_problems(
             op, context.snapshot, made, seen=self.seen, desired=leaves
         ):
