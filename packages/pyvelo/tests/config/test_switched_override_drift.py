@@ -1,17 +1,19 @@
 import copy
 from pathlib import Path
-from typing import Any, Final
+from typing import Final
 
 import pytest
 from drift_helpers import adopted, adopted_converge, lines, rolled
 from execute_helpers import converged, device_settings_row, ids_of, run, u1_applied
 from fake_vco import FakeVco
+from fake_vco_seed import Row
 from fill_helpers import row_named
 from pyvelo.config.adopt import Adopted
 from pyvelo.config.bindings.switched_rows import switched_override_row
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.model.profile import Trunk
 from pyvelo.config.selection import Named, SelectionRefused
+from pyvelo.core.json import Json
 from schedule_documents import DOCS
 from schedule_helpers import (
     HUB_1,
@@ -21,7 +23,12 @@ from schedule_helpers import (
     edit,
     load,
 )
-from vlan_override_helpers import SPOKE_2_FILE, spoke_2_networks
+from vlan_override_helpers import (
+    SPOKE_2_FILE,
+    edge_device_settings,
+    spoke_2_lan,
+    spoke_2_vlan,
+)
 
 GE2: Final = ("interfaces", "GE2")
 OVERRIDE_GE2: Final = ("overrides", "interfaces", "GE2")
@@ -41,32 +48,19 @@ GIVEN_BACK: Final = (
 )
 
 
-def edge_settings(fake: FakeVco, state: Path, edge: ResourceKey = SPOKE_2) -> Any:
-    stack = fake.store.stacks[ids_of(state)[edge]][0]
-    return device_settings_row(fake, stack)["data"]
-
-
-def spoke_2_lan(fake: FakeVco, state: Path) -> Any:
-    return edge_settings(fake, state)["lan"]
-
-
 def ui_take_over(
-    fake: FakeVco, state: Path, trunk: Trunk = UI_TRUNK, **changes: Any
+    fake: FakeVco, state: Path, trunk: Trunk = UI_TRUNK, **changes: Json
 ) -> None:
-    profile: Any = device_settings_row(fake, ids_of(state)[SPOKE])["data"]
+    profile: Row = device_settings_row(fake, ids_of(state)[SPOKE])["data"]
     made = row_named(profile["models"]["edge6X0"]["lan"]["interfaces"], "GE2")
     row = switched_override_row(made, trunk, IDS) | changes
     spoke_2_lan(fake, state)["interfaces"] = [row]
-    row_named_vlan(fake, state, 30)["interfaces"] = []
-
-
-def row_named_vlan(fake: FakeVco, state: Path, vlan_id: int) -> Any:
-    return next(r for r in spoke_2_networks(fake, state) if r["vlanId"] == vlan_id)
+    spoke_2_vlan(fake, state, 30)["interfaces"] = []
 
 
 def ui_give_back(fake: FakeVco, state: Path) -> None:
     del spoke_2_lan(fake, state)["interfaces"]
-    row_named_vlan(fake, state, 30)["interfaces"] = ["GE2"]
+    spoke_2_vlan(fake, state, 30)["interfaces"] = ["GE2"]
 
 
 def overriding_ge2(folder: Path) -> None:
@@ -75,7 +69,7 @@ def overriding_ge2(folder: Path) -> None:
         _ = file.write(OVERRIDES_YAML)
 
 
-def ge2_rows(fake: FakeVco, state: Path) -> Any:
+def ge2_rows(fake: FakeVco, state: Path) -> list[Row] | None:
     return copy.deepcopy(spoke_2_lan(fake, state).get("interfaces"))
 
 
@@ -155,7 +149,7 @@ async def test_rolling_back_a_switched_take_over_drops_the_row(tmp_path: Path) -
     ui_take_over(fake, state)
     assert (await rolled(fake, DOCS, state, Named(SPOKE_2, GE2))).ok
     assert ge2_rows(fake, state) == []
-    assert row_named_vlan(fake, state, 30)["interfaces"] == ["GE2"]
+    assert spoke_2_vlan(fake, state, 30)["interfaces"] == ["GE2"]
     assert await converged(fake, DOCS, state)
 
 
@@ -197,12 +191,12 @@ ROUTED_GE3: Final = (
 )
 
 
-def named(rows: Any, port: str) -> list[Any]:
+def named(rows: list[Row] | None, port: str) -> list[Row]:
     return [row for row in rows or [] if row["name"] == port]
 
 
 def ui_made_routed(fake: FakeVco, state: Path, port: str) -> None:
-    data = edge_settings(fake, state)
+    data = edge_device_settings(fake, state)
     data["lan"]["interfaces"] = [
         row for row in data["lan"].get("interfaces") or [] if row["name"] != port
     ]
@@ -213,9 +207,9 @@ def ui_made_routed(fake: FakeVco, state: Path, port: str) -> None:
 def ui_made_switched(
     fake: FakeVco, state: Path, port: str, edge: ResourceKey = SPOKE_2
 ) -> None:
-    profile: Any = device_settings_row(fake, ids_of(state)[SPOKE])["data"]
+    profile: Row = device_settings_row(fake, ids_of(state)[SPOKE])["data"]
     made = row_named(profile["models"]["edge6X0"]["lan"]["interfaces"], "GE1")
-    data = edge_settings(fake, state, edge)
+    data = edge_device_settings(fake, state, edge)
     data["routedInterfaces"] = [
         row for row in data["routedInterfaces"] if row["name"] != port
     ]
@@ -235,7 +229,7 @@ async def test_rolling_back_a_switched_take_over_made_routed_drops_the_routed_ro
     applied = ge2_rows(fake, state)
     ui_made_routed(fake, state, "GE2")
     assert (await rolled(fake, docs, state, Named(SPOKE_2, OVERRIDE_GE2))).ok
-    assert named(edge_settings(fake, state)["routedInterfaces"], "GE2") == []
+    assert named(edge_device_settings(fake, state)["routedInterfaces"], "GE2") == []
     assert ge2_rows(fake, state) == applied
     assert await converged(fake, docs, state)
 
@@ -250,10 +244,10 @@ async def test_rolling_back_a_routed_take_over_made_switched_drops_the_switched_
         _ = file.write(ROUTED_GE3)
     docs = load(folder)
     assert (await run(fake, docs, state)).ok
-    applied = named(edge_settings(fake, state)["routedInterfaces"], "GE3")
+    applied = named(edge_device_settings(fake, state)["routedInterfaces"], "GE3")
     ui_made_switched(fake, state, "GE3")
     assert (await rolled(fake, docs, state, Named(SPOKE_2, OVERRIDE_GE3))).ok
-    data = edge_settings(fake, state)
+    data = edge_device_settings(fake, state)
     assert named(data["lan"]["interfaces"], "GE3") == []
     assert named(data["routedInterfaces"], "GE3") == applied
     assert await converged(fake, docs, state)
@@ -263,10 +257,10 @@ async def test_rolling_back_a_routed_port_made_switched_rebuilds_its_inherited_r
     tmp_path: Path,
 ) -> None:
     fake, state = await u1_applied(tmp_path)
-    applied = named(edge_settings(fake, state, HUB_1)["routedInterfaces"], "GE4")
+    applied = named(edge_device_settings(fake, state, HUB_1)["routedInterfaces"], "GE4")
     ui_made_switched(fake, state, "GE4", HUB_1)
     assert (await rolled(fake, DOCS, state, Named(HUB_1, ("interfaces", "GE4")))).ok
-    data = edge_settings(fake, state, HUB_1)
+    data = edge_device_settings(fake, state, HUB_1)
     assert named(data["lan"].get("interfaces"), "GE4") == []
     assert named(data["routedInterfaces"], "GE4") == applied
     assert await converged(fake, DOCS, state)
@@ -278,5 +272,5 @@ async def test_rolling_back_a_switched_port_made_routed_drops_the_routed_row(
     fake, state = await u1_applied(tmp_path)
     ui_made_routed(fake, state, "GE2")
     assert (await rolled(fake, DOCS, state, Named(SPOKE_2, GE2))).ok
-    assert named(edge_settings(fake, state)["routedInterfaces"], "GE2") == []
+    assert named(edge_device_settings(fake, state)["routedInterfaces"], "GE2") == []
     assert await converged(fake, DOCS, state)

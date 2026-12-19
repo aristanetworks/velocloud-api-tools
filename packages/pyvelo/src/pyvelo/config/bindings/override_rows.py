@@ -65,7 +65,7 @@ class _Addressing(TypedDict):
 
 
 def profile_row(
-    wire: EdgeWire, family: str, port: str, rows: tuple[str, ...] = ROUTED
+    wire: EdgeWire, family: str, port: str, *, rows: tuple[str, ...] = ROUTED
 ) -> dict[str, Json] | None:
     """The row of *port* in the profile's *rows* for *family*, if it has one."""
     data = edge_profile_data(wire, "deviceSettings")

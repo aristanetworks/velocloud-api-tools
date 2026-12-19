@@ -1,10 +1,12 @@
 import json
 from pathlib import Path, PurePosixPath
-from typing import Any, Final
+from typing import Final
 
 from execute_helpers import device_settings_row, ids_of
 from fake_vco import FakeVco
+from fake_vco_seed import Row
 from pyvelo.config.load import Documents
+from pyvelo.config.model import ResourceKey
 from schedule_helpers import SPOKE_2, edit, load
 
 SPOKE_2_FILE: Final = PurePosixPath("edges/ut1-spoke-2.yaml")
@@ -13,12 +15,22 @@ _UI_ROWS: Final = (
 )
 
 
-def spoke_2_networks(fake: FakeVco, state: Path) -> Any:
-    stack = fake.store.stacks[ids_of(state)[SPOKE_2]][0]
-    return device_settings_row(fake, stack)["data"]["lan"]["networks"]
+def edge_device_settings(
+    fake: FakeVco, state: Path, edge: ResourceKey = SPOKE_2
+) -> Row:
+    stack = fake.store.stacks[ids_of(state)[edge]][0]
+    return device_settings_row(fake, stack)["data"]
 
 
-def spoke_2_vlan(fake: FakeVco, state: Path, vlan_id: int) -> Any:
+def spoke_2_lan(fake: FakeVco, state: Path) -> Row:
+    return edge_device_settings(fake, state)["lan"]
+
+
+def spoke_2_networks(fake: FakeVco, state: Path) -> list[Row]:
+    return spoke_2_lan(fake, state)["networks"]
+
+
+def spoke_2_vlan(fake: FakeVco, state: Path, vlan_id: int) -> Row:
     rows = spoke_2_networks(fake, state)
     return next(row for row in rows if row["vlanId"] == vlan_id)
 

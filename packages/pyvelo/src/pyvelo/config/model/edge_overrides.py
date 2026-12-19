@@ -68,9 +68,9 @@ class RoutedOverride(EdgeInterface, Routed):
         return self
 
 
-type SwitchedOverride = Access | Trunk | Disabled
+SwitchedOverride = Access | Trunk | Disabled
 type PortOverride = Annotated[
-    RoutedOverride | Access | Trunk | Disabled,
+    RoutedOverride | SwitchedOverride,
     Field(discriminator=_MODE),
     Tagged(_MODE),
 ]

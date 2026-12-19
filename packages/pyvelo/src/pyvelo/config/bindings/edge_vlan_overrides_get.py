@@ -17,8 +17,9 @@ from pyvelo.config.bindings.edge_vlans_get import (
 )
 from pyvelo.config.bindings.helpers import built
 from pyvelo.config.bindings.vlan_override_rows import (
+    WholeVlan,
     local_base,
-    settings_and_own,
+    read_whole,
     taken_over_row,
     unchanged,
 )
@@ -45,9 +46,9 @@ def _whole[V: VlanOverride](
     raw: dict[str, Json],
     base: Mapping[str, Json],
     segments: dict[int, str],
-    make: Callable[[dict[str, object]], V],
+    make: Callable[[WholeVlan], V],
 ) -> Read[V]:
-    fields = settings_and_own(label, raw, base, segments)
+    fields = read_whole(label, raw, base, segments)
     if isinstance(fields, Unrepresentable):
         return fields
     value = built(label, lambda: make(fields))
@@ -66,7 +67,7 @@ def _override(
         return Unrepresentable(
             f"{label}: overriding a shared VLAN is not supported yet"
         )
-    return _whole(label, raw, taken.made, segments, VlanOverride.model_validate)
+    return _whole(label, raw, taken.made, segments, lambda f: VlanOverride(**f))
 
 
 def vlan_overrides(wire: EdgeWire, names: Names) -> PerKey[VlanOverride]:
@@ -96,7 +97,7 @@ def _local(
         raw,
         base,
         segments,
-        lambda fields: LocalVlan.model_validate(fields | {"vlan_id": vlan_id}),
+        lambda fields: LocalVlan(**fields, vlan_id=vlan_id),
     )
 
 

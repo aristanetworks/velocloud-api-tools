@@ -46,7 +46,7 @@ def profile_switched_row(
     wire: EdgeWire, family: str, port: str
 ) -> dict[str, Json] | None:
     """The switched row of *port* in the profile's block for *family*, if it has one."""
-    return profile_row(wire, family, port, SWITCHED)
+    return profile_row(wire, family, port, rows=SWITCHED)
 
 
 def capability_refusal(

@@ -47,7 +47,9 @@ def profile_vlan_problems(
                     held = _TakenOver(edge.name)
                     yield from _taken_away(file, had[vlan_id], new, vlan_id, held)
             else:
-                yield from _added(file, new, edge.name, row.get("name"), vlan_id)
+                local = row.get("name")
+                named = local if isinstance(local, str) else None
+                yield from _added(file, new, edge.name, named, vlan_id)
         # The VCO accepts the change for a port whose VLAN the edge also takes over.
         for port, vlan_id in _port_vlans(wire):
             if vlan_id in had and vlan_id not in kept and vlan_id not in taken_over:
@@ -117,7 +119,7 @@ def _added(
     file: PurePosixPath | None,
     new: Mapping[str, int],
     edge: str,
-    local: Json,
+    local: str | None,
     vlan_id: int,
 ) -> Iterator[Problem]:
     for name, new_id in new.items():
