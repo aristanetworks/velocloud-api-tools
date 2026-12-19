@@ -34,7 +34,7 @@ from pyvelo.config.load import Documents
 from pyvelo.config.model.edge import EdgeVlan
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.steps import Write, render_step
-from pyvelo.core.json import copy_json
+from pyvelo.core.json import Json, copy_json
 from schedule_helpers import SPOKE_1
 
 type Edit = Callable[[Row], None]
@@ -228,7 +228,7 @@ async def test_an_edge_write_changing_only_refs_names_the_blocks_it_carries(
     _, held, held_refs = module_payload(
         context.snapshot.edges[SPOKE_1.name], "deviceSettings"
     )
-    changed_refs = held_refs | {"added": {"id": 1}}
+    changed_refs: dict[str, Json] = {**held_refs, "added": {"id": 1}}
     steps = completing_steps(
         (step,),
         context.decisions,
