@@ -8,19 +8,19 @@ from dataclasses import dataclass, replace
 from typing import Final, NamedTuple
 
 from pyvelo.config.bindings.base import Source
-from pyvelo.config.bindings.helpers import module_data
+from pyvelo.config.bindings.helpers import edge_profile_data, module_data
+from pyvelo.config.bindings.module_writes import module_payload
 from pyvelo.config.completion import Decision, FillAction, Inputs, WriteKind, decide
 from pyvelo.config.load import Documents
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.plan import resource_order
 from pyvelo.config.read import Holds
-from pyvelo.config.snapshot import EdgeWire, Snapshot
+from pyvelo.config.snapshot import Snapshot
 from pyvelo.config.state import EMPTY, Completion, ModuleKey, State
 from pyvelo.config.steps import Step, Write, holding
 from pyvelo.core.json import Json, same_json
 from pyvelo.wire.fills import (
     FILLED_MODULES,
-    EdgeModule,
     Fill,
     FilledModule,
     LackedBlock,
@@ -164,26 +164,28 @@ def filling_of(
     return Filling(source, fill)
 
 
-type PutData = Callable[[Write], Mapping[str, Json] | None]
-"""The data a write's put leaves in its module, before any fill; None if unknown."""
+class PutModule(NamedTuple):
+    """The data and refs a write's put leaves in its module, before any fill."""
+
+    data: dict[str, Json]
+    refs: dict[str, Json]
 
 
-def edge_profile_data(wire: EdgeWire, module: EdgeModule) -> dict[str, Json]:
-    """The data of *module* in *wire*'s profile; empty when it has no profile."""
-    return {} if wire.profile is None else module_data(wire.profile, module)
+type PutData = Callable[[Write], PutModule | None]
+"""What a write's put leaves in its module, before any fill; None if unknown."""
 
 
 def _edge_completing(step: Write, fill: Fill, read: Snapshot, put: PutData) -> Write:
     wire = read.edges.get(step.resource.name)
     module = step.source
-    if wire is None or not is_edge_module(module) or (data := put(step)) is None:
+    if wire is None or not is_edge_module(module) or (found := put(step)) is None:
         return step
-    held = module_data(wire, module)
-    if same_json(data, held):
+    _, held, held_refs = module_payload(wire, module)
+    if same_json(found.data, held) and same_json(found.refs, held_refs):
         return replace(step, completes=())
     profile = edge_profile_data(wire, module)
-    found = edge_blocks_added(module, data, held, profile, fill)
-    return replace(step, completes=found)
+    blocks = edge_blocks_added(module, found.data, held, profile, fill)
+    return replace(step, completes=blocks)
 
 
 def _completing(
@@ -208,14 +210,14 @@ def _completing(
     if wire is None:
         return step if filling is None else replace(step, completes=None)
     held = module_data(wire, module)
-    data = put(step)
+    built = put(step)
     if filling is not None:
-        found = blocks_added(module, held if data is None else data, fill)
-    elif data is None:
+        blocks = blocks_added(module, held if built is None else built.data, fill)
+    elif built is None:
         return step
     else:
-        found = blocks_added_after_put(module, data, held, fill)
-    return replace(step, completes=found)
+        blocks = blocks_added_after_put(module, built.data, held, fill)
+    return replace(step, completes=blocks)
 
 
 def completing_steps(

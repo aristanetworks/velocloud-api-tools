@@ -1,5 +1,7 @@
 """The completions a run records for the profile modules it writes or fills."""
 
+from typing import Final, NamedTuple
+
 from pyvelo.config.completion import FillAction, Record
 from pyvelo.config.execute_context import Context
 from pyvelo.config.lifecycle import LifecycleError
@@ -8,20 +10,29 @@ from pyvelo.config.steps import Step, Write
 from pyvelo.wire.fills import Fill, is_filled_module
 
 
-def _recording(context: Context) -> tuple[str, Fill]:
-    """The release and fill a completion is recorded under; LifecycleError if none."""
+class _Recording(NamedTuple):
+    """The release and fill a completion is recorded under."""
+
+    release: str
+    fill: Fill
+
+
+_NO_RECORDING: Final = "completion decisions need the VCO's release and its fill"
+
+
+def _recording(context: Context) -> _Recording | None:
     release, fill = context.snapshot.release, context.fill
-    if release is None or fill is None:
-        message = "completion decisions need the VCO's release and its fill"
-        raise LifecycleError(message)
-    return release, fill
+    return None if release is None or fill is None else _Recording(release, fill)
 
 
 def _record_completion(key: ModuleKey, context: Context, store: StateStore) -> None:
     if context.decisions[key].record is Record.NONE:
         return
-    release, fill = _recording(context)
-    store.set_completed(key, Completion(release, context.today, fill.captured))
+    recording = _recording(context)
+    if recording is None:
+        raise LifecycleError(_NO_RECORDING)
+    completion = Completion(recording.release, context.today, recording.fill.captured)
+    store.set_completed(key, completion)
 
 
 def record_written_completions(
@@ -43,8 +54,8 @@ def record_written_completions(
 
 def check_completions(context: Context) -> None:
     """Refuse completion decisions with no release or fill to record them under."""
-    if context.decisions:
-        _recording(context)
+    if context.decisions and _recording(context) is None:
+        raise LifecycleError(f"{_NO_RECORDING}; nothing sent")
 
 
 def unwritten_fill(context: Context) -> ModuleKey | None:

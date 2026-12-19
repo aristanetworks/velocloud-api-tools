@@ -24,8 +24,8 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from lab_stages import SPOKE_EDGES_STAGE
 from pydantic import BaseModel, ValidationError
-from pyvelo.config.bindings.helpers import as_object, module_data
-from pyvelo.config.compliance import completing_steps, edge_profile_data
+from pyvelo.config.bindings.helpers import as_object, edge_profile_data, module_data
+from pyvelo.config.compliance import completing_steps
 from pyvelo.config.execute_context import Context
 from pyvelo.config.execute_write import ModuleWrite, build_write, put_data
 from pyvelo.config.load import Documents

@@ -11,7 +11,7 @@ from pyvelo.config.bindings.base import Read, Unrepresentable
 from pyvelo.config.flatten import render_value
 from pyvelo.config.identity import ConfiguredWire
 from pyvelo.config.load import validation_problems
-from pyvelo.config.snapshot import Module
+from pyvelo.config.snapshot import EdgeWire, Module
 from pyvelo.core.json import ABSENT, Json, Value, dig, is_dict, is_list, same_json
 
 UNSUPPORTED: Final = "edge overrides are not supported yet"
@@ -42,6 +42,11 @@ def module_data(wire: ConfiguredWire, name: Module) -> dict[str, Json]:
     if not is_dict(data):
         raise TypeError(f"module {name} holds no data object")
     return data
+
+
+def edge_profile_data(wire: EdgeWire, module: Module) -> dict[str, Json]:
+    """The data of *module* in *wire*'s profile; empty when it has no profile."""
+    return {} if wire.profile is None else module_data(wire.profile, module)
 
 
 def module_refs(module: Mapping[str, Json], ref: str) -> list[dict[str, Json]]:

@@ -1,6 +1,5 @@
-from pyvelo.config.bindings.helpers import module_data
+from pyvelo.config.bindings.helpers import edge_profile_data, module_data
 from pyvelo.config.bindings.put_helpers import with_module
-from pyvelo.config.compliance import edge_profile_data
 from pyvelo.config.identity import Wire
 from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import Json
