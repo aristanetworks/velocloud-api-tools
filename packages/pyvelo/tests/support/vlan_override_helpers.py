@@ -2,12 +2,12 @@ import json
 from pathlib import Path, PurePosixPath
 from typing import Final
 
-from execute_helpers import device_settings_row, edge_configuration
+from execute_helpers import device_settings_row, edge_configuration, ids_of
 from fake_vco import FakeVco
 from fake_vco_seed import Row
 from pyvelo.config.load import Documents
 from pyvelo.config.model import ResourceKey
-from schedule_helpers import SPOKE_2, edit, load
+from schedule_helpers import SPOKE, SPOKE_2, edit, load
 
 SPOKE_2_FILE: Final = PurePosixPath("edges/ut1-spoke-2.yaml")
 _UI_ROWS: Final = (
@@ -20,6 +20,10 @@ def edge_device_settings(
 ) -> Row:
     stack = edge_configuration(fake, state, edge)
     return device_settings_row(fake, stack)["data"]
+
+
+def spoke_profile_family(fake: FakeVco, state: Path, family: str = "edge6X0") -> Row:
+    return device_settings_row(fake, ids_of(state)[SPOKE])["data"]["models"][family]
 
 
 def spoke_2_lan(fake: FakeVco, state: Path) -> Row:

@@ -4,7 +4,7 @@ from typing import Final
 
 import pytest
 from drift_helpers import adopted, adopted_converge, lines, rolled
-from execute_helpers import converged, device_settings_row, ids_of, run, u1_applied
+from execute_helpers import converged, run, u1_applied
 from fake_vco import FakeVco
 from fake_vco_seed import Row
 from fill_helpers import row_named
@@ -17,7 +17,6 @@ from pyvelo.core.json import Json
 from schedule_documents import DOCS
 from schedule_helpers import (
     HUB_1,
-    SPOKE,
     SPOKE_2,
     copy_hub_and_spokes,
     edit,
@@ -28,6 +27,7 @@ from vlan_override_helpers import (
     edge_device_settings,
     spoke_2_lan,
     spoke_2_vlan,
+    spoke_profile_family,
 )
 
 GE2: Final = ("interfaces", "GE2")
@@ -51,8 +51,7 @@ GIVEN_BACK: Final = (
 def ui_take_over(
     fake: FakeVco, state: Path, trunk: Trunk = UI_TRUNK, **changes: Json
 ) -> None:
-    profile: Row = device_settings_row(fake, ids_of(state)[SPOKE])["data"]
-    made = row_named(profile["models"]["edge6X0"]["lan"]["interfaces"], "GE2")
+    made = row_named(spoke_profile_family(fake, state)["lan"]["interfaces"], "GE2")
     row = switched_override_row(made, trunk, IDS) | changes
     spoke_2_lan(fake, state)["interfaces"] = [row]
     spoke_2_vlan(fake, state, 30)["interfaces"] = []
@@ -207,8 +206,7 @@ def ui_made_routed(fake: FakeVco, state: Path, port: str) -> None:
 def ui_made_switched(
     fake: FakeVco, state: Path, port: str, edge: ResourceKey = SPOKE_2
 ) -> None:
-    profile: Row = device_settings_row(fake, ids_of(state)[SPOKE])["data"]
-    made = row_named(profile["models"]["edge6X0"]["lan"]["interfaces"], "GE1")
+    made = row_named(spoke_profile_family(fake, state)["lan"]["interfaces"], "GE1")
     data = edge_device_settings(fake, state, edge)
     data["routedInterfaces"] = [
         row for row in data["routedInterfaces"] if row["name"] != port

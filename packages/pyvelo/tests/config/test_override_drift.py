@@ -1,19 +1,17 @@
 import copy
 from pathlib import Path, PurePosixPath
-from typing import Any, Final
+from typing import Final
 
 import pytest
 from drift_helpers import adopted, adopted_converge, lines, rolled
 from execute_helpers import (
     converged,
-    device_settings_row,
-    edge_configuration,
-    ids_of,
     run,
     u1_applied,
     writes,
 )
 from fake_vco import FakeVco
+from fake_vco_seed import Row
 from fill_helpers import row_named
 from pyvelo.config.adopt import Adopted
 from pyvelo.config.bindings.override_rows import override_row
@@ -23,7 +21,8 @@ from pyvelo.config.model.edge_overrides import RoutedOverride
 from pyvelo.config.run_report import Stuck
 from pyvelo.config.selection import Named, SelectionRefused
 from schedule_documents import DOCS
-from schedule_helpers import SPOKE, SPOKE_2, copy_hub_and_spokes, edit, load
+from schedule_helpers import SPOKE_2, copy_hub_and_spokes, edit, load
+from vlan_override_helpers import edge_device_settings, spoke_profile_family
 
 SPOKE_2_FILE: Final = PurePosixPath("edges/ut1-spoke-2.yaml")
 GE3: Final = ("interfaces", "GE3")
@@ -42,14 +41,12 @@ OVERRIDES_YAML: Final = (
 )
 
 
-def spoke_2_rows(fake: FakeVco, state: Path) -> Any:
-    stack = edge_configuration(fake, state, SPOKE_2)
-    return device_settings_row(fake, stack)["data"]["routedInterfaces"]
+def spoke_2_rows(fake: FakeVco, state: Path) -> list[Row]:
+    return edge_device_settings(fake, state)["routedInterfaces"]
 
 
 def ui_take_over(fake: FakeVco, state: Path, port: str) -> None:
-    profile: Any = device_settings_row(fake, ids_of(state)[SPOKE])["data"]
-    made = row_named(profile["models"]["edge6X0"]["routedInterfaces"], port)
+    made = row_named(spoke_profile_family(fake, state)["routedInterfaces"], port)
     rows = spoke_2_rows(fake, state)
     row = row_named(rows, port)
     rows[rows.index(row)] = override_row(made, UI_WAN_DHCP, -1, sfp=False, stored=row)
@@ -70,7 +67,7 @@ def overriding_ge3(folder: Path) -> Documents:
     return overriding(folder, "GE3")
 
 
-def ge3_row(fake: FakeVco, state: Path) -> Any:
+def ge3_row(fake: FakeVco, state: Path) -> Row:
     return copy.deepcopy(row_named(spoke_2_rows(fake, state), "GE3"))
 
 

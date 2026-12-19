@@ -1,13 +1,11 @@
 import copy
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Final, TypedDict
+from typing import Final, TypedDict
 
 import pytest
 from execute_helpers import (
     converged,
-    device_settings_row,
-    ids_of,
     run,
     u1_applied,
     writes,
@@ -16,7 +14,7 @@ from fake_vco import FakeVco
 from fake_vco_seed import Row
 from fill_helpers import row_named
 from lab_stages import LAB, edge_at, edited
-from put_context import desired_at
+from put_context import taking_over, written_at
 from pydantic import TypeAdapter
 from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.edge_overrides_get import PORT_OVERRIDES
@@ -28,16 +26,14 @@ from pyvelo.config.bindings.helpers import (
 )
 from pyvelo.config.bindings.interface_rows import RowContext
 from pyvelo.config.bindings.interfaces_put import SWITCHED
-from pyvelo.config.bindings.module_writes import put_source
 from pyvelo.config.bindings.switched_rows import (
     read_switched_override,
     switched_override_row,
 )
 from pyvelo.config.bindings.vlans_get import vlan_id_of
 from pyvelo.config.load import Documents
-from pyvelo.config.model import ResourceKey
 from pyvelo.config.model.edge import Edge
-from pyvelo.config.model.edge_overrides import EdgeOverrides, PortOverride
+from pyvelo.config.model.edge_overrides import PortOverride
 from pyvelo.config.model.edge_vlans import LocalVlan
 from pyvelo.config.model.profile import Access, Disabled, Trunk
 from pyvelo.config.read import read_edge
@@ -50,7 +46,12 @@ from schedule_edits import (
     remove_guest_vlan,
 )
 from schedule_helpers import copy_hub_and_spokes, edit, load
-from vlan_override_helpers import SPOKE_2_FILE, spoke_2_lan, stated
+from vlan_override_helpers import (
+    SPOKE_2_FILE,
+    spoke_2_lan,
+    spoke_profile_family,
+    stated,
+)
 
 STAGE: Final = "17-spoke-edges"
 SPOKE: Final = "ut1-spoke-1"
@@ -115,20 +116,6 @@ def spoke() -> tuple[EdgeWire, Edge]:
     return wire, observed.value
 
 
-def taking_over(edge: Edge, **ports: PortOverride) -> Edge:
-    interfaces = {p: i for p, i in edge.interfaces.items() if p not in ports}
-    return edge.model_copy(
-        update={
-            "interfaces": interfaces,
-            "overrides": EdgeOverrides(interfaces=ports),
-        }
-    )
-
-
-def written(wire: EdgeWire, edge: Edge) -> EdgeWire:
-    return put_source(wire, "deviceSettings", edge, desired_at(STAGE))
-
-
 def lan(wire: EdgeWire) -> dict[str, Json]:
     return as_object(module_data(wire, "deviceSettings").get("lan"))
 
@@ -141,7 +128,7 @@ def ports_by_vlan(wire: EdgeWire) -> dict[int | None, Json]:
 
 def test_a_take_over_writes_the_profile_row_and_lists_each_vlans_ports() -> None:
     wire, edge = spoke()
-    after = written(wire, taking_over(edge, GE2=TRUNK))
+    after = written_at(STAGE, wire, taking_over(edge, GE2=TRUNK))
     assert lan(after)["interfaces"] == [
         row_named(profile_ports(wire), "GE2")
         | {"override": True, "vlanIds": [10, 20], "untaggedVlan": 10}
@@ -158,7 +145,7 @@ def test_a_trunk_names_a_local_vlan_and_lists_it_on_the_vlan() -> None:
     stated = taking_over(edge, GE2=trunk).model_copy(
         update={"local_vlans": {"cams": CAMS}}
     )
-    after = written(wire, stated)
+    after = written_at(STAGE, wire, stated)
     assert row_named(rows_at(lan(after), "interfaces"), "GE2")["vlanIds"] == [10, 40]
     assert ports_by_vlan(after)[40] == ["GE2"]
     assert read_edge(after, edge_at(STAGE, SPOKE)[1]).value == stated
@@ -166,9 +153,9 @@ def test_a_trunk_names_a_local_vlan_and_lists_it_on_the_vlan() -> None:
 
 def test_giving_the_last_port_back_writes_an_empty_port_list() -> None:
     wire, edge = spoke()
-    taken = written(wire, taking_over(edge, GE1=Disabled(mode="disabled")))
+    taken = written_at(STAGE, wire, taking_over(edge, GE1=Disabled(mode="disabled")))
     assert ports_by_vlan(taken)[10] == ["GE2"]
-    back = written(taken, edge)
+    back = written_at(STAGE, taken, edge)
     assert lan(back)["interfaces"] == []
     assert ports_by_vlan(back) == ports_by_vlan(wire)
     assert read_edge(back, edge_at(STAGE, SPOKE)[1]).value == edge
@@ -180,7 +167,7 @@ def profile_ports(wire: EdgeWire) -> list[dict[str, Json]]:
 
 
 def with_edge_rows(wire: EdgeWire, *rows: Mapping[str, Json]) -> EdgeWire:
-    def change(modules: Any) -> None:
+    def change(modules: Row) -> None:
         modules["deviceSettings"]["data"]["lan"]["interfaces"] = list(rows)
 
     return edited(wire, change)
@@ -199,7 +186,7 @@ def test_a_capability_change_or_wireless_row_holds_only_its_port() -> None:
     ge1 = row_named(routed, "GE3") | {"name": "GE1"}
     ge1 |= {"override": True}
 
-    def routed_ge1(modules: Any) -> None:
+    def routed_ge1(modules: Row) -> None:
         modules["deviceSettings"]["data"]["routedInterfaces"].append(ge1)
 
     changed = edited(with_edge_rows(wire, ge2, ge3, wireless), routed_ge1)
@@ -242,9 +229,7 @@ GE2_INHERITED: Final = "  GE2: {}\n"
 
 
 def profile_ge2(fake: FakeVco, state: Path) -> Row:
-    config = ids_of(state)[ResourceKey("Profile", "ut1-spoke")]
-    data = device_settings_row(fake, config)["data"]
-    return row_named(data["models"]["edge6X0"]["lan"]["interfaces"], "GE2")
+    return row_named(spoke_profile_family(fake, state)["lan"]["interfaces"], "GE2")
 
 
 def vco_ports(fake: FakeVco, state: Path) -> dict[int, list[str]]:
