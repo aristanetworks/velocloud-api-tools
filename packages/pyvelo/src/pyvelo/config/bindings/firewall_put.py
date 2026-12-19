@@ -62,11 +62,14 @@ def put_firewall(
 
 
 def put_creation_settings(wire: ProfileWire, ctx: Desired) -> ProfileWire:
-    """*wire* with a new profile's firewall module completed with the newest fill."""
+    """*wire* with a new profile's firewall settings completed with the newest fill.
+
+    The fill's rule keys are left to the write's own fill, after the put.
+    """
     del ctx
 
     def change(module: dict[str, Json]) -> None:
         data = as_object(module.get("data"))
-        module["data"] = completed("firewall", data, newest_fill())
+        module["data"] = completed("firewall", data, newest_fill(), rows=False)
 
     return with_module(wire, "firewall", change)

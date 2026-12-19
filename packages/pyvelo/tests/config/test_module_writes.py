@@ -28,7 +28,7 @@ from pyvelo.config.bindings.resources_ops import CREATION_WRITES
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.read import Observation, read_snapshot
 from pyvelo.config.snapshot import EDGE_MODULES_IF_PRESENT
-from pyvelo.wire.fills import missing
+from pyvelo.wire.fills import blocks_added
 
 FIELDS: Final = {
     kind: {
@@ -108,7 +108,10 @@ def test_put_creation_on_a_cloned_profile() -> None:
     ctx = desired_at(CREATE_CHECK[1], WRITE_CHECKS)
     written = put_creation(wire, "firewall", ctx)
     data: Any = written.modules["firewall"]["data"]
-    assert missing("firewall", data, fill()) == ()
+    assert all(
+        block[:2] == ("segments", "outbound")
+        for block in blocks_added("firewall", data, fill())
+    )
     assert data["stateful_firewall_enabled"] is False
     assert put_creation(written, "firewall", ctx).modules == written.modules
 

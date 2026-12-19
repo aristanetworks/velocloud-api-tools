@@ -22,7 +22,7 @@ from pyvelo.config.bindings.puts import (
 from pyvelo.config.model.common import GLOBAL_SEGMENT, Destination
 from pyvelo.config.model.profile import FirewallMatch, FirewallRule, GroupRef
 from pyvelo.config.snapshot import ProfileWire
-from pyvelo.wire.fills import missing
+from pyvelo.wire.fills import blocks_added
 from wire_approx import differences
 
 GROUP_REF: Final = "objectGroup:addressGroup"
@@ -179,7 +179,10 @@ def test_creation_settings_add_the_fill_and_keep_every_key_read() -> None:
     wire = spoke(stage)
     written = put_creation_settings(wire, desired_at(stage))
     read, found = settings(wire), settings(written)
-    assert missing("firewall", firewall(written)["data"], fill()) == ()
+    assert all(
+        block[:2] == ("segments", "outbound")
+        for block in blocks_added("firewall", firewall(written)["data"], fill())
+    )
     assert found["stateful_firewall_enabled"] is False
     assert {k: found[k] for k in read if k != "services"} == {
         k: v for k, v in read.items() if k != "services"

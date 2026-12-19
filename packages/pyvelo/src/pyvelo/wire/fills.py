@@ -5,7 +5,7 @@ Legend:
   one fill file per contract, named by it.
 - level: where in a module a fill's keys go: `top`, `lan`, a firewall service
   under `services`, each entry of `segments` or a segment's `vpn` or `dns`, each
-  outbound firewall rule of a segment (`rule`), each VLAN row (`vlan`) or routed
+  outbound firewall rule of a segment (`outbound`), each VLAN row (`vlan`) or routed
   port row (`routed`), or an object under such a row. A key goes only where
   its parent object exists and the key is absent.
 - side: whether a fill applies to a profile's module or an edge's. A level's
@@ -46,7 +46,7 @@ type Level = Literal[
     "segment",
     "segment.vpn",
     "segment.dns",
-    "rule",
+    "outbound",
     "vlan",
     "vlan.dhcp",
     "vlan.ospf",
@@ -116,7 +116,7 @@ class _Place(NamedTuple):
 _PROFILE_ONLY: Final[Mapping[Side, WirePath]] = {"profile": ()}
 _SEGMENTS: Final[Mapping[Side, WirePath]] = {"profile": ("segments",)}
 _SEGMENT_ID: Final = ("segment", "segmentId")
-_RULE_ROWS: Final[Mapping[Side, WirePath]] = {"profile": ("segments", "outbound")}
+_OUTBOUND_ROWS: Final[Mapping[Side, WirePath]] = {"profile": ("segments", "outbound")}
 _VLAN_ROWS: Final[Mapping[Side, WirePath]] = {"edge": ("lan", "networks")}
 _VLAN_ID: Final = ("vlanId",)
 _NAME: Final = ("name",)
@@ -134,7 +134,7 @@ _PLACES: Final[Mapping[Level, _Place]] = {
     "segment": _Place(_SEGMENTS, row_id=_SEGMENT_ID),
     "segment.vpn": _Place(_SEGMENTS, under=("vpn",), row_id=_SEGMENT_ID),
     "segment.dns": _Place(_SEGMENTS, under=("dns",), row_id=_SEGMENT_ID),
-    "rule": _Place(_RULE_ROWS, row_id=_NAME),
+    "outbound": _Place(_OUTBOUND_ROWS, row_id=_NAME),
     "vlan": _Place(
         _VLAN_ROWS, skips_overrides=True, takes_profile_row=True, row_id=_VLAN_ID
     ),
@@ -174,7 +174,7 @@ class Fill:
     release: str
     """The VCO release the blocks were captured on."""
     captured: date
-    """The day of the capture."""
+    """The day that identifies this fill in completion records."""
     modules: Mapping[FilledModule, Blocks]
     """Per profile module and level, each added key and its default value.
 
@@ -364,15 +364,21 @@ def newest_fill() -> Fill:
     return _load(max(_available()))
 
 
+def _listed(
+    path: WirePath, key: str, child: Json
+) -> Iterator[tuple[WirePath, dict[str, Json]]]:
+    for n, entry in enumerate(child if is_list(child) else []):
+        if is_dict(entry):
+            yield (*path, f"{key}[{n}]"), entry
+
+
 def _entries(
     path: WirePath, key: str, child: Json
 ) -> Iterator[tuple[WirePath, Mapping[str, Json]]]:
     if is_dict(child):
         yield (*path, key), child
-    elif is_list(child):
-        for n, entry in enumerate(child):
-            if is_dict(entry):
-                yield (*path, f"{key}[{n}]"), entry
+    else:
+        yield from _listed(path, key, child)
 
 
 def _rows_at(
@@ -390,10 +396,7 @@ def _rows_at(
             for found in _entries(path, key, child)
         ]
     for path, base in bases:
-        entries = base.get(listed)
-        for n, entry in enumerate(entries if is_list(entries) else []):
-            if is_dict(entry):
-                yield (*path, f"{listed}[{n}]"), entry
+        yield from _listed(path, listed, base.get(listed))
 
 
 class _Parent(NamedTuple):
@@ -568,10 +571,20 @@ def blocks_added(
 
 
 def completed(
-    module: FilledModule, data: Mapping[str, Json], fill: Fill
+    module: FilledModule, data: Mapping[str, Json], fill: Fill, *, rows: bool = True
 ) -> dict[str, Json]:
-    """A copy of *data* with the fill's missing blocks added, nothing else changed."""
-    return _complete(fill.modules.get(module, {}), data)
+    """A copy of *data* with the fill's missing blocks added, nothing else changed.
+
+    With *rows* False, the levels on row lists are left out.
+    """
+    levels = fill.modules.get(module, {})
+    if not rows:
+        levels = {
+            level: blocks
+            for level, blocks in levels.items()
+            if not _PLACES[level].rows["profile"]
+        }
+    return _complete(levels, data)
 
 
 def completed_after_put(
@@ -582,7 +595,8 @@ def completed_after_put(
 ) -> dict[str, Json]:
     """A copy of *data*, as a put left it, with the gaps the put made filled.
 
-    Rows are matched by ID (a port's name, a segment's ID), not position: a key
+    Rows are matched by ID (a port's name, a segment's ID, a rule's name), not
+    position; an outbound rule's segment entry is matched by position. A key
     *read* already lacked in the same row stays absent, as does one in a row
     with no ID.
     """

@@ -62,7 +62,7 @@
       "services.ssh": {"allowSelectedIpV6": []},
       "services.snmp": {"allowSelectedIpV6": []},
       "services.localUi": {"allowSelectedIpV6": []},
-      "rule": {"comments": null, "loggingEnabled": false, "securityServiceGroup": null}
+      "outbound": {"comments": null, "loggingEnabled": false, "securityServiceGroup": null}
     }
   },
   "routed_rows": {

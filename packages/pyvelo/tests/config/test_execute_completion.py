@@ -12,6 +12,7 @@ from execute_helpers import (
     converged,
     record_all,
     run,
+    sent_since,
     steps_of,
     store_text,
     u1_applied,
@@ -20,6 +21,7 @@ from execute_helpers import (
 from fake_vco import UPDATE, FakeVco, held
 from fake_vco_behaviours import Row
 from fill_helpers import fill, rows_by_name
+from json_strings import object_at
 from lab_stages import SPOKE_EDGES_STAGE
 from lab_vco import RELEASE
 from pyvelo.config import compliance as compliance_module
@@ -40,7 +42,13 @@ from pyvelo.config.schedule_io import render_schedule
 from pyvelo.config.state import Completion, ModuleKey
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.steps import Write, render_step
-from pyvelo.wire.fills import FILLED_MODULES, FilledModule, completed, missing
+from pyvelo.wire.fills import (
+    FILLED_MODULES,
+    FilledModule,
+    blocks_added,
+    completed,
+    missing,
+)
 from schedule_documents import DOCS, with_guest_lease, with_profile
 from schedule_helpers import HUB, SPOKE
 from segment_helpers import unreadable_default_rule
@@ -68,19 +76,26 @@ def module_row(fake: FakeVco, profile: str, which: str = "deviceSettings") -> Ro
     return held(fake, config_id, which)
 
 
-def edit_module(fake: FakeVco, profile: str, edit: Callable[[Row], None]) -> None:
-    fake.store.other_writer(module_row(fake, profile)["id"], edit)
+def edit_module(
+    fake: FakeVco,
+    profile: str,
+    edit: Callable[[Row], None],
+    module: FilledModule = "deviceSettings",
+) -> None:
+    fake.store.other_writer(module_row(fake, profile, module)["id"], edit)
 
 
 def complying_stage() -> FakeVco:
     fake = FakeVco(SPOKE_EDGES_STAGE)
     for profile in (HUB.name, SPOKE.name):
         for module in COMPLETED_IN_STAGE:
-            fake.store.other_writer(
-                module_row(fake, profile, module)["id"],
+            edit_module(
+                fake,
+                profile,
                 lambda row, module=module: row.update(
                     data=completed(module, row["data"], fill())
                 ),
+                module,
             )
     return fake
 
@@ -568,9 +583,11 @@ async def test_a_firewall_module_lacking_blocks_is_listed_then_completed(
     tmp_path: Path,
 ) -> None:
     fake = complying_stage()
-    fake.store.other_writer(
-        module_row(fake, SPOKE.name, "firewall")["id"],
+    edit_module(
+        fake,
+        SPOKE.name,
         lambda row: row["data"]["services"]["ssh"].pop("allowSelectedIpV6"),
+        "firewall",
     )
     await record_all(fake, U1, FolderStore(tmp_path, DOCS.target.name))
     report = await run(fake, U1, tmp_path)
@@ -590,3 +607,21 @@ async def test_a_firewall_module_lacking_blocks_is_listed_then_completed(
     ]
     assert lacking(fake, SPOKE.name, "firewall") == ()
     assert ModuleKey(SPOKE, "firewall") in completed_in(tmp_path)
+
+
+async def test_with_no_fill_a_creation_write_adds_the_settings_but_no_rule_keys(
+    tmp_path: Path,
+) -> None:
+    fake = FakeVco(release="7.0.2.1")
+    assert (await run(fake, DOCS, tmp_path)).ok
+    data = next(
+        sent
+        for method, params in sent_since(fake)
+        if method == UPDATE
+        and "services" in (sent := object_at(params, "_update", "data"))
+    )
+    assert [".".join(block) for block in blocks_added("firewall", data, fill())] == [
+        "segments.outbound.comments",
+        "segments.outbound.loggingEnabled",
+        "segments.outbound.securityServiceGroup",
+    ]

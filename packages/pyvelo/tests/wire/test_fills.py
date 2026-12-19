@@ -572,15 +572,14 @@ def test_the_lacking_blocks_count_the_rows_that_lack_them() -> None:
 
 
 def api_made_firewall(*rules: Json) -> dict[str, Json]:
-    service: dict[str, Json] = {"allowSelectedIp": [], "enabled": False}
     return {
         "firewall_enabled": True,
         "inboundLoggingEnabled": False,
         "services": {
             "loggingEnabled": False,
-            "ssh": service,
-            "snmp": service,
-            "localUi": service | {"portNumber": 80},
+            "ssh": {"allowSelectedIp": [], "enabled": False},
+            "snmp": {"allowSelectedIp": [], "enabled": False},
+            "localUi": {"allowSelectedIp": [], "enabled": False, "portNumber": 80},
         },
         "segments": [{"segment": {"segmentId": 0}, "outbound": list(rules)}],
         "inbound": [],
