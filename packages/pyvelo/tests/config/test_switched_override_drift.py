@@ -9,6 +9,7 @@ from fake_vco import FakeVco
 from fill_helpers import row_named
 from pyvelo.config.adopt import Adopted
 from pyvelo.config.bindings.switched_rows import switched_override_row
+from pyvelo.config.model import ResourceKey
 from pyvelo.config.model.profile import Trunk
 from pyvelo.config.selection import Named, SelectionRefused
 from schedule_documents import DOCS
@@ -33,9 +34,13 @@ GIVEN_BACK: Final = (
 )
 
 
+def edge_settings(fake: FakeVco, state: Path, edge: ResourceKey = SPOKE_2) -> Any:
+    stack = fake.store.stacks[ids_of(state)[edge]][0]
+    return device_settings_row(fake, stack)["data"]
+
+
 def spoke_2_lan(fake: FakeVco, state: Path) -> Any:
-    stack = fake.store.stacks[ids_of(state)[SPOKE_2]][0]
-    return device_settings_row(fake, stack)["data"]["lan"]
+    return edge_settings(fake, state)["lan"]
 
 
 def ui_take_over(
@@ -176,3 +181,72 @@ async def test_a_held_switched_take_over_is_rolled_back_not_adopted(
     assert (await rolled(fake, DOCS, state, Named(SPOKE_2, GE2))).ok
     assert ge2_rows(fake, state) == []
     assert await converged(fake, DOCS, state)
+
+
+GE3: Final = ("interfaces", "GE3")
+OVERRIDE_GE3: Final = ("overrides", "interfaces", "GE3")
+ROUTED_GE3: Final = (
+    "overrides:\n  interfaces:\n    GE3: {mode: routed, role: wan, addressing: dhcp}\n"
+)
+
+
+def named(rows: Any, port: str) -> list[Any]:
+    return [row for row in rows or [] if row["name"] == port]
+
+
+def ui_made_routed(fake: FakeVco, state: Path, port: str) -> None:
+    data = edge_settings(fake, state)
+    data["lan"]["interfaces"] = [
+        row for row in data["lan"].get("interfaces") or [] if row["name"] != port
+    ]
+    row = row_named(data["routedInterfaces"], "GE3") | {"name": port}
+    data["routedInterfaces"].append(copy.deepcopy(row) | {"override": True})
+
+
+def ui_made_switched(
+    fake: FakeVco, state: Path, port: str, edge: ResourceKey = SPOKE_2
+) -> None:
+    profile: Any = device_settings_row(fake, ids_of(state)[SPOKE])["data"]
+    made = row_named(profile["models"]["edge6X0"]["lan"]["interfaces"], "GE1")
+    data = edge_settings(fake, state, edge)
+    data["routedInterfaces"] = [
+        row for row in data["routedInterfaces"] if row["name"] != port
+    ]
+    lan = data.setdefault("lan", {})
+    row = copy.deepcopy(made) | {"name": port, "override": True}
+    lan["interfaces"] = [*(lan.get("interfaces") or []), row]
+
+
+async def test_rolling_back_a_switched_take_over_made_routed_drops_the_routed_row(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    folder = copy_hub_and_spokes(tmp_path)
+    overriding_ge2(folder)
+    docs = load(folder)
+    assert (await run(fake, docs, state)).ok
+    applied = ge2_rows(fake, state)
+    ui_made_routed(fake, state, "GE2")
+    assert (await rolled(fake, docs, state, Named(SPOKE_2, OVERRIDE_GE2))).ok
+    assert named(edge_settings(fake, state)["routedInterfaces"], "GE2") == []
+    assert ge2_rows(fake, state) == applied
+    assert await converged(fake, docs, state)
+
+
+async def test_rolling_back_a_routed_take_over_made_switched_drops_the_switched_row(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    folder = copy_hub_and_spokes(tmp_path)
+    edit(folder, SPOKE_2_FILE, "  GE3: {}\n", "")
+    with (folder / SPOKE_2_FILE).open("a") as file:
+        _ = file.write(ROUTED_GE3)
+    docs = load(folder)
+    assert (await run(fake, docs, state)).ok
+    applied = named(edge_settings(fake, state)["routedInterfaces"], "GE3")
+    ui_made_switched(fake, state, "GE3")
+    assert (await rolled(fake, docs, state, Named(SPOKE_2, OVERRIDE_GE3))).ok
+    data = edge_settings(fake, state)
+    assert named(data["lan"]["interfaces"], "GE3") == []
+    assert named(data["routedInterfaces"], "GE3") == applied
+    assert await converged(fake, docs, state)

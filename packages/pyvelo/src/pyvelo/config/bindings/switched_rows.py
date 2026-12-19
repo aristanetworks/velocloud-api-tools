@@ -91,6 +91,7 @@ def put_switched_override(
     row = switched_override_row(made, mode, _ids(port_vlan_names(wire)))
 
     def change(module: dict[str, Json]) -> None:
+        _ = given_back_routed(module, port)
         lan = lan_block(module)
         rows = [r for r in as_list(lan.get("interfaces")) if is_dict(r)]
         names = [r.get("name") for r in rows]
@@ -103,18 +104,27 @@ def put_switched_override(
     return with_module(wire, "deviceSettings", change)
 
 
+def _dropped(block: dict[str, Json], key: str, port: str) -> bool:
+    rows = as_list(block.get(key))
+    kept = [r for r in rows if not (is_dict(r) and r.get("name") == port)]
+    if len(kept) == len(rows):
+        return False
+    block[key] = kept
+    return True
+
+
 def given_back_switched(module: dict[str, Json], port: str) -> bool:
     """Drop *port*'s switched row from edge device settings *module*, if it has one.
 
     With no row left the list is written empty, which the VCO stores as sent.
     """
     lan = as_object(as_object(module.get("data")).get("lan"))
-    rows = as_list(lan.get("interfaces"))
-    kept = [r for r in rows if not (is_dict(r) and r.get("name") == port)]
-    if len(kept) == len(rows):
-        return False
-    lan["interfaces"] = kept
-    return True
+    return _dropped(lan, "interfaces", port)
+
+
+def given_back_routed(module: dict[str, Json], port: str) -> bool:
+    """Drop *port*'s routed row from edge device settings *module*, if it has one."""
+    return _dropped(as_object(module.get("data")), "routedInterfaces", port)
 
 
 def switched_override_row(

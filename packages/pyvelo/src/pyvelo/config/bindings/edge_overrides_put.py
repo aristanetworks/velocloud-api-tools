@@ -12,6 +12,7 @@ from pyvelo.config.bindings.override_rows import (
 from pyvelo.config.bindings.put_helpers import edge_family_of, segment_id, with_module
 from pyvelo.config.bindings.switched_rows import (
     capability_refusal,
+    given_back_switched,
     put_switched_override,
 )
 from pyvelo.config.model.edge_overrides import EdgeOverrides, PortOverride
@@ -48,6 +49,7 @@ def put_override_port(
     segment = -1 if want.segment is None else segment_id(wire, want.segment)
 
     def change(module: dict[str, Json]) -> None:
+        _ = given_back_switched(module, port)
         stored = routed_by_name(module).get(port)
         row = override_row(
             made, want, segment, sfp=is_sfp(family, port), stored=stored or {}
