@@ -20,14 +20,14 @@ from pyvelo.config.identity import ConfiguredWire
 from pyvelo.config.model.vlan import PerEdge, Shared, Vlan, prefix_length
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.core.json import Json, whole
-from pyvelo.wire.routed_rows import MULTICAST_OFF
+from pyvelo.wire.routed_rows import MULTICAST_OFF, RADIUS_OFF
 
 TYPICAL: Final[dict[str, Json]] = {
     "cost": 10,
     "disableV4": False,
     "disableV6": True,
     "vnfInsertion": None,
-    "radiusAuthentication": {"aclCheck": False, "enabled": False, "macBypass": []},
+    "radiusAuthentication": RADIUS_OFF,
     "multicast": MULTICAST_OFF,
 }
 IF_PRESENT: Final[dict[str, Json]] = {

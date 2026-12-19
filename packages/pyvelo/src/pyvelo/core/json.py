@@ -36,6 +36,13 @@ def is_dict(value: object) -> TypeIs[dict[str, Json]]:
     return isinstance(value, dict)
 
 
+def dig(value: Json, *path: str) -> Json:
+    """The value at *path* through nested objects; None where the path is absent."""
+    for key in path:
+        value = value.get(key) if is_dict(value) else None
+    return value
+
+
 def whole(value: object) -> int | None:
     """*value* if it is an int and not a bool, else None."""
     return value if isinstance(value, int) and not isinstance(value, bool) else None

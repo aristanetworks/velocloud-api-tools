@@ -1,5 +1,6 @@
 """Reads of one profile port row, switched or routed, and the tables they check."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final, Literal, TypedDict
 
@@ -47,6 +48,10 @@ TYPICAL_WAN: Final[dict[str, Json]] = {
 TYPICAL_LAN: Final[dict[str, Json]] = {
     "natDirect": False,
     "edgeToEdgeEncryption": False,
+}
+TYPICAL_BY_ROLE: Final[Mapping[PortRole, Mapping[str, Json]]] = {
+    "wan": TYPICAL_WAN,
+    "lan": TYPICAL_LAN,
 }
 ADDRESSING: Final[dict[Json, Literal["dhcp", "static"]]] = {
     "DHCP": "dhcp",
@@ -176,12 +181,11 @@ def read_routed(label: str, raw: dict[str, Json], at: RowContext) -> Read[Interf
     if isinstance(kind, Unrepresentable):
         return kind
     role, addressing = kind
-    typical = TYPICAL_WAN if role == "wan" else TYPICAL_LAN
     if problem := (
         expect(
             label,
             raw,
-            {**TYPICAL_ROUTED, **typical},
+            {**TYPICAL_ROUTED, **TYPICAL_BY_ROLE[role]},
             {**IF_PRESENT_ROUTED, **IF_PRESENT_BY_ROLE[role]},
         )
         or expect(f"{label} l2", row["l2"], TYPICAL_L2)

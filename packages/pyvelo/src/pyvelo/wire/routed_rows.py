@@ -16,6 +16,7 @@ MULTICAST_OFF: Final[Json] = {
     "pimKeepAliveTimerSeconds": None,
     "pimPruneIntervalSeconds": None,
 }
+RADIUS_OFF: Final[Json] = {"aclCheck": False, "enabled": False, "macBypass": []}
 IF_PRESENT_ROUTED: Final[Mapping[str, Json]] = {
     # The VCO UI shows a routed port's absent pingResponse as on, unlike a VLAN's.
     "pingResponse": True,
@@ -25,7 +26,7 @@ IF_PRESENT_ROUTED: Final[Mapping[str, Json]] = {
     "slaveInterfaces": [],
     "evdslModemAttached": False,
     "vnfInsertion": False,
-    "radiusAuthentication": {"aclCheck": False, "enabled": False, "macBypass": []},
+    "radiusAuthentication": RADIUS_OFF,
 }
 IF_PRESENT_WAN: Final[Mapping[str, Json]] = {
     "advertise": False,
