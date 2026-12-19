@@ -1,7 +1,7 @@
 """Writes of the ports an edge takes over from its profile, each row whole."""
 
 from pyvelo.config.bindings.desired import Desired, PutError
-from pyvelo.config.bindings.edge_interfaces_put import append_routed, routed_by_name
+from pyvelo.config.bindings.edge_interfaces_put import append_routed, routed_row
 from pyvelo.config.bindings.override_rows import (
     is_sfp,
     override_row,
@@ -41,7 +41,7 @@ def put_override_port(
 
     def change(module: dict[str, Json]) -> None:
         _ = given_back_switched(module, port)
-        stored = routed_by_name(module).get(port)
+        stored = routed_row(module, port)
         row = override_row(
             made, want, segment, sfp=is_sfp(family, port), stored=stored or {}
         )

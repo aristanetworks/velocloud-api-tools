@@ -5,8 +5,9 @@ from collections.abc import Mapping
 from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.desired import Desired, PutError
 from pyvelo.config.bindings.edge_interfaces_get import read_port
-from pyvelo.config.bindings.helpers import as_object, rows_at
+from pyvelo.config.bindings.helpers import as_object, named_row, rows_at
 from pyvelo.config.bindings.interfaces_get import edge_profile_ports
+from pyvelo.config.bindings.interfaces_put import ROUTED
 from pyvelo.config.bindings.override_rows import (
     address_row,
     inherited_row,
@@ -49,10 +50,9 @@ def append_routed(module: dict[str, Json], row: dict[str, Json]) -> None:
     rows.append(row)
 
 
-def routed_by_name(module: dict[str, Json]) -> dict[str, dict[str, Json]]:
-    """The edge's routed rows in deviceSettings module *module*, by port name."""
-    rows = rows_at(as_object(module.get("data")), "routedInterfaces")
-    return {name: row for row in rows if isinstance(name := row.get("name"), str)}
+def routed_row(module: dict[str, Json], port: str) -> dict[str, Json] | None:
+    """The edge's routed row of *port* in deviceSettings module *module*, if any."""
+    return named_row(rows_at(as_object(module.get("data")), *ROUTED), port)
 
 
 def _put_missing_row(
@@ -99,7 +99,7 @@ def put_edge_port(
         if profile is None:
             _ = given_back_routed(module, port)
             return
-        row = routed_by_name(module).get(port)
+        row = routed_row(module, port)
         if row is None:
             _put_missing_row(module, port, profile, want, switched=switched)
             return
