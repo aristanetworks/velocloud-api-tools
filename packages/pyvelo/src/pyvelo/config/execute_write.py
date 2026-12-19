@@ -85,7 +85,7 @@ class _Creation(NamedTuple):
 def _put(step: Write, fetched: Snapshot, context: Context) -> _Put | _Creation:
     key, source = step.resource, module_of(step.source)
     read = _wire(fetched, key)
-    ctx = Desired.of(fetched, context.version())
+    ctx = Desired.of(fetched, context.version(), comment_stamp=context.comment_stamp)
     if step.creation:
         if not isinstance(read, ProfileWire):
             raise PutError(f"{key.label} has no creation writes")

@@ -1,12 +1,11 @@
 import asyncio
-import base64
-import json
 from collections.abc import Callable
 from dataclasses import asdict, replace
 from typing import final
 
 import httpx2
 import pytest
+from api_tokens import TOKEN, TOKEN_UUID, jwt_with
 from pyvelo.client.exceptions import VcoError, VcoTokenOwnerError
 from pyvelo.client.schemas.api_token import (
     EnterpriseOwner,
@@ -23,17 +22,9 @@ from pyvelo.testing import (
 
 from ._type_support import JsonObject, JsonValue, parse_json_object
 
-TOKEN_UUID = "00000000-0000-0000-0000-00000000aaaa"
 OTHER_UUID = "00000000-0000-0000-0000-00000000bbbb"
 SCOPES = ["network", "enterpriseProxy", "enterprise"]
 
-
-def _jwt(claims: JsonObject) -> str:
-    payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).rstrip(b"=")
-    return f"e30.{payload.decode()}.signature"
-
-
-TOKEN = _jwt({"tokenUuid": TOKEN_UUID})
 
 ENTERPRISE_ROW: JsonObject = {
     "tokenUuid": TOKEN_UUID,
@@ -230,9 +221,9 @@ async def test_a_user_read_with_another_id_fails(
     [
         "test-token",
         "a.b.c",
-        _jwt({"other": "x"}),
-        _jwt({"tokenUuid": 5}),
-        _jwt({"tokenUuid": "not-a-uuid"}),
+        jwt_with({"other": "x"}),
+        jwt_with({"tokenUuid": 5}),
+        jwt_with({"tokenUuid": "not-a-uuid"}),
     ],
 )
 async def test_a_token_without_the_claim_fails_before_any_call(

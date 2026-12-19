@@ -128,7 +128,9 @@ def test_each_put_reads_back_and_keeps_the_other_fields(
     stored = row(port(UDP, 53), port(TCP, 443), icmp(ICMPV6, 1, None, None))
     before = read_group(stored)
     wanted = dict(read_group(row(*data)))[field]
-    written = PUTS[field](stored, wanted, Desired.of(NOTHING_READ, "v"))
+    written = PUTS[field](
+        stored, wanted, Desired.of(NOTHING_READ, "v", comment_stamp=None)
+    )
     assert read_group(written) == before.model_copy(update={field: wanted})
     if wanted != dict(before)[field]:
         rows = written["data"]

@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast, final
 
 import httpx2
+from api_tokens import TOKEN, refused, token_answer
 from fake_vco_behaviours import assign, install
 from fake_vco_hubs import install as install_hubs
 from fake_vco_renames import RENAME_HANDLERS
@@ -72,7 +73,7 @@ class FakeVco:
     def client(self) -> VcoClient:
         return VcoClient(
             "vco.example.invalid",
-            "test-token",
+            TOKEN,
             max_retries=0,
             transport=make_transport(self),
             read_only=False,
@@ -96,8 +97,9 @@ class FakeVco:
             raise AssertionError(f"more than {CALL_CAP} calls")
         number = self.count(method)
         if number in self._fail.get(method, ()):
-            error = {"code": -32603, "message": "simulated failure"}
-            return httpx2.Response(200, json=make_jsonrpc_response(error=error))
+            return refused("simulated failure")
+        if (answer := token_answer(method)) is not None:
+            return answer
         if method in self._unchanged:
             answered = self._serve_unchanged(request, method, params)
         else:

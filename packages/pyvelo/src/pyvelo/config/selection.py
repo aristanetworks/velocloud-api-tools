@@ -32,6 +32,7 @@ from pyvelo.config.model import KIND_WORDS, RESOURCES, ResourceKey, kind_named
 from pyvelo.config.model_path import PathRefused, model_steps
 from pyvelo.config.ownership import Kind
 from pyvelo.config.plan import Plan
+from pyvelo.config.rule_comments import drops_comments, only_adds_message
 
 type Verb = Literal["adopt", "rollback"]
 type Everything = Literal["--all"]
@@ -252,9 +253,29 @@ def _compared(
     paths = [p for p in outside if starts_with(p, one.path)]
     if not paths:
         return _unread(one, verb, comparison)
-    if verb == "adopt" and not stated:
-        return f"{one.key.label}: {_RETIRED}"
+    if problem := _unsettled(verb, comparison, paths, stated=stated):
+        return problem
     return frozenset(_with_orders(one.key.kind, paths))
+
+
+def _unsettled(
+    verb: Verb,
+    comparison: ResourceComparison,
+    paths: Sequence[FieldPath],
+    *,
+    stated: bool,
+) -> str | None:
+    """Why *verb* cannot settle *paths*: a retired file, or comments to drop."""
+    if verb == "adopt":
+        return None if stated else f"{comparison.key.label}: {_RETIRED}"
+    dropping = (
+        c.path
+        for c in comparison.changes
+        if c.path in paths and drops_comments(comparison.key, c)
+    )
+    if (path := next(dropping, None)) is not None:
+        return f"{only_adds_message(comparison.key, path)}; nothing to {verb}"
+    return None
 
 
 def _unread(one: Named, verb: Verb, comparison: ResourceComparison) -> str:

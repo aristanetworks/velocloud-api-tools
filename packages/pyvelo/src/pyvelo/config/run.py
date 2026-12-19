@@ -47,6 +47,7 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
         version=version,
         complete=complete,
         rolled_back=rolled_back,
+        stamps_comments=True,
     )
     if isinstance(planned, RunReport):
         return planned

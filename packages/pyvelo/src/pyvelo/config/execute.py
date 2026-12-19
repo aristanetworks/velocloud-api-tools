@@ -170,7 +170,9 @@ class _Run:
         op, context = step.operation, self.context
         desired = context.desired.get(step.resource)
         leaves = {} if desired is None else flatten(desired).leaves
-        ctx = Desired.of(context.snapshot, context.version())
+        ctx = Desired.of(
+            context.snapshot, context.version(), comment_stamp=context.comment_stamp
+        )
         also: tuple[GroupUpdate, ...] = ()
         sends = True
         if ops.is_group_update(op):

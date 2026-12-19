@@ -36,7 +36,6 @@ TYPICAL_RULE: Final[dict[str, Json]] = {
     "syslogForwardingEnabled": False,
 }
 TYPICAL_RULE_IF_PRESENT: Final[dict[str, Json]] = {
-    "comments": None,
     "loggingEnabled": False,
     "securityServiceGroup": None,
 }
@@ -53,6 +52,8 @@ _IPV4_MATCH: Final[dict[str, Json]] = {
     "ipVersion": "IPv4",
 }
 FIREWALL_IPV6: Final = Ipv6Keys(match=ANY_IPV6, action={})
+COMMENTS_KEY: Final = "comments"
+_FIREWALL_RULE_KEYS: Final = frozenset({*RULE_KEYS, COMMENTS_KEY})
 _FIREWALL_MATCH_KEYS: Final = frozenset({*TRAFFIC_KEYS, "appid"})
 ACTIONS: Final = ("allow", "deny")
 
@@ -96,6 +97,24 @@ def _match(label: str, match: dict[str, Json], names: Names) -> Read[FirewallMat
     return _family_problem(label, found, ipv4=ipv4) or found
 
 
+def comment_messages(stored: Json) -> tuple[str, ...] | None:
+    """Each stored comment's message, oldest first; None when one has no text."""
+    if not is_list(stored):
+        return None
+    messages = [as_object(entry).get("message") for entry in stored]
+    texts = [m for m in messages if isinstance(m, str) and m]
+    return tuple(texts) if len(texts) == len(messages) else None
+
+
+def _comments(label: str, stored: Json) -> Read[tuple[str, ...] | None]:
+    if stored is None or stored == []:
+        return None
+    messages = comment_messages(stored)
+    if messages is None:
+        return Unrepresentable(f"{label}: a stored comment has no text message")
+    return messages
+
+
 def read_rule(row: Json, names: Names) -> Read[FirewallRule]:
     """One outbound firewall rule, or why it is unrepresentable."""
     item = as_object(row)
@@ -105,7 +124,9 @@ def read_rule(row: Json, names: Names) -> Read[FirewallRule]:
     label = f"firewall rule {name!r}"
     verdict = as_object(item.get("action"))
     if problem := (
-        unknown_key(label, item, RULE_KEYS, TYPICAL_RULE, TYPICAL_RULE_IF_PRESENT)
+        unknown_key(
+            label, item, _FIREWALL_RULE_KEYS, TYPICAL_RULE, TYPICAL_RULE_IF_PRESENT
+        )
         or unknown_key(f"{label} action", verdict, ("allow_or_deny",))
         or expect(label, item, TYPICAL_RULE, TYPICAL_RULE_IF_PRESENT)
     ):
@@ -116,10 +137,16 @@ def read_rule(row: Json, names: Names) -> Read[FirewallRule]:
     match = _match(label, as_object(item.get("match")), names)
     if isinstance(match, Unrepresentable):
         return match
+    comments = _comments(label, item.get(COMMENTS_KEY))
+    if isinstance(comments, Unrepresentable):
+        return comments
     return built(
         label,
         lambda: FirewallRule(
-            name=name, match=match, action="allow" if action == "allow" else "deny"
+            name=name,
+            match=match,
+            action="allow" if action == "allow" else "deny",
+            comments=comments,
         ),
     )
 

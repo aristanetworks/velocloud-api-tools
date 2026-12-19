@@ -5,10 +5,13 @@ import tempfile
 import time
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, NamedTuple
 
+from pyvelo.client.exceptions import VcoError
 from pyvelo.client.protocol import VcoClientProtocol
+from pyvelo.config.bindings.desired import CommentStamp
 from pyvelo.config.completion import CompletionError
 from pyvelo.config.execute_context import Context, PendingRename
 from pyvelo.config.flatten import FieldPath, Flat
@@ -22,9 +25,21 @@ from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.config.observe import ObserveError, read_catalogue, read_release
 from pyvelo.config.pending import Claims, claims
 from pyvelo.config.plan import Plan
-from pyvelo.config.read import Seen, building_of, observed_flat, read_snapshot
+from pyvelo.config.read import (
+    Seen,
+    building_of,
+    observed_flat,
+    observed_flats,
+    read_snapshot,
+)
 from pyvelo.config.referrers import foreign_references
 from pyvelo.config.renames import Renames
+from pyvelo.config.rule_comments import (
+    CommentsRefused,
+    adds_comments,
+    check_comments,
+    with_previous_comments,
+)
 from pyvelo.config.run_context import Prepared, context_of, narrowed, reader
 from pyvelo.config.run_renames import RenameError, rekeyed_run, resolved
 from pyvelo.config.run_report import RunReport
@@ -127,6 +142,21 @@ def _rolled_back(
     return taken
 
 
+async def _comment_stamp(
+    client: VcoClientProtocol, planned: Plan, scheduled: Collection[ResourceKey]
+) -> CommentStamp | None:
+    """The stamp of the comments the run adds, or None when it adds none."""
+    if not adds_comments(planned.resources, scheduled):
+        return None
+    try:
+        owner = await client.token_owner()
+    except VcoError as error:
+        raise CommentsRefused(
+            f"the author of the comments the run adds is not found: {error}"
+        ) from error
+    return CommentStamp.at(datetime.now(UTC), owner.username)
+
+
 async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     documents: Documents,
     client: VcoClientProtocol,
@@ -135,12 +165,14 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     version: Callable[[], str],
     complete: bool = False,
     rolled_back: Chosen = NOTHING_CHOSEN,
+    stamps_comments: bool = False,
 ) -> Planned | RunReport:
     """Plan a run of *documents*, or the report that refuses it.
 
     *rolled_back* takes the VCO's value as last applied at its fields, and each of
     its guarded resources' readings as their building files, before planning; the
-    store keeps those building files only when the run is not refused.
+    store keeps those building files only when the run is not refused. With
+    *stamps_comments*, a run that adds a comment looks up its author first.
     """
     try:
         state = store.load()
@@ -181,11 +213,16 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
         store.write_building(key, reading)
     guarded = found.guarded
     desired, seen = narrowed(documents, seen, guarded, state.ids)
-    previous = _rolled_back(state.previous, seen, rolled_back.fields)
+    previous = with_previous_comments(
+        _rolled_back(state.previous, seen, rolled_back.fields),
+        desired,
+        observed_flats(seen),
+    )
     planned = plan_from(desired, previous, seen, state.engine_created, found.compared)
     stated = {key for key, _ in documents.resources()}
     managed = stated | {*state.ids, *renames.moved}
     try:
+        check_comments(planned.resources)
         scheduled = _unblocked(
             schedule(planned, desired, seen, foreign_references(snapshot, managed)),
             found.keys(Life.GUARDED, Life.WAITING),
@@ -203,7 +240,11 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
             observations=seen,
             complete=complete,
         )
-    except (ScheduleRefused, CompletionError) as error:
+        if stamps_comments:
+            prepared.context.comment_stamp = await _comment_stamp(
+                client, planned, prepared.context.scheduled
+            )
+    except (ScheduleRefused, CompletionError, CommentsRefused) as error:
         return RunReport(
             planned, None, str(error), made, None, guarded, files=documents.files
         )

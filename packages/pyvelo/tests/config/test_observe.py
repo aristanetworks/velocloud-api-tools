@@ -167,7 +167,9 @@ async def test_observe_refuses_two_objects_of_one_name() -> None:
 async def test_observe_reads_the_cloud_security_services() -> None:
     fake = FakeVco(None)
     found = await observe(fake.client(), enterprise=ENTERPRISE, names={}, ids={})
-    assert Desired.of(found, "v").cloud_security_service("zscaler-arista-demo")
+    assert Desired.of(found, "v", comment_stamp=None).cloud_security_service(
+        "zscaler-arista-demo"
+    )
 
 
 async def test_observe_reads_the_catalogue_once_when_given() -> None:

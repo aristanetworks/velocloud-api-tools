@@ -26,6 +26,7 @@ from pyvelo.config.model.common import NAME, RENAMED_FROM
 from pyvelo.config.plan import Plan
 from pyvelo.config.plan_run import selected, unix_ms
 from pyvelo.config.renames import Moved, renamed_value
+from pyvelo.config.rule_comments import unmanaged_dropped
 from pyvelo.config.run_report import RunReport
 from pyvelo.config.selection import Chosen, Selection
 from pyvelo.config.yaml_write import (
@@ -142,11 +143,15 @@ def _field_edits(
     file: Path,
 ) -> dict[FieldPath, Value]:
     """The edits that give *file* the VCO's values at *paths*."""
-    observed = {
-        c.path: c.observed
-        for c in comparison.changes
-        if c.outcome in OUTSIDE and c.path in paths
-    }
+    observed = unmanaged_dropped(
+        comparison.key,
+        stated,
+        {
+            c.path: c.observed
+            for c in comparison.changes
+            if c.outcome in OUTSIDE and c.path in paths
+        },
+    )
     edits = adopted_edits(model, stated, observed)
     if wrong := unlike(model, stated, edits, observed):
         raise WriteRefused(file, wrong, _UNLIKE)
