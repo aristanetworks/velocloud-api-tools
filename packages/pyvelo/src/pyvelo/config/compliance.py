@@ -14,19 +14,22 @@ from pyvelo.config.load import Documents
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.plan import resource_order
 from pyvelo.config.read import Holds
-from pyvelo.config.snapshot import Snapshot
+from pyvelo.config.snapshot import EdgeWire, Snapshot
 from pyvelo.config.state import EMPTY, Completion, ModuleKey, State
 from pyvelo.config.steps import Step, Write, holding
-from pyvelo.core.json import Json
+from pyvelo.core.json import Json, same_json
 from pyvelo.wire.fills import (
     FILLED_MODULES,
+    EdgeModule,
     Fill,
     FilledModule,
     LackedBlock,
     blocks_added,
     blocks_added_after_put,
     contract_of,
+    edge_blocks_added,
     fill_for,
+    is_edge_module,
     is_filled_module,
     lacking_blocks,
     newest_fill,
@@ -165,6 +168,24 @@ type PutData = Callable[[Write], Mapping[str, Json] | None]
 """The data a write's put leaves in its module, before any fill; None if unknown."""
 
 
+def edge_profile_data(wire: EdgeWire, module: EdgeModule) -> dict[str, Json]:
+    """The data of *module* in *wire*'s profile; empty when it has no profile."""
+    return {} if wire.profile is None else module_data(wire.profile, module)
+
+
+def _edge_completing(step: Write, fill: Fill, read: Snapshot, put: PutData) -> Write:
+    wire = read.edges.get(step.resource.name)
+    module = step.source
+    if wire is None or not is_edge_module(module) or (data := put(step)) is None:
+        return step
+    held = module_data(wire, module)
+    if same_json(data, held):
+        return replace(step, completes=())
+    profile = edge_profile_data(wire, module)
+    found = edge_blocks_added(module, data, held, profile, fill)
+    return replace(step, completes=found)
+
+
 def _completing(
     step: Step,
     decided: Mapping[ModuleKey, Decision],
@@ -172,6 +193,8 @@ def _completing(
     read: Snapshot,
     put: PutData,
 ) -> Step:
+    if isinstance(step, Write) and step.resource.kind == "Edge" and fill is not None:
+        return _edge_completing(step, fill, read, put)
     if (
         not isinstance(step, Write)
         or fill is None
@@ -206,7 +229,8 @@ def completing_steps(
     """*steps* with *decided*'s no-op writes, each write naming the blocks it adds.
 
     The blocks are those the module lacks after the write's put, as *put* gives it;
-    the module as read when *put* cannot build it.
+    the module as read when *put* cannot build it. An edge write its put changes
+    names the blocks it adds to rows the put leaves as read.
     """
     return tuple(
         _completing(step, decided, fill, read, put)

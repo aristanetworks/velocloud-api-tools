@@ -12,6 +12,7 @@ from pyvelo.config.bindings.module_writes import (
     put_source,
 )
 from pyvelo.config.bindings.put_helpers import with_module
+from pyvelo.config.compliance import edge_profile_data
 from pyvelo.config.execute_context import Context, new_resources
 from pyvelo.config.flatten import flatten, under
 from pyvelo.config.identity import wire_of
@@ -22,7 +23,13 @@ from pyvelo.config.snapshot import EdgeWire, Module, ProfileWire, Snapshot
 from pyvelo.config.state import ModuleKey, Sending
 from pyvelo.config.steps import Write
 from pyvelo.core.json import Json, same_json
-from pyvelo.wire.fills import completed, completed_after_put, is_filled_module
+from pyvelo.wire.fills import (
+    completed,
+    completed_after_put,
+    completed_edge,
+    is_edge_module,
+    is_filled_module,
+)
 
 
 @dataclass(frozen=True)
@@ -84,14 +91,19 @@ def _put(step: Write, fetched: Snapshot, context: Context) -> _Put:
 
 def _completed(put: _Put, key: ResourceKey, source: Module, context: Context) -> _Put:
     fill = context.fill
-    if (
-        fill is None
-        or not is_filled_module(source)
-        or ModuleKey(key, source) not in context.decisions
-    ):
+    if fill is None:
         return put
     data = module_data(put.after, source)
-    if context.filling(key, source) is None:
+    if isinstance(put.after, EdgeWire):
+        if not is_edge_module(source):
+            return put
+        profile = edge_profile_data(put.after, source)
+        data = completed_edge(source, data, profile, fill)
+    elif (
+        not is_filled_module(source) or ModuleKey(key, source) not in context.decisions
+    ):
+        return put
+    elif context.filling(key, source) is None:
         data = completed_after_put(source, data, module_data(put.read, source), fill)
     else:
         data = completed(source, data, fill)
@@ -114,7 +126,8 @@ def build_write(step: Write, fetched: Snapshot, context: Context) -> ModuleWrite
     """*step*'s update over the *fetched* wire, with the fill it carries."""
     source = module_of(step.source)
     # The fill goes after the put: bindings rebuild rows from templates lacking it.
-    put = _completed(_put(step, fetched, context), step.resource, source, context)
+    unfilled = _put(step, fetched, context)
+    put = _completed(unfilled, step.resource, source, context)
     if put.value is None:
         if not isinstance(put.after, ProfileWire):
             raise PutError(f"{step.resource.label} has no creation writes")
@@ -126,6 +139,9 @@ def build_write(step: Write, fetched: Snapshot, context: Context) -> ModuleWrite
         leaves = flatten(put.value).leaves
     module_id, before_data, before_refs = module_payload(put.read, source)
     _, data, refs = module_payload(put.after, source)
-    same = same_json(data, before_data) and same_json(refs, before_refs)
+    # An edge's fill rides on a write its put changes; it never makes one alone.
+    changing = unfilled if isinstance(put.after, EdgeWire) else put
+    _, changed_data, changed_refs = module_payload(changing.after, source)
+    same = same_json(changed_data, before_data) and same_json(changed_refs, before_refs)
     sending = Sending(frozenset(fields), under(leaves, fields))
     return ModuleWrite(module_id, data, refs, not same, put.value, sending)

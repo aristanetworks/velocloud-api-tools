@@ -3,6 +3,7 @@ from ipaddress import IPv4Address, IPv4Interface
 from typing import Any, Final
 
 import pytest
+from fill_helpers import edge_filled
 from lab_pair_rows import provisioned
 from lab_pairs import derived_before
 from lab_stages import SPOKE_EDGES_STAGE, edge_at, edited, profile_at, readable
@@ -69,14 +70,15 @@ def test_edge_puts_are_registered() -> None:
 
 def test_new_edge_rows_copy_the_profile_row_and_derive_ports() -> None:
     before = derived_before(provisioned(SPOKE_EDGES_STAGE, SPOKE_1))
-    written = put_vlans_at(before, {"corp": CORP, "guest": GUEST}, SPOKE_EDGES_STAGE)
+    put = put_vlans_at(before, {"corp": CORP, "guest": GUEST}, SPOKE_EDGES_STAGE)
+    written, stored = edge_filled(put), edge_filled(spoke_1())
     assert [r["interfaces"] for r in networks(written)] == [
         ["GE1", "GE2"],
         ["GE2"],
         ["GE2"],
     ]
     for name in ("corp", "guest", "voice"):
-        assert differences(row(spoke_1(), name), row(written, name)) == []
+        assert differences(row(stored, name), row(written, name)) == []
 
 
 def test_removing_an_address_keeps_the_stored_prefix() -> None:

@@ -1,11 +1,28 @@
+from pyvelo.config.bindings.helpers import module_data
+from pyvelo.config.bindings.put_helpers import with_module
+from pyvelo.config.compliance import edge_profile_data
+from pyvelo.config.identity import Wire
+from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import Json
-from pyvelo.wire.fills import Fill, fill_for
+from pyvelo.wire.fills import Fill, completed_edge, fill_for
 
 
 def fill() -> Fill:
     found = fill_for("7.0.1.2")
     assert found is not None
     return found
+
+
+def edge_filled[W: Wire](wire: W) -> W:
+    if not isinstance(wire, EdgeWire) or "deviceSettings" not in wire.modules:
+        return wire
+    data = completed_edge(
+        "deviceSettings",
+        module_data(wire, "deviceSettings"),
+        edge_profile_data(wire, "deviceSettings"),
+        fill(),
+    )
+    return with_module(wire, "deviceSettings", lambda found: found.update(data=data))
 
 
 def vlan_row(vlan_id: int, **held: Json) -> dict[str, Json]:

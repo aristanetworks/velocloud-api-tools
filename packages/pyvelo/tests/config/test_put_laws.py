@@ -3,6 +3,7 @@ import pickle
 from typing import TYPE_CHECKING, Any, Final
 
 import pytest
+from fill_helpers import edge_filled
 from hypothesis import given
 from hypothesis import strategies as st
 from lab_pair_rows import Pair
@@ -240,7 +241,8 @@ def written_as_stored(pair: Pair, put: AnyPut, *, lenient: bool) -> list[str]:
     written = before_of(pair)
     for earlier in earlier_puts(pair, put):
         written = earlier.put(written, stored_value(earlier, after, pair.after), ctx)
-    written = put.put(written, stored_value(put, after, pair.after), ctx)
+    written = edge_filled(put.put(written, stored_value(put, after, pair.after), ctx))
+    after = edge_filled(after)
     module = "object" if put.binding.source == "object" else put.binding.source
     if not pair.clean:
         rows = PUT_FRAMES[kind, put.binding.field].rows

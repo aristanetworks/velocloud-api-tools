@@ -23,7 +23,7 @@ from functools import cache
 from importlib.resources import files
 from typing import Final, Literal, NamedTuple, TypeIs, get_args
 
-from pyvelo.core.json import Json, copy_json, is_dict, is_list, whole
+from pyvelo.core.json import Json, copy_json, is_dict, is_list, same_json, whole
 from pyvelo.wire import resource_json
 from pyvelo.wire.routed_rows import (
     IF_PRESENT_BY_ROLE,
@@ -107,6 +107,7 @@ _PROFILE_ONLY: Final[Mapping[Side, WirePath]] = {"profile": ()}
 _SEGMENTS: Final[Mapping[Side, WirePath]] = {"profile": ("segments",)}
 _SEGMENT_ID: Final = ("segment", "segmentId")
 _VLAN_ROWS: Final[Mapping[Side, WirePath]] = {"edge": ("lan", "networks")}
+_VLAN_ID: Final = ("vlanId",)
 _PORT: Final = ("name",)
 _ROUTED_ROWS: Final[Mapping[Side, WirePath]] = {
     "edge": ("routedInterfaces",),
@@ -118,9 +119,15 @@ _PLACES: Final[Mapping[Level, _Place]] = {
     "segment": _Place(_SEGMENTS, row_id=_SEGMENT_ID),
     "segment.vpn": _Place(_SEGMENTS, under=("vpn",), row_id=_SEGMENT_ID),
     "segment.dns": _Place(_SEGMENTS, under=("dns",), row_id=_SEGMENT_ID),
-    "vlan": _Place(_VLAN_ROWS, skips_overrides=True, matched_by="vlanId"),
-    "vlan.dhcp": _Place(_VLAN_ROWS, under=("dhcp",), skips_overrides=True),
-    "vlan.ospf": _Place(_VLAN_ROWS, under=("ospf",), skips_overrides=True),
+    "vlan": _Place(
+        _VLAN_ROWS, skips_overrides=True, matched_by="vlanId", row_id=_VLAN_ID
+    ),
+    "vlan.dhcp": _Place(
+        _VLAN_ROWS, under=("dhcp",), skips_overrides=True, row_id=_VLAN_ID
+    ),
+    "vlan.ospf": _Place(
+        _VLAN_ROWS, under=("ospf",), skips_overrides=True, row_id=_VLAN_ID
+    ),
     "routed": _Place(_ROUTED_ROWS, by_role=True, row_id=_PORT),
     "routed.l2": _Place(_ROUTED_ROWS, under=("l2",), row_id=_PORT),
     "routed.ospf": _Place(_ROUTED_ROWS, under=("ospf",), row_id=_PORT),
@@ -169,6 +176,8 @@ class _Gap(NamedTuple):
     value: Json
     named: WirePath | None
     """The path with its row named by the row's ID, not its index; None for none."""
+    row: WirePath | None
+    """The path of the row named by its ID, () for the module; None for none."""
 
 
 def _is_level(name: str) -> TypeIs[Level]:
@@ -180,7 +189,8 @@ def is_filled_module(name: str) -> TypeIs[FilledModule]:
     return name in FILLED_MODULES
 
 
-def _is_edge_module(name: str) -> TypeIs[EdgeModule]:
+def is_edge_module(name: str) -> TypeIs[EdgeModule]:
+    """*name* is an edge module a fill covers."""
     return name in _EDGE_MODULES
 
 
@@ -302,7 +312,7 @@ def parse_fill(source: str, raw: Json) -> Fill:
         modules[name] = _levels(source, name, "profile", levels)
     edges: dict[EdgeModule, EdgeFill] = {}
     for name, held in _object(source, _EDGE_KEY, raw.get(_EDGE_KEY, {})).items():
-        if not _is_edge_module(name):
+        if not is_edge_module(name):
             raise ValueError(
                 f"fill {source}: {_EDGE_KEY} {name} is not a filled module"
             )
@@ -361,7 +371,7 @@ def _rows_at(
 
 class _Parent(NamedTuple):
     path: WirePath
-    named: WirePath | None
+    row: WirePath | None
     parent: dict[str, Json]
 
 
@@ -389,9 +399,8 @@ def _parents(data: dict[str, Json], rows: WirePath, place: _Place) -> Iterator[_
             continue
         parent = _dig(base, place.under)
         if is_dict(parent):
-            named = _named(path, rows, base, place)
-            under = None if named is None else (*named, *place.under)
-            yield _Parent((*path, *place.under), under, parent)
+            row = _named(path, rows, base, place)
+            yield _Parent((*path, *place.under), row, parent)
 
 
 def _absent(parent: Mapping[str, Json], key: str) -> bool:
@@ -426,7 +435,7 @@ def _gaps(
     rows = place.rows[side]
     profile_rows = _profile_rows(rows, place, source)
     taken = source.from_profile_row & blocks.keys() if source is not None else ()
-    for path, named, parent in _parents(data, rows, place):
+    for path, row_named, parent in _parents(data, rows, place):
         found = dict(blocks)
         if place.by_role:
             found.update(_ROUTED_COMMON)
@@ -440,8 +449,8 @@ def _gaps(
             )
         for key, value in found.items():
             if _absent(parent, key):
-                named_path = None if named is None else (*named, key)
-                yield _Gap(level, (*path, key), parent, key, value, named_path)
+                named = None if row_named is None else (*row_named, *place.under, key)
+                yield _Gap(level, (*path, key), parent, key, value, named, row_named)
 
 
 def _ordered(levels: Blocks) -> Iterator[tuple[Level, Mapping[str, Json]]]:
@@ -462,12 +471,25 @@ def _complete(
     kept: frozenset[WirePath] | None = None,
 ) -> dict[str, Json]:
     copy = copy_json(dict(data))
+    for _ in _applied(levels, copy, side, source, kept=kept):
+        pass
+    return copy
+
+
+def _applied(
+    levels: Blocks,
+    data: dict[str, Json],
+    side: Side,
+    source: _Source | None,
+    *,
+    kept: frozenset[WirePath] | None = None,
+) -> Iterator[_Gap]:
     # A level fills objects an earlier level may have just added (a VLAN row's ospf).
     for level, blocks in _ordered(levels):
-        for gap in list(_gaps(level, blocks, copy, side, source)):
+        for gap in list(_gaps(level, blocks, data, side, source)):
             if kept is None or (gap.named is not None and gap.named not in kept):
                 gap.parent[gap.key] = copy_json(gap.value)
-    return copy
+                yield gap
 
 
 def missing(
@@ -479,9 +501,9 @@ def missing(
     )
 
 
-def _block(gap: _Gap) -> Block:
+def _block(gap: _Gap, side: Side = "profile") -> Block:
     place = _PLACES[gap.level]
-    rows = place.rows["profile"]
+    rows = place.rows[side]
     return (*(part for part in rows if part != "*"), *place.under, gap.key)
 
 
@@ -579,3 +601,44 @@ def completed_edge(
     if edge is None:
         return copy_json(dict(data))
     return _complete(edge.levels, data, "edge", _Source(profile, edge.from_profile_row))
+
+
+def _rows_named(
+    levels: Blocks, data: Mapping[str, Json], side: Side
+) -> dict[WirePath, dict[str, Json]]:
+    found: dict[WirePath, dict[str, Json]] = {}
+    for level in levels:
+        place = _PLACES[level]
+        rows = place.rows[side]
+        for path, row in _rows_at(data, rows) if rows else ():
+            if (named := _named(path, rows, row, place)) is not None:
+                found[named] = row
+    return found
+
+
+def edge_blocks_added(
+    module: EdgeModule,
+    data: Mapping[str, Json],
+    read: Mapping[str, Json],
+    profile: Mapping[str, Json],
+    fill: Fill,
+) -> tuple[Block, ...]:
+    """The blocks `completed_edge` adds to rows *data* holds as *read* does, named once.
+
+    Rows are matched by ID (a VLAN's ID, a port's name); rows the put changed or
+    made are left out.
+    """
+    edge = fill.edge_modules.get(module)
+    if edge is None:
+        return ()
+    before = _rows_named(edge.levels, read, "edge")
+    unchanged = {
+        row
+        for row, found in _rows_named(edge.levels, data, "edge").items()
+        if row in before and same_json(found, before[row])
+    }
+    source = _Source(profile, edge.from_profile_row)
+    gaps = _applied(edge.levels, copy_json(dict(data)), "edge", source)
+    return tuple(
+        dict.fromkeys(_block(gap, "edge") for gap in gaps if gap.row in unchanged)
+    )
