@@ -64,6 +64,7 @@ from pyvelo.wire.dhcp_options import (
     dhcp_catalog,
 )
 from pyvelo.wire.families import SUPPORTED_FAMILIES
+from pyvelo.wire.routed_rows import WanOverlay
 
 VLAN_NAMES = ("a.b", "x y", "lan")
 RULE_NAMES = ("r1", "r.2", "r 3", "r/4")
@@ -140,6 +141,7 @@ VLAN_IDS: Final = st.integers(1, 4094)
 LEASE_SECONDS: Final = st.sampled_from(LEASES)
 PROFILE_NAMES: Final = st.sampled_from(("p1", "p.2"))
 PORT_ADDRESSING: Final = st.sampled_from(("dhcp", "static"))
+OVERLAYS: Final[tuple[WanOverlay, ...]] = get_args(WanOverlay.__value__)
 DISABLED_PORT: Final = st.just(Disabled(mode="disabled"))
 FILTER_RULES: Final = st.lists(
     st.builds(
@@ -514,6 +516,7 @@ def _port_settings(
     vlans: tuple[str, ...],
     segments: tuple[str, ...],
     kind: str | None,
+    overlays: tuple[WanOverlay, ...],
 ) -> st.SearchStrategy[Any]:
     choices: list[st.SearchStrategy[Any]] = [DISABLED_PORT]
     if "ROUTED" in options and kind in {None, "routed_lan"}:
@@ -533,6 +536,7 @@ def _port_settings(
                 mode=st.just("routed"),
                 role=st.just("wan"),
                 addressing=PORT_ADDRESSING,
+                overlay=st.sampled_from(overlays),
             )
         )
     if "SWITCHED" in options and vlans and kind in {None, "switched"}:
@@ -561,13 +565,14 @@ def _kind(port: Any) -> str:
 
 
 @st.composite
-def models(
+def models(  # noqa: PLR0913 (keyword-only knobs of one strategy)
     draw: st.DrawFn,
     vlan_names: Sequence[str],
     *,
     families: Sequence[str] | None = None,
     segments: Sequence[str] = (GLOBAL_SEGMENT,),
     current: Mapping[str, ModelSettings] | None = None,
+    overlays: tuple[WanOverlay, ...] = ("auto_detected",),
 ) -> dict[str, ModelSettings]:
     if current is not None:
         chosen = sorted(current)
@@ -588,7 +593,11 @@ def models(
             interfaces={
                 port: draw(
                     _port_settings(
-                        p.mode_options, names, segment_names, kind(family, port)
+                        p.mode_options,
+                        names,
+                        segment_names,
+                        kind(family, port),
+                        overlays,
                     )
                 )
                 for port, p in lan_ports(family).items()
@@ -661,6 +670,7 @@ def routed_override(draw: st.DrawFn, segments: Sequence[str]) -> RoutedOverride:
     return RoutedOverride(
         mode="routed",
         role=role,
+        overlay=draw(st.sampled_from(OVERLAYS)) if role == "wan" else "auto_detected",
         addressing=addressing,
         segment=draw(st.sampled_from(segments)) if role == "lan" else None,
         address=own.address,

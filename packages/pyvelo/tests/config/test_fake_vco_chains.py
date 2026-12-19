@@ -24,15 +24,19 @@ from schedule_helpers import HUB_AND_SPOKES, SPOKE_1, load, write
 
 DISABLE_BACKHAUL: Final = "edge/disableEdgeForBackHaul"
 OVERRIDES: Final = "overrides-routed"
+USER_OVERLAY: Final = "overrides-user-overlay"
 CHAINS: Final = (
     "s3e-chain",
     "s3e-two-hubs",
     "change-chain",
-    pytest.param(
-        OVERRIDES,
-        marks=pytest.mark.skipif(
-            not (LAB / "runs" / OVERRIDES).is_dir(), reason="not recorded yet"
-        ),
+    *(
+        pytest.param(
+            name,
+            marks=pytest.mark.skipif(
+                not (LAB / "runs" / name).is_dir(), reason="not recorded yet"
+            ),
+        )
+        for name in (OVERRIDES, USER_OVERLAY)
     ),
 )
 type UiEdit = Callable[[FakeVco, Path], None]

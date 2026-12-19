@@ -26,6 +26,7 @@ from pyvelo.config.model.profile import (
 from pyvelo.config.model.vlan import DhcpServer, PerEdge, Shared, Vlan
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.core.json import Json
+from pyvelo.wire.routed_rows import WanOverlay
 from wire_approx import differences
 
 POOL_KEYS: Final = ("netmask", "baseDhcpAddr", "numDhcpAddr")
@@ -58,8 +59,10 @@ def ports(wire: ProfileWire, path: str, family: str = "edge6X0") -> dict[str, An
     return rows_by_name(rows)
 
 
-def with_port(stage: str, port: str, mode: Interface) -> dict[str, ModelSettings]:
-    found = models_at(stage)
+def with_port(
+    stage: str, port: str, mode: Interface, name: str = "ut1-spoke"
+) -> dict[str, ModelSettings]:
+    found = models_at(stage, name)
     interfaces = {**found["edge6X0"].interfaces, port: mode}
     return {**found, "edge6X0": ModelSettings(interfaces=interfaces)}
 
@@ -194,6 +197,35 @@ def test_routed_port_changing_role_is_written_as_the_ui_does() -> None:
     row = ports(written, "routedInterfaces")["GE4"]
     assert ports(wire, "routedInterfaces")["GE4"]["wanOverlay"] == "AUTO_DISCOVERED"
     assert differences(row, after) == []
+
+
+HUB_STAGE: Final = "03-hub-ge4-routed"
+
+
+def wan_dhcp(overlay: WanOverlay) -> Routed:
+    return Routed(mode="routed", role="wan", addressing="dhcp", overlay=overlay)
+
+
+def overlay_written(wire: ProfileWire, overlay: WanOverlay) -> ProfileWire:
+    value = with_port(HUB_STAGE, "GE1", wan_dhcp(overlay), "ut1-hub")
+    return put_models(wire, value, desired_at(HUB_STAGE))
+
+
+def test_a_user_defined_overlay_changes_only_the_overlay_and_reads_back() -> None:
+    wire = spoke(HUB_STAGE, "ut1-hub")
+    written = overlay_written(wire, "user_defined")
+    before = ports(wire, "routedInterfaces")["GE1"]
+    after = ports(written, "routedInterfaces")["GE1"]
+    assert after == before | {"wanOverlay": "USER_DEFINED"}
+    assert after["v6Detail"]["wanOverlay"] == "AUTO_DISCOVERED"
+    found = readable(INTERFACES.get(written, desired_at(HUB_STAGE).names))
+    assert found["edge6X0"].interfaces["GE1"] == wan_dhcp("user_defined")
+
+
+def test_an_overlay_set_back_to_auto_detected_restores_the_row() -> None:
+    wire = spoke(HUB_STAGE, "ut1-hub")
+    back = overlay_written(overlay_written(wire, "user_defined"), "auto_detected")
+    assert ports(back, "routedInterfaces") == ports(wire, "routedInterfaces")
 
 
 def with_edge510_port(

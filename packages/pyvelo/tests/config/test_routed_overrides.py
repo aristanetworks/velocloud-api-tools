@@ -19,12 +19,14 @@ from pyvelo.config.bindings.override_rows import (
     override_row,
     read_override,
 )
+from pyvelo.config.bindings.wan_links_get import WAN_LINKS, read_link
 from pyvelo.config.model.edge import Edge
 from pyvelo.config.model.edge_overrides import (
     EdgeInterface,
     EdgeOverrides,
     RoutedOverride,
 )
+from pyvelo.config.model.wan_link import WanLink
 from pyvelo.config.read import read_edge
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import Json
@@ -38,7 +40,11 @@ UI_TAKEOVERS: Final = [
 UI_ADDRESSED: Final = json.loads(
     (LAB / "overrides" / "ui_takeover_addressed.jsonl").read_text()
 )
+UI_USER_OVERLAY: Final = json.loads(
+    (LAB / "overrides" / "ui_user_overlay.jsonl").read_text()
+)
 UI_WAN_DHCP: Final = RoutedOverride(mode="routed", role="wan", addressing="dhcp")
+USER_DEFINED: Final = UI_WAN_DHCP.model_copy(update={"overlay": "user_defined"})
 LAN_STATIC: Final = RoutedOverride(
     mode="routed",
     role="lan",
@@ -129,6 +135,17 @@ def test_an_addressed_ui_take_over_reads_and_is_rebuilt() -> None:
     assert override_row(profile, found, 0, sfp=False, stored=ui) == ui
 
 
+def test_a_ui_user_defined_overlay_reads_and_is_rebuilt_with_its_link() -> None:
+    profile, ui = UI_USER_OVERLAY["profile"], UI_USER_OVERLAY["ui"]
+    found = read_override("port", ui, profile, {}, sfp=False)
+    assert found == USER_DEFINED
+    assert isinstance(found, RoutedOverride)
+    assert override_row(profile, found, -1, sfp=False, stored=ui) == ui
+    link = read_link(UI_USER_OVERLAY["link"])
+    assert not isinstance(link, Unrepresentable)
+    assert link[1].interfaces == ("GE3",)
+
+
 def test_an_addressed_take_over_with_null_dhcp_options_reads() -> None:
     profile, ui = UI_ADDRESSED["profile"], copy.deepcopy(UI_ADDRESSED["ui"])
     ui["dhcpServer"]["options"] = None
@@ -148,6 +165,12 @@ P1_CASES: Final = {
     "lan-static-over-wan-dhcp": ("GE3", LAN_STATIC),
     "wan-dhcp-over-lan-static": ("GE4", UI_WAN_DHCP),
     "dhcp-over-wan-static": ("GE5", UI_WAN_DHCP),
+    "user-defined-over-lan-static": ("GE4", USER_DEFINED),
+}
+WIRE_OVERLAYS: Final = {
+    "DISABLED": LAN_STATIC,
+    "AUTO_DISCOVERED": UI_WAN_DHCP,
+    "USER_DEFINED": USER_DEFINED,
 }
 
 
@@ -161,8 +184,9 @@ def test_an_override_reads_back_as_written(port: str, override: RoutedOverride) 
     assert port not in observed.value.interfaces
     row = routed(after, port)
     assert row["override"] is True
-    assert row["wanOverlay"] == row["v6Detail"]["wanOverlay"]
-    assert row["wanOverlay"] == (
+    stated = WIRE_OVERLAYS[row["wanOverlay"]]
+    assert (stated.role, stated.overlay) == (override.role, override.overlay)
+    assert row["v6Detail"]["wanOverlay"] == (
         "DISABLED" if override.role == "lan" else "AUTO_DISCOVERED"
     )
     assert row["segmentId"] == (0 if override.role == "lan" else -1)
@@ -268,7 +292,10 @@ UNSUPPORTED_ROWS: Final[dict[str, tuple[dict[str, Json], str]]] = {
     ),
     "lag": ({"lacp": {}}, "overriding a LAG port is not supported yet"),
     "flag": ({"natDirect": True}, "natDirect is true, not false"),
-    "overlay": ({"wanOverlay": "USER_DEFINED"}, 'wanOverlay "USER_DEFINED" is not'),
+    "overlay": (
+        {"wanOverlay": "SOMETHING"},
+        'wanOverlay "SOMETHING" is not supported yet',
+    ),
 }
 
 
@@ -350,3 +377,38 @@ def test_an_ignored_key_the_edge_row_lacks_is_not_written() -> None:
     assert "vnfInsertion" not in routed(wire, "GE3")
     after = written(wire, taking_over(edge, GE3=LAN_STATIC))
     assert "vnfInsertion" not in routed(after, "GE3")
+
+
+def with_link_on(wire: EdgeWire, port: str) -> EdgeWire:
+    link = UI_USER_OVERLAY["link"] | {"interfaces": [port]}
+    modules = {**wire.modules, "WAN": {"data": {"links": [link]}}}
+    return dataclasses.replace(wire, modules=modules)
+
+
+def links_of(wire: EdgeWire) -> object:
+    return WAN_LINKS.get(wire, edge_at(STAGE, "ut1-hub-1")[1])
+
+
+def test_a_link_reads_on_a_port_the_edge_takes_over_as_wan() -> None:
+    wire, edge = hub()
+    after = with_link_on(written(wire, taking_over(edge, GE4=USER_DEFINED)), "GE4")
+    assert links_of(after) == {"isp-a": WanLink(mode="public", interfaces=("GE4",))}
+    assert links_of(with_link_on(wire, "GE4")) == Unrepresentable(
+        "WAN link 'isp-a': GE4 is not a routed wan port on the edge"
+    )
+
+
+def test_a_link_reads_on_a_held_override_port_by_its_stored_overlay() -> None:
+    wire, _ = hub()
+    assert links_of(with_link_on(pppoe_ge5(wire), "GE5")) == {
+        "isp-a": WanLink(mode="public", interfaces=("GE5",))
+    }
+
+
+def test_a_link_on_a_held_port_with_an_unknown_overlay_holds_the_links() -> None:
+    wire, _ = hub()
+    held = pppoe_ge5(wire)
+    routed(held, "GE5")["wanOverlay"] = "SOMETHING"
+    assert links_of(with_link_on(held, "GE5")) == Unrepresentable(
+        "WAN link 'isp-a': port GE5: addressing.type \"PPPOE\" is not supported yet"
+    )

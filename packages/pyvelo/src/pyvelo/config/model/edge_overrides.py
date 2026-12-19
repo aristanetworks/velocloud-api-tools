@@ -1,5 +1,6 @@
 """An Edge's own port values, and the ports it takes over from its profile."""
 
+from collections.abc import Mapping
 from ipaddress import IPv4Address, IPv4Interface
 from typing import Annotated, Final, Self, get_args
 
@@ -7,7 +8,7 @@ from pydantic import Field, model_validator
 
 from pyvelo.config.flatten import FieldPath
 from pyvelo.config.model.common import FieldProblem, UserModel, refuse
-from pyvelo.config.model.profile import Access, Disabled, Routed, Trunk
+from pyvelo.config.model.profile import Access, Disabled, Interface, Routed, Trunk
 from pyvelo.config.ownership import TakesOver
 from pyvelo.core.json import is_dict
 
@@ -85,3 +86,13 @@ class EdgeOverrides(UserModel):
         Field(default_factory=dict[str, RoutedOverride])
     )
     """Ports taken over from the profile, by port name; each left out of interfaces."""
+
+
+def effective_routed(
+    inherited: Mapping[str, Interface], overrides: Mapping[str, RoutedOverride]
+) -> dict[str, Routed]:
+    """The Edge's routed ports by name: the profile's *inherited*, then *overrides*."""
+    routed = {
+        port: mode for port, mode in inherited.items() if isinstance(mode, Routed)
+    }
+    return routed | dict(overrides)

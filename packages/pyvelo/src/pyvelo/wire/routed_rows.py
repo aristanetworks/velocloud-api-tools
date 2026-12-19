@@ -5,11 +5,20 @@ them, when an edge overrides that port; the same on every device family.
 """
 
 from collections.abc import Mapping
-from typing import Final, Literal
+from typing import Final, Literal, NamedTuple, get_args
 
 from pyvelo.core.json import Json
 
 type PortRole = Literal["lan", "wan"]
+type WanOverlay = Literal["auto_detected", "user_defined"]
+
+
+class PortOverlay(NamedTuple):
+    """A routed port's role and how its WAN links are found."""
+
+    role: PortRole
+    overlay: WanOverlay = "auto_detected"
+
 
 MULTICAST_OFF: Final[Json] = {
     "igmp": {"enabled": False, "type": "IGMP_V2"},
@@ -44,11 +53,22 @@ IF_PRESENT_BY_ROLE: Final[Mapping[PortRole, Mapping[str, Json]]] = {
     "wan": IF_PRESENT_WAN,
     "lan": IF_PRESENT_LAN,
 }
-ROLES: Final[Mapping[Json, PortRole]] = {
-    "AUTO_DISCOVERED": "wan",
-    "DISABLED": "lan",
+PORT_OVERLAYS: Final[Mapping[Json, PortOverlay]] = {
+    "AUTO_DISCOVERED": PortOverlay("wan"),
+    "USER_DEFINED": PortOverlay("wan", "user_defined"),
+    "DISABLED": PortOverlay("lan"),
 }
-OVERLAYS: Final[Mapping[PortRole, Json]] = {role: wire for wire, role in ROLES.items()}
+"""Each `wanOverlay` of a routed row as the port's role and overlay."""
+WAN_OVERLAYS: Final[Mapping[PortOverlay, Json]] = {
+    kind: wire for wire, kind in PORT_OVERLAYS.items()
+}
+ROLES: Final[Mapping[Json, PortRole]] = {
+    wire: kind.role for wire, kind in PORT_OVERLAYS.items()
+}
+OVERLAYS: Final[Mapping[PortRole, Json]] = {
+    role: WAN_OVERLAYS[PortOverlay(role)] for role in get_args(PortRole.__value__)
+}
+"""Each role's `wanOverlay` with auto-detected links; `v6Detail.wanOverlay` holds it."""
 IGNORED: Final = frozenset({"vnfInsertion"})
 """Keys pyvelo neither reads nor sets on a routed row: a write keeps the row's own."""
 EDGE_DHCP: Final = (("dhcpServer",), ("v6Detail", "dhcpServer"))
