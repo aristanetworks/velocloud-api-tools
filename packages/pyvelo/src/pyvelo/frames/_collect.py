@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, overload
 
 from pyvelo.frames.meta import AppliedFilter, AppliedSearch
 
 if TYPE_CHECKING:
     from pyvelo.client.filters.report import FilterReport
-    from pyvelo.client.paged import Collected
+    from pyvelo.client.paged import Collected, TruncationReason
 
 
 def truncated_warning(max_items: int) -> str:
@@ -38,10 +38,34 @@ def cut_warnings[T](collected: Collected[T], max_items: int) -> list[str]:
     return []
 
 
-def applied_filter[T](
-    report: FilterReport | None, collected: Collected[T] | None = None
+@overload
+def applied_filter(
+    report: FilterReport,
+    *,
+    scanned: int | None = None,
+    matched: int | None = None,
+    reason: TruncationReason | None = None,
+) -> AppliedFilter: ...
+
+
+@overload
+def applied_filter(
+    report: FilterReport | None,
+    *,
+    scanned: int | None = None,
+    matched: int | None = None,
+    reason: TruncationReason | None = None,
+) -> AppliedFilter | None: ...
+
+
+def applied_filter(
+    report: FilterReport | None,
+    *,
+    scanned: int | None = None,
+    matched: int | None = None,
+    reason: TruncationReason | None = None,
 ) -> AppliedFilter | None:
-    """The frame's record of *report*, with how far *collected* read."""
+    """The frame's record of *report*, with how far the read got when it was paged."""
     if report is None:
         return None
     return AppliedFilter(
@@ -55,7 +79,19 @@ def applied_filter[T](
         else AppliedSearch(
             text=report.quick_search.text, fields=list(report.quick_search.fields)
         ),
-        scanned=None if collected is None else collected.scanned,
-        matched=None if collected is None else collected.matched,
-        truncated_reason=None if collected is None else collected.reason,
+        scanned=scanned,
+        matched=matched,
+        truncated_reason=reason,
+    )
+
+
+def collected_filter[T](
+    report: FilterReport | None, collected: Collected[T]
+) -> AppliedFilter | None:
+    """The frame's record of *report*, with how far *collected* read."""
+    return applied_filter(
+        report,
+        scanned=collected.scanned,
+        matched=collected.matched,
+        reason=collected.reason,
     )

@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from enum import IntEnum
 from typing import TYPE_CHECKING, Final, NamedTuple, TypedDict
 
-from pyvelo.core import EPOCH, ApiInterval, value_or
+from pyvelo.core import ApiInterval, ceil_to, floor_to, utc_now, value_or
 from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, IRREGULAR
 
 if TYPE_CHECKING:
@@ -48,13 +48,10 @@ __all__ = [
     "SentGrid",
     "align_interval",
     "bucket_steps",
-    "ceil_to",
     "common_grid",
     "five_minute_grid",
-    "floor_to",
     "sample_grid",
     "series_span",
-    "utc_now",
     "widen_to",
 ]
 
@@ -107,22 +104,6 @@ class AlignedInterval:
     def warnings(self) -> list[str]:
         """The note for an interval that moved, else none."""
         return [self.granularity.note] if self.changed else []
-
-
-def floor_to(moment: datetime, size: timedelta) -> datetime:
-    """*moment* moved back to a whole multiple of *size* since the Unix epoch."""
-    return moment - (moment - EPOCH) % size
-
-
-def ceil_to(moment: datetime, size: timedelta) -> datetime:
-    """*moment* moved on to a whole multiple of *size* since the Unix epoch."""
-    floored = floor_to(moment, size)
-    return floored if floored == moment else floored + size
-
-
-def utc_now() -> datetime:
-    """The current time in UTC."""
-    return datetime.now(UTC)
 
 
 def interval_end(interval: ApiInterval) -> datetime:

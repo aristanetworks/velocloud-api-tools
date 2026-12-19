@@ -30,8 +30,8 @@ _EMPTY_IS_ABSENT = {"enterpriseUsername", "edgeName", "segmentName", "edgeId"}
 _INTERVAL = {"start": "2026-12-03T06:00:00Z", "end": "2026-12-10T06:00:00Z"}
 
 
-def _method_results() -> dict[str, tuple[str, type[BaseModel]]]:
-    found: dict[str, tuple[str, type[BaseModel]]] = {}
+def _method_results() -> dict[str, list[tuple[str, type[BaseModel]]]]:
+    found: dict[str, list[tuple[str, type[BaseModel]]]] = {}
     for info in pkgutil.iter_modules(operations.__path__):
         module = importlib.import_module(f"{operations.__name__}.{info.name}")
         source = module.__file__
@@ -50,7 +50,7 @@ def _method_results() -> dict[str, tuple[str, type[BaseModel]]]:
                 continue
             result_type = getattr(module, model.id, None)
             if isinstance(result_type, type) and issubclass(result_type, BaseModel):
-                found[method] = (kind, result_type)
+                found.setdefault(method, []).append((kind, result_type))
     return found
 
 
@@ -75,10 +75,18 @@ def _dump(model: BaseModel) -> dict[str, Any]:
     return model.model_dump(mode="json", by_alias=True, exclude_unset=True)
 
 
+def _is_count_only(result: Any) -> bool:
+    return isinstance(result, dict) and "count" in result and "data" not in result
+
+
 def _validated(name: str) -> tuple[Any, Any]:
     document = recording_document(name, _FOLDER)
-    kind, model = _method_results()[document["method"]]
     result = document["result"]
+    kind, model = next(
+        (kind, model)
+        for kind, model in _method_results()[document["method"]]
+        if (set(model.model_fields) == {"count"}) == _is_count_only(result)
+    )
     if kind == "list":
         return result, [_dump(model.model_validate(item)) for item in result]
     if kind == "data":
@@ -101,8 +109,6 @@ def _checked_names() -> list[str]:
             continue
         result = _result(name)
         if "__error__" in result:
-            continue
-        if "count" in result and "data" not in result:
             continue
         names.append(name)
     return names

@@ -1,12 +1,10 @@
-import json
 from collections import Counter
-from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import httpx2
 import polars as pl
 import pytest
+from event_rows import EventsVco
 from pyvelo.client.enums.metrics import BasicMetricViewBy
 from pyvelo.core import ApiInterval
 from pyvelo.frames.enums import FlowGroupBy
@@ -15,7 +13,10 @@ from pyvelo.frames.reader import FrameReader
 from pyvelo.testing import MockVcoClientFactory
 
 from ._display import check_golden, display_names
-from ._replay import Replay, recording_document, recording_names
+from ._replay import Replay, recorded_rows, recording_document, recording_names
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
 
 FOLDER = "flows_events"
 EDGES = "enterprise/getEnterpriseEdges"
@@ -23,11 +24,7 @@ APPS = "configuration/getApplications"
 SEGMENTS = "enterprise/getEnterpriseNetworkSegments"
 QOE = "linkQualityEvent/getLinkQualityEvents"
 ENTERPRISE_FLOWS = "metrics/getEnterpriseFlowMetrics"
-EVENTS = "event/getEnterpriseEventsList"
 EVENT_PAGES = ["events_page1", "events_page2"]
-LAST_CURSOR = recording_document(EVENT_PAGES[1], FOLDER)["result"]["metaData"][
-    "nextPageLink"
-]
 VIEWS = {v.value for v in BasicMetricViewBy}
 GROUPS = {
     "App": FlowGroupBy.APP,
@@ -84,19 +81,6 @@ def _edge_flow_group(doc: dict[str, Any]) -> FlowGroupBy:
     return GROUPS[kind]
 
 
-def _last_page_empty(replay: Replay) -> Callable[[httpx2.Request], httpx2.Response]:
-    def handler(request: httpx2.Request) -> httpx2.Response:
-        body = json.loads(request.content)
-        if body["params"].get("nextPageLink") != LAST_CURSOR:
-            return replay.handler(request)
-        result = {"data": [], "metaData": {"limit": 50, "more": False}}
-        return httpx2.Response(
-            200, json={"jsonrpc": "2.0", "id": body["id"], "result": result}
-        )
-
-    return handler
-
-
 async def _edge_flow(mock_vco_client: MockVcoClientFactory, name: str) -> Frame:
     doc = _doc(name)
     params = doc["params"]
@@ -148,10 +132,8 @@ async def _qoe(mock_vco_client: MockVcoClientFactory, name: str) -> Frame:
 
 
 async def _events(mock_vco_client: MockVcoClientFactory) -> Frame:
-    replay = Replay({EVENTS: EVENT_PAGES}, folder=FOLDER)
-    reader = FrameReader(
-        await mock_vco_client(_last_page_empty(replay)), enterprise_id=1
-    )
+    vco = EventsVco(recorded_rows(FOLDER, *EVENT_PAGES))
+    reader = FrameReader(await mock_vco_client(vco.handler), enterprise_id=1)
     return await reader.collect_events(_interval(EVENT_PAGES[0]))
 
 
