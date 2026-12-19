@@ -11,6 +11,7 @@ from pyvelo.core.json import Json
 
 type PortRole = Literal["lan", "wan"]
 type WanOverlay = Literal["auto_detected", "user_defined"]
+type PortAddressing = Literal["dhcp", "static"]
 
 
 class PortOverlay(NamedTuple):

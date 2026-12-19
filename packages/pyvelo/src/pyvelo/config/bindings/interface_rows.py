@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Final, Literal, TypedDict
+from typing import Final, TypedDict
 
 from pyvelo.config.bindings.base import Read, Unrepresentable
 from pyvelo.config.bindings.helpers import built, expect, typed
@@ -13,6 +13,7 @@ from pyvelo.wire.routed_rows import (
     IF_PRESENT_BY_ROLE,
     IF_PRESENT_ROUTED,
     PORT_OVERLAYS,
+    PortAddressing,
     PortOverlay,
     PortRole,
 )
@@ -51,9 +52,12 @@ TYPICAL_BY_ROLE: Final[Mapping[PortRole, Mapping[str, Json]]] = {
     "wan": TYPICAL_WAN,
     "lan": TYPICAL_LAN,
 }
-ADDRESSING: Final[dict[Json, Literal["dhcp", "static"]]] = {
+ADDRESSING: Final[dict[Json, PortAddressing]] = {
     "DHCP": "dhcp",
     "STATIC": "static",
+}
+WIRE_ADDRESSING: Final[Mapping[PortAddressing, Json]] = {
+    kind: wire for wire, kind in ADDRESSING.items()
 }
 
 
@@ -161,7 +165,7 @@ def _untagged(
 
 def _role_and_addressing(
     label: str, row: _Routed
-) -> Read[tuple[PortOverlay, Literal["dhcp", "static"]]]:
+) -> Read[tuple[PortOverlay, PortAddressing]]:
     overlay = PORT_OVERLAYS.get(row["wanOverlay"])
     addressing = ADDRESSING.get(row["addressing"].get("type"))
     if overlay is None:

@@ -11,7 +11,7 @@ from pyvelo.config.bindings.helpers import (
     with_named,
     without_named,
 )
-from pyvelo.config.bindings.interface_rows import ADDRESSING, TYPICAL_BY_ROLE
+from pyvelo.config.bindings.interface_rows import TYPICAL_BY_ROLE, WIRE_ADDRESSING
 from pyvelo.config.bindings.interfaces_get import INTERFACES
 from pyvelo.config.bindings.put_helpers import (
     rebuilt,
@@ -42,7 +42,6 @@ from pyvelo.wire.routed_rows import (
 
 SWITCHED: Final = ("lan", "interfaces")
 ROUTED: Final = ("routedInterfaces",)
-ADDRESSING_TYPES: Final = {mode: kind for kind, mode in ADDRESSING.items()}
 
 type PortKind = Literal["switched", "routed_lan", "routed_wan"]
 PORT_TEMPLATES: Final[Mapping[tuple[PortKind, str], TemplateName]] = {
@@ -131,7 +130,7 @@ def _routed(wire: ProfileWire, row: dict[str, Json], mode: Routed) -> None:
     if is_dict(v6 := row.get("v6Detail")):
         v6["wanOverlay"] = OVERLAYS[mode.role]
     if is_dict(addressing := row.get("addressing")):
-        addressing["type"] = ADDRESSING_TYPES[mode.addressing]
+        addressing["type"] = WIRE_ADDRESSING[mode.addressing]
 
 
 def _port(  # noqa: PLR0913, PLR0917 (where the row is, and what it becomes)

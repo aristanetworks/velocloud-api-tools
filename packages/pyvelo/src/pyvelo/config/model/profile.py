@@ -38,7 +38,7 @@ from pyvelo.config.model.rule_match import Endpoint, GroupRef, RuleMatch
 from pyvelo.config.model.vlan import Vlan
 from pyvelo.config.ownership import Ordered, OwnedWhenStated, Ref
 from pyvelo.wire.families import PortMode
-from pyvelo.wire.routed_rows import PortRole, WanOverlay
+from pyvelo.wire.routed_rows import PortAddressing, PortRole, WanOverlay
 
 __all__ = [
     "Access",
@@ -127,7 +127,7 @@ class Routed(UserModel):
     """A routed port with its own address."""
     role: PortRole
     """lan for a routed LAN port, wan for an internet or private WAN link."""
-    addressing: Literal["dhcp", "static"]
+    addressing: PortAddressing
     """dhcp to take an address from the link, static to set it on each Edge."""
     segment: SegmentName | None = None
     """The segment a lan port belongs to, by name; a wan port belongs to none."""

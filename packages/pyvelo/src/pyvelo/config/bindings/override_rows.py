@@ -12,7 +12,7 @@ Inherited row: the profile's row for the port, `override: false`, with the
 
 from collections.abc import Mapping
 from ipaddress import IPv4Address
-from typing import Final, Literal, NamedTuple, TypedDict
+from typing import Final, NamedTuple, TypedDict
 
 from pyvelo.config.bindings.base import Read, Unrepresentable
 from pyvelo.config.bindings.helpers import (
@@ -29,6 +29,7 @@ from pyvelo.config.bindings.interface_rows import (
     ADDRESSING,
     TYPICAL_ADDRESSING,
     TYPICAL_BY_ROLE,
+    WIRE_ADDRESSING,
 )
 from pyvelo.config.bindings.interfaces_put import ROUTED
 from pyvelo.config.bindings.put_helpers import fill_absent, stamped
@@ -47,13 +48,11 @@ from pyvelo.wire.routed_rows import (
     TAKE_OVER,
     TAKE_OVER_DROPS,
     WAN_OVERLAYS,
+    PortAddressing,
     PortOverlay,
     is_lag,
 )
 
-_WIRE_ADDRESSING: Final[Mapping[Literal["dhcp", "static"], Json]] = {
-    kind: wire for wire, kind in ADDRESSING.items()
-}
 NOT_YET: Final = "is not supported yet"
 
 
@@ -182,7 +181,7 @@ def override_row(
     addressing = row["addressing"]
     if not is_dict(addressing):
         addressing = row["addressing"] = {}
-    addressing["type"] = _WIRE_ADDRESSING[port.addressing]
+    addressing["type"] = WIRE_ADDRESSING[port.addressing]
     address_row(addressing, port)
     _keep_edge_local(row, stored, given_back=False)
     if own_dhcp or port.address is not None:
@@ -216,7 +215,7 @@ def take_over_refusal(row: Mapping[str, Json]) -> str | None:
 
 class _Stated(NamedTuple):
     overlay: PortOverlay
-    addressing: Literal["dhcp", "static"]
+    addressing: PortAddressing
     segment_id: int
     segment: str | None
     own: EdgeInterface
