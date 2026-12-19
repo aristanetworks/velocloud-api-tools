@@ -25,6 +25,7 @@ from pyvelo.config.model.profile import (
     unknown_vlans,
 )
 from pyvelo.config.model.vlan import DhcpServer
+from pyvelo.config.model.wan_link import linked_ports
 from pyvelo.config.ownership import KeysOf, Kind
 from pyvelo.config.problems import DocumentError, Problem
 from pyvelo.config.supported import unsupported
@@ -211,7 +212,7 @@ def _wan_link_problems(
                     f"{port} is not a routed wan port on {where};"
                     f" name one of: {names_of(wan_ports)}",
                 )
-    linked = {port for link in links.values() for port in link.interfaces}
+    linked = linked_ports(links)
     for port, mode in routed.items():
         if mode.overlay != "user_defined" or port in linked:
             continue

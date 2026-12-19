@@ -275,6 +275,11 @@ def _wan_ports(wire: EdgeWire, names: Names) -> Read[_Ports]:
     )
 
 
+def wan_link_rows(wire: EdgeWire) -> list[dict[str, Json]]:
+    """The link rows of the edge's WAN module; none when it has no WAN module."""
+    return rows_at(wire.modules.get("WAN", {}), "data", "links")
+
+
 def link_ports(
     rows: Iterable[Mapping[str, Json]], discovery: LinkDiscovery
 ) -> frozenset[str]:
@@ -322,7 +327,7 @@ def _checked(
 
 def _wan_links(wire: EdgeWire, names: Names) -> Read[dict[str, WanLink] | None]:
     """The edge's user-defined links by name; None when it has none."""
-    rows = rows_at(wire.modules.get("WAN", {}), "data", "links")
+    rows = wan_link_rows(wire)
     kinds = [row.get("discovery") for row in rows]
     if unknown := [k for k in kinds if k not in get_args(LinkDiscovery.__value__)]:
         return Unrepresentable(f"WAN: a link has discovery {render_value(unknown[0])}")

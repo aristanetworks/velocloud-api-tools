@@ -65,6 +65,23 @@ async def checked_read[T](what: str, read: Awaitable[T]) -> T:
         raise ObserveError(f"cannot read {what}: {error}") from error
 
 
+async def read_edge(
+    client: VcoClientProtocol,
+    record: Mapping[str, Json],
+    enterprise_id: int,
+    profiles: Mapping[str, ProfileWire],
+) -> EdgeWire:
+    """The edge *record* names, with its configuration stack."""
+    request = GetEdgeConfigurationStack(
+        edge_id=vco_id(record), enterprise_id=enterprise_id
+    )
+    try:
+        stack = await client.get_edge_configuration_stack_rows(request)
+        return edge_from_stack(record, stack, profiles)
+    except _FAILED as error:
+        raise ObserveError(f"cannot read edge {vco_name(record)!r}: {error}") from error
+
+
 def _chosen(
     kind: Kind,
     rows: Sequence[dict[str, Json]],
@@ -191,12 +208,10 @@ async def observe(  # noqa: PLR0913 (the reads' inputs and the two read once per
             failures.append(f"cannot read profile {vco_name(row)!r}: {error}")
     edges: dict[str, EdgeWire] = {}
     for row in chosen_edges:
-        request = GetEdgeConfigurationStack(edge_id=vco_id(row), enterprise_id=own)
         try:
-            stack = await client.get_edge_configuration_stack_rows(request)
-            edges[vco_name(row)] = edge_from_stack(row, stack, profiles)
-        except _FAILED as error:
-            failures.append(f"cannot read edge {vco_name(row)!r}: {error}")
+            edges[vco_name(row)] = await read_edge(client, row, own, profiles)
+        except ObserveError as error:
+            failures.append(str(error))
     if failures:
         raise ObserveError("\n".join(failures))
     return Snapshot(
