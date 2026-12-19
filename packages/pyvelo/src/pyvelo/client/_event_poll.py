@@ -3,11 +3,11 @@
 - received time: an event's ``created``, the second the VCO received it.
 - event ID: the ``id`` of a recent row (recent and archived rows as in
   ``_event_age``); IDs rise with received time.
-- first read: a cursor with no ``last_id`` reads the events received since
-  ``repair_through``; when they fill more than a page, it reads only those up to the
-  highest ID on the first page, and the next poll reads on from there.
+- seed: a cursor with no ``last_id`` takes the highest ID on the newest page of
+  events received before ``repair_through``, or 0 when there is none.
 - live read: the events with an ID above ``last_id`` received before ``until``, the
-  poll's start less the settle time.
+  poll's start less the settle time, read in windows of at most an hour of
+  received time.
 - repair read: the events with an ID up to ``last_id`` received since
   ``repair_through``, to find events the VCO showed some seconds after receiving
   them.
@@ -18,7 +18,6 @@ import operator
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
-from enum import Enum, auto
 from typing import Final, NamedTuple
 from uuid import UUID
 
@@ -31,6 +30,7 @@ from pyvelo.client._event_age import (
     AgeEstimate,
     EventAgeCache,
     NoBracket,
+    is_recent,
 )
 from pyvelo.client._event_slices import (
     GapReason,
@@ -40,7 +40,6 @@ from pyvelo.client._event_slices import (
     ReadScope,
     UnresolvedRange,
     Unverified,
-    checked_page,
     newest_first_request,
     read_failure,
     read_newest_first,
@@ -74,6 +73,7 @@ _REPAIR_INTERVAL: Final = timedelta(minutes=1)
 _EVENT_LAG: Final = DAY
 _AHEAD: Final = DAY
 _POLL_TIME: Final = timedelta(minutes=2)
+_CATCH_UP_WINDOW: Final = timedelta(hours=1)
 _SEEN_LIMIT: Final = 10_000
 _SPLITTABLE: Final = frozenset(
     {PageFault.PAGE_FILL, PageFault.PAGES_ENDED, PageFault.ORDER, PageFault.REPEAT}
@@ -151,23 +151,6 @@ class _Part:
     edge_ids: tuple[int, ...] | None
 
 
-class _Reach(Enum):
-    """How far a first or live read got."""
-
-    UNTIL = auto()
-    """Every event received before ``until`` was read."""
-    ONE_PAGE = auto()
-    """A first read found every event since ``repair_through`` on one page."""
-    ID_CAP = auto()
-    """A first read read only up to the highest ID on its first page."""
-
-
-@dataclass(frozen=True, slots=True)
-class _Read:
-    rows: list[GetEnterpriseEventsItem]
-    reach: _Reach
-
-
 def _event_id(row: GetEnterpriseEventsItem) -> int:
     """The ID of a row the page checks kept as recent, which always has one."""
     event_id = row.id_
@@ -189,58 +172,50 @@ def _found(
     return scoped_rows(found.rows, part.edge_ids)
 
 
-@dataclass(slots=True)
-class _Poller:
+@dataclass(frozen=True, slots=True)
+class _Reader:
+    """Sends a poll's reads in its scope, until its deadline."""
+
     read_page: PageReader
     scope: _Part
-    keep: Predicate | None
     enterprise_id: int | MISSING
     clock: Callable[[], datetime]
     interval_end: datetime
     deadline: datetime
-    since: datetime
-    until: datetime
-    seen: dict[UUID, datetime]
-    events: list[GetEnterpriseEventsItem] = field(
-        default_factory=list[GetEnterpriseEventsItem]
-    )
 
-    async def first(self) -> _Read | GapReason:
-        """The events received since ``since``, up to an ID cap when they are many."""
-        ask = _Ask(_Received("greaterOrEquals", self.since), None)
-        if self.clock() >= self.deadline:
-            return Unverified.TIME_LIMIT
+    def out_of_time(self) -> bool:
+        return self.clock() >= self.deadline
+
+    async def seed(self, before: datetime) -> int | GapReason:
+        """The highest ID on the newest page received before *before*; 0 for none."""
+        ask = _Ask(_Received("lesserThan", before), None)
+        interval = ApiInterval(start=before - _EVENT_LAG, end=before + _AHEAD)
         try:
-            reply = await self.read_page(self._request(self.scope, self.since, ask))
+            reply = await self.read_page(self._request(self.scope, ask, interval))
         except READ_ERRORS as error:
             return read_failure(error)
-        if self.clock() > self.deadline:
+        if self.out_of_time():
             return Unverified.TIME_LIMIT
-        found = _found(self.scope, ask, checked_page(reply, (), set()))
-        if not isinstance(found, list):
-            return found
-        if not reply.metadata.more:
-            return _Read(found, _Reach.ONE_PAGE)
-        ceiling = max(_event_id(row) for row in found)
-        capped = await self.scan(
-            self.since, replace(ask, ids=_Ids("lesserOrEquals", ceiling))
-        )
-        return capped if not isinstance(capped, list) else _Read(capped, _Reach.ID_CAP)
+        rows = [row for row in reply.data if is_recent(row)]
+        if not all(ask.holds(row) for row in rows):
+            return Unverified.NOT_ASKED_FOR
+        return max((_event_id(row) for row in rows), default=0)
 
     async def scan(
         self, start: datetime, ask: _Ask
     ) -> list[GetEnterpriseEventsItem] | GapReason:
         """Every event *ask* selects; a part that cannot be checked is split."""
+        interval = ApiInterval(start=start - _EVENT_LAG, end=self.interval_end)
         pending = [self.scope]
         rows: list[GetEnterpriseEventsItem] = []
         while pending:
             part = pending.pop()
-            if self.clock() >= self.deadline:
+            if self.out_of_time():
                 return Unverified.TIME_LIMIT
             try:
                 found = await read_newest_first(
                     self.read_page,
-                    self._request(part, start, ask),
+                    self._request(part, ask, interval),
                     clock=self.clock,
                     deadline=self.deadline,
                 )
@@ -260,15 +235,103 @@ class _Poller:
         return rows
 
     def _request(
-        self, part: _Part, start: datetime, ask: _Ask
+        self, part: _Part, ask: _Ask, interval: ApiInterval
     ) -> GetEnterpriseEventPage:
         return newest_first_request(
             self.enterprise_id,
             types=part.types,
             edge_ids=part.edge_ids,
             rules=ask.rules(),
-            interval=ApiInterval(start=start - _EVENT_LAG, end=self.interval_end),
+            interval=interval,
         )
+
+
+@dataclass(slots=True)
+class _Poller:
+    reader: _Reader
+    keep: Predicate | None
+    since: datetime
+    until: datetime
+    seen: dict[UUID, datetime]
+    from_through: datetime
+    through: datetime
+    last_id: int
+    repair_through: datetime
+    events: list[GetEnterpriseEventsItem] = field(
+        default_factory=list[GetEnterpriseEventsItem]
+    )
+    live_gaps: list[UnresolvedRange] = field(default_factory=list[UnresolvedRange])
+    repair_gaps: list[UnresolvedRange] = field(default_factory=list[UnresolvedRange])
+
+    async def catch_up(self) -> None:
+        """Reads windows of new events up to ``until`` while time remains."""
+        while self.through < self.until:
+            if self.reader.out_of_time():
+                gap = UnresolvedRange(self.through, self.until, Unverified.TIME_LIMIT)
+                self._time_out(self.live_gaps, gap)
+                return
+            if not await self.window(min(self.until, self.through + _CATCH_UP_WINDOW)):
+                return
+
+    async def window(self, ceiling: datetime) -> bool:
+        """Repairs when due, then reads the events received before *ceiling*.
+
+        False when the poll should stop here.
+        """
+        repair_end = min(ceiling, self.until - _OVERLAP)
+        due = repair_end - self.repair_through >= _REPAIR_INTERVAL
+        repaired = True
+        if due:
+            match await self.repair():
+                case None:
+                    pass
+                case Unverified.TIME_LIMIT as reason:
+                    gap = UnresolvedRange(self.repair_through, self.until, reason)
+                    self._time_out(self.repair_gaps, gap)
+                    return False
+                case reason:
+                    gap = UnresolvedRange(self.repair_through, repair_end, reason)
+                    self.repair_gaps.append(gap)
+                    repaired = False
+        ask = _Ask(_Received("lesserThan", ceiling), _Ids("greaterThan", self.last_id))
+        match await self.reader.scan(self.repair_through, ask):
+            case list() as rows:
+                self.add(rows)
+                self.last_id = max(
+                    (_event_id(row) for row in rows), default=self.last_id
+                )
+                self.through = ceiling
+            case Unverified.TIME_LIMIT as reason:
+                gap = UnresolvedRange(self.through, self.until, reason)
+                self._time_out(self.live_gaps, gap)
+                return False
+            case reason:
+                self.live_gaps.append(UnresolvedRange(self.through, self.until, reason))
+                return False
+        if due and repaired:
+            self.repair_through = repair_end
+        return repaired
+
+    async def repair(self) -> GapReason | None:
+        """Rereads the events up to ``last_id`` received since ``repair_through``."""
+        # Event IDs are positive, so nothing is at or below a last_id of 0.
+        if not self.last_id:
+            return None
+        ask = _Ask(
+            _Received("greaterOrEquals", self.repair_through),
+            _Ids("lesserOrEquals", self.last_id),
+        )
+        match await self.reader.scan(self.repair_through, ask):
+            case list() as rows:
+                self.add(rows)
+                return None
+            case reason:
+                return reason
+
+    def _time_out(self, gaps: list[UnresolvedRange], gap: UnresolvedRange) -> None:
+        """Keeps *gap* only when the poll moved the cursor nowhere."""
+        if self.through == self.from_through and self.repair_through == self.since:
+            gaps.append(gap)
 
     def add(self, rows: Iterable[GetEnterpriseEventsItem]) -> None:
         for row in rows:
@@ -343,15 +406,6 @@ def _limit_gap(
     return UnresolvedRange(start, repair_through, Unverified.REPAIR_LIMIT)
 
 
-def _highest_id(
-    rows: Iterable[GetEnterpriseEventsItem], until: datetime, last_id: int | None
-) -> int | None:
-    ids = [_event_id(row) for row in rows if row.created < until]
-    if last_id is not None:
-        ids.append(last_id)
-    return max(ids, default=None)
-
-
 async def poll_from_cursor(
     read_page: PageReader,
     cursor: StreamCursor,
@@ -378,61 +432,43 @@ async def poll_from_cursor(
         return EventBatch((), cursor, (gap,), started + _SETTLE)
     deadline = as_utc(clock()) + _POLL_TIME
     _refuse_stale(cursor, _poll_bracket(estimate), deadline)
-    poller = _Poller(
+    reader = _Reader(
         read_page=read_page,
         scope=_Part(scope.types, scope.edge_ids),
-        keep=scope.newest_first_test(),
         enterprise_id=missing_if_none(cursor.enterprise_id),
         clock=clock,
         interval_end=started + _AHEAD,
         deadline=deadline,
+    )
+    last_id = cursor.last_id
+    if last_id is None:
+        seeded = await reader.seed(cursor.repair_through)
+        if not isinstance(seeded, int):
+            gap = UnresolvedRange(cursor.through, until, seeded)
+            return EventBatch((), cursor, (gap,), started + _SETTLE)
+        last_id = seeded
+    poller = _Poller(
+        reader=reader,
+        keep=scope.newest_first_test(),
         since=cursor.repair_through,
         until=until,
         seen={event.logical_id: event.created for event in cursor.seen},
+        from_through=cursor.through,
+        through=cursor.through,
+        last_id=last_id,
+        repair_through=cursor.repair_through,
     )
-    through, last_id, repair_through = (
-        cursor.through,
-        cursor.last_id,
-        cursor.repair_through,
-    )
-    gaps: list[UnresolvedRange] = []
-    if last_id is None:
-        read = await poller.first()
-    else:
-        live = _Ask(_Received("lesserThan", until), _Ids("greaterThan", last_id))
-        scanned = await poller.scan(repair_through, live)
-        read = _Read(scanned, _Reach.UNTIL) if isinstance(scanned, list) else scanned
-    if isinstance(read, _Read):
-        poller.add(read.rows)
-        last_id = _highest_id(read.rows, until, last_id)
-        if read.reach is not _Reach.ID_CAP:
-            through = until
-        if read.reach is _Reach.ONE_PAGE:
-            repair_through = max(repair_through, until - _OVERLAP)
-    else:
-        gaps.append(UnresolvedRange(cursor.through, until, read))
-    live_gaps = len(gaps)
-    repair_end = min(through, until - _OVERLAP)
-    if last_id is not None and repair_end - repair_through >= _REPAIR_INTERVAL:
-        repair = _Ask(
-            _Received("greaterOrEquals", repair_through),
-            _Ids("lesserOrEquals", last_id),
-        )
-        match await poller.scan(repair_through, repair):
-            case list() as rows:
-                poller.add(rows)
-                repair_through = repair_end
-            case reason:
-                gaps.append(UnresolvedRange(repair_through, repair_end, reason))
-    seen, kept_from = _kept_seen(poller.seen, repair_through)
-    limit_gap = _limit_gap(repair_through, kept_from, gaps[live_gaps:])
+    await poller.catch_up()
+    seen, kept_from = _kept_seen(poller.seen, poller.repair_through)
+    gaps = [*poller.live_gaps, *poller.repair_gaps]
+    limit_gap = _limit_gap(poller.repair_through, kept_from, poller.repair_gaps)
     if limit_gap is not None:
         gaps.append(limit_gap)
     next_cursor = StreamCursor.model_validate(
         dict(cursor)
         | {
-            "through": max(through, kept_from),
-            "last_id": last_id,
+            "through": max(poller.through, kept_from),
+            "last_id": poller.last_id,
             "repair_through": kept_from,
             "seen": seen,
         }

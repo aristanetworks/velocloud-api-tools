@@ -735,7 +735,7 @@ async def read_newest_first(
     page_request = request
     while True:
         reply = await read_page(page_request)
-        page = checked_page(reply, rows[-1:], ids)
+        page = _checked_page(reply, rows[-1:], ids)
         if page.fault is not None:
             return NewestFirst(tuple(rows), page.fault, page.archived)
         if clock() > deadline:
@@ -750,7 +750,7 @@ async def read_newest_first(
         page_request = request.model_copy(update={"next_page_link": cursor})
 
 
-def checked_page(
+def _checked_page(
     reply: PaginatedResult[GetEnterpriseEventsItem],
     previous: Sequence[GetEnterpriseEventsItem],
     ids: AbstractSet[int | MISSING],

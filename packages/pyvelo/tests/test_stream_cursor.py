@@ -245,7 +245,7 @@ def test_an_unknown_kind_is_refused(form: _Form) -> None:
         {"through": "2026-12-01T09:30:00"},
         {"through": "2026-12-01T09:30:00.500000Z"},
         {"repair_through": "2026-12-01T09:40:00Z"},
-        {"last_id": 0},
+        {"last_id": -1},
         {"last_id": "48211"},
         {"last_id": True},
         {"seen": {"2026-12-01T09:33:00Z": ["not-an-id"]}},

@@ -20,7 +20,13 @@ from pyvelo.client._event_poll import poll_from_cursor
 from pyvelo.client._event_slices import PageFault, ReadFailed, Unverified
 from pyvelo.client.enums.event import EventType
 from pyvelo.client.exceptions import VcoOperationError
-from pyvelo.client.schemas.event import EVENT_PAGE_LIMIT, GetEnterpriseEventsItem
+from pyvelo.client.schemas.event import (
+    EVENT_PAGE_LIMIT,
+    CreatedRule,
+    GetEnterpriseEventPage,
+    GetEnterpriseEventsItem,
+    IdRule,
+)
 from pyvelo.client.stream_cursor import vco_fingerprint
 from pyvelo.core import missing_or
 from pyvelo.core.filters import F, Filter
@@ -226,20 +232,106 @@ async def test_a_burst_bigger_than_a_page_in_one_second_comes_back_whole() -> No
     assert sorted(_ids([batch])) == sorted(row.logical_id for row in burst)
 
 
-async def test_a_first_read_past_a_page_stops_at_its_top_id_and_reads_on_by_id() -> (
+async def test_a_new_cursor_seeds_its_last_id_from_the_page_before_its_start() -> None:
+    vco = PollVco(now=_T0)
+    before = vco.add(*(_row(_T0 - timedelta(seconds=s)) for s in (90, 30)))
+    after = vco.add(_row(_at(5)), _row(_at(12)))
+    [batch] = await _poll_at(vco, _cursor(), [30])
+    seed = vco.requests[0]
+    assert (seed.filter.rules, seed.interval.start, seed.interval.end) == (
+        [CreatedRule.at("lesserThan", _T0)],
+        _T0 - timedelta(days=1),
+        _T0 + timedelta(days=1),
+    )
+    assert _ids([batch]) == [row.logical_id for row in after]
+    assert batch.cursor.last_id == after[-1].id_
+    seed_id = missing_or(before[-1].id_, 0)
+    assert vco.requests[1].filter.rules[1] == IdRule.of("greaterThan", seed_id)
+
+
+async def test_an_event_after_the_start_with_an_id_below_the_seed_is_repaired() -> None:
+    vco = PollVco(now=_T0)
+    vco.add(_row(_T0 - timedelta(seconds=30)))
+    low = vco.add(_row(_at(5)), numbered_at=_T0 - timedelta(seconds=60))
+    batches = await _poll_at(vco, _cursor(), [30, 200, 400])
+    assert [_ids([batch]) for batch in batches] == [[], [low[0].logical_id], []]
+
+
+async def test_a_failed_seed_read_is_a_gap_and_the_cursor_stays() -> None:
+    vco = PollVco(now=_T0)
+    vco.add(_row(_at(5)))
+    vco.failing[None] = 1
+    cursor = _cursor()
+    [failed] = await _poll_at(vco, cursor, [30])
+    assert [(gap.start, gap.end, gap.reason) for gap in failed.gaps] == [
+        (_T0, _at(15), ReadFailed("VcoOperationError", "boom"))
+    ]
+    assert (failed.events, failed.cursor) == ((), cursor)
+    assert vco.requests[0].filter.rules == [CreatedRule.at("lesserThan", _T0)]
+
+
+def _live_ceilings(requests: Iterable[GetEnterpriseEventPage]) -> list[str]:
+    return [
+        rule.values[0]
+        for request in requests
+        if any(
+            isinstance(rule, IdRule) and rule.op == "greaterThan"
+            for rule in request.filter.rules
+        )
+        for rule in request.filter.rules
+        if isinstance(rule, CreatedRule)
+    ]
+
+
+async def test_one_poll_reads_a_backlog_in_hour_windows() -> None:
+    start = _T0 - timedelta(hours=2, minutes=30)
+    vco = PollVco(now=_T0)
+    rows = vco.add(*(_row(start + timedelta(minutes=m)) for m in range(0, 150, 10)))
+    [batch] = await _poll_at(vco, _cursor(start=start), [15])
+    assert batch.gaps == ()
+    assert _ids([batch]) == [row.logical_id for row in rows]
+    assert _live_ceilings(vco.requests) == [
+        CreatedRule.at("lesserThan", when).values[0]
+        for when in (start + timedelta(hours=1), start + timedelta(hours=2), _T0)
+    ]
+    assert len(vco.requests) == 6
+
+
+async def test_a_backlog_too_big_for_one_poll_clears_over_several() -> None:
+    start = _T0 - timedelta(hours=6)
+    vco = PollVco(now=_T0, tick_per_row=timedelta(milliseconds=100))
+    rows = vco.add(
+        *(_row(start + timedelta(seconds=s)) for s in range(0, 6 * 3600, 10))
+    )
+    cursor = _cursor(start=start)
+    batches: list[EventBatch] = []
+    while cursor.through <= rows[-1].created:
+        vco.now += timedelta(seconds=20)
+        started = vco.now
+        batch = await _poll(vco, cursor)
+        assert batch.events
+        assert batch.gaps == ()
+        if batch.cursor.through <= rows[-1].created:
+            assert batch.poll_after == started
+        assert batch.cursor.through > cursor.through
+        assert (batch.cursor.last_id or 0) > (cursor.last_id or 0)
+        batches.append(batch)
+        cursor = batch.cursor
+    assert len(batches) > 1
+    keys = [(row.created, row.logical_id) for batch in batches for row in batch.events]
+    assert keys == sorted(keys)
+    assert _ids(batches) == [row.logical_id for row in rows]
+
+
+async def test_a_poll_out_of_time_between_windows_has_no_gap_and_polls_again_now() -> (
     None
 ):
-    vco = PollVco(now=_T0)
-    burst = vco.add(*_burst(_at(13)))
-    late = vco.add(_row(_at(20), happened=timedelta(hours=-2)))
-    capped, next_poll = await _poll_at(vco, _cursor(), [40, 41])
-    assert capped.gaps == ()
-    assert sorted(_ids([capped])) == sorted(row.logical_id for row in burst)
-    assert capped.cursor.through == _T0
-    assert capped.cursor.last_id == max(missing_or(row.id_, 0) for row in burst)
-    assert capped.poll_after == _at(40)
-    assert _ids([next_poll]) == [row.logical_id for row in late]
-    assert next_poll.cursor.through == _at(26)
+    start = _T0 - timedelta(hours=5)
+    vco = PollVco(now=_T0, tick=timedelta(seconds=20))
+    [batch] = await _poll_at(vco, _cursor(start=start, last_id=1), [0])
+    assert batch.gaps == ()
+    assert batch.cursor.through == start + timedelta(hours=3)
+    assert batch.poll_after == _T0
 
 
 @pytest.mark.parametrize(
@@ -257,7 +349,7 @@ async def test_a_read_too_crowded_to_check_is_split_by_type_else_a_gap(
     assert [gap.reason for gap in batch.gaps] == [PageFault.PAGES_ENDED] * gaps
     assert len(batch.events) == (_BURST if gaps == 0 else 0)
     if gaps:
-        assert batch.cursor == cursor
+        assert (batch.cursor.through, batch.cursor.repair_through) == (_T0, _T0)
 
 
 async def test_a_live_read_too_crowded_to_check_is_split_by_type() -> None:
@@ -354,11 +446,23 @@ async def test_rows_that_cannot_be_checked_are_a_gap() -> None:
 
 
 async def test_rows_received_outside_the_times_asked_for_are_a_gap() -> None:
-    vco = PollVco(now=_T0, zone=timedelta(hours=1))
+    vco = PollVco(now=_T0, zone=timedelta(hours=-1))
     vco.add(_row(_at(5) - timedelta(hours=1)), _row(_at(5)))
     [batch] = await _poll_at(vco, _cursor(), [30])
     assert [gap.reason for gap in batch.gaps] == [Unverified.NOT_ASKED_FOR]
     assert (batch.events, batch.cursor.through) == ((), _T0)
+
+
+async def test_live_rows_received_after_the_window_asked_for_are_a_gap() -> None:
+    start = _T0 - timedelta(hours=2)
+    vco = PollVco(now=_T0, zone=timedelta(hours=-1))
+    vco.add(_row(start + timedelta(minutes=90)))
+    cursor = _cursor(start=start, last_id=1)
+    [batch] = await _poll_at(vco, cursor, [0])
+    assert [(gap.start, gap.reason) for gap in batch.gaps] == [
+        (start, Unverified.NOT_ASKED_FOR)
+    ]
+    assert (batch.events, batch.cursor.through) == ((), start)
 
 
 async def test_rows_outside_the_ids_asked_for_are_a_gap() -> None:
@@ -371,14 +475,14 @@ async def test_rows_outside_the_ids_asked_for_are_a_gap() -> None:
     assert batch.cursor == bootstrap.cursor
 
 
-async def test_a_quiet_first_read_moves_the_repair_point_to_the_overlap() -> None:
+async def test_a_quiet_first_poll_seeds_zero_and_moves_the_repair_point() -> None:
     vco = PollVco(now=_T0)
     [batch] = await _poll_at(vco, _cursor(), [300])
     cursor = batch.cursor
     assert (cursor.through, cursor.repair_through, cursor.last_id) == (
         _at(285),
         _at(165),
-        None,
+        0,
     )
 
 
@@ -638,6 +742,6 @@ async def test_a_polled_event_has_its_edge_when_its_read_named_one() -> None:
 async def test_a_page_of_the_wrong_size_is_a_gap_that_names_it() -> None:
     vco = PollVco(now=_T0, reported_limit=EVENT_PAGE_LIMIT - 1)
     vco.add(_row(_at(5)))
-    [batch] = await _poll_at(vco, _cursor(), [30])
+    [batch] = await _poll_at(vco, _cursor(last_id=1), [30])
     assert [gap.reason for gap in batch.gaps] == [PageFault.PAGE_SIZE]
     assert len(vco.requests) == 1
