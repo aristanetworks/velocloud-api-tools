@@ -138,8 +138,8 @@ def test_all_with_a_resource_named_is_refused() -> None:
         (
             ("edges", "x"),
             (
-                "refused: 'edges' is neither a kind (address-group, profile, edge)"
-                " nor a file of the files"
+                "refused: 'edges' is neither a kind (address-group, service-group,"
+                " profile, edge) nor a file of the files"
             ),
         ),
         (("edge",), "refused: edge names no resource"),

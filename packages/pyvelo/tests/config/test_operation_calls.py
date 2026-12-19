@@ -18,7 +18,9 @@ from fake_vco import (
 )
 from fake_vco_behaviours import NotModelled
 from fake_vco_renames import RENAME_EDGE, RENAME_PROFILE, UPDATE_GROUP
+from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.exceptions import VcoOperationError
+from pyvelo.client.schemas.enterprise import InsertObjectGroup
 from pyvelo.config.bindings.calls import ids, send, write_module
 from pyvelo.config.bindings.calls.ids import OperationError
 from pyvelo.config.bindings.desired import Desired
@@ -26,8 +28,9 @@ from pyvelo.config.bindings.helpers import SEGMENT_REF, module_refs
 from pyvelo.config.bindings.module_writes import module_payload
 from pyvelo.config.bindings.put_helpers import with_module
 from pyvelo.config.identity import followed, ids_by_name
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.model.common import GLOBAL_SEGMENT
+from pyvelo.config.model import ResourceKey, ServiceGroup
+from pyvelo.config.model.common import GLOBAL_SEGMENT, PortRange
+from pyvelo.config.model.service_group import CodeRange, IcmpMatch
 from pyvelo.config.observe import observe
 from pyvelo.config.operations import Operation
 from pyvelo.config.operations.change import (
@@ -35,22 +38,29 @@ from pyvelo.config.operations.change import (
     SetDeviceSecretsOff,
     UpdateAddressGroupDomains,
     UpdateAddressGroupPrefixes,
+    UpdateServiceGroupIcmp,
+    UpdateServiceGroupIcmpv6,
+    UpdateServiceGroupTcp,
+    UpdateServiceGroupUdp,
 )
 from pyvelo.config.operations.create import (
     CreateAddressGroup,
     CreateProfile,
+    CreateServiceGroup,
     ProvisionEdge,
 )
 from pyvelo.config.operations.delete import (
     DeleteAddressGroup,
     DeleteEdge,
     DeleteProfile,
+    DeleteServiceGroup,
 )
 from pyvelo.config.operations.rename import (
     RENAMES,
     RenameAddressGroup,
     RenameEdge,
     RenameProfile,
+    RenameServiceGroup,
 )
 from pyvelo.config.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
 from pyvelo.config.verify import call_problems
@@ -434,3 +444,103 @@ async def test_a_sent_rename_reads_back_as_renamed(old: ResourceKey) -> None:
         ids=ids,
     )
     assert call_problems(op, followed(reread, ids), None, seen={}, desired={}) == ()
+
+
+WEB: Final = ServiceGroup(kind="ServiceGroup", name="web", udp=(53,), tcp=(443,))
+WEB_KEY: Final = ResourceKey("ServiceGroup", WEB.name)
+UDP_53: Final = {"proto": 17, "port_low": 53, "port_high": 53}
+TCP_443: Final = {"proto": 6, "port_low": 443, "port_high": 443}
+ECHO: Final = {"proto": 1, "type": 8, "code_low": None, "code_high": None}
+ECHO_V6: Final = {"proto": 58, "type": 128, "code_low": 0, "code_high": 5}
+
+
+async def service_group_call(op: Operation) -> tuple[FakeVco, int]:
+    fake = FakeVco("17-spoke-edges")
+    made = await fake.client().insert_object_group(
+        InsertObjectGroup(
+            name=WEB.name,
+            type_=ObjectGroupType.PORT_GROUP,
+            data=[UDP_53, TCP_443],
+            enterprise_id=1,
+        )
+    )
+    found = await snapshot_of(fake, replace(DOCS, service_groups={WEB.name: WEB}))
+    fake.calls.clear()
+    ids = {WEB_KEY: made.id_}
+    _ = await send(fake.client(), op, found, Desired.of(found, "v"), ids=ids)
+    return fake, made.id_
+
+
+async def test_create_service_group_writes_tcp_udp_icmp_then_icmpv6_rows() -> None:
+    group = ServiceGroup(
+        kind="ServiceGroup",
+        name="new",
+        icmpv6=(IcmpMatch(type=128, code=CodeRange(low=0, high=5)),),
+        icmp=(IcmpMatch(type=8),),
+        udp=(53,),
+        tcp=(PortRange(low=8000, high=8100), 443),
+    )
+    op = CreateServiceGroup(ResourceKey("ServiceGroup", "new"), group.entries())
+    _, params = await last_call("17-spoke-edges", op)
+    assert (params["name"], params["type"]) == ("new", "port_group")
+    assert params["data"] == [
+        TCP_443,
+        {"proto": 6, "port_low": 8000, "port_high": 8100},
+        UDP_53,
+        ECHO,
+        ECHO_V6,
+    ]
+
+
+@pytest.mark.parametrize(
+    ("op", "data"),
+    [
+        (
+            UpdateServiceGroupTcp(WEB_KEY, (80,)),
+            [{**TCP_443, "port_low": 80, "port_high": 80}, UDP_53],
+        ),
+        (UpdateServiceGroupUdp(WEB_KEY, ()), [TCP_443]),
+        (
+            UpdateServiceGroupIcmp(WEB_KEY, (IcmpMatch(type=8),)),
+            [TCP_443, UDP_53, ECHO],
+        ),
+        (
+            UpdateServiceGroupIcmpv6(
+                WEB_KEY, (IcmpMatch(type=128, code=CodeRange(low=0, high=5)),)
+            ),
+            [TCP_443, UDP_53, ECHO_V6],
+        ),
+    ],
+)
+async def test_a_service_group_update_sends_its_name_and_every_row(
+    op: Operation, data: list[Json]
+) -> None:
+    fake, number = await service_group_call(op)
+    assert fake.calls == [
+        (
+            "enterprise/updateObjectGroup",
+            {"id": number, "enterpriseId": 1, "name": WEB.name, "data": data},
+        )
+    ]
+
+
+async def test_a_service_group_rename_sends_its_rows_as_read() -> None:
+    fake, number = await service_group_call(RenameServiceGroup(WEB_KEY, WEB.name))
+    assert fake.calls == [
+        (
+            UPDATE_GROUP,
+            {
+                "id": number,
+                "enterpriseId": 1,
+                "name": WEB.name,
+                "data": [UDP_53, TCP_443],
+            },
+        )
+    ]
+
+
+async def test_a_service_group_delete_sends_its_id() -> None:
+    fake, number = await service_group_call(DeleteServiceGroup(WEB_KEY))
+    assert fake.calls == [
+        ("enterprise/deleteObjectGroup", {"id": number, "enterpriseId": 1})
+    ]

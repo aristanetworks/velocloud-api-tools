@@ -29,6 +29,11 @@ _SERVICE: Final = "NETWORK_SERVICE"
 _GROUP: Final = "PROPERTY"
 _SEGMENT: Final = "NETWORK_SEGMENT"
 _GROUP_TYPES: Final = frozenset({"address_group", "port_group"})
+_PORT_GROUP: Final = "port_group"
+_PORT_PROTOCOLS: Final = frozenset({6, 17})
+_ICMP_PROTOCOLS: Final = frozenset({1, 58})
+_ICMP_KEYS: Final = ("type", "code_low", "code_high")
+_MOST_PORT_ROWS: Final = 256
 _NAME_IN_DATA: Final = frozenset({"netflowCollector", "netflowFilter"})
 _FIRST_ID: Final = 90_000
 _TIME: Final = "2024-01-01T00:00:00.000Z"
@@ -56,6 +61,27 @@ def _derived_dns(data: dict[str, Any]) -> dict[str, Any]:
         out["secondary"] = held[1] if len(held) > 1 else ""
     out.setdefault("ipv6Servers", [])
     return out
+
+
+def _port_row_problem(row: object) -> str | None:
+    """Why the VCO refuses a service group row, as it says it."""
+    fields = cast("dict[str, Any]", row) if isinstance(row, dict) else {}
+    proto = fields.get("proto")
+    if proto in _ICMP_PROTOCOLS:
+        if any(key not in fields for key in _ICMP_KEYS):
+            return "Service group rule dont have type/ code_low/ code_high"
+        return None
+    if proto not in _PORT_PROTOCOLS:
+        return (
+            "Invalid port group rule: Protocol must be either set to 6(TCP) or"
+            " 17(UDP) or 1(ICMP) or 58(ICMPV6)"
+        )
+    if "port_high" not in fields:
+        return "Port group rule does not specify port_high"
+    low, high = fields.get("port_low"), fields["port_high"]
+    if isinstance(low, int) and isinstance(high, int) and low > high:
+        return "Invalid port group rule: port_low is greater than port_high"
+    return None
 
 
 def _flat_refs(refs: object) -> list[dict[str, Any]]:
@@ -171,6 +197,15 @@ class ObjectStore:
             and (
                 o["name"].casefold() == name.casefold() if folded else o["name"] == name
             )
+            for o in self.store.objects.values()
+        )
+
+    def _named_folded(self, type_: str, name: str) -> bool:
+        """Whether an object group of *type_* has *name*, ignoring case."""
+        return any(
+            o["object"] == _GROUP
+            and o["type"] == type_
+            and o["name"].casefold() == name.casefold()
             for o in self.store.objects.values()
         )
 
@@ -371,6 +406,16 @@ class ObjectStore:
             and params.get("id") in (None, o["id"])
         ]
 
+    def _check_rows(self, type_: str, data: object) -> None:
+        if type_ != _PORT_GROUP or not isinstance(data, list):
+            return
+        rows = cast("list[object]", data)
+        if len(rows) > _MOST_PORT_ROWS:
+            raise self._refused("Number of rules greater than 256")
+        for row in rows:
+            if (problem := _port_row_problem(row)) is not None:
+                raise self._refused(problem)
+
     def _insert_group(self, params: dict[str, Any]) -> object:
         path = "enterprise/insertObjectGroup"
         name: str = self._required(params, "name", path)
@@ -381,6 +426,9 @@ class ObjectStore:
             raise self._validation("type", f"unknown object group type {type_}")
         if self._named(_GROUP, type_, name):
             raise self._refused("Name must be Unique")
+        if type_ == _PORT_GROUP and self._named_folded(type_, name):
+            raise self._refused("Internal error")
+        self._check_rows(type_, data)
         row = self._new_object(_GROUP, type_, name, data, params.get("description"))
         return {"id": row["id"], "rows": 1}
 
@@ -392,6 +440,7 @@ class ObjectStore:
             raise self._refused(f"object group not found with ID: {object_id}")
         if not isinstance(params.get("data"), list):
             raise self._refused("data object is not an array")
+        self._check_rows(row["type"], params["data"])
         self._set_fields(row, params)
         self._set_data(row, params["data"])
         return {"rows": 1}
@@ -401,6 +450,8 @@ class ObjectStore:
         self._write()
         if self._object(_GROUP, object_id) is None:
             return {"rows": 0}
+        if self._users(object_id):
+            raise self._refused(f"Object with id:{object_id} is in use")
         del self.store.objects[object_id]
         return {"rows": 1}
 

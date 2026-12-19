@@ -6,23 +6,39 @@ from typing import Final, TypeIs
 
 from pyvelo.config.bindings.base import Source
 from pyvelo.config.bindings.field_ops import ResourceFieldOperations
-from pyvelo.config.model import AddressGroup, Edge, Profile, Resource, ResourceKey
+from pyvelo.config.model import (
+    AddressGroup,
+    Edge,
+    Profile,
+    Resource,
+    ResourceKey,
+    ServiceGroup,
+)
+from pyvelo.config.model.common import PortRange
+from pyvelo.config.model.service_group import Entry, IcmpMatch
 from pyvelo.config.operations import Operation, Outcomes, Refused
 from pyvelo.config.operations.change import (
     AssignProfile,
     SetDeviceSecretsOff,
     UpdateAddressGroupDomains,
     UpdateAddressGroupPrefixes,
+    UpdateServiceGroupIcmp,
+    UpdateServiceGroupIcmpv6,
+    UpdateServiceGroupTcp,
+    UpdateServiceGroupUdp,
+    entry_field,
 )
 from pyvelo.config.operations.create import (
     CreateAddressGroup,
     CreateProfile,
+    CreateServiceGroup,
     ProvisionEdge,
 )
 from pyvelo.config.operations.delete import (
     DeleteAddressGroup,
     DeleteEdge,
     DeleteProfile,
+    DeleteServiceGroup,
 )
 from pyvelo.config.ownership import Kind
 
@@ -70,6 +86,8 @@ def create_operation(key: ResourceKey, resource: Resource) -> Operation:
             )
         case AddressGroup():
             return CreateAddressGroup(key, resource.prefixes, resource.domains)
+        case ServiceGroup():
+            return CreateServiceGroup(key, resource.entries())
 
 
 def delete_operation(key: ResourceKey) -> Operation:
@@ -81,6 +99,8 @@ def delete_operation(key: ResourceKey) -> Operation:
             return DeleteEdge(key)
         case "AddressGroup":
             return DeleteAddressGroup(key)
+        case "ServiceGroup":
+            return DeleteServiceGroup(key)
 
 
 def _assign(resource: ResourceKey, before: str | None, after: str | None) -> Outcomes:
@@ -118,3 +138,24 @@ domain_operations: Final = ResourceFieldOperations(
     _is_tuple_of(str), _update(UpdateAddressGroupDomains)
 )
 """Updates an existing address group's domains."""
+
+
+def _is_entries(value: object) -> TypeIs[tuple[Entry, ...]]:
+    if not isinstance(value, tuple):
+        return False
+    items: tuple[object, ...] = value
+    return all(
+        type(item) is int or isinstance(item, PortRange | IcmpMatch) for item in items
+    )
+
+
+SERVICE_GROUP_OPERATIONS: Final = {
+    entry_field(update): ResourceFieldOperations(_is_entries, _update(update))
+    for update in (
+        UpdateServiceGroupTcp,
+        UpdateServiceGroupUdp,
+        UpdateServiceGroupIcmp,
+        UpdateServiceGroupIcmpv6,
+    )
+}
+"""Updates each entry field of an existing service group, by field."""

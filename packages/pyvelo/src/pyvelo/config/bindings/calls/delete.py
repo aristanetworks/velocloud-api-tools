@@ -8,11 +8,13 @@ from pyvelo.client.schemas.configuration import DeleteConfiguration
 from pyvelo.client.schemas.edge import DeleteEdge as DeleteEdgeRequest
 from pyvelo.client.schemas.enterprise import DeleteObjectGroup
 from pyvelo.config.bindings.calls.ids import OperationError, group_row, id_of
+from pyvelo.config.model import KIND_NOUNS
 from pyvelo.config.operations.delete import (
     Delete,
     DeleteAddressGroup,
     DeleteEdge,
     DeleteProfile,
+    DeleteServiceGroup,
 )
 from pyvelo.config.snapshot import Snapshot, vco_id
 
@@ -36,7 +38,7 @@ async def send_delete(
                     id_=id_of(snapshot, op.resource), enterprise_id=enterprise
                 )
             )
-        case DeleteAddressGroup():
+        case DeleteAddressGroup() | DeleteServiceGroup():
             group = vco_id(group_row(snapshot, op.resource))
             try:
                 _ = await client.delete_object_group(
@@ -49,7 +51,8 @@ async def send_delete(
                 ):
                     raise
                 raise OperationError(
-                    f"address group {op.resource.name} is still used by a rule"
+                    f"{KIND_NOUNS[op.resource.kind][0]} {op.resource.name} is still"
+                    " used by a rule"
                     " outside these files; remove that rule first"
                 ) from error
         case _:

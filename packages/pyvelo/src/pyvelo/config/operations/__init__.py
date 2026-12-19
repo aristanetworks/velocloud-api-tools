@@ -14,6 +14,10 @@ from pyvelo.config.operations.change import (
     SetDeviceSecretsOff,
     UpdateAddressGroupDomains,
     UpdateAddressGroupPrefixes,
+    UpdateServiceGroupIcmp,
+    UpdateServiceGroupIcmpv6,
+    UpdateServiceGroupTcp,
+    UpdateServiceGroupUdp,
 )
 from pyvelo.config.operations.create import CREATES, Create
 from pyvelo.config.operations.delete import DELETES, Delete
@@ -35,6 +39,10 @@ type Change = (
     | AssignProfile
     | UpdateAddressGroupPrefixes
     | UpdateAddressGroupDomains
+    | UpdateServiceGroupTcp
+    | UpdateServiceGroupUdp
+    | UpdateServiceGroupIcmp
+    | UpdateServiceGroupIcmpv6
     | EnableHub
     | EnableBackhaul
     | DisableBackhaul

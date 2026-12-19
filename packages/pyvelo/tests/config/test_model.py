@@ -92,7 +92,7 @@ def test_spoke_profile_reads_as_written() -> None:
 
 def test_json_schemas_cover_each_kind_with_field_docs() -> None:
     schemas = json_schemas()
-    assert set(schemas) == {"Target", "AddressGroup", "Profile", "Edge"}
+    assert set(schemas) == {"Target", "AddressGroup", "ServiceGroup", "Profile", "Edge"}
     texts = {kind: repr(schema) for kind, schema in schemas.items()}
     edge = cast("dict[str, Any]", schemas["Edge"])
     assert edge["properties"]["profile"]["description"]

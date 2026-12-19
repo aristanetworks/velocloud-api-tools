@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 import pytest
 from pydantic import BaseModel, Field
 from pyvelo.config.flatten import flatten, item_type, marked, under, within
-from pyvelo.config.model import RESOURCES
+from pyvelo.config.model import RESOURCES, ServiceGroup
 from pyvelo.config.ownership import (
     Atomic,
     CreateOnly,
@@ -15,6 +15,8 @@ from pyvelo.config.ownership import (
     Set,
 )
 from schedule_documents import DOCS
+
+WEB = ServiceGroup(kind="ServiceGroup", name="web", tcp=(443,))
 
 type Names[T] = Annotated[tuple[T, ...], Set()]
 
@@ -79,7 +81,8 @@ def test_granular_model_gives_a_leaf_per_field() -> None:
 
 @pytest.mark.parametrize("kind", RESOURCES)
 def test_renamed_from_is_not_a_leaf(kind: Kind) -> None:
-    resource = next(r for key, r in DOCS.resources() if key.kind == kind)
+    found = {key.kind: r for key, r in DOCS.resources()}
+    resource = found.get(kind, WEB)
     renamed = resource.model_copy(update={"renamed_from": "old"})
     assert flatten(renamed).leaves == flatten(resource).leaves
 

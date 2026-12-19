@@ -8,11 +8,13 @@ from pyvelo.config.model.address_group import AddressGroup
 from pyvelo.config.model.common import ResourceKey
 from pyvelo.config.model.edge import Edge, EdgeSegment
 from pyvelo.config.model.profile import Profile, Segment
+from pyvelo.config.model.service_group import ServiceGroup
 from pyvelo.config.model.target import Target
 from pyvelo.config.ownership import Kind
 from pyvelo.core.json import Json, is_dict, is_list
 
 __all__ = [
+    "KIND_NOUNS",
     "KIND_WORDS",
     "RESOURCES",
     "AddressGroup",
@@ -20,6 +22,7 @@ __all__ = [
     "Profile",
     "Resource",
     "ResourceKey",
+    "ServiceGroup",
     "Target",
     "Wanted",
     "json_schemas",
@@ -27,18 +30,27 @@ __all__ = [
     "segments_of",
 ]
 
-type Resource = AddressGroup | Profile | Edge
+type Resource = AddressGroup | ServiceGroup | Profile | Edge
 type Wanted = Mapping[ResourceKey, Resource]
 
-RESOURCES: Final[Mapping[Kind, type[AddressGroup] | type[Profile] | type[Edge]]] = {
+RESOURCES: Final[
+    Mapping[Kind, type[AddressGroup] | type[ServiceGroup] | type[Profile] | type[Edge]]
+] = {
     "AddressGroup": AddressGroup,
+    "ServiceGroup": ServiceGroup,
     "Profile": Profile,
     "Edge": Edge,
 }
 """Each kind's model, in the order plans list them."""
 _KINDS: Final[Mapping[str, Kind]] = {kind: kind for kind in RESOURCES}
+KIND_NOUNS: Final[Mapping[Kind, tuple[str, str]]] = {
+    kind: (noun, f"{noun}s")
+    for kind in RESOURCES
+    if (noun := re.sub(r"(?<=[a-z])(?=[A-Z])", " ", kind).lower())
+}
+"""Each kind as text names one and many of it: address group, address groups."""
 KIND_WORDS: Final[Mapping[str, Kind]] = {
-    re.sub(r"(?<=[a-z])(?=[A-Z])", "-", kind).lower(): kind for kind in RESOURCES
+    one.replace(" ", "-"): kind for kind, (one, _) in KIND_NOUNS.items()
 }
 """Each kind as a command line's lowercase word: profile, edge, address-group."""
 

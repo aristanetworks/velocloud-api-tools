@@ -2,7 +2,7 @@
 
 import os
 from collections.abc import Collection, Iterable, Iterator, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Final, NamedTuple, Self
 
@@ -16,6 +16,7 @@ from pyvelo.config.model import (
     Profile,
     Resource,
     ResourceKey,
+    ServiceGroup,
     Target,
 )
 from pyvelo.config.model.common import PROBLEMS, FieldProblem, is_union_tag
@@ -30,6 +31,7 @@ _FOLDERS: dict[Kind, PurePosixPath] = {
     "Profile": PurePosixPath("profiles"),
     "Edge": PurePosixPath("edges"),
     "AddressGroup": PurePosixPath("objects/address-groups"),
+    "ServiceGroup": PurePosixPath("objects/service-groups"),
 }
 _KINDS: dict[tuple[str, ...], Kind] = {
     folder.parts: kind for kind, folder in _FOLDERS.items()
@@ -42,7 +44,8 @@ def folder_of(kind: Kind) -> PurePosixPath:
 
 
 _MISPLACED = (
-    "YAML files belong in target.yaml, profiles/, edges/ or objects/address-groups/"
+    "YAML files belong in target.yaml, profiles/, edges/, objects/address-groups/"
+    " or objects/service-groups/"
 )
 
 _EMPTY_KEY = "the key is empty; give a value or leave the key out"
@@ -67,10 +70,14 @@ class Documents:
     profiles: Mapping[str, Profile]
     edges: Mapping[str, Edge]
     files: Mapping[ResourceKey, PurePosixPath]
+    service_groups: Mapping[str, ServiceGroup] = field(
+        default_factory=dict[str, ServiceGroup]
+    )
 
     def _groups(self) -> dict[Kind, Mapping[str, Resource]]:
         return {
             "AddressGroup": self.address_groups,
+            "ServiceGroup": self.service_groups,
             "Profile": self.profiles,
             "Edge": self.edges,
         }
@@ -100,6 +107,7 @@ class Documents:
         return replace(
             self,
             address_groups=kept("AddressGroup", self.address_groups),
+            service_groups=kept("ServiceGroup", self.service_groups),
             profiles=kept("Profile", self.profiles),
             edges=kept("Edge", self.edges),
             files={k: f for k, f in self.files.items() if k not in keys},
@@ -215,13 +223,17 @@ def _read(
         return None
 
 
+def _of_kind[R: Resource](
+    found: Mapping[ResourceKey, Resource], model: type[R]
+) -> dict[str, R]:
+    return {key.name: r for key, r in found.items() if isinstance(r, model)}
+
+
 def load_documents(root: Path) -> Documents:
     """Load every file under *root*; raises DocumentError listing all problems."""
     problems: list[Problem] = []
     target: Target | None = None
-    address_groups: dict[str, AddressGroup] = {}
-    profiles: dict[str, Profile] = {}
-    edges: dict[str, Edge] = {}
+    found: dict[ResourceKey, Resource] = {}
     files: dict[ResourceKey, PurePosixPath] = {}
     first_by_folded: dict[tuple[str, str], PurePosixPath] = {}
     for file in _yaml_files(root):
@@ -241,12 +253,7 @@ def load_documents(root: Path) -> Documents:
                 problems.append(Problem(file, "name", message))
                 continue
             first_by_folded[folded] = file
-            if isinstance(resource, AddressGroup):
-                address_groups[key.name] = resource
-            elif isinstance(resource, Profile):
-                profiles[key.name] = resource
-            else:
-                edges[key.name] = resource
+            found[key] = resource
             files[key] = file
     if not (root / TARGET_FILE).is_file() and not any(
         p.file == TARGET_FILE for p in problems
@@ -256,8 +263,9 @@ def load_documents(root: Path) -> Documents:
         raise DocumentError(tuple(problems))
     return Documents(
         target=target,
-        address_groups=address_groups,
-        profiles=profiles,
-        edges=edges,
+        address_groups=_of_kind(found, AddressGroup),
+        service_groups=_of_kind(found, ServiceGroup),
+        profiles=_of_kind(found, Profile),
+        edges=_of_kind(found, Edge),
         files=files,
     )

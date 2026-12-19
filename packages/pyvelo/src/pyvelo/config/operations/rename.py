@@ -56,10 +56,16 @@ class RenameAddressGroup(_Rename):
     """Rename the address group."""
 
 
-type Rename = RenameProfile | RenameEdge | RenameAddressGroup
+@dataclass(frozen=True)
+class RenameServiceGroup(_Rename):
+    """Rename the service group."""
+
+
+type Rename = RenameProfile | RenameEdge | RenameAddressGroup | RenameServiceGroup
 
 RENAMES: Final[Mapping[Kind, type[Rename]]] = {
     "Profile": RenameProfile,
     "Edge": RenameEdge,
     "AddressGroup": RenameAddressGroup,
+    "ServiceGroup": RenameServiceGroup,
 }

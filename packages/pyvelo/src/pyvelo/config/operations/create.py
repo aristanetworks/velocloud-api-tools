@@ -6,6 +6,7 @@ from typing import ClassVar, Final, override
 
 from pyvelo.config.flatten import FieldPath
 from pyvelo.config.model import ResourceKey
+from pyvelo.config.model.service_group import Entry, EntryField
 from pyvelo.config.operations.record import (
     Created,
     OperationRecord,
@@ -90,6 +91,31 @@ class CreateAddressGroup(OperationRecord):
         return False
 
 
-type Create = CreateProfile | ProvisionEdge | CreateAddressGroup
+@dataclass(frozen=True)
+class CreateServiceGroup(OperationRecord):
+    """Create a service group with these entries."""
 
-CREATES: Final = (CreateProfile, ProvisionEdge, CreateAddressGroup)
+    phase: ClassVar[Phase] = "build"
+    writes: ClassVar[FieldPath | None] = None
+    created: ClassVar[Created | None] = "whole"
+    verified_by: ClassVar[VerifiedBy] = "created"
+    resource: ResourceKey
+    entries: tuple[tuple[EntryField, tuple[Entry, ...]], ...]
+    """Each entry field with its entries, in the order a write lists the rows."""
+
+    @override
+    def needs(self) -> frozenset[ResourceKey]:
+        return frozenset()
+
+    @override
+    def describe(self) -> str:
+        return f"create {self.resource.label}"
+
+    @override
+    def done(self, shown: Shown) -> bool:
+        return False
+
+
+type Create = CreateProfile | ProvisionEdge | CreateAddressGroup | CreateServiceGroup
+
+CREATES: Final = (CreateProfile, ProvisionEdge, CreateAddressGroup, CreateServiceGroup)

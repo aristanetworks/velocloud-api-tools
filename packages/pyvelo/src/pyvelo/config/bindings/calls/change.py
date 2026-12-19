@@ -26,6 +26,7 @@ from pyvelo.config.operations.change import (
     SetDeviceSecretsOff,
     UpdateAddressGroupDomains,
     UpdateAddressGroupPrefixes,
+    UpdateServiceGroupEntries,
 )
 from pyvelo.config.operations.roles import (
     DisableBackhaul,
@@ -33,7 +34,7 @@ from pyvelo.config.operations.roles import (
     EnableHub,
     HubRole,
 )
-from pyvelo.config.snapshot import ProfileWire, Snapshot, vco_id
+from pyvelo.config.snapshot import ProfileWire, Snapshot, vco_id, vco_name
 
 
 def _role_request[R: (EnableEdgeHub, EnableEdgeBackHaul, DisableEdgeBackHaul)](
@@ -91,6 +92,16 @@ async def send_change(
                 UpdateObjectGroup(
                     id_=vco_id(row),
                     enterprise_id=enterprise,
+                    data=group_data(row, op, ctx),
+                )
+            )
+        case UpdateServiceGroupEntries():
+            row = group_row(snapshot, op.resource)
+            _ = await client.update_object_group(
+                UpdateObjectGroup(
+                    id_=vco_id(row),
+                    enterprise_id=enterprise,
+                    name=vco_name(row),
                     data=group_data(row, op, ctx),
                 )
             )

@@ -1,5 +1,6 @@
 """A named group of ports and ICMP types that rules can match."""
 
+from collections.abc import Mapping
 from typing import Annotated, Final, Literal, Self
 
 from pydantic import Field, model_validator
@@ -8,6 +9,7 @@ from pyvelo.config.model.common import (
     Name,
     NumberOrRange,
     NumberRange,
+    PortRange,
     Ports,
     RenamedFrom,
     UserModel,
@@ -17,6 +19,14 @@ from pyvelo.config.model.common import (
     sorted_entries,
 )
 
+type EntryField = Literal["tcp", "udp", "icmp", "icmpv6"]
+PROTOCOLS: Final[Mapping[EntryField, int]] = {
+    "tcp": 6,
+    "udp": 17,
+    "icmp": 1,
+    "icmpv6": 58,
+}
+"""Each entry field's IP protocol number, in the order a write lists the rows."""
 _MOST_ENTRIES: Final = 256
 _ANY_CODE: Final = (-1, -1)
 
@@ -52,6 +62,8 @@ def _icmp_key(entry: IcmpMatch) -> tuple[int, ...]:
     return (entry.type, *code)
 
 
+type Entry = int | PortRange | IcmpMatch
+"""One entry of a service group: a port, a port range, or an ICMP match."""
 type PortSet = Annotated[tuple[Ports, ...], sorted_entries(number_bounds, number_text)]
 type IcmpSet = Annotated[
     tuple[IcmpMatch, ...], sorted_entries(_icmp_key, lambda entry: entry.text)
@@ -76,6 +88,15 @@ class ServiceGroup(UserModel):
     """ICMP types, each with an optional code or code range; absent: none."""
     icmpv6: IcmpSet = ()
     """ICMPv6 types, each with an optional code or code range; absent: none."""
+
+    def entries(self) -> tuple[tuple[EntryField, tuple[Entry, ...]], ...]:
+        """Each entry field with its entries, in the order a write lists the rows."""
+        return (
+            ("tcp", self.tcp),
+            ("udp", self.udp),
+            ("icmp", self.icmp),
+            ("icmpv6", self.icmpv6),
+        )
 
     @model_validator(mode="after")
     def _entries(self) -> Self:

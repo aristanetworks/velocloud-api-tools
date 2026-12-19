@@ -16,9 +16,10 @@ from pyvelo.config.bindings.vpn_ops import vpn_operations
 from pyvelo.config.compare import Action, FieldChange, FieldOutcome, ResourceComparison
 from pyvelo.config.flatten import FieldPath
 from pyvelo.config.life import Life
-from pyvelo.config.model import Profile, ResourceKey
+from pyvelo.config.model import Profile, ResourceKey, ServiceGroup
 from pyvelo.config.model.common import GLOBAL_SEGMENT, NAME
 from pyvelo.config.model.profile import Vpn
+from pyvelo.config.model.service_group import IcmpMatch
 from pyvelo.config.operations import (
     Change,
     Operation,
@@ -34,12 +35,17 @@ from pyvelo.config.operations.change import (
     SetDeviceSecretsOff,
     UpdateAddressGroupDomains,
     UpdateAddressGroupPrefixes,
+    UpdateServiceGroupIcmp,
+    UpdateServiceGroupIcmpv6,
+    UpdateServiceGroupTcp,
+    UpdateServiceGroupUdp,
 )
 from pyvelo.config.operations.create import (
     CREATES,
     Create,
     CreateAddressGroup,
     CreateProfile,
+    CreateServiceGroup,
     ProvisionEdge,
 )
 from pyvelo.config.operations.delete import (
@@ -48,6 +54,7 @@ from pyvelo.config.operations.delete import (
     DeleteAddressGroup,
     DeleteEdge,
     DeleteProfile,
+    DeleteServiceGroup,
 )
 from pyvelo.config.operations.record import Created, Phase, VerifiedBy
 from pyvelo.config.operations.rename import (
@@ -56,6 +63,7 @@ from pyvelo.config.operations.rename import (
     RenameAddressGroup,
     RenameEdge,
     RenameProfile,
+    RenameServiceGroup,
 )
 from pyvelo.config.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
 from pyvelo.config.ownership import Kind
@@ -69,6 +77,9 @@ NET: Final = (IPv4Network("10.9.0.0/24"),)
 NET_OLD: Final = (IPv4Network("10.8.0.0/24"),)
 DOMAINS: Final = ("login.example.com",)
 HUB_2: Final = ResourceKey("Edge", "ut1-hub-2")
+WEB: Final = ServiceGroup(kind="ServiceGroup", name="web", tcp=(443,))
+SERVICES: Final = ResourceKey("ServiceGroup", WEB.name)
+ECHO: Final = (IcmpMatch(type=8),)
 SEG: Final = GLOBAL_SEGMENT
 
 
@@ -98,6 +109,13 @@ SAMPLES: Final[dict[type[Operation], Operation]] = {
     RenameProfile: RenameProfile(SPOKE, "ut1-spoke-0"),
     RenameEdge: RenameEdge(SPOKE_1, "ut1-spoke-0"),
     RenameAddressGroup: RenameAddressGroup(GROUP, "ut1-dc-0"),
+    CreateServiceGroup: CreateServiceGroup(SERVICES, WEB.entries()),
+    UpdateServiceGroupTcp: UpdateServiceGroupTcp(SERVICES, (443,)),
+    UpdateServiceGroupUdp: UpdateServiceGroupUdp(SERVICES, (53,)),
+    UpdateServiceGroupIcmp: UpdateServiceGroupIcmp(SERVICES, ECHO),
+    UpdateServiceGroupIcmpv6: UpdateServiceGroupIcmpv6(SERVICES, ECHO),
+    DeleteServiceGroup: DeleteServiceGroup(SERVICES),
+    RenameServiceGroup: RenameServiceGroup(SERVICES, "web-0"),
 }
 
 PROFILE: Final = ("profile",)
@@ -123,6 +141,17 @@ ROWS: Final[dict[type[Operation], Row]] = {
     RenameProfile: Row("build", "rename", NAME, None, "identity", "renamed"),
     RenameEdge: Row("build", "rename", NAME, None, "identity", "renamed"),
     RenameAddressGroup: Row("build", "rename", NAME, None, "identity", "renamed"),
+    CreateServiceGroup: Row("build", "create", None, "whole", "identity", "created"),
+    UpdateServiceGroupTcp: Row("build", "change", ("tcp",), None, "compare", "written"),
+    UpdateServiceGroupUdp: Row("build", "change", ("udp",), None, "compare", "written"),
+    UpdateServiceGroupIcmp: Row(
+        "build", "change", ("icmp",), None, "compare", "written"
+    ),
+    UpdateServiceGroupIcmpv6: Row(
+        "build", "change", ("icmpv6",), None, "compare", "written"
+    ),
+    DeleteServiceGroup: Row("remove", "delete", None, None, "identity", "deleted"),
+    RenameServiceGroup: Row("build", "rename", NAME, None, "identity", "renamed"),
 }
 TEXT: Final[dict[type[Operation], str]] = {
     CreateProfile: "create Profile ut1-spoke",
@@ -143,6 +172,13 @@ TEXT: Final[dict[type[Operation], str]] = {
     RenameProfile: "rename Profile ut1-spoke-0 to ut1-spoke",
     RenameEdge: "rename Edge ut1-spoke-0 to ut1-spoke-1",
     RenameAddressGroup: "rename AddressGroup ut1-dc-0 to ut1-dc-servers",
+    CreateServiceGroup: "create ServiceGroup web",
+    UpdateServiceGroupTcp: "update ServiceGroup web tcp",
+    UpdateServiceGroupUdp: "update ServiceGroup web udp",
+    UpdateServiceGroupIcmp: "update ServiceGroup web icmp",
+    UpdateServiceGroupIcmpv6: "update ServiceGroup web icmpv6",
+    DeleteServiceGroup: "delete ServiceGroup web",
+    RenameServiceGroup: "rename ServiceGroup web-0 to web",
 }
 
 UNREAD: Final = {SetDeviceSecretsOff}
@@ -151,6 +187,10 @@ FIELD_PAIRS: Final[dict[tuple[Kind, str], tuple[object, object]]] = {
     ("Edge", "licence"): ("lab-licence", "other-licence"),
     ("AddressGroup", "prefixes"): (NET_OLD, NET),
     ("AddressGroup", "domains"): ((), DOMAINS),
+    ("ServiceGroup", "tcp"): ((80,), (443,)),
+    ("ServiceGroup", "udp"): ((), (53,)),
+    ("ServiceGroup", "icmp"): ((), ECHO),
+    ("ServiceGroup", "icmpv6"): (ECHO, ()),
     ("Profile", "vpn"): (
         Vpn(hubs=("ut1-hub-1",), backhaul=("ut1-hub-1",)),
         Vpn(hubs=("ut1-hub-1", "ut1-hub-2"), backhaul=("ut1-hub-2",)),
@@ -251,7 +291,7 @@ def produced() -> dict[type[Operation], set[str]]:
             if not isinstance(op, Refused):
                 found.setdefault(type(op), set()).add(producer)
 
-    for key, resource in DEFAULTED.resources():
+    for key, resource in (*DEFAULTED.resources(), (SERVICES, WEB)):
         add("create_operation", create_operation(key, resource))
     for kind in get_args(Kind.__value__):
         add("delete_operation", delete_operation(ResourceKey(kind, "x")))

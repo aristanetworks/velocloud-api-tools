@@ -22,6 +22,7 @@ from pyvelo.config.operations.rename import (
     RenameAddressGroup,
     RenameEdge,
     RenameProfile,
+    RenameServiceGroup,
 )
 from pyvelo.config.snapshot import Snapshot
 
@@ -69,7 +70,7 @@ async def send_rename(
                     update=EdgeAttributesUpdate(name=name),
                 )
             )
-        case RenameAddressGroup():
+        case RenameAddressGroup() | RenameServiceGroup():
             row = as_group_row(wire, op.resource)
             _ = await client.update_object_group(
                 UpdateObjectGroup(

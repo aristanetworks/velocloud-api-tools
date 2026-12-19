@@ -4,18 +4,23 @@ from typing import assert_never
 
 import httpx2
 
-from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.edge import CreateEdge
 from pyvelo.client.schemas.enterprise import InsertObjectGroup
 from pyvelo.client.schemas.license import GetEnterpriseEdgeLicenses
 from pyvelo.client.schemas.profiles import CreateProfile as CreateProfileRequest
-from pyvelo.config.bindings.calls.ids import OperationError, group_data, id_of
+from pyvelo.config.bindings.calls.ids import (
+    OperationError,
+    group_data,
+    group_type,
+    id_of,
+)
 from pyvelo.config.bindings.desired import Desired
 from pyvelo.config.operations.create import (
     Create,
     CreateAddressGroup,
     CreateProfile,
+    CreateServiceGroup,
     ProvisionEdge,
 )
 from pyvelo.config.snapshot import Snapshot
@@ -61,11 +66,11 @@ async def send_create(
                 )
             )
             return provisioned.id_
-        case CreateAddressGroup():
+        case CreateAddressGroup() | CreateServiceGroup():
             inserted = await client.insert_object_group(
                 InsertObjectGroup(
                     name=op.resource.name,
-                    type_=ObjectGroupType.ADDRESS_GROUP,
+                    type_=group_type(op.resource),
                     data=group_data({"name": op.resource.name, "data": []}, op, ctx),
                     enterprise_id=enterprise,
                 )

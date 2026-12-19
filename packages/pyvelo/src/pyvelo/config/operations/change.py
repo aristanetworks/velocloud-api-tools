@@ -5,8 +5,9 @@ from dataclasses import dataclass
 from ipaddress import IPv4Network
 from typing import ClassVar, override
 
-from pyvelo.config.flatten import FieldPath
+from pyvelo.config.flatten import FieldPath, render_path
 from pyvelo.config.model import ResourceKey
+from pyvelo.config.model.service_group import PROTOCOLS, Entry, EntryField
 from pyvelo.config.operations.record import (
     Created,
     OperationRecord,
@@ -64,7 +65,7 @@ class AssignProfile(OperationRecord):
 
 
 @dataclass(frozen=True)
-class _UpdateAddressGroup(OperationRecord, ABC):
+class _UpdateObjectGroup(OperationRecord, ABC):
     phase: ClassVar[Phase] = "build"
     created: ClassVar[Created | None] = None
     verified_by: ClassVar[VerifiedBy] = "written"
@@ -75,29 +76,70 @@ class _UpdateAddressGroup(OperationRecord, ABC):
         return frozenset()
 
     @override
+    def describe(self) -> str:
+        return f"update {self.resource.label} {render_path(self.writes or ())}"
+
+    @override
     def done(self, shown: Shown) -> bool:
         return False
 
 
 @dataclass(frozen=True)
-class UpdateAddressGroupPrefixes(_UpdateAddressGroup):
+class UpdateAddressGroupPrefixes(_UpdateObjectGroup):
     """Replace an address group's prefixes, keeping its domains."""
 
     writes: ClassVar[FieldPath | None] = ("prefixes",)
     prefixes: tuple[IPv4Network, ...]
 
-    @override
-    def describe(self) -> str:
-        return f"update {self.resource.label} prefixes"
-
 
 @dataclass(frozen=True)
-class UpdateAddressGroupDomains(_UpdateAddressGroup):
+class UpdateAddressGroupDomains(_UpdateObjectGroup):
     """Replace an address group's domains, keeping its prefixes."""
 
     writes: ClassVar[FieldPath | None] = ("domains",)
     domains: tuple[str, ...]
 
-    @override
-    def describe(self) -> str:
-        return f"update {self.resource.label} domains"
+
+@dataclass(frozen=True)
+class UpdateServiceGroupEntries(_UpdateObjectGroup, ABC):
+    """Replace one entry field of a service group, keeping its other entries."""
+
+    entries: tuple[Entry, ...]
+
+    @property
+    def field(self) -> EntryField:
+        """The entry field the update replaces."""
+        return entry_field(type(self))
+
+
+@dataclass(frozen=True)
+class UpdateServiceGroupTcp(UpdateServiceGroupEntries):
+    """Replace a service group's TCP entries."""
+
+    writes: ClassVar[FieldPath | None] = ("tcp",)
+
+
+@dataclass(frozen=True)
+class UpdateServiceGroupUdp(UpdateServiceGroupEntries):
+    """Replace a service group's UDP entries."""
+
+    writes: ClassVar[FieldPath | None] = ("udp",)
+
+
+@dataclass(frozen=True)
+class UpdateServiceGroupIcmp(UpdateServiceGroupEntries):
+    """Replace a service group's ICMP entries."""
+
+    writes: ClassVar[FieldPath | None] = ("icmp",)
+
+
+@dataclass(frozen=True)
+class UpdateServiceGroupIcmpv6(UpdateServiceGroupEntries):
+    """Replace a service group's ICMPv6 entries."""
+
+    writes: ClassVar[FieldPath | None] = ("icmpv6",)
+
+
+def entry_field(update: type[UpdateServiceGroupEntries]) -> EntryField:
+    """The entry field *update* replaces."""
+    return next(field for field in PROTOCOLS if (field,) == update.writes)

@@ -171,6 +171,7 @@ def test_names_of_a_snapshot() -> None:
             "e8ef2ac3-31fb-555c-a720-def885f72e56": "ut1-spoke-2",
         },
         address_groups={"98be9510-8085-537f-aff0-830bccf0e98d": GROUP},
+        service_groups={},
         applications={1465: "Speedtest", 183: "Skype", 767: "Box", 844: "Salesforce"},
         categories=categories(),
         application_categories={1465: 7, 183: 5, 767: 7, 844: 4},

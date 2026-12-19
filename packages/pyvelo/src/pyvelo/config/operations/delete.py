@@ -50,6 +50,11 @@ class DeleteAddressGroup(_Delete):
     """Delete the address group."""
 
 
-type Delete = DeleteEdge | DeleteProfile | DeleteAddressGroup
+@dataclass(frozen=True)
+class DeleteServiceGroup(_Delete):
+    """Delete the service group."""
 
-DELETES: Final = (DeleteEdge, DeleteProfile, DeleteAddressGroup)
+
+type Delete = DeleteEdge | DeleteProfile | DeleteAddressGroup | DeleteServiceGroup
+
+DELETES: Final = (DeleteEdge, DeleteProfile, DeleteAddressGroup, DeleteServiceGroup)

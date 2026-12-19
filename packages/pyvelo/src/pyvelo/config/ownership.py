@@ -15,7 +15,16 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Final, Literal, TypeIs, get_args
 
-type Kind = Literal["AddressGroup", "Profile", "Edge"]
+type Kind = Literal["AddressGroup", "ServiceGroup", "Profile", "Edge"]
+type ObjectGroupKind = Literal["AddressGroup", "ServiceGroup"]
+_OBJECT_GROUP_KINDS: Final[frozenset[str]] = frozenset(
+    get_args(ObjectGroupKind.__value__)
+)
+
+
+def is_object_group(kind: Kind) -> TypeIs[ObjectGroupKind]:
+    """Whether *kind* is an enterprise object group, read from one object row."""
+    return kind in _OBJECT_GROUP_KINDS
 
 
 @dataclass(frozen=True)
