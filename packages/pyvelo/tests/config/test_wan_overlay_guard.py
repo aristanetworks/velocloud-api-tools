@@ -344,7 +344,8 @@ async def test_to_auto_detected_is_refused_for_a_connected_edge_using_the_port(
     assert (
         "changing GE3's overlay from user_defined to auto_detected is refused while"
         " it would strand a WAN link of 1 edge on the profile: edge other-1 is"
-        " connected and uses a WAN link on GE3; override GE3 on each such edge first"
+        " connected and uses a WAN link on GE3; override GE3 on each such edge or"
+        " remove its user-defined WAN link on GE3 first"
     ) in message
 
 

@@ -43,15 +43,21 @@ from pyvelo.wire.routed_rows import WanOverlay
 
 
 class _Direction(NamedTuple):
-    """What an overlay change from *before* strands on an edge not connected."""
+    """What an overlay change from *before* strands on an edge, and how to clear it."""
 
     before: WanOverlay
     stranded: LinkDiscovery
+    remedy: str
+    """How else than an override an edge stops blocking the change, on the port."""
 
 
 _DIRECTIONS: Final[Mapping[WanOverlay, _Direction]] = {
-    "user_defined": _Direction("auto_detected", "AUTO_DISCOVERED"),
-    "auto_detected": _Direction("user_defined", "USER_DEFINED"),
+    "user_defined": _Direction(
+        "auto_detected", "AUTO_DISCOVERED", "give it a user-defined WAN link"
+    ),
+    "auto_detected": _Direction(
+        "user_defined", "USER_DEFINED", "remove its user-defined WAN link"
+    ),
 }
 _LINK_WORDS: Final[Mapping[LinkDiscovery, str]] = {
     "AUTO_DISCOVERED": "an auto-detected",
@@ -322,9 +328,7 @@ def _problem(documents: Documents, change: _Change, reasons: Sequence[str]) -> P
     more = f"; and {count - _SHOWN} more" if count > _SHOWN else ""
     edges = f"{count} edge{'s' if count != 1 else ''}"
     direction = _DIRECTIONS[change.overlay]
-    remedy = f"override {port} on each such edge"
-    if change.overlay == "user_defined":
-        remedy += f" or give it a user-defined WAN link on {port}"
+    remedy = f"override {port} on each such edge or {direction.remedy} on {port}"
     return Problem(
         documents.files.get(ResourceKey("Profile", change.profile)),
         render_path(("models", change.family, "interfaces", port, "overlay")),
