@@ -26,6 +26,7 @@ DISABLE_BACKHAUL: Final = "edge/disableEdgeForBackHaul"
 OVERRIDES: Final = "overrides-routed"
 USER_OVERLAY: Final = "overrides-user-overlay"
 VLAN_OVERRIDES: Final = "overrides-vlans"
+SWITCHED_OVERRIDES: Final = "overrides-switched"
 CHAINS: Final = (
     "s3e-chain",
     "s3e-two-hubs",
@@ -37,7 +38,7 @@ CHAINS: Final = (
                 not (LAB / "runs" / name).is_dir(), reason="not recorded yet"
             ),
         )
-        for name in (OVERRIDES, USER_OVERLAY, VLAN_OVERRIDES)
+        for name in (OVERRIDES, USER_OVERLAY, VLAN_OVERRIDES, SWITCHED_OVERRIDES)
     ),
 )
 type UiEdit = Callable[[FakeVco, Path], None]
