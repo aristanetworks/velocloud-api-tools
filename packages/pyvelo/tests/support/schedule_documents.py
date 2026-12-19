@@ -5,9 +5,10 @@ from typing import Final
 
 from pyvelo.config.defaults import with_defaults
 from pyvelo.config.load import Documents
-from pyvelo.config.model import Edge, Profile, ResourceKey
+from pyvelo.config.model import Edge, Profile, ResourceKey, ServiceGroup
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.edge import Neighbor
+from pyvelo.config.model.profile import BusinessPolicyRule, FirewallRule
 from pyvelo.config.model.target import Retire
 from pyvelo.config.model.vlan import DhcpServer
 from schedule_helpers import HUB_AND_SPOKES, SPOKE, load, observed
@@ -41,6 +42,23 @@ def with_edge(docs: Documents, edge: Edge) -> Documents:
 
 def with_profile(docs: Documents, profile: Profile) -> Documents:
     return replace(docs, profiles={**docs.profiles, profile.name: profile})
+
+
+def with_spoke_rules(
+    *groups: ServiceGroup,
+    firewall: tuple[FirewallRule, ...] | None = None,
+    business_policy: tuple[BusinessPolicyRule, ...] | None = None,
+) -> Documents:
+    spoke = DOCS.profiles[SPOKE.name]
+    stated = {"firewall": firewall, "business_policy": business_policy}
+    segment = spoke.segments[GLOBAL_SEGMENT].model_copy(
+        update={field: rules for field, rules in stated.items() if rules is not None}
+    )
+    profile = spoke.model_copy(update={"segments": {GLOBAL_SEGMENT: segment}})
+    return replace(
+        with_profile(DOCS, profile),
+        service_groups={group.name: group for group in groups},
+    )
 
 
 def with_guest_lease(profile: Profile, hours: int) -> Profile:

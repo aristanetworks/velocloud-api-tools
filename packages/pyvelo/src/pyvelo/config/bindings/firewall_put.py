@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 
 from pyvelo.config.bindings.desired import Desired
-from pyvelo.config.bindings.firewall_get import read_rule
+from pyvelo.config.bindings.firewall_get import FIREWALL_IPV6, read_rule
 from pyvelo.config.bindings.helpers import as_object, rows_at
 from pyvelo.config.bindings.put_helpers import (
     put_keyed,
@@ -26,7 +26,7 @@ from pyvelo.wire.fills import completed, newest_fill
 
 def _patch(row: dict[str, Json], rule: FirewallRule, ctx: Desired) -> None:
     row["name"] = rule.name
-    row["action"] = as_object(row.get("action")) | {"allow_or_deny": rule.action}
+    action = as_object(row.get("action")) | {"allow_or_deny": rule.action}
     match = as_object(row.get("match"))
     wanted = rule.match
     label = f"firewall rule {rule.name!r}"
@@ -36,8 +36,8 @@ def _patch(row: dict[str, Json], rule: FirewallRule, ctx: Desired) -> None:
         "appid": ANY_NUMBER if application is None else ctx.application(application),
         "classid": ANY_NUMBER,
     }
-    write_ip_version(match, ipv4=wanted.needs_ipv4)
-    row["match"] = match
+    write_ip_version(match, action, FIREWALL_IPV6, ipv4=wanted.needs_ipv4)
+    row |= {"match": match, "action": action}
 
 
 def _stamp(rule: FirewallRule, ctx: Desired) -> dict[str, Json]:

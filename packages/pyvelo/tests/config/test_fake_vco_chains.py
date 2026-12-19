@@ -68,6 +68,7 @@ COMMAND_CHAINS: Final = (
     ("drift-chain", DRIFT_COMMANDS, UI_EDITS_BEFORE),
     ("service-group-chain", _drift_runs(4), {}),
     ("firewall-match-chain", _drift_runs(5), {}),
+    ("business-policy-match-chain", _drift_runs(5), {}),
 )
 
 

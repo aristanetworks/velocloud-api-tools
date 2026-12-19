@@ -1,5 +1,5 @@
 import dataclasses
-from typing import Final, Literal
+from typing import Final
 
 import pytest
 from pyvelo.config.bindings.base import Names, Unrepresentable
@@ -7,9 +7,8 @@ from pyvelo.config.bindings.firewall_get import read_rule
 from pyvelo.config.model.profile import FirewallMatch, FirewallRule
 from pyvelo.config.snapshot import NOTHING_READ
 from pyvelo.core.json import Json
+from rule_match_cases import AG, BOTH, CORP, HIGH_PORTS, SG, SOURCE_24, WEB, ports
 
-AG: Final = "a1b2c3d4-0000-4000-8000-00000000a001"
-SG: Final = "a1b2c3d4-0000-4000-8000-00000000b001"
 APP: Final = 9001
 NAMES: Final = dataclasses.replace(
     Names.of(NOTHING_READ),
@@ -44,13 +43,6 @@ ALLOW_ANY: Final[dict[str, Json]] = {
 }
 
 
-CORP: Final[Json] = {"address_group": "corp-users"}
-WEB: Final[Json] = {"service_group": "web"}
-HIGH_PORTS: Final[Json] = {"low": 1024, "high": 2048}
-SOURCE_24: Final = {"sip": "10.62.1.0", "ssm": "255.255.255.0"}
-BOTH: Final = "a side matches by groups or by address and ports, not both"
-
-
 def row(match: dict[str, Json], **rule: Json) -> dict[str, Json]:
     return {
         "action": {"allow_or_deny": "deny"}, "comments": None,
@@ -70,10 +62,6 @@ def ipv4(**keys: Json) -> dict[str, Json]:
 
 def ui(**keys: Json) -> dict[str, Json]:
     return {**UI_DUAL, **keys}
-
-
-def ports(side: Literal["s", "d"], low: int, high: int) -> dict[str, Json]:
-    return {f"{side}port_low": low, f"{side}port_high": high}
 
 
 READS: Final[list[tuple[dict[str, Json], dict[str, Json]]]] = [

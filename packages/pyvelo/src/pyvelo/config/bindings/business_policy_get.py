@@ -18,18 +18,25 @@ from pyvelo.config.bindings.helpers import (
     segments_where,
     unknown_key,
 )
-from pyvelo.config.bindings.policy_action_get import Place, action_keys, read_action
+from pyvelo.config.bindings.policy_action_get import (
+    NO_NAT_V6,
+    Place,
+    action_keys,
+    read_action,
+)
 from pyvelo.config.bindings.rules_get import (
     ANY_HOST,
+    ANY_IPV6,
     ANY_NUMBER,
-    DESTINATION_KEYS,
     RULE_KEYS,
+    TRAFFIC_KEYS,
     TYPICAL_MATCH,
     TYPICAL_MATCH_IF_PRESENT,
     V6_KEYS,
+    Ipv6Keys,
     application_name,
     read_rules,
-    rule_destination,
+    read_traffic,
 )
 from pyvelo.config.flatten import render_value
 from pyvelo.config.model.policy import (
@@ -49,20 +56,27 @@ IP_VERSIONS: Final[dict[str, Literal["both", "ipv4"]]] = {
     "IPv4v6": "both",
     "IPv4": "ipv4",
 }
-IPV6_KEYS: Final = (*sorted(V6_KEYS), "dip_prenat_enabledV6", "sip_prenat_enabledV6")
-IPV6_NAT: Final = "natV6"
+POLICY_IPV6: Final = Ipv6Keys(
+    match={**ANY_IPV6, "dip_prenat_enabledV6": 0, "sip_prenat_enabledV6": 0},
+    action=NO_NAT_V6,
+)
 TYPICAL_POLICY_MATCH: Final[dict[str, Json]] = {
     k: v
     for k, v in TYPICAL_MATCH.items()
-    if k not in {"classid", "ipVersion", "dipV6", "sipV6"}
+    if k not in {"classid", "ipVersion", *V6_KEYS}
 }
 POLICY_MATCH_FILLER: Final[dict[str, Json]] = {
     **TYPICAL_MATCH_IF_PRESENT,
     "dip_prenat_enabled": 0,
-    "dip_prenat_enabledV6": 0,
     "sip_prenat_enabled": 0,
-    "sip_prenat_enabledV6": 0,
+    **{k: v for k, v in POLICY_IPV6.match.items() if k not in V6_KEYS},
 }
+_TYPICAL_RULE_MATCH: Final[dict[str, Json]] = {
+    k: v for k, v in TYPICAL_POLICY_MATCH.items() if k not in TRAFFIC_KEYS
+}
+_RULE_MATCH_KEYS: Final = frozenset(
+    {*TRAFFIC_KEYS, "appid", "classid", "ipVersion", *V6_KEYS}
+)
 ENCRYPTED: Final[dict[str, Json]] = {"edgeToEdgeEncryption": True}
 DEFAULT_MATCH: Final[dict[str, Json]] = {
     **TYPICAL_POLICY_MATCH,
@@ -89,11 +103,9 @@ def _family(
     if version is None:
         return Unrepresentable(f"{label} match: ipVersion is {render_value(stated)}")
     if version == "both":
-        return (
-            expect(f"{label} match", match, {"dipV6": "any", "sipV6": "any"}) or version
-        )
-    present = [k for k in IPV6_KEYS if k in match]
-    present += [IPV6_NAT] if IPV6_NAT in action else []
+        return expect(f"{label} match", match, ANY_IPV6) or version
+    present = [k for k in POLICY_IPV6.match if k in match]
+    present += [k for k in POLICY_IPV6.action if k in action]
     if present:
         return Unrepresentable(f"{label}: an {stated} rule has {', '.join(present)}")
     return version
@@ -123,14 +135,10 @@ def _what(
 def _match(
     label: str, match: dict[str, Json], action: dict[str, Json], names: Names
 ) -> Read[PolicyMatch]:
+    at = f"{label} match"
     if problem := unknown_key(
-        f"{label} match",
-        match,
-        ("appid", "classid", "ipVersion", "dipV6", "sipV6"),
-        DESTINATION_KEYS,
-        TYPICAL_POLICY_MATCH,
-        POLICY_MATCH_FILLER,
-    ) or expect(f"{label} match", match, TYPICAL_POLICY_MATCH, POLICY_MATCH_FILLER):
+        at, match, _RULE_MATCH_KEYS, _TYPICAL_RULE_MATCH, POLICY_MATCH_FILLER
+    ) or expect(at, match, _TYPICAL_RULE_MATCH, POLICY_MATCH_FILLER):
         return problem
     version = _family(label, match, action)
     if isinstance(version, Unrepresentable):
@@ -138,17 +146,17 @@ def _match(
     what = _what(label, match, names)
     if isinstance(what, Unrepresentable):
         return what
-    destination = rule_destination(label, match, names)
-    if isinstance(destination, Unrepresentable):
-        return destination
+    traffic = read_traffic(label, match, names)
+    if isinstance(traffic, Unrepresentable):
+        return traffic
     application, category = what
     return built(
         label,
         lambda: PolicyMatch(
             application=application,
             category=category,
-            destination=destination,
             ip_version=version,
+            **traffic,
         ),
     )
 

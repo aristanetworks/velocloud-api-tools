@@ -387,13 +387,14 @@ def test_a_policy_rule_to_an_address_group_reads_the_group() -> None:
     )
 
 
-def test_a_policy_rule_matching_a_port_group_is_unrepresentable() -> None:
+def test_a_policy_rule_matching_an_unknown_service_group_is_unrepresentable() -> None:
     def change(segment: Any) -> None:
         keep_only_critical_app(segment)
         segment["rules"][0]["match"]["dPortGroup"] = "web-ports"
 
     assert policy(changed("16-rules", "QOS", change)) == Unrepresentable(
-        "business policy rule 'critical-app' match: has key dPortGroup"
+        "business policy rule 'critical-app': no service group has logicalId"
+        " 'web-ports'"
     )
 
 

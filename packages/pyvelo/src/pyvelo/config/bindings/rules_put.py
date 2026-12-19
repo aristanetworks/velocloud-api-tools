@@ -1,6 +1,6 @@
 """Writes shared by the firewall and business policy rules."""
 
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from ipaddress import IPv4Network
 from typing import Final, NamedTuple
 
@@ -12,7 +12,7 @@ from pyvelo.config.bindings.rules_get import (
     ANY_NUMBER,
     PROTOCOL_KEY,
     SIDE_KEYS,
-    V6_KEYS,
+    Ipv6Keys,
     SideKeys,
     read_endpoint,
 )
@@ -24,7 +24,7 @@ from pyvelo.config.model.rule_match import (
     RuleMatch,
     Side,
 )
-from pyvelo.core.json import Json, is_dict
+from pyvelo.core.json import Json, copy_json, is_dict
 
 ADDRESS_GROUP_REF: Final = "objectGroup:addressGroup"
 SERVICE_GROUP_REF: Final = "objectGroup:portGroup"
@@ -102,15 +102,20 @@ def write_side(
 
 
 def write_ip_version(
-    match: dict[str, Json], *, ipv4: bool, ipv4_dropped_keys: Iterable[str] = V6_KEYS
+    match: dict[str, Json], action: dict[str, Json], keys: Ipv6Keys, *, ipv4: bool
 ) -> None:
-    """Sets *match*'s IP version; IPv4 drops *ipv4_dropped_keys*, else any IPv6."""
-    if ipv4:
-        match["ipVersion"] = "IPv4"
-        for key in ipv4_dropped_keys:
-            match.pop(key, None)
-    else:
-        match |= {"ipVersion": "IPv4v6", **dict.fromkeys(sorted(V6_KEYS), "any")}
+    """Sets the rule's IP version: IPv4 drops *keys*, both versions sets them.
+
+    A rule already for both versions keeps its key set, as the UI keeps it.
+    """
+    was_ipv4 = match.get("ipVersion") == "IPv4"
+    for found, wanted in ((match, keys.match), (action, keys.action)):
+        for key, value in wanted.items():
+            if ipv4:
+                found.pop(key, None)
+            elif was_ipv4 or key in found:
+                found[key] = copy_json(value)
+    match["ipVersion"] = "IPv4" if ipv4 else "IPv4v6"
 
 
 def write_traffic(

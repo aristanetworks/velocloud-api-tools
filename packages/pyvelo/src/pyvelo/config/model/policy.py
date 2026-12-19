@@ -25,7 +25,7 @@ from pyvelo.config.model.common import (
     refuse,
     repeated_names,
 )
-from pyvelo.config.model.rule_match import GroupRef, RuleMatch
+from pyvelo.config.model.rule_match import RuleMatch
 from pyvelo.config.ownership import Ref
 
 type ServiceClass = Literal["transactional", "bulk", "realtime"]
@@ -52,7 +52,6 @@ DEFAULT_SCOPES: Final[Mapping[DefaultRuleName, Literal["any", "internet"]]] = {
     "Default-Any-Other": "any",
 }
 DEFAULT_RULES: Final[tuple[DefaultRuleName, ...]] = tuple(DEFAULT_SCOPES)
-_UNSUPPORTED: Final = "not supported for business policy rules yet"
 
 
 class PolicyMatch(RuleMatch):
@@ -67,24 +66,6 @@ class PolicyMatch(RuleMatch):
     def _application_or_category(self) -> Self:
         if self.application is not None and self.category is not None:
             raise ValueError("give an application or a category, not both")
-        return self
-
-    @model_validator(mode="after")
-    def _only_what_is_written(self) -> Self:
-        stated: list[FieldPath] = [
-            (name,)
-            for name, value in (
-                ("source", self.source),
-                ("protocol", self.protocol),
-                ("source_ports", self.source_ports),
-                ("destination_ports", self.destination_ports),
-            )
-            if value is not None
-        ]
-        destination = self.destination
-        if isinstance(destination, GroupRef) and destination.service_group is not None:
-            stated.append(("destination", "service_group"))
-        refuse([(path, _UNSUPPORTED) for path in stated])
         return self
 
     @model_validator(mode="after")

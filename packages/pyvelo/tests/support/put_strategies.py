@@ -196,6 +196,7 @@ def _business_policy(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
         {
             segment: business_policy(
                 sorted(ctx.address_groups),
+                service_groups=sorted(ctx.service_groups),
                 applications=sorted(ctx.applications),
                 categories=sorted(ctx.categories),
                 hubs=sorted(

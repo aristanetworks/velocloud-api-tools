@@ -1,15 +1,12 @@
 import copy
-from ipaddress import IPv4Network
 from typing import Any, Final
 
 import pytest
 from lab_stages import edited, profile_at, readable, snapshot
 from put_context import desired_at
-from pydantic import ValidationError
 from pyvelo.config.bindings.business_policy_get import (
     BUSINESS_POLICY,
     DEFAULT_RULE_ACTIONS,
-    IPV6_KEYS,
 )
 from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.bindings.module_writes import put_source
@@ -19,7 +16,7 @@ from pyvelo.config.bindings.puts import (
     FIREWALL_PUT,
     PROFILE_SEGMENT_PUTS,
 )
-from pyvelo.config.bindings.rules_get import DESTINATION_KEYS
+from pyvelo.config.bindings.rules_get import TRAFFIC_KEYS
 from pyvelo.config.model import Profile, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.policy import (
@@ -29,7 +26,6 @@ from pyvelo.config.model.policy import (
     PolicyAction,
     PolicyMatch,
 )
-from pyvelo.config.model.rule_match import GroupRef
 from pyvelo.config.read import read_snapshot
 from pyvelo.config.snapshot import ProfileWire
 from templates_at import key_paths
@@ -149,21 +145,6 @@ def test_a_category_rule_writes_its_class_id() -> None:
     assert found["match"]["classid"] == desired_at(stage).category("Web")
 
 
-def test_an_ipv4_rule_drops_the_v6_keys() -> None:
-    stage = "30-default-rules-saved"
-    rule = NEW_RULE.model_copy(
-        update={
-            "match": PolicyMatch(
-                destination=IPv4Network("10.1.0.0/16"), ip_version="ipv4"
-            )
-        }
-    )
-    found = row(rules(put(stage, (rule,))), "r1")
-    assert found["match"]["ipVersion"] == "IPv4"
-    assert [k for k in IPV6_KEYS if k in found["match"]] == []
-    assert "natV6" not in found["action"]
-
-
 def test_a_new_rule_under_conditional_backhaul_carries_the_flag() -> None:
     stage = "20-spoke1-css-automation"
     found = row(rules(put(stage, (NEW_RULE,))), "r1")
@@ -269,8 +250,8 @@ def test_changing_only_the_action_keeps_a_group_rules_match() -> None:
         row(rules(written), "Box")["match"],
         row(rules(wire), "Box")["match"],
     )
-    assert {k: after.get(k) for k in DESTINATION_KEYS} == {
-        k: before.get(k) for k in DESTINATION_KEYS
+    assert {k: after.get(k) for k in TRAFFIC_KEYS} == {
+        k: before.get(k) for k in TRAFFIC_KEYS
     }
 
 
@@ -283,20 +264,3 @@ def test_removing_a_rule_drops_only_its_row() -> None:
     assert rules(wire)[0]["name"] == first.name
     assert rules(written) == rules(wire)[1:]
     assert defaults(written) == defaults(wire)
-
-
-@pytest.mark.parametrize(
-    "stated",
-    [
-        {"source": IPv4Network("10.0.0.0/8")},
-        {"protocol": "udp"},
-        {"source_ports": 53},
-        {"destination_ports": 53},
-        {"destination": GroupRef(service_group="web")},
-    ],
-)
-def test_a_match_field_business_policy_cannot_write_is_refused_on_load(
-    stated: dict[str, Any],
-) -> None:
-    with pytest.raises(ValidationError, match="not supported for business policy"):
-        PolicyMatch(application="Skype", **stated)

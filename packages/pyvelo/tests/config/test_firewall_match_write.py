@@ -1,63 +1,61 @@
-import dataclasses
-from ipaddress import IPv4Network
 from typing import Final
 
 import pytest
 from lab_stages import edited, profile_at, readable
-from put_context import desired_at
-from pyvelo.config.bindings.desired import Desired, PutError
+from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.bindings.firewall_get import FIREWALL
 from pyvelo.config.bindings.helpers import as_object, module_refs, rows_at
 from pyvelo.config.bindings.puts import FIREWALL_PUT
 from pyvelo.config.bindings.rules_put import ADDRESS_GROUP_REF, SERVICE_GROUP_REF
-from pyvelo.config.model.common import GLOBAL_SEGMENT, PortRange
+from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.profile import FirewallMatch, FirewallRule, GroupRef
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.core.json import Json
+from rule_match_cases import (
+    DC_SERVERS,
+    GROUP,
+    HIGH_RANGE,
+    NET_61,
+    NET_62,
+    SG,
+    WEB_GROUP,
+    WEB_ROW,
+    context,
+    key_sets,
+)
 
 STAGE: Final = "15-css-profile"
-GROUP: Final = "ut1-dc-servers"
-WEB_ID: Final = "a1b2c3d4-0000-4000-8000-00000000b001"
-WEB_ROW: Final[dict[str, Json]] = {
-    "id": 9101, "logicalId": WEB_ID, "name": "web", "object": "PROPERTY",
-    "type": "port_group", "data": [{"proto": 6, "port_low": 443, "port_high": 443}],
-}  # fmt: skip
-CORP: Final = GroupRef(address_group=GROUP)
-WEB: Final = GroupRef(service_group="web")
-NET_62: Final = IPv4Network("10.62.1.0/24")
-NET_61: Final = IPv4Network("10.61.0.0/16")
-HIGH: Final = PortRange(low=1024, high=2048)
+ICMP_V4: Final = FirewallMatch(source=NET_62, protocol="icmp")
 ALLOW_ANY: Final = FirewallRule(name="AllowAny", match=FirewallMatch(), action="allow")
 MATCHES: Final[list[FirewallMatch]] = [
-    FirewallMatch(source=CORP, destination=WEB),
+    FirewallMatch(source=DC_SERVERS, destination=WEB_GROUP),
     FirewallMatch(destination=GroupRef(address_group=GROUP, service_group="web")),
-    FirewallMatch(source=WEB, destination=NET_61),
+    FirewallMatch(source=WEB_GROUP, destination=NET_61),
     FirewallMatch(source=NET_62, destination=NET_61, protocol="tcp", source_ports=22),
-    FirewallMatch(protocol="udp", source_ports=HIGH, destination_ports=53),
-    FirewallMatch(source_ports=HIGH),
+    FirewallMatch(protocol="udp", source_ports=HIGH_RANGE, destination_ports=53),
+    FirewallMatch(source_ports=HIGH_RANGE),
     FirewallMatch(protocol="gre"),
     FirewallMatch(protocol="icmp"),
-    FirewallMatch(source=CORP, protocol="icmp"),
+    FirewallMatch(source=DC_SERVERS, protocol="icmp"),
     FirewallMatch(application="Box"),
     FirewallMatch(source=NET_62, application="Box"),
 ]  # fmt: skip
 
 
-def context() -> Desired:
-    ctx = desired_at(STAGE)
-    names = dataclasses.replace(ctx.names, service_groups={WEB_ID: "web"})
-    return dataclasses.replace(ctx, service_groups={"web": WEB_ROW}, names=names)
-
-
 def written(*rules: FirewallRule, wire: ProfileWire | None = None) -> ProfileWire:
     start = profile_at(STAGE)[0] if wire is None else wire
-    return FIREWALL_PUT.put(start, {GLOBAL_SEGMENT: (*rules, ALLOW_ANY)}, context())
+    return FIREWALL_PUT.put(
+        start, {GLOBAL_SEGMENT: (*rules, ALLOW_ANY)}, context(STAGE)
+    )
+
+
+def rule_row(wire: ProfileWire, name: str = "r1") -> dict[str, Json]:
+    segment = rows_at(wire.modules["firewall"], "data", "segments")[0]
+    return next(r for r in rows_at(segment, "outbound") if r["name"] == name)
 
 
 def rule_match(wire: ProfileWire, name: str = "r1") -> dict[str, Json]:
-    segment = rows_at(wire.modules["firewall"], "data", "segments")[0]
-    row = next(r for r in rows_at(segment, "outbound") if r["name"] == name)
-    return as_object(row["match"])
+    return as_object(rule_row(wire, name)["match"])
 
 
 def deny(match: FirewallMatch, name: str = "r1") -> FirewallRule:
@@ -65,7 +63,7 @@ def deny(match: FirewallMatch, name: str = "r1") -> FirewallRule:
 
 
 def read_back(wire: ProfileWire) -> tuple[FirewallRule, ...]:
-    return readable(readable(FIREWALL.get(wire, context().names))[GLOBAL_SEGMENT])
+    return readable(readable(FIREWALL.get(wire, context(STAGE).names))[GLOBAL_SEGMENT])
 
 
 @pytest.mark.parametrize("match", MATCHES, ids=repr)
@@ -82,9 +80,14 @@ def test_rewriting_a_rule_over_another_reads_back_as_the_new_rule(
     assert read_back(wire) == (deny(match), ALLOW_ANY)
 
 
+def test_a_rule_rewritten_from_ipv4_to_both_versions_has_a_new_rules_keys() -> None:
+    found = rule_row(written(deny(FirewallMatch()), wire=written(deny(ICMP_V4))))
+    assert key_sets(found) == key_sets(rule_row(written(deny(FirewallMatch()))))
+
+
 def test_rewriting_a_full_rule_to_any_traffic_resets_every_match_key() -> None:
     full = FirewallMatch(
-        source=NET_62, protocol="tcp", source_ports=HIGH, destination_ports=22
+        source=NET_62, protocol="tcp", source_ports=HIGH_RANGE, destination_ports=22
     )
     wire = written(deny(full.model_copy(update={"application": "Box"})))
     found = rule_match(written(deny(FirewallMatch()), wire=wire))
@@ -97,7 +100,7 @@ def test_rewriting_a_full_rule_to_any_traffic_resets_every_match_key() -> None:
     assert (found["sipV6"], found["dipV6"]) == ("any", "any")
 
 
-@pytest.mark.parametrize("source", [None, CORP], ids=repr)
+@pytest.mark.parametrize("source", [None, DC_SERVERS], ids=repr)
 def test_a_rewritten_side_writes_rule_type_prefix_as_the_ui_does(
     source: GroupRef | None,
 ) -> None:
@@ -108,13 +111,15 @@ def test_a_rewritten_side_writes_rule_type_prefix_as_the_ui_does(
 
 
 def test_a_group_side_writes_the_unset_group_as_null_as_the_ui_does() -> None:
-    found = rule_match(written(deny(FirewallMatch(source=CORP, destination=WEB))))
-    group_id = context().address_groups[GROUP]["logicalId"]
+    found = rule_match(
+        written(deny(FirewallMatch(source=DC_SERVERS, destination=WEB_GROUP)))
+    )
+    group_id = context(STAGE).address_groups[GROUP]["logicalId"]
     assert {k: found[k] for k in ("sAddressGroup", "sPortGroup", "sip", "ssm")} == {
         "sAddressGroup": group_id, "sPortGroup": None, "sip": "any",
         "ssm": "255.255.255.255",
     }  # fmt: skip
-    assert (found["dAddressGroup"], found["dPortGroup"]) == (None, WEB_ID)
+    assert (found["dAddressGroup"], found["dPortGroup"]) == (None, SG)
 
 
 def test_a_prefix_side_writes_a_dotted_mask_on_an_ipv4_rule() -> None:
@@ -128,11 +133,13 @@ def test_a_prefix_side_writes_a_dotted_mask_on_an_ipv4_rule() -> None:
 
 
 def test_protocol_ports_and_application_write_the_ui_values() -> None:
-    match = FirewallMatch(protocol="tcp", source_ports=HIGH, destination_ports=443)
+    match = FirewallMatch(
+        protocol="tcp", source_ports=HIGH_RANGE, destination_ports=443
+    )
     found = rule_match(written(deny(match.model_copy(update={"application": "Box"}))))
     keys = ("proto", "sport_low", "sport_high", "dport_low", "dport_high")
     assert [found[k] for k in keys] == [6, 1024, 2048, 443, 443]
-    assert (found["appid"], found["classid"]) == (context().application("Box"), -1)
+    assert (found["appid"], found["classid"]) == (context(STAGE).application("Box"), -1)
     assert rule_match(written(deny(FirewallMatch(protocol="gre"))))["proto"] == 47
 
 
@@ -144,24 +151,24 @@ def test_icmp_makes_the_rule_ipv4() -> None:
 
 def test_each_group_a_module_uses_gets_one_ref_row_in_its_family() -> None:
     wire = written(
-        deny(FirewallMatch(source=CORP, destination=WEB)),
+        deny(FirewallMatch(source=DC_SERVERS, destination=WEB_GROUP)),
         deny(FirewallMatch(destination=GroupRef(address_group=GROUP)), "r2"),
-        deny(FirewallMatch(source=WEB), "r3"),
+        deny(FirewallMatch(source=WEB_GROUP), "r3"),
     )
     module = wire.modules["firewall"]
-    group = context().address_groups[GROUP]
+    group = context(STAGE).address_groups[GROUP]
     assert [r["logicalId"] for r in module_refs(module, ADDRESS_GROUP_REF)] == [
         group["logicalId"]
     ]
     (web,) = module_refs(module, SERVICE_GROUP_REF)
     assert {k: web[k] for k in ("ref", "logicalId", "name", "type", "data")} == {
-        "ref": SERVICE_GROUP_REF, "logicalId": WEB_ID, "name": "web",
+        "ref": SERVICE_GROUP_REF, "logicalId": SG, "name": "web",
         "type": "port_group", "data": WEB_ROW["data"],
     }  # fmt: skip
 
 
 def test_dropping_the_last_rule_on_a_service_group_drops_its_ref_row() -> None:
-    wire = written(deny(FirewallMatch(destination=WEB)))
+    wire = written(deny(FirewallMatch(destination=WEB_GROUP)))
     assert module_refs(wire.modules["firewall"], SERVICE_GROUP_REF) != []
     dropped = written(wire=wire).modules["firewall"]
     assert module_refs(dropped, SERVICE_GROUP_REF) == []

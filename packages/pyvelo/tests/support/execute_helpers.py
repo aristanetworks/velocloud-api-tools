@@ -94,6 +94,14 @@ async def applied(
     return fake, store, await context_for(fake, docs, store)
 
 
+async def applied_writes(fake: FakeVco, docs: Documents, root: Path) -> list[str]:
+    since = len(fake.calls)
+    report = await run(fake, docs, root)
+    assert report.ok, report
+    assert await converged(fake, docs, root)
+    return writes(fake, since)
+
+
 def steps_of(context: Context, docs: Documents) -> tuple[Step, ...]:
     return schedule(context.plan, docs, read_snapshot(context.snapshot)).steps
 

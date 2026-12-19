@@ -72,9 +72,13 @@ def test_a_firewall_match_holds_every_field() -> None:
         {"protocol": "gre", "destination": "10.61.0.0/16"},
     ],
 )
-def test_a_shape_the_ui_makes_is_allowed(data: dict[str, Json]) -> None:
-    found = FirewallMatch.model_validate(data)
-    assert found.model_dump(mode="json", exclude_defaults=True) == data
+@pytest.mark.parametrize("model", MATCHES)
+def test_a_shape_the_ui_makes_is_allowed(
+    model: type[RuleMatch], data: dict[str, Json]
+) -> None:
+    stated = on_ipv4(model, data)
+    found = model.model_validate(stated)
+    assert found.model_dump(mode="json", exclude_defaults=True) == stated
 
 
 @pytest.mark.parametrize(
@@ -135,9 +139,14 @@ def test_a_shape_the_ui_cannot_make_is_refused(
 @pytest.mark.parametrize(
     ("data", "expected"),
     [
+        ({"source": "10.62.0.0/16"}, ["an IPv4 prefix source needs ip_version ipv4"]),
+        ({"protocol": "icmp"}, ["protocol icmp needs ip_version ipv4"]),
         (
-            {"destination": "10.61.0.0/16"},
-            ["an IPv4 prefix destination needs ip_version ipv4"],
+            {"source": "10.62.0.0/16", "destination": "10.61.0.0/16"},
+            [
+                "an IPv4 prefix source needs ip_version ipv4",
+                "an IPv4 prefix destination needs ip_version ipv4",
+            ],
         ),
     ],
 )
@@ -168,7 +177,7 @@ def test_a_rule_references_the_groups_its_match_names() -> None:
                     "business_policy": [
                         {
                             "name": "voice",
-                            "match": {"destination": {"address_group": "dc"}},
+                            "match": {"destination": {"service_group": "sip"}},
                             "action": {"priority": "high"},
                         }
                     ],
@@ -179,5 +188,5 @@ def test_a_rule_references_the_groups_its_match_names() -> None:
     assert references(profile) == {
         ResourceKey("AddressGroup", "corp"),
         ResourceKey("ServiceGroup", "web"),
-        ResourceKey("AddressGroup", "dc"),
+        ResourceKey("ServiceGroup", "sip"),
     }
