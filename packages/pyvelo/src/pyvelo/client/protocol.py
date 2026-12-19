@@ -60,7 +60,6 @@ from pyvelo.client.operations.system import SystemMixin
 from pyvelo.client.operations.token_owner import TokenOwnerMixin
 from pyvelo.client.operations.websocket import RemoteDiagnosticsMixin
 from pyvelo.client.paged import Paged
-from pyvelo.client.schemas.api_token import TokenOwner
 from pyvelo.client.schemas.search import SearchReply
 from pyvelo.core import (
     JsonRpcRequest,
@@ -248,8 +247,6 @@ class VcoClientProtocol(
         "portal_result_type", default=None
     )
     _ws_cache: Any = None
-    _token_owner: TokenOwner | None = None
-    _token_owner_lock: asyncio.Lock
     _ws_cleanup_tasks: set[asyncio.Task[None]]
     _read_only: bool = False
 

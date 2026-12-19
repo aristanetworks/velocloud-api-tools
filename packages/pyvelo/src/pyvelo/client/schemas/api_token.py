@@ -20,7 +20,7 @@ class ApiTokenRow(VcoModel):
     created_for_enterprise_user_id: int | None = None
     enterprise_proxy_id: int | None = None
     enterprise_id: int | None = None
-    network_id: int
+    network_id: int | None = None
 
 
 class GetUserById(VcoModel):

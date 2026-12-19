@@ -8,7 +8,7 @@ from __future__ import annotations
 import base64
 import json
 import uuid
-from typing import TYPE_CHECKING, Final, NamedTuple, Protocol, TypedDict
+from typing import TYPE_CHECKING, Final, Literal, NamedTuple, Protocol
 
 from pyvelo.client._client_protocol import VcoClientBaseProtocol
 from pyvelo.client.exceptions import VcoOperationError, VcoTokenOwnerError
@@ -38,53 +38,51 @@ if TYPE_CHECKING:
 _JWT_SEGMENTS: Final = 3
 
 
-class _Common(TypedDict):
-    user_id: int
-    username: str
-    email: str | None
-    first_name: str | None
-    last_name: str | None
-    role_id: int | None
-    role_name: str | None
-    network_id: int
+type UserReadMethod = Literal[
+    "operatorUser/getOperatorUser",
+    "enterpriseProxy/getEnterpriseProxyUser",
+    "enterpriseUser/getEnterpriseUser",
+]
 
 
 class _Match(NamedTuple):
     owner_id: int
-    scope_id: int
+    scope: dict[str, int]
 
 
 class _Kind(NamedTuple):
-    read_method: str
+    owner_type: Callable[..., TokenOwner]
+    read_method: UserReadMethod
     match: Callable[[ApiTokenRow], _Match | None]
-    build: Callable[[_Common, int], TokenOwner]
 
 
-def _scoped(owner_id: int | None, scope_id: int | None) -> _Match | None:
-    if owner_id is None or scope_id is None:
+def _match(owner_id: int | None, **scope: int | None) -> _Match | None:
+    present = {name: value for name, value in scope.items() if value is not None}
+    if owner_id is None or len(present) < len(scope):
         return None
-    return _Match(owner_id, scope_id)
+    return _Match(owner_id, present)
 
 
 _KINDS: Final[tuple[_Kind, ...]] = (
     _Kind(
+        OperatorOwner,
         "operatorUser/getOperatorUser",
-        lambda row: _scoped(
-            row.created_for_operator_user_id, row.created_for_operator_user_id
-        ),
-        lambda common, _scope: OperatorOwner(**common),
+        lambda row: _match(row.created_for_operator_user_id),
     ),
     _Kind(
+        MspOwner,
         "enterpriseProxy/getEnterpriseProxyUser",
-        lambda row: _scoped(
-            row.created_for_enterprise_user_id, row.enterprise_proxy_id
+        lambda row: _match(
+            row.created_for_enterprise_user_id,
+            enterprise_proxy_id=row.enterprise_proxy_id,
         ),
-        lambda common, scope: MspOwner(**common, enterprise_proxy_id=scope),
     ),
     _Kind(
+        EnterpriseOwner,
         "enterpriseUser/getEnterpriseUser",
-        lambda row: _scoped(row.created_for_enterprise_user_id, row.enterprise_id),
-        lambda common, scope: EnterpriseOwner(**common, enterprise_id=scope),
+        lambda row: _match(
+            row.created_for_enterprise_user_id, enterprise_id=row.enterprise_id
+        ),
     ),
 )
 
@@ -127,6 +125,8 @@ async def _find_row(client: _TokenOwnerClient, token_uuid: uuid.UUID) -> ApiToke
         try:
             rows = await read()
         except VcoOperationError as error:
+            if error.code is None:
+                raise
             refusals.append(f"{scope}: {error.error}")
             continue
         for row in rows:
@@ -151,7 +151,9 @@ async def _look_up(client: _TokenOwnerClient) -> TokenOwner:
         raise VcoTokenOwnerError(
             "The user read for the API token returned another user."
         )
-    common = _Common(
+    if row.network_id is None:
+        raise VcoTokenOwnerError("The API token's row has no network.")
+    return kind.owner_type(
         user_id=user.id_,
         username=user.username,
         email=user.email,
@@ -160,15 +162,15 @@ async def _look_up(client: _TokenOwnerClient) -> TokenOwner:
         role_id=user.role_id,
         role_name=user.role_name,
         network_id=row.network_id,
+        **match.scope,
     )
-    return kind.build(common, match.scope_id)
 
 
 class TokenOwnerMixin(Protocol):
     """The user the client's API token was created for."""
 
     _token: SecretStr
-    _token_owner: TokenOwner | None
+    _token_owner: TokenOwner | None = None
     _token_owner_lock: asyncio.Lock
 
     @domain_tag(ADMIN)
@@ -184,7 +186,7 @@ class TokenOwnerMixin(Protocol):
             return self._token_owner
 
     async def _read_owner_user(
-        self: VcoClientBaseProtocol, method: str, user_id: int
+        self: VcoClientBaseProtocol, method: UserReadMethod, user_id: int
     ) -> TokenOwnerRecord:
         return await self.portal(method, GetUserById(id_=user_id), TokenOwnerRecord)
 
