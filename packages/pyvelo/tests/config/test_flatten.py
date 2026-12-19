@@ -13,7 +13,10 @@ from pyvelo.config.ownership import (
     OwnedWhenStated,
     Ref,
     Set,
+    Tagged,
 )
+from pyvelo.config.model_path import model_steps
+from pyvelo.config.overlay import field_value
 from schedule_documents import DOCS
 
 WEB = ServiceGroup(kind="ServiceGroup", name="web", tcp=(443,))
@@ -65,6 +68,12 @@ class Deny(BaseModel):
 class Action(BaseModel):
     action: Annotated[Allow | Deny, Field(discriminator="kind")]
     whole: Annotated[Inner, Atomic()] = Inner()
+
+
+class Tells(BaseModel):
+    actions: dict[
+        str, Annotated[Allow | Deny, Field(discriminator="kind"), Tagged("kind")]
+    ] = {}
 
 
 class Site(BaseModel):
@@ -142,6 +151,19 @@ def test_union_is_atomic() -> None:
         ("action",): {"kind": "deny", "log": True},
         ("whole",): {"b": "y"},
     }
+
+
+def test_a_tagged_union_gives_a_leaf_per_field_of_its_member() -> None:
+    value = Tells(actions={"a": Deny(log=True), "b": Allow()})
+    flat = flatten(value)
+    assert flat.leaves == {
+        ("actions", "a", "kind"): "deny",
+        ("actions", "a", "log"): True,
+        ("actions", "b", "kind"): "allow",
+    }
+    assert field_value(Tells, "actions", flat.leaves) == value.actions
+    step = model_steps(Tells, ("actions", "a", "log"))[-1]
+    assert (step.role, step.shape) == ("field", Atomic())
 
 
 def test_create_only_path_is_fixed() -> None:

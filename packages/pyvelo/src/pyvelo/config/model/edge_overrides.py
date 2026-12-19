@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from ipaddress import IPv4Address, IPv4Interface
-from typing import Annotated, Final, Self, get_args
+from typing import Annotated, Final, Self
 
 from pydantic import Field, model_validator
 
@@ -10,14 +10,9 @@ from pyvelo.config.flatten import FieldPath
 from pyvelo.config.model.common import FieldProblem, Name, UserModel, refuse
 from pyvelo.config.model.edge_vlans import VlanOverride
 from pyvelo.config.model.profile import Access, Disabled, Interface, Routed, Trunk
-from pyvelo.config.ownership import KeysOf, TakesOver
-from pyvelo.core.json import is_dict
+from pyvelo.config.ownership import KeysOf, Tagged, TakesOver
 
-_LATER_MODES: Final = frozenset(
-    mode
-    for later in (Access, Trunk, Disabled)
-    for mode in get_args(later.model_fields["mode"].annotation)
-)
+_MODE: Final = "mode"
 
 
 class EdgeInterface(UserModel):
@@ -56,13 +51,6 @@ def gateway_problems(at: FieldPath, interface: EdgeInterface) -> list[FieldProbl
 class RoutedOverride(EdgeInterface, Routed):
     """A routed port the Edge takes over from its profile, stated whole."""
 
-    @model_validator(mode="before")
-    @classmethod
-    def _switched_later(cls, data: object) -> object:
-        if is_dict(data) and (mode := data.get("mode")) in _LATER_MODES:
-            refuse([(("mode",), f"overriding a port as {mode} is not supported yet")])
-        return data
-
     @model_validator(mode="after")
     def _addressed(self) -> Self:
         if self.addressing == "dhcp":
@@ -80,11 +68,19 @@ class RoutedOverride(EdgeInterface, Routed):
         return self
 
 
+type SwitchedOverride = Access | Trunk | Disabled
+type PortOverride = Annotated[
+    RoutedOverride | Access | Trunk | Disabled,
+    Field(discriminator=_MODE),
+    Tagged(_MODE),
+]
+
+
 class EdgeOverrides(UserModel):
     """What the Edge takes over from its profile; each unit stated whole."""
 
-    interfaces: Annotated[dict[str, RoutedOverride], TakesOver(("interfaces",))] = (
-        Field(default_factory=dict[str, RoutedOverride])
+    interfaces: Annotated[dict[str, PortOverride], TakesOver(("interfaces",))] = Field(
+        default_factory=dict[str, PortOverride]
     )
     """Ports taken over from the profile, by port name; each left out of interfaces."""
     vlans: Annotated[
@@ -96,10 +92,8 @@ class EdgeOverrides(UserModel):
 
 
 def effective_routed(
-    inherited: Mapping[str, Interface], overrides: Mapping[str, RoutedOverride]
+    inherited: Mapping[str, Interface], overrides: Mapping[str, PortOverride]
 ) -> dict[str, Routed]:
     """The Edge's routed ports by name: the profile's *inherited*, then *overrides*."""
-    routed = {
-        port: mode for port, mode in inherited.items() if isinstance(mode, Routed)
-    }
-    return routed | dict(overrides)
+    ports: dict[str, Interface | PortOverride] = {**inherited, **overrides}
+    return {port: mode for port, mode in ports.items() if isinstance(mode, Routed)}

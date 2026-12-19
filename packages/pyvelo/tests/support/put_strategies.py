@@ -29,7 +29,11 @@ from pyvelo.config.bindings.vlans_get import VLANS, vlan_id_of, vlan_names
 from pyvelo.config.bindings.vpn_get import hub_services
 from pyvelo.config.identity import Wire
 from pyvelo.config.model.common import lan_ports
-from pyvelo.config.model.edge_overrides import EdgeOverrides, RoutedOverride
+from pyvelo.config.model.edge_overrides import (
+    EdgeOverrides,
+    PortOverride,
+    RoutedOverride,
+)
 from pyvelo.config.model.edge_vlans import VlanOverride
 from pyvelo.config.model.profile import CloudSecurity, Interface, Routed, Vpn
 from pyvelo.config.model.vlan import DhcpServer, PerEdge, Vlan
@@ -149,7 +153,9 @@ def _taken_over(
     drawn: tuple[dict[str, RoutedOverride], dict[str, VlanOverride]],
 ) -> EdgeOverrides | None:
     ports, vlans = drawn
-    return EdgeOverrides(interfaces=ports, vlans=vlans) if ports or vlans else None
+    if not ports and not vlans:
+        return None
+    return EdgeOverrides(interfaces=dict[str, PortOverride](ports), vlans=vlans)
 
 
 def _edge_overrides(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:

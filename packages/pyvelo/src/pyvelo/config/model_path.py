@@ -12,6 +12,7 @@ from pyvelo.config.flatten import (
     item_type,
     render_path,
     shape_of,
+    tagged_field,
 )
 from pyvelo.config.ownership import (
     Atomic,
@@ -20,6 +21,7 @@ from pyvelo.config.ownership import (
     Ordered,
     Set,
     Shape,
+    Tagged,
 )
 from pyvelo.core.json import Absent, Json, Value, is_dict
 
@@ -39,7 +41,7 @@ class PathStep:
     @property
     def empty(self) -> Json:
         """A new empty node of this step's shape: a mapping or a list."""
-        return {} if isinstance(self.shape, Granular | KeyedMap) else []
+        return {} if isinstance(self.shape, Granular | Tagged | KeyedMap) else []
 
 
 class PathRefused(ValueError):  # noqa: N818 (a refusal, not a failure)
@@ -69,6 +71,14 @@ def model_steps(model: type[BaseModel], path: FieldPath) -> tuple[PathStep, ...]
                 info = core.model_fields.get(segment)
                 if info is None:
                     raise PathRefused(path, f"{core.__name__} has no field {segment!r}")
+                core, shape = shape_of(info.annotation, info.metadata)
+                role = "field"
+            case Tagged():
+                info = tagged_field(core, segment)
+                if info is None:
+                    raise PathRefused(
+                        path, f"none of its kinds has a field {segment!r}"
+                    )
                 core, shape = shape_of(info.annotation, info.metadata)
                 role = "field"
             case KeyedMap():

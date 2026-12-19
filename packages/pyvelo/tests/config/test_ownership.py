@@ -8,10 +8,19 @@ from pyvelo.config.ownership import (
     Ordered,
     Set,
     Shape,
+    Tagged,
     is_shape,
 )
 
-SHAPES: Final = (Granular(), Atomic(), KeyedMap(), Set(), Ordered("name"), CreateOnly())
+SHAPES: Final = (
+    Granular(),
+    Atomic(),
+    Tagged("mode"),
+    KeyedMap(),
+    Set(),
+    Ordered("name"),
+    CreateOnly(),
+)
 
 
 def test_is_shape_knows_every_shape_marker() -> None:

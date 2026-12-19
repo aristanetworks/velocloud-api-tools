@@ -24,6 +24,7 @@ from pyvelo.config.model.edge import Edge
 from pyvelo.config.model.edge_overrides import (
     EdgeInterface,
     EdgeOverrides,
+    PortOverride,
     RoutedOverride,
 )
 from pyvelo.config.model.wan_link import WanLink
@@ -96,7 +97,10 @@ def hub() -> tuple[EdgeWire, Edge]:
 def taking_over(edge: Edge, **ports: RoutedOverride) -> Edge:
     interfaces = {p: i for p, i in edge.interfaces.items() if p not in ports}
     return edge.model_copy(
-        update={"interfaces": interfaces, "overrides": EdgeOverrides(interfaces=ports)}
+        update={
+            "interfaces": interfaces,
+            "overrides": EdgeOverrides(interfaces=dict[str, PortOverride](ports)),
+        }
     )
 
 

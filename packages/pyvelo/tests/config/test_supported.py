@@ -7,9 +7,13 @@ from lab_stages import snapshot
 from pyvelo.config.bindings.interfaces_put import PORT_TEMPLATES
 from pyvelo.config.load import Documents, load_documents
 from pyvelo.config.model import Edge, Profile, ResourceKey
-from pyvelo.config.model.edge_overrides import EdgeOverrides, RoutedOverride
+from pyvelo.config.model.edge_overrides import (
+    EdgeOverrides,
+    PortOverride,
+    RoutedOverride,
+)
 from pyvelo.config.model.edge_vlans import LocalVlan, VlanOverride
-from pyvelo.config.model.profile import Access, Routed
+from pyvelo.config.model.profile import Access, Disabled, Routed, Trunk
 from pyvelo.config.plan import plan_offline
 from pyvelo.config.problems import Problem
 from pyvelo.config.read import read_snapshot
@@ -386,3 +390,35 @@ def test_moving_an_edge_whose_vco_overrides_cannot_be_read_at_all_is_refused(
     assert messages(list(unsupported_changes(moved, observed, held={(field,)}))) == [
         f"moving to profile ut1-hub while {field} cannot be read is not supported yet"
     ]
+
+
+@pytest.mark.parametrize(
+    ("port", "override", "mode"),
+    [
+        ("GE3", Trunk(mode="trunk", vlans=("corp",)), "trunk"),
+        ("GE3", Disabled(mode="disabled"), "disabled"),
+        ("GE1", GE4_DHCP, "routed"),
+    ],
+)
+def test_overriding_a_port_across_switched_and_routed_is_refused(
+    port: str, override: PortOverride, mode: str
+) -> None:
+    docs = spoke_2_with(overrides=EdgeOverrides(interfaces={port: override}))
+    was = "access" if port == "GE1" else "routed"
+    assert messages(list(unsupported(docs))) == [
+        (
+            f"{port} is {was} on profile ut1-spoke; overriding it as {mode} is not"
+            " supported yet"
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    "override",
+    [Trunk(mode="trunk", vlans=("corp", "guest")), Disabled(mode="disabled")],
+)
+def test_overriding_a_switched_port_as_switched_is_supported(
+    override: PortOverride,
+) -> None:
+    docs = spoke_2_with(overrides=EdgeOverrides(interfaces={"GE1": override}))
+    assert list(unsupported(docs)) == []
