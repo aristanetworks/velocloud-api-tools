@@ -10,7 +10,7 @@ from pyvelo.config.model.edge import Edge, EdgeSegment
 from pyvelo.config.model.profile import Profile, Segment
 from pyvelo.config.model.target import Target
 from pyvelo.config.ownership import Kind
-from pyvelo.core.json import Json
+from pyvelo.core.json import Json, is_dict, is_list
 
 __all__ = [
     "KIND_WORDS",
@@ -53,9 +53,31 @@ def segments_of(resource: Resource) -> Mapping[str, Segment | EdgeSegment]:
     return resource.segments if isinstance(resource, Profile | Edge) else {}
 
 
+_NULL: Final[Json] = {"type": "null"}
+
+
+def _without_null(schema: Json) -> Json:
+    if is_list(schema):
+        return [_without_null(item) for item in schema]
+    if not is_dict(schema):
+        return schema
+    result = {
+        key: _without_null(value) for key, value in schema.items() if value is not None
+    }
+    branches = result.get("anyOf")
+    if is_list(branches) and _NULL in branches:
+        kept = [branch for branch in branches if branch != _NULL]
+        del result["anyOf"]
+        if len(kept) == 1 and is_dict(only := kept[0]):
+            result = {**only, **result}
+        else:
+            result["anyOf"] = kept
+    return result
+
+
 def json_schemas() -> dict[str, Json]:
-    """The JSON Schema of each kind of file, by kind."""
+    """The JSON Schema of each kind of file, by kind; a file never states null."""
     return {
-        kind: cast("Json", model.model_json_schema())
+        kind: _without_null(cast("Json", model.model_json_schema()))
         for kind, model in {"Target": Target, **RESOURCES}.items()
     }

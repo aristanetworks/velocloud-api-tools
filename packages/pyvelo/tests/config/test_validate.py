@@ -260,7 +260,7 @@ def test_edge_licence_satisfies_a_target_without_one(root: Path) -> None:
 
 
 def test_hub_whose_profile_has_vpn_off(root: Path) -> None:
-    edit(root, HUB, "    vpn: {}\n", "    cloud_security: null\n")
+    edit(root, HUB, "    vpn: {}\n", "    firewall: []\n")
     assert found(root) == (
         Problem(
             SPOKE,

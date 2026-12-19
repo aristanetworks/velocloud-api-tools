@@ -8,7 +8,7 @@ from typing import Final, NamedTuple, Self
 
 from pydantic import ValidationError
 
-from pyvelo.config.flatten import render_path
+from pyvelo.config.flatten import FieldPath, render_path
 from pyvelo.config.model import (
     RESOURCES,
     AddressGroup,
@@ -22,7 +22,7 @@ from pyvelo.config.model.common import PROBLEMS, FieldProblem
 from pyvelo.config.ownership import Kind
 from pyvelo.config.problems import DocumentError, Problem
 from pyvelo.config.yaml import load_yaml
-from pyvelo.core.json import Json
+from pyvelo.core.json import Json, is_dict, is_list
 
 TARGET_FILE: Final = PurePosixPath("target.yaml")
 """The target file, under the root."""
@@ -44,6 +44,8 @@ def folder_of(kind: Kind) -> PurePosixPath:
 _MISPLACED = (
     "YAML files belong in target.yaml, profiles/, edges/ or objects/address-groups/"
 )
+
+_EMPTY = "the key is empty; give a value or leave the key out"
 
 
 class StatedRename(NamedTuple):
@@ -144,6 +146,18 @@ def validation_problems(
     return problems
 
 
+def _empty_values(value: Json, path: FieldPath) -> Iterator[FieldPath]:
+    if is_dict(value):
+        for key, item in value.items():
+            if item is None:
+                yield (*path, key)
+            else:
+                yield from _empty_values(item, (*path, key))
+    elif is_list(value):
+        for at, item in enumerate(value):
+            yield from _empty_values(item, (*path, str(at)))
+
+
 def _mapping(
     root: Path, file: PurePosixPath, problems: list[Problem]
 ) -> dict[str, Json] | None:
@@ -157,6 +171,11 @@ def _mapping(
         return None
     if not isinstance(data, dict):
         problems.append(Problem(file, "", "a file holds one mapping"))
+        return None
+    if empty := [
+        Problem(file, render_path(path), _EMPTY) for path in _empty_values(data, ())
+    ]:
+        problems.extend(empty)
         return None
     return data
 

@@ -103,6 +103,16 @@ def test_json_schemas_cover_each_kind_with_field_docs() -> None:
     assert all("description" in text for text in texts.values())
 
 
+def test_json_schemas_never_allow_or_suggest_null() -> None:
+    schemas = json_schemas()
+    assert "None" not in repr(schemas)
+    segment = cast("dict[str, Any]", schemas["Profile"])["$defs"]["Segment"]
+    assert segment["properties"]["vpn"] == {
+        "$ref": "#/$defs/Vpn",
+        "description": "Branch-to-branch and hub VPN; present turns VPN on.",
+    }
+
+
 def test_duplicate_vlan_id_refused() -> None:
     data = load("profiles/ut1-spoke.yaml")
     data["vlans"]["guest"]["vlan_id"] = 10
