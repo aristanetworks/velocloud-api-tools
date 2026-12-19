@@ -56,6 +56,7 @@ from pyvelo.wire.routed_rows import (
 
 
 class _Addressing(TypedDict):
+    type: str
     cidrIp: str | None
     cidrPrefix: int | str | None
     gateway: str | int | None
