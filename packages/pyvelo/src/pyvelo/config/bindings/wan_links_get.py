@@ -7,6 +7,7 @@ from typing import Final, Literal, NotRequired, TypedDict
 from pydantic import TypeAdapter
 
 from pyvelo.config.bindings.base import Binding, Names, Read, Unrepresentable
+from pyvelo.config.bindings.edge_overrides_get import override_ports
 from pyvelo.config.bindings.helpers import (
     as_list,
     built,
@@ -19,7 +20,7 @@ from pyvelo.config.bindings.interfaces_get import INTERFACES
 from pyvelo.config.bindings.resources_get import edge_family
 from pyvelo.config.flatten import render_path, render_value
 from pyvelo.config.model.common import Name, UserModel
-from pyvelo.config.model.profile import Routed
+from pyvelo.config.model.edge_overrides import RoutedOverride, effective_routed
 from pyvelo.config.model.wan_link import (
     ClassesOfService,
     LinkMode,
@@ -236,10 +237,14 @@ def _wan_ports(wire: EdgeWire, names: Names) -> Read[frozenset[str]]:
         return family
     if models is None or isinstance(models, Unrepresentable) or family not in models:
         return Unrepresentable("the profile's ports cannot be read")
+    overrides = override_ports(wire, names)
+    if isinstance(overrides, Unrepresentable):
+        return overrides
+    taken = {p: o for p, o in overrides.items() if isinstance(o, RoutedOverride)}
+    held = overrides.keys() - taken.keys()
+    routed = effective_routed(models[family].interfaces, taken)
     return frozenset(
-        port
-        for port, mode in models[family].interfaces.items()
-        if isinstance(mode, Routed) and mode.role == "wan"
+        port for port, mode in routed.items() if mode.role == "wan" and port not in held
     )
 
 
@@ -273,7 +278,7 @@ def _checked(
         if outside := sorted(set(link.interfaces) - wan):
             return Unrepresentable(
                 f"WAN link {name!r}: {', '.join(outside)} is not a routed wan port"
-                " on the profile"
+                " on the edge"
             )
         if message := on_discovered_port(name, link, discovered):
             return Unrepresentable(message)

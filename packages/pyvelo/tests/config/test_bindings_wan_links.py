@@ -235,7 +235,7 @@ CASE_TABLE: Final = (
     Case(
         "held: a port the model cannot state",
         changed("chk-31-e.01-add-user-link", interfaces=["GE1", "GE3"]),
-        Unrepresentable(f"{L1}: GE1 is not a routed wan port on the profile"),
+        Unrepresentable(f"{L1}: GE1 is not a routed wan port on the edge"),
     ),
     Case(
         "held: duplicate user link names",

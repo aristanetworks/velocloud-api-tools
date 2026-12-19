@@ -19,13 +19,14 @@ from pyvelo.config.bindings.override_rows import (
     override_row,
     read_override,
 )
-from pyvelo.config.bindings.wan_links_get import read_link
+from pyvelo.config.bindings.wan_links_get import WAN_LINKS, read_link
 from pyvelo.config.model.edge import Edge
 from pyvelo.config.model.edge_overrides import (
     EdgeInterface,
     EdgeOverrides,
     RoutedOverride,
 )
+from pyvelo.config.model.wan_link import WanLink
 from pyvelo.config.read import read_edge
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import Json
@@ -372,3 +373,29 @@ def test_an_ignored_key_the_edge_row_lacks_is_not_written() -> None:
     assert "vnfInsertion" not in routed(wire, "GE3")
     after = written(wire, taking_over(edge, GE3=LAN_STATIC))
     assert "vnfInsertion" not in routed(after, "GE3")
+
+
+def with_link_on(wire: EdgeWire, port: str) -> EdgeWire:
+    link = UI_USER_OVERLAY["link"] | {"interfaces": [port]}
+    modules = {**wire.modules, "WAN": {"data": {"links": [link]}}}
+    return dataclasses.replace(wire, modules=modules)
+
+
+def links_of(wire: EdgeWire) -> object:
+    return WAN_LINKS.get(wire, edge_at(STAGE, "ut1-hub-1")[1])
+
+
+def test_a_link_reads_on_a_port_the_edge_takes_over_as_wan() -> None:
+    wire, edge = hub()
+    after = with_link_on(written(wire, taking_over(edge, GE4=USER_DEFINED)), "GE4")
+    assert links_of(after) == {"isp-a": WanLink(mode="public", interfaces=("GE4",))}
+    assert links_of(with_link_on(wire, "GE4")) == Unrepresentable(
+        "WAN link 'isp-a': GE4 is not a routed wan port on the edge"
+    )
+
+
+def test_a_link_on_a_held_override_port_holds_the_links() -> None:
+    wire, _ = hub()
+    assert links_of(with_link_on(pppoe_ge5(wire), "GE5")) == Unrepresentable(
+        "WAN link 'isp-a': GE5 is not a routed wan port on the edge"
+    )
