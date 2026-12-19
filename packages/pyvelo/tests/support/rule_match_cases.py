@@ -3,12 +3,14 @@ from ipaddress import IPv4Network
 from typing import Final, Literal
 
 from put_context import desired_at
+from pyvelo.config.bindings.base import Names
 from pyvelo.config.bindings.desired import Desired
 from pyvelo.config.bindings.helpers import as_object
 from pyvelo.config.model import ServiceGroup
 from pyvelo.config.model.common import PortRange
 from pyvelo.config.model.policy import BusinessPolicyRule, PolicyAction, PolicyMatch
 from pyvelo.config.model.rule_match import GroupRef
+from pyvelo.config.snapshot import NOTHING_READ
 from pyvelo.core.json import Json
 
 AG: Final = "a1b2c3d4-0000-4000-8000-00000000a001"
@@ -51,3 +53,30 @@ def context(stage: str) -> Desired:
     ctx = desired_at(stage)
     names = dataclasses.replace(ctx.names, service_groups={SG: "web"})
     return dataclasses.replace(ctx, service_groups={"web": WEB_ROW}, names=names)
+
+
+APP: Final = 9001
+NAMES: Final = dataclasses.replace(
+    Names.of(NOTHING_READ),
+    address_groups={AG: "corp-users"},
+    service_groups={SG: "web"},
+    applications={APP: "Salesforce"},
+)
+DUAL: Final[dict[str, Json]] = {
+    "appid": -1, "classid": -1, "dAddressGroup": None, "dInterface": "",
+    "dPortGroup": None, "d_rule_type": "prefix", "dip": "any", "dipV6": "any",
+    "dport_high": -1, "dport_low": -1, "dscp": -1, "dsm": "255.255.255.255",
+    "dvlan": -1, "hostname": "", "ipVersion": "IPv4v6", "os_version": -1,
+    "proto": -1, "sInterface": "", "s_rule_type": "prefix", "sip": "any",
+    "sipV6": "any", "smac": "any", "sport_high": -1, "sport_low": -1,
+    "ssm": "255.255.255.255", "svlan": -1, "vlan_type": "end-to-end",
+}  # fmt: skip
+
+
+def row(match: dict[str, Json], **rule: Json) -> dict[str, Json]:
+    return {
+        "action": {"allow_or_deny": "deny"}, "comments": None,
+        "hostedLoggingEnabled": False, "loggingEnabled": False, "match": match,
+        "name": "r", "ruleLogicalId": "x", "securityServiceGroup": None,
+        "syslogForwardingEnabled": False, **rule,
+    }  # fmt: skip

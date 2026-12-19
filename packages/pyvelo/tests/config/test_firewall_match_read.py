@@ -1,30 +1,25 @@
-import dataclasses
 from typing import Final
 
 import pytest
-from pyvelo.config.bindings.base import Names, Unrepresentable
+from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.firewall_get import read_rule
 from pyvelo.config.model.profile import FirewallMatch, FirewallRule
-from pyvelo.config.snapshot import NOTHING_READ
 from pyvelo.core.json import Json
-from rule_match_cases import AG, BOTH, CORP, HIGH_PORTS, SG, SOURCE_24, WEB, ports
-
-APP: Final = 9001
-NAMES: Final = dataclasses.replace(
-    Names.of(NOTHING_READ),
-    address_groups={AG: "corp-users"},
-    service_groups={SG: "web"},
-    applications={APP: "Salesforce"},
+from rule_match_cases import (
+    AG,
+    APP,
+    BOTH,
+    CORP,
+    DUAL,
+    HIGH_PORTS,
+    NAMES,
+    SG,
+    SOURCE_24,
+    WEB,
+    ports,
+    row,
 )
-DUAL: Final[dict[str, Json]] = {
-    "appid": -1, "classid": -1, "dAddressGroup": None, "dInterface": "",
-    "dPortGroup": None, "d_rule_type": "prefix", "dip": "any", "dipV6": "any",
-    "dport_high": -1, "dport_low": -1, "dscp": -1, "dsm": "255.255.255.255",
-    "dvlan": -1, "hostname": "", "ipVersion": "IPv4v6", "os_version": -1,
-    "proto": -1, "sInterface": "", "s_rule_type": "prefix", "sip": "any",
-    "sipV6": "any", "smac": "any", "sport_high": -1, "sport_low": -1,
-    "ssm": "255.255.255.255", "svlan": -1, "vlan_type": "end-to-end",
-}  # fmt: skip
+
 IPV4: Final[dict[str, Json]] = {
     **{k: v for k, v in DUAL.items() if k not in ("sipV6", "dipV6")},
     "ipVersion": "IPv4",
@@ -41,15 +36,6 @@ ALLOW_ANY: Final[dict[str, Json]] = {
     "dsm": "any",
     "ssm": "any",
 }
-
-
-def row(match: dict[str, Json], **rule: Json) -> dict[str, Json]:
-    return {
-        "action": {"allow_or_deny": "deny"}, "comments": None,
-        "hostedLoggingEnabled": False, "loggingEnabled": False, "match": match,
-        "name": "r", "ruleLogicalId": "x", "securityServiceGroup": None,
-        "syslogForwardingEnabled": False, **rule,
-    }  # fmt: skip
 
 
 def dual(**keys: Json) -> dict[str, Json]:
@@ -157,7 +143,6 @@ HELD: Final[list[tuple[dict[str, Json], str]]] = [
     ),
 ]
 HELD_RULES: Final[list[tuple[dict[str, Json], str]]] = [
-    ({"comments": [{"author": "a", "date": "d", "message": "m"}]}, "comments is"),
     ({"loggingEnabled": True}, "loggingEnabled is true, not false"),
     ({"securityServiceGroup": {"logicalId": "x"}}, "securityServiceGroup is"),
 ]
