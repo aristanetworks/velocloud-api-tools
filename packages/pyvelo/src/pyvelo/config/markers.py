@@ -176,25 +176,28 @@ def keys_of_site(kind: Kind, path: FieldPath) -> KeysOfSite:
     return sites[kind, path]
 
 
-class _MarkedField(NamedTuple):
+class MarkedField(NamedTuple):
+    """One field of a model, by its path from the root, with its core type and marks."""
+
     owner: type[BaseModel]
     path: FieldPath
     core: object
     marks: tuple[object, ...]
 
 
-def _marked_fields(model: type[BaseModel], path: FieldPath) -> Iterator[_MarkedField]:
+def marked_fields(model: type[BaseModel], path: FieldPath) -> Iterator[MarkedField]:
+    """Every field of *model* and of the models it nests, under *path*."""
     for name, info in model.model_fields.items():
         core, marks = marked(info.annotation, info.metadata)
-        yield _MarkedField(model, (*path, name), core, marks)
+        yield MarkedField(model, (*path, name), core, marks)
         if is_model(core):
-            yield from _marked_fields(core, (*path, name))
+            yield from marked_fields(core, (*path, name))
 
 
 def _keys_of(
     kind: Kind, model: type[BaseModel], path: FieldPath
 ) -> Iterator[KeysOfSite]:
-    for field in _marked_fields(model, path):
+    for field in marked_fields(model, path):
         for marker in field.marks:
             if isinstance(marker, KeysOf):
                 target = _via_kind(RESOURCES[kind], marker)
@@ -219,5 +222,5 @@ def _holds_keys_of(model: type[BaseModel]) -> bool:
     return any(
         any(isinstance(mark, KeysOf) for mark in field.marks)
         or _items_hold_keys_of(field.core)
-        for field in _marked_fields(model, ())
+        for field in marked_fields(model, ())
     )
