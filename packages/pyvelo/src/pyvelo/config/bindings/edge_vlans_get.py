@@ -29,7 +29,7 @@ def _differs(
     label: str,
     raw: dict[str, Json],
     made: dict[str, Json],
-    segments: dict[int, str],
+    segments: Mapping[int, str],
     vlan: tuple[str, Vlan],
 ) -> Unrepresentable | None:
     own: tuple[str, ...] = ()
@@ -101,12 +101,16 @@ class ProfileVlans(NamedTuple):
     """The edge's profile's VLANs by VLAN ID, and its segment names by ID."""
 
     by_id: Mapping[int, ProfileVlan]
-    segments: dict[int, str]
+    segments: Mapping[int, str]
 
     def of(self, row: Mapping[str, Json]) -> ProfileVlan | None:
         """The profile VLAN edge row *row* is for, matched by VLAN ID, if any."""
         vlan_id = vlan_id_of(row)
         return None if vlan_id is None else self.by_id.get(vlan_id)
+
+    def named(self, name: str) -> ProfileVlan | None:
+        """The profile VLAN named *name*, if any."""
+        return next((vlan for vlan in self.by_id.values() if vlan.name == name), None)
 
 
 def profile_vlans(wire: EdgeWire, names: Names) -> Read[ProfileVlans] | None:
@@ -115,7 +119,7 @@ def profile_vlans(wire: EdgeWire, names: Names) -> Read[ProfileVlans] | None:
         return None
     vlans = VLANS.get(wire.profile, names)
     if isinstance(vlans, Unrepresentable):
-        return Unrepresentable("the profile's VLANs cannot be read")
+        return Unrepresentable(f"the profile's VLANs cannot be read: {vlans.reason}")
     made = {row.get("vlanId"): row for row in networks(wire.profile)}
     by_id = {
         vlan.vlan_id: ProfileVlan(name, vlan, made[vlan.vlan_id])
@@ -170,8 +174,7 @@ def _edge_vlans(wire: EdgeWire, names: Names) -> Read[dict[str, EdgeVlan]]:
         seen.add(name)
         if own is not None:
             addressed[name] = own
-    names_found = {v.name for v in found.by_id.values()}
-    if missing := sorted(names_found - seen):
+    if missing := sorted({v.name for v in found.by_id.values()} - seen):
         return Unrepresentable(_not_carried(missing))
     return addressed
 

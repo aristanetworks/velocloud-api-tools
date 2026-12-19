@@ -16,6 +16,8 @@ from pyvelo.config.bindings.helpers import (
     as_list,
     as_object,
     module_refs,
+    named_row,
+    segment_id_in,
     segment_ids,
     segment_name,
 )
@@ -28,10 +30,10 @@ from pyvelo.wire import TemplateName, template
 
 def segment_row(module: dict[str, Json], segment: str) -> dict[str, Json]:
     """The module's segment ref row named *segment*."""
-    for row in module_refs(module, SEGMENT_REF):
-        if row.get("name") == segment:
-            return row
-    raise PutError(f"no segment ref row for {segment!r}")
+    row = named_row(module_refs(module, SEGMENT_REF), segment)
+    if row is None:
+        raise PutError(f"no segment ref row for {segment!r}")
+    return row
 
 
 def lan_block(module: dict[str, Json]) -> dict[str, Json]:
@@ -43,7 +45,10 @@ def lan_block(module: dict[str, Json]) -> dict[str, Json]:
 
 
 def fill_absent(row: dict[str, Json], template: Mapping[str, Json]) -> None:
-    """Add to *row*, in place and at any depth, each key of *template* it lacks."""
+    """Add to *row*, in place and at any depth, each key of *template* it lacks.
+
+    Unlike `laid_over`, *row* keeps its key order, the added keys coming last.
+    """
     for key, value in template.items():
         if key not in row:
             row[key] = copy_json(value)
@@ -72,10 +77,10 @@ def segment_entry(data: dict[str, Json], segment: str, module: str) -> dict[str,
 
 def segment_id(wire: ConfiguredWire, segment: str) -> int:
     """The ID of segment *segment*, from the device settings' segment entries."""
-    for found, name in segment_ids(wire).items():
-        if name == segment:
-            return found
-    raise PutError(f"no segment named {segment!r}")
+    found = segment_id_in(segment_ids(wire), segment)
+    if found is None:
+        raise PutError(f"no segment named {segment!r}")
+    return found
 
 
 def put_keyed[K, V](  # noqa: PLR0913, PLR0917 (the slice key and three row writes)

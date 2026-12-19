@@ -5,12 +5,19 @@ from __future__ import annotations
 import copy
 import uuid
 from collections.abc import Callable, Mapping
-from typing import Any, Final, Protocol, cast
+from typing import Any, Final, NamedTuple, Protocol, cast
 
 from pyvelo.core.json import is_dict, is_list
 from pyvelo.testing.answers import RpcError, validation_error
 
 type Handler = Callable[[dict[str, Any]], object]
+
+
+class ConfigurationStack(NamedTuple):
+    """The IDs of an Edge's own configuration and its profile's."""
+
+    edge: int
+    profile: int
 
 
 class Tables(Protocol):
@@ -20,7 +27,7 @@ class Tables(Protocol):
     configurations: dict[int, dict[str, Any]]
     rows: dict[int, dict[str, Any]]
     edges: dict[int, dict[str, Any]]
-    stacks: dict[int | None, tuple[int, int]]
+    stacks: dict[int | None, ConfigurationStack]
     enterprise_id: int | None
 
     delete_edge_hubs: Callable[[str], None]
@@ -653,7 +660,7 @@ class ObjectStore:
             "logicalId": _logical_id(config_id),
             **self._enterprise(),
         }
-        self.store.stacks[edge_id] = (config_id, profile)
+        self.store.stacks[edge_id] = ConfigurationStack(config_id, profile)
         return {
             "id": edge_id,
             "logicalId": _logical_id(edge_id),
@@ -665,7 +672,9 @@ class ObjectStore:
         row = {k: edge[k] for k in keys if edge.get(k) is not None}
         named = cast("list[str]", with_)
         stack = self.store.stacks.get(edge["id"])
-        profile = None if stack is None else self.store.configurations.get(stack[1])
+        profile = (
+            None if stack is None else self.store.configurations.get(stack.profile)
+        )
         if "configuration" in named and profile is not None:
             row["configuration"] = {
                 "enterprise": {"id": profile["id"], "name": profile.get("name")}
@@ -696,7 +705,7 @@ class ObjectStore:
         self.store.delete_edge_hubs(edge["logicalId"])
         stack = self.store.stacks.pop(edge_id, None)
         if stack is not None:
-            self._drop_configuration(stack[0])
+            self._drop_configuration(stack.edge)
         return {"rows": 1}
 
     def _decode_key(self, params: dict[str, Any]) -> object:

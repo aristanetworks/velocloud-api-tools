@@ -68,9 +68,9 @@ class RoutedOverride(EdgeInterface, Routed):
         return self
 
 
-type SwitchedOverride = Access | Trunk | Disabled
+SwitchedOverride = Access | Trunk | Disabled
 type PortOverride = Annotated[
-    RoutedOverride | Access | Trunk | Disabled,
+    RoutedOverride | SwitchedOverride,
     Field(discriminator=_MODE),
     Tagged(_MODE),
 ]
@@ -89,6 +89,16 @@ class EdgeOverrides(UserModel):
         TakesOver(("vlans",)),
     ] = Field(default_factory=dict[Name, VlanOverride])
     """Profile VLANs taken over, by VLAN name; each left out of vlans."""
+
+
+def ports_taken_over(overrides: EdgeOverrides | None) -> Mapping[str, PortOverride]:
+    """The ports *overrides* takes over, by port name; empty when none."""
+    return {} if overrides is None else overrides.interfaces
+
+
+def vlans_taken_over(overrides: EdgeOverrides | None) -> Mapping[str, VlanOverride]:
+    """The profile VLANs *overrides* takes over, by VLAN name; empty when none."""
+    return {} if overrides is None else overrides.vlans
 
 
 def effective_routed(

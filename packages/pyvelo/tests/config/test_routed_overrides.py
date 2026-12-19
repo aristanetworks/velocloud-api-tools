@@ -1,19 +1,22 @@
 import copy
 import dataclasses
 import json
+from collections.abc import Callable
 from ipaddress import IPv4Address, IPv4Interface
-from typing import Any, Final
+from typing import Final, TypedDict
 
 import pytest
+from fake_vco_seed import Row
 from fill_helpers import row_named
 from lab_stages import LAB, edge_at, edited, readable
-from put_context import desired_at
-from pyvelo.config.bindings.base import Unrepresentable
+from put_context import desired_at, taking_over, written_at
+from put_frames import data_of
+from pyvelo.config.bindings.base import Read, Unrepresentable
 from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.bindings.edge_interfaces_get import EDGE_INTERFACES
 from pyvelo.config.bindings.edge_overrides_get import PORT_OVERRIDES
 from pyvelo.config.bindings.edge_overrides_put import put_override_port
-from pyvelo.config.bindings.module_writes import put_source
+from pyvelo.config.bindings.helpers import rows_at
 from pyvelo.config.bindings.override_rows import (
     is_sfp,
     override_row,
@@ -23,18 +26,25 @@ from pyvelo.config.bindings.wan_links_get import WAN_LINKS, read_link
 from pyvelo.config.model.edge import Edge
 from pyvelo.config.model.edge_overrides import (
     EdgeInterface,
-    EdgeOverrides,
-    PortOverride,
     RoutedOverride,
 )
 from pyvelo.config.model.wan_link import WanLink
-from pyvelo.config.read import read_edge
+from pyvelo.config.read import Observation, read_edge
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import Json
 from pyvelo.wire.fills import completed, completed_edge, newest_fill
 
 STAGE: Final = "05-hub-edge-ge4-bgp"
-UI_TAKEOVERS: Final = [
+
+
+class UiTakeover(TypedDict):
+    family: str
+    port: str
+    profile: dict[str, Json]
+    ui: dict[str, Json]
+
+
+UI_TAKEOVERS: Final[list[UiTakeover]] = [
     json.loads(line)
     for line in (LAB / "overrides" / "ui_takeover.jsonl").read_text().splitlines()
 ]
@@ -56,25 +66,24 @@ LAN_STATIC: Final = RoutedOverride(
 HUB_GE4: Final = EdgeInterface(address=IPv4Interface("192.0.2.2/30"))
 
 
-def device_settings(wire: EdgeWire | ProfileWire) -> Any:
-    found: Any = wire.modules["deviceSettings"]["data"]
-    return found
+def device_settings(wire: EdgeWire | ProfileWire) -> Row:
+    return data_of(wire, "deviceSettings")
 
 
-def routed(wire: EdgeWire, port: str) -> Any:
+def routed(wire: EdgeWire, port: str) -> Row:
     return row_named(device_settings(wire)["routedInterfaces"], port)
 
 
-def profile_routed(wire: EdgeWire, port: str) -> Any:
+def profile_routed(wire: EdgeWire, port: str) -> Row:
     assert wire.profile is not None
     blocks = device_settings(wire.profile)["models"]
     return row_named(blocks["edge6X0"]["routedInterfaces"], port)
 
 
-def in_profile(wire: EdgeWire, port: str, change: Any) -> EdgeWire:
+def in_profile(wire: EdgeWire, port: str, change: Callable[[Row], None]) -> EdgeWire:
     assert wire.profile is not None
 
-    def changed(modules: Any) -> None:
+    def changed(modules: Row) -> None:
         blocks = modules["deviceSettings"]["data"]["models"]
         change(row_named(blocks["edge6X0"]["routedInterfaces"], port))
 
@@ -85,37 +94,28 @@ def ge5_static_in_profile(wire: EdgeWire) -> EdgeWire:
     return in_profile(wire, "GE5", lambda row: row["addressing"].update(type="STATIC"))
 
 
-def hub() -> tuple[EdgeWire, Edge]:
-    wire, names = edge_at(STAGE, "ut1-hub-1")
-    wire = ge5_static_in_profile(wire)
-    observed = read_edge(wire, names)
-    assert observed.held == {}
-    assert isinstance(observed.value, Edge)
-    return wire, observed.value
-
-
-def taking_over(edge: Edge, **ports: RoutedOverride) -> Edge:
-    interfaces = {p: i for p, i in edge.interfaces.items() if p not in ports}
-    return edge.model_copy(
-        update={
-            "interfaces": interfaces,
-            "overrides": EdgeOverrides(interfaces=dict[str, PortOverride](ports)),
-        }
-    )
-
-
-def written(wire: EdgeWire, edge: Edge) -> EdgeWire:
-    return put_source(wire, "deviceSettings", edge, desired_at(STAGE))
-
-
-def read_back(wire: EdgeWire) -> Any:
+def read_back(wire: EdgeWire) -> Observation:
     return read_edge(wire, edge_at(STAGE, "ut1-hub-1")[1])
+
+
+def edge_in(observed: Observation) -> Edge:
+    assert isinstance(observed.value, Edge)
+    return observed.value
+
+
+def hub() -> tuple[EdgeWire, Edge]:
+    wire = ge5_static_in_profile(edge_at(STAGE, "ut1-hub-1")[0])
+    observed = read_back(wire)
+    assert observed.held == {}
+    return wire, edge_in(observed)
 
 
 @pytest.mark.parametrize(
     "case", UI_TAKEOVERS, ids=[f"{c['family']}-{c['port']}" for c in UI_TAKEOVERS]
 )
-def test_a_ui_take_over_reads_and_is_rebuilt_as_the_ui_wrote_it(case: Any) -> None:
+def test_a_ui_take_over_reads_and_is_rebuilt_as_the_ui_wrote_it(
+    case: UiTakeover,
+) -> None:
     sfp = is_sfp(case["family"], case["port"])
     found = read_override("port", case["ui"], case["profile"], {}, sfp=sfp)
     assert found == UI_WAN_DHCP
@@ -159,7 +159,7 @@ def test_an_addressed_take_over_with_null_dhcp_options_reads() -> None:
 
 def test_a_static_override_is_written_with_the_dhcp_server_keys_the_ui_stores() -> None:
     wire, edge = hub()
-    row = routed(written(wire, taking_over(edge, GE3=LAN_STATIC)), "GE3")
+    row = routed(written_at(STAGE, wire, taking_over(edge, GE3=LAN_STATIC)), "GE3")
     ui = UI_ADDRESSED["ui"]
     assert row["dhcpServer"] == ui["dhcpServer"]
     assert row["v6Detail"]["dhcpServer"] == ui["v6Detail"]["dhcpServer"]
@@ -181,11 +181,11 @@ WIRE_OVERLAYS: Final = {
 @pytest.mark.parametrize(("port", "override"), P1_CASES.values(), ids=P1_CASES)
 def test_an_override_reads_back_as_written(port: str, override: RoutedOverride) -> None:
     wire, edge = hub()
-    after = written(wire, taking_over(edge, **{port: override}))
+    after = written_at(STAGE, wire, taking_over(edge, **{port: override}))
     observed = read_back(after)
     assert observed.held == {}
-    assert observed.value.port_overrides == {port: override}
-    assert port not in observed.value.interfaces
+    assert edge_in(observed).port_overrides == {port: override}
+    assert port not in edge_in(observed).interfaces
     row = routed(after, port)
     assert row["override"] is True
     stated = WIRE_OVERLAYS[row["wanOverlay"]]
@@ -198,8 +198,8 @@ def test_an_override_reads_back_as_written(port: str, override: RoutedOverride) 
 
 def test_an_override_turned_off_writes_the_profile_row_with_the_edge_address() -> None:
     wire, edge = hub()
-    overridden = written(wire, taking_over(edge, GE4=UI_WAN_DHCP))
-    given_back = written(overridden, edge)
+    overridden = written_at(STAGE, wire, taking_over(edge, GE4=UI_WAN_DHCP))
+    given_back = written_at(STAGE, overridden, edge)
     expected = copy.deepcopy(profile_routed(wire, "GE4"))
     expected["override"] = False
     expected["addressing"] |= {
@@ -211,17 +211,17 @@ def test_an_override_turned_off_writes_the_profile_row_with_the_edge_address() -
     assert routed(given_back, "GE4") == expected
     observed = read_back(given_back)
     assert observed.held == {}
-    assert observed.value.interfaces["GE4"] == HUB_GE4
-    assert observed.value.overrides is None
+    assert edge_in(observed).interfaces["GE4"] == HUB_GE4
+    assert edge_in(observed).overrides is None
 
 
 def pppoe_ge5(wire: EdgeWire) -> EdgeWire:
-    ui: Any = override_row(
+    ui: Row = override_row(
         profile_routed(wire, "GE5"), UI_WAN_DHCP, -1, sfp=False, stored={}
     )
     ui["addressing"]["type"] = "PPPOE"
 
-    def held(modules: Any) -> None:
+    def held(modules: Row) -> None:
         rows = modules["deviceSettings"]["data"]["routedInterfaces"]
         rows[rows.index(row_named(rows, "GE5"))] = ui
 
@@ -236,14 +236,14 @@ def test_a_held_override_is_left_as_it_is_while_another_port_is_written() -> Non
         ("interfaces", "GE5"),
         ("overrides", "interfaces", "GE5"),
     }
-    after = written(held, taking_over(edge, GE3=LAN_STATIC))
+    after = written_at(STAGE, held, taking_over(edge, GE3=LAN_STATIC))
     assert routed(after, "GE5") == routed(held, "GE5")
-    assert read_back(after).value.port_overrides == {"GE3": LAN_STATIC}
+    assert edge_in(read_back(after)).port_overrides == {"GE3": LAN_STATIC}
 
 
 def test_a_static_override_needs_its_address_to_read() -> None:
     wire, edge = hub()
-    after = written(wire, taking_over(edge, GE3=LAN_STATIC))
+    after = written_at(STAGE, wire, taking_over(edge, GE3=LAN_STATIC))
     routed(after, "GE3")["addressing"] |= {
         "cidrIp": None,
         "cidrPrefix": None,
@@ -259,8 +259,7 @@ def test_the_fill_adds_nothing_to_an_override_row_the_put_builds() -> None:
     wire, _ = hub()
     assert wire.profile is not None
     profile = completed("deviceSettings", device_settings(wire.profile), fill)
-    models: Any = profile["models"]
-    made = row_named(models["edge6X0"]["routedInterfaces"], "GE3")
+    made = row_named(rows_at(profile, "models", "edge6X0", "routedInterfaces"), "GE3")
     built = override_row(made, LAN_STATIC, 0, sfp=False, stored={})
     as_inherited: dict[str, Json] = {**built, "override": False}
     data: dict[str, Json] = {"routedInterfaces": [as_inherited]}
@@ -310,7 +309,7 @@ def test_a_take_over_the_model_cannot_state_holds_its_port(
     keys: dict[str, Json], reason: str
 ) -> None:
     wire, edge = hub()
-    after = written(wire, taking_over(edge, GE3=LAN_STATIC))
+    after = written_at(STAGE, wire, taking_over(edge, GE3=LAN_STATIC))
     routed(after, "GE3").update(keys)
     found = readable(PORT_OVERRIDES.get(after, edge_at(STAGE, "ut1-hub-1")[1]))
     assert isinstance(held := found["GE3"], Unrepresentable)
@@ -345,7 +344,7 @@ def test_the_put_refuses_a_take_over_the_ui_cannot_make(
 
 
 def serving_dhcp_on_ge4(wire: EdgeWire) -> EdgeWire:
-    def serve(modules: Any) -> None:
+    def serve(modules: Row) -> None:
         row = routed_in(modules, "GE4")
         row["dhcpServer"] |= {"enabled": True, "numDhcpAddr": 1}
         row["dhcpServer"]["dhcpRelay"] = {"enabled": False, "servers": []}
@@ -354,7 +353,7 @@ def serving_dhcp_on_ge4(wire: EdgeWire) -> EdgeWire:
     return edited(wire, serve)
 
 
-def routed_in(modules: Any, port: str) -> Any:
+def routed_in(modules: Row, port: str) -> Row:
     return row_named(modules["deviceSettings"]["data"]["routedInterfaces"], port)
 
 
@@ -363,14 +362,14 @@ def test_the_edge_dhcp_server_survives_a_take_over_and_a_give_back() -> None:
     serving = serving_dhcp_on_ge4(wire)
     stored = copy.deepcopy(routed(serving, "GE4"))
     ge4 = LAN_STATIC.model_copy(update={"address": IPv4Interface("192.0.2.2/30")})
-    taken = written(serving, taking_over(edge, GE4=ge4))
+    taken = written_at(STAGE, serving, taking_over(edge, GE4=ge4))
     assert routed(taken, "GE4")["dhcpServer"] == {**stored["dhcpServer"], "options": []}
     assert (
         routed(taken, "GE4")["v6Detail"]["dhcpServer"]
         == stored["v6Detail"]["dhcpServer"]
     )
-    assert read_back(taken).value.port_overrides == {"GE4": ge4}
-    back = routed(written(taken, edge), "GE4")
+    assert edge_in(read_back(taken)).port_overrides == {"GE4": ge4}
+    back = routed(written_at(STAGE, taken, edge), "GE4")
     assert back["dhcpServer"] == {**stored["dhcpServer"], "options": []}
     assert back["v6Detail"]["dhcpServer"] == stored["v6Detail"]["dhcpServer"]
 
@@ -379,7 +378,7 @@ def test_an_ignored_key_the_edge_row_lacks_is_not_written() -> None:
     wire, edge = hub()
     wire = in_profile(wire, "GE3", lambda row: row.update(vnfInsertion=False))
     assert "vnfInsertion" not in routed(wire, "GE3")
-    after = written(wire, taking_over(edge, GE3=LAN_STATIC))
+    after = written_at(STAGE, wire, taking_over(edge, GE3=LAN_STATIC))
     assert "vnfInsertion" not in routed(after, "GE3")
 
 
@@ -389,13 +388,15 @@ def with_link_on(wire: EdgeWire, port: str) -> EdgeWire:
     return dataclasses.replace(wire, modules=modules)
 
 
-def links_of(wire: EdgeWire) -> object:
+def links_of(wire: EdgeWire) -> Read[dict[str, WanLink] | None]:
     return WAN_LINKS.get(wire, edge_at(STAGE, "ut1-hub-1")[1])
 
 
 def test_a_link_reads_on_a_port_the_edge_takes_over_as_wan() -> None:
     wire, edge = hub()
-    after = with_link_on(written(wire, taking_over(edge, GE4=USER_DEFINED)), "GE4")
+    after = with_link_on(
+        written_at(STAGE, wire, taking_over(edge, GE4=USER_DEFINED)), "GE4"
+    )
     assert links_of(after) == {"isp-a": WanLink(mode="public", interfaces=("GE4",))}
     assert links_of(with_link_on(wire, "GE4")) == Unrepresentable(
         "WAN link 'isp-a': GE4 is not a routed wan port on the edge"

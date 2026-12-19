@@ -9,15 +9,16 @@ Inherited row: the profile's row, the three flags false, the edge's own keys, fi
 """
 
 from collections.abc import Mapping
+from ipaddress import IPv4Interface
 from typing import Final, NotRequired, TypedDict
 
 from pyvelo.config.bindings.base import Read, Unrepresentable
 from pyvelo.config.bindings.helpers import (
     as_object,
     built,
-    first_difference,
     ipv4_interface,
     listed,
+    override_change,
     read_each,
     typed,
     unknown_key,
@@ -26,7 +27,8 @@ from pyvelo.config.bindings.put_helpers import stamped
 from pyvelo.config.bindings.vlan_dhcp_get import DhcpPool, dhcp_pool
 from pyvelo.config.bindings.vlan_dhcp_put import dhcp_table
 from pyvelo.config.bindings.vlans_get import IF_PRESENT, read_vlan
-from pyvelo.config.flatten import render_path, render_value
+from pyvelo.config.flatten import render_value
+from pyvelo.config.model.common import SegmentName
 from pyvelo.config.model.edge_vlans import (
     EdgeVlan,
     FixedIp,
@@ -34,7 +36,7 @@ from pyvelo.config.model.edge_vlans import (
     VlanOverride,
     default_pool,
 )
-from pyvelo.config.model.vlan import DhcpServer, Vlan, VlanSettings
+from pyvelo.config.model.vlan import Dhcp, DhcpServer, Vlan, VlanSettings
 from pyvelo.core.json import Json, copy_json, dig, is_dict, whole
 
 OWN_KEYS: Final = ("cidrIp", "cidrPrefix", *DhcpPool.WIRE_KEYS)
@@ -130,7 +132,7 @@ def _settings_of(
     label: str,
     raw: Mapping[str, Json],
     base: Mapping[str, Json],
-    segments: dict[int, str],
+    segments: Mapping[int, str],
 ) -> Read[Vlan]:
     swapped = (*_EDGE_KEYS, "override")
     row = {key: value for key, value in raw.items() if key not in swapped}
@@ -219,12 +221,25 @@ def fixed_ips(label: str, raw: Mapping[str, Json]) -> Read[tuple[FixedIp, ...]]:
     )
 
 
-def settings_and_own(
+class WholeVlan(TypedDict):
+    """The fields of a taken-over or local VLAN that a whole row states."""
+
+    segment: SegmentName
+    dhcp: Dhcp
+    ping_response: bool
+    dns_proxy: bool
+    advertise: bool
+    address: IPv4Interface
+    pool: Pool | None
+    fixed: tuple[FixedIp, ...]
+
+
+def read_whole(
     label: str,
     raw: Mapping[str, Json],
     base: Mapping[str, Json],
-    segments: dict[int, str],
-) -> Read[dict[str, object]]:
+    segments: Mapping[int, str],
+) -> Read[WholeVlan]:
     """The fields of a whole VLAN row over *base*: its settings and the edge's own."""
     settings = _settings_of(label, raw, base, segments)
     if isinstance(settings, Unrepresentable):
@@ -236,10 +251,16 @@ def settings_and_own(
     own = read_own(label, raw, fixed)
     if isinstance(own, Unrepresentable):
         return own
-    shared: dict[str, object] = {
-        k: v for k, v in settings if k in VlanSettings.model_fields
-    }
-    return shared | {"address": own.address, "pool": own.pool, "fixed": own.fixed}
+    return WholeVlan(
+        segment=settings.segment,
+        dhcp=settings.dhcp,
+        ping_response=settings.ping_response,
+        dns_proxy=settings.dns_proxy,
+        advertise=settings.advertise,
+        address=own.address,
+        pool=own.pool,
+        fixed=own.fixed,
+    )
 
 
 def unchanged(
@@ -255,11 +276,4 @@ def unchanged(
             inner["override"] = True
     if "interfaces" not in raw:
         expected.pop("interfaces", None)
-    if difference := first_difference(as_stored, expected):
-        return Unrepresentable(
-            f"{label}: {render_path(difference.path)} is"
-            f" {render_value(difference.found)}, not"
-            f" {render_value(difference.wanted)}; an override that changes it is"
-            " not supported yet"
-        )
-    return None
+    return override_change(label, as_stored, expected)

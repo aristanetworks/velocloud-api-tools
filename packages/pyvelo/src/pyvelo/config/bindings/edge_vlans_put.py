@@ -9,7 +9,11 @@ from dataclasses import dataclass
 
 from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.desired import Desired, PutError
-from pyvelo.config.bindings.edge_vlans_get import unaddressed_prefix
+from pyvelo.config.bindings.edge_vlans_get import (
+    ProfileVlans,
+    profile_vlans,
+    unaddressed_prefix,
+)
 from pyvelo.config.bindings.helpers import rows_at
 from pyvelo.config.bindings.put_helpers import lan_block, put_keyed, with_module
 from pyvelo.config.bindings.switched_rows import vlan_ports
@@ -20,10 +24,10 @@ from pyvelo.config.bindings.vlan_override_rows import (
     inherited_vlan_row,
     own_keys,
 )
-from pyvelo.config.bindings.vlans_get import VLANS, networks, vlan_id_of
+from pyvelo.config.bindings.vlans_get import networks, vlan_id_of
 from pyvelo.config.model.edge_vlans import EdgeVlan, FixedIp
 from pyvelo.config.model.vlan import DhcpServer, PerEdge
-from pyvelo.config.snapshot import EdgeWire, ProfileWire
+from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import Json, copy_json
 
 
@@ -41,17 +45,24 @@ def _stores_fixed(row: dict[str, Json], fixed: tuple[FixedIp, ...]) -> bool:
     return not isinstance(stored, Unrepresentable) and stored == fixed
 
 
+def profile_vlans_to_put(wire: EdgeWire, ctx: Desired) -> ProfileVlans:
+    """The VLANs of the edge's profile, or PutError when they cannot be read."""
+    found = profile_vlans(wire, ctx.names)
+    if found is None:
+        raise PutError("the edge has no profile")
+    if isinstance(found, Unrepresentable):
+        raise PutError(found.reason)
+    return found
+
+
 def _wanted(
-    profile: ProfileWire, value: Mapping[str, EdgeVlan], ctx: Desired
+    wire: EdgeWire, value: Mapping[str, EdgeVlan], ctx: Desired
 ) -> dict[int, _Wanted]:
-    vlans = VLANS.get(profile, ctx.names)
-    if isinstance(vlans, Unrepresentable):
-        raise PutError(f"the profile's VLANs cannot be read: {vlans.reason}")
-    if unknown := sorted(set(value) - set(vlans)):
+    vlans = profile_vlans_to_put(wire, ctx).by_id.values()
+    if unknown := sorted(set(value) - {vlan.name for vlan in vlans}):
         raise PutError(f"the profile has no VLAN {', '.join(unknown)}")
-    made = {vlan_id_of(row): row for row in networks(profile)}
     found: dict[int, _Wanted] = {}
-    for name, vlan in vlans.items():
+    for name, vlan, made in vlans:
         addressing = vlan.addressing
         length = addressing.prefix_length if isinstance(addressing, PerEdge) else None
         if name in value and length is None:
@@ -60,7 +71,7 @@ def _wanted(
         served = isinstance(vlan.dhcp, DhcpServer)
         if address is not None and address.fixed and not served:
             raise PutError(f"VLAN {name!r}: fixed IPs need the profile's DHCP server")
-        found[vlan.vlan_id] = _Wanted(name, made[vlan.vlan_id], length, address, served)
+        found[vlan.vlan_id] = _Wanted(name, made, length, address, served)
     return found
 
 
@@ -93,7 +104,7 @@ def _patched(row: dict[str, Json], wanted: _Wanted) -> dict[str, Json]:
 
 def _created(wire: EdgeWire, vlan_id: int, wanted: _Wanted) -> dict[str, Json]:
     row = copy_json(wanted.made) | {"override": False}
-    row["interfaces"] = vlan_ports(wire, vlan_id)
+    row["interfaces"] = [*vlan_ports(wire, vlan_id)]
     _patch(row, wanted)
     return row
 
@@ -122,10 +133,7 @@ def put_edge_vlans(
 
     A row the edge takes over is left, unless *value* gives it back.
     """
-    profile = wire.profile
-    if profile is None:
-        raise PutError("the edge has no profile")
-    found = _wanted(profile, value, ctx)
+    found = _wanted(wire, value, ctx)
     rows = networks(wire)
     taken = _kept_taken_over(rows, found, value)
     wanted = {i: w for i, w in found.items() if i not in taken}

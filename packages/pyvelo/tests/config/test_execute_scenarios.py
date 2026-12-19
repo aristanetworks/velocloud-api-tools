@@ -6,8 +6,8 @@ from execute_helpers import (
     context_for,
     converged,
     device_settings_row,
+    edge_configuration,
     edit_corp_address,
-    ids_of,
     network_named,
     others,
     run,
@@ -139,8 +139,8 @@ async def test_an_edge_address_changed_with_a_lost_vlan_id_write_is_written(
     fake.lose_next(UPDATE)
     assert (await run(fake, docs, state)).executed is not None
     await applies_and_converges(fake, docs, state)
-    edge_configuration = fake.store.stacks[ids_of(state)[SPOKE_1]][0]
-    assert network_named(fake, edge_configuration, "corp")["cidrIp"] == "10.1.10.9"
+    configuration = edge_configuration(fake, state, SPOKE_1)
+    assert network_named(fake, configuration, "corp")["cidrIp"] == "10.1.10.9"
 
 
 async def test_an_edge_address_set_in_the_vco_after_a_lost_vlan_id_write_stays_drift(
@@ -152,27 +152,25 @@ async def test_an_edge_address_set_in_the_vco_after_a_lost_vlan_id_write_stays_d
     docs = load(files)
     fake.lose_next(UPDATE)
     assert (await run(fake, docs, state)).executed is not None
-    edge_configuration = fake.store.stacks[ids_of(state)[SPOKE_1]][0]
-    network_named(fake, edge_configuration, "corp").update(
-        cidrIp="10.1.10.5", cidrPrefix=24
-    )
+    configuration = edge_configuration(fake, state, SPOKE_1)
+    network_named(fake, configuration, "corp").update(cidrIp="10.1.10.5", cidrPrefix=24)
     again = await run(fake, docs, state)
     assert not again.ok
-    assert network_named(fake, edge_configuration, "corp")["cidrIp"] == "10.1.10.5"
+    assert network_named(fake, configuration, "corp")["cidrIp"] == "10.1.10.5"
 
 
 async def test_a_vlan_id_change_keeps_an_edge_address_drifted_in_the_vco(
     tmp_path: Path,
 ) -> None:
     fake, state = await u1_applied(tmp_path)
-    edge_configuration = fake.store.stacks[ids_of(state)[SPOKE_1]][0]
-    edit_corp_address(fake, edge_configuration, "10.1.10.5")
+    configuration = edge_configuration(fake, state, SPOKE_1)
+    edit_corp_address(fake, configuration, "10.1.10.5")
     files = copy_hub_and_spokes(tmp_path)
     change_corp_vlan_id(files)
     report = await run(fake, load(files), state)
     assert report.executed is not None
     assert report.executed.stop is None
-    rows = device_settings_row(fake, edge_configuration)["data"]["lan"]["networks"]
+    rows = device_settings_row(fake, configuration)["data"]["lan"]["networks"]
     assert {row["vlanId"]: row["cidrIp"] for row in rows}[11] == "10.1.10.5"
     again = await run(fake, load(files), state)
     assert not again.ok
@@ -184,15 +182,15 @@ async def test_a_drifted_address_stays_drift_after_a_stopped_vlan_id_change(
     tmp_path: Path,
 ) -> None:
     fake, state = await u1_applied(tmp_path)
-    edge_configuration = fake.store.stacks[ids_of(state)[SPOKE_1]][0]
-    network_named(fake, edge_configuration, "guest")["cidrIp"] = "10.1.20.9"
+    configuration = edge_configuration(fake, state, SPOKE_1)
+    network_named(fake, configuration, "guest")["cidrIp"] = "10.1.20.9"
     files = copy_hub_and_spokes(tmp_path)
     change_corp_vlan_id(files)
     docs = load(files)
     assert (await run(fake, docs, state, limit=1)).executed is not None
     again = await run(fake, docs, state)
     assert not again.ok
-    assert network_named(fake, edge_configuration, "guest")["cidrIp"] == "10.1.20.9"
+    assert network_named(fake, configuration, "guest")["cidrIp"] == "10.1.20.9"
 
 
 async def test_an_edge_renamed_in_a_stopped_vlan_id_change_resumes(

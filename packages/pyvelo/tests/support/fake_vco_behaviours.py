@@ -11,6 +11,7 @@ from pyvelo.config.bindings.rules_get import GROUP_REFS, SIDE_KEYS
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.testing import ModuleStore
 from pyvelo.testing.answers import ERRORS, RpcError
+from pyvelo.testing.object_store import ConfigurationStack
 from pyvelo.wire.families import block_key
 from pyvelo.wire.fills import newest_fill
 
@@ -308,14 +309,14 @@ def _on_profile_write(store: ModuleStore, new: Row, old: Row | None) -> None:
     before, after = _networks(old["data"]), _networks(new["data"])
     removed = {r["vlanId"] for r in before} - {r["vlanId"] for r in after}
     for edge_config, edge_id in edge_configs.items():
-        if store.stacks[edge_id][1] == config_id:
+        if store.stacks[edge_id].profile == config_id:
             data = store.module_row(edge_config, SETTINGS)["data"]
             if (refusal := _in_use(store, edge_id, data, removed)) is not None:
                 raise refusal
     vpn_changed = _vpn(old["data"]) != _vpn(new["data"])
     changes: dict[str | None, _ModelChange] = {}
     for edge_config, edge_id in edge_configs.items():
-        if store.stacks[edge_id][1] != config_id:
+        if store.stacks[edge_id].profile != config_id:
             continue
         edge = store.edges[edge_id]
         data = store.module_row(edge_config, SETTINGS)["data"]
@@ -390,7 +391,7 @@ def assign(store: ModuleStore, params: dict[str, Any]) -> Row:
     _rewrite_networks(lan, _networks(was), _networks(now), model, _keep_override_flags)
     _area(lan["networks"])
     _area(data.get("routedInterfaces") or [], 0)
-    store.stacks[edge_id] = (edge_config, profile)
+    store.stacks[edge_id] = ConfigurationStack(edge_config, profile)
     return {"affectedRows": 1, "rows": 1}
 
 

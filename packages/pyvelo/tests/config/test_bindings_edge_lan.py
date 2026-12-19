@@ -4,7 +4,7 @@ from typing import Any, Final
 
 import pytest
 from lab_stages import WRITE_CHECKS, Change, edge_at, edited
-from pyvelo.config.bindings import edge_interfaces_get
+from pyvelo.config.bindings import interfaces_get
 from pyvelo.config.bindings.base import Binding, Names, PerKey, Read, Unrepresentable
 from pyvelo.config.bindings.edge_interfaces_get import EDGE_INTERFACES
 from pyvelo.config.bindings.edge_vlans_get import EDGE_VLANS
@@ -194,7 +194,7 @@ def test_an_edge_reads_its_profile_ports_once(
         row(data["routedInterfaces"], "name", "GE3")["override"] = False
 
     monkeypatch.setattr(
-        edge_interfaces_get,
+        interfaces_get,
         "INTERFACES",
         Binding(INTERFACES.field, counted, INTERFACES.source),
     )

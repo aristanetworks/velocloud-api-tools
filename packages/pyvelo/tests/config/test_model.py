@@ -182,8 +182,7 @@ def test_untagged_outside_trunk_vlans_refused() -> None:
         "untagged": "guest",
     }
     message = refused(Profile, data)
-    assert "models.edge6X0.interfaces.GE2.untagged" in message
-    assert "guest" in message
+    assert "models.edge6X0.interfaces.GE2.trunk\n  untagged: 'guest'" in message
 
 
 def test_repeated_firewall_rule_name_within_a_segment_refused() -> None:

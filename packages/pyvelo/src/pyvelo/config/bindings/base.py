@@ -191,7 +191,7 @@ class KeyedPart[W](Protocol):
 
     @property
     def get(self) -> Callable[[W, Names], PerKey[object]]:
-        """The part's read, per key."""
+        """The part's read, per key; `object` as each part has its own value type."""
         ...
 
 
@@ -226,7 +226,8 @@ class KeyedMaps[W]:
     def read(self, wire: W, names: Names) -> FieldRead[Read[object]]:
         """The field as its parts read *wire*: their dicts side by side.
 
-        A part that cannot be read at all holds the whole field.
+        A part that cannot be read at all holds the whole field. The value is a dict of
+        `object` as each part's dict holds its own type.
         """
         value: dict[str, object] = {}
         held: dict[tuple[str, ...], str] = {}

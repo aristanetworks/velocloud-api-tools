@@ -59,7 +59,7 @@ from pyvelo.client.schemas.configuration import (
 )
 from pyvelo.testing.answers import ERRORS, RpcError, stored_as, validation_error
 from pyvelo.testing.jsonrpc import make_error_response, make_jsonrpc_response
-from pyvelo.testing.object_store import ObjectStore
+from pyvelo.testing.object_store import ConfigurationStack, ObjectStore
 from pyvelo.wire.families import block_key
 
 APPEND_ONLY_REF_NAMES: Final = frozenset(
@@ -197,7 +197,7 @@ class ModuleStore:
     one."""
     issue_rule_ids: bool
     """Whether a stored write gives its rules the IDs a VCO gives them."""
-    stacks: dict[int | None, tuple[int, int]]
+    stacks: dict[int | None, ConfigurationStack]
     """Edge ID, or None for every edge, to the IDs of its edge and profile
     configurations."""
     composed: dict[int, dict[str, object | None]]
@@ -352,7 +352,9 @@ class ModuleStore:
         with their module rows; ``edge_id=None`` answers for every edge that
         has no stack of its own.
         """
-        self.stacks[edge_id] = (edge_configuration_id, profile_configuration_id)
+        self.stacks[edge_id] = ConfigurationStack(
+            edge_configuration_id, profile_configuration_id
+        )
 
     def add_object(  # noqa: PLR0913 (existing: split it when it next changes)
         self,
@@ -846,7 +848,7 @@ class ModuleStore:
         For the stacks added for an Edge.
         """
         return {
-            configs[0]: edge_id
+            configs.edge: edge_id
             for edge_id, configs in self.stacks.items()
             if edge_id is not None
         }

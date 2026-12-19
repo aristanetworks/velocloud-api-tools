@@ -88,7 +88,7 @@ async def test_moving_an_edge_puts_its_stack_on_the_new_profile() -> None:
         SetEdgeEnterpriseConfiguration(edge_id=7591, configuration_id=11869)
     )
     assert fake.calls[-1][0] == "edge/setEdgeEnterpriseConfiguration"
-    assert fake.store.stacks[7591][1] == 11869
+    assert fake.store.stacks[7591].profile == 11869
 
 
 def test_a_service_row_carries_the_captured_keys() -> None:

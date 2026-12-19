@@ -12,7 +12,8 @@ from typing import NamedTuple
 from pydantic import BaseModel
 
 from pyvelo.config.compare import FieldChange, FieldOutcome
-from pyvelo.config.flatten import FieldPath, is_model, marked, starts_with
+from pyvelo.config.flatten import FieldPath, starts_with
+from pyvelo.config.markers import marked_fields
 from pyvelo.config.model import RESOURCES
 from pyvelo.config.ownership import Kind, TakesOver
 from pyvelo.core.json import ABSENT
@@ -29,19 +30,16 @@ class Unit(NamedTuple):
         return starts_with(path, self.inherited) or starts_with(path, self.overridden)
 
 
-def _maps(model: type[BaseModel], path: FieldPath) -> Iterator[Unit]:
-    for name, info in model.model_fields.items():
-        core, marks = marked(info.annotation, info.metadata)
-        for mark in marks:
+def _maps(model: type[BaseModel]) -> Iterator[Unit]:
+    for field in marked_fields(model, ()):
+        for mark in field.marks:
             if isinstance(mark, TakesOver):
-                yield Unit(mark.inherited, (*path, name))
-        if is_model(core):
-            yield from _maps(core, (*path, name))
+                yield Unit(mark.inherited, field.path)
 
 
 @functools.cache
 def _unit_maps(kind: Kind) -> tuple[Unit, ...]:
-    return tuple(_maps(RESOURCES[kind], ()))
+    return tuple(_maps(RESOURCES[kind]))
 
 
 def unit_of(kind: Kind, path: FieldPath) -> Unit | None:

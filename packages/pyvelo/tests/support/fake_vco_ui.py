@@ -124,7 +124,7 @@ def ui_address_save(address: str) -> list[Edit]:
 
 
 def ui_save_vlan_address(store: ModuleStore, edge_id: int, address: str) -> None:
-    config_id = store.stacks[edge_id][0]
+    config_id = store.stacks[edge_id].edge
     settings = store.module_row(config_id, SETTINGS)
     # A repeated save replays the captured edits; only a first save was captured.
     store.other_writer(

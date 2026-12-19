@@ -22,7 +22,7 @@ from put_frames import data_of, kind_of
 from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.desired import Desired
 from pyvelo.config.bindings.helpers import as_list, as_object, rows_at, segment_name
-from pyvelo.config.bindings.interfaces_get import INTERFACES
+from pyvelo.config.bindings.interfaces_get import INTERFACES, edge_profile_ports
 from pyvelo.config.bindings.override_rows import profile_row
 from pyvelo.config.bindings.resources_get import edge_family
 from pyvelo.config.bindings.vlans_get import VLANS, vlan_id_of, vlan_names
@@ -128,12 +128,14 @@ def _edge_vlans(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
 
 
 def _port_modes(wire: Wire, ctx: Desired) -> tuple[str, Mapping[str, Interface]]:
-    edge, profile = _edge_profile(wire)
+    edge, _ = _edge_profile(wire)
     family = edge_family(edge)
-    found = INTERFACES.get(profile, ctx.names)
-    if isinstance(family, Unrepresentable) or isinstance(found, Unrepresentable):
-        raise TypeError("the edge's family or the profile's ports cannot be read")
-    return family, found[family].interfaces
+    if isinstance(family, Unrepresentable):
+        raise TypeError(family.reason)
+    found = edge_profile_ports(edge, ctx.names, family)
+    if isinstance(found, Unrepresentable):
+        raise TypeError(found.reason)
+    return family, found
 
 
 def _edge_interfaces(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
