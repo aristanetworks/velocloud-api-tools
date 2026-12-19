@@ -281,3 +281,11 @@ def test_removing_a_rule_drops_only_its_row() -> None:
     assert rules(wire)[0]["name"] == first.name
     assert rules(written) == rules(wire)[1:]
     assert defaults(written) == defaults(wire)
+
+
+def test_a_match_field_the_put_cannot_write_is_refused() -> None:
+    unwritable = NEW_RULE.model_copy(
+        update={"match": PolicyMatch(application="Skype", protocol="udp")}
+    )
+    with pytest.raises(PutError, match="'r1': protocol cannot be written yet"):
+        put("30-default-rules-saved", (unwritable,))

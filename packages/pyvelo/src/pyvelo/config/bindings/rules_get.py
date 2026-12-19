@@ -7,7 +7,7 @@ from typing import Final
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
 from pyvelo.config.bindings.helpers import built, expect, read_each
 from pyvelo.config.flatten import render_value
-from pyvelo.config.model.profile import Destination, GroupRef
+from pyvelo.config.model.profile import Endpoint, GroupRef
 from pyvelo.core.json import Json, is_dict
 
 ANY_HOST: Final = "255.255.255.255"
@@ -51,7 +51,7 @@ def _any_mask(
 
 def rule_destination(
     label: str, match: Mapping[str, Json], names: Names
-) -> Read[Destination | None]:
+) -> Read[Endpoint | None]:
     """A rule's destination: an address group, a prefix or None; its source is any."""
     if problem := _any_mask(label, match, "ssm"):
         return problem

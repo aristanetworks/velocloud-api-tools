@@ -25,7 +25,7 @@ from pydantic import (
 from pydantic_core import PydanticCustomError
 
 from pyvelo.config.flatten import FieldPath, render_path
-from pyvelo.config.ownership import Kind, Ref, Set
+from pyvelo.config.ownership import Kind, Set
 from pyvelo.wire.families import SUPPORTED_FAMILIES, Port, ignored, ports
 
 _NAME: Final = r"^[A-Za-z0-9][A-Za-z0-9 ._-]*$"
@@ -234,16 +234,6 @@ def number_bounds(value: int | NumberRange) -> tuple[int, int]:
 def number_text(value: int | NumberRange) -> str:
     """*value* as a file writes it."""
     return str(value) if isinstance(value, int) else value.text
-
-
-class GroupRef(UserModel):
-    """An address group, by name."""
-
-    address_group: Annotated[Name, Ref("AddressGroup")]
-    """An address group, by name."""
-
-
-type Destination = IPv4Network | GroupRef
 
 
 @dataclass(frozen=True)

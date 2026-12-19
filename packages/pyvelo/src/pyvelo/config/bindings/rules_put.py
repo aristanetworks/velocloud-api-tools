@@ -1,6 +1,6 @@
 """Writes shared by the firewall and business policy rules."""
 
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from ipaddress import IPv4Network
 from typing import Final
 
@@ -8,7 +8,8 @@ from pyvelo.config.bindings.desired import Desired, PutError
 from pyvelo.config.bindings.helpers import module_refs
 from pyvelo.config.bindings.put_helpers import put_refs, ref_row, required
 from pyvelo.config.bindings.rules_get import ANY_HOST, ANY_MASKS, V6_KEYS
-from pyvelo.config.model.profile import Destination
+from pyvelo.config.model.profile import Endpoint, GroupRef
+from pyvelo.config.model.rule_match import RuleMatch
 from pyvelo.core.json import Json, is_dict
 
 GROUP_REF: Final = "objectGroup:addressGroup"
@@ -21,6 +22,16 @@ def rule_name(row: dict[str, Json]) -> str | None:
     return name if isinstance(name, str) else None
 
 
+def refuse_unwritten(label: str, match: RuleMatch, *, written: Collection[str]) -> None:
+    """Refuses *match* if it states a field other than *written*."""
+    stated = set(match.model_dump(exclude_defaults=True)) - set(written)
+    destination = match.destination
+    if isinstance(destination, GroupRef) and destination.service_group is not None:
+        stated.add("destination.service_group")
+    if stated:
+        raise PutError(f"{label}: {', '.join(sorted(stated))} cannot be written yet")
+
+
 def _reads_as_any(match: dict[str, Json]) -> bool:
     return (
         match.get("dip") == "any"
@@ -30,7 +41,7 @@ def _reads_as_any(match: dict[str, Json]) -> bool:
 
 
 def write_destination(
-    match: dict[str, Json], destination: Destination | None, ctx: Desired
+    match: dict[str, Json], destination: Endpoint | None, ctx: Desired
 ) -> None:
     """Sets *match*'s destination keys to *destination*; None is any destination."""
     if destination is None and _reads_as_any(match):
@@ -46,11 +57,9 @@ def write_destination(
         }
         return
     match |= {"dip": "any", "dsm": ANY_HOST}
-    if destination is not None:
-        group = ctx.address_group(destination.address_group)
-        match["dAddressGroup"] = required(
-            group, "logicalId", f"address group {destination.address_group}"
-        )
+    if destination is not None and (name := destination.address_group) is not None:
+        group = ctx.address_group(name)
+        match["dAddressGroup"] = required(group, "logicalId", f"address group {name}")
     if match.get("ipVersion") == "IPv4":
         match["ipVersion"] = "IPv4v6"
         match |= dict.fromkeys(V6_KEYS, "any")

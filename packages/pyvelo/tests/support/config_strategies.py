@@ -709,10 +709,11 @@ def edges(
 
 def _group_names(profile: Profile) -> list[str]:
     named = [
-        r.match.destination.address_group
+        name
         for s in profile.segments.values()
         for r in (*s.firewall, *s.business_policy)
         if isinstance(r.match.destination, GroupRef)
+        and (name := r.match.destination.address_group) is not None
     ]
     return sorted(set(named))
 

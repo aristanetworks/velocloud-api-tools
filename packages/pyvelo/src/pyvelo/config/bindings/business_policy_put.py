@@ -1,6 +1,7 @@
 """Writes of a profile's business policy rules and its default rules' actions."""
 
 from collections.abc import Mapping
+from typing import Final
 
 from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.business_policy_get import (
@@ -27,7 +28,12 @@ from pyvelo.config.bindings.put_helpers import (
     with_module,
 )
 from pyvelo.config.bindings.rules_get import rule_destination
-from pyvelo.config.bindings.rules_put import group_refs, rule_name, write_destination
+from pyvelo.config.bindings.rules_put import (
+    group_refs,
+    refuse_unwritten,
+    rule_name,
+    write_destination,
+)
 from pyvelo.config.model.policy import (
     BusinessPolicyRule,
     DefaultRuleAction,
@@ -38,6 +44,8 @@ from pyvelo.config.model.policy import (
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.core.json import Json, copy_json, is_dict
 from pyvelo.wire import template
+
+_WRITTEN: Final = ("application", "category", "destination", "ip_version")
 
 
 def _place(wire: ProfileWire, segment: str) -> Place:
@@ -84,11 +92,12 @@ def _write_match(
     new: bool,
 ) -> None:
     wanted = rule.match
+    label = f"business policy rule {rule.name!r}"
+    refuse_unwritten(label, wanted, written=_WRITTEN)
     match = as_object(row.get("match"))
     app_id = -1 if wanted.application is None else ctx.application(wanted.application)
     match["appid"] = app_id
     match["classid"] = _class_id(wanted, app_id, ctx, new=new)
-    label = f"business policy rule {rule.name!r}"
     if rule_destination(label, match, ctx.names) != wanted.destination:
         write_destination(match, wanted.destination, ctx)
     if wanted.ip_version == "both":

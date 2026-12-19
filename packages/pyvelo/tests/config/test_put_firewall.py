@@ -19,8 +19,8 @@ from pyvelo.config.bindings.puts import (
     FIREWALL_PUT,
     PROFILE_SEGMENT_PUTS,
 )
-from pyvelo.config.model.common import GLOBAL_SEGMENT, Destination
-from pyvelo.config.model.profile import FirewallMatch, FirewallRule, GroupRef
+from pyvelo.config.model.common import GLOBAL_SEGMENT
+from pyvelo.config.model.profile import Endpoint, FirewallMatch, FirewallRule, GroupRef
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.wire.fills import blocks_added
 from wire_approx import differences
@@ -68,7 +68,7 @@ def rule_group(wire: ProfileWire) -> str:
     ]
 
 
-def new_rule(destination: Destination | None = None) -> FirewallRule:
+def new_rule(destination: Endpoint | None = None) -> FirewallRule:
     return FirewallRule(
         name="r1", match=FirewallMatch(destination=destination), action="deny"
     )
@@ -318,3 +318,27 @@ def test_a_new_group_ref_row_is_found_by_logical_id_not_name() -> None:
     )
     assert group_ids(written) == [real["logicalId"]]
     assert module_refs(firewall(written), GROUP_REF)[0]["name"] == real["name"]
+
+
+@pytest.mark.parametrize(
+    ("match", "unwritten"),
+    [
+        (
+            FirewallMatch(protocol="tcp", destination_ports=22),
+            "destination_ports, protocol",
+        ),
+        (FirewallMatch(source=IPv4Network("10.62.0.0/16")), "source"),
+        (FirewallMatch(application="Salesforce"), "application"),
+        (
+            FirewallMatch(destination=GroupRef(service_group="web")),
+            "destination.service_group",
+        ),
+    ],
+)
+def test_a_match_field_the_put_cannot_write_is_refused(
+    match: FirewallMatch, unwritten: str
+) -> None:
+    stage = "15-css-profile"
+    unwritable = FirewallRule(name="r1", match=match, action="deny")
+    with pytest.raises(PutError, match=f"'r1': {unwritten} cannot be written yet"):
+        put(spoke(stage), (unwritable, ALLOW_ANY), stage)

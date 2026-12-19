@@ -16,7 +16,7 @@ from pyvelo.config.model.policy import (
     DefaultRuleAction,
     DefaultRuleName,
 )
-from pyvelo.config.model.profile import Segment
+from pyvelo.config.model.profile import FirewallMatch, Segment
 from pyvelo.config.read import observed_flat, read_snapshot
 from pyvelo.core.json import ABSENT, Json
 from schedule_documents import DOCS
@@ -29,7 +29,7 @@ LICENCE: Final = (
 )
 ALLOW_ANY: Final[Json] = {
     "name": "AllowAny",
-    "match": {"destination": None},
+    "match": dict.fromkeys(FirewallMatch.model_fields),
     "action": "allow",
 }
 

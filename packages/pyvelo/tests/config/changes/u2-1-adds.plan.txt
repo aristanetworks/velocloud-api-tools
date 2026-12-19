@@ -1,9 +1,9 @@
 update Profile ut1-spoke
   + models.edge6X0.interfaces.GE2 = {"mode":"trunk","untagged":"drop","vlans":["corp","guest","lab","voice"]}
   + segments["Global Segment"].business_policy = ["critical-voice","critical-app"]
-  + segments["Global Segment"].business_policy.critical-voice = {"action":{"backhaul_hubs":[],"priority":"high","routes":{"edges":"auto","internet":"multi-path","nsds":"auto"},"scope":"any","service_class":"transactional","steering":{"jitter_ms":null,"loss_pct":null,"mode":"auto","port":null,"transport_group":null}},"match":{"application":"Skype","category":null,"destination":null,"ip_version":"both"},"name":"critical-voice"}
+  + segments["Global Segment"].business_policy.critical-voice = {"action":{"backhaul_hubs":[],"priority":"high","routes":{"edges":"auto","internet":"multi-path","nsds":"auto"},"scope":"any","service_class":"transactional","steering":{"jitter_ms":null,"loss_pct":null,"mode":"auto","port":null,"transport_group":null}},"match":{"application":"Skype","category":null,"destination":null,"destination_ports":null,"ip_version":"both","protocol":null,"source":null,"source_ports":null},"name":"critical-voice"}
   + segments["Global Segment"].firewall = ["block-y","block-x"]
-  + segments["Global Segment"].firewall.block-y = {"action":"deny","match":{"destination":"198.51.100.0/24"},"name":"block-y"}
+  + segments["Global Segment"].firewall.block-y = {"action":"deny","match":{"application":null,"destination":"198.51.100.0/24","destination_ports":null,"protocol":null,"source":null,"source_ports":null},"name":"block-y"}
   + vlans.lab.addressing = {"mode":"per_edge","prefix_length":24}
   + vlans.lab.advertise = true
   + vlans.lab.dhcp = {"lease":"24h","mode":"server","options":[]}

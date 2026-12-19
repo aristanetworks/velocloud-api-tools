@@ -11,14 +11,12 @@ Default rules: the four fixed Default-* rules after a segment's own rules; their
 
 from collections.abc import Iterable, Mapping
 from decimal import Decimal
-from ipaddress import IPv4Network
 from typing import Annotated, Final, Literal, Self
 
 from pydantic import Field, model_validator
 
 from pyvelo.config.flatten import FieldPath
 from pyvelo.config.model.common import (
-    Destination,
     FieldProblem,
     Name,
     RuleName,
@@ -27,6 +25,7 @@ from pyvelo.config.model.common import (
     refuse,
     repeated_names,
 )
+from pyvelo.config.model.rule_match import RuleMatch
 from pyvelo.config.ownership import Ref
 
 type ServiceClass = Literal["transactional", "bulk", "realtime"]
@@ -55,17 +54,13 @@ DEFAULT_SCOPES: Final[Mapping[DefaultRuleName, Literal["any", "internet"]]] = {
 DEFAULT_RULES: Final[tuple[DefaultRuleName, ...]] = tuple(DEFAULT_SCOPES)
 
 
-class PolicyMatch(UserModel):
+class PolicyMatch(RuleMatch):
     """The traffic a business policy rule matches; with nothing given, any traffic."""
 
-    application: str | None = None
-    """An application, by the name the VCO shows, such as Salesforce."""
     category: str | None = None
     """An application category, by the name the VCO shows, such as Web."""
-    destination: Destination | None = None
-    """A prefix or an address group."""
     ip_version: Literal["both", "ipv4"] = "both"
-    """The IP versions matched: both or ipv4; a prefix destination needs its own."""
+    """The IP versions matched: both or ipv4; a prefix or icmp needs ipv4."""
 
     @model_validator(mode="after")
     def _application_or_category(self) -> Self:
@@ -74,9 +69,12 @@ class PolicyMatch(UserModel):
         return self
 
     @model_validator(mode="after")
-    def _prefix_ip_version(self) -> Self:
-        if isinstance(self.destination, IPv4Network) and self.ip_version != "ipv4":
-            raise ValueError("an IPv4 prefix destination needs ip_version ipv4")
+    def _ipv4_only(self) -> Self:
+        if self.ip_version == "ipv4":
+            return self
+        needs = [f"an IPv4 prefix {side}" for side in self.prefix_sides]
+        needs += ["protocol icmp"] if self.protocol == "icmp" else []
+        refuse([((), f"{what} needs ip_version ipv4") for what in needs])
         return self
 
 
