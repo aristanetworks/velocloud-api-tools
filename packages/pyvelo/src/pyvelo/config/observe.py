@@ -57,11 +57,29 @@ class ObserveError(Exception):
     """A read the observation needed failed; the message names each one."""
 
 
-async def _read[T](what: str, read: Awaitable[T]) -> T:
+async def checked_read[T](what: str, read: Awaitable[T]) -> T:
+    """*read*'s result; ObserveError naming *what* if it fails."""
     try:
         return await read
     except _FAILED as error:
         raise ObserveError(f"cannot read {what}: {error}") from error
+
+
+async def read_edge(
+    client: VcoClientProtocol,
+    record: Mapping[str, Json],
+    enterprise_id: int,
+    profiles: Mapping[str, ProfileWire],
+) -> EdgeWire:
+    """The edge *record* names, with its configuration stack."""
+    request = GetEdgeConfigurationStack(
+        edge_id=vco_id(record), enterprise_id=enterprise_id
+    )
+    try:
+        stack = await client.get_edge_configuration_stack_rows(request)
+        return edge_from_stack(record, stack, profiles)
+    except _FAILED as error:
+        raise ObserveError(f"cannot read edge {vco_name(record)!r}: {error}") from error
 
 
 def _chosen(
@@ -84,7 +102,7 @@ def _chosen(
 
 
 async def _enterprise(client: VcoClientProtocol, enterprise: str) -> int:
-    found = await _read("the enterprise", client.get_enterprise(GetEnterprise()))
+    found = await checked_read("the enterprise", client.get_enterprise(GetEnterprise()))
     if found.name != enterprise:
         raise ObserveError(
             f"the token's enterprise is {found.name!r}, not {enterprise!r}"
@@ -93,7 +111,7 @@ async def _enterprise(client: VcoClientProtocol, enterprise: str) -> int:
 
 
 async def _catalogue(client: VcoClientProtocol, own: int) -> GetApplicationsResult:
-    return await _read(
+    return await checked_read(
         "the application catalogue",
         client.get_identifiable_applications(
             GetIdentifiableApplications(enterprise_id=own)
@@ -110,7 +128,9 @@ async def read_catalogue(
 
 async def read_release(client: VcoClientProtocol) -> str:
     """The VCO's release, read once for a run's observes."""
-    found = await _read("the VCO's release", client.get_version_info(GetVersionInfo()))
+    found = await checked_read(
+        "the VCO's release", client.get_version_info(GetVersionInfo())
+    )
     if not isinstance(found.version, str) or not found.version:
         raise ObserveError("cannot read the VCO's release: its answer holds none")
     return found.version
@@ -129,13 +149,13 @@ async def observe(  # noqa: PLR0913 (the reads' inputs and the two read once per
     own = await _enterprise(client, enterprise)
     if release is None:
         release = await read_release(client)
-    listed_profiles = await _read(
+    listed_profiles = await checked_read(
         "the profile list",
         client.get_enterprise_configuration_rows(
             GetEnterpriseConfigurations(enterprise_id=own)
         ),
     )
-    listed_edges = await _read(
+    listed_edges = await checked_read(
         "the edge list",
         client.get_enterprise_edge_list_rows(
             GetEnterpriseEdgeList(
@@ -145,7 +165,7 @@ async def observe(  # noqa: PLR0913 (the reads' inputs and the two read once per
     )
     group_rows = await asyncio.gather(
         *(
-            _read(
+            checked_read(
                 f"the {KIND_NOUNS[kind][1]}",
                 client.get_object_group_rows(
                     GetObjectGroups(enterprise_id=own, type_=group_type)
@@ -160,7 +180,7 @@ async def observe(  # noqa: PLR0913 (the reads' inputs and the two read once per
     services = [
         row
         for service_type, label in _SERVICES
-        for row in await _read(
+        for row in await checked_read(
             f"the {label} services",
             client.get_enterprise_service_rows(
                 GetEnterpriseServices(enterprise_id=own, type_=service_type)
@@ -188,12 +208,10 @@ async def observe(  # noqa: PLR0913 (the reads' inputs and the two read once per
             failures.append(f"cannot read profile {vco_name(row)!r}: {error}")
     edges: dict[str, EdgeWire] = {}
     for row in chosen_edges:
-        request = GetEdgeConfigurationStack(edge_id=vco_id(row), enterprise_id=own)
         try:
-            stack = await client.get_edge_configuration_stack_rows(request)
-            edges[vco_name(row)] = edge_from_stack(row, stack, profiles)
-        except _FAILED as error:
-            failures.append(f"cannot read edge {vco_name(row)!r}: {error}")
+            edges[vco_name(row)] = await read_edge(client, row, own, profiles)
+        except ObserveError as error:
+            failures.append(str(error))
     if failures:
         raise ObserveError("\n".join(failures))
     return Snapshot(

@@ -2,7 +2,7 @@
 
 import re
 from collections.abc import Iterable, Mapping
-from typing import Final, Literal, NamedTuple, NotRequired, TypedDict
+from typing import Final, Literal, NamedTuple, NotRequired, TypedDict, get_args
 
 from pydantic import TypeAdapter
 
@@ -41,6 +41,8 @@ from pyvelo.config.model.wan_link import (
 from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import Json
 from pyvelo.wire.routed_rows import PORT_OVERLAYS, PortRole
+
+type LinkDiscovery = Literal["AUTO_DISCOVERED", "USER_DEFINED"]
 
 
 class _Class(TypedDict):
@@ -273,12 +275,19 @@ def _wan_ports(wire: EdgeWire, names: Names) -> Read[_Ports]:
     )
 
 
-def discovered_ports(rows: Iterable[Mapping[str, Json]]) -> frozenset[str]:
-    """The ports of a WAN module's discovered link rows."""
+def wan_link_rows(wire: EdgeWire) -> list[dict[str, Json]]:
+    """The link rows of the edge's WAN module; none when it has no WAN module."""
+    return rows_at(wire.modules.get("WAN", {}), "data", "links")
+
+
+def link_ports(
+    rows: Iterable[Mapping[str, Json]], discovery: LinkDiscovery
+) -> frozenset[str]:
+    """The ports of a WAN module's link rows whose discovery is *discovery*."""
     return frozenset(
         port
         for row in rows
-        if row.get("discovery") == "AUTO_DISCOVERED"
+        if row.get("discovery") == discovery
         for port in as_list(row.get("interfaces"))
         if isinstance(port, str)
     )
@@ -318,9 +327,9 @@ def _checked(
 
 def _wan_links(wire: EdgeWire, names: Names) -> Read[dict[str, WanLink] | None]:
     """The edge's user-defined links by name; None when it has none."""
-    rows = rows_at(wire.modules.get("WAN", {}), "data", "links")
+    rows = wan_link_rows(wire)
     kinds = [row.get("discovery") for row in rows]
-    if unknown := [k for k in kinds if k not in ("USER_DEFINED", "AUTO_DISCOVERED")]:
+    if unknown := [k for k in kinds if k not in get_args(LinkDiscovery.__value__)]:
         return Unrepresentable(f"WAN: a link has discovery {render_value(unknown[0])}")
     users = [
         row for row, kind in zip(rows, kinds, strict=True) if kind == "USER_DEFINED"
@@ -337,7 +346,7 @@ def _wan_links(wire: EdgeWire, names: Names) -> Read[dict[str, WanLink] | None]:
     )
     if isinstance(links, Unrepresentable):
         return links
-    return _checked(links, ports, discovered_ports(rows))
+    return _checked(links, ports, link_ports(rows, "AUTO_DISCOVERED"))
 
 
 WAN_LINKS: Final = Binding[EdgeWire, dict[str, WanLink] | None](

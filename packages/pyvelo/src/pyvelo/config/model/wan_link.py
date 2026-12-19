@@ -155,6 +155,11 @@ class WanLink(UserModel):
     """Whether UDP hole punching is on."""
 
 
+def linked_ports(links: Mapping[str, WanLink]) -> frozenset[str]:
+    """The ports *links* name."""
+    return frozenset(port for link in links.values() for port in link.interfaces)
+
+
 def wan_link_problems(
     path: FieldPath, links: Mapping[str, WanLink]
 ) -> list[FieldProblem]:
