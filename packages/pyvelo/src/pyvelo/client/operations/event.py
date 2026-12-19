@@ -137,15 +137,13 @@ class EventMixin(Protocol):
     async def poll_events(self: _EventClient, cursor: StreamCursor) -> EventBatch:
         """The events the VCO recorded since *cursor*'s last poll, each once.
 
-        The cursor, from ``StreamCursor.events``, alone sets what is polled. A gap is
-        a range of the time the VCO recorded events whose events could not be checked;
-        the next cursor stays before it, unless the limit on events a cursor keeps was
-        reached, which is also reported as a gap. Bus publishers commit the next
-        cursor with the publish and deduplicate on ``logical_id``. Save cursors with
-        ``to_json``, or ``to_compact`` for tool calls and buses. A cursor of another
-        VCO raises StreamCursorError; so does one that stopped too long ago, or a VCO
-        whose events can't be checked: catch up with ``collect_events``, then start
-        a new cursor.
+        The cursor, from ``StreamCursor.events``, alone sets what is polled; save the
+        next one with ``to_json`` or ``to_compact``, and deduplicate on ``logical_id``.
+        Each gap is a range of time whose events could not be checked. Poll again at
+        ``poll_after``. When ``at_risk``, poll more often, or read on with
+        ``collect_events`` and start a new cursor where it ends; do the same when
+        StreamCursorError refuses a stale cursor or a VCO whose events can't be
+        checked. A cursor of another VCO is refused too.
         """
         cursor.check_vco(self)
         return await poll_from_cursor(

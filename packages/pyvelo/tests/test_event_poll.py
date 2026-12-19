@@ -28,7 +28,7 @@ from pyvelo.client.schemas.event import (
     IdRule,
 )
 from pyvelo.client.stream_cursor import vco_fingerprint
-from pyvelo.core import missing_or
+from pyvelo.core import HOUR, missing_or
 from pyvelo.core.filters import F, Filter
 from pyvelo.testing import MockVcoClientFactory, make_transport
 
@@ -52,6 +52,7 @@ def _cursor(
     event_types: Sequence[EventType] | None = None,
     filters: Filter | None = None,
     last_id: int | None = None,
+    window: timedelta = HOUR,
 ) -> StreamCursor:
     return StreamCursor(
         vco=_VCO,
@@ -61,6 +62,7 @@ def _cursor(
         through=start,
         last_id=last_id,
         repair_through=start,
+        window=window,
     )
 
 
@@ -283,18 +285,69 @@ def _live_ceilings(requests: Iterable[GetEnterpriseEventPage]) -> list[str]:
     ]
 
 
-async def test_one_poll_reads_a_backlog_in_hour_windows() -> None:
-    start = _T0 - timedelta(hours=2, minutes=30)
+async def test_a_sparse_backlog_is_read_in_windows_that_double_up_to_a_day() -> None:
+    start = _T0 - timedelta(days=3)
     vco = PollVco(now=_T0)
-    rows = vco.add(*(_row(start + timedelta(minutes=m)) for m in range(0, 150, 10)))
+    rows = vco.add(*(_row(start + timedelta(hours=h)) for h in range(0, 72, 2)))
     [batch] = await _poll_at(vco, _cursor(start=start), [15])
     assert batch.gaps == ()
     assert _ids([batch]) == [row.logical_id for row in rows]
     assert _live_ceilings(vco.requests) == [
-        CreatedRule.at("lesserThan", when).values[0]
-        for when in (start + timedelta(hours=1), start + timedelta(hours=2), _T0)
+        CreatedRule.at("lesserThan", start + timedelta(hours=h)).values[0]
+        for h in (1, 3, 7, 15, 31, 55, 72)
     ]
-    assert len(vco.requests) == 6
+    assert batch.cursor.window == timedelta(days=1)
+
+
+async def test_a_window_too_dense_for_one_poll_halves_until_polls_move_on() -> None:
+    start = _T0 - timedelta(hours=2)
+    vco = PollVco(now=_T0, tick_per_row=timedelta(milliseconds=100))
+    rows = vco.add(*(_row(start + timedelta(seconds=s)) for s in range(2 * 3600)))
+    cursor = _cursor(start=start, last_id=1)
+    batches: list[EventBatch] = []
+    while cursor.through <= rows[-1].created:
+        assert len(batches) < 20
+        vco.now += timedelta(seconds=20)
+        batch = await _poll(vco, cursor)
+        batches.append(batch)
+        cursor = batch.cursor
+    assert [batch.cursor.window for batch in batches[:3]] == [
+        timedelta(minutes=30),
+        timedelta(minutes=15),
+        timedelta(minutes=15),
+    ]
+    assert [gap.reason for gap in batches[0].gaps] == [Unverified.TIME_LIMIT]
+    assert all(batch.gaps == () for batch in batches[2:])
+    assert sorted(_ids(batches)) == sorted(row.logical_id for row in rows)
+
+
+async def test_a_wide_window_halves_from_the_backlog_it_tried() -> None:
+    start = _T0 - timedelta(hours=6)
+    vco = PollVco(now=_T0, tick_per_row=timedelta(milliseconds=100))
+    vco.add(*(_row(start + timedelta(seconds=s)) for s in range(0, 6 * 3600, 2)))
+    cursor = _cursor(start=start, last_id=1, window=timedelta(days=1))
+    [batch] = await _poll_at(vco, cursor, [15])
+    assert [gap.reason for gap in batch.gaps] == [Unverified.TIME_LIMIT]
+    assert batch.cursor.window == timedelta(hours=3)
+
+
+async def test_a_poll_out_of_time_keeps_the_last_window_a_step_finished_in() -> None:
+    start = _T0 - timedelta(hours=10)
+    vco = PollVco(now=_T0, tick_per_row=timedelta(milliseconds=100))
+    vco.add(*(_row(start + timedelta(hours=h, minutes=30)) for h in range(3)))
+    vco.add(*(_row(start + timedelta(hours=3, seconds=s)) for s in range(3600)))
+    [batch] = await _poll_at(vco, _cursor(start=start, last_id=1), [15])
+    assert batch.gaps == ()
+    assert batch.cursor.through == start + timedelta(hours=3)
+    assert batch.cursor.window == timedelta(hours=2)
+
+
+async def test_a_window_halves_no_lower_than_a_minute() -> None:
+    vco = PollVco(now=_T0, tick=timedelta(minutes=3))
+    cursor = _cursor(last_id=0, window=timedelta(seconds=90))
+    [batch] = await _poll_at(vco, cursor, [600])
+    assert [gap.reason for gap in batch.gaps] == [Unverified.TIME_LIMIT]
+    assert batch.cursor.window == timedelta(minutes=1)
 
 
 async def test_a_backlog_too_big_for_one_poll_clears_over_several() -> None:
@@ -332,6 +385,7 @@ async def test_a_poll_out_of_time_between_windows_has_no_gap_and_polls_again_now
     assert batch.gaps == ()
     assert batch.cursor.through == start + timedelta(hours=3)
     assert batch.poll_after == _T0
+    assert batch.behind == timedelta(hours=2, seconds=-15)
 
 
 @pytest.mark.parametrize(
@@ -504,15 +558,46 @@ async def test_a_poll_with_nothing_to_read_sends_nothing() -> None:
     ages = _Ages(AssertionError())
     vco.now = _at(15)
     batch = await _poll(vco, cursor, ages)
-    assert (batch.cursor, batch.poll_after, vco.requests) == (cursor, _at(16), [])
+    assert (batch.cursor, batch.poll_after, vco.requests) == (cursor, _at(30), [])
+    assert (batch.behind, batch.headroom) == (timedelta(0), None)
     assert ages.runs == 0
 
 
-async def test_poll_after_is_when_the_next_second_settles() -> None:
+async def test_a_caught_up_cursor_polls_again_no_sooner_than_fifteen_seconds() -> None:
     vco = PollVco(now=_T0)
     [batch] = await _poll_at(vco, _cursor(), [37])
     assert batch.cursor.through == _at(22)
-    assert batch.poll_after == _at(38)
+    assert (batch.behind, batch.poll_after) == (timedelta(0), _at(52))
+    assert batch.cursor.window == HOUR
+
+
+async def test_headroom_shrinks_while_a_cursor_stands_still_until_it_is_refused() -> (
+    None
+):
+    vco = PollVco(now=_T0)
+    vco.failing.update({"greaterThan": 100, "lesserOrEquals": 100})
+    cursor = _cursor(start=_T0 - timedelta(days=2), last_id=1)
+    [first] = await _poll_at(vco, cursor, [0])
+    headroom = first.headroom
+    assert headroom is not None
+    assert (first.cursor, first.at_risk) == (cursor, False)
+    days = timedelta(days=24)
+    [later] = await _poll_at(vco, cursor, [days.total_seconds()])
+    assert later.headroom == headroom - days
+    assert later.at_risk
+    [edge] = await _poll_at(vco, cursor, [headroom.total_seconds()])
+    assert (edge.headroom, edge.at_risk) == (timedelta(0), True)
+    with pytest.raises(StreamCursorError, match="collect_events"):
+        _ = await _poll_at(vco, cursor, [headroom.total_seconds() + 1])
+
+
+async def test_a_cursor_further_behind_than_its_headroom_is_at_risk() -> None:
+    vco = PollVco(now=_T0)
+    vco.failing.update({"greaterThan": 100, "lesserOrEquals": 100})
+    [batch] = await _poll_at(vco, _cursor(start=_T0 - timedelta(days=15)), [0])
+    assert batch.headroom is not None
+    assert batch.behind > batch.headroom > timedelta(days=1)
+    assert batch.at_risk
 
 
 async def test_a_vco_whose_events_cannot_be_checked_is_refused() -> None:
@@ -596,12 +681,26 @@ async def test_a_failed_repair_holds_the_cursor_and_a_later_poll_returns_it() ->
     vco.add(_row(_at(10)))
     [first] = await _poll_at(vco, _cursor(), [30])
     vco.failing["lesserOrEquals"] = 1
-    failed, retried = await _poll_at(vco, first.cursor, [200, 300])
+    sent = len(vco.requests)
+    [failed] = await _poll_at(vco, first.cursor, [200])
+    assert len(vco.requests) == sent + 1
+    [retried] = await _poll_at(vco, failed.cursor, [300])
     [gap] = failed.gaps
     assert (gap.start, gap.end) == (_T0, _at(65))
     assert gap.reason == ReadFailed("VcoOperationError", "boom")
-    assert failed.cursor.repair_through == _T0
+    assert failed.cursor == first.cursor
+    assert retried.cursor.through == _at(285)
     assert (failed.events, _ids([retried])) == ((), [hidden[0].logical_id])
+
+
+async def test_a_repair_that_succeeds_moves_on_when_the_live_read_fails() -> None:
+    vco = PollVco(now=_T0)
+    vco.add(_row(_at(5)))
+    [first] = await _poll_at(vco, _cursor(), [30])
+    vco.failing["greaterThan"] = 1
+    [failed] = await _poll_at(vco, first.cursor, [200])
+    assert [gap.start for gap in failed.gaps] == [_at(15)]
+    assert (failed.cursor.through, failed.cursor.repair_through) == (_at(15), _at(15))
 
 
 async def test_the_seen_limit_adds_no_gap_over_a_failed_repair(

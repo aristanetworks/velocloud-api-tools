@@ -10,7 +10,7 @@ import hashlib
 import json
 import zlib
 from collections.abc import Iterable, Mapping
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import Enum, auto
 from typing import (
     Annotated,
@@ -43,12 +43,14 @@ from pyvelo.client._client_protocol import VcoClientBaseProtocol
 from pyvelo.client._event_slices import ReadScope
 from pyvelo.client.enums.event import EventType
 from pyvelo.client.exceptions import StreamCursorError
-from pyvelo.core import SECOND, as_utc, ceil_to, utc_now
+from pyvelo.core import DAY, HOUR, SECOND, as_utc, ceil_to, utc_now
 from pyvelo.core.filters import Filter
 
 type StreamKind = Literal["events"]
 
 _VERSION: Final = 1
+SHORTEST_WINDOW: Final = timedelta(minutes=1)
+LONGEST_WINDOW: Final = DAY
 _FINGERPRINT_CHARS: Final = 32
 _CHECK_BYTES: Final = 12
 _UUID_CHARS: Final = 22
@@ -78,7 +80,18 @@ def _utc_second(when: datetime) -> datetime:
     return moment
 
 
+def _whole_seconds(span: timedelta) -> timedelta:
+    if span % SECOND:
+        raise ValueError(f"a cursor window is whole seconds, got {span!r}")
+    return span
+
+
 type _Second = Annotated[datetime, AfterValidator(_utc_second)]
+type _Window = Annotated[
+    timedelta,
+    Field(ge=SHORTEST_WINDOW, le=LONGEST_WINDOW),
+    AfterValidator(_whole_seconds),
+]
 type _CursorEventTypes = (
     tuple[Annotated[EventType | str, Field(union_mode="left_to_right")], ...] | None
 )
@@ -180,6 +193,8 @@ class StreamCursor(BaseModel):
     """Every event the VCO recorded before this second was returned or in a gap."""
     seen: tuple[_SeenEvent, ...] = ()
     """Events already returned that a later poll could meet again, oldest first."""
+    window: _Window = HOUR
+    """How much received time a poll reads in one step; polls adjust it."""
 
     @field_validator("seen", mode="before")
     @classmethod
