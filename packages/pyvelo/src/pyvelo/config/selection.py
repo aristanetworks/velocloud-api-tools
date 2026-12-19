@@ -1,11 +1,12 @@
 """What adopt or roll back acts on, named as the drift report names it.
 
 selection = resources and fields as the user names them, or all the report lists;
-chosen = a selection resolved against a plan: fields to settle, guarded resources.
+chosen = a selection resolved against a plan: fields to settle, guarded resources,
+    and held units roll back writes whole.
 """
 
-from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from types import MappingProxyType
 from typing import Final, Literal, override
@@ -33,6 +34,7 @@ from pyvelo.config.model_path import PathRefused, model_steps
 from pyvelo.config.ownership import Kind
 from pyvelo.config.plan import Plan
 from pyvelo.config.rule_comments import drops_comments, only_adds_message
+from pyvelo.config.units import Unit, moved_units, unit_of
 
 type Verb = Literal["adopt", "rollback"]
 type Everything = Literal["--all"]
@@ -43,6 +45,7 @@ _GUARDED: Final = (
     "being built and changed outside the run; roll it back or undo the edit in the VCO"
 )
 _RETIRED: Final = "retired; to keep it, restore its file"
+_HELD_UNIT: Final = "cannot be read: {}; only roll back settles it, writing it whole"
 _RENAMED_WHILE_BUILT: Final[Mapping[Verb, str]] = {
     "rollback": "rolling that back is not supported yet",
     "adopt": "undo the rename in the VCO",
@@ -87,6 +90,10 @@ class Chosen:
     """The drifted and conflicting leaves by resource, with each list item's order."""
     guarded: tuple[Guarded, ...]
     """Resources being built and changed outside the run, settled whole."""
+    released: Mapping[ResourceKey, frozenset[FieldPath]] = field(
+        default_factory=dict[ResourceKey, frozenset[FieldPath]]
+    )
+    """The held units roll back writes whole, by resource: both sides of each."""
 
 
 NOTHING_CHOSEN: Final = Chosen(MappingProxyType({}), ())
@@ -157,15 +164,19 @@ def _resource(
     return ResourceKey(kind, words[at + 1]), at + 2
 
 
-def chosen(
+def chosen(  # noqa: PLR0913 (what is named, by which verb, and the plan's findings)
     selection: Selection,
     *,
     verb: Verb,
     plan: Plan,
     guarded: Sequence[Guarded],
     documents: Documents,
+    held: Mapping[ResourceKey, Mapping[FieldPath, str]],
 ) -> Chosen:
-    """What *selection* settles in *plan* and *guarded*; raises SelectionRefused."""
+    """What *selection* settles in *plan* and *guarded*; raises SelectionRefused.
+
+    *held* = the paths the plan's reading holds, by resource.
+    """
     comparisons = {c.key: c for c in plan.resources}
     guards = {g.key: g for g in guarded}
     named = (
@@ -175,11 +186,14 @@ def chosen(
         raise SelectionRefused((f"nothing drifted or conflicts; nothing to {verb}",))
     fields: dict[ResourceKey, frozenset[FieldPath]] = {}
     found: dict[ResourceKey, Guarded] = {}
+    released: dict[ResourceKey, frozenset[FieldPath]] = {}
     problems: list[str] = []
     for one in named:
         guard, comparison = guards.get(one.key), comparisons.get(one.key)
         if guard is not None:
             settled = _guarded(one, verb, guard)
+        elif (unit := _held_unit(one, held.get(one.key, {}))) is not None:
+            settled = _released(one, verb, unit, held[one.key])
         else:
             stated = documents.get(one.key) is not None
             settled = _compared(one, verb, comparison, stated=stated)
@@ -188,11 +202,36 @@ def chosen(
                 problems.append(problem)
             case Guarded():
                 found[one.key] = settled
+            case Unit():
+                released[one.key] = released.get(one.key, frozenset()) | set(settled)
             case paths:
                 fields[one.key] = fields.get(one.key, frozenset()) | paths
     if problems:
         raise SelectionRefused(tuple(dict.fromkeys(problems)))
-    return Chosen(fields, tuple(found.values()))
+    return Chosen(fields, tuple(found.values()), released)
+
+
+def _held_unit(one: Named, held: Mapping[FieldPath, str]) -> Unit | None:
+    """The unit *one* names or lies in, when the reading holds it."""
+    unit = unit_of(one.key.kind, one.path)
+    return unit if unit is not None and not held.keys().isdisjoint(unit) else None
+
+
+def _released(
+    one: Named, verb: Verb, unit: Unit, held: Mapping[FieldPath, str]
+) -> str | Unit:
+    """*unit*, which roll back writes whole, or why *one* cannot settle it."""
+    if one.path not in unit:
+        return _part_of(one, unit.inherited)
+    if verb == "adopt":
+        reason = next(held[s] for s in (unit.overridden, unit.inherited) if s in held)
+        return f"{one.label}: {_HELD_UNIT.format(reason)}"
+    return unit
+
+
+def _part_of(one: Named, whole: FieldPath) -> str:
+    named = render_path(whole)
+    return f"{one.label}: part of {named}, which is settled whole; name {named}"
 
 
 def _everything(
@@ -236,7 +275,25 @@ def _compared(
     refused = comparison.refusal is not RefusalKind.RETIRED_CHANGED
     if comparison.action is Action.REFUSE and refused:
         return f"{one.key.label}: {comparison.reason}; nothing to {verb}"
-    outside = [c.path for c in comparison.changes if c.outcome in OUTSIDE]
+    drifts = [c for c in comparison.changes if c.outcome in OUTSIDE]
+    outside = [c.path for c in drifts]
+    moved = moved_units(one.key.kind, drifts)
+    if (whole := _settled_whole(one, outside, moved)) is not None:
+        return _part_of(one, whole)
+    paths = [p for p in outside if starts_with(p, one.path)]
+    units = [u for u in moved if any(u.covers(p) for p in paths)]
+    paths += [p for p in outside if p not in paths and any(u.covers(p) for u in units)]
+    if not paths:
+        return _unread(one, verb, comparison)
+    if problem := _unsettled(verb, comparison, paths, stated=stated):
+        return problem
+    return frozenset(_with_orders(one.key.kind, paths))
+
+
+def _settled_whole(
+    one: Named, outside: Sequence[FieldPath], moved: Iterable[Unit]
+) -> FieldPath | None:
+    """What *one* lies inside that is settled whole: a changed value or a moved unit."""
     whole = next(
         (
             p
@@ -248,14 +305,10 @@ def _compared(
         None,
     )
     if whole is not None:
-        field = render_path(whole)
-        return f"{one.label}: part of {field}, which is settled whole; name {field}"
-    paths = [p for p in outside if starts_with(p, one.path)]
-    if not paths:
-        return _unread(one, verb, comparison)
-    if problem := _unsettled(verb, comparison, paths, stated=stated):
-        return problem
-    return frozenset(_with_orders(one.key.kind, paths))
+        return whole
+    return next(
+        (u.inherited for u in moved if u.covers(one.path) and one.path not in u), None
+    )
 
 
 def _unsettled(

@@ -8,12 +8,12 @@ from lab_stages import FIXTURES, Stage, snapshot
 from pyvelo.config import bindings, identity
 from pyvelo.config.bindings.base import Names, Read, Unrepresentable
 from pyvelo.config.bindings.desired import Desired
-from pyvelo.config.bindings.puts import Put, SegmentPut
+from pyvelo.config.bindings.puts import ResourcePut, SegmentPut
 from pyvelo.config.identity import Wire
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
 
-type AnyPut = Put[Any, Any] | SegmentPut[Any, Any]
+type AnyPut = ResourcePut[Any] | SegmentPut[Any, Any]
 
 LAWS: Final = settings(
     max_examples=settings().max_examples

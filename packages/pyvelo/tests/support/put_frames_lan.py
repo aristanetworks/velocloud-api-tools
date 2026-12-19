@@ -137,5 +137,13 @@ def routed_rows(data: dict[str, Json]) -> Rows:
     return {row.get("name"): row for row in rows_at(data, "routedInterfaces")}
 
 
+def inherited_routed_rows(data: dict[str, Json]) -> Rows:
+    return {
+        name: row
+        for name, row in routed_rows(data).items()
+        if row.get("override") is not True
+    }
+
+
 def without_routed(data: dict[str, Json]) -> Json:
     return without(data, frozenset({"routedInterfaces"}))

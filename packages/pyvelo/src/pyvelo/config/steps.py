@@ -139,11 +139,22 @@ def holding(
     """The first of *held* that holds *source*.
 
     A held path with no source (the whole value, whole segments, an identity field)
-    holds every source.
+    holds every source. A held key of a keyed field holds none: its put leaves the key.
     """
     return next(
-        (p for p in held if source_of(kind, binding_field(p)) in {None, source}), None
+        (
+            p
+            for p in held
+            if not is_held_key(p)
+            and source_of(kind, binding_field(p)) in {None, source}
+        ),
+        None,
     )
+
+
+def is_held_key(path: FieldPath) -> bool:
+    """Whether the held *path* is one key of a keyed field, below its binding field."""
+    return path != binding_field(path)
 
 
 def creation_steps(key: ResourceKey) -> list[Step]:

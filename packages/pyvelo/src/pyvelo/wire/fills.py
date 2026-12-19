@@ -28,10 +28,9 @@ from pyvelo.core.json import Json, copy_json, dig, is_dict, is_list, same_json, 
 from pyvelo.wire import resource_json
 from pyvelo.wire.routed_rows import (
     IF_PRESENT_BY_ROLE,
-    IF_PRESENT_ROUTED,
     LAG_ONLY,
-    MULTICAST_OFF,
     ROLES,
+    ROUTED_COMMON,
 )
 
 type FilledModule = Literal["deviceSettings", "QOS", "firewall"]
@@ -79,16 +78,8 @@ _ROUTED_KEY: Final = "routed_rows"
 _ROUTED_MODULE: Final = "deviceSettings"
 # GE and SFP rows store a null clientPrefixDelegation where newer rows hold the object.
 _NULL_IS_ABSENT: Final = frozenset({"clientPrefixDelegation"})
-_ROUTED_COMMON: Final[Mapping[str, Json]] = {
-    "multicast": MULTICAST_OFF,
-    **{
-        key: IF_PRESENT_ROUTED[key]
-        for key in ("trusted", "rpf", "evdslModemAttached", "radiusAuthentication")
-    },
-}
 _ROUTED_TABLE_KEYS: Final[frozenset[str]] = frozenset(
-    _ROUTED_COMMON.keys()
-    | {key for keys in IF_PRESENT_BY_ROLE.values() for key in keys}
+    ROUTED_COMMON.keys() | {key for keys in IF_PRESENT_BY_ROLE.values() for key in keys}
 )
 
 
@@ -144,15 +135,24 @@ _PLACES: Final[Mapping[Level, _Place]] = {
     "vlan.ospf": _Place(
         _VLAN_ROWS, under=("ospf",), skips_overrides=True, row_id=_VLAN_ID
     ),
-    "routed": _Place(_ROUTED_ROWS, by_role=True, row_id=_NAME),
-    "routed.l2": _Place(_ROUTED_ROWS, under=("l2",), row_id=_NAME),
-    "routed.ospf": _Place(_ROUTED_ROWS, under=("ospf",), row_id=_NAME),
-    "routed.v6Detail": _Place(_ROUTED_ROWS, under=("v6Detail",), row_id=_NAME),
+    "routed": _Place(_ROUTED_ROWS, by_role=True, skips_overrides=True, row_id=_NAME),
+    "routed.l2": _Place(
+        _ROUTED_ROWS, under=("l2",), skips_overrides=True, row_id=_NAME
+    ),
+    "routed.ospf": _Place(
+        _ROUTED_ROWS, under=("ospf",), skips_overrides=True, row_id=_NAME
+    ),
+    "routed.v6Detail": _Place(
+        _ROUTED_ROWS, under=("v6Detail",), skips_overrides=True, row_id=_NAME
+    ),
     "routed.v6Detail.addressing": _Place(
-        _ROUTED_ROWS, under=("v6Detail", "addressing"), row_id=_NAME
+        _ROUTED_ROWS,
+        under=("v6Detail", "addressing"),
+        skips_overrides=True,
+        row_id=_NAME,
     ),
     "routed.v6Detail.ospf": _Place(
-        _ROUTED_ROWS, under=("v6Detail", "ospf"), row_id=_NAME
+        _ROUTED_ROWS, under=("v6Detail", "ospf"), skips_overrides=True, row_id=_NAME
     ),
 }
 
@@ -470,7 +470,7 @@ def _gaps(
     for path, row_named, entry, parent in _parents(data, rows, place):
         found = dict(blocks)
         if place.by_role:
-            found.update(_ROUTED_COMMON)
+            found.update(ROUTED_COMMON)
             if (role := ROLES.get(parent.get("wanOverlay"))) is not None:
                 found.update(IF_PRESENT_BY_ROLE[role])
         if place.takes_profile_row:
@@ -638,7 +638,7 @@ def completed_edge(
 
     *profile* is the profile's wire data for the same module: a key the fill
     takes from the profile row gets that row's value, copied, when it has one.
-    VLAN rows with `override: true` are left as they are.
+    VLAN and routed rows with `override: true` are left as they are.
     """
     return _edge_filled(module, data, profile, fill).data
 

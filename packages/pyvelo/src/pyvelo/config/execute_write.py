@@ -1,6 +1,7 @@
 """A module write built from the fetched reading, and whether it changes the module."""
 
-from dataclasses import dataclass
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
 from typing import NamedTuple
 
 from pydantic import ValidationError
@@ -16,7 +17,7 @@ from pyvelo.config.bindings.module_writes import (
 from pyvelo.config.bindings.put_helpers import with_module
 from pyvelo.config.compliance import PutModule
 from pyvelo.config.execute_context import Context, new_resources
-from pyvelo.config.flatten import flatten, under
+from pyvelo.config.flatten import FieldPath, flatten, starts_with, under
 from pyvelo.config.identity import wire_of
 from pyvelo.config.model import Edge, Profile, ResourceKey
 from pyvelo.config.overlay import binding_fields, written
@@ -82,6 +83,13 @@ class _Creation(NamedTuple):
     """The names the creation write resolved, to read the written profile back."""
 
 
+def _released(held: Iterable[FieldPath], step: Write) -> frozenset[FieldPath]:
+    """The held paths *step* writes: only a held unit rolled back is planned so."""
+    return frozenset(
+        h for h in held if any(starts_with(c.path, h) for c in step.changes)
+    )
+
+
 def _put(step: Write, fetched: Snapshot, context: Context) -> _Put | _Creation:
     key, source = step.resource, module_of(step.source)
     read = _wire(fetched, key)
@@ -93,8 +101,11 @@ def _put(step: Write, fetched: Snapshot, context: Context) -> _Put | _Creation:
     reading = read_resource(fetched, key, ctx.names)
     if reading is None:
         raise PutError(f"{key.label} is not read")
+    ctx = replace(ctx, released=_released(reading.held, step))
     new = key in new_resources(context)
-    built = written(reading.value, context.desired[key], step, new=new)
+    built = written(
+        reading.value, context.desired[key], step, new=new, held=reading.held
+    )
     if not isinstance(built, Profile | Edge):
         raise PutError(f"{key.label} has no module writes")
     return _Put(read, put_source(read, source, built, ctx), built)

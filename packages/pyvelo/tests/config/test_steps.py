@@ -248,6 +248,16 @@ def test_a_held_slice_holds_its_module() -> None:
     assert all(h.change.outcome is FieldOutcome.HELD for h in steps.held)
 
 
+def test_a_held_key_of_a_keyed_field_leaves_its_module_written() -> None:
+    wanted = with_new_neighbor(DEFAULTED.edges[HUB_1.name])
+    seen = Observation(SEEN[HUB_1].value, {("vlans", "elsewhere"): "r"})
+    steps = steps_for(updated(HUB_1, wanted, seen), wanted, seen)
+    assert steps.held == ()
+    assert [(s.resource, s.source) for s in steps.build if isinstance(s, Write)] == [
+        (HUB_1, "deviceSettings")
+    ]
+
+
 def test_a_licence_change_is_refused() -> None:
     wanted = DEFAULTED.edges[SPOKE_1.name].model_copy(update={"licence": "pro"})
     steps = steps_for(updated(SPOKE_1, wanted, SEEN[SPOKE_1]), wanted, SEEN[SPOKE_1])

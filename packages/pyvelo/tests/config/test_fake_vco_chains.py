@@ -12,6 +12,7 @@ from execute_helpers import ids_of, store_text
 from fake_vco import ENABLE_BACKHAUL, FakeVco, rpc
 from fake_vco_ui import ui_rename_profile, ui_save_vlan_address
 from lab_replay import Exchange, Ids, LabRun, chain, exchange_differences
+from lab_stages import LAB
 from lab_vco import RELEASE
 from pyvelo.client import VcoClient
 from pyvelo.config.__main__ import main
@@ -22,7 +23,18 @@ from pyvelo.testing import make_transport
 from schedule_helpers import HUB_AND_SPOKES, SPOKE_1, load, write
 
 DISABLE_BACKHAUL: Final = "edge/disableEdgeForBackHaul"
-CHAINS: Final = ("s3e-chain", "s3e-two-hubs", "change-chain")
+OVERRIDES: Final = "overrides-routed"
+CHAINS: Final = (
+    "s3e-chain",
+    "s3e-two-hubs",
+    "change-chain",
+    pytest.param(
+        OVERRIDES,
+        marks=pytest.mark.skipif(
+            not (LAB / "runs" / OVERRIDES).is_dir(), reason="not recorded yet"
+        ),
+    ),
+)
 type UiEdit = Callable[[FakeVco, Path], None]
 
 

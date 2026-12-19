@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from typing import Self
 
 from pyvelo.config.bindings.base import Names
+from pyvelo.config.flatten import FieldPath
 from pyvelo.config.model.common import repeated
 from pyvelo.config.snapshot import Snapshot, vco_id, vco_name
 from pyvelo.core.json import Json
@@ -70,6 +71,8 @@ class Desired:
     version: str
     comment_stamp: CommentStamp | None = None
     """What each added comment carries; None when the run adds none."""
+    released: frozenset[FieldPath] = frozenset()
+    """Held paths the write states whole anyway: a held unit being rolled back."""
 
     @classmethod
     def of(

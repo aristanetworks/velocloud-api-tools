@@ -24,6 +24,7 @@ VNF: Final = "securityVnf"
 VNF_REF: Final = "deviceSettings:vnfs:edge"
 INSERT: Final = "configuration/insertConfigurationModule"
 MISSING_ADDRESS: Final = "Missing cidr IP address VLAN id [<id>]"
+STATIC_UNADDRESSED: Final = "edge routed port inherited as STATIC without an address"
 EDGE_KEPT: Final = (
     "cidrIp",
     "cidrPrefix",
@@ -160,6 +161,9 @@ def _refreshed_routed(held: list[Row], change: _ModelChange) -> list[Row]:
     out: list[Row] = []
     for name, row in now.items():
         kept = rows.get(name)
+        if kept is not None and kept.get("override") is True:
+            out.append(kept)
+            continue
         if kept is None and name in was:
             raise NotModelled(
                 f"a profile write keeping interface {name!r} an edge lacks"
@@ -211,17 +215,31 @@ def _edge_configurations(store: ModuleStore) -> dict[int, int]:
     return {c: e for e, (c, _) in store.stacks.items() if e in store.edges}
 
 
+def _recorded(condition: str) -> Row:
+    (answer,) = (e.answer for e in ERRORS if e.condition == condition)
+    return cast("Row", copy.deepcopy(answer))
+
+
 def _refusal(vlans: list[object]) -> RpcError:
     if len(vlans) > 1:
         raise NotModelled(
             f"an edge write missing the address of VLANs {vlans}:"
             " needs a capture of the refusal's message"
         )
-    (answer,) = (e.answer for e in ERRORS if e.condition == MISSING_ADDRESS)
-    found = cast("Row", copy.deepcopy(answer))
+    found = _recorded(MISSING_ADDRESS)
     for entry in found["data"]["error"]:
         entry["message"] = MISSING_ADDRESS.replace("<id>", str(vlans[0]))
     return RpcError(found["code"], found["message"], found["data"])
+
+
+def _static_unaddressed(data: Row) -> list[object]:
+    return [
+        row.get("name")
+        for row in rows_at(data, "routedInterfaces")
+        if row.get("override") is not True
+        and (addressing := as_object(row.get("addressing"))).get("type") == "STATIC"
+        and addressing.get("cidrIp") is None
+    ]
 
 
 def _on_profile_write(store: ModuleStore, new: Row, old: Row | None) -> None:
@@ -322,8 +340,17 @@ def _on_edge_write(store: ModuleStore, new: Row, old: Row | None) -> None:
         for row in _networks(new["data"])
         if row.get("cidrIp") is None and row.get("interfaces")
     ]
+    ports = _static_unaddressed(new["data"])
+    if unaddressed and ports:
+        raise NotModelled(
+            f"an edge write missing the addresses of VLANs {unaddressed} and ports"
+            f" {ports}: needs a capture of the refusal"
+        )
     if unaddressed:
         raise _refusal(unaddressed)
+    if ports:
+        found = _recorded(STATIC_UNADDRESSED)
+        raise RpcError(found["code"], found["message"], found["data"])
 
 
 def _reported(row: Row) -> list[object]:

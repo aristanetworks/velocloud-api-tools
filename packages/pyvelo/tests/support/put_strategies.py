@@ -10,6 +10,7 @@ from config_strategies import (
     edge_vlan,
     firewall,
     models,
+    routed_override,
     vlans,
 )
 from hypothesis import strategies as st
@@ -19,14 +20,17 @@ from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.desired import Desired
 from pyvelo.config.bindings.helpers import as_list, as_object, segment_name
 from pyvelo.config.bindings.interfaces_get import INTERFACES
+from pyvelo.config.bindings.override_rows import profile_row
 from pyvelo.config.bindings.resources_get import edge_family
 from pyvelo.config.bindings.vlans_get import VLANS, vlan_names
 from pyvelo.config.bindings.vpn_get import hub_services
 from pyvelo.config.identity import Wire
 from pyvelo.config.model.common import lan_ports
+from pyvelo.config.model.edge_overrides import EdgeOverrides, RoutedOverride
 from pyvelo.config.model.profile import CloudSecurity, Interface, Routed, Vpn
 from pyvelo.config.model.vlan import DhcpServer, PerEdge
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
+from pyvelo.wire.routed_rows import is_lag
 from wan_link_strategies import wan_links
 
 type Values = Callable[[Wire, Desired], st.SearchStrategy[object]]
@@ -113,6 +117,24 @@ def _edge_interfaces(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
             for port in lan_ports(family)
         }
     )
+
+
+def _taken_over(ports: dict[str, RoutedOverride]) -> EdgeOverrides | None:
+    return EdgeOverrides(interfaces=ports) if ports else None
+
+
+def _edge_overrides(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
+    edge, _ = _edge_profile(wire)
+    family, modes = _port_modes(wire, ctx)
+    ports = [
+        port
+        for port, mode in modes.items()
+        if isinstance(mode, Routed)
+        and (row := profile_row(edge, family, port)) is not None
+        and not is_lag(row)
+    ]
+    port = routed_override(segments_in(wire, "deviceSettings"))
+    return st.dictionaries(st.sampled_from(ports), port, max_size=3).map(_taken_over)
 
 
 def _wan_links(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
@@ -258,6 +280,7 @@ VALUES: Final[dict[tuple[str, str], Values]] = {
     ("Profile", "default_rules"): _default_rules,
     ("Edge", "vlans"): _edge_vlans,
     ("Edge", "interfaces"): _edge_interfaces,
+    ("Edge", "overrides"): _edge_overrides,
     ("Edge", "wan_links"): _wan_links,
     ("Edge", "bgp"): _bgp,
     ("AddressGroup", "prefixes"): _prefixes,

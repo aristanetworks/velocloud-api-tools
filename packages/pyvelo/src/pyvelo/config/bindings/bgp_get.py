@@ -6,9 +6,9 @@ from ipaddress import IPv4Address, IPv4Network
 from typing import Final, Literal, TypedDict
 
 from pyvelo.config.bindings.base import (
+    KeyedBinding,
     Names,
     Read,
-    SegmentBinding,
     Unrepresentable,
 )
 from pyvelo.config.bindings.helpers import (
@@ -301,4 +301,4 @@ def _bgps(wire: EdgeWire, names: Names) -> Read[dict[str, Read[Bgp | None]]]:
     return found
 
 
-BGP: Final = SegmentBinding[EdgeWire, Bgp | None]("bgp", _bgps, "deviceSettings")
+BGP: Final = KeyedBinding[EdgeWire, Bgp | None]("bgp", _bgps, "deviceSettings")

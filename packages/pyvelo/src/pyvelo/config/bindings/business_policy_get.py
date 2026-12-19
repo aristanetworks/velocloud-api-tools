@@ -4,9 +4,9 @@ from collections.abc import Callable
 from typing import Final, Literal
 
 from pyvelo.config.bindings.base import (
+    KeyedBinding,
     Names,
     Read,
-    SegmentBinding,
     Unrepresentable,
 )
 from pyvelo.config.bindings.helpers import (
@@ -286,9 +286,9 @@ def _default_rule_actions(
     )
 
 
-BUSINESS_POLICY: Final = SegmentBinding[ProfileWire, tuple[BusinessPolicyRule, ...]](
+BUSINESS_POLICY: Final = KeyedBinding[ProfileWire, tuple[BusinessPolicyRule, ...]](
     "business_policy", _policies, "QOS"
 )
-DEFAULT_RULE_ACTIONS: Final = SegmentBinding[
+DEFAULT_RULE_ACTIONS: Final = KeyedBinding[
     ProfileWire, dict[DefaultRuleName, DefaultRuleAction]
 ]("default_rules", _default_rule_actions, "QOS")

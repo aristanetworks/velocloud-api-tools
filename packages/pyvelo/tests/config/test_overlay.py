@@ -263,7 +263,7 @@ def holds_written_law(v1: Resource, v2: Resource, source: Source) -> None:
     key = ResourceKey(v1.kind, v1.name)
     write = Write(key, source, apply_changes(v1, v2, source), "build")
     ours = set(binding_fields(v1, source)) | set(binding_fields(v2, source))
-    result = written(v1, v2, write, new=False)
+    result = written(v1, v2, write, new=False, held=())
     for path in {*every_field(v1), *every_field(v2)}:
         taken = path in ours and not kept_vcos_value(v2, path)
         assert value_at(result, path) == value_at(v2 if taken else v1, path), path
@@ -294,7 +294,7 @@ def test_written_keeps_a_drifted_leaf() -> None:
         flatten(observed).leaves[guest],
     )
     write = Write(SPOKE, "deviceSettings", (change,), "build")
-    result = flatten(written(observed, desired, write, new=False)).leaves
+    result = flatten(written(observed, desired, write, new=False, held=())).leaves
     assert result[lease] == flatten(observed).leaves[lease]
     assert result[guest] == flatten(desired).leaves[guest]
 
@@ -310,7 +310,7 @@ def test_written_sends_a_resent_leaf_over_the_reading() -> None:
     observed = with_lease(spoke(), "corp", "12h")
     resent: dict[FieldPath, Json] = {CORP_DHCP: _corp_dhcp("4h")}
     write = Write(SPOKE, "deviceSettings", (), "build", resent=resent)
-    result = flatten(written(observed, observed, write, new=False)).leaves
+    result = flatten(written(observed, observed, write, new=False, held=())).leaves
     assert result[CORP_DHCP] == _corp_dhcp("4h")
 
 
@@ -321,7 +321,7 @@ def test_written_sends_a_change_over_a_resent_leaf() -> None:
     )
     resent: dict[FieldPath, Json] = {CORP_DHCP: _corp_dhcp("4h")}
     write = Write(SPOKE, "deviceSettings", (change,), "build", resent=resent)
-    result = flatten(written(observed, observed, write, new=False)).leaves
+    result = flatten(written(observed, observed, write, new=False, held=())).leaves
     assert result[CORP_DHCP] == _corp_dhcp("8h")
 
 
@@ -346,7 +346,7 @@ def test_written_overlays_the_changes_as_the_state_does() -> None:
     )
     write = Write(SPOKE, "deviceSettings", changes, "build")
     fields = binding_fields(observed, "deviceSettings")
-    result = flatten(written(observed, observed, write, new=False))
+    result = flatten(written(observed, observed, write, new=False, held=()))
     expected = with_changes(seen, changes)
     assert dropped
     assert under(result.leaves, fields) == under(expected.leaves, fields)
@@ -357,7 +357,7 @@ def test_written_of_a_new_resource_takes_desired_whole() -> None:
     observed = stage_read("07-spoke-profile-created", SPOKE).value
     assert isinstance(observed, Profile)
     write = Write(SPOKE, "deviceSettings", (), "build", creation=False)
-    result = written(observed, spoke(), write, new=True)
+    result = written(observed, spoke(), write, new=True, held=())
     assert isinstance(result, Profile)
     assert result.vlans == spoke().vlans
     assert observed.vlans.keys() - spoke().vlans.keys()
@@ -374,7 +374,7 @@ def test_a_new_resources_unstated_default_rules_keep_the_vcos() -> None:
     observed = observed_spoke("07-spoke-profile-created")
     assert spoke().segments[GLOBAL_SEGMENT].default_rules is None
     write = Write(SPOKE, "QOS", (), "build")
-    result = written(observed, spoke(), write, new=True)
+    result = written(observed, spoke(), write, new=True, held=())
     assert isinstance(result, Profile)
     assert (
         result.segments[GLOBAL_SEGMENT].default_rules
@@ -395,7 +395,7 @@ def test_a_new_resources_unstated_vpn_and_cloud_security_turn_them_off() -> None
         update={"segments": {**desired.segments, GLOBAL_SEGMENT: off}}
     )
     write = Write(SPOKE, "deviceSettings", (), "build")
-    result = written(observed, desired, write, new=True)
+    result = written(observed, desired, write, new=True, held=())
     assert isinstance(result, Profile)
     found = result.segments[GLOBAL_SEGMENT]
     assert (found.vpn, found.cloud_security) == (None, None)
@@ -417,4 +417,4 @@ def test_written_refuses_a_value_the_model_refuses() -> None:
     assert GLOBAL_SEGMENT in observed.segments
     write = Write(SPOKE, "deviceSettings", changes, "build")
     with pytest.raises(ValidationError):
-        _ = written(observed, observed, write, new=False)
+        _ = written(observed, observed, write, new=False, held=())

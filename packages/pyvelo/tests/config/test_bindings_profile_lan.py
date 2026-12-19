@@ -379,7 +379,7 @@ def test_routed_tables_are_the_stage_03_rows() -> None:
     assert_tables_from(
         [r["addressing"] for r in routed],
         interface_rows.TYPICAL_ADDRESSING,
-        interface_rows.IF_PRESENT_ADDRESSING,
+        routed_rows.IF_PRESENT_ADDRESSING,
     )
     assert_tables_from(wan, interface_rows.TYPICAL_WAN, routed_rows.IF_PRESENT_WAN)
     assert_tables_from(lan, interface_rows.TYPICAL_LAN, routed_rows.IF_PRESENT_LAN)

@@ -16,7 +16,8 @@ from pyvelo.config.lifecycle import Facts, Guard, Line, Read, life_of, possible
 from pyvelo.config.load import Documents, folder_of, load_documents
 from pyvelo.config.model import Edge, Profile, Resource, ResourceKey, Target
 from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.model.edge import EdgeInterface, EdgeSegment
+from pyvelo.config.model.edge import EdgeSegment
+from pyvelo.config.model.edge_overrides import EdgeInterface
 from pyvelo.config.model.profile import Segment, Vpn
 from pyvelo.config.operations.change import SetDeviceSecretsOff
 from pyvelo.config.operations.create import (

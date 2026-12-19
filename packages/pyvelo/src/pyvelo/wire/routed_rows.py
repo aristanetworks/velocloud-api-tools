@@ -1,4 +1,8 @@
-"""The keys a VCO routed port row holds when present, common and by role."""
+"""The keys a VCO routed port row holds when present, common and by role.
+
+Take-over: the keys the UI adds to a profile's routed row, where the row lacks
+them, when an edge overrides that port; the same on every device family.
+"""
 
 from collections.abc import Mapping
 from typing import Final, Literal
@@ -44,4 +48,48 @@ ROLES: Final[Mapping[Json, PortRole]] = {
     "AUTO_DISCOVERED": "wan",
     "DISABLED": "lan",
 }
+OVERLAYS: Final[Mapping[PortRole, Json]] = {role: wire for wire, role in ROLES.items()}
+IGNORED: Final = frozenset({"vnfInsertion"})
+"""Keys pyvelo neither reads nor sets on a routed row: a write keeps the row's own."""
+EDGE_DHCP: Final = (("dhcpServer",), ("v6Detail", "dhcpServer"))
+"""The edge's own DHCP server and relay settings on a routed row: a write keeps them."""
 LAG_ONLY: Final = frozenset({"lacp", "slaveInterfaces"})
+IF_PRESENT_ADDRESSING: Final[dict[str, Json]] = {
+    "interfaceAddress": None,
+    "tagLogicalId": None,
+}
+ROUTED_COMMON: Final[Mapping[str, Json]] = {
+    "multicast": MULTICAST_OFF,
+    **{
+        key: IF_PRESENT_ROUTED[key]
+        for key in ("trusted", "rpf", "evdslModemAttached", "radiusAuthentication")
+    },
+}
+"""The keys a UI save adds to every routed row, of either role."""
+TAKE_OVER: Final[Mapping[str, Json]] = {
+    **ROUTED_COMMON,
+    "dnsProxy": IF_PRESENT_ROUTED["dnsProxy"],
+    "addressing": IF_PRESENT_ADDRESSING,
+    "v6Detail": {
+        "addressing": IF_PRESENT_ADDRESSING,
+        "advertise": False,
+        "clientPrefixDelegation": {"enabled": False, "tagLogicalId": None},
+        "dhcpServer": {
+            "enabled": False,
+            "leaseTimeSeconds": 3600,
+            "baseDhcpAddr": 2,
+            "staticReserved": 10,
+            "numDhcpAddr": 10,
+        },
+    },
+}
+"""The keys the take-over adds where the profile's row lacks them."""
+TAKE_OVER_DROPS: Final = ("v6Detail", "clientPrefixDelegation", "tag")
+"""The key the take-over removes from the profile's row."""
+SFP_TYPE: Final[Mapping[str, Json]] = {"sfpType": "standard"}
+"""The key the take-over adds to an SFP port's row where it lacks it."""
+
+
+def is_lag(row: Mapping[str, Json]) -> bool:
+    """Whether *row* is a LAG port's: it holds LACP settings or member ports."""
+    return "lacp" in row or bool(row.get("slaveInterfaces"))

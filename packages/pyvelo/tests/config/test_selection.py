@@ -83,7 +83,9 @@ def settle(
     plan: Plan = PLAN,
     guarded: tuple[Guarded, ...] = (),
 ) -> Chosen:
-    return chosen(selection, verb=verb, plan=plan, guarded=guarded, documents=DOCS)
+    return chosen(
+        selection, verb=verb, plan=plan, guarded=guarded, documents=DOCS, held={}
+    )
 
 
 def refusal(
@@ -247,6 +249,7 @@ async def test_adopting_a_resource_guarded_while_being_built_is_refused(
         plan=planned.plan,
         guarded=planned.guarded,
         documents=DOCS,
+        held={},
     ) == Chosen({}, (guard,))
     with pytest.raises(SelectionRefused) as refused:
         _ = chosen(
@@ -255,6 +258,7 @@ async def test_adopting_a_resource_guarded_while_being_built_is_refused(
             plan=planned.plan,
             guarded=planned.guarded,
             documents=DOCS,
+            held={},
         )
     assert str(refused.value) == (
         "refused: Profile ut1-spoke: being built and changed outside the run; roll"
@@ -282,6 +286,7 @@ async def test_a_resource_renamed_while_being_built_is_refused_by_both_verbs(
             plan=planned.plan,
             guarded=planned.guarded,
             documents=DOCS,
+            held={},
         )
     assert str(refused.value) == (
         "refused: Profile ut1-spoke: renamed outside the run to spoke-elsewhere while"
@@ -302,12 +307,22 @@ async def test_adopting_a_retired_resource_changed_in_the_vco_is_refused(
     selection = (Named(SPOKE_2),)
     with pytest.raises(SelectionRefused) as refused:
         _ = chosen(
-            selection, verb="adopt", plan=report.plan, guarded=(), documents=docs
+            selection,
+            verb="adopt",
+            plan=report.plan,
+            guarded=(),
+            documents=docs,
+            held={},
         )
     assert str(refused.value) == (
         "refused: Edge ut1-spoke-2: retired; to keep it, restore its file"
     )
     rolled = chosen(
-        selection, verb="rollback", plan=report.plan, guarded=(), documents=docs
+        selection,
+        verb="rollback",
+        plan=report.plan,
+        guarded=(),
+        documents=docs,
+        held={},
     )
     assert rolled == Chosen({SPOKE_2: frozenset({ADDRESS})}, ())

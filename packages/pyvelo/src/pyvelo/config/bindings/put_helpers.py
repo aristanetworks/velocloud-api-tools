@@ -39,6 +39,15 @@ def lan_block(module: dict[str, Json]) -> dict[str, Json]:
     return lan
 
 
+def fill_absent(row: dict[str, Json], template: Mapping[str, Json]) -> None:
+    """Add to *row*, in place and at any depth, each key of *template* it lacks."""
+    for key, value in template.items():
+        if key not in row:
+            row[key] = copy_json(value)
+        elif is_dict(inner := row[key]) and is_dict(value):
+            fill_absent(inner, value)
+
+
 def with_module[W: ConfiguredWire](
     wire: W, name: str, change: Callable[[dict[str, Json]], None]
 ) -> W:
