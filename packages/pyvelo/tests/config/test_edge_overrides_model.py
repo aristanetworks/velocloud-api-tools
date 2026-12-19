@@ -61,6 +61,11 @@ REFUSED: Final[list[tuple[dict[str, Any], str, str]]] = [
     (WAN_DHCP | ADDRESS, "address", DROP.format("address")),
     (WAN_DHCP | {"gateway": "192.0.2.1"}, "gateway", DROP.format("gateway")),
     (WAN_DHCP | {"segment": "Global Segment"}, "segment", WAN_SEGMENT),
+    (
+        LAN_STATIC | ADDRESS | {"overlay": "user_defined"},
+        "overlay",
+        "a lan port carries no WAN links; drop overlay",
+    ),
     ({"mode": "access", "vlan": "corp"}, "mode", LATER.format("access")),
     ({"mode": "trunk", "vlans": ["corp"]}, "mode", LATER.format("trunk")),
     ({"mode": "disabled"}, "mode", LATER.format("disabled")),

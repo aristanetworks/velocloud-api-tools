@@ -343,10 +343,10 @@ def test_an_edge_vlan_row_without_dhcp_gets_none() -> None:
     [
         ("AUTO_DISCOVERED", {"advertise": False, "underlayAccounting": True}),
         ("DISABLED", {"advertise": True, "underlayAccounting": False}),
-        ("USER_DEFINED", {}),
+        ("USER_DEFINED", {"advertise": False, "underlayAccounting": True}),
     ],
 )
-def test_a_routed_row_gets_the_common_keys_and_any_role_keys_the_fill_has(
+def test_a_routed_row_gets_the_common_keys_and_its_role_keys(
     overlay: str, role_keys: dict[str, Json]
 ) -> None:
     done = completed_settings(edge_settings([], [routed_row("GE3", overlay)]))

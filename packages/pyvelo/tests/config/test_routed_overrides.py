@@ -19,6 +19,7 @@ from pyvelo.config.bindings.override_rows import (
     override_row,
     read_override,
 )
+from pyvelo.config.bindings.wan_links_get import read_link
 from pyvelo.config.model.edge import Edge
 from pyvelo.config.model.edge_overrides import (
     EdgeInterface,
@@ -38,7 +39,11 @@ UI_TAKEOVERS: Final = [
 UI_ADDRESSED: Final = json.loads(
     (LAB / "overrides" / "ui_takeover_addressed.jsonl").read_text()
 )
+UI_USER_OVERLAY: Final = json.loads(
+    (LAB / "overrides" / "ui_user_overlay.jsonl").read_text()
+)
 UI_WAN_DHCP: Final = RoutedOverride(mode="routed", role="wan", addressing="dhcp")
+USER_DEFINED: Final = UI_WAN_DHCP.model_copy(update={"overlay": "user_defined"})
 LAN_STATIC: Final = RoutedOverride(
     mode="routed",
     role="lan",
@@ -129,6 +134,17 @@ def test_an_addressed_ui_take_over_reads_and_is_rebuilt() -> None:
     assert override_row(profile, found, 0, sfp=False, stored=ui) == ui
 
 
+def test_a_ui_user_defined_overlay_reads_and_is_rebuilt_with_its_link() -> None:
+    profile, ui = UI_USER_OVERLAY["profile"], UI_USER_OVERLAY["ui"]
+    found = read_override("port", ui, profile, {}, sfp=False)
+    assert found == USER_DEFINED
+    assert isinstance(found, RoutedOverride)
+    assert override_row(profile, found, -1, sfp=False, stored=ui) == ui
+    link = read_link(UI_USER_OVERLAY["link"])
+    assert not isinstance(link, Unrepresentable)
+    assert link[1].interfaces == ("GE3",)
+
+
 def test_an_addressed_take_over_with_null_dhcp_options_reads() -> None:
     profile, ui = UI_ADDRESSED["profile"], copy.deepcopy(UI_ADDRESSED["ui"])
     ui["dhcpServer"]["options"] = None
@@ -148,6 +164,12 @@ P1_CASES: Final = {
     "lan-static-over-wan-dhcp": ("GE3", LAN_STATIC),
     "wan-dhcp-over-lan-static": ("GE4", UI_WAN_DHCP),
     "dhcp-over-wan-static": ("GE5", UI_WAN_DHCP),
+    "user-defined-over-lan-static": ("GE4", USER_DEFINED),
+}
+WIRE_OVERLAYS: Final = {
+    "DISABLED": LAN_STATIC,
+    "AUTO_DISCOVERED": UI_WAN_DHCP,
+    "USER_DEFINED": USER_DEFINED,
 }
 
 
@@ -161,8 +183,9 @@ def test_an_override_reads_back_as_written(port: str, override: RoutedOverride) 
     assert port not in observed.value.interfaces
     row = routed(after, port)
     assert row["override"] is True
-    assert row["wanOverlay"] == row["v6Detail"]["wanOverlay"]
-    assert row["wanOverlay"] == (
+    stated = WIRE_OVERLAYS[row["wanOverlay"]]
+    assert (stated.role, stated.overlay) == (override.role, override.overlay)
+    assert row["v6Detail"]["wanOverlay"] == (
         "DISABLED" if override.role == "lan" else "AUTO_DISCOVERED"
     )
     assert row["segmentId"] == (0 if override.role == "lan" else -1)
@@ -268,7 +291,6 @@ UNSUPPORTED_ROWS: Final[dict[str, tuple[dict[str, Json], str]]] = {
     ),
     "lag": ({"lacp": {}}, "overriding a LAG port is not supported yet"),
     "flag": ({"natDirect": True}, "natDirect is true, not false"),
-    "overlay": ({"wanOverlay": "USER_DEFINED"}, 'wanOverlay "USER_DEFINED" is not'),
 }
 
 

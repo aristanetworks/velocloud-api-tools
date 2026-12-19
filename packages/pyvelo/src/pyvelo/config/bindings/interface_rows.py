@@ -12,7 +12,8 @@ from pyvelo.wire.routed_rows import (
     IF_PRESENT_ADDRESSING,
     IF_PRESENT_BY_ROLE,
     IF_PRESENT_ROUTED,
-    ROLES,
+    PORT_OVERLAYS,
+    PortOverlay,
     PortRole,
 )
 
@@ -158,15 +159,15 @@ def _untagged(
 
 def _role_and_addressing(
     label: str, row: _Routed
-) -> Read[tuple[PortRole, Literal["dhcp", "static"]]]:
-    role = ROLES.get(row["wanOverlay"])
+) -> Read[tuple[PortOverlay, Literal["dhcp", "static"]]]:
+    overlay = PORT_OVERLAYS.get(row["wanOverlay"])
     addressing = ADDRESSING.get(row["addressing"].get("type"))
-    if role is None:
+    if overlay is None:
         return Unrepresentable(f"{label}: wanOverlay is {row['wanOverlay']}")
     if addressing is None:
         shown = row["addressing"].get("type")
         return Unrepresentable(f"{label}: addressing.type is {shown}")
-    return role, addressing
+    return overlay, addressing
 
 
 def read_routed(label: str, raw: dict[str, Json], at: RowContext) -> Read[Interface]:
@@ -177,7 +178,7 @@ def read_routed(label: str, raw: dict[str, Json], at: RowContext) -> Read[Interf
     kind = _role_and_addressing(label, row)
     if isinstance(kind, Unrepresentable):
         return kind
-    role, addressing = kind
+    (role, overlay), addressing = kind
     if problem := (
         expect(
             label,
@@ -196,7 +197,7 @@ def read_routed(label: str, raw: dict[str, Json], at: RowContext) -> Read[Interf
     ):
         return problem
     if role == "wan":
-        return Routed(mode="routed", role="wan", addressing=addressing)
+        return Routed(mode="routed", role="wan", addressing=addressing, overlay=overlay)
     segment = at.segments.get(row["segmentId"])
     if segment is None:
         return Unrepresentable(f"{label}: segmentId {row['segmentId']} is no segment")

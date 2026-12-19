@@ -354,14 +354,27 @@ def test_routed_port_with_a_static_wan_reads_static() -> None:
     )
 
 
-def test_routed_port_with_a_user_defined_overlay_is_unrepresentable() -> None:
+def test_routed_port_with_a_user_defined_overlay_reads_it() -> None:
     def user_defined(data: Any) -> None:
         routed = data["models"]["edge6X0"]["routedInterfaces"]
         row(routed, "GE1")["wanOverlay"] = "USER_DEFINED"
 
     wire, names = changed("03-hub-ge4-routed", "ut1-hub", user_defined)
+    found = INTERFACES.get(wire, names)
+    assert isinstance(found, dict)
+    assert found["edge6X0"].interfaces["GE1"] == Routed(
+        mode="routed", role="wan", addressing="dhcp", overlay="user_defined"
+    )
+
+
+def test_routed_port_with_an_unknown_overlay_is_unrepresentable() -> None:
+    def unknown(data: Any) -> None:
+        routed = data["models"]["edge6X0"]["routedInterfaces"]
+        row(routed, "GE1")["wanOverlay"] = "SOMETHING"
+
+    wire, names = changed("03-hub-ge4-routed", "ut1-hub", unknown)
     assert INTERFACES.get(wire, names) == Unrepresentable(
-        "models.edge6X0 port GE1: wanOverlay is USER_DEFINED"
+        "models.edge6X0 port GE1: wanOverlay is SOMETHING"
     )
 
 
