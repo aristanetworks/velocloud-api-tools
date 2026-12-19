@@ -827,7 +827,7 @@ def _pool(draw: st.DrawFn, network: IPv4Network) -> Pool:
 
 
 @st.composite
-def own_vlan(draw: st.DrawFn, *, served: bool) -> EdgeVlan:
+def pooled_edge_vlan(draw: st.DrawFn, *, served: bool) -> EdgeVlan:
     found = draw(edge_vlan(draw(VLAN_LENGTHS), served=served))
     pool = draw(st.none() | _pool(found.address.network))
     return found.model_copy(update={"pool": pool})
@@ -836,16 +836,16 @@ def own_vlan(draw: st.DrawFn, *, served: bool) -> EdgeVlan:
 @st.composite
 def vlan_override(draw: st.DrawFn, segments: Sequence[str]) -> VlanOverride:
     dhcp = draw(DHCP)
-    own = draw(own_vlan(served=isinstance(dhcp, DhcpServer)))
+    drawn = draw(pooled_edge_vlan(served=isinstance(dhcp, DhcpServer)))
     return VlanOverride(
         segment=draw(st.sampled_from(segments)),
         dhcp=dhcp,
         ping_response=draw(BOOLEANS),
         dns_proxy=draw(BOOLEANS),
         advertise=draw(BOOLEANS),
-        address=own.address,
-        pool=own.pool,
-        fixed=own.fixed,
+        address=drawn.address,
+        pool=drawn.pool,
+        fixed=drawn.fixed,
     )
 
 

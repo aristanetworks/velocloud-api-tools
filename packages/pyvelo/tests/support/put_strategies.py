@@ -11,7 +11,7 @@ from config_strategies import (
     firewall,
     local_vlans,
     models,
-    own_vlan,
+    pooled_edge_vlan,
     routed_override,
     vlan_override,
     vlans,
@@ -115,7 +115,7 @@ def _per_edge(wire: Wire, ctx: Desired) -> dict[str, Vlan]:
 
 def _edge_vlans(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
     per_edge = {
-        name: st.none() | own_vlan(served=isinstance(vlan.dhcp, DhcpServer))
+        name: st.none() | pooled_edge_vlan(served=isinstance(vlan.dhcp, DhcpServer))
         for name, vlan in _per_edge(wire, ctx).items()
     }
     return st.fixed_dictionaries(per_edge).map(

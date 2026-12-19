@@ -360,7 +360,7 @@ GUEST_TAKEN: Final = EdgeOverrides(
         ({"local_vlans": {"cams": CAMS}}, "with local VLANs cams"),
     ],
 )
-def test_moving_an_edge_with_its_own_vlans_is_refused(
+def test_moving_an_edge_with_overrides_or_local_vlans_is_refused(
     update: dict[str, object], refused: str
 ) -> None:
     observed = edge_at("17-spoke-edges", "ut1-spoke-2")
