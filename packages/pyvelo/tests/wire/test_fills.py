@@ -1,6 +1,7 @@
 import copy
 import json
 import re
+from collections.abc import Sequence
 from importlib.resources import files
 from importlib.resources.abc import Traversable
 from typing import Final
@@ -527,15 +528,42 @@ def routed_rows_of(data: dict[str, Json]) -> list[Json]:
     return rows
 
 
-def test_a_put_fills_the_gaps_it_made_and_keeps_those_the_read_had() -> None:
-    read = completed("deviceSettings", models_with(routed_row("GE3")), fill())
-    del object_at(routed_rows_of(read)[0])["trusted"]
-    put = copy.deepcopy(read)
-    routed_rows_of(put).append(routed_row("GE1", "DISABLED"))
+def filled_row(name: str, overlay: str = "AUTO_DISCOVERED") -> Json:
+    data = completed("deviceSettings", models_with(routed_row(name, overlay)), fill())
+    return routed_rows_of(data)[0]
+
+
+def without_trusted(row: Json) -> Json:
+    return {k: v for k, v in object_at(row).items() if k != "trusted"}
+
+
+def lacking_trusted_after_put(
+    read_rows: Sequence[Json], put_rows: Sequence[Json]
+) -> list[str]:
+    read, put = models_with(*read_rows), models_with(*put_rows)
     done = completed_after_put("deviceSettings", put, read, fill())
-    assert missing("deviceSettings", done, fill()) == (
-        ("models", "edge6X0", "routedInterfaces[0]", "trusted"),
-    )
+    rows = [object_at(row) for row in routed_rows_of(done)]
+    return [str(row["name"]) for row in rows if "trusted" not in row]
+
+
+def test_a_put_that_removes_a_row_and_rebuilds_another_fills_only_the_rebuilt_row() -> (
+    None
+):
+    read = [filled_row("GE3"), without_trusted(filled_row("GE4")), filled_row("GE5")]
+    put = [read[1], routed_row("GE5", "DISABLED")]
+    assert lacking_trusted_after_put(read, put) == ["GE4"]
+
+
+def test_a_put_that_removes_a_row_and_appends_another_fills_only_the_new_row() -> None:
+    read = [filled_row("GE3"), without_trusted(filled_row("GE4"))]
+    put = [read[1], routed_row("GE1", "DISABLED")]
+    assert lacking_trusted_after_put(read, put) == ["GE4"]
+
+
+def test_a_put_that_rebuilds_a_row_between_lan_and_wan_fills_it() -> None:
+    read = [without_trusted(filled_row("GE3")), filled_row("GE4")]
+    put = [read[0], routed_row("GE4", "DISABLED")]
+    assert lacking_trusted_after_put(read, put) == ["GE3"]
 
 
 def test_the_lacking_blocks_count_the_rows_that_lack_them() -> None:

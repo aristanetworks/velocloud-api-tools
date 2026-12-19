@@ -276,6 +276,22 @@ async def test_a_port_made_routed_carries_the_fill_and_a_key_already_missing_sta
     assert "trusted" not in rows[without]
 
 
+GE1_ROUTED_BLOCKS: Final = ", ".join(
+    f"models.routedInterfaces.{block}"
+    for block in (
+        "l2.losDetection",
+        "ospf.enableBfd",
+        "ospf.exclusionRoutes",
+        "v6Detail.addressing.tag",
+        "v6Detail.ospf.authentication",
+        "v6Detail.ospf.authId",
+        "v6Detail.ospf.authPassphrase",
+        "v6Detail.ospf.md5Authentication",
+        "v6Detail.ospf.exclusionRoutes",
+    )
+)
+
+
 async def test_a_filled_write_names_the_blocks_of_a_row_its_put_makes(
     tmp_path: Path,
 ) -> None:
@@ -283,24 +299,33 @@ async def test_a_filled_write_names_the_blocks_of_a_row_its_put_makes(
     docs = with_profile(U1, with_ge1_routed(U1.profiles[SPOKE.name]))
     report = await run(fake, docs, tmp_path)
     assert report.ok
-    routed = ", ".join(
-        f"models.routedInterfaces.{block}"
-        for block in (
-            "l2.losDetection",
-            "ospf.enableBfd",
-            "ospf.exclusionRoutes",
-            "v6Detail.addressing.tag",
-            "v6Detail.ospf.authentication",
-            "v6Detail.ospf.authId",
-            "v6Detail.ospf.authPassphrase",
-            "v6Detail.ospf.md5Authentication",
-            "v6Detail.ospf.exclusionRoutes",
-        )
-    )
     assert completes_lines(report) == [
-        f"write Profile ut1-spoke deviceSettings (completes: added ha, snmp, {routed})"
+        (
+            "write Profile ut1-spoke deviceSettings (completes: added ha, snmp,"
+            f" {GE1_ROUTED_BLOCKS})"
+        )
     ]
     assert lacking(fake, SPOKE.name, "deviceSettings") == ()
+
+
+async def test_a_recorded_write_names_only_the_blocks_of_a_row_its_put_makes(
+    tmp_path: Path,
+) -> None:
+    fake = complying_stage()
+    edit_module(fake, SPOKE.name, without_trusted)
+    store = FolderStore(tmp_path, DOCS.target.name)
+    await record_all(fake, U1, store)
+    store.set_completed(SPOKE_SETTINGS, recorded_on(date(2026, 12, 18)))
+    docs = with_profile(U1, with_ge1_routed(U1.profiles[SPOKE.name]))
+    report = await run(fake, docs, tmp_path)
+    assert report.ok
+    assert completes_lines(report) == [
+        f"write Profile ut1-spoke deviceSettings (completes: added {GE1_ROUTED_BLOCKS})"
+    ]
+    assert (
+        "Profile ut1-spoke deviceSettings lacks blocks a UI save adds:"
+        " models.routedInterfaces.trusted (1 row)\n"
+    ) in rendered(report)
 
 
 async def test_a_complete_module_with_no_record_is_written_as_is_and_recorded(

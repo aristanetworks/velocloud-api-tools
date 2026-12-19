@@ -24,6 +24,7 @@ from pyvelo.wire.fills import (
     FilledModule,
     LackedBlock,
     blocks_added,
+    blocks_added_after_put,
     contract_of,
     fill_for,
     is_filled_module,
@@ -171,18 +172,27 @@ def _completing(
     read: Snapshot,
     put: PutData,
 ) -> Step:
-    if not isinstance(step, Write):
+    if (
+        not isinstance(step, Write)
+        or fill is None
+        or not is_filled_module(step.source)
+        or ModuleKey(step.resource, step.source) not in decided
+    ):
         return step
-    found = filling_of(decided, fill, step.resource, step.source)
-    if found is None:
-        return step
+    module = step.source
     wire = read.profiles.get(step.resource.name)
+    filling = filling_of(decided, fill, step.resource, module)
     if wire is None:
-        return replace(step, completes=None)
+        return step if filling is None else replace(step, completes=None)
+    held = module_data(wire, module)
     data = put(step)
-    if data is None:
-        data = module_data(wire, found.module)
-    return replace(step, completes=blocks_added(found.module, data, found.fill))
+    if filling is not None:
+        found = blocks_added(module, held if data is None else data, fill)
+    elif data is None:
+        return step
+    else:
+        found = blocks_added_after_put(module, data, held, fill)
+    return replace(step, completes=found)
 
 
 def completing_steps(

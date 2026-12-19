@@ -14,6 +14,7 @@ Legend:
   named in `from_profile_row` take its value when it has one.
 """
 
+import json
 import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
@@ -79,7 +80,6 @@ _ROUTED_COMMON: Final[Mapping[str, Json]] = {
         for key in ("trusted", "rpf", "evdslModemAttached", "radiusAuthentication")
     },
 }
-_NOTHING_KEPT: Final[frozenset[WirePath]] = frozenset()
 _FROM_ROW_TABLES: Final = _ROUTED_COMMON.keys() | {
     key for keys in IF_PRESENT_BY_ROLE.values() for key in keys
 }
@@ -99,11 +99,15 @@ class _Place(NamedTuple):
     """The key that finds a row's profile row, at the same path in the profile."""
     by_role: bool = False
     """Rows also get the common routed keys and those of their role (`wanOverlay`)."""
+    row_id: WirePath = ()
+    """The path in a row to the value that names it across writes; () for none."""
 
 
 _PROFILE_ONLY: Final[Mapping[Side, WirePath]] = {"profile": ()}
 _SEGMENTS: Final[Mapping[Side, WirePath]] = {"profile": ("segments",)}
+_SEGMENT_ID: Final = ("segment", "segmentId")
 _VLAN_ROWS: Final[Mapping[Side, WirePath]] = {"edge": ("lan", "networks")}
+_PORT: Final = ("name",)
 _ROUTED_ROWS: Final[Mapping[Side, WirePath]] = {
     "edge": ("routedInterfaces",),
     "profile": ("models", "*", "routedInterfaces"),
@@ -111,20 +115,22 @@ _ROUTED_ROWS: Final[Mapping[Side, WirePath]] = {
 _PLACES: Final[Mapping[Level, _Place]] = {
     "top": _Place(_PROFILE_ONLY),
     "lan": _Place(_PROFILE_ONLY, under=("lan",)),
-    "segment": _Place(_SEGMENTS),
-    "segment.vpn": _Place(_SEGMENTS, under=("vpn",)),
-    "segment.dns": _Place(_SEGMENTS, under=("dns",)),
+    "segment": _Place(_SEGMENTS, row_id=_SEGMENT_ID),
+    "segment.vpn": _Place(_SEGMENTS, under=("vpn",), row_id=_SEGMENT_ID),
+    "segment.dns": _Place(_SEGMENTS, under=("dns",), row_id=_SEGMENT_ID),
     "vlan": _Place(_VLAN_ROWS, skips_overrides=True, matched_by="vlanId"),
     "vlan.dhcp": _Place(_VLAN_ROWS, under=("dhcp",), skips_overrides=True),
     "vlan.ospf": _Place(_VLAN_ROWS, under=("ospf",), skips_overrides=True),
-    "routed": _Place(_ROUTED_ROWS, by_role=True),
-    "routed.l2": _Place(_ROUTED_ROWS, under=("l2",)),
-    "routed.ospf": _Place(_ROUTED_ROWS, under=("ospf",)),
-    "routed.v6Detail": _Place(_ROUTED_ROWS, under=("v6Detail",)),
+    "routed": _Place(_ROUTED_ROWS, by_role=True, row_id=_PORT),
+    "routed.l2": _Place(_ROUTED_ROWS, under=("l2",), row_id=_PORT),
+    "routed.ospf": _Place(_ROUTED_ROWS, under=("ospf",), row_id=_PORT),
+    "routed.v6Detail": _Place(_ROUTED_ROWS, under=("v6Detail",), row_id=_PORT),
     "routed.v6Detail.addressing": _Place(
-        _ROUTED_ROWS, under=("v6Detail", "addressing")
+        _ROUTED_ROWS, under=("v6Detail", "addressing"), row_id=_PORT
     ),
-    "routed.v6Detail.ospf": _Place(_ROUTED_ROWS, under=("v6Detail", "ospf")),
+    "routed.v6Detail.ospf": _Place(
+        _ROUTED_ROWS, under=("v6Detail", "ospf"), row_id=_PORT
+    ),
 }
 
 
@@ -161,6 +167,8 @@ class _Gap(NamedTuple):
     parent: dict[str, Json]
     key: str
     value: Json
+    named: WirePath | None
+    """The path with its row named by the row's ID, not its index; None for none."""
 
 
 def _is_level(name: str) -> TypeIs[Level]:
@@ -351,18 +359,39 @@ def _rows_at(
                 yield (*path, f"{listed}[{n}]"), entry
 
 
-def _parents(
-    data: dict[str, Json], rows: WirePath, place: _Place
-) -> Iterator[tuple[WirePath, dict[str, Json]]]:
+class _Parent(NamedTuple):
+    path: WirePath
+    named: WirePath | None
+    parent: dict[str, Json]
+
+
+def _dig(value: Json, path: WirePath) -> Json:
+    for part in path:
+        value = value.get(part) if is_dict(value) else None
+    return value
+
+
+def _named(
+    path: WirePath, rows: WirePath, row: dict[str, Json], place: _Place
+) -> WirePath | None:
+    if not rows:
+        return path
+    found = _dig(row, place.row_id) if place.row_id else None
+    if not isinstance(found, str | int) or isinstance(found, bool):
+        return None
+    return (*path[:-1], f"{rows[-1]}[{json.dumps(found)}]")
+
+
+def _parents(data: dict[str, Json], rows: WirePath, place: _Place) -> Iterator[_Parent]:
     bases = _rows_at(data, rows) if rows else iter([((), data)])
     for path, base in bases:
         if place.skips_overrides and base.get("override") is True:
             continue
-        parent: Json = base
-        for part in place.under:
-            parent = parent.get(part) if is_dict(parent) else None
+        parent = _dig(base, place.under)
         if is_dict(parent):
-            yield (*path, *place.under), parent
+            named = _named(path, rows, base, place)
+            under = None if named is None else (*named, *place.under)
+            yield _Parent((*path, *place.under), under, parent)
 
 
 def _absent(parent: Mapping[str, Json], key: str) -> bool:
@@ -397,7 +426,7 @@ def _gaps(
     rows = place.rows[side]
     profile_rows = _profile_rows(rows, place, source)
     taken = source.from_profile_row & blocks.keys() if source is not None else ()
-    for path, parent in _parents(data, rows, place):
+    for path, named, parent in _parents(data, rows, place):
         found = dict(blocks)
         if place.by_role:
             found.update(_ROUTED_COMMON)
@@ -411,7 +440,8 @@ def _gaps(
             )
         for key, value in found.items():
             if _absent(parent, key):
-                yield _Gap(level, (*path, key), parent, key, value)
+                named_path = None if named is None else (*named, key)
+                yield _Gap(level, (*path, key), parent, key, value, named_path)
 
 
 def _ordered(levels: Blocks) -> Iterator[tuple[Level, Mapping[str, Json]]]:
@@ -429,13 +459,13 @@ def _complete(
     side: Side,
     source: _Source | None,
     *,
-    kept: frozenset[WirePath] = _NOTHING_KEPT,
+    kept: frozenset[WirePath] | None = None,
 ) -> dict[str, Json]:
     copy = copy_json(dict(data))
     # A level fills objects an earlier level may have just added (a VLAN row's ospf).
     for level, blocks in _ordered(levels):
         for gap in list(_gaps(level, blocks, copy, side, source)):
-            if gap.path not in kept:
+            if kept is None or (gap.named is not None and gap.named not in kept):
                 gap.parent[gap.key] = copy_json(gap.value)
     return copy
 
@@ -447,6 +477,12 @@ def missing(
     return tuple(
         gap.path for gap in _all_gaps(fill.modules.get(module, {}), dict(data))
     )
+
+
+def _block(gap: _Gap) -> Block:
+    place = _PLACES[gap.level]
+    rows = place.rows["profile"]
+    return (*(part for part in rows if part != "*"), *place.under, gap.key)
 
 
 class LackedBlock(NamedTuple):
@@ -464,11 +500,9 @@ def lacking_blocks(
     counts: dict[Block, int] = {}
     in_rows: dict[Block, bool] = {}
     for gap in _all_gaps(fill.modules.get(module, {}), dict(data)):
-        place = _PLACES[gap.level]
-        rows = place.rows["profile"]
-        block = (*(part for part in rows if part != "*"), *place.under, gap.key)
+        block = _block(gap)
         counts[block] = counts.get(block, 0) + 1
-        in_rows[block] = bool(rows)
+        in_rows[block] = bool(_PLACES[gap.level].rows["profile"])
     return tuple(
         LackedBlock(block, count if in_rows[block] else None)
         for block, count in counts.items()
@@ -497,11 +531,36 @@ def completed_after_put(
 ) -> dict[str, Json]:
     """A copy of *data*, as a put left it, with the gaps the put made filled.
 
-    A key the fill names that *read* already lacked at the same path stays absent.
+    Rows are matched by ID (a port's name, a segment's ID), not position: a key
+    *read* already lacked in the same row stays absent, as does one in a row
+    with no ID.
     """
     levels = fill.modules.get(module, {})
-    kept = frozenset(gap.path for gap in _all_gaps(levels, dict(read)))
-    return _complete(levels, data, "profile", None, kept=kept)
+    return _complete(levels, data, "profile", None, kept=_kept(levels, read))
+
+
+def _kept(levels: Blocks, read: Mapping[str, Json]) -> frozenset[WirePath]:
+    gaps = _all_gaps(levels, dict(read))
+    return frozenset(gap.named for gap in gaps if gap.named is not None)
+
+
+def blocks_added_after_put(
+    module: FilledModule,
+    data: Mapping[str, Json],
+    read: Mapping[str, Json],
+    fill: Fill,
+) -> tuple[Block, ...]:
+    """The blocks `completed_after_put` adds to *data*, each named once."""
+    levels = fill.modules.get(module, {})
+    kept = _kept(levels, read)
+    gaps = _all_gaps(levels, dict(data))
+    return tuple(
+        dict.fromkeys(
+            _block(gap)
+            for gap in gaps
+            if gap.named is not None and gap.named not in kept
+        )
+    )
 
 
 def completed_edge(
