@@ -269,7 +269,7 @@ def ge5_of(rows: list[Row]) -> Row:
 
 
 def hub_with_ge5(change: Callable[[Row], None]) -> tuple[FakeVco, Row, Row]:
-    stage = "04-hub-edge-provisioned"
+    stage = "05-hub-edge-ge4-bgp"
     fake, start = FakeVco(stage), found(stage)
     sent = module(start, "profiles", "ut1-hub")
     data = copy.deepcopy(sent["data"])
@@ -293,6 +293,17 @@ def test_a_profile_interface_change_over_an_edited_edge_row_is_not_modelled() ->
     assert "result" in save(fake, settings, data, settings.get("refs"))
     with pytest.raises(NotModelled, match="'GE5' that an edge changed"):
         _ = save(fake, profile, profile["data"], profile["refs"])
+
+
+def test_a_profile_interface_change_leaves_an_edge_override_row() -> None:
+    fake, edge, profile = hub_with_ge5(lambda r: r.update(disabled=True))
+    settings = held(fake, edge["configurationId"])
+    data = copy.deepcopy(settings["data"])
+    ge5_of(data["routedInterfaces"]).update(override=True, mtu=1400)
+    assert "result" in save(fake, settings, data, settings.get("refs"))
+    assert "result" in save(fake, profile, profile["data"], profile["refs"])
+    rows = held(fake, edge["configurationId"])["data"]["routedInterfaces"]
+    assert ge5_of(rows) == ge5_of(data["routedInterfaces"])
 
 
 def routed_by_name(data: Row) -> dict[str, Row]:
@@ -487,6 +498,23 @@ def test_an_edge_write_missing_a_vlan_address_is_refused() -> None:
     )
     assert fake.store.vpn_check
     assert held(fake, sent["configurationId"])["version"] == sent["version"]
+
+
+@pytest.mark.parametrize("flag", [{"override": False}, {}])
+def test_an_edge_write_with_an_inherited_static_port_unaddressed_is_refused(
+    flag: Row,
+) -> None:
+    fake, edge, _ = hub_with_ge5(lambda _: None)
+    settings = held(fake, edge["configurationId"])
+    data = copy.deepcopy(settings["data"])
+    ge5 = ge5_of(data["routedInterfaces"])
+    ge5.pop("override", None)
+    ge5.update(flag)
+    ge5["addressing"] |= {"type": "STATIC", "cidrIp": None}
+    answer = save(fake, settings, data, settings.get("refs"))["error"]
+    codes = [entry["code"] for entry in answer["data"]["error"]]
+    assert codes == ["INADDR00005", "INADDR00007", "INADDR00014"]
+    assert held(fake, edge["configurationId"])["version"] == settings["version"]
 
 
 def vpn_turned_off(which: str) -> None:
