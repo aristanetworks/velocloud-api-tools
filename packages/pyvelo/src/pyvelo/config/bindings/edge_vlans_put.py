@@ -10,7 +10,7 @@ from pyvelo.config.bindings.edge_vlans_get import (
     unaddressed_prefix,
 )
 from pyvelo.config.bindings.helpers import rows_at
-from pyvelo.config.bindings.put_helpers import lan_block, segment_id
+from pyvelo.config.bindings.put_helpers import lan_block, replace_row, segment_id
 from pyvelo.config.bindings.switched_rows import vlan_ports
 from pyvelo.config.bindings.vlan_dhcp_get import dhcp_pool
 from pyvelo.config.bindings.vlan_override_rows import (
@@ -60,36 +60,36 @@ class VlanRows:
 
     def __init__(self, wire: EdgeWire, module: _Row, profile: ProfileVlans) -> None:
         """Index the private copy of the LAN rows by VLAN ID."""
-        self.wire = wire
-        self.profile = profile
-        self.lan = lan_block(module)
-        self.rows = rows_at(self.lan, "networks")
-        self.by_id: dict[int | None, _Row] = {}
+        self._wire = wire
+        self._profile = profile
+        self._lan = lan_block(module)
+        self._rows = rows_at(self._lan, "networks")
+        self._by_id: dict[int | None, _Row] = {}
         self._store()
-        self.by_name = {v.name: v for v in profile.by_id.values()}
+        self._by_name = {v.name: v for v in profile.by_id.values()}
 
     def addresses(self, value: Mapping[str, EdgeVlan]) -> None:
         """Address inherited rows, giving back any VLAN named in the inherited map."""
-        if unknown := sorted(value.keys() - self.by_name.keys()):
+        if unknown := sorted(value.keys() - self._by_name.keys()):
             raise PutError(f"the profile has no VLAN {', '.join(unknown)}")
         plain = {
-            vlan_id_of(row) for row in self.rows if row.get("override") is not True
+            vlan_id_of(row) for row in self._rows if row.get("override") is not True
         }
-        vlans = self.profile.by_id
+        vlans = self._profile.by_id
         if extra := sorted(i for i in plain if isinstance(i, int) and i not in vlans):
             ids = ", ".join(map(str, extra))
             raise PutError(f"the edge has a row for VLAN {ids} the profile lacks")
-        missing = [v.name for i, v in vlans.items() if i not in self.by_id]
-        if self.rows and missing:
+        missing = [v.name for i, v in vlans.items() if i not in self._by_id]
+        if self._rows and missing:
             raise PutError(f"the edge has no row for VLAN {', '.join(missing)}")
         for vlan_id, taken in vlans.items():
-            row = self.by_id.get(vlan_id)
+            row = self._by_id.get(vlan_id)
             if row is None:
                 row = copy_json(taken.made)
                 row["override"] = False
-                row["interfaces"] = [*vlan_ports(self.wire, vlan_id)]
-                self.rows.append(row)
-                self.by_id[vlan_id] = row
+                row["interfaces"] = [*vlan_ports(self._wire, vlan_id)]
+                self._rows.append(row)
+                self._by_id[vlan_id] = row
             elif row.get("override") is True:
                 if taken.name not in value:
                     continue
@@ -99,23 +99,26 @@ class VlanRows:
 
     def _store(self) -> None:
         """Write the rows back to the LAN block and index them by their current IDs."""
-        self.lan["networks"] = list[Json](self.rows)
-        self.by_id = {vlan_id_of(row): row for row in self.rows}
+        self._lan["networks"] = list[Json](self._rows)
+        self._by_id = {vlan_id_of(row): row for row in self._rows}
 
     @staticmethod
     def _inherit(row: _Row, taken: ProfileVlan) -> None:
-        new = inherited_vlan_row(
-            taken.made, stored=row, per_edge=isinstance(taken.vlan.addressing, PerEdge)
+        replace_row(
+            row,
+            inherited_vlan_row(
+                taken.made,
+                stored=row,
+                per_edge=isinstance(taken.vlan.addressing, PerEdge),
+            ),
         )
-        row.clear()
-        row.update(new)
 
     def override(self, name: str, want: VlanOverride | Absent) -> None:
         """Replace a profile VLAN or return it to the profile."""
-        if (taken := self.by_name.get(name)) is None:
+        if (taken := self._by_name.get(name)) is None:
             raise PutError(f"the profile has no VLAN {name}")
         vlan_id = taken.vlan.vlan_id
-        row = self.by_id.get(vlan_id)
+        row = self._by_id.get(vlan_id)
         if isinstance(want, Absent):
             if row is not None and row.get("override") is True:
                 self._inherit(row, taken)
@@ -126,19 +129,19 @@ class VlanRows:
 
     def local(self, changes: Iterable[tuple[str, LocalVlan | Absent]]) -> None:
         """Match local VLANs by name, even when the VLAN ID changes."""
-        local = {
-            name: row
-            for row in self.rows
-            if is_local(row, self.profile.by_id)
-            and isinstance(name := row.get("name"), str)
-        }
+        local: dict[str, _Row] = {}
+        for row in self._rows:
+            if is_local(row, self._profile.by_id) and isinstance(
+                name := row.get("name"), str
+            ):
+                _ = local.setdefault(name, row)
         for name, want in changes:
             row = local.get(name)
             if isinstance(want, Absent):
                 if row is not None:
-                    self.rows.remove(row)
+                    self._rows.remove(row)
                 continue
-            if want.vlan_id in self.profile.by_id:
+            if want.vlan_id in self._profile.by_id:
                 raise PutError(
                     f"local VLAN {name}: the profile has VLAN ID {want.vlan_id}"
                 )
@@ -153,14 +156,13 @@ class VlanRows:
         stored: _Row = (
             row
             if row is not None
-            else {"interfaces": [*vlan_ports(self.wire, vlan_id)]}
+            else {"interfaces": [*vlan_ports(self._wire, vlan_id)]}
         )
         updated = taken_over_row(
-            base, want, segment_id(self.wire, want.segment), stored=stored
+            base, want, segment_id(self._wire, want.segment), stored=stored
         )
         if row is None:
-            self.rows.append(updated)
+            self._rows.append(updated)
             self._store()
         else:
-            row.clear()
-            row.update(updated)
+            replace_row(row, updated)

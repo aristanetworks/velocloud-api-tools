@@ -42,15 +42,17 @@ def without(key: ResourceKey) -> Seen:
 def test_a_matching_reading_has_no_write_problems() -> None:
     seen = stage_read(SPOKE_EDGES_STAGE, SPOKE)
     for source in ("deviceSettings", "QOS", "firewall"):
-        assert write_problems(seen, seen.value, source) == ()
+        assert write_problems(seen, seen.value, source, preserved=()) == ()
 
 
 def test_write_problems_names_the_differing_paths() -> None:
     seen = stage_read(SPOKE_EDGES_STAGE, SPOKE)
     assert isinstance(seen.value, Profile)
     value = with_guest_lease(seen.value, 12)
-    assert write_problems(seen, value, "deviceSettings") == ("vlans.guest.dhcp",)
-    assert write_problems(seen, value, "QOS") == ()
+    assert write_problems(seen, value, "deviceSettings", preserved=()) == (
+        "vlans.guest.dhcp",
+    )
+    assert write_problems(seen, value, "QOS", preserved=()) == ()
 
 
 def test_a_create_is_verified_by_its_named_object() -> None:
@@ -126,7 +128,9 @@ def test_a_port_that_becomes_unreadable_during_a_write_fails_verification() -> N
     seen = SEEN[SPOKE_1]
     path = ("interfaces", "GE2")
     after = replace(seen, held={path: "unresolved VLAN"})
-    assert write_problems(after, seen.value, "deviceSettings") == ("interfaces.GE2",)
+    assert write_problems(after, seen.value, "deviceSettings", preserved=()) == (
+        "interfaces.GE2",
+    )
 
 
 def test_verification_allows_a_deliberately_preserved_port() -> None:

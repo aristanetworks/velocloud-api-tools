@@ -47,7 +47,8 @@ class ModuleWrite:
     value: Profile | Edge | None
     """The user value written; None for a creation write."""
     sending: Sending
-    preserved: frozenset[FieldPath] = frozenset()
+    preserved: frozenset[FieldPath]
+    """The keys the reading held before the write and the write left as they were."""
 
 
 def module_of(source: Source) -> Module:

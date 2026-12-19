@@ -61,7 +61,9 @@ def put_source[W: ConfiguredWire](
         if isinstance(put, LanPut) and _stated(value, put.binding.field)
     ]
     written: W = wire
-    if steps and isinstance(wire, EdgeWire):
+    if steps:
+        if not isinstance(wire, EdgeWire):
+            raise TypeError(f"LAN puts write an edge, not {type(wire).__name__}")
         reading = lan if lan is not None else EdgeLan(wire, ctx.names)
         written = put_lan(wire, reading, (*steps, list_vlan_ports), ctx.released)
     for put in puts:

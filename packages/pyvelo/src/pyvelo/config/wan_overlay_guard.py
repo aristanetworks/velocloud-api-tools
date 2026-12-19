@@ -47,13 +47,18 @@ class _Direction(NamedTuple):
     """What an overlay change from *before* strands on an edge, and how to clear it."""
 
     before: WanOverlay
+    stranded: LinkDiscovery
     remedy: str
     """How else than an override an edge stops blocking the change, on the port."""
 
 
 _DIRECTIONS: Final[Mapping[WanOverlay, _Direction]] = {
-    "user_defined": _Direction("auto_detected", "give it a user-defined WAN link"),
-    "auto_detected": _Direction("user_defined", "remove its user-defined WAN link"),
+    "user_defined": _Direction(
+        "auto_detected", "AUTO_DISCOVERED", "give it a user-defined WAN link"
+    ),
+    "auto_detected": _Direction(
+        "user_defined", "USER_DEFINED", "remove its user-defined WAN link"
+    ),
 }
 _LINK_WORDS: Final[Mapping[LinkDiscovery, str]] = {
     "AUTO_DISCOVERED": "an auto-detected",
@@ -95,18 +100,18 @@ class _Reached:
     @cached_property
     def stated(self) -> frozenset[str] | None:
         """User-defined links after the run, or None to keep the VCO links."""
-        links = self.file.wan_links if self.file else None
+        links = self.file.wan_links if self.file is not None else None
         return linked_ports(links) if links is not None else None
 
     def needs_config(self, change: _Change) -> bool:
         """Whether the edge list and desired file leave this change undecided."""
         if self.family != change.family or self.state is EdgeState.NEVER_ACTIVATED:
             return False
-        if self.file and change.port in self.file.port_overrides:
+        if self.file is not None and change.port in self.file.port_overrides:
             return False
         if (
             change.overlay == "user_defined"
-            and self.stated
+            and self.stated is not None
             and change.port in self.stated
         ):
             return False
@@ -292,8 +297,8 @@ class _Evidence(NamedTuple):
 
 
 def _evidence(edge: _Reached, wire: EdgeWire | None) -> _Evidence:
-    rows = wan_link_rows(wire) if wire else []
-    overrides = override_ports(wire) if wire else {}
+    rows = wan_link_rows(wire) if wire is not None else []
+    overrides = override_ports(wire) if wire is not None else {}
     if isinstance(overrides, Unrepresentable):
         overrides = {}
     # Unmanaged and unreadable overrides survive the run.
@@ -320,10 +325,12 @@ def _risk(edge: _Reached, change: _Change, evidence: _Evidence) -> _Risk | None:
         return None
     if edge.state in _CONNECTED and edge.recent_ports is not None:
         return "in_use" if port in edge.recent_ports else None
-    if change.overlay == "user_defined":
-        return "AUTO_DISCOVERED" if port in evidence.auto else None
-    # A stored user link still matters when this run moves it off the port.
-    return "USER_DEFINED" if port in evidence.user or port in kept else None
+    stranded = _DIRECTIONS[change.overlay].stranded
+    on_port = evidence.user if stranded == "USER_DEFINED" else evidence.auto
+    if stranded == "USER_DEFINED":
+        # The VCO's links count even when the file drops them in this run.
+        on_port |= kept
+    return stranded if port in on_port else None
 
 
 def _reason(edge: _Reached, port: str, risk: _Risk) -> str:

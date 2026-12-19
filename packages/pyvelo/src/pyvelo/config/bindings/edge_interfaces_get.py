@@ -1,4 +1,4 @@
-"""Reads of an edge's own addresses on its ports."""
+"""Reads of an edge's own addresses on its ports, and of the ports it takes over."""
 
 from collections.abc import Collection, Mapping
 from typing import TypedDict

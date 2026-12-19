@@ -144,25 +144,25 @@ def _edge_vlan(
 
 
 def edge_vlans(
-    wire: EdgeWire, found: Read[ProfileVlans] | None
+    wire: EdgeWire, profile: Read[ProfileVlans] | None
 ) -> Read[dict[str, EdgeVlan]]:
     """The edge's own values on its profile's VLANs; one bad row holds them all.
 
     Rows with `override` true are the edge's overrides and local VLANs.
     """
     rows = networks(wire)
-    if found is None:
+    if profile is None:
         return Unrepresentable("the edge has VLAN rows but no profile") if rows else {}
-    if isinstance(found, Unrepresentable):
-        return found
+    if isinstance(profile, Unrepresentable):
+        return profile
     seen: set[str] = set()
     addressed: dict[str, EdgeVlan] = {}
     for raw in rows:
         if raw.get("override") is True:
-            if (taken := found.of(raw)) is not None:
+            if (taken := profile.of(raw)) is not None:
                 seen.add(taken.name)
             continue
-        read = _edge_vlan(raw, found)
+        read = _edge_vlan(raw, profile)
         if isinstance(read, Unrepresentable):
             return read
         name, own = read
@@ -171,7 +171,7 @@ def edge_vlans(
         seen.add(name)
         if own is not None:
             addressed[name] = own
-    if missing := sorted({v.name for v in found.by_id.values()} - seen):
+    if missing := sorted({v.name for v in profile.by_id.values()} - seen):
         return Unrepresentable(_not_carried(missing))
     return addressed
 

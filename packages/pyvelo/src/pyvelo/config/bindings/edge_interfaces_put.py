@@ -18,6 +18,7 @@ from pyvelo.config.bindings.override_rows import (
 from pyvelo.config.bindings.put_helpers import (
     edge_family_of,
     fill_absent,
+    replace_row,
     segment_id,
     stamped,
 )
@@ -102,9 +103,7 @@ def inherit_port(
         _put_missing_row(module, port, profile, want, switched=switched)
         return
     if row.get("override") is True:
-        given_back = inherited_row(profile, want, stored=row)
-        row.clear()
-        row.update(given_back)
+        replace_row(row, inherited_row(profile, want, stored=row))
         return
     if not static or ("override" in row and read_port(port, row, made) == want):
         return
@@ -136,7 +135,6 @@ def put_override_port(
         made, want, segment, sfp=is_sfp(family, port), stored=stored or {}
     )
     if stored is not None:
-        stored.clear()
-        stored.update(row)
+        replace_row(stored, row)
         return
     _append_routed(module, row)

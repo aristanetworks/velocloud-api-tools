@@ -33,7 +33,7 @@ def write_problems(
     value: Resource,
     source: Module,
     *,
-    preserved: Collection[FieldPath] = (),
+    preserved: Collection[FieldPath],
 ) -> tuple[str, ...]:
     """The paths under *source*'s binding fields where the reading is not *value*.
 

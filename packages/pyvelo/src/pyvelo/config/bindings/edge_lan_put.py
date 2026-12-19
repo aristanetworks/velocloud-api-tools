@@ -24,12 +24,16 @@ from pyvelo.core.json import ABSENT, Absent, Json
 
 @dataclass(frozen=True)
 class LanEdit:
-    """Read ownership from the original edge, write rows only into module."""
+    """Read each field from the edge as fetched; write into one copy of its settings.
+
+    Every key is written, even one the edit leaves unchanged, so a stale row is
+    rebuilt; a key the reading holds is left unless the write releases it.
+    """
 
     original: EdgeLan
     module: dict[str, Json]
     released: frozenset[FieldPath]
-    inherited: set[str] = field(default_factory=set[str])
+    _inherited: set[str] = field(default_factory=set[str], init=False)
 
     @cached_property
     def rows(self) -> VlanRows:
@@ -46,8 +50,6 @@ class LanEdit:
         path: FieldPath,
         before: PerKey[T],
         wanted: Mapping[str, T],
-        *,
-        unchanged_too: bool = False,
     ) -> Iterator[tuple[str, T | Absent]]:
         if isinstance(before, Unrepresentable):
             raise PutError(f"{path[0]}: the read holds it: {before.reason}")
@@ -57,9 +59,7 @@ class LanEdit:
                 and (*path, key) not in self.released
             ):
                 continue
-            target = wanted.get(key, ABSENT)
-            if unchanged_too or before.get(key) != target:
-                yield key, target
+            yield key, wanted.get(key, ABSENT)
 
     def addresses(self, value: dict[str, EdgeVlan]) -> None:
         """Write addresses on inherited VLANs."""
@@ -72,7 +72,7 @@ class LanEdit:
         ):
             if not isinstance(want, Absent):
                 inherit_port(self.original, self.module, port, want)
-                self.inherited.add(port)
+                self._inherited.add(port)
 
     def local(self, value: dict[str, LocalVlan]) -> None:
         """Add and remove local VLANs before resolving switched port names."""
@@ -86,15 +86,11 @@ class LanEdit:
         wire = self.original.wire
         current = replace(wire, modules={**wire.modules, "deviceSettings": self.module})
         ids = vlan_ids(port_vlan_names(current))
-        # A trunk may need new VLAN IDs even when its VLAN names are unchanged.
         for port, mode in self._entries(
-            ("overrides", "interfaces"),
-            self.original.ports,
-            wanted.interfaces,
-            unchanged_too=True,
+            ("overrides", "interfaces"), self.original.ports, wanted.interfaces
         ):
             if isinstance(mode, Absent):
-                if port not in self.inherited:
+                if port not in self._inherited:
                     raise PutError(
                         f"port {port}: the edge takes it over, and the file lists it in"
                         " neither interfaces nor overrides.interfaces"

@@ -56,6 +56,12 @@ def fill_absent(row: dict[str, Json], template: Mapping[str, Json]) -> None:
             fill_absent(inner, value)
 
 
+def replace_row(row: dict[str, Json], new: Mapping[str, Json]) -> None:
+    """Make *row* hold exactly *new* in place, so lists holding it see the change."""
+    row.clear()
+    row.update(new)
+
+
 def with_module[W: ConfiguredWire](
     wire: W, name: str, change: Callable[[dict[str, Json]], None]
 ) -> W:
