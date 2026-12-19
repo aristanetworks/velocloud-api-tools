@@ -302,3 +302,31 @@ def test_an_empty_collection_is_stated_empty_and_owned(root: Path) -> None:
     flat = flatten(profile)
     assert not within(rules, flat.left)
     assert not under(flat.leaves, [rules])
+
+
+EMPTY_ITEM = "the list item is empty; give a value or remove the item"
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        EmptyKey(
+            "objects/address-groups/ut1-dc-servers.yaml",
+            "prefixes: [10.99.0.0/16]",
+            "prefixes:\n  - 10.99.0.0/16\n  -\n",
+            'prefixes["1"]',
+        ),
+        EmptyKey(
+            str(SPOKE),
+            "vlans: [corp, guest, voice]",
+            "vlans: [corp, ~, voice]",
+            'models.edge6X0.interfaces.GE2.vlans["1"]',
+        ),
+    ],
+)
+def test_a_list_item_stated_empty_is_refused_at_its_path(
+    root: Path, case: EmptyKey
+) -> None:
+    edit(root, case.file, case.old, case.new)
+    expected = Problem(PurePosixPath(case.file), case.location, EMPTY_ITEM)
+    assert problems_of(root) == (expected,)

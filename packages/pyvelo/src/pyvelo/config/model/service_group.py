@@ -1,9 +1,8 @@
 """A named group of ports and ICMP types that rules can match."""
 
-from collections.abc import Callable
 from typing import Annotated, Final, Literal, Self
 
-from pydantic import AfterValidator, Field, model_validator
+from pydantic import Field, model_validator
 
 from pyvelo.config.model.common import (
     Name,
@@ -12,8 +11,10 @@ from pyvelo.config.model.common import (
     Ports,
     RenamedFrom,
     UserModel,
+    number_bounds,
+    number_text,
     refuse,
-    repeated_problem,
+    sorted_entries,
 )
 
 _MOST_ENTRIES: Final = 256
@@ -42,39 +43,18 @@ class IcmpMatch(UserModel):
     @property
     def text(self) -> str:
         """The entry as a file writes it."""
-        code = "" if self.code is None else f", code: {_number_text(self.code)}"
+        code = "" if self.code is None else f", code: {number_text(self.code)}"
         return f"{{type: {self.type}{code}}}"
 
 
-def _number_bounds(value: int | NumberRange) -> tuple[int, int]:
-    return (value, value) if isinstance(value, int) else (value.low, value.high)
-
-
-def _number_text(value: int | NumberRange) -> str:
-    return str(value) if isinstance(value, int) else value.text
-
-
 def _icmp_key(entry: IcmpMatch) -> tuple[int, ...]:
-    code = _ANY_CODE if entry.code is None else _number_bounds(entry.code)
+    code = _ANY_CODE if entry.code is None else number_bounds(entry.code)
     return (entry.type, *code)
 
 
-def _sorted_entries[T](
-    key: Callable[[T], tuple[int, ...]], text: Callable[[T], str]
-) -> AfterValidator:
-    def check(entries: tuple[T, ...]) -> tuple[T, ...]:
-        if problem := repeated_problem(text(entry) for entry in entries):
-            raise ValueError(problem)
-        return tuple(sorted(entries, key=key))
-
-    return AfterValidator(check)
-
-
-type PortSet = Annotated[
-    tuple[Ports, ...], _sorted_entries(_number_bounds, _number_text)
-]
+type PortSet = Annotated[tuple[Ports, ...], sorted_entries(number_bounds, number_text)]
 type IcmpSet = Annotated[
-    tuple[IcmpMatch, ...], _sorted_entries(_icmp_key, lambda entry: entry.text)
+    tuple[IcmpMatch, ...], sorted_entries(_icmp_key, lambda entry: entry.text)
 ]
 
 

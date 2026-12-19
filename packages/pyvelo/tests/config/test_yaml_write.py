@@ -248,6 +248,22 @@ def test_edits_that_leave_an_invalid_document_are_refused(tmp_path: Path) -> Non
     assert file.read_text(encoding="utf-8") == _PROFILE
 
 
+def test_an_edit_that_writes_an_empty_value_is_refused(tmp_path: Path) -> None:
+    file = tmp_path / "p.yaml"
+    file.write_text(_PROFILE, encoding="utf-8")
+    rule: Json = {"name": "x", "match": {"destination": None}, "action": "deny"}
+    with pytest.raises(WriteRefused) as caught:
+        write_yaml(file, Profile, {(*_FW, "x"): rule})
+    assert caught.value.paths == (
+        ("segments", "Global Segment", "firewall", "0", "match", "destination"),
+    )
+    assert caught.value.reason == (
+        "the written file does not load: the key is empty;"
+        " give a value or leave the key out"
+    )
+    assert file.read_text(encoding="utf-8") == _PROFILE
+
+
 def test_a_written_file_that_reads_back_otherwise_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

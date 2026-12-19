@@ -17,7 +17,7 @@ from pyvelo.config.ownership import Ordered
 from pyvelo.config.yaml import load_yaml
 from pyvelo.config.yaml_nodes import node
 from pyvelo.config.yaml_write import WriteRefused, edited_text
-from pyvelo.core.json import ABSENT, Json, Value, is_dict, same_json
+from pyvelo.core.json import ABSENT, Json, Value, is_dict, is_list, same_json
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from yaml_files import write_yaml
@@ -49,6 +49,12 @@ def _subtree(dump: Json, path: FieldPath) -> Json:
     return dump
 
 
+def _stated(value: Json) -> Json:
+    if is_dict(value):
+        return {k: _stated(v) for k, v in value.items() if v is not None}
+    return [_stated(item) for item in value] if is_list(value) else value
+
+
 def _edits(
     model: type[BaseModel], before: BaseModel, after: BaseModel
 ) -> dict[FieldPath, Value]:
@@ -74,7 +80,11 @@ def _edits(
         )
 
     return {
-        t: ABSENT if not under(new, [t]) else new[t] if t in new else _subtree(dump, t)
+        t: ABSENT
+        if not under(new, [t])
+        else _stated(new[t])
+        if t in new
+        else _subtree(dump, t)
         for t in targets
         if not covered(t)
     }

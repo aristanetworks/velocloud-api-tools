@@ -1,10 +1,12 @@
 import copy
+import json
 from datetime import timedelta
 from ipaddress import IPv4Network
 from typing import Annotated, Any, Literal, cast, get_args
 
 import pytest
 import yaml
+from model_problems import problems
 from pydantic import AfterValidator, BaseModel, TypeAdapter, ValidationError
 from pydantic_core import PydanticCustomError
 from pyvelo.config.flatten import flatten
@@ -30,6 +32,7 @@ from pyvelo.config.model.target import Retire
 from pyvelo.config.model.vlan import DhcpServer, PerEdge
 from pyvelo.config.ownership import Kind
 from pyvelo.config.problems import Problem
+from pyvelo.core.json import Json, is_dict
 from schedule_helpers import HUB_AND_SPOKES
 
 KINDS: dict[str, type[BaseModel]] = {
@@ -48,12 +51,6 @@ def refused(model: type[BaseModel], data: dict[str, Any]) -> str:
     with pytest.raises(ValidationError) as caught:
         model.model_validate(data)
     return str(caught.value)
-
-
-def problems(model: type[BaseModel], data: dict[str, Any]) -> list[str]:
-    with pytest.raises(ValidationError) as caught:
-        model.model_validate(data)
-    return [str(problem) for problem in validation_problems(caught.value, None)]
 
 
 def spoke_with(**action: Any) -> dict[str, Any]:
@@ -103,11 +100,18 @@ def test_json_schemas_cover_each_kind_with_field_docs() -> None:
     assert all("description" in text for text in texts.values())
 
 
+def schema_at(schema: Json, *keys: str) -> Json:
+    for key in keys:
+        assert is_dict(schema)
+        schema = schema[key]
+    return schema
+
+
 def test_json_schemas_never_allow_or_suggest_null() -> None:
     schemas = json_schemas()
-    assert "None" not in repr(schemas)
-    segment = cast("dict[str, Any]", schemas["Profile"])["$defs"]["Segment"]
-    assert segment["properties"]["vpn"] == {
+    assert "null" not in json.dumps(schemas)
+    vpn = schema_at(schemas["Profile"], "$defs", "Segment", "properties", "vpn")
+    assert vpn == {
         "$ref": "#/$defs/Vpn",
         "description": "Branch-to-branch and hub VPN; present turns VPN on.",
     }

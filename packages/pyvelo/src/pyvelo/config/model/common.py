@@ -2,7 +2,7 @@
 
 import re
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from ipaddress import IPv4Network
@@ -11,6 +11,7 @@ from typing import Annotated, ClassVar, Final, Literal, Self
 from pydantic import (
     AfterValidator,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Discriminator,
     Field,
@@ -35,6 +36,9 @@ _DURATION: Final = re.compile(r"([1-9][0-9]*)([smhd])")
 _LAN_PORTS: Final = frozenset({"wired", "sfp"})
 _DOMAIN_LABEL: Final = re.compile(r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
 _DOMAIN_LENGTH: Final = 253
+_RANGE_TEXT: Final = re.compile(r"\s*([0-9]+)\s*-\s*([0-9]+)\s*")
+_NUMBER_TAG: Final = "<number>"
+_RANGE_TAG: Final = "<range>"
 
 GLOBAL_SEGMENT: Final = "Global Segment"
 PROBLEMS: Final = "config_problems"
@@ -106,10 +110,21 @@ def is_domain_name(value: str) -> bool:
     return len(value) <= _DOMAIN_LENGTH and all(map(_DOMAIN_LABEL.fullmatch, labels))
 
 
-def _sorted_unique[T: (str, IPv4Network)](members: tuple[T, ...]) -> tuple[T, ...]:
-    if problem := repeated_problem(str(member) for member in members):
-        raise ValueError(problem)
-    return tuple(sorted(members))
+def sorted_entries[T, K: (str, IPv4Network, tuple[int, ...])](
+    key: Callable[[T], K], text: Callable[[T], str]
+) -> AfterValidator:
+    """A check that sorts a tuple by *key* and refuses an entry listed twice."""
+
+    def check(entries: tuple[T, ...]) -> tuple[T, ...]:
+        if problem := repeated_problem(text(entry) for entry in entries):
+            raise ValueError(problem)
+        return tuple(sorted(entries, key=key))
+
+    return AfterValidator(check)
+
+
+def _itself[T: (str, IPv4Network)](member: T) -> T:
+    return member
 
 
 type Name = Annotated[str, StringConstraints(pattern=_NAME)]
@@ -146,7 +161,7 @@ type Duration = Annotated[
     ),
 ]
 type SortedSet[T: (str, IPv4Network)] = Annotated[
-    tuple[T, ...], AfterValidator(_sorted_unique), Set()
+    tuple[T, ...], sorted_entries(_itself, str), Set()
 ]
 
 
@@ -177,15 +192,28 @@ class NumberRange(UserModel):
         return _range_text(self.low, self.high)
 
 
-def _number_or_range(value: object) -> Literal["number", "range"]:
-    return "range" if isinstance(value, Mapping | NumberRange) else "number"
+def is_union_tag(part: str | int) -> bool:
+    """Whether *part* of an error location names a union branch, not a field."""
+    return isinstance(part, str) and part.startswith("<") and part.endswith(">")
+
+
+def _number_or_range(value: object) -> Literal["<number>", "<range>"]:
+    return _RANGE_TAG if isinstance(value, Mapping | NumberRange) else _NUMBER_TAG
+
+
+def _not_range_text(value: object) -> object:
+    if isinstance(value, str) and (match := _RANGE_TEXT.fullmatch(value)):
+        written = _range_text(int(match[1]), int(match[2]))
+        raise ValueError(f"a range is a mapping; write {written}")
+    return value
 
 
 type NumberOrRange[N: int, R: NumberRange] = Annotated[
-    Annotated[N, Tag("number")] | Annotated[R, Tag("range")],
+    Annotated[N, Tag(_NUMBER_TAG)] | Annotated[R, Tag(_RANGE_TAG)],
     Discriminator(_number_or_range),
+    BeforeValidator(_not_range_text),
 ]
-"""One value or a range of values; errors name the branch the value took."""
+"""One value or a range of values."""
 type PortNumber = Annotated[int, Field(strict=True, ge=0, le=65535)]
 
 
@@ -200,6 +228,16 @@ class PortRange(NumberRange):
 
 type Ports = NumberOrRange[PortNumber, PortRange]
 """One port, such as 443, or a range of ports, such as {low: 8000, high: 8100}."""
+
+
+def number_bounds(value: int | NumberRange) -> tuple[int, int]:
+    """The lowest and highest value of *value*; a single number is both."""
+    return (value, value) if isinstance(value, int) else (value.low, value.high)
+
+
+def number_text(value: int | NumberRange) -> str:
+    """*value* as a file writes it."""
+    return str(value) if isinstance(value, int) else value.text
 
 
 class GroupRef(UserModel):

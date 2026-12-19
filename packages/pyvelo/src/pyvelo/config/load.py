@@ -18,7 +18,7 @@ from pyvelo.config.model import (
     ResourceKey,
     Target,
 )
-from pyvelo.config.model.common import PROBLEMS, FieldProblem
+from pyvelo.config.model.common import PROBLEMS, FieldProblem, is_union_tag
 from pyvelo.config.ownership import Kind
 from pyvelo.config.problems import DocumentError, Problem
 from pyvelo.config.yaml import load_yaml
@@ -45,7 +45,8 @@ _MISPLACED = (
     "YAML files belong in target.yaml, profiles/, edges/ or objects/address-groups/"
 )
 
-_EMPTY = "the key is empty; give a value or leave the key out"
+_EMPTY_KEY = "the key is empty; give a value or leave the key out"
+_EMPTY_ITEM = "the list item is empty; give a value or remove the item"
 
 
 class StatedRename(NamedTuple):
@@ -131,7 +132,7 @@ def validation_problems(
     """One problem per message in *error*, at its field path."""
     problems: list[Problem] = []
     for item in error.errors(include_url=False):
-        loc = tuple(str(part) for part in item["loc"])
+        loc = tuple(str(part) for part in item["loc"] if not is_union_tag(part))
         if item["type"] == PROBLEMS:
             pairs: tuple[FieldProblem, ...] = item.get("ctx", {})["problems"]
             problems += [
@@ -146,16 +147,23 @@ def validation_problems(
     return problems
 
 
-def _empty_values(value: Json, path: FieldPath) -> Iterator[FieldPath]:
+def _empty(value: Json, path: FieldPath) -> Iterator[FieldProblem]:
     if is_dict(value):
-        for key, item in value.items():
-            if item is None:
-                yield (*path, key)
-            else:
-                yield from _empty_values(item, (*path, key))
+        items = [(key, item, _EMPTY_KEY) for key, item in value.items()]
     elif is_list(value):
-        for at, item in enumerate(value):
-            yield from _empty_values(item, (*path, str(at)))
+        items = [(str(at), item, _EMPTY_ITEM) for at, item in enumerate(value)]
+    else:
+        return
+    for key, item, message in items:
+        if item is None:
+            yield (*path, key), message
+        else:
+            yield from _empty(item, (*path, key))
+
+
+def empty_values(document: Json) -> list[FieldProblem]:
+    """Each key or list item *document* states with no value, which files never do."""
+    return list(_empty(document, ()))
 
 
 def _mapping(
@@ -172,10 +180,8 @@ def _mapping(
     if not isinstance(data, dict):
         problems.append(Problem(file, "", "a file holds one mapping"))
         return None
-    if empty := [
-        Problem(file, render_path(path), _EMPTY) for path in _empty_values(data, ())
-    ]:
-        problems.extend(empty)
+    if empty := empty_values(data):
+        problems.extend(Problem(file, render_path(p), m) for p, m in empty)
         return None
     return data
 

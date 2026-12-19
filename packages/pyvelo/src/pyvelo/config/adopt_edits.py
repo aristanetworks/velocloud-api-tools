@@ -159,8 +159,8 @@ def _minimal(model: type[BaseModel], document: dict[str, Json]) -> dict[str, Jso
 def _kept(
     model: type[BaseModel], path: FieldPath, full: Value, minimal: Value, stated: Value
 ) -> Value:
-    """*minimal*, with the parts *stated* states taken from *full*."""
-    if isinstance(full, Absent):
+    """*minimal*, with the parts *stated* states taken from *full*; never a null."""
+    if isinstance(full, Absent) or full is None:
         return ABSENT
     if isinstance(stated, Absent):
         return minimal
