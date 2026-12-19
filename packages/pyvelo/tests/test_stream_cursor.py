@@ -5,13 +5,14 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from pydantic import JsonValue
-from pyvelo.client import StreamCursor, StreamCursorError, VcoClient
-from pyvelo.client.enums.event import EventType
-from pyvelo.client.stream_cursor import (
+from pyvelo.client import StreamCursorError, VcoClient
+from pyvelo.client._stream_cursor import (
     SeenEvent,
+    StreamCursor,
     _opened,  # pyright: ignore[reportPrivateUsage] (the compact form)
     _sealed,  # pyright: ignore[reportPrivateUsage] (the compact form)
 )
+from pyvelo.client.enums.event import EventType
 from pyvelo.core.filters import Condition, F, Filter
 
 _HOST = "vco.example.net"
@@ -148,7 +149,7 @@ def test_a_new_cursor_starts_at_the_next_whole_second_with_nothing_seen() -> Non
 
 
 def test_a_new_cursor_starts_now_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("pyvelo.client.stream_cursor.utc_now", lambda: _START)
+    monkeypatch.setattr("pyvelo.client._stream_cursor.utc_now", lambda: _START)
 
     assert StreamCursor.events(_CLIENT).through == _START
 

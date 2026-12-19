@@ -325,7 +325,7 @@ class StreamCursor(BaseModel):
         self,
         *,
         through: datetime,
-        last_id: int,
+        last_id: int | None,
         repair_through: datetime,
         seen: tuple[SeenEvent, ...],
         window: timedelta,
@@ -407,6 +407,21 @@ class StreamCursor(BaseModel):
             raise StreamCursorError(
                 f"the stream cursor holds a cursor pyvelo cannot use: {error}"
             ) from error
+
+    @classmethod
+    def resume(
+        cls, client: VcoClientBaseProtocol, token: str, enterprise_id: int | None
+    ) -> Self:
+        """Accept a saved checkpoint in either format, only in its original scope."""
+        cursor = (
+            cls.from_json(token)
+            if token.lstrip().startswith("{")
+            else cls.from_compact(token)
+        )
+        cursor.check_vco(client)
+        if enterprise_id is not None and cursor.enterprise_id != enterprise_id:
+            raise StreamCursorError("this checkpoint belongs to another enterprise")
+        return cursor
 
     def check_vco(self, client: VcoClientBaseProtocol) -> None:
         """Refuse *client* when its VCO is not the one this cursor polls."""

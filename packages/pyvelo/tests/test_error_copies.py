@@ -9,6 +9,7 @@ import uuid
 from typing import Any
 
 import pytest
+from pyvelo.client import EventRecoveryError
 from pyvelo.client.exceptions import (
     BackhaulWithoutHubError,
     ComposedModuleError,
@@ -303,6 +304,7 @@ def test_every_error_of_the_module_round_trips() -> None:
         VcoRateLimitError(3),
         VcoReadOnlyError("configuration/updateConfigurationModule"),
         StreamCursorError("not a stream cursor"),
+        EventRecoveryError("checkpoint", ()),
         VcoScanBudgetError(scanned=20, matched=3, scan_budget=15),
         VcoScanBudgetError(scanned=20, matched=3, scan_budget=15, sorted_read=True),
         VcoWebSocketError("closed"),

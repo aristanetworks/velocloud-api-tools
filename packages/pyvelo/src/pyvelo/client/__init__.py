@@ -1,7 +1,7 @@
 """VeloCloud API client."""
 
 from pyvelo.client._event_pages import PageFault
-from pyvelo.client._event_poll import EventBatch, RecoveredEvents
+from pyvelo.client._event_poll import EventBatch, EventRecoveryError
 from pyvelo.client._event_slices import (
     EnterpriseEvents,
     ReadFailed,
@@ -56,7 +56,6 @@ from pyvelo.client.protocol import (
     make_file_dump_hook,
 )
 from pyvelo.client.request_observation import RequestObservation, RequestObserver
-from pyvelo.client.stream_cursor import StreamCursor
 from pyvelo.client.vco_client import VcoClient
 from pyvelo.client.websocket import PendingDiagnostic, VcoWebSocket
 
@@ -69,6 +68,7 @@ __all__ = [
     "DetachedObjectError",
     "EnterpriseEvents",
     "EventBatch",
+    "EventRecoveryError",
     "Exchange",
     "ExchangeHook",
     "FilterError",
@@ -82,13 +82,11 @@ __all__ = [
     "Paged",
     "PendingDiagnostic",
     "ReadFailed",
-    "RecoveredEvents",
     "RefsDroppedError",
     "RefsNotLoadedError",
     "RequestObservation",
     "RequestObserver",
     "SegmentSetError",
-    "StreamCursor",
     "StreamCursorError",
     "UnboundError",
     "UnresolvedRange",

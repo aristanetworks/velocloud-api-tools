@@ -110,6 +110,9 @@ class TestSignatureConformance:
         if _returns_paged(method):
             assert not inspect.iscoroutinefunction(method), f"{qualified} is async"
             return
+        if qualified == "EventMixin.stream_events":
+            assert inspect.isasyncgenfunction(method)
+            return
         assert inspect.iscoroutinefunction(method), f"{qualified} is not async"
 
     def test_exactly_the_paged_wrappers_return_paged(self) -> None:

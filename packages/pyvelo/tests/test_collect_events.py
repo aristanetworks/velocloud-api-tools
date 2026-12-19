@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, TypedDict, Unpack
 import polars as pl
 import pytest
 from event_rows import EventRowFields, EventsVco, event_wire
-from pyvelo.client import StreamCursor
+from pyvelo.client import EventRecoveryError, StreamCursorError
 from pyvelo.client._event_slices import (
     EnterpriseEvents,
     ReadFailed,
@@ -350,7 +350,7 @@ async def test_recovery_selects_by_receipt_and_preserves_scope(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     start = START + timedelta(hours=2)
-    end = start + timedelta(minutes=5)
+    end = start + timedelta(days=1)
     earlier = start - timedelta(minutes=7)
     vco = EventsVco(
         [
@@ -361,35 +361,40 @@ async def test_recovery_selects_by_receipt_and_preserves_scope(
         ]
     )
     client = await mock_vco_client(vco.handler)
-    cursor = StreamCursor.events(
-        client, 1, filters=F.edge_id == 1, event_types="EDGE_DOWN"
+    result = await client.poll_events(
+        enterprise_id=1, filters=F.edge_id == 1, event_types="EDGE_DOWN", start=start
     )
-    result = await client.recover_events(cursor, start=start, end=end)
     assert [row.event_time for row in result.events] == [earlier]
-    assert not result.unresolved
+    assert isinstance(result.cursor, str)
+    assert result.behind > timedelta(0)
+    next_batch = await client.poll_events(result.cursor)
+    assert [row.created for row in next_batch.events] == [end]
+    assert next_batch.behind < result.behind
 
 
 async def test_recovery_reports_unverified_history(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
-    client = await mock_vco_client(EventsVco([], failing=True).handler)
-    result = await client.recover_events(
-        StreamCursor.events(client, 1), start=START, end=START + timedelta(hours=1)
-    )
-    assert result.unresolved
+    vco = EventsVco([event_wire(event_time=START)], failing=True)
+    client = await mock_vco_client(vco.handler)
+    with pytest.raises(EventRecoveryError) as failed:
+        await client.poll_events(enterprise_id=1, start=START)
+    assert failed.value.unresolved
+    vco.failing = False
+    retried = await client.poll_events(failed.value.cursor)
+    assert [row.event_time for row in retried.events] == [START]
 
 
-async def test_recovery_refuses_empty_or_unsettled_intervals_before_reading(
+async def test_resume_refuses_scope_changes_before_reading(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     vco = EventsVco([])
     client = await mock_vco_client(vco.handler)
-    cursor = StreamCursor.events(client, 1)
-    for end in (
-        START,
-        START - timedelta(seconds=1),
-        datetime.now(UTC) + timedelta(days=1),
-    ):
-        with pytest.raises(ValueError, match="recovery"):
-            _ = await client.recover_events(cursor, start=START, end=end)
+    batch = await client.poll_events(enterprise_id=1)
+    with pytest.raises(StreamCursorError):
+        await client.poll_events(batch.cursor, enterprise_id=2)
+    with pytest.raises(StreamCursorError):
+        await client.poll_events(batch.cursor, filters=F.edge_id == 1)
+    with pytest.raises(StreamCursorError):
+        await client.poll_events("bad checkpoint")
     assert not vco.requests
