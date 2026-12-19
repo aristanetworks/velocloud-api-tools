@@ -58,12 +58,16 @@ UI_EDITS_BEFORE: Final[Mapping[str, UiEdit]] = {
     "drift-4": _profile_rename("ut1-spoke", "ut1-branch"),
     "drift-5": _profile_rename("ut1-branch", "ut1-elsewhere"),
 }
-SERVICE_GROUP_COMMANDS: Final[Mapping[str, tuple[str, ...]]] = {
-    f"drift-{n}": ("drift",) for n in range(1, 5)
-}
+
+
+def _drift_runs(count: int) -> Mapping[str, tuple[str, ...]]:
+    return {f"drift-{n}": ("drift",) for n in range(1, count + 1)}
+
+
 COMMAND_CHAINS: Final = (
     ("drift-chain", DRIFT_COMMANDS, UI_EDITS_BEFORE),
-    ("service-group-chain", SERVICE_GROUP_COMMANDS, {}),
+    ("service-group-chain", _drift_runs(4), {}),
+    ("firewall-match-chain", _drift_runs(5), {}),
 )
 
 
