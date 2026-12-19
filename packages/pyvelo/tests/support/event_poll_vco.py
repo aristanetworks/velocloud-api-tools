@@ -50,6 +50,7 @@ class PollVco:
     now: datetime
     retention: timedelta = timedelta(days=30)
     tick: timedelta = timedelta(0)
+    tick_per_row: timedelta = timedelta(0)
     zone: timedelta = timedelta(0)
     pages_end_for_wide_reads: bool = False
     reported_limit: int | None = None
@@ -66,12 +67,15 @@ class PollVco:
     _sequence: Iterator[int] = field(default_factory=itertools.count)
 
     def add(
-        self, *rows: GetEnterpriseEventsItem, shown_after: timedelta = _AT_ONCE
+        self,
+        *rows: GetEnterpriseEventsItem,
+        shown_after: timedelta = _AT_ONCE,
+        numbered_at: datetime | None = None,
     ) -> list[GetEnterpriseEventsItem]:
         numbered = [
             row.model_copy(
                 update={
-                    "id_": int(row.created.timestamp()) * _PER_SECOND
+                    "id_": int((numbered_at or row.created).timestamp()) * _PER_SECOND
                     + next(self._sequence) % _PER_SECOND
                 }
             )
@@ -160,6 +164,7 @@ class PollVco:
             limit=request.filter.limit,
             offset=int(missing_or(request.next_page_link, "0")),
         )
+        self.now += self.tick_per_row * len(page.data)
         metadata = page.metadata
         if self.reported_limit is not None:
             metadata = metadata.model_copy(update={"limit": self.reported_limit})

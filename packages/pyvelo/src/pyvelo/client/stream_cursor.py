@@ -174,8 +174,8 @@ class StreamCursor(BaseModel):
     """Events recorded before this second were read or reported as a gap.
 
     Later polls read on from ``last_id``."""
-    last_id: Annotated[StrictInt, Field(gt=0)] | None = None
-    """The highest event ID a poll has read; None until a poll reads one."""
+    last_id: Annotated[StrictInt, Field(ge=0)] | None = None
+    """The highest event ID a poll has read, 0 when none; None before the first poll."""
     repair_through: _Second
     """Every event the VCO recorded before this second was returned or in a gap."""
     seen: tuple[_SeenEvent, ...] = ()
