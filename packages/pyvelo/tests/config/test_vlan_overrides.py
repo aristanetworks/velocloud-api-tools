@@ -1,12 +1,14 @@
 import copy
 import dataclasses
 import json
+from collections.abc import Callable
 from datetime import timedelta
 from ipaddress import IPv4Interface
 from pathlib import Path
-from typing import Any, Final
+from typing import Final
 
 import pytest
+from fake_vco_seed import Row
 from lab_stages import edge_at, edited, readable, readable_keys
 from put_context import desired_at
 from pyvelo.config.bindings.base import FieldRead, Names, Unrepresentable
@@ -47,8 +49,8 @@ def lease(seconds: int) -> DhcpServer:
 def wire_of(case: str) -> tuple[EdgeWire, Names]:
     wire, names = edge_at(STAGE, "ut1-spoke-2")
 
-    def rows(found: list[Json]) -> Any:
-        def change(modules: Any) -> None:
+    def rows(found: list[Json]) -> Callable[[Row], None]:
+        def change(modules: Row) -> None:
             modules["deviceSettings"]["data"]["lan"]["networks"] = found
 
         return change
@@ -102,7 +104,7 @@ def put_all(
     return LOCAL_VLANS_PUT.put(wire, local, ctx)
 
 
-def rows_by_id(wire: EdgeWire) -> dict[Json, Any]:
+def rows_by_id(wire: EdgeWire) -> dict[Json, Row]:
     return {row["vlanId"]: row for row in networks(wire)}
 
 
@@ -138,7 +140,7 @@ def test_an_override_off_writes_the_row_the_api_stored() -> None:
 def test_an_override_with_a_child_flag_off_is_still_an_override() -> None:
     wire, names = wire_of(TAKE_OVER)
 
-    def child_off(modules: Any) -> None:
+    def child_off(modules: Row) -> None:
         for row in modules["deviceSettings"]["data"]["lan"]["networks"]:
             if row["vlanId"] == 20:
                 row["dhcp"]["override"] = False
@@ -150,7 +152,7 @@ def test_an_override_with_a_child_flag_off_is_still_an_override() -> None:
 def test_an_override_unlike_its_take_over_holds_only_that_vlan() -> None:
     wire, names = wire_of(TAKE_OVER)
 
-    def renamed(modules: Any) -> None:
+    def renamed(modules: Row) -> None:
         for row in modules["deviceSettings"]["data"]["lan"]["networks"]:
             if row["vlanId"] == 20:
                 row["name"] = "lobby"
