@@ -132,7 +132,7 @@ def _settings_of(
     label: str,
     raw: Mapping[str, Json],
     base: Mapping[str, Json],
-    segments: dict[int, str],
+    segments: Mapping[int, str],
 ) -> Read[Vlan]:
     swapped = (*_EDGE_KEYS, "override")
     row = {key: value for key, value in raw.items() if key not in swapped}
@@ -238,7 +238,7 @@ def read_whole(
     label: str,
     raw: Mapping[str, Json],
     base: Mapping[str, Json],
-    segments: dict[int, str],
+    segments: Mapping[int, str],
 ) -> Read[WholeVlan]:
     """The fields of a whole VLAN row over *base*: its settings and the edge's own."""
     settings = _settings_of(label, raw, base, segments)

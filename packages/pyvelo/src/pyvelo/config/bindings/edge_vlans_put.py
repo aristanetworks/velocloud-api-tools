@@ -104,7 +104,7 @@ def _patched(row: dict[str, Json], wanted: _Wanted) -> dict[str, Json]:
 
 def _created(wire: EdgeWire, vlan_id: int, wanted: _Wanted) -> dict[str, Json]:
     row = copy_json(wanted.made) | {"override": False}
-    row["interfaces"] = vlan_ports(wire, vlan_id)
+    row["interfaces"] = [*vlan_ports(wire, vlan_id)]
     _patch(row, wanted)
     return row
 

@@ -29,7 +29,7 @@ def _differs(
     label: str,
     raw: dict[str, Json],
     made: dict[str, Json],
-    segments: dict[int, str],
+    segments: Mapping[int, str],
     vlan: tuple[str, Vlan],
 ) -> Unrepresentable | None:
     own: tuple[str, ...] = ()
@@ -101,7 +101,7 @@ class ProfileVlans(NamedTuple):
     """The edge's profile's VLANs by VLAN ID, and its segment names by ID."""
 
     by_id: Mapping[int, ProfileVlan]
-    segments: dict[int, str]
+    segments: Mapping[int, str]
 
     def of(self, row: Mapping[str, Json]) -> ProfileVlan | None:
         """The profile VLAN edge row *row* is for, matched by VLAN ID, if any."""

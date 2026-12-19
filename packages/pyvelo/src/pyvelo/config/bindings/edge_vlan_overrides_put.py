@@ -69,7 +69,7 @@ def put_override_vlan(
         if row is not None:
             return taken_over_row(made, want, segment, stored=row)
         ports = vlan_ports(wire, vlan_id)
-        return taken_over_row(made, want, segment, stored={"interfaces": ports})
+        return taken_over_row(made, want, segment, stored={"interfaces": [*ports]})
 
     return _with_row(wire, lambda row: vlan_id_of(row) == vlan_id, write)
 
@@ -88,7 +88,7 @@ def put_local_vlan(
     def write(row: _Row | None) -> _Row | None:
         if isinstance(want, Absent):
             return None
-        stored = row or {"interfaces": vlan_ports(wire, want.vlan_id)}
+        stored = row or {"interfaces": [*vlan_ports(wire, want.vlan_id)]}
         base = local_base(name, want.vlan_id, row or {})
         return taken_over_row(base, want, segment_id(wire, want.segment), stored=stored)
 

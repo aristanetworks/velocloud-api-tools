@@ -143,7 +143,9 @@ def _profile_fixed_ips(label: str, raw: dict[str, Json]) -> Unrepresentable | No
     )
 
 
-def read_vlan(raw: dict[str, Json], segments: dict[int, str]) -> Read[tuple[str, Vlan]]:
+def read_vlan(
+    raw: dict[str, Json], segments: Mapping[int, str]
+) -> Read[tuple[str, Vlan]]:
     """One VLAN row's name and VLAN, given segment names by ID, or why not."""
     label = f"vlan {raw.get('name')!r}"
     row = typed(label, raw, _Network)

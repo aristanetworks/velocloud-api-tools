@@ -50,7 +50,7 @@ def _whole[V: VlanOverride](
     label: str,
     raw: dict[str, Json],
     base: Mapping[str, Json],
-    segments: dict[int, str],
+    segments: Mapping[int, str],
     make: Callable[[WholeVlan], V],
 ) -> Read[V]:
     fields = read_whole(label, raw, base, segments)
@@ -67,7 +67,7 @@ def _whole[V: VlanOverride](
 
 
 def _override(
-    raw: dict[str, Json], taken: ProfileVlan, segments: dict[int, str]
+    raw: dict[str, Json], taken: ProfileVlan, segments: Mapping[int, str]
 ) -> Read[VlanOverride]:
     label = f"VLAN {taken.vlan.vlan_id} {taken.name!r}"
     if isinstance(taken.vlan.addressing, Shared):
@@ -93,7 +93,7 @@ def vlan_overrides(wire: EdgeWire, names: Names) -> PerKey[VlanOverride]:
 
 
 def _local(
-    raw: dict[str, Json], name: str, vlan_id: int, segments: dict[int, str]
+    raw: dict[str, Json], name: str, vlan_id: int, segments: Mapping[int, str]
 ) -> Read[LocalVlan]:
     label = f"local VLAN {vlan_id} {name!r}"
     base = local_base(name, vlan_id, raw)

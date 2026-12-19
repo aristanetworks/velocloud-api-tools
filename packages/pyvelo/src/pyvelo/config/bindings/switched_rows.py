@@ -187,7 +187,7 @@ def _effective(
     return [*edge_rows, *(row for row in profile_rows if row.get("name") not in taken)]
 
 
-def _carrying(ports: Sequence[Mapping[str, Json]], vlan_id: int | None) -> list[Json]:
+def _carrying(ports: Sequence[Mapping[str, Json]], vlan_id: int | None) -> list[str]:
     return [
         name
         for row in ports
@@ -197,7 +197,7 @@ def _carrying(ports: Sequence[Mapping[str, Json]], vlan_id: int | None) -> list[
     ]
 
 
-def vlan_ports(wire: EdgeWire, vlan_id: int) -> list[Json]:
+def vlan_ports(wire: EdgeWire, vlan_id: int) -> list[str]:
     """The edge's effective ports that carry *vlan_id*, its own rows first."""
     profile = _profile_switched_rows(wire, edge_family_of(wire))
     edge = edge_switched_rows(module_data(wire, "deviceSettings"))
@@ -216,7 +216,7 @@ def with_vlan_ports[W: EdgeWire](wire: W) -> W:
         ports = _effective(profile, edge_switched_rows(data))
         for row in rows_at(data, "lan", "networks"):
             carried = _carrying(ports, vlan_id_of(row))
-            if set(map(str, as_list(row.get("interfaces")))) != set(map(str, carried)):
-                row["interfaces"] = carried
+            if set(map(str, as_list(row.get("interfaces")))) != set(carried):
+                row["interfaces"] = [*carried]
 
     return with_module(wire, "deviceSettings", change)
