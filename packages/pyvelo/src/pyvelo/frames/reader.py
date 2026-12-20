@@ -18,7 +18,7 @@ from datetime import timedelta
 from enum import StrEnum
 from typing import Any, ClassVar, Final
 
-from anyio import CapacityLimiter, amap, gather
+from anyio import Semaphore, amap, gather
 from pydantic import MISSING
 
 from pyvelo._concurrency import unwrap_single_task_error
@@ -1677,7 +1677,7 @@ class FrameReader:
             values: list[Scalar] = [*keys]
             condition = FieldRef(VIEWS[view_by].key_column).in_(values)
             narrowed = condition if filters is None else filters & condition
-            gate = CapacityLimiter(SERIES_IN_FLIGHT)
+            gate = Semaphore(SERIES_IN_FLIGHT)
 
             async def one(span: Bucket) -> tuple[Bucket, SummaryRows]:
                 async with gate:

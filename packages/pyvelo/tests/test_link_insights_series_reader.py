@@ -17,7 +17,7 @@ from pyvelo.client.schemas.monitoring import (
 )
 from pyvelo.core.base import ApiInterval
 from pyvelo.core.filters import F, Filter
-from pyvelo.frames._link_insights_series import NARROWED, ZERO_FILLED
+from pyvelo.frames._link_insights_series import NARROWED, SERIES_IN_FLIGHT, ZERO_FILLED
 from pyvelo.frames.frame import Frame
 from pyvelo.frames.meta import FrameMeta
 from pyvelo.frames.reader import FrameReader
@@ -237,24 +237,25 @@ async def test_bucket_calls_filter_on_the_view_key(
     assert [_in_values(b, field) for b in buckets] == [keys, keys]
 
 
-async def test_at_most_two_bucket_calls_in_flight(
+async def test_bucket_calls_respect_series_limit(
     mock_vco_client: MockVcoClientFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client = await mock_vco_client(_Vco([]).handler)
     running = 0
     peak = 0
     calls = 0
+    days = SERIES_IN_FLIGHT + 1
 
     async def summary(
-        _request: GetLinkDegradationSummary, **_kwargs: object
+        request: GetLinkDegradationSummary, **_kwargs: object
     ) -> Reported[GetLinkDegradationSummaryResult]:
         nonlocal running, peak, calls
         calls += 1
-        running += 1
-        peak = max(peak, running)
-        for _ in range(3):
-            await asyncio.sleep(0)
-        running -= 1
+        if request.interval.end - request.interval.start == DAY:
+            running += 1
+            peak = max(peak, running)
+            await anyio.lowlevel.checkpoint()
+            running -= 1
         data = _items(DegradationViewBy.ISP, None)
         result = GetLinkDegradationSummaryResult.model_validate({"data": data})
         return Reported(result, None)
@@ -262,11 +263,11 @@ async def test_at_most_two_bucket_calls_in_flight(
     monkeypatch.setattr(client, "get_link_degradation_summary", summary)
     reader = FrameReader(client, enterprise_id=1)
     frame = await reader.get_link_degradation_series(
-        _days(10), DegradationViewBy.ISP, bucket=DAY
+        _days(days), DegradationViewBy.ISP, bucket=DAY
     )
-    assert calls == 11
-    assert peak == 2
-    assert len(frame.rows) == 20
+    assert calls == days + 1
+    assert peak == SERIES_IN_FLIGHT
+    assert len(frame.rows) == days * 2
 
 
 async def test_failed_bucket_raises_the_error(
@@ -541,6 +542,7 @@ async def test_series_keeps_bucket_order_when_second_finishes_first(
     mock_vco_client: MockVcoClientFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     client = await mock_vco_client(_Vco([]).handler)
+    monkeypatch.setattr("pyvelo.frames.reader.SERIES_IN_FLIGHT", 2)
     second = asyncio.Event()
 
     async def summary(
@@ -583,7 +585,7 @@ async def test_cancel_series_joins_active_buckets_and_skips_queued_reads(
                 GetLinkDegradationSummaryResult.model_validate({"data": data}), None
             )
         started += 1
-        if started == 2:
+        if started == SERIES_IN_FLIGHT:
             busy.set()
         try:
             await anyio.sleep_forever()
@@ -595,7 +597,7 @@ async def test_cancel_series_joins_active_buckets_and_skips_queued_reads(
 
     async def read() -> None:
         _ = await FrameReader(client).get_link_degradation_series(
-            _days(6), DegradationViewBy.ISP, bucket=DAY
+            _days(SERIES_IN_FLIGHT + 1), DegradationViewBy.ISP, bucket=DAY
         )
         pytest.fail("cancelled series returned a partial frame")
 
@@ -611,4 +613,4 @@ async def test_cancel_series_joins_active_buckets_and_skips_queued_reads(
                 group.start_soon(read)
                 await busy.wait()
                 group.cancel_scope.cancel()
-    assert started == closed == 2
+    assert started == closed == SERIES_IN_FLIGHT
