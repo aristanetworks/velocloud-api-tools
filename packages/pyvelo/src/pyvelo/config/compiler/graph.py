@@ -87,6 +87,7 @@ class Graph:
     evidence: Mapping[EvidenceId, Evidence]
     sources: tuple[Need, ...]
     witnesses: tuple[Witness, ...]
+    _coverage: Mapping[Membership, tuple[Coverage, ...]] = field(init=False, repr=False)
     _incoming: _Index = field(init=False, repr=False)
     _outgoing: _Index = field(init=False, repr=False)
     unresolved: tuple[Relation, ...] = field(init=False)
@@ -102,6 +103,14 @@ class Graph:
             self, "derivations", MappingProxyType(dict(self.derivations))
         )
         object.__setattr__(self, "evidence", MappingProxyType(dict(self.evidence)))
+        populations: dict[Membership, list[Coverage]] = defaultdict(list)
+        for read in self.coverage:
+            populations[read.need.membership].append(read)
+        object.__setattr__(
+            self,
+            "_coverage",
+            MappingProxyType({key: tuple(value) for key, value in populations.items()}),
+        )
         incoming: dict[Subject, list[Relation]] = defaultdict(list)
         outgoing: dict[Subject, list[Relation]] = defaultdict(list)
         unresolved: list[Relation] = []
@@ -144,7 +153,9 @@ class Graph:
 
     def covers(self, need: Need) -> bool:
         """Whether a population was exhaustively read."""
-        return any(covers(item, need) for item in self.coverage)
+        return any(
+            covers(item, need) for item in self._coverage.get(need.membership, ())
+        )
 
 
 @dataclass(frozen=True, slots=True)

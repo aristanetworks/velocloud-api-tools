@@ -19,6 +19,7 @@ class Capabilities:
     visible: frozenset[Population] = frozenset()
     omitted_refs_empty: bool = False
     optional_edge_qos: bool = False
+    null_firewall_refs_empty: bool = False
 
 
 @dataclass(frozen=True, slots=True)

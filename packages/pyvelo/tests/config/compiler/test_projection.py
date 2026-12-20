@@ -2,6 +2,7 @@ from dataclasses import replace
 from ipaddress import IPv4Interface
 from uuid import UUID
 
+import pytest
 from compiler_readings import TENANT, consistent_reader
 from pyvelo.config.bindings.helpers import as_object, rows_at
 from pyvelo.config.compiler.decode import decode
@@ -237,3 +238,51 @@ async def test_individual_settings_select_local_false_and_inherit_missing_values
     assert {result.evidence[e].path for e in explain(result, logging)} >= {
         ("data", "firewall_logging_enabled")
     }
+
+
+@pytest.mark.parametrize("outbound", [{}, {"outbound": None}, {"outbound": []}])
+async def test_no_local_rules_leave_the_profile_order_intact(
+    outbound: dict[str, Json],
+) -> None:
+    reader = consistent_reader()
+    store = reader.fake.store
+    eid, stack = next((eid, s) for eid, s in store.stacks.items() if eid is not None)
+    row = store.module_row(stack.edge, "firewall")
+    parent = store.module_row(stack.profile, "firewall")
+    segment = rows_at(parent, "data", "segments")[0]["segment"]
+    row["data"] = {"segments": [{"segment": segment, **outbound}]}
+    reading = await observe(reader, inventory_needs(TENANT))
+    view = resolver_view(TENANT, reading.inventory, reader.client)
+    edge = External(TENANT, view.edges.lookup_key(EdgeId(eid)))
+    profile = External(TENANT, view.profiles.lookup_key(ProfileId(stack.profile)))
+    graph = decode(reading, view)
+    projected = project(graph, frozenset({edge}))
+    base = next(
+        slot
+        for slot in graph.collections
+        if slot.owner == profile and slot.path[-1] == Field("outbound")
+    )
+    assert (
+        projected.collections[replace(base, owner=edge, layer=Layer.EFFECTIVE)]
+        == graph.collections[base]
+    )
+
+
+async def test_unreadable_local_sections_do_not_appear_inherited() -> None:
+    reader = consistent_reader()
+    store = reader.fake.store
+    eid, stack = next((eid, s) for eid, s in store.stacks.items() if eid is not None)
+    store.module_row(stack.edge, "firewall")["data"] = {"segments": {}}
+    reading = await observe(reader, inventory_needs(TENANT))
+    view = resolver_view(TENANT, reading.inventory, reader.client)
+    edge = External(TENANT, view.edges.lookup_key(EdgeId(eid)))
+    result = project(decode(reading, view), frozenset({edge}))
+    slot = next(
+        s
+        for s in result.facts
+        if s.owner == edge
+        and s.layer == Layer.EFFECTIVE
+        and s.path[-1:] == (Field("outbound"),)
+    )
+    assert isinstance(result.facts[slot], Unknown)
+    assert slot not in result.collections

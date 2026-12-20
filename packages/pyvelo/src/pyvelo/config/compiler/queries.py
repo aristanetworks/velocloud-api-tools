@@ -75,3 +75,16 @@ def module_need(tenant: Tenant, owner: ProfileId | EdgeId) -> Need:
         families=frozenset({"firewall", "qos", "lan"}),
         purpose="uses",
     )
+
+
+def operation_need(request: Need) -> Need:
+    """Return the coverage offered by the corresponding unfiltered operation."""
+    if isinstance(request.parent, (ProfileId, EdgeId)):
+        actual = module_need(request.tenant, request.parent)
+        if actual.population == request.population:
+            return actual
+    else:
+        for actual in inventory_needs(request.tenant):
+            if actual.membership == request.membership:
+                return actual
+    raise ValueError("Unsupported population or parent")

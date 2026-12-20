@@ -1,7 +1,7 @@
 """Identity fields shared by raw enterprise listings."""
 
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from uuid import UUID
 
 from pyvelo.core.json import Json, is_dict, whole
@@ -11,10 +11,9 @@ from pyvelo.core.json import Json, is_dict, whole
 class Entry:
     """A named native record before kind-specific registration."""
 
-    name: str
+    name: str = field(repr=False)
     number: int
-    row: dict[str, Json]
-
+    row: dict[str, Json] = field(repr=False)
     logical: UUID | None
 
     def logical_id(self) -> UUID:

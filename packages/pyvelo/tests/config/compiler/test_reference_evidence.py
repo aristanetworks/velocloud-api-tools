@@ -5,6 +5,7 @@ import pytest
 from compiler_readings import TENANT, RecordedReader, consistent_reader
 from pyvelo.config.bindings.helpers import as_object, rows_at
 from pyvelo.config.bindings.rules_get import ADDRESS_GROUP_REF
+from pyvelo.config.compiler.coverage import invalidate
 from pyvelo.config.compiler.decode import decode
 from pyvelo.config.compiler.graph import Blockers, Graph, Proof, prove_unused
 from pyvelo.config.compiler.keys import External
@@ -174,6 +175,30 @@ async def test_unmodeled_inbound_token_is_evidence_even_without_a_ref() -> None:
     as_object(module["data"])["inbound"] = [
         {"name": "old", "match": {"dAddressGroup": token}}
     ]
+    graph, group = await _graph(reader)
+    assert graph.incoming(group)
+    assert isinstance(prove_unused(graph, group, ()), Blockers)
+
+
+async def test_a_module_write_invalidates_an_unused_group_proof() -> None:
+    reader = consistent_reader()
+    module = _policy(reader)
+    _remove_uses(reader)
+    graph, group = await _graph(reader)
+    proof = prove_unused(graph, group, ())
+    assert isinstance(proof, Proof)
+    affected = next(w.unit for w in proof.witnesses if w.unit.module_id == module["id"])
+    after = replace(graph, coverage=invalidate(proof.coverage, frozenset({affected})))
+    assert isinstance(prove_unused(after, group, ()), Blockers)
+
+
+@pytest.mark.parametrize("key", ["null", "deviceSettings:segment"])
+async def test_a_misfiled_association_still_blocks_absence(key: str) -> None:
+    reader = consistent_reader()
+    module = _policy(reader)
+    ref = as_object(module["refs"])[ADDRESS_GROUP_REF]
+    _remove_uses(reader)
+    module["refs"] = {key: ref}
     graph, group = await _graph(reader)
     assert graph.incoming(group)
     assert isinstance(prove_unused(graph, group, ()), Blockers)

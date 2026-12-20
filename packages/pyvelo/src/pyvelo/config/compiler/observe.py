@@ -1,7 +1,8 @@
 """Read the full owner population, hydrate stored layers and recheck membership."""
 
+from collections import defaultdict
 from contextlib import aclosing
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Final
 from uuid import uuid4
@@ -39,15 +40,21 @@ from pyvelo.config.compiler.envelopes import (
 )
 from pyvelo.config.compiler.issues import Issue
 from pyvelo.config.compiler.keys import Tenant
-from pyvelo.config.compiler.queries import Reader, inventory_needs, module_need
+from pyvelo.config.compiler.queries import (
+    Reader,
+    inventory_needs,
+    module_need,
+    operation_need,
+)
 from pyvelo.config.compiler.resolver_view import (
     Inventory,
     Listing,
+    ResolverView,
     check_tenant,
     resolver_view,
 )
 from pyvelo.config.snapshot import EDGE_MODULES, OBJECT_GROUP_TYPES, PROFILE_MODULES
-from pyvelo.core.identity import EdgeId, ProfileId
+from pyvelo.core.identity import EdgeId, ProfileId, ResolutionError, SegmentObjectId
 from pyvelo.core.json import Json, dig, is_dict, is_list, whole
 from pyvelo.resolvers._listing import entries
 
@@ -152,6 +159,7 @@ class ClientReader:
         """Exhaust edge pages and retain limitations even on a later page failure."""
         if not self._verified or need.tenant != self.tenant:
             raise ValueError("Unverified tenant")
+        need = operation_need(need)
         start = datetime.now(UTC)
         rows: list[_Row] = []
         sizes: list[int] = []
@@ -206,6 +214,16 @@ def _id(row: _Row, key: str = "id") -> int:
     return number
 
 
+def _refs_known(row: _Row, capabilities: Capabilities) -> bool:
+    if "refs" not in row:
+        return capabilities.omitted_refs_empty
+    return is_dict(row["refs"]) or (
+        row["refs"] is None
+        and row.get("name") == "firewall"
+        and capabilities.null_firewall_refs_empty
+    )
+
+
 def _modules(
     rows: tuple[_Row, ...],
     owner: ProfileId | EdgeId,
@@ -227,11 +245,7 @@ def _modules(
             raise ValueError("Invalid module owner")
         names.add(name)
         if name in PROFILE_MODULES and (
-            not is_dict(row.get("data"))
-            or (
-                not is_dict(row.get("refs"))
-                and ("refs" in row or not capabilities.omitted_refs_empty)
-            )
+            not is_dict(row.get("data")) or not _refs_known(row, capabilities)
         ):
             raise ValueError("Incomplete module")
         result.append(
@@ -263,6 +277,12 @@ def _membership(batch: PageBatch) -> str:
     return fingerprint(*({k: row[k] for k in keys if k in row} for row in batch.rows))
 
 
+@dataclass(frozen=True, slots=True)
+class _ProfileWitness:
+    logical_id: str | None
+    content: str
+
+
 class _MovedError(ValueError):
     pass
 
@@ -271,7 +291,7 @@ def _stack(
     batch: PageBatch,
     edge: EdgeId,
     record: _Row,
-    profiles: dict[ProfileId, str],
+    profiles: dict[ProfileId, _ProfileWitness],
     capabilities: Capabilities,
 ) -> list[Module]:
     own, parent = batch.rows
@@ -281,14 +301,19 @@ def _stack(
     profile = ProfileId(_id(parent))
     if not expected or expected != profile.value or profile not in profiles:
         raise _MovedError
-    if fingerprint(*_objects(parent.get("modules"))) != profiles[profile]:
+    witness = profiles[profile]
+    if witness.logical_id is not None and parent.get("logicalId") != witness.logical_id:
+        raise _MovedError
+    if fingerprint(*_objects(parent.get("modules"))) != witness.content:
         raise _MovedError
     return _modules(_objects(own.get("modules")), edge, _id(own), batch, capabilities)
 
 
-def _validate_services(batch: PageBatch, modules: list[Module]) -> None:
+def _validate_services(
+    batch: PageBatch, modules: list[Module], view: ResolverView
+) -> None:
     need = batch.coverage.need
-    units = {m.unit for m in modules if m.row.get("name") in PROFILE_MODULES}
+    units = {m.unit for m in modules if m.row.get("name") in ("deviceSettings", "QOS")}
     qos = {
         (m.unit.configuration_id, m.owner)
         for m in modules
@@ -301,12 +326,16 @@ def _validate_services(batch: PageBatch, modules: list[Module]) -> None:
             raise ValueError("Invalid service")
         if need.parent == EnterpriseServiceType.EDGE_HUB:
             for usage in _objects(row.get("edgeQOSUsage")):
+                _ = view.segments.lookup_key(
+                    SegmentObjectId(_id(usage, "segmentObjectId"))
+                )
                 if (
                     _id(usage, "profileId"),
                     EdgeId(_id(usage, "edgeId")),
                 ) not in qos or _id(usage, "enterpriseObjectId") != number:
                     raise ValueError("Invalid edge usage")
         for usage in _objects(row.get("configuration")):
+            _ = view.segments.lookup_key(SegmentObjectId(_id(usage, "segmentObjectId")))
             unit = Unit(need.tenant, _id(usage), _id(usage, "moduleId"))
             if unit not in units or _id(usage, "enterpriseObjectId") != number:
                 raise ValueError("Unidentified service user")
@@ -328,6 +357,18 @@ class _Round:
             self.issues.append(limitation("incomplete_coverage"))
         return batch
 
+    def certificates(self) -> tuple[Coverage, ...]:
+        units: dict[Need, set[Unit]] = defaultdict(set)
+        for module in self.modules:
+            units[module.coverage.need].add(module.unit)
+        return tuple(
+            replace(
+                b.coverage,
+                invalidators=b.coverage.invalidators | units[b.coverage.need],
+            )
+            for b in self.batches
+        )
+
     async def recheck(
         self, needs: tuple[Need, ...], listings: tuple[PageBatch, ...]
     ) -> None:
@@ -337,7 +378,7 @@ class _Round:
                 raise _MovedError
 
     async def hydrate(self, inventory: Inventory) -> None:
-        profiles: dict[ProfileId, str] = {}
+        profiles: dict[ProfileId, _ProfileWitness] = {}
         tenant = inventory.tenant
         for row in inventory.rows("profiles"):
             profile = ProfileId(_id(row))
@@ -348,7 +389,11 @@ class _Round:
                         batch.rows, profile, profile.value, batch, self.capabilities
                     )
                 )
-                profiles[profile] = fingerprint(*batch.rows)
+                logical = row.get("logicalId")
+                profiles[profile] = _ProfileWitness(
+                    logical if isinstance(logical, str) else None,
+                    fingerprint(*batch.rows),
+                )
         configs = {p.value for p in profiles}
         for row in inventory.rows("edges"):
             edge = EdgeId(_id(row))
@@ -388,14 +433,14 @@ async def _read(reader: Reader, needs: tuple[Need, ...], attempt: int) -> Readin
         await current.hydrate(inventory)
         for batch in listings:
             if batch.coverage.need.population == "services":
-                _validate_services(batch, current.modules)
+                _validate_services(batch, current.modules, view)
         await current.recheck(queue, listings)
     except _MovedError:
         current.issues.insert(0, limitation("unstable_population"))
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, ResolutionError):
         current.issues.append(limitation("invalid_observation"))
     witnesses = tuple(Witness(m.unit, fingerprint(m.row)) for m in current.modules)
-    coverage = tuple(b.coverage for b in current.batches)
+    coverage = current.certificates()
     if not current.issues and not all(
         any(covers(c, need) for c in coverage) for need in needs
     ):

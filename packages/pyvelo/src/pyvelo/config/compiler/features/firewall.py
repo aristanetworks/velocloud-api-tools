@@ -8,6 +8,7 @@ from pyvelo.config.bindings.rules_get import (
     ADDRESS_GROUP_REF,
     GROUP_KINDS,
     GROUP_REFS,
+    SERVICE_GROUP_REF,
     SIDE_KEYS,
 )
 from pyvelo.config.compiler.envelopes import Module
@@ -139,6 +140,8 @@ class PolicyReader:
         items = segment.get(section)
         slot = self._slot(path, Facet.ORDER)
         location = self._witness(at)
+        if self.layer == Layer.LOCAL and items is None:
+            items = []
         if not is_list(items):
             obs.hold("unsupported_relation", location)
             obs.record(slot, Unknown("missing rule list"), location)
@@ -195,59 +198,86 @@ class PolicyReader:
             ("outbound",) if self.policy == "firewall" else ("rules", "defaults")
         )
         for section in sections:
-            self._rules(segment, section, (*path, Field(section)), (*at, section))
+            order = (*path, Field(section))
+            if self._slot(order, Facet.ORDER) in self.observations.facts:
+                self.observations.hold("unsupported_relation", self._witness(at))
+            self._rules(segment, section, order, (*at, section))
 
     def _associations(self, ref: str, value: Json) -> None:
-        obs = self.observations
         rows = value if is_list(value) else [value]
+        for index, row in enumerate(rows):
+            at: Locator = ("refs", ref, index) if is_list(value) else ("refs", ref)
+            typed = dig(row, "type")
+            declared = dig(row, "ref")
+            if typed == OBJECT_GROUP_TYPES["AddressGroup"]:
+                family = ADDRESS_GROUP_REF
+            elif typed == OBJECT_GROUP_TYPES["ServiceGroup"]:
+                family = SERVICE_GROUP_REF
+            elif ref in GROUP_REFS:
+                family = ref
+            elif isinstance(declared, str) and declared in GROUP_REFS:
+                family = declared
+            else:
+                if (
+                    ref.startswith("objectGroup:")
+                    or not is_dict(row)
+                    or declared != ref
+                    or not typed
+                ):
+                    self.observations.hold("unsupported_relation", self._witness(at))
+                continue
+            if family != ref or self.policy is None:
+                self.observations.hold("unsupported_relation", self._witness(at))
+            self._association(family, row, at)
+
+    def _association(self, ref: str, row: Json, at: Locator) -> None:
+        obs = self.observations
         domain = _domain(ref)
         expected = OBJECT_GROUP_TYPES[
             "AddressGroup" if domain == "address_groups" else "ServiceGroup"
         ]
         unit = self.module.unit
-        for index, row in enumerate(rows):
-            at: Locator = ("refs", ref, index) if is_list(value) else ("refs", ref)
-            evidence = self._witness(at)
-            target = group(
-                self.view, domain, dig(row, "enterpriseObjectId"), association=True
-            )
-            if (
-                dig(row, "ref") != ref
-                or whole(dig(row, "configurationId")) != unit.configuration_id
-                or whole(dig(row, "moduleId")) != unit.module_id
-                or dig(row, "type") != expected
-                or dig(row, "segmentObjectId") is not None
-            ):
-                obs.hold("association_mismatch", evidence)
-            if (
-                isinstance(target, External)
-                and dig(row, "logicalId") is not None
-                and group(self.view, domain, dig(row, "logicalId"), association=False)
-                != target
-            ):
-                obs.hold("association_mismatch", evidence)
-            token = whole(dig(row, "enterpriseObjectId"))
-            source = self._slot(
-                (
-                    Field(self.policy)
-                    if self.policy is not None
-                    else Variant(str(self.module.unit.module_id)),
-                    Field("associations"),
-                    Variant(domain),
-                    Member(str(token)),
-                ),
-                Facet.REFERENCE,
-            )
-            if source in obs.facts:
-                obs.hold("association_mismatch", evidence)
-            obs.record(
-                source,
-                Known(target)
-                if isinstance(target, External)
-                else Unknown("unresolved association"),
-                evidence,
-            )
-            obs.relations.append(Relation(source, "association", target, (evidence,)))
+        evidence = self._witness(at)
+        target = group(
+            self.view, domain, dig(row, "enterpriseObjectId"), association=True
+        )
+        if (
+            dig(row, "ref") != ref
+            or whole(dig(row, "configurationId")) != unit.configuration_id
+            or whole(dig(row, "moduleId")) != unit.module_id
+            or dig(row, "type") != expected
+            or dig(row, "segmentObjectId") is not None
+        ):
+            obs.hold("association_mismatch", evidence)
+        if (
+            isinstance(target, External)
+            and dig(row, "logicalId") is not None
+            and group(self.view, domain, dig(row, "logicalId"), association=False)
+            != target
+        ):
+            obs.hold("association_mismatch", evidence)
+        token = whole(dig(row, "enterpriseObjectId"))
+        source = self._slot(
+            (
+                Field(self.policy)
+                if self.policy is not None
+                else Variant(str(self.module.unit.module_id)),
+                Field("associations"),
+                Variant(domain),
+                Member(str(token)),
+            ),
+            Facet.REFERENCE,
+        )
+        if source in obs.facts:
+            obs.hold("association_mismatch", evidence)
+        obs.record(
+            source,
+            Known(target)
+            if isinstance(target, External)
+            else Unknown("unresolved association"),
+            evidence,
+        )
+        obs.relations.append(Relation(source, "association", target, (evidence,)))
 
     def _unmodeled(self, value: Json, at: Locator) -> None:
         if is_list(value):
@@ -288,12 +318,23 @@ class PolicyReader:
                         else Unknown("invalid flag"),
                         self._witness(("data", key)),
                     )
+        if self.policy is None:
+            return
         segments = data.get("segments", [] if self.layer == Layer.LOCAL else None)
+        location = self._witness(("data", "segments"))
+        before = len(obs.issues)
         if not is_list(segments):
-            obs.hold("unsupported_relation", self._witness(("data", "segments")))
+            obs.hold("unsupported_relation", location)
         else:
             for index, segment in enumerate(segments):
                 self._segment(segment, index)
+        obs.record(
+            self._slot((Field(self.policy), Field("segments")), Facet.MEMBER),
+            Known(value=True)
+            if len(obs.issues) == before
+            else Unknown("invalid policy section"),
+            location,
+        )
 
     def read(self) -> None:
         """Compare the sets per module, preserving every individual occurrence."""
@@ -303,12 +344,7 @@ class PolicyReader:
             self._lists()
         self._unmodeled(self.module.row.get("data"), ("data",))
         for ref, value in as_object(self.module.row.get("refs")).items():
-            if ref in GROUP_REFS:
-                self._associations(ref, value)
-                if self.policy is None:
-                    obs.hold("unsupported_relation", self._witness(("refs", ref)))
-            elif ref.startswith("objectGroup:"):
-                obs.hold("unsupported_relation", self._witness(("refs", ref)))
+            self._associations(ref, value)
         uses = obs.relations[first:]
         if {r.target for r in uses if r.role == "rule"} != {
             r.target for r in uses if r.role == "association"
@@ -325,14 +361,20 @@ def _orders(ctx: Composition) -> None:
         effective = Slot(ctx.edge, Layer.EFFECTIVE, path, Facet.ORDER)
         local = replace(effective, layer=Layer.LOCAL)
         parent = replace(effective, layer=Layer.PROFILE, owner=ctx.profile)
-        inputs = tuple(s for s in (local, parent) if s in ctx.graph.facts)
-        if parent not in inputs or any(
-            s not in ctx.graph.collections or not isinstance(ctx.graph.facts[s], Known)
-            for s in inputs
+        orders = tuple(s for s in (local, parent) if s in ctx.graph.facts)
+        sections = tuple(
+            replace(s, path=(path[2], Field("segments")), facet=Facet.MEMBER)
+            for s in (local, parent)
+        )
+        inputs = (*orders, *(s for s in sections if s in ctx.graph.facts))
+        if (
+            parent not in orders
+            or any(s not in ctx.graph.collections for s in orders)
+            or any(not isinstance(ctx.graph.facts[s], Known) for s in inputs)
         ):
             ctx.derive(effective, Unknown("incomplete rule lists"), "unknown", inputs)
             continue
-        rows = tuple(row for s in inputs for row in ctx.graph.collections[s])
+        rows = tuple(row for s in orders for row in ctx.graph.collections[s])
         ctx.outputs.collections[effective] = rows
         ctx.derive(
             effective,

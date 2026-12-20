@@ -4,11 +4,12 @@ from uuid import UUID
 
 import pytest
 from compiler_readings import CONTRACT, TENANT, RecordedReader
-from pyvelo.config.compiler.coverage import Need
+from pyvelo.config.compiler.coverage import Need, covers
 from pyvelo.config.compiler.envelopes import PageBatch
 from pyvelo.config.compiler.observe import observe
 from pyvelo.config.compiler.queries import inventory_needs
-from pyvelo.core.json import is_dict
+from pyvelo.core.identity import EdgeId
+from pyvelo.core.json import is_dict, is_list
 
 _STACK = "edge/getEdgeConfigurationStack"
 
@@ -90,6 +91,17 @@ async def test_unsupported_fields_do_not_certify() -> None:
     assert not reading.coverage_complete
 
 
+async def test_fetch_certifies_only_the_fields_of_the_actual_operation() -> None:
+    reader = RecordedReader()
+    await reader.establish(TENANT)
+    unsupported = Need(TENANT, "edges", fields=frozenset({"entries"}))
+    batch = await reader.fetch(unsupported)
+    assert not covers(batch.coverage, unsupported)
+    assert covers(batch.coverage, Need(TENANT, "edges"))
+    with pytest.raises(ValueError, match="population"):
+        await reader.fetch(replace(unsupported, parent=EdgeId(1)))
+
+
 async def test_read_budget_is_shared_by_page_and_module_requests() -> None:
     reader = RecordedReader()
     reader.budget.remaining = 5
@@ -146,3 +158,61 @@ async def test_only_assignment_and_identity_changes_invalidate_edge_membership()
     unknown = await observe(reader, inventory_needs(TENANT))
     assert not unknown.coverage_complete
     assert unknown.inventory.rows("edges")
+
+
+class _ReplacedParent(RecordedReader):
+    @override
+    async def fetch(self, need: Need) -> PageBatch:
+        batch = await super().fetch(need)
+        if need.population == "stacks":
+            batch.rows[1]["logicalId"] = str(UUID(int=123))
+        return batch
+
+
+async def test_reusing_a_parent_id_does_not_certify_the_old_assignment() -> None:
+    reading = await observe(_ReplacedParent(), inventory_needs(TENANT))
+    assert not reading.coverage_complete
+    assert reading.issues[0].code == "unstable_population"
+
+
+class _WrongUsage(RecordedReader):
+    wrong_segment: bool = False
+
+    @override
+    async def fetch(self, need: Need) -> PageBatch:
+        batch = await super().fetch(need)
+        if need.population == "services" and batch.rows:
+            usages = batch.rows[0]["configuration"]
+            assert is_list(usages)
+            usage = usages[0]
+            assert is_dict(usage)
+            if self.wrong_segment:
+                usage["segmentObjectId"] = 999999
+            else:
+                config = usage["id"]
+                assert isinstance(config, int)
+                usage["moduleId"] = self.fake.store.module_row(config, "firewall")["id"]
+        return batch
+
+
+@pytest.mark.parametrize("wrong_segment", [True, False])
+async def test_service_usage_needs_a_known_segment_and_a_compatible_module(
+    *, wrong_segment: bool
+) -> None:
+    reader = _WrongUsage()
+    reader.wrong_segment = wrong_segment
+    reading = await observe(reader, inventory_needs(TENANT))
+    assert not reading.coverage_complete
+
+
+async def test_null_firewall_associations_require_an_explicit_response_contract() -> (
+    None
+):
+    reader = RecordedReader()
+    own = next(iter(reader.fake.store.stacks.values())).edge
+    reader.fake.store.module_row(own, "firewall")["refs"] = None
+    held = await observe(reader, inventory_needs(TENANT))
+    assert not held.coverage_complete
+    reader.capabilities = replace(CONTRACT, null_firewall_refs_empty=True)
+    complete = await observe(reader, inventory_needs(TENANT))
+    assert complete.coverage_complete
