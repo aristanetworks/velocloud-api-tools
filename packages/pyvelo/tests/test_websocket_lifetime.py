@@ -18,6 +18,7 @@ from pyvelo.client import (
     VcoWebSocket,
     VcoWebSocketConnectionError,
     VcoWebSocketError,
+    VcoWebSocketTimeoutError,
 )
 
 
@@ -432,3 +433,127 @@ async def test_client_exit_refuses_a_new_socket_while_the_reader_drains() -> Non
             finally:
                 release.set()
                 await task
+
+
+async def test_cancelled_scope_skips_handshake_and_send() -> None:
+    transport = AsyncMock()
+    transport.receive_text.side_effect = _messages()
+
+    @asynccontextmanager
+    async def session(_url: str) -> AsyncGenerator[AsyncMock]:
+        yield transport
+
+    with patch.object(httpx2.AsyncClient, "websocket", staticmethod(session)):
+        async with (
+            asyncio.timeout(2),
+            VcoClient("vco.example.net", "test-token") as client,
+        ):
+            with anyio.CancelScope() as scope:
+                scope.cancel()
+                async with client.websocket():
+                    pytest.fail("entered a cancelled handshake")
+            assert scope.cancelled_caught
+            transport.receive_text.assert_not_awaited()
+
+            async with client.websocket() as ws:
+                edge = uuid.uuid4()
+                with anyio.CancelScope() as scope:
+                    scope.cancel()
+                    _ = await ws.submit_diagnostic(edge, "ARP_DUMP")
+                assert scope.cancelled_caught
+                transport.send_text.assert_not_awaited()
+                with pytest.raises(VcoWebSocketTimeoutError):
+                    _ = await ws.run_diagnostic(edge, "ARP_DUMP", timeout=0)
+                transport.send_text.assert_awaited_once()
+
+
+async def test_cancelled_borrower_leaves_shared_handshake_running() -> None:
+    opening = asyncio.Event()
+    joined = asyncio.Event()
+    release = asyncio.Event()
+    closed = asyncio.Event()
+
+    @asynccontextmanager
+    async def session(_url: str) -> AsyncGenerator[AsyncMock]:
+        opening.set()
+        try:
+            await release.wait()
+            transport = AsyncMock()
+            transport.receive_text.side_effect = _messages()
+            yield transport
+        finally:
+            closed.set()
+
+    with patch.object(httpx2.AsyncClient, "websocket", staticmethod(session)):
+        async with (
+            asyncio.timeout(2),
+            VcoClient("vco.example.net", "test-token") as client,
+        ):
+            ws = client.websocket()
+
+            async def borrow() -> None:
+                async with ws:
+                    assert ws.connected
+
+            async def join() -> None:
+                await opening.wait()
+                joined.set()
+                await borrow()
+
+            survivor = asyncio.create_task(join())
+            async with anyio.create_task_group() as workers:
+                workers.start_soon(borrow)
+                await joined.wait()
+                workers.cancel_scope.cancel()
+            assert not closed.is_set()
+            release.set()
+            await survivor
+            assert ws.connected
+        assert closed.is_set()
+
+
+async def test_last_borrower_cancellation_stops_reconnect_backoff() -> None:
+    sleeping = asyncio.Event()
+    stopped = asyncio.Event()
+    opens = 0
+
+    @asynccontextmanager
+    async def session(_url: str) -> AsyncGenerator[AsyncMock]:
+        nonlocal opens
+        opens += 1
+        if opens > 1:
+            raise OSError("reconnect failed")
+        transport = AsyncMock()
+        transport.receive_text.side_effect = [
+            '{"token":"first"}',
+            WebSocketDisconnect(),
+        ]
+        yield transport
+
+    async def backoff(delay: float) -> None:
+        assert delay > 0
+        sleeping.set()
+        try:
+            await anyio.sleep_forever()
+        finally:
+            stopped.set()
+
+    with (
+        patch.object(httpx2.AsyncClient, "websocket", staticmethod(session)),
+        patch("pyvelo.client.websocket.sleep", backoff),
+    ):
+        async with (
+            asyncio.timeout(2),
+            VcoClient("vco.example.net", "test-token") as client,
+        ):
+
+            async def borrow() -> None:
+                async with client.websocket():
+                    pytest.fail("disconnected session was handed to a borrower")
+
+            async with anyio.create_task_group() as workers:
+                workers.start_soon(borrow)
+                await sleeping.wait()
+                workers.cancel_scope.cancel()
+            assert stopped.is_set()
+            assert opens == 2

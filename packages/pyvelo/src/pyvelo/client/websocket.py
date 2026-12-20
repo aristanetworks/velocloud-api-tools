@@ -16,7 +16,8 @@ import logging
 import uuid
 from typing import TYPE_CHECKING, Any, Self, overload
 
-from anyio import CancelScope, Event
+from anyio import CancelScope, Event, current_time, sleep
+from anyio.lowlevel import checkpoint_if_cancelled
 from httpx2.websockets import (
     AsyncWebSocketSession,
     WebSocketDisconnect,
@@ -202,6 +203,8 @@ class VcoWebSocket:
 
     async def __aenter__(self) -> Self:
         """Wait for a live session, sharing any handshake already in progress."""
+        # The native reader does not inherit the borrower's cancel scope.
+        await checkpoint_if_cancelled()
         reader = self._reader_task
         if self._closing and (self._client_owned or (reader and not reader.done())):
             raise VcoWebSocketError("WebSocket connection closed")
@@ -281,11 +284,10 @@ class VcoWebSocket:
         if ws is None or self._token is None:
             raise VcoWebSocketError("WebSocket is not connected")
 
-        loop = asyncio.get_running_loop()
         last = self._send_times.get(dest, 0.0)
-        elapsed = loop.time() - last
+        elapsed = current_time() - last
         if elapsed < _SEND_INTERVAL:
-            await asyncio.sleep(_SEND_INTERVAL - elapsed)
+            await sleep(_SEND_INTERVAL - elapsed)
 
         if ws is not self._ws:
             raise VcoWebSocketDisconnectedError("WebSocket changed before send")
@@ -293,7 +295,7 @@ class VcoWebSocket:
         logger.info("Sending action=%s", action)
         logger.debug("Sending payload: %s", data)
         await ws.send_text(json.dumps(payload, default=str))
-        self._send_times[dest] = loop.time()
+        self._send_times[dest] = current_time()
 
     async def _reader_loop(self) -> VcoWebSocketError | None:
         # The HTTPX session's AnyIO task group must enter and exit in this task.
@@ -325,7 +327,7 @@ class VcoWebSocket:
                 failures += 1
                 if failures >= _RECONNECT_MAX_ATTEMPTS:
                     raise VcoWebSocketDisconnectedError("Reconnect failed") from None
-                await asyncio.sleep(
+                await sleep(
                     min(
                         _RECONNECT_BACKOFF_BASE * 2 ** (failures - 1),
                         _RECONNECT_MAX_BACKOFF,
@@ -702,6 +704,7 @@ class VcoWebSocket:
         dest: str,
     ) -> asyncio.Future[dict[str, Any]]:
         """Register a future for *key*, send the message, and return the future."""
+        await checkpoint_if_cancelled()
         if key in self._pending:
             raise VcoWebSocketError(f"Diagnostic already pending for key {key}")
         loop = asyncio.get_running_loop()
