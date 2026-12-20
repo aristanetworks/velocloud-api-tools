@@ -16,9 +16,9 @@ import logging
 import uuid
 from typing import TYPE_CHECKING, Any, Self, overload
 
+from anyio import CancelScope
 from httpx2.websockets import (
     AsyncWebSocketSession,
-    HTTPXWSException,
     WebSocketDisconnect,
 )
 
@@ -104,6 +104,9 @@ class PendingDiagnostic[T]:
         for attempt in range(1 + self._max_retries):
             try:
                 return await asyncio.wait_for(future, timeout=self._timeout)
+            except asyncio.CancelledError:
+                self._on_timeout()
+                raise
             except TimeoutError:
                 self._on_timeout()
                 if attempt < self._max_retries and self._resubmit is not None:
@@ -166,9 +169,11 @@ class VcoWebSocket:
         self._http: httpx2.AsyncClient = http_client
 
         self._ws: AsyncWebSocketSession | None = None
-        self._ws_cm: Any = None  # contextmanager handle for the client's websocket()
         self._token: str | None = None
-        self._reader_task: asyncio.Task[None] | None = None
+        self._reader_task: asyncio.Task[VcoWebSocketError | None] | None = None
+        self._ready: asyncio.Event = asyncio.Event()
+        self._client_owned: bool = False
+        self._users: int = 0
         self._pending: dict[_Key, asyncio.Future[dict[str, Any]]] = {}
         self._closing: bool = False
         self._recent_sends: collections.deque[_Key] = collections.deque(maxlen=64)
@@ -188,9 +193,38 @@ class VcoWebSocket:
     # -- Context manager -----------------------------------------------------
 
     async def __aenter__(self) -> Self:
-        """The WebSocket, connected, with its session token and its reader running."""
-        await self._open()
+        """Wait for a live session, sharing any handshake already in progress."""
+        reader = self._reader_task
+        if self._closing and (self._client_owned or (reader and not reader.done())):
+            raise VcoWebSocketError("WebSocket connection closed")
+        if reader is None or reader.done():
+            self._closing = False
+            self._ready = asyncio.Event()
+            reader = asyncio.create_task(self._reader_loop())
+            self._reader_task = reader
+
+        self._users += 1
+        try:
+            await self._wait_until_connected(reader)
+        except BaseException:
+            self._users -= 1
+            if not self._users:
+                await self._close()
+            raise
         return self
+
+    async def _wait_until_connected(
+        self, reader: asyncio.Task[VcoWebSocketError | None]
+    ) -> None:
+        # A buffered disconnect can clear readiness before we resume.
+        while not self.connected:
+            if self._closing:
+                raise VcoWebSocketError("WebSocket connection closed")
+            if reader.done():
+                if not reader.cancelled() and (error := reader.result()):
+                    raise error
+                raise VcoWebSocketDisconnectedError("WebSocket reader stopped")
+            await self._ready.wait()
 
     async def __aexit__(
         self,
@@ -198,85 +232,29 @@ class VcoWebSocket:
         _exc_val: BaseException | None,
         _exc_tb: TracebackType | None,
     ) -> None:
-        """Stop the reader loop, fail every pending request and close the connection."""
-        await self._close()
+        """Only standalone sockets close when their last context exits."""
+        self._users -= 1
+        if not self._client_owned and not self._users:
+            await self._close()
 
     # -- Connection lifecycle ------------------------------------------------
 
-    async def _establish_connection(self) -> None:
-        """Open WebSocket, receive noop, and extract session token.
-
-        Shared by _open (initial connection) and _reconnect (retry loop).
-        """
-        ws_url = f"wss://{self._vco_fqdn}/ws/"
-        logger.info("Connecting WebSocket to %s", ws_url)
-        self._ws_cm = self._http.websocket(ws_url)
-        ws = await self._ws_cm.__aenter__()
-        self._ws = ws
-        logger.debug("WebSocket transport established, awaiting noop token")
-
-        try:
-            # First message is always a noop carrying the session token.
-            noop_raw = await ws.receive_text()
-            noop = json.loads(noop_raw)
-            self._token = noop.get("token")
-        except Exception as exc:
-            await self._drop_handshake()
-            raise VcoWebSocketConnectionError(
-                f"WebSocket handshake failed: {exc}"
-            ) from exc
-        if not self._token:
-            await self._drop_handshake()
-            raise VcoWebSocketConnectionError("No session token in noop message")
-        logger.info("WebSocket connected, session token acquired")
-
-    async def _drop_handshake(self) -> None:
-        """Close the transport of a handshake that failed, and forget it."""
-        if self._ws_cm is not None:
-            with contextlib.suppress(Exception):
-                await self._ws_cm.__aexit__(None, None, None)
-        self._ws_cm = None
-        self._ws = None
-
-    async def _open(self) -> None:
-        self._closing = False
-        await self._establish_connection()
-        self._reader_task = asyncio.create_task(self._reader_loop())
-
     async def _close(self) -> None:
-        logger.info("Closing WebSocket connection (pending=%d)", len(self._pending))
-        self._closing = True
-
-        if self._reader_task is not None:
-            self._reader_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._reader_task
-            self._reader_task = None
-
-        # Fail any pending futures.
-        if self._pending:
-            logger.warning(
-                "Failing %d pending futures on close: %s",
-                len(self._pending),
-                list(self._pending.keys()),
-            )
-        for future in self._pending.values():
-            if not future.done():
-                future.set_exception(VcoWebSocketError("WebSocket connection closed"))
-        self._pending.clear()
-
-        if self._ws_cm is not None:
-            with contextlib.suppress(Exception):
-                await self._ws_cm.__aexit__(None, None, None)
-            self._ws_cm = None
-            self._ws = None
-
-        self._token = None
+        reader = self._reader_task
+        if not self._closing:
+            self._closing = True
+            self._fail_pending(VcoWebSocketError("WebSocket connection closed"))
+            self._ready.set()
+            if reader is not None:
+                _ = reader.cancel()
+        if reader is not None:
+            with CancelScope(shield=True):
+                _ = await asyncio.wait({reader})
 
     def _fail_pending(self, exc: VcoWebSocketError) -> None:
         """Fail all pending futures and clear connection state."""
         self._ws = None
-        self._ws_cm = None
+        self._token = None
         for future in self._pending.values():
             if not future.done():
                 future.set_exception(exc)
@@ -288,19 +266,11 @@ class VcoWebSocket:
         with contextlib.suppress(ValueError):
             self._recent_sends.remove(key)
 
-    async def _teardown_transport(self) -> None:
-        """Close the WebSocket transport without touching pending futures."""
-        if self._ws_cm is not None:
-            with contextlib.suppress(Exception):
-                await self._ws_cm.__aexit__(None, None, None)
-            self._ws_cm = None
-            self._ws = None
-        self._token = None
-
     # -- Send / receive primitives -------------------------------------------
 
     async def _send(self, action: str, data: dict[str, Any], *, dest: str = "") -> None:
-        if self._ws is None or self._token is None:
+        ws = self._ws
+        if ws is None or self._token is None:
             raise VcoWebSocketError("WebSocket is not connected")
 
         loop = asyncio.get_running_loop()
@@ -309,56 +279,76 @@ class VcoWebSocket:
         if elapsed < _SEND_INTERVAL:
             await asyncio.sleep(_SEND_INTERVAL - elapsed)
 
+        if ws is not self._ws:
+            raise VcoWebSocketDisconnectedError("WebSocket changed before send")
         payload = {"action": action, "data": data, "token": self._token}
         logger.info("Sending action=%s", action)
         logger.debug("Sending payload: %s", data)
-        await self._ws.send_text(json.dumps(payload, default=str))
+        await ws.send_text(json.dumps(payload, default=str))
         self._send_times[dest] = loop.time()
 
-    async def _reader_loop(self) -> None:  # noqa: C901, PLR0911 (existing: split it when it next changes)
-        """Background task that reads messages and dispatches to futures."""
-        logger.debug("Reader loop started")
+    async def _reader_loop(self) -> VcoWebSocketError | None:
+        # The HTTPX session's AnyIO task group must enter and exit in this task.
+        try:
+            await self._run_sessions()
+        except Exception as exc:
+            logger.exception("WebSocket reader failed")
+            error = (
+                exc
+                if isinstance(exc, VcoWebSocketError)
+                else VcoWebSocketConnectionError(f"WebSocket connection failed: {exc}")
+            )
+            self._fail_pending(error)
+            return error
+        finally:
+            self._ws = None
+            self._token = None
+            self._ready.set()  # Wake callers even when the handshake failed.
+        return None
+
+    async def _run_sessions(self) -> None:
+        failures = 0
+        reconnecting = False
         while not self._closing:
             try:
-                if self._ws is None:
-                    logger.warning("Reader loop: WebSocket is None, exiting")
-                    return
-                raw = await self._ws.receive_text()
-                msg = json.loads(raw)
-                self._dispatch(msg)
-            except WebSocketDisconnect:
-                if self._closing:
-                    return
-                logger.warning("WebSocket disconnected, attempting reconnect")
-                try:
-                    await self._reconnect()
-                except Exception:
-                    logger.exception("Reconnect failed, failing pending futures")
-                    self._fail_pending(
-                        VcoWebSocketDisconnectedError("Reconnect failed")
-                    )
-                    await self._teardown_transport()
-                    return
-            except asyncio.CancelledError:
-                return
-            except HTTPXWSException as exc:
-                if self._closing:
-                    return
-                logger.exception("WebSocket transport error")
-                self._fail_pending(
-                    VcoWebSocketConnectionError(f"WebSocket transport error: {exc}")
-                )
-                await self._teardown_transport()
-                return
+                async with self._http.websocket(f"wss://{self._vco_fqdn}/ws/") as ws:
+                    await self._handshake(ws)
+                    failures = 0
+                    self._ready.set()
+                    await self._receive(ws)
+                    reconnecting = True
             except Exception:
-                if self._closing:
-                    return
-                logger.exception("Reader loop error")
-                self._fail_pending(
-                    VcoWebSocketError("Reader loop terminated unexpectedly")
+                if not reconnecting or self._ws is not None:
+                    raise
+                failures += 1
+                if failures >= _RECONNECT_MAX_ATTEMPTS:
+                    raise VcoWebSocketDisconnectedError("Reconnect failed") from None
+                await asyncio.sleep(
+                    min(
+                        _RECONNECT_BACKOFF_BASE * 2 ** (failures - 1),
+                        _RECONNECT_MAX_BACKOFF,
+                    )
                 )
-                await self._teardown_transport()
-                return
+
+    async def _handshake(self, ws: AsyncWebSocketSession) -> None:
+        token = json.loads(await ws.receive_text()).get("token")
+        if not token:
+            raise VcoWebSocketConnectionError("No session token in noop message")
+        self._ws = ws
+        self._token = token
+
+    async def _receive(self, ws: AsyncWebSocketSession) -> None:
+        """Exit the current session before opening a replacement on disconnect."""
+        try:
+            while not self._closing:
+                self._dispatch(json.loads(await ws.receive_text()))
+        except WebSocketDisconnect:
+            self._ready.clear()
+            self._fail_pending(
+                VcoWebSocketDisconnectedError(
+                    "WebSocket session lost; request must be resubmitted"
+                )
+            )
 
     def _dispatch(self, msg: dict[str, Any]) -> None:  # noqa: C901 (existing: split it when it next changes)
         """Match an incoming message to a pending future.
@@ -449,47 +439,6 @@ class VcoWebSocket:
             list(self._pending.keys()),
         )
 
-    async def _reconnect(self) -> None:
-        """Reconnect the WebSocket with exponential backoff.
-
-        Pending futures from the old session are failed immediately — the
-        VCO will not send responses for them on the new session.
-        """
-        stale_count = len(self._pending)
-        if stale_count:
-            logger.warning(
-                "Failing %d stale pending futures from old session", stale_count
-            )
-            err = VcoWebSocketDisconnectedError(
-                "WebSocket session lost; request must be resubmitted"
-            )
-            for future in self._pending.values():
-                if not future.done():
-                    future.set_exception(err)
-            self._pending.clear()
-            self._recent_sends.clear()
-
-        backoff = _RECONNECT_BACKOFF_BASE
-
-        if self._ws_cm is not None:
-            with contextlib.suppress(Exception):
-                await self._ws_cm.__aexit__(None, None, None)
-            self._ws_cm = None
-            self._ws = None
-
-        for attempt in range(1, _RECONNECT_MAX_ATTEMPTS + 1):
-            try:
-                logger.info("Reconnect attempt %d/%d", attempt, _RECONNECT_MAX_ATTEMPTS)
-                await self._establish_connection()
-            except Exception:
-                if attempt == _RECONNECT_MAX_ATTEMPTS:
-                    raise
-                await asyncio.sleep(backoff)
-                backoff = min(backoff * 2, _RECONNECT_MAX_BACKOFF)
-            else:
-                logger.info("Reconnected successfully")
-                return
-
     # -- Request helper ------------------------------------------------------
 
     async def _request(
@@ -504,17 +453,11 @@ class VcoWebSocket:
         """Create a future, register it, send the message, and await."""
         logger.info("Request: action=%s key=%s timeout=%.1fs", action, key, timeout)
 
-        loop = asyncio.get_running_loop()
-        future: asyncio.Future[dict[str, Any]] = loop.create_future()
-        self._pending[key] = future
-        self._recent_sends.append(key)
-
+        future = await self._submit_send(key, data, dest=dest)
         try:
-            await self._send(action, data, dest=dest)
             result = await asyncio.wait_for(future, timeout=timeout)
         except TimeoutError:
-            self._pending.pop(key, None)
-            self._discard_send(key)
+            self._forget(key, future)
             logger.error(  # noqa: TRY400 (the timeout is raised on below; its traceback adds nothing)
                 "Timeout after %.1fs waiting for %s (key=%s, pending=%s)",
                 timeout,
@@ -527,9 +470,8 @@ class VcoWebSocket:
                 f"(key={key})",
                 timeout=timeout,
             ) from None
-        except Exception:
-            self._pending.pop(key, None)
-            self._discard_send(key)
+        except asyncio.CancelledError:
+            self._forget(key, future)
             raise
         logger.info("Response received: action=%s key=%s", action, key)
         return result
@@ -676,11 +618,12 @@ class VcoWebSocket:
         future = await self._submit_send(key, data, dest=str(logical_id))
 
         async def resubmit() -> asyncio.Future[dict[str, Any]]:
-            return await self._submit_send(key, data, dest=str(logical_id))
+            nonlocal future
+            future = await self._submit_send(key, data, dest=str(logical_id))
+            return future
 
         def on_timeout() -> None:
-            self._pending.pop(key, None)
-            self._discard_send(key)
+            self._forget(key, future)
 
         if context is None:
             return PendingDiagnostic(
@@ -736,6 +679,14 @@ class VcoWebSocket:
         )
         return [GwRouteTableEntry(**entry) for entry in response.get("result", [])]
 
+    def _forget(self, key: _Key, future: asyncio.Future[dict[str, Any]]) -> None:
+        if self._pending.get(key) is future:
+            del self._pending[key]
+            self._discard_send(key)
+        elif future.done() and not future.cancelled():
+            # Close can fail the reply while its sender is still unwinding.
+            _ = future.exception()
+
     async def _submit_send(
         self,
         key: _Key,
@@ -744,12 +695,15 @@ class VcoWebSocket:
         dest: str,
     ) -> asyncio.Future[dict[str, Any]]:
         """Register a future for *key*, send the message, and return the future."""
-        existing = self._pending.get(key)
-        if existing is not None and not existing.done():
+        if key in self._pending:
             raise VcoWebSocketError(f"Diagnostic already pending for key {key}")
         loop = asyncio.get_running_loop()
         future: asyncio.Future[dict[str, Any]] = loop.create_future()
         self._pending[key] = future
         self._recent_sends.append(key)
-        await self._send("runDiagnostics", data, dest=dest)
+        try:
+            await self._send(key[0], data, dest=dest)
+        except (Exception, asyncio.CancelledError):
+            self._forget(key, future)
+            raise
         return future

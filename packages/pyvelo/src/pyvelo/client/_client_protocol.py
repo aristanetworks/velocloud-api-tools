@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 from pydantic import BaseModel
 
 if TYPE_CHECKING:
-    import asyncio
     import uuid
     from collections.abc import AsyncGenerator, Mapping, Sequence
 
@@ -20,6 +19,7 @@ if TYPE_CHECKING:
 
     from pyvelo.client.paged import Paged
     from pyvelo.client.schemas.search import SearchReply
+    from pyvelo.client.websocket import VcoWebSocket
     from pyvelo.core import PaginatedResult, PaginatedVcoModel, VcoModel
 
 
@@ -31,8 +31,7 @@ class VcoClientBaseProtocol(Protocol):
     """
 
     _vco_fqdn: str
-    _ws_cache: Any
-    _ws_cleanup_tasks: set[asyncio.Task[None]]
+    _ws_cache: VcoWebSocket | None
 
     @property
     def read_only(self) -> bool: ...
@@ -79,5 +78,3 @@ class VcoClientBaseProtocol(Protocol):
         *,
         scan_budget: int | None = None,
     ) -> Paged[T]: ...
-
-    def _on_stale_websocket_closed(self, task: asyncio.Task[None]) -> None: ...

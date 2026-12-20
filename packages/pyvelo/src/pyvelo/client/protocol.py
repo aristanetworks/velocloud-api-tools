@@ -12,12 +12,14 @@ import json
 import re
 import uuid
 from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
-from typing import Any, Literal, Protocol, Self, cast
+from typing import Any, Literal, Protocol, Self, cast, runtime_checkable
 
 import httpx2
+from anyio import CancelScope
 from pydantic import BaseModel, SecretStr, ValidationError
 
 from pyvelo.client._stream_cursor import vco_fingerprint
@@ -58,6 +60,7 @@ from pyvelo.client.operations.system import SystemMixin
 from pyvelo.client.operations.websocket import RemoteDiagnosticsMixin
 from pyvelo.client.paged import Paged
 from pyvelo.client.schemas.search import SearchReply
+from pyvelo.client.websocket import VcoWebSocket
 from pyvelo.core import (
     JsonRpcRequest,
     JsonRpcResponse,
@@ -141,6 +144,34 @@ def _is_paginated_envelope_mismatch(err: ValidationError) -> bool:
     )
 
 
+@runtime_checkable
+class _AsyncStream(Protocol):
+    async def aclose(self) -> None: ...
+
+
+async def _guard_tls_handshake(request: httpx2.Request) -> None:
+    # httpcore2's AnyIO backend closes the raw socket on Exception, but
+    # CancelledError is a BaseException. Until TLS succeeds the pool doesn't
+    # own the stream yet. Track only that interval via HTTPX's trace extension.
+    stream: _AsyncStream | None = None
+
+    async def trace(name: str, info: dict[str, object]) -> None:
+        nonlocal stream
+        if name == "connection.connect_tcp.complete":
+            raw = info.get("return_value")
+            if isinstance(raw, _AsyncStream):
+                stream = raw
+        elif name == "connection.start_tls.complete":
+            stream = None
+        elif name == "connection.start_tls.failed" and stream is not None:
+            if isinstance(info.get("exception"), asyncio.CancelledError):
+                with CancelScope(shield=True), suppress(OSError):
+                    await stream.aclose()
+            stream = None
+
+    _ = request.extensions.setdefault("trace", trace)
+
+
 class VcoClientProtocol(
     AlertMixin,
     BrandingMixin,
@@ -183,8 +214,7 @@ class VcoClientProtocol(
     _timeout: float = 60.0
     _exchange_hook: ExchangeHook | None = None
     _request_index: int = 0
-    _ws_cache: Any = None
-    _ws_cleanup_tasks: set[asyncio.Task[None]]
+    _ws_cache: VcoWebSocket | None = None
     _read_only: bool = False
 
     @property
@@ -229,6 +259,9 @@ class VcoClientProtocol(
             verify=self._verify_ssl,
             timeout=self._timeout,
             transport=self._transport,
+            event_hooks={"request": [_guard_tls_handshake]}
+            if self._transport is None
+            else None,
         )
 
     def _http_client(self) -> httpx2.AsyncClient:

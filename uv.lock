@@ -928,6 +928,7 @@ name = "pyvelo"
 version = "0.2.0"
 source = { editable = "packages/pyvelo" }
 dependencies = [
+    { name = "anyio" },
     { name = "httpx2", extra = ["ws"] },
     { name = "pydantic" },
     { name = "pydantic-core" },
@@ -945,6 +946,7 @@ frames = [
 
 [package.metadata]
 requires-dist = [
+    { name = "anyio", specifier = ">=4.16,<5" },
     { name = "httpx2", extras = ["ws"], specifier = ">=2.18.1" },
     { name = "polars", marker = "extra == 'frames'", specifier = ">=1.41.1" },
     { name = "pyarrow", marker = "extra == 'frames'", specifier = ">=26.0.1" },

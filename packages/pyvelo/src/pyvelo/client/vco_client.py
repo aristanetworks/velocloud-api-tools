@@ -11,6 +11,7 @@ from typing import Any, override
 from urllib.parse import urlsplit
 
 import httpx2
+from anyio.lowlevel import checkpoint_if_cancelled
 from pydantic import SecretStr
 
 from pyvelo.client._event_age import EventAgeCache
@@ -73,7 +74,6 @@ class VcoClient(VcoClientProtocol):
         self._read_only: bool = read_only
         self._exchange_hook: ExchangeHook | None = exchange_hook
         self._request_observer: RequestObserver | None = request_observer
-        self._ws_cleanup_tasks: set[asyncio.Task[None]] = set()
         self._transport: httpx2.AsyncBaseTransport | None = transport
         if transport is not None:
             self._http: httpx2.AsyncClient | None = self._new_http_client()
@@ -168,6 +168,8 @@ class VcoClient(VcoClientProtocol):
 
             async with self._concurrency_semaphore or contextlib.nullcontext():
                 for attempt in range(self._max_retries + 1):
+                    # A cached or mock transport may otherwise never yield.
+                    await checkpoint_if_cancelled()
                     waiting = time.monotonic()
                     try:
                         await self._apply_rate_limit()
