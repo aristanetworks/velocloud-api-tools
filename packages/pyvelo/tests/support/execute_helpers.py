@@ -173,7 +173,7 @@ def others(fake: FakeVco, docs: Documents) -> dict[str, Json]:
         c for c, row in store.configurations.items() if row.get("name") in docs.profiles
     }
     edges = {e for e, row in store.edges.items() if row.get("name") in docs.edges}
-    configurations = profiles | {store.stacks[e][0] for e in edges}
+    configurations = profiles | {store.stacks[e].edge for e in edges}
     groups = set(docs.address_groups)
     found: dict[str, Json] = {}
     for number, row in store.rows.items():
@@ -268,6 +268,10 @@ def shorten_guest_lease(fake: FakeVco, configuration: int) -> None:
 
 def ids_of(root: Path) -> dict[ResourceKey, int]:
     return dict(FolderStore(root, "lab").load().ids)
+
+
+def edge_configuration(fake: FakeVco, state: Path, edge: ResourceKey) -> int:
+    return fake.store.stacks[ids_of(state)[edge]].edge
 
 
 def first_network(fake: FakeVco, configuration: int) -> Row:

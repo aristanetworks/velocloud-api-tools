@@ -1,6 +1,6 @@
 """Reads of a profile's per-family port settings: switched, routed and disabled."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Final
 
 from pyvelo.config.bindings.base import Binding, Names, Read, Unrepresentable
@@ -14,7 +14,7 @@ from pyvelo.config.bindings.interface_rows import (
 from pyvelo.config.bindings.vlans_get import vlan_names
 from pyvelo.config.model.common import lan_ports
 from pyvelo.config.model.profile import Disabled, Interface, ModelSettings
-from pyvelo.config.snapshot import ProfileWire
+from pyvelo.config.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import Json, is_dict
 from pyvelo.wire.families import FAMILIES, also_stored, ignored, ports
 
@@ -77,3 +77,15 @@ def _models(wire: ProfileWire, names: Names) -> Read[dict[str, ModelSettings]]:
 INTERFACES: Final = Binding[ProfileWire, dict[str, ModelSettings]](
     "models", _models, "deviceSettings"
 )
+
+
+def edge_profile_ports(
+    wire: EdgeWire, names: Names, family: str
+) -> Read[Mapping[str, Interface]]:
+    """The ports of *wire*'s profile for *family*, or why they cannot be read."""
+    models = INTERFACES.get(wire.profile, names) if wire.profile else None
+    if models is None or isinstance(models, Unrepresentable):
+        return Unrepresentable("the profile's ports cannot be read")
+    if family not in models:
+        return Unrepresentable(f"the profile has no {family} ports")
+    return models[family].interfaces

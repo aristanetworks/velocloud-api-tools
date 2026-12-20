@@ -12,26 +12,30 @@ Inherited row: the profile's row for the port, `override: false`, with the
 
 from collections.abc import Mapping
 from ipaddress import IPv4Address
-from typing import Final, Literal, NamedTuple, TypedDict
+from typing import NamedTuple, TypedDict
 
 from pyvelo.config.bindings.base import Read, Unrepresentable
 from pyvelo.config.bindings.helpers import (
+    NOT_YET,
+    as_object,
     built,
     edge_profile_data,
     expect,
-    first_difference,
     ipv4_interface,
+    named_row,
+    override_change,
     rows_at,
     typed,
 )
 from pyvelo.config.bindings.interface_rows import (
-    ADDRESSING,
     TYPICAL_ADDRESSING,
     TYPICAL_BY_ROLE,
+    WIRE_ADDRESSING,
+    role_and_addressing,
 )
 from pyvelo.config.bindings.interfaces_put import ROUTED
 from pyvelo.config.bindings.put_helpers import fill_absent, stamped
-from pyvelo.config.flatten import FieldPath, render_path, render_value
+from pyvelo.config.flatten import FieldPath, render_value
 from pyvelo.config.model.common import lan_ports
 from pyvelo.config.model.edge_overrides import EdgeInterface, RoutedOverride
 from pyvelo.config.snapshot import EdgeWire
@@ -41,19 +45,14 @@ from pyvelo.wire.routed_rows import (
     IF_PRESENT_BY_ROLE,
     IGNORED,
     OVERLAYS,
-    PORT_OVERLAYS,
     SFP_TYPE,
     TAKE_OVER,
     TAKE_OVER_DROPS,
     WAN_OVERLAYS,
+    PortAddressing,
     PortOverlay,
     is_lag,
 )
-
-_WIRE_ADDRESSING: Final[Mapping[Literal["dhcp", "static"], Json]] = {
-    kind: wire for wire, kind in ADDRESSING.items()
-}
-NOT_YET: Final = "is not supported yet"
 
 
 class _Addressing(TypedDict):
@@ -65,12 +64,11 @@ class _Addressing(TypedDict):
 
 
 def profile_row(
-    wire: EdgeWire, family: str, port: str, rows: tuple[str, ...] = ROUTED
+    wire: EdgeWire, family: str, port: str, *, rows: tuple[str, ...] = ROUTED
 ) -> dict[str, Json] | None:
     """The row of *port* in the profile's *rows* for *family*, if it has one."""
     data = edge_profile_data(wire, "deviceSettings")
-    found = rows_at(data, "models", family, *rows)
-    return next((row for row in found if row.get("name") == port), None)
+    return named_row(rows_at(data, "models", family, *rows), port)
 
 
 def is_sfp(family: str, port: str) -> bool:
@@ -182,7 +180,7 @@ def override_row(
     addressing = row["addressing"]
     if not is_dict(addressing):
         addressing = row["addressing"] = {}
-    addressing["type"] = _WIRE_ADDRESSING[port.addressing]
+    addressing["type"] = WIRE_ADDRESSING[port.addressing]
     address_row(addressing, port)
     _keep_edge_local(row, stored, given_back=False)
     if own_dhcp or port.address is not None:
@@ -216,7 +214,7 @@ def take_over_refusal(row: Mapping[str, Json]) -> str | None:
 
 class _Stated(NamedTuple):
     overlay: PortOverlay
-    addressing: Literal["dhcp", "static"]
+    addressing: PortAddressing
     segment_id: int
     segment: str | None
     own: EdgeInterface
@@ -225,16 +223,10 @@ class _Stated(NamedTuple):
 def _stated(
     label: str, row: Mapping[str, Json], segments: Mapping[int, str]
 ) -> Read[_Stated]:
-    raw = row.get("addressing")
-    addressing = raw if is_dict(raw) else {}
-    kind = ADDRESSING.get(addressing.get("type"))
-    if kind is None:
-        shown = render_value(addressing.get("type", ABSENT))
-        return Unrepresentable(f"{label}: addressing.type {shown} {NOT_YET}")
-    overlay = PORT_OVERLAYS.get(row.get("wanOverlay"))
-    if overlay is None:
-        shown = render_value(row.get("wanOverlay", ABSENT))
-        return Unrepresentable(f"{label}: wanOverlay {shown} {NOT_YET}")
+    found = role_and_addressing(label, row)
+    if isinstance(found, Unrepresentable):
+        return found
+    overlay, kind = found
     role = overlay.role
     segment_id = row.get("segmentId")
     if not isinstance(segment_id, int) or (
@@ -243,6 +235,7 @@ def _stated(
         shown = render_value(row.get("segmentId", ABSENT))
         return Unrepresentable(f"{label}: segmentId {shown} is no segment")
     segment = segments[segment_id] if role == "lan" else None
+    addressing = as_object(row.get("addressing"))
     own = read_address(label, addressing) if kind == "static" else EdgeInterface()
     if isinstance(own, Unrepresentable):
         return own
@@ -282,10 +275,4 @@ def read_override(
     expected = override_row(made, port, stated.segment_id, sfp=sfp, stored=row)
     as_stored = copy_json(dict(row))
     _options_listed(as_stored)
-    if difference := first_difference(as_stored, expected, ignored=IGNORED):
-        path, found, wanted = difference
-        return Unrepresentable(
-            f"{label}: {render_path(path)} is {render_value(found)}, not"
-            f" {render_value(wanted)}; an override that changes it {NOT_YET}"
-        )
-    return port
+    return override_change(label, as_stored, expected, ignored=IGNORED) or port

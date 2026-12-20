@@ -299,7 +299,7 @@ async def test_adopting_a_retired_resource_changed_in_the_vco_is_refused(
 ) -> None:
     fake, state = await u1_applied(tmp_path)
     made = FolderStore(state, "lab").load().ids[SPOKE_2]
-    edit_corp_address(fake, fake.store.stacks[made][0], "10.2.10.5")
+    edit_corp_address(fake, fake.store.stacks[made].edge, "10.2.10.5")
     docs = retiring(DOCS, SPOKE_2)
     report = await plan_unwritten(docs, fake.client(), state)
     assert not isinstance(report, Planned)

@@ -8,6 +8,7 @@ from execute_helpers import (
     built_then_edited,
     converged,
     device_settings_row,
+    edge_configuration,
     edit_corp_address,
     first_network,
     ids_of,
@@ -36,7 +37,7 @@ LEASE_8: Final = with_profile(DOCS, with_guest_lease(DOCS.profiles[SPOKE.name], 
 
 async def test_rolling_back_drift_writes_the_files_value_back(tmp_path: Path) -> None:
     fake, state = await u1_applied(tmp_path)
-    stack = fake.store.stacks[ids_of(state)[SPOKE_2]][0]
+    stack = edge_configuration(fake, state, SPOKE_2)
     applied = first_network(fake, stack)["cidrIp"]
     edit_corp_address(fake, stack, "10.2.10.5")
     sent = len(writes(fake))
@@ -86,7 +87,7 @@ async def test_rolling_back_a_retired_resource_changed_in_the_vco_deletes_it(
 ) -> None:
     fake, state = await u1_applied(tmp_path)
     made = ids_of(state)[SPOKE_2]
-    edit_corp_address(fake, fake.store.stacks[made][0], "10.2.10.5")
+    edit_corp_address(fake, fake.store.stacks[made].edge, "10.2.10.5")
     docs = retiring(DOCS, SPOKE_2)
     assert (await run(fake, docs, state)).refused is not None
     report = await rolled(fake, docs, state, Named(SPOKE_2))
@@ -124,7 +125,7 @@ async def test_a_roll_back_of_a_guarded_resource_refused_by_a_conflict_writes_no
     tmp_path: Path,
 ) -> None:
     fake, _ = await built_then_edited(tmp_path)
-    stack = fake.store.stacks[ids_of(tmp_path)[HUB_1]][0]
+    stack = edge_configuration(fake, tmp_path, HUB_1)
     device_settings_row(fake, stack)["data"]["segments"][0]["bgp"]["ASN"] = "65001"
     before, sent = store_text(tmp_path), len(writes(fake))
     report = await rolled(fake, hub_as(DOCS, 65002), tmp_path, Named(SPOKE))

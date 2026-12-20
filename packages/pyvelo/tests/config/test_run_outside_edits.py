@@ -348,8 +348,7 @@ async def test_a_retired_edge_renamed_and_moved_outside_is_refused(
     ids = FolderStore(state, "lab").load().ids
     made = ids[SPOKE_2]
     fake.store.edges[made]["name"] = "spoke-elsewhere"
-    config, _ = fake.store.stacks[made]
-    fake.store.stacks[made] = (config, ids[HUB])
+    fake.store.stacks[made] = fake.store.stacks[made]._replace(profile=ids[HUB])
     sent = writes(fake)
     report = await run(fake, retiring(DOCS, SPOKE_2), state)
     assert report.refused is not None

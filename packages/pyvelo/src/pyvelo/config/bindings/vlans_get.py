@@ -1,6 +1,6 @@
 """Reads of a profile's VLANs from its device settings' LAN networks."""
 
-from collections.abc import Mapping
+from collections.abc import Container, Mapping
 from ipaddress import IPv4Address, IPv4Network
 from typing import Final, NotRequired, TypedDict
 
@@ -57,6 +57,18 @@ class _Network(TypedDict):
 def networks(wire: ConfiguredWire) -> list[dict[str, Json]]:
     """The VLAN rows of a profile or edge."""
     return rows_at(module_data(wire, "deviceSettings"), "lan", "networks")
+
+
+def override_networks(wire: ConfiguredWire) -> list[dict[str, Json]]:
+    """The edge's VLAN rows with `override` true: its take-overs and local VLANs."""
+    return [row for row in networks(wire) if row.get("override") is True]
+
+
+def is_local(row: Mapping[str, Json], profile_ids: Container[int]) -> bool:
+    """Whether edge VLAN row *row* is a local VLAN: an override of no profile VLAN."""
+    vlan_id = vlan_id_of(row)
+    local = vlan_id is None or vlan_id not in profile_ids
+    return row.get("override") is True and local
 
 
 def vlan_names(wire: ProfileWire) -> dict[int, tuple[str, ...]]:
@@ -131,7 +143,9 @@ def _profile_fixed_ips(label: str, raw: dict[str, Json]) -> Unrepresentable | No
     )
 
 
-def read_vlan(raw: dict[str, Json], segments: dict[int, str]) -> Read[tuple[str, Vlan]]:
+def read_vlan(
+    raw: dict[str, Json], segments: Mapping[int, str]
+) -> Read[tuple[str, Vlan]]:
     """One VLAN row's name and VLAN, given segment names by ID, or why not."""
     label = f"vlan {raw.get('name')!r}"
     row = typed(label, raw, _Network)

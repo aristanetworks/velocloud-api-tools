@@ -23,7 +23,7 @@ from pyvelo.config.bindings.helpers import (
     rows_at,
     typed,
 )
-from pyvelo.config.bindings.interfaces_get import INTERFACES
+from pyvelo.config.bindings.interfaces_get import edge_profile_ports
 from pyvelo.config.bindings.resources_get import edge_family
 from pyvelo.config.flatten import render_path, render_value
 from pyvelo.config.model.common import Name, UserModel
@@ -256,16 +256,16 @@ def _held_roles(wire: EdgeWire, held: Mapping[str, str]) -> dict[str, Read[PortR
 
 def _wan_ports(wire: EdgeWire, names: Names) -> Read[_Ports]:
     family = edge_family(wire)
-    models = INTERFACES.get(wire.profile, names) if wire.profile else None
     if isinstance(family, Unrepresentable):
         return family
-    if models is None or isinstance(models, Unrepresentable) or family not in models:
-        return Unrepresentable("the profile's ports cannot be read")
+    ports = edge_profile_ports(wire, names, family)
+    if isinstance(ports, Unrepresentable):
+        return ports
     overrides = override_ports(wire, names)
     if isinstance(overrides, Unrepresentable):
         return overrides
     taken = by_key(overrides)
-    routed = effective_routed(models[family].interfaces, taken.value)
+    routed = effective_routed(ports, taken.value)
     held = by_key(_held_roles(wire, taken.held))
     roles = {port: mode.role for port, mode in routed.items()} | held.value
     return _Ports(

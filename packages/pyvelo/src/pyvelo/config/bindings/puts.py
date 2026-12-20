@@ -52,15 +52,11 @@ from pyvelo.config.bindings.edge_overrides_get import (
     PORT_OVERRIDES,
     VLAN_OVERRIDES,
 )
-from pyvelo.config.bindings.edge_overrides_put import (
-    ports_taken_over,
-    put_override_port,
-)
+from pyvelo.config.bindings.edge_overrides_put import put_override_port
 from pyvelo.config.bindings.edge_vlan_overrides_get import LOCAL_VLANS
 from pyvelo.config.bindings.edge_vlan_overrides_put import (
     put_local_vlan,
     put_override_vlan,
-    vlans_taken_over,
 )
 from pyvelo.config.bindings.edge_vlans_get import EDGE_VLANS
 from pyvelo.config.bindings.edge_vlans_put import put_edge_vlans
@@ -84,6 +80,7 @@ from pyvelo.config.bindings.vpn_get import VPN
 from pyvelo.config.bindings.vpn_put import put_vpn
 from pyvelo.config.bindings.wan_links_get import WAN_LINKS
 from pyvelo.config.bindings.wan_links_put import put_wan_links
+from pyvelo.config.model.edge_overrides import ports_taken_over, vlans_taken_over
 from pyvelo.config.model.service_group import ICMP_FIELDS, PORT_FIELDS
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import ABSENT, Absent, Json

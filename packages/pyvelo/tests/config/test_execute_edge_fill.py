@@ -65,7 +65,7 @@ def spoke_settings(fake: FakeVco) -> Row:
     (edge_id,) = (
         e for e, row in fake.store.edges.items() if row["name"] == SPOKE_1.name
     )
-    return device_settings_row(fake, fake.store.stacks[edge_id][0])
+    return device_settings_row(fake, fake.store.stacks[edge_id].edge)
 
 
 def profile_settings_by_edge_row(fake: FakeVco) -> dict[int, Row]:

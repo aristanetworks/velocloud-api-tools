@@ -1,5 +1,6 @@
+from collections.abc import Mapping
 from ipaddress import IPv4Interface
-from typing import Any, Final
+from typing import Final
 
 import pytest
 import yaml
@@ -8,14 +9,25 @@ from pyvelo.config.load import validation_problems
 from pyvelo.config.model import Edge
 from pyvelo.config.model.edge_overrides import RoutedOverride
 from pyvelo.config.model.edge_vlans import Pool
+from pyvelo.core.json import Json
 from schedule_helpers import HUB_AND_SPOKES
 
-LAN_STATIC: Final = {"mode": "routed", "role": "lan", "addressing": "static"}
-WAN_DHCP: Final = {"mode": "routed", "role": "wan", "addressing": "dhcp"}
-ADDRESS: Final = {"address": "192.0.2.9/29"}
+LAN_STATIC: Final[dict[str, Json]] = {
+    "mode": "routed",
+    "role": "lan",
+    "addressing": "static",
+}
+WAN_DHCP: Final[dict[str, Json]] = {
+    "mode": "routed",
+    "role": "wan",
+    "addressing": "dhcp",
+}
+ADDRESS: Final[dict[str, Json]] = {"address": "192.0.2.9/29"}
 
 
-def hub_edge(overrides: dict[str, dict[str, Any]], *, keep: bool = False) -> Edge:
+def hub_edge(
+    overrides: Mapping[str, Mapping[str, Json]], *, keep: bool = False
+) -> Edge:
     data = yaml.safe_load((HUB_AND_SPOKES / "edges/ut1-hub-1.yaml").read_text())
     if not keep:
         for port in overrides:
@@ -23,7 +35,9 @@ def hub_edge(overrides: dict[str, dict[str, Any]], *, keep: bool = False) -> Edg
     return Edge.model_validate(data | {"overrides": {"interfaces": overrides}})
 
 
-def refusals(overrides: dict[str, dict[str, Any]], *, keep: bool = False) -> list[str]:
+def refusals(
+    overrides: Mapping[str, Mapping[str, Json]], *, keep: bool = False
+) -> list[str]:
     with pytest.raises(ValidationError) as caught:
         _ = hub_edge(overrides, keep=keep)
     return [str(p) for p in validation_problems(caught.value, None)]
@@ -54,8 +68,8 @@ OUTSIDE: Final = (
     "198.51.100.1 is outside 192.0.2.8/29; write a gateway in the address's network"
 )
 WAN_SEGMENT: Final = "a wan port belongs to no segment; drop segment"
-OUTSIDE_GATEWAY: Final = {"gateway": "198.51.100.1"}
-REFUSED: Final[list[tuple[dict[str, Any], str, str]]] = [
+OUTSIDE_GATEWAY: Final[dict[str, Json]] = {"gateway": "198.51.100.1"}
+REFUSED: Final[list[tuple[Mapping[str, Json], str, str]]] = [
     (LAN_STATIC, "routed.address", NEEDS),
     (LAN_STATIC | {"gateway": "192.0.2.1"}, "routed.address", NEEDS),
     (LAN_STATIC | ADDRESS | OUTSIDE_GATEWAY, "routed.gateway", OUTSIDE),
@@ -69,7 +83,7 @@ REFUSED: Final[list[tuple[dict[str, Any], str, str]]] = [
     ),
     (
         {"mode": "trunk", "vlans": ["corp"], "untagged": "guest"},
-        "untagged",
+        "trunk.untagged",
         "'guest' is not one of the trunk's vlans; write drop or one of corp",
     ),
 ]
@@ -77,7 +91,7 @@ REFUSED: Final[list[tuple[dict[str, Any], str, str]]] = [
 
 @pytest.mark.parametrize(("port", "field", "message"), REFUSED)
 def test_an_override_port_is_refused(
-    port: dict[str, Any], field: str, message: str
+    port: Mapping[str, Json], field: str, message: str
 ) -> None:
     assert refusals({"GE3": port}) == [f"overrides.interfaces.GE3.{field}: {message}"]
 
@@ -91,7 +105,7 @@ def test_an_override_port_is_refused(
     ],
 )
 def test_a_switched_override_states_the_profiles_port_modes(
-    port: dict[str, Any],
+    port: Mapping[str, Json],
 ) -> None:
     assert hub_edge({"GE1": port}).port_overrides["GE1"].mode == port["mode"]
 
@@ -118,23 +132,23 @@ def test_an_override_port_the_model_lacks_is_refused() -> None:
     assert problem.startswith("interfaces: unknown GE9;")
 
 
-def spoke_edge(extra: dict[str, Any]) -> Edge:
+def spoke_edge(extra: Mapping[str, Json]) -> Edge:
     data = yaml.safe_load((HUB_AND_SPOKES / "edges/ut1-spoke-2.yaml").read_text())
     return Edge.model_validate(data | extra)
 
 
-def spoke_refusals(extra: dict[str, Any]) -> list[str]:
+def spoke_refusals(extra: Mapping[str, Json]) -> list[str]:
     with pytest.raises(ValidationError) as caught:
         _ = spoke_edge(extra)
     return [str(p) for p in validation_problems(caught.value, None)]
 
 
-CAMS: Final = {"vlan_id": 40, "address": "10.2.40.1/26"}
+CAMS: Final[dict[str, Json]] = {"vlan_id": 40, "address": "10.2.40.1/26"}
 
 
-TWO_HOURS: Final = {"mode": "server", "lease": "2h"}
+TWO_HOURS: Final[dict[str, Json]] = {"mode": "server", "lease": "2h"}
 LEASE_REFUSED: Final = "a lease of 2h is refused by the VCO; write one of 15m, 1h,"
-FIXED_9: Final = [{"mac": "00:00:5e:00:53:01", "address": "10.2.40.9"}]
+FIXED_9: Final[list[Json]] = [{"mac": "00:00:5e:00:53:01", "address": "10.2.40.9"}]
 
 
 @pytest.mark.parametrize(
@@ -179,14 +193,14 @@ FIXED_9: Final = [{"mac": "00:00:5e:00:53:01", "address": "10.2.40.9"}]
     ],
 )
 def test_an_edge_vlan_stated_wrongly_is_refused(
-    extra: dict[str, Any], refused: str
+    extra: Mapping[str, Json], refused: str
 ) -> None:
     [problem] = spoke_refusals(extra)
     assert refused in problem
 
 
 def test_an_edge_states_its_vlans_whole_with_any_prefix_and_pool() -> None:
-    pool = {"start": 10, "size": 20}
+    pool: dict[str, Json] = {"start": 10, "size": 20}
     edge = spoke_edge(
         {
             "vlans": {"corp": {"address": "10.2.10.1/25", "pool": pool}},

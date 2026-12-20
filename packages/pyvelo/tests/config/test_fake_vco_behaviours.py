@@ -82,7 +82,7 @@ async def test_provisioning_copies_the_profiles_routed_rows() -> None:
     (want,) = after["services"]
     names = {k: want[k] for k in ("id", "logicalId", "name")}
     names = {vnf[k]: v for k, v in names.items()} | {made.id_: record["id"]}
-    config_id, _ = fake.store.stacks[made.id_]
+    config_id = fake.store.stacks[made.id_].edge
     for which in ("deviceSettings", "firewall"):
         expected = unscrubbed(module(after, "edges", "ut1-hub-1", which))
         assert swapped(comparable(held(fake, config_id, which)), names) == comparable(
@@ -109,7 +109,7 @@ async def test_provisioning_copies_the_profiles_vlan_rows_with_the_models_ports(
     (vnf,) = (o for o in fake.store.objects.values() if o.get("edgeId") == made.id_)
     (want,) = (s for s in before["services"] if s["type"] == "securityVnf")
     names = {vnf[k]: want[k] for k in ("id", "logicalId", "name")}
-    config_id, _ = fake.store.stacks[made.id_]
+    config_id = fake.store.stacks[made.id_].edge
     expected = unscrubbed(module(before, "edges", "chk-11-h"))
     row = held(fake, config_id)
     assert swapped(comparable(row), names) == comparable(expected)

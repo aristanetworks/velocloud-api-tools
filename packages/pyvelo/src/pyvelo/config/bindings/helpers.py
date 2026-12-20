@@ -8,7 +8,7 @@ from typing import Final, NamedTuple, cast
 from pydantic import TypeAdapter, ValidationError
 
 from pyvelo.config.bindings.base import Read, Unrepresentable
-from pyvelo.config.flatten import FieldPath, render_value
+from pyvelo.config.flatten import FieldPath, render_path, render_value
 from pyvelo.config.identity import ConfiguredWire
 from pyvelo.config.load import validation_problems
 from pyvelo.config.model import kind_noun
@@ -18,6 +18,7 @@ from pyvelo.core.json import ABSENT, Json, Value, dig, is_dict, is_list, same_js
 from pyvelo.wire.fills import EdgeModule
 
 UNSUPPORTED: Final = "edge overrides are not supported yet"
+NOT_YET: Final = "is not supported yet"
 SEGMENT_REF: Final = "deviceSettings:segment"
 IPV4_BITS: Final = 32
 _ALL_ONES: Final = (1 << IPV4_BITS) - 1
@@ -38,6 +39,28 @@ def as_list(value: Json) -> list[Json]:
 def rows_at(value: Json, *path: str) -> list[dict[str, Json]]:
     """The object rows of the array at *path* in *value*; none if the path is absent."""
     return [row for row in as_list(dig(value, *path)) if is_dict(row)]
+
+
+def _is_named(row: Json, name: str) -> bool:
+    return is_dict(row) and row.get("name") == name
+
+
+def named_row(rows: Iterable[Json], name: str) -> dict[str, Json] | None:
+    """The first object row in *rows* whose `name` is *name*, if any."""
+    return next((row for row in rows if is_dict(row) and _is_named(row, name)), None)
+
+
+def without_named(rows: Iterable[Json], name: str) -> list[Json]:
+    """*rows* without the object rows whose `name` is *name*."""
+    return [row for row in rows if not _is_named(row, name)]
+
+
+def with_named(rows: Iterable[Json], name: str, new: dict[str, Json]) -> list[Json]:
+    """*rows* with each object row named *name* replaced by *new*, or *new* added."""
+    found = list(rows)
+    if not any(_is_named(row, name) for row in found):
+        return [*found, new]
+    return [new if _is_named(row, name) else row for row in found]
 
 
 def module_data(wire: ConfiguredWire, name: Module) -> dict[str, Json]:
@@ -149,6 +172,11 @@ def segment_ids(wire: ConfiguredWire) -> dict[int, str]:
         if is_dict(entry) and isinstance(segment_id, int):
             found[segment_id] = segment_name(entry)
     return found
+
+
+def segment_id_in(segments: Mapping[int, str], segment: str) -> int | None:
+    """The ID *segments* gives segment *segment*, if it names one."""
+    return next((found for found, name in segments.items() if name == segment), None)
 
 
 @functools.cache
@@ -339,3 +367,16 @@ def first_difference(
                 return difference
         return None
     return None if same_json(found, wanted) else Difference(at, found, wanted)
+
+
+def override_change(
+    label: str, found: Value, wanted: Value, *, ignored: Collection[str] = ()
+) -> Unrepresentable | None:
+    """Why stored *found* is not the override row *wanted*: its first difference."""
+    if (difference := first_difference(found, wanted, ignored=ignored)) is None:
+        return None
+    return Unrepresentable(
+        f"{label}: {render_path(difference.path)} is"
+        f" {render_value(difference.found)}, not {render_value(difference.wanted)};"
+        f" an override that changes it {NOT_YET}"
+    )

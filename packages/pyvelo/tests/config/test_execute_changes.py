@@ -55,7 +55,7 @@ def profile_writes(fake: FakeVco, docs: Documents, since: int) -> list[int]:
 
 def hub_neighbors(fake: FakeVco) -> list[str]:
     [edge] = (e for e, row in fake.store.edges.items() if row["name"] == "ut1-hub-1")
-    settings = held(fake, fake.store.stacks[edge][0])
+    settings = held(fake, fake.store.stacks[edge].edge)
     return [
         n["neighborIp"] for n in settings["data"]["segments"][0]["bgp"]["neighbors"]
     ]
