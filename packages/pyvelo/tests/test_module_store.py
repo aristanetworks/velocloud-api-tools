@@ -322,7 +322,7 @@ def test_unknown_module_and_unknown_method() -> None:
 async def test_as_an_httpx_handler(mock_vco_client: MockVcoClientFactory) -> None:
     store = make_store()
     client = await mock_vco_client(store)
-    result = await client.update_configuration_module(
+    result = await client.configuration.update_configuration_module(
         UpdateConfigurationModule(
             configuration_module_id=1,
             version="v1",
@@ -341,7 +341,9 @@ async def test_the_client_deletes_a_module_and_the_store_records_the_request(
     store = make_store()
     client = await mock_vco_client(store)
 
-    result = await client.delete_configuration_module(DeleteConfigurationModule(id_=1))
+    result = await client.configuration.delete_configuration_module.send(
+        DeleteConfigurationModule(id_=1)
+    )
 
     assert result == RowsModifiedConfirmation(rows=1)
     assert store.requests == [(DELETE, {"id": 1})]
@@ -355,7 +357,7 @@ async def test_the_client_names_the_enterprise_of_a_delete_when_given_one(
     store.enterprise_id = 7
     client = await mock_vco_client(store)
 
-    result = await client.delete_configuration_module(
+    result = await client.configuration.delete_configuration_module.send(
         DeleteConfigurationModule(id_=1, enterprise_id=7)
     )
 
@@ -369,7 +371,9 @@ async def test_a_delete_of_an_id_the_store_lacks_is_answered_with_no_row(
     store = make_store()
     client = await mock_vco_client(store)
 
-    result = await client.delete_configuration_module(DeleteConfigurationModule(id_=7))
+    result = await client.configuration.delete_configuration_module.send(
+        DeleteConfigurationModule(id_=7)
+    )
 
     assert result == RowsModifiedConfirmation(rows=0)
     assert list(store.rows) == [1]
@@ -379,7 +383,7 @@ async def test_the_mock_client_records_a_delete() -> None:
     client = MockVcoClient()
     request = DeleteConfigurationModule(id_=1)
 
-    result = await client.delete_configuration_module(request)
+    result = await client.configuration.delete_configuration_module.send(request)
 
     assert result == RowsModifiedConfirmation(rows=0)
     assert client.calls == [("delete_configuration_module", request)]
@@ -476,12 +480,14 @@ async def test_lose_answers_stores_the_write_and_then_times_out(
     )
 
     with pytest.raises(httpx2.ReadTimeout, match="the answer was lost"):
-        _ = await client.update_configuration_module(request)
+        _ = await client.configuration.update_configuration_module(request)
 
     assert store.rows[1]["data"] == EDITED
     assert store.rows[1]["version"] != "v1"
     request.version = store.rows[1]["version"]
-    _ = await client.update_configuration_module(request)  # write 2 is answered
+    _ = await client.configuration.update_configuration_module(
+        request
+    )  # write 2 is answered
     assert [method for method, _ in store.requests] == [UPDATE, UPDATE]
 
 
@@ -497,7 +503,7 @@ async def test_lose_answers_leaves_an_error_answered(
         version="stale",
     )
     with pytest.raises(ConfigConflictError):  # the refusal is the answer
-        _ = await client.update_configuration_module(request)
+        _ = await client.configuration.update_configuration_module(request)
     assert store.rows[1]["data"] == RAW
 
 

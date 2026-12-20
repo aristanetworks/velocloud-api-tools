@@ -22,39 +22,33 @@ earlier save would hide another writer's change since.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any
 
 from pydantic import MISSING
 
 from pyvelo.client.enums.configuration import ConfigurationModuleName
 from pyvelo.client.enums.profiles import GetConfigurationWith
 from pyvelo.client.schemas.configuration import (
-    ConfigurationModuleVersion,
     GetConfiguration,
     GetConfigurationModules,
 )
 from pyvelo.core.base import missing_if_none
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Awaitable, Callable, Sequence
 
-    from pyvelo.client.schemas.configuration import ConfigurationModuleBase
+    from pyvelo.client.schemas.configuration import (
+        ConfigurationModuleBase,
+        ConfigurationModuleVersion,
+    )
 
 __all__ = ["ModuleReads"]
 
 
-class _Reader(Protocol):
-    """The two reads ``ModuleReads`` makes: the configuration mixin's."""
-
-    async def get_configuration_rows(
-        self, request: GetConfiguration
-    ) -> list[dict[str, Any]]: ...
-
-    async def get_configuration_module_versions(
-        self, request: GetConfigurationModules
-    ) -> Sequence[ConfigurationModuleVersion]: ...
-
-
+type _ReadVersions = Callable[
+    [GetConfigurationModules], Awaitable[Sequence[ConfigurationModuleVersion]]
+]
+type _ReadRows = Callable[[GetConfiguration], Awaitable[list[dict[str, Any]]]]
 type _Key = tuple[int | None, int]
 """A configuration: its enterprise ID (None for the caller's own) and its ID."""
 
@@ -93,7 +87,7 @@ class ModuleReads:
 
     async def version(
         self,
-        client: _Reader,
+        read: _ReadVersions,
         module: ConfigurationModuleBase,
         enterprise_id: int | None,
     ) -> str | None:
@@ -106,14 +100,14 @@ class ModuleReads:
         configuration_id = _configuration_id(module)
         held = self._held.get((enterprise_id, configuration_id))
         if held is None or held.versions is None or module.id_ in held.unread_versions:
-            versions = await self.versions(client, configuration_id, enterprise_id)
+            versions = await self.versions(read, configuration_id, enterprise_id)
         else:
             versions = held.versions
         return versions.get(module.id_)
 
     async def versions(
         self,
-        client: _Reader,
+        read: _ReadVersions,
         configuration_id: int,
         enterprise_id: int | None,
         *,
@@ -127,7 +121,7 @@ class ModuleReads:
         not hold has no entry. A read of every module is kept. Any error of
         the request propagates.
         """
-        rows = await client.get_configuration_module_versions(
+        rows = await read(
             GetConfigurationModules(
                 enterprise_id=missing_if_none(enterprise_id),
                 configuration_id=configuration_id,
@@ -143,7 +137,7 @@ class ModuleReads:
 
     async def row(
         self,
-        client: _Reader,
+        read: _ReadRows,
         configuration_id: int,
         enterprise_id: int | None,
         module_id: int,
@@ -156,15 +150,16 @@ class ModuleReads:
         if held is None or held.rows is None or module_id in held.unread_rows:
             rows = {
                 row.get("id"): row
-                for row in await self.fresh_rows(
-                    client, configuration_id, enterprise_id
-                )
+                for row in await self.fresh_rows(read, configuration_id, enterprise_id)
             }
             return rows.get(module_id)
         return held.rows.get(module_id)
 
     async def all_rows(
-        self, client: _Reader, configuration_id: int, enterprise_id: int | None
+        self,
+        read: _ReadRows,
+        configuration_id: int,
+        enterprise_id: int | None,
     ) -> list[dict[str, Any]]:
         """Every module row of a configuration.
 
@@ -172,11 +167,14 @@ class ModuleReads:
         """
         held = self._held.get((enterprise_id, configuration_id))
         if held is None or held.rows is None or held.unread_rows:
-            return await self.fresh_rows(client, configuration_id, enterprise_id)
+            return await self.fresh_rows(read, configuration_id, enterprise_id)
         return list(held.rows.values())
 
     async def fresh_rows(
-        self, client: _Reader, configuration_id: int, enterprise_id: int | None
+        self,
+        read: _ReadRows,
+        configuration_id: int,
+        enterprise_id: int | None,
     ) -> list[dict[str, Any]]:
         """Every module row of a configuration, read now, each as it came.
 
@@ -185,7 +183,7 @@ class ModuleReads:
         ``ValidationError`` when what the VCO answers is not a configuration;
         an error of the request propagates.
         """
-        rows = await client.get_configuration_rows(
+        rows = await read(
             GetConfiguration(
                 id_=configuration_id,
                 enterprise_id=missing_if_none(enterprise_id),

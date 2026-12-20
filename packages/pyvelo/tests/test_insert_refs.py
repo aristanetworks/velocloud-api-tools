@@ -122,7 +122,7 @@ async def test_an_insert_with_a_declared_identity_sends_its_rows_in_one_request(
     module, plan = await probe_insert()
     store = a_store()
     client = await mock_vco_client(store)
-    _ = await client.write_module(module, plan)
+    _ = await client.configuration.write_module(module, plan)
 
     (insert,) = [params for method, params in store.requests if method == INSERT]
     assert insert["refs"][PROBE] == [
@@ -145,7 +145,7 @@ async def test_an_insert_is_read_back_and_its_rows_checked(
     module, plan = await probe_insert()
     store = a_store()
     client = await mock_vco_client(store)
-    write = await client.write_module(module, plan)
+    write = await client.configuration.write_module(module, plan)
 
     assert methods(store) == [INSERT, GET]
     assert write.module.refs_loaded
@@ -167,7 +167,7 @@ async def test_an_insert_the_vco_counted_is_read_back_once(
     store = a_store()
     store.return_data = False
     client = await mock_vco_client(store)
-    write = await client.write_module(module, plan)
+    write = await client.configuration.write_module(module, plan)
 
     assert methods(store) == [INSERT, GET]
     assert write.module.refs_loaded
@@ -183,7 +183,7 @@ async def test_an_inserted_row_the_vco_skipped_is_refs_dropped(
     client = await mock_vco_client(store)
 
     with pytest.raises(RefsDroppedError) as caught:
-        _ = await client.write_module(module, plan)
+        _ = await client.configuration.write_module(module, plan)
 
     assert methods(store) == [INSERT, GET]
     assert [edit.part for edit in caught.value.lost_edits] == ["refs"]
@@ -196,7 +196,7 @@ async def test_a_new_qos_module_with_reconciled_segments_is_inserted_without_ref
     assert plan.refs is None
     store = a_store()
     client = await mock_vco_client(store)
-    write = await client.write_module(module, plan)
+    write = await client.configuration.write_module(module, plan)
 
     (insert,) = [params for method, params in store.requests if method == INSERT]
     assert "refs" not in insert
@@ -210,14 +210,14 @@ async def test_a_module_found_by_if_absent_is_not_read_again(
     module, plan = await probe_insert()
     first = a_store()
     client = await mock_vco_client(first)
-    _ = await client.write_module(module, plan)
+    _ = await client.configuration.write_module(module, plan)
 
     again = store_of(module)
     again.objects.update(first.objects)
     again.rows.update(first.rows)
     again.configurations.update(first.configurations)
     client = await mock_vco_client(again)
-    write = await client.write_module(module, plan, if_absent=True)
+    write = await client.configuration.write_module(module, plan, if_absent=True)
 
     assert methods(again) == [GET]
     assert write.module.refs_loaded

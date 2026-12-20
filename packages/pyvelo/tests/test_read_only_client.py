@@ -77,7 +77,7 @@ async def test_write_is_refused_before_the_transport_sees_it() -> None:
     )
 
     with pytest.raises(VcoReadOnlyError) as caught:
-        _ = await client.update_configuration_module(request)
+        _ = await client.configuration.update_configuration_module(request)
 
     assert caught.value.method == "configuration/updateConfigurationModule"
     assert str(caught.value) == (

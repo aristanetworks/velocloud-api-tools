@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Self, cast, overload, override
+from typing import TYPE_CHECKING, Self, cast, overload
 
 from pydantic import MISSING
 
 from pyvelo.client.enums.configuration import ConfigurationModuleType
 from pyvelo.client.enums.enterprise import NetworkSegmentType
+from pyvelo.client.groups.configuration import ConfigurationGroup
 from pyvelo.client.models.configuration.common import SegmentMetadata
 from pyvelo.client.models.configuration.firewall.root import FirewallData
 from pyvelo.client.models.configuration.firewall.segment import FirewallSegment
@@ -213,6 +214,13 @@ class MockVcoClient(VcoClient):
             edges if edges is not None else []
         )
         self.calls: list[tuple[str, object]] = []
+        self._configuration_calls: ConfigurationGroup = ConfigurationGroup(self)
+        vars(self.configuration).update(
+            get_configuration=self.get_configuration,
+            update_configuration_module=self.update_configuration_module,
+            insert_configuration_module=self.insert_configuration_module,
+            delete_configuration_module=StubRead(self.delete_configuration_module),
+        )
         self._read_stack: Callable[
             [GetEdgeConfigurationStack], Awaitable[GetEdgeConfigurationStackResult]
         ] = self.edge.get_edge_configuration_stack
@@ -283,7 +291,6 @@ class MockVcoClient(VcoClient):
             raise RuntimeError("No configuration stack was provided to the mock client")
         return await self._read_stack(request)
 
-    @override
     async def get_configuration(
         self, request: GetConfiguration
     ) -> EdgeConfiguration | EnterpriseConfigurationProfile:
@@ -293,7 +300,7 @@ class MockVcoClient(VcoClient):
         """
         self.calls.append(("get_configuration", request))
         if request.id_ in self.store.configurations:
-            return await super().get_configuration(request)
+            return await self._configuration_calls.get_configuration(request)
         if self.stack is None:
             raise RuntimeError("No configuration stack was provided to the mock client")
         return self.stack[1]
@@ -335,32 +342,36 @@ class MockVcoClient(VcoClient):
             )
         ]
 
-    @override
     async def update_configuration_module(
         self,
         request: UpdateConfigurationModule,
         *,
         level: ConfigContext | None = None,
     ) -> AnyStoredModule | None:
+        """Record the update configuration module call and send it to the store."""
         self.calls.append(("update_configuration_module", request))
         self.update_requests.append(request)
-        return await super().update_configuration_module(request, level=level)
+        return await self._configuration_calls.update_configuration_module(
+            request, level=level
+        )
 
-    @override
     async def insert_configuration_module(
         self,
         request: InsertConfigurationModule,
         *,
         level: ConfigContext | None = None,
     ) -> InsertConfigurationModuleResult | AnyStoredModule:
+        """Record the insert configuration module call and send it to the store."""
         self.calls.append(("insert_configuration_module", request))
         self.insert_requests.append(request)
-        return await super().insert_configuration_module(request, level=level)
+        return await self._configuration_calls.insert_configuration_module(
+            request, level=level
+        )
 
-    @override
     async def delete_configuration_module(
         self, request: DeleteConfigurationModule
     ) -> RowsModifiedConfirmation:
+        """Record the delete configuration module call and send it to the store."""
         self.calls.append(("delete_configuration_module", request))
         self.delete_requests.append(request)
-        return await super().delete_configuration_module(request)
+        return await self._configuration_calls.delete_configuration_module.send(request)

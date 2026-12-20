@@ -32,7 +32,7 @@ async def test_a_version_that_is_the_one_read_answers_none_after_one_request(
     module, plan = await provider_set()
     store = a_store_holding(module)
     client = await mock_vco_client(store)
-    assert await client.check_module_version(module, plan) is None
+    assert await client.configuration.check_module_version(module, plan) is None
     assert methods(store) == [VERSION]
     assert store.requests[0][1]["configurationId"] == CONFIG
 
@@ -43,9 +43,9 @@ async def test_a_changed_version_with_the_changes_already_stored_answers_that_wr
     module, plan = await provider_set(with_data_change=True)
     store = a_store_holding(module)
     client = await mock_vco_client(store)
-    first = await client.write_module(module, plan)
+    first = await client.configuration.write_module(module, plan)
     store.requests.clear()
-    answer = await client.check_module_version(module, plan)
+    answer = await client.configuration.check_module_version(module, plan)
     assert answer is not None
     assert methods(store) == [VERSION, GET]
     assert answer.operation == "update"
@@ -61,7 +61,7 @@ async def test_a_changed_version_without_the_changes_is_a_conflict_and_sends_not
     store.other_writer(DS_ID, elsewhere)
     client = await mock_vco_client(store)
     with pytest.raises(ConfigConflictError) as caught:
-        _ = await client.check_module_version(module, plan)
+        _ = await client.configuration.check_module_version(module, plan)
     assert (caught.value.stated, caught.value.sent) == (False, False)
     assert caught.value.module is not None
     assert caught.value.module.version == store.rows[DS_ID]["version"]
@@ -75,7 +75,7 @@ async def test_a_module_without_a_version_is_not_read(
     module = module.model_copy(update={"version": None})
     store = a_store_holding(module)
     client = await mock_vco_client(store)
-    assert await client.check_module_version(module, plan) is None
+    assert await client.configuration.check_module_version(module, plan) is None
     assert store.requests == []
 
 
@@ -86,7 +86,7 @@ async def test_a_module_without_a_configuration_is_not_read(
     module = module.model_copy(update={"configuration_id": None})
     store = a_store_holding(module)
     client = await mock_vco_client(store)
-    assert await client.check_module_version(module, plan) is None
+    assert await client.configuration.check_module_version(module, plan) is None
     assert store.requests == []
 
 
@@ -107,7 +107,7 @@ async def test_a_plan_that_sends_no_refs_is_not_read(
     assert plan.refs is None
     store = store_of(module)
     client = await mock_vco_client(store)
-    assert await client.check_module_version(module, plan) is None
+    assert await client.configuration.check_module_version(module, plan) is None
     assert store.requests == []
 
 
@@ -128,7 +128,7 @@ async def test_a_plan_for_another_module_is_refused_before_a_request(
     with pytest.raises(
         ValueError, match="the plan is for device_settings, not business_policy"
     ):
-        _ = await client.check_module_version(other, plan)
+        _ = await client.configuration.check_module_version(other, plan)
     assert store.requests == []
 
 
@@ -138,7 +138,7 @@ async def test_version_checked_sends_no_version_read(
     module, plan = await provider_set()
     store = a_store_holding(module)
     client = await mock_vco_client(store)
-    _ = await client.write_module(module, plan, version_checked=True)
+    _ = await client.configuration.write_module(module, plan, version_checked=True)
     assert methods(store) == [UPDATE]
 
 
@@ -150,7 +150,7 @@ async def test_version_checked_leaves_the_conditional_update_to_refuse_a_stale_w
     store.other_writer(DS_ID, elsewhere)
     client = await mock_vco_client(store)
     with pytest.raises(ConfigConflictError):
-        _ = await client.write_module(module, plan, version_checked=True)
+        _ = await client.configuration.write_module(module, plan, version_checked=True)
     assert VERSION not in methods(store)
     assert UPDATE in methods(store)
 
@@ -161,5 +161,7 @@ async def test_version_checked_does_not_skip_the_read_that_decides_a_rebase(
     module, plan = await provider_set(with_data_change=True)
     store = a_store_holding(module)
     client = await mock_vco_client(store)
-    _ = await client.write_module(module, plan, rebase=True, version_checked=True)
+    _ = await client.configuration.write_module(
+        module, plan, rebase=True, version_checked=True
+    )
     assert methods(store)[0] == VERSION

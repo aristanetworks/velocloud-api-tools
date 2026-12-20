@@ -67,7 +67,6 @@ from pyvelo.client.groups.system_property import SystemPropertyGroup
 from pyvelo.client.groups.vco_diagnostics import VcoDiagnosticsGroup
 from pyvelo.client.groups.vco_inventory import VcoInventoryGroup
 from pyvelo.client.method_classes import is_read
-from pyvelo.client.operations.configuration import ConfigurationMixin
 from pyvelo.client.operations.enterprise import EnterpriseMixin
 from pyvelo.client.operations.generic import GenericMixin
 from pyvelo.client.operations.websocket import RemoteDiagnosticsMixin
@@ -190,7 +189,6 @@ async def _guard_tls_handshake(request: httpx2.Request) -> None:
 
 
 class VcoClientProtocol(
-    ConfigurationMixin,
     EnterpriseMixin,
     GenericMixin,
     RemoteDiagnosticsMixin,

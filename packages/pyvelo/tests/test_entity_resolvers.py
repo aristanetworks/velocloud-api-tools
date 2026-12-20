@@ -188,6 +188,10 @@ class FakeResolverClient:
             get_enterprise_edge_licenses=self.get_enterprise_edge_licenses
         )
 
+    @property
+    def configuration(self) -> SimpleNamespace:
+        return stub_group(get_applications=self.get_applications)
+
 
 # ---------------------------------------------------------------------------
 # ProfileResolver
@@ -462,6 +466,9 @@ def _fake_client(**answers: object) -> VcoClientProtocol:
     for method, answer in answers.items():
         if method == "get_enterprise_edge_licenses":
             client.license.get_enterprise_edge_licenses.send.return_value = answer
+            continue
+        if method == "get_applications":
+            client.configuration.get_applications.send.return_value = answer
             continue
         if method == "get_edge":
             client.edge.get_edge.send.return_value = answer

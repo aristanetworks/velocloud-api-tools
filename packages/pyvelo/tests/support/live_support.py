@@ -450,7 +450,7 @@ async def read_profile(
     request = GetConfiguration(id_=profile_id, with_=[GetConfigurationWith.MODULES])
     if enterprise_id is not None:
         request.enterprise_id = enterprise_id
-    return await client.get_configuration(request)
+    return await client.configuration.get_configuration(request)
 
 
 LAB_LIMIT = 50
@@ -1810,15 +1810,15 @@ def run_of(client: VcoClient) -> LiveRun:
     # Instance attributes, which shadow the methods: a spy a test puts over them
     # (``monkeypatch.setattr``) wraps these.
     attributes = vars(client)
-    attributes["update_configuration_module"] = _guarded_update(
-        run, client.update_configuration_module
+    vars(client.configuration)["update_configuration_module"] = _guarded_update(
+        run, client.configuration.update_configuration_module
     )
-    attributes["insert_configuration_module"] = _guarded_insert(
-        run, client.insert_configuration_module
+    vars(client.configuration)["insert_configuration_module"] = _guarded_insert(
+        run, client.configuration.insert_configuration_module
     )
-    attributes["delete_configuration_module"] = _guarded_delete(
-        run, client.delete_configuration_module
-    )
+    delete = client.configuration.delete_configuration_module
+    vars(delete)["send"] = _guarded_delete(run, delete.send)
+    vars(client.configuration)["delete_configuration_module"] = delete
     attributes["portal_paginated"] = _checked_pages(client.portal_paginated)
     for name, (method, kind) in ROLE_CALLS.items():
         if kind == "cluster" or name.startswith("enable_"):
@@ -1983,7 +1983,7 @@ async def delete_module(site: Site, module_id: int) -> None:
     """
     run = run_of(site.client)
     run.check_delete(site.configuration_id, site.name.value, module_id)
-    result = await site.client.delete_configuration_module(
+    result = await site.client.configuration.delete_configuration_module.send(
         _delete_request(site, module_id)
     )
     check(not result.error, f"deleting the {site.name.value} module was refused")
@@ -2004,7 +2004,7 @@ async def delete_again(site: Site, module_id: int) -> RowsModifiedConfirmation:
     run.check_delete_again(site.configuration_id, site.name.value, module_id)
     token = _deleting_again.set(module_id)
     try:
-        return await site.client.delete_configuration_module(
+        return await site.client.configuration.delete_configuration_module.send(
             _delete_request(site, module_id)
         )
     finally:
@@ -2016,7 +2016,7 @@ async def insert_module(site: Site, data: object, refs: object) -> None:
     data = expect(data, dict, "the data to insert")
     enterprise = site.enterprise_id if site.enterprise_id is not None else MISSING
     if site.name is ConfigurationModuleName.FIREWALL:
-        _ = await site.client.insert_configuration_module(
+        _ = await site.client.configuration.insert_configuration_module(
             InsertFirewallConfigurationModule(
                 configuration_id=site.configuration_id,
                 data=copy.deepcopy(data),
@@ -2024,7 +2024,7 @@ async def insert_module(site: Site, data: object, refs: object) -> None:
             )
         )
     elif site.name is ConfigurationModuleName.QOS:
-        _ = await site.client.insert_configuration_module(
+        _ = await site.client.configuration.insert_configuration_module(
             InsertQosConfigurationModule(
                 configuration_id=site.configuration_id,
                 data=copy.deepcopy(data),
@@ -2294,7 +2294,7 @@ async def write_data(site: Site, module: AnyStoredModule, data: object) -> None:
     Send it with the refs a library write of it carries (``refs_as_read``).
     """
     document = expect(data, dict, "the data to write")
-    _ = await site.client.update_configuration_module(
+    _ = await site.client.configuration.update_configuration_module(
         UpdateConfigurationModule(
             configuration_module_id=module.id_,
             enterprise_id=(
@@ -2864,8 +2864,8 @@ def without_return_data(client: VcoClient, monkeypatch: pytest.MonkeyPatch) -> N
     counts every write before anything is sent. The request passed in is
     changed.
     """
-    update = client.update_configuration_module
-    insert = client.insert_configuration_module
+    update = client.configuration.update_configuration_module
+    insert = client.configuration.insert_configuration_module
 
     async def update_without(
         request: UpdateConfigurationModule, *, level: ConfigContext | None = None
@@ -2879,8 +2879,12 @@ def without_return_data(client: VcoClient, monkeypatch: pytest.MonkeyPatch) -> N
         request.return_data = MISSING
         return await insert(request, level=level)
 
-    monkeypatch.setattr(client, "update_configuration_module", update_without)
-    monkeypatch.setattr(client, "insert_configuration_module", insert_without)
+    monkeypatch.setattr(
+        client.configuration, "update_configuration_module", update_without
+    )
+    monkeypatch.setattr(
+        client.configuration, "insert_configuration_module", insert_without
+    )
 
 
 def losing_the_insert_answer(
@@ -2904,7 +2908,7 @@ def losing_the_insert_answer(
     block to take it off sooner.
     """
     inserted: list[int] = []
-    insert = client.insert_configuration_module
+    insert = client.configuration.insert_configuration_module
     lost = False
 
     async def losing(
@@ -2919,7 +2923,7 @@ def losing_the_insert_answer(
             inserted.append(stored.id_)
         raise httpx2.ReadTimeout("the answer to the insert was lost")
 
-    monkeypatch.setattr(client, "insert_configuration_module", losing)
+    monkeypatch.setattr(client.configuration, "insert_configuration_module", losing)
     return inserted
 
 

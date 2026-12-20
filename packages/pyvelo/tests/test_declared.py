@@ -1,31 +1,18 @@
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
-from typing import Final, NamedTuple
 
 import httpx2
 import pytest
-from pydantic import MISSING, ValidationError
-from pyvelo.client import VcoClient
+from pydantic import ValidationError
 from pyvelo.client.endpoints import (
     Counted,
     CountedRead,
 )
 from pyvelo.client.enums.software_update import SoftwareUpdateType
-from pyvelo.client.exceptions import (
-    PRECONDITION_FAILED,
-    ConfigConflictError,
-    LayerUnknownError,
-    VcoError,
-)
 from pyvelo.client.filters.spec import FilterError
 from pyvelo.client.groups.edge import EdgeGroup
 from pyvelo.client.groups.enterprise import EnterpriseGroup
 from pyvelo.client.groups.event import EventGroup
-from pyvelo.client.schemas.configuration import (
-    ConfigurationModuleUpdate,
-    GetConfigurationModules,
-    UpdateConfigurationModule,
-)
 from pyvelo.client.schemas.edge_filter_spec import EVERY_EDGE_STATE
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdgeList, GetEnterpriseEdges
 from pyvelo.client.schemas.event import GetEnterpriseEvents, GetEnterpriseEventsItem
@@ -35,7 +22,6 @@ from pyvelo.client.schemas.monitoring import (
 from pyvelo.core import ApiInterval
 from pyvelo.core.base import CountResult
 from pyvelo.core.filters import F
-from pyvelo.core.layers import Edge, Profile
 from pyvelo.testing import MockVcoClientFactory, make_jsonrpc_response
 
 from ._type_support import (
@@ -83,16 +69,6 @@ async def test_a_named_enterprise_wins_over_the_default(
     ]
 
 
-_PRECONDITION_ERROR: Final[JsonObject] = {
-    "code": -32003,
-    "message": "validationError",
-    "data": {
-        "valid": False,
-        "error": [{"code": PRECONDITION_FAILED, "message": "module 7 has changed"}],
-    },
-}
-
-
 def _fixed(
     sent: list[JsonObject], status: int, envelope: Mapping[str, object]
 ) -> Callable[[httpx2.Request], httpx2.Response]:
@@ -102,138 +78,6 @@ def _fixed(
         return httpx2.Response(status, json=envelope)
 
     return handler
-
-
-async def _outcome(call: Awaitable[object]) -> object:
-    try:
-        return await call
-    except VcoError as error:
-        return type(error)
-
-
-async def _both(
-    mock_vco_client: MockVcoClientFactory,
-    handler: Callable[[list[JsonObject]], Callable[[httpx2.Request], httpx2.Response]],
-    today: Callable[[VcoClient], Awaitable[object]],
-    declared: Callable[[VcoClient], Awaitable[object]],
-) -> tuple[list[JsonObject], list[object]]:
-    sent: list[JsonObject] = []
-    async with await mock_vco_client(handler(sent)) as client:
-        outcomes = [
-            await _outcome(today(client)),
-            await _outcome(declared(client)),
-        ]
-    return sent, outcomes
-
-
-def _update(*, version: str | None, return_data: bool) -> UpdateConfigurationModule:
-    return UpdateConfigurationModule(
-        configuration_module_id=7,
-        version=MISSING if version is None else version,
-        return_data=True if return_data else MISSING,
-        update=ConfigurationModuleUpdate(data={"segments": []}),
-    )
-
-
-class _UpdateCase(NamedTuple):
-    status: int
-    answer: Mapping[str, object]
-    version: str | None
-    return_data: bool
-    expected: type[VcoError] | None
-
-
-_UPDATE_CASES: Final = [
-    _UpdateCase(
-        200,
-        make_jsonrpc_response(result={"rows": 1}),
-        "3",
-        return_data=False,
-        expected=None,
-    ),
-    _UpdateCase(
-        200,
-        make_jsonrpc_response(result={"rows": 0}),
-        "3",
-        return_data=False,
-        expected=ConfigConflictError,
-    ),
-    _UpdateCase(
-        200,
-        make_jsonrpc_response(error=_PRECONDITION_ERROR),
-        "3",
-        return_data=False,
-        expected=ConfigConflictError,
-    ),
-    _UpdateCase(
-        412,
-        make_jsonrpc_response(error=_PRECONDITION_ERROR),
-        "3",
-        return_data=True,
-        expected=ConfigConflictError,
-    ),
-    _UpdateCase(
-        200,
-        make_jsonrpc_response(result={"rows": 1}),
-        None,
-        return_data=True,
-        expected=None,
-    ),
-    _UpdateCase(
-        200,
-        make_jsonrpc_response(result={"name": "firewall", "id": 3}),
-        None,
-        return_data=True,
-        expected=LayerUnknownError,
-    ),
-]
-
-
-@pytest.mark.parametrize("case", _UPDATE_CASES)
-async def test_the_hand_written_update_answers_as_the_operation_does(
-    mock_vco_client: MockVcoClientFactory, case: _UpdateCase
-) -> None:
-    request = _update(version=case.version, return_data=case.return_data)
-    sent, outcomes = await _both(
-        mock_vco_client,
-        lambda sent: _fixed(sent, case.status, case.answer),
-        lambda client: client.update_configuration_module(request),
-        lambda vco: vco.configuration.update_configuration_module(request),
-    )
-    assert outcomes == [case.expected, case.expected]
-    assert sent[0] == sent[1]
-
-
-async def test_the_hand_written_module_reads_send_what_the_operations_send(
-    mock_vco_client: MockVcoClientFactory,
-) -> None:
-    modules = GetConfigurationModules(configuration_id=9)
-    answer = make_jsonrpc_response(result=[])
-    for today, declared in [
-        (
-            lambda client: client.get_configuration_modules(modules, layer=Edge),
-            lambda vco: vco.configuration.get_configuration_modules(
-                modules, layer=Edge
-            ),
-        ),
-        (
-            lambda client: client.get_configuration_modules(modules, layer=Profile),
-            lambda vco: vco.configuration.get_configuration_modules(
-                modules, layer=Profile
-            ),
-        ),
-        (
-            lambda client: client.get_configuration_module_versions(modules),
-            lambda vco: vco.configuration.get_configuration_module_versions.send(
-                modules
-            ),
-        ),
-    ]:
-        sent, outcomes = await _both(
-            mock_vco_client, lambda sent: _fixed(sent, 200, answer), today, declared
-        )
-        assert outcomes == [[], []]
-        assert sent[0] == sent[1]
 
 
 @pytest.mark.parametrize(

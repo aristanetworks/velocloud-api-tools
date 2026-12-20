@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast, final
 
 import pytest
@@ -95,6 +96,10 @@ class Stub:
             get_enterprise_flow_metrics=self.get_enterprise_flow_metrics,
             get_edge_link_metrics=self.get_edge_link_metrics,
         )
+
+    @property
+    def configuration(self) -> SimpleNamespace:
+        return stub_group(get_applications=self.get_applications)
 
 
 def test_metric_columns_snake_case_in_order_without_duplicates() -> None:

@@ -242,16 +242,20 @@ def refused_writes(vco_client: VcoClient, monkeypatch: pytest.MonkeyPatch) -> li
         attempts.append("insert")
         raise WriteRefusedError
 
-    monkeypatch.setattr(vco_client, "update_configuration_module", refuse_update)
-    monkeypatch.setattr(vco_client, "insert_configuration_module", refuse_insert)
+    monkeypatch.setattr(
+        vco_client.configuration, "update_configuration_module", refuse_update
+    )
+    monkeypatch.setattr(
+        vco_client.configuration, "insert_configuration_module", refuse_insert
+    )
     return attempts
 
 
 @pytest.fixture
 def writes(vco_client: VcoClient, monkeypatch: pytest.MonkeyPatch) -> Writes:
     record = Writes(updates=[], inserts=[])
-    update = vco_client.update_configuration_module
-    insert = vco_client.insert_configuration_module
+    update = vco_client.configuration.update_configuration_module
+    insert = vco_client.configuration.insert_configuration_module
 
     async def spy_update(
         request: UpdateConfigurationModule, *, level: ConfigContext | None = None
@@ -265,8 +269,12 @@ def writes(vco_client: VcoClient, monkeypatch: pytest.MonkeyPatch) -> Writes:
         record.inserts.append(request)
         return await insert(request, level=level)
 
-    monkeypatch.setattr(vco_client, "update_configuration_module", spy_update)
-    monkeypatch.setattr(vco_client, "insert_configuration_module", spy_insert)
+    monkeypatch.setattr(
+        vco_client.configuration, "update_configuration_module", spy_update
+    )
+    monkeypatch.setattr(
+        vco_client.configuration, "insert_configuration_module", spy_insert
+    )
     return record
 
 

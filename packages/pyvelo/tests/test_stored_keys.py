@@ -676,7 +676,9 @@ async def test_a_planned_removal_of_a_stored_icmp_service_is_stored(
     store = store_of(edge)
     client = await mock_vco_client(store)
     data = {"segments": [], "services": {"ssh": {"enabled": False}}}
-    write = await client.write_module(edge, plan_module(edge, data, level=EDGE))
+    write = await client.configuration.write_module(
+        edge, plan_module(edge, data, level=EDGE)
+    )
     assert write.module.raw_data == data
     assert store.rows[edge.id_]["data"] == data
 

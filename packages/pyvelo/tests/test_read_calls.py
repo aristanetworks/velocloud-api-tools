@@ -13,12 +13,11 @@ from pyvelo.client.enums.metrics import (
     FirewallUrlCategoryViewBy,
     FirewallUrlReputationViewBy,
 )
+from pyvelo.client.groups.configuration import ConfigurationGroup
 from pyvelo.client.groups.enterprise import EnterpriseGroup
 from pyvelo.client.groups.event import EventGroup
 from pyvelo.client.groups.metrics import MetricsGroup
 from pyvelo.client.groups.monitoring import MonitoringGroup
-from pyvelo.client.operations import vco_method_of
-from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.core import ApiInterval
 from pyvelo.frames._names import NameLookup
 from pyvelo.frames.declarations import AnyReadDecl, ByPresence, ByValue
@@ -85,7 +84,7 @@ ARGUMENTS: dict[str, dict[str, object]] = {
 }
 LOOKUP_METHODS: Mapping[NameLookup, str] = {
     "edges_links": EnterpriseGroup.get_enterprise_edges.method,
-    "apps": vco_method_of(VcoClientProtocol.get_applications),
+    "apps": ConfigurationGroup.get_applications.method,
     "segments": EnterpriseGroup.get_enterprise_network_segments.method,
 }
 
@@ -122,7 +121,7 @@ REPLIES: Mapping[str, object] = {
     EventGroup.get_enterprise_events.method: PAGE,
     "event/getEnterpriseEvents": {**PAGE, "metadata": {"more": False, "limit": 2048}},
     MonitoringGroup.get_link_degradation_details.method: PAGE,
-    vco_method_of(VcoClientProtocol.get_applications): {
+    ConfigurationGroup.get_applications.method: {
         "all": CATALOG,
         "routable": CATALOG,
     },

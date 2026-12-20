@@ -232,7 +232,7 @@ async def _update[M: ConfigurationModuleBase](
 ) -> M:
     """``update_module``; a write error fails the test with ``outcome`` alone."""
     try:
-        return await lab.client.update_module(
+        return await lab.client.configuration.update_module(
             module, data, enterprise_id=lab.enterprise_id
         )
     except ModuleWriteError as error:
@@ -593,7 +593,7 @@ async def test_a_module_read_before_another_write_is_refused(
         # module as stored, whose value there is the other write's: a clash,
         # WriteNotAppliedError.
         with pytest.raises((ConfigConflictError, WriteNotAppliedError)) as caught:
-            _ = await lab.client.update_module(
+            _ = await lab.client.configuration.update_module(
                 older, data_of(older), enterprise_id=lab.enterprise_id
             )
         error = caught.value
@@ -683,7 +683,7 @@ async def test_update_module_returns_the_module_as_stored(
         # edits a value neither write touched, so nothing at its path moved: a
         # conflict, whichever form the refusal takes.
         with pytest.raises(ModuleWriteError) as caught:
-            _ = await lab.client.update_module(
+            _ = await lab.client.configuration.update_module(
                 stale, _raised(stale, VIDEO_RED), enterprise_id=lab.enterprise_id
             )
         error = caught.value
@@ -731,7 +731,7 @@ async def test_a_request_without_a_version_is_not_checked(lab: Lab) -> None:
             older, plan_module(older), lab.enterprise_id
         )
         stale.version = MISSING
-        _ = await lab.client.update_configuration_module(stale)
+        _ = await lab.client.configuration.update_configuration_module(stale)
         after = await site.read_present()
         stored = changes_between(Name.WAN, original.data, after.raw_data, WanData)
         check(
@@ -763,7 +763,7 @@ async def test_a_data_edit_sends_its_refs_as_read(
     layout = await lab.pick_writable_edge(Name.DEVICE_SETTINGS, _has_refs, "with refs")
     site = lab.edge_site(layout, Name.DEVICE_SETTINGS)
     sent: list[UpdateConfigurationModule] = []
-    send = lab.client.update_configuration_module
+    send = lab.client.configuration.update_configuration_module
 
     async def spy(
         request: UpdateConfigurationModule, *, level: ConfigContext | None = None
@@ -784,7 +784,9 @@ async def test_a_data_edit_sends_its_refs_as_read(
             "a module with no edit planned refs",
         )
 
-        monkeypatch.setattr(lab.client, "update_configuration_module", spy)
+        monkeypatch.setattr(
+            lab.client.configuration, "update_configuration_module", spy
+        )
         _ = await apply_steps(lab, site, DeviceSettingsData, _lan_steps(module.data))
         check(len(sent) == 1, f"expected one write, saw {len(sent)}")
         raw_refs: object = module.raw_refs
@@ -862,7 +864,7 @@ async def test_the_answer_to_a_stale_version_is_recorded(
         answers = record_answers(lab.client, monkeypatch)
         raised = "nothing"
         try:
-            _ = await lab.client.update_configuration_module(stale)
+            _ = await lab.client.configuration.update_configuration_module(stale)
         except VcoError as error:
             raised = type(error).__name__
         updates = [
@@ -921,7 +923,7 @@ async def test_writes_answered_without_the_row_are_read_back(
             data = expect(data_of(module), WanData, "the WAN data")
             expect(data.links, list, "the WAN links")[0].description = text
 
-        write = await lab.client.write_module(
+        write = await lab.client.configuration.write_module(
             newer, plan_module(newer), enterprise_id=lab.enterprise_id
         )
         check(
@@ -950,7 +952,7 @@ async def test_writes_answered_without_the_row_are_read_back(
 
         answers.clear()
         with pytest.raises(ConfigConflictError) as caught:
-            _ = await lab.client.write_module(
+            _ = await lab.client.configuration.write_module(
                 older, plan_module(older), enterprise_id=lab.enterprise_id
             )
         error = caught.value
@@ -1041,7 +1043,7 @@ async def test_a_write_with_no_checkable_change_asks_for_a_count(
         )
 
         requests: list[UpdateConfigurationModule] = []
-        send = lab.client.update_configuration_module
+        send = lab.client.configuration.update_configuration_module
 
         async def spy(
             request: UpdateConfigurationModule, *, level: ConfigContext | None = None
@@ -1049,10 +1051,12 @@ async def test_a_write_with_no_checkable_change_asks_for_a_count(
             requests.append(request)
             return await send(request, level=level)
 
-        monkeypatch.setattr(lab.client, "update_configuration_module", spy)
+        monkeypatch.setattr(
+            lab.client.configuration, "update_configuration_module", spy
+        )
         answers = record_answers(lab.client, monkeypatch)
         try:
-            write = await lab.client.write_module(
+            write = await lab.client.configuration.write_module(
                 module, plan, enterprise_id=lab.enterprise_id
             )
         except ConfigConflictError as error:

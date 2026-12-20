@@ -138,7 +138,7 @@ async def test_returned_row_is_a_module_with_its_raw_data_and_level(
 ) -> None:
     store = firewall_store()
     client = await mock_vco_client(store)
-    module = await client.update_configuration_module(
+    module = await client.configuration.update_configuration_module(
         req("1700", return_data=True, data=EDITED), level=ConfigContext.EDGE
     )
     assert isinstance(module, FirewallConfigurationModule)
@@ -156,7 +156,7 @@ async def test_precondition_failure_is_a_conflict(
     store.other_writer(7, lambda row: row.update(description="changed elsewhere"))
     client = await mock_vco_client(store)
     with pytest.raises(ConfigConflictError) as exc:
-        _ = await client.update_configuration_module(
+        _ = await client.configuration.update_configuration_module(
             req("1700", return_data=return_data)
         )
     assert (exc.value.module_id, exc.value.version) == (7, "1700")
@@ -171,7 +171,7 @@ async def test_zero_rows_with_version_is_a_conflict(
         lambda _: httpx2.Response(200, json=make_jsonrpc_response({"rows": 0}))
     )
     with pytest.raises(ConfigConflictError) as exc:
-        _ = await client.update_configuration_module(req("1700"))
+        _ = await client.configuration.update_configuration_module(req("1700"))
     assert (exc.value.module_id, exc.value.version) == (7, "1700")
     assert exc.value.detail == "no rows were modified"
     assert str(exc.value) == (
@@ -186,7 +186,7 @@ async def test_zero_rows_without_version_is_not(
     client = await mock_vco_client(
         lambda _: httpx2.Response(200, json=make_jsonrpc_response({"rows": 0}))
     )
-    assert await client.update_configuration_module(req(None)) is None
+    assert await client.configuration.update_configuration_module(req(None)) is None
 
 
 @pytest.mark.parametrize("version", ["1700", None])
@@ -197,7 +197,7 @@ async def test_one_row_is_a_write(
     client = await mock_vco_client(
         lambda _: httpx2.Response(200, json=make_jsonrpc_response({"rows": 1}))
     )
-    assert await client.update_configuration_module(req(version)) is None
+    assert await client.configuration.update_configuration_module(req(version)) is None
 
 
 async def test_result_error_stays_an_operation_error(
@@ -209,7 +209,7 @@ async def test_result_error_stays_an_operation_error(
         )
     )
     with pytest.raises(VcoOperationError):
-        _ = await client.update_configuration_module(req("1700"))
+        _ = await client.configuration.update_configuration_module(req("1700"))
 
 
 async def test_result_error_with_zero_rows_is_not_a_conflict(
@@ -221,7 +221,7 @@ async def test_result_error_with_zero_rows_is_not_a_conflict(
         )
     )
     with pytest.raises(VcoOperationError):
-        _ = await client.update_configuration_module(req("1700"))
+        _ = await client.configuration.update_configuration_module(req("1700"))
 
 
 @pytest.mark.parametrize("version", ["1700", None])
@@ -235,7 +235,7 @@ async def test_unknown_module_is_still_an_operation_error(
         )
     )
     with pytest.raises(VcoOperationError) as exc:
-        _ = await client.update_configuration_module(req(version))
+        _ = await client.configuration.update_configuration_module(req(version))
     assert not isinstance(exc.value, ConfigConflictError)
 
 
@@ -255,7 +255,7 @@ async def test_error_response_mentioning_version_is_not_a_conflict(
         )
     )
     with pytest.raises(VcoOperationError) as exc:
-        _ = await client.update_configuration_module(req("1700"))
+        _ = await client.configuration.update_configuration_module(req("1700"))
     assert not isinstance(exc.value, ConfigConflictError)
 
 
@@ -268,10 +268,14 @@ async def test_asked_for_data_and_got_a_row_count(
     """
     store = firewall_store(return_data=False)
     client = await mock_vco_client(store)
-    fresh = await client.update_configuration_module(req("1700", return_data=True))
+    fresh = await client.configuration.update_configuration_module(
+        req("1700", return_data=True)
+    )
     assert fresh is None
     with pytest.raises(ConfigConflictError) as stale:
-        _ = await client.update_configuration_module(req("1700", return_data=True))
+        _ = await client.configuration.update_configuration_module(
+            req("1700", return_data=True)
+        )
     assert stale.value.detail == "no rows were modified"
 
 
@@ -293,19 +297,19 @@ async def test_a_result_that_is_neither_raises(
         lambda _: httpx2.Response(200, json=make_jsonrpc_response(answer))
     )
     with pytest.raises(VcoOperationError, match="neither"):
-        _ = await client.update_configuration_module(
+        _ = await client.configuration.update_configuration_module(
             req("1700", return_data=return_data)
         )
 
 
 async def send_update(client: VcoClient) -> object:
-    return await client.update_configuration_module(
+    return await client.configuration.update_configuration_module(
         req("1700", return_data=True), level=ConfigContext.EDGE
     )
 
 
 async def send_insert(client: VcoClient) -> object:
-    return await client.insert_configuration_module(
+    return await client.configuration.insert_configuration_module(
         InsertFirewallConfigurationModule(
             configuration_id=10, data={"segments": []}, return_data=True
         ),
@@ -335,7 +339,7 @@ async def test_insert_with_return_data_returns_the_module(
 ) -> None:
     store = firewall_store()
     client = await mock_vco_client(store)
-    module = await client.insert_configuration_module(
+    module = await client.configuration.insert_configuration_module(
         qos_insert(return_data=True), level=ConfigContext.EDGE
     )
     assert isinstance(module, QosConfigurationModule)
@@ -349,7 +353,7 @@ async def test_insert_without_it_returns_the_id_as_today(
 ) -> None:
     store = firewall_store()
     client = await mock_vco_client(store)
-    result = await client.insert_configuration_module(qos_insert())
+    result = await client.configuration.insert_configuration_module(qos_insert())
     assert isinstance(result, InsertConfigurationModuleResult)
     assert result.id_ == 8
 
@@ -383,7 +387,9 @@ async def test_precondition_failure_in_an_http_error_is_a_conflict(
         )
     )
     with pytest.raises(ConfigConflictError) as exc:
-        _ = await client.update_configuration_module(req("1700", return_data=True))
+        _ = await client.configuration.update_configuration_module(
+            req("1700", return_data=True)
+        )
     assert (exc.value.module_id, exc.value.version) == (7, "1700")
     assert exc.value.detail == "the VCO refused the version"
     cause = exc.value.__cause__
@@ -404,7 +410,7 @@ async def test_any_other_http_error_of_an_update_is_an_http_error(
     for answer in answers:
         client = await mock_vco_client(lambda _, answer=answer: answer)
         with pytest.raises(VcoHttpError):
-            _ = await client.update_configuration_module(req("1700"))
+            _ = await client.configuration.update_configuration_module(req("1700"))
 
 
 async def test_the_same_body_from_another_operation_is_an_http_error(
@@ -416,4 +422,4 @@ async def test_the_same_body_from_another_operation_is_an_http_error(
         )
     )
     with pytest.raises(VcoHttpError):
-        _ = await client.insert_configuration_module(qos_insert())
+        _ = await client.configuration.insert_configuration_module(qos_insert())

@@ -18,7 +18,7 @@ from pyvelo.client.exceptions import (
     SegmentSetError,
     VcoOperationError,
 )
-from pyvelo.client.operations.configuration import check_found_insert
+from pyvelo.client.groups.configuration import check_found_insert
 from pyvelo.client.schemas.configuration import DeleteConfigurationModule
 from pyvelo.config import add, delete
 from pyvelo.config.pipeline import ConfigPipeline

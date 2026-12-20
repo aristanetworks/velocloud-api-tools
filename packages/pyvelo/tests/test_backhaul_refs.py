@@ -611,7 +611,7 @@ async def test_the_returned_row_is_applied(
     store = a_service_store(module)
     client = await mock_vco_client(store)
 
-    write = await client.write_module(module, planned)
+    write = await client.configuration.write_module(module, planned)
 
     (row,) = [c for c in write.applied if c.part == "refs"]
     assert BACKHAUL_REF in str(row.path)
@@ -628,7 +628,7 @@ async def test_the_returned_row_is_checked(
     client = await mock_vco_client(store)
 
     with pytest.raises(RefsDroppedError) as caught:
-        _ = await client.write_module(module, planned)
+        _ = await client.configuration.write_module(module, planned)
 
     (lost,) = caught.value.lost_edits
     assert lost.part == "refs"
@@ -645,10 +645,10 @@ async def test_update_module_takes_the_profile_device_settings(
     client = await mock_vco_client(store)
 
     with pytest.raises(HubServiceNotFoundError):
-        _ = await client.update_module(module, data)
+        _ = await client.configuration.update_module(module, data)
     assert store.requests == []
 
-    stored = await client.update_module(
+    stored = await client.configuration.update_module(
         module, data, profile_device_settings=profile_services()
     )
 

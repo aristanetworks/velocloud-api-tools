@@ -1124,7 +1124,7 @@ async def test_a_provider_row_the_vco_stored_is_applied(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     module, plan, store, client = await provider_set_over_a_store(mock_vco_client)
-    write = await client.write_module(module, plan)
+    write = await client.configuration.write_module(module, plan)
     (row,) = [c for c in write.applied if c.part == "refs"]
     assert str(row.path) == PRIMARY_ROW_PATH
     assert row.owner is not None
@@ -1140,7 +1140,7 @@ async def test_a_provider_row_the_vco_skipped_is_refs_dropped(
     module, plan, store, client = await provider_set_over_a_store(mock_vco_client)
     store.skipped_objects.add(701)
     with pytest.raises(RefsDroppedError) as caught:
-        _ = await client.write_module(module, plan)
+        _ = await client.configuration.write_module(module, plan)
     (lost,) = caught.value.lost_edits
     assert lost.part == "refs"
     assert f"\n  refs {PRIMARY_OWNER} " in str(caught.value)
@@ -1174,7 +1174,7 @@ async def test_a_skipped_row_leaves_the_others_stored_and_sends_no_further_reque
     module, plan, store, client = await provider_set_over_a_store(mock_vco_client)
     store.skipped_objects.add(701)
     with pytest.raises(RefsDroppedError) as caught:
-        _ = await client.write_module(module, plan)
+        _ = await client.configuration.write_module(module, plan)
     assert [method for method, _ in store.requests] == [VERSION, UPDATE]
     assert list(store.rows[module.id_]["refs"]) == [SEGMENT]
     assert caught.value.module is not None
@@ -1187,7 +1187,7 @@ async def test_every_row_lost_lists_them_all_and_carries_the_refs_as_read(
     module, plan, store, client = await provider_set_over_a_store(mock_vco_client)
     store.skipped_objects.update({SEG0_OBJECT, 701})
     with pytest.raises(RefsDroppedError) as caught:
-        _ = await client.write_module(module, plan)
+        _ = await client.configuration.write_module(module, plan)
     error = caught.value
     assert error.every_row_lost
     read_path = f'"{SEGMENT}"[{SEG0}]'
@@ -1227,7 +1227,7 @@ async def test_refs_as_read_leaves_out_an_append_only_row_present_as_read(
     store.skipped_objects.update({SEG0_OBJECT, 701})
     client = await mock_vco_client(store)
     with pytest.raises(RefsDroppedError) as caught:
-        _ = await client.write_module(module, plan)
+        _ = await client.configuration.write_module(module, plan)
     error = caught.value
     assert error.every_row_lost
     assert vnf in cast("dict[str, Any]", module.raw_refs)
@@ -1247,7 +1247,7 @@ async def test_a_row_sent_as_read_the_vco_dropped_is_a_server_change(
 ) -> None:
     module, plan, store, client = await provider_set_over_a_store(mock_vco_client)
     store.skipped_objects.add(SEG0_OBJECT)
-    write = await client.write_module(module, plan)
+    write = await client.configuration.write_module(module, plan)
     assert ref_paths(write.applied) == [PRIMARY_ROW_PATH]
     (dropped,) = write.server_changes
     assert dropped.part == "refs"
@@ -1292,7 +1292,9 @@ async def test_processor_rows_are_not_compared(
     )
     assert plan.refs is not None
     assert CSS_SITE in plan.refs
-    write = await client.write_module(module, plan)  # the row is stored again, new ID
+    write = await client.configuration.write_module(
+        module, plan
+    )  # the row is stored again, new ID
     site = store.rows[module.id_]["refs"][CSS_SITE]
     assert site["id"] != SITE_ROW["id"]
     assert write.server_changes == ()
@@ -1310,7 +1312,7 @@ async def test_a_change_of_a_processor_row_is_reported_and_is_not_a_lost_edit(
         new["refs"][CSS_SITE]["logicalId"] = DNS_A  # the processor chose another site
 
     store.on_store.append(processor)
-    write = await client.write_module(module, plan)
+    write = await client.configuration.write_module(module, plan)
     assert write.left_out == ()
     assert [(str(c.path), c.as_read is MISSING) for c in write.server_changes] == [
         (f'"{CSS_SITE}"[{DNS_B}]', False),
@@ -1337,7 +1339,7 @@ async def test_a_data_and_a_ref_failure_is_write_not_applied_listing_both(
     store.on_store.append(revert)
     client = await mock_vco_client(store)
     with pytest.raises(WriteNotAppliedError) as caught:
-        _ = await client.write_module(module, plan)
+        _ = await client.configuration.write_module(module, plan)
     assert type(caught.value) is WriteNotAppliedError
     assert sorted((c.part, str(c.path)) for c in caught.value.lost_edits) == [
         ("data", "ntp"),
@@ -1363,7 +1365,7 @@ async def test_a_row_the_plan_removed_is_applied_when_it_is_gone(
     store = store_of(module)
     store.objects.update(store_with_services().objects)
     client = await mock_vco_client(store)
-    write = await client.write_module(module, plan)
+    write = await client.configuration.write_module(module, plan)
     (removed,) = [c for c in write.applied if c.part == "refs"]
     assert (str(removed.path), removed.intended) == (PRIMARY_ROW_PATH, MISSING)
     assert write.server_changes == ()
@@ -1383,7 +1385,7 @@ async def test_a_row_the_plan_removed_that_is_still_stored_is_refs_dropped(
     store.on_store.append(put_back)
     client = await mock_vco_client(store)
     with pytest.raises(RefsDroppedError) as caught:
-        _ = await client.write_module(module, plan)
+        _ = await client.configuration.write_module(module, plan)
     (lost,) = caught.value.lost_edits
     assert str(lost.path) == PRIMARY_ROW_PATH
     assert lost.intended is MISSING
@@ -1416,7 +1418,7 @@ async def test_a_refused_refs_only_write_is_a_conflict(
         )
     )
     with pytest.raises(ConfigConflictError) as caught:
-        _ = await client.write_module(module, plan)
+        _ = await client.configuration.write_module(module, plan)
     assert not isinstance(caught.value, RefsDroppedError)
     assert caught.value.stated
     assert caught.value.sent
@@ -1432,7 +1434,7 @@ async def test_a_refs_only_write_whose_row_is_skipped_is_a_conflict_naming_both_
     )
     store.skipped_objects.add(701)
     with pytest.raises(ConfigConflictError) as caught:
-        _ = await client.write_module(module, plan)
+        _ = await client.configuration.write_module(module, plan)
     error = caught.value
     assert not isinstance(error, RefsDroppedError)
     assert not error.stated
@@ -1470,7 +1472,7 @@ async def test_rows_that_disagree_as_read_raise_nothing_after_a_write(
     store = store_of(module)
     store.objects.update(store_with_services().objects)
     client = await mock_vco_client(store)
-    write = await client.write_module(module, plan)
+    write = await client.configuration.write_module(module, plan)
     assert [c for c in write.applied if c.part == "refs"] == []
     assert write.server_changes == ()
 
@@ -1544,7 +1546,7 @@ async def test_a_lost_provider_set_is_redone_by_its_field(
     module, plan, store, client = await provider_set_over_a_store(mock_vco_client)
     store.skipped_objects.add(701)
     with pytest.raises(RefsDroppedError) as caught:
-        _ = await client.write_module(module, plan)
+        _ = await client.configuration.write_module(module, plan)
     patch = caught.value.redo_patch()
     assert patch == a_service_set(DNS_A)
     assert json.loads(json.dumps(patch)) == patch
@@ -1560,7 +1562,7 @@ async def test_a_lost_provider_set_is_redone_on_a_conflict_too(
     )
     store.skipped_objects.add(701)
     with pytest.raises(ConfigConflictError) as caught:
-        _ = await client.write_module(module, plan)
+        _ = await client.configuration.write_module(module, plan)
     assert not isinstance(caught.value, RefsDroppedError)
     assert caught.value.redo_patch() == a_service_set(DNS_A)
     assert caught.value.not_redone() == ()
@@ -1575,7 +1577,7 @@ async def test_a_lost_provider_clear_is_redone_as_null(
     store.on_store.append(put_the_removed_row_back)
     client = await mock_vco_client(store)
     with pytest.raises(RefsDroppedError) as caught:
-        _ = await client.write_module(module, plan)
+        _ = await client.configuration.write_module(module, plan)
     assert caught.value.redo_patch() == a_service_set(None)
     assert caught.value.not_redone() == ()
 
@@ -1587,7 +1589,7 @@ async def test_a_lost_provider_swap_is_one_set(
     store.skipped_objects.add(702)
     store.on_store.append(put_the_removed_row_back)
     with pytest.raises(RefsDroppedError) as caught:
-        _ = await client.write_module(module, plan)
+        _ = await client.configuration.write_module(module, plan)
     error = caught.value
     assert sorted(c.intended is MISSING for c in error.lost_edits) == [False, True]
     assert error.redo_patch() == a_service_set(DNS_B)
@@ -1620,7 +1622,7 @@ async def test_the_redo_applied_to_the_module_as_stored_plans_the_same_row(
     module, plan, store, client = await provider_set_over_a_store(mock_vco_client)
     store.skipped_objects.add(701)
     with pytest.raises(RefsDroppedError) as caught:
-        _ = await client.write_module(module, plan)
+        _ = await client.configuration.write_module(module, plan)
     stored = caught.value.module
     assert isinstance(stored, DeviceSettingsConfigurationModule)
     current = copy_of_data(stored)

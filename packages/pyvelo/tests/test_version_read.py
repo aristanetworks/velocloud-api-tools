@@ -107,7 +107,7 @@ async def test_a_write_that_sends_refs_reads_the_version_first(
     module, plan = await provider_set()
     store = a_store_holding(module)
     client = await mock_vco_client(store)
-    write = await client.write_module(module, plan)
+    write = await client.configuration.write_module(module, plan)
     assert methods(store) == [VERSION, UPDATE]
     method, params = store.requests[0]
     assert (method, params["configurationId"]) == (VERSION, CONFIG)
@@ -123,7 +123,7 @@ async def test_the_version_read_is_not_a_read_of_the_data(
     module, plan = await provider_set()
     store = a_store_holding(module)
     client = await mock_vco_client(store)
-    _ = await client.write_module(module, plan)
+    _ = await client.configuration.write_module(module, plan)
     assert GET not in methods(store)
 
 
@@ -136,7 +136,7 @@ async def test_a_changed_version_is_a_conflict_before_anything_is_sent(
     refs_before = copy.deepcopy(store.rows[DS_ID].get("refs"))
     client = await mock_vco_client(store)
     with pytest.raises(ConfigConflictError) as caught:
-        _ = await client.write_module(module, plan)
+        _ = await client.configuration.write_module(module, plan)
     error = caught.value
     assert methods(store) == [VERSION, GET]
     assert store.rows[DS_ID].get("refs") == refs_before
@@ -165,7 +165,7 @@ async def test_the_headline_says_nothing_was_sent_and_not_that_the_vco_refused(
     store.other_writer(DS_ID, elsewhere)
     client = await mock_vco_client(store)
     with pytest.raises(ConfigConflictError) as caught:
-        _ = await client.write_module(module, plan)
+        _ = await client.configuration.write_module(module, plan)
     message = str(caught.value)
     assert "changed on the VCO since it was read" in message
     assert "nothing was sent" in message
@@ -181,7 +181,7 @@ async def test_a_conflict_before_sending_is_the_same_with_the_vcos_check_on(
     store.other_writer(DS_ID, elsewhere)
     client = await mock_vco_client(store)
     with pytest.raises(ConfigConflictError) as caught:
-        _ = await client.write_module(module, plan)
+        _ = await client.configuration.write_module(module, plan)
     assert (caught.value.stated, caught.value.sent) == (False, False)
     assert UPDATE not in methods(store)
 
@@ -194,7 +194,7 @@ async def test_a_conflict_before_sending_survives_pickle_and_copy(
     store.other_writer(DS_ID, elsewhere)
     client = await mock_vco_client(store)
     with pytest.raises(ConfigConflictError) as caught:
-        _ = await client.write_module(module, plan)
+        _ = await client.configuration.write_module(module, plan)
     for copied in (
         copy.copy(caught.value),
         copy.deepcopy(caught.value),
@@ -210,9 +210,9 @@ async def test_a_retry_whose_changes_are_stored_passes_without_sending(
     module, plan = await provider_set(with_data_change=True)
     store = a_store_holding(module)
     client = await mock_vco_client(store)
-    first = await client.write_module(module, plan)
+    first = await client.configuration.write_module(module, plan)
     store.requests.clear()
-    second = await client.write_module(module, plan)
+    second = await client.configuration.write_module(module, plan)
     assert methods(store) == [VERSION, GET]
     assert second.module.version == first.module.version
     assert second.module.version == store.rows[DS_ID]["version"]
@@ -231,9 +231,9 @@ async def test_a_retry_after_a_lost_answer_passes_without_a_second_update(
     store.lose_answers.add(1)
     client = await mock_vco_client(store, max_retries=0)
     with pytest.raises(httpx2.ReadTimeout):
-        _ = await client.write_module(module, plan)
+        _ = await client.configuration.write_module(module, plan)
     store.requests.clear()
-    write = await client.write_module(module, plan)
+    write = await client.configuration.write_module(module, plan)
     assert UPDATE not in methods(store)
     assert write.module.version == store.rows[DS_ID]["version"]
 
@@ -245,7 +245,7 @@ async def test_a_write_that_sends_no_refs_has_no_version_read(
     module.data.firewall_enabled.set_local(False)
     store = store_of(module)
     client = await mock_vco_client(store)
-    _ = await client.write_module(module, plan_module(module))
+    _ = await client.configuration.write_module(module, plan_module(module))
     assert methods(store) == [UPDATE]
 
 
@@ -266,7 +266,7 @@ async def test_a_device_settings_edit_with_no_segments_has_no_version_read(
     assert plan.refs is None
     store = store_of(module)
     client = await mock_vco_client(store)
-    _ = await client.write_module(module, plan)
+    _ = await client.configuration.write_module(module, plan)
     assert methods(store) == [UPDATE]
 
 
@@ -291,7 +291,7 @@ async def test_an_insert_has_no_version_read(
     assert plan.operation == "insert"
     store = store_of(module)
     client = await mock_vco_client(store)
-    _ = await client.write_module(module, plan)
+    _ = await client.configuration.write_module(module, plan)
     assert VERSION not in methods(store)
 
 
@@ -303,7 +303,9 @@ async def test_a_module_with_no_version_stays_unconditional(
     assert plan.refs is not None
     store = a_store_holding(module)
     client = await mock_vco_client(store)
-    _ = await client.write_module(module, dataclasses.replace(plan, unconditional=True))
+    _ = await client.configuration.write_module(
+        module, dataclasses.replace(plan, unconditional=True)
+    )
     assert VERSION not in methods(store)
 
 
@@ -363,7 +365,7 @@ async def test_a_module_that_is_gone_is_a_conflict_with_no_module(
     del store.rows[DS_ID]
     client = await mock_vco_client(store)
     with pytest.raises(ConfigConflictError) as caught:
-        _ = await client.write_module(module, plan)
+        _ = await client.configuration.write_module(module, plan)
     error = caught.value
     assert (error.stated, error.sent) == (False, False)
     assert error.module is None
@@ -399,7 +401,7 @@ async def test_an_error_of_the_version_read_propagates_and_nothing_is_sent(
     store = a_store_holding(module)
     client = await mock_vco_client(failing(store, VERSION))
     with pytest.raises(VcoOperationError):
-        _ = await client.write_module(module, plan)
+        _ = await client.configuration.write_module(module, plan)
     assert methods(store) == [VERSION]
 
 
@@ -411,7 +413,7 @@ async def test_an_error_of_the_heavier_read_propagates_and_nothing_is_sent(
     store.other_writer(DS_ID, elsewhere)
     client = await mock_vco_client(failing(store, GET))
     with pytest.raises(VcoOperationError):
-        _ = await client.write_module(module, plan)
+        _ = await client.configuration.write_module(module, plan)
     assert methods(store) == [VERSION, GET]
 
 
@@ -440,5 +442,5 @@ async def test_the_version_row_of_another_module_of_the_name_is_not_this_one(
     other["version"] = "other"
     store.rows[other["id"]] = other
     client = await mock_vco_client(store)
-    _ = await client.write_module(module, plan)
+    _ = await client.configuration.write_module(module, plan)
     assert methods(store) == [VERSION, UPDATE]

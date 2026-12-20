@@ -167,7 +167,7 @@ async def device_settings_written(
 ) -> VcoClient:
     """A client over *store*, after the write of *ds*; the requests are cleared."""
     client = await mock_vco_client(store)
-    _ = await client.write_module(ds, plan)
+    _ = await client.configuration.write_module(ds, plan)
     store.requests.clear()
     return client
 
@@ -182,7 +182,7 @@ async def test_a_changed_module_is_rebased_and_written_with_the_fresh_version(
     fresh_version = store.rows[QOS_ID]["version"]
     assert fresh_version != "q1"
 
-    write = await client.write_module(qos, rate_set(qos, 5), rebase=True)
+    write = await client.configuration.write_module(qos, rate_set(qos, 5), rebase=True)
 
     assert methods(store) == [VERSION, GET, UPDATE]
     (_, sent) = store.requests[-1]
@@ -217,7 +217,7 @@ async def test_a_clash_raises_a_conflict_and_sends_nothing(
     held = copy.deepcopy(store.rows[QOS_ID])
 
     with pytest.raises(ConfigConflictError) as caught:
-        _ = await client.write_module(qos, rate_set(qos, 5), rebase=True)
+        _ = await client.configuration.write_module(qos, rate_set(qos, 5), rebase=True)
 
     error = caught.value
     assert methods(store) == [VERSION, GET]
@@ -245,7 +245,7 @@ async def test_an_unchanged_version_writes_as_planned(
     store = a_store(ds, qos, None)
     client = await device_settings_written(mock_vco_client, store, ds, ds_plan)
 
-    write = await client.write_module(qos, rate_set(qos, 5), rebase=True)
+    write = await client.configuration.write_module(qos, rate_set(qos, 5), rebase=True)
 
     assert methods(store) == [VERSION, UPDATE]
     assert store.requests[-1][1]["version"] == "q1"
@@ -264,7 +264,7 @@ async def test_without_rebase_a_changed_version_of_a_refs_write_is_a_conflict(
     assert plan.refs is not None
 
     with pytest.raises(ConfigConflictError) as caught:
-        _ = await client.write_module(qos, plan)
+        _ = await client.configuration.write_module(qos, plan)
 
     assert methods(store) == [VERSION, GET]
     assert (caught.value.stated, caught.value.sent) == (False, False)
@@ -280,7 +280,7 @@ async def test_a_write_that_sends_no_refs_is_not_read_without_rebase(
     plan = rate_set(qos, 5)
     plan = replace(plan, refs=None)
 
-    _ = await client.write_module(qos, plan)
+    _ = await client.configuration.write_module(qos, plan)
 
     assert methods(store) == [UPDATE]
 
@@ -294,9 +294,9 @@ async def test_a_change_the_other_writer_made_too_is_written_as_nothing(
     client = await device_settings_written(mock_vco_client, store, ds, ds_plan)
     held = copy.deepcopy(store.rows[QOS_ID])
 
-    write: ModuleWrite[QosConfigurationModule[Profile]] = await client.write_module(
-        qos, rate_set(qos, 5), rebase=True
-    )
+    write: ModuleWrite[
+        QosConfigurationModule[Profile]
+    ] = await client.configuration.write_module(qos, rate_set(qos, 5), rebase=True)
 
     assert methods(store) == [VERSION, GET]
     assert store.rows[QOS_ID] == held
@@ -327,7 +327,7 @@ async def test_a_module_gone_from_its_configuration_is_a_conflict_without_a_modu
     store.handle = handle
 
     with pytest.raises(ConfigConflictError) as caught:
-        _ = await client.write_module(qos, plan, rebase=True)
+        _ = await client.configuration.write_module(qos, plan, rebase=True)
 
     assert caught.value.module is None
     assert (caught.value.stated, caught.value.sent) == (False, False)
@@ -343,7 +343,9 @@ async def test_a_list_the_other_writer_added_to_is_a_conflict_and_not_replaced(
     held = copy.deepcopy(store.rows[QOS_ID])
 
     with pytest.raises(ConfigConflictError) as caught:
-        _ = await client.write_module(qos, providers_set(qos), rebase=True)
+        _ = await client.configuration.write_module(
+            qos, providers_set(qos), rebase=True
+        )
 
     error = caught.value
     assert methods(store) == [VERSION, GET]

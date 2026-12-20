@@ -262,7 +262,7 @@ async def test_update_module_refuses_a_segment_set_change(
         )
     )
     with pytest.raises(SegmentSetError) as caught:
-        _ = await client.update_module(module, data)
+        _ = await client.configuration.update_module(module, data)
     assert caught.value.segments == ("Guest",)
     assert [method for method, _ in store.requests] == []
 
@@ -312,7 +312,7 @@ async def test_update_module_refuses_a_segment_set_change_of_a_hand_built_model(
         data.config_context is ConfigContext.PROFILE
     )  # a layer, not a context, now says so
     with pytest.raises(SegmentSetError) as caught:
-        _ = await client.update_module(module, data)
+        _ = await client.configuration.update_module(module, data)
     assert caught.value.segments == ("Guest",)
     assert [method for method, _ in store.requests] == []
 

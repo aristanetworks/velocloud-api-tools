@@ -207,6 +207,10 @@ class AppFlowTestClient:
             get_edge_app_series=self.get_edge_app_series,
         )
 
+    @property
+    def configuration(self) -> SimpleNamespace:
+        return stub_group(get_applications=self.get_applications)
+
 
 @pytest.mark.anyio
 async def test_app_series_drops_only_the_last_other(

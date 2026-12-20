@@ -168,7 +168,7 @@ async def test_a_row_that_does_not_parse_raises_without_its_values(
     client = await mock_vco_client(store)
     request = GetConfiguration(id_=10, with_=[GetConfigurationWith.MODULES])
     with pytest.raises(ValidationError) as exc:
-        _ = await client.get_configuration(request)
+        _ = await client.configuration.get_configuration(request)
     text = "".join(traceback.format_exception(exc.value))
     assert "neighborAS" in text
     assert "Field required" in text
@@ -190,7 +190,7 @@ async def test_a_write_whose_answer_does_not_parse_raises_without_its_values(
     store.on_store.append(without_its_as)
     client = await mock_vco_client(store)
     with pytest.raises(WriteOutcomeUnknownError) as exc:
-        _ = await client.write_module(module, plan_module(module))
+        _ = await client.configuration.write_module(module, plan_module(module))
     assert isinstance(exc.value.__cause__, ValidationError)
     # The traceback prints the cause under the error.
     text = "".join(traceback.format_exception(exc.value))
@@ -212,7 +212,7 @@ async def test_a_write_whose_row_read_back_does_not_parse_raises_without_its_val
     store.on_store.append(without_its_as)
     client = await mock_vco_client(store)
     with pytest.raises(WriteOutcomeUnknownError) as exc:
-        _ = await client.write_module(module, plan_module(module))
+        _ = await client.configuration.write_module(module, plan_module(module))
     assert exc.value.detail == "the module row read back does not parse"
     cause = exc.value.__cause__
     assert isinstance(cause, ValidationError)
