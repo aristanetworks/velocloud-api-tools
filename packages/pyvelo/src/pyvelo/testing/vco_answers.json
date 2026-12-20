@@ -114,6 +114,24 @@
         }
       },
       "source": "code NW00000000 and message recorded 2026-12-14; the rest assumed as the DS00000010 answer"
+    },
+    {
+      "method": "configuration/updateConfigurationModule",
+      "condition": "edge routed port inherited as STATIC without an address",
+      "answer": {
+        "code": -32003,
+        "message": "validationError",
+        "data": {
+          "valid": false,
+          "error": [
+            {"code": "INADDR00005"},
+            {"code": "INADDR00007"},
+            {"code": "INADDR00014"}
+          ],
+          "warning": []
+        }
+      },
+      "source": "codes recorded 2026-12-19; paths and messages not recorded; the rest assumed as the DS00000010 answer"
     }
   ],
   "reads": [

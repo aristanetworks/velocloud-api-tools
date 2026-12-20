@@ -3,9 +3,9 @@
 from typing import Final
 
 from pyvelo.config.bindings.base import (
+    KeyedBinding,
     Names,
     Read,
-    SegmentBinding,
     Unrepresentable,
 )
 from pyvelo.config.bindings.helpers import (
@@ -167,6 +167,6 @@ def _firewalls(
     return per_segment(wire, "firewall", segment)
 
 
-FIREWALL: Final = SegmentBinding[ProfileWire, tuple[FirewallRule, ...]](
+FIREWALL: Final = KeyedBinding[ProfileWire, tuple[FirewallRule, ...]](
     "firewall", _firewalls, "firewall"
 )

@@ -5,10 +5,10 @@ unsupported decides from the documents alone; unsupported_changes needs the obse
 resource.
 """
 
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from typing import Final
 
-from pyvelo.config.flatten import render_path
+from pyvelo.config.flatten import FieldPath, render_path
 from pyvelo.config.load import Documents
 from pyvelo.config.model import Edge, Profile, Resource, ResourceKey
 from pyvelo.config.model.profile import Access, Interface, Routed, Trunk
@@ -33,6 +33,27 @@ def unsupported(documents: Documents) -> Iterator[Problem]:
                     render_path(("vlans", vlan_name, "addressing", field)),
                     f"VLAN {vlan_name}: a /{length} prefix is not supported yet",
                 )
+    for name, edge in documents.edges.items():
+        yield from _override_problems(documents, name, edge)
+
+
+def _override_problems(
+    documents: Documents, name: str, edge: Edge
+) -> Iterator[Problem]:
+    file = documents.files.get(ResourceKey("Edge", name))
+    profile = documents.profiles.get(edge.profile)
+    section = None if profile is None else profile.models.get(edge.model)
+    if profile is None or section is None:
+        return
+    for port in edge.port_overrides:
+        inherited = section.interfaces.get(port)
+        if inherited is not None and not isinstance(inherited, Routed):
+            yield Problem(
+                file,
+                render_path(("overrides", "interfaces", port)),
+                f"{port} is {inherited.mode} on profile {profile.name}; overriding"
+                " it as routed is not supported yet",
+            )
 
 
 def _kind(port: Interface) -> str | None:
@@ -69,22 +90,54 @@ def _profile_changes(desired: Profile, observed: Profile) -> Iterator[Problem]:
                     )
 
 
-def _edge_changes(desired: Edge, observed: Edge) -> Iterator[Problem]:
+def _held_overrides(held: Collection[FieldPath]) -> set[str]:
+    ports: set[str] = set()
+    for path in held:
+        match path:
+            case ("overrides", "interfaces", port):
+                ports.add(port)
+            case _:
+                pass
+    return ports
+
+
+def _edge_changes(
+    desired: Edge, observed: Edge, held: Collection[FieldPath]
+) -> Iterator[Problem]:
     for port, was in observed.interfaces.items():
         now = desired.interfaces.get(port)
-        if was.address is not None and (now is None or now.address is None):
+        if was.address is not None and now is not None and now.address is None:
             yield Problem(
                 None,
                 render_path(("interfaces", port, "address")),
                 f"{port}: removing an edge interface address is not supported yet",
             )
+    if desired.profile == observed.profile:
+        return
+    if desired.port_overrides:
+        yield Problem(
+            None,
+            "profile",
+            f"moving to profile {desired.profile} while overriding"
+            f" {', '.join(desired.port_overrides)} is not supported yet;"
+            " move the edge in a run that states no overrides",
+        )
+    overridden = observed.port_overrides.keys() | _held_overrides(held)
+    if dropped := sorted(overridden - desired.port_overrides.keys()):
+        yield Problem(
+            None,
+            "profile",
+            f"moving to profile {desired.profile} while turning off the overrides"
+            f" of {', '.join(dropped)} is not supported yet; turn them off in a run"
+            " before the move",
+        )
 
 
 def unsupported_changes(
-    desired: Resource, observed: Resource | None
+    desired: Resource, observed: Resource | None, *, held: Collection[FieldPath]
 ) -> Iterator[Problem]:
-    """The changes from *observed* to *desired* that v1 cannot write yet."""
+    """The changes from *observed*, with *held* unread, that v1 cannot write yet."""
     if isinstance(desired, Profile) and isinstance(observed, Profile):
         yield from _profile_changes(desired, observed)
     elif isinstance(desired, Edge) and isinstance(observed, Edge):
-        yield from _edge_changes(desired, observed)
+        yield from _edge_changes(desired, observed, held)

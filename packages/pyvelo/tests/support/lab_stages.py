@@ -6,7 +6,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Final, cast
 
-from pyvelo.config.bindings.base import Names, Unrepresentable
+from pyvelo.config.bindings.base import Names, PerKey, Unrepresentable
 from pyvelo.config.model import ResourceKey
 from pyvelo.config.snapshot import EdgeWire, ProfileWire, Snapshot, snapshot_from_json
 from pyvelo.core.json import Json
@@ -151,3 +151,10 @@ def rule_step(name: str) -> dict[str, Json]:
 def readable[T](found: T | Unrepresentable) -> T:
     assert not isinstance(found, Unrepresentable), found
     return found
+
+
+def readable_keys[T](found: PerKey[T]) -> dict[str, T]:
+    keys = readable(found)
+    held = {k: v for k, v in keys.items() if isinstance(v, Unrepresentable)}
+    assert not held, held
+    return {k: v for k, v in keys.items() if not isinstance(v, Unrepresentable)}

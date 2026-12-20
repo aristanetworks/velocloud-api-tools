@@ -394,7 +394,7 @@ def sends_wrongly(c: Case, row: Row) -> bool:
     vco = profile_model(segment(c.o_rules, c.o_rest))
     wanted = profile_model(desired_segment(c))
     put = Write(KEY, "QOS", (), "build", creation=True)
-    sent = flatten(overlay.written(vco, wanted, put, new=True))
+    sent = flatten(overlay.written(vco, wanted, put, new=True, held=()))
     return at_rules(sent) != at_rules(flatten(vco if row.keeps_vcos else wanted))
 
 

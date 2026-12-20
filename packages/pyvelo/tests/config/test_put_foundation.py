@@ -5,6 +5,7 @@ import pytest
 from lab_stages import profile_at, readable, snapshot
 from put_context import desired_at
 from pyvelo.config.bindings import PROFILE
+from pyvelo.config.bindings.base import KeyedBinding, Names, PerKey, Unrepresentable
 from pyvelo.config.bindings.business_policy_get import BUSINESS_POLICY
 from pyvelo.config.bindings.desired import Desired, PutError
 from pyvelo.config.bindings.helpers import segment_ids
@@ -19,10 +20,15 @@ from pyvelo.config.bindings.put_helpers import (
     stamped,
     with_module,
 )
-from pyvelo.config.bindings.puts import BUSINESS_POLICY_PUT, Put, checked_puts
+from pyvelo.config.bindings.puts import (
+    BUSINESS_POLICY_PUT,
+    KeyedPut,
+    Put,
+    checked_puts,
+)
 from pyvelo.config.bindings.vlans_get import VLANS
 from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.core.json import Absent, Json, is_dict, is_list
 from pyvelo.wire import template
 from templates_at import captured, root
 
@@ -312,3 +318,52 @@ def test_stamped_sets_top_level_keys_over_the_template() -> None:
     entry = captured("address_group_entry")
     assert is_dict(entry)
     assert stamped("address_group_entry", ip="10.1.0.0") == entry | {"ip": "10.1.0.0"}
+
+
+type Rows = dict[str, int | str]
+
+
+def _rows_by_key(rows: Rows, _names: Names) -> PerKey[int]:
+    return {
+        k: v if isinstance(v, int) else Unrepresentable(f"row {k}: {v}")
+        for k, v in rows.items()
+    }
+
+
+def _row_put(rows: Rows, key: str, value: int | Absent, _desired: Desired) -> Rows:
+    written = dict(rows)
+    if isinstance(value, Absent):
+        del written[key]
+    else:
+        written[key] = value
+    return written
+
+
+ROWS: Final = KeyedPut(KeyedBinding("rows", _rows_by_key, "object"), dict, _row_put)
+STAGE: Final = "20-spoke1-css-automation"
+
+
+def test_a_keyed_put_writes_every_key_but_the_held_ones() -> None:
+    rows: Rows = {"kept": 1, "changed": 2, "removed": 3, "held": "relay"}
+    wanted = {"kept": 1, "changed": 20, "added": 4, "held": 9}
+    assert ROWS.put(rows, wanted, desired_at(STAGE)) == {
+        "kept": 1,
+        "changed": 20,
+        "added": 4,
+        "held": "relay",
+    }
+
+
+def test_a_keyed_put_leaves_a_held_key_absent_from_the_value() -> None:
+    rows: Rows = {"held": "relay", "removed": 3}
+    assert ROWS.put(rows, {}, desired_at(STAGE)) == {"held": "relay"}
+
+
+def test_a_keyed_put_refuses_a_field_held_whole() -> None:
+    whole = KeyedPut(
+        KeyedBinding[Rows, int]("rows", lambda _r, _n: Unrepresentable("x"), "object"),
+        dict,
+        _row_put,
+    )
+    with pytest.raises(PutError, match="rows: the read holds it: x"):
+        whole.put({}, {"a": 1}, desired_at(STAGE))

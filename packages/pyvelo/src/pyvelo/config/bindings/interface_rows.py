@@ -9,6 +9,7 @@ from pyvelo.config.bindings.helpers import built, expect, typed
 from pyvelo.config.model.profile import Access, Interface, Routed, Trunk
 from pyvelo.core.json import Json, is_list, whole
 from pyvelo.wire.routed_rows import (
+    IF_PRESENT_ADDRESSING,
     IF_PRESENT_BY_ROLE,
     IF_PRESENT_ROUTED,
     ROLES,
@@ -34,10 +35,6 @@ TYPICAL_ADDRESSING: Final[dict[str, Json]] = {
     "cidrPrefix": None,
     "gateway": None,
     "netmask": None,
-}
-IF_PRESENT_ADDRESSING: Final[dict[str, Json]] = {
-    "interfaceAddress": None,
-    "tagLogicalId": None,
 }
 TYPICAL_OSPF: Final[dict[str, Json]] = {"enabled": False}
 TYPICAL_WAN: Final[dict[str, Json]] = {

@@ -3,7 +3,7 @@
 import shutil
 import tempfile
 import time
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -12,9 +12,10 @@ from typing import Final, NamedTuple
 from pyvelo.client.exceptions import VcoError
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.config.bindings.desired import CommentStamp
+from pyvelo.config.bindings.override_rows import profile_row, take_over_refusal
 from pyvelo.config.completion import CompletionError
 from pyvelo.config.execute_context import Context, PendingRename
-from pyvelo.config.flatten import FieldPath, Flat
+from pyvelo.config.flatten import FieldPath, Flat, render_path, within
 from pyvelo.config.guard import Guarded
 from pyvelo.config.identity import ids_by_name, locate_all
 from pyvelo.config.life import Life
@@ -25,6 +26,7 @@ from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.config.observe import ObserveError, read_catalogue, read_release
 from pyvelo.config.pending import Claims, claims
 from pyvelo.config.plan import Plan
+from pyvelo.config.problems import Problem
 from pyvelo.config.read import (
     Seen,
     building_of,
@@ -53,7 +55,7 @@ from pyvelo.config.selection import (
     Verb,
     chosen,
 )
-from pyvelo.config.snapshot import Snapshot
+from pyvelo.config.snapshot import Snapshot, vco_name
 from pyvelo.config.state import (
     Building,
     State,
@@ -128,17 +130,22 @@ def _rebuilt(seen: Seen, chosen: Chosen) -> dict[ResourceKey, Building]:
 
 
 def _rolled_back(
-    previous: Mapping[ResourceKey, Flat],
-    seen: Seen,
-    fields: Mapping[ResourceKey, frozenset[FieldPath]],
+    previous: Mapping[ResourceKey, Flat], seen: Seen, chosen: Chosen
 ) -> dict[ResourceKey, Flat]:
-    """*previous* with the VCO's value at each of *fields*: those fields then APPLY."""
+    """*previous* with the VCO's value at each chosen field: those fields then APPLY.
+
+    A released unit, unread, is dropped: the files' state of it then APPLY.
+    """
     taken = dict(previous)
-    for key, paths in fields.items():
+    for key, paths in chosen.fields.items():
         if (stored := previous.get(key)) is None:
             continue
         found = observed_flat(seen[key]).leaves if key in seen else {}
         taken[key] = taken_at(stored, found, paths)
+    for key, units in chosen.released.items():
+        if (stored := taken.get(key)) is not None:
+            kept = {p: v for p, v in stored.leaves.items() if not within(p, units)}
+            taken[key] = replace(stored, leaves=kept)
     return taken
 
 
@@ -155,6 +162,40 @@ async def _comment_stamp(
             f"the author of the comments the run adds is not found: {error}"
         ) from error
     return CommentStamp.at(datetime.now(UTC), owner.username)
+
+
+def _unheld(seen: Seen, released: Mapping[ResourceKey, frozenset[FieldPath]]) -> Seen:
+    """*seen* without the holds on each released unit."""
+    return {
+        key: replace(
+            found,
+            held={p: r for p, r in found.held.items() if p not in released[key]},
+        )
+        if key in released
+        else found
+        for key, found in seen.items()
+    }
+
+
+def _take_over_problems(documents: Documents, snapshot: Snapshot) -> Iterator[str]:
+    for name, edge in documents.edges.items():
+        wire = snapshot.edges.get(name)
+        if wire is None or wire.profile is None:
+            continue
+        if vco_name(wire.profile.record) != edge.profile:
+            continue
+        file = documents.files.get(ResourceKey("Edge", name))
+        for port in edge.port_overrides:
+            made = profile_row(wire, edge.model, port)
+            if made is not None and (reason := take_over_refusal(made)):
+                at = render_path(("overrides", "interfaces", port))
+                yield str(Problem(file, at, f"port {port}: {reason}"))
+
+
+def _refuse_take_overs(documents: Documents, snapshot: Snapshot) -> None:
+    """Refuse taking over a port v1 cannot take over yet, before any call."""
+    if refused := tuple(_take_over_problems(documents, snapshot)):
+        raise ScheduleRefused("refused", refused)
 
 
 async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
@@ -213,8 +254,9 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
         store.write_building(key, reading)
     guarded = found.guarded
     desired, seen = narrowed(documents, seen, guarded, state.ids)
+    seen = _unheld(seen, rolled_back.released)
     previous = with_previous_comments(
-        _rolled_back(state.previous, seen, rolled_back.fields),
+        _rolled_back(state.previous, seen, rolled_back),
         desired,
         observed_flats(seen),
     )
@@ -223,6 +265,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     managed = stated | {*state.ids, *renames.moved}
     try:
         check_comments(planned.resources)
+        _refuse_take_overs(desired, snapshot)
         scheduled = _unblocked(
             schedule(planned, desired, seen, foreign_references(snapshot, managed)),
             found.keys(Life.GUARDED, Life.WAITING),
@@ -295,16 +338,18 @@ async def selected(  # noqa: PLR0913 (the run's inputs, what is named and by whi
     """*selection* resolved against a plan that writes no state under *root*.
 
     A selection the plan refuses raises `SelectionRefused`; a run refused before
-    planning is returned.
+    planning is returned. A run refused after planning releases no held unit.
     """
     planned = await plan_unwritten(documents, client, root, version=version)
     if planned.plan is None:
         return planned
+    held = planned.context.holds if isinstance(planned, Planned) else {}
     picked = chosen(
         selection,
         verb=verb,
         plan=planned.plan,
         guarded=planned.guarded,
         documents=documents,
+        held=held,
     )
     return Selected(planned.plan, picked)

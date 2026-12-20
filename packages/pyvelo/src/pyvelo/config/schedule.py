@@ -5,7 +5,7 @@ Cycle: references that loop; their creates go first. Cascade: see schedule_casca
 """
 
 import heapq
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 
@@ -185,6 +185,11 @@ def _plan_problems(plan: Plan) -> Iterator[str]:
                 yield f"{where}: last applied, files and VCO all differ"
 
 
+def _held(observed: Seen, key: ResourceKey) -> Collection[FieldPath]:
+    seen = observed.get(key)
+    return () if seen is None else seen.held.keys()
+
+
 def schedule(
     plan: Plan,
     desired: Documents,
@@ -201,16 +206,20 @@ def schedule(
     def steps(c: ResourceComparison, paths: Iterable[FieldPath] = ()) -> ResourceSteps:
         return steps_for(c, wanted.get(c.key), observed.get(c.key), set(paths))
 
-    found: Found = {key: steps(c) for key, c in comparisons.items()}
-    _refuse(
-        f"{r.resource.label}: {r.reason}" for s in found.values() for r in s.refused
-    )
     _refuse(
         f"{key.label}: {problem.message}"
         for key, c in comparisons.items()
         if any(ch.outcome is not FieldOutcome.HELD for ch in c.changes)
         and (value := wanted.get(key)) is not None
-        for problem in supported.unsupported_changes(value, seen_value(observed, key))
+        for problem in supported.unsupported_changes(
+            value,
+            seen_value(observed, key),
+            held=_held(observed, key),
+        )
+    )
+    found: Found = {key: steps(c) for key, c in comparisons.items()}
+    _refuse(
+        f"{r.resource.label}: {r.reason}" for s in found.values() for r in s.refused
     )
     for key, paths in covered(found, comparisons, wanted, observed).items():
         found[key] = steps(comparisons[key], paths)

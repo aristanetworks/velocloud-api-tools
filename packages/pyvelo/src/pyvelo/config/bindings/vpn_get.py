@@ -4,9 +4,9 @@ from collections.abc import Mapping
 from typing import Final, TypedDict
 
 from pyvelo.config.bindings.base import (
+    KeyedBinding,
     Names,
     Read,
-    SegmentBinding,
     Unrepresentable,
 )
 from pyvelo.config.bindings.helpers import (
@@ -209,4 +209,4 @@ def _vpns(wire: ProfileWire, names: Names) -> Read[dict[str, Read[Vpn | None]]]:
     return per_segment(wire, "deviceSettings", segment)
 
 
-VPN: Final = SegmentBinding[ProfileWire, Vpn | None]("vpn", _vpns, "deviceSettings")
+VPN: Final = KeyedBinding[ProfileWire, Vpn | None]("vpn", _vpns, "deviceSettings")

@@ -20,6 +20,7 @@ from put_frames_lan import (
     EDGE_VLAN_KEYS,
     PORT_KEYS,
     VLAN_KEYS,
+    inherited_routed_rows,
     port_rows,
     routed_rows,
     vlan_rows,
@@ -41,6 +42,7 @@ from pyvelo.config.bindings.helpers import as_list, module_refs
 from pyvelo.config.bindings.rules_get import GROUP_REFS
 from pyvelo.config.bindings.vpn_get import HUB_REF
 from pyvelo.config.identity import Wire
+from pyvelo.config.ownership import Kind
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import Json, is_dict
 
@@ -57,7 +59,7 @@ class Frame:
     pruned: Mapping[str, Prunable] = field(default_factory=dict[str, Prunable])
 
 
-def kind_of(wire: Wire) -> str:
+def kind_of(wire: Wire) -> Kind:
     match wire:
         case ProfileWire():
             return "Profile"
@@ -135,6 +137,9 @@ PUT_FRAMES: Final[dict[tuple[str, str], Frame]] = {
     ),
     ("Edge", "interfaces"): Frame(
         "deviceSettings", routed_rows, EDGE_INTERFACE_KEYS, without_routed
+    ),
+    ("Edge", "overrides"): Frame(
+        "deviceSettings", inherited_routed_rows, frozenset(), without_routed
     ),
     ("Edge", "bgp"): Frame(
         "deviceSettings",

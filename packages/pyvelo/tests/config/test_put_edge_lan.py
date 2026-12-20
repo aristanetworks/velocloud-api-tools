@@ -6,7 +6,14 @@ import pytest
 from fill_helpers import edge_filled, row_named
 from lab_pair_rows import provisioned
 from lab_pairs import derived_before
-from lab_stages import SPOKE_EDGES_STAGE, edge_at, edited, profile_at, readable
+from lab_stages import (
+    SPOKE_EDGES_STAGE,
+    edge_at,
+    edited,
+    profile_at,
+    readable,
+    readable_keys,
+)
 from put_context import desired_at
 from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.bindings.edge_interfaces_get import EDGE_INTERFACES
@@ -14,6 +21,7 @@ from pyvelo.config.bindings.edge_vlans_get import EDGE_VLANS
 from pyvelo.config.bindings.edge_vlans_put import vlan_ports
 from pyvelo.config.bindings.puts import (
     EDGE_INTERFACES_PUT,
+    EDGE_OVERRIDES_PUT,
     EDGE_PUTS,
     EDGE_VLANS_PUT,
     WAN_LINKS_PUT,
@@ -21,7 +29,8 @@ from pyvelo.config.bindings.puts import (
 from pyvelo.config.bindings.vlan_dhcp_get import dhcp_pool
 from pyvelo.config.bindings.vlans_get import VLANS, networks
 from pyvelo.config.bindings.vlans_put import put_vlans
-from pyvelo.config.model.edge import EdgeInterface, EdgeVlan
+from pyvelo.config.model.edge import EdgeVlan
+from pyvelo.config.model.edge_overrides import EdgeInterface
 from pyvelo.config.model.vlan import PerEdge
 from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import Json
@@ -65,7 +74,12 @@ def test_vlan_ports_skips_a_port_row_without_a_name() -> None:
 
 
 def test_edge_puts_are_registered() -> None:
-    assert EDGE_PUTS == (EDGE_VLANS_PUT, EDGE_INTERFACES_PUT, WAN_LINKS_PUT)
+    assert EDGE_PUTS == (
+        EDGE_VLANS_PUT,
+        EDGE_INTERFACES_PUT,
+        EDGE_OVERRIDES_PUT,
+        WAN_LINKS_PUT,
+    )
 
 
 def test_new_edge_rows_copy_the_profile_row_and_derive_ports() -> None:
@@ -173,7 +187,7 @@ def test_existing_rows_keep_their_interfaces() -> None:
 
 def interfaces_at(stage: str, **ports: EdgeInterface) -> dict[str, EdgeInterface]:
     wire, names = edge_at(stage, "ut1-hub-1")
-    return readable(EDGE_INTERFACES.get(wire, names)) | ports
+    return readable_keys(EDGE_INTERFACES.get(wire, names)) | ports
 
 
 def test_first_address_on_a_copied_row_is_stamped_as_the_ui_did() -> None:
@@ -216,7 +230,7 @@ def test_an_unchanged_port_keeps_its_stored_addressing(key: str, stored: Json) -
 
     wire = edited(hub_1(stage), restored)
     names = edge_at(stage, "ut1-hub-1")[1]
-    value = readable(EDGE_INTERFACES.get(wire, names))
+    value = readable_keys(EDGE_INTERFACES.get(wire, names))
     written = EDGE_INTERFACES_PUT.put(wire, value, desired_at(stage))
     assert routed(written, "GE4") == routed(wire, "GE4")
 
@@ -232,7 +246,7 @@ def test_a_static_port_with_no_edge_row_and_nothing_wanted_is_left() -> None:
     stage = "38-transport-groups"
     wire = edited(hub_1(stage), without_ge4)
     names = edge_at(stage, "ut1-hub-1")[1]
-    value = readable(EDGE_INTERFACES.get(wire, names))
+    value = readable_keys(EDGE_INTERFACES.get(wire, names))
     assert value["GE4"] == EdgeInterface()
     written = EDGE_INTERFACES_PUT.put(wire, value, desired_at(stage))
     assert written.modules == wire.modules
@@ -242,7 +256,7 @@ def test_a_static_port_with_no_edge_row_cannot_take_an_address() -> None:
     stage = "38-transport-groups"
     wire = edited(hub_1(stage), without_ge4)
     names = edge_at(stage, "ut1-hub-1")[1]
-    value = readable(EDGE_INTERFACES.get(wire, names))
+    value = readable_keys(EDGE_INTERFACES.get(wire, names))
     value["GE4"] = EdgeInterface(
         address=IPv4Interface("192.0.2.2/30"), gateway=IPv4Address("192.0.2.1")
     )

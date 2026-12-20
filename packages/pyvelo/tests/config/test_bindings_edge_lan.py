@@ -5,12 +5,13 @@ from typing import Any, Final
 import pytest
 from lab_stages import WRITE_CHECKS, Change, edge_at, edited, snapshot
 from pyvelo.config.bindings import edge_interfaces_get
-from pyvelo.config.bindings.base import Binding, Names, Read, Unrepresentable
+from pyvelo.config.bindings.base import Binding, Names, PerKey, Read, Unrepresentable
 from pyvelo.config.bindings.edge_interfaces_get import EDGE_INTERFACES
 from pyvelo.config.bindings.edge_vlans_get import EDGE_VLANS
 from pyvelo.config.bindings.interfaces_get import INTERFACES
 from pyvelo.config.model.common import lan_ports
-from pyvelo.config.model.edge import EdgeInterface, EdgeVlan
+from pyvelo.config.model.edge import EdgeVlan
+from pyvelo.config.model.edge_overrides import EdgeInterface
 from pyvelo.config.model.profile import ModelSettings
 from pyvelo.config.read import read_edge
 from pyvelo.config.snapshot import EdgeWire, ProfileWire
@@ -45,7 +46,7 @@ def read_vlans(stage: str, name: str) -> Read[dict[str, EdgeVlan]]:
     return EDGE_VLANS.get(*edge_at(stage, name))
 
 
-def read_interfaces(stage: str, name: str) -> Read[dict[str, EdgeInterface]]:
+def read_interfaces(stage: str, name: str) -> PerKey[EdgeInterface]:
     return EDGE_INTERFACES.get(*edge_at(stage, name))
 
 
@@ -242,27 +243,40 @@ def test_an_edge_vlan_row_of_another_shape_is_unrepresentable() -> None:
     )
 
 
-def test_static_address_on_a_dhcp_port_is_unrepresentable() -> None:
+def test_an_address_on_a_dhcp_port_is_unrepresentable() -> None:
     def ge4_named_ge3(data: Any) -> None:
         row(data["routedInterfaces"], "name", "GE4")["name"] = "GE3"
 
     found = EDGE_INTERFACES.get(
         *changed("05-hub-edge-ge4-bgp", "ut1-hub-1", ge4_named_ge3)
     )
-    assert found == Unrepresentable(
-        "port GE3: addressing.type STATIC overrides the profile's dhcp"
-    )
+    assert found == Unrepresentable('port GE3: cidrIp is "192.0.2.2", not null')
 
 
-def test_routed_row_with_override_true_is_unrepresentable() -> None:
-    def override_ge4(data: Any) -> None:
-        row(data["routedInterfaces"], "name", "GE4")["override"] = True
+def test_an_inherited_row_keeps_no_addressing_type_of_its_own() -> None:
+    def stale_type(data: Any) -> None:
+        row(data["routedInterfaces"], "name", "GE4")["addressing"]["type"] = "DHCP"
 
     found = EDGE_INTERFACES.get(
-        *changed("05-hub-edge-ge4-bgp", "ut1-hub-1", override_ge4)
+        *changed("05-hub-edge-ge4-bgp", "ut1-hub-1", stale_type)
     )
-    assert found == Unrepresentable(
-        "port GE4: override is true; the edge overrides the profile"
+    assert isinstance(found, dict)
+    assert found["GE4"] == HUB_GE4
+
+
+def test_a_row_taken_over_unlike_the_ui_holds_only_its_port() -> None:
+    def override_ge4(data: Any) -> None:
+        ge4 = row(data["routedInterfaces"], "name", "GE4")
+        ge4["override"] = True
+        ge4["trusted"] = True
+
+    observed = read_edge(*changed("05-hub-edge-ge4-bgp", "ut1-hub-1", override_ge4))
+    assert set(observed.held) == {
+        ("interfaces", "GE4"),
+        ("overrides", "interfaces", "GE4"),
+    }
+    assert observed.held["overrides", "interfaces", "GE4"].startswith(
+        "port GE4: trusted is true"
     )
 
 
@@ -293,20 +307,15 @@ def test_an_edge_port_address_with_a_set_key_is_unrepresentable(key: str) -> Non
     assert found == Unrepresentable(f'port GE4: {key} is "x", not null')
 
 
-@pytest.mark.parametrize(("value", "shown"), [(True, "true"), ("yes", '"yes"')])
-def test_an_overridden_port_of_another_shape_is_held_for_the_override(
-    value: object, shown: str
-) -> None:
+def test_a_row_whose_override_is_not_a_flag_is_unrepresentable() -> None:
     def override_ge4(data: Any) -> None:
-        ge4 = row(data["routedInterfaces"], "name", "GE4")
-        ge4["override"] = value
-        del ge4["addressing"]["type"]
+        row(data["routedInterfaces"], "name", "GE4")["override"] = "yes"
 
     found = EDGE_INTERFACES.get(
         *changed("05-hub-edge-ge4-bgp", "ut1-hub-1", override_ge4)
     )
     assert found == Unrepresentable(
-        f"port GE4: override is {shown}; the edge overrides the profile"
+        'port GE4: override is "yes"; the edge overrides the profile'
     )
 
 
@@ -317,9 +326,7 @@ def test_a_port_address_of_another_shape_is_unrepresentable() -> None:
     found = EDGE_INTERFACES.get(
         *changed("05-hub-edge-ge4-bgp", "ut1-hub-1", numeric_ip)
     )
-    assert found == Unrepresentable(
-        "port GE4: addressing.cidrIp: Input should be a valid string"
-    )
+    assert found == Unrepresentable("port GE4: cidrIp: Input should be a valid string")
 
 
 def test_a_port_address_with_a_text_prefix_and_a_numeric_gateway_reads() -> None:

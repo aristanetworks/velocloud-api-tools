@@ -1,6 +1,5 @@
 import copy
 import os
-from collections.abc import Mapping
 from ipaddress import IPv4Interface, IPv4Network
 from pathlib import Path
 from typing import Any, Final
@@ -8,7 +7,13 @@ from typing import Any, Final
 import pytest
 from lab_stages import STAGES, snapshot
 from pyvelo.config import bindings
-from pyvelo.config.bindings.base import Binding, Names, SegmentBinding
+from pyvelo.config.bindings.base import (
+    Binding,
+    KeyedBinding,
+    Names,
+    PerKey,
+    Unrepresentable,
+)
 from pyvelo.config.bindings.edge_interfaces_get import EDGE_INTERFACES
 from pyvelo.config.bindings.resources_get import EDGE_LICENCE
 from pyvelo.config.model import AddressGroup, Edge, Profile, ResourceKey
@@ -36,10 +41,10 @@ def fixed(field: str, value: object) -> Binding[ProfileWire | EdgeWire, object]:
     return Binding(field, lambda _wire, _names: value, "deviceSettings")
 
 
-def fixed_per_segment(
-    field: str, value: Mapping[str, object]
-) -> SegmentBinding[ProfileWire | EdgeWire, object]:
-    return SegmentBinding(field, lambda _wire, _names: value, "deviceSettings")
+def fixed_per_key(
+    field: str, value: PerKey[object]
+) -> KeyedBinding[ProfileWire | EdgeWire, object]:
+    return KeyedBinding(field, lambda _wire, _names: value, "deviceSettings")
 
 
 def read_hub_edge() -> Observation:
@@ -195,7 +200,7 @@ def test_a_binding_for_a_name_field_is_refused() -> None:
 
 
 def test_a_segment_binding_for_an_unknown_field_is_refused() -> None:
-    registry = (fixed_per_segment("vlans", {}),)
+    registry = (fixed_per_key("vlans", {}),)
     with pytest.raises(
         ValueError, match=r"^Segment bindings: no field 'vlans' to read"
     ):
@@ -232,8 +237,8 @@ def test_a_wrongly_typed_segment_value_holds_its_segment_field(
         bindings,
         "PROFILE_SEGMENT",
         (
-            fixed_per_segment("vpn", {"Global Segment": "on"}),
-            fixed_per_segment("firewall", {"Global Segment": ()}),
+            fixed_per_key("vpn", {"Global Segment": "on"}),
+            fixed_per_key("firewall", {"Global Segment": ()}),
         ),
     )
     observation = read_hub_profile()
@@ -318,3 +323,44 @@ def test_read_resource_reads_one_object_as_the_snapshot_read_does() -> None:
     for key, observation in read_snapshot(found).items():
         assert read_resource(found, key, names) == observation
     assert read_resource(found, ResourceKey("Edge", "nowhere"), names) is None
+
+
+CORP: Final = Vlan(vlan_id=10, addressing=PerEdge(mode="per_edge"))
+RELAY: Final = Unrepresentable("vlan 'voice': relay mode")
+
+
+def test_a_keyed_field_holds_only_the_key_it_cannot_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    by_key = {"corp": CORP, "voice": RELAY}
+    monkeypatch.setattr(bindings, "PROFILE", (fixed_per_key("vlans", by_key),))
+    monkeypatch.setattr(bindings, "PROFILE_SEGMENT", ())
+    observation = read_hub_profile()
+    assert observation.held == {("vlans", "voice"): RELAY.reason}
+    leaves = observed_flat(observation).leaves
+    assert leaves[("vlans", "corp", "vlan_id")] == 10
+    assert not [p for p in leaves if p[:2] == ("vlans", "voice")]
+
+
+def test_a_keyed_field_read_as_a_whole_unrepresentable_holds_the_field(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(bindings, "PROFILE", (fixed_per_key("vlans", RELAY),))
+    monkeypatch.setattr(bindings, "PROFILE_SEGMENT", ())
+    assert read_hub_profile().held == {("vlans",): RELAY.reason}
+
+
+def test_a_segment_field_unread_in_one_segment_holds_that_segment_field(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(bindings, "PROFILE", ())
+    monkeypatch.setattr(
+        bindings,
+        "PROFILE_SEGMENT",
+        (fixed_per_key("firewall", {"Global Segment": RELAY}),),
+    )
+    observation = read_hub_profile()
+    assert observation.held == {
+        ("segments", "Global Segment", "firewall"): RELAY.reason
+    }
+    assert observed_flat(observation).leaves[("segments", "Global Segment")] == {}
