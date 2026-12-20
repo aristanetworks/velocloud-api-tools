@@ -1,11 +1,15 @@
 """Strict YAML 1.2 core reading: true/false only, plain numbers, no duplicate keys."""
 
+import math
 import re
-from collections.abc import Hashable
+from collections.abc import Hashable, Mapping
+from dataclasses import dataclass
 from pathlib import PurePosixPath
-from typing import Any, cast, override
+from types import MappingProxyType
+from typing import Any, override
 
 import yaml
+from yaml.events import AliasEvent, CollectionStartEvent, Event, ScalarEvent
 
 from pyvelo.config.problems import DocumentError, Problem
 from pyvelo.core.json import Json
@@ -50,13 +54,18 @@ def _int(_: yaml.SafeLoader, node: yaml.ScalarNode) -> int:
     return int(text)
 
 
-def _float(_: yaml.SafeLoader, node: yaml.ScalarNode) -> float:
+def _float(loader: yaml.SafeLoader, node: yaml.ScalarNode) -> float:
     text = str(node.value)
-    return float(
+    number = float(
         text.replace(".", "", 1)
         if text.lstrip("+-").startswith(".") and text[-1] in "fFnN"
         else text
     )
+    if isinstance(loader, _SourceLoader) and not math.isfinite(number):
+        raise yaml.constructor.ConstructorError(
+            None, None, "nonfinite number", node.start_mark
+        )
+    return number
 
 
 def _null(_loader: yaml.SafeLoader, _node: yaml.ScalarNode) -> None:
@@ -77,25 +86,118 @@ _Loader.add_constructor("tag:yaml.org,2002:float", _float)
 _Loader.add_constructor("tag:yaml.org,2002:null", _null)
 
 
-def load_yaml(text: str, file: PurePosixPath) -> Json:
-    """The one non-empty document in *text*; raises DocumentError naming *file*."""
-    loader = _Loader(text)
+_DATE = re.compile(r"[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}(?:[ Tt].*)?")
+
+
+class _SourceLoader(_Loader):
+    @override
+    def get_event(self) -> Event:
+        event = super().get_event()
+        if isinstance(event, AliasEvent) or (
+            isinstance(event, (ScalarEvent, CollectionStartEvent)) and event.tag
+        ):
+            raise yaml.constructor.ConstructorError(
+                None,
+                None,
+                "aliases and explicit tags are unsupported",
+                event.start_mark,
+            )
+        if (
+            isinstance(event, ScalarEvent)
+            and not event.style
+            and _DATE.fullmatch(event.value)
+        ):
+            raise yaml.constructor.ConstructorError(
+                None, None, "quote date-like strings", event.start_mark
+            )
+        return event
+
+
+type YamlPath = tuple[str | int, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Position:
+    """One-based start of a key or sequence item."""
+
+    line: int
+    column: int
+
+
+@dataclass(frozen=True, slots=True)
+class YamlDocument:
+    """One constructed value and the positions in its parse tree."""
+
+    data: Json
+    positions: Mapping[YamlPath, Position]
+
+
+def _locate(
+    node: yaml.Node, path: YamlPath, positions: dict[YamlPath, Position]
+) -> None:
+    if isinstance(node, yaml.MappingNode):
+        for key, child in node.value:
+            if key.tag != "tag:yaml.org,2002:str" or key.value == "<<":
+                raise yaml.constructor.ConstructorError(
+                    None, None, "expected an ordinary string key", key.start_mark
+                )
+            here = (*path, str(key.value))
+            positions[here] = Position(
+                key.start_mark.line + 1, key.start_mark.column + 1
+            )
+            _locate(child, here, positions)
+    elif isinstance(node, yaml.SequenceNode):
+        for index, child in enumerate(node.value):
+            item = (*path, index)
+            positions[item] = Position(
+                child.start_mark.line + 1, child.start_mark.column + 1
+            )
+            _locate(child, item, positions)
+
+
+def load_stream(
+    text: str, file: PurePosixPath, *, located: bool = True
+) -> tuple[YamlDocument, ...]:
+    """Construct each document from the same nodes used for its source coordinates."""
+    documents: list[YamlDocument] = []
     try:
-        documents: list[object] = []
-        while loader.check_data():  # pyright: ignore[reportUnknownMemberType]  # PyYAML is untyped
-            documents.append(loader.get_data())  # pyright: ignore[reportUnknownMemberType]  # PyYAML is untyped
-    except yaml.YAMLError as error:
-        mark = cast("Any", getattr(error, "problem_mark", None))
+        loader = _SourceLoader(text) if located else _Loader(text)
+        try:
+            while loader.check_node():
+                node = loader.get_node()
+                if node is None:
+                    break
+                positions: dict[YamlPath, Position] = {}
+                if located:
+                    mark = node.start_mark
+                    positions[()] = Position(mark.line + 1, mark.column + 1)
+                    _locate(node, (), positions)
+                data: Json = loader.construct_document(node)
+                documents.append(YamlDocument(data, MappingProxyType(positions)))
+        finally:
+            loader.dispose()
+    except yaml.MarkedYAMLError as error:
+        mark = error.problem_mark
         where = f"line {mark.line + 1}" if mark is not None else ""
-        message = str(getattr(error, "problem", None) or error)
-        raise DocumentError((Problem(file, where, message),)) from error
-    finally:
-        loader.dispose()  # pyright: ignore[reportUnknownMemberType]  # PyYAML is untyped
-    if len(documents) != 1:
-        message = (
-            "file is empty" if not documents else "file holds more than one document"
-        )
-        raise DocumentError((Problem(file, "", message),))
-    if documents[0] is None:
+        message = str(error.problem or "invalid YAML")
+        if located:
+            if message.startswith("duplicate key"):
+                message = "duplicate key"
+            elif not isinstance(error, yaml.constructor.ConstructorError):
+                message = "invalid YAML"
+        problem = Problem(file, where, message)
+    except (yaml.YAMLError, RecursionError, ValueError):
+        problem = Problem(file, "", "invalid YAML")
+    else:
+        return tuple(documents)
+    raise DocumentError((problem,))
+
+
+def load_yaml(text: str, file: PurePosixPath) -> Json:
+    """The one non-empty document in *text*."""
+    documents = load_stream(text, file, located=False)
+    if len(documents) > 1:
+        raise DocumentError((Problem(file, "", "file holds more than one document"),))
+    if not documents or documents[0].data is None:
         raise DocumentError((Problem(file, "", "file is empty"),))
-    return cast("Json", documents[0])
+    return documents[0].data
