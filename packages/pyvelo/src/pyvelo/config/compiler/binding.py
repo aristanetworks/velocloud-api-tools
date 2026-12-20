@@ -13,6 +13,7 @@ from pyvelo.config.compiler.claims import (
     Excludes,
     First,
     Last,
+    Missing,
     Precedes,
     Predicate,
     referenced_key,
@@ -182,11 +183,27 @@ class _Resolution:
                 self.hold(key, "retired")
             return None
         entity = pins[0].entity if pins else Entity(self.graph.tenant, key, 1)
-        if ensure == "absent" and key.kind == "Profile":
+        if key.kind == "Profile" and self._requires_identity(key, pins, ensure):
             return self.hold(key, "review_required")
         if any(isinstance(s, Entity) and s.key == key for s in self.subjects):
             return self._bound(entity, pins, ensure)
         return self._match(entity, pins[0] if pins else None, ensure, selection)
+
+    def _requires_identity(self, key: Key, pins: list[Binding], ensure: Ensure) -> bool:
+        if ensure == "absent":
+            return True
+        if not any(
+            c.address.owner == key
+            and isinstance(c.predicate, (Missing, Excludes, ExactMembers))
+            for c in self.intent.claims
+        ):
+            return False
+        return any(
+            isinstance(b.external.resolver_identity, ProfileIdentity)
+            and b.external.resolver_identity.logical_id is None
+            for b in (*pins, *self.baseline.reviewed)
+            if b.entity.key == key
+        )
 
     def _bound(self, entity: Entity, pins: list[Binding], ensure: Ensure) -> None:
         slot = Slot(entity, layer(entity.key.kind), (), Facet.EXISTS)

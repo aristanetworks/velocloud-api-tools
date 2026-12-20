@@ -23,7 +23,11 @@ from pyvelo.config.compiler.features.firewall import (
     rule_names_valid,
     rule_relations,
 )
-from pyvelo.config.compiler.features.groups import group_valid, within_budget
+from pyvelo.config.compiler.features.groups import (
+    canonical_domains,
+    group_valid,
+    within_budget,
+)
 from pyvelo.config.compiler.features.lan import removed_vlans, vlan_cascades
 from pyvelo.config.compiler.graph import Graph, Unresolved
 from pyvelo.config.compiler.impact import impact
@@ -46,7 +50,7 @@ from pyvelo.core.identity import SegmentIdentity
 
 
 def _evidence(graph: Graph, alignment: Alignment, absence: Absent) -> Graph:
-    facts = dict(graph.facts)
+    facts = {s: canonical_domains(s, v) for s, v in graph.facts.items()}
     for entity in alignment.allocations:
         if entity.key.kind == "AddressGroup":
             for symbol in (Field("addresses"), Field("domains")):
@@ -218,9 +222,11 @@ class _Overlay:
         after = replace(self.before, facts=self.facts, collections=self.collections)
         removed, _ = removed_vlans(self.before, after)
         if removed:
-            causes, _ = vlan_cascades(self.before, removed)
+            causes, _, mirrors = vlan_cascades(self.before, removed)
             rows = {(s.owner, s.layer, s.path) for s in removed}
-            rows.update((s.owner, s.layer, s.path[:-1]) for s in causes)
+            rows.update(
+                (s.owner, s.layer, s.path[:-1]) for s in causes.keys() | mirrors
+            )
             for slot in self.facts:
                 if (slot.owner, slot.layer, slot.path) in rows or (
                     slot.owner,

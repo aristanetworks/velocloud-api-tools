@@ -359,6 +359,8 @@ def project_lan(ctx: Composition) -> None:
         and edge.resolver_identity.model_number
     ):
         family = block_key(edge.resolver_identity.model_number, families)
+    elif family:
+        family = block_key(family, families)
     if not family or family not in families or family not in FAMILIES:
         ctx.derive(
             Slot(edge, Layer.EFFECTIVE, (Field("ports"),), Facet.MEMBER),
@@ -420,15 +422,22 @@ def removed_vlans(before: Graph, after: Graph) -> tuple[set[Slot], set[Slot]]:
             unknown.add(s)
         elif isinstance(v, Known) and (new is None or isinstance(new, Absent)):
             removed.add(s)
+            if (
+                not isinstance(s.owner, Entity)
+                or s.path[2:]
+                or not isinstance(s.path[-1], Member)
+            ):
+                unknown.add(s)
     return removed, unknown
 
 
 def vlan_cascades(
     before: Graph, removed: set[Slot]
-) -> tuple[dict[Slot, Slot], set[Slot]]:
+) -> tuple[dict[Slot, Slot], set[Slot], set[Slot]]:
     """Identify which profile removal would erase each old edge binding."""
     losses: dict[Slot, Slot] = {}
     unread: set[Slot] = set()
+    mirrors: set[Slot] = set()
     owners = {s.owner for s in removed}
     for slot in before.facts:
         if not owners or slot.layer != Layer.LOCAL:
@@ -447,23 +456,35 @@ def vlan_cascades(
             unread.add(stored)
         if slot.path[:1] == (Field("vlans"),):
             row = Slot(parent.value, Layer.PROFILE, slot.path[:-1], Facet.MEMBER)
-            if _check_loss(before, slot, row, removed, unread):
+            if isinstance(before.facts[slot], (Unknown, Inconsistent)):
+                unread.add(slot)
+            if row in removed and _check_loss(before, slot, row, unread, mirrors):
                 losses[slot] = row
-    return losses, unread
+    return losses, unread, mirrors
 
 
 def _check_loss(
-    before: Graph, slot: Slot, row: Slot, removed: set[Slot], unread: set[Slot]
+    before: Graph,
+    slot: Slot,
+    row: Slot,
+    unread: set[Slot],
+    mirrors: set[Slot],
 ) -> bool:
-    if isinstance(before.facts[slot], (Unknown, Inconsistent)):
-        unread.add(slot)
-    if not local_value(slot) or row not in removed:
+    if not local_value(slot):
         return False
     selector = replace(slot, path=row.path, facet=Facet.SELECTOR)
     if before.facts.get(selector, Known(value=False)) != Known(value=False):
         unread.add(selector)
     mode = replace(row, path=(*row.path, Field("mode")), facet=Facet.VALUE)
     if before.facts.get(mode) == Known("shared"):
+        parent = replace(slot, owner=row.owner, layer=row.layer)
+        if (
+            slot.path[-1] != Field("address")
+            or before.facts.get(parent) != before.facts[slot]
+        ):
+            unread.add(slot)
+        else:
+            mirrors.add(slot)
         return False
     if mode in before.facts and before.facts[mode] != Known("per_edge"):
         unread.add(mode)

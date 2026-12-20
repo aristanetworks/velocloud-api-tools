@@ -427,6 +427,7 @@ class ProfileIdentity:
 
     name: str
     id: int
+    logical_id: uuid.UUID | None = None
 
 
 @dataclass(frozen=True)

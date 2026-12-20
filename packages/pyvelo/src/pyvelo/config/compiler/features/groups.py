@@ -13,7 +13,7 @@ from pyvelo.config.compiler.keys import (
     Subject,
 )
 from pyvelo.config.compiler.resolver_view import ResolverView
-from pyvelo.config.compiler.values import Known
+from pyvelo.config.compiler.values import Fact, Known
 from pyvelo.core.identity import (
     AddressGroupId,
     AddressGroupLogicalId,
@@ -97,3 +97,14 @@ def within_budget(before: Graph, after: Graph, consumers: frozenset[Subject]) ->
         ):
             return False
     return True
+
+
+def canonical_domains(slot: Slot, fact: Fact) -> Fact:
+    """Match host names case-insensitively while preserving other memberships."""
+    if (
+        slot.path != (Field("domains"),)
+        or not isinstance(fact, Known)
+        or not isinstance(fact.value, frozenset)
+    ):
+        return fact
+    return Known(frozenset(v.lower() if isinstance(v, str) else v for v in fact.value))

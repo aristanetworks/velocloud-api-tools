@@ -37,8 +37,8 @@ def same_value(left: Value, right: Value) -> bool:
 
 
 @dataclass(frozen=True, slots=True)
-class Known:
-    """A value supported by the reading."""
+class TypedValue:
+    """Compare typed values without numeric coercion."""
 
     value: Value = field(compare=False)
     _key: Hashable = field(init=False, repr=False)
@@ -46,6 +46,11 @@ class Known:
     def __post_init__(self) -> None:
         """Include nested type information in equality."""
         object.__setattr__(self, "_key", value_key(self.value))
+
+
+@dataclass(frozen=True, slots=True)
+class Known(TypedValue):
+    """A value supported by the reading."""
 
 
 @dataclass(frozen=True, slots=True)

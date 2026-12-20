@@ -96,11 +96,11 @@ def authorize_losses(
 ) -> LossReport:
     """Compare projected rows and implicit cascades against verified clear claims."""
     removed, uncertain = removed_vlans(before, after)
-    causes, unread = vlan_cascades(before, removed)
+    causes, unread, mirrors = vlan_cascades(before, removed)
     unread.update(uncertain)
     required: list[Loss] = []
     for slot, old in before.facts.items():
-        if not local_value(slot) or isinstance(old, Absent):
+        if slot in mirrors or not local_value(slot) or isinstance(old, Absent):
             continue
         new = after.facts.get(slot)
         if slot not in causes and new == old:

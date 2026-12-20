@@ -12,6 +12,7 @@ from pyvelo.config.compiler.claims import (
     Contains,
     Equals,
     ExactMembers,
+    Excludes,
     First,
     Predicate,
 )
@@ -37,7 +38,7 @@ from pyvelo.config.compiler.queries import inventory_needs
 from pyvelo.config.compiler.reconcile import reconcile
 from pyvelo.config.compiler.resolver_view import resolver_view
 from pyvelo.config.compiler.values import Known
-from pyvelo.core.identity import ServiceGroupIdentity
+from pyvelo.core.identity import ProfileIdentity, ServiceGroupIdentity
 
 _GROUP: Final = Entity(TENANT, Key("AddressGroup", "shared"), 1)
 _NEW: Final = Entity(TENANT, Key("AddressGroup", "second"), 1)
@@ -335,3 +336,54 @@ def test_a_bound_edge_retains_the_same_effective_ports_after_a_group_change(
             assert (
                 result.target.facts.get(replace(slot, owner=bound)) == graph.facts[slot]
             )
+
+
+def test_ownership_moves_between_the_exact_set_and_its_retained_bits(
+    reading: _Reading,
+) -> None:
+    old = reading.base.previous[0]
+    assert isinstance(old.predicate, ExactMembers)
+    bit = Contains(old.predicate.members[0])
+    for previous, wanted in ((old.predicate, bit), (bit, old.predicate)):
+        intent = replace(EMPTY, claims=(_claim(_ADDRESSES, wanted),))
+        base = replace(reading.base, previous=(replace(old, predicate=previous),))
+        result = reconcile(intent, reading.graph, base)
+        assert not result.blocked
+        assert not result.goals
+        assert {(e.predicate, e.after) for e in result.ledger_edits.owners} == {
+            (previous, ()),
+            (wanted, (ORIGIN,)),
+        }
+
+
+def test_profile_uuid_is_pinned_across_consistent_readings(reading: _Reading) -> None:
+    group, profile, segment = reading.base.bindings
+    identity = profile.external.resolver_identity
+    assert isinstance(identity, ProfileIdentity)
+    assert identity.logical_id is not None
+    old = replace(
+        profile, external=External(TENANT, replace(identity, logical_id=UUID(int=100)))
+    )
+    base = replace(reading.base, bindings=(group, old, segment))
+    result = reconcile(EMPTY, reading.graph, base)
+    assert result.blocked
+    assert "replaced" in {i.code for i in result.issues}
+
+
+def test_group_domain_membership_ignores_case_without_altering_other_entries(
+    reading: _Reading,
+) -> None:
+    slot = replace(_ADDRESSES, path=(Field("domains"),))
+    stored = replace(slot, owner=reading.base.bindings[0].external)
+    graph = replace(
+        reading.graph,
+        facts={
+            **reading.graph.facts,
+            stored: Known(frozenset({"MiXed.example", "keep.example"})),
+        },
+    )
+    include = replace(EMPTY, claims=(_claim(slot, Contains("mixed.example")),))
+    assert not reconcile(include, graph, reading.base).goals
+    exclude = replace(EMPTY, claims=(_claim(slot, Excludes("mixed.example")),))
+    result = reconcile(exclude, graph, reading.base)
+    assert result.target.facts[slot] == Known(frozenset({"keep.example"}))

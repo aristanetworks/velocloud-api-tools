@@ -107,7 +107,9 @@ def _prior(old: list[Previous], predicate: Predicate) -> Previous | None:
     if isinstance(predicate, (Contains, Excludes)):
         for record in old:
             if isinstance(record.predicate, ExactMembers):
-                return replace(record, predicate=_bit(predicate, record.predicate))
+                return replace(
+                    record, predicate=_bit(predicate, record.predicate), origins=()
+                )
     return None
 
 
@@ -186,14 +188,20 @@ def compare(
         previous[record.slot].append(record)
     results = [_assess(c, previous[c.slot], graph, baseline) for c in claims]
     held = {(c.slot, _unit(c.claim.predicate)) for c in claims}
-    exact = {c.slot for c in claims if isinstance(c.claim.predicate, ExactMembers)}
+    suspended = {
+        r.slot
+        for r in results
+        if r.decision.blocked
+        and r.decision.wanted
+        and isinstance(r.decision.wanted.predicate, ExactMembers)
+    }
     results.extend(
         Assessment(
             slot, decide(p, None, graph.facts.get(slot, Unknown("unread setting")))
         )
         for slot, remaining in previous.items()
         for p in remaining
-        if slot not in exact and (slot, _unit(p.predicate)) not in held
+        if slot not in suspended and (slot, _unit(p.predicate)) not in held
     )
     blocked = [
         r.slot

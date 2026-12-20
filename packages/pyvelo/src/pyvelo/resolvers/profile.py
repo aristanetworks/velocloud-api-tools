@@ -2,6 +2,7 @@
 
 from collections.abc import Iterable
 from typing import ClassVar, override
+from uuid import UUID
 
 from pydantic import MISSING
 
@@ -50,14 +51,20 @@ class ProfileResolver(BaseResolver[ProfileIdentity]):
             profile_id = profile.id_
             if profile_id is None or profile_id is MISSING:
                 continue
-            self._add(name, profile_id)
+            self._add(
+                name,
+                profile_id,
+                None if profile.logical_id is MISSING else profile.logical_id,
+            )
 
     def seed(self, rows: Iterable[Json]) -> None:
         """Register profile listing rows without another read."""
         self._clear()
         for entry in entries(rows):
-            self._add(entry.name, entry.number)
+            self._add(entry.name, entry.number, entry.logical)
         self._mark_loaded()
 
-    def _add(self, name: str, profile_id: int) -> None:
-        self._register(name, ProfileIdentity(name, profile_id), id=profile_id)
+    def _add(self, name: str, profile_id: int, logical_id: UUID | None) -> None:
+        self._register(
+            name, ProfileIdentity(name, profile_id, logical_id), id=profile_id
+        )

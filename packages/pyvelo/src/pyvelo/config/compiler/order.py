@@ -105,15 +105,17 @@ def _edges(
     return predecessors
 
 
-def _ranks(existing: tuple[Member, ...], edges: _Edges) -> dict[Member, int]:
+def _ranks(
+    existing: tuple[Member, ...], edges: _Edges, anchors: _Edges
+) -> dict[Member, int]:
     sequence = tuple(TopologicalSorter(edges).static_order())
     ranks = {key: i * 2 for i, key in enumerate(existing)}
     for key in sequence:
         if key not in ranks:
-            ranks[key] = max((ranks[p] | 1 for p in edges[key]), default=-1)
+            ranks[key] = max((ranks[p] | 1 for p in anchors[key]), default=-1)
     latest: dict[Member, int] = {}
     for key in reversed(sequence):
-        for parent in edges[key]:
+        for parent in anchors[key]:
             if ranks[parent] == -1:
                 upper = latest.get(key, ranks[key])
                 limit = upper if upper % 2 else upper - 1
@@ -123,10 +125,10 @@ def _ranks(existing: tuple[Member, ...], edges: _Edges) -> dict[Member, int]:
 
 
 def _sort(
-    existing: tuple[Member, ...], edges: _Edges, *, refine: bool = True
+    existing: tuple[Member, ...], edges: _Edges, anchors: _Edges, *, refine: bool = True
 ) -> Ordered | OrderConflict:
     try:
-        ranks = _ranks(existing, edges)
+        ranks = _ranks(existing, edges, anchors)
     except CycleError:
         return OrderConflict("cycle")
     sorter = TopologicalSorter(edges)
@@ -145,7 +147,7 @@ def _sort(
         old = set(existing)
         final = tuple(k for k in keys if k in old)
         if final != tuple(k for k in existing if k in edges):
-            refined = _sort(final, edges, refine=False)
+            refined = _sort(final, edges, anchors, refine=False)
             if isinstance(refined, OrderConflict):
                 return refined
             return _ordered(existing, refined.keys)
@@ -197,17 +199,24 @@ def _partial(
     if len(survivors) > 1 and survivors - set(existing) - mentioned:
         return OrderConflict("ambiguous")
     edges = _edges(survivors, existing, positions)
-    if survivors.intersection(existing) and _unanchored(edges, existing):
+    anchors: _Edges = {key: set() for key in survivors}
+    fixed = set(existing) & survivors
+    for position in positions:
+        if isinstance(position, Precedes):
+            anchors[position.after].add(position.before)
+        else:
+            fixed.add(position.member)
+    if survivors.intersection(existing) and _unanchored(anchors, fixed):
         return OrderConflict("ambiguous")
-    return _sort(existing, edges)
+    return _sort(existing, edges, anchors)
 
 
-def _unanchored(edges: _Edges, existing: tuple[Member, ...]) -> bool:
+def _unanchored(edges: _Edges, fixed: set[Member]) -> bool:
     links = {m: set(parents) for m, parents in edges.items()}
     for key, parents in edges.items():
         for parent in parents:
             links[parent].add(key)
-    ready = list(set(existing).intersection(links))
+    ready = list(fixed)
     while ready:
         ready.extend(links.pop(ready.pop(), ()))
     return bool(links)

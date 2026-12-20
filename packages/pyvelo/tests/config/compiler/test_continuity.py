@@ -6,7 +6,14 @@ from compiler_graphs import EMPTY, ORIGIN, covered
 from compiler_readings import TENANT
 from pyvelo.config.compiler.baseline import Baseline, Binding, ChildBinding
 from pyvelo.config.compiler.binding import align
-from pyvelo.config.compiler.claims import Claim, Equals, Excludes, First, Missing
+from pyvelo.config.compiler.claims import (
+    Claim,
+    Equals,
+    ExactMembers,
+    Excludes,
+    First,
+    Missing,
+)
 from pyvelo.config.compiler.compose import Lifecycle, Selection
 from pyvelo.config.compiler.features.inputs import Selector
 from pyvelo.config.compiler.graph import Graph
@@ -141,7 +148,7 @@ def test_unverified_or_unbound_generations_never_prove_availability() -> None:
 def test_positions_and_members_follow_the_same_pinned_child() -> None:
     key = Key("Profile", "parent")
     owner = Entity(TENANT, key, 1)
-    subject = External(TENANT, ProfileIdentity("<selector>", 4))
+    subject = External(TENANT, ProfileIdentity("<selector>", 4, UUID(int=99)))
     root = Slot(subject, Layer.PROFILE, (), Facet.EXISTS)
     path = (Field("outbound"),)
     alias, stored = Member("first-rule"), Member(str(UUID(int=10)))
@@ -205,3 +212,18 @@ def test_a_bound_rows_name_still_blocks_a_duplicate_allocation() -> None:
         },
     )
     assert not align(_WANTED, graph, Baseline(TENANT, 0)).allocations
+
+
+def test_a_destructive_list_claim_needs_strong_profile_identity() -> None:
+    key = Key("Profile", "parent")
+    entity = Entity(TENANT, key, 1)
+    subject = External(TENANT, ProfileIdentity("<selector>", 1))
+    base = Baseline(TENANT, 1, (Binding(entity, subject),))
+    graph = replace(
+        covered(),
+        facts={Slot(subject, Layer.PROFILE, (), Facet.EXISTS): Known(value=True)},
+    )
+    clear = Claim(
+        Address(key, (Field("outbound"),), Facet.MEMBER), ExactMembers(()), (ORIGIN,)
+    )
+    assert align(replace(EMPTY, claims=(clear,)), graph, base).issues

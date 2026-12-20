@@ -38,9 +38,9 @@ def continuity(
         or isinstance(current, SegmentIdentity)
     ):
         return "other"
-    if isinstance(old, ProfileIdentity) or isinstance(current, ProfileIdentity):
-        return "same" if old.id == current.id else "other"
-    if old.id != current.id and old.logical_id != current.logical_id:
+    if old.id != current.id and (
+        old.logical_id is None or old.logical_id != current.logical_id
+    ):
         return "other"
     return (
         "same"

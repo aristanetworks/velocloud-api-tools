@@ -16,6 +16,7 @@ from pyvelo.config.compiler.claims import (
     Predicate,
 )
 from pyvelo.config.compiler.compare import compare, decide
+from pyvelo.config.compiler.compose import merge_claims
 from pyvelo.config.compiler.issues import ProofId
 from pyvelo.config.compiler.keys import (
     Address,
@@ -206,3 +207,15 @@ def test_compatible_exact_and_partial_decisions_are_independent_of_claim_order()
             "apply",
             "apply",
         ]
+
+
+def test_numeric_and_boolean_intent_do_not_merge_or_mask_a_conflict() -> None:
+    assert decide(_PRIOR, _claim(Equals(value=True)), Known(2)).outcome == "conflict"
+    assert (
+        len(
+            merge_claims(
+                (_claim(Equals(1)), _claim(Equals(value=True)), _claim(Equals(1.0)))
+            )
+        )
+        == 3
+    )

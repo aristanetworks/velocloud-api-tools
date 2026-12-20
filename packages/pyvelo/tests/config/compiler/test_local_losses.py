@@ -166,7 +166,9 @@ def test_simulated_parent_removal_yields_review_fragments_and_no_early_edge_goal
 ):
     before = _before()
     bindings = (
-        Binding(_PARENT, External(TENANT, ProfileIdentity("<selector>", 1))),
+        Binding(
+            _PARENT, External(TENANT, ProfileIdentity("<selector>", 1, UUID(int=99)))
+        ),
         Binding(_LEFT, External(TENANT, EdgeIdentity("<selector>", 1, UUID(int=10)))),
         Binding(_RIGHT, External(TENANT, EdgeIdentity("<selector>", 2, UUID(int=11)))),
     )
@@ -189,3 +191,39 @@ def test_simulated_parent_removal_yields_review_fragments_and_no_early_edge_goal
     )
     assert [g.slot for g in reviewed.goals] == [_VLAN]
     assert isinstance(reviewed.target.facts[_POOL], Absent)
+
+
+def test_an_unbound_parent_is_held_even_without_an_independent_local_loss() -> None:
+    parent = replace(
+        _VLAN, path=(Field("vlans"), Member(str(UUID(int=1))), Member("10"))
+    )
+    before = replace(covered(), facts={parent: Known(10)})
+    after = replace(before, facts={parent: Absent(ProofId(1, 1))})
+    assert not authorize_losses(before, after, ()).allowed
+
+
+def test_shared_mirrors_disappear_with_the_parent_without_a_local_clear() -> None:
+    before = _before()
+    mode = replace(_VLAN, path=(*_ROW, Field("mode")), facet=Facet.VALUE)
+    address = replace(_POOL, path=(*_ROW, Field("address")))
+    known = before.facts[address]
+    facts = {s: v for s, v in before.facts.items() if s != _POOL}
+    facts[mode] = Known("shared")
+    facts[replace(address, owner=_RIGHT)] = known
+    facts[replace(address, owner=_PARENT, layer=Layer.PROFILE)] = known
+    before = replace(before, facts=facts)
+    base = Baseline(
+        TENANT,
+        1,
+        (
+            Binding(
+                _PARENT,
+                External(TENANT, ProfileIdentity("<selector>", 1, UUID(int=99))),
+            ),
+        ),
+    )
+    clear = Claim(Address(_PARENT.key, _ROW, Facet.MEMBER), Missing(), (ORIGIN,))
+    result = reconcile(replace(EMPTY, claims=(clear,)), before, base)
+    assert result.losses.allowed
+    assert not result.losses.required
+    assert isinstance(result.target.facts[address], Absent)

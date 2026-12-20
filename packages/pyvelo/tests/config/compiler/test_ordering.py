@@ -148,3 +148,35 @@ def test_equal_precedence_keeps_both_contributors_placement_intent() -> None:
     assert order((_B, _C, _A), merge_claims((left, right))) == order(
         (_B, _C, _A), merge_claims((right, left))
     )
+
+
+def test_first_position_preserves_the_insertion_anchor() -> None:
+    result = order(
+        (_A, _B, _C), _constraints(First(_A), Contains(_D), Precedes(_D, _C))
+    )
+    assert isinstance(result, Ordered)
+    assert result.keys == (_A, _B, _D, _C)
+
+
+def test_a_bound_virtual_edge_uses_the_legacy_profile_block_if_needed() -> None:
+    edge = Entity(TENANT, Key("Edge", "consumer"), 1)
+    assignment = Slot(edge, Layer.LOCAL, (Field("profile"),), Facet.REFERENCE)
+    path = (Field("ports"), Member("INTERNET1"))
+    model = (Field("models"), Member("edge500"))
+    graph = replace(
+        covered(),
+        facts={
+            assignment: Known(_PROFILE),
+            Slot(edge, Layer.LOCAL, (), Facet.MEMBER): Known(value=True),
+            Slot(edge, Layer.LOCAL, (Field("family"),), Facet.VALUE): Known("virtual"),
+            Slot(_PROFILE, Layer.PROFILE, (), Facet.MEMBER): Known(value=True),
+            Slot(_PROFILE, Layer.PROFILE, (), Facet.EXISTS): Known(value=True),
+            Slot(_PROFILE, Layer.PROFILE, model, Facet.MEMBER): Known(value=True),
+            Slot(_PROFILE, Layer.PROFILE, (*model, *path), Facet.MEMBER): Known(
+                "routed"
+            ),
+        },
+    )
+    assert project(graph, frozenset({edge})).facts.get(
+        Slot(edge, Layer.EFFECTIVE, path, Facet.MEMBER)
+    ) == Known("routed")
