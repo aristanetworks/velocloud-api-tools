@@ -17,8 +17,9 @@ from pyvelo.config.compiler.claims import (
     Precedes,
     Predicate,
 )
+from pyvelo.config.compiler.compose import position_matches
 from pyvelo.config.compiler.graph import Graph
-from pyvelo.config.compiler.keys import Facet, Slot
+from pyvelo.config.compiler.keys import Facet, Member, Slot
 from pyvelo.config.compiler.values import (
     Absent,
     Fact,
@@ -52,15 +53,9 @@ def _partial(predicate: Predicate, value: tuple[Value, ...] | frozenset[Value]) 
             return member in value
         case Excludes(member):
             return member not in value
-        case First(member) if isinstance(value, tuple):
-            return value[:1] == (member,)
-        case Last(member) if isinstance(value, tuple):
-            return value[-1:] == (member,)
-        case Precedes(left, right) if isinstance(value, tuple):
-            return (
-                left in value
-                and right in value
-                and value.index(left) < value.index(right)
+        case First() | Last() | Precedes() if isinstance(value, tuple):
+            return position_matches(
+                predicate, {m: i for i, m in enumerate(value) if isinstance(m, Member)}
             )
         case _:
             return False

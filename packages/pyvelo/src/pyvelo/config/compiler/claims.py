@@ -1,7 +1,7 @@
 """Translate explicitly authored fields into independent, attributed constraints."""
 
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from ipaddress import IPv4Network
 
 from pydantic import MISSING
@@ -71,6 +71,7 @@ class Precedes:
 
     before: Member
     after: Member
+    move_after: bool = field(default=False, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,7 +106,7 @@ def _position(key: Member, position: Position) -> Order:
         case Before(before=anchor):
             return Precedes(key, Member(anchor))
         case After(after=anchor):
-            return Precedes(Member(anchor), key)
+            return Precedes(Member(anchor), key, move_after=True)
         case "first":
             return First(key)
         case "last":

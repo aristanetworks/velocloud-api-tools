@@ -261,7 +261,7 @@ class _Resolution:
                     tuple(resolve(m) if isinstance(m, Member) else m for m in items)
                 )
             case Precedes(left, right):
-                return Precedes(resolve(left), resolve(right))
+                return replace(predicate, before=resolve(left), after=resolve(right))
             case _:
                 return predicate
 

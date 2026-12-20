@@ -148,7 +148,8 @@ def _membership(claims: Sequence[Claim]) -> Iterator[Issue]:
                     yield _conflict("disagreement", (scope, claim))
 
 
-def _position_members(predicate: Predicate) -> tuple[Member, ...]:
+def position_members(predicate: Predicate) -> tuple[Member, ...]:
+    """List the members addressed by one order constraint."""
     match predicate:
         case First(member) | Last(member):
             return (member,)
@@ -158,8 +159,9 @@ def _position_members(predicate: Predicate) -> tuple[Member, ...]:
             return ()
 
 
-def _compatible(predicate: Predicate, positions: dict[Member, int]) -> bool:
-    if any(member not in positions for member in _position_members(predicate)):
+def position_matches(predicate: Predicate, positions: dict[Member, int]) -> bool:
+    """Check a placement in one scoped order."""
+    if any(member not in positions for member in position_members(predicate)):
         return False
     match predicate:
         case First(member):
@@ -179,7 +181,7 @@ def _order_conflicts(
         c.predicate.member: c for c in membership if isinstance(c.predicate, Excludes)
     }
     for claim in claims:
-        for key in _position_members(claim.predicate):
+        for key in position_members(claim.predicate):
             if key in removed:
                 yield _conflict("position_conflict", (claim, removed[key]))
     for scope in membership:
@@ -190,7 +192,7 @@ def _order_conflicts(
                 if isinstance(m, Member)
             }
             for claim in claims:
-                if not _compatible(claim.predicate, positions):
+                if not position_matches(claim.predicate, positions):
                     yield _conflict("position_conflict", (claim, scope))
             return
     yield from _relative_order(claims, membership)
@@ -204,7 +206,7 @@ def _relative_order(
         for c in membership
         if isinstance(c.predicate, Contains) and isinstance(c.predicate.member, Member)
     }
-    participants.update((m, c) for c in claims for m in _position_members(c.predicate))
+    participants.update((m, c) for c in claims for m in position_members(c.predicate))
     starts = {c.predicate.member: c for c in claims if isinstance(c.predicate, First)}
     ends = {c.predicate.member: c for c in claims if isinstance(c.predicate, Last)}
     for endpoints in (starts, ends):
