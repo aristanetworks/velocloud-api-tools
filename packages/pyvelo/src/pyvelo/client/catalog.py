@@ -40,6 +40,12 @@ from pyvelo.core import VcoModel
 from pyvelo.core.entities import Entity, Relationship, relationship
 from pyvelo.core.versions import EVERY_VERSION, Availability, VcoVersionError
 
+type Shape = Literal["model", "root", "list", "paged", "reported", "helper"]
+type Layer = Literal["wire", "shaped", "composite"]
+type Mode = Literal["awaited", "lazy", "streaming", "sync"]
+type Cardinality = Literal["summary", "many", "one"]
+type Transport = Literal["portal", "search"]
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Capabilities:
@@ -69,11 +75,11 @@ class Operation:
     availability: Availability | None
     tags: frozenset[DomainTag]
     capabilities: Capabilities
-    shape: Literal["model", "root", "list", "paged", "reported", "helper"]
-    layer: Literal["wire", "shaped", "composite"]
-    transport: Literal["portal", "search"] | None
+    shape: Shape
+    layer: Layer
+    transport: Transport | None
     helper: bool = False
-    mode: Literal["awaited", "lazy", "streaming", "sync"]
+    mode: Mode
 
     @property
     def relationship(self) -> Relationship:
@@ -86,7 +92,7 @@ class Operation:
         return not self.name.split(".")[-1].startswith("_")
 
     @property
-    def cardinality(self) -> Literal["summary", "many", "one"]:
+    def cardinality(self) -> Cardinality:
         """Describe the public rows independently of pagination."""
         if self.attributes.summary:
             return "summary"
@@ -308,7 +314,13 @@ def catalog() -> Mapping[str, Operation]:
 def find(  # noqa: PLR0913 (independent keyword filters)
     *,
     method: str | None = None,
-    transport: Literal["portal", "search"] | None = None,
+    transport: Transport | None = None,
+    shape: Shape | None = None,
+    layer: Layer | None = None,
+    mode: Mode | None = None,
+    cardinality: Cardinality | None = None,
+    time: Time | None = None,
+    tag: DomainTag | None = None,
     entity: Entity | None = None,
     anchor: Anchor | None = None,
     effect: Effect | None = None,
@@ -325,6 +337,12 @@ def find(  # noqa: PLR0913 (independent keyword filters)
         for op in catalog().values()
         if (method is None or method == op.method)
         and (transport is None or op.transport == transport)
+        and (shape is None or op.shape == shape)
+        and (layer is None or op.layer == layer)
+        and (mode is None or op.mode == mode)
+        and (cardinality is None or op.cardinality == cardinality)
+        and (time is None or op.time == time)
+        and (tag is None or tag in op.tags)
         and (entity is None or entity == op.attributes.entity)
         and (anchor is None or anchor == op.anchor)
         and (effect is None or effect == op.attributes.effect)

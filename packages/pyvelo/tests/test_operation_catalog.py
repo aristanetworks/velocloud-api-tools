@@ -163,3 +163,22 @@ def test_nullable_service_calls_include_the_empty_answer() -> None:
     assert catalog()["edge.disable_edge_backhaul"].result == (
         EnterpriseServiceBase | None
     )
+
+
+def test_find_distinguishes_summary_results_from_reported_rows() -> None:
+    overview = catalog()["monitoring.get_link_insights_overview"]
+    summaries = find(
+        shape="reported", cardinality="summary", mode="awaited", layer="shaped"
+    )
+    assert overview in summaries
+    assert catalog()["metrics.get_edge_app_metrics"] not in summaries
+    assert catalog()["event.stream_events"] in find(
+        mode="streaming", layer="composite", cardinality="many"
+    )
+    assert overview not in find(layer="wire")
+    assert overview not in find(shape="list")
+    assert overview not in find(mode="lazy")
+    route = catalog()["enterprise.get_enterprise_route_table"]
+    assert route in find(tag="pm_health", time="now")
+    assert route not in find(time="bucketed")
+    assert route not in find(tag="security")

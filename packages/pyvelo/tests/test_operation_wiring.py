@@ -7,7 +7,7 @@ import pytest
 from pyvelo.client import VcoClient, groups
 from pyvelo.client.catalog import catalog
 from pyvelo.client.method_classes import READ_METHODS, WRITE_METHODS
-from pyvelo.client.protocol import group_types
+from pyvelo.client.protocol import group_for, group_types
 
 
 def test_each_module_exposes_one_matching_group() -> None:
@@ -18,6 +18,7 @@ def test_each_module_exposes_one_matching_group() -> None:
     for name, group in declared.items():
         assert group.__module__ == f"pyvelo.client.groups.{name}"
         assert isinstance(vars(client)[name], group)
+        assert group_for(client, group) is vars(client)[name]
         for member in vars(group):
             if not member.startswith("_") and not member.isupper():
                 assert f"{name}.{member}" in catalog()
