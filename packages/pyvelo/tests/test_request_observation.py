@@ -109,15 +109,21 @@ async def test_timeout_is_one_attempt_and_does_not_trigger_retries(
     records: list[RequestObservation] = []
 
     def handle(request: httpx2.Request) -> httpx2.Response:
+        if records:
+            return httpx2.Response(200, json={"result": {"value": 1}})
         raise httpx2.ReadTimeout("private diagnostic", request=request)
 
-    client = await mock_vco_client(handle, request_observer=records.append)
+    client = await mock_vco_client(
+        handle, request_observer=records.append, max_concurrent_requests=1
+    )
     with pytest.raises(httpx2.ReadTimeout):
         _ = await client.portal("test/get", Request(), Result)
     assert records[0].http_attempts == 1
     assert records[0].outcome == "transport_error"
     assert records[0].last_http_status is None
     assert "private diagnostic" not in repr(records)
+    async with asyncio.timeout(2):
+        assert (await client.portal("test/get", Request(), Result)).value == 1
 
 
 async def test_canceled_retry_wait_is_accounted_and_not_retried(

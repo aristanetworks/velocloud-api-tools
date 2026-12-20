@@ -406,3 +406,97 @@ async def test_group_cancellation_during_rate_sleep_preserves_window() -> None:
         (0, "canceled"),
         (1, "http_response"),
     ]
+
+
+async def test_nested_request_can_use_a_second_permit_in_the_same_task() -> None:
+    calls = 0
+
+    async def handler(_request: httpx2.Request) -> httpx2.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            assert await _read(client) == _Value()
+        return httpx2.Response(200, json={"result": {}})
+
+    async with (
+        asyncio.timeout(2),
+        VcoClient(
+            _HOST,
+            _TOKEN,
+            max_concurrent_requests=2,
+            transport=httpx2.MockTransport(handler),
+        ) as client,
+    ):
+        _ = await _read(client)
+        assert calls == 2
+
+
+async def test_cancellation_at_permit_handoff_returns_the_permit() -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+    observed: list[RequestObservation] = []
+
+    async def handler(_request: httpx2.Request) -> httpx2.Response:
+        started.set()
+        await release.wait()
+        return httpx2.Response(200, json={"result": {}})
+
+    def observe(record: RequestObservation) -> None:
+        observed.append(record)
+        if len(observed) == 1:
+            # The owner just released its permit but the waiter has not resumed.
+            _ = waiter.cancel()
+
+    async def queued_read(client: VcoClient) -> _Value:
+        release.set()
+        return await _read(client)
+
+    async with (
+        asyncio.timeout(2),
+        VcoClient(
+            _HOST,
+            _TOKEN,
+            max_concurrent_requests=1,
+            request_observer=observe,
+            transport=httpx2.MockTransport(handler),
+        ) as client,
+    ):
+        owner = asyncio.create_task(_read(client))
+        await started.wait()
+        waiter = asyncio.create_task(queued_read(client))
+        _ = await owner
+        with pytest.raises(asyncio.CancelledError):
+            _ = await waiter
+        assert await _read(client) == _Value()
+    assert [(r.http_attempts, r.outcome) for r in observed] == [
+        (1, "http_response"),
+        (0, "canceled"),
+        (1, "http_response"),
+    ]
+
+
+async def test_zero_request_limit_waits_until_group_cancellation() -> None:
+    started = asyncio.Event()
+    handler = AsyncMock()
+    observed: list[RequestObservation] = []
+
+    async def read(client: VcoClient) -> None:
+        started.set()
+        _ = await _read(client)
+
+    async with (
+        asyncio.timeout(2),
+        VcoClient(
+            _HOST,
+            _TOKEN,
+            max_concurrent_requests=0,
+            request_observer=observed.append,
+            transport=httpx2.MockTransport(handler),
+        ) as client,
+        anyio.create_task_group() as workers,
+    ):
+        workers.start_soon(read, client)
+        await started.wait()
+        workers.cancel_scope.cancel()
+    handler.assert_not_called()
+    assert [(r.http_attempts, r.outcome) for r in observed] == [(0, "canceled")]
