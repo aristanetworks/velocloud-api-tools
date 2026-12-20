@@ -50,7 +50,7 @@ def _returns_paged(method: Callable[..., object]) -> bool:
     )
 
 
-_PAGED_OPERATIONS = {}
+_PAGED_OPERATIONS: set[str] = set()
 
 
 def _operation_signature(method: Callable[..., object]) -> inspect.Signature:
