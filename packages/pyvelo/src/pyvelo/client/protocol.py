@@ -35,6 +35,7 @@ from pyvelo.client.exceptions import (
     VcoReadOnlyError,
 )
 from pyvelo.client.groups.alert import AlertGroup
+from pyvelo.client.groups.composite_role import CompositeRoleGroup
 from pyvelo.client.groups.configuration import ConfigurationGroup
 from pyvelo.client.groups.diagnostic_bundle import DiagnosticBundleGroup
 from pyvelo.client.groups.edge import EdgeGroup
@@ -44,10 +45,10 @@ from pyvelo.client.groups.event import EventGroup
 from pyvelo.client.groups.link_quality_event import LinkQualityEventGroup
 from pyvelo.client.groups.metrics import MetricsGroup
 from pyvelo.client.groups.monitoring import MonitoringGroup
+from pyvelo.client.groups.role import RoleGroup
 from pyvelo.client.groups.software_update import SoftwareUpdateGroup
 from pyvelo.client.method_classes import is_read
 from pyvelo.client.operations.branding import BrandingMixin
-from pyvelo.client.operations.composite_role import CompositeRoleMixin
 from pyvelo.client.operations.configuration import ConfigurationMixin
 from pyvelo.client.operations.disaster_recovery import DisasterRecoveryMixin
 from pyvelo.client.operations.enterprise import EnterpriseMixin
@@ -61,7 +62,6 @@ from pyvelo.client.operations.license import LicenseMixin
 from pyvelo.client.operations.migration import MigrationMixin
 from pyvelo.client.operations.network import NetworkMixin
 from pyvelo.client.operations.pki import PkiMixin
-from pyvelo.client.operations.role import RoleMixin
 from pyvelo.client.operations.service import ServiceMixin
 from pyvelo.client.operations.system import SystemMixin
 from pyvelo.client.operations.websocket import RemoteDiagnosticsMixin
@@ -185,7 +185,6 @@ async def _guard_tls_handshake(request: httpx2.Request) -> None:
 
 class VcoClientProtocol(
     BrandingMixin,
-    CompositeRoleMixin,
     ConfigurationMixin,
     DisasterRecoveryMixin,
     EnterpriseMixin,
@@ -199,7 +198,6 @@ class VcoClientProtocol(
     MigrationMixin,
     NetworkMixin,
     PkiMixin,
-    RoleMixin,
     ServiceMixin,
     SystemMixin,
     RemoteDiagnosticsMixin,
@@ -226,6 +224,8 @@ class VcoClientProtocol(
     alert: AlertGroup
     link_quality_event: LinkQualityEventGroup
     diagnostic_bundle: DiagnosticBundleGroup
+    role: RoleGroup
+    composite_role: CompositeRoleGroup
     edge: EdgeGroup
     enterprise: EnterpriseGroup
     monitoring: MonitoringGroup
