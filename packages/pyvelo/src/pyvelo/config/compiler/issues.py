@@ -1,0 +1,63 @@
+"""Source coordinates and structured diagnostics without input bodies."""
+
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+from typing import Literal
+
+from pyvelo.config.compiler.keys import Address
+
+type SourcePath = tuple[str | int, ...]
+type IssueCode = Literal[
+    "target_count",
+    "duplicate_part",
+    "disagreement",
+    "missing_target",
+    "lifecycle_conflict",
+    "authority_conflict",
+    "incomplete_authority",
+    "position_conflict",
+    "manifest_mismatch",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class Origin:
+    """One contribution's exact position in a stream."""
+
+    file: PurePosixPath
+    document: int
+    line: int
+    column: int
+    source_path: SourcePath
+    part: str
+
+
+@dataclass(frozen=True, slots=True)
+class _ReadingKey:
+    revision: int
+    ordinal: int
+
+    def __post_init__(self) -> None:
+        if any(type(n) is not int or n < 0 for n in (self.revision, self.ordinal)):
+            raise ValueError("Reading keys require nonnegative integer coordinates")
+
+
+@dataclass(frozen=True, slots=True)
+class EvidenceId(_ReadingKey):
+    """A witness in a specific reading."""
+
+
+@dataclass(frozen=True, slots=True)
+class ProofId(_ReadingKey):
+    """A certificate in a specific reading."""
+
+
+@dataclass(frozen=True, slots=True)
+class Issue:
+    """An attributed limitation on a set of settings."""
+
+    code: IssueCode
+    addresses: tuple[Address, ...]
+    evidence_ids: tuple[EvidenceId, ...]
+    origins: tuple[Origin, ...]
+    blocking: bool = True
