@@ -144,6 +144,9 @@ def _method_sources() -> set[Path]:
         if _PORTAL_CALL.search(path.read_text(encoding="utf-8"))
     }
     return {
+        *Path(next(iter(operations_package.__path__)))
+        .parent.joinpath("groups")
+        .glob("*.py"),
         *Path(next(iter(operations_package.__path__))).glob("*.py"),
         *Path(next(iter(frames_package.__path__))).glob("*.py"),
         *callers,

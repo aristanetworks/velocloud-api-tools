@@ -77,7 +77,9 @@ class NetworkServiceResolver(BaseResolver[NetworkServiceIdentity]):
         if context.enterprise_id is not None:
             request.enterprise_id = context.enterprise_id
 
-        summaries = await self._client.get_enterprise_service_summaries(request)
+        summaries = await self._client.enterprise.get_enterprise_service_summaries.send(
+            request
+        )
 
         self._clear()
         for summary in summaries:

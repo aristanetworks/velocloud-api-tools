@@ -78,7 +78,7 @@ class TestGetEnterpriseEdgeListOperation:
             with_=[GetEnterpriseEdgeListWith.SECURE_DEVICE_SECRETS],
         )
 
-        result = await client.get_enterprise_edge_list(request)
+        result = await client.enterprise.get_enterprise_edge_list.send(request)
 
         assert result == []
         client.paged.assert_called_once_with(
@@ -127,7 +127,7 @@ class TestGetEnterpriseEdgeListOperation:
         client = await mock_vco_client(handler)
         request = GetEnterpriseEdgeList(enterprise_id=1, limit=1)
 
-        result = await client.get_enterprise_edge_list(request)
+        result = await client.enterprise.get_enterprise_edge_list.send(request)
 
         assert [edge.name for edge in result] == ["Edge 1", "Edge 2"]
         assert sent == [None, "edge-cursor"]

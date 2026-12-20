@@ -38,7 +38,9 @@ class ProfileResolver(BaseResolver[ProfileIdentity]):
         if context.enterprise_id is not None:
             request.enterprise_id = context.enterprise_id
 
-        profiles = await self._client.get_enterprise_configurations(request)
+        profiles = await self._client.enterprise.get_enterprise_configurations.send(
+            request
+        )
 
         self._clear()
 

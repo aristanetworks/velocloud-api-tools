@@ -1961,7 +1961,7 @@ class ConfigPipeline:
                 ask.enterprise_id = enterprise_id
             rows.extend(
                 row.model_dump(mode="json", by_alias=True)
-                for row in await self.client.get_security_objects(ask)
+                for row in await self.client.enterprise.get_security_objects.send(ask)
             )
         return SecurityObjects.from_rows(rows)
 

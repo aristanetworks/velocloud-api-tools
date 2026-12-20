@@ -38,6 +38,7 @@ from pyvelo.client.vco_client import VcoClient
 from pyvelo.core.layers import Edge, Profile
 from pyvelo.testing.fixtures import make_transport, network_segment_wire
 from pyvelo.testing.module_store import ModuleStore, configuration_row, module_row
+from pyvelo.testing.operations import StubRead
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -212,6 +213,13 @@ class MockVcoClient(VcoClient):
             edges if edges is not None else []
         )
         self.calls: list[tuple[str, object]] = []
+        vars(self.enterprise).update(
+            get_enterprise_edges=StubRead(self.get_enterprise_edges),
+            get_enterprise_configurations=StubRead(self.get_enterprise_configurations),
+            get_enterprise_network_segments=StubRead(
+                self.get_enterprise_network_segments
+            ),
+        )
         self.update_requests: list[UpdateConfigurationModule] = []
         self.insert_requests: list[InsertConfigurationModule] = []
         self.delete_requests: list[DeleteConfigurationModule] = []
@@ -284,7 +292,6 @@ class MockVcoClient(VcoClient):
             raise RuntimeError("No configuration stack was provided to the mock client")
         return self.stack[1]
 
-    @override
     def get_enterprise_edges(
         self,
         request: GetEnterpriseEdges,
@@ -299,17 +306,17 @@ class MockVcoClient(VcoClient):
         )
         return Paged.from_pages([self._edges])
 
-    @override
     async def get_enterprise_configurations(
         self, request: GetEnterpriseConfigurations
     ) -> Sequence[EnterpriseConfigurationProfile]:
+        """Return the empty profile list."""
         self.calls.append(("get_enterprise_configurations", request))
         return []
 
-    @override
     async def get_enterprise_network_segments(
         self, request: GetEnterpriseNetworkSegments
     ) -> Sequence[NetworkSegment]:
+        """Return the global segment."""
         self.calls.append(("get_enterprise_network_segments", request))
         return [
             NetworkSegment.model_validate(

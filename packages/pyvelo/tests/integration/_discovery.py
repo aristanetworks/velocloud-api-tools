@@ -179,12 +179,13 @@ async def _resolve_sdwan_peers(
 async def discover(client: VcoClient, enterprise_id: int) -> VcoTestContext:
     """Query a real VCO and build a VcoTestContext with all discovered entities."""
     # Edges with site + links
-    raw_edges = await client.get_enterprise_edges(
+    raw_edges = await client.enterprise.get_enterprise_edges.where(
+        filters=EVERY_EDGE_STATE
+    ).send(
         GetEnterpriseEdges(
             enterprise_id=enterprise_id,
             with_=[GetEdgesWith.SITE, GetEdgesWith.LINKS],
-        ),
-        filters=EVERY_EDGE_STATE,
+        )
     )
 
     edges: list[EdgeInfo] = []
@@ -272,7 +273,7 @@ async def discover(client: VcoClient, enterprise_id: int) -> VcoTestContext:
     # Segments
     segments: list[SegmentInfo] = []
     try:
-        raw_segments = await client.get_enterprise_network_segments(
+        raw_segments = await client.enterprise.get_enterprise_network_segments.send(
             GetEnterpriseNetworkSegments(enterprise_id=enterprise_id)
         )
         segments.extend(

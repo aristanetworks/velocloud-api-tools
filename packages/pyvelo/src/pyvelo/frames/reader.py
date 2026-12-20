@@ -1367,7 +1367,9 @@ class FrameReader:
             fields_needed=EDGE_FIELDS,
         )
         as_of = snapshot_time()
-        paged = self._client.get_enterprise_edges(request, filters=filters, sort=sort)
+        paged = self._client.enterprise.get_enterprise_edges.where(
+            filters=filters, sort=sort
+        ).send(request)
         collected = await paged.collect(max_items)
         profiles: dict[int, ProfileIdentity] = {}
         if with_profile:
@@ -1409,9 +1411,9 @@ class FrameReader:
             fields_needed=LINK_EDGE_FIELDS,
         )
         as_of = snapshot_time()
-        links = self._client.get_enterprise_edge_links(
-            request, filters=filters, sort=sort
-        )
+        links = self._client.enterprise.get_enterprise_edge_links.where(
+            filters=filters, sort=sort
+        ).send(request)
         read = await collect_link_rows(links, self._enterprise_id, max_items=max_items)
         return links_frame(
             read.rows,

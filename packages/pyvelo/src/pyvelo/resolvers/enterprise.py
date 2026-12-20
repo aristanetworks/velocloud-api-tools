@@ -38,7 +38,7 @@ class EnterpriseResolver(BaseResolver[EnterpriseIdentity]):
         request = GetEnterprise()
         if context.enterprise_id is not None:
             request.enterprise_id = context.enterprise_id
-        enterprise = await self._client.get_enterprise(request)
+        enterprise = await self._client.enterprise.get_enterprise.send(request)
         logical_id = enterprise.logical_id
         if logical_id is None or logical_id is MISSING:
             raise VcoOperationError(

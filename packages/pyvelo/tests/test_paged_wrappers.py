@@ -1,5 +1,6 @@
 import datetime as dt
 from collections.abc import Callable
+from operator import attrgetter
 from typing import Any, cast
 
 import httpx2
@@ -44,12 +45,12 @@ LINK_INTERVAL = LinkInsightsInterval(
 )
 
 WRAPPERS: list[tuple[str, Callable[[], Any]]] = [
-    ("get_enterprise_edges", GetEnterpriseEdges),
-    ("get_enterprise_edge_links", GetEnterpriseEdges),
-    ("get_enterprise_edge_list", GetEnterpriseEdgeList),
+    ("enterprise.get_enterprise_edges.send", GetEnterpriseEdges),
+    ("enterprise.get_enterprise_edge_links.send", GetEnterpriseEdges),
+    ("enterprise.get_enterprise_edge_list.send", GetEnterpriseEdgeList),
     ("get_enterprise_events", GetEnterpriseEvents),
     (
-        "get_enterprise_alerts",
+        "enterprise.get_enterprise_alerts.send",
         lambda: GetEnterpriseAlertsList(interval=INTERVAL),
     ),
     ("get_operator_events", lambda: GetOperatorEventsList(network_id=1)),
@@ -96,7 +97,7 @@ async def test_wrapper_returns_paged_without_sending(
         return page_response([])
 
     client = await mock_vco_client(handler)
-    assert isinstance(getattr(client, name)(build()), Paged)
+    assert isinstance(attrgetter(name)(client)(build()), Paged)
     assert calls == []
 
 
@@ -186,7 +187,7 @@ async def test_paged_reads_portal_paginated_at_read_time(
         seen.append(method)
         return real(method, request, item_type)
 
-    pending = client.get_enterprise_edges(GetEnterpriseEdges())
+    pending = client.enterprise.get_enterprise_edges.send(GetEnterpriseEdges())
     vars(client)["portal_paginated"] = spy
     _ = await pending
     assert seen == ["enterprise/getEnterpriseEdges"]
@@ -196,7 +197,7 @@ async def test_read_only_client_reads(mock_vco_client: MockVcoClientFactory) -> 
     client: VcoClient = await mock_vco_client(
         lambda _r: page_response([{"id": 1, "name": "Edge 1"}]), read_only=True
     )
-    edges = await client.get_enterprise_edges(GetEnterpriseEdges())
+    edges = await client.enterprise.get_enterprise_edges.send(GetEnterpriseEdges())
     assert [e.id_ for e in edges] == [1]
 
 
@@ -241,6 +242,6 @@ async def test_edge_reads_refuse_what_a_paged_read_does_not_read(
     edges = GetEnterpriseEdges(enterprise_id=1).model_copy(update={field: value})
     edge_list = GetEnterpriseEdgeList(enterprise_id=1).model_copy(update={field: value})
     with pytest.raises(ValueError, match=field):
-        _ = client.get_enterprise_edges(edges)
+        _ = client.enterprise.get_enterprise_edges.send(edges)
     with pytest.raises(ValueError, match=field):
-        _ = client.get_enterprise_edge_list(edge_list)
+        _ = client.enterprise.get_enterprise_edge_list.send(edge_list)

@@ -150,9 +150,15 @@ class HubResolver(BaseResolver[HubIdentity]):
             cluster_request.enterprise_id = context.enterprise_id
             member_request.enterprise_id = context.enterprise_id
 
-        edges = await self._client.get_enterprise_edge_list(edge_request)
-        clusters = await self._client.get_enterprise_services(cluster_request)
-        members = await self._client.get_enterprise_services(member_request)
+        edges = await self._client.enterprise.get_enterprise_edge_list.send(
+            edge_request
+        )
+        clusters = await self._client.enterprise.get_enterprise_services.send(
+            cluster_request
+        )
+        members = await self._client.enterprise.get_enterprise_services.send(
+            member_request
+        )
 
         member_edge_ids = {
             m.edge_id

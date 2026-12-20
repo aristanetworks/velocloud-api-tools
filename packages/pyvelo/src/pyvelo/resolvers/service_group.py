@@ -52,7 +52,7 @@ class ServiceGroupResolver(BaseResolver[ServiceGroupIdentity]):
         if context.enterprise_id is not None:
             request.enterprise_id = context.enterprise_id
 
-        groups = await self._client.get_object_groups(request)
+        groups = await self._client.enterprise.get_object_groups.send(request)
 
         self._clear()
 

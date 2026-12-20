@@ -2010,7 +2010,9 @@ async def _dns_services(lab: Lab) -> list[EnterpriseServiceSummary]:
     request = GetEnterpriseServices()
     if lab.enterprise_id is not None:
         request.enterprise_id = lab.enterprise_id
-    services = await lab.client.get_enterprise_service_summaries(request)
+    services = await lab.client.enterprise.get_enterprise_service_summaries.send(
+        request
+    )
     return [service for service in services if service.type_ == "dns"]
 
 

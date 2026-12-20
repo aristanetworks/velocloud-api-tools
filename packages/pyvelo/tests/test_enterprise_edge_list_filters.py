@@ -37,9 +37,9 @@ async def client(
 async def test_a_name_filter_reaches_the_vco_under_an_and_root(
     client: VcoClient, sent: list[JsonObject]
 ) -> None:
-    paged = client.get_enterprise_edge_list(
-        GetEnterpriseEdgeList(enterprise_id=1), filters=F.edge_name == "hub-a"
-    )
+    paged = client.enterprise.get_enterprise_edge_list.where(
+        filters=F.edge_name == "hub-a"
+    ).send(GetEnterpriseEdgeList(enterprise_id=1))
     _ = await paged
     assert sent[0]["filters"] == {
         "and": [{"field": "name", "operator": "is", "value": "hub-a"}]
@@ -51,9 +51,9 @@ async def test_a_name_filter_reaches_the_vco_under_an_and_root(
 async def test_a_created_bound_reaches_the_vco_as_given(
     client: VcoClient, sent: list[JsonObject]
 ) -> None:
-    _ = await client.get_enterprise_edge_list(
-        GetEnterpriseEdgeList(), filters=F.created >= "2026-12-01T00:00:00.000Z"
-    )
+    _ = await client.enterprise.get_enterprise_edge_list.where(
+        filters=F.created >= "2026-12-01T00:00:00.000Z"
+    ).send(GetEnterpriseEdgeList())
     assert sent[0]["filters"] == {
         "and": [
             {
@@ -68,9 +68,9 @@ async def test_a_created_bound_reaches_the_vco_as_given(
 async def test_a_name_sort_is_sent_with_the_id_tie(
     client: VcoClient, sent: list[JsonObject]
 ) -> None:
-    paged = client.get_enterprise_edge_list(
-        GetEnterpriseEdgeList(), sort=[S.edge_name.asc()]
-    )
+    paged = client.enterprise.get_enterprise_edge_list.where(
+        sort=[S.edge_name.asc()]
+    ).send(GetEnterpriseEdgeList())
     _ = await paged
     assert sent[0]["sortBy"] == [
         {"attribute": "name", "type": "ASC"},
@@ -83,7 +83,9 @@ async def test_a_name_sort_is_sent_with_the_id_tie(
 async def test_quick_search_reaches_the_vco(
     client: VcoClient, sent: list[JsonObject]
 ) -> None:
-    paged = client.get_enterprise_edge_list(GetEnterpriseEdgeList(), quick_search="hub")
+    paged = client.enterprise.get_enterprise_edge_list.where(quick_search="hub").send(
+        GetEnterpriseEdgeList()
+    )
     _ = await paged
     assert sent[0]["quickSearch"] == "hub"
     assert paged.filter_report is not None
@@ -96,18 +98,18 @@ async def test_quick_search_reaches_the_vco(
 async def test_a_quick_search_wildcard_is_sent_escaped(
     client: VcoClient, sent: list[JsonObject]
 ) -> None:
-    _ = await client.get_enterprise_edge_list(
-        GetEnterpriseEdgeList(), quick_search="50%_hub"
-    )
+    _ = await client.enterprise.get_enterprise_edge_list.where(
+        quick_search="50%_hub"
+    ).send(GetEnterpriseEdgeList())
     assert sent[0]["quickSearch"] == "50\\%\\_hub"
 
 
 async def test_a_read_without_filters_sends_no_filter(
     client: VcoClient, sent: list[JsonObject]
 ) -> None:
-    collected = await client.get_enterprise_edge_list(GetEnterpriseEdgeList()).collect(
-        10
-    )
+    collected = await client.enterprise.get_enterprise_edge_list.send(
+        GetEnterpriseEdgeList()
+    ).collect(10)
     assert "filters" not in sent[0]
     assert [edge.id_ for edge in collected.items] == [1, 2]
 
@@ -236,9 +238,9 @@ async def test_a_between_on_created_reaches_the_wire_as_two_bounds(
     client: VcoClient, sent: list[JsonObject]
 ) -> None:
     low, high = "2026-12-01T00:00:00.000Z", "2026-12-02T00:00:00.000Z"
-    _ = await client.get_enterprise_edge_list(
-        GetEnterpriseEdgeList(), filters=F.created.between(low, high)
-    )
+    _ = await client.enterprise.get_enterprise_edge_list.where(
+        filters=F.created.between(low, high)
+    ).send(GetEnterpriseEdgeList())
     assert sent[0]["filters"] == {
         "and": [
             {"field": "created", "operator": "greaterOrEquals", "value": low},
@@ -262,9 +264,13 @@ async def test_an_ha_state_filter_is_applied_by_pyvelo(
         {"id": 2, "name": "b", "haState": "READY"},
     ]
     vco = await mock_vco_client(paged_rows_handler(sent, rows))
-    collected = await vco.get_enterprise_edge_list(
-        GetEnterpriseEdgeList(), filters=F.ha_state == "FAILED"
-    ).collect(10)
+    collected = (
+        await vco.enterprise.get_enterprise_edge_list.where(
+            filters=F.ha_state == "FAILED"
+        )
+        .send(GetEnterpriseEdgeList())
+        .collect(10)
+    )
     assert "haState" not in str(sent[0].get("filters"))
     assert [edge.id_ for edge in collected.items] == [1]
 
@@ -272,9 +278,9 @@ async def test_an_ha_state_filter_is_applied_by_pyvelo(
 async def test_an_ha_state_sort_is_left_to_pyvelo(
     client: VcoClient, sent: list[JsonObject]
 ) -> None:
-    paged = client.get_enterprise_edge_list(
-        GetEnterpriseEdgeList(), sort=[S.ha_state.asc()]
-    )
+    paged = client.enterprise.get_enterprise_edge_list.where(
+        sort=[S.ha_state.asc()]
+    ).send(GetEnterpriseEdgeList())
     _ = await paged
     assert "ha" not in json.dumps(sent[0].get("sortBy"))
     assert paged.filter_report is not None

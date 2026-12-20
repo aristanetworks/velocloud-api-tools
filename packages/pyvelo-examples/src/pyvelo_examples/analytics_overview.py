@@ -186,14 +186,14 @@ async def main() -> None:
     async with VcoClient(vco_host, vco_token) as client:
         enterprise_id = args.enterprise_id
         if enterprise_id is None:
-            ent = await client.get_enterprise(GetEnterprise())
+            ent = await client.enterprise.get_enterprise.send(GetEnterprise())
             enterprise_id = ent.id_
             logger.info(
                 "Auto-discovered enterprise: %s (ID %s)", ent.name, enterprise_id
             )
 
         logger.info("Fetching edges for enterprise %s...", enterprise_id)
-        edges = await client.get_enterprise_edges(
+        edges = await client.enterprise.get_enterprise_edges.send(
             GetEnterpriseEdges(enterprise_id=enterprise_id)
         )
 

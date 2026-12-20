@@ -13,6 +13,7 @@ from pyvelo.client.enums.metrics import (
     FirewallUrlCategoryViewBy,
     FirewallUrlReputationViewBy,
 )
+from pyvelo.client.groups.enterprise import EnterpriseGroup
 from pyvelo.client.operations import vco_method_of
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.core import ApiInterval
@@ -80,9 +81,9 @@ ARGUMENTS: dict[str, dict[str, object]] = {
     "collect_link_degradation_details": {"interval": INTERVAL},
 }
 LOOKUP_METHODS: Mapping[NameLookup, str] = {
-    "edges_links": vco_method_of(VcoClientProtocol.get_enterprise_edges),
+    "edges_links": EnterpriseGroup.get_enterprise_edges.method,
     "apps": vco_method_of(VcoClientProtocol.get_applications),
-    "segments": vco_method_of(VcoClientProtocol.get_enterprise_network_segments),
+    "segments": EnterpriseGroup.get_enterprise_network_segments.method,
 }
 
 
@@ -113,8 +114,8 @@ CATALOG: dict[str, object] = {
     "applicationToApplicationClass": {},
 }
 REPLIES: Mapping[str, object] = {
-    vco_method_of(VcoClientProtocol.get_enterprise_edges): PAGE,
-    vco_method_of(VcoClientProtocol.get_enterprise_edge_list): PAGE,
+    EnterpriseGroup.get_enterprise_edges.method: PAGE,
+    EnterpriseGroup.get_enterprise_edge_list.method: PAGE,
     vco_method_of(VcoClientProtocol.get_enterprise_events): PAGE,
     "event/getEnterpriseEvents": {**PAGE, "metadata": {"more": False, "limit": 2048}},
     vco_method_of(VcoClientProtocol.get_link_degradation_details): PAGE,
@@ -130,7 +131,7 @@ REPLIES: Mapping[str, object] = {
     vco_method_of(VcoClientProtocol.get_link_insights_overview): {},
     vco_method_of(VcoClientProtocol.get_link_degradation_summary): {},
     vco_method_of(VcoClientProtocol.get_link_flap_summary): {},
-    vco_method_of(VcoClientProtocol.get_enterprise): {
+    EnterpriseGroup.get_enterprise.method: {
         "id": 1,
         "created": "2020-01-01T00:00:00.000Z",
         "name": "test",
@@ -139,7 +140,7 @@ REPLIES: Mapping[str, object] = {
 }
 EDGES_WITH_PROFILE: Mapping[str, object] = {
     **REPLIES,
-    vco_method_of(VcoClientProtocol.get_enterprise_edges): EDGE_ROW,
+    EnterpriseGroup.get_enterprise_edges.method: EDGE_ROW,
 }
 FLAG_CASES: Mapping[str, tuple[Case, ...]] = {
     "collect_edges": (Case({"with_profile": True}, EDGES_WITH_PROFILE),),

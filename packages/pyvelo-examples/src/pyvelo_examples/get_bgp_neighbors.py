@@ -295,7 +295,7 @@ async def main() -> None:
     async with VcoClient(vco_host, vco_token) as client:
         logger.info("Fetching edges for enterprise %s...", args.enterprise_id)
         request = GetEnterpriseEdges(enterprise_id=args.enterprise_id)
-        edges = await client.get_enterprise_edges(request)
+        edges = await client.enterprise.get_enterprise_edges.send(request)
         logger.info("Found %d edges", len(edges))
 
         semaphore = asyncio.Semaphore(args.concurrency)

@@ -124,9 +124,9 @@ class LinkResolver(BaseResolver[LinkIdentity]):
         if context.enterprise_id is not None:
             request.enterprise_id = context.enterprise_id
 
-        edges = await self._client.get_enterprise_edges(
-            request, filters=EVERY_EDGE_STATE
-        )
+        edges = await self._client.enterprise.get_enterprise_edges.where(
+            filters=EVERY_EDGE_STATE
+        ).send(request)
 
         self._clear()
         self._enterprise_wide = True

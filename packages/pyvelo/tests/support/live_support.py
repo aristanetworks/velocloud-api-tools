@@ -461,10 +461,9 @@ async def list_edges(
     client: VcoClient, enterprise_id: int | None
 ) -> list[tuple[int, frozenset[str]]]:
     """The ID of each edge, with the marks in its description."""
-    edges = await client.get_enterprise_edges(
-        GetEnterpriseEdges(enterprise_id=enterprise_id or MISSING),
-        filters=EVERY_EDGE_STATE,
-    )
+    edges = await client.enterprise.get_enterprise_edges.where(
+        filters=EVERY_EDGE_STATE
+    ).send(GetEnterpriseEdges(enterprise_id=enterprise_id or MISSING))
     return [(e.id_, marks_in(e.description)) for e in edges if isinstance(e.id_, int)][
         :LAB_LIMIT
     ]
@@ -477,7 +476,7 @@ async def list_profiles(
 
     And the number of edges assigned.
     """
-    profiles = await client.get_enterprise_configurations(
+    profiles = await client.enterprise.get_enterprise_configurations.send(
         GetEnterpriseConfigurations(
             enterprise_id=enterprise_id or MISSING,
             with_=[GetEnterpriseConfigurationsWith.EDGE_COUNT],
@@ -1822,7 +1821,14 @@ def run_of(client: VcoClient) -> LiveRun:
     )
     attributes["portal_paginated"] = _checked_pages(client.portal_paginated)
     for name, (method, kind) in ROLE_CALLS.items():
-        attributes[name] = _guarded_role_call(run, getattr(client, name), method, kind)
+        if kind == "cluster":
+            bound = getattr(client.enterprise, name)
+            bound.send = _guarded_role_call(run, bound.send, method, kind)
+            vars(client.enterprise)[name] = bound
+        else:
+            attributes[name] = _guarded_role_call(
+                run, getattr(client, name), method, kind
+            )
     for name in ("portal", "portal_list"):
         attributes[name] = _checked_call(getattr(client, name), run)
     return run

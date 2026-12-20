@@ -85,11 +85,15 @@ async def test_an_edge_disable_answered_with_a_service_returns_it(
 @pytest.mark.parametrize(
     "call",
     [
-        lambda c: c.disable_cluster_hub(DisableClusterHub(**CLUSTER_ARGS)),
-        lambda c: c.disable_cluster_to_edge_bridge(
+        lambda c: c.enterprise.disable_cluster_hub.send(
+            DisableClusterHub(**CLUSTER_ARGS)
+        ),
+        lambda c: c.enterprise.disable_cluster_to_edge_bridge.send(
             DisableClusterToEdgeBridge(**CLUSTER_ARGS)
         ),
-        lambda c: c.disable_cluster_backhaul(DisableClusterBackHaul(**CLUSTER_ARGS)),
+        lambda c: c.enterprise.disable_cluster_backhaul.send(
+            DisableClusterBackHaul(**CLUSTER_ARGS)
+        ),
     ],
 )
 async def test_a_cluster_disable_answered_null_still_raises(
@@ -140,7 +144,7 @@ async def test_services_with_a_source_shaped_qos_usage_parse(
         )
 
     client = await mock_vco_client(answer)
-    got = await client.get_enterprise_services(
+    got = await client.enterprise.get_enterprise_services.send(
         GetEnterpriseServices(
             type_=EnterpriseServiceType.EDGE_HUB,
             with_=[

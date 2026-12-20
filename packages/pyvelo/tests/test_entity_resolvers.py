@@ -9,7 +9,7 @@ import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from types import SimpleNamespace
 from typing import Any, cast, final
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import httpx2
 import pytest
@@ -75,6 +75,7 @@ from pyvelo.testing import (
     network_segment_wire,
 )
 from pyvelo.testing.fixtures import make_hub_resolver, make_network_service_resolver
+from pyvelo.testing.operations import stub_group
 
 from ._replay import Replay, recording
 
@@ -173,6 +174,13 @@ class FakeResolverClient:
     ) -> Sequence[FakeLicense]:
         self.license_requests.append(request)
         return self.licenses
+
+    @property
+    def enterprise(self) -> SimpleNamespace:
+        return stub_group(
+            get_enterprise_configurations=self.get_enterprise_configurations,
+            get_object_groups=self.get_object_groups,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -446,7 +454,19 @@ ABSENT_UUID = uuid.UUID("99999999-9999-4999-8999-999999999999")
 def _fake_client(**answers: object) -> VcoClientProtocol:
     client = AsyncMock()
     for method, answer in answers.items():
-        getattr(client, method).return_value = answer
+        if method == "get_enterprise_edges":
+            client.enterprise.get_enterprise_edges.where = Mock(
+                return_value=AsyncMock()
+            )
+            client.enterprise.get_enterprise_edges.where().send.return_value = answer
+        elif method in (
+            "get_enterprise_configurations",
+            "get_enterprise_network_segments",
+            "get_object_groups",
+        ):
+            getattr(client.enterprise, method).send.return_value = answer
+        else:
+            getattr(client, method).return_value = answer
     return cast("VcoClientProtocol", client)
 
 
@@ -479,7 +499,7 @@ async def _segments() -> BaseResolver[object]:
 @pytest.mark.asyncio
 async def test_a_segment_parsed_from_the_wire_has_its_type_as_the_enum() -> None:
     client = AsyncMock()
-    client.get_enterprise_network_segments.return_value = [
+    client.enterprise.get_enterprise_network_segments.send.return_value = [
         NetworkSegment.model_validate(network_segment_wire("Guest", 2, type_="PRIVATE"))
     ]
     resolver = SegmentResolver(client)
@@ -957,6 +977,10 @@ class _FailingSecondPage:
 
         return Paged(fetch, PaginatedVcoModel())
 
+    @property
+    def enterprise(self) -> SimpleNamespace:
+        return stub_group(get_enterprise_edges=self.get_enterprise_edges)
+
 
 @final
 class _PagedEdges:
@@ -972,6 +996,10 @@ class _PagedEdges:
     async def portal_paginated(self, *args: object) -> None:
         del args
         raise AssertionError("resolver must read through the wrapper")
+
+    @property
+    def enterprise(self) -> SimpleNamespace:
+        return stub_group(get_enterprise_edges=self.get_enterprise_edges)
 
 
 async def test_link_resolver_enterprise_load_reads_wrapper() -> None:

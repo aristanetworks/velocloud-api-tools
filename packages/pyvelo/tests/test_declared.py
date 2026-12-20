@@ -359,32 +359,6 @@ async def test_the_hand_written_module_reads_send_what_the_operations_send(
         assert sent[0] == sent[1]
 
 
-async def test_the_hand_written_edge_links_read_matches_the_operation(
-    mock_vco_client: MockVcoClientFactory,
-) -> None:
-    edges = GetEnterpriseEdges(enterprise_id=42)
-    page = make_jsonrpc_response(
-        result={
-            "metaData": {"more": False},
-            "data": [{"id": 7, "links": [{"id": 1}, {"id": 2}]}, {"id": 8}],
-        }
-    )
-    sent, outcomes = await _both(
-        mock_vco_client,
-        lambda sent: _fixed(sent, 200, page),
-        lambda client: client.get_enterprise_edge_links(
-            edges, filters=EVERY_EDGE_STATE
-        ),
-        lambda vco: vco.enterprise.get_enterprise_edge_links.where(
-            EVERY_EDGE_STATE
-        ).send(edges),
-    )
-    assert sent[0] == sent[1]
-    assert outcomes[0] == outcomes[1]
-    assert isinstance(outcomes[0], list)
-    assert len(outcomes[0]) == 2
-
-
 @pytest.mark.parametrize(
     "fields",
     [
@@ -416,20 +390,13 @@ async def test_a_resumed_read_starts_where_the_saved_link_says(
 ) -> None:
     edges = GetEnterpriseEdges(enterprise_id=42)
     page = make_jsonrpc_response(result={"metaData": {"more": False}, "data": []})
-    sent, _ = await _both(
-        mock_vco_client,
-        lambda sent: _fixed(sent, 200, page),
-        lambda client: client.get_enterprise_edges(
-            edges.model_copy(update={"next_page_link": "saved"}),
-            filters=EVERY_EDGE_STATE,
-        ),
-        lambda vco: (
-            vco.enterprise.get_enterprise_edges.where(EVERY_EDGE_STATE)
+    sent: list[JsonObject] = []
+    async with await mock_vco_client(_fixed(sent, 200, page)) as client:
+        _ = (
+            await client.enterprise.get_enterprise_edges.where(EVERY_EDGE_STATE)
             .resume("saved")
             .send(edges)
-        ),
-    )
-    assert sent[0] == sent[1]
+        )
     params = sent[0]["params"]
     assert isinstance(params, dict)
     assert params["nextPageLink"] == "saved"

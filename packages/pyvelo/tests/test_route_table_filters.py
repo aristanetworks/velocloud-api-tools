@@ -227,7 +227,7 @@ async def test_a_filter_pyvelo_tests_sends_no_filter_and_keeps_ipv6(
 ) -> None:
     sent: list[JsonObject] = []
     client = await mock_vco_client(recorder(sent, TABLE))
-    read = await client.get_enterprise_route_table(
+    read = await client.enterprise.get_enterprise_route_table(
         GetEnterpriseRouteTable(enterprise_id=1, profiles=[1]),
         filters=F.subnet != "10.0.0.0/24",
     )
@@ -243,7 +243,7 @@ async def test_a_vco_filter_is_sent_with_every_ip_version_and_reported(
 ) -> None:
     sent: list[JsonObject] = []
     client = await mock_vco_client(recorder(sent, TABLE))
-    read = await client.get_enterprise_route_table(
+    read = await client.enterprise.get_enterprise_route_table(
         GetEnterpriseRouteTable(enterprise_id=1), filters=F.subnet.starts_with("10.")
     )
     assert sent[0]["filter"] == {
@@ -263,7 +263,7 @@ async def test_no_filter_sends_none_and_reports_none(
 ) -> None:
     sent: list[JsonObject] = []
     client = await mock_vco_client(recorder(sent, TABLE))
-    read = await client.get_enterprise_route_table(GetEnterpriseRouteTable())
+    read = await client.enterprise.get_enterprise_route_table(GetEnterpriseRouteTable())
     assert sent == [{}]
     assert len(read.result.subnets) == 3
     assert read.filter_report is None
@@ -273,7 +273,7 @@ async def test_an_empty_result_keeps_its_report(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     client = await mock_vco_client(recorder([], None))
-    read = await client.get_enterprise_route_table(
+    read = await client.enterprise.get_enterprise_route_table(
         GetEnterpriseRouteTable(), filters=F.segment_id == 0
     )
     assert read.result.subnets == []

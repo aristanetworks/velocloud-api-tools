@@ -2,6 +2,7 @@
 
 import uuid
 from collections.abc import Sequence
+from types import SimpleNamespace
 from typing import cast
 
 import pytest
@@ -13,6 +14,7 @@ from pyvelo.core.filters import Filter
 from pyvelo.core.identity import EdgeId, EdgeIdentity, EdgeLogicalId
 from pyvelo.resolvers.base import ResolverContext
 from pyvelo.resolvers.edge import EdgeResolver
+from pyvelo.testing.operations import stub_group
 
 EDGE1_UUID = uuid.UUID("11111111-1111-1111-1111-111111111111")
 EDGE2_UUID = uuid.UUID("22222222-2222-2222-2222-222222222222")
@@ -30,6 +32,10 @@ class FakeEdgeClient:
         self.requests.append(request)
         self.filters.append(filters)
         return self.edges
+
+    @property
+    def enterprise(self) -> SimpleNamespace:
+        return stub_group(get_enterprise_edges=self.get_enterprise_edges)
 
 
 def _edge(

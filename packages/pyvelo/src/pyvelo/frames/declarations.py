@@ -32,6 +32,7 @@ from pyvelo.client.enums.metrics import (
 from pyvelo.client.enums.monitoring import DegradationViewBy
 from pyvelo.client.filters.spec import FilterSpec
 from pyvelo.client.filters.translate import in_reaches_vco
+from pyvelo.client.groups.enterprise import EnterpriseGroup
 from pyvelo.client.operations import vco_method_of
 from pyvelo.client.operations.event import ENTERPRISE_EVENT_READS
 from pyvelo.client.protocol import VcoClientProtocol
@@ -428,8 +429,8 @@ def _methods(calls: Iterable[str]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(calls))
 
 
-def _methods_of(*operations: Callable[..., object]) -> tuple[str, ...]:
-    return tuple(vco_method_of(operation) for operation in operations)
+def _methods_of(*operations: Callable[..., object] | str) -> tuple[str, ...]:
+    return tuple(op if isinstance(op, str) else vco_method_of(op) for op in operations)
 
 
 _EDGES_LINKS_WITH_ROWS: Final = (Lookup("edges_links", "with_rows"),)
@@ -706,7 +707,7 @@ COLLECT_FIREWALL_LOGS: Final = ReadDecl(
     filters={form: firewall_log_spec(form) for form in get_args(ReplyForm.__value__)},
     calls=Calls(
         _methods_of(
-            VcoClientProtocol.get_enterprise, VcoClientProtocol.get_firewall_logs
+            EnterpriseGroup.get_enterprise.method, VcoClientProtocol.get_firewall_logs
         ),
         "per_page",
     ),
@@ -719,8 +720,8 @@ COLLECT_EDGES: Final = ReadDecl(
     filters=GetEnterpriseEdges.filterable,
     calls=Calls(
         _methods_of(
-            VcoClientProtocol.get_enterprise_edges,
-            VcoClientProtocol.get_enterprise_edge_list,
+            EnterpriseGroup.get_enterprise_edges.method,
+            EnterpriseGroup.get_enterprise_edge_list.method,
         ),
         "per_page",
         by_arguments=True,
@@ -731,7 +732,9 @@ COLLECT_LINKS: Final = ReadDecl(
     kind="snapshot",
     output=LINKS,
     filters=EDGE_LINK_FILTERS,
-    calls=Calls(_methods_of(VcoClientProtocol.get_enterprise_edge_links), "per_page"),
+    calls=Calls(
+        _methods_of(EnterpriseGroup.get_enterprise_edge_links.method), "per_page"
+    ),
 )
 
 LINK_INSIGHTS_OVERVIEW: Final = ReadDecl(

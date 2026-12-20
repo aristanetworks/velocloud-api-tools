@@ -325,7 +325,7 @@ async def test_the_mock_client_holds_the_services_it_adds_as_objects() -> None:
 @pytest.mark.asyncio
 async def test_the_mock_client_holds_the_segment_it_answers_as_an_object() -> None:
     client = MockVcoClient()
-    (segment,) = await client.get_enterprise_network_segments(
+    (segment,) = await client.enterprise.get_enterprise_network_segments.send(
         GetEnterpriseNetworkSegments()
     )
     held = client.store.objects[segment.id_]

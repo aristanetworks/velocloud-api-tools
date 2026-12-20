@@ -21,6 +21,7 @@ from pyvelo.client.exceptions import VcoRateLimitError
 from pyvelo.client.groups.configuration import ConfigurationGroup
 from pyvelo.client.groups.edge import EdgeGroup
 from pyvelo.client.groups.enterprise import EnterpriseGroup
+from pyvelo.client.groups.enterprise_user import EnterpriseUserGroup
 from pyvelo.client.groups.event import EventGroup
 from pyvelo.client.groups.metrics import MetricsGroup
 from pyvelo.client.groups.monitoring import MonitoringGroup
@@ -77,6 +78,9 @@ class VcoClient(VcoClientProtocol):
         """
         self.metrics: MetricsGroup = MetricsGroup(self, enterprise_id=enterprise_id)
         self.configuration: ConfigurationGroup = ConfigurationGroup(
+            self, enterprise_id=enterprise_id
+        )
+        self.enterprise_user: EnterpriseUserGroup = EnterpriseUserGroup(
             self, enterprise_id=enterprise_id
         )
         self.edge: EdgeGroup = EdgeGroup(self, enterprise_id=enterprise_id)

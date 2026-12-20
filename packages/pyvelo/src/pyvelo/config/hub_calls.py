@@ -179,12 +179,12 @@ async def read_services(
     with_ = [EnterpriseServicesParamsWith.CONFIGURATION]
     if qos_usage:
         with_.append(EnterpriseServicesParamsWith.EDGE_QOS_USAGE)
-    edge_hubs = await client.get_enterprise_services(
+    edge_hubs = await client.enterprise.get_enterprise_services.send(
         GetEnterpriseServices(
             enterprise_id=enterprise, type_=EnterpriseServiceType.EDGE_HUB, with_=with_
         )
     )
-    clusters = await client.get_enterprise_services(
+    clusters = await client.enterprise.get_enterprise_services.send(
         GetEnterpriseServices(
             enterprise_id=enterprise, type_=EnterpriseServiceType.EDGE_HUB_CLUSTER
         )
@@ -400,7 +400,12 @@ async def send_step(  # noqa: PLR0913 (existing: split it when it next changes)
         segment_object_id=step.segment_object_id,
         enterprise_id=missing_if_none(enterprise_id),
     )
-    send = cast("Callable[[_RoleRequest], Awaitable[object]]", getattr(client, method))
+    send = cast(
+        "Callable[[_RoleRequest], Awaitable[object]]",
+        getattr(client.enterprise, method).send
+        if step.hub.kind == "cluster"
+        else getattr(client, method),
+    )
     _ = await send(request)
 
 

@@ -52,7 +52,9 @@ class SegmentResolver(BaseResolver[SegmentIdentity]):
         if context.enterprise_id is not None:
             request.enterprise_id = context.enterprise_id
 
-        segments = await self._client.get_enterprise_network_segments(request)
+        segments = await self._client.enterprise.get_enterprise_network_segments.send(
+            request
+        )
 
         self._clear()
 

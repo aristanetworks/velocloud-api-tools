@@ -37,6 +37,7 @@ from pyvelo.client.exceptions import (
 from pyvelo.client.groups.configuration import ConfigurationGroup
 from pyvelo.client.groups.edge import EdgeGroup
 from pyvelo.client.groups.enterprise import EnterpriseGroup
+from pyvelo.client.groups.enterprise_user import EnterpriseUserGroup
 from pyvelo.client.groups.event import EventGroup
 from pyvelo.client.groups.metrics import MetricsGroup
 from pyvelo.client.groups.monitoring import MonitoringGroup
@@ -230,6 +231,7 @@ class VcoClientProtocol(
     _ws_cache: VcoWebSocket | None = None
     metrics: MetricsGroup
     configuration: ConfigurationGroup
+    enterprise_user: EnterpriseUserGroup
     edge: EdgeGroup
     enterprise: EnterpriseGroup
     monitoring: MonitoringGroup

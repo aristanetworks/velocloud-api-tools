@@ -50,6 +50,7 @@ from pyvelo.config import (
 )
 from pyvelo.core import add, backhaul_hub_mending, delete
 from pyvelo.testing import ModuleStore
+from pyvelo.testing.operations import StubRead
 from refs_helpers import CONFIG, DS_ID, QOS_ID, segment_row
 from segment_helpers import GLOBAL, GUEST, ds_entry, firewall_entry, qos_entry
 from shown_paths import round_trips
@@ -463,7 +464,7 @@ async def test_a_segment_assigned_in_a_removal_save_is_stored_in_qos_first(
     if how == "request":
         store.fail_writes.add(3)  # the device settings write, the last
     else:
-        read = pipeline.client.get_enterprise_services
+        read = pipeline.client.enterprise.get_enterprise_services.send
         reads = 0
 
         async def another_writer_after_the_step(request: Any) -> Any:
@@ -473,7 +474,9 @@ async def test_a_segment_assigned_in_a_removal_save_is_stored_in_qos_first(
                 store.other_writer(DS_ID, lambda row: row["data"].update(future=2))
             return await read(request)
 
-        pipeline.client.get_enterprise_services = another_writer_after_the_step
+        vars(pipeline.client.enterprise)["get_enterprise_services"] = StubRead(
+            another_writer_after_the_step
+        )
 
     with pytest.raises(SaveStepError) as failed:
         _ = await pipeline.save(state)

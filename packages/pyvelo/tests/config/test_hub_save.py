@@ -59,6 +59,7 @@ from pyvelo.config.state import ConfigState
 from pyvelo.core import ConfigContext, delete
 from pyvelo.core.identity import HubServiceNotFoundError
 from pyvelo.testing import ModuleStore
+from pyvelo.testing.operations import StubRead
 from refs_helpers import CONFIG, DS_ID, QOS_ID, segment_row
 from segment_helpers import GLOBAL, GUEST, Segment, ds_entry, firewall_entry, qos_entry
 from test_backhaul_refs_state import (  # pyright: ignore[reportImplicitRelativeImport]
@@ -660,7 +661,7 @@ async def test_a_conflict_of_the_module_write_after_a_step_is_the_cause() -> Non
     state = await two_lists_state()
     pipeline, store = hub_pipeline(state, vpn_check=True)
     store.conditional_check = True
-    original = pipeline.client.get_enterprise_services
+    original = pipeline.client.enterprise.get_enterprise_services.send
     reads = 0
 
     def elsewhere(row: dict[str, Any]) -> None:
@@ -673,7 +674,9 @@ async def test_a_conflict_of_the_module_write_after_a_step_is_the_cause() -> Non
             store.other_writer(DS_ID, elsewhere)
         return await original(request)
 
-    pipeline.client.get_enterprise_services = other_writer_after_the_steps
+    vars(pipeline.client.enterprise)["get_enterprise_services"] = StubRead(
+        other_writer_after_the_steps
+    )
 
     with pytest.raises(SaveStepError) as failed:
         _ = await pipeline.save(state)
@@ -812,7 +815,7 @@ async def test_a_failure_of_the_services_read_before_any_step_propagates_unchang
 async def test_a_failure_of_the_second_services_read_is_a_save_step_error() -> None:
     state = await two_lists_state()
     pipeline, store = hub_pipeline(state, vpn_check=True)
-    original = pipeline.client.get_enterprise_services
+    original = pipeline.client.enterprise.get_enterprise_services.send
     reads = 0
 
     async def second_read_fails(request: Any) -> Any:
@@ -822,7 +825,9 @@ async def test_a_failure_of_the_second_services_read_is_a_save_step_error() -> N
             raise VcoError("the VCO is gone")
         return await original(request)
 
-    pipeline.client.get_enterprise_services = second_read_fails
+    vars(pipeline.client.enterprise)["get_enterprise_services"] = StubRead(
+        second_read_fails
+    )
 
     with pytest.raises(SaveStepError) as failed:
         _ = await pipeline.save(state)
@@ -915,7 +920,7 @@ async def test_a_stored_write_the_version_read_finds_counts_as_done_before_the_s
     store.lose_answers.add(1)
     with pytest.raises(SaveStepError):
         _ = await pipeline.save(state)
-    original = pipeline.client.get_enterprise_services
+    original = pipeline.client.enterprise.get_enterprise_services.send
     reads = 0
 
     async def third_read_fails(request: Any) -> Any:
@@ -925,7 +930,9 @@ async def test_a_stored_write_the_version_read_finds_counts_as_done_before_the_s
             raise VcoError("the VCO is gone")
         return await original(request)
 
-    pipeline.client.get_enterprise_services = third_read_fails
+    vars(pipeline.client.enterprise)["get_enterprise_services"] = StubRead(
+        third_read_fails
+    )
 
     with pytest.raises(VcoError) as failed:
         _ = await pipeline.save(state)

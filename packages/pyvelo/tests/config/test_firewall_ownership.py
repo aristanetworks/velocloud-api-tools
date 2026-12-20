@@ -5,6 +5,7 @@ Patches on inherited values start from the profile.
 
 import copy
 import uuid
+from types import SimpleNamespace
 from typing import Any, cast, final
 
 import pytest
@@ -28,6 +29,7 @@ from pyvelo.resolvers.address_group import AddressGroupResolver
 from pyvelo.resolvers.base import ResolverContext, ResolverRegistry
 from pyvelo.resolvers.service_group import ServiceGroupResolver
 from pyvelo.testing import MockVcoClient, make_module_json, make_segment_resolver
+from pyvelo.testing.operations import stub_group
 from segment_helpers import GLOBAL, GUEST, ds_entry, firewall_entry, qos_entry
 from test_state_plan import (  # pyright: ignore[reportImplicitRelativeImport]
     PROFILE_FW,
@@ -366,6 +368,10 @@ class ObjectGroupClient:
         if request.type_ == "address_group":
             return [FakeGroup(7, "printers", PRINTERS)]
         return [FakeGroup(8, "web", WEB)]
+
+    @property
+    def enterprise(self) -> SimpleNamespace:
+        return stub_group(get_object_groups=self.get_object_groups)
 
 
 async def register_group_resolvers(registry: ResolverRegistry) -> None:

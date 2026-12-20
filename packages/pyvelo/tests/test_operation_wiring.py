@@ -14,6 +14,7 @@ from typing import ClassVar, cast
 
 import pytest
 import pyvelo.client.operations as ops_pkg
+from pyvelo.client.catalog import catalog
 from pyvelo.client.paged import Paged
 from pyvelo.client.protocol import VcoClientProtocol
 
@@ -50,10 +51,6 @@ def _returns_paged(method: Callable[..., object]) -> bool:
 
 
 _PAGED_OPERATIONS = {
-    "EnterpriseMixin.get_enterprise_edges",
-    "EnterpriseMixin.get_enterprise_edge_links",
-    "EnterpriseMixin.get_enterprise_edge_list",
-    "EnterpriseMixin.get_enterprise_alerts",
     "EventMixin.get_enterprise_events",
     "EventMixin.get_operator_events",
     "EventMixin.get_proxy_events",
@@ -86,7 +83,7 @@ class TestOperationDiscovery:
 
     def test_operations_found(self) -> None:
         """Should discover a large number of operation methods."""
-        assert len(_ALL_OPERATIONS) > 200, (
+        assert len(_ALL_OPERATIONS) + len(catalog()) > 200, (
             f"Expected 200+ operations, found {len(_ALL_OPERATIONS)}"
         )
 

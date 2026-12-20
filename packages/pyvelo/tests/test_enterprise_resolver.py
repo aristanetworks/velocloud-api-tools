@@ -15,21 +15,27 @@ LOGICAL_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 
 def _client(**extra: object) -> AsyncMock:
     client = AsyncMock(spec=VcoClientProtocol)
+    client.enterprise = AsyncMock()
     wire = {"id": 7, "created": "2020-01-01T00:00:00.000Z", "name": "Ent", **extra}
-    client.get_enterprise.return_value = EnterpriseResult.model_validate(wire)
+    client.enterprise.get_enterprise.send.return_value = (
+        EnterpriseResult.model_validate(wire)
+    )
     return client
 
 
 async def test_the_logical_id_of_an_enterprise() -> None:
     client = _client(logicalId=LOGICAL_ID)
     assert await enterprise_logical_id(client, 7) == uuid.UUID(LOGICAL_ID)
-    assert client.get_enterprise.await_args.args[0].enterprise_id == 7
+    assert client.enterprise.get_enterprise.send.await_args.args[0].enterprise_id == 7
 
 
 async def test_the_logical_id_without_an_enterprise_id_asks_for_none() -> None:
     client = _client(logicalId=LOGICAL_ID)
     await enterprise_logical_id(client, None)
-    assert client.get_enterprise.await_args.args[0].enterprise_id is MISSING
+    assert (
+        client.enterprise.get_enterprise.send.await_args.args[0].enterprise_id
+        is MISSING
+    )
 
 
 async def test_an_answer_without_a_logical_id_names_the_enterprise() -> None:

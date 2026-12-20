@@ -2,6 +2,7 @@
 
 import uuid
 from collections.abc import Sequence
+from types import SimpleNamespace
 from typing import cast
 
 import pytest
@@ -17,6 +18,7 @@ from pyvelo.core.identity import (
 from pyvelo.resolvers.base import ResolverContext
 from pyvelo.resolvers.segment import SegmentResolver
 from pyvelo.testing import FakeSegment
+from pyvelo.testing.operations import stub_group
 
 GLOBAL_UUID = uuid.UUID("12345678-1234-1234-1234-123456789abc")
 PCI_UUID = uuid.UUID("abcdef01-abcd-abcd-abcd-abcdef012345")
@@ -41,6 +43,12 @@ class FakeSegmentClient:
     ) -> Sequence[FakeSegment]:
         self.requests.append(request)
         return self.segments
+
+    @property
+    def enterprise(self) -> SimpleNamespace:
+        return stub_group(
+            get_enterprise_network_segments=self.get_enterprise_network_segments
+        )
 
 
 def _client_protocol(client: FakeSegmentClient) -> VcoClientProtocol:
