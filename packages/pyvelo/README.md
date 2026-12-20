@@ -752,6 +752,59 @@ async with contextlib.aclosing(aiter(p)) as rows:
         break
 ```
 
+## Timeouts and cancellation
+
+`VcoClient(timeout=15)` gives HTTPX 15 seconds for each connect, pool, read
+or write wait. A single read can span many requests. Use `asyncio.timeout()`
+or `anyio.fail_after()` to bound the whole operation, including queues,
+pagination, rate limits and retries.
+
+```python
+import asyncio
+
+from pyvelo.client import VcoClient
+from pyvelo.frames import FrameReader
+
+
+async def collect(host, token, enterprise_id, interval):
+    async with VcoClient(host, token, timeout=15) as client:
+        reader = FrameReader(client, enterprise_id=enterprise_id)
+        async with asyncio.timeout(120):
+            return await reader.collect_events(interval)
+```
+
+For a shared deadline, compute `deadline = asyncio.get_running_loop().time() + 120`
+once and use `asyncio.timeout_at(deadline)` around each operation. Consume lazy
+pages inside the timeout. An expired operation budget raises `TimeoutError`.
+An HTTP phase timeout raises `httpx2.TimeoutException` and stops event probes.
+
+The application owns cancellation. On AnyIO's asyncio backend, a task group
+can stop several streams together. Keep the client open until the workers exit.
+
+```python
+import anyio
+
+
+async def follow(host, token, enterprise_ids, shutdown, save_batch):
+    async with VcoClient(host, token) as client:
+
+        async def consume(enterprise_id):
+            async for batch in client.stream_events(enterprise_id):
+                await save_batch(enterprise_id, batch)
+
+        async with anyio.create_task_group() as workers:
+            for enterprise_id in enterprise_ids:
+                workers.start_soon(consume, enterprise_id)
+            await shutdown.wait()
+            workers.cancel_scope.cancel()
+```
+
+Here `shutdown` is an application event such as `asyncio.Event()`. Cancelling
+the group can also interrupt `save_batch`. Persist the cursor with the batch
+so a restart resumes from the last committed batch. Cancellation cannot undo
+a write that reached the server. Native asyncio callers can cancel their
+tasks directly and let `asyncio.CancelledError` propagate.
+
 ## Source request observations
 
 Pass an optional synchronous `request_observer` callback to `VcoClient` to

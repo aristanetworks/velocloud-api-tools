@@ -44,10 +44,11 @@ READ_ERRORS: Final = (
     VcoOperationError,
     VcoHttpError,
     VcoRateLimitError,
-    httpx2.TransportError,
+    httpx2.NetworkError,
+    httpx2.ProtocolError,
     ValidationError,
 )
-"""The errors an event read can fail with; any other error is the caller's fault."""
+"""Recoverable event read failures. Transport timeouts must halt further probes."""
 NO_EVIDENCE_AGE: Final = timedelta(days=7)
 """The retention age a poll assumes when no row read shows a younger one."""
 _NO_REUSE: Final = timedelta(0)
