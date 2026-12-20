@@ -1,5 +1,6 @@
 """SegmentResolver — resolves segment names to SegmentIdentity via VCO API."""
 
+from collections.abc import Iterable
 from typing import ClassVar, override
 
 from pyvelo.client.enums.enterprise import NetworkSegmentType
@@ -12,6 +13,8 @@ from pyvelo.core.identity import (
     SegmentName,
     SegmentObjectId,
 )
+from pyvelo.core.json import Json, dig, whole
+from pyvelo.resolvers._listing import entries
 from pyvelo.resolvers.base import BaseResolver, ResolverContext
 
 
@@ -57,22 +60,45 @@ class SegmentResolver(BaseResolver[SegmentIdentity]):
         self._clear()
 
         for seg in segments:
-            name = seg.name
-            seg_id = seg.data.segment_id
-            obj_id = seg.id_
-            logical_id = seg.logical_id
+            self._add(
+                SegmentIdentity(
+                    seg.name,
+                    seg.data.segment_id,
+                    seg.id_,
+                    seg.logical_id,
+                    NetworkSegmentType(seg.type_),
+                )
+            )
 
-            identity = SegmentIdentity(
-                name=name,
-                segment_id=seg_id,
-                object_id=obj_id,
-                logical_id=logical_id,
-                type_=NetworkSegmentType(seg.type_),
+    def seed(self, rows: Iterable[Json]) -> None:
+        """Register both the segment number and the object ID."""
+        self._clear()
+        for entry in entries(rows):
+            number = whole(dig(entry.row, "data", "segmentId"))
+            kind = entry.row.get("type")
+            if (
+                number is None
+                or number < 0
+                or self.by_field("segment_id", number) is not None
+                or not isinstance(kind, str)
+            ):
+                raise ValueError("Invalid or duplicate segment")
+            self._add(
+                SegmentIdentity(
+                    entry.name,
+                    number,
+                    entry.number,
+                    entry.logical_id(),
+                    NetworkSegmentType(kind),
+                )
             )
-            self._register(
-                name,
-                identity,
-                segment_id=seg_id,
-                object_id=obj_id,
-                logical_id=logical_id,
-            )
+        self._mark_loaded()
+
+    def _add(self, identity: SegmentIdentity) -> None:
+        self._register(
+            identity.name,
+            identity,
+            segment_id=identity.segment_id,
+            object_id=identity.object_id,
+            logical_id=identity.logical_id,
+        )

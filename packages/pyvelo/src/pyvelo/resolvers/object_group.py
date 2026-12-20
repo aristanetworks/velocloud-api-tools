@@ -6,7 +6,8 @@ from typing import Any, ClassVar, Protocol, cast, override
 
 from pyvelo.client.schemas.enterprise import ObjectGroupsRequest
 from pyvelo.core.identity import IdentityKey
-from pyvelo.core.json import Json, is_dict
+from pyvelo.core.json import Json
+from pyvelo.resolvers._listing import entries
 from pyvelo.resolvers.base import BaseResolver, ResolverContext
 
 
@@ -42,16 +43,11 @@ class ObjectGroupResolver[I: GroupIdentity](BaseResolver[I]):
     def seed(self, rows: Iterable[Json]) -> None:
         """Load from listing rows already read, without asking the VCO again."""
         self._clear()
-        for row in rows:
-            if not is_dict(row):
-                continue
-            name, held, logical = row.get("name"), row.get("id"), row.get("logicalId")
-            if (
-                isinstance(name, str)
-                and isinstance(held, int)
-                and isinstance(logical, str)
-            ):
-                self._add(name, held, uuid.UUID(logical))
+        expected = self.type_text
+        for entry in entries(rows):
+            if expected is not None and entry.row.get("type", expected) != expected:
+                raise ValueError("Wrong object group type")
+            self._add(entry.name, entry.number, entry.logical_id())
         self._mark_loaded()
 
     @override

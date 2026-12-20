@@ -1,12 +1,15 @@
 """EdgeResolver — resolves edge names to EdgeIdentity via VCO API."""
 
+from collections.abc import Iterable
 from typing import override
+from uuid import UUID
 
 from pydantic import MISSING
 
 from pyvelo.client.enums.edge import EdgeField
 from pyvelo.client.schemas.edge_filter_spec import EVERY_EDGE_STATE
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
+from pyvelo.core.enums import ModelNumber
 from pyvelo.core.identity import (
     DeviceFamily,
     EdgeId,
@@ -15,6 +18,8 @@ from pyvelo.core.identity import (
     EdgeName,
     IdentityKey,
 )
+from pyvelo.core.json import Json
+from pyvelo.resolvers._listing import entries
 from pyvelo.resolvers.base import BaseResolver, ResolverContext
 from pyvelo.wire.families import family_of
 
@@ -83,16 +88,32 @@ class EdgeResolver(BaseResolver[EdgeIdentity]):
             raw_model = getattr(edge, "model_number", None)
             model_number = raw_model if raw_model is not MISSING else None
 
-            device_family = (
-                DeviceFamily(family_of(model_number))
-                if model_number is not None
-                else None
+            self._add(name, edge_id, logical_id, model_number)
+
+    def seed(self, rows: Iterable[Json]) -> None:
+        """Register edge listing rows without another read."""
+        self._clear()
+        for entry in entries(rows):
+            model = entry.row.get("modelNumber")
+            if model is not None and not isinstance(model, str):
+                raise ValueError("Invalid model number")
+            self._add(
+                entry.name,
+                entry.number,
+                entry.logical_id(),
+                ModelNumber(model) if model else None,
             )
-            identity = EdgeIdentity(
-                name=name,
-                id=edge_id,
-                logical_id=logical_id,
-                model_number=model_number,
-                device_family=device_family,
-            )
-            self._register(name, identity, id=edge_id, logical_id=logical_id)
+        self._mark_loaded()
+
+    def _add(
+        self,
+        name: str,
+        edge_id: int,
+        logical_id: UUID,
+        model_number: ModelNumber | None,
+    ) -> None:
+        family = (
+            DeviceFamily(family_of(model_number)) if model_number is not None else None
+        )
+        identity = EdgeIdentity(name, edge_id, logical_id, model_number, family)
+        self._register(name, identity, id=edge_id, logical_id=logical_id)

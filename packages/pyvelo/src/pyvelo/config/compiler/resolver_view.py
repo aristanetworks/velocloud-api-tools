@@ -1,0 +1,140 @@
+"""Synchronous typed lookups over the identities in one reading."""
+
+from dataclasses import dataclass, field
+
+from pyvelo.client.protocol import VcoClientProtocol
+from pyvelo.config.compiler.coverage import Coverage, Population
+from pyvelo.config.compiler.keys import Tenant
+from pyvelo.core.identity import (
+    AddressGroupIdentity,
+    AddressGroupName,
+    EdgeIdentity,
+    EdgeName,
+    IdentityKey,
+    ProfileIdentity,
+    ProfileName,
+    SegmentIdentity,
+    SegmentName,
+    ServiceGroupIdentity,
+    ServiceGroupName,
+    resolution_error,
+)
+from pyvelo.core.json import Json, whole
+from pyvelo.resolvers import (
+    AddressGroupResolver,
+    BaseResolver,
+    EdgeResolver,
+    ProfileResolver,
+    SegmentResolver,
+    ServiceGroupResolver,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Listing:
+    """A native population with the limits of its enumeration."""
+
+    coverage: Coverage
+    rows: tuple[dict[str, Json], ...] = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class Inventory:
+    """Listing envelopes for a single tenant."""
+
+    tenant: Tenant
+    listings: tuple[Listing, ...] = field(repr=False)
+
+    def rows(self, population: Population) -> tuple[dict[str, Json], ...]:
+        """The observed rows, including positive evidence from a partial read."""
+        return tuple(
+            row
+            for item in self.listings
+            if item.coverage.need.population == population
+            for row in item.rows
+        )
+
+
+type Identity = (
+    ProfileIdentity
+    | EdgeIdentity
+    | SegmentIdentity
+    | AddressGroupIdentity
+    | ServiceGroupIdentity
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Lookup[I: Identity]:
+    """A resolver restricted to exact, local lookups."""
+
+    _resolver: BaseResolver[I]
+
+    def lookup_key(self, key: IdentityKey[I]) -> I:
+        """Refuse case-folded acquisitions."""
+        identity = self._resolver.lookup_key(key)
+        if (
+            isinstance(
+                key,
+                (
+                    ProfileName,
+                    EdgeName,
+                    SegmentName,
+                    AddressGroupName,
+                    ServiceGroupName,
+                ),
+            )
+            and key.value != identity.name
+        ):
+            raise resolution_error(self._resolver.identity_type, key.value, ())
+        return identity
+
+    def identities(self) -> tuple[I, ...]:
+        """The identities registered in listing order."""
+        return tuple(self._resolver.identities())
+
+
+@dataclass(frozen=True, slots=True)
+class ResolverView:
+    """Identity namespaces loaded from one inventory."""
+
+    tenant: Tenant
+    profiles: Lookup[ProfileIdentity]
+    edges: Lookup[EdgeIdentity]
+    segments: Lookup[SegmentIdentity]
+    address_groups: Lookup[AddressGroupIdentity]
+    service_groups: Lookup[ServiceGroupIdentity]
+
+
+def resolver_view(
+    tenant: Tenant, inventory: Inventory, client: VcoClientProtocol
+) -> ResolverView:
+    """Validate scoped listings before exposing any lookup."""
+    if inventory.tenant != tenant:
+        raise ValueError("Wrong inventory tenant")
+    for listing in inventory.listings:
+        if listing.coverage.need.tenant != tenant or listing.coverage.duplicates:
+            raise ValueError("Invalid listing coverage")
+        if any(
+            whole(row.get("enterpriseId", tenant.enterprise_id)) != tenant.enterprise_id
+            for row in listing.rows
+        ):
+            raise ValueError("Wrong listing tenant")
+    profiles = ProfileResolver(client).unloaded()
+    edges = EdgeResolver(client).unloaded()
+    segments = SegmentResolver(client).unloaded()
+    addresses = AddressGroupResolver(client).unloaded()
+    services = ServiceGroupResolver(client).unloaded()
+    profiles.seed(inventory.rows("profiles"))
+    edges.seed(inventory.rows("edges"))
+    segments.seed(inventory.rows("segments"))
+    addresses.seed(inventory.rows("address_groups"))
+    services.seed(inventory.rows("service_groups"))
+    return ResolverView(
+        tenant,
+        Lookup(profiles),
+        Lookup(edges),
+        Lookup(segments),
+        Lookup(addresses),
+        Lookup(services),
+    )

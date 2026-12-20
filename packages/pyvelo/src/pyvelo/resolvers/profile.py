@@ -1,11 +1,14 @@
 """ProfileResolver — resolves profile names to ProfileIdentity via VCO API."""
 
+from collections.abc import Iterable
 from typing import ClassVar, override
 
 from pydantic import MISSING
 
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 from pyvelo.core.identity import IdentityKey, ProfileId, ProfileIdentity, ProfileName
+from pyvelo.core.json import Json
+from pyvelo.resolvers._listing import entries
 from pyvelo.resolvers.base import BaseResolver, ResolverContext
 
 
@@ -47,5 +50,14 @@ class ProfileResolver(BaseResolver[ProfileIdentity]):
             profile_id = profile.id_
             if profile_id is None or profile_id is MISSING:
                 continue
-            identity = ProfileIdentity(name=name, id=profile_id)
-            self._register(name, identity, id=profile_id)
+            self._add(name, profile_id)
+
+    def seed(self, rows: Iterable[Json]) -> None:
+        """Register profile listing rows without another read."""
+        self._clear()
+        for entry in entries(rows):
+            self._add(entry.name, entry.number)
+        self._mark_loaded()
+
+    def _add(self, name: str, profile_id: int) -> None:
+        self._register(name, ProfileIdentity(name, profile_id), id=profile_id)
