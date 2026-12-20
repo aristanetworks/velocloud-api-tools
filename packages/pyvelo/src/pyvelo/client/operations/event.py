@@ -5,9 +5,10 @@ The events of an enterprise, a partner or the operator.
 
 from __future__ import annotations
 
-from asyncio import sleep
 from functools import partial
 from typing import TYPE_CHECKING, Final, Protocol
+
+from anyio import sleep
 
 from pyvelo.client._client_protocol import VcoClientBaseProtocol
 from pyvelo.client._event_age import AgeBracket, AgeEstimate, estimate_age_bracket

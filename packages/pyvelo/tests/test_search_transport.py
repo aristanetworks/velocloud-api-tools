@@ -175,7 +175,7 @@ async def test_a_429_raises_rate_limited(
     client = await mock_vco_client(_replying(429, "Too Many Requests"), max_retries=1)
 
     with (
-        patch("pyvelo.client.vco_client.asyncio.sleep", return_value=None),
+        patch("pyvelo.client.vco_client.sleep", return_value=None),
         pytest.raises(VcoRateLimitError),
     ):
         _ = await client.search("edgeFirewall", ENTERPRISE_UUID, {})

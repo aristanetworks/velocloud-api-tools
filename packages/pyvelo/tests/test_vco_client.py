@@ -680,7 +680,7 @@ class TestRetry429:
                 json=make_jsonrpc_response(result={"name": "ok", "value": 1}),
             )
 
-        with patch("pyvelo.client.vco_client.asyncio.sleep", return_value=None):
+        with patch("pyvelo.client.vco_client.sleep", return_value=None):
             client = await mock_vco_client(handler, max_retries=3)
             result = await client.portal(
                 "test/getStuff", SampleRequest(enterprise_id=1), SampleResult
@@ -715,7 +715,7 @@ class TestRetry429:
                 json=make_jsonrpc_response(result={"name": "ok", "value": 1}),
             )
 
-        with patch("pyvelo.client.vco_client.asyncio.sleep", side_effect=mock_sleep):
+        with patch("pyvelo.client.vco_client.sleep", side_effect=mock_sleep):
             client = await mock_vco_client(handler, max_retries=3)
             _ = await client.portal(
                 "test/getStuff", SampleRequest(enterprise_id=1), SampleResult
@@ -732,7 +732,7 @@ class TestRetry429:
         def handler(_request: httpx2.Request) -> httpx2.Response:
             return httpx2.Response(429, text="Too Many Requests")
 
-        with patch("pyvelo.client.vco_client.asyncio.sleep", return_value=None):
+        with patch("pyvelo.client.vco_client.sleep", return_value=None):
             client = await mock_vco_client(handler, max_retries=2)
             with pytest.raises(VcoRateLimitError) as exc_info:
                 _ = await client.portal(
@@ -835,7 +835,7 @@ class TestRateLimiter:
         async def mock_sleep(seconds: float) -> None:
             sleep_calls.append(seconds)
 
-        with patch("pyvelo.client.vco_client.asyncio.sleep", side_effect=mock_sleep):
+        with patch("pyvelo.client.vco_client.sleep", side_effect=mock_sleep):
             client = await mock_vco_client(
                 handler, max_requests_per_window=3, max_retries=0
             )
@@ -866,7 +866,7 @@ class TestRateLimiter:
         async def mock_sleep(seconds: float) -> None:
             sleep_calls.append(seconds)
 
-        with patch("pyvelo.client.vco_client.asyncio.sleep", side_effect=mock_sleep):
+        with patch("pyvelo.client.vco_client.sleep", side_effect=mock_sleep):
             client = await mock_vco_client(handler, max_retries=0)
             for i in range(10):
                 _ = await client.portal(

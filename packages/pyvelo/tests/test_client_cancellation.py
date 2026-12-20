@@ -348,3 +348,61 @@ async def test_caller_cancels_concurrent_event_slices() -> None:
                 workers.cancel_scope.cancel()
         assert blocked == 2
         assert closed == 2
+
+
+def test_rate_limited_client_constructed_before_loop() -> None:
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json={"result": {}})
+
+    client = VcoClient(
+        _HOST,
+        _TOKEN,
+        max_requests_per_window=1,
+        max_concurrent_requests=1,
+        transport=httpx2.MockTransport(handler),
+    )
+
+    async def read() -> None:
+        async with client:
+            assert await _read(client) == _Value()
+
+    asyncio.run(read())
+
+
+async def test_group_cancellation_during_rate_sleep_preserves_window() -> None:
+    sleeping = asyncio.Event()
+    observed: list[RequestObservation] = []
+
+    async def sleep(delay: float) -> None:
+        assert delay > 0
+        if not sleeping.is_set():
+            sleeping.set()
+            await anyio.sleep_forever()
+
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json={"result": {}})
+
+    async with (
+        asyncio.timeout(2),
+        VcoClient(
+            _HOST,
+            _TOKEN,
+            max_requests_per_window=1,
+            max_concurrent_requests=1,
+            request_observer=observed.append,
+            transport=httpx2.MockTransport(handler),
+        ) as client,
+    ):
+        _ = await _read(client)
+        with patch("pyvelo.client.vco_client.sleep", side_effect=sleep) as wait:
+            async with anyio.create_task_group() as workers:
+                workers.start_soon(_read, client)
+                await sleeping.wait()
+                workers.cancel_scope.cancel()
+            assert await _read(client) == _Value()
+            assert wait.await_count == 2
+    assert [(r.http_attempts, r.outcome) for r in observed] == [
+        (1, "http_response"),
+        (0, "canceled"),
+        (1, "http_response"),
+    ]

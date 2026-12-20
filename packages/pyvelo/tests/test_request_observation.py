@@ -57,7 +57,7 @@ async def test_retry_after_and_limiter_waits_match_actual_attempts(
 
     with (
         patch("pyvelo.client.vco_client.time.monotonic", side_effect=lambda: clock[0]),
-        patch("pyvelo.client.vco_client.asyncio.sleep", side_effect=sleep),
+        patch("pyvelo.client.vco_client.sleep", side_effect=sleep),
     ):
         client = await mock_vco_client(
             handle, request_observer=records.append, max_requests_per_window=1
@@ -89,7 +89,7 @@ async def test_exhaustion_records_all_attempts_with_no_extra_retry(
     async def sleep(_seconds: float) -> None:
         pass
 
-    with patch("pyvelo.client.vco_client.asyncio.sleep", side_effect=sleep):
+    with patch("pyvelo.client.vco_client.sleep", side_effect=sleep):
         client = await mock_vco_client(
             lambda _: httpx2.Response(429, headers={"Retry-After": "0"}),
             request_observer=records.append,
@@ -130,7 +130,7 @@ async def test_canceled_retry_wait_is_accounted_and_not_retried(
         sleeping.set()
         _ = await asyncio.Event().wait()
 
-    with patch("pyvelo.client.vco_client.asyncio.sleep", side_effect=sleep):
+    with patch("pyvelo.client.vco_client.sleep", side_effect=sleep):
         client = await mock_vco_client(
             lambda _: httpx2.Response(429, headers={"Retry-After": "3"}),
             request_observer=records.append,
