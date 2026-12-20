@@ -97,17 +97,61 @@ def _unit(predicate: Predicate) -> Predicate | None:
             return None
 
 
+def _bit(predicate: Contains | Excludes, exact: ExactMembers) -> Contains | Excludes:
+    return (
+        Contains(predicate.member)
+        if predicate.member in exact.members
+        else Excludes(predicate.member)
+    )
+
+
+def _prior(old: list[Previous], predicate: Predicate) -> Previous | None:
+    for record in old:
+        if _unit(record.predicate) == _unit(predicate):
+            old.remove(record)
+            return record
+    if isinstance(predicate, (Contains, Excludes)):
+        for record in old:
+            if isinstance(record.predicate, ExactMembers):
+                return replace(record, predicate=_bit(predicate, record.predicate))
+    return None
+
+
+def _widen(decision: Decision, old: list[Previous], exact: ExactMembers) -> Decision:
+    observed = decision.observed
+    if (
+        decision.blocked
+        or decision.outcome == "converged"
+        or not isinstance(observed, (Known, Absent))
+    ):
+        return decision
+    for part in old:
+        predicate = part.predicate
+        if (
+            isinstance(predicate, (Contains, Excludes))
+            and predicate == _bit(predicate, exact)
+            and not satisfies(predicate, observed)
+        ):
+            return replace(decision, outcome="drift", previous=part)
+    return decision
+
+
 def _assess(
     request: BoundClaim, old: list[Previous], graph: Graph, base: Baseline
 ) -> Assessment:
     slot, claim = request.slot, request.claim
     predicate = claim.predicate
     observed = graph.facts.get(slot, Unknown("unread setting"))
-    prior = next((p for p in old if _unit(p.predicate) == _unit(predicate)), None)
-    if prior:
-        old.remove(prior)
+    prior = _prior(old, predicate)
     decision = decide(prior, claim, observed)
-    progress = next((p for p in base.progress if p.slot == slot), None)
+    progress = next(
+        (
+            p
+            for p in base.progress
+            if p.slot == slot and _unit(p.predicate) == _unit(predicate)
+        ),
+        None,
+    )
     if progress and decision.outcome not in ("hold", "converged"):
         matched = progress.verified == observed or (
             isinstance(progress.verified, Absent) and isinstance(observed, Absent)
@@ -116,11 +160,7 @@ def _assess(
             decision, outcome="apply" if matched else "conflict", progress=progress
         )
     if isinstance(predicate, ExactMembers):
-        for part in old:
-            if not isinstance(observed, (Known, Absent)) or not satisfies(
-                part.predicate, observed
-            ):
-                decision = replace(decision, outcome="drift", previous=part)
+        decision = _widen(decision, old, predicate)
         old.clear()
     if any(_covers(owner, slot) or _covers(slot, owner) for owner in base.owners):
         decision = replace(decision, outcome="hold")
@@ -132,6 +172,15 @@ def _covers(parent: Slot, child: Slot) -> bool:
         parent.owner == child.owner
         and parent.layer == child.layer
         and child.path[: len(parent.path)] == parent.path
+    )
+
+
+def _selector_changed(decision: Decision) -> bool:
+    previous = decision.previous
+    return decision.blocked or (
+        decision.outcome == "release"
+        and previous is not None
+        and previous.verified != decision.observed
     )
 
 
@@ -151,11 +200,14 @@ def compare(
         for p in remaining
     )
     blocked = [
-        r.slot for r in results if r.slot.facet == Facet.SELECTOR and r.decision.blocked
+        r.slot
+        for r in results
+        if r.slot.facet == Facet.SELECTOR and _selector_changed(r.decision)
     ]
     return tuple(
         Assessment(r.slot, replace(r.decision, outcome="hold"))
-        if any(s != r.slot and _covers(s, r.slot) for s in blocked)
+        if r.decision.wanted
+        and any(s != r.slot and _covers(s, r.slot) for s in blocked)
         else r
         for r in results
     )

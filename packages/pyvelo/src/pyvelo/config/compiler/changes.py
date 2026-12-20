@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from pyvelo.config.compiler.baseline import Previous
-from pyvelo.config.compiler.claims import Claim
+from pyvelo.config.compiler.claims import Claim, Predicate
 from pyvelo.config.compiler.issues import Origin
 from pyvelo.config.compiler.keys import Slot
 from pyvelo.config.compiler.values import Fact
@@ -35,6 +35,7 @@ class OwnerEdit:
     """A contributor change independent of any publication."""
 
     slot: Slot
+    predicate: Predicate
     before: tuple[Origin, ...]
     after: tuple[Origin, ...]
 
@@ -53,8 +54,12 @@ class Assessment:
         new = self.decision.wanted
         before = old.origins if old else ()
         after = new.origins if new else ()
-        if self.decision.blocked or (
-            before == after and self.decision.outcome != "release"
-        ):
+        if self.decision.blocked:
             return None
-        return OwnerEdit(self.slot, before, after)
+        if new is not None:
+            if {o.part for o in before} == {o.part for o in after}:
+                return None
+            return OwnerEdit(self.slot, new.predicate, before, after)
+        if old is not None:
+            return OwnerEdit(self.slot, old.predicate, before, after)
+        return None

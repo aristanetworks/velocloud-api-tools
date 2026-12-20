@@ -143,3 +143,50 @@ def test_a_conflicting_selector_blocks_descendant_changes_regardless_of_order() 
         parent: "conflict",
         _SLOT: "hold",
     }
+
+
+def test_authority_changes_compare_only_the_bits_that_remain_owned() -> None:
+    a, b = Member("a"), Member("b")
+    old = Previous(_SLOT, ExactMembers((a, b)), Known((a, b)))
+    base = Baseline(TENANT, 1, previous=(old,))
+    graph = replace(covered(), facts={_SLOT: Known((b,))})
+    bit = BoundClaim(_SLOT, _claim(Contains(a)))
+    retained, released = compare((bit,), graph, base)
+    assert retained.decision.outcome == "drift"
+    assert released.decision.outcome == "release"
+    partial = replace(old, predicate=Contains(a))
+    exact = BoundClaim(_SLOT, _claim(ExactMembers((b,))))
+    wider = replace(base, previous=(partial,))
+    assert compare((exact,), graph, wider)[0].decision.outcome == "converged"
+    assert compare((exact,), covered(), wider)[0].decision.outcome == "hold"
+    assert (
+        compare(
+            (bit,),
+            graph,
+            replace(base, previous=(), progress=(replace(old, predicate=Contains(b)),)),
+        )[0].decision.outcome
+        == "acquire"
+    )
+
+
+def test_a_released_selector_still_protects_against_editing_the_wrong_variant() -> None:
+    parent = replace(_SLOT, path=_SLOT.path[:-1], facet=Facet.SELECTOR)
+    base = Baseline(
+        TENANT, 2, previous=(_PRIOR, Previous(parent, Equals("old"), Known("old")))
+    )
+    graph = replace(covered(), facts={parent: Known("other"), _SLOT: Known(1)})
+    wanted = (BoundClaim(_SLOT, _claim(Equals(3))),)
+    assert [r.decision.outcome for r in compare(wanted, graph, base)] == [
+        "hold",
+        "release",
+    ]
+
+
+def test_source_coordinates_do_not_change_contributor_identity() -> None:
+    wanted = replace(_claim(Equals(1)), origins=(replace(ORIGIN, line=10),))
+    (result,) = compare(
+        (BoundClaim(_SLOT, wanted),),
+        replace(covered(), facts={_SLOT: Known(1)}),
+        Baseline(TENANT, 1, previous=(_PRIOR,)),
+    )
+    assert result.owner_edit is None
