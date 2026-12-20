@@ -374,3 +374,43 @@ def align(intent: Intent, observed: Graph, baseline: Baseline) -> Alignment:
         tuple(result.proposals),
         (*issues, *result.issues),
     )
+
+
+def bound_graph(graph: Graph, alignment: Alignment) -> Graph:
+    """Use one generation consistently across indexes, facts and derivation inputs."""
+    aliases = alignment.aliases
+    if not aliases:
+        return graph
+
+    def subject(owner: Subject) -> Subject:
+        return aliases.get(owner, owner) if isinstance(owner, External) else owner
+
+    def slot(source: Slot) -> Slot:
+        return replace(source, owner=subject(source.owner))
+
+    return replace(
+        graph,
+        facts={
+            slot(s): Known(subject(v.value))
+            if isinstance(v, Known) and isinstance(v.value, External)
+            else v
+            for s, v in graph.facts.items()
+        },
+        collections={
+            slot(s): tuple(map(slot, rows)) for s, rows in graph.collections.items()
+        },
+        relations=tuple(
+            replace(
+                r,
+                source=slot(r.source),
+                target=subject(r.target)
+                if isinstance(r.target, External)
+                else r.target,
+            )
+            for r in graph.relations
+        ),
+        derivations={
+            slot(s): replace(d, inputs=tuple(map(slot, d.inputs)))
+            for s, d in graph.derivations.items()
+        },
+    )

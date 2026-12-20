@@ -3,8 +3,9 @@ from ipaddress import IPv4Interface
 from typing import Final
 from uuid import UUID
 
-from compiler_graphs import ORIGIN, covered
+from compiler_graphs import EMPTY, ORIGIN, covered
 from compiler_readings import TENANT
+from pyvelo.config.compiler.baseline import Baseline, Binding
 from pyvelo.config.compiler.claims import Claim, ExactMembers, Missing, expand
 from pyvelo.config.compiler.graph import Graph, Relation
 from pyvelo.config.compiler.issues import ProofId
@@ -22,8 +23,9 @@ from pyvelo.config.compiler.keys import (
 )
 from pyvelo.config.compiler.losses import Clear, authorize_losses, removal_fragments
 from pyvelo.config.compiler.queries import module_need
+from pyvelo.config.compiler.reconcile import reconcile
 from pyvelo.config.compiler.values import Absent, Fact, Known, Unknown
-from pyvelo.core.identity import EdgeId, EdgeIdentity, ProfileId
+from pyvelo.core.identity import EdgeId, EdgeIdentity, ProfileId, ProfileIdentity
 
 _PARENT: Final = Entity(TENANT, Key("Profile", "parent"), 1)
 _LEFT: Final = Entity(TENANT, Key("Edge", "left"), 2)
@@ -152,3 +154,29 @@ def test_an_unbound_native_vlan_requires_a_reviewed_child_key() -> None:
         native, facts={**native.facts, replace(_VLAN, path=path): Absent(ProofId(1, 1))}
     )
     assert authorize_losses(native, after, ()).unread
+
+
+def test_simulated_parent_removal_yields_review_fragments_and_no_early_edge_goals() -> (
+    None
+):
+    before = _before()
+    bindings = (
+        Binding(_PARENT, External(TENANT, ProfileIdentity("<selector>", 1))),
+        Binding(_LEFT, External(TENANT, EdgeIdentity("<selector>", 1, UUID(int=10)))),
+        Binding(_RIGHT, External(TENANT, EdgeIdentity("<selector>", 2, UUID(int=11)))),
+    )
+    base = Baseline(TENANT, 1, bindings)
+    parent = Claim(Address(_PARENT.key, _ROW, Facet.MEMBER), Missing(), (ORIGIN,))
+    intent = replace(EMPTY, claims=(parent,))
+    initial = reconcile(intent, before, base)
+    assert initial.blocked
+    assert len(initial.losses.required) == 3
+    fragments = removal_fragments(initial.losses)
+    assert len(fragments) == 2
+    clears = tuple(
+        Clear.bind(c, initial.losses) for part in fragments for c in expand(part)
+    )
+    reviewed = reconcile(replace(intent, claims=(parent, *clears)), before, base)
+    assert reviewed.losses.allowed
+    assert [g.slot for g in reviewed.goals] == [_VLAN]
+    assert isinstance(reviewed.target.facts[_POOL], Absent)

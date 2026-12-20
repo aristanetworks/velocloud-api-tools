@@ -33,6 +33,10 @@ type IssueCode = Literal[
     "tenant_mismatch",
     "retired",
     "ambiguous_binding",
+    "invalid_constructor",
+    "unsafe_loss",
+    "missing_projection",
+    "unsupported_change",
 ]
 
 

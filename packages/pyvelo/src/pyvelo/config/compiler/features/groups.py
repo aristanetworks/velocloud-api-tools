@@ -2,9 +2,10 @@
 
 from uuid import UUID
 
-from pyvelo.config.compiler.graph import Domain, Unresolved
-from pyvelo.config.compiler.keys import External
+from pyvelo.config.compiler.graph import Domain, Graph, Unresolved
+from pyvelo.config.compiler.keys import Entity, External, Facet, Field, Layer, Slot
 from pyvelo.config.compiler.resolver_view import ResolverView
+from pyvelo.config.compiler.values import Known
 from pyvelo.core.identity import (
     AddressGroupId,
     AddressGroupLogicalId,
@@ -52,3 +53,17 @@ def group(
     except ResolutionError:
         return Unresolved(domain, key)
     return Unresolved(domain, None)
+
+
+def group_valid(graph: Graph, owner: Entity) -> bool:
+    """Require a complete, nonempty address group after applying partial changes."""
+    name = graph.facts.get(Slot(owner, Layer.ENTERPRISE, (Field("name"),), Facet.VALUE))
+    if not isinstance(name, Known) or not isinstance(name.value, str):
+        return False
+    entries = []
+    for symbol in (Field("addresses"), Field("domains")):
+        value = graph.facts.get(Slot(owner, Layer.ENTERPRISE, (symbol,), Facet.MEMBER))
+        if not isinstance(value, Known) or not isinstance(value.value, frozenset):
+            return False
+        entries.extend(value.value)
+    return bool(entries)

@@ -3,10 +3,14 @@
 from dataclasses import dataclass
 from typing import Literal
 
-from pyvelo.config.compiler.baseline import Previous
+from pyvelo.config.compiler.baseline import Binding, BoundClaim, Previous
 from pyvelo.config.compiler.claims import Claim, Predicate
-from pyvelo.config.compiler.issues import Origin
-from pyvelo.config.compiler.keys import Slot
+from pyvelo.config.compiler.coverage import Need
+from pyvelo.config.compiler.graph import Graph
+from pyvelo.config.compiler.impact import Impact
+from pyvelo.config.compiler.issues import Issue, Origin
+from pyvelo.config.compiler.keys import Entity, Slot
+from pyvelo.config.compiler.losses import LossReport
 from pyvelo.config.compiler.values import Fact
 
 type Outcome = Literal[
@@ -63,3 +67,37 @@ class Assessment:
         if old is not None:
             return OwnerEdit(self.slot, old.predicate, before, after)
         return None
+
+
+@dataclass(frozen=True, slots=True)
+class LedgerEdits:
+    """Proposed ownership, verified acquisitions and symbolic allocations."""
+
+    owners: tuple[OwnerEdit, ...]
+    bindings: tuple[Binding, ...]
+    allocations: tuple[Entity, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ChangeSet:
+    """A read-only candidate graph with its preservation and review requirements."""
+
+    target: Graph
+    decisions: tuple[Assessment, ...]
+    goals: tuple[BoundClaim, ...]
+    protected: frozenset[Slot]
+    losses: LossReport
+    impact: Impact
+    ledger_edits: LedgerEdits
+    issues: tuple[Issue, ...]
+    missing: tuple[Need, ...]
+
+    @property
+    def blocked(self) -> bool:
+        """Whether this proposal requires evidence or resolution before planning."""
+        return bool(
+            self.missing
+            or not self.losses.allowed
+            or any(i.blocking for i in self.issues)
+            or any(d.decision.blocked for d in self.decisions)
+        )

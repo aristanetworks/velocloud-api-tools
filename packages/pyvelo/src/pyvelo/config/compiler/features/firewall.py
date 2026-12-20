@@ -1,5 +1,6 @@
 """Observe policy lists and module associations as independent witnesses."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import Final, Literal
 
@@ -16,6 +17,7 @@ from pyvelo.config.compiler.features.groups import group, logical_id
 from pyvelo.config.compiler.graph import (
     Composition,
     Domain,
+    Graph,
     Locator,
     Observations,
     Relation,
@@ -23,6 +25,7 @@ from pyvelo.config.compiler.graph import (
 )
 from pyvelo.config.compiler.issues import EvidenceId
 from pyvelo.config.compiler.keys import (
+    Entity,
     External,
     Facet,
     Field,
@@ -33,7 +36,7 @@ from pyvelo.config.compiler.keys import (
     Variant,
 )
 from pyvelo.config.compiler.resolver_view import ResolverView
-from pyvelo.config.compiler.values import Known, Unknown
+from pyvelo.config.compiler.values import Absent, Fact, Known, Unknown
 from pyvelo.config.snapshot import OBJECT_GROUP_TYPES
 from pyvelo.core.identity import ResolutionError, SegmentId
 from pyvelo.core.json import Json, dig, is_dict, is_list, whole
@@ -435,3 +438,89 @@ def project_policy(ctx: Composition) -> None:
                     result, "effective", relation.target, relation.evidence, activity
                 )
             )
+
+
+def rule_collection(slot: Slot) -> bool:
+    """Identify stored outbound edits independently of each rule's fields."""
+    return (
+        slot.layer == Layer.PROFILE
+        and slot.path[-1:] == (Field("outbound"),)
+        and slot.facet in (Facet.MEMBER, Facet.ORDER)
+    )
+
+
+def new_rule_valid(facts: Mapping[Slot, Fact], row: Slot) -> bool:
+    """A new rule has no predecessor from which to preserve required fields."""
+
+    def value(*fields: Field) -> Fact | None:
+        return facts.get(replace(row, path=(*row.path, *fields), facet=Facet.VALUE))
+
+    label = value(Field("name"))
+    return (
+        isinstance(label, Known)
+        and isinstance(label.value, str)
+        and value(Field("action")) in (Known("allow"), Known("drop"))
+        and value(Field("match"), Field("family")) == Known("ipv4")
+    )
+
+
+def rule_relations(
+    before: Graph, facts: dict[Slot, Fact], changed: frozenset[Slot], absence: Absent
+) -> tuple[Relation, ...]:
+    """Rebuild affected group associations from every surviving rule use."""
+    endpoints = {
+        s for s in changed if s.facet == Facet.REFERENCE and Field("outbound") in s.path
+    }
+    if not endpoints:
+        return before.relations
+    owners = {s.owner for s in endpoints}
+    prior = {r.source: r for r in before.relations if r.role == "rule"}
+    retained = [r for r in before.relations if r.source not in endpoints]
+    for slot, value in facts.items():
+        if (
+            slot not in endpoints
+            or not isinstance(value, Known)
+            or not isinstance(value.value, (Entity, External))
+        ):
+            continue
+        old = prior.get(slot)
+        retained.append(
+            Relation(slot, "rule", value.value, (), old.activity if old else "unknown")
+        )
+    for owner in owners:
+        uses = dict.fromkeys(
+            r.target
+            for r in retained
+            if r.role == "rule"
+            and r.source.owner == owner
+            and Field("firewall") in r.source.path
+            and Field("address_group") in r.source.path
+        )
+        for relation in before.outgoing(owner):
+            if relation.role != "association" or relation.source.path[:3] != (
+                Field("firewall"),
+                Field("associations"),
+                Variant("address_groups"),
+            ):
+                continue
+            if relation.target in uses:
+                del uses[relation.target]
+            else:
+                retained.remove(relation)
+                facts[relation.source] = absence
+        for target in uses:
+            if isinstance(target, Entity):
+                source = Slot(
+                    owner,
+                    Layer.PROFILE,
+                    (
+                        Field("firewall"),
+                        Field("associations"),
+                        Variant("address_groups"),
+                        Member(target.key.alias),
+                    ),
+                    Facet.REFERENCE,
+                )
+                facts[source] = Known(target)
+                retained.append(Relation(source, "association", target, ()))
+    return tuple(retained)
