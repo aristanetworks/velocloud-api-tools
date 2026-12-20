@@ -25,6 +25,7 @@ from pyvelo.config.compiler.features.inputs import (
 from pyvelo.config.compiler.issues import Origin
 from pyvelo.config.compiler.keys import Address, Facet, Field, Key, Member, Path, Symbol
 from pyvelo.config.compiler.source import SourceDoc
+from pyvelo.config.compiler.values import Value
 from pyvelo.config.yaml import YamlPath
 
 
@@ -32,7 +33,7 @@ from pyvelo.config.yaml import YamlPath
 class Equals:
     """Require an authored scalar or symbolic reference."""
 
-    value: bool | str | Key
+    value: Value
 
 
 @dataclass(frozen=True, slots=True)

@@ -24,6 +24,15 @@ type IssueCode = Literal[
     "association_mismatch",
     "unresolved_reference",
     "unsupported_relation",
+    "replaced",
+    "missing_bound",
+    "uncertain_create",
+    "review_required",
+    "no_custody",
+    "name_collision",
+    "tenant_mismatch",
+    "retired",
+    "ambiguous_binding",
 ]
 
 
