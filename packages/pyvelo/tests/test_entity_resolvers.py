@@ -16,7 +16,10 @@ import pytest
 from pyvelo.client.enums.enterprise import NetworkSegmentType
 from pyvelo.client.paged import Paged
 from pyvelo.client.protocol import VcoClientProtocol
-from pyvelo.client.schemas.configuration import GetRoutableApplications
+from pyvelo.client.schemas.configuration import (
+    EnterpriseConfigurationProfile,
+    GetRoutableApplications,
+)
 from pyvelo.client.schemas.enterprise import (
     GetAddressObjectGroups,
     GetEnterpriseEdges,
@@ -89,13 +92,6 @@ SG_UUID1 = uuid.UUID("cccccccc-cccc-cccc-cccc-cccccccccccc")
 
 
 @final
-class FakeProfile:
-    def __init__(self, id_: int, name: str) -> None:
-        self.id_: int = id_
-        self.name: str = name
-
-
-@final
 class FakeApp:
     def __init__(self, id_: int, name: str, display_name: str | None = None) -> None:
         self.id_: int = id_
@@ -137,7 +133,7 @@ class FakeLicense:
 @final
 class FakeResolverClient:
     def __init__(self) -> None:
-        self.profiles: list[FakeProfile] = []
+        self.profiles: list[EnterpriseConfigurationProfile] = []
         self.applications: FakeAllAppsResult = FakeAllAppsResult([])
         self.object_groups: list[FakeObjectGroup] = []
         self.licenses: list[FakeLicense] = []
@@ -152,7 +148,7 @@ class FakeResolverClient:
 
     async def get_enterprise_configurations(
         self, request: GetEnterpriseConfigurations
-    ) -> Sequence[FakeProfile]:
+    ) -> Sequence[EnterpriseConfigurationProfile]:
         self.profile_requests.append(request)
         return self.profiles
 
@@ -185,8 +181,10 @@ class TestProfileResolver:
     def mock_client(self) -> FakeResolverClient:
         client = FakeResolverClient()
         client.profiles = [
-            FakeProfile(id_=10, name="Default Profile"),
-            FakeProfile(id_=20, name="Branch Profile"),
+            EnterpriseConfigurationProfile(id_=10, name="Default Profile"),
+            EnterpriseConfigurationProfile(
+                id_=20, logical_id=uuid.UUID(int=20), name="Branch Profile"
+            ),
         ]
         return client
 
@@ -200,11 +198,13 @@ class TestProfileResolver:
         identity = await resolver.resolve("Default Profile")
         assert identity.name == "Default Profile"
         assert identity.id == 10
+        assert identity.logical_id is None
 
     async def test_resolve_second(self, resolver: ProfileResolver) -> None:
         identity = await resolver.resolve("Branch Profile")
         assert identity.name == "Branch Profile"
         assert identity.id == 20
+        assert identity.logical_id == uuid.UUID(int=20)
 
     async def test_resolve_unknown(self, resolver: ProfileResolver) -> None:
         with pytest.raises(KeyError, match="Unknown profile"):
@@ -497,7 +497,9 @@ async def _profiles() -> BaseResolver[object]:
     return await _loaded(
         ProfileResolver(
             _fake_client(
-                get_enterprise_configurations=[FakeProfile(10, "Default Profile")]
+                get_enterprise_configurations=[
+                    EnterpriseConfigurationProfile(id_=10, name="Default Profile")
+                ]
             )
         )
     )
@@ -666,7 +668,10 @@ async def test_nameless_link_resolves_by_logical_id_name_and_ids() -> None:
 
 def _shared_profiles() -> BaseResolver[object]:
     client = _fake_client(
-        get_enterprise_configurations=[FakeProfile(10, "Dup"), FakeProfile(11, "Dup")]
+        get_enterprise_configurations=[
+            EnterpriseConfigurationProfile(id_=10, name="Dup"),
+            EnterpriseConfigurationProfile(id_=11, name="Dup"),
+        ]
     )
     return _erased(ProfileResolver(client))
 
