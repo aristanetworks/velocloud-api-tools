@@ -4,9 +4,9 @@ from uuid import UUID
 
 from compiler_graphs import EMPTY, ORIGIN, covered
 from compiler_readings import TENANT
-from pyvelo.config.compiler.baseline import Baseline, Binding
+from pyvelo.config.compiler.baseline import Baseline, Binding, ChildBinding
 from pyvelo.config.compiler.binding import align
-from pyvelo.config.compiler.claims import Claim, Equals, Missing
+from pyvelo.config.compiler.claims import Claim, Equals, Excludes, First, Missing
 from pyvelo.config.compiler.compose import Lifecycle, Selection
 from pyvelo.config.compiler.features.inputs import Selector
 from pyvelo.config.compiler.graph import Graph
@@ -18,10 +18,11 @@ from pyvelo.config.compiler.keys import (
     Field,
     Key,
     Layer,
+    Member,
     Slot,
 )
 from pyvelo.config.compiler.values import Known, Unknown
-from pyvelo.core.identity import AddressGroupIdentity
+from pyvelo.core.identity import AddressGroupIdentity, ProfileIdentity
 
 _KEY: Final = Key("AddressGroup", "blocked")
 _OLD: Final = Entity(TENANT, _KEY, 3)
@@ -128,3 +129,65 @@ def test_import_requires_a_reviewed_exact_unique_identity_and_grants_no_custody(
     assert not repeated.aliases
     assert not repeated.claims
     assert align(_WANTED, _graph(), tombstone).issues
+
+
+def test_unverified_or_unbound_generations_never_prove_availability() -> None:
+    slot = Slot(_OLD, Layer.ENTERPRISE, (), Facet.EXISTS)
+    graph = replace(covered(), facts={slot: Unknown("unread")})
+    assert align(_WANTED, graph, _BASE).issues
+    assert not align(_WANTED, graph, Baseline(TENANT, 1)).allocations
+
+
+def test_positions_and_members_follow_the_same_pinned_child() -> None:
+    key = Key("Profile", "parent")
+    owner = Entity(TENANT, key, 1)
+    subject = External(TENANT, ProfileIdentity("<selector>", 4))
+    root = Slot(subject, Layer.PROFILE, (), Facet.EXISTS)
+    path = (Field("outbound"),)
+    alias, stored = Member("first-rule"), Member(str(UUID(int=10)))
+    child = ChildBinding(owner, (*path, alias), (*path, stored))
+    base = Baseline(
+        TENANT, 1, (Binding(owner, subject, custody=True),), children=(child,)
+    )
+    graph = replace(covered(), facts={root: Known(value=True)})
+    for authored, target in (
+        (First(alias), First(stored)),
+        (Excludes(alias), Excludes(stored)),
+    ):
+        claim = Claim(
+            Address(
+                key, path, Facet.ORDER if isinstance(authored, First) else Facet.MEMBER
+            ),
+            authored,
+            (),
+        )
+        result = align(replace(EMPTY, claims=(claim,)), graph, base)
+        assert result.claims[0].claim.predicate == target
+    assert align(
+        replace(EMPTY, lifecycle=(Lifecycle(key, "absent", ()),)), graph, base
+    ).issues
+
+
+def test_allocations_and_renames_cannot_collide_with_other_generations() -> None:
+    alias = Key("AddressGroup", "another")
+    duplicate = replace(
+        _WANTED,
+        lifecycle=(*_WANTED.lifecycle, Lifecycle(alias, "present", ())),
+        claims=(
+            *_WANTED.claims,
+            Claim(
+                Address(alias, (Field("name"),), Facet.VALUE), Equals("original"), ()
+            ),
+        ),
+    )
+    assert align(duplicate, covered(), Baseline(TENANT, 0)).issues
+    other = replace(_ID, id=8, logical_id=UUID(int=11))
+    graph = _graph(replace(_ID, name="Former"), other)
+    assert align(_WANTED, graph, _BASE).issues
+    assert EMPTY.target
+    selection = Selection(alias, Selector(name=_ID.name), ORIGIN)
+    request = replace(EMPTY, target=replace(EMPTY.target, inventory=(selection,)))
+    adopted = Binding(Entity(TENANT, alias, 1), _PIN.external)
+    result = align(request, _graph(_ID), replace(_BASE, reviewed=(adopted,)))
+    assert result.aliases == {_PIN.external: _OLD}
+    assert result.issues

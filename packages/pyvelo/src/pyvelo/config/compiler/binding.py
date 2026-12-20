@@ -5,7 +5,18 @@ from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 
 from pyvelo.config.compiler.baseline import Baseline, Binding, BoundClaim
-from pyvelo.config.compiler.claims import Claim, Equals, referenced_key
+from pyvelo.config.compiler.claims import (
+    Claim,
+    Contains,
+    Equals,
+    ExactMembers,
+    Excludes,
+    First,
+    Last,
+    Precedes,
+    Predicate,
+    referenced_key,
+)
 from pyvelo.config.compiler.compose import Intent, Selection
 from pyvelo.config.compiler.coverage import Need, Population
 from pyvelo.config.compiler.features.inputs import Ensure
@@ -171,12 +182,20 @@ class _Resolution:
                 self.hold(key, "retired")
             return None
         entity = pins[0].entity if pins else Entity(self.graph.tenant, key, 1)
-        if entity in self.subjects and pins:
-            if ensure == "absent" and not pins[0].custody:
-                return self.hold(key, "no_custody")
-            self.entities[key] = entity
-            return None
+        if ensure == "absent" and key.kind == "Profile":
+            return self.hold(key, "review_required")
+        if any(isinstance(s, Entity) and s.key == key for s in self.subjects):
+            return self._bound(entity, pins, ensure)
         return self._match(entity, pins[0] if pins else None, ensure, selection)
+
+    def _bound(self, entity: Entity, pins: list[Binding], ensure: Ensure) -> None:
+        slot = Slot(entity, layer(entity.key.kind), (), Facet.EXISTS)
+        if not pins or self.graph.facts.get(slot) != Known(value=True):
+            self.hold(entity.key, "ambiguous_binding")
+        elif ensure == "absent" and not pins[0].custody:
+            self.hold(entity.key, "no_custody")
+        else:
+            self.entities[entity.key] = entity
 
     def _match(
         self,
@@ -229,6 +248,56 @@ class _Resolution:
                 pass
         return path
 
+    def _members(self, entity: Entity, path: Path, predicate: Predicate) -> Predicate:
+        def resolve(member: Member) -> Member:
+            stored = self._path(entity, (*path, member))[-1]
+            return stored if isinstance(stored, Member) else member
+
+        match predicate:
+            case Contains(Member() as m) | Excludes(Member() as m) | First(m) | Last(m):
+                return replace(predicate, member=resolve(m))
+            case ExactMembers(items):
+                return ExactMembers(
+                    tuple(resolve(m) if isinstance(m, Member) else m for m in items)
+                )
+            case Precedes(left, right):
+                return Precedes(resolve(left), resolve(right))
+            case _:
+                return predicate
+
+    def check_names(self) -> None:
+        for claim in self.intent.claims:
+            key = claim.address.owner
+            if (
+                claim.address.path != (Field("name"),)
+                or key not in self.entities
+                or not isinstance(claim.predicate, Equals)
+                or not isinstance(claim.predicate.value, str)
+            ):
+                continue
+            name = claim.predicate.value
+            entity = self.entities[key]
+            _, kind = _population(key.kind)
+            if any(
+                isinstance(s, External)
+                and isinstance(s.resolver_identity, kind)
+                and self.aliases.get(s) != entity
+                and name_matches(s.resolver_identity, name, exact=False)
+                for s in self.subjects
+            ) or any(
+                other.address.owner.kind == key.kind
+                and other.address.owner != key
+                and other.address.path == claim.address.path
+                and isinstance(other.predicate, Equals)
+                and isinstance(other.predicate.value, str)
+                and other.predicate.value.lower() == name.lower()
+                for other in self.intent.claims
+            ):
+                self.hold(key, "name_collision")
+                if entity in self.allocations:
+                    self.allocations.remove(entity)
+                    del self.entities[key]
+
     def locate(self, claim: Claim) -> BoundClaim | None:
         key = claim.address.owner
         entity = self.entities.get(key)
@@ -237,6 +306,11 @@ class _Resolution:
             return None
         if target and isinstance(claim.predicate, Equals):
             claim = replace(claim, predicate=Equals(self.entities[target]))
+        elif self.baseline.children:
+            claim = replace(
+                claim,
+                predicate=self._members(entity, claim.address.path, claim.predicate),
+            )
         slot = bind(claim.address, entity, layer(key.kind))
         return BoundClaim(replace(slot, path=self._path(entity, slot.path)), claim)
 
@@ -272,8 +346,10 @@ def align(intent: Intent, observed: Graph, baseline: Baseline) -> Alignment:
             *(b.entity.key for b in baseline.bindings),
             *(e.key for e in baseline.pending),
         }
-        for key in sorted(keys):
+        pinned = {b.entity.key for b in baseline.bindings}
+        for key in sorted(keys, key=lambda k: (k not in pinned, k)):
             result.resolve(key, policies.get(key, "existing"), inventory.get(key))
+        result.check_names()
     claims = tuple(bound for c in intent.claims if (bound := result.locate(c)))
     return Alignment(
         claims,
