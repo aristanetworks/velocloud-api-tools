@@ -4,7 +4,9 @@ from typing import get_origin
 
 import pytest
 from pyvelo.client import Paged
-from pyvelo.client.catalog import catalog, find, validate
+from pyvelo.client.catalog import catalog, find
+from pyvelo.client.groups.enterprise import EnterpriseGroup
+from pyvelo.client.groups.monitoring import MonitoringGroup
 from pyvelo.core.entities import relationship
 from pyvelo.core.versions import VcoVersionError
 
@@ -31,24 +33,26 @@ def test_edge_reads_describe_their_own_rows_and_capabilities() -> None:
     assert catalog()["edge.get_edge"].anchor == "edge"
 
 
-def test_shared_endpoints_agree_on_effect_and_availability() -> None:
-    read = catalog()["enterprise.get_enterprise_edges"]
-    with pytest.raises(ValueError, match="effect"):
-        validate(
-            [read, replace(read, attributes=replace(read.attributes, effect="delete"))]
-        )
-    with pytest.raises(VcoVersionError):
-        validate(
-            [
+def test_shared_endpoints_agree_on_effect_and_availability(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    read = EnterpriseGroup.get_enterprise_edges
+    for conflicting, error in (
+        (
+            replace(read, attributes=replace(read.attributes, effect="delete")),
+            ValueError,
+        ),
+        (
+            replace(
                 read,
-                replace(
-                    read,
-                    availability=catalog()[
-                        "monitoring.get_link_degradation_details"
-                    ].availability,
-                ),
-            ]
-        )
+                availability=MonitoringGroup.get_link_degradation_details.availability,
+            ),
+            VcoVersionError,
+        ),
+    ):
+        monkeypatch.setattr(EnterpriseGroup, "get_enterprise_edges", conflicting)
+        with pytest.raises(error):
+            _ = catalog.__wrapped__()
 
 
 def test_verified_entity_relationships() -> None:
@@ -130,3 +134,25 @@ def test_catalog_resolves_helper_result_types() -> None:
         is Sequence
     )
     assert catalog()["edge.get_edge"].relationship.origin is None
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "get_link_insights_overview",
+        "get_link_flap_summary",
+        "get_link_degradation_summary",
+    ],
+)
+def test_link_summaries_report_filters_on_a_single_answer(name: str) -> None:
+    operation = catalog()["monitoring." + name]
+    assert operation.cardinality == "summary"
+    assert operation.capabilities.filterable
+    assert operation.capabilities.reported
+    assert not operation.capabilities.sortable
+    assert not operation.capabilities.paged
+
+
+def test_handled_calls_describe_the_result_the_caller_receives() -> None:
+    assert catalog()["edge.disable_edge_hub"].result is type(None)
+    assert catalog()["edge.delete_edge"].result is type(None)

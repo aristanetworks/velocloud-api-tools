@@ -5,7 +5,9 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import cache
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Literal, cast, get_args, get_origin, get_type_hints
+from typing import Literal, cast, get_args, get_origin, get_type_hints
+
+from typing_extensions import TypeForm
 
 from pyvelo.client.attributes import (
     Anchor,
@@ -32,15 +34,10 @@ from pyvelo.client.endpoints import (
 from pyvelo.client.filters.request import FilterableRequest
 from pyvelo.client.paged import Paged
 from pyvelo.client.protocol import VcoClientProtocol, group_types
-from pyvelo.client.schemas.search import search_method
+from pyvelo.client.schemas.search import SearchReply, search_method
 from pyvelo.client.tags import DomainTag
-from pyvelo.core.entities import Relationship, relationship
-
-if TYPE_CHECKING:
-    from typing_extensions import TypeForm
-from pyvelo.client.schemas.search import SearchReply
 from pyvelo.core import VcoModel
-from pyvelo.core.entities import Entity
+from pyvelo.core.entities import Entity, Relationship, relationship
 from pyvelo.core.versions import EVERY_VERSION, Availability, VcoVersionError
 
 
@@ -55,7 +52,6 @@ class Capabilities:
     sortable: bool = False
     quick_search: bool = False
     reported: bool = False
-
     resumable: bool = False
 
 
@@ -66,7 +62,7 @@ class Operation:
     name: str
     method: str | None
     request: type[VcoModel] | Mapping[str, inspect.Parameter]
-    result: "TypeForm[object]"
+    result: TypeForm[object]
     attributes: OperationAttributes
     anchor: Anchor
     time: Time | None
@@ -190,7 +186,7 @@ def _operation(name: str, endpoint: Declared[..., VcoModel, object]) -> Operatio
     )
 
 
-def validate(operations: Iterable[Operation]) -> None:
+def _validate(operations: Iterable[Operation]) -> None:
     """Reject conflicting facts about a single VCO method."""
     seen: dict[str, Operation] = {}
     for op in operations:
@@ -303,13 +299,14 @@ def catalog() -> Mapping[str, Operation]:
     entries = {op.name: op for op in _members("", VcoClientProtocol)}
     for name, group in group_types():
         entries.update((op.name, op) for op in _members(name + ".", group))
-    validate(entries.values())
+    _validate(entries.values())
     return MappingProxyType(entries)
 
 
 def find(  # noqa: PLR0913 (independent keyword filters)
     *,
     method: str | None = None,
+    transport: Literal["portal", "search"] | None = None,
     entity: Entity | None = None,
     anchor: Anchor | None = None,
     effect: Effect | None = None,
@@ -325,6 +322,7 @@ def find(  # noqa: PLR0913 (independent keyword filters)
         op
         for op in catalog().values()
         if (method is None or method == op.method)
+        and (transport is None or op.transport == transport)
         and (entity is None or entity == op.attributes.entity)
         and (anchor is None or anchor == op.anchor)
         and (effect is None or effect == op.attributes.effect)

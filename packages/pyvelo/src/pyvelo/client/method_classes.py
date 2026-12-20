@@ -1,13 +1,13 @@
 """The VCO methods a read-only client sends, and those it refuses."""
 
-from pyvelo.client.catalog import catalog
+from pyvelo.client.catalog import find
 
 
 def _partition() -> tuple[frozenset[str], frozenset[str]]:
     reads = set[str]()
     writes = set[str]()
-    for op in catalog().values():
-        if op.transport == "portal" and op.method is not None:
+    for op in find(transport="portal"):
+        if op.method is not None:
             target = reads if op.attributes.effect == "read" else writes
             target.add(op.method)
     return frozenset(reads), frozenset(writes)

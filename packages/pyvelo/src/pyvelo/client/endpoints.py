@@ -212,7 +212,7 @@ class _BoundCall[**P, Req: VcoModel, Res: BaseModel]:
 
 @dataclass(frozen=True, kw_only=True)
 class HandledCall[**P, Req: VcoModel, Res: BaseModel, Out](
-    _Portal[P, Req, "_BoundHandledCall[P,Req, Res, Out]"]
+    _Portal[P, Req, "_BoundHandledCall[P, Req, Res, Out]"]
 ):
     """A response checked or transformed before returning it to the caller."""
 
@@ -221,7 +221,7 @@ class HandledCall[**P, Req: VcoModel, Res: BaseModel, Out](
     empty: Callable[[], Out] | None = None
 
     @override
-    def _bind(self, group: Group) -> "_BoundHandledCall[P,Req, Res, Out]":
+    def _bind(self, group: Group) -> "_BoundHandledCall[P, Req, Res, Out]":
         return _BoundHandledCall(self, group)
 
 
@@ -248,14 +248,14 @@ class _BoundHandledCall[**P, Req: VcoModel, Res: BaseModel, Out]:
 
 @dataclass(frozen=True, kw_only=True)
 class FilteredCall[**P, Req: FilterableRequest, Res: BaseModel](
-    _Portal[P, Req, "_BoundFilteredCall[P,Req, Res]"]
+    _Portal[P, Req, "_BoundFilteredCall[P, Req, Res]"]
 ):
     """One result filtered entirely by the VCO."""
 
     result: type[Res]
 
     @override
-    def _bind(self, group: Group) -> "_BoundFilteredCall[P,Req, Res]":
+    def _bind(self, group: Group) -> "_BoundFilteredCall[P, Req, Res]":
         return _BoundFilteredCall(self, group)
 
 

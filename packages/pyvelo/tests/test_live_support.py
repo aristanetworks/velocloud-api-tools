@@ -3985,11 +3985,12 @@ CLUSTER_ROLE_CALLS = [
 def test_the_role_calls_are_the_twelve_methods_of_the_client() -> None:
     assert len(live.ROLE_CALLS) == 12
     assert len(EDGE_ROLE_CALLS) == len(CLUSTER_ROLE_CALLS) == 6
+    assert live.ROLE_CALLS.keys() == live.ROLE_BINDINGS.keys()
     for method, (wire, kind) in live.ROLE_CALLS.items():
-        if kind == "cluster":
-            assert catalog()["enterprise." + method].method == wire
-        else:
-            assert "edge." + method in catalog()
+        group = "enterprise" if kind == "cluster" else "edge"
+        operation = catalog()[f"{group}.{method}"]
+        assert operation.method == wire
+        assert operation.request is live.ROLE_BINDINGS[method].request
         assert wire.startswith("edge/" if kind == "edge" else "enterprise/")
         assert not live._READ.match(wire.rsplit("/", 1)[-1])  # pyright: ignore[reportPrivateUsage]
         with pytest.raises(live.WritesRefusedError, match=r"^a call to "):
@@ -4048,6 +4049,23 @@ async def test_a_role_call_is_refused_before_a_hub_is_admitted(
             _ = await live.ROLE_BINDINGS[method].send(
                 lab.client,
                 role_request(method, EDGE_HUB_ID if kind == "edge" else CLUSTER_ID),
+            )
+    assert str(refused.value) == live.ROLE_CALL_NOT_ADMITTED
+    assert role_requests(fake) == []
+
+
+async def test_keyword_role_calls_also_require_an_admitted_hub(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = hub_lab()
+    lab = await hub_opened(fake, monkeypatch)
+    async with live.restoring(lab.profile_site(20, DS)):
+        with pytest.raises(live.WritesRefusedError) as refused:
+            await lab.client.edge.disable_edge_hub(
+                id_=EDGE_HUB_ID,
+                configuration_id=20,
+                module_id=DS_MODULE,
+                segment_object_id=SEG0_OBJECT,
             )
     assert str(refused.value) == live.ROLE_CALL_NOT_ADMITTED
     assert role_requests(fake) == []

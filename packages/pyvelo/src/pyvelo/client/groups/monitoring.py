@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-# The catalog resolves helper annotations at runtime.
 from typing import Final, final
 
 from pydantic import RootModel

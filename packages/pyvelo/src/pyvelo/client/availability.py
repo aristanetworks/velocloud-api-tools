@@ -24,8 +24,7 @@ def _declared() -> Mapping[str, Availability]:
 def method_availability(method: str) -> Availability:
     """The VCO versions with *method*, named ``group/method``.
 
-    A method pyvelo sends whose operation declares no versions is assumed to be in
-    every version; a name pyvelo never sends raises LookupError.
+    An operation defaults to every version. An unknown method raises LookupError.
     """
     declared = _declared()
     if method in declared:
