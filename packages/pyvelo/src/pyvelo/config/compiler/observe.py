@@ -49,6 +49,7 @@ from pyvelo.config.compiler.resolver_view import (
 from pyvelo.config.snapshot import EDGE_MODULES, OBJECT_GROUP_TYPES, PROFILE_MODULES
 from pyvelo.core.identity import EdgeId, ProfileId
 from pyvelo.core.json import Json, dig, is_dict, is_list, whole
+from pyvelo.resolvers._listing import entries
 
 type _Row = dict[str, Json]
 _FAILED: Final = (VcoError, httpx2.HTTPError, ValueError, TypeError, TimeoutError)
@@ -246,6 +247,22 @@ def _modules(
     return result
 
 
+def _membership(batch: PageBatch) -> str:
+    if batch.coverage.need.population != "edges":
+        return fingerprint(*batch.rows)
+    keys = (
+        "id",
+        "logicalId",
+        "enterpriseId",
+        "enterpriseLogicalId",
+        "name",
+        "configuration",
+        "modelNumber",
+        "deviceFamily",
+    )
+    return fingerprint(*({k: row[k] for k in keys if k in row} for row in batch.rows))
+
+
 class _MovedError(ValueError):
     pass
 
@@ -272,15 +289,23 @@ def _stack(
 def _validate_services(batch: PageBatch, modules: list[Module]) -> None:
     need = batch.coverage.need
     units = {m.unit for m in modules if m.row.get("name") in PROFILE_MODULES}
-    seen: set[int] = set()
+    qos = {
+        (m.unit.configuration_id, m.owner)
+        for m in modules
+        if m.row.get("name") == "QOS"
+    }
     for row in batch.rows:
         check_tenant(need.tenant, row)
         number = _id(row)
-        if row.get("type") != need.parent or number in seen:
+        if row.get("type") != need.parent:
             raise ValueError("Invalid service")
-        seen.add(number)
         if need.parent == EnterpriseServiceType.EDGE_HUB:
-            _ = _objects(row.get("edgeQOSUsage"))
+            for usage in _objects(row.get("edgeQOSUsage")):
+                if (
+                    _id(usage, "profileId"),
+                    EdgeId(_id(usage, "edgeId")),
+                ) not in qos or _id(usage, "enterpriseObjectId") != number:
+                    raise ValueError("Invalid edge usage")
         for usage in _objects(row.get("configuration")):
             unit = Unit(need.tenant, _id(usage), _id(usage, "moduleId"))
             if unit not in units or _id(usage, "enterpriseObjectId") != number:
@@ -308,7 +333,7 @@ class _Round:
     ) -> None:
         for need, first in zip(needs, listings, strict=True):
             last = await self.fetch(need)
-            if not last.issues and fingerprint(*first.rows) != fingerprint(*last.rows):
+            if not last.issues and _membership(first) != _membership(last):
                 raise _MovedError
 
     async def hydrate(self, inventory: Inventory) -> None:
@@ -330,8 +355,6 @@ class _Round:
             batch = await self.fetch(module_need(tenant, edge))
             if batch.issues:
                 continue
-            if not row.get("modelNumber"):
-                self.issues.append(limitation("incomplete_coverage"))
             local = _stack(batch, edge, row, profiles, self.capabilities)
             config = local[0].unit.configuration_id
             if config in configs:
@@ -352,7 +375,16 @@ async def _read(reader: Reader, needs: tuple[Need, ...], attempt: int) -> Readin
     listings = tuple([await current.fetch(n) for n in queue])
     inventory = Inventory(tenant, tuple(Listing(b.coverage, b.rows) for b in listings))
     try:
-        _ = resolver_view(tenant, inventory, reader.client)
+        view = resolver_view(tenant, inventory, reader.client)
+        if any(edge.device_family is None for edge in view.edges.identities()):
+            current.issues.append(limitation("incomplete_coverage"))
+        for entry in entries(inventory.rows("services")):
+            _ = entry.logical_id()
+        for row in (
+            *inventory.rows("address_groups"),
+            *inventory.rows("service_groups"),
+        ):
+            _ = _objects(row.get("data"))
         await current.hydrate(inventory)
         for batch in listings:
             if batch.coverage.need.population == "services":

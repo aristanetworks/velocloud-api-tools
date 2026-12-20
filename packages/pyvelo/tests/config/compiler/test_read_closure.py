@@ -96,3 +96,53 @@ async def test_read_budget_is_shared_by_page_and_module_requests() -> None:
     reading = await observe(reader, inventory_needs(TENANT))
     assert len(reader.fake.calls) == 5
     assert not reading.coverage_complete
+
+
+class _IncompleteReader(RecordedReader):
+    missing: str = ""
+
+    @override
+    async def fetch(self, need: Need) -> PageBatch:
+        batch = await super().fetch(need)
+        if need.population == "address_groups" and self.missing == "data":
+            del batch.rows[0]["data"]
+        if need.population == "services" and batch.rows and self.missing != "data":
+            batch.rows[0][self.missing] = (
+                [{}] if self.missing == "edgeQOSUsage" else None
+            )
+        return batch
+
+
+@pytest.mark.parametrize(
+    "missing", ["data", "logicalId", "edgeQOSUsage", "configuration"]
+)
+async def test_incomplete_group_and_service_evidence_blocks_coverage(
+    missing: str,
+) -> None:
+    reader = _IncompleteReader()
+    reader.missing = missing
+    reading = await observe(reader, inventory_needs(TENANT))
+    assert not reading.coverage_complete
+
+
+class _ReportingReader(RecordedReader):
+    @override
+    async def fetch(self, need: Need) -> PageBatch:
+        batch = await super().fetch(need)
+        if need.population == "edges":
+            batch.rows[0]["lastContact"] = len(self.fake.calls)
+        return batch
+
+
+async def test_only_assignment_and_identity_changes_invalidate_edge_membership() -> (
+    None
+):
+    reader = _ReportingReader()
+    stable = await observe(reader, inventory_needs(TENANT))
+    assert stable.coverage_complete
+    assert stable.attempts == 1
+    reader = RecordedReader()
+    next(iter(reader.fake.store.edges.values()))["modelNumber"] = "unsupported"
+    unknown = await observe(reader, inventory_needs(TENANT))
+    assert not unknown.coverage_complete
+    assert unknown.inventory.rows("edges")
