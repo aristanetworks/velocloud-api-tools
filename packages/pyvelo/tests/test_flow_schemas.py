@@ -33,7 +33,7 @@ _INTERVAL = {"start": "2026-12-03T06:00:00Z", "end": "2026-12-10T06:00:00Z"}
 
 def _method_results() -> dict[str, list[tuple[str, type[BaseModel]]]]:
     found: dict[str, list[tuple[str, type[BaseModel]]]] = {}
-    for entry in catalog().values():
+    for entry in sorted(catalog().values(), key=lambda op: not op.public):
         if (
             entry.method
             and isinstance(entry.result, type)
