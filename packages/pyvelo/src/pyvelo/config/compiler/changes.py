@@ -91,6 +91,8 @@ class ChangeSet:
     ledger_edits: LedgerEdits
     issues: tuple[Issue, ...]
     missing: tuple[Need, ...]
+    observed: Graph
+    before: Graph
 
     @property
     def blocked(self) -> bool:

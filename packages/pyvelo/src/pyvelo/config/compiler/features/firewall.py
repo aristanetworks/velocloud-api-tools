@@ -12,6 +12,7 @@ from pyvelo.config.bindings.rules_get import (
     SERVICE_GROUP_REF,
     SIDE_KEYS,
 )
+from pyvelo.config.compiler.coverage import Unit
 from pyvelo.config.compiler.envelopes import Module
 from pyvelo.config.compiler.features.groups import group, logical_id
 from pyvelo.config.compiler.graph import (
@@ -543,3 +544,17 @@ def rule_names_valid(facts: Mapping[Slot, Fact], rows: tuple[Slot, ...]) -> bool
             return False
         labels.add(label.value)
     return True
+
+
+def firewall_unit(graph: Graph, owner: Entity) -> Unit | None:
+    """Require one witnessed publication unit for the owner's outbound lists."""
+    units = {
+        graph.evidence[e].unit
+        for slot, derivation in graph.derivations.items()
+        if slot.owner == owner and rule_collection(slot)
+        for e in derivation.evidence
+    }
+    if len(units) != 1:
+        return None
+    unit = units.pop()
+    return unit if any(w.unit == unit for w in graph.witnesses) else None

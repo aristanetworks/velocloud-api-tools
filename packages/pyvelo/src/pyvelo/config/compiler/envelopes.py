@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from hashlib import sha256
 from json import dumps
 
+from pyvelo.config.compiler.actions import Operation, Variant
 from pyvelo.config.compiler.coverage import Coverage, Population, Unit
 from pyvelo.config.compiler.issues import Issue, IssueCode
 from pyvelo.config.compiler.resolver_view import Inventory
@@ -20,6 +21,8 @@ class Capabilities:
     omitted_refs_empty: bool = False
     optional_edge_qos: bool = False
     null_firewall_refs_empty: bool = False
+    variants: frozenset[Variant] = frozenset()
+    authorized: frozenset[Operation] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)

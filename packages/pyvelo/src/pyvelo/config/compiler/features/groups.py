@@ -2,6 +2,7 @@
 
 from uuid import UUID
 
+from pyvelo.config.compiler.actions import Bind
 from pyvelo.config.compiler.graph import Domain, Graph, Unresolved
 from pyvelo.config.compiler.keys import (
     Entity,
@@ -108,3 +109,15 @@ def canonical_domains(slot: Slot, fact: Fact) -> Fact:
     ):
         return fact
     return Known(frozenset(v.lower() if isinstance(v, str) else v for v in fact.value))
+
+
+def identity_outputs(entity: Entity) -> tuple[Bind, Bind]:
+    """Both association and rule identities require independent verification."""
+    return Bind(entity, "numeric_id"), Bind(entity, "logical_id")
+
+
+def group_settings(graph: Graph, owner: Entity) -> tuple[Slot, ...]:
+    """Every stored component participates in a whole group edit."""
+    return tuple(
+        s for s in graph.facts if s.owner == owner and s.layer == Layer.ENTERPRISE
+    )

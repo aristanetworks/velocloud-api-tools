@@ -329,4 +329,6 @@ def reconcile(intent: Intent, observed: Graph, baseline: Baseline) -> ChangeSet:
         ledger_edits,
         tuple(issues),
         missing,
+        observed,
+        before,
     )

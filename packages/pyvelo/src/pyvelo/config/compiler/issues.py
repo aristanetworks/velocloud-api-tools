@@ -38,6 +38,10 @@ type IssueCode = Literal[
     "unsafe_loss",
     "missing_projection",
     "unsupported_change",
+    "need_observation",
+    "unsupported_transition",
+    "blocked_by_policy",
+    "invalid_final",
 ]
 
 
