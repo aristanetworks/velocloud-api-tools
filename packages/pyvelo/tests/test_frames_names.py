@@ -322,3 +322,30 @@ async def test_failed_resolver_joins_its_sibling_before_returning(
         if isinstance(error, httpx2.ReadTimeout):
             assert raised.value is error
         assert closed.is_set()
+
+
+async def test_concurrent_resolver_errors_are_preserved_together() -> None:
+    ready = asyncio.Event()
+    first = httpx2.ReadTimeout("first lookup failed")
+    second = httpx2.ConnectError("second lookup failed")
+
+    async def handler(_request: httpx2.Request) -> httpx2.Response:
+        if ready.is_set():
+            raise second
+        ready.set()
+        try:
+            await anyio.sleep_forever()
+        except asyncio.CancelledError as exc:
+            raise first from exc
+        raise AssertionError
+
+    async with (
+        asyncio.timeout(2),
+        VcoClient(
+            "vco.example.net", "test-token", transport=httpx2.MockTransport(handler)
+        ) as client,
+    ):
+        reader = FrameReader(client, enterprise_id=1)
+        with pytest.raises(ExceptionGroup) as raised:
+            _ = await reader._names("apps", "segments")  # pyright: ignore[reportPrivateUsage]
+        assert set(raised.value.exceptions) == {first, second}

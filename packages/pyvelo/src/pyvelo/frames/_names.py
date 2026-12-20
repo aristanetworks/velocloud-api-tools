@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Literal
 
 from anyio import Lock, gather
 
+from pyvelo._concurrency import unwrap_single_task_error
 from pyvelo.core.identity import (
     ApplicationId,
     EdgeId,
@@ -25,7 +26,6 @@ from pyvelo.core.identity import (
     SegmentId,
     SegmentLogicalId,
 )
-from pyvelo.frames._concurrency import frame_results
 from pyvelo.frames.id_columns import SEGMENT_ID, SEGMENT_NAME
 from pyvelo.resolvers.application import ApplicationResolver
 from pyvelo.resolvers.base import ResolutionError, ResolverContext, ResolverRegistry
@@ -109,7 +109,7 @@ async def load_ids(
     links = LinkResolver(client)
     registry.register(edges)
     registry.register(links)
-    _ = await frame_results(gather(edges.load(context), links.load(context)))
+    _ = await unwrap_single_task_error(gather(edges.load(context), links.load(context)))
     return registry
 
 

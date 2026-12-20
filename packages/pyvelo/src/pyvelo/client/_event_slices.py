@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Final, Self, final
 
 from pydantic import MISSING
 
+from pyvelo._concurrency import unwrap_single_task_error
 from pyvelo.client._event_age import (
     CLOCK_MARGIN,
     READ_ERRORS,
@@ -378,13 +379,7 @@ class _Pool[W]:
 
         An error that escapes an item's run is raised as itself.
         """
-        try:
-            await self._drain()
-        except ExceptionGroup as group_error:
-            [error, *others] = group_error.exceptions
-            if others:
-                raise
-            raise error from None
+        await unwrap_single_task_error(self._drain())
 
     async def _drain(self) -> None:
         async with asyncio.TaskGroup() as group:

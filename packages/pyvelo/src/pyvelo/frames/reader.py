@@ -21,6 +21,7 @@ from typing import Any, ClassVar, Final
 from anyio import CapacityLimiter, amap, gather
 from pydantic import MISSING
 
+from pyvelo._concurrency import unwrap_single_task_error
 from pyvelo.client.enums.edge import GetEdgesWith
 from pyvelo.client.enums.metrics import (
     AggregateEdgeLinkMetric,
@@ -79,7 +80,6 @@ from pyvelo.core.filters import FieldRef, Filter, Scalar, Sort, iter_conditions
 from pyvelo.core.identity import ProfileIdentity
 from pyvelo.frames._buckets import Bucket, bucket_grid
 from pyvelo.frames._collect import applied_filter, collected_filter, cut_warnings
-from pyvelo.frames._concurrency import frame_results
 from pyvelo.frames._edge import EdgeReadContext, edge_cells
 from pyvelo.frames._events import event_read_filter, event_read_warnings, events_frame
 from pyvelo.frames._firewall import (
@@ -312,7 +312,7 @@ class FrameReader:
 
     async def _names(self, *lookups: NameLookup, when: bool = True) -> Names:
         chosen = frozenset(lookups) if when else frozenset[NameLookup]()
-        loaded_ids, loaded_apps, loaded_segments = await frame_results(
+        loaded_ids, loaded_apps, loaded_segments = await unwrap_single_task_error(
             gather(
                 wanted(self._ids_cache, want="edges_links" in chosen),
                 wanted(self._apps, want="apps" in chosen),
@@ -1685,7 +1685,7 @@ class FrameReader:
                     rows, _ = await read(window, BUCKET_ROW_LIMIT, narrowed)
                 return span, rows
 
-            found = await frame_results(amap(one, grid.buckets))
+            found = await unwrap_single_task_error(amap(one, grid.buckets))
         return series_frame(
             ranking,
             found,
