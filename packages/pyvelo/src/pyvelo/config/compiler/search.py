@@ -128,6 +128,7 @@ class _Search:
                 item.state
             ) and not item.state.obligations.difference(self.prior_obligations):
                 return self.path(item)
+            self.blockers.update(dict.fromkeys(unmet(self.region.required, item.state)))
             if self.expanded >= self.limits.expansions:
                 return self.refusal("expansions")
             self.expanded += 1

@@ -293,3 +293,47 @@ def test_broken_invariant_requires_a_repair_without_an_explicit_edit() -> None:
     result = solve(problem, Limits())
     assert isinstance(result, Witness)
     assert result.operations == (prepare.operation,)
+
+
+def test_reopen_a_nonadjacent_producer_to_restore_a_threatened_goal() -> None:
+    first = Candidate(Operation("publish", OWNER), (), (put(_OLD, 1),))
+    second = Candidate(_PROVISION.operation, (expects(_OLD, 1),), (put(_NEW, 1),))
+    third = Candidate(
+        Operation("switch", replace(OWNER, generation=3)),
+        (expects(_NEW, 1),),
+        (put(_SELECTION, 1), put(_OLD, 0)),
+    )
+    problem = Problem(
+        World({_OLD: Known(0), _NEW: Known(0), _SELECTION: Known(0)}),
+        (expects(_OLD, 1), expects(_SELECTION, 1)),
+        frozenset(),
+        (first, second, third),
+    )
+    result = solve(problem, Limits())
+    assert isinstance(result, Witness)
+    assert result.operations == (
+        first.operation,
+        second.operation,
+        third.operation,
+        first.operation,
+    )
+
+
+def test_unrelated_denied_action_does_not_explain_an_impossible_goal() -> None:
+    problem = Problem(
+        World({_NEW: Known(0)}), (expects(_NEW, 1),), frozenset(), (_BACKUP,)
+    )
+    assert _blocked(problem).reason == "no_modeled_path"
+
+
+def test_explicit_wait_keeps_its_required_configuration_change() -> None:
+    prepare = Candidate(_PROVISION.operation, (), (put(_NEW, 1),))
+    wait = Candidate(
+        Operation("wait", OWNER),
+        (expects(_NEW, 1), _HEALTHY),
+        (RequireRefresh(Need(OWNER.tenant, "edges"), 10),),
+    )
+    problem = Problem(_SWAP.initial, (), frozenset(), (wait, prepare))
+    result = solve(problem, Limits())
+    assert isinstance(result, Witness)
+    assert result.operations == (prepare.operation, wait.operation)

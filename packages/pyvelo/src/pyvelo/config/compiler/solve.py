@@ -229,9 +229,16 @@ def _neighbors(
     conflicts = {
         c.slot if isinstance(c, Condition) else c.entity for c in result.witnesses
     }
+    ancestors: set[int] = set()
+    parents = list(region.predecessors)
+    while parents:
+        k = parents.pop()
+        if k not in ancestors:
+            ancestors.add(k)
+            parents.extend(regions[k].predecessors)
     adjacent = [
         c
-        for k in region.predecessors
+        for k in ancestors
         for c in regions[k].candidates
         if not conflicts.isdisjoint(c.writes)
     ]
@@ -240,8 +247,8 @@ def _neighbors(
     return frozenset((*region.candidates, *adjacent))
 
 
-def solve(problem: Problem, limits: Limits) -> Witness | Blocked:
-    """Order independent edits directly and restart interacting choices at entry."""
+def prepare(problem: Problem, limits: Limits) -> Problem | Blocked:
+    """Normalize final claims and restrict transitions to their approved effects."""
     counts = Counts(len(problem.candidates))
     if reason := _hold(problem):
         return Blocked(
@@ -256,14 +263,44 @@ def solve(problem: Problem, limits: Limits) -> Witness | Blocked:
     contradiction = _contradiction(domain)
     if contradiction is not None:
         return Blocked("invalid_final", contradiction, counts=counts, limits=limits)
-    denied = tuple(c for c in domain.candidates if not _permitted(c, domain))
-    checked = tuple(_checked(c, domain) for c in domain.candidates if c not in denied)
-    domain = close(replace(domain, candidates=checked))
-    result = _Plan(domain, limits, counts).run()
-    if denied and isinstance(result, Blocked) and result.reason == "no_modeled_path":
-        return replace(
-            result,
-            reason="blocked_by_policy",
-            operations=tuple(c.operation for c in denied),
+    return close(
+        replace(
+            domain,
+            candidates=tuple(
+                _checked(c, domain) for c in domain.candidates if _permitted(c, domain)
+            ),
         )
+    )
+
+
+def solve(problem: Problem, limits: Limits) -> Witness | Blocked:
+    """Order independent edits directly and restart interacting choices at entry."""
+    domain = prepare(problem, limits)
+    if isinstance(domain, Blocked):
+        return domain
+    counts = Counts(len(problem.candidates))
+    result = _Plan(domain, limits, counts).run()
+    if not isinstance(result, Blocked) or result.reason not in (
+        "no_modeled_path",
+        "need_observation",
+    ):
+        return result
+    denied = frozenset(
+        c.operation for c in problem.candidates if not _permitted(c, problem)
+    )
+    if not denied:
+        return result
+    # Explain a missing permission only when a path actually needs it.
+    relaxed = prepare(replace(problem, authorized=problem.authorized | denied), limits)
+    if isinstance(relaxed, Problem):
+        proof = _Plan(relaxed, limits, result.counts).run()
+        if isinstance(proof, Witness):
+            required = tuple(op for op in proof.operations if op in denied)
+            if required:
+                return replace(
+                    result,
+                    reason="blocked_by_policy",
+                    operations=required,
+                    counts=proof.counts,
+                )
     return result

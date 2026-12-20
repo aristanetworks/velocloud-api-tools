@@ -280,7 +280,13 @@ def close(problem: Problem) -> Problem:
             suppliers[output].append(action)
     required = (*problem.goals, *initial.obligations)
     watched = _threats(problem)
-    pending = list(unmet(required, initial))
+    waits = (
+        g
+        for a in problem.candidates
+        if a.operation.variant == "wait"
+        for g in a.requires
+    )
+    pending = list(unmet((*required, *waits), initial))
     pending.extend(
         c
         for check in problem.invariants
