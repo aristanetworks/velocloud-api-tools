@@ -1,7 +1,7 @@
 """Enumerate collateral losses independently of their authorization."""
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from json import dumps
 from pathlib import PurePosixPath
 from typing import Self
@@ -38,6 +38,7 @@ class Loss:
     path: Path
     cause: Slot
     previous_witness: Known
+    row_witness: Known
 
     def matches(self, claim: Claim) -> bool:
         """Only the precise field on a bound owner may be cleared."""
@@ -94,8 +95,9 @@ def authorize_losses(
     before: Graph, after: Graph, claims: tuple[Claim, ...]
 ) -> LossReport:
     """Compare projected rows and implicit cascades against verified clear claims."""
-    removed = removed_vlans(before, after)
+    removed, uncertain = removed_vlans(before, after)
     causes, unread = vlan_cascades(before, removed)
+    unread.update(uncertain)
     required: list[Loss] = []
     for slot, old in before.facts.items():
         if not local_value(slot) or isinstance(old, Absent):
@@ -108,7 +110,17 @@ def authorize_losses(
         ):
             unread.add(slot)
         elif slot in causes or new is None or isinstance(new, Absent):
-            required.append(Loss(slot.owner, slot.path, causes.get(slot, slot), old))
+            row = replace(slot, path=slot.path[:-1], facet=Facet.MEMBER)
+            witness = before.facts.get(row)
+            cause = causes.get(slot, slot)
+            if not isinstance(witness, Known) or (
+                cause != slot and before.facts.get(cause) != witness
+            ):
+                unread.add(row)
+                continue
+            if row.path[2:]:
+                unread.add(row)
+            required.append(Loss(slot.owner, slot.path, cause, old, witness))
     allowed = {c.loss for c in claims if isinstance(c, Clear) and c.loss.matches(c)}
     missing = tuple(loss for loss in required if loss not in allowed)
     selectors = tuple(

@@ -118,3 +118,37 @@ def test_direct_clear_and_unknown_projection_are_distinct_from_preservation() ->
     assert not report.allowed
     unknown = replace(before, facts={**before.facts, _POOL: Unknown("unread")})
     assert not authorize_losses(before, unknown, ()).allowed
+
+
+def test_clears_cannot_follow_a_changed_tag_or_an_unread_parent() -> None:
+    before = _before()
+    report = authorize_losses(before, _after(before), ())
+    clears = tuple(
+        Clear.bind(c, report)
+        for part in removal_fragments(report)
+        for c in expand(part)
+    )
+    other = replace(
+        before,
+        facts={s: Known(20) if s.path == _ROW else f for s, f in before.facts.items()},
+    )
+    assert not authorize_losses(other, _after(other), clears).allowed
+    unknown = replace(before, facts={**before.facts, _VLAN: Unknown("unread")})
+    assert not authorize_losses(before, unknown, ()).allowed
+    assert not authorize_losses(unknown, _after(unknown), ()).allowed
+
+
+def test_an_unbound_native_vlan_requires_a_reviewed_child_key() -> None:
+    before = _before()
+    path = (Field("vlans"), Member(str(UUID(int=1))), Member("10"))
+    native = replace(
+        before,
+        facts={
+            replace(s, path=(*path, *s.path[2:])) if s.path[:2] == _ROW else s: v
+            for s, v in before.facts.items()
+        },
+    )
+    after = replace(
+        native, facts={**native.facts, replace(_VLAN, path=path): Absent(ProofId(1, 1))}
+    )
+    assert authorize_losses(native, after, ()).unread
