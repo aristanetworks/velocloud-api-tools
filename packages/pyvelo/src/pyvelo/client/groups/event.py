@@ -125,17 +125,14 @@ class EventGroup(Group):
         filters: Filter | None = None,
         max_items: int | None = 10_000,
     ) -> EnterpriseEvents:
-        """Read enterprise events once in event-time order.
+        """Read events in event-time order up to the start of the read.
 
-        The interval ends no later than the start of the read. For a
-        single-enterprise token omit enterprise_id. Combine event_types with
-        filters using AND. Edge selection supports equality or membership
-        with positive IDs.
-
-        max_items keeps the earliest events. Check stopped_at and unresolved for
-        truncation and incomplete ranges. Late arrivals can be missed. Events
-        received in a later calendar month may lack an Edge ID unless scoped to one
-        Edge.
+        Omit enterprise_id for a single-enterprise token. Combine event_types
+        and filters with AND. Select Edges by equality or membership using
+        positive IDs. max_items keeps the earliest events.
+        Check stopped_at and unresolved for incomplete ranges. Late arrivals
+        can be missed. Events received in a later calendar month may lack an
+        Edge ID unless scoped to one Edge.
         """
         return await read_sliced_events(
             EventReads(
@@ -165,14 +162,12 @@ class EventGroup(Group):
     ) -> EventBatch:
         """Poll one batch and repair gaps before checkpointing.
 
-        Start with a selection and receipt time or reuse batch.cursor with a
-        matching enterprise. Save the cursor even on empty batches,
-        deduplicate replays by logical_id and schedule the next poll using
-        poll_after.
-
-        Recovery allows a day on either side for skew and delays, subject to
-        retention. EventRecoveryError carries unchecked ranges and the original
-        checkpoint. StreamCursorError indicates an invalid or mismatched checkpoint.
+        Start with a selection and receipt time or reuse batch.cursor for the
+        same enterprise. Save the cursor even on empty batches, deduplicate
+        by logical_id and schedule the next poll using poll_after.
+        Recovery allows a day of skew on either side within retention.
+        EventRecoveryError carries unchecked ranges and the original checkpoint.
+        StreamCursorError indicates an invalid or mismatched checkpoint.
         """
         if enterprise_id is None:
             enterprise_id = self.enterprise_id

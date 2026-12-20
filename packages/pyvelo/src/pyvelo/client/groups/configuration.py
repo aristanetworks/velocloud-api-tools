@@ -113,10 +113,7 @@ from pyvelo.client.exceptions import (
 def _level_context(
     level: ConfigContext | None, *, refs_loaded: bool = True
 ) -> dict[str, object] | None:
-    """The validation context that puts a returned module at config level *level*.
-
-    *refs_loaded* is false for an answer that does not promise the module's refs.
-    """
+    """Set the validation level and whether the response includes refs."""
     context: dict[str, object] = {}
     if level is not None:
         context["config_level"] = level
@@ -126,25 +123,14 @@ def _level_context(
 
 
 def _module_layer(level: ConfigContext | None) -> type[Edge | Profile]:
-    """The stored layer a module at config level *level* is read as.
-
-    A module with no level is not a firewall module (that class takes its
-    level from its layer), and the others do not depend on the layer, so the
-    edge layer stands for it.
-    """
+    """Use the stored layer or default to Edge for layer-independent modules."""
     return layer_for(level) if level is not None else Edge
 
 
 def _require_level_for_a_firewall_row(
     request: InsertConfigurationModule, level: ConfigContext | None
 ) -> None:
-    """``TypeError`` when the insert *request* for a firewall module names no *level*.
-
-    It is raised when the request asks for its row back; nothing has been sent.
-
-    A firewall row is of the edge layer or the profile layer and the answer
-    does not say which; reading it as the wrong one would not raise.
-    """
+    """Require a layer before inserting a firewall and requesting its row."""
     if request.return_data is True and level is None and request.name == "firewall":
         raise TypeError(
             "the insert asks for the firewall module row back (return_data), and "
@@ -182,13 +168,7 @@ class UnleveledAnswer(
 
 
 def _unleveled_firewall_row(answer: dict[str, Any]) -> LayerUnknownError:
-    """The ``LayerUnknownError`` for the firewall row *answer*.
-
-    *answer* is the row an update was answered with when it was given no level.
-
-    The request of an update does not name its module, so this cannot be known
-    before it is sent. The error carries the row as the VCO answered it.
-    """
+    """Preserve the returned firewall row in the missing-layer error."""
     module_id = answer.get("id")
     return LayerUnknownError(
         "the update was sent and the VCO answered with the module's row, so the "
@@ -225,10 +205,7 @@ def _unknown_outcome(
     answer: WriteAnswer,
     module_id: int,
 ) -> WriteOutcomeUnknownError:
-    """The error for a write whose module as stored could not be read.
-
-    The write was sent, or was about to be sent again.
-    """
+    """Report an unverifiable write or retry."""
     return WriteOutcomeUnknownError(
         module_id,
         module.version or "",
@@ -242,13 +219,7 @@ def _unknown_outcome(
 def _parse_row(
     module: ConfigurationModuleBase, row: dict[str, Any]
 ) -> ConfigurationModuleBase:
-    """The module row *row* as a module at the config level of *module*.
-
-    It is parsed at no config level when *module* has none.
-
-    Of the layer of *module* (a firewall module's class is chosen by it).
-    Raises ``ValidationError`` when the row does not parse.
-    """
+    """Validate the stored row at the original layer and level."""
     level = module.config_context
     rows = (
         ConfigurationModuleList[Edge]
@@ -267,16 +238,7 @@ async def _read_held(
     enterprise_id: int | None,
     reads: ModuleReads,
 ) -> ConfigurationModuleBase:
-    """*module* as the VCO holds it now, read before anything is sent.
-
-    It is read with its refs from its configuration, or taken from what
-    *reads* holds of it (``ModuleReads.row``).
-
-    Raises ``ConfigConflictError`` with nothing sent and no module when the
-    configuration no longer holds the module, and ``ValueError`` when
-    *module* has no ``configuration_id``. An error of the read, or a read
-    that does not parse, propagates.
-    """
+    """Read the current module with refs or raise a conflict if it vanished."""
     configuration_id = module.configuration_id
     if configuration_id is None:
         raise ValueError("the module has no configuration ID to read it by")
@@ -306,15 +268,7 @@ async def _check_stale[M: ConfigurationModuleBase](
     enterprise_id: int | None,
     reads: ModuleReads,
 ) -> ModuleWrite[M]:
-    """The outcome of *plan* for a stale module, with nothing sent.
-
-    A module is stale when its version on the VCO is not the one read.
-
-    The module is read with its refs, as the VCO holds it now
-    (``_read_held``). It is returned as the write when it already holds the
-    plan's changes (a retry of a write whose answer was lost); otherwise this
-    raises ``ConfigConflictError`` (``check_module_write`` with ``"stale"``).
-    """
+    """Accept an already applied retry or raise a conflict before sending."""
     return check_module_write(
         module,
         plan,
@@ -333,20 +287,7 @@ async def _read_stored(  # noqa: PLR0913 (existing: split it when it next change
     module_id: int | None = None,
     reads: ModuleReads,
 ) -> ConfigurationModuleBase:
-    """*module* as the VCO holds it, read after a write that returned no row.
-
-    It is read from its configuration now (``ModuleReads.fresh_rows``, which
-    keeps every row read in *reads*).
-
-    It is the module with *module_id*, by default the ID of *module* (for an
-    insert, the ID the VCO answered). Only that module's row is parsed, as an
-    update's returned row is: at the config level of *module*, or at none
-    when it has none. *answer* is what the VCO said of the write. Raises
-    ``WriteOutcomeUnknownError`` for that ID when *module* has no
-    ``configuration_id``, the configuration read does not parse, it does not
-    hold the module, or the row does not parse. An error of the read request
-    itself propagates.
-    """
+    """Read back the written ID and cache sibling rows for this save."""
     wanted = module.id_ if module_id is None else module_id
     configuration_id = module.configuration_id
     if configuration_id is None:
@@ -398,19 +339,7 @@ async def find_named_module(
     enterprise_id: int | None = None,
     reads: ModuleReads | None = None,
 ) -> ConfigurationModuleBase | None:
-    """The module of the name of *plan* already held by the configuration of *module*.
-
-    One read of the configuration with its modules, or what *reads* holds of
-    every row of it (``ModuleReads.all_rows``). Of several rows of that
-    name it is the one with the highest ID, the last inserted. Only that row
-    is parsed, at the config level of *module*, as ``_read_stored`` parses its
-    row. None when *module* has no ``configuration_id`` or the configuration
-    holds no row of the name. Raises ``WriteOutcomeUnknownError`` when the
-    configuration read does not parse or the row found does not. An error of
-    the read request itself propagates. ``write_module`` with ``if_absent``
-    reads it before it sends an insert again, and :func:`check_found_insert`
-    says whether the module found is *module*.
-    """
+    """Return the highest-ID module matching the planned name, if present."""
     configuration_id = module.configuration_id
     if configuration_id is None:
         return None
@@ -457,11 +386,7 @@ async def find_named_module(
 def _not_this_module(
     module: ConfigurationModuleBase, plan: ModulePlan, stored: ConfigurationModuleBase
 ) -> str | None:
-    """Why *stored* is not the module *module* was written as, or None when it is.
-
-    It is not of the class of *module*; for an update it has another ID; or
-    it is of another configuration than *module*'s, when *module* has one.
-    """
+    """Explain a class, ID or configuration mismatch, if any."""
     if not isinstance(stored, type(module)):
         held, sent = type(stored).__name__, type(module).__name__
         return f"the VCO holds module {stored.id_} as a {held}, not a {sent}"
@@ -485,10 +410,7 @@ def _require_this_module[M: ConfigurationModuleBase](
     *,
     answer: WriteAnswer,
 ) -> M:
-    """*stored*, when it is the module *module* was written as.
-
-    Otherwise raises ``WriteOutcomeUnknownError``.
-    """
+    """Raise WriteOutcomeUnknownError for an unexpected module identity."""
     mismatch = _not_this_module(module, plan, stored)
     if mismatch is not None:
         raise _unknown_outcome(
@@ -504,21 +426,7 @@ def _require_this_module[M: ConfigurationModuleBase](
 def check_found_insert[M: ConfigurationModuleBase](
     module: M, plan: ModulePlan, found: ConfigurationModuleBase
 ) -> ModuleWrite[M]:
-    """*found* as the insert of *plan* for *module*, checked as an insert's answer is.
-
-    *plan* must be an insert: one that inserts nothing has no change to look
-    for, and every module of the right class and configuration would pass
-    (``ValueError`` before any check; ``write_module`` sends nothing for it).
-    It is the check ``write_module`` with ``if_absent`` makes of the module
-    it finds (:func:`find_named_module`): the module's class and
-    configuration, then whether everything the plan inserts is stored
-    (``check_module_write``). What *found* holds beyond the plan is not a
-    failure here: it is in the write's ``server_changes``. Returns the write
-    when nothing is missing. Raises ``WriteOutcomeUnknownError`` for a module
-    of another class or configuration, and the ``ModuleWriteError`` of
-    ``check_module_write`` (``WriteNotAppliedError``, ``RefsDroppedError``)
-    when something the plan inserts is missing or different.
-    """
+    """Verify a prior insert against the plan and record extra server changes."""
     if plan.operation != "insert":
         raise ValueError(
             f"the plan of {python_module_name(plan.name)} is {plan.operation!r}, "
@@ -530,11 +438,7 @@ def check_found_insert[M: ConfigurationModuleBase](
 
 
 def _require_plan_for(plan: ModulePlan, module: ConfigurationModuleBase) -> str:
-    """The name of *module*, when *plan* is for a module of that name.
-
-    It is the name as ``plan_module`` takes it: the base class declares none.
-    Otherwise raises ``ValueError`` naming both modules by their python names.
-    """
+    """Reject a plan for another module name before sending."""
     module_name = str(getattr(module, "name", MISSING))
     if plan.name != module_name:
         raise ValueError(
@@ -563,12 +467,7 @@ class _Sending[M: ConfigurationModuleBase]:
 async def _send_insert[M: ConfigurationModuleBase](
     sending: _Sending[M], *, if_absent: bool
 ) -> tuple[ConfigurationModuleBase, WriteAnswer]:
-    """The insert of a write sent, and the module it stored read back.
-
-    With *if_absent* the module of the plan's name the configuration already
-    holds is the answer, and nothing is sent. Returns the module as stored
-    and what the VCO said of the insert.
-    """
+    """Read back the inserted module or reuse a match with if_absent."""
     group, module, plan = sending.group, sending.module, sending.plan
     enterprise_id = sending.enterprise_id
     answer: WriteAnswer = "row"
@@ -615,12 +514,7 @@ async def _send_insert[M: ConfigurationModuleBase](
 async def _version_changed[M: ConfigurationModuleBase](
     sending: _Sending[M], *, rebase: bool, version_checked: bool
 ) -> bool:
-    """Whether the version the VCO holds for an update's module is not the one read.
-
-    It is read (``ModuleReads.version``) with *rebase*, or when the plan sends refs
-    and the caller has not checked the version itself; never for a module
-    with no ``version`` or no ``configuration_id``.
-    """
+    """Check the stored version for a rebase or an unchecked refs update."""
     module = sending.module
     return (
         (rebase or (sending.plan.refs is not None and not version_checked))
@@ -641,12 +535,7 @@ async def _rebase[M: ConfigurationModuleBase](
     resolvers: IdentityLookup | None,
     profile_device_settings: ConfigurationModuleBase | None,
 ) -> tuple[M, _Sending[M], tuple[ServerChange, ...]]:
-    """An update rebased onto its module as the VCO holds it now.
-
-    The module is read in full (``_read_held``) and the plan rebased onto it
-    (``rebase_onto``). Returns the module read, the write with the rebased
-    module and plan, and what changed under the caller.
-    """
+    """Reapply edits to the current module and report merged server changes."""
     module, plan = sending.module, sending.plan
     fresh = _require_this_module(
         module,
@@ -669,12 +558,7 @@ async def _rebase[M: ConfigurationModuleBase](
 async def _send_update[M: ConfigurationModuleBase](
     sending: _Sending[M],
 ) -> tuple[ConfigurationModuleBase, WriteAnswer, ConfigConflictError | None]:
-    """The update of a write sent, and the module it stored.
-
-    The module is read back when the VCO answers with no row: it refused the
-    version, or it answered with a row count. Returns the module as stored,
-    what the VCO said of the update, and its refusal, when it refused.
-    """
+    """Read back a missing update row and retain any refusal for verification."""
     group, module, plan = sending.group, sending.module, sending.plan
     enterprise_id = sending.enterprise_id
     refusal: ConfigConflictError | None = None
@@ -717,11 +601,7 @@ async def _send_update[M: ConfigurationModuleBase](
 async def _read_back_version[M: ConfigurationModuleBase](
     sending: _Sending[M], stored: ConfigurationModuleBase, *, answer: WriteAnswer
 ) -> M:
-    """*stored*, checked as the module written, with the version it is held at.
-
-    An update answered with a row that has no version is read again from its
-    configuration, so that the next write of the module is conditional.
-    """
+    """Refresh a stored row missing its version before the next update."""
     module, plan = sending.module, sending.plan
     checked = _require_this_module(module, plan, stored, answer=answer)
     if plan.operation == "update" and answer == "row" and not checked.version:
@@ -748,12 +628,7 @@ def _check_stored[M: ConfigurationModuleBase](
     merged: tuple[ServerChange, ...],
     refusal: ConfigConflictError | None,
 ) -> ModuleWrite[M]:
-    """The write, when *stored* holds every change of the plan.
-
-    The changes *merged* by a rebase go first in its ``server_changes``. A
-    ``ModuleWriteError`` of the check is raised from *refusal*, when the VCO
-    refused the write.
-    """
+    """Verify the stored changes and chain any refusal to the write error."""
     try:
         write = check_module_write(sending.module, sending.plan, stored, answer=answer)
         return replace(write, server_changes=(*merged, *write.server_changes))
@@ -1016,14 +891,12 @@ class ConfigurationGroup(Group):
     ) -> AnyStoredModule | None:
         """Update module data and optional refs.
 
-        A stale version raises ConfigConflictError when the VCO reports a
-        failed precondition or zero changed rows. Omitting the version skips
-        this check.
-
-        With return_data, the stored row is validated at the supplied level. A
-        firewall row without a level raises LayerUnknownError after the write. A row
-        count alone yields None. Some VCOs return an unchanged row on a stale write.
-        Use write_module to verify the stored changes.
+        A failed version precondition or zero changed rows raises
+        ConfigConflictError. Omitting the version skips this check.
+        With return_data, validate the stored row at the supplied level.
+        A firewall row without a level raises LayerUnknownError after the write.
+        A row count alone yields None. Some VCOs return an unchanged row for
+        stale writes. Use write_module to verify the stored changes.
         """
         if request.return_data is not True:
             _written(
@@ -1229,31 +1102,15 @@ class ConfigurationGroup(Group):
         profile_device_settings: ConfigurationModuleBase | None = None,
         reads: ModuleReads | None = None,
     ) -> ModuleWrite[M]:
-        """Send a module plan and verify the stored data and refs.
+        """Return the stored module, plan and server changes in ModuleWrite.
 
-        The resulting ModuleWrite includes the stored module, the applied
-        plan and any server changes. A no-op keeps the original module. A
-        plan for another module name raises ValueError.
-
-        Updates need a version unless explicitly unconditional. A stale write can
-        still replace refs, so updates carrying refs first check the version unless
-        version_checked is set. This narrows the race. With rebase, every versioned
-        update checks again, merges unrelated edits and derives refs using the
-        supplied resolvers and profile_device_settings. Overlapping edits or changes
-        to the membership of an edited list raise ConfigConflictError before
-        sending. Already-applied changes need no write.
-
-        Inserts always read back refs. To retry an uncertain insert, use if_absent
-        to check the highest-ID matching module before inserting. Updates read back
-        missing rows or versions. When no edit can be verified directly, the update
-        requests a row count and reads back the module. Share ModuleReads within a
-        save only.
-
-        A missing module or stale version raises ConfigConflictError. Partial writes
-        raise WriteNotAppliedError, including RefsDroppedError for missing refs. Use
-        error.module and redo_patch() to recover lost edits when the stored module
-        is available. If the answer cannot be verified, WriteOutcomeUnknownError
-        requires a fresh read before retrying.
+        Updates require a version unless unconditional. A stale update can
+        replace refs even with a precheck. Use rebase to merge unrelated edits.
+        Conflicting edits or a missing module raise ConfigConflictError.
+        Retry uncertain inserts with if_absent to check the newest matching ID.
+        Share ModuleReads only within one save. For partial writes, recover
+        with WriteNotAppliedError.module and redo_patch() when available.
+        Reread before retrying after WriteOutcomeUnknownError.
         """
         _require_plan_for(plan, module)
         if enterprise_id is None:
@@ -1321,28 +1178,15 @@ class ConfigurationGroup(Group):
         resolvers: IdentityLookup | None = None,
         repair_defaults: bool = True,
     ) -> M:
-        """Write edited module data and return the stored module.
+        """Save versioned edits and continue with the returned module.
 
-        Continue with the returned object. Unchanged data keeps the original
-        and sends nothing. A replaced object raises DetachedObjectError on
-        reuse. Edits require a version. Use an explicit unconditional plan
-        with write_module for a versionless update.
-
-        Refs are derived from the edits. Load required refs and supply resolvers for
-        new identities. New QoS backhaul hubs need profile_device_settings to find
-        their services. Supply the matching profile module to reconcile missing Edge
-        segments. Change profile segment membership through the pipeline, which
-        checks all affected modules.
-
-        Profile QoS writes restore missing template defaults unless
-        repair_defaults=False. The plan warns either way. Repair alone does not
-        trigger a write. Only ConfigState can derive conditional backhaul from
-        device settings.
-
-        On ConfigConflictError or WriteNotAppliedError, continue from error.module
-        if present. A deleted module has no replacement. On
-        WriteOutcomeUnknownError, reread and compare before retrying. Use
-        write_module for the full change report.
+        Unchanged data keeps the original. Reusing a replaced module raises
+        DetachedObjectError. Load refs and supply resolvers for new identities.
+        New QoS hubs need profile_device_settings. Profile QoS writes repair
+        template defaults unless repair_defaults=False. Use the pipeline for
+        profile segment changes. After ConfigConflictError or WriteNotAppliedError,
+        use error.module if present. Reread after WriteOutcomeUnknownError.
+        Use write_module for unconditional updates or a full change report.
         """
         if not isinstance(data, DeviceSettingsData | WanData | QosData | FirewallData):  # pyright: ignore[reportUnnecessaryIsInstance]  # callers may pass anything
             raise TypeError(f"Unsupported data type: {type(data).__name__}")  # pyright: ignore[reportUnreachable]  # see the guard above
