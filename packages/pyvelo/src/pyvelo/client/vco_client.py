@@ -28,6 +28,7 @@ from pyvelo.client.groups.edge import EdgeGroup
 from pyvelo.client.groups.enterprise import EnterpriseGroup
 from pyvelo.client.groups.enterprise_export import EnterpriseExportGroup
 from pyvelo.client.groups.enterprise_import import EnterpriseImportGroup
+from pyvelo.client.groups.enterprise_proxy import EnterpriseProxyGroup
 from pyvelo.client.groups.enterprise_user import EnterpriseUserGroup
 from pyvelo.client.groups.event import EventGroup
 from pyvelo.client.groups.functional_role import FunctionalRoleGroup
@@ -112,6 +113,9 @@ class VcoClient(VcoClientProtocol):
             self, enterprise_id=enterprise_id
         )
         self.enterprise_import: EnterpriseImportGroup = EnterpriseImportGroup(
+            self, enterprise_id=enterprise_id
+        )
+        self.enterprise_proxy: EnterpriseProxyGroup = EnterpriseProxyGroup(
             self, enterprise_id=enterprise_id
         )
         self.edge: EdgeGroup = EdgeGroup(self, enterprise_id=enterprise_id)
