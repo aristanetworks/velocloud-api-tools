@@ -1,20 +1,16 @@
 """Close finite authorized producers over guards, threats and cleanup."""
 
-from collections import defaultdict
 from dataclasses import replace
 
 from pyvelo.config.compiler.actions import (
     Bind,
     Candidate,
-    Condition,
     Operation,
     Problem,
-    Requirement,
     World,
-    effect_key,
 )
 from pyvelo.config.compiler.changes import ChangeSet
-from pyvelo.config.compiler.claims import Equals, Missing
+from pyvelo.config.compiler.claims import Missing
 from pyvelo.config.compiler.coverage import Need, Scope
 from pyvelo.config.compiler.envelopes import Capabilities, limitation
 from pyvelo.config.compiler.features.groups import identity_outputs
@@ -23,7 +19,7 @@ from pyvelo.config.compiler.graph import Graph
 from pyvelo.config.compiler.issues import Issue
 from pyvelo.config.compiler.keys import Entity, Facet, Layer
 from pyvelo.config.compiler.queries import inventory_needs
-from pyvelo.config.compiler.simulate import enclosing, unmet
+from pyvelo.config.compiler.regions import close
 from pyvelo.config.compiler.values import Absent, Known
 
 
@@ -44,67 +40,6 @@ def _initial(graph: Graph) -> World:
         elif isinstance(value, Absent):
             facts[slot] = Missing()
     return World(facts, frozenset(outputs))
-
-
-def _threats(problem: Problem) -> dict[Scope, list[Requirement]]:
-    initial = problem.initial
-    required = (*problem.goals, *initial.obligations)
-    watched: dict[Scope, list[Requirement]] = defaultdict(list)
-    for guard in required:
-        if isinstance(guard, Bind):
-            watched[guard.entity].append(guard)
-        else:
-            for scope in (guard.slot, *guard.certificates):
-                watched[enclosing(scope)].append(guard)
-    for slot in problem.protected:
-        old = initial.facts.get(slot)
-        if old is not None:
-            watched[enclosing(slot)].append(
-                Condition(slot, Equals(old.value) if isinstance(old, Known) else old)
-            )
-    return watched
-
-
-def close(problem: Problem) -> Problem:
-    """Keep alternatives even for a threatened goal that holds on entry."""
-    initial = problem.initial
-    suppliers: dict[Requirement, list[Candidate]] = defaultdict(list)
-    for action in problem.candidates:
-        for output in action.produces:
-            suppliers[output].append(action)
-    required = (*problem.goals, *initial.obligations)
-    watched = _threats(problem)
-    pending = list(unmet(required, initial))
-    pending.extend(
-        c
-        for check in problem.invariants
-        for branch in check.alternatives
-        for c in branch
-    )
-    selected: set[Candidate] = set()
-    seen: set[Requirement] = set()
-    while pending:
-        need = effect_key(pending.pop())
-        if need in seen:
-            continue
-        seen.add(need)
-        for candidate in suppliers[need]:
-            if candidate in selected:
-                continue
-            selected.add(candidate)
-            pending.extend(candidate.requires)
-            pending.extend(candidate.cleanup)
-            pending.extend(
-                c
-                for check in candidate.invariants
-                for branch in check.alternatives
-                for c in branch
-            )
-            for scope in candidate.writes:
-                pending.extend(watched[enclosing(scope)])
-    return replace(
-        problem, candidates=tuple(c for c in problem.candidates if c in selected)
-    )
 
 
 def _missing(changes: ChangeSet, graph: Graph) -> tuple[Need, ...]:

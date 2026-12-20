@@ -7,6 +7,7 @@ from pyvelo.config.compiler.actions import (
     Candidate,
     Condition,
     Invalidate,
+    Limits,
     Operation,
     Problem,
     Witness,
@@ -17,6 +18,7 @@ from pyvelo.config.compiler.coverage import Membership
 from pyvelo.config.compiler.keys import Entity, Key
 from pyvelo.config.compiler.regions import Coupled, forced, partition
 from pyvelo.config.compiler.simulate import advance, unmet
+from pyvelo.config.compiler.solve import solve
 from pyvelo.config.compiler.values import Known
 
 
@@ -156,3 +158,12 @@ def test_verified_binding_is_consumed_before_invalidation() -> None:
         (retire, consume),
     )
     assert [r.candidates for r in partition(problem)] == [(consume,), (retire,)]
+
+
+def test_solver_counts_the_whole_rollout_without_spending_search_budget() -> None:
+    rollout = solve(_rollout(1000), Limits(expansions=0, region_size=0))
+    assert isinstance(rollout, Witness)
+    assert rollout.searched_regions == 0
+    assert rollout.counts.expansions == 0
+    assert rollout.counts.candidates == rollout.counts.regions == 1002
+    assert rollout.publications == 1002

@@ -19,17 +19,21 @@ from pyvelo.config.compiler.actions import (
     Candidate,
     Invalidate,
     Invariant,
+    Limits,
     Operation,
     Problem,
     Rejection,
+    Witness,
     World,
 )
 from pyvelo.config.compiler.claims import ExactMembers
 from pyvelo.config.compiler.coverage import Unit
-from pyvelo.config.compiler.ground import close, ground
+from pyvelo.config.compiler.ground import ground
 from pyvelo.config.compiler.keys import Facet, Field, Layer, Member
 from pyvelo.config.compiler.reconcile import reconcile
+from pyvelo.config.compiler.regions import close
 from pyvelo.config.compiler.simulate import advance, unmet
+from pyvelo.config.compiler.solve import solve
 from pyvelo.config.compiler.values import Known
 
 _CAPS: Final = replace(
@@ -59,6 +63,9 @@ async def test_first_rule_requires_both_group_outputs_and_preserves_other_rows()
     final = advance(created, insert)
     assert isinstance(final, World)
     assert not unmet(problem.goals, final)
+    plan = solve(problem, Limits())
+    assert isinstance(plan, Witness)
+    assert plan.operations == (create_group.operation, insert.operation)
     order = replace(reading.source, path=reading.source.path[:4], facet=Facet.ORDER)
     old = problem.initial.facts[order]
     assert isinstance(old, Known)

@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from graphlib import TopologicalSorter
 from itertools import combinations
 
@@ -11,6 +11,7 @@ from pyvelo.config.compiler.actions import (
     Candidate,
     Condition,
     Cost,
+    Invariant,
     Occurrence,
     Physical,
     Problem,
@@ -22,7 +23,13 @@ from pyvelo.config.compiler.actions import (
 )
 from pyvelo.config.compiler.claims import Equals
 from pyvelo.config.compiler.coverage import Scope
-from pyvelo.config.compiler.simulate import advance, enclosing, evaluate, unmet
+from pyvelo.config.compiler.simulate import (
+    advance,
+    enclosing,
+    evaluate,
+    unmet,
+    validate,
+)
 from pyvelo.config.compiler.values import Known
 
 
@@ -35,6 +42,19 @@ class Region:
     boundary: tuple[Requirement, ...] = ()
     predecessors: tuple[int, ...] = ()
     coupled: bool = False
+    invariants: tuple[Invariant, ...] = ()
+
+    def satisfied(self, state: World) -> bool:
+        """An exit includes every local repair and external readiness check."""
+        return (
+            not unmet(self.required, state)
+            and not any(validate(i, state) for i in self.invariants)
+            and all(
+                isinstance(advance(state, c), World)
+                for c in self.candidates
+                if c.operation.variant == "wait"
+            )
+        )
 
     @property
     def required(self) -> tuple[Requirement, ...]:
@@ -195,13 +215,18 @@ class _Links:
             self.edges[i].add(j)
             self.edges[j].add(i)
 
-    def regions(self, goals: tuple[Requirement, ...]) -> tuple[Region, ...]:
+    def regions(self, problem: Problem) -> tuple[Region, ...]:
         groups = _components(self.edges)
         owner = {i: k for k, c in enumerate(groups) for i in c}
         local: dict[int, list[Requirement]] = defaultdict(list)
         boundary: dict[int, list[Requirement]] = defaultdict(list)
         previous: dict[int, set[int]] = defaultdict(set)
-        for goal in goals:
+        checks: dict[int, list[Invariant]] = defaultdict(list)
+        for check in problem.invariants:
+            affected = {owner[i] for s in check.inputs for i in self.writers[s]}
+            if affected:
+                checks[max(affected)].append(check)
+        for goal in problem.goals:
             writers = self.suppliers[effect_key(goal)].copy()
             if isinstance(goal, Condition):
                 writers.update(self.writers[goal.slot])
@@ -219,15 +244,93 @@ class _Links:
                 tuple(dict.fromkeys(boundary[k])),
                 tuple(sorted(previous[k])),
                 len(group) > 1 or any(i in self.edges[i] for i in group),
+                tuple(checks[k]),
             )
             for k, group in enumerate(groups)
         )
 
 
-def partition(problem: Problem) -> tuple[Region, ...]:
+def _threats(problem: Problem) -> dict[Scope, list[Requirement]]:
+    initial = problem.initial
+    required = (*problem.goals, *initial.obligations)
+    watched: dict[Scope, list[Requirement]] = defaultdict(list)
+    for guard in (*required, *(g for a in problem.candidates for g in a.requires)):
+        if evaluate(guard, initial) is not Truth.TRUE:
+            continue
+        if isinstance(guard, Bind):
+            watched[guard.entity].append(guard)
+        else:
+            for scope in (guard.slot, *guard.certificates):
+                watched[enclosing(scope)].append(guard)
+    for slot in problem.protected:
+        old = initial.facts.get(slot)
+        if old is not None:
+            watched[enclosing(slot)].append(
+                Condition(slot, Equals(old.value) if isinstance(old, Known) else old)
+            )
+    return watched
+
+
+def close(problem: Problem) -> Problem:
+    """Keep alternatives even for a threatened goal that holds on entry."""
+    initial = problem.initial
+    suppliers: dict[Requirement, list[Candidate]] = defaultdict(list)
+    for action in problem.candidates:
+        for output in action.produces:
+            suppliers[output].append(action)
+    required = (*problem.goals, *initial.obligations)
+    watched = _threats(problem)
+    pending = list(unmet(required, initial))
+    pending.extend(
+        c
+        for check in problem.invariants
+        if validate(check, initial)
+        for branch in check.alternatives
+        for c in branch
+    )
+    selected: set[Candidate] = set()
+    seen: set[Requirement] = set()
+    while pending:
+        need = effect_key(pending.pop())
+        if need in seen:
+            continue
+        seen.add(need)
+        for candidate in suppliers[need]:
+            if candidate in selected:
+                continue
+            selected.add(candidate)
+            pending.extend(unmet(candidate.requires, initial))
+            pending.extend(candidate.cleanup)
+            pending.extend(
+                c
+                for check in candidate.invariants
+                for branch in check.alternatives
+                for c in branch
+            )
+            for scope in candidate.writes:
+                pending.extend(watched[enclosing(scope)])
+    return replace(
+        problem,
+        candidates=tuple(
+            c
+            for c in problem.candidates
+            if c in selected or c.operation.variant == "wait"
+        ),
+    )
+
+
+def partition(
+    problem: Problem, *, joins: tuple[frozenset[Candidate], ...] = ()
+) -> tuple[Region, ...]:
     """Order fixed prerequisites and condense all remaining dependency cycles."""
     actions = tuple(sorted(problem.candidates, key=lambda c: c.operation.key))
-    return _Links(actions, problem.initial).regions(problem.goals)
+    links = _Links(actions, problem.initial)
+    for joined in joins:
+        indices = [i for i, c in enumerate(actions) if c in joined]
+        for i in indices[1:]:
+            links.edges[i].add(indices[0])
+            links.edges[indices[0]].add(i)
+    return links.regions(problem)
 
 
 def _snapshot(state: World, scopes: frozenset[Scope]) -> tuple[Condition, ...]:
@@ -257,9 +360,9 @@ def forced(region: Region, initial: World) -> Witness | Coupled:
     if region.coupled or len(region.candidates) != 1:
         return Coupled(initial)
     (action,) = region.candidates
-    if not unmet(goals, initial) and action.operation.variant != "wait":
+    if region.satisfied(initial) and action.operation.variant != "wait":
         return Witness((), Cost(), goals)
     result = advance(initial, action)
-    if not isinstance(result, World) or unmet(goals, result):
+    if not isinstance(result, World) or not region.satisfied(result):
         return Coupled(initial)
     return Witness((occurrence(1, action, initial, result),), action.cost, goals)

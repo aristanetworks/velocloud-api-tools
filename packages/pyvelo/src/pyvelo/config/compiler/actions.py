@@ -318,6 +318,8 @@ class Limits:
             raise ValueError("Invalid search limits")
 
 
+type LimitCause = Literal["expansions", "frontier", "region_size", "time"]
+
 type Reason = Literal[
     "invalid_final",
     "need_observation",
@@ -353,7 +355,7 @@ class Blocked:
     reason: Reason
     witnesses: tuple[Requirement, ...]
     operations: tuple[Operation, ...] = ()
-    cause: Literal["expansions", "frontier", "region_size", "time"] | None = None
+    cause: LimitCause | None = None
     counts: Counts = Counts()
     limits: Limits = Limits()
     missing: tuple[Need, ...] = ()
