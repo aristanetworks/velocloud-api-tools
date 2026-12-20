@@ -11,7 +11,6 @@ from pydantic import MISSING
 from pyvelo.config.compiler.claims import (
     Claim,
     Contains,
-    Equals,
     ExactMembers,
     Excludes,
     First,
@@ -19,6 +18,7 @@ from pyvelo.config.compiler.claims import (
     Precedes,
     Predicate,
     expand,
+    referenced_key,
 )
 from pyvelo.config.compiler.features.inputs import (
     Authority,
@@ -26,6 +26,7 @@ from pyvelo.config.compiler.features.inputs import (
     Part,
     Selector,
     TargetPart,
+    parse_part,
 )
 from pyvelo.config.compiler.issues import Issue, IssueCode, Origin
 from pyvelo.config.compiler.keys import Address, Facet, Key, Member
@@ -192,16 +193,27 @@ def _check_positions(
                     order.add(after, before)
             case Contains(Member() as member):
                 participants.add(member)
+                if leaders & trailers and member not in required:
+                    witnesses.append(claim)
             case _:
                 continue
-    for other in participants:
-        order.add(other, *(leaders - {other}))
-    for trailer in trailers:
-        order.add(trailer, *(participants - {trailer}))
+    _endpoints(order, participants, leaders, trailers)
     try:
         order.prepare()
     except CycleError:
         yield _conflict("position_conflict", witnesses)
+
+
+def _endpoints(
+    order: TopologicalSorter[Member],
+    participants: set[Member],
+    leaders: set[Member],
+    trailers: set[Member],
+) -> None:
+    for other in participants:
+        order.add(other, *(leaders - {other}))
+    for trailer in trailers:
+        order.add(trailer, *(participants - {trailer}))
 
 
 def _conflicts(claims: Sequence[Claim]) -> Iterator[Issue]:
@@ -269,19 +281,20 @@ def _references(
     retired = {life.key: life.origins for life in lifecycle if life.ensure == "absent"}
     available.update(life.key for life in lifecycle)
     for claim in claims:
-        match claim.predicate:
-            case Equals(Key() as key) | Contains(Key() as key):
-                if key not in available or key in retired:
-                    locations = origins((*claim.origins, *retired.get(key, ())))
-                    yield Issue("missing_target", (claim.address,), (), locations)
-            case _:
-                continue
+        key = referenced_key(claim)
+        if key is not None and (key not in available or key in retired):
+            locations = origins((*claim.origins, *retired.get(key, ())))
+            yield Issue("missing_target", (claim.address,), (), locations)
 
 
 def compose(parts: Sequence[Part], manifest: Manifest) -> Intent:
     """Index all declarations before checking references and merging their claims."""
     ordered = sorted(parts, key=lambda p: (p.source.file, p.source.document))
-    if tuple(p.source for p in ordered) != manifest.documents:
+    docs = manifest.documents
+    if tuple(p.source for p in ordered) != docs or any(
+        part.header != parse_part(doc).header
+        for part, doc in zip(ordered, docs, strict=True)
+    ):
         issue = Issue("manifest_mismatch", (), (), ())
         return Intent(None, manifest.digest, (), (), (), (issue,))
     targets: list[Workspace] = []

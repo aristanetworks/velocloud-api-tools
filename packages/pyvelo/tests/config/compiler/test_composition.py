@@ -5,7 +5,7 @@ import pytest
 from pyvelo.config.compiler.claims import Equals, Excludes, Missing
 from pyvelo.config.compiler.compose import Intent, compose
 from pyvelo.config.compiler.features.inputs import Part, parse_part
-from pyvelo.config.compiler.keys import Key
+from pyvelo.config.compiler.keys import Key, Member
 from pyvelo.config.compiler.source import Manifest, read_manifest
 
 _TARGET = """version: 2
@@ -220,3 +220,40 @@ def test_only_one_complete_workspace_can_be_composed(tmp_path: Path) -> None:
     for index, files in enumerate([(_GROUP,), (_TARGET, _TARGET)]):
         rejected = compose(*_bundle(tmp_path / str(index), *files))
         assert rejected.issues[0].code == "target_count"
+
+
+def test_retirement_cannot_borrow_a_different_manifest_revision(tmp_path: Path) -> None:
+    (target, existing), manifest = _bundle(
+        tmp_path / "current", _TARGET, _GROUP + "ensure: existing"
+    )
+    (_, retirement), _ = _bundle(tmp_path / "other", _TARGET, _GROUP + "ensure: absent")
+    substituted = Part(retirement.header, existing.source)
+    result = compose((target, substituted), manifest)
+    assert result.claims == ()
+    assert result.issues[0].code == "manifest_mismatch"
+
+
+def test_negative_rule_still_requires_a_known_segment(tmp_path: Path) -> None:
+    rule = _profile("delete", "items: {old: {ensure: absent}}").replace(
+        "global:", "unknown:"
+    )
+    result = _intent(tmp_path, rule)
+    assert result.issues[0].code == "missing_target"
+    assert [c.predicate for c in result.claims] == [Excludes(Member("old"))]
+
+
+def test_order_conflict_includes_the_member_that_makes_placement_impossible(
+    tmp_path: Path,
+) -> None:
+    result = _intent(
+        tmp_path,
+        _profile("one", "position: {a: first}"),
+        _profile("two", "position: {a: last}"),
+        _profile("three", "items: {b: {action: drop}}"),
+    )
+    assert {o.part for o in result.issues[0].origins} == {"one", "two", "three"}
+
+
+def test_empty_exact_list_never_adds_a_segment(tmp_path: Path) -> None:
+    result = _intent(tmp_path, _profile("clear", "exact: []"))
+    assert len(result.claims) == 1

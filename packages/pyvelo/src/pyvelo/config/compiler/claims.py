@@ -187,6 +187,25 @@ def _outbound(scope: _Scope, rules: RuleEdits | ExactRules) -> Iterator[Claim]:
             )
 
 
+def _negative(predicate: Predicate) -> bool:
+    return isinstance(predicate, Excludes) or predicate == ExactMembers(())
+
+
+def referenced_key(claim: Claim) -> Key | None:
+    """Include the segment needed to locate a purely negative contribution."""
+    match claim.predicate:
+        case Equals(Key() as key) | Contains(Key() as key):
+            return key
+        case _:
+            if _negative(claim.predicate):
+                match claim.address.path:
+                    case (Field("segments"), Member(segment), *_):
+                        return Key("Segment", segment)
+                    case _:
+                        return None
+            return None
+
+
 def _profile(scope: _Scope, header: ProfilePart) -> Iterator[Claim]:
     if header.spec.segments is MISSING:
         return
@@ -196,7 +215,7 @@ def _profile(scope: _Scope, header: ProfilePart) -> Iterator[Claim]:
             continue
         firewall = segments.child((Member(key),), key).field("firewall")
         claims = tuple(_outbound(firewall.field("outbound"), segment.firewall.outbound))
-        if any(not isinstance(c.predicate, Excludes) for c in claims):
+        if any(not _negative(c.predicate) for c in claims):
             yield segments.claim(Facet.MEMBER, Contains(Key("Segment", key)), key)
         yield from claims
 
