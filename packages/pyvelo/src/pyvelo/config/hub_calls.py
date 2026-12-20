@@ -252,38 +252,29 @@ class _Sender[R](Protocol):
 
 
 @dataclass(frozen=True)
-class BoundRole:
-    """A single role call on a client, checked against its request model."""
-
-    group: Group
-    operation: object
-    send: Callable[[RoleRequest], Awaitable[object]]
-
-
-@dataclass(frozen=True)
 class RoleCall:
-    """A hub role operation with its wire method and request type."""
+    """A hub role operation on its declared client group."""
 
     name: str
     method: str
     request: type[RoleRequest]
-    bind: Callable[[VcoClientProtocol], BoundRole]
+    owner: type[Group]
+    _send: Callable[[Group, RoleRequest], Awaitable[object]]
+
+    async def send(self, client: VcoClientProtocol, request: RoleRequest) -> object:
+        """Send a request through the client's current binding."""
+        return await self._send(group_for(client, self.owner), request)
 
 
 def _role[**P, R: RoleRequest](endpoint: Declared[P, R, _Sender[R]]) -> RoleCall:
-    def bind(client: VcoClientProtocol) -> BoundRole:
-        group = group_for(client, endpoint.owner)
-        operation = endpoint.on(group)
-        original = operation.send
+    async def send(group: Group, request: RoleRequest) -> object:
+        if not isinstance(request, endpoint.model):
+            raise TypeError(f"{endpoint.method} requires {endpoint.model.__name__}")
+        return await endpoint.on(group).send(request)
 
-        async def send(request: RoleRequest) -> object:
-            if not isinstance(request, endpoint.model):
-                raise TypeError(f"{endpoint.method} requires {endpoint.model.__name__}")
-            return await original(request)
-
-        return BoundRole(group, operation, send)
-
-    return RoleCall(endpoint.name, endpoint.method, endpoint.model, bind)
+    return RoleCall(
+        endpoint.name, endpoint.method, endpoint.model, endpoint.owner, send
+    )
 
 
 ROLE_CALLS: Final[
@@ -431,7 +422,7 @@ async def send_step(  # noqa: PLR0913 (existing: split it when it next changes)
         segment_object_id=step.segment_object_id,
         enterprise_id=missing_if_none(enterprise_id),
     )
-    _ = await call.bind(client).send(request)
+    _ = await call.send(client, request)
 
 
 def hubs_in_use(

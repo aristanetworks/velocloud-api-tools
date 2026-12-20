@@ -182,6 +182,7 @@ import weakref
 from contextlib import aclosing, asynccontextmanager, contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from operator import attrgetter
 from typing import TYPE_CHECKING, Annotated, Any, Literal, NamedTuple, NoReturn, cast
 
 import httpx2
@@ -208,6 +209,7 @@ from pyvelo.client.exceptions import (
     is_precondition_answer,
 )
 from pyvelo.client.module_check import data_model
+from pyvelo.client.protocol import group_for
 from pyvelo.client.schemas.configuration import (
     AnyStoredModule,
     ConfigurationModuleBase,
@@ -1808,11 +1810,10 @@ def run_of(client: VcoClient) -> LiveRun:
     vars(client.configuration)["delete_configuration_module"] = delete
     attributes["portal_paginated"] = _checked_pages(client.portal_paginated)
     for name, (call, kind) in ROLE_CALLS.items():
-        bound = call.bind(client)
-        vars(bound.operation)["send"] = _guarded_role_call(
-            run, bound.send, call.method, kind
-        )
-        vars(bound.group)[name] = bound.operation
+        group = group_for(client, call.owner)
+        bound = attrgetter(name)(group)
+        vars(bound)["send"] = _guarded_role_call(run, bound.send, call.method, kind)
+        vars(group)[name] = bound
     for name in ("portal", "portal_list"):
         attributes[name] = _checked_call(getattr(client, name), run)
     return run
