@@ -772,14 +772,14 @@ async def test_a_client_polls_a_saved_cursor_on_any_client_of_its_vco(
     mock_vco_client: MockVcoClientFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     vco = PollVco(now=_T0)
-    monkeypatch.setattr("pyvelo.client.operations.event.utc_now", vco.clock)
+    monkeypatch.setattr("pyvelo.client.groups.event.utc_now", vco.clock)
     rows = [_row(_at(seconds)) for seconds in (3, 47, 95, 160, 230)]
     vco.add(_row(_T0 - timedelta(days=29)), *rows[:4])
     vco.add(rows[4], shown_after=timedelta(seconds=40))
     client = await mock_vco_client(vco.handler, read_only=True)
     cursor = StreamCursor.events(client, 7, start=_T0)
     vco.now = _at(120)
-    first = await client.poll_events(cursor.to_json())
+    first = await client.event.poll_events(cursor.to_json())
     vco.now = _at(400)
     forms = {
         "json": StreamCursor.from_compact(first.cursor).to_json(),
@@ -788,7 +788,7 @@ async def test_a_client_polls_a_saved_cursor_on_any_client_of_its_vco(
     later: dict[str, EventBatch] = {}
     for form, saved in forms.items():
         new_client = await mock_vco_client(vco.handler, read_only=True)
-        later[form] = await new_client.poll_events(saved)
+        later[form] = await new_client.event.poll_events(saved)
 
     assert later["json"] == later["compact"]
     assert _ids([first]) == [row.logical_id for row in rows[:3]]
@@ -797,7 +797,7 @@ async def test_a_client_polls_a_saved_cursor_on_any_client_of_its_vco(
         "other.example.net", "test-token", transport=make_transport(vco.handler)
     )
     with pytest.raises(StreamCursorError, match="another VCO"):
-        await other.poll_events(first.cursor)
+        await other.event.poll_events(first.cursor)
 
 
 async def test_a_cursor_a_day_behind_catches_up_without_a_repair_gap(
@@ -850,18 +850,18 @@ async def test_stream_retries_and_resumes_after_consumer_demand(
     mock_vco_client: MockVcoClientFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     vco = PollVco(now=_at(30))
-    monkeypatch.setattr("pyvelo.client.operations.event.utc_now", vco.clock)
+    monkeypatch.setattr("pyvelo.client.groups.event.utc_now", vco.clock)
     delays: list[float] = []
 
     async def wait(seconds: float) -> None:
         delays.append(seconds)
         vco.now += timedelta(seconds=seconds)
 
-    monkeypatch.setattr("pyvelo.client.operations.event.sleep", wait)
+    monkeypatch.setattr("pyvelo.client.groups.event.sleep", wait)
     rows = vco.add(_row(_at(1)), _row(_at(20)), _row(_at(22), event=EventType.EDGE_UP))
     vco.failing["greaterThan"] = 1
     client = await mock_vco_client(vco.handler, read_only=True)
-    stream = client.stream_events(7, event_types="EDGE_DOWN", start=_T0)
+    stream = client.event.stream_events(7, event_types="EDGE_DOWN", start=_T0)
     first = await anext(stream)
     assert [e.logical_id for e in first.events] == [rows[0].logical_id]
     assert not delays
@@ -870,7 +870,7 @@ async def test_stream_retries_and_resumes_after_consumer_demand(
     assert delays == [15]
     assert [e.logical_id for e in second.events] == [rows[1].logical_id]
     await stream.aclose()
-    resumed = client.stream_events(cursor=first.cursor)
+    resumed = client.event.stream_events(cursor=first.cursor)
     assert await anext(resumed) == second
     await resumed.aclose()
 
@@ -883,7 +883,7 @@ async def test_automatic_repair_delivers_overlapping_events_once(
     overflow: bool,
 ) -> None:
     vco = PollVco(now=_at(30))
-    monkeypatch.setattr("pyvelo.client.operations.event.utc_now", vco.clock)
+    monkeypatch.setattr("pyvelo.client.groups.event.utc_now", vco.clock)
     first, late, second, third = [_row(_at(s)) for s in (1, 2, 20, 21)]
     vco.add(first, second, third)
     history = EventsVco(
@@ -903,14 +903,14 @@ async def test_automatic_repair_delivers_overlapping_events_once(
         return vco.handler(request)
 
     client = await mock_vco_client(handler, read_only=True)
-    initial = await client.poll_events(enterprise_id=7, start=_T0)
+    initial = await client.event.poll_events(enterprise_id=7, start=_T0)
     assert _ids([initial]) == [first.logical_id]
     if overflow:
         monkeypatch.setattr(event_poll, "_SEEN_LIMIT", 1)
     else:
         vco.failing["greaterThan"] = 2
     vco.now = _at(60)
-    repaired = await client.poll_events(initial.cursor)
+    repaired = await client.event.poll_events(initial.cursor)
     assert bool(history.requests) != overflow
     if overflow:
         # Re-read the overlap before dropping IDs.
@@ -918,12 +918,12 @@ async def test_automatic_repair_delivers_overlapping_events_once(
         assert repaired.cursor == initial.cursor
         vco.now = repaired.poll_after
         vco.add(late, numbered_at=_at(2))
-        repaired = await client.poll_events(repaired.cursor)
+        repaired = await client.event.poll_events(repaired.cursor)
     assert _ids([repaired]) == [late.logical_id, second.logical_id, third.logical_id]
     vco.now = _at(300)
     if not overflow:
         vco.add(late, numbered_at=_at(2))
-    resumed = await client.poll_events(repaired.cursor)
+    resumed = await client.event.poll_events(repaired.cursor)
     assert not resumed.events
 
 
@@ -932,11 +932,11 @@ async def test_burst_keeps_the_settled_prefix_and_replays_the_tail(
 ) -> None:
     monkeypatch.setattr(event_poll, "_SEEN_LIMIT", 1)
     vco = PollVco(now=_at(240))
-    monkeypatch.setattr("pyvelo.client.operations.event.utc_now", vco.clock)
+    monkeypatch.setattr("pyvelo.client.groups.event.utc_now", vco.clock)
     rows = vco.add(*(_row(_at(s)) for s in (1, 2, 120, 121)))
     client = await mock_vco_client(vco.handler)
-    prefix = await client.poll_events(enterprise_id=7, start=_T0)
+    prefix = await client.event.poll_events(enterprise_id=7, start=_T0)
     assert _ids([prefix]) == [row.logical_id for row in rows[:2]]
     vco.now = _at(420)
-    tail = await client.poll_events(prefix.cursor)
+    tail = await client.event.poll_events(prefix.cursor)
     assert _ids([prefix, tail]) == [row.logical_id for row in rows]

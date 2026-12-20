@@ -51,11 +51,14 @@ class OperationAttributes:
 
 def helper[F: Callable[..., object]](
     attributes: OperationAttributes,
+    *,
+    tags: frozenset[str] | None = None,
 ) -> Callable[[F], F]:
     """Describe a composition without assigning it a fictitious wire method."""
 
     def decorate(fn: F) -> F:
         vars(fn)["__pyvelo_helper__"] = attributes
+        vars(fn)["__pyvelo_domain_tags__"] = tags or frozenset()
         return fn
 
     return decorate

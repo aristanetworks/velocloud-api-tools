@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import json
 from contextvars import ContextVar
-from typing import TYPE_CHECKING, NamedTuple, Protocol, cast
+from typing import TYPE_CHECKING, NamedTuple, cast
 
 import httpx2
 from pydantic import MISSING, BaseModel
 from pyvelo.client.groups.enterprise import EnterpriseGroup
+from pyvelo.client.groups.event import EventGroup
 from pyvelo.client.groups.monitoring import MonitoringGroup
-from pyvelo.client.operations.event import EventMixin
 from pyvelo.client.paged import Paged
 from pyvelo.core import PaginatedResult, PaginationMetadata
 
@@ -19,28 +19,11 @@ if TYPE_CHECKING:
 
     from pyvelo.client import RequestObservation
     from pyvelo.client.protocol import VcoClientProtocol
-    from pyvelo.client.schemas.event import (
-        GetEnterpriseEvents,
-        GetEnterpriseEventsItem,
-    )
     from pyvelo.core import PaginatedVcoModel
-    from pyvelo.core.filters import Filter, Sort
 
 type JsonScalar = None | bool | int | float | str
 type JsonValue = JsonScalar | list[JsonValue] | dict[str, JsonValue]
 type JsonObject = dict[str, JsonValue]
-
-
-class GetEnterpriseEventsRead(Protocol):
-    def __call__(
-        self,
-        client: object,
-        request: GetEnterpriseEvents,
-        /,
-        *,
-        filters: Filter | None = None,
-        sort: Sort | None = None,
-    ) -> Paged[GetEnterpriseEventsItem]: ...
 
 
 def parse_json_object(content: bytes | str) -> JsonObject:
@@ -102,6 +85,7 @@ class MockPaginatedClient[RequestT: BaseModel, ItemT: BaseModel]:
         on_page: Callable[[int], None] | None = None,
     ) -> None:
         self.monitoring: MonitoringGroup = MonitoringGroup(self.protocol)
+        self.event: EventGroup = EventGroup(self.protocol)
         self.enterprise: EnterpriseGroup = EnterpriseGroup(self.protocol)
         self.pages: list[list[ItemT]] = pages
         self.on_page: Callable[[int], None] | None = on_page
@@ -137,19 +121,6 @@ class MockPaginatedClient[RequestT: BaseModel, ItemT: BaseModel]:
             lambda r: self.portal_paginated(method, cast("RequestT", r), item_type),
             cast("PaginatedVcoModel", request),
         )
-
-    def get_enterprise_events(
-        self,
-        request: GetEnterpriseEvents,
-        *,
-        filters: Filter | None = None,
-        sort: Sort | None = None,
-    ) -> Paged[GetEnterpriseEventsItem]:
-        read = cast(
-            "GetEnterpriseEventsRead",
-            vars(EventMixin)["get_enterprise_events"],
-        )
-        return read(self, request, filters=filters, sort=sort)
 
     def paged(
         self, method: str, request: PaginatedVcoModel, _item_type: type[ItemT]

@@ -677,7 +677,7 @@ async def test_collect_events_preserves_multiple_slice_failures() -> None:
     ):
         reader = FrameReader(client, enterprise_id=1)
         with (
-            patch.object(client, "_event_age_bracket", return_value=None),
+            patch.object(client.event, "_event_age_bracket", return_value=None),
             pytest.raises(ExceptionGroup) as raised,
         ):
             _ = await reader.collect_events(interval)

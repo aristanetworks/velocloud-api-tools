@@ -48,13 +48,13 @@ WRAPPERS: list[tuple[str, Callable[[], Any]]] = [
     ("enterprise.get_enterprise_edges.send", GetEnterpriseEdges),
     ("enterprise.get_enterprise_edge_links.send", GetEnterpriseEdges),
     ("enterprise.get_enterprise_edge_list.send", GetEnterpriseEdgeList),
-    ("get_enterprise_events", GetEnterpriseEvents),
+    ("event.get_enterprise_events.send", GetEnterpriseEvents),
     (
         "enterprise.get_enterprise_alerts.send",
         lambda: GetEnterpriseAlertsList(interval=INTERVAL),
     ),
-    ("get_operator_events", lambda: GetOperatorEventsList(network_id=1)),
-    ("get_proxy_events", lambda: GetProxyEventsList(enterprise_proxy_id=1)),
+    ("event.get_operator_events.send", lambda: GetOperatorEventsList(network_id=1)),
+    ("event.get_proxy_events.send", lambda: GetProxyEventsList(enterprise_proxy_id=1)),
     ("software_update.get_software_updates_list.send", GetSoftwareUpdatesList),
     ("software_update.get_firmware_updates_list.send", GetFirmwareUpdatesList),
     (

@@ -1280,7 +1280,7 @@ class FrameReader:
         *max_items* keeps the earliest events, None every one; a cut adds a warning
         naming where it stopped. A part of the interval whose events could not be
         checked complete adds a warning with its time range and the reason. Gaps as
-        in ``VcoClient.read_enterprise_events``.
+        in ``VcoClient.event.read_enterprise_events``.
         """
         if event_types is not None:
             event_types = list(event_type_set(event_types))
@@ -1291,7 +1291,7 @@ class FrameReader:
             filters=filters,
             max_items=max_items,
         )
-        result = await self._client.read_enterprise_events(
+        result = await self._client.event.read_enterprise_events(
             self._enterprise_or_missing,
             interval,
             event_types=event_types,

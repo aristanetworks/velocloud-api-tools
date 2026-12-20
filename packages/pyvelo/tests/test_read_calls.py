@@ -14,6 +14,7 @@ from pyvelo.client.enums.metrics import (
     FirewallUrlReputationViewBy,
 )
 from pyvelo.client.groups.enterprise import EnterpriseGroup
+from pyvelo.client.groups.event import EventGroup
 from pyvelo.client.groups.metrics import MetricsGroup
 from pyvelo.client.groups.monitoring import MonitoringGroup
 from pyvelo.client.operations import vco_method_of
@@ -118,7 +119,7 @@ CATALOG: dict[str, object] = {
 REPLIES: Mapping[str, object] = {
     EnterpriseGroup.get_enterprise_edges.method: PAGE,
     EnterpriseGroup.get_enterprise_edge_list.method: PAGE,
-    vco_method_of(VcoClientProtocol.get_enterprise_events): PAGE,
+    EventGroup.get_enterprise_events.method: PAGE,
     "event/getEnterpriseEvents": {**PAGE, "metadata": {"more": False, "limit": 2048}},
     MonitoringGroup.get_link_degradation_details.method: PAGE,
     vco_method_of(VcoClientProtocol.get_applications): {

@@ -61,9 +61,13 @@ async def client(
 async def test_a_single_condition_is_sent_under_an_and_root(
     client: VcoClient, sent: list[JsonObject]
 ) -> None:
-    _ = await client.get_enterprise_events(
-        GetEnterpriseEvents(), filters=F.severity.in_(["WARNING", "ERROR"])
-    ).collect(10)
+    _ = (
+        await client.event.get_enterprise_events.where(
+            filters=F.severity.in_(["WARNING", "ERROR"])
+        )
+        .send(GetEnterpriseEvents())
+        .collect(10)
+    )
     assert sent[0]["filters"] == {
         "and": [{"field": "severity", "operator": "in", "value": ["WARNING", "ERROR"]}]
     }
@@ -72,7 +76,7 @@ async def test_a_single_condition_is_sent_under_an_and_root(
 async def test_no_sort_sends_newest_first(
     client: VcoClient, sent: list[JsonObject]
 ) -> None:
-    _ = await client.get_enterprise_events(GetEnterpriseEvents()).collect(10)
+    _ = await client.event.get_enterprise_events.send(GetEnterpriseEvents()).collect(10)
     assert sent[0]["sortBy"] == [{"attribute": "eventTime", "type": "DESC"}]
     assert "filters" not in sent[0]
 
@@ -80,9 +84,9 @@ async def test_no_sort_sends_newest_first(
 async def test_a_filtered_read_reports_the_newest_first_it_sends(
     client: VcoClient,
 ) -> None:
-    paged = client.get_enterprise_events(
-        GetEnterpriseEvents(), filters=F.severity == "WARNING"
-    )
+    paged = client.event.get_enterprise_events.where(
+        filters=F.severity == "WARNING"
+    ).send(GetEnterpriseEvents())
     _ = await paged.collect(10)
     assert paged.filter_report is not None
     assert paged.filter_report.sort_sent == (S.event_time.desc(),)
@@ -90,7 +94,7 @@ async def test_a_filtered_read_reports_the_newest_first_it_sends(
 
 
 async def test_no_sort_reports_the_newest_first_it_sends(client: VcoClient) -> None:
-    paged = client.get_enterprise_events(GetEnterpriseEvents())
+    paged = client.event.get_enterprise_events.send(GetEnterpriseEvents())
     _ = await paged
     assert paged.filter_report is not None
     assert paged.filter_report.sort_sent == (S.event_time.desc(),)
@@ -99,8 +103,8 @@ async def test_no_sort_reports_the_newest_first_it_sends(client: VcoClient) -> N
 async def test_an_event_time_sort_is_sent_alone(
     client: VcoClient, sent: list[JsonObject]
 ) -> None:
-    paged = client.get_enterprise_events(
-        GetEnterpriseEvents(), sort=[S.event_time.asc()]
+    paged = client.event.get_enterprise_events.where(sort=[S.event_time.asc()]).send(
+        GetEnterpriseEvents()
     )
     _ = await paged
     assert sent[0]["sortBy"] == [{"attribute": "eventTime", "type": "ASC"}]
@@ -128,9 +132,11 @@ def test_a_second_sort_key_is_refused() -> None:
 async def test_edge_id_goes_to_the_request_field(
     client: VcoClient, sent: list[JsonObject]
 ) -> None:
-    _ = await client.get_enterprise_events(
-        GetEnterpriseEvents(), filters=F.edge_id.in_([7, 8])
-    ).collect(10)
+    _ = (
+        await client.event.get_enterprise_events.where(filters=F.edge_id.in_([7, 8]))
+        .send(GetEnterpriseEvents())
+        .collect(10)
+    )
     assert sent[0]["edgeId"] == [7, 8]
     assert "filters" not in sent[0]
 
@@ -138,9 +144,9 @@ async def test_edge_id_goes_to_the_request_field(
 async def test_edge_id_not_in_is_applied_here(
     client: VcoClient, sent: list[JsonObject]
 ) -> None:
-    paged = client.get_enterprise_events(
-        GetEnterpriseEvents(), filters=F.edge_id.not_in([7])
-    )
+    paged = client.event.get_enterprise_events.where(
+        filters=F.edge_id.not_in([7])
+    ).send(GetEnterpriseEvents())
     collected = await paged.collect(10)
     assert "edgeId" not in sent[0]
     assert [e.edge_id for e in collected.items] == [8, 9]
@@ -149,9 +155,9 @@ async def test_edge_id_not_in_is_applied_here(
 
 
 async def test_category_is_applied_here(client: VcoClient) -> None:
-    paged = client.get_enterprise_events(
-        GetEnterpriseEvents(), filters=F.category == "SYSTEM"
-    )
+    paged = client.event.get_enterprise_events.where(
+        filters=F.category == "SYSTEM"
+    ).send(GetEnterpriseEvents())
     items = (await paged.collect(10)).items
     assert len(items) == 2
     assert all(i.category == EventCategory.SYSTEM for i in items)
@@ -160,18 +166,18 @@ async def test_category_is_applied_here(client: VcoClient) -> None:
 
 
 async def test_event_time_is_applied_here(client: VcoClient) -> None:
-    paged = client.get_enterprise_events(
-        GetEnterpriseEvents(), filters=F.event_time >= "2026-12-02T00:00:00Z"
-    )
+    paged = client.event.get_enterprise_events.where(
+        filters=F.event_time >= "2026-12-02T00:00:00Z"
+    ).send(GetEnterpriseEvents())
     assert [e.id_ for e in await paged] == [2, 3]
 
 
 async def test_a_like_wildcard_in_message_is_matched_here(
     client: VcoClient, sent: list[JsonObject]
 ) -> None:
-    paged = client.get_enterprise_events(
-        GetEnterpriseEvents(), filters=F.message.contains("wan_1")
-    )
+    paged = client.event.get_enterprise_events.where(
+        filters=F.message.contains("wan_1")
+    ).send(GetEnterpriseEvents())
     collected = await paged.collect(10)
     assert "filters" not in sent[0]
     assert [e.id_ for e in collected.items] == [1]
@@ -180,19 +186,20 @@ async def test_a_like_wildcard_in_message_is_matched_here(
 
 
 async def test_message_text_is_matched_without_case_here(client: VcoClient) -> None:
-    paged = client.get_enterprise_events(
-        GetEnterpriseEvents(),
-        filters=F.message.contains("LINK") | F.message.contains("wan_1"),
-    )
+    paged = client.event.get_enterprise_events.where(
+        filters=F.message.contains("LINK") | F.message.contains("wan_1")
+    ).send(GetEnterpriseEvents())
     assert [e.id_ for e in await paged] == [1, 3]
 
 
 async def test_edge_name_is_sent_as_the_vco_name(
     client: VcoClient, sent: list[JsonObject]
 ) -> None:
-    _ = await client.get_enterprise_events(
-        GetEnterpriseEvents(), filters=F.edge_name == "edge-a"
-    ).collect(10)
+    _ = (
+        await client.event.get_enterprise_events.where(filters=F.edge_name == "edge-a")
+        .send(GetEnterpriseEvents())
+        .collect(10)
+    )
     assert sent[0]["filters"] == {
         "and": [{"field": "edgeName", "operator": "is", "value": "edge-a"}]
     }
@@ -204,9 +211,9 @@ async def test_a_negation_applied_here_keeps_null_segments(
     rows.append(
         _row(4, edgeId=7, category="SYSTEM", message="m", segmentName="seg-a_b")
     )
-    items = await client.get_enterprise_events(
-        GetEnterpriseEvents(), filters=F.segment_name.not_contains("a_b")
-    )
+    items = await client.event.get_enterprise_events.where(
+        filters=F.segment_name.not_contains("a_b")
+    ).send(GetEnterpriseEvents())
     assert [e.id_ for e in items] == [1, 2, 3]
     assert all(e.segment_name is MISSING for e in items)
 
@@ -217,16 +224,16 @@ async def test_a_negation_applied_here_keeps_null_usernames(
     rows.append(
         _row(4, edgeId=7, category="SYSTEM", message="m", enterpriseUsername="a_b@x")
     )
-    items = await client.get_enterprise_events(
-        GetEnterpriseEvents(), filters=F.enterprise_username.not_contains("a_b")
-    )
+    items = await client.event.get_enterprise_events.where(
+        filters=F.enterprise_username.not_contains("a_b")
+    ).send(GetEnterpriseEvents())
     assert [e.id_ for e in items] == [1, 2, 3]
 
 
 async def test_a_negation_applied_here_drops_null_edges(client: VcoClient) -> None:
-    items = await client.get_enterprise_events(
-        GetEnterpriseEvents(), filters=F.edge_name.not_contains("a_b")
-    )
+    items = await client.event.get_enterprise_events.where(
+        filters=F.edge_name.not_contains("a_b")
+    ).send(GetEnterpriseEvents())
     assert [e.id_ for e in items] == [1, 2]
     assert all(e.edge_name is not MISSING for e in items)
 
@@ -237,10 +244,9 @@ async def test_a_null_test_in_a_group_applied_here_matches_blank_rows(
     rows.append(_row(4, edgeId=7, category="SECURITY", message="m", segmentName="seg"))
     rows.append(_row(5, edgeId=7, category="NETWORK", message="m", segmentName="seg"))
     rows.append(_row(6, edgeId=7, category="NETWORK", message="m", segmentName=""))
-    items = await client.get_enterprise_events(
-        GetEnterpriseEvents(),
-        filters=F.segment_name.is_null() | (F.category == "SECURITY"),
-    )
+    items = await client.event.get_enterprise_events.where(
+        filters=F.segment_name.is_null() | (F.category == "SECURITY")
+    ).send(GetEnterpriseEvents())
     assert [e.id_ for e in items] == [1, 2, 3, 4, 6]
 
 
@@ -282,8 +288,8 @@ async def test_an_edge_id_the_request_already_sets_is_not_replaced(
     client: VcoClient,
 ) -> None:
     with pytest.raises(FilterError, match="already sets 'edge_id'"):
-        _ = client.get_enterprise_events(
-            GetEnterpriseEvents(edge_id=1), filters=F.edge_id == 7
+        _ = client.event.get_enterprise_events.where(filters=F.edge_id == 7).send(
+            GetEnterpriseEvents(edge_id=1)
         )
 
 
@@ -296,14 +302,18 @@ async def test_a_row_with_an_unknown_event_type_is_still_read(
     client: VcoClient, rows: list[JsonObject]
 ) -> None:
     rows.append(_row(4, event="NOT_AN_EVENT", edgeId=7, category="SYSTEM", message="m"))
-    collected = await client.get_enterprise_events(GetEnterpriseEvents()).collect(10)
+    collected = await client.event.get_enterprise_events.send(
+        GetEnterpriseEvents()
+    ).collect(10)
     assert [item.event for item in collected.items][-1] == "NOT_AN_EVENT"
 
 
 async def test_quick_search_is_sent_and_reported(
     client: VcoClient, sent: list[JsonObject]
 ) -> None:
-    paged = client.get_enterprise_events(GetEnterpriseEvents(), quick_search="wan")
+    paged = client.event.get_enterprise_events.where(quick_search="wan").send(
+        GetEnterpriseEvents()
+    )
     _ = await paged
     assert sent[0]["quickSearch"] == "wan"
     assert paged.filter_report is not None

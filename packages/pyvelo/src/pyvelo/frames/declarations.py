@@ -33,11 +33,11 @@ from pyvelo.client.enums.monitoring import DegradationViewBy
 from pyvelo.client.filters.spec import FilterSpec
 from pyvelo.client.filters.translate import in_reaches_vco
 from pyvelo.client.groups.enterprise import EnterpriseGroup
+from pyvelo.client.groups.event import ENTERPRISE_EVENT_READS
 from pyvelo.client.groups.link_quality_event import LinkQualityEventGroup
 from pyvelo.client.groups.metrics import MetricsGroup
 from pyvelo.client.groups.monitoring import MonitoringGroup
 from pyvelo.client.operations import vco_method_of
-from pyvelo.client.operations.event import ENTERPRISE_EVENT_READS
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.enterprise import EDGE_LINK_FILTERS, GetEnterpriseEdges
 from pyvelo.client.schemas.event import EVENT_READ_FILTERS

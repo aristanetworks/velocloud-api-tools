@@ -195,7 +195,7 @@ def _members(prefix: str, group: type) -> Iterable[Operation]:
                     anchor=attrs.anchor or "operator",
                     time=attrs.time,
                     availability=None,
-                    tags=frozenset(),
+                    tags=vars(value).get("__pyvelo_domain_tags__", frozenset()),
                     capabilities=Capabilities(),
                     shape="helper",
                     layer="composite",
