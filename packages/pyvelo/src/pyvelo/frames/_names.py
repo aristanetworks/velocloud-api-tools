@@ -10,12 +10,11 @@ Name lookups, each loaded once per reader, and again after
 
 from __future__ import annotations
 
-import asyncio
 import uuid
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
-from anyio import Lock
+from anyio import Lock, gather
 
 from pyvelo.core.identity import (
     ApplicationId,
@@ -26,6 +25,7 @@ from pyvelo.core.identity import (
     SegmentId,
     SegmentLogicalId,
 )
+from pyvelo.frames._concurrency import frame_results
 from pyvelo.frames.id_columns import SEGMENT_ID, SEGMENT_NAME
 from pyvelo.resolvers.application import ApplicationResolver
 from pyvelo.resolvers.base import ResolutionError, ResolverContext, ResolverRegistry
@@ -109,7 +109,7 @@ async def load_ids(
     links = LinkResolver(client)
     registry.register(edges)
     registry.register(links)
-    _ = await asyncio.gather(edges.load(context), links.load(context))
+    _ = await frame_results(gather(edges.load(context), links.load(context)))
     return registry
 
 

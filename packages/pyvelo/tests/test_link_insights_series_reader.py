@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
+import anyio
 import httpx2
 import pytest
 from pyvelo.client.enums.monitoring import DegradationViewBy, DegradationWith
@@ -534,3 +535,80 @@ async def test_limit_99_sent_on_the_ranking(
     ranking, *buckets = vco.summaries()
     assert ranking["params"]["limit"] == 99
     assert {b["params"]["limit"] for b in buckets} == {100}
+
+
+async def test_series_keeps_bucket_order_when_second_finishes_first(
+    mock_vco_client: MockVcoClientFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = await mock_vco_client(_Vco([]).handler)
+    second = asyncio.Event()
+
+    async def summary(
+        request: GetLinkDegradationSummary, **_kwargs: object
+    ) -> Reported[GetLinkDegradationSummaryResult]:
+        interval = request.interval
+        if interval.end - interval.start == DAY:
+            if interval.start == T0:
+                await second.wait()
+            else:
+                second.set()
+        data = _items(DegradationViewBy.ISP, None)
+        return Reported(
+            GetLinkDegradationSummaryResult.model_validate({"data": data}), None
+        )
+
+    monkeypatch.setattr(client, "get_link_degradation_summary", summary)
+    async with asyncio.timeout(2):
+        frame = await FrameReader(client).get_link_degradation_series(
+            _days(2), DegradationViewBy.ISP, bucket=DAY
+        )
+    assert [row["ts"] for row in frame.rows] == [T0, T0, T0 + DAY, T0 + DAY]
+
+
+@pytest.mark.parametrize("caller", ["asyncio", "anyio"])
+async def test_cancel_series_joins_active_buckets_and_skips_queued_reads(
+    mock_vco_client: MockVcoClientFactory, monkeypatch: pytest.MonkeyPatch, caller: str
+) -> None:
+    client = await mock_vco_client(_Vco([]).handler)
+    busy = asyncio.Event()
+    started = closed = 0
+
+    async def summary(
+        request: GetLinkDegradationSummary, **_kwargs: object
+    ) -> Reported[GetLinkDegradationSummaryResult]:
+        nonlocal started, closed
+        if request.interval.end - request.interval.start > DAY:
+            data = _items(DegradationViewBy.ISP, None)
+            return Reported(
+                GetLinkDegradationSummaryResult.model_validate({"data": data}), None
+            )
+        started += 1
+        if started == 2:
+            busy.set()
+        try:
+            await anyio.sleep_forever()
+            raise AssertionError
+        finally:
+            closed += 1
+
+    monkeypatch.setattr(client, "get_link_degradation_summary", summary)
+
+    async def read() -> None:
+        _ = await FrameReader(client).get_link_degradation_series(
+            _days(6), DegradationViewBy.ISP, bucket=DAY
+        )
+        pytest.fail("cancelled series returned a partial frame")
+
+    async with asyncio.timeout(2):
+        if caller == "asyncio":
+            task = asyncio.create_task(read())
+            await busy.wait()
+            _ = task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        else:
+            async with anyio.create_task_group() as group:
+                group.start_soon(read)
+                await busy.wait()
+                group.cancel_scope.cancel()
+    assert started == closed == 2

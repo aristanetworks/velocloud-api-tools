@@ -10,7 +10,6 @@ in ``ts``.
 from __future__ import annotations
 
 # ruff: noqa: TC001, TC003  # get_type_hints on the reads resolves every annotation name
-import asyncio
 import dataclasses
 import inspect
 import typing
@@ -19,6 +18,7 @@ from datetime import timedelta
 from enum import StrEnum
 from typing import Any, ClassVar, Final
 
+from anyio import CapacityLimiter, amap, gather
 from pydantic import MISSING
 
 from pyvelo.client.enums.edge import GetEdgesWith
@@ -79,6 +79,7 @@ from pyvelo.core.filters import FieldRef, Filter, Scalar, Sort, iter_conditions
 from pyvelo.core.identity import ProfileIdentity
 from pyvelo.frames._buckets import Bucket, bucket_grid
 from pyvelo.frames._collect import applied_filter, collected_filter, cut_warnings
+from pyvelo.frames._concurrency import frame_results
 from pyvelo.frames._edge import EdgeReadContext, edge_cells
 from pyvelo.frames._events import event_read_filter, event_read_warnings, events_frame
 from pyvelo.frames._firewall import (
@@ -311,10 +312,12 @@ class FrameReader:
 
     async def _names(self, *lookups: NameLookup, when: bool = True) -> Names:
         chosen = frozenset(lookups) if when else frozenset[NameLookup]()
-        loaded_ids, loaded_apps, loaded_segments = await asyncio.gather(
-            wanted(self._ids_cache, want="edges_links" in chosen),
-            wanted(self._apps, want="apps" in chosen),
-            wanted(self._segments, want="segments" in chosen),
+        loaded_ids, loaded_apps, loaded_segments = await frame_results(
+            gather(
+                wanted(self._ids_cache, want="edges_links" in chosen),
+                wanted(self._apps, want="apps" in chosen),
+                wanted(self._segments, want="segments" in chosen),
+            )
         )
         return Names(ids=loaded_ids, apps=loaded_apps, segments=loaded_segments)
 
@@ -1674,7 +1677,7 @@ class FrameReader:
             values: list[Scalar] = [*keys]
             condition = FieldRef(VIEWS[view_by].key_column).in_(values)
             narrowed = condition if filters is None else filters & condition
-            gate = asyncio.Semaphore(SERIES_IN_FLIGHT)
+            gate = CapacityLimiter(SERIES_IN_FLIGHT)
 
             async def one(span: Bucket) -> tuple[Bucket, SummaryRows]:
                 async with gate:
@@ -1682,12 +1685,7 @@ class FrameReader:
                     rows, _ = await read(window, BUCKET_ROW_LIMIT, narrowed)
                 return span, rows
 
-            try:
-                async with asyncio.TaskGroup() as group:
-                    tasks = [group.create_task(one(span)) for span in grid.buckets]
-            except ExceptionGroup as failed:
-                raise failed.exceptions[0]  # noqa: B904 (the group stays as context)
-            found = [task.result() for task in tasks]
+            found = await frame_results(amap(one, grid.buckets))
         return series_frame(
             ranking,
             found,

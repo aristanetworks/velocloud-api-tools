@@ -5,12 +5,14 @@ from typing import Any, cast
 import anyio
 import httpx2
 import pytest
+from pyvelo.client import VcoClient
 from pyvelo.client.enums.metrics import BasicMetricViewBy
 from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.core import ApiInterval
 from pyvelo.core.identity import EdgeName
 from pyvelo.frames._names import (
     Lazy,
+    NameLookup,
     Names,
     load_applications,
     load_ids,
@@ -286,3 +288,37 @@ async def test_lazy_retries_after_cancelled_owner_and_waiter() -> None:
         with pytest.raises(asyncio.CancelledError):
             _ = await owner
         assert await lazy.get() == 42
+
+
+@pytest.mark.parametrize("lookups", [("apps", "segments"), ("edges_links",)])
+@pytest.mark.parametrize("failure", [httpx2.ReadTimeout, asyncio.CancelledError])
+async def test_failed_resolver_joins_its_sibling_before_returning(
+    lookups: tuple[NameLookup, ...],
+    failure: type[httpx2.ReadTimeout | asyncio.CancelledError],
+) -> None:
+    started = asyncio.Event()
+    closed = asyncio.Event()
+    error = failure("resolver unavailable")
+
+    async def handler(_request: httpx2.Request) -> httpx2.Response:
+        if started.is_set():
+            raise error
+        started.set()
+        try:
+            await anyio.sleep_forever()
+            raise AssertionError
+        finally:
+            closed.set()
+
+    async with (
+        asyncio.timeout(2),
+        VcoClient(
+            "vco.example.net", "test-token", transport=httpx2.MockTransport(handler)
+        ) as client,
+    ):
+        reader = FrameReader(client, enterprise_id=1)
+        with pytest.raises(failure) as raised:
+            _ = await reader._names(*lookups)  # pyright: ignore[reportPrivateUsage]
+        if isinstance(error, httpx2.ReadTimeout):
+            assert raised.value is error
+        assert closed.is_set()
