@@ -13,7 +13,6 @@ from pyvelo.client.attributes import OperationAttributes, helper
 from pyvelo.client.endpoints import Call, Group, SearchCall
 from pyvelo.client.exceptions import VcoHttpError, VcoOperationError
 from pyvelo.client.filters.translate import split
-from pyvelo.client.operations._tagging import SECURITY
 from pyvelo.client.paged import Paged, ReadRecord
 from pyvelo.client.schemas.firewall import (
     GetEnterpriseFirewallRules,
@@ -35,6 +34,7 @@ from pyvelo.client.schemas.firewall_log_filter_spec import (
     ROW_REPLY_SPEC,
     firewall_log_spec,
 )
+from pyvelo.client.tags import SECURITY
 from pyvelo.core import (
     EPOCH,
     ApiInterval,

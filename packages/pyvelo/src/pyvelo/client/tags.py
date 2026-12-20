@@ -1,0 +1,12 @@
+"""Domain tags for tool discovery."""
+
+ADMIN: str = "admin"
+COMMON: str = "common"
+CONFIG: str = "config"
+EDGE: str = "edge"
+EVENTS: str = "events"
+PM_QOE: str = "pm_qoe"
+PM_FLOW: str = "pm_flow"
+PM_HEALTH: str = "pm_health"
+SECURITY: str = "security"
+SYSTEM: str = "system"

@@ -55,10 +55,6 @@ from pyvelo.client.module_write import (
     rebase_onto,
     update_request,
 )
-from pyvelo.client.operations._tagging import (
-    CONFIG,
-    PM_FLOW,
-)
 from pyvelo.client.schemas.configuration import (
     AnyConfigurationModule,
     AnyStoredModule,
@@ -86,6 +82,10 @@ from pyvelo.client.schemas.profiles import (
     CreateProfile,
     CreateProfileResult,
 )
+from pyvelo.client.tags import (
+    CONFIG,
+    PM_FLOW,
+)
 from pyvelo.core import ConfigContext, RowsModifiedConfirmation, VcoModel
 from pyvelo.core.layers import Edge, Profile, layer_for
 
@@ -97,7 +97,7 @@ if TYPE_CHECKING:
 from typing import Final, final
 
 from pyvelo.client.attributes import OperationAttributes, helper
-from pyvelo.client.endpoints import Call, Group, ListCall, RootCall
+from pyvelo.client.endpoints import Call, Group, ListCall, RootCall, shaped
 from pyvelo.client.exceptions import (
     VcoError,
 )
@@ -759,6 +759,7 @@ def _check_stored[M: ConfigurationModuleBase](
 
 _INSERT: Final = "configuration/insertConfigurationModule"
 _INSERT_ATTRIBUTES: Final = OperationAttributes(
+    anchor="profile",
     entity="module",
     kind="configuration",
     effect="create",
@@ -840,6 +841,7 @@ class ConfigurationGroup(Group):
         result=_RawConfiguration,
         tags=frozenset({CONFIG}),
         attributes=OperationAttributes(
+            anchor="profile",
             entity="configuration",
             kind="configuration",
             effect="read",
@@ -852,6 +854,7 @@ class ConfigurationGroup(Group):
         result=_ConfigurationRows,
         tags=frozenset({CONFIG}),
         attributes=OperationAttributes(
+            anchor="profile",
             entity="module",
             kind="configuration",
             effect="read",
@@ -1005,6 +1008,7 @@ class ConfigurationGroup(Group):
     @helper(
         tags=frozenset({CONFIG}),
         attributes=OperationAttributes(
+            anchor="profile",
             entity="module",
             kind="configuration",
             effect="read",
@@ -1036,6 +1040,7 @@ class ConfigurationGroup(Group):
     @helper(
         tags=frozenset({CONFIG}),
         attributes=OperationAttributes(
+            anchor="profile",
             entity="module",
             kind="configuration",
             effect="update",
@@ -1138,15 +1143,7 @@ class ConfigurationGroup(Group):
     )
     """Create a new enterprise configuration profile."""
 
-    @helper(
-        OperationAttributes(
-            entity="configuration",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
-        tags=frozenset({CONFIG}),
-    )
+    @shaped(_configuration_record)
     async def get_configuration(
         self, request: GetConfiguration
     ) -> EdgeConfiguration | EnterpriseConfigurationProfile:
@@ -1166,15 +1163,7 @@ class ConfigurationGroup(Group):
             return EdgeConfiguration.model_validate_json(text).for_edge()
         return EnterpriseConfigurationProfile.model_validate_json(text).for_profile()
 
-    @helper(
-        OperationAttributes(
-            entity="configuration",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
-        tags=frozenset({CONFIG}),
-    )
+    @shaped(_module_rows)
     async def get_configuration_rows(
         self, request: GetConfiguration
     ) -> list[dict[str, Any]]:
@@ -1243,6 +1232,7 @@ class ConfigurationGroup(Group):
 
     @helper(
         OperationAttributes(
+            anchor="profile",
             entity="module",
             kind="configuration",
             effect="read",
@@ -1303,6 +1293,7 @@ class ConfigurationGroup(Group):
 
     @helper(
         OperationAttributes(
+            anchor="profile",
             entity="module",
             kind="configuration",
             effect="update",
@@ -1489,6 +1480,7 @@ class ConfigurationGroup(Group):
 
     @helper(
         OperationAttributes(
+            anchor="profile",
             entity="module",
             kind="configuration",
             effect="update",
@@ -1555,7 +1547,7 @@ class ConfigurationGroup(Group):
         stored. It is not marked when nothing changed (the call returns the
         module itself), after ``WriteOutcomeUnknownError``, or after an error
         before the VCO answered. Continue from the module returned
-        (``module = await client.update_module(module, data)``); after
+        (``module = await client.configuration.update_module(module, data)``); after
         ``ConfigConflictError`` or ``WriteNotAppliedError``, continue from
         ``error.module``. After ``WriteOutcomeUnknownError`` the module as
         stored could not be read and the write may be stored: read the

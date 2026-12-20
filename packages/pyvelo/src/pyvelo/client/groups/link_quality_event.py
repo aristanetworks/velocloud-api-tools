@@ -6,14 +6,14 @@ from typing import final
 
 from pydantic import ValidationError
 
-from pyvelo.client.attributes import OperationAttributes, helper
-from pyvelo.client.endpoints import Call, Group
-from pyvelo.client.operations._tagging import (
-    PM_QOE,
-)
+from pyvelo.client.attributes import OperationAttributes
+from pyvelo.client.endpoints import Call, Group, shaped
 from pyvelo.client.schemas.link_quality import (
     GetLinkQualityEvents,
     GetLinkQualityEventsResult,
+)
+from pyvelo.client.tags import (
+    PM_QOE,
 )
 
 
@@ -31,11 +31,7 @@ class LinkQualityEventGroup(Group):
         result=GetLinkQualityEventsResult,
     )
 
-    @helper(
-        OperationAttributes(
-            entity="link", kind="series", effect="read", topics=frozenset({"overlay"})
-        )
-    )
+    @shaped(_get_link_quality_events)
     async def get_link_quality_events(
         self, request: GetLinkQualityEvents
     ) -> GetLinkQualityEventsResult:

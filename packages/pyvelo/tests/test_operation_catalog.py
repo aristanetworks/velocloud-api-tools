@@ -1,7 +1,7 @@
 from dataclasses import replace
 
 import pytest
-from pyvelo.client.catalog import catalog, validate
+from pyvelo.client.catalog import catalog, find, validate
 from pyvelo.core.entities import relationship
 from pyvelo.core.versions import VcoVersionError
 
@@ -66,3 +66,45 @@ def test_all_group_members_are_classified() -> None:
             assert entry.method.count("/") == 1
             assert entry.method.split("/")[0].isalpha()
             assert entry.method.split("/")[1][0].islower()
+
+
+def test_helper_metadata_comes_from_the_operation_it_shapes() -> None:
+    route = catalog()["enterprise.get_enterprise_route_table"]
+    assert route.anchor == "enterprise"
+    assert route.layer == "shaped"
+    assert route.tags == {"pm_health"}
+    assert route.capabilities.filterable
+    assert route.capabilities.reported
+    rows = catalog()["configuration.get_configuration_rows"]
+    assert rows.attributes.entity == "module"
+    assert rows.cardinality == "many"
+    assert rows.layer == "shaped"
+    assert rows.anchor == "profile"
+    logs = catalog()["firewall.get_firewall_logs"]
+    assert logs.mode == "lazy"
+    assert logs.capabilities.paged
+    assert logs.capabilities.filterable
+    assert not logs.capabilities.resumable
+    assert logs.cardinality == "many"
+    assert catalog()["event.stream_events"].mode == "streaming"
+
+
+def test_scope_and_subject_are_independent() -> None:
+    entries = catalog()
+    assert entries["edge.enable_edge_hub"].anchor == "edge"
+    assert entries["monitoring.get_enterprise_edge_link_status"].anchor == "enterprise"
+    assert entries["metrics.get_edge_app_link_metrics"].anchor == "edge"
+    assert entries[
+        "enterprise_proxy.get_enterprise_proxy_gateways"
+    ].attributes.topics == {"partner", "platform"}
+    assert entries["edge.delete_edge"].attributes.destructive
+    assert entries["configuration.write_module"].attributes.effect == "update"
+    assert entries["execute_vco_api"].attributes.effect == "dynamic"
+
+
+def test_filters_select_independent_semantic_and_derived_fields() -> None:
+    reads = find(entity="edge", effect="read", paged=True, public=True)
+    assert catalog()["enterprise.get_enterprise_edges"] in reads
+    assert catalog()["edge.get_edge"] not in reads
+    assert catalog()["enterprise.get_enterprise_edge_links"] not in reads
+    assert all(entry.capabilities.countable for entry in find(countable=True))

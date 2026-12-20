@@ -61,6 +61,7 @@ from pydantic_core import to_jsonable_python
 
 from pyvelo.client.paged import TruncationReason
 from pyvelo.client.schemas.search import ReplyForm
+from pyvelo.core.entities import FrameEntity as FrameEntity  # noqa: PLC0414 (re-export)
 from pyvelo.core.filters import Filter, SortKey
 from pyvelo.core.identity import (
     ApplicationIdentity,
@@ -96,37 +97,6 @@ type Direction = Literal["rx", "tx"]
 type Stage = Literal["before", "after"]
 type Severity = Literal["fair", "critical", "total"]
 type VantageEntity = Literal["edge", "gateway", "enterprise"]
-type FrameEntity = Literal[
-    "enterprise",
-    "edge",
-    "gateway",
-    "link",
-    "interface",
-    "path",
-    "peer",
-    "nsd_tunnel",
-    "segment",
-    "nni",
-    "app",
-    "isp",
-    "app_category",
-    "source_ip",
-    "dest_ip",
-    "dest_fqdn",
-    "dest_domain",
-    "dest_port",
-    "event",
-    "profile",
-    "site",
-    "nsd",
-    "firewall_idps",
-    "firewall_url_category",
-    "firewall_malicious_ip",
-    "firewall_url_reputation",
-    "firewall_log_entry",
-    "group",
-]
-
 ENTITY_KEYS: Final[Mapping[FrameEntity, tuple[str, ...]]] = {
     "enterprise": ("enterprise_id",),
     "edge": ("enterprise_id", "edge_id"),

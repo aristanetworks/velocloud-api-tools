@@ -6,7 +6,6 @@ from typing import final
 
 from pyvelo.client.attributes import OperationAttributes
 from pyvelo.client.endpoints import Call, Group, ListCall
-from pyvelo.client.operations._tagging import EDGE, SECURITY, SYSTEM
 from pyvelo.client.schemas.pki import (
     EdgeCsrResult,
     GatewayCsrResult,
@@ -21,6 +20,7 @@ from pyvelo.client.schemas.pki import (
     RenewEdgeCertificateResult,
     RevokedCertificatesResult,
 )
+from pyvelo.client.tags import EDGE, SECURITY, SYSTEM
 
 
 @final

@@ -2670,14 +2670,6 @@ def test_every_method_the_read_only_live_tests_reach_passes_the_guard() -> None:
             for text in string_constants(ast.parse(path.read_text()))
             if method.fullmatch(text)
         )
-    for path in (source / "client" / "operations").glob("*.py"):
-        for node in ast.walk(ast.parse(path.read_text())):
-            if isinstance(
-                node, (ast.FunctionDef, ast.AsyncFunctionDef)
-            ) and node.name.startswith(("get_", "list_", "is_")):
-                reached.update(
-                    text for text in string_constants(node) if method.fullmatch(text)
-                )
     reached.update(
         op.method
         for op in catalog().values()

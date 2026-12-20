@@ -6,18 +6,14 @@ from typing import final
 
 from pydantic import RootModel
 
-from pyvelo.client.attributes import OperationAttributes, helper
+from pyvelo.client.attributes import OperationAttributes
 from pyvelo.client.endpoints import (
     Call,
     Group,
     ListCall,
+    shaped,
 )
 from pyvelo.client.exceptions import VcoEmptyResultError, VcoOperationError
-from pyvelo.client.operations._tagging import (
-    CONFIG,
-    EDGE,
-    PM_QOE,
-)
 from pyvelo.client.schemas.configuration import (
     EdgeConfiguration,
     EnterpriseConfigurationProfile,
@@ -54,6 +50,11 @@ from pyvelo.client.schemas.edge import (
     SecureDeviceSecretsOptionResult,
 )
 from pyvelo.client.schemas.enterprise import EnterpriseServiceBase
+from pyvelo.client.tags import (
+    CONFIG,
+    EDGE,
+    PM_QOE,
+)
 from pyvelo.core import RowsModifiedConfirmation
 
 GetEdgeConfigurationStackResult = tuple[
@@ -83,6 +84,7 @@ class EdgeGroup(Group):
         method="edge/edgeProvision",
         request=CreateEdge,
         attributes=OperationAttributes(
+            anchor="enterprise",
             entity="edge",
             kind="inventory",
             effect="create",
@@ -108,16 +110,7 @@ class EdgeGroup(Group):
         result=RowsModifiedConfirmation,
     )
 
-    @helper(
-        OperationAttributes(
-            entity="edge",
-            kind="inventory",
-            effect="delete",
-            topics=frozenset({"platform"}),
-            destructive=True,
-            anchor="edge",
-        )
-    )
+    @shaped(_delete_edge)
     async def delete_edge(self, request: DeleteEdge) -> None:
         """Delete an edge from the enterprise."""
         result = await self._delete_edge.send(request)
@@ -137,14 +130,7 @@ class EdgeGroup(Group):
         result=GetEdgeConfigurationStackResultModel,
     )
 
-    @helper(
-        OperationAttributes(
-            entity="configuration",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"platform"}),
-        )
-    )
+    @shaped(_get_edge_configuration_stack)
     async def get_edge_configuration_stack(
         self, request: GetEdgeConfigurationStack
     ) -> GetEdgeConfigurationStackResult:
@@ -217,6 +203,7 @@ class EdgeGroup(Group):
         method="edge/getEdgeGatewayAssignmentsView",
         request=GetEdgeGatewayAssignmentsView,
         attributes=OperationAttributes(
+            anchor="edge",
             entity="gateway",
             kind="inventory",
             effect="read",
@@ -271,8 +258,8 @@ class EdgeGroup(Group):
         method="edge/getClientVisibilityMode",
         request=GetClientVisibilityMode,
         attributes=OperationAttributes(
-            entity="enterprise",
-            kind="inventory",
+            entity="edge",
+            kind="configuration",
             effect="read",
             topics=frozenset({"platform"}),
         ),
@@ -330,16 +317,7 @@ class EdgeGroup(Group):
         result=RowsModifiedConfirmation,
     )
 
-    @helper(
-        OperationAttributes(
-            entity="edge",
-            kind="action",
-            effect="action",
-            topics=frozenset({"platform"}),
-            destructive=True,
-            anchor="edge",
-        )
-    )
+    @shaped(_request_edge_ha_failover)
     async def request_edge_ha_failover(self, request: RequestEdgeHaFailover) -> None:
         """Trigger an HA failover on an edge, promoting the standby to active.
 
@@ -386,8 +364,8 @@ class EdgeGroup(Group):
         method="edge/getSecureDeviceSecretsOption",
         request=GetSecureDeviceSecretsOption,
         attributes=OperationAttributes(
-            entity="enterprise",
-            kind="inventory",
+            entity="edge",
+            kind="configuration",
             effect="read",
             topics=frozenset({"platform"}),
         ),
@@ -443,6 +421,7 @@ class EdgeGroup(Group):
         method="edge/enableEdgeForEdgeHub",
         request=EnableEdgeHub,
         attributes=OperationAttributes(
+            anchor="edge",
             entity="network_service",
             kind="configuration",
             effect="update",
@@ -456,6 +435,7 @@ class EdgeGroup(Group):
         method="edge/enableEdgeForEdgeToEdgeBridge",
         request=EnableEdgeToEdgeBridge,
         attributes=OperationAttributes(
+            anchor="edge",
             entity="network_service",
             kind="configuration",
             effect="update",
@@ -469,6 +449,7 @@ class EdgeGroup(Group):
         method="edge/enableEdgeForBackHaul",
         request=EnableEdgeBackHaul,
         attributes=OperationAttributes(
+            anchor="edge",
             entity="network_service",
             kind="configuration",
             effect="update",
@@ -482,6 +463,7 @@ class EdgeGroup(Group):
         method="edge/disableEdgeForEdgeHub",
         request=DisableEdgeHub,
         attributes=OperationAttributes(
+            anchor="edge",
             entity="network_service",
             kind="configuration",
             effect="update",
@@ -490,14 +472,7 @@ class EdgeGroup(Group):
         result=RowsModifiedConfirmation,
     )
 
-    @helper(
-        OperationAttributes(
-            entity="network_service",
-            kind="configuration",
-            effect="update",
-            topics=frozenset({"services"}),
-        )
-    )
+    @shaped(_disable_edge_hub)
     async def disable_edge_hub(self, request: DisableEdgeHub) -> None:
         """Remove VPN hub designation from an edge on a profile segment.
 
@@ -513,6 +488,7 @@ class EdgeGroup(Group):
         method="edge/disableEdgeForEdgeToEdgeBridge",
         request=DisableEdgeToEdgeBridge,
         attributes=OperationAttributes(
+            anchor="edge",
             entity="network_service",
             kind="configuration",
             effect="update",
@@ -521,14 +497,7 @@ class EdgeGroup(Group):
         result=EnterpriseServiceBase,
     )
 
-    @helper(
-        OperationAttributes(
-            entity="network_service",
-            kind="configuration",
-            effect="update",
-            topics=frozenset({"services"}),
-        )
-    )
+    @shaped(_disable_edge_to_edge_bridge)
     async def disable_edge_to_edge_bridge(
         self, request: DisableEdgeToEdgeBridge
     ) -> EnterpriseServiceBase | None:
@@ -545,6 +514,7 @@ class EdgeGroup(Group):
         method="edge/disableEdgeForBackHaul",
         request=DisableEdgeBackHaul,
         attributes=OperationAttributes(
+            anchor="edge",
             entity="network_service",
             kind="configuration",
             effect="update",
@@ -553,14 +523,7 @@ class EdgeGroup(Group):
         result=EnterpriseServiceBase,
     )
 
-    @helper(
-        OperationAttributes(
-            entity="network_service",
-            kind="configuration",
-            effect="update",
-            topics=frozenset({"services"}),
-        )
-    )
+    @shaped(_disable_edge_backhaul)
     async def disable_edge_backhaul(
         self, request: DisableEdgeBackHaul
     ) -> EnterpriseServiceBase | None:

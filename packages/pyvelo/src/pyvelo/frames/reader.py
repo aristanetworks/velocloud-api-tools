@@ -41,7 +41,6 @@ from pyvelo.client.enums.profiles import GetEnterpriseConfigurationsWith
 from pyvelo.client.filters.report import report_or_none
 from pyvelo.client.filters.spec import FilterSpec, IdOf
 from pyvelo.client.protocol import VcoClientProtocol
-from pyvelo.client.schemas.configuration import EnterpriseConfigurationProfile
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
 from pyvelo.client.schemas.event import EventTypeInput, event_type_set
 from pyvelo.client.schemas.firewall_log import GetFirewallLogs
@@ -1473,10 +1472,8 @@ class FrameReader:
             enterprise_id=self._enterprise_or_missing,
             with_=with_ or MISSING,
         )
-        items = await self._client.portal_list(
-            "enterprise/getEnterpriseConfigurations",
-            request,
-            EnterpriseConfigurationProfile,
+        items = await self._client.enterprise.get_enterprise_configurations.send(
+            request
         )
 
         rows: list[dict[str, Any]] = []

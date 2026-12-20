@@ -6,7 +6,6 @@ from typing import final
 
 from pyvelo.client.attributes import OperationAttributes
 from pyvelo.client.endpoints import Call, Group, ListCall
-from pyvelo.client.operations._tagging import ADMIN
 from pyvelo.client.schemas.enterprise_proxy import (
     EnterpriseProxyCapabilitiesResult,
     EnterpriseProxyCloneableEnterpriseItem,
@@ -43,6 +42,7 @@ from pyvelo.client.schemas.enterprise_proxy import (
     GetEnterpriseProxyUser,
     GetEnterpriseProxyUsers,
 )
+from pyvelo.client.tags import ADMIN
 
 
 @final
@@ -103,7 +103,7 @@ class EnterpriseProxyGroup(Group):
             entity="edge",
             kind="inventory",
             effect="read",
-            topics=frozenset({"platform"}),
+            topics=frozenset({"partner", "platform"}),
         ),
         tags=frozenset({ADMIN}),
         item=EnterpriseProxyEdgeItem,
@@ -151,7 +151,7 @@ class EnterpriseProxyGroup(Group):
             entity="gateway_pool",
             kind="inventory",
             effect="read",
-            topics=frozenset({"platform"}),
+            topics=frozenset({"partner", "platform"}),
         ),
         tags=frozenset({ADMIN}),
         item=EnterpriseProxyGatewayPoolItem,
@@ -176,7 +176,7 @@ class EnterpriseProxyGroup(Group):
             entity="gateway",
             kind="inventory",
             effect="read",
-            topics=frozenset({"platform"}),
+            topics=frozenset({"partner", "platform"}),
         ),
         tags=frozenset({ADMIN}),
         item=EnterpriseProxyGatewayItem,
@@ -200,7 +200,7 @@ class EnterpriseProxyGroup(Group):
             entity="profile",
             kind="configuration",
             effect="read",
-            topics=frozenset({"platform"}),
+            topics=frozenset({"partner", "platform"}),
         ),
         tags=frozenset({ADMIN}),
         item=EnterpriseProxyOperatorProfileItem,
@@ -225,7 +225,7 @@ class EnterpriseProxyGroup(Group):
             entity="property",
             kind="configuration",
             effect="read",
-            topics=frozenset({"platform"}),
+            topics=frozenset({"partner", "platform"}),
         ),
         tags=frozenset({ADMIN}),
         result=EnterpriseProxyPropertyResult,
@@ -246,7 +246,10 @@ class EnterpriseProxyGroup(Group):
         method="enterpriseProxy/getEnterpriseProxyUser",
         request=GetEnterpriseProxyUser,
         attributes=OperationAttributes(
-            entity="user", kind="access", effect="read", topics=frozenset({"access"})
+            entity="user",
+            kind="access",
+            effect="read",
+            topics=frozenset({"partner", "access"}),
         ),
         tags=frozenset({ADMIN}),
         result=EnterpriseProxyUserResult,
@@ -267,7 +270,10 @@ class EnterpriseProxyGroup(Group):
         method="enterpriseProxy/getEnterpriseProxyUsers",
         request=GetEnterpriseProxyUsers,
         attributes=OperationAttributes(
-            entity="user", kind="access", effect="read", topics=frozenset({"access"})
+            entity="user",
+            kind="access",
+            effect="read",
+            topics=frozenset({"partner", "access"}),
         ),
         tags=frozenset({ADMIN}),
         item=EnterpriseProxyUserItem,
@@ -290,7 +296,7 @@ class EnterpriseProxyGroup(Group):
             entity="profile",
             kind="configuration",
             effect="read",
-            topics=frozenset({"platform"}),
+            topics=frozenset({"partner", "platform"}),
         ),
         tags=frozenset({ADMIN}),
         item=EnterpriseProxyConfigurationItem,
@@ -315,7 +321,7 @@ class EnterpriseProxyGroup(Group):
             entity="edge",
             kind="inventory",
             effect="read",
-            topics=frozenset({"platform"}),
+            topics=frozenset({"partner", "platform"}),
         ),
         tags=frozenset({ADMIN}),
         item=EnterpriseProxyEdgeInventoryItem,
@@ -364,7 +370,7 @@ class EnterpriseProxyGroup(Group):
             entity="network_service",
             kind="configuration",
             effect="read",
-            topics=frozenset({"services"}),
+            topics=frozenset({"partner", "services"}),
         ),
         tags=frozenset({ADMIN}),
         item=EnterpriseProxyServiceItem,
@@ -437,7 +443,7 @@ class EnterpriseProxyGroup(Group):
             entity="enterprise",
             kind="configuration",
             effect="read",
-            topics=frozenset({"platform"}),
+            topics=frozenset({"partner", "platform"}),
         ),
         tags=frozenset({ADMIN}),
         item=EnterpriseProxyEnterprisesWithPropertyItem,

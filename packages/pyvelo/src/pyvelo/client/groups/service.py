@@ -6,11 +6,11 @@ from typing import final
 
 from pyvelo.client.attributes import OperationAttributes
 from pyvelo.client.endpoints import Call, Group
-from pyvelo.client.operations._tagging import CONFIG
 from pyvelo.client.schemas.enterprise import (
     EnterpriseServiceLicenseResult,
     GetEnterpriseServiceLicense,
 )
+from pyvelo.client.tags import CONFIG
 
 
 @final

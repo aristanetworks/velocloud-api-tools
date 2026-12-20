@@ -1,9 +1,4 @@
-"""Base transport contract shared by VCO operation mixins.
-
-Keeping this contract separate from the composed client protocol prevents
-type-only imports in operation modules from cycling back through
-``pyvelo.client`` while ``client.protocol`` is composing the mixins.
-"""
+"""The transport contract shared by operation groups."""
 
 from __future__ import annotations
 
@@ -19,19 +14,11 @@ if TYPE_CHECKING:
 
     from pyvelo.client.paged import Paged
     from pyvelo.client.schemas.search import SearchReply
-    from pyvelo.client.websocket import VcoWebSocket
     from pyvelo.core import PaginatedResult, PaginatedVcoModel, VcoModel
 
 
 class VcoClientBaseProtocol(Protocol):
-    """The transport that every operation mixin's methods are built on.
-
-    It holds no operation. A mixin method that calls an operation of its own
-    mixin on ``self`` types ``self`` as this protocol together with that mixin.
-    """
-
-    _vco_fqdn: str
-    _ws_cache: VcoWebSocket | None
+    """Send requests without depending on the groups that use them."""
 
     @property
     def read_only(self) -> bool: ...

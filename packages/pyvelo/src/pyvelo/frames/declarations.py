@@ -37,7 +37,6 @@ from pyvelo.client.groups.event import ENTERPRISE_EVENT_READS
 from pyvelo.client.groups.link_quality_event import LinkQualityEventGroup
 from pyvelo.client.groups.metrics import MetricsGroup
 from pyvelo.client.groups.monitoring import MonitoringGroup
-from pyvelo.client.operations import vco_method_of
 from pyvelo.client.schemas.enterprise import EDGE_LINK_FILTERS, GetEnterpriseEdges
 from pyvelo.client.schemas.event import EVENT_READ_FILTERS
 from pyvelo.client.schemas.firewall_log import FIREWALL_LOG_METHOD
@@ -432,8 +431,8 @@ def _methods(calls: Iterable[str]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(calls))
 
 
-def _methods_of(*operations: Callable[..., object] | str) -> tuple[str, ...]:
-    return tuple(op if isinstance(op, str) else vco_method_of(op) for op in operations)
+def _methods_of(*operations: str) -> tuple[str, ...]:
+    return operations
 
 
 _EDGES_LINKS_WITH_ROWS: Final = (Lookup("edges_links", "with_rows"),)

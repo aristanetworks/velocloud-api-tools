@@ -30,11 +30,6 @@ from pyvelo.client._stream_cursor import StreamCursor
 from pyvelo.client.attributes import OperationAttributes, helper
 from pyvelo.client.endpoints import Call, Group, PagedRead
 from pyvelo.client.exceptions import StreamCursorError
-from pyvelo.client.operations._tagging import (
-    EDGE,
-    EVENTS,
-    PM_QOE,
-)
 from pyvelo.client.schemas.event import (
     EVENT_PAGE_LIMIT,
     EnterpriseEventCount,
@@ -48,6 +43,11 @@ from pyvelo.client.schemas.event import (
     GetProxyEventsList,
     OperatorEventItem,
     ProxyEventItem,
+)
+from pyvelo.client.tags import (
+    EDGE,
+    EVENTS,
+    PM_QOE,
 )
 from pyvelo.core import (
     ApiInterval,

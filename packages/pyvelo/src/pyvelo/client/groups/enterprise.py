@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, cast, final
 
 from pydantic import MISSING
 
-from pyvelo.client.attributes import OperationAttributes, helper
+from pyvelo.client.attributes import OperationAttributes
 from pyvelo.client.endpoints import (
     Call,
     Counted,
@@ -15,26 +15,14 @@ from pyvelo.client.endpoints import (
     Group,
     ListCall,
     PagedRead,
+    shaped,
 )
-from pyvelo.client.enums.edge import GetEdgesWith
+from pyvelo.client.enums.edge import EdgeField, GetEdgesWith
 from pyvelo.client.exceptions import (
     VcoEmptyResultError,
 )
 from pyvelo.client.filters.report import Reported, report_or_none
-from pyvelo.client.filters.translate import split
-from pyvelo.client.operations._tagging import (
-    ADMIN,
-    COMMON,
-    CONFIG,
-    EDGE,
-    EVENTS,
-    PM_HEALTH,
-    PM_QOE,
-    SECURITY,
-)
-from pyvelo.client.operations.enterprise import (
-    edge_request,
-)
+from pyvelo.client.filters.translate import Split, item_keys, local_names, split
 from pyvelo.client.schemas.configuration import EnterpriseConfigurationProfile
 from pyvelo.client.schemas.enterprise import (
     EDGE_LINK_FILTERS,
@@ -117,6 +105,16 @@ from pyvelo.client.schemas.enterprise import (
 )
 from pyvelo.client.schemas.event import EnterpriseAlertItem, GetEnterpriseAlertsList
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
+from pyvelo.client.tags import (
+    ADMIN,
+    COMMON,
+    CONFIG,
+    EDGE,
+    EVENTS,
+    PM_HEALTH,
+    PM_QOE,
+    SECURITY,
+)
 from pyvelo.core import InsertionConfirmation, RowsModifiedConfirmation
 from pyvelo.core.base import ApiFilterTree, CountResult
 
@@ -125,6 +123,24 @@ if TYPE_CHECKING:
     from pyvelo.core.filters import Filter
 
 _COUNT: Counted[CountResult] = Counted(answer=CountResult, total=lambda a: a.count)
+
+
+def edge_request(
+    request: GetEnterpriseEdges,
+    plan: Split[ApiFilterTree],
+    spec: FilterSpec[ApiFilterTree],
+) -> GetEnterpriseEdges:
+    """*request* carrying the VCO's part of *plan* and the keys pyvelo's part reads."""
+    request = plan.request(request)
+    if request.fields_needed is MISSING:
+        return request
+    keys = item_keys(local_names(plan.report), spec, GetEnterpriseEdgesItem)
+    needed = [f for f in map(EdgeField, keys) if f not in request.fields_needed]
+    if not needed:
+        return request
+    return request.model_copy(
+        update={"fields_needed": [*request.fields_needed, *needed]}
+    )
 
 
 def _with_links(request: GetEnterpriseEdges) -> GetEnterpriseEdges:
@@ -935,11 +951,7 @@ class EnterpriseGroup(Group):
         result=EnterpriseRouteTableResult,
     )
 
-    @helper(
-        OperationAttributes(
-            entity="route", kind="status", effect="read", topics=frozenset({"routing"})
-        )
-    )
+    @shaped(_get_enterprise_route_table)
     async def get_enterprise_route_table(
         self,
         request: GetEnterpriseRouteTable,

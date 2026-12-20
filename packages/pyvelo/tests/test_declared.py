@@ -19,7 +19,6 @@ from pyvelo.client.schemas.event import GetEnterpriseEvents, GetEnterpriseEvents
 from pyvelo.client.schemas.monitoring import (
     LinkInsightsInterval,
 )
-from pyvelo.core import ApiInterval
 from pyvelo.core.base import CountResult
 from pyvelo.core.filters import F
 from pyvelo.testing import MockVcoClientFactory, make_jsonrpc_response
@@ -31,15 +30,6 @@ from ._type_support import (
 )
 
 _PAGE: JsonObject = {"metaData": {"more": False}, "data": []}
-_RESULTS: dict[str, object] = {
-    "edge/getEdge": {"id": 7},
-    "enterprise/getEnterpriseEdges": _PAGE,
-    "event/getEnterpriseEventsList": _PAGE,
-    "metrics/getEdgeLinkMetrics": [],
-    "metrics/getEdgeLinkSeries": [],
-}
-_HOUR = ApiInterval(start=datetime(2026, 12, 1, tzinfo=UTC))
-_LINK_EVENTS = F.event == "LINK_DEAD"
 
 
 def _recorder(
@@ -59,7 +49,7 @@ async def test_a_named_enterprise_wins_over_the_default(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     sent: list[JsonObject] = []
-    async with await mock_vco_client(_recorder(sent, _RESULTS.__getitem__)) as client:
+    async with await mock_vco_client(_recorder(sent, lambda _: {"id": 7})) as client:
         _ = await EdgeGroup(client, enterprise_id=42).get_edge(enterprise_id=5, id_=7)
         _ = await client.edge.get_edge(id_=7)
 

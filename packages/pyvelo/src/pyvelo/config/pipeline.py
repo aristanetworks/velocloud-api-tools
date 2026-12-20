@@ -3147,7 +3147,7 @@ async def _write_module(  # noqa: PLR0913 (existing: split it when it next chang
     profile_device_settings: DeviceSettingsConfigurationModule | None,
     reads: ModuleReads,
 ) -> ModuleWrite[Any]:
-    """``client.write_module``, with ``version_checked`` passed only when it is true.
+    """``client.configuration.write_module``. Pass ``version_checked`` only if true.
 
     A save without steps calls it as it always did, with the save's *reads*.
 

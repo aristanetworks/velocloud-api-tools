@@ -6,7 +6,6 @@ from typing import final
 
 from pyvelo.client.attributes import OperationAttributes
 from pyvelo.client.endpoints import Group, ListCall
-from pyvelo.client.operations._tagging import SYSTEM
 from pyvelo.client.schemas.network import (
     GetEligibleReplacementGateways,
     GetEligibleReplacementGatewaysResultItem,
@@ -25,6 +24,7 @@ from pyvelo.client.schemas.network import (
     GetNetworkOperatorUsers,
     GetNetworkOperatorUsersResultItem,
 )
+from pyvelo.client.tags import SYSTEM
 
 
 @final

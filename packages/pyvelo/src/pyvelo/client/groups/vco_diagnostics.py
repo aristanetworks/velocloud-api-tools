@@ -6,11 +6,11 @@ from typing import final
 
 from pyvelo.client.attributes import OperationAttributes
 from pyvelo.client.endpoints import Group, ListCall
-from pyvelo.client.operations._tagging import SYSTEM
 from pyvelo.client.schemas.vco_diagnostics import (
     GetVcoDbDiagnostics,
     VcoDbDiagnosticsResultItem,
 )
+from pyvelo.client.tags import SYSTEM
 
 
 @final

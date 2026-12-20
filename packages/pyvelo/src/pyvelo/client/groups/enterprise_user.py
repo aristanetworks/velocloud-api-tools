@@ -6,9 +6,6 @@ from typing import final
 
 from pyvelo.client.attributes import OperationAttributes
 from pyvelo.client.endpoints import Call, Group, ListCall
-from pyvelo.client.operations._tagging import (
-    ADMIN,
-)
 from pyvelo.client.schemas.enterprise_user import (
     EnterpriseUserApiTokenItem,
     EnterpriseUserResult,
@@ -16,6 +13,9 @@ from pyvelo.client.schemas.enterprise_user import (
     GetEnterpriseUser,
     GetEnterpriseUserApiTokens,
     GetEnterpriseUsersStatus,
+)
+from pyvelo.client.tags import (
+    ADMIN,
 )
 
 

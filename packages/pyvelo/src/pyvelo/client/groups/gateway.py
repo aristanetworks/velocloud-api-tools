@@ -6,11 +6,11 @@ from typing import final
 
 from pyvelo.client.attributes import OperationAttributes
 from pyvelo.client.endpoints import Group, ListCall
-from pyvelo.client.operations._tagging import CONFIG, EDGE
 from pyvelo.client.schemas.gateway import (
     GetGatewayEdgeAssignments,
     GetGatewayEdgeAssignmentsResultItem,
 )
+from pyvelo.client.tags import CONFIG, EDGE
 
 
 @final

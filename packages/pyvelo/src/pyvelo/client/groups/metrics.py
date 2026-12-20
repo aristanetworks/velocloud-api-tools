@@ -1,6 +1,6 @@
 """The metrics group as endpoint declarations, one per VCO method."""
 
-from typing import Any, Final, final
+from typing import Final, final
 
 from pyvelo.client.attributes import OperationAttributes
 from pyvelo.client.endpoints import (
@@ -12,7 +12,6 @@ from pyvelo.client.endpoints import (
     SortedList,
 )
 from pyvelo.client.filters.spec import FilterSpec
-from pyvelo.client.operations._tagging import PM_FLOW, PM_HEALTH, PM_QOE, SECURITY
 from pyvelo.client.paged import Paged
 from pyvelo.client.schemas.metrics import (
     EdgeAppLinkMetricsItem,
@@ -25,6 +24,7 @@ from pyvelo.client.schemas.metrics import (
     EdgeDestSeriesItem,
     EdgeDeviceMetricsItem,
     EdgeDeviceSeriesItem,
+    EdgeFlowFilter,
     EdgeLinkMetricsItem,
     EdgeLinkSeriesItem,
     EdgeNetworkInterfaceMetricsItem,
@@ -87,6 +87,7 @@ from pyvelo.client.schemas.metrics import (
     SdwanEdgePeerPathSeriesItem,
     dest_filterable,
 )
+from pyvelo.client.tags import PM_FLOW, PM_HEALTH, PM_QOE, SECURITY
 from pyvelo.core.versions import Availability, FeatureRelease
 
 RELEASE_6_0: Final = FeatureRelease(6, 0)
@@ -97,7 +98,9 @@ def _drop_summary_rows(read: Paged[FlowVisibilityItem]) -> Paged[FlowVisibilityI
     return read.filter(lambda item: not item.is_summary_row(), budgeted=False)
 
 
-def _dest_spec(request: GetEdgeDestMetrics | GetEdgeDestSeries) -> FilterSpec[Any]:
+def _dest_spec(
+    request: GetEdgeDestMetrics | GetEdgeDestSeries,
+) -> FilterSpec[list[EdgeFlowFilter]]:
     return dest_filterable(request.attribute)
 
 
@@ -469,6 +472,7 @@ class MetricsGroup(Group):
 
     get_edge_app_link_metrics = FilteredList(
         attributes=OperationAttributes(
+            anchor="edge",
             entity="app",
             kind="metrics",
             effect="read",
@@ -493,6 +497,7 @@ class MetricsGroup(Group):
 
     get_edge_app_link_series = FilteredList(
         attributes=OperationAttributes(
+            anchor="edge",
             entity="app",
             kind="series",
             effect="read",

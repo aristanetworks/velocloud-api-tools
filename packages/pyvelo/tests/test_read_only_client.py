@@ -10,7 +10,6 @@ import pytest
 import pyvelo
 from pyvelo import frames as frames_package
 from pyvelo.client import VcoClient, VcoReadOnlyError
-from pyvelo.client import operations as operations_package
 from pyvelo.client.enums.metrics import BasicMetricViewBy
 from pyvelo.client.enums.monitoring import DegradationViewBy
 from pyvelo.client.method_classes import READ_METHODS, WRITE_METHODS, is_read
@@ -146,10 +145,7 @@ def _method_sources() -> set[Path]:
         if _PORTAL_CALL.search(path.read_text(encoding="utf-8"))
     }
     return {
-        *Path(next(iter(operations_package.__path__)))
-        .parent.joinpath("groups")
-        .glob("*.py"),
-        *Path(next(iter(operations_package.__path__))).glob("*.py"),
+        *src.joinpath("client", "groups").glob("*.py"),
         *Path(next(iter(frames_package.__path__))).glob("*.py"),
         *callers,
     }

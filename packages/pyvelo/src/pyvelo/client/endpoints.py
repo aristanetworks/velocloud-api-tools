@@ -12,7 +12,7 @@ never the client's portal methods.
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Any, Self, overload, override
+from typing import Any, Protocol, Self, overload, override
 from uuid import UUID
 
 from pydantic import MISSING, BaseModel, RootModel
@@ -37,9 +37,9 @@ from pyvelo.core.filters import Filter, Sort
 from pyvelo.core.versions import EVERY_VERSION, Availability
 
 
-def _series[R: VcoModel](plan: Split[Any], request: R) -> R:
+def _series[R: VcoModel, W](plan: Split[W], request: R) -> R:
     """Prepare a series request without silently discarding its limit."""
-    if getattr(request, "limit", MISSING) is not MISSING and not plan.params:
+    if vars(request).get("limit", MISSING) is not MISSING and not plan.params:
         raise FilterError(
             "a series read keeps the VCO's top 10 groups and ignores limit unless "
             "the filter names its groups with == or in on the grouping field, so "
@@ -118,15 +118,15 @@ class _Choices:
     start: str | None = None
     """A ``next_page_link`` saved from an earlier read, to read on from."""
 
-    def split(self, spec: FilterSpec[Any]) -> Split[Any]:
+    def split[W](self, spec: FilterSpec[W]) -> Split[W]:
         return split(
             self.filters, spec, self.ids, sort=self.sort, quick_search=self.quick_search
         )
 
 
-def _spec_for[Req: VcoModel](
-    spec_of: Callable[[Req], FilterSpec[Any]] | None, request: Req
-) -> FilterSpec[Any]:
+def _spec_for[Req: VcoModel, W](
+    spec_of: Callable[[Req], FilterSpec[W]] | None, request: Req
+) -> FilterSpec[W]:
     if spec_of is not None:
         return spec_of(request)
     if not isinstance(request, FilterableRequest):
@@ -233,15 +233,17 @@ class _BoundListCall[**P, Req: VcoModel, Item: BaseModel]:
         self.endpoint: ListCall[P, Req, Item] = endpoint
         self.group: Group = group
 
-    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Awaitable[Sequence[Item]]:
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Awaitable[list[Item]]:
         return self.send(self.endpoint.request(*args, **kwargs))
 
-    async def send(self, request: Req) -> Sequence[Item]:
+    async def send(self, request: Req) -> list[Item]:
         """The items for a request already built."""
-        return await self.group.client.portal_list(
-            self.endpoint.method,
-            self.endpoint.prepared(self.group, request),
-            self.endpoint.item,
+        return list(
+            await self.group.client.portal_list(
+                self.endpoint.method,
+                self.endpoint.prepared(self.group, request),
+                self.endpoint.item,
+            )
         )
 
 
@@ -278,9 +280,9 @@ class SortedList[**P, Req: VcoModel, Item: BaseModel](
 
 class _BoundRanked[**P, Req: VcoModel, Item: BaseModel]:
     def __init__(
-        self, endpoint: _Ranked[P, Req, Item, Any], group: Group, choices: _Choices
+        self, endpoint: _Ranked[P, Req, Item, object], group: Group, choices: _Choices
     ) -> None:
-        self.endpoint: _Ranked[P, Req, Item, Any] = endpoint
+        self.endpoint: _Ranked[P, Req, Item, object] = endpoint
         self.group: Group = group
         self.choices: _Choices = choices
 
@@ -413,9 +415,9 @@ class ExpandedRead[**P, Req: PaginatedVcoModel, Row: BaseModel, Item](
 
 class _BoundPagedRead[**P, Req: PaginatedVcoModel, Item]:
     def __init__(
-        self, endpoint: _Paged[P, Req, Item, Any], group: Group, choices: _Choices
+        self, endpoint: _Paged[P, Req, Item, object], group: Group, choices: _Choices
     ) -> None:
-        self.endpoint: _Paged[P, Req, Item, Any] = endpoint
+        self.endpoint: _Paged[P, Req, Item, object] = endpoint
         self.group: Group = group
         self.choices: _Choices = choices
 
@@ -466,7 +468,7 @@ class _BoundPagedRead[**P, Req: PaginatedVcoModel, Item]:
             prepared = prepared.model_copy(update={"next_page_link": start})
         return plan.apply(self.endpoint.items(self.group.client, prepared))
 
-    def _planned(self, request: Req) -> tuple[Req, Split[Any]]:
+    def _planned(self, request: Req) -> tuple[Req, Split[object]]:
         request = self.endpoint.prepared(self.group, request)
         spec = _spec_for(self.endpoint.spec, request)
         plan = self.choices.split(spec)
@@ -528,3 +530,17 @@ class SearchCall:
     ) -> SearchReply:
         """Send a single page request."""
         return await client.search(self.resource, enterprise_logical_id, params)
+
+
+class _Decorator(Protocol):
+    def __call__[F: Callable[..., object]](self, fn: F, /) -> F: ...
+
+
+def shaped[**P, R: VcoModel, B](endpoint: Declared[P, R, B]) -> _Decorator:
+    """Link a helper to the declaration whose response it shapes."""
+
+    def decorate[F: Callable[..., object]](fn: F) -> F:
+        vars(fn)["__pyvelo_endpoint__"] = endpoint
+        return fn
+
+    return decorate

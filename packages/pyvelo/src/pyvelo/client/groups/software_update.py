@@ -11,13 +11,13 @@ from pyvelo.client.endpoints import (
     Group,
 )
 from pyvelo.client.enums.software_update import SoftwareUpdateType
-from pyvelo.client.operations._tagging import (
-    SYSTEM,
-)
 from pyvelo.client.schemas.software_update import (
     GenericSoftwareUpdateResult,
     GetFirmwareUpdatesList,
     GetSoftwareUpdatesList,
+)
+from pyvelo.client.tags import (
+    SYSTEM,
 )
 from pyvelo.core.base import CountResult
 

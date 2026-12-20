@@ -6,13 +6,13 @@ from typing import final
 
 from pyvelo.client.attributes import OperationAttributes
 from pyvelo.client.endpoints import Call, Group, ListCall
-from pyvelo.client.operations._tagging import SYSTEM
 from pyvelo.client.schemas.system import (
     GetSystemProperties,
     GetSystemProperty,
     SystemPropertyDetailResult,
     SystemPropertyResult,
 )
+from pyvelo.client.tags import SYSTEM
 
 
 @final

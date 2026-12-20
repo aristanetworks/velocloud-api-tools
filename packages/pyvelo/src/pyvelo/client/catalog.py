@@ -2,12 +2,12 @@
 
 import inspect
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 from types import MappingProxyType
 from typing import Literal, cast, get_args, get_type_hints
 
-from pyvelo.client.attributes import Anchor, OperationAttributes, Time
+from pyvelo.client.attributes import Anchor, Effect, OperationAttributes, Time, Topic
 from pyvelo.client.endpoints import (
     Call,
     CountedRead,
@@ -25,6 +25,7 @@ from pyvelo.client.filters.request import FilterableRequest
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.search import SearchReply
 from pyvelo.core import VcoModel
+from pyvelo.core.entities import Entity
 from pyvelo.core.versions import EVERY_VERSION, Availability, VcoVersionError
 
 
@@ -40,10 +41,7 @@ class Capabilities:
     quick_search: bool = False
     reported: bool = False
 
-    @property
-    def resumable(self) -> bool:
-        """A paged declaration accepts a saved page link."""
-        return self.paged
+    resumable: bool = False
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -63,6 +61,7 @@ class Operation:
     shape: Literal["model", "root", "list", "paged", "reported", "helper"]
     layer: Literal["wire", "shaped", "composite"]
     transport: Literal["portal", "search"] | None
+    helper: bool = False
     mode: Literal["awaited", "lazy", "streaming", "sync"]
 
     @property
@@ -75,11 +74,17 @@ class Operation:
         """Describe the public rows independently of pagination."""
         if self.attributes.summary:
             return "summary"
-        return "many" if self.shape in ("list", "paged", "reported") else "one"
+        return (
+            "many"
+            if self.mode == "streaming"
+            or self.shape in ("list", "paged", "reported")
+            or str(self.result).startswith(("Sequence[", "list["))
+            else "one"
+        )
 
 
 def _anchor(fields: set[str]) -> Anchor:
-    if "edge_id" in fields:
+    if fields.intersection({"edge_id", "edge_logical_id"}):
         return "edge"
     if "gateway_id" in fields:
         return "gateway"
@@ -100,9 +105,12 @@ def _operation(name: str, endpoint: Declared[..., VcoModel, object]) -> Operatio
     attrs = endpoint.attributes
     paged = isinstance(endpoint, (PagedRead, ExpandedRead, CountedRead))
     ranked = isinstance(endpoint, (FilteredList, SortedList))
-    filtered_pages = paged and issubclass(request, FilterableRequest)
+    filtered_pages = isinstance(endpoint, (PagedRead, ExpandedRead, CountedRead)) and (
+        endpoint.spec is not None or issubclass(request, FilterableRequest)
+    )
     caps = Capabilities(
         paged=paged,
+        resumable=paged,
         countable=isinstance(endpoint, CountedRead),
         expanded=isinstance(endpoint, ExpandedRead),
         filterable=filtered_pages or isinstance(endpoint, FilteredList),
@@ -202,11 +210,38 @@ def _members(prefix: str, group: type) -> Iterable[Operation]:
                 mode="awaited",
             )
         elif inspect.isfunction(value):
+            endpoint: object = vars(value).get("__pyvelo_endpoint__")
+            if isinstance(endpoint, Declared):
+                wire = _operation(
+                    qualified, cast("Declared[...,VcoModel,object]", endpoint)
+                )
+                signature = inspect.signature(value)
+                filtered = "filters" in signature.parameters
+                yield replace(
+                    wire,
+                    layer="shaped",
+                    helper=True,
+                    result=signature.return_annotation,
+                    capabilities=replace(
+                        wire.capabilities, filterable=filtered, reported=filtered
+                    ),
+                    shape="reported"
+                    if filtered
+                    else "list"
+                    if str(signature.return_annotation).startswith(
+                        ("Sequence[", "list[")
+                    )
+                    else wire.shape,
+                )
+                continue
             attrs: object = vars(value).get("__pyvelo_helper__")
             if isinstance(attrs, OperationAttributes):
                 sig = inspect.signature(value)
+                lazy = str(sig.return_annotation).startswith("Paged[")
+                streaming = inspect.isasyncgenfunction(value)
                 yield Operation(
                     name=qualified,
+                    helper=True,
                     method=None,
                     request=sig.parameters,
                     result=sig.return_annotation,
@@ -215,12 +250,18 @@ def _members(prefix: str, group: type) -> Iterable[Operation]:
                     time=attrs.time,
                     availability=None,
                     tags=vars(value).get("__pyvelo_domain_tags__", frozenset()),
-                    capabilities=Capabilities(),
-                    shape="helper",
+                    capabilities=Capabilities(
+                        paged=lazy,
+                        filterable="filters" in sig.parameters,
+                        sortable="sort" in sig.parameters,
+                    ),
+                    shape="paged" if lazy else "helper",
                     layer="composite",
                     transport=None,
                     mode="streaming"
-                    if inspect.isasyncgenfunction(value)
+                    if streaming
+                    else "lazy"
+                    if lazy
                     else "awaited"
                     if inspect.iscoroutinefunction(value)
                     else "sync",
@@ -240,9 +281,16 @@ def catalog() -> Mapping[str, Operation]:
     return MappingProxyType(entries)
 
 
-def find(
+def find(  # noqa: PLR0913 (independent keyword filters)
     *,
     method: str | None = None,
+    entity: Entity | None = None,
+    anchor: Anchor | None = None,
+    effect: Effect | None = None,
+    topic: Topic | None = None,
+    public: bool | None = None,
+    paged: bool | None = None,
+    countable: bool | None = None,
     attributes: OperationAttributes | None = None,
     capabilities: Capabilities | None = None,
 ) -> tuple[Operation, ...]:
@@ -251,6 +299,13 @@ def find(
         op
         for op in catalog().values()
         if (method is None or method == op.method)
+        and (entity is None or entity == op.attributes.entity)
+        and (anchor is None or anchor == op.anchor)
+        and (effect is None or effect == op.attributes.effect)
+        and (topic is None or topic in op.attributes.topics)
+        and (public is None or public == op.public)
+        and (paged is None or paged == op.capabilities.paged)
+        and (countable is None or countable == op.capabilities.countable)
         and (attributes is None or attributes == op.attributes)
         and (capabilities is None or capabilities == op.capabilities)
     )

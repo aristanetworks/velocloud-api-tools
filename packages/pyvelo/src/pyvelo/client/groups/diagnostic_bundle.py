@@ -7,9 +7,8 @@ from typing import TYPE_CHECKING, final
 
 from pydantic import MISSING
 
-from pyvelo.client.attributes import OperationAttributes, helper
-from pyvelo.client.endpoints import Call, Group, ListCall
-from pyvelo.client.operations._tagging import EDGE
+from pyvelo.client.attributes import OperationAttributes
+from pyvelo.client.endpoints import Call, Group, ListCall, shaped
 from pyvelo.client.schemas.diagnostic_bundles import (
     DeleteDiagnosticBundle,
     DeleteDiagnosticBundleResult,
@@ -21,6 +20,7 @@ from pyvelo.client.schemas.diagnostic_bundles import (
     UpdateDiagnosticBundle,
     UpdateDiagnosticBundleResult,
 )
+from pyvelo.client.tags import EDGE
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -80,14 +80,7 @@ class DiagnosticBundleGroup(Group):
         item=DiagnosticBundle,
     )
 
-    @helper(
-        OperationAttributes(
-            entity="diagnostic_bundle",
-            kind="inventory",
-            effect="read",
-            topics=frozenset({"platform"}),
-        )
-    )
+    @shaped(_get_diagnostic_bundles)
     async def get_diagnostic_bundles(
         self, request: GetDiagnosticBundles
     ) -> Sequence[DiagnosticBundle]:

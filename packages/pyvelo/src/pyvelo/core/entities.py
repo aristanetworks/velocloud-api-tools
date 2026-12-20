@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import Literal
 
-type Entity = Literal[
+type FrameEntity = Literal[
     "enterprise",
     "edge",
     "gateway",
@@ -32,38 +32,44 @@ type Entity = Literal[
     "firewall_url_reputation",
     "firewall_log_entry",
     "group",
-    "partner",
-    "network_service",
-    "object_group",
-    "user",
-    "role",
-    "api_token",
-    "certificate",
-    "license",
-    "alert",
-    "route",
-    "bgp_peer",
-    "bfd_peer",
-    "tunnel",
-    "software_image",
-    "property",
-    "diagnostic_bundle",
-    "css_site",
-    "cloud_security_service",
-    "module",
-    "configuration",
-    "device",
-    "flow",
-    "destination",
-    "firewall_rule",
-    "gateway_pool",
-    "branding_asset",
-    "migration",
-    "system",
-    "cluster",
-    "websocket",
-    "dynamic",
 ]
+
+type Entity = (
+    FrameEntity
+    | Literal[
+        "partner",
+        "network_service",
+        "object_group",
+        "user",
+        "role",
+        "api_token",
+        "certificate",
+        "license",
+        "alert",
+        "route",
+        "bgp_peer",
+        "bfd_peer",
+        "tunnel",
+        "software_image",
+        "property",
+        "diagnostic_bundle",
+        "css_site",
+        "cloud_security_service",
+        "module",
+        "configuration",
+        "device",
+        "flow",
+        "destination",
+        "firewall_rule",
+        "gateway_pool",
+        "branding_asset",
+        "migration",
+        "system",
+        "cluster",
+        "websocket",
+        "dynamic",
+    ]
+)
 
 
 @dataclass(frozen=True, slots=True)

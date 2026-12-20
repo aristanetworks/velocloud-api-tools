@@ -4,9 +4,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, final
 
-from pyvelo.client.attributes import OperationAttributes, helper
-from pyvelo.client.endpoints import Call, Group, ListCall
-from pyvelo.client.operations._tagging import EVENTS
+from pyvelo.client.attributes import OperationAttributes
+from pyvelo.client.endpoints import Call, Group, ListCall, shaped
 from pyvelo.client.schemas.alert_definition import (
     AlertableEventItem,
     AlertableEventsResult,
@@ -14,6 +13,7 @@ from pyvelo.client.schemas.alert_definition import (
     GetEnterpriseAlertableEvents,
     GetEnterpriseAlertDefinitions,
 )
+from pyvelo.client.tags import EVENTS
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -59,11 +59,7 @@ class AlertGroup(Group):
         result=AlertableEventsResult,
     )
 
-    @helper(
-        OperationAttributes(
-            entity="alert", kind="catalog", effect="read", topics=frozenset({"alerts"})
-        )
-    )
+    @shaped(_get_enterprise_alertable_events)
     async def get_enterprise_alertable_events(
         self, request: GetEnterpriseAlertableEvents
     ) -> Sequence[AlertableEventItem]:

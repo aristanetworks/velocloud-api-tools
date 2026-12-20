@@ -1,17 +1,10 @@
-import ast
 import datetime as dt
-import importlib
-import pkgutil
-from pathlib import Path
-from types import ModuleType
 from typing import Any
 
 import pytest
 from pydantic import MISSING, BaseModel
-from pyvelo.client import operations
 from pyvelo.client.catalog import catalog
 from pyvelo.client.enums.metrics import BasicMetricViewBy
-from pyvelo.client.operations import vco_method_of
 from pyvelo.client.schemas.metrics import (
     EdgeAppMetricsItem,
     EdgeDeviceMetricsItem,
@@ -26,7 +19,6 @@ from ._replay import (
 
 _FOLDER = "flows_events"
 _SKIPPED = {"edges", "segments", "applications", "identifiable_apps_ent"}
-_LIST_CALLS = {"portal_list": "list", "paged": "data"}
 _EMPTY_IS_ABSENT = {"enterpriseUsername", "edgeName", "segmentName", "edgeId"}
 _INTERVAL = {"start": "2026-12-03T06:00:00Z", "end": "2026-12-10T06:00:00Z"}
 
@@ -48,39 +40,7 @@ def _method_results() -> dict[str, list[tuple[str, type[BaseModel]]]]:
                 else "portal"
             )
             found.setdefault(entry.method, []).append((shape, entry.result))
-    for info in pkgutil.iter_modules(operations.__path__):
-        module = importlib.import_module(f"{operations.__name__}.{info.name}")
-        source = module.__file__
-        assert source is not None
-        tree = ast.parse(Path(source).read_text())
-        for call in ast.walk(tree):
-            if not isinstance(call, ast.Call) or not isinstance(
-                call.func, ast.Attribute
-            ):
-                continue
-            kind = _LIST_CALLS.get(call.func.attr, call.func.attr)
-            if not call.func.attr.startswith(("portal", "paged")) or len(call.args) < 3:
-                continue
-            method, model = _method_name(module, call.args[0]), call.args[2]
-            if method is None or not isinstance(model, ast.Name):
-                continue
-            result_type = getattr(module, model.id, None)
-            if isinstance(result_type, type) and issubclass(result_type, BaseModel):
-                found.setdefault(method, []).append((kind, result_type))
     return found
-
-
-def _method_name(module: ModuleType, node: ast.expr) -> str | None:
-    match node:
-        case ast.Constant(value=str(method)):
-            return method
-        case ast.Call(
-            func=ast.Name(id="vco_method_of"),
-            args=[ast.Attribute(value=ast.Name(id=owner), attr=operation)],
-        ):
-            return vco_method_of(getattr(getattr(module, owner), operation))
-        case _:
-            return None
 
 
 def _result(name: str) -> Any:

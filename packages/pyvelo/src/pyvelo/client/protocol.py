@@ -1,4 +1,4 @@
-"""The VCO client contract: the portal request methods and every operation mixin.
+"""The VCO client contract: the portal request methods and the operation groups.
 
 ``VcoClientProtocol`` sends JSON-RPC requests to ``/portal/`` and checks their
 HTTP status, JSON-RPC error and result. ``VcoClient`` subclasses it to add
@@ -25,14 +25,19 @@ from anyio.lowlevel import checkpoint_if_cancelled
 from pydantic import BaseModel, SecretStr, ValidationError
 
 from pyvelo.client._stream_cursor import vco_fingerprint
+from pyvelo.client.attributes import OperationAttributes, helper
 from pyvelo.client.auth import VcoAuth
+from pyvelo.client.endpoints import Call, Group
+from pyvelo.client.enums import UserType
 from pyvelo.client.exceptions import (
     VcoApiError,
     VcoClientNotInitializedError,
     VcoEmptyResultError,
+    VcoError,
     VcoHttpError,
     VcoOperationError,
     VcoReadOnlyError,
+    VcoUserTypeUnknownError,
 )
 from pyvelo.client.groups.alert import AlertGroup
 from pyvelo.client.groups.branding import BrandingGroup
@@ -67,10 +72,9 @@ from pyvelo.client.groups.system_property import SystemPropertyGroup
 from pyvelo.client.groups.vco_diagnostics import VcoDiagnosticsGroup
 from pyvelo.client.groups.vco_inventory import VcoInventoryGroup
 from pyvelo.client.method_classes import is_read
-from pyvelo.client.operations.enterprise import EnterpriseMixin
-from pyvelo.client.operations.generic import GenericMixin
-from pyvelo.client.operations.websocket import RemoteDiagnosticsMixin
 from pyvelo.client.paged import Paged
+from pyvelo.client.schemas.generic import GenericRequest, GenericResult
+from pyvelo.client.schemas.network import GetNetworkEnterprises
 from pyvelo.client.schemas.search import SearchReply
 from pyvelo.client.websocket import VcoWebSocket
 from pyvelo.core import (
@@ -79,6 +83,13 @@ from pyvelo.core import (
     PaginatedResult,
     PaginatedVcoModel,
     VcoModel,
+)
+
+_DYNAMIC = OperationAttributes(
+    entity="dynamic", kind="action", effect="dynamic", topics=frozenset({"platform"})
+)
+_SOCKET = OperationAttributes(
+    entity="websocket", kind="action", effect="action", topics=frozenset({"platform"})
 )
 
 
@@ -188,13 +199,8 @@ async def _guard_tls_handshake(request: httpx2.Request) -> None:
     _ = request.extensions.setdefault("trace", trace)
 
 
-class VcoClientProtocol(
-    EnterpriseMixin,
-    GenericMixin,
-    RemoteDiagnosticsMixin,
-    Protocol,
-):
-    """The VCO client: the portal request methods and every operation mixin's methods.
+class VcoClientProtocol(Protocol):
+    """The VCO client: the portal request methods and the operation groups.
 
     It is used inside ``async with``, which opens the HTTP client and, on leaving,
     closes it and any remote diagnostics WebSocket.
@@ -628,3 +634,96 @@ class VcoClientProtocol(
                 "Response is incomplete: pagination is unsupported for this request",
             )
         return page.data
+
+    @helper(
+        OperationAttributes(
+            entity="user", kind="access", effect="read", topics=frozenset({"access"})
+        )
+    )
+    async def determine_user_type(self) -> UserType:
+        """Determine which kind of user the authenticated token belongs to.
+
+        The user is an enterprise, MSP, or operator user.
+
+        Probes three endpoints in order with empty requests (the VCO infers identity
+        from the token context). Short-circuits on the first successful response.
+
+        Returns:
+            UserType.ENTERPRISE, UserType.MSP, or UserType.OPERATOR
+
+        Raises:
+            VcoError: If all three probes fail (token may be invalid or expired).
+        """
+        try:
+            await self.network.get_network_enterprises.send(GetNetworkEnterprises())
+        except VcoError:
+            pass
+        else:
+            return UserType.OPERATOR
+
+        try:
+            await EnterpriseProxyGroup(self).get_enterprise_proxy()
+        except VcoError:
+            pass
+        else:
+            return UserType.MSP
+
+        try:
+            await EnterpriseGroup(self).get_enterprise()
+        except VcoError:
+            pass
+        else:
+            return UserType.ENTERPRISE
+
+        raise VcoUserTypeUnknownError
+
+    @helper(_DYNAMIC)
+    async def execute_vco_api(
+        self, api_path: str, body: Mapping[str, object]
+    ) -> GenericResult:
+        """Execute a generic VCO API call for any operation no specific tool covers.
+
+        Common API paths include:
+        - /edge/getEdge - Get edge details
+        - /edge/getEdgeConfigurationStack - Get edge configuration
+        - /enterprise/getEnterpriseEdges - List edges
+        - /enterprise/getEnterpriseUsers - List users
+        - /metrics/getEdgeLinkMetrics - Get link metrics
+        - /event/getEnterpriseEvents - Get events
+
+        Returns:
+            API response
+        """
+        method_name = api_path.lstrip("/")
+        request = GenericRequest.model_validate(body)
+        endpoint = Call(
+            method=method_name,
+            request=GenericRequest,
+            result=GenericResult,
+            attributes=_DYNAMIC,
+        )
+        return await endpoint.answer(Group(self), request, GenericResult)
+
+    @helper(_SOCKET)
+    def websocket(self) -> VcoWebSocket:
+        """Borrow the client's WebSocket with `async with client.websocket() as ws`.
+
+        Sequential, nested and concurrent callers share the connection. Leaving
+        the block does not close it. Use close_websocket() for early teardown.
+        """
+        self._ws_cache = VcoWebSocket.shared(
+            self._ws_cache,
+            self._vco_fqdn,
+            self._http_client(),
+            read_only=self.read_only,
+        )
+        return self._ws_cache
+
+    @helper(_SOCKET)
+    async def close_websocket(self) -> None:
+        """Close the shared connection for every caller and fail pending requests."""
+        ws = self._ws_cache
+        if ws is not None:
+            await ws.close()
+            if self._ws_cache is ws:
+                self._ws_cache = None

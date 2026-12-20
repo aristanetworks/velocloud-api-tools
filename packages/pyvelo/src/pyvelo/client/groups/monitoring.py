@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Final, final
 
 from pydantic import RootModel
 
-from pyvelo.client.attributes import OperationAttributes, helper
+from pyvelo.client.attributes import OperationAttributes
 from pyvelo.client.endpoints import (
     Call,
     Counted,
@@ -14,6 +14,7 @@ from pyvelo.client.endpoints import (
     ExpandedRead,
     Group,
     ListCall,
+    shaped,
 )
 from pyvelo.client.filters.report import (
     FilterReport,
@@ -21,11 +22,6 @@ from pyvelo.client.filters.report import (
     report_or_none,
 )
 from pyvelo.client.filters.translate import split
-from pyvelo.client.operations._tagging import (
-    EVENTS,
-    PM_HEALTH,
-    PM_QOE,
-)
 from pyvelo.client.schemas.metrics import (
     AggregateEdgeLinkMetricsItem,
     GetAggregateEdgeLinkMetrics,
@@ -77,6 +73,11 @@ from pyvelo.client.schemas.monitoring import (
     GetWssLocationCreationStatus,
     LinkInsightsRequest,
 )
+from pyvelo.client.tags import (
+    EVENTS,
+    PM_HEALTH,
+    PM_QOE,
+)
 from pyvelo.core.base import IdentityLookup, missing_or
 from pyvelo.core.versions import Availability, FeatureRelease
 
@@ -110,7 +111,11 @@ class MonitoringGroup(Group):
         method="monitoring/getEnterpriseEdgeLinkStatus",
         request=GetEnterpriseEdgeLinkStatus,
         attributes=OperationAttributes(
-            entity="link", kind="status", effect="read", topics=frozenset({"overlay"})
+            anchor="enterprise",
+            entity="link",
+            kind="status",
+            effect="read",
+            topics=frozenset({"overlay"}),
         ),
         tags=frozenset({PM_QOE}),
         item=GetEnterpriseEdgeLinkStatusResultItem,
@@ -525,7 +530,7 @@ class MonitoringGroup(Group):
             entity="network_service",
             kind="status",
             effect="read",
-            topics=frozenset({"services"}),
+            topics=frozenset({"services", "security"}),
         ),
         tags=frozenset({PM_HEALTH}),
         row=RootModel[dict[str, object]],
@@ -578,7 +583,10 @@ class MonitoringGroup(Group):
         method="monitoring/getEnterpriseGatewayRouteTableConfig",
         request=GetEnterpriseGatewayRouteTableConfig,
         attributes=OperationAttributes(
-            entity="route", kind="status", effect="read", topics=frozenset({"routing"})
+            entity="route",
+            kind="configuration",
+            effect="read",
+            topics=frozenset({"routing"}),
         ),
         tags=frozenset({PM_HEALTH}),
         result=EnterpriseGatewayRouteTableConfigResult,
@@ -610,15 +618,7 @@ class MonitoringGroup(Group):
         result=GetLinkInsightsOverviewResult,
     )
 
-    @helper(
-        OperationAttributes(
-            entity="link",
-            kind="metrics",
-            effect="read",
-            topics=frozenset({"overlay"}),
-            summary=True,
-        )
-    )
+    @shaped(_get_link_insights_overview)
     async def get_link_insights_overview(
         self,
         request: GetLinkInsightsOverview,
@@ -653,15 +653,7 @@ class MonitoringGroup(Group):
         result=GetLinkFlapSummaryResult,
     )
 
-    @helper(
-        OperationAttributes(
-            entity="link",
-            kind="metrics",
-            effect="read",
-            topics=frozenset({"overlay"}),
-            summary=True,
-        )
-    )
+    @shaped(_get_link_flap_summary)
     async def get_link_flap_summary(
         self,
         request: GetLinkFlapSummary,
@@ -696,15 +688,7 @@ class MonitoringGroup(Group):
         result=GetLinkDegradationSummaryResult,
     )
 
-    @helper(
-        OperationAttributes(
-            entity="link",
-            kind="metrics",
-            effect="read",
-            topics=frozenset({"overlay"}),
-            summary=True,
-        )
-    )
+    @shaped(_get_link_degradation_summary)
     async def get_link_degradation_summary(
         self,
         request: GetLinkDegradationSummary,

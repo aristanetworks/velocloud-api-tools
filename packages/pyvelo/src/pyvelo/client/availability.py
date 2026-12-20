@@ -1,13 +1,10 @@
 """The VCO versions each API method is in, and the version a VCO reports."""
 
-import inspect
 from collections.abc import Mapping
 from functools import cache
 
 from pyvelo.client.catalog import catalog
 from pyvelo.client.method_classes import READ_METHODS, WRITE_METHODS
-from pyvelo.client.operations._tagging import availability_of, vco_method_of
-from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.system import VersionInfoResult
 from pyvelo.core.versions import (
     EVERY_VERSION,
@@ -23,14 +20,6 @@ def _declared() -> Mapping[str, Availability]:
     for entry in catalog().values():
         if entry.method is not None and entry.availability is not None:
             found[entry.method] = entry.availability
-    for _, operation in inspect.getmembers(VcoClientProtocol, inspect.isfunction):
-        try:
-            method = vco_method_of(operation)
-        except TypeError:
-            continue
-        availability = availability_of(operation)
-        if found.setdefault(method, availability) != availability:
-            raise VcoVersionError(f"operations sending {method} differ in versions")
     return found
 
 
