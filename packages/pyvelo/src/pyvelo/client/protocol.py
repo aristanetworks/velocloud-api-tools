@@ -60,6 +60,7 @@ from pyvelo.client.operations.system import SystemMixin
 from pyvelo.client.operations.websocket import RemoteDiagnosticsMixin
 from pyvelo.client.paged import Paged
 from pyvelo.client.schemas.search import SearchReply
+from pyvelo.client.websocket import VcoWebSocket
 from pyvelo.core import (
     JsonRpcRequest,
     JsonRpcResponse,
@@ -213,8 +214,7 @@ class VcoClientProtocol(
     _timeout: float = 60.0
     _exchange_hook: ExchangeHook | None = None
     _request_index: int = 0
-    _ws_cache: Any = None
-    _ws_cleanup_tasks: set[asyncio.Task[None]]
+    _ws_cache: VcoWebSocket | None = None
     _read_only: bool = False
 
     @property

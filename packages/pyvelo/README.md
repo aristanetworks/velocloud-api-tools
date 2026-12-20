@@ -805,6 +805,20 @@ so a restart resumes from the last committed batch. Cancellation cannot undo
 a write that reached the server. Native asyncio callers can cancel their
 tasks directly and let `asyncio.CancelledError` propagate.
 
+## WebSocket ownership
+
+`async with client.websocket() as ws` borrows the client's shared diagnostics
+connection. Nested and concurrent callers share a handshake. Leaving a block
+keeps the connection open for the next caller. Exiting the client closes it.
+Use `await client.close_websocket()` to disconnect everyone early and fail
+pending requests. The next call to `client.websocket()` creates a new socket.
+
+The VCO identifies replies by action, device and, for a diagnostic, test name.
+Wait for an outstanding request to finish before sending another with the same
+reply key. The client rejects duplicates with `VcoWebSocketError`.
+
+A directly constructed `VcoWebSocket` closes when its last context exits.
+
 ## Source request observations
 
 Pass an optional synchronous `request_observer` callback to `VcoClient` to

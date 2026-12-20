@@ -1,6 +1,7 @@
 """HTTPX WebSocket sessions own an AnyIO task group throughout the connection."""
 
 import asyncio
+import json
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, MutableMapping
 from contextlib import asynccontextmanager
@@ -11,7 +12,12 @@ import anyio.lowlevel
 import httpx2
 import pytest
 from httpx2.websockets import ASGIWebSocketTransport, WebSocketDisconnect
-from pyvelo.client import VcoClient, VcoWebSocketConnectionError
+from pyvelo.client import (
+    VcoClient,
+    VcoWebSocket,
+    VcoWebSocketConnectionError,
+    VcoWebSocketError,
+)
 
 
 @pytest.mark.parametrize("reconnect", [False, True])
@@ -155,5 +161,196 @@ async def test_httpx_session_round_trip_and_close(*, cancel_worker: bool) -> Non
                 workers.cancel_scope.cancel()
             else:
                 await client.close_websocket()
+        if cancel_worker:
+            assert ws.connected
+            assert not disconnected.is_set()
+            await client.close_websocket()
         await disconnected.wait()
         assert not ws.connected
+
+
+async def test_concurrent_and_nested_borrowers_share_one_client_session() -> None:
+    opening = asyncio.Event()
+    release = asyncio.Event()
+    closed = asyncio.Event()
+    opens = 0
+
+    @asynccontextmanager
+    async def session(_url: str) -> AsyncGenerator[AsyncMock]:
+        nonlocal opens
+        opens += 1
+        opening.set()
+        await release.wait()
+        ws = AsyncMock()
+        ws.receive_text.side_effect = _messages()
+        try:
+            yield ws
+        finally:
+            closed.set()
+
+    with patch.object(httpx2.AsyncClient, "websocket", staticmethod(session)):
+        async with (
+            asyncio.timeout(2),
+            VcoClient("vco.example.net", "test-token") as client,
+        ):
+
+            async def borrow() -> VcoWebSocket:
+                async with client.websocket() as ws:
+                    return ws
+
+            first = asyncio.create_task(borrow())
+            await opening.wait()
+            second = asyncio.create_task(borrow())
+            await asyncio.sleep(0)
+            release.set()
+            shared = await first
+            assert await second is shared
+            async with client.websocket() as outer:
+                async with client.websocket() as inner:
+                    assert inner is outer is shared
+                assert outer.connected
+            assert opens == 1
+            assert not closed.is_set()
+        assert closed.is_set()
+
+
+def _messages() -> Callable[[], Awaitable[str]]:
+    initial = True
+
+    async def receive() -> str:
+        nonlocal initial
+        if initial:
+            initial = False
+            return '{"token":"test-token"}'
+        await asyncio.Event().wait()
+        raise AssertionError
+
+    return receive
+
+
+async def test_buffered_disconnect_waits_for_replacement_handshake() -> None:
+    replacing = asyncio.Event()
+    release = asyncio.Event()
+
+    @asynccontextmanager
+    async def session(_url: str) -> AsyncGenerator[AsyncMock]:
+        ws = AsyncMock()
+        if not replacing.is_set():
+            replacing.set()
+            ws.receive_text.side_effect = ['{"token":"first"}', WebSocketDisconnect()]
+        else:
+            await release.wait()
+            ws.receive_text.side_effect = _messages()
+        yield ws
+
+    async with asyncio.timeout(2), VcoClient("vco.example.net", "test-token") as client:
+
+        async def enter() -> bool:
+            async with client.websocket() as ws:
+                return ws.connected
+
+        with patch.object(httpx2.AsyncClient, "websocket", staticmethod(session)):
+            task = asyncio.create_task(enter())
+            await replacing.wait()
+            await asyncio.sleep(0)
+            release.set()
+            assert await task
+
+
+async def test_cancelled_close_releases_pending_before_transport_finishes() -> None:
+    sent = asyncio.Event()
+    draining = asyncio.Event()
+    release = asyncio.Event()
+    closed = asyncio.Event()
+
+    @asynccontextmanager
+    async def session(_url: str) -> AsyncGenerator[AsyncMock]:
+        ws = AsyncMock()
+        ws.receive_text.side_effect = _messages()
+        ws.send_text.side_effect = lambda _payload: sent.set()
+        try:
+            yield ws
+        finally:
+            draining.set()
+            await release.wait()
+            closed.set()
+
+    async with asyncio.timeout(2), VcoClient("vco.example.net", "test-token") as client:
+        with patch.object(httpx2.AsyncClient, "websocket", staticmethod(session)):
+            async with client.websocket() as ws:
+                pending = asyncio.create_task(ws.list_diagnostics(uuid.uuid4()))
+                await sent.wait()
+                closing = asyncio.create_task(client.close_websocket())
+                await draining.wait()
+                _ = closing.cancel()
+                try:
+                    with pytest.raises(asyncio.CancelledError):
+                        await closing
+                    with pytest.raises(VcoWebSocketError, match="closed"):
+                        _ = await pending
+                finally:
+                    release.set()
+                    await closed.wait()
+
+
+async def test_duplicate_request_keeps_original_reply() -> None:
+    edge = uuid.uuid4()
+    sent = asyncio.Event()
+    reply = asyncio.Event()
+
+    @asynccontextmanager
+    async def session(_url: str) -> AsyncGenerator[AsyncMock]:
+        messages = 0
+
+        async def receive() -> str:
+            nonlocal messages
+            messages += 1
+            if messages == 1:
+                return '{"token":"test-token"}'
+            if messages == 2:
+                await reply.wait()
+                return json.dumps(
+                    {"action": "listDiagnostics", "data": {"logicalId": str(edge)}}
+                )
+            await asyncio.Event().wait()
+            raise AssertionError
+
+        ws = AsyncMock()
+        ws.receive_text.side_effect = receive
+        ws.send_text.side_effect = lambda _payload: sent.set()
+        yield ws
+
+    with patch.object(httpx2.AsyncClient, "websocket", staticmethod(session)):
+        async with (
+            asyncio.timeout(2),
+            VcoClient("vco.example.net", "test-token") as client,
+            client.websocket() as ws,
+        ):
+            first = asyncio.create_task(ws.list_diagnostics(edge))
+            await sent.wait()
+            with pytest.raises(VcoWebSocketError, match="already pending"):
+                _ = await ws.list_diagnostics(edge)
+            reply.set()
+            assert await first == {"logicalId": str(edge)}
+
+
+async def test_standalone_socket_closes_on_last_exit() -> None:
+    closed = asyncio.Event()
+
+    @asynccontextmanager
+    async def session(_url: str) -> AsyncGenerator[AsyncMock]:
+        ws = AsyncMock()
+        ws.receive_text.side_effect = _messages()
+        try:
+            yield ws
+        finally:
+            closed.set()
+
+    with patch.object(httpx2.AsyncClient, "websocket", staticmethod(session)):
+        async with httpx2.AsyncClient() as http:
+            socket = VcoWebSocket("vco.example.net", http)
+            async with socket:
+                async with socket:
+                    assert socket.connected
+                assert socket.connected
+            assert closed.is_set()
