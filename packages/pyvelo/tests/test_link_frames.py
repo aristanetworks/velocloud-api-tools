@@ -17,8 +17,11 @@ from pyvelo.core import ApiInterval
 from pyvelo.core.identity import EdgeIdentity, LinkIdentity
 from pyvelo.frames._time import INTERVAL_ALIGNED
 from pyvelo.frames.meta import Source, Vantage
+from pyvelo.testing.operations import stub_group
 
 if TYPE_CHECKING:
+    from types import SimpleNamespace
+
     from pyvelo.frames.frame import Frame
     from pyvelo.frames.reader import FrameReader
 
@@ -49,6 +52,13 @@ class Stub:
     async def get_edge_link_series(self, request: GetEdgeLinkSeries) -> list[Any]:
         self.sent.append(request)
         return [EdgeLinkSeriesItem.model_validate(i) for i in self.items]
+
+    @property
+    def metrics(self) -> SimpleNamespace:
+        return stub_group(
+            get_edge_link_metrics=self.get_edge_link_metrics,
+            get_edge_link_series=self.get_edge_link_series,
+        )
 
 
 def _source(frame: Frame) -> Source:

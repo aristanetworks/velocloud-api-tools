@@ -538,7 +538,7 @@ class FrameReader:
             metrics=metrics or MISSING,
             links=links or MISSING,
         )
-        result = await self._client.get_edge_link_metrics(request)
+        result = await self._client.metrics.get_edge_link_metrics.send(request)
         ctx = self._edge_context(
             "get_edge_link_metrics",
             edge_id,
@@ -579,7 +579,7 @@ class FrameReader:
             links=links or MISSING,
             max_samples=grid.max_samples,
         )
-        result = await self._client.get_edge_link_series(request)
+        result = await self._client.metrics.get_edge_link_series.send(request)
         ctx = self._edge_context(
             "get_edge_link_series",
             edge_id,
@@ -660,7 +660,9 @@ class FrameReader:
             enterprise_id=self._enterprise_or_missing,
             metrics=metrics or MISSING,
         )
-        result = await self._client.get_edge_network_interface_metrics(request)
+        result = await self._client.metrics.get_edge_network_interface_metrics.send(
+            request
+        )
         ctx = self._edge_context(
             "get_edge_interface_metrics", edge_id, interval, metrics=metrics
         )
@@ -692,7 +694,9 @@ class FrameReader:
             metrics=metrics or MISSING,
             max_samples=grid.max_samples,
         )
-        result = await self._client.get_edge_network_interface_series(request)
+        result = await self._client.metrics.get_edge_network_interface_series.send(
+            request
+        )
         ctx = self._edge_context(
             "get_edge_interface_series",
             edge_id,
@@ -730,7 +734,9 @@ class FrameReader:
             peer_logical_id=peer_logical_id,
             metrics=requested,
         )
-        result = await self._client.get_edge_sdwan_peer_path_metrics(request)
+        result = await self._client.metrics.get_edge_sdwan_peer_path_metrics.send(
+            request
+        )
         ctx = self._edge_context(
             "get_edge_path_metrics",
             edge_id,
@@ -778,7 +784,9 @@ class FrameReader:
             view_by=view,
             max_samples=grid.max_samples,
         )
-        result = await self._client.get_edge_sdwan_peer_path_series(request)
+        result = await self._client.metrics.get_edge_sdwan_peer_path_series.send(
+            request
+        )
         ctx = self._edge_context(
             "get_edge_path_series",
             edge_id,
@@ -816,7 +824,7 @@ class FrameReader:
         sent = nsd_metrics(metrics, edge=edge_id is not None)
         result: Sequence[NsdTunnelStatsResultItem | NsdEdgeTunnelStatsResultItem]
         if edge_id is not None:
-            result = await self._client.get_nsd_edge_tunnel_stats(
+            result = await self._client.metrics.get_nsd_edge_tunnel_stats.send(
                 GetNsdEdgeTunnelStats(
                     enterprise_id=self._enterprise_or_missing,
                     nsd_logical_id=nsd_logical_id,
@@ -826,7 +834,7 @@ class FrameReader:
                 )
             )
         else:
-            result = await self._client.get_nsd_tunnel_stats(
+            result = await self._client.metrics.get_nsd_tunnel_stats.send(
                 GetNsdTunnelStats(
                     enterprise_id=self._enterprise_or_missing,
                     nsd_logical_id=nsd_logical_id,
@@ -1043,7 +1051,7 @@ class FrameReader:
             enterprise_id=self._enterprise_or_missing,
             metrics=requested,
         )
-        result = await self._client.get_edge_status_metrics(request)
+        result = await self._client.metrics.get_edge_status_metrics.send(request)
         ctx = await self._edge_health_context(
             "get_edge_health_metrics", edge_id, interval, metrics=metrics
         )
@@ -1065,7 +1073,7 @@ class FrameReader:
             enterprise_id=self._enterprise_or_missing,
             metrics=requested,
         )
-        result = await self._client.get_edge_status_series(request)
+        result = await self._client.metrics.get_edge_status_series.send(request)
         ctx = await self._edge_health_context(
             "get_edge_health_series",
             edge_id,
@@ -1106,7 +1114,7 @@ class FrameReader:
             interval=interval,
             metrics=requested,
         )
-        result = await self._client.get_gateway_status_metrics(request)
+        result = await self._client.metrics.get_gateway_status_metrics.send(request)
         ctx = self._gateway_health_context(
             "get_gateway_health_metrics", gateway_id, interval, metrics=metrics
         )
@@ -1127,7 +1135,7 @@ class FrameReader:
             interval=interval,
             metrics=requested,
         )
-        result = await self._client.get_gateway_status_series(request)
+        result = await self._client.metrics.get_gateway_status_series.send(request)
         ctx = self._gateway_health_context(
             "get_gateway_health_series", gateway_id, interval, metrics=metrics
         )

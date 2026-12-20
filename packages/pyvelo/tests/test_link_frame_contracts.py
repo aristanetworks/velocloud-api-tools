@@ -20,11 +20,13 @@ from pyvelo.client.schemas.metrics import (
 from pyvelo.core import ApiInterval
 from pyvelo.frames.enums import FlowGroupBy
 from pyvelo.frames.reader import FrameReader
+from pyvelo.testing.operations import stub_group
 
 from ._replay import recording
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from types import SimpleNamespace
 
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.client.schemas.metrics import (
@@ -112,6 +114,10 @@ class TestLinkFrameRequests:
             self.qoe_requests.append(request)
             return GetLinkQualityEventsResult()
 
+        @property
+        def metrics(self) -> SimpleNamespace:
+            return stub_group(get_edge_link_series=self.get_edge_link_series)
+
     def _reader(self, client: FakeClient) -> FrameReader:
         protocol = cast("VcoClientProtocol", cast("object", client))
         return FrameReader(protocol, enterprise_id=1)
@@ -188,6 +194,13 @@ class AppFlowTestClient:
                 ]
             ],
             None,
+        )
+
+    @property
+    def metrics(self) -> SimpleNamespace:
+        return stub_group(
+            get_edge_app_metrics=self.get_edge_app_metrics,
+            get_edge_app_series=self.get_edge_app_series,
         )
 
 

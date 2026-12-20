@@ -57,7 +57,6 @@ from pyvelo.client.operations.functional_role import FunctionalRoleMixin
 from pyvelo.client.operations.gateway import GatewayMixin
 from pyvelo.client.operations.generic import GenericMixin
 from pyvelo.client.operations.license import LicenseMixin
-from pyvelo.client.operations.metrics import MetricsMixin
 from pyvelo.client.operations.migration import MigrationMixin
 from pyvelo.client.operations.monitoring import MonitoringMixin
 from pyvelo.client.operations.network import NetworkMixin
@@ -199,7 +198,6 @@ class VcoClientProtocol(
     GatewayMixin,
     GenericMixin,
     LicenseMixin,
-    MetricsMixin,
     MigrationMixin,
     MonitoringMixin,
     NetworkMixin,

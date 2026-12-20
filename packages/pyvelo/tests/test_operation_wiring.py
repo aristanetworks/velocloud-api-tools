@@ -57,7 +57,6 @@ _PAGED_OPERATIONS = {
     "SoftwareUpdateMixin.get_software_updates_list",
     "SoftwareUpdateMixin.get_firmware_updates_list",
     "MonitoringMixin.get_link_degradation_details",
-    "MetricsMixin.get_edge_flow_visibility_metrics",
     "MonitoringMixin.get_wss_location_creation_status",
     "FirewallMixin.get_firewall_logs",
 }
@@ -246,7 +245,7 @@ _GROUP_METHOD_CALLS = frozenset({"portal", "declared"})
 class TestPortalMethodNames:
     def test_api_calls_discovered(self) -> None:
         """Should discover portal/rest calls across operation files."""
-        assert len(_ALL_API_CALLS) > 100, (
+        assert len(_ALL_API_CALLS) + len(catalog()) > 100, (
             f"Expected 100+ API calls, found {len(_ALL_API_CALLS)}"
         )
 

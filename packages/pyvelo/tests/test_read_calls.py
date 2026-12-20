@@ -14,6 +14,7 @@ from pyvelo.client.enums.metrics import (
     FirewallUrlReputationViewBy,
 )
 from pyvelo.client.groups.enterprise import EnterpriseGroup
+from pyvelo.client.groups.metrics import MetricsGroup
 from pyvelo.client.operations import vco_method_of
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.core import ApiInterval
@@ -123,11 +124,11 @@ REPLIES: Mapping[str, object] = {
         "all": CATALOG,
         "routable": CATALOG,
     },
-    vco_method_of(VcoClientProtocol.get_edge_status_metrics): {},
-    vco_method_of(VcoClientProtocol.get_edge_status_series): {},
-    vco_method_of(VcoClientProtocol.get_gateway_status_metrics): {},
-    vco_method_of(VcoClientProtocol.get_gateway_status_series): {},
-    vco_method_of(VcoClientProtocol.get_enterprise_firewall_edge_count_metrics): {},
+    MetricsGroup.get_edge_status_metrics.method: {},
+    MetricsGroup.get_edge_status_series.method: {},
+    MetricsGroup.get_gateway_status_metrics.method: {},
+    MetricsGroup.get_gateway_status_series.method: {},
+    MetricsGroup.get_enterprise_firewall_edge_count_metrics.method: {},
     vco_method_of(VcoClientProtocol.get_link_insights_overview): {},
     vco_method_of(VcoClientProtocol.get_link_degradation_summary): {},
     vco_method_of(VcoClientProtocol.get_link_flap_summary): {},

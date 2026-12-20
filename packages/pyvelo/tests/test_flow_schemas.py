@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from pydantic import MISSING, BaseModel
 from pyvelo.client import operations
+from pyvelo.client.catalog import catalog
 from pyvelo.client.enums.metrics import BasicMetricViewBy
 from pyvelo.client.operations import vco_method_of
 from pyvelo.client.schemas.metrics import (
@@ -32,6 +33,21 @@ _INTERVAL = {"start": "2026-12-03T06:00:00Z", "end": "2026-12-10T06:00:00Z"}
 
 def _method_results() -> dict[str, list[tuple[str, type[BaseModel]]]]:
     found: dict[str, list[tuple[str, type[BaseModel]]]] = {}
+    for entry in catalog().values():
+        if (
+            entry.method
+            and isinstance(entry.result, type)
+            and issubclass(entry.result, BaseModel)
+            and not entry.capabilities.expanded
+        ):
+            shape = (
+                "data"
+                if entry.capabilities.paged
+                else "list"
+                if entry.shape in ("list", "reported")
+                else "portal"
+            )
+            found.setdefault(entry.method, []).append((shape, entry.result))
     for info in pkgutil.iter_modules(operations.__path__):
         module = importlib.import_module(f"{operations.__name__}.{info.name}")
         source = module.__file__

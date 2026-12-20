@@ -18,8 +18,11 @@ from pyvelo.core import ApiInterval
 from pyvelo.core.identity import EdgeIdentity
 from pyvelo.frames.meta import INTERVAL_AS_REQUESTED
 from pyvelo.frames.reader import FrameReader
+from pyvelo.testing.operations import stub_group
 
 if TYPE_CHECKING:
+    from types import SimpleNamespace
+
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.frames.frame import Frame
 
@@ -98,6 +101,13 @@ class Stub:
     ) -> list[NsdEdgeTunnelStatsResultItem]:
         self.requests.append(request)
         return [NsdEdgeTunnelStatsResultItem.model_validate(i) for i in self.items]
+
+    @property
+    def metrics(self) -> SimpleNamespace:
+        return stub_group(
+            get_nsd_tunnel_stats=self.get_nsd_tunnel_stats,
+            get_nsd_edge_tunnel_stats=self.get_nsd_edge_tunnel_stats,
+        )
 
 
 @pytest.fixture(autouse=True)

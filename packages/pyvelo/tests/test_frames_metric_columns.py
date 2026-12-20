@@ -22,11 +22,13 @@ from pyvelo.core import ApiInterval
 from pyvelo.frames._helpers import camel_to_snake, metric_columns
 from pyvelo.frames.enums import FlowGroupBy, FlowMetric
 from pyvelo.frames.reader import FrameReader
+from pyvelo.testing.operations import stub_group
 
 from ._replay import recording
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from types import SimpleNamespace
 
     from pyvelo.client.protocol import VcoClientProtocol
 
@@ -84,6 +86,15 @@ class Stub:
 
     async def get_edge_link_metrics(self, request: object) -> Sequence[object]:
         return self._answer(request)
+
+    @property
+    def metrics(self) -> SimpleNamespace:
+        return stub_group(
+            get_edge_app_metrics=self.get_edge_app_metrics,
+            get_edge_app_series=self.get_edge_app_series,
+            get_enterprise_flow_metrics=self.get_enterprise_flow_metrics,
+            get_edge_link_metrics=self.get_edge_link_metrics,
+        )
 
 
 def test_metric_columns_snake_case_in_order_without_duplicates() -> None:

@@ -11,10 +11,13 @@ from pyvelo.core.filters import F, S
 from pyvelo.frames import _time
 from pyvelo.frames.enums import FlowGroupBy, FlowMetric
 from pyvelo.frames.reader import FrameReader
+from pyvelo.testing.operations import stub_group
 
 from ._replay import Replay
 
 if TYPE_CHECKING:
+    from types import SimpleNamespace
+
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.testing import MockVcoClientFactory
 
@@ -74,6 +77,14 @@ class FlowStub:
     ) -> Reported[list[object]]:
         self.requests.append(request)
         return Reported([], None)
+
+    @property
+    def metrics(self) -> SimpleNamespace:
+        return stub_group(
+            get_edge_category_series=self.get_edge_category_series,
+            get_edge_dest_series=self.get_edge_dest_series,
+            get_edge_app_link_series=self.get_edge_app_link_series,
+        )
 
 
 @pytest.mark.anyio

@@ -33,6 +33,7 @@ from pyvelo.client.enums.monitoring import DegradationViewBy
 from pyvelo.client.filters.spec import FilterSpec
 from pyvelo.client.filters.translate import in_reaches_vco
 from pyvelo.client.groups.enterprise import EnterpriseGroup
+from pyvelo.client.groups.metrics import MetricsGroup
 from pyvelo.client.operations import vco_method_of
 from pyvelo.client.operations.event import ENTERPRISE_EVENT_READS
 from pyvelo.client.protocol import VcoClientProtocol
@@ -485,7 +486,7 @@ ENTERPRISE_FLOW_METRICS: Final = ReadDecl(
     },
     picked_by={"metrics": _FLOW_MEASURES},
     filters=GetEnterpriseFlowMetrics.filterable,
-    calls=Calls(_methods_of(VcoClientProtocol.get_enterprise_flow_metrics), "one"),
+    calls=Calls(_methods_of(MetricsGroup.get_enterprise_flow_metrics.method), "one"),
     lookups=(
         *_lookups_by_variant(ENTERPRISE_NAMES, "always"),
         Lookup("edges_links", "id_filter"),
@@ -496,7 +497,7 @@ EDGE_LINK_METRICS: Final = ReadDecl(
     kind="totals",
     output=edge_link_totals(_LINK_MEASURES),
     picked_by={"metrics": _LINK_MEASURES},
-    calls=Calls(_methods_of(VcoClientProtocol.get_edge_link_metrics), "one"),
+    calls=Calls(_methods_of(MetricsGroup.get_edge_link_metrics.method), "one"),
     lookups=_EDGES_LINKS_WITH_ROWS,
 )
 
@@ -504,7 +505,7 @@ EDGE_LINK_SERIES: Final = ReadDecl(
     kind="series",
     output=edge_link_series(_LINK_MEASURES),
     picked_by={"metrics": _LINK_MEASURES},
-    calls=Calls(_methods_of(VcoClientProtocol.get_edge_link_series), "one"),
+    calls=Calls(_methods_of(MetricsGroup.get_edge_link_series.method), "one"),
     lookups=_EDGES_LINKS_WITH_ROWS,
 )
 
@@ -522,7 +523,7 @@ EDGE_INTERFACE_METRICS: Final = ReadDecl(
     output=interface_totals(_INTERFACE_MEASURES),
     picked_by={"metrics": _INTERFACE_MEASURES},
     calls=Calls(
-        _methods_of(VcoClientProtocol.get_edge_network_interface_metrics), "one"
+        _methods_of(MetricsGroup.get_edge_network_interface_metrics.method), "one"
     ),
     lookups=_EDGES_LINKS_WITH_ROWS,
 )
@@ -532,7 +533,7 @@ EDGE_INTERFACE_SERIES: Final = ReadDecl(
     output=interface_series(_INTERFACE_MEASURES),
     picked_by={"metrics": _INTERFACE_MEASURES},
     calls=Calls(
-        _methods_of(VcoClientProtocol.get_edge_network_interface_series), "one"
+        _methods_of(MetricsGroup.get_edge_network_interface_series.method), "one"
     ),
     lookups=_EDGES_LINKS_WITH_ROWS,
 )
@@ -543,7 +544,9 @@ EDGE_PATH_METRICS: Final = ReadDecl(
     kind="totals",
     output=path_totals(_PATH_MEASURES),
     picked_by={"metrics": _PATH_MEASURES},
-    calls=Calls(_methods_of(VcoClientProtocol.get_edge_sdwan_peer_path_metrics), "one"),
+    calls=Calls(
+        _methods_of(MetricsGroup.get_edge_sdwan_peer_path_metrics.method), "one"
+    ),
     lookups=_EDGES_LINKS_WITH_ROWS,
 )
 
@@ -557,7 +560,9 @@ EDGE_PATH_SERIES: Final = ReadDecl(
         for view in PathSeriesViewBy
     },
     picked_by={"metrics": _PATH_MEASURES},
-    calls=Calls(_methods_of(VcoClientProtocol.get_edge_sdwan_peer_path_series), "one"),
+    calls=Calls(
+        _methods_of(MetricsGroup.get_edge_sdwan_peer_path_series.method), "one"
+    ),
     lookups=(Lookup("edges_links", "with_rows"),),
 )
 
@@ -574,8 +579,8 @@ NSD_TUNNEL_METRICS: Final = ReadDecl(
     picked_by={"metrics": tuple(nsd_measures(nsd_metrics(None, edge=False)))},
     calls=Calls(
         _methods_of(
-            VcoClientProtocol.get_nsd_tunnel_stats,
-            VcoClientProtocol.get_nsd_edge_tunnel_stats,
+            MetricsGroup.get_nsd_tunnel_stats.method,
+            MetricsGroup.get_nsd_edge_tunnel_stats.method,
         ),
         "one",
         by_arguments=True,
@@ -598,7 +603,7 @@ EDGE_FIREWALL_METRICS: Final = ReadDecl(
 EDGE_FIREWALL_SERIES: Final = ReadDecl(
     kind="series",
     output=IDPS_SERIES,
-    calls=Calls(_methods_of(VcoClientProtocol.get_edge_firewall_idps_series), "one"),
+    calls=Calls(_methods_of(MetricsGroup.get_edge_firewall_idps_series.method), "one"),
 )
 
 
@@ -621,9 +626,7 @@ ENTERPRISE_FIREWALL_METRICS: Final = ReadDecl(
         _methods(
             (
                 *(c.method for c in ENTERPRISE_FIREWALL_CALLS.values()),
-                vco_method_of(
-                    VcoClientProtocol.get_enterprise_firewall_edge_count_metrics
-                ),
+                MetricsGroup.get_enterprise_firewall_edge_count_metrics.method,
             )
         ),
         "one",
@@ -643,7 +646,7 @@ EDGE_HEALTH_METRICS: Final = ReadDecl(
     kind="totals",
     output=health_totals(EDGE_HEALTH, _EDGE_HEALTH_TOTALS),
     picked_by={"metrics": _EDGE_HEALTH_TOTALS},
-    calls=Calls(_methods_of(VcoClientProtocol.get_edge_status_metrics), "one"),
+    calls=Calls(_methods_of(MetricsGroup.get_edge_status_metrics.method), "one"),
     lookups=_EDGES_LINKS_ALWAYS,
 )
 
@@ -651,7 +654,7 @@ EDGE_HEALTH_SERIES: Final = ReadDecl(
     kind="series",
     output=health_series(EDGE_HEALTH, _EDGE_HEALTH_SAMPLES),
     picked_by={"metrics": _EDGE_HEALTH_SAMPLES},
-    calls=Calls(_methods_of(VcoClientProtocol.get_edge_status_series), "one"),
+    calls=Calls(_methods_of(MetricsGroup.get_edge_status_series.method), "one"),
     lookups=_EDGES_LINKS_WITH_ROWS,
 )
 
@@ -659,14 +662,14 @@ GATEWAY_HEALTH_METRICS: Final = ReadDecl(
     kind="totals",
     output=health_totals(GATEWAY_HEALTH, _GATEWAY_HEALTH_TOTALS),
     picked_by={"metrics": _GATEWAY_HEALTH_TOTALS},
-    calls=Calls(_methods_of(VcoClientProtocol.get_gateway_status_metrics), "one"),
+    calls=Calls(_methods_of(MetricsGroup.get_gateway_status_metrics.method), "one"),
 )
 
 GATEWAY_HEALTH_SERIES: Final = ReadDecl(
     kind="series",
     output=health_series(GATEWAY_HEALTH, _GATEWAY_HEALTH_SAMPLES),
     picked_by={"metrics": _GATEWAY_HEALTH_SAMPLES},
-    calls=Calls(_methods_of(VcoClientProtocol.get_gateway_status_series), "one"),
+    calls=Calls(_methods_of(MetricsGroup.get_gateway_status_series.method), "one"),
 )
 
 EDGE_QOE_SERIES: Final = ReadDecl(

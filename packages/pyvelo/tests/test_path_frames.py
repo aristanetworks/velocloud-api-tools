@@ -18,8 +18,11 @@ from pyvelo.core import ApiInterval
 from pyvelo.core.identity import EdgeIdentity
 from pyvelo.frames._time import INTERVAL_ALIGNED
 from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, IRREGULAR
+from pyvelo.testing.operations import stub_group
 
 if TYPE_CHECKING:
+    from types import SimpleNamespace
+
     from pyvelo.frames.frame import Frame
     from pyvelo.frames.reader import FrameReader
 
@@ -154,6 +157,13 @@ class Stub:
     ) -> list[SdwanEdgePeerPathSeriesItem]:
         self.sent.append(request)
         return [SdwanEdgePeerPathSeriesItem.model_validate(i) for i in self.items]
+
+    @property
+    def metrics(self) -> SimpleNamespace:
+        return stub_group(
+            get_edge_sdwan_peer_path_metrics=self.get_edge_sdwan_peer_path_metrics,
+            get_edge_sdwan_peer_path_series=self.get_edge_sdwan_peer_path_series,
+        )
 
 
 @pytest.fixture(autouse=True)

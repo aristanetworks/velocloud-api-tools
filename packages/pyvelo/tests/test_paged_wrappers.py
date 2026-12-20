@@ -62,7 +62,7 @@ WRAPPERS: list[tuple[str, Callable[[], Any]]] = [
         lambda: GetLinkDegradationDetails(interval=LINK_INTERVAL),
     ),
     (
-        "get_edge_flow_visibility_metrics",
+        "metrics.get_edge_flow_visibility_metrics.send",
         lambda: GetEdgeFlowVisibilityMetrics(edge_id=7, interval=INTERVAL),
     ),
     (
@@ -108,7 +108,7 @@ async def test_flow_visibility_drops_summary_row_and_counts_kept(
         lambda _r: page_response([flow_row(1), SUMMARY_ROW, flow_row(2)])
     )
     request = GetEdgeFlowVisibilityMetrics(edge_id=7, interval=INTERVAL)
-    got = await client.get_edge_flow_visibility_metrics(request).collect(2)
+    got = await client.metrics.get_edge_flow_visibility_metrics.send(request).collect(2)
     assert len(got.items) == 2
     assert not got.truncated
 
@@ -124,7 +124,7 @@ async def test_flow_visibility_page_size_from_max_items(
 
     client = await mock_vco_client(handler)
     request = GetEdgeFlowVisibilityMetrics(edge_id=7, interval=INTERVAL)
-    _ = await client.get_edge_flow_visibility_metrics(request).collect(5)
+    _ = await client.metrics.get_edge_flow_visibility_metrics.send(request).collect(5)
     assert sent[0]["limit"] == 5
 
 

@@ -91,7 +91,9 @@ class TestOperation:
             )
 
         client = await mock_vco_client(handler)
-        rows = await client.get_edge_flow_visibility_metrics(request_with(limit=2))
+        rows = await client.metrics.get_edge_flow_visibility_metrics.send(
+            request_with(limit=2)
+        )
 
         assert sent == [None, "flow-cursor"]
         assert [row.dest_fqdn for row in rows] == [
@@ -124,7 +126,9 @@ class TestOperation:
             )
 
         client = await mock_vco_client(handler)
-        rows = await client.get_edge_flow_visibility_metrics(request_with())
+        rows = await client.metrics.get_edge_flow_visibility_metrics.send(
+            request_with()
+        )
 
         assert len(rows) == 60_001
         assert rows[-1].dest_fqdn == "host2.example.com"
@@ -151,7 +155,9 @@ class TestOperation:
             )
 
         client = await mock_vco_client(handler)
-        paged = client.get_edge_flow_visibility_metrics(request_with(limit=1))
+        paged = client.metrics.get_edge_flow_visibility_metrics.send(
+            request_with(limit=1)
+        )
 
         rows = (await paged.collect(1)).items
 
@@ -175,7 +181,10 @@ class TestOperation:
             )
 
         client = await mock_vco_client(handler)
-        assert await client.get_edge_flow_visibility_metrics(request_with()) == []
+        assert (
+            await client.metrics.get_edge_flow_visibility_metrics.send(request_with())
+            == []
+        )
 
 
 class TestPageSize:
@@ -193,7 +202,7 @@ class TestPageSize:
             )
 
         client = await mock_vco_client(handler)
-        _ = await client.get_edge_flow_visibility_metrics(request)
+        _ = await client.metrics.get_edge_flow_visibility_metrics.send(request)
         return sent[0]
 
     async def test_default_page_is_largest(

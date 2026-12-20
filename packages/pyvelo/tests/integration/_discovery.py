@@ -124,7 +124,7 @@ async def _resolve_sdwan_peers(
 
     async def _resolve_paths(peer_logical_id: str) -> tuple[str, str]:
         try:
-            path_items = await client.get_edge_sdwan_peer_path_metrics(
+            path_items = await client.metrics.get_edge_sdwan_peer_path_metrics.send(
                 GetEdgeSdwanPeerPathMetrics(
                     edge_id=edge_id,
                     enterprise_id=enterprise_id,

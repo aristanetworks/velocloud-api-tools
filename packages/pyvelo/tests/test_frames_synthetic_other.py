@@ -11,8 +11,11 @@ from pyvelo.core import ApiInterval
 from pyvelo.frames._helpers import others_meta, without_synthetic_other
 from pyvelo.frames.enums import FlowGroupBy
 from pyvelo.frames.reader import FrameReader
+from pyvelo.testing.operations import stub_group
 
 if TYPE_CHECKING:
+    from types import SimpleNamespace
+
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.client.schemas.metrics import GetEdgeDestMetrics, GetEdgeDestSeries
 
@@ -72,6 +75,13 @@ class DestTestClient:
                 for name in ("x.example", "other")
             ],
             None,
+        )
+
+    @property
+    def metrics(self) -> SimpleNamespace:
+        return stub_group(
+            get_edge_dest_metrics=self.get_edge_dest_metrics,
+            get_edge_dest_series=self.get_edge_dest_series,
         )
 
 

@@ -25,7 +25,7 @@ from pyvelo.client.enums.metrics import (
     FirewallUrlReputationMetric,
     FirewallUrlReputationViewBy,
 )
-from pyvelo.client.operations import vco_method_of
+from pyvelo.client.groups.metrics import MetricsGroup
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.metrics import (
     FirewallEdgeSummaryMetricsItem,
@@ -348,57 +348,103 @@ type RankedEnterpriseType = Literal[
 
 type FirewallCall = VcoCall[
     list[FirewallFilter],
-    Callable[[VcoClientProtocol], Callable[..., Awaitable[RankedResult]]],
+    Callable[
+        [VcoClientProtocol], Callable[..., Callable[..., Awaitable[RankedResult]]]
+    ],
 ]
 
 
 ENTERPRISE_FIREWALL_CALLS: Final[Mapping[EnterpriseFirewallType, FirewallCall]] = {
     EnterpriseFirewallType.IDPS: VcoCall(
-        vco_method_of(VcoClientProtocol.get_enterprise_firewall_idps_metrics),
+        MetricsGroup.get_enterprise_firewall_idps_metrics.method,
         GetEnterpriseFirewallIdpsMetrics.filterable,
-        lambda c: c.get_enterprise_firewall_idps_metrics,
+        lambda c: (
+            lambda **choices: (
+                c.metrics.get_enterprise_firewall_idps_metrics.where(**choices).send
+            )
+        ),
     ),
     EnterpriseFirewallType.URL_CATEGORY: VcoCall(
-        vco_method_of(VcoClientProtocol.get_enterprise_firewall_url_category_metrics),
+        MetricsGroup.get_enterprise_firewall_url_category_metrics.method,
         GetEnterpriseFirewallUrlCategoryMetrics.filterable,
-        lambda c: c.get_enterprise_firewall_url_category_metrics,
+        lambda c: (
+            lambda **choices: (
+                c.metrics.get_enterprise_firewall_url_category_metrics.where(
+                    **choices
+                ).send
+            )
+        ),
     ),
     EnterpriseFirewallType.MALICIOUS_IP: VcoCall(
-        vco_method_of(VcoClientProtocol.get_enterprise_firewall_malicious_ip_metrics),
+        MetricsGroup.get_enterprise_firewall_malicious_ip_metrics.method,
         GetEnterpriseFirewallMaliciousIpMetrics.filterable,
-        lambda c: c.get_enterprise_firewall_malicious_ip_metrics,
+        lambda c: (
+            lambda **choices: (
+                c.metrics.get_enterprise_firewall_malicious_ip_metrics.where(
+                    **choices
+                ).send
+            )
+        ),
     ),
     EnterpriseFirewallType.URL_REPUTATION: VcoCall(
-        vco_method_of(VcoClientProtocol.get_enterprise_firewall_url_reputation_metrics),
+        MetricsGroup.get_enterprise_firewall_url_reputation_metrics.method,
         GetEnterpriseFirewallUrlReputationMetrics.filterable,
-        lambda c: c.get_enterprise_firewall_url_reputation_metrics,
+        lambda c: (
+            lambda **choices: (
+                c.metrics.get_enterprise_firewall_url_reputation_metrics.where(
+                    **choices
+                ).send
+            )
+        ),
     ),
     EnterpriseFirewallType.EDGE_SUMMARY: VcoCall(
-        vco_method_of(VcoClientProtocol.get_enterprise_firewall_edge_summary_metrics),
+        MetricsGroup.get_enterprise_firewall_edge_summary_metrics.method,
         GetEnterpriseFirewallEdgeSummaryMetrics.filterable,
-        lambda c: c.get_enterprise_firewall_edge_summary_metrics,
+        lambda c: (
+            lambda **choices: (
+                c.metrics.get_enterprise_firewall_edge_summary_metrics.where(
+                    **choices
+                ).send
+            )
+        ),
     ),
 }
 EDGE_FIREWALL_CALLS: Final[Mapping[FirewallType, FirewallCall]] = {
     FirewallType.IDPS: VcoCall(
-        vco_method_of(VcoClientProtocol.get_edge_firewall_idps_metrics),
+        MetricsGroup.get_edge_firewall_idps_metrics.method,
         GetEdgeFirewallIdpsMetrics.filterable,
-        lambda c: c.get_edge_firewall_idps_metrics,
+        lambda c: (
+            lambda **choices: (
+                c.metrics.get_edge_firewall_idps_metrics.where(**choices).send
+            )
+        ),
     ),
     FirewallType.URL_CATEGORY: VcoCall(
-        vco_method_of(VcoClientProtocol.get_edge_firewall_url_category_metrics),
+        MetricsGroup.get_edge_firewall_url_category_metrics.method,
         GetEdgeFirewallUrlCategoryMetrics.filterable,
-        lambda c: c.get_edge_firewall_url_category_metrics,
+        lambda c: (
+            lambda **choices: (
+                c.metrics.get_edge_firewall_url_category_metrics.where(**choices).send
+            )
+        ),
     ),
     FirewallType.MALICIOUS_IP: VcoCall(
-        vco_method_of(VcoClientProtocol.get_edge_firewall_malicious_ip_metrics),
+        MetricsGroup.get_edge_firewall_malicious_ip_metrics.method,
         GetEdgeFirewallMaliciousIpMetrics.filterable,
-        lambda c: c.get_edge_firewall_malicious_ip_metrics,
+        lambda c: (
+            lambda **choices: (
+                c.metrics.get_edge_firewall_malicious_ip_metrics.where(**choices).send
+            )
+        ),
     ),
     FirewallType.URL_REPUTATION: VcoCall(
-        vco_method_of(VcoClientProtocol.get_edge_firewall_url_reputation_metrics),
+        MetricsGroup.get_edge_firewall_url_reputation_metrics.method,
         GetEdgeFirewallUrlReputationMetrics.filterable,
-        lambda c: c.get_edge_firewall_url_reputation_metrics,
+        lambda c: (
+            lambda **choices: (
+                c.metrics.get_edge_firewall_url_reputation_metrics.where(**choices).send
+            )
+        ),
     ),
 }
 
@@ -457,8 +503,8 @@ class RankedRead:
         given = {"filters": filters, "ids": ids}
         method = self.call.send(client)
         return await method(
-            self.request, sort=sort, **{k: v for k, v in given.items() if v is not None}
-        )
+            sort=sort, **{k: v for k, v in given.items() if v is not None}
+        )(self.request)
 
     def frame(self, items: Sequence[RankedItem], meta: Totals) -> Frame:
         """A totals frame of *items*, one row per group, without the VCO's other row."""
@@ -659,7 +705,9 @@ async def edge_count_frame(
         enterprise_id=missing_if_none(enterprise_id),
     )
     sent_at = utc_now()
-    result = await client.get_enterprise_firewall_edge_count_metrics(request)
+    result = await client.metrics.get_enterprise_firewall_edge_count_metrics.send(
+        request
+    )
     output = FIREWALL_OUTPUTS[EnterpriseFirewallType.EDGE_COUNT]
     row = {c.name: plain(getattr(result, c.name, None)) for c in output.columns}
     return declared_frame(
@@ -690,7 +738,7 @@ async def edge_idps_series_frame(  # noqa: PLR0913 (one argument per VCO request
         metrics=list(FirewallIdpsMetric),
     )
     sent_at = utc_now()
-    items = await client.get_edge_firewall_idps_series(request)
+    items = await client.metrics.get_edge_firewall_idps_series.send(request)
     grids: list[Grid] = []
     rows: list[dict[str, object]] = []
     for item in items:

@@ -1,21 +1,15 @@
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
-from enum import Enum
-from typing import Final, NamedTuple, cast, get_args
-from uuid import UUID
+from typing import Final, NamedTuple
 
 import httpx2
 import pytest
 from pydantic import MISSING, ValidationError
 from pyvelo.client import VcoClient
 from pyvelo.client.endpoints import (
-    Call,
     Counted,
     CountedRead,
-    Declared,
-    PagedRead,
 )
-from pyvelo.client.enums.metrics import FirewallIdpsViewBy
 from pyvelo.client.enums.software_update import SoftwareUpdateType
 from pyvelo.client.exceptions import (
     PRECONDITION_FAILED,
@@ -28,8 +22,6 @@ from pyvelo.client.filters.spec import FilterError
 from pyvelo.client.groups.edge import EdgeGroup
 from pyvelo.client.groups.enterprise import EnterpriseGroup
 from pyvelo.client.groups.event import EventGroup
-from pyvelo.client.groups.metrics import MetricsGroup
-from pyvelo.client.operations.metrics import MetricsMixin
 from pyvelo.client.schemas.configuration import (
     ConfigurationModuleUpdate,
     GetConfigurationModules,
@@ -38,26 +30,18 @@ from pyvelo.client.schemas.configuration import (
 from pyvelo.client.schemas.edge_filter_spec import EVERY_EDGE_STATE
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdgeList, GetEnterpriseEdges
 from pyvelo.client.schemas.event import GetEnterpriseEvents, GetEnterpriseEventsItem
-from pyvelo.client.schemas.metrics import (
-    GetEdgeAppMetrics,
-    GetEdgeAppSeries,
-    GetEdgeFirewallIdpsMetrics,
-    GetEdgeFlowVisibilityMetrics,
-)
 from pyvelo.client.schemas.monitoring import (
     GetLinkDegradationDetails,
     LinkInsightsInterval,
 )
-from pyvelo.core import ApiInterval, VcoModel
+from pyvelo.core import ApiInterval
 from pyvelo.core.base import CountResult
-from pyvelo.core.filters import All, F, S, Sort
+from pyvelo.core.filters import F
 from pyvelo.core.layers import Edge, Profile
 from pyvelo.testing import MockVcoClientFactory, make_jsonrpc_response
 
 from ._type_support import (
     JsonObject,
-    JsonValue,
-    paged_rows_handler,
     parse_json_object,
     recorder,
 )
@@ -99,111 +83,6 @@ async def test_a_named_enterprise_wins_over_the_default(
         {"enterpriseId": 5, "id": 7},
         {"id": 7},
     ]
-
-
-_CURRENT_OPERATIONS: Final = frozenset(
-    name for name in vars(MetricsMixin) if not name.startswith("_")
-)
-_DECLARED: Final[Mapping[str, Declared[..., VcoModel, object]]] = {
-    name: value
-    for name, value in vars(MetricsGroup).items()
-    if isinstance(value, Declared)
-}
-_PEER: Final = UUID("00000000-0000-4000-8000-000000000001")
-
-
-def _value_for(annotation: object) -> JsonValue:
-    if annotation is int:
-        return 7
-    if annotation is UUID:
-        return str(_PEER)
-    if annotation is ApiInterval:
-        return _HOUR.model_dump(mode="json")
-    if isinstance(annotation, type) and issubclass(annotation, Enum):
-        return next(iter(annotation)).value
-    args = get_args(annotation)
-    if args and isinstance(args[0], type) and issubclass(args[0], Enum):
-        return [next(iter(args[0])).value]
-    return []
-
-
-def _minimal_request(declared: Declared[..., VcoModel, object]) -> VcoModel:
-    model = cast("type[VcoModel]", declared.request)  # every request is a model class
-    return model.model_validate(
-        {
-            name: _value_for(field.annotation)
-            for name, field in model.model_fields.items()
-            if field.is_required()
-        }
-    )
-
-
-def _answer(declared: Declared[..., VcoModel, object]) -> JsonValue:
-    if isinstance(declared, Call):
-        return {}
-    if isinstance(declared, PagedRead):
-        return {"metaData": {"more": False}, "data": []}
-    return []
-
-
-def test_the_metrics_group_declares_every_metrics_operation() -> None:
-    assert set(_DECLARED) == _CURRENT_OPERATIONS
-
-
-@pytest.mark.parametrize("name", sorted(_DECLARED))
-async def test_each_metrics_endpoint_sends_what_its_operation_sends(
-    name: str, mock_vco_client: MockVcoClientFactory
-) -> None:
-    declared = _DECLARED[name]
-    request = _minimal_request(declared)
-    sent: list[JsonObject] = []
-    answer = _answer(declared)
-    async with await mock_vco_client(_recorder(sent, lambda _: answer)) as client:
-        _ = await getattr(client, name)(request)
-        _ = await getattr(client.metrics, name).send(request)
-    assert len(sent) == 2
-    assert {**sent[0], "id": None} == {**sent[1], "id": None}
-
-
-async def test_filtered_and_sorted_metrics_reads_send_what_the_operations_send(
-    mock_vco_client: MockVcoClientFactory,
-) -> None:
-    app = GetEdgeAppMetrics(edge_id=1, interval=_HOUR, limit=5)
-    app_series = GetEdgeAppSeries(edge_id=1, interval=_HOUR)
-    idps = GetEdgeFirewallIdpsMetrics(
-        edge_id=1, interval=_HOUR, view_by=FirewallIdpsViewBy.SIGNATURE_NAME
-    )
-    flows = GetEdgeFlowVisibilityMetrics(edge_id=1, interval=_HOUR)
-    by_bytes: Sort = [S.bytes_rx.desc()]
-    sent: list[JsonObject] = []
-    async with await mock_vco_client(recorder(sent, [])) as client:
-        metrics = client.metrics
-        _ = await client.get_edge_app_metrics(app, filters=F.app_id == 5, sort=by_bytes)
-        _ = await metrics.get_edge_app_metrics.where(F.app_id == 5, sort=by_bytes).send(
-            app
-        )
-        _ = await client.get_edge_app_series(app_series, filters=F.dest_port == 443)
-        _ = await metrics.get_edge_app_series.where(F.dest_port == 443).send(app_series)
-        idps_sort: Sort = [S.threats_count.desc()]
-        _ = await client.get_edge_firewall_idps_metrics(idps, sort=idps_sort)
-        _ = await metrics.get_edge_firewall_idps_metrics.where(sort=idps_sort).send(
-            idps
-        )
-    paged: list[JsonObject] = []
-    async with await mock_vco_client(paged_rows_handler(paged, [])) as client:
-        flow_filter = All(all=[F.app_id == 1, F.next_hop == "hub"])
-        _ = await client.get_edge_flow_visibility_metrics(
-            flows, filters=flow_filter, quick_search="hub"
-        )
-        _ = await client.metrics.get_edge_flow_visibility_metrics.where(
-            flow_filter, quick_search="hub"
-        ).send(flows)
-    assert len(sent) == 6
-    for index in range(0, len(sent), 2):
-        assert sent[index] == sent[index + 1]
-    assert sent[0]["sort"] == "bytesRx"
-    assert len(paged) == 2
-    assert paged[0] == paged[1]
 
 
 _PRECONDITION_ERROR: Final[JsonObject] = {

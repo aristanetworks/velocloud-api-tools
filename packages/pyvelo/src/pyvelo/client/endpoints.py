@@ -15,25 +15,48 @@ from dataclasses import dataclass, replace
 from typing import Any, Self, overload, override
 from uuid import UUID
 
-from pydantic import BaseModel, RootModel
+from pydantic import MISSING, BaseModel, RootModel
 
 from pyvelo.client._client_protocol import VcoClientBaseProtocol
 from pyvelo.client.attributes import OperationAttributes
-from pyvelo.client.exceptions import VcoError, VcoOperationError
-from pyvelo.client.filters.report import Reported, refuse_local_count
-from pyvelo.client.filters.request import FilterableRequest
-from pyvelo.client.filters.spec import FilterSpec
-from pyvelo.client.filters.translate import Split, split
-from pyvelo.client.operations.metrics import (
-    reported,
-    series,
+from pyvelo.client.exceptions import VcoEmptyResultError, VcoError, VcoOperationError
+from pyvelo.client.filters.report import (
+    FilterReport,
+    Reported,
+    refuse_local_count,
+    report_or_none,
 )
+from pyvelo.client.filters.request import FilterableRequest
+from pyvelo.client.filters.spec import FilterError, FilterSpec
+from pyvelo.client.filters.translate import Split, split
 from pyvelo.client.paged import Paged
 from pyvelo.client.schemas.search import SearchReply
 from pyvelo.core import PaginatedVcoModel, VcoModel
 from pyvelo.core.base import IdentityLookup
 from pyvelo.core.filters import Filter, Sort
 from pyvelo.core.versions import EVERY_VERSION, Availability
+
+
+def _series[R: VcoModel](plan: Split[Any], request: R) -> R:
+    """Prepare a series request without silently discarding its limit."""
+    if getattr(request, "limit", MISSING) is not MISSING and not plan.params:
+        raise FilterError(
+            "a series read keeps the VCO's top 10 groups and ignores limit unless "
+            "the filter names its groups with == or in on the grouping field, so "
+            "limit would be silently dropped. Name the groups, or leave limit out"
+        )
+    return plan.request(request)
+
+
+async def _reported[T](
+    rows: Awaitable[Sequence[T]], report: FilterReport
+) -> Reported[list[T]]:
+    """Attach the filter report, treating an empty result as an empty list."""
+    try:
+        found = list(await rows)
+    except VcoEmptyResultError:
+        found = []
+    return Reported(found, report_or_none(report))
 
 
 class Group:
@@ -271,9 +294,9 @@ class _BoundRanked[**P, Req: VcoModel, Item: BaseModel]:
         request = self.endpoint.prepared(self.group, request)
         plan = self.choices.split(_spec_for(self.endpoint.spec, request))
         prepared = (
-            series(plan, request) if self.endpoint.series else plan.request(request)
+            _series(plan, request) if self.endpoint.series else plan.request(request)
         )
-        return await reported(
+        return await _reported(
             self.group.client.portal_list(
                 self.endpoint.method, prepared, self.endpoint.item
             ),
