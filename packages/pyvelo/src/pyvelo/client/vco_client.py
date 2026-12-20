@@ -26,6 +26,8 @@ from pyvelo.client.groups.diagnostic_bundle import DiagnosticBundleGroup
 from pyvelo.client.groups.disaster_recovery import DisasterRecoveryGroup
 from pyvelo.client.groups.edge import EdgeGroup
 from pyvelo.client.groups.enterprise import EnterpriseGroup
+from pyvelo.client.groups.enterprise_export import EnterpriseExportGroup
+from pyvelo.client.groups.enterprise_import import EnterpriseImportGroup
 from pyvelo.client.groups.enterprise_user import EnterpriseUserGroup
 from pyvelo.client.groups.event import EventGroup
 from pyvelo.client.groups.functional_role import FunctionalRoleGroup
@@ -106,6 +108,12 @@ class VcoClient(VcoClientProtocol):
         )
         self.service: ServiceGroup = ServiceGroup(self, enterprise_id=enterprise_id)
         self.license: LicenseGroup = LicenseGroup(self, enterprise_id=enterprise_id)
+        self.enterprise_export: EnterpriseExportGroup = EnterpriseExportGroup(
+            self, enterprise_id=enterprise_id
+        )
+        self.enterprise_import: EnterpriseImportGroup = EnterpriseImportGroup(
+            self, enterprise_id=enterprise_id
+        )
         self.edge: EdgeGroup = EdgeGroup(self, enterprise_id=enterprise_id)
         self.enterprise: EnterpriseGroup = EnterpriseGroup(
             self, enterprise_id=enterprise_id

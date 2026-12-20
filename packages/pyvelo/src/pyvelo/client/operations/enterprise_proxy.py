@@ -10,12 +10,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Protocol
 
 from pyvelo.client.operations._tagging import ADMIN, domain_tag
-from pyvelo.client.schemas.enterprise_export import (
-    ExportMetadataResult,
-    GetExportMetadata,
-    GetImportResult,
-    ImportResultResult,
-)
 from pyvelo.client.schemas.enterprise_proxy import (
     EnterpriseProxyCapabilitiesResult,
     EnterpriseProxyCloneableEnterpriseItem,
@@ -461,50 +455,4 @@ class EnterpriseProxyMixin(Protocol):
 
     # --- enterpriseExport/ endpoints ---
 
-    async def get_export_metadata(
-        self: VcoClientBaseProtocol,
-        request: GetExportMetadata,
-    ) -> ExportMetadataResult:
-        """Get job metadata for an enterprise configuration export package.
-
-        Fetches the job metadata for a configuration export operation, including the
-        secretKey, fileSize, and HMAC of the export package. Enterprise exports allow
-        migration of a complete enterprise configuration (profiles, edges, services,
-        etc.) from one VCO to another. This method retrieves metadata about an export
-        that has been previously initiated. Useful for tracking export job status and
-        obtaining information needed to download the export package.
-
-        Returns:
-            Export metadata including secretKey, fileSize, HMAC, and job status
-        """
-        return await self.portal(
-            "enterpriseExport/getExportMetadata",
-            request,
-            ExportMetadataResult,
-        )
-
     # --- enterpriseImport/ endpoints ---
-
-    async def get_import_result(
-        self: VcoClientBaseProtocol,
-        request: GetImportResult,
-    ) -> ImportResultResult:
-        """Get the results of an enterprise configuration import operation.
-
-        Fetches the details of a newly created enterprise resulting from a configuration
-        import. Enterprise imports allow migration of a complete enterprise
-        configuration from one VCO to another by importing a previously exported
-        configuration package. This method returns the outcome of the import including
-        the newly created enterprise details, any mapping changes, and import validation
-        results. Useful for verifying that an enterprise migration completed
-        successfully.
-
-        Returns:
-            Import result with newly created enterprise details, entity mappings, and
-            validation status
-        """
-        return await self.portal(
-            "enterpriseImport/getImportResult",
-            request,
-            ImportResultResult,
-        )

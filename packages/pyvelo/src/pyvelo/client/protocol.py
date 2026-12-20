@@ -42,6 +42,8 @@ from pyvelo.client.groups.diagnostic_bundle import DiagnosticBundleGroup
 from pyvelo.client.groups.disaster_recovery import DisasterRecoveryGroup
 from pyvelo.client.groups.edge import EdgeGroup
 from pyvelo.client.groups.enterprise import EnterpriseGroup
+from pyvelo.client.groups.enterprise_export import EnterpriseExportGroup
+from pyvelo.client.groups.enterprise_import import EnterpriseImportGroup
 from pyvelo.client.groups.enterprise_user import EnterpriseUserGroup
 from pyvelo.client.groups.event import EventGroup
 from pyvelo.client.groups.functional_role import FunctionalRoleGroup
@@ -230,6 +232,8 @@ class VcoClientProtocol(
     disaster_recovery: DisasterRecoveryGroup
     service: ServiceGroup
     license: LicenseGroup
+    enterprise_export: EnterpriseExportGroup
+    enterprise_import: EnterpriseImportGroup
     edge: EdgeGroup
     enterprise: EnterpriseGroup
     monitoring: MonitoringGroup
