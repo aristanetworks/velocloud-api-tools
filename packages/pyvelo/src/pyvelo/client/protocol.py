@@ -35,6 +35,7 @@ from pyvelo.client.exceptions import (
     VcoReadOnlyError,
 )
 from pyvelo.client.groups.alert import AlertGroup
+from pyvelo.client.groups.branding import BrandingGroup
 from pyvelo.client.groups.composite_role import CompositeRoleGroup
 from pyvelo.client.groups.configuration import ConfigurationGroup
 from pyvelo.client.groups.diagnostic_bundle import DiagnosticBundleGroup
@@ -45,12 +46,12 @@ from pyvelo.client.groups.event import EventGroup
 from pyvelo.client.groups.functional_role import FunctionalRoleGroup
 from pyvelo.client.groups.link_quality_event import LinkQualityEventGroup
 from pyvelo.client.groups.metrics import MetricsGroup
+from pyvelo.client.groups.migration import MigrationGroup
 from pyvelo.client.groups.monitoring import MonitoringGroup
 from pyvelo.client.groups.pki import PkiGroup
 from pyvelo.client.groups.role import RoleGroup
 from pyvelo.client.groups.software_update import SoftwareUpdateGroup
 from pyvelo.client.method_classes import is_read
-from pyvelo.client.operations.branding import BrandingMixin
 from pyvelo.client.operations.configuration import ConfigurationMixin
 from pyvelo.client.operations.disaster_recovery import DisasterRecoveryMixin
 from pyvelo.client.operations.enterprise import EnterpriseMixin
@@ -60,7 +61,6 @@ from pyvelo.client.operations.firewall import FirewallMixin
 from pyvelo.client.operations.gateway import GatewayMixin
 from pyvelo.client.operations.generic import GenericMixin
 from pyvelo.client.operations.license import LicenseMixin
-from pyvelo.client.operations.migration import MigrationMixin
 from pyvelo.client.operations.network import NetworkMixin
 from pyvelo.client.operations.service import ServiceMixin
 from pyvelo.client.operations.system import SystemMixin
@@ -184,7 +184,6 @@ async def _guard_tls_handshake(request: httpx2.Request) -> None:
 
 
 class VcoClientProtocol(
-    BrandingMixin,
     ConfigurationMixin,
     DisasterRecoveryMixin,
     EnterpriseMixin,
@@ -194,7 +193,6 @@ class VcoClientProtocol(
     GatewayMixin,
     GenericMixin,
     LicenseMixin,
-    MigrationMixin,
     NetworkMixin,
     ServiceMixin,
     SystemMixin,
@@ -226,6 +224,8 @@ class VcoClientProtocol(
     composite_role: CompositeRoleGroup
     functional_role: FunctionalRoleGroup
     pki: PkiGroup
+    branding: BrandingGroup
+    migration: MigrationGroup
     edge: EdgeGroup
     enterprise: EnterpriseGroup
     monitoring: MonitoringGroup

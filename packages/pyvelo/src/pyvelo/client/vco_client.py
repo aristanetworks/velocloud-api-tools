@@ -19,6 +19,7 @@ from pyvelo.client._event_age import EventAgeCache
 from pyvelo.client.auth import clean_token
 from pyvelo.client.exceptions import VcoRateLimitError
 from pyvelo.client.groups.alert import AlertGroup
+from pyvelo.client.groups.branding import BrandingGroup
 from pyvelo.client.groups.composite_role import CompositeRoleGroup
 from pyvelo.client.groups.configuration import ConfigurationGroup
 from pyvelo.client.groups.diagnostic_bundle import DiagnosticBundleGroup
@@ -29,6 +30,7 @@ from pyvelo.client.groups.event import EventGroup
 from pyvelo.client.groups.functional_role import FunctionalRoleGroup
 from pyvelo.client.groups.link_quality_event import LinkQualityEventGroup
 from pyvelo.client.groups.metrics import MetricsGroup
+from pyvelo.client.groups.migration import MigrationGroup
 from pyvelo.client.groups.monitoring import MonitoringGroup
 from pyvelo.client.groups.pki import PkiGroup
 from pyvelo.client.groups.role import RoleGroup
@@ -105,6 +107,10 @@ class VcoClient(VcoClientProtocol):
             self, enterprise_id=enterprise_id
         )
         self.pki: PkiGroup = PkiGroup(self, enterprise_id=enterprise_id)
+        self.branding: BrandingGroup = BrandingGroup(self, enterprise_id=enterprise_id)
+        self.migration: MigrationGroup = MigrationGroup(
+            self, enterprise_id=enterprise_id
+        )
         self.edge: EdgeGroup = EdgeGroup(self, enterprise_id=enterprise_id)
         self.enterprise: EnterpriseGroup = EnterpriseGroup(
             self, enterprise_id=enterprise_id
