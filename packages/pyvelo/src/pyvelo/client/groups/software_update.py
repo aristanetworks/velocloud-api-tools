@@ -4,7 +4,7 @@ from typing import final
 
 from pydantic import MISSING
 
-from pyvelo.client.attributes import OperationAttributes
+from pyvelo.client.attributes import read
 from pyvelo.client.endpoints import (
     COUNT_RESULT,
     CountedRead,
@@ -37,12 +37,7 @@ def _update_types[R: GetSoftwareUpdatesList | GetFirmwareUpdatesList](request: R
     return request.model_copy(update={"update_type": types})
 
 
-_SOFTWARE_IMAGE_CATALOG_READ = OperationAttributes(
-    entity="software_image",
-    kind="catalog",
-    effect="read",
-    topics=frozenset({"platform"}),
-)
+_SOFTWARE_IMAGE_CATALOG_READ = read("software_image", "catalog", "platform")
 
 
 @final

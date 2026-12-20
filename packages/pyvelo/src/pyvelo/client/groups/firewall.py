@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Final, cast, final
 
-from pyvelo.client.attributes import OperationAttributes, helper
+from pyvelo.client.attributes import helper, read
 from pyvelo.client.endpoints import Call, Group, SearchCall
 from pyvelo.client.exceptions import VcoHttpError, VcoOperationError
 from pyvelo.client.filters.translate import split
@@ -166,13 +166,8 @@ def _check_filters(filters: Filter | None) -> None:
     _ = split(filters, ROW_REPLY_SPEC, None)
 
 
-_LOGS: Final = OperationAttributes(
-    entity="firewall_log_entry",
-    kind="events",
-    effect="read",
-    topics=frozenset({"security"}),
-    anchor="enterprise",
-    time="interval",
+_LOGS: Final = read(
+    "firewall_log_entry", "events", "security", anchor="enterprise", time="interval"
 )
 
 
@@ -183,12 +178,7 @@ class FirewallGroup(Group):
     get_enterprise_firewall_rules = Call(
         method="firewall/getEnterpriseFirewallRules",
         request=GetEnterpriseFirewallRules,
-        attributes=OperationAttributes(
-            entity="firewall_rule",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"security"}),
-        ),
+        attributes=read("firewall_rule", "configuration", "security"),
         tags=frozenset({SECURITY}),
         result=GetEnterpriseFirewallRulesResult,
     )
@@ -212,12 +202,7 @@ class FirewallGroup(Group):
     get_malicious_ip_categories = Call(
         method="firewall/getMaliciousIpCategories",
         request=GetMaliciousIpCategories,
-        attributes=OperationAttributes(
-            entity="firewall_malicious_ip",
-            kind="catalog",
-            effect="read",
-            topics=frozenset({"security"}),
-        ),
+        attributes=read("firewall_malicious_ip", "catalog", "security"),
         tags=frozenset({SECURITY}),
         result=GetMaliciousIpCategoriesResult,
     )
@@ -239,12 +224,7 @@ class FirewallGroup(Group):
     get_url_filtering_categories = Call(
         method="firewall/getUrlFilteringCategories",
         request=GetUrlFilteringCategories,
-        attributes=OperationAttributes(
-            entity="firewall_url_category",
-            kind="catalog",
-            effect="read",
-            topics=frozenset({"security"}),
-        ),
+        attributes=read("firewall_url_category", "catalog", "security"),
         tags=frozenset({SECURITY}),
         result=GetUrlFilteringCategoriesResult,
     )

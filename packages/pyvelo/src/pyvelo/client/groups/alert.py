@@ -7,7 +7,7 @@ from collections.abc import Sequence
 # ruff: noqa: TC003  # The catalog resolves helper annotations at runtime.
 from typing import final
 
-from pyvelo.client.attributes import OperationAttributes
+from pyvelo.client.attributes import ALERT_CONFIGURATION_READ, read
 from pyvelo.client.endpoints import Call, Group, ListCall, shaped
 from pyvelo.client.schemas.alert_definition import (
     AlertableEventItem,
@@ -26,12 +26,7 @@ class AlertGroup(Group):
     get_enterprise_alert_definitions = ListCall(
         method="alert/getEnterpriseAlertDefinitions",
         request=GetEnterpriseAlertDefinitions,
-        attributes=OperationAttributes(
-            entity="alert",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"alerts"}),
-        ),
+        attributes=ALERT_CONFIGURATION_READ,
         tags=frozenset({EVENTS}),
         item=AlertDefinitionResult,
     )
@@ -52,9 +47,7 @@ class AlertGroup(Group):
     _get_enterprise_alertable_events = Call(
         method="alert/getEnterpriseAlertableEvents",
         request=GetEnterpriseAlertableEvents,
-        attributes=OperationAttributes(
-            entity="alert", kind="catalog", effect="read", topics=frozenset({"alerts"})
-        ),
+        attributes=read("alert", "catalog", "alerts"),
         tags=frozenset({EVENTS}),
         result=AlertableEventsResult,
     )

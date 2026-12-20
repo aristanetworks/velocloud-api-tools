@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import final
 
-from pyvelo.client.attributes import OperationAttributes
+from pyvelo.client.attributes import (
+    PARTNER_MIGRATION_STATUS_READ,
+)
 from pyvelo.client.endpoints import Call, Group
 from pyvelo.client.schemas.enterprise_export import (
     ExportMetadataResult,
@@ -19,12 +21,7 @@ class EnterpriseExportGroup(Group):
     get_export_metadata = Call(
         method="enterpriseExport/getExportMetadata",
         request=GetExportMetadata,
-        attributes=OperationAttributes(
-            entity="migration",
-            kind="status",
-            effect="read",
-            topics=frozenset({"partner"}),
-        ),
+        attributes=PARTNER_MIGRATION_STATUS_READ,
         result=ExportMetadataResult,
     )
     """Get job metadata for an enterprise configuration export package.

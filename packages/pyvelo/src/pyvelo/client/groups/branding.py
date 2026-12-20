@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import final
 
-from pyvelo.client.attributes import OperationAttributes
+from pyvelo.client.attributes import read
 from pyvelo.client.endpoints import Call, Group
 from pyvelo.client.schemas.branding import (
     BrandingAssetBlobResult,
@@ -13,12 +13,7 @@ from pyvelo.client.schemas.branding import (
     GetBrandingAssetBlob,
 )
 
-_BRANDING_ASSET_CONFIGURATION_READ = OperationAttributes(
-    entity="branding_asset",
-    kind="configuration",
-    effect="read",
-    topics=frozenset({"platform"}),
-)
+_BRANDING_ASSET_CONFIGURATION_READ = read("branding_asset", "configuration", "platform")
 
 
 @final

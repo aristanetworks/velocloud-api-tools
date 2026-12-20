@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import final
 
-from pyvelo.client.attributes import OperationAttributes
+from pyvelo.client.attributes import LINK_SERIES_READ
 from pyvelo.client.endpoints import Call, Group
 from pyvelo.client.schemas.link_quality import (
     GetLinkQualityEvents,
@@ -22,9 +22,7 @@ class LinkQualityEventGroup(Group):
     get_link_quality_events = Call(
         method="linkQualityEvent/getLinkQualityEvents",
         request=GetLinkQualityEvents,
-        attributes=OperationAttributes(
-            entity="link", kind="series", effect="read", topics=frozenset({"overlay"})
-        ),
+        attributes=LINK_SERIES_READ,
         tags=frozenset({PM_QOE}),
         result=GetLinkQualityEventsResult,
     )

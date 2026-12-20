@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import final
 
-from pyvelo.client.attributes import OperationAttributes
+from pyvelo.client.attributes import SYSTEM_STATUS_READ
 from pyvelo.client.endpoints import Call, Group
 from pyvelo.client.schemas.replication import (
     GetReplicationBlob,
@@ -14,10 +14,6 @@ from pyvelo.client.schemas.replication import (
 )
 from pyvelo.client.tags import SYSTEM
 
-_SYSTEM_STATUS_READ = OperationAttributes(
-    entity="system", kind="status", effect="read", topics=frozenset({"platform"})
-)
-
 
 @final
 class DisasterRecoveryGroup(Group):
@@ -26,7 +22,7 @@ class DisasterRecoveryGroup(Group):
     get_replication_status = Call(
         method="disasterRecovery/getReplicationStatus",
         request=GetReplicationStatus,
-        attributes=_SYSTEM_STATUS_READ,
+        attributes=SYSTEM_STATUS_READ,
         tags=frozenset({SYSTEM}),
         result=ReplicationStatusResult,
     )
@@ -47,7 +43,7 @@ class DisasterRecoveryGroup(Group):
     get_replication_blob = Call(
         method="disasterRecovery/getReplicationBlob",
         request=GetReplicationBlob,
-        attributes=_SYSTEM_STATUS_READ,
+        attributes=SYSTEM_STATUS_READ,
         tags=frozenset({SYSTEM}),
         result=ReplicationBlobResult,
     )

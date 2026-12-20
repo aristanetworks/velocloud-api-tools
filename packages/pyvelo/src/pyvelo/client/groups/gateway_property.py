@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import final
 
-from pyvelo.client.attributes import OperationAttributes
+from pyvelo.client.attributes import (
+    PROPERTY_CONFIGURATION_READ,
+)
 from pyvelo.client.endpoints import Group, ListCall
 from pyvelo.client.schemas.gateway import (
     GetGatewayProperties,
@@ -20,12 +22,7 @@ class GatewayPropertyGroup(Group):
     get_gateway_properties = ListCall(
         method="gatewayProperty/getGatewayProperties",
         request=GetGatewayProperties,
-        attributes=OperationAttributes(
-            entity="property",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=PROPERTY_CONFIGURATION_READ,
         tags=frozenset({SYSTEM}),
         item=GetGatewayPropertiesResultItem,
     )

@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from typing import final
 
-from pyvelo.client.attributes import OperationAttributes
+from pyvelo.client.attributes import (
+    API_TOKEN_ACCESS_READ,
+    USER_ACCESS_READ,
+    USER_STATUS_READ,
+)
 from pyvelo.client.endpoints import Call, Group, ListCall
 from pyvelo.client.schemas.operator_user import (
     GetOperatorUser,
@@ -24,9 +28,7 @@ class OperatorUserGroup(Group):
     get_operator_user = Call(
         method="operatorUser/getOperatorUser",
         request=GetOperatorUser,
-        attributes=OperationAttributes(
-            entity="user", kind="access", effect="read", topics=frozenset({"access"})
-        ),
+        attributes=USER_ACCESS_READ,
         tags=frozenset({SYSTEM}),
         result=OperatorUserResult,
     )
@@ -46,12 +48,7 @@ class OperatorUserGroup(Group):
     get_operator_user_api_tokens = ListCall(
         method="operatorUser/getApiTokens",
         request=GetOperatorUserApiTokens,
-        attributes=OperationAttributes(
-            entity="api_token",
-            kind="access",
-            effect="read",
-            topics=frozenset({"access"}),
-        ),
+        attributes=API_TOKEN_ACCESS_READ,
         tags=frozenset({SYSTEM}),
         item=OperatorUserApiTokenResult,
     )
@@ -69,9 +66,7 @@ class OperatorUserGroup(Group):
     get_operator_users_status = Call(
         method="operatorUser/getOperatorUsersStatus",
         request=GetOperatorUsersStatus,
-        attributes=OperationAttributes(
-            entity="user", kind="status", effect="read", topics=frozenset({"access"})
-        ),
+        attributes=USER_STATUS_READ,
         tags=frozenset({SYSTEM}),
         result=OperatorUserStatusResult,
     )

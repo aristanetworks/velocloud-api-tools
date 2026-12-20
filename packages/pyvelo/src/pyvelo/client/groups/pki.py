@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from typing import final
 
-from pyvelo.client.attributes import OperationAttributes
+from pyvelo.client.attributes import (
+    CERTIFICATE_INVENTORY_READ,
+    OperationAttributes,
+    read,
+)
 from pyvelo.client.endpoints import Call, Group, ListCall
 from pyvelo.client.schemas.pki import (
     EdgeCsrResult,
@@ -22,9 +26,7 @@ from pyvelo.client.schemas.pki import (
 )
 from pyvelo.client.tags import EDGE, SECURITY, SYSTEM
 
-_CERTIFICATE_STATUS_READ = OperationAttributes(
-    entity="certificate", kind="status", effect="read", topics=frozenset({"security"})
-)
+_CERTIFICATE_STATUS_READ = read("certificate", "status", "security")
 
 
 @final
@@ -34,12 +36,7 @@ class PkiGroup(Group):
     get_current_revoked_certificates = Call(
         method="pki/getCurrentRevokedCertificates",
         request=GetCurrentRevokedCertificates,
-        attributes=OperationAttributes(
-            entity="certificate",
-            kind="inventory",
-            effect="read",
-            topics=frozenset({"security"}),
-        ),
+        attributes=CERTIFICATE_INVENTORY_READ,
         tags=frozenset({SECURITY}),
         result=RevokedCertificatesResult,
     )

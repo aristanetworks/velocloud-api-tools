@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from typing import final
 
-from pyvelo.client.attributes import OperationAttributes
+from pyvelo.client.attributes import (
+    API_TOKEN_ACCESS_READ,
+    USER_ACCESS_READ,
+    USER_STATUS_READ,
+)
 from pyvelo.client.endpoints import Call, Group, ListCall
 from pyvelo.client.schemas.enterprise_user import (
     EnterpriseUserApiTokenItem,
@@ -26,9 +30,7 @@ class EnterpriseUserGroup(Group):
     get_enterprise_user = Call(
         method="enterpriseUser/getEnterpriseUser",
         request=GetEnterpriseUser,
-        attributes=OperationAttributes(
-            entity="user", kind="access", effect="read", topics=frozenset({"access"})
-        ),
+        attributes=USER_ACCESS_READ,
         tags=frozenset({ADMIN}),
         result=EnterpriseUserResult,
     )
@@ -47,12 +49,7 @@ class EnterpriseUserGroup(Group):
     get_enterprise_user_api_tokens = ListCall(
         method="enterpriseUser/getApiTokens",
         request=GetEnterpriseUserApiTokens,
-        attributes=OperationAttributes(
-            entity="api_token",
-            kind="access",
-            effect="read",
-            topics=frozenset({"access"}),
-        ),
+        attributes=API_TOKEN_ACCESS_READ,
         tags=frozenset({ADMIN}),
         item=EnterpriseUserApiTokenItem,
     )
@@ -70,9 +67,7 @@ class EnterpriseUserGroup(Group):
     get_enterprise_users_status = Call(
         method="enterpriseUser/getEnterpriseUsersStatus",
         request=GetEnterpriseUsersStatus,
-        attributes=OperationAttributes(
-            entity="user", kind="status", effect="read", topics=frozenset({"access"})
-        ),
+        attributes=USER_STATUS_READ,
         tags=frozenset({ADMIN}),
         result=EnterpriseUsersStatusResult,
     )

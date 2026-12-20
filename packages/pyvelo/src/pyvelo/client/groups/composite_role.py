@@ -4,17 +4,13 @@ from __future__ import annotations
 
 from typing import final
 
-from pyvelo.client.attributes import OperationAttributes
+from pyvelo.client.attributes import ROLE_ACCESS_READ
 from pyvelo.client.endpoints import Call, Group
 from pyvelo.client.schemas.composite_role import (
     CompositeRoleResult,
     GetCompositeRoleByEnterprise,
     GetCompositeRoleByEnterpriseProxy,
     GetCompositeRoleByOperator,
-)
-
-_ROLE_ACCESS_READ = OperationAttributes(
-    entity="role", kind="access", effect="read", topics=frozenset({"access"})
 )
 
 
@@ -25,7 +21,7 @@ class CompositeRoleGroup(Group):
     get_composite_role_by_enterprise = Call(
         method="compositeRole/getCompositeRoleByEnterprise",
         request=GetCompositeRoleByEnterprise,
-        attributes=_ROLE_ACCESS_READ,
+        attributes=ROLE_ACCESS_READ,
         result=CompositeRoleResult,
     )
     """Get all composite roles defined for an enterprise.
@@ -45,7 +41,7 @@ class CompositeRoleGroup(Group):
     get_composite_role_by_enterprise_proxy = Call(
         method="compositeRole/getCompositeRoleByEnterpriseProxy",
         request=GetCompositeRoleByEnterpriseProxy,
-        attributes=_ROLE_ACCESS_READ,
+        attributes=ROLE_ACCESS_READ,
         result=CompositeRoleResult,
     )
     """Get all composite roles defined for a partner (MSP).
@@ -63,7 +59,7 @@ class CompositeRoleGroup(Group):
     get_composite_role_by_operator = Call(
         method="compositeRole/getCompositeRoleByOperator",
         request=GetCompositeRoleByOperator,
-        attributes=_ROLE_ACCESS_READ,
+        attributes=ROLE_ACCESS_READ,
         result=CompositeRoleResult,
     )
     """Get all composite roles defined for an operator (network).

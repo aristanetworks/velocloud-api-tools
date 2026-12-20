@@ -2,7 +2,7 @@
 
 from typing import Final, final
 
-from pyvelo.client.attributes import OperationAttributes
+from pyvelo.client.attributes import LINK_SERIES_READ, read
 from pyvelo.client.endpoints import (
     Call,
     FilteredList,
@@ -104,43 +104,19 @@ def _dest_spec(
     return dest_filterable(request.attribute)
 
 
-_FLOW_METRICS_READ = OperationAttributes(
-    entity="flow", kind="metrics", effect="read", topics=frozenset({"applications"})
+_FLOW_METRICS_READ = read("flow", "metrics", "applications")
+_FIREWALL_IDPS_METRICS_READ = read("firewall_idps", "metrics", "security")
+_FIREWALL_MALICIOUS_IP_METRICS_READ = read(
+    "firewall_malicious_ip", "metrics", "security"
 )
-_FIREWALL_IDPS_METRICS_READ = OperationAttributes(
-    entity="firewall_idps",
-    kind="metrics",
-    effect="read",
-    topics=frozenset({"security"}),
+_FIREWALL_URL_CATEGORY_METRICS_READ = read(
+    "firewall_url_category", "metrics", "security"
 )
-_FIREWALL_MALICIOUS_IP_METRICS_READ = OperationAttributes(
-    entity="firewall_malicious_ip",
-    kind="metrics",
-    effect="read",
-    topics=frozenset({"security"}),
+_FIREWALL_URL_REPUTATION_METRICS_READ = read(
+    "firewall_url_reputation", "metrics", "security"
 )
-_FIREWALL_URL_CATEGORY_METRICS_READ = OperationAttributes(
-    entity="firewall_url_category",
-    kind="metrics",
-    effect="read",
-    topics=frozenset({"security"}),
-)
-_FIREWALL_URL_REPUTATION_METRICS_READ = OperationAttributes(
-    entity="firewall_url_reputation",
-    kind="metrics",
-    effect="read",
-    topics=frozenset({"security"}),
-)
-_EDGE_METRICS_READ = OperationAttributes(
-    entity="edge",
-    kind="metrics",
-    effect="read",
-    topics=frozenset({"security"}),
-    summary=True,
-)
-_NSD_TUNNEL_METRICS_READ = OperationAttributes(
-    entity="nsd_tunnel", kind="metrics", effect="read", topics=frozenset({"services"})
-)
+_EDGE_METRICS_READ = read("edge", "metrics", "security", summary=True)
+_NSD_TUNNEL_METRICS_READ = read("nsd_tunnel", "metrics", "services")
 
 
 @final
@@ -148,9 +124,7 @@ class MetricsGroup(Group):
     """The VCO's ``metrics/`` methods."""
 
     get_edge_sdwan_peer_path_metrics = ListCall(
-        attributes=OperationAttributes(
-            entity="path", kind="metrics", effect="read", topics=frozenset({"overlay"})
-        ),
+        attributes=read("path", "metrics", "overlay"),
         method="metrics/getEdgeSDWANPeerPathMetrics",
         request=GetEdgeSdwanPeerPathMetrics,
         item=SdwanEdgePeerPathMetricsItem,
@@ -170,9 +144,7 @@ class MetricsGroup(Group):
         Array of peer path metric summaries grouped by peer and path"""
 
     get_edge_sdwan_peer_path_series = ListCall(
-        attributes=OperationAttributes(
-            entity="path", kind="series", effect="read", topics=frozenset({"overlay"})
-        ),
+        attributes=read("path", "series", "overlay"),
         method="metrics/getEdgeSDWANPeerPathSeries",
         request=GetEdgeSdwanPeerPathSeries,
         item=SdwanEdgePeerPathSeriesItem,
@@ -214,12 +186,7 @@ class MetricsGroup(Group):
         Array of flow metric entries with traffic statistics and classification info"""
 
     get_edge_app_metrics = FilteredList(
-        attributes=OperationAttributes(
-            entity="app",
-            kind="metrics",
-            effect="read",
-            topics=frozenset({"applications"}),
-        ),
+        attributes=read("app", "metrics", "applications"),
         method="metrics/getEdgeAppMetrics",
         request=GetEdgeAppMetrics,
         item=EdgeAppMetricsItem,
@@ -238,12 +205,7 @@ class MetricsGroup(Group):
         Array of flow data objects, one per application, with traffic metrics"""
 
     get_edge_device_metrics = FilteredList(
-        attributes=OperationAttributes(
-            entity="device",
-            kind="metrics",
-            effect="read",
-            topics=frozenset({"applications"}),
-        ),
+        attributes=read("device", "metrics", "applications"),
         method="metrics/getEdgeDeviceMetrics",
         request=GetEdgeDeviceMetrics,
         item=EdgeDeviceMetricsItem,
@@ -262,9 +224,7 @@ class MetricsGroup(Group):
         Array of flow data objects, one per client device"""
 
     get_edge_status_metrics = Call(
-        attributes=OperationAttributes(
-            entity="edge", kind="metrics", effect="read", topics=frozenset({"platform"})
-        ),
+        attributes=read("edge", "metrics", "platform"),
         method="metrics/getEdgeStatusMetrics",
         request=GetEdgeStatusMetrics,
         result=EdgeStatusMetricsResult,
@@ -281,9 +241,7 @@ class MetricsGroup(Group):
         cpuPct, memoryPct, flowCount)"""
 
     get_edge_link_metrics = ListCall(
-        attributes=OperationAttributes(
-            entity="link", kind="metrics", effect="read", topics=frozenset({"overlay"})
-        ),
+        attributes=read("link", "metrics", "overlay"),
         method="metrics/getEdgeLinkMetrics",
         request=GetEdgeLinkMetrics,
         item=EdgeLinkMetricsItem,
@@ -318,9 +276,7 @@ class MetricsGroup(Group):
     read's ``filter_report``, with *quick_search*, which is matched literally."""
 
     get_edge_link_series = ListCall(
-        attributes=OperationAttributes(
-            entity="link", kind="series", effect="read", topics=frozenset({"overlay"})
-        ),
+        attributes=LINK_SERIES_READ,
         method="metrics/getEdgeLinkSeries",
         request=GetEdgeLinkSeries,
         item=EdgeLinkSeriesItem,
@@ -336,9 +292,7 @@ class MetricsGroup(Group):
         Array of link time-series objects, one per WAN link"""
 
     get_edge_status_series = Call(
-        attributes=OperationAttributes(
-            entity="edge", kind="series", effect="read", topics=frozenset({"platform"})
-        ),
+        attributes=read("edge", "series", "platform"),
         method="metrics/getEdgeStatusSeries",
         request=GetEdgeStatusSeries,
         result=EdgeStatusSeriesResult,
@@ -355,12 +309,7 @@ class MetricsGroup(Group):
         Array of healthStats time series data points"""
 
     get_edge_app_series = FilteredList(
-        attributes=OperationAttributes(
-            entity="app",
-            kind="series",
-            effect="read",
-            topics=frozenset({"applications"}),
-        ),
+        attributes=read("app", "series", "applications"),
         method="metrics/getEdgeAppSeries",
         request=GetEdgeAppSeries,
         item=EdgeAppSeriesItem,
@@ -379,12 +328,7 @@ class MetricsGroup(Group):
         Array of per-application time series flow data"""
 
     get_edge_category_metrics = FilteredList(
-        attributes=OperationAttributes(
-            entity="app_category",
-            kind="metrics",
-            effect="read",
-            topics=frozenset({"applications"}),
-        ),
+        attributes=read("app_category", "metrics", "applications"),
         method="metrics/getEdgeCategoryMetrics",
         request=GetEdgeCategoryMetrics,
         item=EdgeCategoryMetricsItem,
@@ -404,12 +348,7 @@ class MetricsGroup(Group):
         Array of flow data objects, one per application category"""
 
     get_edge_dest_metrics = FilteredList(
-        attributes=OperationAttributes(
-            entity="destination",
-            kind="metrics",
-            effect="read",
-            topics=frozenset({"applications"}),
-        ),
+        attributes=read("destination", "metrics", "applications"),
         method="metrics/getEdgeDestMetrics",
         request=GetEdgeDestMetrics,
         item=EdgeDestMetricsItem,
@@ -430,12 +369,7 @@ class MetricsGroup(Group):
         Array of flow data objects, one per traffic destination"""
 
     get_edge_segment_metrics = FilteredList(
-        attributes=OperationAttributes(
-            entity="segment",
-            kind="metrics",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=read("segment", "metrics", "platform"),
         method="metrics/getEdgeSegmentMetrics",
         request=GetEdgeSegmentMetrics,
         item=EdgeSegmentMetricsItem,
@@ -455,12 +389,7 @@ class MetricsGroup(Group):
         Array of flow data objects, one per network segment"""
 
     get_edge_network_interface_metrics = ListCall(
-        attributes=OperationAttributes(
-            entity="interface",
-            kind="metrics",
-            effect="read",
-            topics=frozenset({"overlay"}),
-        ),
+        attributes=read("interface", "metrics", "overlay"),
         method="metrics/getEdgeNetworkInterfaceMetrics",
         request=GetEdgeNetworkInterfaceMetrics,
         item=EdgeNetworkInterfaceMetricsItem,
@@ -477,12 +406,7 @@ class MetricsGroup(Group):
         Array of network interface metric objects"""
 
     get_edge_network_interface_series = ListCall(
-        attributes=OperationAttributes(
-            entity="interface",
-            kind="series",
-            effect="read",
-            topics=frozenset({"overlay"}),
-        ),
+        attributes=read("interface", "series", "overlay"),
         method="metrics/getEdgeNetworkInterfaceSeries",
         request=GetEdgeNetworkInterfaceSeries,
         item=EdgeNetworkInterfaceSeriesItem,
@@ -499,13 +423,7 @@ class MetricsGroup(Group):
         Array of per-interface time series objects"""
 
     get_edge_app_link_metrics = FilteredList(
-        attributes=OperationAttributes(
-            anchor="edge",
-            entity="app",
-            kind="metrics",
-            effect="read",
-            topics=frozenset({"applications"}),
-        ),
+        attributes=read("app", "metrics", "applications", anchor="edge"),
         method="metrics/getEdgeAppLinkMetrics",
         request=GetEdgeAppLinkMetrics,
         item=EdgeAppLinkMetricsItem,
@@ -524,13 +442,7 @@ class MetricsGroup(Group):
         Array of flow data objects, one per WAN link"""
 
     get_edge_app_link_series = FilteredList(
-        attributes=OperationAttributes(
-            anchor="edge",
-            entity="app",
-            kind="series",
-            effect="read",
-            topics=frozenset({"applications"}),
-        ),
+        attributes=read("app", "series", "applications", anchor="edge"),
         method="metrics/getEdgeAppLinkSeries",
         request=GetEdgeAppLinkSeries,
         item=EdgeAppLinkSeriesItem,
@@ -548,12 +460,7 @@ class MetricsGroup(Group):
         Array of per-link time series flow data"""
 
     get_edge_category_series = FilteredList(
-        attributes=OperationAttributes(
-            entity="app_category",
-            kind="series",
-            effect="read",
-            topics=frozenset({"applications"}),
-        ),
+        attributes=read("app_category", "series", "applications"),
         method="metrics/getEdgeCategorySeries",
         request=GetEdgeCategorySeries,
         item=EdgeCategorySeriesItem,
@@ -573,12 +480,7 @@ class MetricsGroup(Group):
         Array of per-category time series flow data"""
 
     get_edge_dest_series = FilteredList(
-        attributes=OperationAttributes(
-            entity="destination",
-            kind="series",
-            effect="read",
-            topics=frozenset({"applications"}),
-        ),
+        attributes=read("destination", "series", "applications"),
         method="metrics/getEdgeDestSeries",
         request=GetEdgeDestSeries,
         item=EdgeDestSeriesItem,
@@ -598,12 +500,7 @@ class MetricsGroup(Group):
         Array of per-destination time series flow data"""
 
     get_edge_device_series = FilteredList(
-        attributes=OperationAttributes(
-            entity="device",
-            kind="series",
-            effect="read",
-            topics=frozenset({"applications"}),
-        ),
+        attributes=read("device", "series", "applications"),
         method="metrics/getEdgeDeviceSeries",
         request=GetEdgeDeviceSeries,
         item=EdgeDeviceSeriesItem,
@@ -622,12 +519,7 @@ class MetricsGroup(Group):
         Array of per-device time series flow data"""
 
     get_edge_segment_series = FilteredList(
-        attributes=OperationAttributes(
-            entity="segment",
-            kind="series",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=read("segment", "series", "platform"),
         method="metrics/getEdgeSegmentSeries",
         request=GetEdgeSegmentSeries,
         item=EdgeSegmentSeriesItem,
@@ -646,12 +538,7 @@ class MetricsGroup(Group):
         Array of per-segment time series flow data"""
 
     get_gateway_status_metrics = Call(
-        attributes=OperationAttributes(
-            entity="gateway",
-            kind="metrics",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=read("gateway", "metrics", "platform"),
         method="metrics/getGatewayStatusMetrics",
         request=GetGatewayStatusMetrics,
         result=GatewayStatusMetricsResult,
@@ -675,12 +562,7 @@ class MetricsGroup(Group):
         connectedEdges, tunnelCountV6)"""
 
     get_gateway_status_series = Call(
-        attributes=OperationAttributes(
-            entity="gateway",
-            kind="series",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=read("gateway", "series", "platform"),
         method="metrics/getGatewayStatusSeries",
         request=GetGatewayStatusSeries,
         result=GatewayStatusSeriesResult,
@@ -717,12 +599,7 @@ class MetricsGroup(Group):
     ``filter_report`` beside them records the rank sent."""
 
     get_edge_firewall_idps_series = ListCall(
-        attributes=OperationAttributes(
-            entity="firewall_idps",
-            kind="series",
-            effect="read",
-            topics=frozenset({"security"}),
-        ),
+        attributes=read("firewall_idps", "series", "security"),
         method="metrics/getEdgeFirewallIdpsSeries",
         request=GetEdgeFirewallIdpsSeries,
         item=FirewallIdpsSeriesItem,

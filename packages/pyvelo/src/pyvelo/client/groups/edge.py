@@ -6,7 +6,14 @@ from typing import TYPE_CHECKING, final
 
 from pydantic import RootModel
 
-from pyvelo.client.attributes import OperationAttributes
+from pyvelo.client.attributes import (
+    CERTIFICATE_INVENTORY_READ,
+    CONFIGURATION_READ,
+    GATEWAY_INVENTORY_READ,
+    MODULE_CONFIGURATION_READ,
+    OperationAttributes,
+    read,
+)
 from pyvelo.client.endpoints import (
     Call,
     Group,
@@ -92,9 +99,7 @@ def _empty() -> None:
     return None
 
 
-_EDGE_CONFIGURATION_READ = OperationAttributes(
-    entity="edge", kind="configuration", effect="read", topics=frozenset({"platform"})
-)
+_EDGE_CONFIGURATION_READ = read("edge", "configuration", "platform")
 _EDGE_NETWORK_SERVICE_CONFIGURATION_UPDATE = OperationAttributes(
     anchor="edge",
     entity="network_service",
@@ -143,12 +148,7 @@ class EdgeGroup(Group):
     _get_edge_configuration_stack = Call(
         method="edge/getEdgeConfigurationStack",
         request=GetEdgeConfigurationStack,
-        attributes=OperationAttributes(
-            entity="configuration",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=CONFIGURATION_READ,
         tags=frozenset({EDGE, CONFIG}),
         result=GetEdgeConfigurationStackResultModel,
     )
@@ -177,9 +177,7 @@ class EdgeGroup(Group):
     get_edge_sdwan_peers = ListCall(
         method="edge/getEdgeSDWANPeers",
         request=GetEdgeSdwanPeers,
-        attributes=OperationAttributes(
-            entity="peer", kind="status", effect="read", topics=frozenset({"overlay"})
-        ),
+        attributes=read("peer", "status", "overlay"),
         tags=frozenset({EDGE, PM_QOE}),
         item=EdgeSdwanPeerEntry,
     )
@@ -196,13 +194,7 @@ class EdgeGroup(Group):
         path count, path state, and associated link information"""
 
     get_edge = Call(
-        attributes=OperationAttributes(
-            entity="edge",
-            kind="inventory",
-            effect="read",
-            topics=frozenset({"platform"}),
-            anchor="edge",
-        ),
+        attributes=read("edge", "inventory", "platform", anchor="edge"),
         method="edge/getEdge",
         request=GetEdge,
         result=GetEdgeResult,
@@ -225,13 +217,7 @@ class EdgeGroup(Group):
     get_edge_gateway_assignment_view = Call(
         method="edge/getEdgeGatewayAssignmentsView",
         request=GetEdgeGatewayAssignmentsView,
-        attributes=OperationAttributes(
-            anchor="edge",
-            entity="gateway",
-            kind="inventory",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=read("gateway", "inventory", "platform", anchor="edge"),
         tags=frozenset({EDGE, CONFIG}),
         result=EdgeGatewayAssignmentResult,
     )
@@ -253,12 +239,7 @@ class EdgeGroup(Group):
     get_edge_configuration_modules = Call(
         method="edge/getEdgeConfigurationModules",
         request=GetEdgeConfigurationModules,
-        attributes=OperationAttributes(
-            entity="module",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=MODULE_CONFIGURATION_READ,
         tags=frozenset({EDGE, CONFIG}),
         result=EdgeConfigurationModulesResult,
     )
@@ -299,12 +280,7 @@ class EdgeGroup(Group):
     get_ha_interfaces = ListCall(
         method="edge/getHaInterfaces",
         request=GetHaInterfaces,
-        attributes=OperationAttributes(
-            entity="interface",
-            kind="status",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=read("interface", "status", "platform"),
         tags=frozenset({EDGE}),
         item=HaInterfaceItem,
     )
@@ -351,12 +327,7 @@ class EdgeGroup(Group):
     get_interconnect_gateways = ListCall(
         method="edge/getInterconnectGateways",
         request=GetInterconnectGateways,
-        attributes=OperationAttributes(
-            entity="gateway",
-            kind="inventory",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=GATEWAY_INVENTORY_READ,
         tags=frozenset({EDGE}),
         item=InterconnectGatewayItem,
     )
@@ -395,12 +366,7 @@ class EdgeGroup(Group):
     get_edge_certificates = ListCall(
         method="edge/getEdgeCertificates",
         request=GetEdgeCertificates,
-        attributes=OperationAttributes(
-            entity="certificate",
-            kind="inventory",
-            effect="read",
-            topics=frozenset({"security"}),
-        ),
+        attributes=CERTIFICATE_INVENTORY_READ,
         tags=frozenset({EDGE}),
         item=EdgeCertificate,
     )

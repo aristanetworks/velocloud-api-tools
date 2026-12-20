@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import final
 
-from pyvelo.client.attributes import OperationAttributes
+from pyvelo.client.attributes import read
 from pyvelo.client.endpoints import Group, ListCall
 from pyvelo.client.schemas.license import (
     GetEnterpriseEdgeLicenses,
@@ -20,12 +20,7 @@ class LicenseGroup(Group):
     get_enterprise_edge_licenses = ListCall(
         method="license/getEnterpriseEdgeLicenses",
         request=GetEnterpriseEdgeLicenses,
-        attributes=OperationAttributes(
-            entity="license",
-            kind="inventory",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=read("license", "inventory", "platform"),
         tags=frozenset({ADMIN, EDGE}),
         item=GetEnterpriseEdgeLicensesResultItem,
     )

@@ -6,7 +6,7 @@ from typing import Final, final
 
 from pydantic import RootModel
 
-from pyvelo.client.attributes import OperationAttributes
+from pyvelo.client.attributes import ROUTE_CONFIGURATION_READ, read
 from pyvelo.client.endpoints import (
     Call,
     Counted,
@@ -82,22 +82,10 @@ def _location(item: RootModel[dict[str, object]]) -> list[dict[str, object]]:
 _LINK_INSIGHTS: Final = FeatureRelease(7, 0, 0)
 
 
-_EDGE_STATUS_READ = OperationAttributes(
-    entity="edge", kind="status", effect="read", topics=frozenset({"platform"})
-)
-_BGP_PEER_STATUS_READ = OperationAttributes(
-    entity="bgp_peer", kind="status", effect="read", topics=frozenset({"routing"})
-)
-_BFD_PEER_STATUS_READ = OperationAttributes(
-    entity="bfd_peer", kind="status", effect="read", topics=frozenset({"routing"})
-)
-_LINK_METRICS_READ = OperationAttributes(
-    entity="link",
-    kind="metrics",
-    effect="read",
-    topics=frozenset({"overlay"}),
-    summary=True,
-)
+_EDGE_STATUS_READ = read("edge", "status", "platform")
+_BGP_PEER_STATUS_READ = read("bgp_peer", "status", "routing")
+_BFD_PEER_STATUS_READ = read("bfd_peer", "status", "routing")
+_LINK_METRICS_READ = read("link", "metrics", "overlay", summary=True)
 
 
 @final
@@ -107,13 +95,7 @@ class MonitoringGroup(Group):
     get_enterprise_edge_link_status = ListCall(
         method="monitoring/getEnterpriseEdgeLinkStatus",
         request=GetEnterpriseEdgeLinkStatus,
-        attributes=OperationAttributes(
-            anchor="enterprise",
-            entity="link",
-            kind="status",
-            effect="read",
-            topics=frozenset({"overlay"}),
-        ),
+        attributes=read("link", "status", "overlay", anchor="enterprise"),
         tags=frozenset({PM_QOE}),
         item=GetEnterpriseEdgeLinkStatusResultItem,
     )
@@ -229,12 +211,7 @@ class MonitoringGroup(Group):
     get_enterprise_edge_cluster_status = ListCall(
         method="monitoring/getEnterpriseEdgeClusterStatus",
         request=GetEnterpriseEdgeClusterStatus,
-        attributes=OperationAttributes(
-            entity="cluster",
-            kind="status",
-            effect="read",
-            topics=frozenset({"services"}),
-        ),
+        attributes=read("cluster", "status", "services"),
         tags=frozenset({PM_HEALTH}),
         item=GetEnterpriseEdgeClusterStatusResultItem,
     )
@@ -257,12 +234,7 @@ class MonitoringGroup(Group):
     get_enterprise_edge_nvs_tunnel_status = ListCall(
         method="monitoring/getEnterpriseEdgeNvsTunnelStatus",
         request=GetEnterpriseEdgeNvsTunnelStatus,
-        attributes=OperationAttributes(
-            entity="tunnel",
-            kind="status",
-            effect="read",
-            topics=frozenset({"services"}),
-        ),
+        attributes=read("tunnel", "status", "services"),
         tags=frozenset({PM_HEALTH}),
         item=GetEnterpriseEdgeNvsTunnelStatusResultItem,
     )
@@ -311,9 +283,7 @@ class MonitoringGroup(Group):
     get_vpn_site_status = ListCall(
         method="monitoring/getVPNSiteStatus",
         request=GetVpnSiteStatus,
-        attributes=OperationAttributes(
-            entity="site", kind="status", effect="read", topics=frozenset({"services"})
-        ),
+        attributes=read("site", "status", "services"),
         tags=frozenset({PM_HEALTH}),
         item=GetVpnSiteStatusResultItem,
     )
@@ -331,13 +301,7 @@ class MonitoringGroup(Group):
     get_aggregate_enterprise_events = Call(
         method="monitoring/getAggregateEnterpriseEvents",
         request=GetAggregateEnterpriseEvents,
-        attributes=OperationAttributes(
-            entity="event",
-            kind="metrics",
-            effect="read",
-            topics=frozenset({"alerts"}),
-            summary=True,
-        ),
+        attributes=read("event", "metrics", "alerts", summary=True),
         tags=frozenset({EVENTS}),
         result=GetAggregateEnterpriseEventsResult,
     )
@@ -360,13 +324,7 @@ class MonitoringGroup(Group):
     get_aggregates = Call(
         method="monitoring/getAggregates",
         request=GetAggregates,
-        attributes=OperationAttributes(
-            entity="enterprise",
-            kind="metrics",
-            effect="read",
-            topics=frozenset({"platform"}),
-            summary=True,
-        ),
+        attributes=read("enterprise", "metrics", "platform", summary=True),
         tags=frozenset({PM_HEALTH}),
         result=GetAggregatesResult,
     )
@@ -389,13 +347,7 @@ class MonitoringGroup(Group):
     get_enterprise_aggregate_edge_nvs_tunnel_status = ListCall(
         method="monitoring/getEnterpriseAggregateEdgeNvsTunnelStatus",
         request=GetEnterpriseAggregateEdgeNvsTunnelStatus,
-        attributes=OperationAttributes(
-            entity="tunnel",
-            kind="metrics",
-            effect="read",
-            topics=frozenset({"services"}),
-            summary=True,
-        ),
+        attributes=read("tunnel", "metrics", "services", summary=True),
         tags=frozenset({PM_HEALTH}),
         item=GetEnterpriseAggregateEdgeNvsTunnelStatusResultItem,
     )
@@ -421,9 +373,7 @@ class MonitoringGroup(Group):
     get_enterprise_nni_metrics = ListCall(
         method="monitoring/getEnterpriseNniMetrics",
         request=GetEnterpriseNniMetrics,
-        attributes=OperationAttributes(
-            entity="nni", kind="metrics", effect="read", topics=frozenset({"overlay"})
-        ),
+        attributes=read("nni", "metrics", "overlay"),
         tags=frozenset({PM_HEALTH}),
         item=GetEnterpriseNniMetricsResultItem,
     )
@@ -447,9 +397,7 @@ class MonitoringGroup(Group):
     get_enterprise_nni_series = ListCall(
         method="monitoring/getEnterpriseNniSeries",
         request=GetEnterpriseNniSeries,
-        attributes=OperationAttributes(
-            entity="nni", kind="series", effect="read", topics=frozenset({"overlay"})
-        ),
+        attributes=read("nni", "series", "overlay"),
         tags=frozenset({PM_HEALTH}),
         item=GetEnterpriseNniSeriesResultItem,
     )
@@ -473,12 +421,7 @@ class MonitoringGroup(Group):
     get_network_gateway_status = ListCall(
         method="monitoring/getNetworkGatewayStatus",
         request=GetNetworkGatewayStatus,
-        attributes=OperationAttributes(
-            entity="gateway",
-            kind="status",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=read("gateway", "status", "platform"),
         tags=frozenset({PM_HEALTH}),
         item=GetNetworkGatewayStatusResultItem,
     )
@@ -499,12 +442,7 @@ class MonitoringGroup(Group):
     get_wss_location_creation_status = ExpandedRead(
         method="monitoring/getWssLocationCreationStatus",
         request=GetWssLocationCreationStatus,
-        attributes=OperationAttributes(
-            entity="network_service",
-            kind="status",
-            effect="read",
-            topics=frozenset({"services", "security"}),
-        ),
+        attributes=read("network_service", "status", "services", "security"),
         tags=frozenset({PM_HEALTH}),
         row=RootModel[dict[str, object]],
         expand=_location,
@@ -549,12 +487,7 @@ class MonitoringGroup(Group):
     get_enterprise_gateway_route_table_config = Call(
         method="monitoring/getEnterpriseGatewayRouteTableConfig",
         request=GetEnterpriseGatewayRouteTableConfig,
-        attributes=OperationAttributes(
-            entity="route",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"routing"}),
-        ),
+        attributes=ROUTE_CONFIGURATION_READ,
         tags=frozenset({PM_HEALTH}),
         result=EnterpriseGatewayRouteTableConfigResult,
     )
@@ -622,9 +555,7 @@ class MonitoringGroup(Group):
     """
 
     get_link_degradation_details = CountedRead(
-        attributes=OperationAttributes(
-            entity="link", kind="status", effect="read", topics=frozenset({"overlay"})
-        ),
+        attributes=read("link", "status", "overlay"),
         method="monitoring/getLinkDegradationDetails",
         request=GetLinkDegradationDetails,
         item=DegradationDetailItem,

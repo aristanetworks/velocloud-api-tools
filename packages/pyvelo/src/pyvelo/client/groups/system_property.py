@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import final
 
-from pyvelo.client.attributes import OperationAttributes
+from pyvelo.client.attributes import (
+    PROPERTY_CONFIGURATION_READ,
+)
 from pyvelo.client.endpoints import Call, Group, ListCall
 from pyvelo.client.schemas.system import (
     GetSystemProperties,
@@ -14,13 +16,6 @@ from pyvelo.client.schemas.system import (
 )
 from pyvelo.client.tags import SYSTEM
 
-_PROPERTY_CONFIGURATION_READ = OperationAttributes(
-    entity="property",
-    kind="configuration",
-    effect="read",
-    topics=frozenset({"platform"}),
-)
-
 
 @final
 class SystemPropertyGroup(Group):
@@ -29,7 +24,7 @@ class SystemPropertyGroup(Group):
     get_system_properties = ListCall(
         method="systemProperty/getSystemProperties",
         request=GetSystemProperties,
-        attributes=_PROPERTY_CONFIGURATION_READ,
+        attributes=PROPERTY_CONFIGURATION_READ,
         tags=frozenset({SYSTEM}),
         item=SystemPropertyResult,
     )
@@ -49,7 +44,7 @@ class SystemPropertyGroup(Group):
     get_system_property = Call(
         method="systemProperty/getSystemProperty",
         request=GetSystemProperty,
-        attributes=_PROPERTY_CONFIGURATION_READ,
+        attributes=PROPERTY_CONFIGURATION_READ,
         tags=frozenset({SYSTEM}),
         result=SystemPropertyDetailResult,
     )

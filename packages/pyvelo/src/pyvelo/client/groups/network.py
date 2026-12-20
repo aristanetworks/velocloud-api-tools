@@ -4,7 +4,14 @@ from __future__ import annotations
 
 from typing import final
 
-from pyvelo.client.attributes import OperationAttributes
+from pyvelo.client.attributes import (
+    API_TOKEN_ACCESS_READ,
+    ENTERPRISE_INVENTORY_READ,
+    GATEWAY_INVENTORY_READ,
+    PROFILE_CONFIGURATION_READ,
+    USER_ACCESS_READ,
+    read,
+)
 from pyvelo.client.endpoints import Group, ListCall
 from pyvelo.client.schemas.network import (
     GetEligibleReplacementGateways,
@@ -26,13 +33,6 @@ from pyvelo.client.schemas.network import (
 )
 from pyvelo.client.tags import SYSTEM
 
-_ENTERPRISE_INVENTORY_READ = OperationAttributes(
-    entity="enterprise", kind="inventory", effect="read", topics=frozenset({"platform"})
-)
-_GATEWAY_INVENTORY_READ = OperationAttributes(
-    entity="gateway", kind="inventory", effect="read", topics=frozenset({"platform"})
-)
-
 
 @final
 class NetworkGroup(Group):
@@ -41,7 +41,7 @@ class NetworkGroup(Group):
     get_network_enterprises = ListCall(
         method="network/getNetworkEnterprises",
         request=GetNetworkEnterprises,
-        attributes=_ENTERPRISE_INVENTORY_READ,
+        attributes=ENTERPRISE_INVENTORY_READ,
         tags=frozenset({SYSTEM}),
         item=GetNetworkEnterprisesResultItem,
     )
@@ -50,12 +50,7 @@ class NetworkGroup(Group):
     get_network_api_tokens = ListCall(
         method="network/getApiTokens",
         request=GetNetworkApiTokens,
-        attributes=OperationAttributes(
-            entity="api_token",
-            kind="access",
-            effect="read",
-            topics=frozenset({"access"}),
-        ),
+        attributes=API_TOKEN_ACCESS_READ,
         tags=frozenset({SYSTEM}),
         item=GetNetworkApiTokensResultItem,
     )
@@ -74,7 +69,7 @@ class NetworkGroup(Group):
     get_eligible_replacement_gateways = ListCall(
         method="network/getEligibleReplacementGateways",
         request=GetEligibleReplacementGateways,
-        attributes=_GATEWAY_INVENTORY_READ,
+        attributes=GATEWAY_INVENTORY_READ,
         tags=frozenset({SYSTEM}),
         item=GetEligibleReplacementGatewaysResultItem,
     )
@@ -94,7 +89,7 @@ class NetworkGroup(Group):
     get_network_cloneable_enterprises = ListCall(
         method="network/getNetworkCloneableEnterprises",
         request=GetNetworkCloneableEnterprises,
-        attributes=_ENTERPRISE_INVENTORY_READ,
+        attributes=ENTERPRISE_INVENTORY_READ,
         tags=frozenset({SYSTEM}),
         item=GetNetworkCloneableEnterprisesResultItem,
     )
@@ -114,12 +109,7 @@ class NetworkGroup(Group):
     get_network_configurations = ListCall(
         method="network/getNetworkConfigurations",
         request=GetNetworkConfigurations,
-        attributes=OperationAttributes(
-            entity="profile",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=PROFILE_CONFIGURATION_READ,
         tags=frozenset({SYSTEM}),
         item=GetNetworkConfigurationsResultItem,
     )
@@ -140,12 +130,7 @@ class NetworkGroup(Group):
     get_network_gateway_pools = ListCall(
         method="network/getNetworkGatewayPools",
         request=GetNetworkGatewayPools,
-        attributes=OperationAttributes(
-            entity="gateway_pool",
-            kind="inventory",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=read("gateway_pool", "inventory", "platform"),
         tags=frozenset({SYSTEM}),
         item=GetNetworkGatewayPoolsResultItem,
     )
@@ -166,7 +151,7 @@ class NetworkGroup(Group):
     get_network_gateways = ListCall(
         method="network/getNetworkGateways",
         request=GetNetworkGateways,
-        attributes=_GATEWAY_INVENTORY_READ,
+        attributes=GATEWAY_INVENTORY_READ,
         tags=frozenset({SYSTEM}),
         item=GetNetworkGatewaysResultItem,
     )
@@ -187,9 +172,7 @@ class NetworkGroup(Group):
     get_network_operator_users = ListCall(
         method="network/getNetworkOperatorUsers",
         request=GetNetworkOperatorUsers,
-        attributes=OperationAttributes(
-            entity="user", kind="access", effect="read", topics=frozenset({"access"})
-        ),
+        attributes=USER_ACCESS_READ,
         tags=frozenset({SYSTEM}),
         item=GetNetworkOperatorUsersResultItem,
     )

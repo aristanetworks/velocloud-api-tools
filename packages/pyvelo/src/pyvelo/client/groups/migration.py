@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from typing import final
 
-from pyvelo.client.attributes import OperationAttributes
+from pyvelo.client.attributes import (
+    GATEWAY_INVENTORY_READ,
+    PLATFORM_MIGRATION_STATUS_READ,
+)
 from pyvelo.client.endpoints import Group, ListCall
 from pyvelo.client.schemas.migration import (
     GetMigrationActions,
@@ -21,12 +24,7 @@ class MigrationGroup(Group):
     get_migration_actions = ListCall(
         method="migration/getMigrationActions",
         request=GetMigrationActions,
-        attributes=OperationAttributes(
-            entity="migration",
-            kind="status",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=PLATFORM_MIGRATION_STATUS_READ,
         item=MigrationActionResult,
     )
     """Get migration actions from migration entity records for an enterprise.
@@ -46,12 +44,7 @@ class MigrationGroup(Group):
     get_migration_gateways = ListCall(
         method="migration/getMigrationGateways",
         request=GetMigrationGateways,
-        attributes=OperationAttributes(
-            entity="gateway",
-            kind="inventory",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=GATEWAY_INVENTORY_READ,
         item=MigrationGatewayResult,
     )
     """Get NSD migration gateways for an enterprise.

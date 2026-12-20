@@ -50,6 +50,47 @@ class OperationAttributes:
     time: Time | None = None
 
 
+def read(  # noqa: PLR0913 (independent dimensions of a read)
+    entity: Entity,
+    kind: DataKind,
+    topic: Topic,
+    *other_topics: Topic,
+    anchor: Anchor | None = None,
+    summary: bool = False,
+    time: Time | None = None,
+) -> OperationAttributes:
+    """Describe a read with at least one domain topic."""
+    return OperationAttributes(
+        entity=entity,
+        kind=kind,
+        effect="read",
+        topics=frozenset((topic, *other_topics)),
+        anchor=anchor,
+        summary=summary,
+        time=time,
+    )
+
+
+ALERT_CONFIGURATION_READ: Final = read("alert", "configuration", "alerts")
+API_TOKEN_ACCESS_READ: Final = read("api_token", "access", "access")
+APP_CATALOG_READ: Final = read("app", "catalog", "applications")
+CERTIFICATE_INVENTORY_READ: Final = read("certificate", "inventory", "security")
+CONFIGURATION_READ: Final = read("configuration", "configuration", "platform")
+ENTERPRISE_INVENTORY_READ: Final = read("enterprise", "inventory", "platform")
+GATEWAY_INVENTORY_READ: Final = read("gateway", "inventory", "platform")
+LINK_SERIES_READ: Final = read("link", "series", "overlay")
+MODULE_CONFIGURATION_READ: Final = read("module", "configuration", "platform")
+PARTNER_MIGRATION_STATUS_READ: Final = read("migration", "status", "partner")
+PLATFORM_MIGRATION_STATUS_READ: Final = read("migration", "status", "platform")
+PROFILE_CONFIGURATION_READ: Final = read("profile", "configuration", "platform")
+PROPERTY_CONFIGURATION_READ: Final = read("property", "configuration", "platform")
+ROLE_ACCESS_READ: Final = read("role", "access", "access")
+ROUTE_CONFIGURATION_READ: Final = read("route", "configuration", "routing")
+SYSTEM_STATUS_READ: Final = read("system", "status", "platform")
+USER_ACCESS_READ: Final = read("user", "access", "access")
+USER_STATUS_READ: Final = read("user", "status", "access")
+
+
 @dataclass(frozen=True, slots=True)
 class Helper:
     """Declared metadata of a composite operation."""

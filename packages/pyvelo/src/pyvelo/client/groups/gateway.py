@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import final
 
-from pyvelo.client.attributes import OperationAttributes
+from pyvelo.client.attributes import GATEWAY_INVENTORY_READ
 from pyvelo.client.endpoints import Group, ListCall
 from pyvelo.client.schemas.gateway import (
     GetGatewayEdgeAssignments,
@@ -20,12 +20,7 @@ class GatewayGroup(Group):
     get_gateway_edge_assignments = ListCall(
         method="gateway/getGatewayEdgeAssignments",
         request=GetGatewayEdgeAssignments,
-        attributes=OperationAttributes(
-            entity="gateway",
-            kind="inventory",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=GATEWAY_INVENTORY_READ,
         tags=frozenset({EDGE, CONFIG}),
         item=GetGatewayEdgeAssignmentsResultItem,
     )

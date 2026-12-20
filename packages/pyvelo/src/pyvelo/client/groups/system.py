@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import final
 
-from pyvelo.client.attributes import OperationAttributes
+from pyvelo.client.attributes import SYSTEM_STATUS_READ
 from pyvelo.client.endpoints import Call, Group
 from pyvelo.client.schemas.system import (
     GetVersionInfo,
@@ -20,12 +20,7 @@ class SystemGroup(Group):
     get_version_info = Call(
         method="system/getVersionInfo",
         request=GetVersionInfo,
-        attributes=OperationAttributes(
-            entity="system",
-            kind="status",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=SYSTEM_STATUS_READ,
         tags=frozenset({SYSTEM}),
         result=VersionInfoResult,
     )

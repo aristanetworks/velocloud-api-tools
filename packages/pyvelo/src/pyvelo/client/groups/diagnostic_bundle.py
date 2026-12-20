@@ -9,7 +9,7 @@ from typing import final
 
 from pydantic import MISSING
 
-from pyvelo.client.attributes import OperationAttributes
+from pyvelo.client.attributes import OperationAttributes, read
 from pyvelo.client.endpoints import Call, Group, ListCall, shaped
 from pyvelo.client.schemas.diagnostic_bundles import (
     DeleteDiagnosticBundle,
@@ -27,12 +27,7 @@ from pyvelo.client.tags import EDGE
 _MIN_TS = dt.datetime.min.replace(tzinfo=dt.UTC)
 
 
-_DIAGNOSTIC_BUNDLE_INVENTORY_READ = OperationAttributes(
-    entity="diagnostic_bundle",
-    kind="inventory",
-    effect="read",
-    topics=frozenset({"platform"}),
-)
+_DIAGNOSTIC_BUNDLE_INVENTORY_READ = read("diagnostic_bundle", "inventory", "platform")
 
 
 @final

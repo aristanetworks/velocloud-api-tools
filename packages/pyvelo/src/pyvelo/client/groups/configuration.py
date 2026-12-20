@@ -97,7 +97,13 @@ if TYPE_CHECKING:
 
 from typing import Final, final
 
-from pyvelo.client.attributes import OperationAttributes, helper
+from pyvelo.client.attributes import (
+    APP_CATALOG_READ,
+    MODULE_CONFIGURATION_READ,
+    OperationAttributes,
+    helper,
+    read,
+)
 from pyvelo.client.endpoints import Call, Group, ListCall, RootCall, shaped
 from pyvelo.client.exceptions import (
     VcoError,
@@ -832,12 +838,8 @@ def _leveled(
     return answer.root
 
 
-_PROFILE_MODULE_CONFIGURATION_READ = OperationAttributes(
-    anchor="profile",
-    entity="module",
-    kind="configuration",
-    effect="read",
-    topics=frozenset({"platform"}),
+_PROFILE_MODULE_CONFIGURATION_READ = read(
+    "module", "configuration", "platform", anchor="profile"
 )
 _PROFILE_MODULE_CONFIGURATION_UPDATE = OperationAttributes(
     anchor="profile",
@@ -846,17 +848,12 @@ _PROFILE_MODULE_CONFIGURATION_UPDATE = OperationAttributes(
     effect="update",
     topics=frozenset({"platform"}),
 )
-_MODULE_CONFIGURATION_READ = OperationAttributes(
-    entity="module", kind="configuration", effect="read", topics=frozenset({"platform"})
-)
+
 _MODULE_CONFIGURATION_UPDATE = OperationAttributes(
     entity="module",
     kind="configuration",
     effect="update",
     topics=frozenset({"platform"}),
-)
-_APP_CATALOG_READ = OperationAttributes(
-    entity="app", kind="catalog", effect="read", topics=frozenset({"applications"})
 )
 
 
@@ -869,13 +866,7 @@ class ConfigurationGroup(Group):
         request=GetConfiguration,
         result=_RawConfiguration,
         tags=frozenset({CONFIG}),
-        attributes=OperationAttributes(
-            anchor="profile",
-            entity="configuration",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=read("configuration", "configuration", "platform", anchor="profile"),
     )
     _module_rows = Call(
         method="configuration/getConfiguration",
@@ -904,7 +895,7 @@ class ConfigurationGroup(Group):
     was deleted."""
 
     get_edge_configuration_modules = RootCall(
-        attributes=_MODULE_CONFIGURATION_READ,
+        attributes=MODULE_CONFIGURATION_READ,
         method=_MODULES,
         request=GetConfigurationModules,
         result=ConfigurationModuleList[Edge],
@@ -914,7 +905,7 @@ class ConfigurationGroup(Group):
     """An edge configuration's modules."""
 
     get_profile_configuration_modules = RootCall(
-        attributes=_MODULE_CONFIGURATION_READ,
+        attributes=MODULE_CONFIGURATION_READ,
         method=_MODULES,
         request=GetConfigurationModules,
         result=ConfigurationModuleList[Profile],
@@ -924,7 +915,7 @@ class ConfigurationGroup(Group):
     """A profile configuration's modules."""
 
     get_configuration_module_versions = ListCall(
-        attributes=_MODULE_CONFIGURATION_READ,
+        attributes=MODULE_CONFIGURATION_READ,
         method=_MODULES,
         request=GetConfigurationModules,
         item=ConfigurationModuleVersion,
@@ -1570,7 +1561,7 @@ class ConfigurationGroup(Group):
         request=GetIdentifiableApplications,
         result=GetApplicationsResult,
         tags=frozenset({CONFIG}),
-        attributes=_APP_CATALOG_READ,
+        attributes=APP_CATALOG_READ,
     )
     """Get all applications identifiable through Deep Packet Inspection (DPI).
 
@@ -1591,7 +1582,7 @@ class ConfigurationGroup(Group):
         request=GetRoutableApplications,
         result=GetApplicationsResult,
         tags=frozenset({CONFIG}),
-        attributes=_APP_CATALOG_READ,
+        attributes=APP_CATALOG_READ,
     )
     """Get all first-packet routable applications for an enterprise.
 
@@ -1613,7 +1604,7 @@ class ConfigurationGroup(Group):
         request=GetRoutableApplications,
         result=GetAllApplicationsResult,
         tags=frozenset({CONFIG, PM_FLOW}),
-        attributes=_APP_CATALOG_READ,
+        attributes=APP_CATALOG_READ,
     )
     """Get all applications, both DPI and routable.
 

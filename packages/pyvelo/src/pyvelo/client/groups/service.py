@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import final
 
-from pyvelo.client.attributes import OperationAttributes
+from pyvelo.client.attributes import read
 from pyvelo.client.endpoints import Call, Group
 from pyvelo.client.schemas.enterprise import (
     EnterpriseServiceLicenseResult,
@@ -20,12 +20,7 @@ class ServiceGroup(Group):
     get_enterprise_service_license = Call(
         method="service/getEnterpriseServiceLicense",
         request=GetEnterpriseServiceLicense,
-        attributes=OperationAttributes(
-            entity="license",
-            kind="inventory",
-            effect="read",
-            topics=frozenset({"services"}),
-        ),
+        attributes=read("license", "inventory", "services"),
         tags=frozenset({CONFIG}),
         result=EnterpriseServiceLicenseResult,
     )

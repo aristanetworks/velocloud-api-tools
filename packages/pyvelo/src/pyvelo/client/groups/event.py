@@ -31,7 +31,7 @@ from pyvelo.client._event_slices import (
     read_sliced_events,
 )
 from pyvelo.client._stream_cursor import StreamCursor
-from pyvelo.client.attributes import OperationAttributes, helper
+from pyvelo.client.attributes import helper, read
 from pyvelo.client.endpoints import Call, Group, PagedRead
 from pyvelo.client.exceptions import StreamCursorError
 from pyvelo.client.schemas.event import (
@@ -63,13 +63,8 @@ from pyvelo.core import (
 )
 from pyvelo.core.filters import Filter
 
-_ENTERPRISE: Final = OperationAttributes(
-    entity="event",
-    anchor="enterprise",
-    kind="events",
-    effect="read",
-    topics=frozenset({"alerts"}),
-    time="interval",
+_ENTERPRISE: Final = read(
+    "event", "events", "alerts", anchor="enterprise", time="interval"
 )
 _TAGS: Final[frozenset[DomainTag]] = frozenset({EVENTS, PM_QOE, EDGE})
 _EVENT_LIST: Final = "event/getEnterpriseEventsList"
@@ -282,13 +277,7 @@ class EventGroup(Group):
         request=GetOperatorEventsList,
         item=OperatorEventItem,
         tags=frozenset({EVENTS}),
-        attributes=OperationAttributes(
-            entity="event",
-            anchor="operator",
-            kind="events",
-            effect="read",
-            topics=frozenset({"alerts"}),
-        ),
+        attributes=read("event", "events", "alerts", anchor="operator"),
     )
     """Read the operator's gateway, user and system events, newest first.
 
@@ -300,13 +289,7 @@ class EventGroup(Group):
         request=GetProxyEventsList,
         item=ProxyEventItem,
         tags=frozenset({EVENTS}),
-        attributes=OperationAttributes(
-            entity="event",
-            anchor="partner",
-            kind="events",
-            effect="read",
-            topics=frozenset({"alerts"}),
-        ),
+        attributes=read("event", "events", "alerts", anchor="partner"),
     )
     """Read a partner's events across its enterprises, newest first.
 
