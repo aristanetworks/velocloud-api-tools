@@ -50,7 +50,6 @@ class _Hazards:
         action = node.candidate
         index = node.ordinal
         reads = self.scopes.expand(action.reads)
-        reads.update(c.slot for c in action.cleanup)
         writes = self.scopes.expand(action.writes | action.footprint.capacity_claims)
         deps = {self.writer[key] for key in reads | writes if key in self.writer}
         deps.update(

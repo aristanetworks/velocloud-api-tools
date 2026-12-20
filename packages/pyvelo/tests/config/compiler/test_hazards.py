@@ -191,3 +191,37 @@ def test_binding_producer_cannot_cross_an_earlier_invalidation() -> None:
         (clear, restore),
     )
     assert _orders(problem, 1).nodes[2].deps == (1,)
+
+
+def test_capacity_and_cleanup_only_scopes_overlap_child_changes() -> None:
+    other = replace(OWNER, generation=2)
+    spare = replace(OWNER, generation=3)
+    left, right, child = (
+        setting("source", other),
+        setting("destination", spare),
+        setting("ports"),
+    )
+    clean = Condition(OWNER, Equals(1))
+    one = Candidate(
+        Operation("publish", other), (), (put(left, 1),), cleanup=frozenset({clean})
+    )
+    two = Candidate(Operation("publish", spare), (), (put(right, 1), Invalidate(child)))
+    problem = Problem(
+        World({OWNER: Known(1)}),
+        (expects(left, 1), expects(right, 1)),
+        frozenset(),
+        (one, two),
+        authorized=frozenset({one.operation}),
+    )
+    assert _orders(problem, 1).nodes[2].deps == (1,)
+    whole = replace(
+        one,
+        cleanup=frozenset(),
+        footprint=Footprint(capacity_claims=frozenset({OWNER})),
+    )
+    part = replace(
+        two,
+        effects=(put(right, 1),),
+        footprint=Footprint(capacity_claims=frozenset({child})),
+    )
+    assert _orders(replace(problem, candidates=(whole, part)), 1).nodes[2].deps == (1,)

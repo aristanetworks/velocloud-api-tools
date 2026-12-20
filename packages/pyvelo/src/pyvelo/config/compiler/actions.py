@@ -260,7 +260,7 @@ class Candidate:
             fp.verify_scopes,
             (
                 s
-                for r in (*self.requires, *self.verification)
+                for r in (*self.requires, *self.verification, *self.cleanup)
                 if isinstance(r, Condition)
                 for s in (r.slot, *r.certificates)
             ),

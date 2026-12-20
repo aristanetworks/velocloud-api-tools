@@ -76,7 +76,9 @@ class Scopes:
         """Index children without treating sibling writes as conflicts."""
         self._children: dict[Scope, set[Scope]] = defaultdict(set)
         for action in candidates:
-            for scope in action.reads | action.writes:
+            for scope in (
+                action.reads | action.writes | action.footprint.capacity_claims
+            ):
                 parent = enclosing(scope)
                 if parent != scope:
                     self._children[parent].add(scope)

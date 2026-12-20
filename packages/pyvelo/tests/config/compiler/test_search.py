@@ -337,3 +337,29 @@ def test_explicit_wait_keeps_its_required_configuration_change() -> None:
     result = solve(problem, Limits())
     assert isinstance(result, Witness)
     assert result.operations == (prepare.operation, wait.operation)
+
+
+def test_restore_an_initially_satisfied_guard_with_a_downstream_producer() -> None:
+    initial = World({_OLD: Known(0), _NEW: Known(0), _SELECTION: Known(0)})
+    prepare = Candidate(
+        _BACKUP.operation, (expects(_OLD, 0),), (put(_OLD, 1), put(_SELECTION, 1))
+    )
+    publish = Candidate(
+        _PROVISION.operation,
+        (expects(_OLD, 1), expects(_SELECTION, 0)),
+        (put(_NEW, 1), put(_SELECTION, 1)),
+    )
+    reset = Candidate(
+        Operation("restore", replace(OWNER, generation=3)),
+        (expects(_OLD, 1),),
+        (put(_SELECTION, 0),),
+    )
+    problem = Problem(
+        initial,
+        (expects(_OLD, 1), expects(_NEW, 1), expects(_SELECTION, 1)),
+        frozenset(),
+        (prepare, publish, reset),
+    )
+    result = solve(problem, Limits())
+    assert isinstance(result, Witness)
+    assert result.operations == (prepare.operation, reset.operation, publish.operation)

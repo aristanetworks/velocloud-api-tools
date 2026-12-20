@@ -19,9 +19,6 @@ from pyvelo.config.compiler.actions import (
     World,
 )
 from pyvelo.config.compiler.claims import Equals, Missing
-
-if TYPE_CHECKING:
-    from pyvelo.config.compiler.coverage import Scope
 from pyvelo.config.compiler.regions import (
     Coupled,
     Region,
@@ -39,6 +36,9 @@ from pyvelo.config.compiler.simulate import (
     validate,
 )
 from pyvelo.config.compiler.values import Known
+
+if TYPE_CHECKING:
+    from pyvelo.config.compiler.coverage import Scope
 
 
 def _hold(problem: Problem) -> Reason | None:
@@ -229,18 +229,13 @@ def _neighbors(
     conflicts = {
         c.slot if isinstance(c, Condition) else c.entity for c in result.witnesses
     }
-    ancestors: set[int] = set()
-    parents = list(region.predecessors)
-    while parents:
-        k = parents.pop()
-        if k not in ancestors:
-            ancestors.add(k)
-            parents.extend(regions[k].predecessors)
+    # A later region may restore an entry guard lost inside this cycle.
     adjacent = [
-        c
-        for k in ancestors
-        for c in regions[k].candidates
-        if not conflicts.isdisjoint(c.writes)
+        candidate
+        for neighbor in regions
+        if neighbor is not region
+        for candidate in neighbor.candidates
+        if not conflicts.isdisjoint(candidate.writes)
     ]
     if not adjacent:
         return frozenset()
