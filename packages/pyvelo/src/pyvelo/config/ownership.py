@@ -2,6 +2,8 @@
 
 Granular: each field owned separately; the default for nested models.
 Atomic: owned and replaced whole; the default for unions, unkeyed lists and scalars.
+Tagged(key): a union of models told apart by their field *key*; each field of the
+    member a value takes owned separately.
 KeyedMap: entries keyed by identity, the collection owned whole; the default for dicts.
 Set: members, owned whole.
 Ordered(key): a keyed list where position matters, owned whole in file order.
@@ -37,6 +39,13 @@ class Granular:
 @dataclass(frozen=True)
 class Atomic:
     """Owned and replaced whole."""
+
+
+@dataclass(frozen=True)
+class Tagged:
+    """A union of models told apart by the field *key*; each field owned separately."""
+
+    key: str
 
 
 @dataclass(frozen=True)
@@ -93,7 +102,7 @@ class TakesOver:
     inherited: tuple[str, ...]
 
 
-type Shape = Granular | Atomic | KeyedMap | Set | Ordered | CreateOnly
+type Shape = Granular | Atomic | Tagged | KeyedMap | Set | Ordered | CreateOnly
 _SHAPES: Final[tuple[type[Shape], ...]] = get_args(Shape.__value__)
 
 

@@ -103,9 +103,10 @@ def _vlan_id(ids: Mapping[str, int], name: str) -> int:
     return ids[name]
 
 
-def _switched(
+def set_switched(
     row: dict[str, Json], mode: Access | Trunk, ids: Mapping[str, int]
 ) -> None:
+    """Make switched port row *row*, in place, carry *mode*'s VLANs by their *ids*."""
     carried = (mode.vlan,) if isinstance(mode, Access) else mode.vlans
     row |= {
         "disabled": False,
@@ -148,7 +149,7 @@ def _port(  # noqa: PLR0913, PLR0917 (where the row is, and what it becomes)
                 raise PutError(f"models.{family} has no row for port {port}")
             row["disabled"] = True
         case Access() | Trunk():
-            _switched(_placed(block, family, port, mode), mode, ids)
+            set_switched(_placed(block, family, port, mode), mode, ids)
         case Routed():
             _routed(wire, _placed(block, family, port, mode), mode)
 

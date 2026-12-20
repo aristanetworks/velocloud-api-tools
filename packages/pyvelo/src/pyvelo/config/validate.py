@@ -14,9 +14,16 @@ from pyvelo.config.markers import (
 )
 from pyvelo.config.model import Edge, Profile, Resource, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT, names_of
-from pyvelo.config.model.edge_overrides import RoutedOverride, effective_routed
+from pyvelo.config.model.edge_overrides import PortOverride, effective_routed
 from pyvelo.config.model.edge_vlans import VlanOverride
-from pyvelo.config.model.profile import Access, Interface, ModelSettings, Routed, Trunk
+from pyvelo.config.model.profile import (
+    Access,
+    Interface,
+    ModelSettings,
+    Routed,
+    Trunk,
+    unknown_vlans,
+)
 from pyvelo.config.model.vlan import DhcpServer
 from pyvelo.config.ownership import KeysOf, Kind
 from pyvelo.config.problems import DocumentError, Problem
@@ -146,6 +153,17 @@ def _local_vlan_problems(
             )
 
 
+def _port_vlan_problems(
+    file: PurePosixPath | None, edge: Edge, profile: Profile
+) -> Iterator[Problem]:
+    known = [*profile.vlans, *edge.local_vlans]
+    whose = f"profile {profile.name}'s vlans or local_vlans"
+    for port, override in edge.port_overrides.items():
+        at = ("overrides", "interfaces", port)
+        for path, message in unknown_vlans(at, override, known, whose):
+            yield Problem(file, render_path(path), message)
+
+
 def _interface_problems(
     file: PurePosixPath | None,
     edge: Edge,
@@ -216,6 +234,7 @@ def _edge_problems(documents: Documents) -> Iterator[Problem]:
         if profile is not None:
             yield from _vlan_problems(file, edge, profile)
             yield from _local_vlan_problems(file, edge, profile)
+            yield from _port_vlan_problems(file, edge, profile)
             section = profile.models.get(edge.model)
             yield from _interface_problems(file, edge, profile, section)
             if section is not None:
@@ -272,7 +291,7 @@ def _hub_problems(documents: Documents) -> Iterator[Problem]:
 
 
 def _routed_segments(
-    path: FieldPath, ports: Mapping[str, Interface | RoutedOverride]
+    path: FieldPath, ports: Mapping[str, Interface | PortOverride]
 ) -> Iterator[tuple[str, str]]:
     for port, mode in ports.items():
         if isinstance(mode, Routed) and mode.segment is not None:

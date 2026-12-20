@@ -701,3 +701,22 @@ def test_a_local_vlan_on_no_profile_vlan_is_valid(root: Path) -> None:
         " pool: {start: 10, size: 20}, dhcp: {mode: server, lease: 4h}}\n"
     )
     assert found(root) == ()
+
+
+def test_a_switched_override_names_profile_and_local_vlans(root: Path) -> None:
+    override(root, SPOKE_2, "  GE2: {}\n", "GE2: {mode: trunk, vlans: [cams, voice]}")
+    with (root / SPOKE_2).open("a") as file:
+        file.write("local_vlans:\n  cams: {vlan_id: 40, address: 10.2.40.1/26}\n")
+    assert found(root) == ()
+
+
+def test_a_switched_override_naming_an_unknown_vlan_is_refused(root: Path) -> None:
+    override(root, SPOKE_2, "  GE1: {}\n", "GE1: {mode: access, vlan: cams}")
+    assert found(root) == (
+        Problem(
+            SPOKE_2,
+            "overrides.interfaces.GE1.vlan",
+            "unknown VLAN cams; name one of profile ut1-spoke's vlans or local_vlans:"
+            " corp, guest, voice",
+        ),
+    )

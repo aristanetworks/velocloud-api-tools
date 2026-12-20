@@ -12,7 +12,6 @@ from pyvelo.config.bindings.base import (
 )
 from pyvelo.config.bindings.edge_overrides_get import override_ports
 from pyvelo.config.bindings.helpers import (
-    UNSUPPORTED,
     expect,
     module_data,
     overrides,
@@ -45,17 +44,7 @@ def _family_ports(wire: EdgeWire) -> Read[tuple[str, frozenset[str]]]:
     family = edge_family(wire)
     if isinstance(family, Unrepresentable):
         return family
-    lan = frozenset(lan_ports(family))
-    switched = sorted(
-        str(row["name"])
-        for row in _rows(wire, "lan", "interfaces")
-        if row.get("type") not in UNMODELLED_TYPES and row.get("name") in lan
-    )
-    if switched:
-        return Unrepresentable(
-            f"edge sets switched port {', '.join(switched)}: {UNSUPPORTED}"
-        )
-    return family, lan
+    return family, frozenset(lan_ports(family))
 
 
 def _profile_ports(
