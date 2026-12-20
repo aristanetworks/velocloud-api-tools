@@ -71,7 +71,7 @@ class Precedes:
 
     before: Member
     after: Member
-    move_after: bool = field(default=False, compare=False)
+    move_after: bool | None = field(default=False, compare=False)
 
 
 @dataclass(frozen=True, slots=True)

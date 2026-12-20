@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from graphlib import CycleError, TopologicalSorter
 from itertools import chain, pairwise
 
@@ -119,10 +119,22 @@ def _conflict(code: IssueCode, claims: Sequence[Claim]) -> Issue:
 def merge_claims(claims: Iterable[Claim]) -> tuple[Claim, ...]:
     """Union the origins of identical constraints, retaining independent facets."""
     grouped: dict[tuple[Address, Predicate], list[Origin]] = defaultdict(list)
+    moves: dict[tuple[Address, Predicate], bool | None] = {}
     for claim in claims:
-        grouped[claim.address, claim.predicate].extend(claim.origins)
+        key = claim.address, claim.predicate
+        if isinstance(claim.predicate, Precedes):
+            move = claim.predicate.move_after
+            if moves.setdefault(key, move) != move:
+                moves[key] = None
+        grouped[key].extend(claim.origins)
     return tuple(
-        Claim(address, predicate, origins(locations))
+        Claim(
+            address,
+            replace(predicate, move_after=moves[address, predicate])
+            if isinstance(predicate, Precedes)
+            else predicate,
+            origins(locations),
+        )
         for (address, predicate), locations in grouped.items()
     )
 

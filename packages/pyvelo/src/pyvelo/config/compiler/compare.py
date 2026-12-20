@@ -103,7 +103,6 @@ def _bit(predicate: Contains | Excludes, exact: ExactMembers) -> Contains | Excl
 def _prior(old: list[Previous], predicate: Predicate) -> Previous | None:
     for record in old:
         if _unit(record.predicate) == _unit(predicate):
-            old.remove(record)
             return record
     if isinstance(predicate, (Contains, Excludes)):
         for record in old:
@@ -156,7 +155,6 @@ def _assess(
         )
     if isinstance(predicate, ExactMembers):
         decision = _widen(decision, old, predicate)
-        old.clear()
     if any(_covers(owner, slot) or _covers(slot, owner) for owner in base.owners):
         decision = replace(decision, outcome="hold")
     return Assessment(slot, decision)
@@ -187,12 +185,15 @@ def compare(
     for record in baseline.previous:
         previous[record.slot].append(record)
     results = [_assess(c, previous[c.slot], graph, baseline) for c in claims]
+    held = {(c.slot, _unit(c.claim.predicate)) for c in claims}
+    exact = {c.slot for c in claims if isinstance(c.claim.predicate, ExactMembers)}
     results.extend(
         Assessment(
             slot, decide(p, None, graph.facts.get(slot, Unknown("unread setting")))
         )
         for slot, remaining in previous.items()
         for p in remaining
+        if slot not in exact and (slot, _unit(p.predicate)) not in held
     )
     blocked = [
         r.slot

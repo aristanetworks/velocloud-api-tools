@@ -191,3 +191,17 @@ def test_allocations_and_renames_cannot_collide_with_other_generations() -> None
     result = align(request, _graph(_ID), replace(_BASE, reviewed=(adopted,)))
     assert result.aliases == {_PIN.external: _OLD}
     assert result.issues
+
+
+def test_a_bound_rows_name_still_blocks_a_duplicate_allocation() -> None:
+    existing = Entity(TENANT, Key("AddressGroup", "existing"), 1)
+    graph = replace(
+        covered(),
+        facts={
+            Slot(existing, Layer.ENTERPRISE, (), Facet.EXISTS): Known(value=True),
+            Slot(existing, Layer.ENTERPRISE, (Field("name"),), Facet.VALUE): Known(
+                "original"
+            ),
+        },
+    )
+    assert not align(_WANTED, graph, Baseline(TENANT, 0)).allocations

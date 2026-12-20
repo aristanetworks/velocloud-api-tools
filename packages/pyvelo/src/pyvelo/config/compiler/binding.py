@@ -265,6 +265,28 @@ class _Resolution:
             case _:
                 return predicate
 
+    def _occupied(self, entity: Entity, name: str) -> bool:
+        _, kind = _population(entity.key.kind)
+        for subject in self.subjects:
+            if isinstance(subject, External):
+                if (
+                    isinstance(subject.resolver_identity, kind)
+                    and self.aliases.get(subject) != entity
+                    and name_matches(subject.resolver_identity, name, exact=False)
+                ):
+                    return True
+            elif subject != entity and subject.key.kind == entity.key.kind:
+                value = self.graph.facts.get(
+                    Slot(subject, layer(entity.key.kind), (Field("name"),), Facet.VALUE)
+                )
+                if (
+                    not isinstance(value, Known)
+                    or not isinstance(value.value, str)
+                    or value.value.lower() == name.lower()
+                ):
+                    return True
+        return False
+
     def check_names(self) -> None:
         for claim in self.intent.claims:
             key = claim.address.owner
@@ -277,14 +299,7 @@ class _Resolution:
                 continue
             name = claim.predicate.value
             entity = self.entities[key]
-            _, kind = _population(key.kind)
-            if any(
-                isinstance(s, External)
-                and isinstance(s.resolver_identity, kind)
-                and self.aliases.get(s) != entity
-                and name_matches(s.resolver_identity, name, exact=False)
-                for s in self.subjects
-            ) or any(
+            if self._occupied(entity, name) or any(
                 other.address.owner.kind == key.kind
                 and other.address.owner != key
                 and other.address.path == claim.address.path

@@ -190,3 +190,19 @@ def test_source_coordinates_do_not_change_contributor_identity() -> None:
         Baseline(TENANT, 1, previous=(_PRIOR,)),
     )
     assert result.owner_edit is None
+
+
+def test_compatible_exact_and_partial_decisions_are_independent_of_claim_order() -> (
+    None
+):
+    a, b = Member("a"), Member("b")
+    prior = Previous(_SLOT, ExactMembers((a,)), Known((a,)))
+    base = Baseline(TENANT, 1, previous=(prior,))
+    graph = replace(covered(), facts={_SLOT: Known((a,))})
+    exact = BoundClaim(_SLOT, _claim(ExactMembers((a, b))))
+    bit = BoundClaim(_SLOT, _claim(Contains(b)))
+    for claims in ((exact, bit), (bit, exact)):
+        assert [r.decision.outcome for r in compare(claims, graph, base)] == [
+            "apply",
+            "apply",
+        ]

@@ -83,6 +83,7 @@ def _edges(
 ) -> _Edges:
     predecessors: _Edges = {key: set() for key in keys}
     moved: set[Member] = set()
+    old = set(existing)
     for constraint in positions:
         match constraint:
             case First(key):
@@ -94,8 +95,10 @@ def _edges(
                 predecessors[key].update(keys - {key})
             case Precedes(left, right):
                 predecessors[right].add(left)
-                if left in existing and right in existing:
-                    moved.add(right if constraint.move_after else left)
+                if constraint.move_after is not True and (right in old or left in old):
+                    moved.add(left)
+                if constraint.move_after is not False:
+                    moved.add(right)
     fixed = keys - moved
     for left, right in pairwise(k for k in existing if k in fixed):
         predecessors[right].add(left)
@@ -119,7 +122,9 @@ def _ranks(existing: tuple[Member, ...], edges: _Edges) -> dict[Member, int]:
     return ranks
 
 
-def _sort(existing: tuple[Member, ...], edges: _Edges) -> Ordered | OrderConflict:
+def _sort(
+    existing: tuple[Member, ...], edges: _Edges, *, refine: bool = True
+) -> Ordered | OrderConflict:
     try:
         ranks = _ranks(existing, edges)
     except CycleError:
@@ -136,6 +141,14 @@ def _sort(existing: tuple[Member, ...], edges: _Edges) -> Ordered | OrderConflic
         keys.append(key)
         ready.remove(key)
         sorter.done(key)
+    if refine:
+        old = set(existing)
+        final = tuple(k for k in keys if k in old)
+        if final != tuple(k for k in existing if k in edges):
+            refined = _sort(final, edges, refine=False)
+            if isinstance(refined, OrderConflict):
+                return refined
+            return _ordered(existing, refined.keys)
     return _ordered(existing, tuple(keys))
 
 
@@ -183,4 +196,18 @@ def _partial(
         return OrderConflict("missing_anchor")
     if len(survivors) > 1 and survivors - set(existing) - mentioned:
         return OrderConflict("ambiguous")
-    return _sort(existing, _edges(survivors, existing, positions))
+    edges = _edges(survivors, existing, positions)
+    if survivors.intersection(existing) and _unanchored(edges, existing):
+        return OrderConflict("ambiguous")
+    return _sort(existing, edges)
+
+
+def _unanchored(edges: _Edges, existing: tuple[Member, ...]) -> bool:
+    links = {m: set(parents) for m, parents in edges.items()}
+    for key, parents in edges.items():
+        for parent in parents:
+            links[parent].add(key)
+    ready = list(set(existing).intersection(links))
+    while ready:
+        ready.extend(links.pop(ready.pop(), ()))
+    return bool(links)

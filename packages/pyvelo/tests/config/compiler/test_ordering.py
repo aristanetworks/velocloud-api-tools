@@ -13,6 +13,7 @@ from pyvelo.config.compiler.claims import (
     Precedes,
     Predicate,
 )
+from pyvelo.config.compiler.compose import merge_claims
 from pyvelo.config.compiler.keys import (
     Address,
     Entity,
@@ -122,3 +123,28 @@ def test_profile_first_still_follows_an_edge_local_allow() -> None:
     result = project(graph, frozenset({local}))
     assert result.facts[effective] == Known((_D, _C, _A, _B))
     assert result.collections[effective][0] == allow
+
+
+def test_placements_follow_moving_anchors_and_need_a_connection_to_survivors() -> None:
+    assert isinstance(
+        order((_A, _B), _constraints(Contains(_C), Contains(_D), Precedes(_C, _D))),
+        OrderConflict,
+    )
+    assert _sorted(Contains(_C), Precedes(_B, _C), Precedes(_C, _A)).keys == (
+        _B,
+        _C,
+        _A,
+    )
+    result = order(
+        (_A, _B, _C),
+        _constraints(Precedes(_C, _A), Contains(_D), Precedes(_C, _D, move_after=True)),
+    )
+    assert isinstance(result, Ordered)
+    assert result.keys == (_C, _D, _A, _B)
+
+
+def test_equal_precedence_keeps_both_contributors_placement_intent() -> None:
+    left, right = _constraints(Precedes(_A, _B), Precedes(_A, _B, move_after=True))
+    assert order((_B, _C, _A), merge_claims((left, right))) == order(
+        (_B, _C, _A), merge_claims((right, left))
+    )
