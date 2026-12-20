@@ -61,6 +61,8 @@ from pyvelo.client.groups.pki import PkiGroup
 from pyvelo.client.groups.role import RoleGroup
 from pyvelo.client.groups.service import ServiceGroup
 from pyvelo.client.groups.software_update import SoftwareUpdateGroup
+from pyvelo.client.groups.system import SystemGroup
+from pyvelo.client.groups.system_property import SystemPropertyGroup
 from pyvelo.client.groups.vco_diagnostics import VcoDiagnosticsGroup
 from pyvelo.client.groups.vco_inventory import VcoInventoryGroup
 from pyvelo.client.method_classes import is_read
@@ -69,7 +71,6 @@ from pyvelo.client.operations.enterprise import EnterpriseMixin
 from pyvelo.client.operations.event import EventMixin
 from pyvelo.client.operations.firewall import FirewallMixin
 from pyvelo.client.operations.generic import GenericMixin
-from pyvelo.client.operations.system import SystemMixin
 from pyvelo.client.operations.websocket import RemoteDiagnosticsMixin
 from pyvelo.client.paged import Paged
 from pyvelo.client.schemas.search import SearchReply
@@ -195,7 +196,6 @@ class VcoClientProtocol(
     EventMixin,
     FirewallMixin,
     GenericMixin,
-    SystemMixin,
     RemoteDiagnosticsMixin,
     Protocol,
 ):
@@ -238,6 +238,8 @@ class VcoClientProtocol(
     enterprise_proxy: EnterpriseProxyGroup
     vco_diagnostics: VcoDiagnosticsGroup
     vco_inventory: VcoInventoryGroup
+    system_property: SystemPropertyGroup
+    system: SystemGroup
     edge: EdgeGroup
     enterprise: EnterpriseGroup
     monitoring: MonitoringGroup
