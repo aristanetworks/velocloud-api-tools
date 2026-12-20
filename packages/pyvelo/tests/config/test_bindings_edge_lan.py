@@ -6,8 +6,7 @@ import pytest
 from lab_stages import WRITE_CHECKS, Change, edge_at, edited
 from pyvelo.config.bindings import interfaces_get
 from pyvelo.config.bindings.base import Binding, Names, PerKey, Read, Unrepresentable
-from pyvelo.config.bindings.edge_interfaces_get import EDGE_INTERFACES
-from pyvelo.config.bindings.edge_vlans_get import EDGE_VLANS
+from pyvelo.config.bindings.edge_lan import EdgeLan
 from pyvelo.config.bindings.interfaces_get import INTERFACES
 from pyvelo.config.model.common import lan_ports
 from pyvelo.config.model.edge_overrides import EdgeInterface
@@ -43,11 +42,11 @@ def row(rows: list[Any], key: str, value: object) -> Any:
 
 
 def read_vlans(stage: str, name: str) -> Read[dict[str, EdgeVlan]]:
-    return EDGE_VLANS.get(*edge_at(stage, name))
+    return EdgeLan(*edge_at(stage, name)).addresses
 
 
 def read_interfaces(stage: str, name: str) -> PerKey[EdgeInterface]:
-    return EDGE_INTERFACES.get(*edge_at(stage, name))
+    return EdgeLan(*edge_at(stage, name)).interfaces
 
 
 def test_spoke_edges_read_their_per_edge_vlan_addresses() -> None:
@@ -68,7 +67,7 @@ def test_rows_a_profile_write_adds_read_as_no_address_yet() -> None:
     wire, names = edge_at(
         "02-profile-vlan-edge-rows.1-add-vlan-and-change-lease", "chk-2-e", WRITE_CHECKS
     )
-    assert EDGE_VLANS.get(wire, names) == {
+    assert EdgeLan(wire, names).addresses == {
         "corp": EdgeVlan(address=IPv4Interface("10.42.10.1/24"))
     }
 
@@ -77,7 +76,7 @@ def test_a_per_edge_row_with_another_prefix_and_no_address_holds_vlans() -> None
     def half(data: Any) -> None:
         row(data["lan"]["networks"], "vlanId", 10).update(cidrIp=None, cidrPrefix=16)
 
-    found = EDGE_VLANS.get(*changed("17-spoke-edges", "ut1-spoke-1", half))
+    found = EdgeLan(*changed("17-spoke-edges", "ut1-spoke-1", half)).addresses
     assert found == Unrepresentable(
         "VLAN 10 'corp': cidrPrefix is 16 but there is no cidrIp"
     )
@@ -172,7 +171,7 @@ def test_hub_edge_reads_a_ge4_gateway() -> None:
             "192.0.2.1"
         )
 
-    found = EDGE_INTERFACES.get(*changed("05-hub-edge-ge4-bgp", "ut1-hub-1", gateway))
+    found = EdgeLan(*changed("05-hub-edge-ge4-bgp", "ut1-hub-1", gateway)).interfaces
     assert found == {
         **NO_ADDRESSES,
         "GE4": EdgeInterface(
@@ -198,7 +197,7 @@ def test_an_edge_reads_its_profile_ports_once(
         "INTERFACES",
         Binding(INTERFACES.field, counted, INTERFACES.source),
     )
-    found = EDGE_INTERFACES.get(*changed("05-hub-edge-ge4-bgp", "ut1-hub-1", own_ge3))
+    found = EdgeLan(*changed("05-hub-edge-ge4-bgp", "ut1-hub-1", own_ge3)).interfaces
     assert found == {**NO_ADDRESSES, "GE4": HUB_GE4}
     assert len(calls) == 1
 
@@ -225,7 +224,7 @@ def test_edge_row_for_a_vlan_the_profile_lacks_is_unrepresentable() -> None:
     def vlan_77(data: Any) -> None:
         row(data["lan"]["networks"], "vlanId", 10)["vlanId"] = 77
 
-    found = EDGE_VLANS.get(*changed("17-spoke-edges", "ut1-spoke-1", vlan_77))
+    found = EdgeLan(*changed("17-spoke-edges", "ut1-spoke-1", vlan_77)).addresses
     assert found == Unrepresentable("VLAN 77: the profile has no such VLAN")
 
 
@@ -233,7 +232,7 @@ def test_an_edge_vlan_row_of_another_shape_is_unrepresentable() -> None:
     def text_prefix(data: Any) -> None:
         row(data["lan"]["networks"], "vlanId", 10)["cidrPrefix"] = "24"
 
-    found = EDGE_VLANS.get(*changed("17-spoke-edges", "ut1-spoke-1", text_prefix))
+    found = EdgeLan(*changed("17-spoke-edges", "ut1-spoke-1", text_prefix)).addresses
     assert found == Unrepresentable(
         "VLAN 10: cidrPrefix: Input should be a valid integer"
     )
@@ -243,9 +242,9 @@ def test_an_address_on_a_dhcp_port_is_unrepresentable() -> None:
     def ge4_named_ge3(data: Any) -> None:
         row(data["routedInterfaces"], "name", "GE4")["name"] = "GE3"
 
-    found = EDGE_INTERFACES.get(
+    found = EdgeLan(
         *changed("05-hub-edge-ge4-bgp", "ut1-hub-1", ge4_named_ge3)
-    )
+    ).interfaces
     assert found == Unrepresentable('port GE3: cidrIp is "192.0.2.2", not null')
 
 
@@ -253,9 +252,7 @@ def test_an_inherited_row_keeps_no_addressing_type_of_its_own() -> None:
     def stale_type(data: Any) -> None:
         row(data["routedInterfaces"], "name", "GE4")["addressing"]["type"] = "DHCP"
 
-    found = EDGE_INTERFACES.get(
-        *changed("05-hub-edge-ge4-bgp", "ut1-hub-1", stale_type)
-    )
+    found = EdgeLan(*changed("05-hub-edge-ge4-bgp", "ut1-hub-1", stale_type)).interfaces
     assert isinstance(found, dict)
     assert found["GE4"] == HUB_GE4
 
@@ -281,7 +278,7 @@ def test_an_edge_port_address_with_a_set_key_is_unrepresentable(key: str) -> Non
     def set_key(data: Any) -> None:
         row(data["routedInterfaces"], "name", "GE4")["addressing"][key] = "x"
 
-    found = EDGE_INTERFACES.get(*changed("05-hub-edge-ge4-bgp", "ut1-hub-1", set_key))
+    found = EdgeLan(*changed("05-hub-edge-ge4-bgp", "ut1-hub-1", set_key)).interfaces
     assert found == Unrepresentable(f'port GE4: {key} is "x", not null')
 
 
@@ -289,9 +286,9 @@ def test_a_row_whose_override_is_not_a_flag_is_unrepresentable() -> None:
     def override_ge4(data: Any) -> None:
         row(data["routedInterfaces"], "name", "GE4")["override"] = "yes"
 
-    found = EDGE_INTERFACES.get(
+    found = EdgeLan(
         *changed("05-hub-edge-ge4-bgp", "ut1-hub-1", override_ge4)
-    )
+    ).interfaces
     assert found == Unrepresentable(
         'port GE4: override is "yes"; the edge overrides the profile'
     )
@@ -301,9 +298,7 @@ def test_a_port_address_of_another_shape_is_unrepresentable() -> None:
     def numeric_ip(data: Any) -> None:
         row(data["routedInterfaces"], "name", "GE4")["addressing"]["cidrIp"] = 7
 
-    found = EDGE_INTERFACES.get(
-        *changed("05-hub-edge-ge4-bgp", "ut1-hub-1", numeric_ip)
-    )
+    found = EdgeLan(*changed("05-hub-edge-ge4-bgp", "ut1-hub-1", numeric_ip)).interfaces
     assert found == Unrepresentable("port GE4: cidrIp: Input should be a valid string")
 
 
@@ -313,7 +308,7 @@ def test_a_port_address_with_a_text_prefix_and_a_numeric_gateway_reads() -> None
         addressing["cidrPrefix"] = "30"
         addressing["gateway"] = int(IPv4Address("192.0.2.1"))
 
-    found = EDGE_INTERFACES.get(*changed("05-hub-edge-ge4-bgp", "ut1-hub-1", spelled))
+    found = EdgeLan(*changed("05-hub-edge-ge4-bgp", "ut1-hub-1", spelled)).interfaces
     assert found == {
         **NO_ADDRESSES,
         "GE4": EdgeInterface(
@@ -331,7 +326,7 @@ def test_an_edge_prefix_and_pool_the_profile_lacks_read_as_the_edges() -> None:
 
     assert wire.profile is not None
     wire = dataclasses.replace(wire, profile=edited(wire.profile, corp_only))
-    assert EDGE_VLANS.get(wire, names) == {
+    assert EdgeLan(wire, names).addresses == {
         "corp": EdgeVlan(
             address=IPv4Interface("10.42.10.1/25"), pool=Pool(start=13, size=100)
         )
@@ -344,4 +339,4 @@ def test_a_per_edge_vlan_removed_from_the_profile_leaves_the_edge() -> None:
         "chk-2-e",
         WRITE_CHECKS,
     )
-    assert EDGE_VLANS.get(wire, names) == {}
+    assert EdgeLan(wire, names).addresses == {}

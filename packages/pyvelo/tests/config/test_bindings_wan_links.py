@@ -71,7 +71,7 @@ CLASSES_L1: Final = WanLink(
 
 
 def read(data: Any) -> Read[dict[str, WanLink] | None]:
-    return WAN_LINKS.get(*spoke_with(data))
+    return WAN_LINKS.read(*spoke_with(data)).value
 
 
 class Case(NamedTuple):

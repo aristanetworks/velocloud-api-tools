@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 from pyvelo.config.bindings.base import Names, Source
 from pyvelo.config.bindings.desired import Desired, PutError
+from pyvelo.config.bindings.edge_lan import EdgeLan
 from pyvelo.config.bindings.helpers import edge_profile_data, module_data
 from pyvelo.config.bindings.module_writes import (
     module_payload,
@@ -21,7 +22,7 @@ from pyvelo.config.flatten import FieldPath, flatten, starts_with, under
 from pyvelo.config.identity import wire_of
 from pyvelo.config.model import Edge, Profile, ResourceKey
 from pyvelo.config.overlay import binding_fields, written
-from pyvelo.config.read import observed_flat, read_profile, read_resource
+from pyvelo.config.read import observed_flat, read_edge_view, read_profile
 from pyvelo.config.snapshot import EdgeWire, Module, ProfileWire, Snapshot
 from pyvelo.config.state import ModuleKey, Sending
 from pyvelo.config.steps import Write
@@ -46,6 +47,8 @@ class ModuleWrite:
     value: Profile | Edge | None
     """The user value written; None for a creation write."""
     sending: Sending
+    preserved: frozenset[FieldPath]
+    """The keys the reading held before the write and the write left as they were."""
 
 
 def module_of(source: Source) -> Module:
@@ -70,6 +73,7 @@ class _Put(NamedTuple):
     """The wire as fetched."""
     after: ProfileWire | EdgeWire
     """The wire after the put, before any fill."""
+    preserved: frozenset[FieldPath]
     value: Profile | Edge
     """The user value written."""
 
@@ -98,9 +102,12 @@ def _put(step: Write, fetched: Snapshot, context: Context) -> _Put | _Creation:
         if not isinstance(read, ProfileWire):
             raise PutError(f"{key.label} has no creation writes")
         return _Creation(read, put_creation(read, source, ctx), ctx.names)
-    reading = read_resource(fetched, key, ctx.names)
-    if reading is None:
-        raise PutError(f"{key.label} is not read")
+    if isinstance(read, EdgeWire):
+        lan = EdgeLan(read, ctx.names)
+        reading = read_edge_view(lan)
+    else:
+        lan = None
+        reading = read_profile(read, ctx.names, filed_as=key.name)
     ctx = replace(ctx, released=_released(reading.held, step))
     new = key in new_resources(context)
     built = written(
@@ -108,7 +115,12 @@ def _put(step: Write, fetched: Snapshot, context: Context) -> _Put | _Creation:
     )
     if not isinstance(built, Profile | Edge):
         raise PutError(f"{key.label} has no module writes")
-    return _Put(read, put_source(read, source, built, ctx), built)
+    return _Put(
+        read,
+        put_source(read, source, built, ctx, lan=lan),
+        frozenset(reading.held) - ctx.released,
+        built,
+    )
 
 
 def _filled_data(
@@ -190,4 +202,5 @@ def build_write(step: Write, fetched: Snapshot, context: Context) -> ModuleWrite
     _, changed_data, changed_refs = module_payload(changing, source)
     same = same_json(changed_data, before_data) and same_json(changed_refs, before_refs)
     sending = Sending(frozenset(fields), under(leaves, fields))
-    return ModuleWrite(module_id, data, refs, not same, value, sending)
+    preserved = put.preserved if isinstance(put, _Put) else frozenset[FieldPath]()
+    return ModuleWrite(module_id, data, refs, not same, value, sending, preserved)

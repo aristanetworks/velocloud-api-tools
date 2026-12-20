@@ -27,7 +27,7 @@ from pyvelo.config.bindings.helpers import (
 from pyvelo.config.bindings.interface_rows import RowContext, read_switched
 from pyvelo.config.bindings.interfaces_put import ROUTED, SWITCHED, set_switched
 from pyvelo.config.bindings.override_rows import profile_row, take_over_refusal
-from pyvelo.config.bindings.put_helpers import edge_family_of, with_module
+from pyvelo.config.bindings.put_helpers import edge_family_of
 from pyvelo.config.bindings.vlans_get import (
     is_local,
     override_networks,
@@ -97,24 +97,27 @@ def port_vlan_names(wire: EdgeWire) -> dict[int, tuple[str, ...]]:
     return found
 
 
-def _ids(names: Mapping[int, tuple[str, ...]]) -> dict[str, int]:
+def vlan_ids(names: Mapping[int, tuple[str, ...]]) -> dict[str, int]:
+    """Index VLAN IDs by the names a port may reference."""
     return {name: vlan_id for vlan_id, found in names.items() for name in found}
 
 
 def put_switched_override(
-    wire: EdgeWire, family: str, port: str, mode: SwitchedOverride
-) -> EdgeWire:
-    """*wire* with *port*'s switched row taking over the profile's row as *mode*."""
+    wire: EdgeWire,
+    module: dict[str, Json],
+    port: str,
+    mode: SwitchedOverride,
+    ids: Mapping[str, int],
+) -> None:
+    """Set the switched row on the working module."""
+    family = edge_family_of(wire)
     made = profile_switched_row(wire, family, port)
     if made is None:
         raise PutError(f"the profile has no switched row for port {port}")
-    row = switched_override_row(made, mode, _ids(port_vlan_names(wire)))
+    row = switched_override_row(made, mode, ids)
 
-    def change(module: dict[str, Json]) -> None:
-        _ = given_back_routed(module, port)
-        _ = _rewritten(module, SWITCHED, port, row)
-
-    return with_module(wire, "deviceSettings", change)
+    _ = given_back_routed(module, port)
+    _ = _rewritten(module, SWITCHED, port, row)
 
 
 def _rewritten(
@@ -176,7 +179,7 @@ def read_switched_override(
     )
     if isinstance(mode, Unrepresentable):
         return mode
-    expected = switched_override_row(made, mode, _ids(at.vlans))
+    expected = switched_override_row(made, mode, vlan_ids(at.vlans))
     return override_change(label, row, expected) or mode
 
 
@@ -204,19 +207,16 @@ def vlan_ports(wire: EdgeWire, vlan_id: int) -> list[str]:
     return _carrying(_effective(profile, edge), vlan_id)
 
 
-def with_vlan_ports[W: EdgeWire](wire: W) -> W:
-    """*wire* with each VLAN row listing the effective ports that carry its VLAN.
+def reconcile_vlan_ports(wire: EdgeWire, module: dict[str, Json]) -> None:
+    """List the effective ports on each VLAN after all port edits.
 
     A row that already lists those ports, in any order, keeps its list.
     """
     profile = _profile_switched_rows(wire, edge_family_of(wire))
 
-    def change(module: dict[str, Json]) -> None:
-        data = as_object(module.get("data"))
-        ports = _effective(profile, edge_switched_rows(data))
-        for row in rows_at(data, "lan", "networks"):
-            carried = _carrying(ports, vlan_id_of(row))
-            if set(map(str, as_list(row.get("interfaces")))) != set(carried):
-                row["interfaces"] = [*carried]
-
-    return with_module(wire, "deviceSettings", change)
+    data = as_object(module.get("data"))
+    ports = _effective(profile, edge_switched_rows(data))
+    for row in rows_at(data, "lan", "networks"):
+        carried = _carrying(ports, vlan_id_of(row))
+        if set(map(str, as_list(row.get("interfaces")))) != set(carried):
+            row["interfaces"] = [*carried]

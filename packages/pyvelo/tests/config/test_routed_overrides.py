@@ -13,19 +13,19 @@ from put_context import desired_at, taking_over, written_at
 from put_frames import data_of
 from pyvelo.config.bindings.base import Read, Unrepresentable
 from pyvelo.config.bindings.desired import PutError
-from pyvelo.config.bindings.edge_interfaces_get import EDGE_INTERFACES
-from pyvelo.config.bindings.edge_overrides_get import PORT_OVERRIDES
-from pyvelo.config.bindings.edge_overrides_put import put_override_port
+from pyvelo.config.bindings.edge_lan import EdgeLan
 from pyvelo.config.bindings.helpers import rows_at
 from pyvelo.config.bindings.override_rows import (
     is_sfp,
     override_row,
     read_override,
 )
+from pyvelo.config.bindings.puts import EDGE_OVERRIDES_PUT
 from pyvelo.config.bindings.wan_links_get import WAN_LINKS, read_link
 from pyvelo.config.model.edge import Edge
 from pyvelo.config.model.edge_overrides import (
     EdgeInterface,
+    EdgeOverrides,
     RoutedOverride,
 )
 from pyvelo.config.model.wan_link import WanLink
@@ -249,7 +249,7 @@ def test_a_static_override_needs_its_address_to_read() -> None:
         "cidrPrefix": None,
         "netmask": None,
     }
-    found = readable(PORT_OVERRIDES.get(after, edge_at(STAGE, "ut1-hub-1")[1]))
+    found = readable(EdgeLan(after, edge_at(STAGE, "ut1-hub-1")[1]).ports)
     assert isinstance(found["GE3"], Unrepresentable)
     assert "a static port needs an address" in found["GE3"].reason
 
@@ -278,7 +278,7 @@ def test_the_fill_leaves_a_held_override_row_as_it_is() -> None:
 
 def test_edge_interfaces_hold_a_port_whose_take_over_is_held() -> None:
     wire, _ = hub()
-    found = EDGE_INTERFACES.get(pppoe_ge5(wire), edge_at(STAGE, "ut1-hub-1")[1])
+    found = EdgeLan(pppoe_ge5(wire), edge_at(STAGE, "ut1-hub-1")[1]).interfaces
     assert isinstance(found, dict)
     held = found["GE5"]
     assert isinstance(held, Unrepresentable)
@@ -311,7 +311,7 @@ def test_a_take_over_the_model_cannot_state_holds_its_port(
     wire, edge = hub()
     after = written_at(STAGE, wire, taking_over(edge, GE3=LAN_STATIC))
     routed(after, "GE3").update(keys)
-    found = readable(PORT_OVERRIDES.get(after, edge_at(STAGE, "ut1-hub-1")[1]))
+    found = readable(EdgeLan(after, edge_at(STAGE, "ut1-hub-1")[1]).ports)
     assert isinstance(held := found["GE3"], Unrepresentable)
     assert reason in held.reason
 
@@ -339,7 +339,9 @@ def test_the_put_refuses_a_take_over_the_ui_cannot_make(
 ) -> None:
     wire = in_profile(hub()[0], port, lambda row: row.update(keys))
     with pytest.raises(PutError) as refused:
-        put_override_port(wire, port, UI_WAN_DHCP, desired_at(STAGE))
+        EDGE_OVERRIDES_PUT.put(
+            wire, EdgeOverrides(interfaces={port: UI_WAN_DHCP}), desired_at(STAGE)
+        )
     assert str(refused.value) == reason
 
 
@@ -389,7 +391,7 @@ def with_link_on(wire: EdgeWire, port: str) -> EdgeWire:
 
 
 def links_of(wire: EdgeWire) -> Read[dict[str, WanLink] | None]:
-    return WAN_LINKS.get(wire, edge_at(STAGE, "ut1-hub-1")[1])
+    return WAN_LINKS.read(wire, edge_at(STAGE, "ut1-hub-1")[1]).value
 
 
 def test_a_link_reads_on_a_port_the_edge_takes_over_as_wan() -> None:

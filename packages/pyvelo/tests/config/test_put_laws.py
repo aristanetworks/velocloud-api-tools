@@ -39,12 +39,13 @@ from pyvelo.config.bindings.puts import (
     PROFILE_PUTS,
     PROFILE_SEGMENT_PUTS,
     SERVICE_GROUP_PUTS,
+    LanPut,
     SegmentPut,
 )
 from pyvelo.config.identity import Wire
 from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.config.read import field_adapter
-from pyvelo.config.snapshot import EDGE_MODULES_IF_PRESENT
+from pyvelo.config.snapshot import EDGE_MODULES_IF_PRESENT, EdgeWire
 from pyvelo.core.json import Json
 from wire_approx import FIRST_SAVES, differences, first_save_paths
 
@@ -111,7 +112,11 @@ def read(put: AnyPut, wire: Wire, stage: Stage) -> Any:
     names = names_at(stage[1], stage[0])
     if isinstance(put, SegmentPut):
         return put.binding.get(wire, names)
-    value = put.binding.read(wire, names).value
+    if isinstance(put, LanPut):
+        assert isinstance(wire, EdgeWire)
+        value = put.binding.read(wire, names).value
+    else:
+        value = put.binding.read(wire, names).value
     return field_adapter(RESOURCES[kind_of(wire)], put.binding.field).validate_python(
         value
     )

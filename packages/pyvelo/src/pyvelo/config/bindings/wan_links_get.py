@@ -7,13 +7,12 @@ from typing import Final, Literal, NamedTuple, NotRequired, TypedDict, get_args
 from pydantic import TypeAdapter
 
 from pyvelo.config.bindings.base import (
-    Binding,
-    Names,
+    FieldRead,
     Read,
     Unrepresentable,
     by_key,
 )
-from pyvelo.config.bindings.edge_overrides_get import override_ports
+from pyvelo.config.bindings.edge_lan import EdgeLan, EdgeReadingField
 from pyvelo.config.bindings.helpers import (
     as_list,
     built,
@@ -23,8 +22,6 @@ from pyvelo.config.bindings.helpers import (
     rows_at,
     typed,
 )
-from pyvelo.config.bindings.interfaces_get import edge_profile_ports
-from pyvelo.config.bindings.resources_get import edge_family
 from pyvelo.config.flatten import render_path, render_value
 from pyvelo.config.model.common import Name, UserModel
 from pyvelo.config.model.edge_overrides import effective_routed
@@ -256,19 +253,16 @@ def _held_roles(wire: EdgeWire, held: Mapping[str, str]) -> dict[str, Read[PortR
     return found
 
 
-def _wan_ports(wire: EdgeWire, names: Names) -> Read[_Ports]:
-    family = edge_family(wire)
-    if isinstance(family, Unrepresentable):
-        return family
-    ports = edge_profile_ports(wire, names, family)
+def _wan_ports(lan: EdgeLan) -> Read[_Ports]:
+    ports = lan.profile_ports
     if isinstance(ports, Unrepresentable):
         return ports
-    overrides = override_ports(wire, names)
+    overrides = lan.ports
     if isinstance(overrides, Unrepresentable):
         return overrides
     taken = by_key(overrides)
     routed = effective_routed(ports, taken.value)
-    held = by_key(_held_roles(wire, taken.held))
+    held = by_key(_held_roles(lan.wire, taken.held))
     roles = {port: mode.role for port, mode in routed.items()} | held.value
     return _Ports(
         frozenset(port for port, role in roles.items() if role == "wan"), held.held
@@ -325,9 +319,9 @@ def _checked(
     return links
 
 
-def _wan_links(wire: EdgeWire, names: Names) -> Read[dict[str, WanLink] | None]:
+def _wan_links(lan: EdgeLan) -> Read[dict[str, WanLink] | None]:
     """The edge's user-defined links by name; None when it has none."""
-    rows = wan_link_rows(wire)
+    rows = wan_link_rows(lan.wire)
     kinds = [row.get("discovery") for row in rows]
     if unknown := [k for k in kinds if k not in get_args(LinkDiscovery.__value__)]:
         return Unrepresentable(f"WAN: a link has discovery {render_value(unknown[0])}")
@@ -336,7 +330,7 @@ def _wan_links(wire: EdgeWire, names: Names) -> Read[dict[str, WanLink] | None]:
     ]
     if not users:
         return None
-    ports = _wan_ports(wire, names)
+    ports = _wan_ports(lan)
     if isinstance(ports, Unrepresentable):
         return ports
     links = read_keyed(
@@ -349,6 +343,6 @@ def _wan_links(wire: EdgeWire, names: Names) -> Read[dict[str, WanLink] | None]:
     return _checked(links, ports, link_ports(rows, "AUTO_DISCOVERED"))
 
 
-WAN_LINKS: Final = Binding[EdgeWire, dict[str, WanLink] | None](
-    "wan_links", _wan_links, "WAN"
+WAN_LINKS: Final = EdgeReadingField[dict[str, WanLink] | None](
+    "wan_links", lambda lan: FieldRead(_wan_links(lan), {}), "WAN"
 )

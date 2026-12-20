@@ -237,7 +237,9 @@ class _Run:
         if found is None:
             raise _Stopped(f"{key.label} reads differently after the write: it is gone")
         source = module_of(step.source)
-        if problems := write_problems(found, built.value, source):
+        if problems := write_problems(
+            found, built.value, source, preserved=built.preserved
+        ):
             raise _Stopped(
                 f"{key.label} reads differently after the write: {', '.join(problems)}"
             )

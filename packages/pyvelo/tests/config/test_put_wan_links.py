@@ -51,7 +51,7 @@ def links(wire: EdgeWire) -> list[Any]:
 
 
 def reading(data: Any) -> dict[str, WanLink]:
-    found = readable(WAN_LINKS.get(*spoke_with(data)))
+    found = readable(WAN_LINKS.read(*spoke_with(data)).value)
     assert found is not None
     return found
 
@@ -398,20 +398,20 @@ def test_put_reads_back_keeps_its_frame_and_leaves_its_input(
     stage: str, data: st.DataObject
 ) -> None:
     wire, names = spoke_with(capture(stage))
-    if not isinstance(WAN_LINKS.get(wire, names), dict | None):
+    if not isinstance(WAN_LINKS.read(wire, names).value, dict | None):
         pytest.skip(f"{stage}: the links are held")
     value: Any = data.draw(values_for("wan_links", wire, CTX))
     before = pickle.dumps(wire)
     written = WAN_LINKS_PUT.put(wire, value, CTX)
     assert pickle.dumps(wire) == before
     assert frame_violations(FRAME, wire, written) == []
-    assert WAN_LINKS.get(written, names) == value
+    assert WAN_LINKS.read(written, names).value == value
 
 
 @pytest.mark.parametrize("stage", LAW_STAGES)
 def test_writing_what_was_read_changes_nothing(stage: str) -> None:
     wire, names = spoke_with(capture(stage))
-    value = WAN_LINKS.get(wire, names)
+    value = WAN_LINKS.read(wire, names).value
     if not isinstance(value, dict | None):
         pytest.skip(f"{stage}: the links are held")
     written = WAN_LINKS_PUT.put(wire, value, CTX)

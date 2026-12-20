@@ -1,29 +1,44 @@
-"""Reads of an edge's own addresses on its ports."""
+"""Reads of an edge's own addresses on its ports, and of the ports it takes over."""
 
-from collections.abc import Collection
-from typing import Final, TypedDict
+from collections.abc import Collection, Mapping
+from typing import TypedDict
 
 from pyvelo.config.bindings.base import (
-    KeyedBinding,
-    Names,
     PerKey,
     Read,
     Unrepresentable,
 )
-from pyvelo.config.bindings.edge_overrides_get import override_ports
 from pyvelo.config.bindings.helpers import (
+    NOT_YET,
     expect,
     module_data,
     overrides,
     rows_at,
+    segment_ids,
     typed,
 )
-from pyvelo.config.bindings.interface_rows import TYPICAL_ADDRESSING, UNMODELLED_TYPES
-from pyvelo.config.bindings.interfaces_get import edge_profile_ports
-from pyvelo.config.bindings.override_rows import read_address
+from pyvelo.config.bindings.interface_rows import (
+    TYPICAL_ADDRESSING,
+    UNMODELLED_TYPES,
+    RowContext,
+)
+from pyvelo.config.bindings.interfaces_put import ROUTED
+from pyvelo.config.bindings.override_rows import (
+    is_sfp,
+    profile_row,
+    read_address,
+    read_override,
+)
 from pyvelo.config.bindings.resources_get import edge_family
+from pyvelo.config.bindings.switched_rows import (
+    capability_refusal,
+    edge_switched_rows,
+    port_vlan_names,
+    profile_switched_row,
+    read_switched_override,
+)
 from pyvelo.config.model.common import lan_ports
-from pyvelo.config.model.edge_overrides import EdgeInterface
+from pyvelo.config.model.edge_overrides import EdgeInterface, PortOverride
 from pyvelo.config.model.profile import Interface, Routed
 from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import Json
@@ -34,17 +49,6 @@ class _EdgeRouted(TypedDict):
     name: str
     override: Json
     addressing: dict[str, Json]
-
-
-def _rows(wire: EdgeWire, *path: str) -> list[dict[str, Json]]:
-    return rows_at(module_data(wire, "deviceSettings"), *path)
-
-
-def _family_ports(wire: EdgeWire) -> Read[tuple[str, frozenset[str]]]:
-    family = edge_family(wire)
-    if isinstance(family, Unrepresentable):
-        return family
-    return family, frozenset(lan_ports(family))
 
 
 def read_port(label: str, raw: dict[str, Json], made: Interface) -> Read[EdgeInterface]:
@@ -65,40 +69,43 @@ def read_port(label: str, raw: dict[str, Json], made: Interface) -> Read[EdgeInt
     return expect(label, addressing, TYPICAL_ADDRESSING) or EdgeInterface()
 
 
-def _edge_interfaces(wire: EdgeWire, names: Names) -> PerKey[EdgeInterface]:
+def edge_interfaces(
+    wire: EdgeWire, profile: Read[Mapping[str, Interface]], taken: PerKey[PortOverride]
+) -> PerKey[EdgeInterface]:
     """Every port of the edge's family with its own address, but those taken over.
 
     A port whose take-over the edge's overrides cannot state is held here too.
     """
-    ports = _family_ports(wire)
-    if isinstance(ports, Unrepresentable):
-        return ports
-    family, lan = ports
-    taken = override_ports(wire, names)
+    family = edge_family(wire)
+    if isinstance(family, Unrepresentable):
+        return family
     if isinstance(taken, Unrepresentable):
         return taken
-    found: dict[str, Read[EdgeInterface]] = {
-        port: EdgeInterface() for port in lan_ports(family) if port not in taken
-    }
-    found |= {
-        port: Unrepresentable(f"port {port} is taken over: {override.reason}")
-        for port, override in taken.items()
-        if isinstance(override, Unrepresentable) and port in lan
-    }
-    owned = _owned(wire, names, family, lan, taken.keys())
-    return owned if isinstance(owned, Unrepresentable) else found | owned
+    lan = lan_ports(family)
+    found = _addresses(wire, family, profile, taken.keys())
+    if isinstance(found, Unrepresentable):
+        return found
+    result: dict[str, Read[EdgeInterface]] = dict(found)
+    for port in lan:
+        override = taken.get(port)
+        if isinstance(override, Unrepresentable):
+            result[port] = Unrepresentable(
+                f"port {port} is taken over: {override.reason}"
+            )
+        elif override is None and port not in result:
+            result[port] = EdgeInterface()
+    return result
 
 
-def _owned(
+def _addresses(
     wire: EdgeWire,
-    names: Names,
     family: str,
-    lan: frozenset[str],
+    profile: Read[Mapping[str, Interface]],
     taken: Collection[str],
 ) -> Read[dict[str, EdgeInterface]]:
-    profile = edge_profile_ports(wire, names, family)
+    lan = lan_ports(family)
     found: dict[str, EdgeInterface] = {}
-    for raw in _rows(wire, "routedInterfaces"):
+    for raw in rows_at(module_data(wire, "deviceSettings"), *ROUTED):
         port = raw.get("name")
         if (
             "override" not in raw
@@ -120,6 +127,46 @@ def _owned(
     return found
 
 
-EDGE_INTERFACES: Final = KeyedBinding[EdgeWire, EdgeInterface](
-    "interfaces", _edge_interfaces, "deviceSettings"
-)
+def override_ports(wire: EdgeWire) -> PerKey[PortOverride]:
+    """Read routed takeovers and switched rows, holding duplicates across both."""
+    family = edge_family(wire)
+    if isinstance(family, Unrepresentable):
+        return family
+    data = module_data(wire, "deviceSettings")
+    routed = [row for row in rows_at(data, *ROUTED) if row.get("override") is True]
+    switched = edge_switched_rows(data)
+    segments = segment_ids(wire)
+    at = RowContext(port_vlan_names(wire), {})
+    lan = lan_ports(family)
+    found: dict[str, Read[PortOverride]] = {}
+    for kind, rows in (("routed", routed), ("switched", switched)):
+        for raw in rows:
+            port = raw.get("name")
+            if not isinstance(port, str):
+                return Unrepresentable(f"an override row's name is {port!r}")
+            label = f"port {port}"
+            if port in found:
+                found[port] = Unrepresentable(f"{label}: listed twice")
+            elif raw.get("type") in UNMODELLED_TYPES or port not in lan:
+                found[port] = Unrepresentable(
+                    f"{label}: overriding a port that is not wired or SFP {NOT_YET}"
+                )
+            elif kind == "routed":
+                reason = capability_refusal(wire, family, port, "routed")
+                found[port] = (
+                    Unrepresentable(f"{label}: {reason}")
+                    if reason
+                    else read_override(
+                        label,
+                        raw,
+                        profile_row(wire, family, port),
+                        segments,
+                        sfp=is_sfp(family, port),
+                    )
+                )
+            elif (made := profile_switched_row(wire, family, port)) is not None:
+                found[port] = read_switched_override(label, raw, made, at)
+            else:
+                reason = capability_refusal(wire, family, port, "switched")
+                found[port] = Unrepresentable(f"{label}: {reason}")
+    return found

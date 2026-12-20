@@ -4,10 +4,7 @@ Binding: reads one slice of a profile's or edge's wire JSON into one user-model 
 Keyed binding: as a binding, with one result per key, or one Unrepresentable that
     holds every key. In a segment registry the keys are segment names and each
     result is that segment's field; in a resource registry the keys are those of the
-    dict it reads (the field's value, or a dict within it), and a key the model
-    cannot state holds only that key.
-Keyed maps binding: reads a field made of several keyed dicts, each by its own keyed
-    binding, holding per key in each.
+    dict it reads. Each unreadable key is held separately.
 Unrepresentable: wire data in a binding's slice that the user model cannot state;
     the read holds the binding's whole slice, or one key of a keyed binding's, and
     names the item and value.
@@ -30,7 +27,7 @@ Names: the names of the edges, address groups, applications and categories that 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from functools import cached_property
-from typing import Final, Literal, Protocol, Self
+from typing import Final, Generic, Literal, Protocol, Self, TypeVar
 
 from pyvelo.config.snapshot import EdgeWire, Module, Snapshot
 from pyvelo.core.json import Json, is_dict
@@ -48,11 +45,14 @@ type Read[T] = T | Unrepresentable
 type PerKey[T] = Read[Mapping[str, Read[T]]]
 
 
+_T_co = TypeVar("_T_co", covariant=True)
+
+
 @dataclass(frozen=True)
-class FieldRead[T]:
+class FieldRead(Generic[_T_co]):  # noqa: UP046 (explicit covariance for mixed registries)
     """A field as its binding read it, and the paths under it held, with why."""
 
-    value: T
+    value: _T_co
     held: Mapping[tuple[str, ...], str]
 
 
@@ -134,6 +134,24 @@ class Names:
 type EdgeGuard = Callable[[EdgeWire], Unrepresentable | None]
 
 
+class FieldReader[W, T](Protocol):
+    """A registered field and the typed result of reading it."""
+
+    @property
+    def field(self) -> str:
+        """The user-model field."""
+        ...
+
+    @property
+    def source(self) -> Source:
+        """The source of the value."""
+        ...
+
+    def read(self, wire: W, names: Names) -> FieldRead[Read[T]]:
+        """Read the field and identify held keys."""
+        ...
+
+
 @dataclass(frozen=True)
 class Binding[W, T]:
     """Reads one slice of a profile's or edge's wire JSON into one field."""
@@ -142,7 +160,7 @@ class Binding[W, T]:
     get: Callable[[W, Names], Read[T]]
     source: Source
 
-    def read(self, wire: W, names: Names) -> FieldRead[Read[object]]:
+    def read(self, wire: W, names: Names) -> FieldRead[Read[T]]:
         """The field as this binding reads *wire*."""
         return FieldRead(self.get(wire, names), {})
 
@@ -154,88 +172,15 @@ class KeyedBinding[W, T]:
     field: str
     get: Callable[[W, Names], PerKey[T]]
     source: Source
-    under: tuple[str, ...] = ()
-    """Where the keyed dict lies in the field's value: () for the value itself."""
 
-    def read(self, wire: W, names: Names) -> FieldRead[Read[object]]:
-        """The field as this binding reads *wire*, as a dict field, holding per key."""
-        found = self.get(wire, names)
-        if isinstance(found, Unrepresentable):
-            return FieldRead(found, {})
-        keys = by_key(found)
-        value: object = keys.value
-        for part in reversed(self.under):
-            value = {part: value}
-        return FieldRead(
-            value, {(*self.under, key): why for key, why in keys.held.items()}
-        )
+    def read(self, wire: W, names: Names) -> FieldRead[Read[dict[str, T]]]:
+        """Read a dict, preserving unreadable keys individually."""
+        return keyed_field(self.get(wire, names))
 
 
-class KeyedPart[W](Protocol):
-    """A keyed binding as a part of a keyed maps binding reads it."""
-
-    @property
-    def field(self) -> str:
-        """The field the part reads."""
-        ...
-
-    @property
-    def source(self) -> Source:
-        """The source the part reads from."""
-        ...
-
-    @property
-    def under(self) -> tuple[str, ...]:
-        """Where the part's dict lies in the field's value."""
-        ...
-
-    @property
-    def get(self) -> Callable[[W, Names], PerKey[object]]:
-        """The part's read, per key; `object` as each part has its own value type."""
-        ...
-
-
-@dataclass(frozen=True)
-class KeyedMaps[W]:
-    """Reads a field made of keyed dicts, one keyed binding per dict.
-
-    Each part reads the same field from the same source, `under` its dict's name.
-    """
-
-    parts: tuple[KeyedPart[W], ...]
-
-    def __post_init__(self) -> None:
-        """Refuse parts that read different fields, or lie deeper than one dict."""
-        first = self.parts[0]
-        for part in self.parts:
-            if (part.field, part.source) != (first.field, first.source):
-                raise ValueError("the parts of a keyed maps binding read one field")
-            if len(part.under) != 1:
-                raise ValueError(f"{part.field}: a part lies under one dict name")
-
-    @property
-    def field(self) -> str:
-        """The field every part reads."""
-        return self.parts[0].field
-
-    @property
-    def source(self) -> Source:
-        """The source every part reads from."""
-        return self.parts[0].source
-
-    def read(self, wire: W, names: Names) -> FieldRead[Read[object]]:
-        """The field as its parts read *wire*: their dicts side by side.
-
-        A part that cannot be read at all holds the whole field. The value is a dict of
-        `object` as each part's dict holds its own type.
-        """
-        value: dict[str, object] = {}
-        held: dict[tuple[str, ...], str] = {}
-        for part in self.parts:
-            found = part.get(wire, names)
-            if isinstance(found, Unrepresentable):
-                return FieldRead(found, {})
-            keys = by_key(found)
-            value[part.under[0]] = keys.value
-            held |= {(*part.under, key): why for key, why in keys.held.items()}
-        return FieldRead(value, held)
+def keyed_field[T](found: PerKey[T]) -> FieldRead[Read[dict[str, T]]]:
+    """Keep readable values and the reason for each held key."""
+    if isinstance(found, Unrepresentable):
+        return FieldRead(found, {})
+    keys = by_key(found)
+    return FieldRead(keys.value, {(k,): v for k, v in keys.held.items()})

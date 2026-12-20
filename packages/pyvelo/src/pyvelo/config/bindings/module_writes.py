@@ -6,16 +6,18 @@ from typing import Any, Final
 from pydantic import BaseModel
 
 from pyvelo.config.bindings.desired import Desired, PutError
+from pyvelo.config.bindings.edge_lan import EdgeLan
+from pyvelo.config.bindings.edge_lan_put import list_vlan_ports, put_lan
 from pyvelo.config.bindings.firewall_put import put_creation_settings
 from pyvelo.config.bindings.puts import (
     EDGE_PUTS,
     EDGE_SEGMENT_PUTS,
     PROFILE_PUTS,
     PROFILE_SEGMENT_PUTS,
+    LanPut,
     ResourcePut,
     SegmentPut,
 )
-from pyvelo.config.bindings.switched_rows import with_vlan_ports
 from pyvelo.config.identity import ConfiguredWire, wire_of
 from pyvelo.config.model import Edge, Profile, ResourceKey
 from pyvelo.config.owned import kept
@@ -40,23 +42,40 @@ def _stated(model: BaseModel, field: str) -> bool:
 
 
 def put_source[W: ConfiguredWire](
-    wire: W, source: Module, value: Profile | Edge, ctx: Desired
+    wire: W,
+    source: Module,
+    value: Profile | Edge,
+    ctx: Desired,
+    *,
+    lan: EdgeLan | None = None,
 ) -> W:
-    """*wire* with every registered put of module *source* writing *value*'s fields."""
+    """*wire* with every registered put of module *source* writing *value*'s fields.
+
+    An edge's LAN puts run first, as steps of one edit read from *lan*, the reading of
+    *wire* when the caller already has it; the edit ends by listing each VLAN's ports.
+    """
+    puts = [put for put in _puts(wire) if put.binding.source == source]
+    steps = [
+        put.step(getattr(value, put.binding.field))
+        for put in puts
+        if isinstance(put, LanPut) and _stated(value, put.binding.field)
+    ]
     written: W = wire
-    for put in _puts(wire):
-        if put.binding.source != source:
-            continue
+    if steps:
+        if not isinstance(wire, EdgeWire):
+            raise TypeError(f"LAN puts write an edge, not {type(wire).__name__}")
+        reading = lan if lan is not None else EdgeLan(wire, ctx.names)
+        written = put_lan(wire, reading, (*steps, list_vlan_ports), ctx.released)
+    for put in puts:
         field = put.binding.field
+        if isinstance(put, LanPut):
+            continue
         if isinstance(put, SegmentPut):
             segments = value.segments.items()
             stated = {s: getattr(g, field) for s, g in segments if _stated(g, field)}
             written = put.put(written, stated, ctx)
         elif _stated(value, field):
             written = put.put(written, getattr(value, field), ctx)
-    if isinstance(written, EdgeWire) and source == "deviceSettings":
-        # The VCO stores VLAN rows' ports as sent: derive them once every put is done.
-        return with_vlan_ports(written)
     return written
 
 

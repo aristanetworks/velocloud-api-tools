@@ -1,11 +1,9 @@
 """Reads of the VLANs an edge takes over from its profile, and of its local VLANs."""
 
 from collections.abc import Callable, Mapping
-from typing import Final
+from typing import NamedTuple
 
 from pyvelo.config.bindings.base import (
-    KeyedBinding,
-    Names,
     PerKey,
     Read,
     Unrepresentable,
@@ -13,7 +11,6 @@ from pyvelo.config.bindings.base import (
 from pyvelo.config.bindings.edge_vlans_get import (
     ProfileVlan,
     ProfileVlans,
-    profile_vlans,
 )
 from pyvelo.config.bindings.helpers import built, segment_id_in
 from pyvelo.config.bindings.vlan_override_rows import (
@@ -24,7 +21,6 @@ from pyvelo.config.bindings.vlan_override_rows import (
     unchanged,
 )
 from pyvelo.config.bindings.vlans_get import (
-    is_local,
     override_networks,
     vlan_id_of,
 )
@@ -33,17 +29,6 @@ from pyvelo.config.model.vlan import Shared
 from pyvelo.config.snapshot import EdgeWire
 from pyvelo.config.supported import SHARED_VLAN_OVERRIDE
 from pyvelo.core.json import Json
-
-type _Rows = list[dict[str, Json]]
-
-
-def _override_rows(wire: EdgeWire, names: Names) -> Read[tuple[_Rows, ProfileVlans]]:
-    rows = override_networks(wire)
-    found = profile_vlans(wire, names)
-    if found is None:
-        empty = ProfileVlans({}, {})
-        return Unrepresentable("the edge has no profile") if rows else ([], empty)
-    return found if isinstance(found, Unrepresentable) else (rows, found)
 
 
 def _whole[V: VlanOverride](
@@ -75,23 +60,6 @@ def _override(
     return _whole(label, raw, taken.made, segments, lambda f: VlanOverride(**f))
 
 
-def vlan_overrides(wire: EdgeWire, names: Names) -> PerKey[VlanOverride]:
-    """Each profile VLAN the edge takes over, by name; a row it cannot state is held."""
-    read = _override_rows(wire, names)
-    if isinstance(read, Unrepresentable):
-        return read
-    rows, found = read
-    result: dict[str, Read[VlanOverride]] = {}
-    for raw in rows:
-        if (taken := found.of(raw)) is None:
-            continue
-        if taken.name in result:
-            result[taken.name] = Unrepresentable(f"VLAN {taken.name!r}: listed twice")
-        else:
-            result[taken.name] = _override(raw, taken, found.segments)
-    return result
-
-
 def _local(
     raw: dict[str, Json], name: str, vlan_id: int, segments: Mapping[int, str]
 ) -> Read[LocalVlan]:
@@ -106,31 +74,43 @@ def _local(
     )
 
 
-def local_vlans(wire: EdgeWire, names: Names) -> PerKey[LocalVlan]:
-    """The edge's VLANs its profile lacks, by name; a row it cannot state is held."""
-    read = _override_rows(wire, names)
-    if isinstance(read, Unrepresentable):
-        return read
-    rows, found = read
-    result: dict[str, Read[LocalVlan]] = {}
+class VlanOverrides(NamedTuple):
+    """Profile and local VLANs split by the ID in the original edge row."""
+
+    taken: PerKey[VlanOverride]
+    local: PerKey[LocalVlan]
+
+
+def vlan_overrides(wire: EdgeWire, profile: Read[ProfileVlans] | None) -> VlanOverrides:
+    """Classify each override once. A malformed local key holds only local VLANs."""
+    rows = override_networks(wire)
+    if profile is None and not rows:
+        return VlanOverrides({}, {})
+    if profile is None:
+        profile = Unrepresentable("the edge has no profile")
+    if isinstance(profile, Unrepresentable):
+        return VlanOverrides(profile, profile)
+    taken: dict[str, Read[VlanOverride]] = {}
+    local: dict[str, Read[LocalVlan]] = {}
+    issue = None
     for raw in rows:
-        vlan_id = vlan_id_of(raw)
-        if vlan_id is None:
-            return Unrepresentable(
-                f"an override VLAN row's vlanId is {raw.get('vlanId')!r}"
+        if (vlan := profile.of(raw)) is not None:
+            name = vlan.name
+            taken[name] = (
+                Unrepresentable(f"VLAN {name!r}: listed twice")
+                if name in taken
+                else _override(raw, vlan, profile.segments)
             )
-        if not is_local(raw, found.by_id):
-            continue
-        name = raw.get("name")
-        if not isinstance(name, str):
-            return Unrepresentable(f"local VLAN {vlan_id}: its name is {name!r}")
-        if name in result:
-            result[name] = Unrepresentable(f"local VLAN {name!r}: listed twice")
-        else:
-            result[name] = _local(raw, name, vlan_id, found.segments)
-    return result
-
-
-LOCAL_VLANS: Final = KeyedBinding[EdgeWire, LocalVlan](
-    "local_vlans", local_vlans, "deviceSettings"
-)
+        elif issue is None:
+            name = raw.get("name")
+            if (vlan_id := vlan_id_of(raw)) is None:
+                issue = Unrepresentable(
+                    f"an override VLAN row's vlanId is {raw.get('vlanId')!r}"
+                )
+            elif not isinstance(name, str):
+                issue = Unrepresentable(f"local VLAN {vlan_id}: its name is {name!r}")
+            elif name in local:
+                local[name] = Unrepresentable(f"local VLAN {name!r}: listed twice")
+            else:
+                local[name] = _local(raw, name, vlan_id, profile.segments)
+    return VlanOverrides(taken, issue or local)
