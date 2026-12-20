@@ -40,8 +40,9 @@ from pyvelo.frames.meta import ColumnMeta, Facets
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
+    from pyvelo.core.entities import FrameEntity
     from pyvelo.frames._names import Names
-    from pyvelo.frames.meta import Direction, FrameEntity, Unit
+    from pyvelo.frames.meta import Direction, Unit
 
 
 def _measure(

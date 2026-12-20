@@ -255,7 +255,7 @@ def _parse_row(
 
 
 async def _read_held(
-    client: ConfigurationGroup,
+    group: ConfigurationGroup,
     module: ConfigurationModuleBase,
     plan: ModulePlan,
     enterprise_id: int | None,
@@ -275,7 +275,7 @@ async def _read_held(
     if configuration_id is None:
         raise ValueError("the module has no configuration ID to read it by")
     row = await reads.row(
-        client.get_configuration_rows, configuration_id, enterprise_id, module.id_
+        group.get_configuration_rows, configuration_id, enterprise_id, module.id_
     )
     if row is None:
         raise ConfigConflictError(
@@ -294,7 +294,7 @@ async def _read_held(
 
 
 async def _check_stale[M: ConfigurationModuleBase](
-    client: ConfigurationGroup,
+    group: ConfigurationGroup,
     module: M,
     plan: ModulePlan,
     enterprise_id: int | None,
@@ -312,13 +312,13 @@ async def _check_stale[M: ConfigurationModuleBase](
     return check_module_write(
         module,
         plan,
-        await _read_held(client, module, plan, enterprise_id, reads),
+        await _read_held(group, module, plan, enterprise_id, reads),
         answer="stale",
     )
 
 
 async def _read_stored(  # noqa: PLR0913 (existing: split it when it next changes)
-    client: ConfigurationGroup,
+    group: ConfigurationGroup,
     module: ConfigurationModuleBase,
     plan: ModulePlan,
     enterprise_id: int | None,
@@ -353,7 +353,7 @@ async def _read_stored(  # noqa: PLR0913 (existing: split it when it next change
         )
     try:
         held = await reads.fresh_rows(
-            client.get_configuration_rows, configuration_id, enterprise_id
+            group.get_configuration_rows, configuration_id, enterprise_id
         )
     except ValidationError as error:
         raise _unknown_outcome(
@@ -385,7 +385,7 @@ async def _read_stored(  # noqa: PLR0913 (existing: split it when it next change
 
 
 async def find_named_module(
-    client: ConfigurationGroup,
+    group: ConfigurationGroup,
     module: ConfigurationModuleBase,
     plan: ModulePlan,
     *,
@@ -410,7 +410,7 @@ async def find_named_module(
         return None
     try:
         held = await (reads or ModuleReads()).all_rows(
-            client.get_configuration_rows, configuration_id, enterprise_id
+            group.get_configuration_rows, configuration_id, enterprise_id
         )
     except ValidationError as error:
         raise _unknown_outcome(
@@ -546,7 +546,7 @@ class _Sending[M: ConfigurationModuleBase]:
     kept when a rebase replaces ``module`` and ``plan``.
     """
 
-    client: ConfigurationGroup
+    group: ConfigurationGroup
     module: M
     plan: ModulePlan
     enterprise_id: int | None
@@ -563,13 +563,13 @@ async def _send_insert[M: ConfigurationModuleBase](
     holds is the answer, and nothing is sent. Returns the module as stored
     and what the VCO said of the insert.
     """
-    client, module, plan = sending.client, sending.module, sending.plan
+    group, module, plan = sending.group, sending.module, sending.plan
     enterprise_id = sending.enterprise_id
     answer: WriteAnswer = "row"
     insert = insert_request(module, plan, enterprise_id)
     found = (
         await find_named_module(
-            client, module, plan, enterprise_id=enterprise_id, reads=sending.reads
+            group, module, plan, enterprise_id=enterprise_id, reads=sending.reads
         )
         if if_absent
         else None
@@ -578,7 +578,7 @@ async def _send_insert[M: ConfigurationModuleBase](
         return found, answer
     sending.reads.sending(module, enterprise_id, insert=True)
     try:
-        inserted = await client.insert_configuration_module(insert, level=sending.level)
+        inserted = await group.insert_configuration_module(insert, level=sending.level)
     except ValidationError as error:
         raise _unknown_outcome(
             module,
@@ -595,7 +595,7 @@ async def _send_insert[M: ConfigurationModuleBase](
         inserted = _require_this_module(module, plan, inserted, answer=answer)
         inserted_id = inserted.id_
     stored = await _read_stored(
-        client,
+        group,
         module,
         plan,
         enterprise_id,
@@ -621,7 +621,7 @@ async def _version_changed[M: ConfigurationModuleBase](
         and bool(module.version)
         and module.configuration_id is not None
         and await sending.reads.version(
-            sending.client.get_configuration_module_versions.send,
+            sending.group.get_configuration_module_versions.send,
             module,
             sending.enterprise_id,
         )
@@ -646,7 +646,7 @@ async def _rebase[M: ConfigurationModuleBase](
         module,
         plan,
         await _read_held(
-            sending.client, module, plan, sending.enterprise_id, sending.reads
+            sending.group, module, plan, sending.enterprise_id, sending.reads
         ),
         answer="stale",
     )
@@ -669,7 +669,7 @@ async def _send_update[M: ConfigurationModuleBase](
     version, or it answered with a row count. Returns the module as stored,
     what the VCO said of the update, and its refusal, when it refused.
     """
-    client, module, plan = sending.client, sending.module, sending.plan
+    group, module, plan = sending.group, sending.module, sending.plan
     enterprise_id = sending.enterprise_id
     refusal: ConfigConflictError | None = None
     answer: WriteAnswer = "row"
@@ -682,7 +682,7 @@ async def _send_update[M: ConfigurationModuleBase](
     )
     sending.reads.sending(module, enterprise_id, insert=False)
     try:
-        stored = await client.update_configuration_module(update, level=sending.level)
+        stored = await group.update_configuration_module(update, level=sending.level)
     except ConfigConflictError as error:
         # The VCO stated the refusal (its precondition error, or no rows
         # modified) and returned no row. Read in this block, so that an
@@ -690,7 +690,7 @@ async def _send_update[M: ConfigurationModuleBase](
         refusal = error
         answer = "refused"
         stored = await _read_stored(
-            client, module, plan, enterprise_id, answer=answer, reads=sending.reads
+            group, module, plan, enterprise_id, answer=answer, reads=sending.reads
         )
     except ValidationError as error:
         raise _unknown_outcome(
@@ -703,7 +703,7 @@ async def _send_update[M: ConfigurationModuleBase](
     if stored is None:
         answer = "counted"
         stored = await _read_stored(
-            client, module, plan, enterprise_id, answer=answer, reads=sending.reads
+            group, module, plan, enterprise_id, answer=answer, reads=sending.reads
         )
     return stored, answer, refusal
 
@@ -722,7 +722,7 @@ async def _read_back_version[M: ConfigurationModuleBase](
         # The next write of the module is conditional on this version.
         # (An insert is already read back.)
         reread = await _read_stored(
-            sending.client,
+            sending.group,
             module,
             plan,
             sending.enterprise_id,
@@ -832,6 +832,34 @@ def _leveled(
     return answer.root
 
 
+_PROFILE_MODULE_CONFIGURATION_READ = OperationAttributes(
+    anchor="profile",
+    entity="module",
+    kind="configuration",
+    effect="read",
+    topics=frozenset({"platform"}),
+)
+_PROFILE_MODULE_CONFIGURATION_UPDATE = OperationAttributes(
+    anchor="profile",
+    entity="module",
+    kind="configuration",
+    effect="update",
+    topics=frozenset({"platform"}),
+)
+_MODULE_CONFIGURATION_READ = OperationAttributes(
+    entity="module", kind="configuration", effect="read", topics=frozenset({"platform"})
+)
+_MODULE_CONFIGURATION_UPDATE = OperationAttributes(
+    entity="module",
+    kind="configuration",
+    effect="update",
+    topics=frozenset({"platform"}),
+)
+_APP_CATALOG_READ = OperationAttributes(
+    entity="app", kind="catalog", effect="read", topics=frozenset({"applications"})
+)
+
+
 @final
 class ConfigurationGroup(Group):
     """The VCO's ``configuration/`` methods."""
@@ -854,13 +882,7 @@ class ConfigurationGroup(Group):
         request=GetConfiguration,
         result=_ConfigurationRows,
         tags=frozenset({CONFIG}),
-        attributes=OperationAttributes(
-            anchor="profile",
-            entity="module",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_PROFILE_MODULE_CONFIGURATION_READ,
     )
     delete_configuration_module = Call(
         attributes=OperationAttributes(
@@ -882,12 +904,7 @@ class ConfigurationGroup(Group):
     was deleted."""
 
     get_edge_configuration_modules = RootCall(
-        attributes=OperationAttributes(
-            entity="module",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_MODULE_CONFIGURATION_READ,
         method=_MODULES,
         request=GetConfigurationModules,
         result=ConfigurationModuleList[Edge],
@@ -897,12 +914,7 @@ class ConfigurationGroup(Group):
     """An edge configuration's modules."""
 
     get_profile_configuration_modules = RootCall(
-        attributes=OperationAttributes(
-            entity="module",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_MODULE_CONFIGURATION_READ,
         method=_MODULES,
         request=GetConfigurationModules,
         result=ConfigurationModuleList[Profile],
@@ -912,12 +924,7 @@ class ConfigurationGroup(Group):
     """A profile configuration's modules."""
 
     get_configuration_module_versions = ListCall(
-        attributes=OperationAttributes(
-            entity="module",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_MODULE_CONFIGURATION_READ,
         method=_MODULES,
         request=GetConfigurationModules,
         item=ConfigurationModuleVersion,
@@ -932,12 +939,7 @@ class ConfigurationGroup(Group):
     an update that sends refs."""
 
     _update_configuration_module_rows = Call(
-        attributes=OperationAttributes(
-            entity="module",
-            kind="configuration",
-            effect="update",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_MODULE_CONFIGURATION_UPDATE,
         method=_UPDATE,
         request=UpdateConfigurationModule,
         result=RowsModifiedConfirmation,
@@ -948,12 +950,7 @@ class ConfigurationGroup(Group):
     """Update a module, answered with the count of rows written."""
 
     _update_edge_configuration_module = RootCall(
-        attributes=OperationAttributes(
-            entity="module",
-            kind="configuration",
-            effect="update",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_MODULE_CONFIGURATION_UPDATE,
         method=_UPDATE,
         request=UpdateConfigurationModule,
         result=UpdateConfigurationModuleResult[Edge],
@@ -965,12 +962,7 @@ class ConfigurationGroup(Group):
     """Update an edge's module, answered with the row as stored (or a row count)."""
 
     _update_profile_configuration_module = RootCall(
-        attributes=OperationAttributes(
-            entity="module",
-            kind="configuration",
-            effect="update",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_MODULE_CONFIGURATION_UPDATE,
         method=_UPDATE,
         request=UpdateConfigurationModule,
         result=UpdateConfigurationModuleResult[Profile],
@@ -982,12 +974,7 @@ class ConfigurationGroup(Group):
     """Update a profile's module, answered with the row as stored (or a row count)."""
 
     _update_unleveled_configuration_module = RootCall(
-        attributes=OperationAttributes(
-            entity="module",
-            kind="configuration",
-            effect="update",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_MODULE_CONFIGURATION_UPDATE,
         method=_UPDATE,
         request=UpdateConfigurationModule,
         result=UnleveledAnswer,
@@ -1008,13 +995,7 @@ class ConfigurationGroup(Group):
     ) -> Sequence[AnyConfigurationModule[Profile]]: ...
     @helper(
         tags=frozenset({CONFIG}),
-        attributes=OperationAttributes(
-            anchor="profile",
-            entity="module",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_PROFILE_MODULE_CONFIGURATION_READ,
     )
     async def get_configuration_modules(
         self, request: GetConfigurationModules, *, layer: type[Edge | Profile]
@@ -1040,13 +1021,7 @@ class ConfigurationGroup(Group):
 
     @helper(
         tags=frozenset({CONFIG}),
-        attributes=OperationAttributes(
-            anchor="profile",
-            entity="module",
-            kind="configuration",
-            effect="update",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_PROFILE_MODULE_CONFIGURATION_UPDATE,
     )
     async def update_configuration_module(
         self,
@@ -1081,15 +1056,16 @@ class ConfigurationGroup(Group):
                 request, await self._update_configuration_module_rows.send(request)
             )
             return None
-        match level:
-            case None:
-                answer = _leveled(
-                    await self._update_unleveled_configuration_module.send(request)
-                )
-            case ConfigContext.EDGE:
-                answer = await self._update_edge_configuration_module.send(request)
-            case ConfigContext.PROFILE:
-                answer = await self._update_profile_configuration_module.send(request)
+        if level is None:
+            answer = _leveled(
+                await self._update_unleveled_configuration_module.send(request)
+            )
+        else:
+            update = {
+                ConfigContext.EDGE: self._update_edge_configuration_module,
+                ConfigContext.PROFILE: self._update_profile_configuration_module,
+            }[level]
+            answer = await update.send(request)
         if isinstance(answer, RowsModifiedConfirmation):
             _written(request, answer)
             return None
@@ -1216,13 +1192,12 @@ class ConfigurationGroup(Group):
         _require_level_for_a_firewall_row(request, level)
         result: InsertConfigurationModuleResult | AnyStoredModule
         if request.return_data is True:
-            match level:
-                case None:
-                    result = await self._insert_unleveled.send(request)
-                case ConfigContext.EDGE:
-                    result = await self._insert_edge.send(request)
-                case ConfigContext.PROFILE:
-                    result = await self._insert_profile.send(request)
+            insert = {
+                None: self._insert_unleveled,
+                ConfigContext.EDGE: self._insert_edge,
+                ConfigContext.PROFILE: self._insert_profile,
+            }[level]
+            result = await insert.send(request)
         else:
             result = await self._insert_confirmation.send(request)
         if isinstance(result, InsertConfigurationModuleResult) and isinstance(
@@ -1231,15 +1206,7 @@ class ConfigurationGroup(Group):
             raise VcoOperationError("insert configuration module", result.error)
         return result
 
-    @helper(
-        OperationAttributes(
-            anchor="profile",
-            entity="module",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"platform"}),
-        )
-    )
+    @helper(_PROFILE_MODULE_CONFIGURATION_READ)
     async def check_module_version[M: ConfigurationModuleBase](
         self,
         module: M,
@@ -1294,15 +1261,7 @@ class ConfigurationGroup(Group):
             return None
         return await _check_stale(self, module, plan, enterprise_id, reads)
 
-    @helper(
-        OperationAttributes(
-            anchor="profile",
-            entity="module",
-            kind="configuration",
-            effect="update",
-            topics=frozenset({"platform"}),
-        )
-    )
+    @helper(_PROFILE_MODULE_CONFIGURATION_UPDATE)
     async def write_module[M: ConfigurationModuleBase](  # noqa: PLR0913 (a public operation: each argument is an option of the write)
         self,
         module: M,
@@ -1484,13 +1443,7 @@ class ConfigurationGroup(Group):
         return write
 
     @helper(
-        OperationAttributes(
-            anchor="profile",
-            entity="module",
-            kind="configuration",
-            effect="update",
-            topics=frozenset({"platform"}),
-        ),
+        _PROFILE_MODULE_CONFIGURATION_UPDATE,
         tags=frozenset({CONFIG}),
     )
     async def update_module[M: ConfigurationModuleBase](  # noqa: PLR0913 (existing: split it when it next changes)
@@ -1617,12 +1570,7 @@ class ConfigurationGroup(Group):
         request=GetIdentifiableApplications,
         result=GetApplicationsResult,
         tags=frozenset({CONFIG}),
-        attributes=OperationAttributes(
-            entity="app",
-            kind="catalog",
-            effect="read",
-            topics=frozenset({"applications"}),
-        ),
+        attributes=_APP_CATALOG_READ,
     )
     """Get all applications identifiable through Deep Packet Inspection (DPI).
 
@@ -1643,12 +1591,7 @@ class ConfigurationGroup(Group):
         request=GetRoutableApplications,
         result=GetApplicationsResult,
         tags=frozenset({CONFIG}),
-        attributes=OperationAttributes(
-            entity="app",
-            kind="catalog",
-            effect="read",
-            topics=frozenset({"applications"}),
-        ),
+        attributes=_APP_CATALOG_READ,
     )
     """Get all first-packet routable applications for an enterprise.
 
@@ -1670,12 +1613,7 @@ class ConfigurationGroup(Group):
         request=GetRoutableApplications,
         result=GetAllApplicationsResult,
         tags=frozenset({CONFIG, PM_FLOW}),
-        attributes=OperationAttributes(
-            entity="app",
-            kind="catalog",
-            effect="read",
-            topics=frozenset({"applications"}),
-        ),
+        attributes=_APP_CATALOG_READ,
     )
     """Get all applications, both DPI and routable.
 

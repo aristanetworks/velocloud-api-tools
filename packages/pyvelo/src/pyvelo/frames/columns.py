@@ -17,7 +17,8 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     from pyvelo.core import ApiInterval
-    from pyvelo.frames.meta import FrameEntity, Source, Vantage
+    from pyvelo.core.entities import FrameEntity
+    from pyvelo.frames.meta import Source, Vantage
 
 
 @dataclass(frozen=True, slots=True)

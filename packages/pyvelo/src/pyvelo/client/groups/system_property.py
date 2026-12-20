@@ -14,6 +14,13 @@ from pyvelo.client.schemas.system import (
 )
 from pyvelo.client.tags import SYSTEM
 
+_PROPERTY_CONFIGURATION_READ = OperationAttributes(
+    entity="property",
+    kind="configuration",
+    effect="read",
+    topics=frozenset({"platform"}),
+)
+
 
 @final
 class SystemPropertyGroup(Group):
@@ -22,12 +29,7 @@ class SystemPropertyGroup(Group):
     get_system_properties = ListCall(
         method="systemProperty/getSystemProperties",
         request=GetSystemProperties,
-        attributes=OperationAttributes(
-            entity="property",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_PROPERTY_CONFIGURATION_READ,
         tags=frozenset({SYSTEM}),
         item=SystemPropertyResult,
     )
@@ -47,12 +49,7 @@ class SystemPropertyGroup(Group):
     get_system_property = Call(
         method="systemProperty/getSystemProperty",
         request=GetSystemProperty,
-        attributes=OperationAttributes(
-            entity="property",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_PROPERTY_CONFIGURATION_READ,
         tags=frozenset({SYSTEM}),
         result=SystemPropertyDetailResult,
     )

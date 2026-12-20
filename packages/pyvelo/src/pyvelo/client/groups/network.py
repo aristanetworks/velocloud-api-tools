@@ -26,6 +26,13 @@ from pyvelo.client.schemas.network import (
 )
 from pyvelo.client.tags import SYSTEM
 
+_ENTERPRISE_INVENTORY_READ = OperationAttributes(
+    entity="enterprise", kind="inventory", effect="read", topics=frozenset({"platform"})
+)
+_GATEWAY_INVENTORY_READ = OperationAttributes(
+    entity="gateway", kind="inventory", effect="read", topics=frozenset({"platform"})
+)
+
 
 @final
 class NetworkGroup(Group):
@@ -34,12 +41,7 @@ class NetworkGroup(Group):
     get_network_enterprises = ListCall(
         method="network/getNetworkEnterprises",
         request=GetNetworkEnterprises,
-        attributes=OperationAttributes(
-            entity="enterprise",
-            kind="inventory",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_ENTERPRISE_INVENTORY_READ,
         tags=frozenset({SYSTEM}),
         item=GetNetworkEnterprisesResultItem,
     )
@@ -72,12 +74,7 @@ class NetworkGroup(Group):
     get_eligible_replacement_gateways = ListCall(
         method="network/getEligibleReplacementGateways",
         request=GetEligibleReplacementGateways,
-        attributes=OperationAttributes(
-            entity="gateway",
-            kind="inventory",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_GATEWAY_INVENTORY_READ,
         tags=frozenset({SYSTEM}),
         item=GetEligibleReplacementGatewaysResultItem,
     )
@@ -97,12 +94,7 @@ class NetworkGroup(Group):
     get_network_cloneable_enterprises = ListCall(
         method="network/getNetworkCloneableEnterprises",
         request=GetNetworkCloneableEnterprises,
-        attributes=OperationAttributes(
-            entity="enterprise",
-            kind="inventory",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_ENTERPRISE_INVENTORY_READ,
         tags=frozenset({SYSTEM}),
         item=GetNetworkCloneableEnterprisesResultItem,
     )
@@ -174,12 +166,7 @@ class NetworkGroup(Group):
     get_network_gateways = ListCall(
         method="network/getNetworkGateways",
         request=GetNetworkGateways,
-        attributes=OperationAttributes(
-            entity="gateway",
-            kind="inventory",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_GATEWAY_INVENTORY_READ,
         tags=frozenset({SYSTEM}),
         item=GetNetworkGatewaysResultItem,
     )

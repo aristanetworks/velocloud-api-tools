@@ -51,8 +51,8 @@ class _Binding[W, T]:
     send: _Send[T]
 
 
-def ranked[**P, R: FilterableRequest, I: BaseModel, W](
-    endpoint: FilteredList[P, R, I] | SortedList[P, R, I],
+def ranked[**P, R: FilterableRequest, I: BaseModel, W, Wire](
+    endpoint: FilteredList[P, R, I, Wire] | SortedList[P, R, I, Wire],
     spec: FilterSpec[W] | None = None,
 ) -> VcoCall[W, Reported[list[I]]]:
     """Bind a frame to the endpoint, validating its variant before sending."""

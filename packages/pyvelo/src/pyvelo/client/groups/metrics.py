@@ -104,6 +104,45 @@ def _dest_spec(
     return dest_filterable(request.attribute)
 
 
+_FLOW_METRICS_READ = OperationAttributes(
+    entity="flow", kind="metrics", effect="read", topics=frozenset({"applications"})
+)
+_FIREWALL_IDPS_METRICS_READ = OperationAttributes(
+    entity="firewall_idps",
+    kind="metrics",
+    effect="read",
+    topics=frozenset({"security"}),
+)
+_FIREWALL_MALICIOUS_IP_METRICS_READ = OperationAttributes(
+    entity="firewall_malicious_ip",
+    kind="metrics",
+    effect="read",
+    topics=frozenset({"security"}),
+)
+_FIREWALL_URL_CATEGORY_METRICS_READ = OperationAttributes(
+    entity="firewall_url_category",
+    kind="metrics",
+    effect="read",
+    topics=frozenset({"security"}),
+)
+_FIREWALL_URL_REPUTATION_METRICS_READ = OperationAttributes(
+    entity="firewall_url_reputation",
+    kind="metrics",
+    effect="read",
+    topics=frozenset({"security"}),
+)
+_EDGE_METRICS_READ = OperationAttributes(
+    entity="edge",
+    kind="metrics",
+    effect="read",
+    topics=frozenset({"security"}),
+    summary=True,
+)
+_NSD_TUNNEL_METRICS_READ = OperationAttributes(
+    entity="nsd_tunnel", kind="metrics", effect="read", topics=frozenset({"services"})
+)
+
+
 @final
 class MetricsGroup(Group):
     """The VCO's ``metrics/`` methods."""
@@ -152,12 +191,7 @@ class MetricsGroup(Group):
         data arrays with timestamps and tick intervals"""
 
     get_enterprise_flow_metrics = FilteredList(
-        attributes=OperationAttributes(
-            entity="flow",
-            kind="metrics",
-            effect="read",
-            topics=frozenset({"applications"}),
-        ),
+        attributes=_FLOW_METRICS_READ,
         method="metrics/getEnterpriseFlowMetrics",
         request=GetEnterpriseFlowMetrics,
         item=EnterpriseFlowMetricsItem,
@@ -265,12 +299,7 @@ class MetricsGroup(Group):
         Array of link metrics objects, one per WAN link"""
 
     get_edge_flow_visibility_metrics = PagedRead(
-        attributes=OperationAttributes(
-            entity="flow",
-            kind="metrics",
-            effect="read",
-            topics=frozenset({"applications"}),
-        ),
+        attributes=_FLOW_METRICS_READ,
         method="metrics/getEdgeFlowVisibilityMetrics",
         request=GetEdgeFlowVisibilityMetrics,
         item=FlowVisibilityItem,
@@ -673,12 +702,7 @@ class MetricsGroup(Group):
         with metric name, start time, tick interval, and an array of data points"""
 
     get_edge_firewall_idps_metrics = SortedList(
-        attributes=OperationAttributes(
-            entity="firewall_idps",
-            kind="metrics",
-            effect="read",
-            topics=frozenset({"security"}),
-        ),
+        attributes=_FIREWALL_IDPS_METRICS_READ,
         method="metrics/getEdgeFirewallIdpsMetrics",
         request=GetEdgeFirewallIdpsMetrics,
         item=FirewallIdpsMetricsItem,
@@ -719,12 +743,7 @@ class MetricsGroup(Group):
         interval, data points array, total, min, and max values"""
 
     get_edge_firewall_malicious_ip_metrics = SortedList(
-        attributes=OperationAttributes(
-            entity="firewall_malicious_ip",
-            kind="metrics",
-            effect="read",
-            topics=frozenset({"security"}),
-        ),
+        attributes=_FIREWALL_MALICIOUS_IP_METRICS_READ,
         method="metrics/getEdgeFirewallMaliciousIpMetrics",
         request=GetEdgeFirewallMaliciousIpMetrics,
         item=FirewallMaliciousIpMetricsItem,
@@ -740,12 +759,7 @@ class MetricsGroup(Group):
     records the rank sent."""
 
     get_edge_firewall_url_category_metrics = FilteredList(
-        attributes=OperationAttributes(
-            entity="firewall_url_category",
-            kind="metrics",
-            effect="read",
-            topics=frozenset({"security"}),
-        ),
+        attributes=_FIREWALL_URL_CATEGORY_METRICS_READ,
         method="metrics/getEdgeFirewallUrlCategoryMetrics",
         request=GetEdgeFirewallUrlCategoryMetrics,
         item=FirewallUrlCategoryMetricsItem,
@@ -771,12 +785,7 @@ class MetricsGroup(Group):
         (threatsCount, urlsBlockedCount, urlsMonitoredCount, urlsAllowedCount)"""
 
     get_edge_firewall_url_reputation_metrics = SortedList(
-        attributes=OperationAttributes(
-            entity="firewall_url_reputation",
-            kind="metrics",
-            effect="read",
-            topics=frozenset({"security"}),
-        ),
+        attributes=_FIREWALL_URL_REPUTATION_METRICS_READ,
         method="metrics/getEdgeFirewallUrlReputationMetrics",
         request=GetEdgeFirewallUrlReputationMetrics,
         item=FirewallUrlReputationMetricsItem,
@@ -792,12 +801,7 @@ class MetricsGroup(Group):
     beside them records the rank sent."""
 
     get_enterprise_firewall_idps_metrics = FilteredList(
-        attributes=OperationAttributes(
-            entity="firewall_idps",
-            kind="metrics",
-            effect="read",
-            topics=frozenset({"security"}),
-        ),
+        attributes=_FIREWALL_IDPS_METRICS_READ,
         method="metrics/getEnterpriseFirewallIdpsMetrics",
         request=GetEnterpriseFirewallIdpsMetrics,
         item=FirewallIdpsMetricsItem,
@@ -823,13 +827,7 @@ class MetricsGroup(Group):
         categories (e.g., "command-and-control", "trojan-activity")"""
 
     get_enterprise_firewall_edge_count_metrics = Call(
-        attributes=OperationAttributes(
-            entity="edge",
-            kind="metrics",
-            effect="read",
-            topics=frozenset({"security"}),
-            summary=True,
-        ),
+        attributes=_EDGE_METRICS_READ,
         method="metrics/getEnterpriseFirewallEdgeCountMetrics",
         request=GetEnterpriseFirewallEdgeCountMetrics,
         result=EnterpriseFirewallEdgeCountMetricsResult,
@@ -852,13 +850,7 @@ class MetricsGroup(Group):
         impactedEdgesCount (edges with EFS security events)"""
 
     get_enterprise_firewall_edge_summary_metrics = SortedList(
-        attributes=OperationAttributes(
-            entity="edge",
-            kind="metrics",
-            effect="read",
-            topics=frozenset({"security"}),
-            summary=True,
-        ),
+        attributes=_EDGE_METRICS_READ,
         method="metrics/getEnterpriseFirewallEdgeSummaryMetrics",
         request=GetEnterpriseFirewallEdgeSummaryMetrics,
         item=FirewallEdgeSummaryMetricsItem,
@@ -873,12 +865,7 @@ class MetricsGroup(Group):
     the ``filter_report`` beside them records the rank sent."""
 
     get_enterprise_firewall_malicious_ip_metrics = SortedList(
-        attributes=OperationAttributes(
-            entity="firewall_malicious_ip",
-            kind="metrics",
-            effect="read",
-            topics=frozenset({"security"}),
-        ),
+        attributes=_FIREWALL_MALICIOUS_IP_METRICS_READ,
         method="metrics/getEnterpriseFirewallMaliciousIpMetrics",
         request=GetEnterpriseFirewallMaliciousIpMetrics,
         item=FirewallMaliciousIpMetricsItem,
@@ -893,12 +880,7 @@ class MetricsGroup(Group):
     keeps its top rows; the ``filter_report`` beside them records the rank sent."""
 
     get_enterprise_firewall_url_category_metrics = FilteredList(
-        attributes=OperationAttributes(
-            entity="firewall_url_category",
-            kind="metrics",
-            effect="read",
-            topics=frozenset({"security"}),
-        ),
+        attributes=_FIREWALL_URL_CATEGORY_METRICS_READ,
         method="metrics/getEnterpriseFirewallUrlCategoryMetrics",
         request=GetEnterpriseFirewallUrlCategoryMetrics,
         item=FirewallUrlCategoryMetricsItem,
@@ -924,12 +906,7 @@ class MetricsGroup(Group):
         (threatsCount, urlsBlockedCount, urlsAllowedCount, urlsMonitoredCount)"""
 
     get_enterprise_firewall_url_reputation_metrics = SortedList(
-        attributes=OperationAttributes(
-            entity="firewall_url_reputation",
-            kind="metrics",
-            effect="read",
-            topics=frozenset({"security"}),
-        ),
+        attributes=_FIREWALL_URL_REPUTATION_METRICS_READ,
         method="metrics/getEnterpriseFirewallUrlReputationMetrics",
         request=GetEnterpriseFirewallUrlReputationMetrics,
         item=FirewallUrlReputationMetricsItem,
@@ -944,12 +921,7 @@ class MetricsGroup(Group):
     beside them records the rank sent."""
 
     get_nsd_tunnel_stats = ListCall(
-        attributes=OperationAttributes(
-            entity="nsd_tunnel",
-            kind="metrics",
-            effect="read",
-            topics=frozenset({"services"}),
-        ),
+        attributes=_NSD_TUNNEL_METRICS_READ,
         method="metrics/getNSDTunnelStats",
         request=GetNsdTunnelStats,
         item=NsdTunnelStatsResultItem,
@@ -974,12 +946,7 @@ class MetricsGroup(Group):
         for each requested metric (packets, bytes, flow counts)"""
 
     get_nsd_edge_tunnel_stats = ListCall(
-        attributes=OperationAttributes(
-            entity="nsd_tunnel",
-            kind="metrics",
-            effect="read",
-            topics=frozenset({"services"}),
-        ),
+        attributes=_NSD_TUNNEL_METRICS_READ,
         method="metrics/getNSDEdgeTunnelStats",
         request=GetNsdEdgeTunnelStats,
         item=NsdEdgeTunnelStatsResultItem,

@@ -22,6 +22,10 @@ from pyvelo.client.schemas.pki import (
 )
 from pyvelo.client.tags import EDGE, SECURITY, SYSTEM
 
+_CERTIFICATE_STATUS_READ = OperationAttributes(
+    entity="certificate", kind="status", effect="read", topics=frozenset({"security"})
+)
+
 
 @final
 class PkiGroup(Group):
@@ -57,12 +61,7 @@ class PkiGroup(Group):
     get_edge_csr = Call(
         method="pki/getEdgeCSR",
         request=GetEdgeCsr,
-        attributes=OperationAttributes(
-            entity="certificate",
-            kind="status",
-            effect="read",
-            topics=frozenset({"security"}),
-        ),
+        attributes=_CERTIFICATE_STATUS_READ,
         tags=frozenset({SECURITY, EDGE}),
         result=EdgeCsrResult,
     )
@@ -82,12 +81,7 @@ class PkiGroup(Group):
     get_edge_pending_csrs = ListCall(
         method="pki/getEdgePendingCSRs",
         request=GetEdgePendingCsrs,
-        attributes=OperationAttributes(
-            entity="certificate",
-            kind="status",
-            effect="read",
-            topics=frozenset({"security"}),
-        ),
+        attributes=_CERTIFICATE_STATUS_READ,
         tags=frozenset({SECURITY, EDGE}),
         item=PendingCsrResult,
     )
@@ -128,12 +122,7 @@ class PkiGroup(Group):
     get_gateway_csr = Call(
         method="pki/getGatewayCSR",
         request=GetGatewayCsr,
-        attributes=OperationAttributes(
-            entity="certificate",
-            kind="status",
-            effect="read",
-            topics=frozenset({"security"}),
-        ),
+        attributes=_CERTIFICATE_STATUS_READ,
         tags=frozenset({SECURITY, SYSTEM}),
         result=GatewayCsrResult,
     )
@@ -152,12 +141,7 @@ class PkiGroup(Group):
     get_gateway_pending_csrs = ListCall(
         method="pki/getGatewayPendingCSRs",
         request=GetGatewayPendingCsrs,
-        attributes=OperationAttributes(
-            entity="certificate",
-            kind="status",
-            effect="read",
-            topics=frozenset({"security"}),
-        ),
+        attributes=_CERTIFICATE_STATUS_READ,
         tags=frozenset({SECURITY, SYSTEM}),
         item=GatewayPendingCsrResult,
     )

@@ -61,7 +61,7 @@ from pydantic_core import to_jsonable_python
 
 from pyvelo.client.paged import TruncationReason
 from pyvelo.client.schemas.search import ReplyForm
-from pyvelo.core.entities import FrameEntity as FrameEntity  # noqa: PLC0414 (re-export)
+from pyvelo.core.entities import FrameEntity
 from pyvelo.core.filters import Filter, SortKey
 from pyvelo.core.identity import (
     ApplicationIdentity,

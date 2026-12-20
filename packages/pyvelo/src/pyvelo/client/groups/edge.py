@@ -96,6 +96,18 @@ def _service(answer: EnterpriseServiceBase) -> EnterpriseServiceBase | None:
     return answer
 
 
+_EDGE_CONFIGURATION_READ = OperationAttributes(
+    entity="edge", kind="configuration", effect="read", topics=frozenset({"platform"})
+)
+_EDGE_NETWORK_SERVICE_CONFIGURATION_UPDATE = OperationAttributes(
+    anchor="edge",
+    entity="network_service",
+    kind="configuration",
+    effect="update",
+    topics=frozenset({"services"}),
+)
+
+
 @final
 class EdgeGroup(Group):
     """The edge operations."""
@@ -272,12 +284,7 @@ class EdgeGroup(Group):
     get_client_visibility_mode = Call(
         method="edge/getClientVisibilityMode",
         request=GetClientVisibilityMode,
-        attributes=OperationAttributes(
-            entity="edge",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_EDGE_CONFIGURATION_READ,
         tags=frozenset({EDGE}),
         result=ClientVisibilityModeResult,
     )
@@ -373,12 +380,7 @@ class EdgeGroup(Group):
     get_secure_device_secrets_option = ListCall(
         method="edge/getSecureDeviceSecretsOption",
         request=GetSecureDeviceSecretsOption,
-        attributes=OperationAttributes(
-            entity="edge",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_EDGE_CONFIGURATION_READ,
         tags=frozenset({EDGE}),
         item=SecureDeviceSecretsOptionResult,
     )
@@ -430,13 +432,7 @@ class EdgeGroup(Group):
     enable_edge_hub = Call(
         method="edge/enableEdgeForEdgeHub",
         request=EnableEdgeHub,
-        attributes=OperationAttributes(
-            anchor="edge",
-            entity="network_service",
-            kind="configuration",
-            effect="update",
-            topics=frozenset({"services"}),
-        ),
+        attributes=_EDGE_NETWORK_SERVICE_CONFIGURATION_UPDATE,
         result=EnterpriseServiceBase,
     )
     """Designate an edge as a VPN hub on a profile segment."""
@@ -444,13 +440,7 @@ class EdgeGroup(Group):
     enable_edge_to_edge_bridge = Call(
         method="edge/enableEdgeForEdgeToEdgeBridge",
         request=EnableEdgeToEdgeBridge,
-        attributes=OperationAttributes(
-            anchor="edge",
-            entity="network_service",
-            kind="configuration",
-            effect="update",
-            topics=frozenset({"services"}),
-        ),
+        attributes=_EDGE_NETWORK_SERVICE_CONFIGURATION_UPDATE,
         result=EnterpriseServiceBase,
     )
     """Designate an edge hub as a site-to-site bridge on a profile segment."""
@@ -458,13 +448,7 @@ class EdgeGroup(Group):
     enable_edge_backhaul = Call(
         method="edge/enableEdgeForBackHaul",
         request=EnableEdgeBackHaul,
-        attributes=OperationAttributes(
-            anchor="edge",
-            entity="network_service",
-            kind="configuration",
-            effect="update",
-            topics=frozenset({"services"}),
-        ),
+        attributes=_EDGE_NETWORK_SERVICE_CONFIGURATION_UPDATE,
         result=EnterpriseServiceBase,
     )
     """Designate an edge hub for backhaul on a profile segment."""
@@ -472,13 +456,7 @@ class EdgeGroup(Group):
     disable_edge_hub = HandledCall(
         method="edge/disableEdgeForEdgeHub",
         request=DisableEdgeHub,
-        attributes=OperationAttributes(
-            anchor="edge",
-            entity="network_service",
-            kind="configuration",
-            effect="update",
-            topics=frozenset({"services"}),
-        ),
+        attributes=_EDGE_NETWORK_SERVICE_CONFIGURATION_UPDATE,
         result=RowsModifiedConfirmation,
         handle=_confirmation("disable edge hub"),
         empty=_empty,
@@ -492,13 +470,7 @@ class EdgeGroup(Group):
     disable_edge_to_edge_bridge = HandledCall(
         method="edge/disableEdgeForEdgeToEdgeBridge",
         request=DisableEdgeToEdgeBridge,
-        attributes=OperationAttributes(
-            anchor="edge",
-            entity="network_service",
-            kind="configuration",
-            effect="update",
-            topics=frozenset({"services"}),
-        ),
+        attributes=_EDGE_NETWORK_SERVICE_CONFIGURATION_UPDATE,
         result=EnterpriseServiceBase,
         handle=_service,
         empty=_empty,
@@ -511,13 +483,7 @@ class EdgeGroup(Group):
     disable_edge_backhaul = HandledCall(
         method="edge/disableEdgeForBackHaul",
         request=DisableEdgeBackHaul,
-        attributes=OperationAttributes(
-            anchor="edge",
-            entity="network_service",
-            kind="configuration",
-            effect="update",
-            topics=frozenset({"services"}),
-        ),
+        attributes=_EDGE_NETWORK_SERVICE_CONFIGURATION_UPDATE,
         result=EnterpriseServiceBase,
         handle=_service,
         empty=_empty,

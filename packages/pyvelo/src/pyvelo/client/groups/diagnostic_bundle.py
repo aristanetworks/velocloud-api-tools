@@ -27,6 +27,14 @@ from pyvelo.client.tags import EDGE
 _MIN_TS = dt.datetime.min.replace(tzinfo=dt.UTC)
 
 
+_DIAGNOSTIC_BUNDLE_INVENTORY_READ = OperationAttributes(
+    entity="diagnostic_bundle",
+    kind="inventory",
+    effect="read",
+    topics=frozenset({"platform"}),
+)
+
+
 @final
 class DiagnosticBundleGroup(Group):
     """The diagnostic_bundle operations."""
@@ -52,12 +60,7 @@ class DiagnosticBundleGroup(Group):
     get_diagnostic_bundle = Call(
         method="diagnosticBundle/getDiagnosticBundle",
         request=GetDiagnosticBundle,
-        attributes=OperationAttributes(
-            entity="diagnostic_bundle",
-            kind="inventory",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_DIAGNOSTIC_BUNDLE_INVENTORY_READ,
         tags=frozenset({EDGE}),
         result=DiagnosticBundle,
     )
@@ -69,12 +72,7 @@ class DiagnosticBundleGroup(Group):
     _get_diagnostic_bundles = ListCall(
         method="diagnosticBundle/getDiagnosticBundles",
         request=GetDiagnosticBundles,
-        attributes=OperationAttributes(
-            entity="diagnostic_bundle",
-            kind="inventory",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_DIAGNOSTIC_BUNDLE_INVENTORY_READ,
         tags=frozenset({EDGE}),
         item=DiagnosticBundle,
     )

@@ -44,6 +44,28 @@ from pyvelo.client.schemas.enterprise_proxy import (
 )
 from pyvelo.client.tags import ADMIN
 
+_PARTNER_INVENTORY_READ = OperationAttributes(
+    entity="partner", kind="inventory", effect="read", topics=frozenset({"partner"})
+)
+_EDGE_INVENTORY_READ = OperationAttributes(
+    entity="edge",
+    kind="inventory",
+    effect="read",
+    topics=frozenset({"partner", "platform"}),
+)
+_ENTERPRISE_INVENTORY_READ = OperationAttributes(
+    entity="enterprise", kind="inventory", effect="read", topics=frozenset({"partner"})
+)
+_PROFILE_CONFIGURATION_READ = OperationAttributes(
+    entity="profile",
+    kind="configuration",
+    effect="read",
+    topics=frozenset({"partner", "platform"}),
+)
+_USER_ACCESS_READ = OperationAttributes(
+    entity="user", kind="access", effect="read", topics=frozenset({"partner", "access"})
+)
+
 
 @final
 class EnterpriseProxyGroup(Group):
@@ -75,12 +97,7 @@ class EnterpriseProxyGroup(Group):
     get_enterprise_proxies = ListCall(
         method="enterpriseProxy/getEnterpriseProxies",
         request=GetEnterpriseProxies,
-        attributes=OperationAttributes(
-            entity="partner",
-            kind="inventory",
-            effect="read",
-            topics=frozenset({"partner"}),
-        ),
+        attributes=_PARTNER_INVENTORY_READ,
         tags=frozenset({ADMIN}),
         item=EnterpriseProxyItem,
     )
@@ -99,12 +116,7 @@ class EnterpriseProxyGroup(Group):
     get_enterprise_proxy_edges = ListCall(
         method="enterpriseProxy/getEnterpriseProxyEdges",
         request=GetEnterpriseProxyEdges,
-        attributes=OperationAttributes(
-            entity="edge",
-            kind="inventory",
-            effect="read",
-            topics=frozenset({"partner", "platform"}),
-        ),
+        attributes=_EDGE_INVENTORY_READ,
         tags=frozenset({ADMIN}),
         item=EnterpriseProxyEdgeItem,
     )
@@ -124,12 +136,7 @@ class EnterpriseProxyGroup(Group):
     get_enterprise_proxy_enterprises = ListCall(
         method="enterpriseProxy/getEnterpriseProxyEnterprises",
         request=GetEnterpriseProxyEnterprises,
-        attributes=OperationAttributes(
-            entity="enterprise",
-            kind="inventory",
-            effect="read",
-            topics=frozenset({"partner"}),
-        ),
+        attributes=_ENTERPRISE_INVENTORY_READ,
         tags=frozenset({ADMIN}),
         item=EnterpriseProxyEnterpriseItem,
     )
@@ -196,12 +203,7 @@ class EnterpriseProxyGroup(Group):
     get_enterprise_proxy_operator_profiles = ListCall(
         method="enterpriseProxy/getEnterpriseProxyOperatorProfiles",
         request=GetEnterpriseProxyOperatorProfiles,
-        attributes=OperationAttributes(
-            entity="profile",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"partner", "platform"}),
-        ),
+        attributes=_PROFILE_CONFIGURATION_READ,
         tags=frozenset({ADMIN}),
         item=EnterpriseProxyOperatorProfileItem,
     )
@@ -245,12 +247,7 @@ class EnterpriseProxyGroup(Group):
     get_enterprise_proxy_user = Call(
         method="enterpriseProxy/getEnterpriseProxyUser",
         request=GetEnterpriseProxyUser,
-        attributes=OperationAttributes(
-            entity="user",
-            kind="access",
-            effect="read",
-            topics=frozenset({"partner", "access"}),
-        ),
+        attributes=_USER_ACCESS_READ,
         tags=frozenset({ADMIN}),
         result=EnterpriseProxyUserResult,
     )
@@ -269,12 +266,7 @@ class EnterpriseProxyGroup(Group):
     get_enterprise_proxy_users = ListCall(
         method="enterpriseProxy/getEnterpriseProxyUsers",
         request=GetEnterpriseProxyUsers,
-        attributes=OperationAttributes(
-            entity="user",
-            kind="access",
-            effect="read",
-            topics=frozenset({"partner", "access"}),
-        ),
+        attributes=_USER_ACCESS_READ,
         tags=frozenset({ADMIN}),
         item=EnterpriseProxyUserItem,
     )
@@ -292,12 +284,7 @@ class EnterpriseProxyGroup(Group):
     get_enterprise_proxy_configurations = ListCall(
         method="enterpriseProxy/getEnterpriseProxyConfigurations",
         request=GetEnterpriseProxyConfigurations,
-        attributes=OperationAttributes(
-            entity="profile",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"partner", "platform"}),
-        ),
+        attributes=_PROFILE_CONFIGURATION_READ,
         tags=frozenset({ADMIN}),
         item=EnterpriseProxyConfigurationItem,
     )
@@ -317,12 +304,7 @@ class EnterpriseProxyGroup(Group):
     get_enterprise_proxy_edge_inventory = ListCall(
         method="enterpriseProxy/getEnterpriseProxyEdgeInventory",
         request=GetEnterpriseProxyEdgeInventory,
-        attributes=OperationAttributes(
-            entity="edge",
-            kind="inventory",
-            effect="read",
-            topics=frozenset({"partner", "platform"}),
-        ),
+        attributes=_EDGE_INVENTORY_READ,
         tags=frozenset({ADMIN}),
         item=EnterpriseProxyEdgeInventoryItem,
     )
@@ -341,12 +323,7 @@ class EnterpriseProxyGroup(Group):
     get_enterprise_proxy_rate_limits = Call(
         method="enterpriseProxy/getEnterpriseProxyRateLimits",
         request=GetEnterpriseProxyRateLimits,
-        attributes=OperationAttributes(
-            entity="partner",
-            kind="inventory",
-            effect="read",
-            topics=frozenset({"partner"}),
-        ),
+        attributes=_PARTNER_INVENTORY_READ,
         tags=frozenset({ADMIN}),
         result=EnterpriseProxyRateLimitsResult,
     )
@@ -390,12 +367,7 @@ class EnterpriseProxyGroup(Group):
     get_enterprise_proxy_capabilities = Call(
         method="enterpriseProxy/getEnterpriseProxyCapabilities",
         request=GetEnterpriseProxyCapabilities,
-        attributes=OperationAttributes(
-            entity="partner",
-            kind="inventory",
-            effect="read",
-            topics=frozenset({"partner"}),
-        ),
+        attributes=_PARTNER_INVENTORY_READ,
         tags=frozenset({ADMIN}),
         result=EnterpriseProxyCapabilitiesResult,
     )
@@ -414,12 +386,7 @@ class EnterpriseProxyGroup(Group):
     get_enterprise_proxy_cloneable_enterprises = ListCall(
         method="enterpriseProxy/getEnterpriseProxyCloneableEnterprises",
         request=GetEnterpriseProxyCloneableEnterprises,
-        attributes=OperationAttributes(
-            entity="enterprise",
-            kind="inventory",
-            effect="read",
-            topics=frozenset({"partner"}),
-        ),
+        attributes=_ENTERPRISE_INVENTORY_READ,
         tags=frozenset({ADMIN}),
         item=EnterpriseProxyCloneableEnterpriseItem,
     )

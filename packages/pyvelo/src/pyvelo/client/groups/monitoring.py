@@ -83,6 +83,24 @@ def _location(item: RootModel[dict[str, object]]) -> list[dict[str, object]]:
 _LINK_INSIGHTS: Final = FeatureRelease(7, 0, 0)
 
 
+_EDGE_STATUS_READ = OperationAttributes(
+    entity="edge", kind="status", effect="read", topics=frozenset({"platform"})
+)
+_BGP_PEER_STATUS_READ = OperationAttributes(
+    entity="bgp_peer", kind="status", effect="read", topics=frozenset({"routing"})
+)
+_BFD_PEER_STATUS_READ = OperationAttributes(
+    entity="bfd_peer", kind="status", effect="read", topics=frozenset({"routing"})
+)
+_LINK_METRICS_READ = OperationAttributes(
+    entity="link",
+    kind="metrics",
+    effect="read",
+    topics=frozenset({"overlay"}),
+    summary=True,
+)
+
+
 @final
 class MonitoringGroup(Group):
     """The monitoring operations."""
@@ -116,9 +134,7 @@ class MonitoringGroup(Group):
     get_enterprise_edge_status = ListCall(
         method="monitoring/getEnterpriseEdgeStatus",
         request=GetEnterpriseEdgeStatus,
-        attributes=OperationAttributes(
-            entity="edge", kind="status", effect="read", topics=frozenset({"platform"})
-        ),
+        attributes=_EDGE_STATUS_READ,
         tags=frozenset({PM_HEALTH}),
         item=GetEnterpriseEdgeStatusResultItem,
     )
@@ -142,12 +158,7 @@ class MonitoringGroup(Group):
     get_enterprise_bgp_peer_status = ListCall(
         method="monitoring/getEnterpriseBgpPeerStatus",
         request=GetEnterpriseBgpPeerStatus,
-        attributes=OperationAttributes(
-            entity="bgp_peer",
-            kind="status",
-            effect="read",
-            topics=frozenset({"routing"}),
-        ),
+        attributes=_BGP_PEER_STATUS_READ,
         tags=frozenset({PM_HEALTH}),
         item=GetEnterpriseBgpPeerStatusResultItem,
     )
@@ -161,12 +172,7 @@ class MonitoringGroup(Group):
     get_enterprise_bfd_peer_status = ListCall(
         method="monitoring/getEnterpriseBfdPeerStatus",
         request=GetEnterpriseBfdPeerStatus,
-        attributes=OperationAttributes(
-            entity="bfd_peer",
-            kind="status",
-            effect="read",
-            topics=frozenset({"routing"}),
-        ),
+        attributes=_BFD_PEER_STATUS_READ,
         tags=frozenset({PM_HEALTH}),
         item=GetEnterpriseBfdPeerStatusResultItem,
     )
@@ -180,12 +186,7 @@ class MonitoringGroup(Group):
     get_enterprise_edge_bgp_peer_status = ListCall(
         method="monitoring/getEnterpriseEdgeBgpPeerStatus",
         request=GetEnterpriseEdgeBgpPeerStatus,
-        attributes=OperationAttributes(
-            entity="bgp_peer",
-            kind="status",
-            effect="read",
-            topics=frozenset({"routing"}),
-        ),
+        attributes=_BGP_PEER_STATUS_READ,
         tags=frozenset({PM_HEALTH}),
         item=GetEnterpriseEdgeBgpPeerStatusResultItem,
     )
@@ -204,12 +205,7 @@ class MonitoringGroup(Group):
     get_enterprise_edge_bfd_peer_status = ListCall(
         method="monitoring/getEnterpriseEdgeBfdPeerStatus",
         request=GetEnterpriseEdgeBfdPeerStatus,
-        attributes=OperationAttributes(
-            entity="bfd_peer",
-            kind="status",
-            effect="read",
-            topics=frozenset({"routing"}),
-        ),
+        attributes=_BFD_PEER_STATUS_READ,
         tags=frozenset({PM_HEALTH}),
         item=GetEnterpriseEdgeBfdPeerStatusResultItem,
     )
@@ -292,9 +288,7 @@ class MonitoringGroup(Group):
     get_vpn_edge_action_status = Call(
         method="monitoring/getVPNEdgeActionStatus",
         request=GetVpnEdgeActionStatus,
-        attributes=OperationAttributes(
-            entity="edge", kind="status", effect="read", topics=frozenset({"platform"})
-        ),
+        attributes=_EDGE_STATUS_READ,
         tags=frozenset({PM_HEALTH}),
         result=GetVpnEdgeActionStatusResult,
     )
@@ -535,13 +529,7 @@ class MonitoringGroup(Group):
     get_aggregate_edge_link_metrics = ListCall(
         method="monitoring/getAggregateEdgeLinkMetrics",
         request=GetAggregateEdgeLinkMetrics,
-        attributes=OperationAttributes(
-            entity="link",
-            kind="metrics",
-            effect="read",
-            topics=frozenset({"overlay"}),
-            summary=True,
-        ),
+        attributes=_LINK_METRICS_READ,
         tags=frozenset({PM_QOE}),
         item=AggregateEdgeLinkMetricsItem,
     )
@@ -587,13 +575,7 @@ class MonitoringGroup(Group):
         availability=Availability(_LINK_INSIGHTS),
         method="monitoring/getLinkInsightsOverviewInfo",
         request=GetLinkInsightsOverview,
-        attributes=OperationAttributes(
-            entity="link",
-            kind="metrics",
-            effect="read",
-            topics=frozenset({"overlay"}),
-            summary=True,
-        ),
+        attributes=_LINK_METRICS_READ,
         tags=frozenset({PM_QOE}),
         result=GetLinkInsightsOverviewResult,
     )
@@ -610,13 +592,7 @@ class MonitoringGroup(Group):
         availability=Availability(_LINK_INSIGHTS),
         method="monitoring/getLinkFlapSummary",
         request=GetLinkFlapSummary,
-        attributes=OperationAttributes(
-            entity="link",
-            kind="metrics",
-            effect="read",
-            topics=frozenset({"overlay"}),
-            summary=True,
-        ),
+        attributes=_LINK_METRICS_READ,
         tags=frozenset({PM_QOE}),
         result=GetLinkFlapSummaryResult,
     )
@@ -633,13 +609,7 @@ class MonitoringGroup(Group):
         availability=Availability(_LINK_INSIGHTS),
         method="monitoring/getLinkDegradationSummary",
         request=GetLinkDegradationSummary,
-        attributes=OperationAttributes(
-            entity="link",
-            kind="metrics",
-            effect="read",
-            topics=frozenset({"overlay"}),
-            summary=True,
-        ),
+        attributes=_LINK_METRICS_READ,
         tags=frozenset({PM_QOE}),
         result=GetLinkDegradationSummaryResult,
     )

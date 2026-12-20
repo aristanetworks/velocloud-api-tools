@@ -13,7 +13,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from operator import attrgetter
-from typing import Any, Protocol, Self, cast, overload, override
+from typing import Protocol, Self, cast, overload, override
 from uuid import UUID
 
 from pydantic import MISSING, BaseModel, RootModel
@@ -34,7 +34,7 @@ from pyvelo.client.paged import Paged
 from pyvelo.client.schemas.search import SearchReply
 from pyvelo.client.tags import DomainTag
 from pyvelo.core import PaginatedVcoModel, VcoModel
-from pyvelo.core.base import IdentityLookup
+from pyvelo.core.base import CountResult, IdentityLookup
 from pyvelo.core.filters import Filter, Sort
 from pyvelo.core.versions import EVERY_VERSION, Availability
 
@@ -212,7 +212,7 @@ class _BoundCall[**P, Req: VcoModel, Res: BaseModel]:
 
 @dataclass(frozen=True, kw_only=True)
 class HandledCall[**P, Req: VcoModel, Res: BaseModel, Out](
-    _Portal[P, Req, "_BoundHandledCall[P,Req,Res,Out]"]
+    _Portal[P, Req, "_BoundHandledCall[P,Req, Res, Out]"]
 ):
     """A response checked or transformed before returning it to the caller."""
 
@@ -221,7 +221,7 @@ class HandledCall[**P, Req: VcoModel, Res: BaseModel, Out](
     empty: Callable[[], Out] | None = None
 
     @override
-    def _bind(self, group: Group) -> "_BoundHandledCall[P,Req,Res,Out]":
+    def _bind(self, group: Group) -> "_BoundHandledCall[P,Req, Res, Out]":
         return _BoundHandledCall(self, group)
 
 
@@ -248,14 +248,14 @@ class _BoundHandledCall[**P, Req: VcoModel, Res: BaseModel, Out]:
 
 @dataclass(frozen=True, kw_only=True)
 class FilteredCall[**P, Req: FilterableRequest, Res: BaseModel](
-    _Portal[P, Req, "_BoundFilteredCall[P,Req,Res]"]
+    _Portal[P, Req, "_BoundFilteredCall[P,Req, Res]"]
 ):
     """One result filtered entirely by the VCO."""
 
     result: type[Res]
 
     @override
-    def _bind(self, group: Group) -> "_BoundFilteredCall[P,Req,Res]":
+    def _bind(self, group: Group) -> "_BoundFilteredCall[P,Req, Res]":
         return _BoundFilteredCall(self, group)
 
 
@@ -347,39 +347,44 @@ class _BoundListCall[**P, Req: VcoModel, Item: BaseModel]:
 
 
 @dataclass(frozen=True, kw_only=True)
-class _Ranked[**P, Req: VcoModel, Item: BaseModel, Bound](Declared[P, Req, Bound], ABC):
+class _Ranked[**P, Req: VcoModel, Item: BaseModel, Bound, Wire = object](
+    Declared[P, Req, Bound], ABC
+):
     item: type[Item]
-    spec: Callable[[Req], FilterSpec[Any]] | None = None
+    spec: Callable[[Req], FilterSpec[Wire]] | None = None
     """The filter spec for a request; the default is the request model's own."""
 
 
 @dataclass(frozen=True, kw_only=True)
-class FilteredList[**P, Req: VcoModel, Item: BaseModel](
-    _Ranked[P, Req, Item, "_BoundFilteredList[P, Req, Item]"]
+class FilteredList[**P, Req: VcoModel, Item: BaseModel, Wire = object](
+    _Ranked[P, Req, Item, "_BoundFilteredList[P, Req, Item, Wire]", Wire]
 ):
     """A ranked list whose filters and sort are split between the VCO and pyvelo."""
 
     @override
-    def _bind(self, group: Group) -> "_BoundFilteredList[P, Req, Item]":
+    def _bind(self, group: Group) -> "_BoundFilteredList[P, Req, Item, Wire]":
         return _BoundFilteredList(self, group, _Choices())
 
 
 @dataclass(frozen=True, kw_only=True)
-class SortedList[**P, Req: VcoModel, Item: BaseModel](
-    _Ranked[P, Req, Item, "_BoundSortedList[P, Req, Item]"]
+class SortedList[**P, Req: VcoModel, Item: BaseModel, Wire = object](
+    _Ranked[P, Req, Item, "_BoundSortedList[P, Req, Item, Wire]", Wire]
 ):
     """A ranked list that takes a sort and no filters."""
 
     @override
-    def _bind(self, group: Group) -> "_BoundSortedList[P, Req, Item]":
+    def _bind(self, group: Group) -> "_BoundSortedList[P, Req, Item, Wire]":
         return _BoundSortedList(self, group, _Choices())
 
 
-class _BoundRanked[**P, Req: VcoModel, Item: BaseModel]:
+class _BoundRanked[**P, Req: VcoModel, Item: BaseModel, Wire = object]:
     def __init__(
-        self, endpoint: _Ranked[P, Req, Item, object], group: Group, choices: _Choices
+        self,
+        endpoint: _Ranked[P, Req, Item, object, Wire],
+        group: Group,
+        choices: _Choices,
     ) -> None:
-        self.endpoint: _Ranked[P, Req, Item, object] = endpoint
+        self.endpoint: _Ranked[P, Req, Item, object, Wire] = endpoint
         self.group: Group = group
         self.choices: _Choices = choices
 
@@ -405,8 +410,8 @@ class _BoundRanked[**P, Req: VcoModel, Item: BaseModel]:
         )
 
 
-class _BoundFilteredList[**P, Req: VcoModel, Item: BaseModel](
-    _BoundRanked[P, Req, Item]
+class _BoundFilteredList[**P, Req: VcoModel, Item: BaseModel, Wire = object](
+    _BoundRanked[P, Req, Item, Wire]
 ):
     def where(
         self,
@@ -421,13 +426,15 @@ class _BoundFilteredList[**P, Req: VcoModel, Item: BaseModel](
         )
 
 
-class _BoundSortedList[**P, Req: VcoModel, Item: BaseModel](_BoundRanked[P, Req, Item]):
+class _BoundSortedList[**P, Req: VcoModel, Item: BaseModel, Wire = object](
+    _BoundRanked[P, Req, Item, Wire]
+):
     def where(self, *, sort: Sort | None) -> Self:
         """This read with *sort*."""
         return type(self)(self.endpoint, self.group, _Choices(sort=sort))
 
 
-type Prepare[Req] = Callable[[Req, Split[Any], FilterSpec[Any]], Req]
+type Prepare[Req, Wire] = Callable[[Req, Split[Wire], FilterSpec[Wire]], Req]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -438,11 +445,18 @@ class Counted[Answer: BaseModel]:
     total: Callable[[Answer], int | None]
 
 
+COUNT_RESULT: Counted[CountResult] = Counted(
+    answer=CountResult, total=lambda a: a.count
+)
+
+
 @dataclass(frozen=True, kw_only=True)
-class _Paged[**P, Req: PaginatedVcoModel, Item, Bound](Declared[P, Req, Bound], ABC):
-    prepare: Prepare[Req] | None = None
+class _Paged[**P, Req: PaginatedVcoModel, Item, Bound, Wire = object](
+    Declared[P, Req, Bound], ABC
+):
+    prepare: Prepare[Req, Wire] | None = None
     """Apply the remote filters, defaulting to ``Split.request``."""
-    spec: Callable[[Req], FilterSpec[Any]] | None = None
+    spec: Callable[[Req], FilterSpec[Wire]] | None = None
     """The filter spec for a request; the default is the request model's own."""
 
     @abstractmethod
@@ -450,8 +464,8 @@ class _Paged[**P, Req: PaginatedVcoModel, Item, Bound](Declared[P, Req, Bound], 
 
 
 @dataclass(frozen=True, kw_only=True)
-class _Rows[**P, Req: PaginatedVcoModel, Item: BaseModel, Bound](
-    _Paged[P, Req, Item, Bound], ABC
+class _Rows[**P, Req: PaginatedVcoModel, Item: BaseModel, Bound, Wire = object](
+    _Paged[P, Req, Item, Bound, Wire], ABC
 ):
     item: type[Item]
     finish: Callable[[Paged[Item]], Paged[Item]] | None = None
@@ -464,20 +478,24 @@ class _Rows[**P, Req: PaginatedVcoModel, Item: BaseModel, Bound](
 
 
 @dataclass(frozen=True, kw_only=True)
-class PagedRead[**P, Req: PaginatedVcoModel, Item: BaseModel](
-    _Rows[P, Req, Item, "_BoundPagedRead[P, Req, Item]"]
+class PagedRead[**P, Req: PaginatedVcoModel, Item: BaseModel, Wire = object](
+    _Rows[P, Req, Item, "_BoundPagedRead[P, Req, Item, Wire]", Wire]
 ):
     """A lazy read with filtering and sorting split between VCO and pyvelo."""
 
     @override
-    def _bind(self, group: Group) -> "_BoundPagedRead[P, Req, Item]":
+    def _bind(self, group: Group) -> "_BoundPagedRead[P, Req, Item, Wire]":
         return _BoundPagedRead(self, group, _Choices())
 
 
 @dataclass(frozen=True, kw_only=True)
-class CountedRead[**P, Req: PaginatedVcoModel, Item: BaseModel, Answer: BaseModel](
-    _Rows[P, Req, Item, "_BoundCountedRead[P, Req, Item, Answer]"]
-):
+class CountedRead[
+    **P,
+    Req: PaginatedVcoModel,
+    Item: BaseModel,
+    Answer: BaseModel,
+    Wire = object,
+](_Rows[P, Req, Item, "_BoundCountedRead[P, Req, Item, Answer, Wire]", Wire]):
     """A paged read that also counts its rows on the VCO, through the same filters."""
 
     count: Counted[Answer]
@@ -490,13 +508,13 @@ class CountedRead[**P, Req: PaginatedVcoModel, Item: BaseModel, Answer: BaseMode
             raise TypeError(f"{self.method}: the request model has no count field")
 
     @override
-    def _bind(self, group: Group) -> "_BoundCountedRead[P, Req, Item, Answer]":
+    def _bind(self, group: Group) -> "_BoundCountedRead[P, Req, Item, Answer, Wire]":
         return _BoundCountedRead(self, group, _Choices())
 
 
 @dataclass(frozen=True, kw_only=True)
-class ExpandedRead[**P, Req: PaginatedVcoModel, Row: BaseModel, Item](
-    _Paged[P, Req, Item, "_BoundPagedRead[P, Req, Item]"]
+class ExpandedRead[**P, Req: PaginatedVcoModel, Row: BaseModel, Item, Wire = object](
+    _Paged[P, Req, Item, "_BoundPagedRead[P, Req, Item, Wire]", Wire]
 ):
     """A paged method whose rows each give any number of items, before filtering."""
 
@@ -504,7 +522,7 @@ class ExpandedRead[**P, Req: PaginatedVcoModel, Row: BaseModel, Item](
     expand: Callable[[Row], Iterable[Item]]
 
     @override
-    def _bind(self, group: Group) -> "_BoundPagedRead[P, Req, Item]":
+    def _bind(self, group: Group) -> "_BoundPagedRead[P, Req, Item, Wire]":
         return _BoundPagedRead(self, group, _Choices())
 
     @override
@@ -512,11 +530,14 @@ class ExpandedRead[**P, Req: PaginatedVcoModel, Row: BaseModel, Item](
         return client.paged(self.method, request, self.row).flat_map(self.expand)
 
 
-class _BoundPagedRead[**P, Req: PaginatedVcoModel, Item]:
+class _BoundPagedRead[**P, Req: PaginatedVcoModel, Item, Wire = object]:
     def __init__(
-        self, endpoint: _Paged[P, Req, Item, object], group: Group, choices: _Choices
+        self,
+        endpoint: _Paged[P, Req, Item, object, Wire],
+        group: Group,
+        choices: _Choices,
     ) -> None:
-        self.endpoint: _Paged[P, Req, Item, object] = endpoint
+        self.endpoint: _Paged[P, Req, Item, object, Wire] = endpoint
         self.group: Group = group
         self.choices: _Choices = choices
 
@@ -566,7 +587,7 @@ class _BoundPagedRead[**P, Req: PaginatedVcoModel, Item]:
         read = self.endpoint.items(self.group.client, prepared)
         return read if plan is None else plan.apply(read)
 
-    def _planned(self, request: Req) -> tuple[Req, Split[object]]:
+    def _planned(self, request: Req) -> tuple[Req, Split[Wire]]:
         request = self.endpoint.prepared(self.group, request)
         spec = _spec_for(self.endpoint.spec, request)
         plan = self.choices.split(spec)
@@ -582,10 +603,11 @@ class _BoundCountedRead[
     Req: PaginatedVcoModel,
     Item: BaseModel,
     Answer: BaseModel,
-](_BoundPagedRead[P, Req, Item]):
+    Wire = object,
+](_BoundPagedRead[P, Req, Item, Wire]):
     def __init__(
         self,
-        endpoint: CountedRead[P, Req, Item, Answer],
+        endpoint: CountedRead[P, Req, Item, Answer, Wire],
         group: Group,
         choices: _Choices,
     ) -> None:

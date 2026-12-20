@@ -17,6 +17,10 @@ from pyvelo.client.schemas.role import (
     RoleResult,
 )
 
+_ROLE_ACCESS_READ = OperationAttributes(
+    entity="role", kind="access", effect="read", topics=frozenset({"access"})
+)
+
 
 @final
 class RoleGroup(Group):
@@ -25,9 +29,7 @@ class RoleGroup(Group):
     get_user_type_roles = ListCall(
         method="role/getUserTypeRoles",
         request=GetUserTypeRoles,
-        attributes=OperationAttributes(
-            entity="role", kind="access", effect="read", topics=frozenset({"access"})
-        ),
+        attributes=_ROLE_ACCESS_READ,
         item=RoleResult,
     )
     """Get all defined roles for a specific user type.
@@ -46,9 +48,7 @@ class RoleGroup(Group):
     get_role_customizations = Call(
         method="role/getRoleCustomizations",
         request=GetRoleCustomizations,
-        attributes=OperationAttributes(
-            entity="role", kind="access", effect="read", topics=frozenset({"access"})
-        ),
+        attributes=_ROLE_ACCESS_READ,
         result=RoleCustomizationResult,
     )
     """Get all role customization packages at the enterprise level.
@@ -68,9 +68,7 @@ class RoleGroup(Group):
     get_eligible_privileges_for_customization = Call(
         method="role/getEligiblePrivilegesForCustomization",
         request=GetEligiblePrivilegesForCustomization,
-        attributes=OperationAttributes(
-            entity="role", kind="access", effect="read", topics=frozenset({"access"})
-        ),
+        attributes=_ROLE_ACCESS_READ,
         result=EligiblePrivilegeResult,
     )
     """Get all privileges that can be customized for a specific role.
@@ -88,9 +86,7 @@ class RoleGroup(Group):
     get_role_customization_privileges = Call(
         method="role/getRoleCustomizationPrivileges",
         request=GetRoleCustomizationPrivileges,
-        attributes=OperationAttributes(
-            entity="role", kind="access", effect="read", topics=frozenset({"access"})
-        ),
+        attributes=_ROLE_ACCESS_READ,
         result=RoleCustomizationPrivilegeResult,
     )
     """Get the privilege assignments within a role customization package.

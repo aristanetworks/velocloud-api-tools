@@ -14,9 +14,10 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from pyvelo.core import ApiInterval
+    from pyvelo.core.entities import FrameEntity
     from pyvelo.frames.columns import Col
     from pyvelo.frames.frame import Frame
-    from pyvelo.frames.meta import FrameEntity, Source, Vantage
+    from pyvelo.frames.meta import Source, Vantage
 
 
 type MergeRows = Callable[[list[dict[str, object]]], list[dict[str, object]]]

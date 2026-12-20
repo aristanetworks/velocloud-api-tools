@@ -4,8 +4,9 @@ from typing import Final
 
 import polars as pl
 
+from pyvelo.core.entities import FrameEntity
 from pyvelo.frames.columns import Col
-from pyvelo.frames.meta import ColumnMeta, FrameEntity
+from pyvelo.frames.meta import ColumnMeta
 
 
 def _id(name: str, description: str, *, refers_to: FrameEntity) -> Col:

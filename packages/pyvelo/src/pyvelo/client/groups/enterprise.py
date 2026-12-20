@@ -9,8 +9,8 @@ from pydantic import MISSING
 
 from pyvelo.client.attributes import OperationAttributes
 from pyvelo.client.endpoints import (
+    COUNT_RESULT,
     Call,
-    Counted,
     CountedRead,
     ExpandedRead,
     Group,
@@ -115,15 +115,14 @@ from pyvelo.client.tags import (
     PM_HEALTH,
     PM_QOE,
     SECURITY,
+    DomainTag,
 )
 from pyvelo.core import InsertionConfirmation, RowsModifiedConfirmation
-from pyvelo.core.base import ApiFilterTree, CountResult
+from pyvelo.core.base import ApiFilterTree
 from pyvelo.core.filters import Filter
 
 if TYPE_CHECKING:
     from pyvelo.client.filters.spec import FilterSpec
-
-_COUNT: Counted[CountResult] = Counted(answer=CountResult, total=lambda a: a.count)
 
 
 def _edge_request(
@@ -155,22 +154,61 @@ def _link_filters(_request: GetEnterpriseEdges) -> FilterSpec[ApiFilterTree]:
     return EDGE_LINK_FILTERS
 
 
+_EDGE_INVENTORY_READ = OperationAttributes(
+    entity="edge", kind="inventory", effect="read", topics=frozenset({"platform"})
+)
+_EDGE_TAGS: frozenset[DomainTag] = frozenset(
+    {EDGE, PM_QOE, PM_HEALTH, CONFIG, SECURITY}
+)
+_PROFILE_CONFIGURATION_READ = OperationAttributes(
+    entity="profile",
+    kind="configuration",
+    effect="read",
+    topics=frozenset({"platform"}),
+)
+_NETWORK_SERVICE_CONFIGURATION_READ = OperationAttributes(
+    entity="network_service",
+    kind="configuration",
+    effect="read",
+    topics=frozenset({"services"}),
+)
+_OBJECT_GROUP_CONFIGURATION_READ = OperationAttributes(
+    entity="object_group",
+    kind="configuration",
+    effect="read",
+    topics=frozenset({"security"}),
+)
+_ENTERPRISE_INVENTORY_READ = OperationAttributes(
+    entity="enterprise", kind="inventory", effect="read", topics=frozenset({"platform"})
+)
+_ALERT_CONFIGURATION_READ = OperationAttributes(
+    entity="alert", kind="configuration", effect="read", topics=frozenset({"alerts"})
+)
+_CONFIGURATION_READ = OperationAttributes(
+    entity="configuration",
+    kind="configuration",
+    effect="read",
+    topics=frozenset({"platform"}),
+)
+_NETWORK_SERVICE_CONFIGURATION_UPDATE = OperationAttributes(
+    entity="network_service",
+    kind="configuration",
+    effect="update",
+    topics=frozenset({"services"}),
+)
+
+
 @final
 class EnterpriseGroup(Group):
     """The enterprise operations."""
 
     get_enterprise_edges = PagedRead(
-        attributes=OperationAttributes(
-            entity="edge",
-            kind="inventory",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_EDGE_INVENTORY_READ,
         method="enterprise/getEnterpriseEdges",
         request=GetEnterpriseEdges,
         item=GetEnterpriseEdgesItem,
         prepare=_edge_request,
-        tags=frozenset({EDGE, PM_QOE, PM_HEALTH, CONFIG, SECURITY}),
+        tags=_EDGE_TAGS,
     )
     """List the enterprise's Edge appliances with optional detail includes.
 
@@ -196,7 +234,7 @@ class EnterpriseGroup(Group):
         adjust=_with_links,
         spec=_link_filters,
         prepare=_edge_request,
-        tags=frozenset({EDGE, PM_QOE, PM_HEALTH, CONFIG, SECURITY}),
+        tags=_EDGE_TAGS,
     )
     """The WAN links of the enterprise's edges, one item per link with its edge.
 
@@ -207,17 +245,12 @@ class EnterpriseGroup(Group):
     default included; those on link fields are applied to each link here."""
 
     get_enterprise_edge_list = CountedRead(
-        attributes=OperationAttributes(
-            entity="edge",
-            kind="inventory",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_EDGE_INVENTORY_READ,
         method="enterprise/getEnterpriseEdgeList",
         request=GetEnterpriseEdgeList,
         item=GetEnterpriseEdgeListItem,
-        count=_COUNT,
-        tags=frozenset({EDGE, PM_QOE, PM_HEALTH, CONFIG, SECURITY}),
+        count=COUNT_RESULT,
+        tags=_EDGE_TAGS,
     )
     """List Edge appliances using the UI-oriented edge-list endpoint.
 
@@ -230,12 +263,7 @@ class EnterpriseGroup(Group):
     get_enterprise_configurations = ListCall(
         method="enterprise/getEnterpriseConfigurations",
         request=GetEnterpriseConfigurations,
-        attributes=OperationAttributes(
-            entity="profile",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_PROFILE_CONFIGURATION_READ,
         tags=frozenset({CONFIG}),
         item=EnterpriseConfigurationProfile,
     )
@@ -244,12 +272,7 @@ class EnterpriseGroup(Group):
     get_enterprise_services = ListCall(
         method="enterprise/getEnterpriseServices",
         request=GetEnterpriseServices,
-        attributes=OperationAttributes(
-            entity="network_service",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"services"}),
-        ),
+        attributes=_NETWORK_SERVICE_CONFIGURATION_READ,
         tags=frozenset({CONFIG}),
         item=cast("type[AnyEnterpriseService]", AnyEnterpriseService),
     )
@@ -260,12 +283,7 @@ class EnterpriseGroup(Group):
     get_enterprise_service_summaries = ListCall(
         method="enterprise/getEnterpriseServices",
         request=GetEnterpriseServices,
-        attributes=OperationAttributes(
-            entity="network_service",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"services"}),
-        ),
+        attributes=_NETWORK_SERVICE_CONFIGURATION_READ,
         tags=frozenset({CONFIG}),
         item=EnterpriseServiceSummary,
     )
@@ -307,12 +325,7 @@ class EnterpriseGroup(Group):
     get_nsd_configuration = Call(
         method="enterprise/getNSDConfiguration",
         request=GetNsdConfiguration,
-        attributes=OperationAttributes(
-            entity="network_service",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"services"}),
-        ),
+        attributes=_NETWORK_SERVICE_CONFIGURATION_READ,
         tags=frozenset({CONFIG}),
         result=GetEnterpriseNsdConfigurationResult,
     )
@@ -321,12 +334,7 @@ class EnterpriseGroup(Group):
     get_enterprise_private_networks = ListCall(
         method="enterprise/getEnterprisePrivateNetworks",
         request=GetEnterprisePrivateNetworks,
-        attributes=OperationAttributes(
-            entity="network_service",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"services"}),
-        ),
+        attributes=_NETWORK_SERVICE_CONFIGURATION_READ,
         tags=frozenset({CONFIG}),
         item=PrivateNetwork,
     )
@@ -337,12 +345,7 @@ class EnterpriseGroup(Group):
     get_object_groups = ListCall(
         method="enterprise/getObjectGroups",
         request=GetObjectGroups,
-        attributes=OperationAttributes(
-            entity="object_group",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"security"}),
-        ),
+        attributes=_OBJECT_GROUP_CONFIGURATION_READ,
         tags=frozenset({CONFIG}),
         item=cast("type[AnyObjectGroup]", AnyObjectGroup),
     )
@@ -548,12 +551,7 @@ class EnterpriseGroup(Group):
     get_enterprise_capabilities = Call(
         method="enterprise/getEnterpriseCapabilities",
         request=GetEnterpriseCapabilities,
-        attributes=OperationAttributes(
-            entity="enterprise",
-            kind="inventory",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_ENTERPRISE_INVENTORY_READ,
         tags=frozenset({ADMIN}),
         result=EnterpriseCapabilitiesResult,
     )
@@ -574,12 +572,7 @@ class EnterpriseGroup(Group):
     get_enterprise_addresses = ListCall(
         method="enterprise/getEnterpriseAddresses",
         request=GetEnterpriseAddresses,
-        attributes=OperationAttributes(
-            entity="enterprise",
-            kind="inventory",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_ENTERPRISE_INVENTORY_READ,
         tags=frozenset({CONFIG}),
         item=EnterpriseAddressResult,
     )
@@ -599,12 +592,7 @@ class EnterpriseGroup(Group):
     get_enterprise_all_alerts_recipients = Call(
         method="enterprise/getEnterpriseAllAlertsRecipients",
         request=GetEnterpriseAllAlertsRecipients,
-        attributes=OperationAttributes(
-            entity="alert",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"alerts"}),
-        ),
+        attributes=_ALERT_CONFIGURATION_READ,
         tags=frozenset({EVENTS}),
         result=EnterpriseAllAlertsRecipientsResult,
     )
@@ -623,12 +611,7 @@ class EnterpriseGroup(Group):
     get_enterprise_rate_limits = Call(
         method="enterprise/getEnterpriseRateLimits",
         request=GetEnterpriseRateLimits,
-        attributes=OperationAttributes(
-            entity="enterprise",
-            kind="inventory",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_ENTERPRISE_INVENTORY_READ,
         tags=frozenset({ADMIN}),
         result=EnterpriseRateLimitsResult,
     )
@@ -672,12 +655,7 @@ class EnterpriseGroup(Group):
     get_enterprise_default_operator_configuration = Call(
         method="enterprise/getEnterpriseDefaultOperatorConfiguration",
         request=GetEnterpriseDefaultOperatorConfiguration,
-        attributes=OperationAttributes(
-            entity="configuration",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_CONFIGURATION_READ,
         tags=frozenset({ADMIN}),
         result=EnterpriseDefaultOperatorConfigurationResult,
     )
@@ -697,12 +675,7 @@ class EnterpriseGroup(Group):
     get_enterprise_distributed_cost_calculation = Call(
         method="enterprise/getEnterpriseDistributedCostCalculation",
         request=GetEnterpriseDistributedCostCalculation,
-        attributes=OperationAttributes(
-            entity="enterprise",
-            kind="inventory",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_ENTERPRISE_INVENTORY_READ,
         tags=frozenset({ADMIN}),
         result=EnterpriseDistributedCostCalculationResult,
     )
@@ -722,12 +695,7 @@ class EnterpriseGroup(Group):
     get_enterprise_maximum_segments = Call(
         method="enterprise/getEnterpriseMaximumSegments",
         request=GetEnterpriseMaximumSegments,
-        attributes=OperationAttributes(
-            entity="enterprise",
-            kind="inventory",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_ENTERPRISE_INVENTORY_READ,
         tags=frozenset({CONFIG}),
         result=EnterpriseMaximumSegmentsResult,
     )
@@ -746,12 +714,7 @@ class EnterpriseGroup(Group):
     get_enterprise_operator_configuration = Call(
         method="enterprise/getEnterpriseOperatorConfiguration",
         request=GetEnterpriseOperatorConfiguration,
-        attributes=OperationAttributes(
-            entity="configuration",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_CONFIGURATION_READ,
         tags=frozenset({ADMIN}),
         result=EnterpriseOperatorConfigurationResult,
     )
@@ -772,12 +735,7 @@ class EnterpriseGroup(Group):
     get_enterprise_specific_operator_configurations = ListCall(
         method="enterprise/getEnterpriseSpecificOperatorConfigurations",
         request=GetEnterpriseSpecificOperatorConfigurations,
-        attributes=OperationAttributes(
-            entity="profile",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_PROFILE_CONFIGURATION_READ,
         tags=frozenset({ADMIN}),
         item=EnterpriseSpecificOperatorConfigurationsResult,
     )
@@ -796,12 +754,7 @@ class EnterpriseGroup(Group):
     get_enterprises_missing_gateway = ListCall(
         method="enterprise/getEnterprisesMissingGateway",
         request=GetEnterprisesMissingGateway,
-        attributes=OperationAttributes(
-            entity="enterprise",
-            kind="inventory",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_ENTERPRISE_INVENTORY_READ,
         tags=frozenset({ADMIN}),
         item=EnterprisesMissingGatewayResult,
     )
@@ -895,12 +848,7 @@ class EnterpriseGroup(Group):
     get_security_objects = ListCall(
         method="enterprise/getSecurityObjects",
         request=GetEnterpriseSecurityObjects,
-        attributes=OperationAttributes(
-            entity="object_group",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"security"}),
-        ),
+        attributes=_OBJECT_GROUP_CONFIGURATION_READ,
         tags=frozenset({SECURITY, CONFIG}),
         item=EnterpriseSecurityObjectResult,
     )
@@ -920,12 +868,7 @@ class EnterpriseGroup(Group):
     get_enterprise_alert_configurations = ListCall(
         method="enterprise/getEnterpriseAlertConfigurations",
         request=GetEnterpriseAlertConfigurations,
-        attributes=OperationAttributes(
-            entity="alert",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"alerts"}),
-        ),
+        attributes=_ALERT_CONFIGURATION_READ,
         tags=frozenset({EVENTS}),
         item=EnterpriseAlertConfigurationResult,
     )
@@ -1005,12 +948,7 @@ class EnterpriseGroup(Group):
     get_enterprise_use_nsd_policy = Call(
         method="enterprise/getEnterpriseUseNSDPolicy",
         request=GetEnterpriseUseNsdPolicy,
-        attributes=OperationAttributes(
-            entity="network_service",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"services"}),
-        ),
+        attributes=_NETWORK_SERVICE_CONFIGURATION_READ,
         tags=frozenset({ADMIN, CONFIG}),
         result=EnterpriseUseNsdPolicyResult,
     )
@@ -1044,12 +982,7 @@ class EnterpriseGroup(Group):
     enable_cluster_hub = Call(
         method="enterprise/enableClusterForEdgeHub",
         request=EnableClusterHub,
-        attributes=OperationAttributes(
-            entity="network_service",
-            kind="configuration",
-            effect="update",
-            topics=frozenset({"services"}),
-        ),
+        attributes=_NETWORK_SERVICE_CONFIGURATION_UPDATE,
         result=EnterpriseServiceBase,
     )
     """Designate a cluster as a VPN hub on a profile segment."""
@@ -1057,12 +990,7 @@ class EnterpriseGroup(Group):
     enable_cluster_to_edge_bridge = Call(
         method="enterprise/enableClusterForEdgeToEdgeBridge",
         request=EnableClusterToEdgeBridge,
-        attributes=OperationAttributes(
-            entity="network_service",
-            kind="configuration",
-            effect="update",
-            topics=frozenset({"services"}),
-        ),
+        attributes=_NETWORK_SERVICE_CONFIGURATION_UPDATE,
         result=EnterpriseServiceBase,
     )
     """Designate a cluster hub as a site-to-site bridge on a profile segment."""
@@ -1070,12 +998,7 @@ class EnterpriseGroup(Group):
     enable_cluster_backhaul = Call(
         method="enterprise/enableClusterForBackHaul",
         request=EnableClusterBackHaul,
-        attributes=OperationAttributes(
-            entity="network_service",
-            kind="configuration",
-            effect="update",
-            topics=frozenset({"services"}),
-        ),
+        attributes=_NETWORK_SERVICE_CONFIGURATION_UPDATE,
         result=EnterpriseServiceBase,
     )
     """Designate a cluster hub for backhaul on a profile segment."""
@@ -1083,12 +1006,7 @@ class EnterpriseGroup(Group):
     disable_cluster_hub = Call(
         method="enterprise/disableClusterForEdgeHub",
         request=DisableClusterHub,
-        attributes=OperationAttributes(
-            entity="network_service",
-            kind="configuration",
-            effect="update",
-            topics=frozenset({"services"}),
-        ),
+        attributes=_NETWORK_SERVICE_CONFIGURATION_UPDATE,
         result=EnterpriseServiceBase,
     )
     """Remove VPN hub designation from a cluster on a profile segment."""
@@ -1096,12 +1014,7 @@ class EnterpriseGroup(Group):
     disable_cluster_to_edge_bridge = Call(
         method="enterprise/disableClusterForEdgeToEdgeBridge",
         request=DisableClusterToEdgeBridge,
-        attributes=OperationAttributes(
-            entity="network_service",
-            kind="configuration",
-            effect="update",
-            topics=frozenset({"services"}),
-        ),
+        attributes=_NETWORK_SERVICE_CONFIGURATION_UPDATE,
         result=EnterpriseServiceBase,
     )
     """Remove a cluster's site-to-site bridge designation on a profile segment."""
@@ -1109,12 +1022,7 @@ class EnterpriseGroup(Group):
     disable_cluster_backhaul = Call(
         method="enterprise/disableClusterForBackHaul",
         request=DisableClusterBackHaul,
-        attributes=OperationAttributes(
-            entity="network_service",
-            kind="configuration",
-            effect="update",
-            topics=frozenset({"services"}),
-        ),
+        attributes=_NETWORK_SERVICE_CONFIGURATION_UPDATE,
         result=EnterpriseServiceBase,
     )
     """Remove backhaul designation from a cluster on a profile segment."""

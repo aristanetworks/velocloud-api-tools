@@ -13,6 +13,10 @@ from pyvelo.client.schemas.functional_role import (
     GetFunctionalRoleByOperator,
 )
 
+_ROLE_ACCESS_READ = OperationAttributes(
+    entity="role", kind="access", effect="read", topics=frozenset({"access"})
+)
+
 
 @final
 class FunctionalRoleGroup(Group):
@@ -21,9 +25,7 @@ class FunctionalRoleGroup(Group):
     get_functional_role_by_enterprise = Call(
         method="functionalRole/getFunctionalRoleByEnterprise",
         request=GetFunctionalRoleByEnterprise,
-        attributes=OperationAttributes(
-            entity="role", kind="access", effect="read", topics=frozenset({"access"})
-        ),
+        attributes=_ROLE_ACCESS_READ,
         result=FunctionalRoleResult,
     )
     """Get all functional roles defined for an enterprise.
@@ -43,9 +45,7 @@ class FunctionalRoleGroup(Group):
     get_functional_role_by_enterprise_proxy = Call(
         method="functionalRole/getFunctionalRoleByEnterpriseProxy",
         request=GetFunctionalRoleByEnterpriseProxy,
-        attributes=OperationAttributes(
-            entity="role", kind="access", effect="read", topics=frozenset({"access"})
-        ),
+        attributes=_ROLE_ACCESS_READ,
         result=FunctionalRoleResult,
     )
     """Get all functional roles defined for a partner (MSP).
@@ -62,9 +62,7 @@ class FunctionalRoleGroup(Group):
     get_functional_role_by_operator = Call(
         method="functionalRole/getFunctionalRoleByOperator",
         request=GetFunctionalRoleByOperator,
-        attributes=OperationAttributes(
-            entity="role", kind="access", effect="read", topics=frozenset({"access"})
-        ),
+        attributes=_ROLE_ACCESS_READ,
         result=FunctionalRoleResult,
     )
     """Get all functional roles defined for an operator (network).

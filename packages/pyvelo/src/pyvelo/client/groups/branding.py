@@ -13,6 +13,13 @@ from pyvelo.client.schemas.branding import (
     GetBrandingAssetBlob,
 )
 
+_BRANDING_ASSET_CONFIGURATION_READ = OperationAttributes(
+    entity="branding_asset",
+    kind="configuration",
+    effect="read",
+    topics=frozenset({"platform"}),
+)
+
 
 @final
 class BrandingGroup(Group):
@@ -21,12 +28,7 @@ class BrandingGroup(Group):
     get_branding_asset = Call(
         method="branding/getBrandingAsset",
         request=GetBrandingAsset,
-        attributes=OperationAttributes(
-            entity="branding_asset",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_BRANDING_ASSET_CONFIGURATION_READ,
         result=BrandingAssetResult,
     )
     """Get branding asset metadata for the VCO portal UI.
@@ -46,12 +48,7 @@ class BrandingGroup(Group):
     get_branding_asset_blob = Call(
         method="branding/getBrandingAssetBlob",
         request=GetBrandingAssetBlob,
-        attributes=OperationAttributes(
-            entity="branding_asset",
-            kind="configuration",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_BRANDING_ASSET_CONFIGURATION_READ,
         result=BrandingAssetBlobResult,
     )
     """Get the actual content (blob) of a branding asset.

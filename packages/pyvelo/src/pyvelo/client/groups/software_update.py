@@ -6,7 +6,7 @@ from pydantic import MISSING
 
 from pyvelo.client.attributes import OperationAttributes
 from pyvelo.client.endpoints import (
-    Counted,
+    COUNT_RESULT,
     CountedRead,
     Group,
 )
@@ -19,24 +19,30 @@ from pyvelo.client.schemas.software_update import (
 from pyvelo.client.tags import (
     SYSTEM,
 )
-from pyvelo.core.base import CountResult
 
-_COUNT: Counted[CountResult] = Counted(answer=CountResult, total=lambda a: a.count)
+_UPDATE_TYPES = {
+    GetSoftwareUpdatesList: (SoftwareUpdateType.IMAGE,),
+    GetFirmwareUpdatesList: (
+        SoftwareUpdateType.MODEM_IMAGE,
+        SoftwareUpdateType.PLATFORM_IMAGE,
+        SoftwareUpdateType.FACTORY_IMAGE,
+    ),
+}
 
 
 def _update_types[R: GetSoftwareUpdatesList | GetFirmwareUpdatesList](request: R) -> R:
-    types = (
-        [SoftwareUpdateType.IMAGE]
-        if isinstance(request, GetSoftwareUpdatesList)
-        else [
-            SoftwareUpdateType.MODEM_IMAGE,
-            SoftwareUpdateType.PLATFORM_IMAGE,
-            SoftwareUpdateType.FACTORY_IMAGE,
-        ]
-    )
+    types = list(_UPDATE_TYPES[type(request)])
     if request.update_type is not MISSING and set(request.update_type) != set(types):
         raise ValueError("update_type conflicts with the update list being counted")
     return request.model_copy(update={"update_type": types})
+
+
+_SOFTWARE_IMAGE_CATALOG_READ = OperationAttributes(
+    entity="software_image",
+    kind="catalog",
+    effect="read",
+    topics=frozenset({"platform"}),
+)
 
 
 @final
@@ -44,16 +50,11 @@ class SoftwareUpdateGroup(Group):
     """The software_update operations."""
 
     get_software_updates_list = CountedRead(
-        attributes=OperationAttributes(
-            entity="software_image",
-            kind="catalog",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_SOFTWARE_IMAGE_CATALOG_READ,
         method="softwareUpdate/getSoftwareUpdatesList",
         request=GetSoftwareUpdatesList,
         item=GenericSoftwareUpdateResult,
-        count=_COUNT,
+        count=COUNT_RESULT,
         prepare_count=_update_types,
         tags=frozenset({SYSTEM}),
     )
@@ -64,16 +65,11 @@ class SoftwareUpdateGroup(Group):
     which is matched literally."""
 
     get_firmware_updates_list = CountedRead(
-        attributes=OperationAttributes(
-            entity="software_image",
-            kind="catalog",
-            effect="read",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=_SOFTWARE_IMAGE_CATALOG_READ,
         method="softwareUpdate/getFirmwareUpdatesList",
         request=GetFirmwareUpdatesList,
         item=GenericSoftwareUpdateResult,
-        count=_COUNT,
+        count=COUNT_RESULT,
         prepare_count=_update_types,
         tags=frozenset({SYSTEM}),
     )
