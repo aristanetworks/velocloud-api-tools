@@ -86,9 +86,6 @@ _Loader.add_constructor("tag:yaml.org,2002:float", _float)
 _Loader.add_constructor("tag:yaml.org,2002:null", _null)
 
 
-_DATE = re.compile(r"[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}(?:[ Tt].*)?")
-
-
 class _SourceLoader(_Loader):
     @override
     def get_event(self) -> Event:
@@ -105,7 +102,7 @@ class _SourceLoader(_Loader):
         if (
             isinstance(event, ScalarEvent)
             and not event.style
-            and _DATE.fullmatch(event.value)
+            and self.timestamp_regexp.fullmatch(event.value)
         ):
             raise yaml.constructor.ConstructorError(
                 None, None, "quote date-like strings", event.start_mark

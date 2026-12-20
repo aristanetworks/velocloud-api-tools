@@ -115,3 +115,15 @@ def test_legacy_cli_rejects_v2_before_planning(
     (folder / _FILE).write_text("version: 2\nkind: Profile\nkey: test\nspec: {}\n")
     assert main(["plan", str(tmp_path)]) == 1
     assert "version" in capsys.readouterr().err
+
+
+def test_hidden_yaml_without_a_stem_is_still_an_extra_file(tmp_path: Path) -> None:
+    (tmp_path / ".yaml").write_text("x: false")
+    with pytest.raises(DocumentError):
+        read_manifest(tmp_path, {})
+
+
+def test_a_plain_label_starting_with_a_date_is_text() -> None:
+    assert (
+        parse_source(_FILE, "x: 2026-01-01 change")[0].data["x"] == "2026-01-01 change"
+    )

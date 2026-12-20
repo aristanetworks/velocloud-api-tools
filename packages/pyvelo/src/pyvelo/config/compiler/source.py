@@ -5,9 +5,9 @@ from dataclasses import dataclass, field
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
 
-from pyvelo.config.compiler.issues import Origin, SourcePath
+from pyvelo.config.compiler.issues import Origin
 from pyvelo.config.problems import DocumentError, Problem
-from pyvelo.config.yaml import Position, load_stream
+from pyvelo.config.yaml import Position, YamlPath, load_stream
 from pyvelo.core.json import Json, copy_json, is_dict
 
 
@@ -19,14 +19,14 @@ class SourceDoc:
     document: int
     text: str = field(repr=False)
     _data: dict[str, Json] = field(repr=False)
-    positions: Mapping[SourcePath, Position] = field(repr=False)
+    positions: Mapping[YamlPath, Position] = field(repr=False)
 
     @property
     def data(self) -> dict[str, Json]:
         """Give validators an independent copy of the explicit input."""
         return copy_json(self._data)
 
-    def origin(self, path: SourcePath) -> Origin:
+    def origin(self, path: YamlPath) -> Origin:
         """Locate an explicitly supplied value."""
         pos = self.positions[path]
         part = self._data.get("part", "main")
@@ -98,7 +98,7 @@ def _paths(root: Path) -> set[PurePosixPath]:
             relative = PurePosixPath(path.relative_to(root))
             if path.is_symlink():
                 raise DocumentError((Problem(relative, "", "symlink in workspace"),))
-            if path.suffix.lower() in {".yaml", ".yml"}:
+            if name.lower().endswith((".yaml", ".yml")):
                 if not path.is_file():
                     raise DocumentError(
                         (Problem(relative, "", "expected a regular file"),)

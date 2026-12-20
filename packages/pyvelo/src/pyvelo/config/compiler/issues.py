@@ -5,8 +5,8 @@ from pathlib import PurePosixPath
 from typing import Literal
 
 from pyvelo.config.compiler.keys import Address
+from pyvelo.config.yaml import YamlPath
 
-type SourcePath = tuple[str | int, ...]
 type IssueCode = Literal[
     "target_count",
     "duplicate_part",
@@ -28,7 +28,7 @@ class Origin:
     document: int
     line: int
     column: int
-    source_path: SourcePath
+    source_path: YamlPath
     part: str
 
 
