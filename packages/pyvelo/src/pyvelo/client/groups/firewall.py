@@ -182,22 +182,9 @@ class FirewallGroup(Group):
         tags=frozenset({SECURITY}),
         result=GetEnterpriseFirewallRulesResult,
     )
-    """Get the configured firewall rules for an enterprise.
-
-    Retrieves the complete set of firewall rules defined for the specified
-    enterprise in the VeloCloud Orchestrator. Firewall rules control traffic flow
-    through SD-WAN Edges and can be of type INBOUND (traffic entering the Edge from
-    the WAN), OUTBOUND (traffic leaving the Edge toward the WAN), or SERVICE
-    (traffic destined for Edge-hosted services). Each rule specifies match criteria
-    (source/destination IP, port, protocol, application) and an action (allow, deny,
-    drop). Rules are evaluated in priority order. Use this to audit the current
-    security posture or to understand why certain traffic is being blocked or
-    allowed by the SD-WAN firewall.
-
-    Returns:
-        Object containing a "rules" array of firewall rule objects, each with fields
-        including name, type (INBOUND/OUTBOUND/SERVICE), match criteria, action, and
-        rule ordering/priority information"""
+    """Read the enterprise firewall rule set, including match criteria and actions in
+    the rules array.
+    """
 
     get_malicious_ip_categories = Call(
         method="firewall/getMaliciousIpCategories",
@@ -206,20 +193,7 @@ class FirewallGroup(Group):
         tags=frozenset({SECURITY}),
         result=GetMaliciousIpCategoriesResult,
     )
-    """Get the industry-standard malicious IP categories for threat classification.
-
-    Retrieves the mapping of category IDs to category names and groups used for
-    classifying malicious IP addresses in the VeloCloud Enhanced Firewall's IP
-    reputation feature. These categories represent well-known threat types (e.g.,
-    botnets, malware distribution, phishing, spam sources, scanners, tor exit nodes)
-    and are used by the firewall to identify and block traffic to/from known
-    malicious IP addresses. Use this to understand the available threat categories
-    when configuring IP reputation-based firewall policies or when interpreting
-    firewall log entries that reference malicious IP detections.
-
-    Returns:
-        Array or object mapping category IDs to their display names and group
-        classifications for malicious IP threat categories"""
+    """Resolve malicious IP category IDs to display names for policies and logs."""
 
     get_url_filtering_categories = Call(
         method="firewall/getUrlFilteringCategories",
@@ -228,22 +202,7 @@ class FirewallGroup(Group):
         tags=frozenset({SECURITY}),
         result=GetUrlFilteringCategoriesResult,
     )
-    """Get the industry-standard URL filtering categories.
-
-    They are used for web content classification.
-
-    Retrieves the mapping of category IDs to category names and groups used for URL
-    reputation and web content filtering in the VeloCloud Enhanced Firewall. URL
-    filtering categories classify websites by content type (e.g., social media,
-    gambling, adult content, streaming media, business applications) and are used to
-    enforce acceptable use policies. These categories enable administrators to allow
-    or block access to specific types of web content across the SD-WAN network. Use
-    this to understand the available URL categories when configuring web filtering
-    policies or interpreting firewall logs related to URL-based filtering decisions.
-
-    Returns:
-        Array or object mapping category IDs to their display names and group
-        classifications for URL reputation categories"""
+    """Resolve URL filtering category IDs to display names for policies and logs."""
 
     _search = SearchCall(resource=FIREWALL_LOG_RESOURCE, attributes=_LOGS)
 

@@ -657,18 +657,11 @@ class VcoClientProtocol(Protocol):
         )
     )
     async def determine_user_type(self) -> UserType:
-        """Determine which kind of user the authenticated token belongs to.
+        """Identify an operator, partner (MSP) or enterprise token, in that order.
 
-        The user is an enterprise, MSP, or operator user.
-
-        Probes three endpoints in order with empty requests (the VCO infers identity
-        from the token context). Short-circuits on the first successful response.
-
-        Returns:
-            UserType.ENTERPRISE, UserType.MSP, or UserType.OPERATOR
-
-        Raises:
-            VcoError: If all three probes fail (token may be invalid or expired).
+        The probes omit tenant selectors so the VCO infers scope from the token.
+        The first success determines UserType. If all probes fail, the token may
+        be invalid or expired and VcoUserTypeUnknownError is raised.
         """
         try:
             await self.network.get_network_enterprises.send(GetNetworkEnterprises())
@@ -697,18 +690,10 @@ class VcoClientProtocol(Protocol):
     async def execute_vco_api(
         self, api_path: str, body: Mapping[str, object]
     ) -> GenericResult:
-        """Execute a generic VCO API call for any operation no specific tool covers.
+        """Send a VCO method and return its response as a GenericResult.
 
-        Common API paths include:
-        - /edge/getEdge - Get edge details
-        - /edge/getEdgeConfigurationStack - Get edge configuration
-        - /enterprise/getEnterpriseEdges - List edges
-        - /enterprise/getEnterpriseUsers - List users
-        - /metrics/getEdgeLinkMetrics - Get link metrics
-        - /event/getEnterpriseEvents - Get events
-
-        Returns:
-            API response
+        Supply a path such as /edge/getEdge and its JSON-RPC parameters. The
+        client accepts a leading slash and applies no enterprise default.
         """
         endpoint = _dynamic_call(api_path.lstrip("/"))
         return await endpoint.unscoped(self, GenericRequest.model_validate(body))

@@ -26,13 +26,4 @@ class GatewayPropertyGroup(Group):
         tags=frozenset({SYSTEM}),
         item=GetGatewayPropertiesResultItem,
     )
-    """Get all properties for a specific VeloCloud gateway.
-
-    Returns the set of key-value properties configured for the specified gateway.
-    Gateway properties store operational settings, feature flags, and configuration
-    metadata for the gateway node. Properties can be queried by gatewayId, name, or
-    value. Useful for inspecting gateway-specific settings and understanding
-    operational parameters.
-
-    Returns:
-        Array of gateway property objects with name, value, dataType, and metadata"""
+    """Read gateway property names, values and data types."""

@@ -24,15 +24,4 @@ class VcoDiagnosticsGroup(Group):
         tags=frozenset({SYSTEM}),
         item=VcoDbDiagnosticsResultItem,
     )
-    """Get diagnostic information about the VCO database.
-
-    Returns diagnostic data about the VeloCloud Orchestrator's database, including
-    database health metrics, table sizes, replication status, query performance
-    statistics, and storage utilization. This is an operator-level diagnostic tool
-    for monitoring the VCO's backend database infrastructure. Useful for
-    troubleshooting VCO performance issues, monitoring database growth, and
-    assessing database health during operational reviews.
-
-    Returns:
-        Array of database diagnostic results with health metrics, table statistics,
-        replication status, and storage utilization data"""
+    """Inspect VCO database diagnostics and health metrics."""

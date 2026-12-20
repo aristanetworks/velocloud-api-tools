@@ -994,17 +994,11 @@ class ConfigurationGroup(Group):
         Sequence[AnyConfigurationModule[Edge]]
         | Sequence[AnyConfigurationModule[Profile]]
     ):
-        """Get configuration modules for a specific configuration.
+        """Read typed modules for a configuration.
 
-        Returns typed configuration modules associated with the specified
-        configuration. Each module is parsed through the discriminated
-        ``AnyConfigurationModule`` union so callers receive strongly-typed
-        data (``DeviceSettingsData``, ``QosData``, etc.).
-
-        *layer* (``Edge`` or ``Profile``) says which layer the configuration
-        is, and is required: the answer does not say, and reading an edge's
-        modules as a profile's would not raise. A firewall module comes back as
-        ``FirewallConfigurationModule[layer]``.
+        Supply the correct Edge or Profile layer because the response omits
+        it and a wrong choice can still validate. The layer determines the
+        firewall module type.
         """
         if layer is Edge:
             return await self.get_edge_configuration_modules.send(request)
@@ -1020,27 +1014,16 @@ class ConfigurationGroup(Group):
         *,
         level: ConfigContext | None = None,
     ) -> AnyStoredModule | None:
-        """Update an existing configuration module's data and, optionally, refs.
+        """Update module data and optional refs.
 
-        Raises ``ConfigConflictError`` if the request carries a ``version`` that
-        is not the module's current one and the VCO says so: a VCO with its
-        conditional check on refuses it with a precondition error, also when
-        the request asks for data, whatever HTTP status it comes with, and one
-        with the check off answers that no rows were modified. A request
-        without a version is not checked.
+        A stale version raises ConfigConflictError when the VCO reports a
+        failed precondition or zero changed rows. Omitting the version skips
+        this check.
 
-        With ``return_data`` the result is the module row as stored, validated
-        as a module at config level *level* and of the layer it names, with
-        its raw data and refs captured as on any read; a row that does not
-        validate raises as a read does. A firewall row needs *level*: the
-        request does not name its module, so ``LayerUnknownError`` (carrying
-        the row as answered) is raised after it was sent when the answer is a
-        firewall module and there is none. At this level a stale ``version``
-        cannot be told from a write: a VCO with the check off answers both
-        with a row, the stale one with the current row unchanged.
-        ``write_module`` compares the row with what was sent. Without
-        ``return_data``, or from a VCO that ignores it and answers with a row
-        count, the result is None.
+        With return_data, the stored row is validated at the supplied level. A
+        firewall row without a level raises LayerUnknownError after the write. A row
+        count alone yields None. Some VCOs return an unchanged row on a stale write.
+        Use write_module to verify the stored changes.
         """
         if request.return_data is not True:
             _written(
@@ -1135,17 +1118,13 @@ class ConfigurationGroup(Group):
     async def get_configuration_rows(
         self, request: GetConfiguration
     ) -> list[dict[str, Any]]:
-        """The module rows of a configuration, each as the JSON object it came as.
+        """Read raw JSON module rows in one configuration request.
 
-        One ``configuration/getConfiguration`` request, which holds the rows
-        only when *request* asks for its modules (``with_`` holds
-        ``GetConfigurationWith.MODULES``); a configuration with none answers
-        an empty list. No row is parsed, so a row that does not parse as its
-        module is returned like the others: a write reads back the one row it
-        wrote and parses only that (``write_module``).
+        Include GetConfigurationWith.MODULES in with_ to request them. A
+        configuration without modules yields an empty list.
 
-        Raises ``ValidationError`` when what the VCO answers is not a
-        configuration.
+        The configuration must validate. Individual rows stay unparsed so an
+        unrelated malformed module cannot block a write's read-back.
         """
         config = await self._module_rows.send(request)
         return config.modules if config.modules is not MISSING else []
@@ -1206,31 +1185,15 @@ class ConfigurationGroup(Group):
         enterprise_id: int | None = None,
         reads: ModuleReads | None = None,
     ) -> ModuleWrite[M] | None:
-        """The version read of ``write_module``, made on its own.
+        """Check the stored version before other writes such as hub role calls.
 
-        It is the read ``write_module`` makes before an update that sends refs.
+        Pass version_checked=True to the subsequent write after a successful check.
 
-        A save that changes the VCO's other objects before it writes *module*
-        (the role calls of a hub list edit) calls this first: a module that
-        changed under it then stops the save before anything is sent. The
-        write that follows passes ``version_checked=True`` and does not read
-        again.
-
-        Answers ``None`` when the VCO's ``version`` of the module is the one
-        read, after one request (``ModuleReads.version``: the version of
-        every module of its configuration, or what *reads* holds of it, as
-        ``write_module`` takes it). It answers ``None``
-        without a request for a module with no ``version`` or no
-        ``configuration_id``, and for a plan that is not an update or sends no
-        refs (``plan.refs`` is None): ``write_module`` reads none for those
-        either. When the version differs, the module is read with its refs
-        and checked as after a refusal (``check_module_write`` with
-        ``"stale"``): the answer is the write, a ``ModuleWrite``, when the
-        module there already holds the plan's changes (a retry of a write
-        whose first copy was stored), and otherwise ``ConfigConflictError`` is
-        raised with ``sent`` False. Nothing is sent either way; an error of a
-        read propagates. Raises ``ValueError`` when *plan* is for a module of
-        another name.
+        The check returns None on a match. It reads only for updates with refs
+        when the module has both a version and a configuration ID. A
+        mismatch triggers a full read. If all edits are already stored, the result
+        is a ModuleWrite. Otherwise ConfigConflictError has sent=False. A plan for a
+        different module name raises ValueError.
         """
         _require_plan_for(plan, module)
         if enterprise_id is None:
@@ -1266,126 +1229,31 @@ class ConfigurationGroup(Group):
         profile_device_settings: ConfigurationModuleBase | None = None,
         reads: ModuleReads | None = None,
     ) -> ModuleWrite[M]:
-        """Send *plan* for *module* and check what the VCO stored.
+        """Send a module plan and verify the stored data and refs.
 
-        *plan* is made by ``plan_module`` for *module*.
+        The resulting ModuleWrite includes the stored module, the applied
+        plan and any server changes. A no-op keeps the original module. A
+        plan for another module name raises ValueError.
 
-        An update or an insert, as the plan says, at the config level of
-        *module*, asking for the module row as stored. When the VCO answers
-        without one (it refused the version, or it ignores ``returnData``), the
-        module is read back from its configuration, and only that module's
-        row is parsed; an error of that read request propagates. An insert is
-        always read back, also when the VCO answered with its row, because an
-        insert's row does not promise the module's refs: the module returned
-        has them (``refs_loaded``), and the check runs on it. A QoS insert
-        sends the plan's refs, when it has any, in its one request. An update
-        with no change the check can find stored (``has_checkable_change``:
-        every change is to a value the VCO stores its own way) is sent
-        without ``returnData`` and read back. A VCO with its conditional
-        check off answers a stale update that asked for the row with the row
-        as it is, so it looks stored; asked for no row, it answers a refusal
-        with a row count of zero.
+        Updates need a version unless explicitly unconditional. A stale write can
+        still replace refs, so updates carrying refs first check the version unless
+        version_checked is set. This narrows the race. With rebase, every versioned
+        update checks again, merges unrelated edits and derives refs using the
+        supplied resolvers and profile_device_settings. Overlapping edits or changes
+        to the membership of an edited list raise ConfigConflictError before
+        sending. Already-applied changes need no write.
 
-        Sends nothing when the plan's operation is ``none``, and returns
-        *module* itself. An update of a module with no ``version`` raises
-        ``VersionRequiredError`` before anything is sent, unless the plan is
-        ``unconditional``.
+        Inserts always read back refs. To retry an uncertain insert, use if_absent
+        to check the highest-ID matching module before inserting. Updates read back
+        missing rows or versions. When no edit can be verified directly, the update
+        requests a row count and reads back the module. Share ModuleReads within a
+        save only.
 
-        An update whose plan carries refs (``plan.refs`` is not None; a
-        module with a ``version`` and a ``configuration_id``) first reads the
-        module's ``version`` (``ModuleReads.version``, one request). With the VCO's
-        precheck off, a stale write is refused for the data but still replaces
-        the refs, so a version that is not the one read is not sent over. The
-        configuration is read with its modules, and the module there is
-        checked as after a refusal (``check_module_write`` with
-        ``"stale"``): it is returned as the write when it already holds the
-        changes (a retry whose first copy was stored), and otherwise
-        ``ConfigConflictError`` is raised with ``sent`` False. Neither read
-        sends anything, and an error of either propagates. A write that sends
-        no refs has no extra request. The read narrows the race and does not
-        close it. With *version_checked*, the caller has made that read
-        itself (:meth:`check_module_version`) and found the version the one
-        read, so the write makes none; *rebase* still reads, because that
-        read decides the rebase.
-
-        With *rebase*, every update with a ``version`` reads that version
-        first, refs or none, and a changed one does not end in the check
-        above: the module is read in full and the plan is rebased onto it
-        (``rebase_onto``). The caller's edits go onto the data as it is now,
-        and the rebased plan is sent with the fresh version. What changed
-        under the caller outside those edits is in the write's
-        ``server_changes``, each marked ``merged``, and the write's plan is the
-        rebased one. When the module holds every change already, nothing is
-        sent and the write is that module (operation ``none``). It is for a
-        module written after a profile's device settings, which can change
-        other modules of the profile. ``ConfigConflictError`` is raised with
-        ``sent`` False when a path the plan changes was also changed there,
-        or when a list the plan edits had items added or removed;
-        ``error.module`` is the module as it is now and ``error.version`` the
-        version read. A plan that adds or removes a ref row is rebased too: its
-        rows are derived again from the caller's edits against the refs read
-        (a row already there is not added twice, a row already gone is no
-        clash). *resolvers* and *profile_device_settings* are what the plan
-        was made with (``plan_module``), passed to that derivation only: give
-        the ones the plan needs for the rows its edits add (a QoS rule's
-        backhaul hub needs its service in the profile's device settings). An
-        insert is not rebased.
-
-        With *if_absent*, an insert first reads the configuration: a module of
-        the plan's name found there (of several, the one with the highest ID)
-        is taken as the insert's answer and checked like one, and nothing is
-        inserted. Use it to repeat an insert whose answer was not read. An
-        error of that read request itself propagates, as it does for the
-        read-back. That read holds the refs, so the module found is not read
-        again.
-
-        A row the VCO answers with that has no version is replaced by the
-        module read from its configuration, so that the module returned
-        makes the next write conditional. When the module read back has no
-        version either, it is returned as it is: the VCO holds none for it.
-
-        Each read takes every module of the configuration at once, and
-        *reads* (``ModuleReads``) keeps what it gave: a write given the
-        *reads* of an earlier write of the same run finds another module's
-        version or row there and sends no read for it, while what a write
-        can change is forgotten before it is sent (a device settings write
-        or an insert forgets the whole configuration). Without *reads* the
-        write keeps them for itself only. A save passes one to each of its
-        writes; one kept from one save to the next would hide another
-        writer's change.
-
-        Returns a ``ModuleWrite`` with the module as stored, of the class of
-        *module* and at its config level (at none when it has none), whichever
-        way the VCO answered, when every planned change is stored. Otherwise
-        raises one of:
-
-        - ``ConfigConflictError`` when the VCO refused the write's version, or
-          answered with the module as read, unchanged; or, with nothing sent,
-          when the version read before a write that sends refs found the
-          module changed and not holding the changes. Also with nothing sent,
-          and with no module, when the module is gone from its configuration.
-        - ``WriteNotAppliedError`` when the VCO stored the write otherwise than
-          as planned. ``RefsDroppedError``, a subclass, when every change not
-          stored is a ref row. An update the VCO answered with the module
-          needs a change that is stored beside: a write of ref rows alone
-          that stores none is a conflict.
-        - ``WriteOutcomeUnknownError`` when the write was sent, or was about
-          to be sent again, and the module as stored cannot be read: the
-          answer or the row read back does not parse, the read-back does not
-          find the module, or the module the VCO answered with is not this
-          one (another ID, another configuration or another class of
-          module). With *if_absent* it also says that the module found by
-          name does not parse or is not this one.
-
-        The first two carry the lost edits and the module as stored, except a
-        conflict about a module gone from its configuration, which has no
-        module; ``WriteOutcomeUnknownError`` carries neither.
-        ``error.redo_patch()`` is the patch that redoes the lost edits on that
-        module, and ``error.not_redone()`` the lost edits it leaves out.
-
-        After a refusal, the refusal is the error's cause (its context, when
-        the read-back fails). Raises ``ValueError``, before sending, when *plan*
-        is for a module of another name.
+        A missing module or stale version raises ConfigConflictError. Partial writes
+        raise WriteNotAppliedError, including RefsDroppedError for missing refs. Use
+        error.module and redo_patch() to recover lost edits when the stored module
+        is available. If the answer cannot be verified, WriteOutcomeUnknownError
+        requires a fresh read before retrying.
         """
         _require_plan_for(plan, module)
         if enterprise_id is None:
@@ -1453,73 +1321,28 @@ class ConfigurationGroup(Group):
         resolvers: IdentityLookup | None = None,
         repair_defaults: bool = True,
     ) -> M:
-        """Write *data* to *module*: its raw data as read, plus the caller's changes.
+        """Write edited module data and return the stored module.
 
-        Returns the module as stored (``write_module``), of the class of
-        *module*; that is *module* itself when *data* changes nothing, and
-        nothing is sent. Give the *profile*'s module of the same name to
-        reconcile the segments an edge module lacks.
+        Continue with the returned object. Unchanged data keeps the original
+        and sends nothing. A replaced object raises DetachedObjectError on
+        reuse. Edits require a version. Use an explicit unconditional plan
+        with write_module for a versionless update.
 
-        The refs are derived from *data*, not given (``plan_module``): an
-        edit to an owner of a ref row adds or removes the row, and *resolvers*
-        finds the ``enterpriseObjectId`` of an identity it adds. A device
-        settings or QoS module with segments is always written with its
-        refs. ``RefsNotLoadedError`` is raised for a module read without its
-        refs when the edit needs them. A QoS rule's new backhaul hub adds a row
-        that points at the hub's service for the profile and segment, which
-        only the profile's device settings module knows: give it as
-        *profile_device_settings* (the profile's own on a profile, the
-        profile's on an edge), and ``HubServiceNotFoundError`` says what is
-        missing when the hub has no service there.
+        Refs are derived from the edits. Load required refs and supply resolvers for
+        new identities. New QoS backhaul hubs need profile_device_settings to find
+        their services. Supply the matching profile module to reconcile missing Edge
+        segments. Change profile segment membership through the pipeline, which
+        checks all affected modules.
 
-        A profile's segments are the same in its device settings, QoS and
-        firewall modules, so one module alone cannot change them: *data* that
-        adds or removes a segment of a profile module raises
-        ``SegmentSetError``, and nothing is sent. A segment is assigned to a
-        profile through the pipeline (``pipeline.assign_segment``).
+        Profile QoS writes restore missing template defaults unless
+        repair_defaults=False. The plan warns either way. Repair alone does not
+        trigger a write. Only ConfigState can derive conditional backhaul from
+        device settings.
 
-        Every QoS segment of a profile holds the template's four ``defaults``
-        rules. A profile QoS module with a segment that lacks some gets them
-        from the template when it is written, with a warning in the plan
-        (``plan_module``); a module with nothing else to write is not
-        written to repair. ``repair_defaults=False`` writes the module as it
-        is, and the warning stays. This call has no device settings to read,
-        so a repaired default keeps the template's action, without
-        ``allowConditionalBh``, unlike a repair planned through a
-        ``ConfigState``, which sets it from the segment's
-        ``vpn.conditionalBackhaul``.
-
-        The module passed in is not updated: it still holds the data and the
-        ``version`` from before the write. It is marked as replaced (an
-        assignment to it raises) when the write stored something, and when
-        ``ConfigConflictError`` or ``WriteNotAppliedError`` read the module as
-        stored. It is not marked when nothing changed (the call returns the
-        module itself), after ``WriteOutcomeUnknownError``, or after an error
-        before the VCO answered. Continue from the module returned
-        (``module = await client.configuration.update_module(module, data)``); after
-        ``ConfigConflictError`` or ``WriteNotAppliedError``, continue from
-        ``error.module``. After ``WriteOutcomeUnknownError`` the module as
-        stored could not be read and the write may be stored: read the
-        configuration again and compare before writing this module again.
-        ``write_module`` does not mark the module it is given.
-        Only the module is returned: what the VCO stored its own way
-        (``left_out``, ``server_changes``) is on the ``ModuleWrite`` that
-        ``write_module`` returns.
-
-        Raises ``DetachedObjectError`` if *module* was replaced by an earlier
-        write. Raises ``ConfigConflictError`` if the module changed since it was
-        read, and ``WriteNotAppliedError`` if the VCO stored the write
-        otherwise than as sent. Each carries the module as stored and the lost
-        edits to redo on it, except a ``ConfigConflictError`` for a module gone
-        from its configuration, which has no module (``error.module`` is None,
-        and nothing was sent). ``WriteOutcomeUnknownError`` says the write was
-        sent and the module as stored could not be read. Raises
-        ``VersionRequiredError``, with nothing sent, for an edit of a module
-        that has no version: this call has no option to write it unchecked, so
-        plan it with ``plan_module`` and send the plan marked ``unconditional``
-        with ``write_module``. The rules that need more than this one module
-        are not run here: they need a state (``ConfigState``, in
-        ``pyvelo.config``).
+        On ConfigConflictError or WriteNotAppliedError, continue from error.module
+        if present. A deleted module has no replacement. On
+        WriteOutcomeUnknownError, reread and compare before retrying. Use
+        write_module for the full change report.
         """
         if not isinstance(data, DeviceSettingsData | WanData | QosData | FirewallData):  # pyright: ignore[reportUnnecessaryIsInstance]  # callers may pass anything
             raise TypeError(f"Unsupported data type: {type(data).__name__}")  # pyright: ignore[reportUnreachable]  # see the guard above
@@ -1563,19 +1386,9 @@ class ConfigurationGroup(Group):
         tags=frozenset({CONFIG}),
         attributes=APP_CATALOG_READ,
     )
-    """Get all applications identifiable through Deep Packet Inspection (DPI).
-
-    Returns the complete application map of all applications that the VeloCloud DPI
-    engine can identify in network traffic. The application map includes well-known
-    SaaS applications (e.g., Office 365, Salesforce, Zoom), protocol-based
-    applications, and custom-defined applications. Each entry includes the
-    application name, category, and identification signatures. This map is used by
-    business policies and QoS rules to steer and prioritize traffic by application.
-    Useful for building application-aware policies and understanding what
-    applications the SD-WAN can classify.
-
-    Returns:
-        Application map with application names, IDs, categories, and DPI signatures"""
+    """Look up application IDs, names and categories recognized by deep packet
+    inspection, including custom applications.
+    """
 
     get_routable_applications = Call(
         method="configuration/getRoutableApplications",
@@ -1584,20 +1397,9 @@ class ConfigurationGroup(Group):
         tags=frozenset({CONFIG}),
         attributes=APP_CATALOG_READ,
     )
-    """Get all first-packet routable applications for an enterprise.
-
-    Returns all applications that support first-packet routing, meaning the SD-WAN
-    can identify and route traffic for these applications from the very first packet
-    without waiting for DPI classification to complete. First-packet routing uses
-    DNS-based or IP-based identification to immediately steer traffic to the correct
-    path (direct internet, VPN, or gateway). This enables latency-sensitive
-    applications to be correctly routed without the delay of full DPI analysis.
-    Useful for understanding which applications benefit from immediate path
-    selection.
-
-    Returns:
-        Array of first-packet routable application objects with application name,
-        ID, and routing classification data"""
+    """List applications the Edge can route from the first packet, before deep packet
+    inspection identifies the flow.
+    """
 
     get_applications = Call(
         method="configuration/getApplications",
@@ -1606,7 +1408,6 @@ class ConfigurationGroup(Group):
         tags=frozenset({CONFIG, PM_FLOW}),
         attributes=APP_CATALOG_READ,
     )
-    """Get all applications, both DPI and routable.
-
-    Returns:
-        Object with separate sections for routable and all application details"""
+    """Read routable applications and the full application catalog in separate
+    sections.
+    """

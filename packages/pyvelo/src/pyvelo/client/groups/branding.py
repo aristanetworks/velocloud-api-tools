@@ -26,19 +26,9 @@ class BrandingGroup(Group):
         attributes=_BRANDING_ASSET_CONFIGURATION_READ,
         result=BrandingAssetResult,
     )
-    """Get branding asset metadata for the VCO portal UI.
-
-    Retrieves metadata for a specific branding asset used to customize the VeloCloud
-    Orchestrator web portal appearance. Branding assets can be configured at
-    operator, partner, or enterprise level to white-label the portal with custom
-    logos, company names, support contact information, and terms of service. The
-    returned metadata includes a blobId that can be used with
-    get_branding_asset_blob to retrieve the actual asset content. Useful for reading
-    current branding configuration and verifying white-label customization.
-
-    Returns:
-        Branding asset metadata including blobId, asset name, content type, and
-        modification timestamp"""
+    """Look up a branding asset's name, content type and blob ID. Use the ID to fetch
+    the content with get_branding_asset_blob.
+    """
 
     get_branding_asset_blob = Call(
         method="branding/getBrandingAssetBlob",
@@ -46,14 +36,6 @@ class BrandingGroup(Group):
         attributes=_BRANDING_ASSET_CONFIGURATION_READ,
         result=BrandingAssetBlobResult,
     )
-    """Get the actual content (blob) of a branding asset.
-
-    Retrieves the binary content of a specific branding asset identified by asset
-    name and blob ID. The blob ID is obtained from a prior call to
-    get_branding_asset. For image assets (logos, favicons), this returns the image
-    data. For text assets (terms of service, company name), this returns the text
-    content. Useful for downloading branding assets for backup, migration, or
-    display purposes.
-
-    Returns:
-        Branding asset content (binary data for images, text for string assets)"""
+    """Fetch the content of a branding asset by blob ID. Images contain binary data and
+    text assets contain text.
+    """

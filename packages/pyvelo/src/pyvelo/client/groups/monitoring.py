@@ -99,18 +99,9 @@ class MonitoringGroup(Group):
         tags=frozenset({PM_QOE}),
         item=GetEnterpriseEdgeLinkStatusResultItem,
     )
-    """Retrieve current WAN link status for all Edges in one or more enterprises.
-
-    Returns the real-time operational state of every WAN link on every Edge in the
-    enterprise, including link connectivity state, IP addressing, ISP information,
-    and last-active timestamps. In VeloCloud SD-WAN, each Edge can have multiple WAN
-    links (public internet, MPLS, LTE) that are continuously monitored and used for
-    dynamic path selection. Useful for building link health dashboards, identifying
-    failed or degraded links across the fleet, and correlating link status with
-    overlay path quality.
-
-    Returns:
-        Array of Edge link status entries with per-link connectivity details"""
+    """Check current WAN link connectivity across the selected enterprises, including
+    IP addresses, ISP and last activity for each link.
+    """
 
     get_enterprise_edge_status = ListCall(
         method="monitoring/getEnterpriseEdgeStatus",
@@ -119,22 +110,7 @@ class MonitoringGroup(Group):
         tags=frozenset({PM_HEALTH}),
         item=GetEnterpriseEdgeStatusResultItem,
     )
-    """Get Edge monitoring status with aggregate health summaries for an enterprise.
-
-    Retrieves aggregate healthStats metric summaries for the specified enterprise
-    and its Edges over a specified time interval. In the VeloCloud SD-WAN
-    architecture, Edges are the CPE (Customer Premises Equipment) appliances
-    deployed at branch sites that form the SD-WAN overlay network. This endpoint
-    provides operational health data including Edge connectivity state (CONNECTED,
-    OFFLINE, DEGRADED), CPU and memory utilization, tunnel counts, flow counts, and
-    handoff queue drops. Use this to get a comprehensive overview of Edge fleet
-    health across the enterprise and to quickly identify Edges that may be
-    experiencing issues.
-
-    Returns:
-        Array of healthStats objects for all requested Edges and metrics, each
-        containing Edge identification info, operational state, and aggregate health
-        metric summaries"""
+    """Summarize Edge health across the enterprise over the selected interval."""
 
     get_enterprise_bgp_peer_status = ListCall(
         method="monitoring/getEnterpriseBgpPeerStatus",
@@ -171,17 +147,12 @@ class MonitoringGroup(Group):
         tags=frozenset({PM_HEALTH}),
         item=GetEnterpriseEdgeBgpPeerStatusResultItem,
     )
-    """Get edge BGP peer state change events.
+    """Read BGP state changes. To find the current state of a neighbor, group by
+    data_key (neighbor IP) and take the highest id_. Omit edge_id for all Edges.
 
-    Returns time-series state change events, not a current peer table. The
-    same neighbor appears multiple times (once per state transition). To get
-    current state, group by ``data_key`` (neighbor IP) and take the highest
-    ``id_``. Both ``enterprise_id`` and ``edge_id`` are optional; omit
-    ``edge_id`` to get events for all edges.
-
-    BGP details are in the nested ``data`` object. Counter fields
-    (``msg_rcvd``, ``msg_sent``, ``pfx_rcvd``) are ints; ``neighbor_as``
-    stays a string (ASNs may be dotted, e.g. "65002.65530")."""
+    The nested data holds integer message and prefix counters. neighbor_as is a
+    string because an ASN can use dotted notation.
+    """
 
     get_enterprise_edge_bfd_peer_status = ListCall(
         method="monitoring/getEnterpriseEdgeBfdPeerStatus",
@@ -190,23 +161,9 @@ class MonitoringGroup(Group):
         tags=frozenset({PM_HEALTH}),
         item=GetEnterpriseEdgeBfdPeerStatusResultItem,
     )
-    """Get Edge BFD peer status for a specific Edge in the enterprise.
-
-    Retrieves the BFD (Bidirectional Forwarding Detection) peer status for the
-    specified Edge. BFD is a lightweight protocol used in VeloCloud SD-WAN to
-    rapidly detect failures in the forwarding path between an Edge and its adjacent
-    routing peers (typically local routers or Layer 3 switches). BFD sessions
-    provide sub-second failure detection, which is much faster than relying on BGP
-    hold timers alone. Each entry in the response represents a BFD session on the
-    Edge and includes the peer address, session state (Up, Down, Init, AdminDown),
-    local/remote discriminators, and detection parameters. Use this to verify that
-    fast-failover detection is operational at a specific site or to troubleshoot
-    convergence issues.
-
-    Returns:
-        Array where each entry represents an Edge BFD session with peer address,
-        session state (Up/Down/Init/AdminDown), discriminator values, and detection
-        timing parameters"""
+    """Inspect Edge BFD sessions with peer addresses, state, discriminators and
+    detection timers.
+    """
 
     get_enterprise_edge_cluster_status = ListCall(
         method="monitoring/getEnterpriseEdgeClusterStatus",
@@ -215,21 +172,7 @@ class MonitoringGroup(Group):
         tags=frozenset({PM_HEALTH}),
         item=GetEnterpriseEdgeClusterStatusResultItem,
     )
-    """Get Edge cluster status and utilization data by cluster for the enterprise.
-
-    Retrieves the High Availability (HA) cluster status for Edges in the enterprise.
-    In VeloCloud SD-WAN, Edge clusters allow multiple Edges at a single site to
-    operate as a group for load balancing and redundancy. Clusters provide
-    active-active or active-standby configurations where traffic is distributed
-    across cluster members. This endpoint returns utilization data organized by
-    cluster, including each cluster member's role (hub, spoke), operational state,
-    and resource utilization metrics. Use this to monitor cluster health, verify
-    that HA failover configurations are functioning correctly, and identify capacity
-    issues in clustered deployments.
-
-    Returns:
-        Array of cluster status objects, each containing cluster identification,
-        member Edge states, roles, and utilization data"""
+    """Inspect cluster membership, Edge roles, state and utilization."""
 
     get_enterprise_edge_nvs_tunnel_status = ListCall(
         method="monitoring/getEnterpriseEdgeNvsTunnelStatus",
@@ -238,23 +181,9 @@ class MonitoringGroup(Group):
         tags=frozenset({PM_HEALTH}),
         item=GetEnterpriseEdgeNvsTunnelStatusResultItem,
     )
-    """Get state history for tunnels from an Edge to non-SD-WAN sites (NVS).
-
-    Retrieves the tunnel state change history for IPsec/GRE tunnels from the
-    specified Edge to non-SD-WAN destinations (also called Non-VeloCloud Sites or
-    NVS). In VeloCloud SD-WAN, non-SD-WAN destinations include data centers, cloud
-    security services (e.g., Zscaler, Palo Alto Prisma), and other third-party sites
-    that are not part of the VeloCloud overlay but need to be connected via IPsec or
-    GRE tunnels directly from the Edge. Each entry represents an Edge-reported state
-    change in a tunnel, and tunnels are uniquely identified by a dataKey
-    corresponding to an Edge-generated pathId. Use this to troubleshoot connectivity
-    to cloud security services, third-party VPNs, or data center tunnels originating
-    from a specific Edge.
-
-    Returns:
-        Array where each entry represents a tunnel state change event, including the
-        tunnel dataKey (pathId), destination info, tunnel type (IPsec/GRE), state
-        (UP/DOWN), and timestamp of the state change"""
+    """Read IPsec and GRE tunnel state changes between an Edge and non-SD-WAN sites.
+    Each row represents a transition.
+    """
 
     get_vpn_edge_action_status = Call(
         method="monitoring/getVPNEdgeActionStatus",
@@ -263,22 +192,9 @@ class MonitoringGroup(Group):
         tags=frozenset({PM_HEALTH}),
         result=GetVpnEdgeActionStatusResult,
     )
-    """Get the VPN edge action status for automated VPN deployments.
-
-    Retrieves the VPN edge action status for automated SD-WAN VPN deployments on a
-    specific Edge. In VeloCloud SD-WAN, VPN tunnels between Edges and to non-SD-WAN
-    sites can be provisioned automatically through the Orchestrator. This endpoint
-    returns the status of the most recent VPN-related actions (e.g., tunnel
-    creation, modification, teardown) that have been initiated or completed on the
-    specified Edge. This includes the action type, current state (pending, in
-    progress, completed, failed), and any error details. Use this to monitor the
-    progress of automated VPN provisioning or to troubleshoot failed VPN tunnel
-    deployments.
-
-    Returns:
-        Object containing the most recent VPN edge action records with action type,
-        current state (pending/in-progress/completed/failed), timestamps, and error
-        details if applicable"""
+    """Check the latest VPN Edge actions for progress, timestamps and failure
+    details.
+    """
 
     get_vpn_site_status = ListCall(
         method="monitoring/getVPNSiteStatus",
@@ -287,16 +203,9 @@ class MonitoringGroup(Group):
         tags=frozenset({PM_HEALTH}),
         item=GetVpnSiteStatusResultItem,
     )
-    """Get the latest automated Non-SD-WAN Destination deployment status.
-
-    Retrieves the latest deployment action matching one Edge, segment, provider, and
-    WAN link. This endpoint reports the automation action's status; it is not a
-    general VPN tunnel-health or enterprise-wide VPN inventory API.
-
-    Returns:
-        Matching deployment action records, including the action ID/type, numeric
-        status, human-readable status message, vendor type, and available
-        Edge/provider IDs."""
+    """Look up VPN site deployment actions with numeric status, explanatory messages,
+    vendor and available Edge or provider IDs.
+    """
 
     get_aggregate_enterprise_events = Call(
         method="monitoring/getAggregateEnterpriseEvents",
@@ -305,21 +214,9 @@ class MonitoringGroup(Group):
         tags=frozenset({EVENTS}),
         result=GetAggregateEnterpriseEventsResult,
     )
-    """Get events across all enterprises in a paginated list.
-
-    Retrieves events spanning all enterprises managed under the caller's context.
-    When called in an MSP/Partner context, queries only enterprises managed by that
-    partner. In VeloCloud SD-WAN, this provides a unified, cross-enterprise view of
-    events such as Edge state changes, link failures, HA failovers, configuration
-    updates, and alerts. This is particularly useful for operators or MSPs who need
-    to monitor event activity across their entire managed customer base from a
-    single query, rather than querying each enterprise individually. Results are
-    returned in a paginated list within the specified time interval.
-
-    Returns:
-        Paginated list of events across all enterprises, each containing event type,
-        severity, message, timestamp, and the associated enterprise and Edge
-        identifiers"""
+    """Page through events across enterprises, with severity, message, time and
+    associated enterprise and Edge IDs. Partner tokens see only managed enterprises.
+    """
 
     get_aggregates = Call(
         method="monitoring/getAggregates",
@@ -328,21 +225,9 @@ class MonitoringGroup(Group):
         tags=frozenset({PM_HEALTH}),
         result=GetAggregatesResult,
     )
-    """Get aggregate enterprise and Edge information for the network.
-
-    Returns a comprehensive listing of all enterprises and Edges on the network. The
-    response includes an aggregate edgeCount, a list of enterprise objects (with
-    details such as enterprise name, ID, and configuration), and a map that provides
-    Edge counts per enterprise. In VeloCloud SD-WAN, this gives operators and MSPs a
-    high-level inventory view of the entire managed network, including how many
-    Edges are deployed per customer enterprise. Use this for fleet management,
-    capacity planning, or to get a quick summary of the network's scale and
-    structure.
-
-    Returns:
-        Object containing an aggregate "edgeCount", an "enterprises" list of
-        enterprise objects with their details, and an "edges" map providing Edge
-        counts keyed by enterprise ID"""
+    """Read the total Edge count, enterprise details and a map of Edge counts by
+    enterprise.
+    """
 
     get_enterprise_aggregate_edge_nvs_tunnel_status = ListCall(
         method="monitoring/getEnterpriseAggregateEdgeNvsTunnelStatus",
@@ -351,24 +236,9 @@ class MonitoringGroup(Group):
         tags=frozenset({PM_HEALTH}),
         item=GetEnterpriseAggregateEdgeNvsTunnelStatusResultItem,
     )
-    """Get tunnel state counts and data centers for non-SD-WAN-via-Edge services.
-
-    Returns a summary of tunnel connectivity status for all non-SD-WAN-via-Edge
-    network services (e.g., Zscaler Cloud Security Service, Palo Alto Prisma Access,
-    generic IKEv2 IPsec endpoints) across the enterprise. Each entry in the response
-    represents a non-SD-WAN network service and includes an aggregate tunnel state
-    count object (showing how many tunnels are up, down, or in other states) and an
-    array of unique data centers that Edges connect to under that service. In
-    VeloCloud SD-WAN, non-SD-WAN-via-Edge services allow branch Edges to establish
-    direct IPsec tunnels to third-party cloud security or data center endpoints
-    without routing through a Gateway. Use this to monitor the overall health of
-    cloud security service connectivity and to identify services with degraded
-    tunnel availability.
-
-    Returns:
-        Array where each entry represents a non-SD-WAN-via-Edge network service with
-        aggregate tunnel state counts (up/down/unknown), list of data centers, and
-        service identification information"""
+    """Summarize tunnel counts by state and data center for each non-SD-WAN service
+    reached through Edges.
+    """
 
     get_enterprise_nni_metrics = ListCall(
         method="monitoring/getEnterpriseNniMetrics",
@@ -377,22 +247,9 @@ class MonitoringGroup(Group):
         tags=frozenset({PM_HEALTH}),
         item=GetEnterpriseNniMetricsResultItem,
     )
-    """Get partner gateway NNI metrics for the enterprise.
-
-    Retrieves NNI metrics for partner gateways serving the specified enterprise. In
-    VeloCloud SD-WAN, NNI (Network-to-Network Interface) connections exist between
-    VeloCloud Partner Gateways and the partner's or customer's network
-    infrastructure. These are the hand-off points where SD-WAN traffic is exchanged
-    with traditional network infrastructure (e.g., MPLS PE routers, data center
-    switches). NNI metrics include throughput (bytes in/out), packet counts, error
-    rates, and utilization for each NNI connection. Use this to monitor the health
-    and capacity of gateway hand-off links and to identify potential congestion or
-    errors at the network boundary.
-
-    Returns:
-        Array of NNI metric objects for each partner gateway NNI connection,
-        containing throughput, packet counts, error rates, and utilization metrics
-        over the specified interval"""
+    """Summarize throughput, packets, errors and utilization on each partner gateway
+    NNI connection.
+    """
 
     get_enterprise_nni_series = ListCall(
         method="monitoring/getEnterpriseNniSeries",
@@ -401,22 +258,9 @@ class MonitoringGroup(Group):
         tags=frozenset({PM_HEALTH}),
         item=GetEnterpriseNniSeriesResultItem,
     )
-    """Get partner gateway NNI metric time series data for the enterprise.
-
-    Retrieves NNI (Network-to-Network Interface) metric data as a time series for
-    partner gateways serving the specified enterprise. While getEnterpriseNniMetrics
-    returns aggregate/summary metrics, this endpoint returns data points over time,
-    enabling trend analysis and visualization of NNI performance. The time series
-    includes periodic samples of throughput, packet counts, and utilization for each
-    NNI connection between VeloCloud Partner Gateways and the partner's network
-    infrastructure. Use this to chart NNI utilization trends, identify peak usage
-    periods, detect gradual degradation, or correlate NNI performance with
-    application quality issues.
-
-    Returns:
-        Array of NNI time series objects, each containing a series of timestamped
-        data points with throughput, packet counts, and utilization metrics for the
-        partner gateway NNI connection"""
+    """Read time-stamped throughput, packet and utilization samples for partner gateway
+    NNI connections.
+    """
 
     get_network_gateway_status = ListCall(
         method="monitoring/getNetworkGatewayStatus",
@@ -425,19 +269,9 @@ class MonitoringGroup(Group):
         tags=frozenset({PM_HEALTH}),
         item=GetNetworkGatewayStatusResultItem,
     )
-    """Get point-in-time network gateway health and capacity status.
-
-    Fetches one health-statistics sample for all VeloCloud Gateways in the network
-    or a given list of target Gateways. The optional ``time`` selects a single
-    absolute sample; it is not a duration or interval. Omit it for the latest
-    available status. Gateway health metrics include CPU/memory utilization,
-    connected Edge counts, tunnel counts, active flow counts, and handoff queue
-    drops.
-
-    Returns:
-        Array of objects, one per Gateway, each containing the Gateway
-        identification information and health metric summaries including CPU/memory
-        utilization, connected Edge count, tunnel count, and throughput metrics"""
+    """Check gateway status at the absolute sample time supplied in time. Omit it for
+    the latest available status.
+    """
 
     get_wss_location_creation_status = ExpandedRead(
         method="monitoring/getWssLocationCreationStatus",
@@ -447,21 +281,9 @@ class MonitoringGroup(Group):
         row=RootModel[dict[str, object]],
         expand=_location,
     )
-    """Get the WSS (Web Security Service) location creation status.
-
-    Retrieves the status of location provisioning for cloud-based Web Security
-    Services (WSS) integrated with VeloCloud SD-WAN. In VeloCloud, WSS integrations
-    (such as Zscaler or Symantec WSS) require location objects to be created in the
-    cloud security provider's platform to represent each Edge or site. This endpoint
-    reports the provisioning status of those location objects, indicating whether
-    locations have been successfully created, are pending, or have encountered
-    errors during the automated provisioning process. Use this to monitor and
-    troubleshoot the automated setup of cloud security service integrations across
-    the enterprise.
-
-    Returns:
-        WSS location creation status records for each site/Edge, including
-        provisioning state (created/pending/error) and any error details."""
+    """Check whether the web security service created the location for each Edge or
+    site.
+    """
 
     get_aggregate_edge_link_metrics = ListCall(
         method="monitoring/getAggregateEdgeLinkMetrics",
@@ -470,19 +292,10 @@ class MonitoringGroup(Group):
         tags=frozenset({PM_QOE}),
         item=AggregateEdgeLinkMetricsItem,
     )
-    """Get aggregate Edge link metrics across all edges in the enterprise.
-
-    Returns aggregate link/transport metrics for all active Edge WAN links (across
-    all Edges available for the specified enterprise) over the specified time
-    interval. A link is considered active if an Edge has reported any activity for
-    it in the last 24 hours. Use this to get a high-level view of network
-    utilization across the entire enterprise, including throughput, packet counts,
-    and latency for each WAN link on every edge.
-
-    Returns:
-        Array of network utilization metric objects, one per active WAN link,
-        including throughput, packet counts, and latency data for each link across
-        all edges"""
+    """Summarize throughput, packets and latency for each active enterprise WAN link.
+    The VCO treats a link as active if an Edge reported activity for it in the last
+    24 hours.
+    """
 
     get_enterprise_gateway_route_table_config = Call(
         method="monitoring/getEnterpriseGatewayRouteTableConfig",
@@ -491,17 +304,7 @@ class MonitoringGroup(Group):
         tags=frozenset({PM_HEALTH}),
         result=EnterpriseGatewayRouteTableConfigResult,
     )
-    """Get the gateway and segment list for gateway route table queries.
-
-    Returns the gateway and segment information needed to query gateway-level route
-    tables for the specified enterprise. This provides the mapping between gateways
-    and segments, which is required to look up routes maintained at the gateway
-    layer. In the VeloCloud architecture, gateways maintain route tables for
-    cloud-routed traffic. Useful as a prerequisite step for querying specific
-    gateway route tables and understanding gateway-segment associations.
-
-    Returns:
-        Object containing gateway list and segment list with their associations"""
+    """Read gateways and segments with their route table associations."""
 
     get_link_insights_overview = FilteredCall(
         availability=Availability(_LINK_INSIGHTS),
@@ -569,8 +372,8 @@ class MonitoringGroup(Group):
     """Retrieve per-link degradation details with uptime, QoE, and flap counts.
 
     Returns per-link uptime, current state, before/after SD-WAN degradation, QoE
-    (loss, jitter, latency) and emitted flap count, paging forward from
-    ``next_page_link``; a ``count`` request goes through
+    (loss, jitter, latency) and emitted flap count. Use
+    ``.resume(next_page_link)`` to continue. Count rows with
     ``get_link_degradation_details.count``. The VCO applies what it can of *filters*
     and *sort*; pyvelo applies the rest within the scan budget and records the
     split as the read's ``filter_report``. *ids* resolves ``edge_id`` and

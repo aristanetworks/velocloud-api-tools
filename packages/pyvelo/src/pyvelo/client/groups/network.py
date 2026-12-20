@@ -54,17 +54,7 @@ class NetworkGroup(Group):
         tags=frozenset({SYSTEM}),
         item=GetNetworkApiTokensResultItem,
     )
-    """Get all API tokens provisioned at the network (operator) level.
-
-    Returns all API tokens created within the specified network/operator context.
-    These are operator-level tokens that provide programmatic access to VCO API
-    methods available to operator administrators. Each token record includes name,
-    creation date, expiration, and associated user. Useful for auditing
-    operator-level API access and managing token lifecycle for automation systems.
-
-    Returns:
-        Array of API token objects with name, creation date, expiration, associated
-        user, and status"""
+    """List network API token names and lifetimes."""
 
     get_eligible_replacement_gateways = ListCall(
         method="network/getEligibleReplacementGateways",
@@ -73,18 +63,7 @@ class NetworkGroup(Group):
         tags=frozenset({SYSTEM}),
         item=GetEligibleReplacementGatewaysResultItem,
     )
-    """Get gateways eligible to replace a specific gateway.
-
-    Returns a list of gateways that are similar to the specified gateway with
-    respect to roles and gateway pool assignments, making them suitable
-    replacements. This is used during gateway decommissioning, maintenance, or
-    capacity rebalancing to identify which other gateways can take over the
-    workload. Useful for planning gateway replacements and ensuring continuity of
-    service during infrastructure changes.
-
-    Returns:
-        Array of eligible replacement gateway objects with matching roles, pool
-        memberships, and capacity information"""
+    """Find replacement gateways that meet the requested eligibility criteria."""
 
     get_network_cloneable_enterprises = ListCall(
         method="network/getNetworkCloneableEnterprises",
@@ -93,18 +72,7 @@ class NetworkGroup(Group):
         tags=frozenset({SYSTEM}),
         item=GetNetworkCloneableEnterprisesResultItem,
     )
-    """Get all enterprises on the network that can serve as templates for cloning.
-
-    Returns all cloneable enterprises on the specified network, including delegation
-    information. Cloning an enterprise creates a new enterprise with identical
-    configuration profiles, services, and settings, which accelerates customer
-    onboarding. This operator-level method shows all enterprises across the network
-    that are eligible to be used as clone sources. Useful for identifying enterprise
-    templates when provisioning new customers at the operator level.
-
-    Returns:
-        Array of cloneable enterprise objects with enterprise details and delegation
-        information"""
+    """List enterprises available as cloning templates at the network level."""
 
     get_network_configurations = ListCall(
         method="network/getNetworkConfigurations",
@@ -113,19 +81,9 @@ class NetworkGroup(Group):
         tags=frozenset({SYSTEM}),
         item=GetNetworkConfigurationsResultItem,
     )
-    """Get all operator configuration profiles (software images) on the network.
-
-    Returns all operator configuration profiles associated with the network.
-    Operator profiles define the base-layer software image, default device settings,
-    and feature availability for edges. These profiles are assigned to enterprises
-    and serve as the foundation of the configuration inheritance hierarchy. This
-    method does not return templates. Optionally includes refs (associations with
-    network services). Useful for reviewing available software images and
-    operator-level configuration options.
-
-    Returns:
-        Array of operator configuration profile objects with name, software version,
-        and optionally refs (network service associations)"""
+    """List operator profiles with software images and default Edge settings. Include
+    refs for links to network services.
+    """
 
     get_network_gateway_pools = ListCall(
         method="network/getNetworkGatewayPools",
@@ -134,19 +92,9 @@ class NetworkGroup(Group):
         tags=frozenset({SYSTEM}),
         item=GetNetworkGatewayPoolsResultItem,
     )
-    """Get all gateway pools on the network.
-
-    Returns all gateway pools associated with the specified network. Gateway pools
-    are logical groupings of VeloCloud gateways that enable geographic or functional
-    partitioning of gateway resources. Pools can optionally include their member
-    gateways and the enterprises assigned to each pool. Partners and enterprises are
-    assigned to specific gateway pools to control which gateways handle their
-    traffic. Useful for understanding the gateway infrastructure topology and
-    pool-to-enterprise/partner mappings.
-
-    Returns:
-        Array of gateway pool objects with pool name, member gateways, and
-        enterprise assignments"""
+    """List network gateway pools, optionally including member gateways and assigned
+    enterprises.
+    """
 
     get_network_gateways = ListCall(
         method="network/getNetworkGateways",
@@ -155,19 +103,7 @@ class NetworkGroup(Group):
         tags=frozenset({SYSTEM}),
         item=GetNetworkGatewaysResultItem,
     )
-    """Get all gateways on the network.
-
-    Returns all VeloCloud gateways associated with the specified network. Gateways
-    are infrastructure nodes deployed in cloud PoPs or on-premise locations that
-    provide traffic routing, multi-path optimization, and connectivity to
-    Non-VeloCloud Sites for SD-WAN edges. Each gateway includes its operational
-    state, IP addresses, software version, and pool membership. Useful for
-    monitoring the complete gateway infrastructure, checking gateway health, and
-    planning capacity.
-
-    Returns:
-        Array of gateway objects with name, IP addresses, state, software version,
-        location, and pool membership"""
+    """List network gateways with IP addresses, state and location."""
 
     get_network_operator_users = ListCall(
         method="network/getNetworkOperatorUsers",
@@ -176,15 +112,4 @@ class NetworkGroup(Group):
         tags=frozenset({SYSTEM}),
         item=GetNetworkOperatorUsersResultItem,
     )
-    """Get all operator admin users on the network.
-
-    Returns all operator-level administrator users associated with the specified
-    network. Operator users have the highest level of access on the VCO and can
-    manage all aspects of the platform including gateways, partners, enterprises,
-    system properties, and software images. Each user includes username, email,
-    role, and login status. Useful for auditing operator-level access and managing
-    platform administrator accounts.
-
-    Returns:
-        Array of operator user objects with username, email, role, isActive, and
-        lastLogin"""
+    """List network operator accounts with roles and contact details."""

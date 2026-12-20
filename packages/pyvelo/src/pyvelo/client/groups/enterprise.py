@@ -387,18 +387,9 @@ class EnterpriseGroup(Group):
         tags=frozenset({CONFIG}),
         item=NetworkSegment,
     )
-    """List network segments configured in an enterprise.
-
-    Retrieves the set of network segments (VRFs) defined for the enterprise. In the
-    VeloCloud SD-WAN architecture, segments provide network-level isolation across
-    the overlay, allowing distinct routing tables, firewall policies, and business
-    policies per segment. The default segment (segment 0) always exists; additional
-    segments are created for multi-tenant or regulatory isolation use cases. Useful
-    for understanding the enterprise's segmentation topology and for building
-    segment-aware configuration or monitoring queries.
-
-    Returns:
-        Array of network segment definitions including segment ID, name, and type"""
+    """List enterprise network segments with IDs and definitions. Segment 0 is the
+    default.
+    """
 
     insert_enterprise_network_segment = Call(
         method="enterprise/insertEnterpriseNetworkSegment",
@@ -434,17 +425,7 @@ class EnterpriseGroup(Group):
         tags=frozenset({CONFIG}),
         item=CustomApp,
     )
-    """List custom application definitions for an enterprise.
-
-    Retrieves user-defined application definitions that extend the VeloCloud DPI
-    engine's built-in application classification. Custom apps are defined by IP/port
-    patterns, domain names, or other L3-L7 criteria and allow enterprises to create
-    business policy and QoS rules targeting internal or unrecognized traffic. Useful
-    for auditing custom app coverage and checking for conflicts with built-in app
-    definitions.
-
-    Returns:
-        Array of custom application definitions with match criteria and status"""
+    """List custom application definitions and their traffic matching criteria."""
 
     get_enterprise = Call(
         enterprise_selectors=frozenset({"id_", "enterprise_logical_id"}),
@@ -454,17 +435,9 @@ class EnterpriseGroup(Group):
         tags=frozenset({ADMIN, COMMON}),
         result=EnterpriseResult,
     )
-    """Get enterprise (customer) details from VeloCloud Orchestrator.
-
-    Retrieves core identity, account, service, gateway-pool, and operator-profile
-    data for one customer enterprise. The target may be selected by integer ID or
-    logical UUID; an enterprise-scoped session can infer its own enterprise. The
-    optional ``with`` value ``enterpriseProxy`` includes the associated partner/MSP.
-    Use an Edge-list operation to enumerate the enterprise's Edges.
-
-    Returns:
-        Enterprise object with its IDs, name, account and service status, gateway
-        pool, operator profile, and optional enterpriseProxy relationship"""
+    """Read enterprise identifiers, account details and service settings. Include
+    enterpriseProxy in with_ for the associated partner.
+    """
 
     get_enterprise_users = ListCall(
         method="enterprise/getEnterpriseUsers",
@@ -473,18 +446,7 @@ class EnterpriseGroup(Group):
         tags=frozenset({ADMIN}),
         item=EnterpriseUser,
     )
-    """Get all admin users for an enterprise.
-
-    Returns all enterprise administrator users for the specified enterprise. Each
-    user object includes identity, role, active/locked/native status, last login,
-    user type, and access level. The request ``id`` and ``enterpriseId`` fields both
-    identify the target enterprise; this endpoint does not select an individual
-    user. This operation is useful for read-only access audits; it does not create
-    or modify users or API tokens.
-
-    Returns:
-        Array of enterprise user objects with identity, role, status, lastLogin,
-        userType, and accessLevel fields"""
+    """List enterprise users with identities, roles and account status."""
 
     get_enterprise_gateway_handoff = Call(
         method="enterprise/getEnterpriseGatewayHandoff",
@@ -493,20 +455,9 @@ class EnterpriseGroup(Group):
         tags=frozenset({ADMIN}),
         result=EnterpriseGatewayHandoffResult,
     )
-    """Get the gateway handoff configuration for an enterprise.
-
-    Returns the gateway handoff configuration for the specified enterprise, which
-    defines how traffic is handed off from VeloCloud gateways to the enterprise's
-    data center or cloud infrastructure. This includes VLAN tagging, QoS mapping,
-    NAT settings, and per-segment handoff rules. In the SD-WAN architecture,
-    gateways act as traffic aggregation points, and the handoff configuration
-    determines how gateway-routed traffic reaches its final destination. Useful for
-    troubleshooting gateway-to-datacenter connectivity and verifying handoff
-    policies.
-
-    Returns:
-        Gateway handoff configuration including VLAN, QoS, NAT, and per-segment
-        handoff rules"""
+    """Inspect enterprise gateway handoff settings, including VLAN, QoS and NAT
+    configuration.
+    """
 
     get_enterprise_capabilities = Call(
         method="enterprise/getEnterpriseCapabilities",
@@ -515,19 +466,7 @@ class EnterpriseGroup(Group):
         tags=frozenset({ADMIN}),
         result=EnterpriseCapabilitiesResult,
     )
-    """Get all feature capabilities enabled or disabled for an enterprise.
-
-    Returns the full set of enterprise capabilities (feature flags) such as BGP, COS
-    mapping, PKI, stateful firewall, enhanced firewall, segmentation, and other
-    advanced features. Each capability indicates whether the feature is currently
-    enabled or disabled for the enterprise. These capabilities are typically managed
-    by the operator or partner and control which features are available to the
-    enterprise admin. Useful for verifying feature entitlements and understanding
-    available functionality.
-
-    Returns:
-        Object mapping capability names to their enabled/disabled status (e.g.,
-        enableBGP, enablePKI, enableStatefulFirewall, enableSegmentation)"""
+    """Check which capabilities are enabled for an enterprise by capability name."""
 
     get_enterprise_addresses = ListCall(
         method="enterprise/getEnterpriseAddresses",
@@ -536,18 +475,9 @@ class EnterpriseGroup(Group):
         tags=frozenset({CONFIG}),
         item=EnterpriseAddressResult,
     )
-    """Get public IP addresses for management and control entities of an enterprise.
-
-    Returns all public IP address information for the Orchestrator(s), Gateway(s),
-    and datacenter(s) associated with the specified enterprise. These are the IP
-    addresses used for management plane and control plane communication in the
-    SD-WAN overlay. Useful for firewall whitelisting, verifying control plane
-    connectivity, and understanding the network infrastructure serving an
-    enterprise.
-
-    Returns:
-        Array of IP address records for Orchestrators, Gateways, and datacenters
-        associated with the enterprise"""
+    """List the IP addresses associated with the enterprise's Orchestrators, gateways
+    and data centers.
+    """
 
     get_enterprise_all_alerts_recipients = Call(
         method="enterprise/getEnterpriseAllAlertsRecipients",
@@ -556,17 +486,9 @@ class EnterpriseGroup(Group):
         tags=frozenset({EVENTS}),
         result=EnterpriseAllAlertsRecipientsResult,
     )
-    """Get all recipients configured to receive all alerts for an enterprise.
-
-    Returns the list of email addresses and webhook endpoints configured to receive
-    all alert notifications for the specified enterprise. These are global alert
-    recipients that receive every triggered alert regardless of alert type. Useful
-    for auditing alert notification configuration and verifying that the correct
-    personnel are receiving enterprise-wide alerts.
-
-    Returns:
-        List of alert recipient configurations including email addresses and webhook
-        URLs"""
+    """List enterprise alert recipients with their notification settings and email
+    addresses.
+    """
 
     get_enterprise_rate_limits = Call(
         method="enterprise/getEnterpriseRateLimits",
@@ -575,18 +497,9 @@ class EnterpriseGroup(Group):
         tags=frozenset({ADMIN}),
         result=EnterpriseRateLimitsResult,
     )
-    """Get API rate limit settings for an enterprise.
-
-    Returns the rate limit configuration for the specified enterprise, including
-    concurrency limits (maximum simultaneous API requests) and leaky-bucket limits
-    (maximum requests per time window). These limits prevent any single enterprise
-    from monopolizing VCO API resources. When limits are exceeded, the API returns
-    HTTP 429 responses. Useful for understanding API usage constraints and
-    diagnosing rate-limiting issues.
-
-    Returns:
-        Rate limit configuration including concurrency limits, burst limits, and
-        penalty duration settings"""
+    """Read enterprise API limits on concurrent requests and requests per time
+    window.
+    """
 
     get_enterprise_property = Call(
         method="enterprise/getEnterpriseProperty",
@@ -595,17 +508,9 @@ class EnterpriseGroup(Group):
         tags=frozenset({ADMIN}),
         result=EnterprisePropertyResult,
     )
-    """Get a specific enterprise property by name.
-
-    Retrieves a single enterprise property identified by name. Enterprise properties
-    are key-value pairs that store enterprise-level settings, feature flags, and
-    configuration metadata. Properties control various behaviors such as edge
-    software management policies, analytics settings, and operational preferences.
-    Useful for querying specific configuration values without fetching the entire
-    enterprise object.
-
-    Returns:
-        Property object with name, value, dataType, and metadata"""
+    """Look up an enterprise property by name, including its value, type and
+    metadata.
+    """
 
     get_enterprise_default_operator_configuration = Call(
         method="enterprise/getEnterpriseDefaultOperatorConfiguration",
@@ -614,18 +519,9 @@ class EnterpriseGroup(Group):
         tags=frozenset({ADMIN}),
         result=EnterpriseDefaultOperatorConfigurationResult,
     )
-    """Get the default operator configuration assigned to an enterprise.
-
-    Returns the default operator profile that serves as the base configuration layer
-    for the enterprise. Operator profiles (also called Software Images) are managed
-    by the network operator and define default settings for device configuration,
-    control plane behavior, and available features. The default operator profile is
-    inherited by all enterprise configuration profiles unless overridden. Useful for
-    understanding the baseline configuration an enterprise inherits from the
-    operator.
-
-    Returns:
-        Operator configuration profile object with modules, version, and settings"""
+    """Read the default operator profile that supplies base settings for the
+    enterprise, including modules and version information.
+    """
 
     get_enterprise_distributed_cost_calculation = Call(
         method="enterprise/getEnterpriseDistributedCostCalculation",
@@ -634,18 +530,7 @@ class EnterpriseGroup(Group):
         tags=frozenset({ADMIN}),
         result=EnterpriseDistributedCostCalculationResult,
     )
-    """Get the distributed cost calculation property for an enterprise.
-
-    Returns whether distributed cost calculation is enabled for the specified
-    enterprise. Distributed cost calculation controls how routing cost metrics are
-    computed across the SD-WAN overlay, affecting path selection and traffic
-    steering decisions. When enabled, edges participate in distributed route cost
-    computation rather than relying solely on centralized orchestrator-based
-    calculations. Useful for understanding routing behavior and verifying advanced
-    routing configuration.
-
-    Returns:
-        Distributed cost calculation property with enabled/disabled status"""
+    """Check whether Edges participate in distributed route cost calculation."""
 
     get_enterprise_maximum_segments = Call(
         method="enterprise/getEnterpriseMaximumSegments",
@@ -654,17 +539,7 @@ class EnterpriseGroup(Group):
         tags=frozenset({CONFIG}),
         result=EnterpriseMaximumSegmentsResult,
     )
-    """Get the maximum number of network segments allowed for an enterprise.
-
-    Returns the maximum segments limit configured for the specified enterprise.
-    Network segments in VeloCloud SD-WAN provide isolated routing domains (similar
-    to VRFs) that enable traffic separation across the overlay. The maximum segments
-    setting caps how many segments an enterprise can define, which is constrained by
-    operator policy and licensing. Useful for capacity planning and understanding
-    segmentation limits.
-
-    Returns:
-        Maximum segments value for the enterprise"""
+    """Read the maximum number of network segments the enterprise may define."""
 
     get_enterprise_operator_configuration = Call(
         method="enterprise/getEnterpriseOperatorConfiguration",
@@ -673,19 +548,9 @@ class EnterpriseGroup(Group):
         tags=frozenset({ADMIN}),
         result=EnterpriseOperatorConfigurationResult,
     )
-    """Get the operator profile assigned to an enterprise.
-
-    Fetches the operator profile (Software Image) currently assigned to the target
-    enterprise, with optional module details. The operator profile defines the
-    base-layer configuration that all enterprise profiles inherit from, including
-    device settings defaults, control plane behavior, and feature availability.
-    Operator profiles are managed by the network operator and determine the software
-    image and default policies for edges. Useful for understanding the foundation
-    configuration layer and its module settings.
-
-    Returns:
-        Operator profile object with profile metadata, software version, and
-        configuration modules"""
+    """Read the enterprise's assigned operator profile and software image, optionally
+    including its modules.
+    """
 
     get_enterprise_specific_operator_configurations = ListCall(
         method="enterprise/getEnterpriseSpecificOperatorConfigurations",
@@ -694,17 +559,9 @@ class EnterpriseGroup(Group):
         tags=frozenset({ADMIN}),
         item=EnterpriseSpecificOperatorConfigurationsResult,
     )
-    """Get all operator configurations specifically assigned to an enterprise.
-
-    Returns the set of operator configurations (Software Images) that have been
-    explicitly assigned to the enterprise by the operator or partner. Unlike the
-    default operator configuration, these are additional operator profiles that the
-    enterprise can select from when configuring edge profiles. Useful for
-    understanding which software images and operator-level configurations are
-    available to the enterprise.
-
-    Returns:
-        Array of operator configuration profiles assigned to the enterprise"""
+    """List the additional operator profiles available to the enterprise for Edge
+    configuration.
+    """
 
     get_enterprises_missing_gateway = ListCall(
         method="enterprise/getEnterprisesMissingGateway",
@@ -713,17 +570,7 @@ class EnterpriseGroup(Group):
         tags=frozenset({ADMIN}),
         item=EnterprisesMissingGatewayResult,
     )
-    """Get the enterprises that are missing required gateway type assignments.
-
-    Returns enterprises that do not have a complete gateway assignment, meaning they
-    lack the required gateway types (e.g., primary, secondary, or super gateways)
-    needed for proper SD-WAN operation. Edges require gateway assignments for
-    cloud-routed traffic, multi-path optimization, and Non-VeloCloud Site
-    connectivity. Useful for identifying enterprises with incomplete deployments
-    that may experience connectivity issues.
-
-    Returns:
-        Array of enterprise objects that have missing gateway type assignments"""
+    """Find enterprises missing a gateway assignment of the requested type."""
 
     get_enterprises_with_property = ListCall(
         method="enterprise/getEnterprisesWithProperty",
@@ -732,17 +579,7 @@ class EnterpriseGroup(Group):
         tags=frozenset({ADMIN}),
         item=EnterprisesWithPropertyResult,
     )
-    """Get all enterprises that have a specific property name and value.
-
-    Searches across all enterprises to find those that have a particular enterprise
-    property set with the specified value. Enterprise properties are key-value pairs
-    that store configuration metadata, feature flags, and operational settings.
-    Useful for identifying which enterprises have specific features enabled, finding
-    enterprises with particular configuration settings, or auditing property usage
-    across the VCO.
-
-    Returns:
-        Array of enterprise objects that have the specified property and value"""
+    """Find enterprises with the specified property."""
 
     get_auth_migration_status = Call(
         method="enterprise/getAuthMigrationStatus",
@@ -751,18 +588,9 @@ class EnterpriseGroup(Group):
         tags=frozenset({ADMIN}),
         result=AuthMigrationStatusResult,
     )
-    """Get the authentication migration status for one or more enterprises.
-
-    Returns the status of authentication system migration (e.g., from local
-    authentication to SSO/SAML or from legacy to modern auth) for the specified
-    enterprises. This is used during orchestrator-wide authentication upgrades to
-    track which enterprises have been migrated, are in progress, or still need
-    migration. Useful for planning and monitoring authentication infrastructure
-    transitions.
-
-    Returns:
-        Migration status for each specified enterprise, including migration state
-        and completion details"""
+    """Check authentication migration progress and status for each selected
+    enterprise.
+    """
 
     get_enterprise_api_tokens = ListCall(
         method="enterprise/getApiTokens",
@@ -771,19 +599,9 @@ class EnterpriseGroup(Group):
         tags=frozenset({ADMIN}),
         item=EnterpriseApiTokenResult,
     )
-    """Get all API tokens provisioned for an enterprise.
-
-    Returns all API tokens that have been created within the specified enterprise
-    context. API tokens provide programmatic access to the VCO API and are typically
-    longer-lived than session cookies. Each token record includes the token name,
-    creation date, expiration, associated user, and current status. Note that the
-    actual token value is only available at creation time. Useful for auditing API
-    access, managing token lifecycle, and reviewing programmatic access to the
-    enterprise.
-
-    Returns:
-        Array of API token objects with name, creation date, expiration, associated
-        user, and status"""
+    """List enterprise API token names and lifetimes. The token value is available only
+    at creation.
+    """
 
     get_security_objects = ListCall(
         method="enterprise/getSecurityObjects",
@@ -792,18 +610,9 @@ class EnterpriseGroup(Group):
         tags=frozenset({SECURITY, CONFIG}),
         item=EnterpriseSecurityObjectResult,
     )
-    """Get all security objects defined for an enterprise.
-
-    Returns all security objects configured for the specified enterprise. Security
-    objects include address groups (collections of IP addresses/subnets), service
-    groups (collections of ports/protocols), and FQDN groups that can be referenced
-    in firewall rules, business policies, and other security configurations. Useful
-    for reviewing the reusable security building blocks available for policy
-    configuration and auditing security object definitions.
-
-    Returns:
-        Array of security objects including address groups, service groups, and FQDN
-        groups with their member definitions"""
+    """List enterprise security objects, including address and service groups used by
+    firewall rules.
+    """
 
     get_enterprise_alert_configurations = ListCall(
         method="enterprise/getEnterpriseAlertConfigurations",
@@ -812,19 +621,9 @@ class EnterpriseGroup(Group):
         tags=frozenset({EVENTS}),
         item=EnterpriseAlertConfigurationResult,
     )
-    """Get all alert configurations for an enterprise.
-
-    Returns all alert configuration rules for the specified enterprise. Alert
-    configurations define which events trigger alert notifications, the severity
-    levels, notification recipients (email, webhook), and any filtering criteria
-    (e.g., specific edges or links). These configurations control the alerting
-    behavior across the enterprise's SD-WAN deployment. Useful for auditing alert
-    policies, understanding notification routing, and troubleshooting missing or
-    excessive alerts.
-
-    Returns:
-        Array of alert configuration objects with alert type, enabled status,
-        severity, recipients, and filtering criteria"""
+    """List alert rules with their event types, severity, notification recipients and
+    thresholds.
+    """
 
     _get_enterprise_route_table = Call(
         method="enterprise/getEnterpriseRouteTable",
@@ -864,19 +663,9 @@ class EnterpriseGroup(Group):
         tags=frozenset({CONFIG}),
         result=EnterpriseRouteConfigurationResult,
     )
-    """Get enterprise global routing preferences.
-
-    Returns all global routing preferences for the specified enterprise, including
-    enterprise route advertisement policy, routing preferences (overlay vs
-    underlay), OSPF settings, and BGP advertisement policy. These preferences govern
-    how routes are distributed across the SD-WAN overlay, which routes are
-    advertised to BGP/OSPF peers, and how route preferences are calculated. Useful
-    for understanding and troubleshooting routing behavior across the enterprise
-    deployment.
-
-    Returns:
-        Global routing preferences including route advertisement, OSPF, BGP
-        advertisement policy, and overlay/underlay routing preferences"""
+    """Read global route advertisement preferences and routing configuration for the
+    enterprise.
+    """
 
     get_enterprise_use_nsd_policy = Call(
         method="enterprise/getEnterpriseUseNSDPolicy",
@@ -885,17 +674,9 @@ class EnterpriseGroup(Group):
         tags=frozenset({ADMIN, CONFIG}),
         result=EnterpriseUseNsdPolicyResult,
     )
-    """Get the "Use NSD Policy" property for an enterprise.
-
-    Returns whether Non-SD-WAN Destination (NSD) services can be considered in
-    overlay flow control (OFC) routing decisions for the specified enterprise. When
-    enabled, traffic steering policies can route traffic through NSD services (e.g.,
-    cloud security providers or third-party data centers) as part of the SD-WAN
-    routing decision. Useful for understanding whether NSD-based routing is active
-    and for troubleshooting traffic steering to third-party services.
-
-    Returns:
-        NSD policy property indicating whether NSD routing is enabled or disabled"""
+    """Check whether enterprise policies can steer traffic through non-SD-WAN
+    destinations.
+    """
 
     get_enterprise_alerts = PagedRead(
         method="enterprise/getEnterpriseAlertsList",

@@ -24,18 +24,7 @@ class LicenseGroup(Group):
         tags=frozenset({ADMIN, EDGE}),
         item=GetEnterpriseEdgeLicensesResultItem,
     )
-    """List edge license assignments and usage for an enterprise.
-
-    Retrieves the license inventory for all Edges in the enterprise, showing each
-    Edge's assigned license tier (e.g. Standard, Enterprise, Premium), bandwidth
-    allocation, activation date, and expiration. VeloCloud licenses are per-Edge
-    and determine the available feature set and maximum throughput. Useful for
-    license compliance auditing, identifying Edges approaching license expiry,
-    and planning license renewals or tier upgrades.
-
-    Requests include ``with=["counts"]`` by default to return license usage count
-    fields, such as ``edge_count`` and ``activated_edge_count``, when supported by
-    VCO.
-
-    Returns:
-        Array of Edge license records with tier, bandwidth, and validity info"""
+    """List Edge licenses with tier, bandwidth and validity. The default counts option
+    includes usage fields such as edge_count and activated_edge_count when
+    supported.
+    """

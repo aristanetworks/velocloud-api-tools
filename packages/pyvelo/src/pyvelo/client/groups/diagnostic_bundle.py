@@ -76,20 +76,12 @@ class DiagnosticBundleGroup(Group):
     async def get_diagnostic_bundles(
         self, request: GetDiagnosticBundles
     ) -> Sequence[DiagnosticBundle]:
-        """List diagnostic bundles for an enterprise, optionally filtered by edge_id.
+        """List diagnostic bundles for an enterprise or Edge.
 
-        VCO always returns the full unsorted list (bundles are stored id-ASC =
-        oldest-first). This wrapper applies ``request.sort`` and ``request.count``
-        client-side after the response arrives — neither param is sent to VCO,
-        since the endpoint does not declare filterSpec support for them and would
-        reject them with ``sorting not supported for api``.
-
-        Each returned DiagnosticBundle includes request_id (UUID), status,
-        created timestamp, edge identifiers, and (when status is COMPLETE)
-        uploadDetails.hash — the SHA shown on the VCO UI. Use this to
-        resolve a user-supplied bundle hash to its request_id: list bundles
-        for the enterprise, then match uploadDetails.hash to find the
-        corresponding bundle entry.
+        The VCO sends the full list, so pyvelo sorts by creation time and
+        applies the count locally. Match a completed bundle's
+        uploadDetails.hash to the SHA displayed by the VCO to find its
+        request_id.
         """
         bundles = await self._get_diagnostic_bundles.send(request)
         ordered = sorted(

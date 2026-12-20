@@ -125,20 +125,17 @@ class EventGroup(Group):
         filters: Filter | None = None,
         max_items: int | None = 10_000,
     ) -> EnterpriseEvents:
-        """Every event of the enterprise in *interval* once, oldest first by event time.
+        """Read enterprise events once in event-time order.
 
-        *enterprise_id* is MISSING with a token scoped to one enterprise. The end is
-        clamped to the moment the read starts; with no end, the read runs to then.
-        *event_types* accepts one name or an iterable. *filters* is ANDed in:
-        pyvelo applies what the VCO cannot. An ``edge_id`` ``==`` or ``in`` condition
-        ANDed in, with positive edge IDs, scopes the read to those edges; any other
-        test of ``edge_id`` is refused. With *max_items*, the result is the
-        earliest *max_items* events and ``stopped_at`` is where it stopped; None reads
-        the whole interval. Parts of the interval whose events could not be checked
-        complete are in ``unresolved``, with the reason; the events read there are
-        kept. Two gaps: an event the VCO records after its part of the interval was
-        read is missed, and an event the VCO received in a later calendar month than
-        it happened may have no ``edge_id`` unless the filter names exactly one edge.
+        The interval ends no later than the start of the read. For a
+        single-enterprise token omit enterprise_id. Combine event_types with
+        filters using AND. Edge selection supports equality or membership
+        with positive IDs.
+
+        max_items keeps the earliest events. Check stopped_at and unresolved for
+        truncation and incomplete ranges. Late arrivals can be missed. Events
+        received in a later calendar month may lack an Edge ID unless scoped to one
+        Edge.
         """
         return await read_sliced_events(
             EventReads(
@@ -166,18 +163,16 @@ class EventGroup(Group):
         filters: Filter | None = None,
         start: datetime | None = None,
     ) -> EventBatch:
-        """Read one batch, automatically repairing gaps before returning a checkpoint.
+        """Poll one batch and repair gaps before checkpointing.
 
-        Start with a selection and a receipt time (default now), or pass a saved
-        batch.cursor on its own. An optional enterprise_id must match the checkpoint.
-        Save the returned string with the events, including on empty batches.
-        Deduplicate by logical_id on replay. Use poll_after to schedule another poll.
+        Start with a selection and receipt time or reuse batch.cursor with a
+        matching enterprise. Save the cursor even on empty batches,
+        deduplicate replays by logical_id and schedule the next poll using
+        poll_after.
 
-        Recovery searches history up to the present with a day on either side
-        for clock skew and delayed receipt. Events outside that allowance or lost
-        to retention cannot be recovered. EventRecoveryError carries unchecked
-        historical ranges and the original checkpoint. StreamCursorError means
-        the checkpoint is invalid or belongs to a different scope.
+        Recovery allows a day on either side for skew and delays, subject to
+        retention. EventRecoveryError carries unchecked ranges and the original
+        checkpoint. StreamCursorError indicates an invalid or mismatched checkpoint.
         """
         if enterprise_id is None:
             enterprise_id = self.enterprise_id

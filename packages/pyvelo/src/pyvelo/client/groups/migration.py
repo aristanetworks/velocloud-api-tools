@@ -27,19 +27,7 @@ class MigrationGroup(Group):
         attributes=PLATFORM_MIGRATION_STATUS_READ,
         item=MigrationActionResult,
     )
-    """Get migration actions from migration entity records for an enterprise.
-
-    Returns pending and completed migration actions filtered by enterprise ID.
-    Migration actions track operations such as EDGE_REBALANCE (redistributing edges
-    across gateways), ENTERPRISE_REBALANCE (rebalancing an enterprise's gateway
-    assignments), and DATACENTER_SWITCH_GATEWAY (switching an enterprise's
-    datacenter gateway). These actions are generated during gateway maintenance,
-    capacity planning, or infrastructure changes. Useful for monitoring migration
-    progress and understanding pending infrastructure changes.
-
-    Returns:
-        Array of migration action records with action type, status, affected
-        entities, and timestamps"""
+    """List migration actions with their types, status and timing."""
 
     get_migration_gateways = ListCall(
         method="migration/getMigrationGateways",
@@ -47,15 +35,4 @@ class MigrationGroup(Group):
         attributes=GATEWAY_INVENTORY_READ,
         item=MigrationGatewayResult,
     )
-    """Get NSD migration gateways for an enterprise.
-
-    Returns the list of gateways involved in Non-SD-WAN Destination (NSD) migration
-    for the specified enterprise. NSD migrations occur when traffic routing through
-    gateways to third-party services needs to be moved from one gateway to another,
-    typically during gateway maintenance or capacity rebalancing. Useful for
-    identifying which gateways are participating in NSD service migrations and
-    tracking migration readiness.
-
-    Returns:
-        Array of gateway objects involved in NSD migration with gateway identity and
-        migration status"""
+    """List gateways involved in migrating a non-SD-WAN destination."""

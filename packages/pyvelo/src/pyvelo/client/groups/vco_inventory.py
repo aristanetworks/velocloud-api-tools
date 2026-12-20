@@ -29,16 +29,7 @@ class VcoInventoryGroup(Group):
         tags=frozenset({SYSTEM}),
         result=PendingInventoryResult,
     )
-    """Get pending edge inventory from Maestro awaiting assignment.
-
-    Returns edge appliances that have been registered in the Maestro inventory
-    system but have not yet been assigned to a partner or enterprise. These are new
-    or unprovisioned edge devices that are available for deployment. The inventory
-    is retrieved using Partner or Enterprise ID and stored in the VCO database with
-    a "new" state. Useful for viewing available hardware inventory, planning new
-    edge deployments, and managing the provisioning pipeline for new edge
-    appliances.
-
-    Returns:
-        Array of pending inventory items with edge model, serial number, activation
-        key, and registration status"""
+    """Retrieve pending Maestro inventory for a partner or enterprise. The VCO stores
+    newly retrieved appliances in the new state. Records include model, serial
+    number, activation key and registration status.
+    """
