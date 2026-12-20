@@ -45,6 +45,8 @@ from pyvelo.client.groups.pki import PkiGroup
 from pyvelo.client.groups.role import RoleGroup
 from pyvelo.client.groups.service import ServiceGroup
 from pyvelo.client.groups.software_update import SoftwareUpdateGroup
+from pyvelo.client.groups.vco_diagnostics import VcoDiagnosticsGroup
+from pyvelo.client.groups.vco_inventory import VcoInventoryGroup
 from pyvelo.client.protocol import ExchangeHook, VcoClientProtocol
 from pyvelo.client.request_observation import RequestObservation, RequestObserver
 
@@ -116,6 +118,12 @@ class VcoClient(VcoClientProtocol):
             self, enterprise_id=enterprise_id
         )
         self.enterprise_proxy: EnterpriseProxyGroup = EnterpriseProxyGroup(
+            self, enterprise_id=enterprise_id
+        )
+        self.vco_diagnostics: VcoDiagnosticsGroup = VcoDiagnosticsGroup(
+            self, enterprise_id=enterprise_id
+        )
+        self.vco_inventory: VcoInventoryGroup = VcoInventoryGroup(
             self, enterprise_id=enterprise_id
         )
         self.edge: EdgeGroup = EdgeGroup(self, enterprise_id=enterprise_id)

@@ -17,14 +17,6 @@ from pyvelo.client.schemas.system import (
     SystemPropertyResult,
     VersionInfoResult,
 )
-from pyvelo.client.schemas.vco_diagnostics import (
-    GetVcoDbDiagnostics,
-    VcoDbDiagnosticsResultItem,
-)
-from pyvelo.client.schemas.vco_inventory import (
-    GetPendingInventory,
-    PendingInventoryResult,
-)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -107,51 +99,4 @@ class SystemMixin(Protocol):
 
     # --- vcoDiagnostics/ endpoints ---
 
-    @domain_tag(SYSTEM)
-    async def get_vco_db_diagnostics(
-        self: VcoClientBaseProtocol, request: GetVcoDbDiagnostics
-    ) -> Sequence[VcoDbDiagnosticsResultItem]:
-        """Get diagnostic information about the VCO database.
-
-        Returns diagnostic data about the VeloCloud Orchestrator's database, including
-        database health metrics, table sizes, replication status, query performance
-        statistics, and storage utilization. This is an operator-level diagnostic tool
-        for monitoring the VCO's backend database infrastructure. Useful for
-        troubleshooting VCO performance issues, monitoring database growth, and
-        assessing database health during operational reviews.
-
-        Returns:
-            Array of database diagnostic results with health metrics, table statistics,
-            replication status, and storage utilization data
-        """
-        return await self.portal_list(
-            "vcoDiagnostics/getVcoDbDiagnostics",
-            request,
-            VcoDbDiagnosticsResultItem,
-        )
-
     # --- vcoInventory/ endpoints ---
-
-    @domain_tag(SYSTEM)
-    async def get_pending_inventory(
-        self: VcoClientBaseProtocol, request: GetPendingInventory
-    ) -> PendingInventoryResult:
-        """Get pending edge inventory from Maestro awaiting assignment.
-
-        Returns edge appliances that have been registered in the Maestro inventory
-        system but have not yet been assigned to a partner or enterprise. These are new
-        or unprovisioned edge devices that are available for deployment. The inventory
-        is retrieved using Partner or Enterprise ID and stored in the VCO database with
-        a "new" state. Useful for viewing available hardware inventory, planning new
-        edge deployments, and managing the provisioning pipeline for new edge
-        appliances.
-
-        Returns:
-            Array of pending inventory items with edge model, serial number, activation
-            key, and registration status
-        """
-        return await self.portal(
-            "vcoInventory/getPendingInventory",
-            request,
-            PendingInventoryResult,
-        )
