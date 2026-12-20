@@ -805,11 +805,14 @@ so a restart resumes from the last committed batch. Cancellation cannot undo
 a write that reached the server. Native asyncio callers can cancel their
 tasks directly and let `asyncio.CancelledError` propagate.
 
-If you supply an HTTP transport that overrides `__aenter__`, shield any
-cleanup that must finish under AnyIO cancellation inside the transport.
-The client leaves its exit unshielded so the transport can unwind any
-cancel scopes it opened. A direct `asyncio.Task.cancel()` can still
-interrupt shielded cleanup.
+When HTTP cleanup starts under AnyIO cancellation, pyvelo gives it a
+five-second grace period. This includes an explicitly supplied
+`httpx2.AsyncHTTPTransport`. The deadline is cooperative and cannot interrupt
+a transport's own shield. A direct `asyncio.Task.cancel()` can interrupt
+pyvelo's shield.
+
+If your transport defines its own `__aenter__`, it must shield any necessary
+cleanup itself so it can exit its cancel scopes innermost first.
 
 ## WebSocket ownership
 

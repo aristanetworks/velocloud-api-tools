@@ -609,3 +609,48 @@ async def test_caller_can_cancel_a_stalled_transport_close() -> None:
         assert scope.cancelled_caught
     with pytest.raises(VcoClientNotInitializedError):
         _ = await _read(client)
+
+
+async def test_explicit_http_transport_gets_a_shield_on_cancelled_exit() -> None:
+    transport = httpx2.AsyncHTTPTransport(retries=2)
+    client = VcoClient(_HOST, _TOKEN, transport=transport)
+    closed = asyncio.Event()
+
+    async def close(*_args: object) -> None:
+        await anyio.lowlevel.checkpoint()
+        await transport.aclose()
+        closed.set()
+
+    with (
+        patch.object(httpx2.AsyncHTTPTransport, "__aexit__", close),
+        anyio.CancelScope() as scope,
+    ):
+        async with client:
+            scope.cancel()
+            await anyio.lowlevel.checkpoint()
+    assert scope.cancelled_caught
+    assert closed.is_set()
+
+
+async def test_stalled_shielded_http_close_preserves_caller_cancellation() -> None:
+    transport = httpx2.MockTransport(_stall)
+    client = VcoClient(_HOST, _TOKEN, transport=transport)
+    stopped = asyncio.Event()
+
+    async def stall() -> None:
+        try:
+            await anyio.sleep_forever()
+        finally:
+            stopped.set()
+
+    async with asyncio.timeout(2):
+        with (
+            patch.object(transport, "aclose", stall),
+            patch("pyvelo.client.protocol._CANCELLED_CLOSE_TIMEOUT", 0),
+            anyio.CancelScope() as scope,
+        ):
+            async with client:
+                scope.cancel()
+                await anyio.lowlevel.checkpoint()
+        assert scope.cancelled_caught
+        assert stopped.is_set()
