@@ -69,7 +69,7 @@ WRAPPERS: list[tuple[str, Callable[[], Any]]] = [
         "monitoring.get_wss_location_creation_status.send",
         lambda: GetWssLocationCreationStatus(integration_id=1),
     ),
-    ("get_firewall_logs", lambda: GetFirewallLogs(interval=INTERVAL)),
+    ("firewall.get_firewall_logs", lambda: GetFirewallLogs(interval=INTERVAL)),
 ]
 
 

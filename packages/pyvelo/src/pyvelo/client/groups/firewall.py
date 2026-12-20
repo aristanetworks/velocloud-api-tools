@@ -1,5 +1,5 @@
 # The firewall log read resolves its enterprise through ``pyvelo.resolvers``, which
-# import the client protocol composed from this mixin.
+# import the client protocol that owns this group.
 # pyright: reportImportCycles=false
 """The client's ``firewall/`` methods: the firewall rules, categories and logs."""
 
@@ -7,11 +7,13 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Final, Protocol, cast
+from typing import TYPE_CHECKING, Final, cast, final
 
+from pyvelo.client.attributes import OperationAttributes, helper
+from pyvelo.client.endpoints import Call, Group, SearchCall
 from pyvelo.client.exceptions import VcoHttpError, VcoOperationError
 from pyvelo.client.filters.translate import split
-from pyvelo.client.operations._tagging import SECURITY, domain_tag, vco_method
+from pyvelo.client.operations._tagging import SECURITY
 from pyvelo.client.paged import Paged, ReadRecord
 from pyvelo.client.schemas.firewall import (
     GetEnterpriseFirewallRules,
@@ -45,7 +47,6 @@ from pyvelo.core import (
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 
-    from pyvelo.client._client_protocol import VcoClientBaseProtocol
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.client.schemas.search import ReplyForm, SearchReply
     from pyvelo.core.filters import Filter
@@ -159,92 +160,115 @@ def _reread(
     return _halves(window, reply.count)
 
 
-class FirewallMixin(Protocol):
-    """Operations for firewall/ API endpoints."""
+def _check_filters(filters: Filter | None) -> None:
+    _ = split(filters, HIT_REPLY_SPEC, None)
+    _ = split(filters, ROW_REPLY_SPEC, None)
 
-    @domain_tag(SECURITY)
-    async def get_enterprise_firewall_rules(
-        self: VcoClientBaseProtocol, request: GetEnterpriseFirewallRules
-    ) -> GetEnterpriseFirewallRulesResult:
-        """Get the configured firewall rules for an enterprise.
 
-        Retrieves the complete set of firewall rules defined for the specified
-        enterprise in the VeloCloud Orchestrator. Firewall rules control traffic flow
-        through SD-WAN Edges and can be of type INBOUND (traffic entering the Edge from
-        the WAN), OUTBOUND (traffic leaving the Edge toward the WAN), or SERVICE
-        (traffic destined for Edge-hosted services). Each rule specifies match criteria
-        (source/destination IP, port, protocol, application) and an action (allow, deny,
-        drop). Rules are evaluated in priority order. Use this to audit the current
-        security posture or to understand why certain traffic is being blocked or
-        allowed by the SD-WAN firewall.
+_LOGS: Final = OperationAttributes(
+    entity="firewall_log_entry",
+    kind="events",
+    effect="read",
+    topics=frozenset({"security"}),
+    anchor="enterprise",
+    time="interval",
+)
 
-        Returns:
-            Object containing a "rules" array of firewall rule objects, each with fields
-            including name, type (INBOUND/OUTBOUND/SERVICE), match criteria, action, and
-            rule ordering/priority information
-        """
-        return await self.portal(
-            "firewall/getEnterpriseFirewallRules",
-            request,
-            GetEnterpriseFirewallRulesResult,
-        )
 
-    @domain_tag(SECURITY)
-    async def get_malicious_ip_categories(
-        self: VcoClientBaseProtocol, request: GetMaliciousIpCategories
-    ) -> GetMaliciousIpCategoriesResult:
-        """Get the industry-standard malicious IP categories for threat classification.
+@final
+class FirewallGroup(Group):
+    """The firewall operations."""
 
-        Retrieves the mapping of category IDs to category names and groups used for
-        classifying malicious IP addresses in the VeloCloud Enhanced Firewall's IP
-        reputation feature. These categories represent well-known threat types (e.g.,
-        botnets, malware distribution, phishing, spam sources, scanners, tor exit nodes)
-        and are used by the firewall to identify and block traffic to/from known
-        malicious IP addresses. Use this to understand the available threat categories
-        when configuring IP reputation-based firewall policies or when interpreting
-        firewall log entries that reference malicious IP detections.
+    get_enterprise_firewall_rules = Call(
+        method="firewall/getEnterpriseFirewallRules",
+        request=GetEnterpriseFirewallRules,
+        attributes=OperationAttributes(
+            entity="firewall_rule",
+            kind="configuration",
+            effect="read",
+            topics=frozenset({"security"}),
+        ),
+        tags=frozenset({SECURITY}),
+        result=GetEnterpriseFirewallRulesResult,
+    )
+    """Get the configured firewall rules for an enterprise.
 
-        Returns:
-            Array or object mapping category IDs to their display names and group
-            classifications for malicious IP threat categories
-        """
-        return await self.portal(
-            "firewall/getMaliciousIpCategories",
-            request,
-            GetMaliciousIpCategoriesResult,
-        )
+    Retrieves the complete set of firewall rules defined for the specified
+    enterprise in the VeloCloud Orchestrator. Firewall rules control traffic flow
+    through SD-WAN Edges and can be of type INBOUND (traffic entering the Edge from
+    the WAN), OUTBOUND (traffic leaving the Edge toward the WAN), or SERVICE
+    (traffic destined for Edge-hosted services). Each rule specifies match criteria
+    (source/destination IP, port, protocol, application) and an action (allow, deny,
+    drop). Rules are evaluated in priority order. Use this to audit the current
+    security posture or to understand why certain traffic is being blocked or
+    allowed by the SD-WAN firewall.
 
-    @domain_tag(SECURITY)
-    async def get_url_filtering_categories(
-        self: VcoClientBaseProtocol, request: GetUrlFilteringCategories
-    ) -> GetUrlFilteringCategoriesResult:
-        """Get the industry-standard URL filtering categories.
+    Returns:
+        Object containing a "rules" array of firewall rule objects, each with fields
+        including name, type (INBOUND/OUTBOUND/SERVICE), match criteria, action, and
+        rule ordering/priority information"""
 
-        They are used for web content classification.
+    get_malicious_ip_categories = Call(
+        method="firewall/getMaliciousIpCategories",
+        request=GetMaliciousIpCategories,
+        attributes=OperationAttributes(
+            entity="firewall_malicious_ip",
+            kind="catalog",
+            effect="read",
+            topics=frozenset({"security"}),
+        ),
+        tags=frozenset({SECURITY}),
+        result=GetMaliciousIpCategoriesResult,
+    )
+    """Get the industry-standard malicious IP categories for threat classification.
 
-        Retrieves the mapping of category IDs to category names and groups used for URL
-        reputation and web content filtering in the VeloCloud Enhanced Firewall. URL
-        filtering categories classify websites by content type (e.g., social media,
-        gambling, adult content, streaming media, business applications) and are used to
-        enforce acceptable use policies. These categories enable administrators to allow
-        or block access to specific types of web content across the SD-WAN network. Use
-        this to understand the available URL categories when configuring web filtering
-        policies or interpreting firewall logs related to URL-based filtering decisions.
+    Retrieves the mapping of category IDs to category names and groups used for
+    classifying malicious IP addresses in the VeloCloud Enhanced Firewall's IP
+    reputation feature. These categories represent well-known threat types (e.g.,
+    botnets, malware distribution, phishing, spam sources, scanners, tor exit nodes)
+    and are used by the firewall to identify and block traffic to/from known
+    malicious IP addresses. Use this to understand the available threat categories
+    when configuring IP reputation-based firewall policies or when interpreting
+    firewall log entries that reference malicious IP detections.
 
-        Returns:
-            Array or object mapping category IDs to their display names and group
-            classifications for URL reputation categories
-        """
-        return await self.portal(
-            "firewall/getUrlFilteringCategories",
-            request,
-            GetUrlFilteringCategoriesResult,
-        )
+    Returns:
+        Array or object mapping category IDs to their display names and group
+        classifications for malicious IP threat categories"""
 
-    @domain_tag(SECURITY)
-    @vco_method(FIREWALL_LOG_METHOD)
+    get_url_filtering_categories = Call(
+        method="firewall/getUrlFilteringCategories",
+        request=GetUrlFilteringCategories,
+        attributes=OperationAttributes(
+            entity="firewall_url_category",
+            kind="catalog",
+            effect="read",
+            topics=frozenset({"security"}),
+        ),
+        tags=frozenset({SECURITY}),
+        result=GetUrlFilteringCategoriesResult,
+    )
+    """Get the industry-standard URL filtering categories.
+
+    They are used for web content classification.
+
+    Retrieves the mapping of category IDs to category names and groups used for URL
+    reputation and web content filtering in the VeloCloud Enhanced Firewall. URL
+    filtering categories classify websites by content type (e.g., social media,
+    gambling, adult content, streaming media, business applications) and are used to
+    enforce acceptable use policies. These categories enable administrators to allow
+    or block access to specific types of web content across the SD-WAN network. Use
+    this to understand the available URL categories when configuring web filtering
+    policies or interpreting firewall logs related to URL-based filtering decisions.
+
+    Returns:
+        Array or object mapping category IDs to their display names and group
+        classifications for URL reputation categories"""
+
+    _search = SearchCall(resource=FIREWALL_LOG_RESOURCE, attributes=_LOGS)
+
+    @helper(_LOGS, tags=frozenset({SECURITY}))
     def get_firewall_logs(
-        self: VcoClientBaseProtocol,
+        self,
         request: GetFirewallLogs,
         *,
         filters: Filter | None = None,
@@ -258,8 +282,8 @@ class FirewallMixin(Protocol):
         and rows a row reply counts past its last page, are counted in ``missing`` and
         set ``truncated`` with reason ``short_of_count``.
         """
-        _ = split(filters, HIT_REPLY_SPEC, None)
-        _ = split(filters, ROW_REPLY_SPEC, None)
+        request = self.scoped(request)
+        _check_filters(filters)
         record = ReadRecord()
         keep: Callable[[FirewallLogEntry], bool] | None = None
 
@@ -274,13 +298,14 @@ class FirewallMixin(Protocol):
             nonlocal keep
             record.missing = 0
             logical_id = await enterprise_logical_id(
-                cast("VcoClientProtocol", self), missing_or(request.enterprise_id, None)
+                cast("VcoClientProtocol", self.client),
+                missing_or(request.enterprise_id, None),
             )
             limit = _page_limit(request, paged_request, tested_here=False)
             span = _span(request.interval)
             reply = await _privilege_named(
-                self.search(
-                    FIREWALL_LOG_RESOURCE,
+                self._search.send(
+                    self.client,
                     logical_id,
                     _params(span, 0, 1 if filters is not None else limit, {}),
                 )
@@ -309,7 +334,7 @@ class FirewallMixin(Protocol):
                         size = _size(limit, reply, offset)
                         params = _params(window, offset, size, server)
                         reply = await _privilege_named(
-                            self.search(FIREWALL_LOG_RESOURCE, logical_id, params)
+                            self._search.send(self.client, logical_id, params)
                         )
                     unread = False
                     if reply.form == "hit" and reply.count > _SEARCH_WINDOW:

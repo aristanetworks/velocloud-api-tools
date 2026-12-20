@@ -294,6 +294,10 @@ def test_other_reasons_keep_their_warnings_whatever_is_missing() -> None:
 
 @final
 class _FakeClient:
+    @property
+    def firewall(self) -> "_FakeClient":
+        return self
+
     def __init__(
         self,
         entries: list[FirewallLogEntry],

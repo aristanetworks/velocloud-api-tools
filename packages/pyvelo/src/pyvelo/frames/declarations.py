@@ -38,9 +38,9 @@ from pyvelo.client.groups.link_quality_event import LinkQualityEventGroup
 from pyvelo.client.groups.metrics import MetricsGroup
 from pyvelo.client.groups.monitoring import MonitoringGroup
 from pyvelo.client.operations import vco_method_of
-from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.enterprise import EDGE_LINK_FILTERS, GetEnterpriseEdges
 from pyvelo.client.schemas.event import EVENT_READ_FILTERS
+from pyvelo.client.schemas.firewall_log import FIREWALL_LOG_METHOD
 from pyvelo.client.schemas.firewall_log_filter_spec import firewall_log_spec
 from pyvelo.client.schemas.metrics import (
     GetEnterpriseFlowMetrics,
@@ -715,9 +715,7 @@ COLLECT_FIREWALL_LOGS: Final = ReadDecl(
     output=FIREWALL_LOG,
     filters={form: firewall_log_spec(form) for form in get_args(ReplyForm.__value__)},
     calls=Calls(
-        _methods_of(
-            EnterpriseGroup.get_enterprise.method, VcoClientProtocol.get_firewall_logs
-        ),
+        _methods_of(EnterpriseGroup.get_enterprise.method, FIREWALL_LOG_METHOD),
         "per_page",
     ),
 )

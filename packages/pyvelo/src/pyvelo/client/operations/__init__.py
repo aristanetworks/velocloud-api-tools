@@ -7,14 +7,12 @@ Each mixin's methods send one kind of portal request through the client's
 from pyvelo.client.operations._tagging import vco_method_of
 from pyvelo.client.operations.configuration import ConfigurationMixin
 from pyvelo.client.operations.enterprise import EnterpriseMixin
-from pyvelo.client.operations.firewall import FirewallMixin
 from pyvelo.client.operations.generic import GenericMixin
 from pyvelo.client.operations.websocket import RemoteDiagnosticsMixin
 
 __all__ = [
     "ConfigurationMixin",
     "EnterpriseMixin",
-    "FirewallMixin",
     "GenericMixin",
     "RemoteDiagnosticsMixin",
     "vco_method_of",

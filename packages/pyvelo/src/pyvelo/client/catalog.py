@@ -18,12 +18,14 @@ from pyvelo.client.endpoints import (
     ListCall,
     PagedRead,
     RootCall,
+    SearchCall,
     SortedList,
 )
 from pyvelo.client.filters.request import FilterableRequest
 from pyvelo.client.protocol import VcoClientProtocol
+from pyvelo.client.schemas.search import SearchReply
 from pyvelo.core import VcoModel
-from pyvelo.core.versions import Availability, VcoVersionError
+from pyvelo.core.versions import EVERY_VERSION, Availability, VcoVersionError
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -182,6 +184,23 @@ def _members(prefix: str, group: type) -> Iterable[Operation]:
         qualified = prefix + name
         if isinstance(value, Declared):
             yield _operation(qualified, cast("Declared[...,VcoModel,object]", value))
+        elif isinstance(value, SearchCall):
+            yield Operation(
+                name=qualified,
+                method=f"search/{value.resource}",
+                request=inspect.signature(value.send).parameters,
+                result=SearchReply,
+                attributes=value.attributes,
+                anchor=value.attributes.anchor or "enterprise",
+                time=value.attributes.time,
+                availability=EVERY_VERSION,
+                tags=frozenset(),
+                capabilities=Capabilities(),
+                shape="model",
+                layer="wire",
+                transport="search",
+                mode="awaited",
+            )
         elif inspect.isfunction(value):
             attrs: object = vars(value).get("__pyvelo_helper__")
             if isinstance(attrs, OperationAttributes):

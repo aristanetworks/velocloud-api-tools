@@ -30,6 +30,7 @@ from pyvelo.client.groups.enterprise_import import EnterpriseImportGroup
 from pyvelo.client.groups.enterprise_proxy import EnterpriseProxyGroup
 from pyvelo.client.groups.enterprise_user import EnterpriseUserGroup
 from pyvelo.client.groups.event import EventGroup
+from pyvelo.client.groups.firewall import FirewallGroup
 from pyvelo.client.groups.functional_role import FunctionalRoleGroup
 from pyvelo.client.groups.gateway import GatewayGroup
 from pyvelo.client.groups.gateway_property import GatewayPropertyGroup
@@ -131,6 +132,7 @@ class VcoClient(VcoClientProtocol):
             self, enterprise_id=enterprise_id
         )
         self.system: SystemGroup = SystemGroup(self, enterprise_id=enterprise_id)
+        self.firewall: FirewallGroup = FirewallGroup(self, enterprise_id=enterprise_id)
         self.edge: EdgeGroup = EdgeGroup(self, enterprise_id=enterprise_id)
         self.enterprise: EnterpriseGroup = EnterpriseGroup(
             self, enterprise_id=enterprise_id

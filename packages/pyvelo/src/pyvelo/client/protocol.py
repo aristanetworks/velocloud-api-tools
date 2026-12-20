@@ -47,6 +47,7 @@ from pyvelo.client.groups.enterprise_import import EnterpriseImportGroup
 from pyvelo.client.groups.enterprise_proxy import EnterpriseProxyGroup
 from pyvelo.client.groups.enterprise_user import EnterpriseUserGroup
 from pyvelo.client.groups.event import EventGroup
+from pyvelo.client.groups.firewall import FirewallGroup
 from pyvelo.client.groups.functional_role import FunctionalRoleGroup
 from pyvelo.client.groups.gateway import GatewayGroup
 from pyvelo.client.groups.gateway_property import GatewayPropertyGroup
@@ -68,7 +69,6 @@ from pyvelo.client.groups.vco_inventory import VcoInventoryGroup
 from pyvelo.client.method_classes import is_read
 from pyvelo.client.operations.configuration import ConfigurationMixin
 from pyvelo.client.operations.enterprise import EnterpriseMixin
-from pyvelo.client.operations.firewall import FirewallMixin
 from pyvelo.client.operations.generic import GenericMixin
 from pyvelo.client.operations.websocket import RemoteDiagnosticsMixin
 from pyvelo.client.paged import Paged
@@ -192,7 +192,6 @@ async def _guard_tls_handshake(request: httpx2.Request) -> None:
 class VcoClientProtocol(
     ConfigurationMixin,
     EnterpriseMixin,
-    FirewallMixin,
     GenericMixin,
     RemoteDiagnosticsMixin,
     Protocol,
@@ -238,6 +237,7 @@ class VcoClientProtocol(
     vco_inventory: VcoInventoryGroup
     system_property: SystemPropertyGroup
     system: SystemGroup
+    firewall: FirewallGroup
     edge: EdgeGroup
     enterprise: EnterpriseGroup
     monitoring: MonitoringGroup

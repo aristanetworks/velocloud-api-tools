@@ -50,9 +50,7 @@ def _returns_paged(method: Callable[..., object]) -> bool:
     )
 
 
-_PAGED_OPERATIONS = {
-    "FirewallMixin.get_firewall_logs",
-}
+_PAGED_OPERATIONS = {}
 
 
 def _operation_signature(method: Callable[..., object]) -> inspect.Signature:

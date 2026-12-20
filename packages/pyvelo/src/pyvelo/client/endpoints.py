@@ -518,6 +518,7 @@ class SearchCall:
     """Read a page of a search resource over HTTP GET."""
 
     resource: str
+    attributes: OperationAttributes
 
     async def send(
         self,

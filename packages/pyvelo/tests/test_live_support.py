@@ -2632,7 +2632,7 @@ def test_every_method_the_read_only_live_tests_reach_passes_the_guard() -> None:
     reached.update(
         op.method
         for op in catalog().values()
-        if op.method and op.attributes.effect == "read"
+        if op.method and op.transport == "portal" and op.attributes.effect == "read"
     )
     assert "enterprise/getEnterpriseEdges" in reached
     assert len(reached) > 20

@@ -1325,7 +1325,7 @@ class FrameReader:
         request = GetFirewallLogs(
             enterprise_id=self._enterprise_or_missing, interval=interval
         )
-        paged = self._client.get_firewall_logs(request, filters=filters)
+        paged = self._client.firewall.get_firewall_logs(request, filters=filters)
         collected = await paged.collect(max_items)
         report = paged.filter_report
         warnings = cut_warnings(collected, max_items)
