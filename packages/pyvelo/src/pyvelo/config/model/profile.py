@@ -37,7 +37,7 @@ from pyvelo.config.model.rule_match import Endpoint, GroupRef, RuleMatch
 from pyvelo.config.model.vlan import Vlan
 from pyvelo.config.ownership import Ordered, OwnedWhenStated, Ref
 from pyvelo.wire.families import PortMode
-from pyvelo.wire.routed_rows import PortRole
+from pyvelo.wire.routed_rows import PortRole, WanOverlay
 
 __all__ = [
     "Access",
@@ -114,6 +114,8 @@ class Routed(UserModel):
     """dhcp to take an address from the link, static to set it on each Edge."""
     segment: SegmentName | None = None
     """The segment a lan port belongs to, by name; a wan port belongs to none."""
+    overlay: WanOverlay = "auto_detected"
+    """A wan port's links: auto_detected, or user_defined by the Edge's wan_links."""
 
     @model_validator(mode="before")
     @classmethod
@@ -126,9 +128,11 @@ class Routed(UserModel):
         return stated
 
     @model_validator(mode="after")
-    def _wan_segment(self) -> Self:
+    def _role_fields(self) -> Self:
         if self.role == "wan" and self.segment is not None:
             refuse([(("segment",), "a wan port belongs to no segment; drop segment")])
+        if self.role == "lan" and self.overlay != "auto_detected":
+            refuse([(("overlay",), "a lan port carries no WAN links; drop overlay")])
         return self
 
 

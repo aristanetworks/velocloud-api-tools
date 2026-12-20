@@ -2,6 +2,7 @@ from collections.abc import Callable, Mapping
 from typing import Final
 
 from config_strategies import (
+    OVERLAYS,
     address_groups,
     bgp,
     business_policy,
@@ -70,7 +71,12 @@ def _models(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
     if isinstance(current, Unrepresentable):
         raise TypeError(current.reason)
     names = [n for (n, *clash) in vlan_names(profile).values() if not clash]
-    return models(names, segments=segments_in(wire, "deviceSettings"), current=current)
+    return models(
+        names,
+        segments=segments_in(wire, "deviceSettings"),
+        current=current,
+        overlays=OVERLAYS,
+    )
 
 
 def _edge_profile(wire: Wire) -> tuple[EdgeWire, ProfileWire]:

@@ -14,7 +14,7 @@ from pyvelo.config.markers import (
 )
 from pyvelo.config.model import Edge, Profile, Resource, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT, names_of
-from pyvelo.config.model.edge_overrides import RoutedOverride
+from pyvelo.config.model.edge_overrides import RoutedOverride, effective_routed
 from pyvelo.config.model.profile import Access, Interface, ModelSettings, Routed, Trunk
 from pyvelo.config.model.vlan import DhcpServer, PerEdge
 from pyvelo.config.ownership import KeysOf, Kind
@@ -164,22 +164,14 @@ def _interface_problems(
             )
 
 
-def _wan_link_port_problems(
-    file: PurePosixPath | None,
-    edge: Edge,
-    profile: Profile,
-    section: ModelSettings | None,
+def _wan_link_problems(
+    file: PurePosixPath | None, edge: Edge, profile: Profile, section: ModelSettings
 ) -> Iterator[Problem]:
-    if section is None or edge.wan_links is None:
-        return
-    roles = {
-        port: mode.role
-        for port, mode in section.interfaces.items()
-        if isinstance(mode, Routed)
-    } | {port: override.role for port, override in edge.port_overrides.items()}
-    wan_ports = [port for port, role in roles.items() if role == "wan"]
+    routed = effective_routed(section.interfaces, edge.port_overrides)
     where = f"profile {profile.name}" if not edge.port_overrides else "this edge"
-    for name, link in edge.wan_links.items():
+    wan_ports = [port for port, mode in routed.items() if mode.role == "wan"]
+    links = edge.wan_links or {}
+    for name, link in links.items():
         for port in link.interfaces:
             if port not in wan_ports:
                 yield Problem(
@@ -188,6 +180,20 @@ def _wan_link_port_problems(
                     f"{port} is not a routed wan port on {where};"
                     f" name one of: {names_of(wan_ports)}",
                 )
+    linked = {port for link in links.values() for port in link.interfaces}
+    for port, mode in routed.items():
+        if mode.overlay != "user_defined" or port in linked:
+            continue
+        if port in edge.port_overrides:
+            at, owner = ("overrides", "interfaces", port, "overlay"), "this edge"
+        else:
+            at, owner = ("wan_links",), f"profile {profile.name}"
+        yield Problem(
+            file,
+            render_path(at),
+            f"{port}'s overlay is user_defined on {owner};"
+            f" state a WAN link on {port} in wan_links",
+        )
 
 
 def _edge_problems(documents: Documents) -> Iterator[Problem]:
@@ -198,7 +204,8 @@ def _edge_problems(documents: Documents) -> Iterator[Problem]:
             yield from _vlan_problems(file, edge, profile)
             section = profile.models.get(edge.model)
             yield from _interface_problems(file, edge, profile, section)
-            yield from _wan_link_port_problems(file, edge, profile, section)
+            if section is not None:
+                yield from _wan_link_problems(file, edge, profile, section)
         if edge.wan_links == {}:
             yield Problem(
                 file,

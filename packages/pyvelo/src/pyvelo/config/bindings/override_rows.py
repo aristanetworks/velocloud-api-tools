@@ -39,11 +39,12 @@ from pyvelo.wire.routed_rows import (
     IF_PRESENT_BY_ROLE,
     IGNORED,
     OVERLAYS,
-    ROLES,
+    PORT_OVERLAYS,
     SFP_TYPE,
     TAKE_OVER,
     TAKE_OVER_DROPS,
-    PortRole,
+    WAN_OVERLAYS,
+    PortOverlay,
     is_lag,
 )
 
@@ -164,17 +165,16 @@ def override_row(
     own_dhcp = "dhcpServer" in stored
     if not own_dhcp and port.address is not None:
         fill_absent(row, stamped("edge_routed_first_address"))
-    overlay = OVERLAYS[port.role]
     row |= {
         **TYPICAL_BY_ROLE[port.role],
         **IF_PRESENT_BY_ROLE[port.role],
         "override": True,
-        "wanOverlay": overlay,
+        "wanOverlay": WAN_OVERLAYS[PortOverlay(port.role, port.overlay)],
     }
     if port.role == "lan":
         row["segmentId"] = segment_id
     if is_dict(v6 := row.get("v6Detail")):
-        v6["wanOverlay"] = overlay
+        v6["wanOverlay"] = OVERLAYS[port.role]
     addressing = row["addressing"]
     if not is_dict(addressing):
         addressing = row["addressing"] = {}
@@ -225,7 +225,7 @@ def take_over_refusal(row: Mapping[str, Json]) -> str | None:
 
 
 class _Stated(NamedTuple):
-    role: PortRole
+    overlay: PortOverlay
     addressing: Literal["dhcp", "static"]
     segment_id: int
     segment: str | None
@@ -241,10 +241,11 @@ def _stated(
     if kind is None:
         shown = render_value(addressing.get("type", ABSENT))
         return Unrepresentable(f"{label}: addressing.type {shown} {_NOT_YET}")
-    role = ROLES.get(row.get("wanOverlay"))
-    if role is None:
+    overlay = PORT_OVERLAYS.get(row.get("wanOverlay"))
+    if overlay is None:
         shown = render_value(row.get("wanOverlay", ABSENT))
         return Unrepresentable(f"{label}: wanOverlay {shown} {_NOT_YET}")
+    role = overlay.role
     segment_id = row.get("segmentId")
     if not isinstance(segment_id, int) or (
         role == "lan" and segment_id not in segments
@@ -255,7 +256,7 @@ def _stated(
     own = read_address(label, addressing) if kind == "static" else EdgeInterface()
     if isinstance(own, Unrepresentable):
         return own
-    return _Stated(role, kind, segment_id, segment, own)
+    return _Stated(overlay, kind, segment_id, segment, own)
 
 
 def read_override(
@@ -278,7 +279,8 @@ def read_override(
         label,
         lambda: RoutedOverride(
             mode="routed",
-            role=stated.role,
+            role=stated.overlay.role,
+            overlay=stated.overlay.overlay,
             addressing=stated.addressing,
             segment=stated.segment,
             address=stated.own.address,

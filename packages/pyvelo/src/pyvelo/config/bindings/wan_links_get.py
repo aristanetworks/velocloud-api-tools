@@ -2,15 +2,23 @@
 
 import re
 from collections.abc import Iterable, Mapping
-from typing import Final, Literal, NotRequired, TypedDict
+from typing import Final, Literal, NamedTuple, NotRequired, TypedDict
 
 from pydantic import TypeAdapter
 
-from pyvelo.config.bindings.base import Binding, Names, Read, Unrepresentable
+from pyvelo.config.bindings.base import (
+    Binding,
+    Names,
+    Read,
+    Unrepresentable,
+    by_key,
+)
+from pyvelo.config.bindings.edge_overrides_get import override_ports
 from pyvelo.config.bindings.helpers import (
     as_list,
     built,
     expect,
+    module_data,
     read_keyed,
     rows_at,
     typed,
@@ -19,7 +27,7 @@ from pyvelo.config.bindings.interfaces_get import INTERFACES
 from pyvelo.config.bindings.resources_get import edge_family
 from pyvelo.config.flatten import render_path, render_value
 from pyvelo.config.model.common import Name, UserModel
-from pyvelo.config.model.profile import Routed
+from pyvelo.config.model.edge_overrides import effective_routed
 from pyvelo.config.model.wan_link import (
     ClassesOfService,
     LinkMode,
@@ -32,6 +40,7 @@ from pyvelo.config.model.wan_link import (
 )
 from pyvelo.config.snapshot import EdgeWire
 from pyvelo.core.json import Json
+from pyvelo.wire.routed_rows import PORT_OVERLAYS, PortRole
 
 
 class _Class(TypedDict):
@@ -229,17 +238,38 @@ def read_link(raw: dict[str, Json]) -> Read[tuple[str, WanLink]]:
     return link if isinstance(link, Unrepresentable) else (name, link)
 
 
-def _wan_ports(wire: EdgeWire, names: Names) -> Read[frozenset[str]]:
+class _Ports(NamedTuple):
+    wan: frozenset[str]
+    """The edge's routed wan ports."""
+    held: Mapping[str, str]
+    """Why each override port whose role cannot be told is held."""
+
+
+def _held_roles(wire: EdgeWire, held: Mapping[str, str]) -> dict[str, Read[PortRole]]:
+    found: dict[str, Read[PortRole]] = {}
+    for raw in rows_at(module_data(wire, "deviceSettings"), "routedInterfaces"):
+        if (port := raw.get("name")) in held and isinstance(port, str):
+            overlay = PORT_OVERLAYS.get(raw.get("wanOverlay"))
+            found[port] = overlay.role if overlay else Unrepresentable(held[port])
+    return found
+
+
+def _wan_ports(wire: EdgeWire, names: Names) -> Read[_Ports]:
     family = edge_family(wire)
     models = INTERFACES.get(wire.profile, names) if wire.profile else None
     if isinstance(family, Unrepresentable):
         return family
     if models is None or isinstance(models, Unrepresentable) or family not in models:
         return Unrepresentable("the profile's ports cannot be read")
-    return frozenset(
-        port
-        for port, mode in models[family].interfaces.items()
-        if isinstance(mode, Routed) and mode.role == "wan"
+    overrides = override_ports(wire, names)
+    if isinstance(overrides, Unrepresentable):
+        return overrides
+    taken = by_key(overrides)
+    routed = effective_routed(models[family].interfaces, taken.value)
+    held = by_key(_held_roles(wire, taken.held))
+    roles = {port: mode.role for port, mode in routed.items()} | held.value
+    return _Ports(
+        frozenset(port for port, role in roles.items() if role == "wan"), held.held
     )
 
 
@@ -267,13 +297,15 @@ def on_discovered_port(
 
 
 def _checked(
-    links: dict[str, WanLink], wan: frozenset[str], discovered: frozenset[str]
+    links: dict[str, WanLink], ports: _Ports, discovered: frozenset[str]
 ) -> Read[dict[str, WanLink]]:
     for name, link in links.items():
-        if outside := sorted(set(link.interfaces) - wan):
+        if held := sorted(set(link.interfaces) & ports.held.keys()):
+            return Unrepresentable(f"WAN link {name!r}: {ports.held[held[0]]}")
+        if outside := sorted(set(link.interfaces) - ports.wan):
             return Unrepresentable(
                 f"WAN link {name!r}: {', '.join(outside)} is not a routed wan port"
-                " on the profile"
+                " on the edge"
             )
         if message := on_discovered_port(name, link, discovered):
             return Unrepresentable(message)
@@ -295,9 +327,9 @@ def _wan_links(wire: EdgeWire, names: Names) -> Read[dict[str, WanLink] | None]:
     ]
     if not users:
         return None
-    wan = _wan_ports(wire, names)
-    if isinstance(wan, Unrepresentable):
-        return wan
+    ports = _wan_ports(wire, names)
+    if isinstance(ports, Unrepresentable):
+        return ports
     links = read_keyed(
         users,
         read_link,
@@ -305,7 +337,7 @@ def _wan_links(wire: EdgeWire, names: Names) -> Read[dict[str, WanLink] | None]:
     )
     if isinstance(links, Unrepresentable):
         return links
-    return _checked(links, wan, discovered_ports(rows))
+    return _checked(links, ports, discovered_ports(rows))
 
 
 WAN_LINKS: Final = Binding[EdgeWire, dict[str, WanLink] | None](

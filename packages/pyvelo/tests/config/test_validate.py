@@ -1,5 +1,6 @@
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
+from typing import Final
 
 import pytest
 from config_strategies import Drawn, documents, targets
@@ -614,3 +615,45 @@ def test_override_segment_other_than_global(root: Path) -> None:
             "segment Branch: only Global Segment is supported in this version",
         ),
     )
+
+
+USER_DEFINED_GE3: Final = (
+    "GE3: {mode: routed, role: wan, addressing: dhcp, overlay: user_defined}"
+)
+GE3_LINK: Final = "wan_links:\n  isp-a: {mode: public, interfaces: [GE3]}\n"
+
+
+def link_ge3(root: Path, file: PurePosixPath) -> None:
+    with (root / file).open("a") as stream:
+        stream.write(GE3_LINK)
+
+
+def test_a_profile_user_defined_port_needs_a_link_on_each_of_its_edges(
+    root: Path,
+) -> None:
+    edit(
+        root,
+        SPOKE,
+        "      GE3: {mode: routed, role: wan, addressing: dhcp}\n",
+        f"      {USER_DEFINED_GE3}\n",
+    )
+    link_ge3(root, SPOKE_2)
+    message = (
+        "GE3's overlay is user_defined on profile ut1-spoke;"
+        " state a WAN link on GE3 in wan_links"
+    )
+    assert found(root) == (Problem(SPOKE_1, "wan_links", message),)
+
+
+def test_an_override_with_a_user_defined_overlay_needs_a_link(root: Path) -> None:
+    override(root, SPOKE_2, "  GE3: {}\n", USER_DEFINED_GE3)
+    assert found(root) == (
+        Problem(
+            SPOKE_2,
+            "overrides.interfaces.GE3.overlay",
+            "GE3's overlay is user_defined on this edge;"
+            " state a WAN link on GE3 in wan_links",
+        ),
+    )
+    link_ge3(root, SPOKE_2)
+    assert found(root) == ()

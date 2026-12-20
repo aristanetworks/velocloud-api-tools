@@ -27,11 +27,16 @@ from pyvelo.config.model.profile import (
 from pyvelo.config.snapshot import ProfileWire
 from pyvelo.core.json import Json, dig, is_dict, is_list
 from pyvelo.wire import TemplateName
-from pyvelo.wire.routed_rows import IF_PRESENT_BY_ROLE, ROLES
+from pyvelo.wire.routed_rows import (
+    IF_PRESENT_BY_ROLE,
+    OVERLAYS,
+    ROLES,
+    WAN_OVERLAYS,
+    PortOverlay,
+)
 
 SWITCHED: Final = ("lan", "interfaces")
 ROUTED: Final = ("routedInterfaces",)
-OVERLAYS: Final = {role: overlay for overlay, role in ROLES.items()}
 ADDRESSING_TYPES: Final = {mode: kind for kind, mode in ADDRESSING.items()}
 
 type PortKind = Literal["switched", "routed_lan", "routed_wan"]
@@ -115,14 +120,14 @@ def _switched(
 
 
 def _routed(wire: ProfileWire, row: dict[str, Json], mode: Routed) -> None:
-    overlay = OVERLAYS[mode.role]
+    overlay = WAN_OVERLAYS[PortOverlay(mode.role, mode.overlay)]
     row |= {"disabled": False, "wanOverlay": overlay, **TYPICAL_BY_ROLE[mode.role]}
     if mode.role == "lan":
         row["segmentId"] = segment_id(wire, mode.segment or GLOBAL_SEGMENT)
     if_present = IF_PRESENT_BY_ROLE[mode.role]
     row |= {key: value for key, value in if_present.items() if key in row}
     if is_dict(v6 := row.get("v6Detail")):
-        v6["wanOverlay"] = overlay
+        v6["wanOverlay"] = OVERLAYS[mode.role]
     if is_dict(addressing := row.get("addressing")):
         addressing["type"] = ADDRESSING_TYPES[mode.addressing]
 

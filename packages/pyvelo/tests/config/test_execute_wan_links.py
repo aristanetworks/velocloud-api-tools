@@ -3,9 +3,16 @@ from pathlib import Path
 from typing import Any, Final
 
 import pytest
-from execute_helpers import converged, run, u1_applied
+from execute_helpers import (
+    converged,
+    device_settings_row,
+    run,
+    sent_since,
+    u1_applied,
+)
 from fake_vco import UPDATE, FakeVco, held, rpc
 from fake_vco_behaviours import NotModelled
+from fill_helpers import row_named
 from schedule_helpers import copy_hub_and_spokes, edit, load
 
 SPOKE_1_FILE: Final = "edges/ut1-spoke-1.yaml"
@@ -24,6 +31,16 @@ def wan_module(fake: FakeVco) -> dict[str, Any]:
 
 def rows(fake: FakeVco) -> list[dict[str, Any]]:
     return wan_module(fake)["data"]["links"]
+
+
+def updated_modules(fake: FakeVco, since: int) -> set[str]:
+    return {
+        fake.store.rows[module]["name"]
+        for method, params in sent_since(fake, since)
+        if method == UPDATE
+        and isinstance(module := params.get("id"), int)
+        and module in fake.store.rows
+    }
 
 
 async def with_links(tmp_path: Path) -> tuple[FakeVco, Path, Path]:
@@ -64,6 +81,18 @@ async def test_a_run_renames_edits_and_deletes_links_in_place(tmp_path: Path) ->
     assert await converged(fake, load(files), state)
 
 
+async def test_a_run_changing_only_links_writes_the_wan_module_alone(
+    tmp_path: Path,
+) -> None:
+    fake, files, state = await with_links(tmp_path)
+    edit(files, SPOKE_1_FILE, ISP_B, f"{ISP_B}    mtu: 1400\n")
+    sent = len(fake.calls)
+    assert (await run(fake, load(files), state)).ok
+    assert updated_modules(fake, sent) == {"WAN"}
+    assert row_named(rows(fake), "isp-b")["MTU"] == 1400
+    assert await converged(fake, load(files), state)
+
+
 def save_links(fake: FakeVco, links: list[dict[str, Any]]) -> dict[str, Any]:
     module = wan_module(fake)
     update = {"data": {"links": links}, "refs": {}}
@@ -94,3 +123,27 @@ async def test_the_fake_refuses_a_wan_write_no_capture_shows(
     links[0] |= change
     with pytest.raises(NotModelled, match=message):
         save_links(fake, links)
+
+
+async def test_a_user_defined_override_and_its_link_are_written_and_converge(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    files = copy_hub_and_spokes(tmp_path)
+    edit(files, SPOKE_1_FILE, "  GE3: {}\n", "")
+    with (files / SPOKE_1_FILE).open("a") as file:
+        _ = file.write(
+            "overrides:\n  interfaces:\n"
+            "    GE3: {mode: routed, role: wan, addressing: dhcp,"
+            " overlay: user_defined}\n"
+            f"wan_links:\n{ISP_B.replace('GE4', 'GE3')}"
+        )
+    sent = len(fake.calls)
+    assert (await run(fake, load(files), state)).ok
+    (edge,) = (e for e, row in fake.store.edges.items() if row["name"] == "ut1-spoke-1")
+    stack = fake.store.stacks[edge][0]
+    assert {"deviceSettings", "WAN"} <= updated_modules(fake, sent)
+    ge3 = row_named(device_settings_row(fake, stack)["data"]["routedInterfaces"], "GE3")
+    assert (ge3["override"], ge3["wanOverlay"]) == (True, "USER_DEFINED")
+    assert [(r["name"], r["interfaces"]) for r in rows(fake)] == [("isp-b", ["GE3"])]
+    assert await converged(fake, load(files), state)
