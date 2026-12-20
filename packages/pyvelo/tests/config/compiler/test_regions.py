@@ -3,8 +3,10 @@ from dataclasses import replace
 from compiler_planning import OWNER, expects, put, setting
 from compiler_readings import TENANT
 from pyvelo.config.compiler.actions import (
+    Bind,
     Candidate,
     Condition,
+    Invalidate,
     Operation,
     Problem,
     Witness,
@@ -117,3 +119,40 @@ def test_detach_precedes_the_loss_of_its_target() -> None:
         (retire, detach),
     )
     assert [r.candidates for r in partition(problem)] == [(detach,), (retire,)]
+
+
+def test_optional_prerequisite_stays_inside_the_choice() -> None:
+    left, right = setting("source"), setting("destination")
+    first = Candidate(Operation("prepare", OWNER), (), (put(left, 1),))
+    second = Candidate(
+        Operation("publish", replace(OWNER, generation=2)),
+        (expects(left, 1),),
+        (put(right, 1),),
+    )
+    direct = Candidate(
+        Operation("publish", replace(OWNER, generation=3)), (), (put(right, 1),)
+    )
+    problem = Problem(
+        World({}), (expects(right, 1),), frozenset(), (first, second, direct)
+    )
+    (choice,) = partition(problem)
+    assert choice.coupled
+    assert set(choice.candidates) == {first, second, direct}
+
+
+def test_verified_binding_is_consumed_before_invalidation() -> None:
+    output = Bind(OWNER, "logical_id")
+    target = setting("destination", replace(OWNER, generation=2))
+    consume = Candidate(
+        Operation("publish", replace(OWNER, generation=2)), (output,), (put(target, 1),)
+    )
+    retire = Candidate(
+        Operation("retire", OWNER), (), (Invalidate(OWNER), put(setting("enabled"), 0))
+    )
+    problem = Problem(
+        World({}, frozenset({output})),
+        (expects(target, 1), expects(setting("enabled"), 0)),
+        frozenset(),
+        (retire, consume),
+    )
+    assert [r.candidates for r in partition(problem)] == [(consume,), (retire,)]

@@ -136,7 +136,30 @@ class _Links:
         for i, action in enumerate(actions):
             for need in action.requires:
                 self._require(i, need, initial)
+            for repair in action.cleanup:
+                for j in self.suppliers[effect_key(repair)]:
+                    self.edges[i].add(j)
+                    self.edges[j].add(i)
+        self._choices()
         self._conflicts(readers, units)
+
+    def _choices(self) -> None:
+        parents: dict[int, set[int]] = defaultdict(set)
+        for producer, consumer in self.promises:
+            parents[consumer].add(producer)
+        for alternatives in self.suppliers.values():
+            if len(alternatives) <= 1:
+                continue
+            common = set.intersection(*(parents[i] for i in alternatives))
+            todo = list(alternatives)
+            seen: set[int] = set()
+            while todo:
+                i = todo.pop()
+                if i not in seen:
+                    seen.add(i)
+                    optional = parents[i] - common
+                    self.edges[i].update(optional)
+                    todo.extend(optional)
 
     def _require(self, consumer: int, need: Requirement, initial: World) -> None:
         suppliers = self.suppliers[effect_key(need)]
@@ -146,8 +169,9 @@ class _Links:
                 continue
             self.edges[producer].add(consumer)
             self.promises[producer, consumer].append(need)
-        if holds and isinstance(need, Condition):
-            for threat in self.writers[need.slot] - suppliers - {consumer}:
+        if holds:
+            slot = need.slot if isinstance(need, Condition) else need.entity
+            for threat in self.writers[slot] - suppliers - {consumer}:
                 self.edges[consumer].add(threat)
 
     def _conflicts(

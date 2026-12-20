@@ -262,6 +262,7 @@ class Candidate:
                 if isinstance(r, Condition)
                 for s in (r.slot, *r.certificates)
             ),
+            (r.entity for r in self.requires if isinstance(r, Bind)),
             (e.need.membership for e in self.effects if isinstance(e, RequireRefresh)),
             *(i.inputs for i in self.invariants),
         )
