@@ -14,6 +14,7 @@ import pytest
 from httpx2.websockets import ASGIWebSocketTransport, WebSocketDisconnect
 from pyvelo.client import (
     VcoClient,
+    VcoClientNotInitializedError,
     VcoWebSocket,
     VcoWebSocketConnectionError,
     VcoWebSocketError,
@@ -354,3 +355,80 @@ async def test_standalone_socket_closes_on_last_exit() -> None:
                     assert socket.connected
                 assert socket.connected
             assert closed.is_set()
+
+
+@pytest.mark.parametrize("failure", [ValueError, asyncio.CancelledError])
+async def test_reader_failure_releases_replies_before_session_exit(
+    failure: type[ValueError | asyncio.CancelledError],
+) -> None:
+    sent = asyncio.Event()
+    draining = asyncio.Event()
+    release = asyncio.Event()
+
+    @asynccontextmanager
+    async def session(_url: str) -> AsyncGenerator[AsyncMock]:
+        initial = True
+
+        async def receive() -> str:
+            nonlocal initial
+            if initial:
+                initial = False
+                return '{"token":"test-token"}'
+            await sent.wait()
+            raise failure("receive failed")
+
+        transport = AsyncMock()
+        transport.receive_text.side_effect = receive
+        transport.send_text.side_effect = lambda _payload: sent.set()
+        try:
+            yield transport
+        finally:
+            draining.set()
+            await release.wait()
+
+    with patch.object(httpx2.AsyncClient, "websocket", staticmethod(session)):
+        async with (
+            asyncio.timeout(2),
+            VcoClient("vco.example.net", "test-token") as client,
+            client.websocket() as ws,
+        ):
+            pending = await ws.submit_diagnostic(uuid.uuid4(), "ARP_DUMP")
+            await draining.wait()
+            try:
+                assert pending.done
+                assert not ws.connected
+                with pytest.raises(VcoWebSocketError, match=r"failed|stopped"):
+                    _ = await pending
+            finally:
+                release.set()
+
+
+async def test_client_exit_refuses_a_new_socket_while_the_reader_drains() -> None:
+    draining = asyncio.Event()
+    release = asyncio.Event()
+    client = VcoClient("vco.example.net", "test-token")
+
+    @asynccontextmanager
+    async def session(_url: str) -> AsyncGenerator[AsyncMock]:
+        transport = AsyncMock()
+        transport.receive_text.side_effect = _messages()
+        try:
+            yield transport
+        finally:
+            draining.set()
+            await release.wait()
+
+    async def run() -> None:
+        async with client, client.websocket():
+            pass
+
+    with patch.object(httpx2.AsyncClient, "websocket", staticmethod(session)):
+        async with asyncio.timeout(2):
+            task = asyncio.create_task(run())
+            await draining.wait()
+            try:
+                with pytest.raises(VcoClientNotInitializedError):
+                    _ = client.websocket()
+            finally:
+                release.set()
+                await task

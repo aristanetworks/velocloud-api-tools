@@ -245,10 +245,11 @@ class VcoClientProtocol(
         _exc_tb: TracebackType | None,
     ) -> None:
         """Close the remote diagnostics WebSocket, then the HTTP client."""
+        # Refuse new connections while the existing reader drains.
+        http, self._http = self._http, None
         try:
             await self.close_websocket()
         finally:
-            http, self._http = self._http, None
             if http is not None:
                 # Shield an already cancelled exit, but let a new deadline
                 # interrupt a normal close. A transport with custom entry may

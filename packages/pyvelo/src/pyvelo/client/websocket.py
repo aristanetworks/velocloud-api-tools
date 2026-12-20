@@ -16,7 +16,7 @@ import logging
 import uuid
 from typing import TYPE_CHECKING, Any, Self, overload
 
-from anyio import CancelScope
+from anyio import CancelScope, Event
 from httpx2.websockets import (
     AsyncWebSocketSession,
     WebSocketDisconnect,
@@ -48,6 +48,14 @@ _SEND_INTERVAL = 0.1  # minimum seconds between outgoing messages
 
 # Correlation key type: (action,) | (action, logicalId) | (action, logicalId, test)
 _Key = tuple[str] | tuple[str, uuid.UUID | str] | tuple[str, uuid.UUID | str, str]
+
+
+def _reader_error(exc: BaseException) -> VcoWebSocketError:
+    if isinstance(exc, VcoWebSocketError):
+        return exc
+    if isinstance(exc, asyncio.CancelledError):
+        return VcoWebSocketDisconnectedError("WebSocket reader stopped")
+    return VcoWebSocketConnectionError(f"WebSocket connection failed: {exc}")
 
 
 class PendingDiagnostic[T]:
@@ -171,7 +179,7 @@ class VcoWebSocket:
         self._ws: AsyncWebSocketSession | None = None
         self._token: str | None = None
         self._reader_task: asyncio.Task[VcoWebSocketError | None] | None = None
-        self._ready: asyncio.Event = asyncio.Event()
+        self._ready: Event = Event()
         self._client_owned: bool = False
         self._users: int = 0
         self._pending: dict[_Key, asyncio.Future[dict[str, Any]]] = {}
@@ -199,7 +207,7 @@ class VcoWebSocket:
             raise VcoWebSocketError("WebSocket connection closed")
         if reader is None or reader.done():
             self._closing = False
-            self._ready = asyncio.Event()
+            self._ready = Event()
             reader = asyncio.create_task(self._reader_loop())
             self._reader_task = reader
 
@@ -216,7 +224,7 @@ class VcoWebSocket:
     async def _wait_until_connected(
         self, reader: asyncio.Task[VcoWebSocketError | None]
     ) -> None:
-        # A buffered disconnect can clear readiness before we resume.
+        # A buffered disconnect can replace the ready event before we resume.
         while not self.connected:
             if self._closing:
                 raise VcoWebSocketError("WebSocket connection closed")
@@ -293,13 +301,7 @@ class VcoWebSocket:
             await self._run_sessions()
         except Exception as exc:
             logger.exception("WebSocket reader failed")
-            error = (
-                exc
-                if isinstance(exc, VcoWebSocketError)
-                else VcoWebSocketConnectionError(f"WebSocket connection failed: {exc}")
-            )
-            self._fail_pending(error)
-            return error
+            return _reader_error(exc)
         finally:
             self._ws = None
             self._token = None
@@ -307,18 +309,18 @@ class VcoWebSocket:
         return None
 
     async def _run_sessions(self) -> None:
-        failures = 0
-        reconnecting = False
+        # Only a disconnect starts a sequence of reconnect attempts.
+        failures: int | None = None
         while not self._closing:
             try:
                 async with self._http.websocket(f"wss://{self._vco_fqdn}/ws/") as ws:
                     await self._handshake(ws)
-                    failures = 0
+                    failures = None
                     self._ready.set()
                     await self._receive(ws)
-                    reconnecting = True
+                    failures = 0
             except Exception:
-                if not reconnecting or self._ws is not None:
+                if failures is None or self._closing:
                     raise
                 failures += 1
                 if failures >= _RECONNECT_MAX_ATTEMPTS:
@@ -343,12 +345,17 @@ class VcoWebSocket:
             while not self._closing:
                 self._dispatch(json.loads(await ws.receive_text()))
         except WebSocketDisconnect:
-            self._ready.clear()
             self._fail_pending(
                 VcoWebSocketDisconnectedError(
                     "WebSocket session lost; request must be resubmitted"
                 )
             )
+        except (Exception, asyncio.CancelledError) as exc:
+            # Transport exit can block or be interrupted. Release callers first.
+            self._fail_pending(_reader_error(exc))
+            raise
+        finally:
+            self._ready = Event()
 
     def _dispatch(self, msg: dict[str, Any]) -> None:  # noqa: C901 (existing: split it when it next changes)
         """Match an incoming message to a pending future.
