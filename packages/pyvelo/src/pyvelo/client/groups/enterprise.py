@@ -470,6 +470,7 @@ class EnterpriseGroup(Group):
         Array of custom application definitions with match criteria and status"""
 
     get_enterprise = Call(
+        enterprise_selectors=frozenset({"id_", "enterprise_logical_id"}),
         method="enterprise/getEnterprise",
         request=GetEnterprise,
         attributes=OperationAttributes(

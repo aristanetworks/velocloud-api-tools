@@ -1,5 +1,6 @@
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
+from uuid import UUID
 
 import httpx2
 import pytest
@@ -217,3 +218,29 @@ async def test_module_version_read_refuses_data(
                 configuration_id=7, no_data=False
             )
     assert not sent
+
+
+async def test_an_alternative_enterprise_selector_supersedes_the_default(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    sent: list[JsonObject] = []
+    async with await mock_vco_client(
+        _recorder(
+            sent, lambda _: {"id": 7, "name": "test", "created": "2026-01-01T00:00:00Z"}
+        )
+    ) as client:
+        client.enterprise.enterprise_id = 42
+        _ = await client.enterprise.get_enterprise(id_=7)
+        _ = await client.enterprise.get_enterprise(enterprise_logical_id=UUID(int=7))
+        _ = await client.enterprise.get_enterprise()
+    assert [body["params"] for body in sent] == [
+        {"id": 7},
+        {"enterpriseLogicalId": str(UUID(int=7))},
+        {"enterpriseId": 42},
+    ]
+
+
+def test_the_edges_request_has_no_ignored_count_option() -> None:
+    assert "count" not in GetEnterpriseEdges.model_fields
+    with pytest.raises(ValidationError):
+        GetEnterpriseEdges.model_validate({"_count": True})

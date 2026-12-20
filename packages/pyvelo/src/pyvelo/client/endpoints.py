@@ -74,7 +74,7 @@ class Group:
         if (
             self.enterprise_id is None
             or "enterprise_id" not in type(request).model_fields
-            or "enterprise_id" in request.model_fields_set
+            or vars(request).get("enterprise_id", MISSING) is not MISSING
         ):
             return request
         return request.model_copy(update={"enterprise_id": self.enterprise_id})
@@ -87,6 +87,7 @@ class Declared[**P, Req: VcoModel, Bound](ABC):
     method: str
     attributes: OperationAttributes
     request: Callable[P, Req]
+    enterprise_selectors: frozenset[str] = frozenset()
     adjust: Callable[[Req], Req] | None = None
     """What this endpoint always changes on a request, such as a field it fixes."""
     tags: frozenset[str] = frozenset()
@@ -97,7 +98,8 @@ class Declared[**P, Req: VcoModel, Bound](ABC):
 
     def prepared(self, group: Group, request: Req) -> Req:
         """Apply enterprise scope before the operation adjustment."""
-        request = group.scoped(request)
+        if not self.enterprise_selectors.intersection(request.model_fields_set):
+            request = group.scoped(request)
         return request if self.adjust is None else self.adjust(request)
 
     @overload

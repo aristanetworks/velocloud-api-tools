@@ -108,3 +108,11 @@ def test_filters_select_independent_semantic_and_derived_fields() -> None:
     assert catalog()["edge.get_edge"] not in reads
     assert catalog()["enterprise.get_enterprise_edge_links"] not in reads
     assert all(entry.capabilities.countable for entry in find(countable=True))
+
+
+@pytest.mark.parametrize("layer", ["edge", "profile"])
+def test_a_module_list_has_many_rows(layer: str) -> None:
+    assert (
+        catalog()[f"configuration.get_{layer}_configuration_modules"].cardinality
+        == "many"
+    )

@@ -5,7 +5,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from functools import cache
 from types import MappingProxyType
-from typing import Literal, cast, get_args, get_type_hints
+from typing import Literal, cast, get_args, get_origin, get_type_hints
 
 from pyvelo.client.attributes import Anchor, Effect, OperationAttributes, Time, Topic
 from pyvelo.client.endpoints import (
@@ -78,6 +78,7 @@ class Operation:
             "many"
             if self.mode == "streaming"
             or self.shape in ("list", "paged", "reported")
+            or get_origin(self.result) is list
             or str(self.result).startswith(("Sequence[", "list["))
             else "one"
         )
@@ -121,7 +122,9 @@ def _operation(name: str, endpoint: Declared[..., VcoModel, object]) -> Operatio
     result: object
     if isinstance(endpoint, ExpandedRead):
         result = get_args(get_type_hints(endpoint.expand)["return"])[0]
-    elif isinstance(endpoint, (Call, RootCall)):
+    elif isinstance(endpoint, RootCall):
+        result = endpoint.result.model_fields["root"].annotation
+    elif isinstance(endpoint, Call):
         result = endpoint.result
     elif isinstance(
         endpoint, (ListCall, FilteredList, SortedList, PagedRead, CountedRead)

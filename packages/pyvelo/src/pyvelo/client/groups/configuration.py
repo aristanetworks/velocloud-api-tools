@@ -1274,6 +1274,8 @@ class ConfigurationGroup(Group):
         another name.
         """
         _require_plan_for(plan, module)
+        if enterprise_id is None:
+            enterprise_id = self.enterprise_id
         if (
             plan.operation != "update"
             or plan.refs is None
@@ -1435,6 +1437,8 @@ class ConfigurationGroup(Group):
         is for a module of another name.
         """
         _require_plan_for(plan, module)
+        if enterprise_id is None:
+            enterprise_id = self.enterprise_id
         if plan.operation == "none":
             return ModuleWrite(plan.name, "none", module, plan)
         sending = _Sending(

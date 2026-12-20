@@ -871,3 +871,22 @@ async def test_batches_reject_size_below_one() -> None:
     paged, _ = make([[]])
     with pytest.raises(ValueError, match="at least 1"):
         _ = [b async for b in paged.batches(0)]
+
+
+async def test_fixed_pages_continue_after_the_saved_link() -> None:
+    async with aclosing(Paged.from_pages([[1], [2]]).batches(1)) as batches:
+        assert await anext(batches) == [1]
+        assert await anext(batches) == [2]
+        assert await anext(batches, None) is None
+
+
+async def test_buffered_rows_fill_a_batch_without_reading_ahead() -> None:
+    rows = items(3)
+    paged, fetch = make([rows[:2], rows[2:]])
+    rest = (await paged.collect(1)).rest
+    assert rest is not None
+    second = await rest.collect(1)
+    assert second.items == rows[1:2]
+    assert len(fetch.requests) == 1
+    assert second.rest is not None
+    assert await second.rest == rows[2:]

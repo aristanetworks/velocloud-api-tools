@@ -1360,3 +1360,14 @@ async def test_module_that_never_carried_data_is_written_whole(
     assert (write.server_changes, write.left_out) == ((), ())
     assert write.module.raw_data == plan.data
     assert plan_module(write.module).operation == "none"
+
+
+async def test_module_write_uses_the_groups_enterprise_by_default(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    module = firewall_disabled()
+    store = store_of(module)
+    client = await mock_vco_client(store)
+    client.configuration.enterprise_id = 42
+    _ = await client.configuration.write_module(module, plan_module(module))
+    assert [params.get("enterpriseId") for _, params in store.requests] == [42]

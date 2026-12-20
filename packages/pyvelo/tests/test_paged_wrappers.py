@@ -250,9 +250,10 @@ async def test_edge_reads_refuse_what_a_paged_read_does_not_read(
     mock_vco_client: MockVcoClientFactory, field: str, value: object
 ) -> None:
     client = await mock_vco_client(lambda _r: page_response([]))
-    edges = GetEnterpriseEdges(enterprise_id=1).model_copy(update={field: value})
     edge_list = GetEnterpriseEdgeList(enterprise_id=1).model_copy(update={field: value})
-    with pytest.raises(ValueError, match=field):
-        _ = client.enterprise.get_enterprise_edges.send(edges)
+    if field == "prev_page_link":
+        edges = GetEnterpriseEdges(enterprise_id=1).model_copy(update={field: value})
+        with pytest.raises(ValueError, match=field):
+            _ = client.enterprise.get_enterprise_edges.send(edges)
     with pytest.raises(ValueError, match=field):
         _ = client.enterprise.get_enterprise_edge_list.send(edge_list)

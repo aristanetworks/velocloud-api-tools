@@ -130,6 +130,7 @@ class MockPaginatedClient[RequestT: BaseModel, ItemT: BaseModel]:
 
 class MockListClient[RequestT: BaseModel, ItemT: BaseModel]:
     def __init__(self, items: Sequence[ItemT]) -> None:
+        self.enterprise: EnterpriseGroup = EnterpriseGroup(self.protocol)
         self.items: Sequence[ItemT] = items
         self.captured_requests: list[RequestT] = []
 

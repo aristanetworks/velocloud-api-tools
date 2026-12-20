@@ -252,7 +252,7 @@ class EventGroup(Group):
             delay = (batch.poll_after - utc_now()).total_seconds()
             if delay > 0:
                 await sleep(delay)
-            batch = await self.poll_events(batch.cursor)
+            batch = await self.poll_events(batch.cursor, enterprise_id=enterprise_id)
 
     async def _event_age_bracket(
         self, enterprise_id: int | MISSING

@@ -22,7 +22,8 @@ from pyvelo.core import PaginatedResult, PaginatedVcoModel, PaginationMetadata
 if TYPE_CHECKING:
     from pyvelo.client.filters.report import FilterReport
 
-type Fetch = Callable[[PaginatedVcoModel], AsyncGenerator[PaginatedResult[Any]]]
+type _Page = PaginatedResult[Any]
+type Fetch = Callable[[PaginatedVcoModel], AsyncGenerator[_Page]]
 type TruncationReason = Literal[
     "max_items", "scan_budget", "short_of_count", "unverified"
 ]
@@ -270,8 +271,13 @@ class Paged[T]:
         """A read over fixed *pages*, for mocks."""
         last = len(pages) - 1
 
-        async def fetch(_request: PaginatedVcoModel) -> AsyncGenerator[Any]:
-            for index, page in enumerate(pages):
+        async def fetch(
+            request: PaginatedVcoModel,
+        ) -> AsyncGenerator[_Page]:
+            link = request.next_page_link
+            start = 0 if link is MISSING else int(link.removeprefix("p")) + 1
+            for index in range(start, len(pages)):
+                page = pages[index]
                 more = index < last
                 meta = PaginationMetadata(
                     more=more, next_page_link=f"p{index}" if more else None
@@ -378,6 +384,9 @@ class Paged[T]:
         self._truncated_reason = None
         self._sent = None
         if self._head:
+            self._has_more = self._fetch is not _no_pages
+            if self._has_more and self._request.next_page_link is not MISSING:
+                self._next_page_link = self._request.next_page_link
             head = self._head_transform(self._head)
             if count and max_items is None:
                 self._matched += len(head)
@@ -474,12 +483,12 @@ _NO_PAGES: Final[tuple[PaginatedResult[Any], ...]] = ()
 
 async def _no_pages(
     _request: PaginatedVcoModel,
-) -> AsyncGenerator[PaginatedResult[Any]]:
+) -> AsyncGenerator[_Page]:
     for page in _NO_PAGES:
         yield page
 
 
-async def _no_link(_request: PaginatedVcoModel) -> AsyncGenerator[PaginatedResult[Any]]:
+async def _no_link(_request: PaginatedVcoModel) -> AsyncGenerator[_Page]:
     for page in _NO_PAGES:
         yield page
     raise ValueError(
