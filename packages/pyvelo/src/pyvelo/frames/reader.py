@@ -21,7 +21,7 @@ from typing import Any, ClassVar, Final
 from anyio import Semaphore, amap, gather
 from pydantic import MISSING
 
-from pyvelo._concurrency import unwrap_single_task_error
+from pyvelo._concurrency import unwrap_task_errors
 from pyvelo.client.enums.edge import GetEdgesWith
 from pyvelo.client.enums.metrics import (
     AggregateEdgeLinkMetric,
@@ -312,7 +312,7 @@ class FrameReader:
 
     async def _names(self, *lookups: NameLookup, when: bool = True) -> Names:
         chosen = frozenset(lookups) if when else frozenset[NameLookup]()
-        loaded_ids, loaded_apps, loaded_segments = await unwrap_single_task_error(
+        loaded_ids, loaded_apps, loaded_segments = await unwrap_task_errors(
             gather(
                 wanted(self._ids_cache, want="edges_links" in chosen),
                 wanted(self._apps, want="apps" in chosen),
@@ -1685,7 +1685,7 @@ class FrameReader:
                     rows, _ = await read(window, BUCKET_ROW_LIMIT, narrowed)
                 return span, rows
 
-            found = await unwrap_single_task_error(amap(one, grid.buckets))
+            found = await unwrap_task_errors(amap(one, grid.buckets))
         return series_frame(
             ranking,
             found,

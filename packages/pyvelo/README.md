@@ -752,6 +752,18 @@ async with contextlib.aclosing(aiter(p)) as rows:
         break
 ```
 
+## Concurrent read errors
+
+When several series buckets or name lookups fail together, `FrameReader`
+raises the first reported error directly. For example, if two buckets both
+return VCO errors, `except VcoError` still catches the failure. Which bucket
+fails first can vary. The original `ExceptionGroup` is available through
+the error's `__context__` for diagnostics.
+
+`VcoClient.read_enterprise_events()` and `FrameReader.collect_events()`
+raise a single event-slice failure directly. If multiple slices fail before
+cancellation finishes, they raise an `ExceptionGroup` containing those errors.
+
 ## Timeouts and cancellation
 
 `VcoClient(timeout=15)` gives HTTPX 15 seconds for each connect, pool, read

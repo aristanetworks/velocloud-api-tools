@@ -654,3 +654,34 @@ async def test_stalled_shielded_http_close_preserves_caller_cancellation() -> No
                 await anyio.lowlevel.checkpoint()
         assert scope.cancelled_caught
         assert stopped.is_set()
+
+
+async def test_collect_events_preserves_multiple_slice_failures() -> None:
+    # A month boundary starts both the page read and a late-arrival sweep.
+    end = datetime(2025, 2, 1, tzinfo=UTC)
+    interval = ApiInterval(start=end - timedelta(hours=1), end=end)
+    ready = asyncio.Event()
+
+    async def handler(request: httpx2.Request) -> Never:
+        if ready.is_set():
+            raise httpx2.ReadTimeout("second request", request=request)
+        ready.set()
+        try:
+            return await _stall(request)
+        except asyncio.CancelledError as exc:
+            raise httpx2.ReadTimeout("first request", request=request) from exc
+
+    async with (
+        asyncio.timeout(2),
+        VcoClient(_HOST, _TOKEN, transport=httpx2.MockTransport(handler)) as client,
+    ):
+        reader = FrameReader(client, enterprise_id=1)
+        with (
+            patch.object(client, "_event_age_bracket", return_value=None),
+            pytest.raises(ExceptionGroup) as raised,
+        ):
+            _ = await reader.collect_events(interval)
+        assert {str(error) for error in raised.value.exceptions} == {
+            "first request",
+            "second request",
+        }

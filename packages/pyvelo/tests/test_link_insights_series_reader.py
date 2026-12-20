@@ -9,7 +9,7 @@ import anyio
 import httpx2
 import pytest
 from pyvelo.client.enums.monitoring import DegradationViewBy, DegradationWith
-from pyvelo.client.exceptions import VcoOperationError
+from pyvelo.client.exceptions import VcoError, VcoOperationError
 from pyvelo.client.filters.report import Reported
 from pyvelo.client.schemas.monitoring import (
     GetLinkDegradationSummary,
@@ -128,11 +128,11 @@ class _Vco:
         ranking: list[dict[str, Any]],
         buckets: dict[int, list[dict[str, Any]]] | None = None,
         *,
-        fail_on: int | None = None,
+        fail_on: tuple[int, ...] = (),
     ) -> None:
         self.ranking: list[dict[str, Any]] = ranking
         self.buckets: dict[int, list[dict[str, Any]]] = buckets or {}
-        self.fail_on: int | None = fail_on
+        self.fail_on: tuple[int, ...] = fail_on
         self.requests: list[dict[str, Any]] = []
 
     def handler(self, request: httpx2.Request) -> httpx2.Response:
@@ -148,7 +148,7 @@ class _Vco:
                 200, json={**reply, "result": {"data": self.ranking}}
             )
         day = (start - T0) // DAY
-        if day == self.fail_on:
+        if day in self.fail_on:
             error = {"code": -32603, "message": f"bucket {day} unavailable"}
             return httpx2.Response(200, json={**reply, "error": error})
         data = self.buckets.get(day, [])
@@ -273,13 +273,33 @@ async def test_bucket_calls_respect_series_limit(
 async def test_failed_bucket_raises_the_error(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
-    vco = _Vco(_items(DegradationViewBy.ISP, None), fail_on=3)
+    vco = _Vco(_items(DegradationViewBy.ISP, None), fail_on=(3,))
     reader = await _reader(mock_vco_client, vco)
     with pytest.raises(VcoOperationError, match="bucket 3 unavailable") as raised:
         _ = await reader.get_link_degradation_series(
             _days(6), DegradationViewBy.ISP, bucket=DAY
         )
     assert isinstance(raised.value.__context__, ExceptionGroup)
+
+
+async def test_two_failed_buckets_are_catchable_as_a_vco_error(
+    mock_vco_client: MockVcoClientFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("pyvelo.frames.reader.SERIES_IN_FLIGHT", 2)
+    vco = _Vco(_items(DegradationViewBy.ISP, None), fail_on=(0, 1))
+    reader = await _reader(mock_vco_client, vco)
+    with pytest.raises(VcoError) as raised:
+        _ = await reader.get_link_degradation_series(
+            _days(2), DegradationViewBy.ISP, bucket=DAY
+        )
+    group = raised.value.__context__
+    assert isinstance(group, ExceptionGroup)
+    assert raised.value is group.exceptions[0]
+    assert {
+        error.error
+        for error in group.exceptions
+        if isinstance(error, VcoOperationError)
+    } == {"bucket 0 unavailable", "bucket 1 unavailable"}
 
 
 async def test_no_items_makes_no_bucket_calls(

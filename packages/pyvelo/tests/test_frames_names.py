@@ -324,7 +324,7 @@ async def test_failed_resolver_joins_its_sibling_before_returning(
         assert closed.is_set()
 
 
-async def test_concurrent_resolver_errors_are_preserved_together() -> None:
+async def test_resolver_raises_first_error_when_sibling_cleanup_fails() -> None:
     ready = asyncio.Event()
     first = httpx2.ReadTimeout("first lookup failed")
     second = httpx2.ConnectError("second lookup failed")
@@ -346,6 +346,9 @@ async def test_concurrent_resolver_errors_are_preserved_together() -> None:
         ) as client,
     ):
         reader = FrameReader(client, enterprise_id=1)
-        with pytest.raises(ExceptionGroup) as raised:
+        with pytest.raises(httpx2.ConnectError) as raised:
             _ = await reader._names("apps", "segments")  # pyright: ignore[reportPrivateUsage]
-        assert set(raised.value.exceptions) == {first, second}
+        assert raised.value is second
+        group = raised.value.__context__
+        assert isinstance(group, ExceptionGroup)
+        assert set(group.exceptions) == {first, second}
