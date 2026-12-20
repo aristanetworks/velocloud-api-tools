@@ -47,7 +47,7 @@ class LicenseResolver(BaseResolver[LicenseIdentity]):
         if context.enterprise_id is not None:
             request.enterprise_id = context.enterprise_id
 
-        licenses = await self._client.get_enterprise_edge_licenses(request)
+        licenses = await self._client.license.get_enterprise_edge_licenses.send(request)
 
         self._clear()
 

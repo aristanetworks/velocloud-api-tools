@@ -182,6 +182,12 @@ class FakeResolverClient:
             get_object_groups=self.get_object_groups,
         )
 
+    @property
+    def license(self) -> SimpleNamespace:
+        return stub_group(
+            get_enterprise_edge_licenses=self.get_enterprise_edge_licenses
+        )
+
 
 # ---------------------------------------------------------------------------
 # ProfileResolver
@@ -454,6 +460,9 @@ ABSENT_UUID = uuid.UUID("99999999-9999-4999-8999-999999999999")
 def _fake_client(**answers: object) -> VcoClientProtocol:
     client = AsyncMock()
     for method, answer in answers.items():
+        if method == "get_enterprise_edge_licenses":
+            client.license.get_enterprise_edge_licenses.send.return_value = answer
+            continue
         if method == "get_edge":
             client.edge.get_edge.send.return_value = answer
             continue

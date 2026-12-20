@@ -31,6 +31,7 @@ from pyvelo.client.groups.event import EventGroup
 from pyvelo.client.groups.functional_role import FunctionalRoleGroup
 from pyvelo.client.groups.gateway import GatewayGroup
 from pyvelo.client.groups.gateway_property import GatewayPropertyGroup
+from pyvelo.client.groups.license import LicenseGroup
 from pyvelo.client.groups.link_quality_event import LinkQualityEventGroup
 from pyvelo.client.groups.metrics import MetricsGroup
 from pyvelo.client.groups.migration import MigrationGroup
@@ -65,32 +66,7 @@ class VcoClient(VcoClientProtocol):
     block.
     """
 
-    def __init__(  # noqa: PLR0913 (existing: split it when it next changes)
-        self,
-        vco_fqdn: str,
-        token: str,
-        *,
-        enterprise_id: int | None = None,
-        verify_ssl: bool = True,
-        timeout: float = 60.0,
-        max_retries: int = _DEFAULT_MAX_RETRIES,
-        max_concurrent_requests: int | None = None,
-        max_requests_per_window: int | None = None,
-        exchange_hook: ExchangeHook | None = None,
-        request_observer: RequestObserver | None = None,
-        transport: httpx2.AsyncBaseTransport | None = None,
-        read_only: bool = False,
-    ) -> None:
-        """A client of the VCO at *vco_fqdn*, signed in with the API *token*.
-
-        *max_concurrent_requests* caps the requests in flight, and
-        *max_requests_per_window* the requests sent in each 5-second window; ``None``
-        sets no cap. A request answered 429 is sent again up to *max_retries* times,
-        after its ``Retry-After`` or a growing delay. *exchange_hook* sees each request
-        and response. *request_observer* gets a ``RequestObservation`` of each request,
-        synchronously, in the context of the task that made it. A *read_only* client
-        raises ``VcoReadOnlyError`` before it sends a method that can change state.
-        """
+    def _bind_groups(self, enterprise_id: int | None) -> None:
         self.metrics: MetricsGroup = MetricsGroup(self, enterprise_id=enterprise_id)
         self.configuration: ConfigurationGroup = ConfigurationGroup(
             self, enterprise_id=enterprise_id
@@ -129,6 +105,7 @@ class VcoClient(VcoClientProtocol):
             self, enterprise_id=enterprise_id
         )
         self.service: ServiceGroup = ServiceGroup(self, enterprise_id=enterprise_id)
+        self.license: LicenseGroup = LicenseGroup(self, enterprise_id=enterprise_id)
         self.edge: EdgeGroup = EdgeGroup(self, enterprise_id=enterprise_id)
         self.enterprise: EnterpriseGroup = EnterpriseGroup(
             self, enterprise_id=enterprise_id
@@ -140,6 +117,34 @@ class VcoClient(VcoClientProtocol):
             self, enterprise_id=enterprise_id
         )
         self.event: EventGroup = EventGroup(self, enterprise_id=enterprise_id)
+
+    def __init__(  # noqa: PLR0913 (existing: split it when it next changes)
+        self,
+        vco_fqdn: str,
+        token: str,
+        *,
+        enterprise_id: int | None = None,
+        verify_ssl: bool = True,
+        timeout: float = 60.0,
+        max_retries: int = _DEFAULT_MAX_RETRIES,
+        max_concurrent_requests: int | None = None,
+        max_requests_per_window: int | None = None,
+        exchange_hook: ExchangeHook | None = None,
+        request_observer: RequestObserver | None = None,
+        transport: httpx2.AsyncBaseTransport | None = None,
+        read_only: bool = False,
+    ) -> None:
+        """A client of the VCO at *vco_fqdn*, signed in with the API *token*.
+
+        *max_concurrent_requests* caps the requests in flight, and
+        *max_requests_per_window* the requests sent in each 5-second window; ``None``
+        sets no cap. A request answered 429 is sent again up to *max_retries* times,
+        after its ``Retry-After`` or a growing delay. *exchange_hook* sees each request
+        and response. *request_observer* gets a ``RequestObservation`` of each request,
+        synchronously, in the context of the task that made it. A *read_only* client
+        raises ``VcoReadOnlyError`` before it sends a method that can change state.
+        """
+        self._bind_groups(enterprise_id)
         self._vco_fqdn: str = vco_fqdn
         self._token: SecretStr = SecretStr(clean_token(token))
         self._verify_ssl: bool = verify_ssl
