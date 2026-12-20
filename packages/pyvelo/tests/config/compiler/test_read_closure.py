@@ -1,0 +1,98 @@
+from dataclasses import replace
+from typing import override
+from uuid import UUID
+
+import pytest
+from compiler_readings import CONTRACT, TENANT, RecordedReader
+from pyvelo.config.compiler.coverage import Need
+from pyvelo.config.compiler.envelopes import PageBatch
+from pyvelo.config.compiler.observe import observe
+from pyvelo.config.compiler.queries import inventory_needs
+from pyvelo.core.json import is_dict
+
+_STACK = "edge/getEdgeConfigurationStack"
+
+
+class _MovingReader(RecordedReader):
+    checks: int = 0
+
+    @override
+    async def fetch(self, need: Need) -> PageBatch:
+        batch = await super().fetch(need)
+        if need.population == "edges":
+            self.checks += 1
+            if self.checks % 2 == 0:
+                config = batch.rows[0]["configuration"]
+                assert is_dict(config)
+                parent = config["enterprise"]
+                assert is_dict(parent)
+                parent["id"] = -1
+        return batch
+
+
+async def test_read_closure() -> None:
+    reader = RecordedReader()
+    needs = inventory_needs(TENANT)
+    stable = await observe(reader, needs + needs)
+    assert stable.coverage_complete, stable.issues
+    assert reader.fake.count(_STACK) == 3
+    assert reader.fake.count("configuration/getConfiguration") == 2
+    assert len(stable.inventory.rows("edges")) == 3
+    assert len(stable.witnesses) >= 5
+    moved = await observe(_MovingReader(), needs)
+    assert moved.attempts == 2
+    assert not moved.coverage_complete
+    assert moved.issues[0].code == "unstable_population"
+    assert not moved.coverage
+
+
+async def test_no_fan_out_for_another_tenant() -> None:
+    reader = RecordedReader()
+    with pytest.raises(ValueError, match="tenant"):
+        await observe(reader, inventory_needs(replace(TENANT, logical_id=UUID(int=9))))
+    assert not reader.fake.calls
+
+
+async def test_unproved_visibility_and_missing_expansions_stay_unknown() -> None:
+    for contract in (
+        replace(CONTRACT, visible=frozenset()),
+        replace(CONTRACT, omitted_refs_empty=False),
+        replace(CONTRACT, optional_edge_qos=False),
+    ):
+        reading = await observe(
+            RecordedReader(contract=contract), inventory_needs(TENANT)
+        )
+        assert not reading.coverage_complete
+        assert reading.issues
+
+
+async def test_failed_stack_read_keeps_other_positive_evidence() -> None:
+    reader = RecordedReader()
+    reader.fake.fail_next(_STACK)
+    reading = await observe(reader, inventory_needs(TENANT))
+    assert not reading.coverage_complete
+    assert len(reading.inventory.rows("edges")) == 3
+    assert reading.issues[0].code == "read_failed"
+
+
+async def test_full_inventory_subsumes_a_filtered_assignment_read() -> None:
+    reader = RecordedReader()
+    query = Need(TENANT, "edges", names=frozenset({"selected"}))
+    reading = await observe(reader, (query,))
+    assert reading.coverage_complete
+    assert reader.fake.count("enterprise/getEnterpriseEdgeList") == 2
+
+
+async def test_unsupported_fields_do_not_certify() -> None:
+    reader = RecordedReader()
+    unsupported = Need(TENANT, "profiles", fields=frozenset({"entries"}))
+    reading = await observe(reader, (unsupported,))
+    assert not reading.coverage_complete
+
+
+async def test_read_budget_is_shared_by_page_and_module_requests() -> None:
+    reader = RecordedReader()
+    reader.budget.remaining = 5
+    reading = await observe(reader, inventory_needs(TENANT))
+    assert len(reader.fake.calls) == 5
+    assert not reading.coverage_complete

@@ -17,6 +17,10 @@ type IssueCode = Literal[
     "incomplete_authority",
     "position_conflict",
     "manifest_mismatch",
+    "unstable_population",
+    "incomplete_coverage",
+    "read_failed",
+    "invalid_observation",
 ]
 
 
