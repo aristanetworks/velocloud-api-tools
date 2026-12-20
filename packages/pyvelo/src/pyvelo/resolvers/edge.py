@@ -101,7 +101,7 @@ class EdgeResolver(BaseResolver[EdgeIdentity]):
                 entry.name,
                 entry.number,
                 entry.logical_id(),
-                ModelNumber(model) if model else None,
+                ModelNumber(model) if model in ModelNumber else None,
             )
         self._mark_loaded()
 

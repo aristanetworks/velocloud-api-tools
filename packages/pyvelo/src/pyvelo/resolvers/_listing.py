@@ -43,7 +43,7 @@ def entries(rows: Iterable[Json]) -> Iterator[Entry]:
         ids.add(number)
         value = row.get("logicalId")
         logical = UUID(value) if isinstance(value, str) else None
-        if "logicalId" in row:
+        if value is not None:
             if logical is None:
                 raise ValueError("Invalid logical ID")
             if logical in logical_ids:

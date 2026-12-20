@@ -1,6 +1,7 @@
 """Synchronous typed lookups over the identities in one reading."""
 
 from dataclasses import dataclass, field
+from uuid import UUID
 
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.config.compiler.coverage import Coverage, Population
@@ -106,6 +107,16 @@ class ResolverView:
     service_groups: Lookup[ServiceGroupIdentity]
 
 
+def check_tenant(tenant: Tenant, row: dict[str, Json]) -> None:
+    """Reject conflicting numeric or logical tenant evidence."""
+    logical = row.get("enterpriseLogicalId")
+    if whole(row.get("enterpriseId", tenant.enterprise_id)) != tenant.enterprise_id or (
+        logical is not None
+        and (not isinstance(logical, str) or UUID(logical) != tenant.logical_id)
+    ):
+        raise ValueError("Wrong listing tenant")
+
+
 def resolver_view(
     tenant: Tenant, inventory: Inventory, client: VcoClientProtocol
 ) -> ResolverView:
@@ -115,11 +126,8 @@ def resolver_view(
     for listing in inventory.listings:
         if listing.coverage.need.tenant != tenant or listing.coverage.duplicates:
             raise ValueError("Invalid listing coverage")
-        if any(
-            whole(row.get("enterpriseId", tenant.enterprise_id)) != tenant.enterprise_id
-            for row in listing.rows
-        ):
-            raise ValueError("Wrong listing tenant")
+        for row in listing.rows:
+            check_tenant(tenant, row)
     profiles = ProfileResolver(client).unloaded()
     edges = EdgeResolver(client).unloaded()
     segments = SegmentResolver(client).unloaded()

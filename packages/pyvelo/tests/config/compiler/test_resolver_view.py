@@ -62,7 +62,7 @@ def test_resolver_view() -> None:
                 "profiles",
                 {"id": 3, "name": "A"},
                 {"id": 4, "name": "A"},
-                {"id": 5, "name": "B"},
+                {"id": 5, "name": "B", "logicalId": None},
             ),
             _listing(
                 "edges",
@@ -106,7 +106,7 @@ def test_malformed_or_duplicate_identities_never_become_a_loaded_view() -> None:
         {"logicalId": str(UUID(int=2))},
         {"name": None},
         {"enterpriseId": 2},
-        {"type": "port_group"},
+        {"type": "port_group", "id": 2, "logicalId": str(UUID(int=2))},
     ):
         inventory = Inventory(
             _TENANT, (_listing("address_groups", row, row | invalid),)
@@ -119,3 +119,24 @@ def test_malformed_or_duplicate_identities_never_become_a_loaded_view() -> None:
     with pytest.raises(ValueError, match="segment"):
         segments.seed([_segment(0, 1), _segment(0, 2)])
     assert not segments.loaded
+
+
+def test_unknown_hardware_does_not_hide_an_edge() -> None:
+    row: dict[str, Json] = {
+        "id": 2,
+        "name": "B",
+        "logicalId": str(UUID(int=2)),
+        "modelNumber": "unsupported",
+    }
+    view = resolver_view(
+        _TENANT, Inventory(_TENANT, (_listing("edges", row),)), FakeVco().client()
+    )
+    assert view.edges.lookup_key(EdgeId(2)).device_family is None
+
+
+def test_conflicting_tenant_uuid_is_refused() -> None:
+    listing = _listing(
+        "profiles", {"id": 1, "name": "A", "enterpriseLogicalId": str(UUID(int=2))}
+    )
+    with pytest.raises(ValueError, match="tenant"):
+        resolver_view(_TENANT, Inventory(_TENANT, (listing,)), FakeVco().client())
