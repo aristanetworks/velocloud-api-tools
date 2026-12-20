@@ -19,6 +19,7 @@ from pyvelo.config.bindings.helpers import (
     built,
     edge_profile_data,
     expect,
+    first_difference,
     ipv4_interface,
     rows_at,
     typed,
@@ -33,7 +34,7 @@ from pyvelo.config.flatten import FieldPath, render_path, render_value
 from pyvelo.config.model.common import lan_ports
 from pyvelo.config.model.edge_overrides import EdgeInterface, RoutedOverride
 from pyvelo.config.snapshot import EdgeWire
-from pyvelo.core.json import ABSENT, Json, Value, copy_json, dig, is_dict, same_json
+from pyvelo.core.json import ABSENT, Json, copy_json, dig, is_dict, same_json
 from pyvelo.wire.routed_rows import (
     EDGE_DHCP,
     IF_PRESENT_BY_ROLE,
@@ -199,20 +200,6 @@ def inherited_row(
     return row
 
 
-def _first_difference(
-    found: Value, made: Value, at: FieldPath = ()
-) -> tuple[FieldPath, Value, Value] | None:
-    if is_dict(found) and is_dict(made):
-        for key in sorted(found.keys() | made.keys()):
-            if not at and key in IGNORED:
-                continue
-            inner = found.get(key, ABSENT), made.get(key, ABSENT)
-            if difference := _first_difference(*inner, (*at, key)):
-                return difference
-        return None
-    return None if same_json(found, made) else (at, found, made)
-
-
 def take_over_refusal(row: Mapping[str, Json]) -> str | None:
     """Why routed row *row* cannot be taken over, or None when it can."""
     if is_lag(row):
@@ -292,7 +279,7 @@ def read_override(
     expected = override_row(made, port, stated.segment_id, sfp=sfp, stored=row)
     as_stored = copy_json(dict(row))
     _options_listed(as_stored)
-    if difference := _first_difference(as_stored, expected):
+    if difference := first_difference(as_stored, expected, ignored=IGNORED):
         path, found, wanted = difference
         return Unrepresentable(
             f"{label}: {render_path(path)} is {render_value(found)}, not"

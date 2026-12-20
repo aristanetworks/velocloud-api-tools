@@ -46,7 +46,6 @@ from pyvelo.config.model import RESOURCES, ResourceKey
 from pyvelo.config.read import field_adapter
 from pyvelo.config.snapshot import EDGE_MODULES_IF_PRESENT
 from pyvelo.core.json import Json
-from schedule_helpers import SPOKE_2
 from wire_approx import FIRST_SAVES, differences, first_save_paths
 
 if TYPE_CHECKING:
@@ -59,9 +58,6 @@ KINDED: Final[tuple[tuple[str, AnyPut], ...]] = (
     *(("Edge", p) for p in (*EDGE_PUTS, *EDGE_SEGMENT_PUTS)),
     *(("AddressGroup", p) for p in ADDRESS_GROUP_PUTS),
     *(("ServiceGroup", p) for p in SERVICE_GROUP_PUTS),
-)
-SPOKE_2_HELD: Final = frozenset(
-    (SPOKE_2, f) for f in ("vlans", "interfaces", "overrides", "bgp")
 )
 
 
@@ -163,9 +159,8 @@ def test_every_binding_outside_the_record_has_a_put() -> None:
 
 
 @pytest.mark.parametrize("stage", STAGES)
-def test_laws_skip_held_slices_by_name(stage: str) -> None:
-    expected = SPOKE_2_HELD if stage >= "18" else frozenset()
-    assert held_skips((FIXTURES, stage)) == expected
+def test_no_lab_stage_holds_a_slice_the_laws_skip(stage: str) -> None:
+    assert held_skips((FIXTURES, stage)) == frozenset()
 
 
 @pytest.mark.parametrize(("kind", "put", "stage", "key"), CASES)

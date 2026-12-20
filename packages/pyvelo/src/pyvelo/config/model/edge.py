@@ -1,10 +1,10 @@
 """An Edge: profile, model, per-edge addresses, BGP, WAN links and overrides."""
 
-from collections.abc import Callable, Mapping
-from ipaddress import IPv4Address, IPv4Interface, IPv4Network
-from typing import Annotated, Final, Literal, NamedTuple, Self
+from collections.abc import Mapping
+from ipaddress import IPv4Address, IPv4Network
+from typing import Annotated, Literal, NamedTuple, Self
 
-from pydantic import AfterValidator, Field, StringConstraints, model_validator
+from pydantic import AfterValidator, Field, model_validator
 
 from pyvelo.config.flatten import FieldPath, render_path
 from pyvelo.config.model.common import (
@@ -18,7 +18,7 @@ from pyvelo.config.model.common import (
     names_of,
     port_problems,
     refuse,
-    repeated_problem,
+    repeated,
 )
 from pyvelo.config.model.edge_overrides import (
     EdgeInterface,
@@ -26,74 +26,9 @@ from pyvelo.config.model.edge_overrides import (
     RoutedOverride,
     gateway_problems,
 )
+from pyvelo.config.model.edge_vlans import EdgeVlan, LocalVlan, VlanOverride
 from pyvelo.config.model.wan_link import WanLink, wan_link_problems
 from pyvelo.config.ownership import CreateOnly, KeysOf, OwnedWhenStated, Ref
-from pyvelo.core.base import MAC_ADDRESS
-
-type _MacAddress = Annotated[str, StringConstraints(pattern=MAC_ADDRESS.pattern)]
-
-
-class FixedIp(UserModel):
-    """A device the Edge's DHCP server always gives the same address."""
-
-    mac: _MacAddress
-    """The device's MAC: six colon-separated hex octets, such as 00:00:5e:00:53:01."""
-    address: IPv4Address
-    """The address the device gets: in the VLAN's network, not the Edge's own."""
-    description: str = ""
-    """A note on the device."""
-
-
-class _FixedKey(NamedTuple):
-    label: str
-    key: Callable[[FixedIp], str]
-
-
-_FIXED_UNIQUE: Final[tuple[_FixedKey, ...]] = (
-    _FixedKey("MACs", lambda fixed: fixed.mac.lower()),
-    _FixedKey("addresses", lambda fixed: str(fixed.address)),
-)
-
-
-class EdgeVlan(UserModel):
-    """The Edge's own settings for a profile VLAN."""
-
-    address: IPv4Interface
-    """The Edge's address and prefix length on the VLAN, such as 10.1.10.1/24."""
-    fixed: tuple[FixedIp, ...] = ()
-    """Devices given fixed addresses on the VLAN; each MAC and address once."""
-
-    @model_validator(mode="after")
-    def _fixed_fit(self) -> Self:
-        refuse(_fixed_problems(self))
-        return self
-
-
-def _address_problem(address: IPv4Address, own: IPv4Interface) -> str | None:
-    network = own.network
-    if address not in network:
-        return f"{address} is outside {network}; write an address in the network"
-    taken = (
-        (own.ip, "the edge's own address on the VLAN"),
-        (network.network_address, f"the network address of {network}"),
-        (network.broadcast_address, f"the broadcast address of {network}"),
-    )
-    held = next((what for used, what in taken if used == address), None)
-    return None if held is None else f"{address} is {held}; write another address"
-
-
-def _fixed_problems(vlan: EdgeVlan) -> list[FieldProblem]:
-    problems: list[FieldProblem] = [
-        (("fixed", str(index)), problem)
-        for index, fixed in enumerate(vlan.fixed)
-        if (problem := _address_problem(fixed.address, vlan.address)) is not None
-    ]
-    for label, key in _FIXED_UNIQUE:
-        if problem := repeated_problem(
-            (key(fixed) for fixed in vlan.fixed), what=label
-        ):
-            problems.append((("fixed",), problem))
-    return problems
 
 
 class FilterRule(UserModel):
@@ -140,6 +75,13 @@ class EdgeSegment(UserModel):
     """BGP on the Edge in the segment; absent turns it off."""
 
 
+class VlanMap(NamedTuple):
+    """One of an Edge's maps of its own VLAN values, and where it lies."""
+
+    path: FieldPath
+    vlans: Mapping[str, EdgeVlan]
+
+
 def _nothing_is_absent(value: EdgeOverrides | None) -> EdgeOverrides | None:
     return None if value == EdgeOverrides() else value
 
@@ -164,6 +106,8 @@ class Edge(UserModel):
         dict[Name, EdgeVlan], KeysOf("profile", ("vlans",), cascade=True)
     ] = Field(default_factory=dict[Name, EdgeVlan])
     """Addresses for the profile's per_edge VLANs, by VLAN name."""
+    local_vlans: dict[Name, LocalVlan] = Field(default_factory=dict[Name, LocalVlan])
+    """VLANs only this Edge has, by name; absent means none."""
     interfaces: dict[str, EdgeInterface]
     """Every wired and SFP port not in overrides, by port name; GE1: {} for none."""
     segments: dict[SegmentName, EdgeSegment] = Field(
@@ -182,6 +126,20 @@ class Edge(UserModel):
         """The ports the Edge takes over, by port name; empty when none."""
         return {} if self.overrides is None else self.overrides.interfaces
 
+    @property
+    def vlan_overrides(self) -> Mapping[str, VlanOverride]:
+        """The profile VLANs the Edge takes over, by VLAN name; empty when none."""
+        return {} if self.overrides is None else self.overrides.vlans
+
+    @property
+    def vlan_maps(self) -> tuple[VlanMap, ...]:
+        """The Edge's addresses, overrides and local VLANs, each map with its path."""
+        return (
+            VlanMap(("vlans",), self.vlans),
+            VlanMap(("overrides", "vlans"), self.vlan_overrides),
+            VlanMap(("local_vlans",), self.local_vlans),
+        )
+
     @model_validator(mode="after")
     def _consistent(self) -> Self:
         overridden = self.port_overrides
@@ -199,6 +157,7 @@ class Edge(UserModel):
         ]
         for port, interface in self.interfaces.items():
             problems += gateway_problems(("interfaces", port), interface)
+        problems += self._vlan_problems()
         for name, segment in self.segments.items():
             if segment.bgp is not None:
                 problems += _filter_problems(("segments", name, "bgp"), segment.bgp)
@@ -206,6 +165,30 @@ class Edge(UserModel):
             problems += wan_link_problems(("wan_links",), self.wan_links)
         refuse(problems)
         return self
+
+    def _vlan_problems(self) -> list[FieldProblem]:
+        problems: list[FieldProblem] = [
+            (
+                ("overrides", "vlans", name),
+                (
+                    f"{name} is also in vlans; state it once: in vlans to inherit"
+                    " the profile's VLAN or here to take it over"
+                ),
+            )
+            for name in sorted(self.vlans.keys() & self.vlan_overrides.keys())
+        ]
+        for vlan_id in sorted(repeated(v.vlan_id for v in self.local_vlans.values())):
+            users = [n for n, v in self.local_vlans.items() if v.vlan_id == vlan_id]
+            problems.append(
+                (
+                    ("local_vlans",),
+                    (
+                        f"VLAN ID {vlan_id} is used by {', '.join(users)};"
+                        " give each local VLAN its own ID"
+                    ),
+                )
+            )
+        return problems
 
 
 def _filter_problems(path: FieldPath, bgp: Bgp) -> list[FieldProblem]:

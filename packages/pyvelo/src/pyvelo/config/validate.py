@@ -15,8 +15,9 @@ from pyvelo.config.markers import (
 from pyvelo.config.model import Edge, Profile, Resource, ResourceKey
 from pyvelo.config.model.common import GLOBAL_SEGMENT, names_of
 from pyvelo.config.model.edge_overrides import RoutedOverride, effective_routed
+from pyvelo.config.model.edge_vlans import VlanOverride
 from pyvelo.config.model.profile import Access, Interface, ModelSettings, Routed, Trunk
-from pyvelo.config.model.vlan import DhcpServer, PerEdge
+from pyvelo.config.model.vlan import DhcpServer
 from pyvelo.config.ownership import KeysOf, Kind
 from pyvelo.config.problems import DocumentError, Problem
 from pyvelo.config.supported import unsupported
@@ -54,7 +55,7 @@ def _keys_problems(
 ) -> Iterator[Problem]:
     found = keys_of_site(key.kind, site.path)
     kind, marker = found.target, found.marker
-    name = via_name(resource, site.path, marker)
+    name = via_name(resource, marker)
     source = None if name is None else documents.get(ResourceKey(kind, name))
     if source is None:
         return
@@ -94,6 +95,8 @@ def _vlan_problems(
     file: PurePosixPath | None, edge: Edge, profile: Profile
 ) -> Iterator[Problem]:
     for name, vlan in profile.vlans.items():
+        if name in edge.vlan_overrides:
+            continue
         stated = name in edge.vlans
         mode = vlan.addressing.mode
         if mode == "per_edge" and not stated:
@@ -105,17 +108,6 @@ def _vlan_problems(
                 render_path(("vlans", name)),
                 f"VLAN {name} is per-edge on profile {profile.name}{carried};"
                 f" state its address{why}",
-            )
-        elif isinstance(vlan.addressing, PerEdge) and (
-            (address := edge.vlans[name].address).network.prefixlen
-            != vlan.addressing.prefix_length
-        ):
-            yield Problem(
-                file,
-                render_path(("vlans", name, "address")),
-                f"VLAN {name}'s address {address} has prefix length"
-                f" {address.network.prefixlen}; profile {profile.name} gives it"
-                f" {vlan.addressing.prefix_length}",
             )
         elif mode == "shared" and stated:
             yield Problem(
@@ -130,6 +122,27 @@ def _vlan_problems(
                 render_path(("vlans", name, "fixed")),
                 f"VLAN {name}'s DHCP is {vlan.dhcp.mode} on profile {profile.name};"
                 " fixed IPs need the DHCP server, so remove them",
+            )
+
+
+def _local_vlan_problems(
+    file: PurePosixPath | None, edge: Edge, profile: Profile
+) -> Iterator[Problem]:
+    ids = {vlan.vlan_id: name for name, vlan in profile.vlans.items()}
+    for name, local in edge.local_vlans.items():
+        if name in profile.vlans:
+            yield Problem(
+                file,
+                render_path(("local_vlans", name)),
+                f"profile {profile.name} has a VLAN named {name}; name the local"
+                " VLAN otherwise, or take the profile's over in overrides.vlans",
+            )
+        if (other := ids.get(local.vlan_id)) is not None:
+            yield Problem(
+                file,
+                render_path(("local_vlans", name, "vlan_id")),
+                f"profile {profile.name}'s VLAN {other} has VLAN ID {local.vlan_id};"
+                " give the local VLAN another ID",
             )
 
 
@@ -202,6 +215,7 @@ def _edge_problems(documents: Documents) -> Iterator[Problem]:
         profile = documents.profiles.get(edge.profile)
         if profile is not None:
             yield from _vlan_problems(file, edge, profile)
+            yield from _local_vlan_problems(file, edge, profile)
             section = profile.models.get(edge.model)
             yield from _interface_problems(file, edge, profile, section)
             if section is not None:
@@ -265,6 +279,13 @@ def _routed_segments(
             yield mode.segment, render_path((*path, port, "segment"))
 
 
+def _vlan_segments(edge: Edge) -> Iterator[tuple[str, str]]:
+    for path, vlans in edge.vlan_maps:
+        for name, vlan in vlans.items():
+            if isinstance(vlan, VlanOverride):
+                yield vlan.segment, render_path((*path, name, "segment"))
+
+
 def _segments_used(
     documents: Documents,
 ) -> Iterator[tuple[str, PurePosixPath | None, str]]:
@@ -284,6 +305,8 @@ def _segments_used(
             yield segment, file, render_path(("segments", segment))
         path = ("overrides", "interfaces")
         for segment, at in _routed_segments(path, edge.port_overrides):
+            yield segment, file, at
+        for segment, at in _vlan_segments(edge):
             yield segment, file, at
 
 

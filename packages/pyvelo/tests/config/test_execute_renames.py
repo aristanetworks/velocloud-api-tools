@@ -20,29 +20,18 @@ from schedule_helpers import (
     SPOKE,
     SPOKE_1,
     SPOKE_2,
+    SPOKE_X,
     copy_hub_and_spokes,
     drop,
     edit,
     load,
     renamed,
+    spoke_renamed,
     write,
 )
 
-SPOKE_X: Final = ResourceKey("Profile", "ut1-spoke-x")
 CORE_1: Final = ResourceKey("Edge", "ut1-core-1")
 GROUP_X: Final = ResourceKey("AddressGroup", "ut1-dc-x")
-
-
-def spoke_renamed(files: Path) -> Documents:
-    renamed(files, SPOKE, SPOKE_X)
-    for edge in (SPOKE_1, SPOKE_2):
-        edit(
-            files,
-            f"edges/{edge.name}.yaml",
-            "profile: ut1-spoke\n",
-            "profile: ut1-spoke-x\n",
-        )
-    return load(files)
 
 
 def stored(root: Path) -> State:
@@ -336,7 +325,7 @@ async def test_a_rename_with_another_change_in_one_run(tmp_path: Path) -> None:
         files,
         "profiles/ut1-spoke.yaml",
         "dhcp: {mode: server, lease: 4h}",
-        "dhcp: {mode: server, lease: 8h}",
+        "dhcp: {mode: server, lease: 12h}",
     )
     docs, sent = spoke_renamed(files), len(writes(fake))
     report = await run(fake, docs, state)

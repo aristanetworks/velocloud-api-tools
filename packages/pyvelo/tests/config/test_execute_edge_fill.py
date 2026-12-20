@@ -31,7 +31,7 @@ from pyvelo.config.compliance import PutModule, completing_steps
 from pyvelo.config.execute_context import Context
 from pyvelo.config.execute_write import ModuleWrite, build_write, put_data
 from pyvelo.config.load import Documents
-from pyvelo.config.model.edge import EdgeVlan
+from pyvelo.config.model.edge_vlans import EdgeVlan
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.steps import Write, render_step
 from pyvelo.core.json import Json, copy_json

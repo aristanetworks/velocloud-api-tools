@@ -1,0 +1,173 @@
+import copy
+import dataclasses
+import json
+from datetime import timedelta
+from ipaddress import IPv4Interface
+from pathlib import Path
+from typing import Any, Final
+
+import pytest
+from lab_stages import edge_at, edited, readable, readable_keys
+from put_context import desired_at
+from pyvelo.config.bindings.base import FieldRead, Names, Unrepresentable
+from pyvelo.config.bindings.edge_overrides_get import EDGE_OVERRIDES, VLAN_OVERRIDES
+from pyvelo.config.bindings.edge_vlan_overrides_get import LOCAL_VLANS
+from pyvelo.config.bindings.edge_vlans_get import EDGE_VLANS
+from pyvelo.config.bindings.puts import (
+    EDGE_OVERRIDES_PUT,
+    EDGE_VLANS_PUT,
+    LOCAL_VLANS_PUT,
+)
+from pyvelo.config.bindings.vlans_get import networks
+from pyvelo.config.model.edge_overrides import EdgeOverrides
+from pyvelo.config.model.edge_vlans import EdgeVlan, LocalVlan, Pool, VlanOverride
+from pyvelo.config.model.vlan import DhcpServer
+from pyvelo.config.snapshot import EdgeWire
+from pyvelo.core.json import Json
+
+ROWS: Final = (
+    Path(__file__).parents[1] / "fixtures/lab/7.0.1.2/overrides/vlan_rows.jsonl"
+)
+CASES: Final = {
+    case["case"]: case for case in map(json.loads, ROWS.read_text().splitlines())
+}
+STAGE: Final = "18-spoke2-guest-override"
+SETUP, TAKE_OVER, LEASE_OVER, OFF, AFTER_OFF, UI_LOCAL = CASES
+
+
+def at(case: str, octet: int, prefix: int = 24) -> IPv4Interface:
+    first = "10.1" if case == UI_LOCAL else "10.142"
+    return IPv4Interface(f"{first}.{octet}.1/{prefix}")
+
+
+def lease(seconds: int) -> DhcpServer:
+    return DhcpServer(mode="server", lease=timedelta(seconds=seconds))
+
+
+def wire_of(case: str) -> tuple[EdgeWire, Names]:
+    wire, names = edge_at(STAGE, "ut1-spoke-2")
+
+    def rows(found: list[Json]) -> Any:
+        def change(modules: Any) -> None:
+            modules["deviceSettings"]["data"]["lan"]["networks"] = found
+
+        return change
+
+    assert wire.profile is not None
+    profile = edited(wire.profile, rows(CASES[case]["profile"]))
+    edge = edited(wire, rows(CASES[case]["edge"]))
+    return dataclasses.replace(edge, profile=profile), names
+
+
+CAMS: Final = LocalVlan(
+    vlan_id=40,
+    address=at(TAKE_OVER, 40, 26),
+    pool=Pool(start=10, size=20),
+    dhcp=lease(14400),
+)
+GUEST: Final = VlanOverride(address=at(TAKE_OVER, 20), dhcp=lease(14400))
+type _Read = tuple[set[int], dict[str, VlanOverride], dict[str, LocalVlan]]
+EDGE_ONLY: Final = LocalVlan(vlan_id=50, address=at(UI_LOCAL, 50))
+READ: Final[dict[str, _Read]] = {
+    SETUP: ({1, 10, 20}, {}, {}),
+    TAKE_OVER: ({1, 10}, {"guest": GUEST}, {"cams": CAMS}),
+    LEASE_OVER: ({1, 10}, {"guest": GUEST}, {"cams": CAMS}),
+    OFF: ({1, 10, 20}, {}, {"cams": CAMS}),
+    AFTER_OFF: ({1, 10, 20}, {}, {"cams": CAMS}),
+    UI_LOCAL: ({10, 20}, {}, {"edgeonly": EDGE_ONLY}),
+}
+NAMES: Final = {1: "Corporate", 10: "corp", 20: "guest"}
+
+
+@pytest.mark.parametrize("case", READ)
+def test_a_captured_edge_reads_its_vlans_overrides_and_local_vlans(case: str) -> None:
+    wire, names = wire_of(case)
+    inherited, taken_over, local = READ[case]
+    assert readable(EDGE_VLANS.get(wire, names)) == {
+        NAMES[i]: EdgeVlan(address=at(case, i)) for i in inherited
+    }
+    assert readable_keys(VLAN_OVERRIDES.get(wire, names)) == taken_over
+    assert readable_keys(LOCAL_VLANS.get(wire, names)) == local
+
+
+def put_all(
+    wire: EdgeWire,
+    vlans: dict[str, EdgeVlan],
+    taken_over: dict[str, VlanOverride],
+    local: dict[str, LocalVlan],
+) -> EdgeWire:
+    ctx = desired_at(STAGE)
+    wire = EDGE_VLANS_PUT.put(wire, vlans, ctx)
+    wire = EDGE_OVERRIDES_PUT.put(wire, EdgeOverrides(vlans=taken_over), ctx)
+    return LOCAL_VLANS_PUT.put(wire, local, ctx)
+
+
+def rows_by_id(wire: EdgeWire) -> dict[Json, Any]:
+    return {row["vlanId"]: row for row in networks(wire)}
+
+
+@pytest.mark.parametrize("case", READ)
+def test_writing_what_a_captured_edge_reads_rebuilds_each_row(case: str) -> None:
+    wire, names = wire_of(case)
+    vlans = readable(EDGE_VLANS.get(wire, names))
+    _, taken_over, local = READ[case]
+    assert rows_by_id(put_all(wire, vlans, taken_over, local)) == rows_by_id(wire)
+
+
+def test_a_take_over_writes_the_row_the_api_stored() -> None:
+    wire, names = wire_of(SETUP)
+    vlans = readable(EDGE_VLANS.get(wire, names))
+    del vlans["guest"]
+    written = rows_by_id(put_all(wire, vlans, {"guest": GUEST}, {"cams": CAMS}))
+    stored = rows_by_id(wire_of(TAKE_OVER)[0])
+    assert written[20] == stored[20]
+    ui_shape = copy.deepcopy(stored[40])
+    ui_shape["v6Detail"]["addressing"]["cidrPrefix"] = 64
+    assert written[40] == ui_shape
+
+
+def test_an_override_off_writes_the_row_the_api_stored() -> None:
+    wire, names = wire_of(LEASE_OVER)
+    vlans = readable(EDGE_VLANS.get(wire, names)) | {
+        "guest": EdgeVlan(address=at(OFF, 20))
+    }
+    written = rows_by_id(put_all(wire, vlans, {}, {"cams": CAMS}))
+    assert written == rows_by_id(wire_of(OFF)[0])
+
+
+def test_an_override_with_a_child_flag_off_is_still_an_override() -> None:
+    wire, names = wire_of(TAKE_OVER)
+
+    def child_off(modules: Any) -> None:
+        for row in modules["deviceSettings"]["data"]["lan"]["networks"]:
+            if row["vlanId"] == 20:
+                row["dhcp"]["override"] = False
+
+    found = VLAN_OVERRIDES.get(edited(wire, child_off), names)
+    assert readable_keys(found) == {"guest": GUEST}
+
+
+def test_an_override_unlike_its_take_over_holds_only_that_vlan() -> None:
+    wire, names = wire_of(TAKE_OVER)
+
+    def renamed(modules: Any) -> None:
+        for row in modules["deviceSettings"]["data"]["lan"]["networks"]:
+            if row["vlanId"] == 20:
+                row["name"] = "lobby"
+
+    found = readable(VLAN_OVERRIDES.get(edited(wire, renamed), names))
+    assert found == {
+        "guest": Unrepresentable(
+            'VLAN 20 \'guest\': name is "lobby", not "guest"; an override that'
+            " changes it is not supported yet"
+        )
+    }
+    assert readable_keys(LOCAL_VLANS.get(edited(wire, renamed), names)) == {
+        "cams": CAMS
+    }
+
+
+def test_vlan_overrides_that_cannot_be_read_at_all_hold_every_override() -> None:
+    wire, names = wire_of(TAKE_OVER)
+    found = EDGE_OVERRIDES.read(dataclasses.replace(wire, profile=None), names)
+    assert found == FieldRead(Unrepresentable("the edge has no profile"), {})

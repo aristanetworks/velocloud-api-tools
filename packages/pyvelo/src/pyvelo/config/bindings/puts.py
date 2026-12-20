@@ -6,6 +6,7 @@ Segment put: as a put, for a keyed binding in a segment registry; it writes only
     segments named.
 Keyed put: as a put, for a keyed binding over a dict field; it writes the field one
     key at a time and leaves each key the read holds as the wire has it.
+Keyed maps put: as a put, for a keyed maps binding; a keyed put per dict, in order.
 """
 
 from collections.abc import Callable, Mapping
@@ -27,6 +28,7 @@ from pyvelo.config.bindings.address_group_put import (
 from pyvelo.config.bindings.base import (
     Binding,
     KeyedBinding,
+    KeyedMaps,
     Unrepresentable,
     by_key,
 )
@@ -45,10 +47,20 @@ from pyvelo.config.bindings.cloud_security_put import put_cloud_security
 from pyvelo.config.bindings.desired import Desired, PutError
 from pyvelo.config.bindings.edge_interfaces_get import EDGE_INTERFACES
 from pyvelo.config.bindings.edge_interfaces_put import put_edge_port
-from pyvelo.config.bindings.edge_overrides_get import EDGE_OVERRIDES
+from pyvelo.config.bindings.edge_overrides_get import (
+    EDGE_OVERRIDES,
+    PORT_OVERRIDES,
+    VLAN_OVERRIDES,
+)
 from pyvelo.config.bindings.edge_overrides_put import (
     ports_taken_over,
     put_override_port,
+)
+from pyvelo.config.bindings.edge_vlan_overrides_get import LOCAL_VLANS
+from pyvelo.config.bindings.edge_vlan_overrides_put import (
+    put_local_vlan,
+    put_override_vlan,
+    vlans_taken_over,
 )
 from pyvelo.config.bindings.edge_vlans_get import EDGE_VLANS
 from pyvelo.config.bindings.edge_vlans_put import put_edge_vlans
@@ -122,7 +134,27 @@ class KeyedPut[W, V, T]:
         return written
 
 
-type ResourcePut[W] = Put[W, Any] | KeyedPut[W, Any, Any]
+@dataclass(frozen=True)
+class KeyedMapsPut[W, V]:
+    """Writes a field made of keyed dicts: each dict by its own keyed put, in order."""
+
+    binding: KeyedMaps[W]
+    parts: tuple[KeyedPut[W, V, Any], ...]
+
+    def __post_init__(self) -> None:
+        """Refuse parts that are not the binding's parts, in its order."""
+        if tuple(part.binding for part in self.parts) != self.binding.parts:
+            raise ValueError(f"{self.binding.field}: a put per part, in order")
+
+    def put(self, wire: W, value: V, ctx: Desired) -> W:
+        """*wire* with each of *value*'s dicts written by its part."""
+        written = wire
+        for part in self.parts:
+            written = part.put(written, value, ctx)
+        return written
+
+
+type ResourcePut[W] = Put[W, Any] | KeyedPut[W, Any, Any] | KeyedMapsPut[W, Any]
 
 
 def checked_puts[P: ResourcePut[Any] | SegmentPut[Any, Any]](
@@ -153,9 +185,14 @@ VLANS_PUT: Final = Put(VLANS, put_vlans)
 INTERFACES_PUT: Final = Put(INTERFACES, put_models)
 EDGE_VLANS_PUT: Final = Put(EDGE_VLANS, put_edge_vlans)
 EDGE_INTERFACES_PUT: Final = KeyedPut(EDGE_INTERFACES, dict, put_edge_port)
-EDGE_OVERRIDES_PUT: Final = KeyedPut(
-    EDGE_OVERRIDES, ports_taken_over, put_override_port
+EDGE_OVERRIDES_PUT: Final = KeyedMapsPut(
+    EDGE_OVERRIDES,
+    (
+        KeyedPut(PORT_OVERRIDES, ports_taken_over, put_override_port),
+        KeyedPut(VLAN_OVERRIDES, vlans_taken_over, put_override_vlan),
+    ),
 )
+LOCAL_VLANS_PUT: Final = KeyedPut(LOCAL_VLANS, dict, put_local_vlan)
 WAN_LINKS_PUT: Final = Put(WAN_LINKS, put_wan_links)
 BGP_PUT: Final = SegmentPut(BGP, put_bgp)
 VPN_PUT: Final = SegmentPut(VPN, put_vpn)
@@ -182,7 +219,14 @@ PROFILE_SEGMENT_PUTS: Final[tuple[SegmentPut[ProfileWire, Any], ...]] = checked_
     PROFILE_SEGMENT,
 )
 EDGE_PUTS: Final[tuple[ResourcePut[EdgeWire], ...]] = checked_puts(
-    (EDGE_VLANS_PUT, EDGE_INTERFACES_PUT, EDGE_OVERRIDES_PUT, WAN_LINKS_PUT), EDGE
+    (
+        EDGE_VLANS_PUT,
+        EDGE_INTERFACES_PUT,
+        EDGE_OVERRIDES_PUT,
+        LOCAL_VLANS_PUT,
+        WAN_LINKS_PUT,
+    ),
+    EDGE,
 )
 EDGE_SEGMENT_PUTS: Final[tuple[SegmentPut[EdgeWire, Any], ...]] = checked_puts(
     (BGP_PUT,), EDGE_SEGMENT

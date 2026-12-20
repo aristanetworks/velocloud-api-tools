@@ -76,7 +76,7 @@ def refreshed(
     for site in (s for s in keys_of_sites() if s.marker.cascade):
         for key in sorted(new, key=resource_order):
             building = found.get(key) or state.building.get(key)
-            name = via_name(desired.get(key), site.path, site.marker)
+            name = via_name(desired.get(key), site.marker)
             if key.kind != site.referrer or building is None or name is None:
                 continue
             target = ResourceKey(site.target, name)

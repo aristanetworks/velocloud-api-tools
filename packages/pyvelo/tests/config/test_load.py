@@ -166,6 +166,15 @@ def test_missing_target_is_a_problem(root: Path) -> None:
     )
 
 
+def test_a_lease_the_vco_refuses_is_refused(root: Path) -> None:
+    edit(root, str(SPOKE), "lease: 4h", "lease: 2h")
+    [problem] = problems_of(root)
+    assert (problem.location, problem.message) == (
+        "vlans.guest.dhcp.server.lease",
+        "a lease of 2h is refused by the VCO; write one of 15m, 1h, 4h, 12h, 24h, 168h",
+    )
+
+
 def test_every_broken_file_is_reported(root: Path) -> None:
     edit(root, str(SPOKE), "lease: 4h", "lease: 1:30")
     edit(root, "edges/ut1-hub-1.yaml", "model: edge6X0", "model: nope")

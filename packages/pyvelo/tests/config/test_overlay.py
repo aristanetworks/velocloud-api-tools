@@ -285,7 +285,7 @@ def test_written_keeps_a_drifted_leaf() -> None:
     lease = ("vlans", "corp", "dhcp")
     guest = ("vlans", "guest", "dhcp")
     observed = with_lease(spoke(), "corp", "12h")
-    desired = with_lease(spoke(), "guest", "8h")
+    desired = with_lease(spoke(), "guest", "12h")
     change = FieldChange(
         guest,
         FieldOutcome.APPLY,
@@ -317,12 +317,12 @@ def test_written_sends_a_resent_leaf_over_the_reading() -> None:
 def test_written_sends_a_change_over_a_resent_leaf() -> None:
     observed = with_lease(spoke(), "corp", "12h")
     change = FieldChange(
-        CORP_DHCP, FieldOutcome.APPLY, ABSENT, _corp_dhcp("8h"), _corp_dhcp("12h")
+        CORP_DHCP, FieldOutcome.APPLY, ABSENT, _corp_dhcp("12h"), _corp_dhcp("12h")
     )
     resent: dict[FieldPath, Json] = {CORP_DHCP: _corp_dhcp("4h")}
     write = Write(SPOKE, "deviceSettings", (change,), "build", resent=resent)
     result = flatten(written(observed, observed, write, new=False, held=())).leaves
-    assert result[CORP_DHCP] == _corp_dhcp("8h")
+    assert result[CORP_DHCP] == _corp_dhcp("12h")
 
 
 def test_written_overlays_the_changes_as_the_state_does() -> None:
@@ -336,7 +336,7 @@ def test_written_overlays_the_changes_as_the_state_does() -> None:
             guest,
             FieldOutcome.APPLY,
             seen.leaves[guest],
-            {"mode": "server", "lease": "8h", "options": []},
+            {"mode": "server", "lease": "12h", "options": []},
             {"mode": "server", "lease": "4h", "options": []},
         ),
         *(

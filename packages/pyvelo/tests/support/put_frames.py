@@ -20,12 +20,14 @@ from put_frames_lan import (
     EDGE_VLAN_KEYS,
     PORT_KEYS,
     VLAN_KEYS,
-    inherited_routed_rows,
+    inherited_rows,
+    inherited_vlan_rows,
     port_rows,
     routed_rows,
     vlan_rows,
     without_ports,
     without_routed,
+    without_routed_or_vlans,
     without_vlans,
 )
 from put_frames_policy import DEFAULT_RULE_KEYS, POLICY_RULE_KEYS
@@ -139,7 +141,10 @@ PUT_FRAMES: Final[dict[tuple[str, str], Frame]] = {
         "deviceSettings", routed_rows, EDGE_INTERFACE_KEYS, without_routed
     ),
     ("Edge", "overrides"): Frame(
-        "deviceSettings", inherited_routed_rows, frozenset(), without_routed
+        "deviceSettings", inherited_rows, frozenset(), without_routed_or_vlans
+    ),
+    ("Edge", "local_vlans"): Frame(
+        "deviceSettings", inherited_vlan_rows, frozenset(), without_vlans
     ),
     ("Edge", "bgp"): Frame(
         "deviceSettings",

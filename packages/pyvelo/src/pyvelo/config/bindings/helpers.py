@@ -1,14 +1,14 @@
 """Small reads over module JSON that bindings share."""
 
 import functools
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from ipaddress import IPv4Address, IPv4Interface, IPv4Network
-from typing import Final, cast
+from typing import Final, NamedTuple, cast
 
 from pydantic import TypeAdapter, ValidationError
 
 from pyvelo.config.bindings.base import Read, Unrepresentable
-from pyvelo.config.flatten import render_value
+from pyvelo.config.flatten import FieldPath, render_value
 from pyvelo.config.identity import ConfiguredWire
 from pyvelo.config.load import validation_problems
 from pyvelo.config.model import kind_noun
@@ -312,3 +312,30 @@ def unknown_key(
     allowed = {key for keys in known for key in keys}
     extra = sorted(row.keys() - allowed)
     return Unrepresentable(f"{item_label}: has key {extra[0]}") if extra else None
+
+
+class Difference(NamedTuple):
+    """Where two JSON values first differ, and the value each holds there."""
+
+    path: FieldPath
+    found: Value
+    wanted: Value
+
+
+def first_difference(
+    found: Value,
+    wanted: Value,
+    *,
+    ignored: Collection[str] = (),
+    at: FieldPath = (),
+) -> Difference | None:
+    """Where *found* first differs from *wanted*; *ignored* top-level keys skipped."""
+    if is_dict(found) and is_dict(wanted):
+        for key in sorted(found.keys() | wanted.keys()):
+            if not at and key in ignored:
+                continue
+            inner = found.get(key, ABSENT), wanted.get(key, ABSENT)
+            if difference := first_difference(*inner, at=(*at, key)):
+                return difference
+        return None
+    return None if same_json(found, wanted) else Difference(at, found, wanted)

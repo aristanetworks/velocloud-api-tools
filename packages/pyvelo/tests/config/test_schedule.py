@@ -187,16 +187,17 @@ def test_a_rewrite_skips_an_edge_whose_module_is_held() -> None:
     ] == [
         (
             SPOKE_2,
-            ("vlans",),
+            path,
             HoldCause.NOT_REWRITTEN,
             ("segments", GLOBAL_SEGMENT, "bgp"),
             SPOKE,
             "r",
         )
+        for path in (("vlans",), ("overrides", "vlans"))
     ]
     assert render_schedule(result).endswith(
-        "? Edge ut1-spoke-2 vlans: not rewritten after Profile ut1-spoke changed:"
-        ' segments["Global Segment"].bgp is held: r\n'
+        "? Edge ut1-spoke-2 overrides.vlans: not rewritten after Profile ut1-spoke"
+        ' changed: segments["Global Segment"].bgp is held: r\n'
     )
 
 

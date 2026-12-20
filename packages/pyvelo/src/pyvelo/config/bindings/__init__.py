@@ -16,6 +16,7 @@ from pyvelo.config.bindings.cloud_security_get import CLOUD_SECURITY
 from pyvelo.config.bindings.edge_interfaces_get import EDGE_INTERFACES
 from pyvelo.config.bindings.edge_overrides_get import EDGE_OVERRIDES
 from pyvelo.config.bindings.edge_rules_get import own_business_policy, own_firewall
+from pyvelo.config.bindings.edge_vlan_overrides_get import LOCAL_VLANS
 from pyvelo.config.bindings.edge_vlans_get import EDGE_VLANS
 from pyvelo.config.bindings.firewall_get import FIREWALL
 from pyvelo.config.bindings.interfaces_get import INTERFACES
@@ -93,6 +94,7 @@ EDGE: Final = checked(
         EDGE_VLANS,
         EDGE_INTERFACES,
         EDGE_OVERRIDES,
+        LOCAL_VLANS,
         WAN_LINKS,
     ),
     Edge,

@@ -118,7 +118,7 @@ def test_adopting_writes_no_value_the_model_gives_unless_the_files_state_it(
         "vlan_id": 40,
         "addressing": {"mode": "shared", "address": "172.16.40.1/24"},
     }
-    changed = with_guest_lease(spoke, 2)
+    changed = with_guest_lease(spoke, 1)
     segment = changed.segments[GLOBAL_SEGMENT]
     policy = (rule, *segment.business_policy)
     in_vco = changed.model_copy(
@@ -139,7 +139,7 @@ def test_adopting_writes_no_value_the_model_gives_unless_the_files_state_it(
     }
     edits = adopted_edits(Profile, stated, observed)
     assert edits == {
-        DHCP: {"mode": "server", "lease": "2h"},
+        DHCP: {"mode": "server", "lease": "1h"},
         (*POLICY, "bulk-app"): {
             "name": "bulk-app",
             "match": {"application": "Dropbox"},

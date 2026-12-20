@@ -1,4 +1,4 @@
-"""An Edge's own port values, and the ports it takes over from its profile."""
+"""An Edge's own port values, and the ports and VLANs it takes over."""
 
 from collections.abc import Mapping
 from ipaddress import IPv4Address, IPv4Interface
@@ -7,9 +7,10 @@ from typing import Annotated, Final, Self, get_args
 from pydantic import Field, model_validator
 
 from pyvelo.config.flatten import FieldPath
-from pyvelo.config.model.common import FieldProblem, UserModel, refuse
+from pyvelo.config.model.common import FieldProblem, Name, UserModel, refuse
+from pyvelo.config.model.edge_vlans import VlanOverride
 from pyvelo.config.model.profile import Access, Disabled, Interface, Routed, Trunk
-from pyvelo.config.ownership import TakesOver
+from pyvelo.config.ownership import KeysOf, TakesOver
 from pyvelo.core.json import is_dict
 
 _LATER_MODES: Final = frozenset(
@@ -86,6 +87,12 @@ class EdgeOverrides(UserModel):
         Field(default_factory=dict[str, RoutedOverride])
     )
     """Ports taken over from the profile, by port name; each left out of interfaces."""
+    vlans: Annotated[
+        dict[Name, VlanOverride],
+        KeysOf("profile", ("vlans",), cascade=True),
+        TakesOver(("vlans",)),
+    ] = Field(default_factory=dict[Name, VlanOverride])
+    """Profile VLANs taken over, by VLAN name; each left out of vlans."""
 
 
 def effective_routed(

@@ -25,6 +25,7 @@ from schedule_helpers import HUB_AND_SPOKES, SPOKE_1, load, write
 DISABLE_BACKHAUL: Final = "edge/disableEdgeForBackHaul"
 OVERRIDES: Final = "overrides-routed"
 USER_OVERLAY: Final = "overrides-user-overlay"
+VLAN_OVERRIDES: Final = "overrides-vlans"
 CHAINS: Final = (
     "s3e-chain",
     "s3e-two-hubs",
@@ -36,7 +37,7 @@ CHAINS: Final = (
                 not (LAB / "runs" / name).is_dir(), reason="not recorded yet"
             ),
         )
-        for name in (OVERRIDES, USER_OVERLAY)
+        for name in (OVERRIDES, USER_OVERLAY, VLAN_OVERRIDES)
     ),
 )
 type UiEdit = Callable[[FakeVco, Path], None]

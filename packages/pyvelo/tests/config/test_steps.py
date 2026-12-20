@@ -412,7 +412,7 @@ def test_a_name_change_is_one_rename_call() -> None:
 def test_a_rename_comes_before_the_resources_module_writes() -> None:
     profile = desired(SPOKE)
     assert isinstance(profile, Profile)
-    assert renamed_steps(SPOKE, with_guest_lease(profile, 8)) == [
+    assert renamed_steps(SPOKE, with_guest_lease(profile, 12)) == [
         "rename Profile ut1-spoke to ut1-spoke-x",
         "write Profile ut1-spoke-x deviceSettings",
     ]

@@ -145,5 +145,19 @@ def inherited_routed_rows(data: dict[str, Json]) -> Rows:
     }
 
 
+def inherited_vlan_rows(data: dict[str, Json]) -> Rows:
+    return {k: r for k, r in vlan_rows(data).items() if r.get("override") is not True}
+
+
+def inherited_rows(data: dict[str, Json]) -> Rows:
+    found: Rows = {("vlan", k): r for k, r in inherited_vlan_rows(data).items()}
+    found |= {("port", k): r for k, r in inherited_routed_rows(data).items()}
+    return found
+
+
+def without_routed_or_vlans(data: dict[str, Json]) -> Json:
+    return without(data, frozenset({"routedInterfaces", "lan.networks"}))
+
+
 def without_routed(data: dict[str, Json]) -> Json:
     return without(data, frozenset({"routedInterfaces"}))

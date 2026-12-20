@@ -1,5 +1,5 @@
 import dataclasses
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from ipaddress import IPv4Network
 from typing import Protocol, final, override
 
@@ -29,8 +29,7 @@ LATEST = snapshot("38-transport-groups")
 class _Bound[W](Protocol):
     @property
     def source(self) -> Source: ...
-    @property
-    def get(self) -> Callable[[W, Names], object]: ...
+    def read(self, wire: W, names: Names) -> object: ...
 
 
 @final
@@ -59,7 +58,7 @@ def modules_read[W: (ProfileWire, EdgeWire)](
     found: set[str] = set()
     for wire in wires.values():
         recorded = _Recorded(wire.modules)
-        binding.get(dataclasses.replace(wire, modules=recorded), Names.of(LATEST))
+        binding.read(dataclasses.replace(wire, modules=recorded), Names.of(LATEST))
         found |= recorded.read
     return found
 

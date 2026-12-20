@@ -8,6 +8,7 @@ from pyvelo.config.bindings.interfaces_put import PORT_TEMPLATES
 from pyvelo.config.load import Documents, load_documents
 from pyvelo.config.model import Edge, Profile, ResourceKey
 from pyvelo.config.model.edge_overrides import EdgeOverrides, RoutedOverride
+from pyvelo.config.model.edge_vlans import LocalVlan, VlanOverride
 from pyvelo.config.model.profile import Access, Routed
 from pyvelo.config.plan import plan_offline
 from pyvelo.config.problems import Problem
@@ -320,3 +321,68 @@ def test_a_move_over_a_held_vco_override_refuses_the_schedule_before_any_call() 
             " the move"
         ),
     )
+
+
+def spoke_2_with(**update: object) -> Documents:
+    base = load_documents(HUB_AND_SPOKES)
+    edge = base.edges["ut1-spoke-2"].model_copy(update=update)
+    return replace(base, edges={**base.edges, "ut1-spoke-2": edge})
+
+
+CAMS: Final = LocalVlan(vlan_id=40, address=IPv4Interface("10.2.40.1/26"))
+
+
+def test_an_edge_vlan_address_outside_the_checked_range_is_refused() -> None:
+    narrow = CAMS.model_copy(update={"address": IPv4Interface("10.2.40.1/31")})
+    docs = spoke_2_with(local_vlans={"cams": narrow})
+    assert messages(list(unsupported(docs))) == [
+        "VLAN cams: a /31 prefix is not supported yet"
+    ]
+
+
+@pytest.mark.parametrize("model", ["edge6X0", "edge510"])
+def test_overriding_a_shared_vlan_is_refused(model: str) -> None:
+    voice = VlanOverride(address=IPv4Interface("172.16.30.1/24"))
+    docs = spoke_2_with(model=model, overrides=EdgeOverrides(vlans={"voice": voice}))
+    shared = "VLAN voice is shared on profile ut1-spoke; overriding a shared VLAN"
+    assert messages(list(unsupported(docs))) == [f"{shared} is not supported yet"]
+
+
+GUEST_TAKEN: Final = EdgeOverrides(
+    vlans={"guest": VlanOverride(address=IPv4Interface("10.2.20.1/24"))}
+)
+
+
+@pytest.mark.parametrize(
+    ("update", "refused"),
+    [
+        ({"overrides": GUEST_TAKEN}, "while overriding guest"),
+        ({"local_vlans": {"cams": CAMS}}, "with local VLANs cams"),
+    ],
+)
+def test_moving_an_edge_with_overrides_or_local_vlans_is_refused(
+    update: dict[str, object], refused: str
+) -> None:
+    observed = edge_at("17-spoke-edges", "ut1-spoke-2")
+    desired = observed.model_copy(update={"profile": "ut1-hub", **update})
+    [problem] = messages(list(unsupported_changes(desired, observed, held=())))
+    assert f"moving to profile ut1-hub {refused} is not supported yet" in problem
+
+
+def test_moving_an_edge_whose_vco_has_a_local_vlan_the_file_drops_is_refused() -> None:
+    desired = edge_at("17-spoke-edges", "ut1-spoke-2")
+    observed = desired.model_copy(update={"local_vlans": {"cams": CAMS}})
+    moved = desired.model_copy(update={"profile": "ut1-hub"})
+    [problem] = messages(list(unsupported_changes(moved, observed, held=())))
+    assert "turning off the overrides of cams" in problem
+
+
+@pytest.mark.parametrize("field", ["overrides", "local_vlans"])
+def test_moving_an_edge_whose_vco_overrides_cannot_be_read_at_all_is_refused(
+    field: str,
+) -> None:
+    observed = edge_at("17-spoke-edges", "ut1-spoke-2")
+    moved = observed.model_copy(update={"profile": "ut1-hub"})
+    assert messages(list(unsupported_changes(moved, observed, held={(field,)}))) == [
+        f"moving to profile ut1-hub while {field} cannot be read is not supported yet"
+    ]

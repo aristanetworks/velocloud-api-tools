@@ -145,16 +145,9 @@ def test_per_edge_vlan_on_no_port_without_an_address(root: Path) -> None:
     )
 
 
-def test_edge_address_must_match_the_vlan_prefix_length(root: Path) -> None:
+def test_an_edge_address_may_have_its_own_prefix_length(root: Path) -> None:
     edit(root, SPOKE_1, "10.1.10.1/24", "10.1.10.1/25")
-    assert found(root) == (
-        Problem(
-            SPOKE_1,
-            "vlans.corp.address",
-            "VLAN corp's address 10.1.10.1/25 has prefix length 25;"
-            " profile ut1-spoke gives it 24",
-        ),
-    )
+    assert found(root) == ()
 
 
 @pytest.mark.parametrize(
@@ -656,4 +649,55 @@ def test_an_override_with_a_user_defined_overlay_needs_a_link(root: Path) -> Non
         ),
     )
     link_ge3(root, SPOKE_2)
+    assert found(root) == ()
+
+
+GUEST_OVERRIDE: Final = "overrides:\n  vlans:\n    guest: {address: 10.2.20.1/25}\n"
+GUEST_ADDRESS: Final = "  guest: {address: 10.2.20.1/24}\n"
+
+
+def test_a_vlan_taken_over_needs_no_address_in_vlans(root: Path) -> None:
+    edit(root, SPOKE_2, GUEST_ADDRESS, "")
+    (root / SPOKE_2).write_text((root / SPOKE_2).read_text() + GUEST_OVERRIDE)
+    assert found(root) == ()
+
+
+def test_a_vlan_both_inherited_and_taken_over_is_refused(root: Path) -> None:
+    (root / SPOKE_2).write_text((root / SPOKE_2).read_text() + GUEST_OVERRIDE)
+    with pytest.raises(DocumentError, match=r"overrides\.vlans\.guest: guest is also"):
+        load_documents(root)
+
+
+LOCAL_GUEST: Final = "guest: {vlan_id: 40, address: 10.2.40.1/24}"
+LOCAL_20: Final = "cams: {vlan_id: 20, address: 10.2.40.1/24}"
+
+
+@pytest.mark.parametrize(
+    ("local", "where", "problem"),
+    [
+        (LOCAL_GUEST, "local_vlans.guest", "profile ut1-spoke has a VLAN named guest;"),
+        (
+            LOCAL_20,
+            "local_vlans.cams.vlan_id",
+            "profile ut1-spoke's VLAN guest has VLAN ID 20;",
+        ),
+    ],
+)
+def test_a_local_vlan_the_profile_has_is_refused(
+    root: Path, local: str, where: str, problem: str
+) -> None:
+    (root / SPOKE_2).write_text(
+        (root / SPOKE_2).read_text() + f"local_vlans:\n  {local}\n"
+    )
+    [refused] = found(root)
+    assert (refused.file, refused.location) == (SPOKE_2, where)
+    assert refused.message.startswith(problem)
+
+
+def test_a_local_vlan_on_no_profile_vlan_is_valid(root: Path) -> None:
+    (root / SPOKE_2).write_text(
+        (root / SPOKE_2).read_text()
+        + "local_vlans:\n  cams: {vlan_id: 40, address: 10.2.40.1/26,"
+        " pool: {start: 10, size: 20}, dhcp: {mode: server, lease: 4h}}\n"
+    )
     assert found(root) == ()
