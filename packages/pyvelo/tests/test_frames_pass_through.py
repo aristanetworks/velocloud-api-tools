@@ -28,7 +28,7 @@ from pyvelo.core.filters import F
 from pyvelo.frames._firewall import FILTERED_FIREWALL
 from pyvelo.frames.enums import EnterpriseFirewallType
 from pyvelo.frames.reader import FrameReader
-from pyvelo.testing.operations import stub_group
+from pyvelo.testing.operations import StubGroups
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -92,7 +92,7 @@ def interval() -> ApiInterval:
 
 
 @final
-class Stub:
+class Stub(StubGroups):
     def __init__(self) -> None:
         self.requests: list[Any] = []
         self.given: list[dict[str, object]] = []
@@ -160,26 +160,6 @@ class Stub:
         return Reported(
             await self._firewall(request, FirewallUrlReputationMetricsItem), None
         )
-
-    @property
-    def metrics(self) -> SimpleNamespace:
-        return stub_group(
-            get_enterprise_flow_metrics=self.get_enterprise_flow_metrics,
-            get_enterprise_firewall_edge_count_metrics=self.get_enterprise_firewall_edge_count_metrics,
-            get_enterprise_firewall_idps_metrics=self.get_enterprise_firewall_idps_metrics,
-            get_enterprise_firewall_edge_summary_metrics=self.get_enterprise_firewall_edge_summary_metrics,
-            get_enterprise_firewall_malicious_ip_metrics=self.get_enterprise_firewall_malicious_ip_metrics,
-            get_enterprise_firewall_url_category_metrics=self.get_enterprise_firewall_url_category_metrics,
-            get_enterprise_firewall_url_reputation_metrics=self.get_enterprise_firewall_url_reputation_metrics,
-        )
-
-    @property
-    def link_quality_event(self) -> SimpleNamespace:
-        return stub_group(get_link_quality_events=self.get_link_quality_events)
-
-    @property
-    def monitoring(self) -> SimpleNamespace:
-        return stub_group(get_enterprise_nni_series=self.get_enterprise_nni_series)
 
 
 @pytest.mark.anyio

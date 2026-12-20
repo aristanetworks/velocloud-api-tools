@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast, final
 
 import pytest
@@ -23,13 +22,12 @@ from pyvelo.core import ApiInterval
 from pyvelo.frames._helpers import camel_to_snake, metric_columns
 from pyvelo.frames.enums import FlowGroupBy, FlowMetric
 from pyvelo.frames.reader import FrameReader
-from pyvelo.testing.operations import stub_group
+from pyvelo.testing.operations import StubGroups
 
 from ._replay import recording
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from types import SimpleNamespace
 
     from pyvelo.client.protocol import VcoClientProtocol
 
@@ -46,7 +44,7 @@ def interval() -> ApiInterval:
 
 
 @final
-class Stub:
+class Stub(StubGroups):
     def __init__(
         self,
         *,
@@ -87,19 +85,6 @@ class Stub:
 
     async def get_edge_link_metrics(self, request: object) -> Sequence[object]:
         return self._answer(request)
-
-    @property
-    def metrics(self) -> SimpleNamespace:
-        return stub_group(
-            get_edge_app_metrics=self.get_edge_app_metrics,
-            get_edge_app_series=self.get_edge_app_series,
-            get_enterprise_flow_metrics=self.get_enterprise_flow_metrics,
-            get_edge_link_metrics=self.get_edge_link_metrics,
-        )
-
-    @property
-    def configuration(self) -> SimpleNamespace:
-        return stub_group(get_applications=self.get_applications)
 
 
 def test_metric_columns_snake_case_in_order_without_duplicates() -> None:

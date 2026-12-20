@@ -39,7 +39,7 @@ from pyvelo.client.vco_client import VcoClient
 from pyvelo.core.layers import Edge, Profile
 from pyvelo.testing.fixtures import make_transport, network_segment_wire
 from pyvelo.testing.module_store import ModuleStore, configuration_row, module_row
-from pyvelo.testing.operations import StubRead
+from pyvelo.testing.operations import bind_handlers
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Sequence
@@ -215,25 +215,11 @@ class MockVcoClient(VcoClient):
         )
         self.calls: list[tuple[str, object]] = []
         self._configuration_calls: ConfigurationGroup = ConfigurationGroup(self)
-        vars(self.configuration).update(
-            get_configuration=self.get_configuration,
-            update_configuration_module=self.update_configuration_module,
-            insert_configuration_module=self.insert_configuration_module,
-            delete_configuration_module=StubRead(self.delete_configuration_module),
-        )
         self._read_stack: Callable[
             [GetEdgeConfigurationStack], Awaitable[GetEdgeConfigurationStackResult]
         ] = self.edge.get_edge_configuration_stack
-        vars(self.edge)["get_edge_configuration_stack"] = (
-            self.get_edge_configuration_stack
-        )
-        vars(self.enterprise).update(
-            get_enterprise_edges=StubRead(self.get_enterprise_edges),
-            get_enterprise_configurations=StubRead(self.get_enterprise_configurations),
-            get_enterprise_network_segments=StubRead(
-                self.get_enterprise_network_segments
-            ),
-        )
+        for group in (self.configuration, self.edge, self.enterprise):
+            bind_handlers(group, self)
         self.update_requests: list[UpdateConfigurationModule] = []
         self.insert_requests: list[InsertConfigurationModule] = []
         self.delete_requests: list[DeleteConfigurationModule] = []

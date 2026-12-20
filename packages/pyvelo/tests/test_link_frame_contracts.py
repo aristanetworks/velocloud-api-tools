@@ -20,13 +20,12 @@ from pyvelo.client.schemas.metrics import (
 from pyvelo.core import ApiInterval
 from pyvelo.frames.enums import FlowGroupBy
 from pyvelo.frames.reader import FrameReader
-from pyvelo.testing.operations import stub_group
+from pyvelo.testing.operations import StubGroups
 
 from ._replay import recording
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from types import SimpleNamespace
 
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.client.schemas.metrics import (
@@ -96,7 +95,7 @@ class TestLinkRequestSchemas:
 
 
 class TestLinkFrameRequests:
-    class FakeClient:
+    class FakeClient(StubGroups):
         def __init__(self, series: Sequence[EdgeLinkSeriesItem] = ()) -> None:
             self.series: Sequence[EdgeLinkSeriesItem] = series
             self.link_series_requests: list[GetEdgeLinkSeries] = []
@@ -113,14 +112,6 @@ class TestLinkFrameRequests:
         ) -> GetLinkQualityEventsResult:
             self.qoe_requests.append(request)
             return GetLinkQualityEventsResult()
-
-        @property
-        def metrics(self) -> SimpleNamespace:
-            return stub_group(get_edge_link_series=self.get_edge_link_series)
-
-        @property
-        def link_quality_event(self) -> SimpleNamespace:
-            return stub_group(get_link_quality_events=self.get_link_quality_events)
 
     def _reader(self, client: FakeClient) -> FrameReader:
         protocol = cast("VcoClientProtocol", cast("object", client))
@@ -156,7 +147,7 @@ class TestLinkFrameRequests:
         assert payload["links"] == [17]
 
 
-class AppFlowTestClient:
+class AppFlowTestClient(StubGroups):
     async def get_applications(self, _request: object) -> GetAllApplicationsResult:
         return GetAllApplicationsResult.model_validate(
             recording("applications", "flows_events")
@@ -199,17 +190,6 @@ class AppFlowTestClient:
             ],
             None,
         )
-
-    @property
-    def metrics(self) -> SimpleNamespace:
-        return stub_group(
-            get_edge_app_metrics=self.get_edge_app_metrics,
-            get_edge_app_series=self.get_edge_app_series,
-        )
-
-    @property
-    def configuration(self) -> SimpleNamespace:
-        return stub_group(get_applications=self.get_applications)
 
 
 @pytest.mark.anyio

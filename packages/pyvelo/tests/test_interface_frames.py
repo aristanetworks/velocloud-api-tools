@@ -15,11 +15,9 @@ from pyvelo.core import ApiInterval
 from pyvelo.core.identity import EdgeIdentity
 from pyvelo.frames._time import INTERVAL_ALIGNED
 from pyvelo.frames.display_names import METRIC_NAMES, display_for
-from pyvelo.testing.operations import stub_group
+from pyvelo.testing.operations import StubGroups
 
 if TYPE_CHECKING:
-    from types import SimpleNamespace
-
     from pyvelo.frames.reader import FrameReader
 
 START = datetime(2025, 12, 14, tzinfo=UTC)
@@ -37,7 +35,7 @@ ITEM = {
 
 
 @final
-class Stub:
+class Stub(StubGroups):
     def __init__(self, items: list[Any]) -> None:
         self.items = items
         self.sent: list[GetEdgeNetworkInterfaceSeries] = []
@@ -50,13 +48,6 @@ class Stub:
     ) -> list[Any]:
         self.sent.append(request)
         return [EdgeNetworkInterfaceSeriesItem.model_validate(i) for i in self.items]
-
-    @property
-    def metrics(self) -> SimpleNamespace:
-        return stub_group(
-            get_edge_network_interface_metrics=self.get_edge_network_interface_metrics,
-            get_edge_network_interface_series=self.get_edge_network_interface_series,
-        )
 
 
 @pytest.fixture(autouse=True)

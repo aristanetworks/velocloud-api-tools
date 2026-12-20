@@ -20,11 +20,9 @@ from pyvelo.core.identity import EdgeIdentity
 from pyvelo.frames._helpers import camel_to_snake
 from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, IRREGULAR
 from pyvelo.frames.reader import FrameReader
-from pyvelo.testing.operations import stub_group
+from pyvelo.testing.operations import StubGroups
 
 if TYPE_CHECKING:
-    from types import SimpleNamespace
-
     from pyvelo.client.protocol import VcoClientProtocol
 
 START = datetime(2026, 12, 13, tzinfo=UTC)
@@ -73,7 +71,7 @@ def _snake(metrics: type[StatusMetric | GatewayStatusMetric]) -> list[str]:
 
 
 @final
-class Stub:
+class Stub(StubGroups):
     def __init__(self, answer: dict[str, Any]) -> None:
         self.answer = answer
         self.requests: list[Any] = []
@@ -97,15 +95,6 @@ class Stub:
     ) -> GatewayStatusSeriesResult:
         self.requests.append(request)
         return GatewayStatusSeriesResult.model_validate(self.answer)
-
-    @property
-    def metrics(self) -> SimpleNamespace:
-        return stub_group(
-            get_edge_status_metrics=self.get_edge_status_metrics,
-            get_edge_status_series=self.get_edge_status_series,
-            get_gateway_status_metrics=self.get_gateway_status_metrics,
-            get_gateway_status_series=self.get_gateway_status_series,
-        )
 
 
 @pytest.fixture(autouse=True)

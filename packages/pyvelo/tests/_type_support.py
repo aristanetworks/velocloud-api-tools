@@ -42,13 +42,22 @@ def json_list(value: JsonValue) -> list[JsonValue]:
 
 
 def recorder(
-    sent: list[JsonObject], result: JsonValue
+    sent: list[JsonObject],
+    result: JsonValue | Callable[[JsonObject], JsonValue],
+    *,
+    methods: list[str] | None = None,
 ) -> Callable[[httpx2.Request], httpx2.Response]:
     def handler(request: httpx2.Request) -> httpx2.Response:
         body = parse_json_object(request.content)
-        sent.append(json_object(body["params"]))
+        params = json_object(body["params"])
+        sent.append(params)
+        if methods is not None:
+            method = body["method"]
+            assert isinstance(method, str)
+            methods.append(method)
+        answer = result(params) if callable(result) else result
         return httpx2.Response(
-            200, json={"jsonrpc": "2.0", "id": body["id"], "result": result}
+            200, json={"jsonrpc": "2.0", "id": body["id"], "result": answer}
         )
 
     return handler

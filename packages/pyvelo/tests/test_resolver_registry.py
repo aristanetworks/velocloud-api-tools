@@ -3,7 +3,6 @@
 import asyncio
 import uuid
 from dataclasses import dataclass
-from types import SimpleNamespace
 from typing import Any, ClassVar, assert_type, cast, override
 
 import pytest
@@ -45,7 +44,7 @@ from pyvelo.resolvers.profile import ProfileResolver
 from pyvelo.resolvers.segment import SegmentResolver
 from pyvelo.resolvers.service_group import ServiceGroupResolver
 from pyvelo.testing import make_network_service_resolver, make_segment_resolver
-from pyvelo.testing.operations import stub_group
+from pyvelo.testing.operations import StubGroups
 
 # ---------------------------------------------------------------------------
 # Test identity types
@@ -934,7 +933,7 @@ async def test_ambiguity_key_names_the_id_to_give() -> None:
 EDGE_LOGICAL_IDS = [uuid.UUID(int=n) for n in (1, 2, 3)]
 
 
-class _EdgeClient:
+class _EdgeClient(StubGroups):
     async def get_enterprise_edges(
         self, _request: object, *, filters: object = None
     ) -> list[GetEnterpriseEdgesItem]:
@@ -945,10 +944,6 @@ class _EdgeClient:
             )
             for n, logical_id in enumerate(EDGE_LOGICAL_IDS)
         ]
-
-    @property
-    def enterprise(self) -> SimpleNamespace:
-        return stub_group(get_enterprise_edges=self.get_enterprise_edges)
 
 
 async def loaded_edges() -> tuple[ResolverRegistry, EdgeResolver]:
@@ -1054,16 +1049,12 @@ async def test_find_raises_the_refusal_of_a_lookup_the_resolver_cannot_answer() 
         }
     )
 
-    class Pages:
+    class Pages(StubGroups):
         def get_enterprise_edges(
             self, request: object, *, filters: object = None
         ) -> Paged[GetEnterpriseEdgesItem]:
             del request, filters
             return Paged.from_pages([[edge]])
-
-        @property
-        def enterprise(self) -> SimpleNamespace:
-            return stub_group(get_enterprise_edges=self.get_enterprise_edges)
 
     resolver = LinkResolver(cast("VcoClientProtocol", cast("object", Pages())))
     await resolver.load(ResolverContext(enterprise_id=1))
