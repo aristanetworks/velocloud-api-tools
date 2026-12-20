@@ -52,7 +52,20 @@ def _missing(changes: ChangeSet, graph: Graph) -> tuple[Need, ...]:
             )
         )
     )
-    return tuple(n for n in needs if not graph.covers(n))
+    unread = [
+        d.slot
+        for d in changes.decisions
+        if d.decision.blocked and not isinstance(d.decision.observed, (Known, Absent))
+    ]
+    sources = {
+        changes.before.evidence[e].population
+        for s in unread
+        if s in changes.before.derivations
+        for e in changes.before.derivations[s].evidence
+    }
+    if unread and not sources:
+        return needs
+    return tuple(n for n in needs if n.membership in sources or not graph.covers(n))
 
 
 def _issues(

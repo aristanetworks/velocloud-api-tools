@@ -17,8 +17,10 @@ from pyvelo.config.compiler.actions import (
     Truth,
     Witness,
     World,
+    with_waits,
 )
 from pyvelo.config.compiler.claims import Equals, Missing
+from pyvelo.config.compiler.keys import slot_order
 from pyvelo.config.compiler.regions import (
     Coupled,
     Region,
@@ -69,11 +71,7 @@ def _hold(problem: Problem) -> Reason | None:
 def _terminal(problem: Problem) -> tuple[Requirement, ...]:
     goals = list(problem.goals)
     goals.extend(problem.initial.obligations)
-    for slot, old in problem.initial.facts.items():
-        if slot in problem.protected:
-            goals.append(
-                Condition(slot, Equals(old.value) if isinstance(old, Known) else old)
-            )
+    goals.extend(problem.initial.capture(sorted(problem.protected, key=slot_order)))
     return tuple(dict.fromkeys(goals))
 
 
@@ -254,7 +252,11 @@ def prepare(problem: Problem, limits: Limits) -> Problem | Blocked:
             issues=problem.issues,
             missing=problem.missing,
         )
-    domain = replace(problem, goals=_terminal(problem))
+    domain = replace(
+        problem,
+        goals=_terminal(problem),
+        initial=with_waits(problem.initial, problem.candidates),
+    )
     contradiction = _contradiction(domain)
     if contradiction is not None:
         return Blocked("invalid_final", contradiction, counts=counts, limits=limits)

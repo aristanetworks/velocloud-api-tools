@@ -13,13 +13,13 @@ from pyvelo.config.compiler.actions import (
     Limits,
     Rejection,
     Requirement,
-    Truth,
     Witness,
     World,
     effect_key,
+    with_waits,
 )
 from pyvelo.config.compiler.regions import Region, occurrence
-from pyvelo.config.compiler.simulate import advance, evaluate, unmet
+from pyvelo.config.compiler.simulate import advance, unmet
 
 
 @dataclass(order=True, slots=True)
@@ -79,10 +79,6 @@ class _Search:
             previous, action = self.parents[state]
             chain.append((action, previous, state))
             state = previous
-        for action in self.region.candidates:
-            if action.operation.variant == "wait":
-                chain.insert(0, (action, entry.state, entry.state))
-                entry.cost += action.cost
         visits = tuple(
             occurrence(i, *step) for i, step in enumerate(reversed(chain), 1)
         )
@@ -90,13 +86,11 @@ class _Search:
             visits, entry.cost, self.region.required, self.counts, self.limits
         )
 
-    def reject(
-        self, rejection: Rejection, state: World, supplied: set[Requirement]
-    ) -> None:
+    def reject(self, rejection: Rejection, supplied: set[Requirement]) -> None:
         self.blockers.update(dict.fromkeys(rejection.requirements))
         for guard in rejection.requirements:
             if (
-                evaluate(guard, state) is Truth.UNKNOWN
+                rejection.reason == "need_observation"
                 and effect_key(guard) not in supplied
             ):
                 self.missing[guard] = None
@@ -135,7 +129,7 @@ class _Search:
             for action in actions:
                 result = advance(item.state, action)
                 if isinstance(result, Rejection):
-                    self.reject(result, item.state, supplied)
+                    self.reject(result, supplied)
                 elif not self.push(item, action, result):
                     return self.refusal("frontier")
         return self.refusal()
@@ -143,4 +137,4 @@ class _Search:
 
 def search(region: Region, initial: World, limits: Limits) -> Witness | Blocked:
     """Minimize approved disruption and temporary work before minimizing calls."""
-    return _Search(region, limits).explore(initial)
+    return _Search(region, limits).explore(with_waits(initial, region.candidates))

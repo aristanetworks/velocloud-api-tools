@@ -180,3 +180,36 @@ def bind(address: Address, entity: Entity, layer: Layer) -> Slot:
     if entity.key != address.owner:
         raise ValueError("Address owner does not match the entity")
     return Slot(entity, layer, address.path, address.facet)
+
+
+def _token_order(token: Field | Member | Variant) -> tuple[str, str]:
+    match token:
+        case Field(symbol):
+            return "field", symbol
+        case Member(key):
+            return "member", key
+        case Variant(tag):
+            return "variant", tag
+
+
+def slot_order(
+    slot: Slot,
+) -> tuple[str, str, int, Layer, tuple[tuple[str, str], ...], Facet]:
+    """Order slots within one tenant without using mutable display names."""
+    owner = slot.owner
+    if isinstance(owner, Entity):
+        kind, alias, number = owner.key.kind, owner.key.alias, owner.generation
+    else:
+        identity = owner.resolver_identity
+        kind, alias = type(identity).__name__, ""
+        number = (
+            identity.object_id if isinstance(identity, SegmentIdentity) else identity.id
+        )
+    return (
+        kind,
+        alias,
+        number,
+        slot.layer,
+        tuple(map(_token_order, slot.path)),
+        slot.facet,
+    )

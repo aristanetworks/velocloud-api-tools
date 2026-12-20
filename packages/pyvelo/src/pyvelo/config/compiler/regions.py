@@ -21,7 +21,6 @@ from pyvelo.config.compiler.actions import (
     World,
     effect_key,
 )
-from pyvelo.config.compiler.claims import Equals
 from pyvelo.config.compiler.coverage import Scope
 from pyvelo.config.compiler.simulate import (
     advance,
@@ -30,7 +29,6 @@ from pyvelo.config.compiler.simulate import (
     unmet,
     validate,
 )
-from pyvelo.config.compiler.values import Known
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,11 +47,7 @@ class Region:
         return (
             not unmet(self.required, state)
             and not any(validate(i, state) for i in self.invariants)
-            and all(
-                isinstance(advance(state, c), World)
-                for c in self.candidates
-                if c.operation.variant == "wait"
-            )
+            and state.waits.isdisjoint(self.candidates)
         )
 
     @property
@@ -156,6 +150,10 @@ class _Links:
                 readers[key].add(i)
             units[action.unit].add(i)
         for i, action in enumerate(actions):
+            if action.operation.variant == "wait":
+                self.edges[i].update(
+                    j for j, c in enumerate(actions) if action.gates(c)
+                )
             for need in action.requires:
                 self._require(i, need, initial)
             for repair in action.cleanup:
@@ -256,7 +254,10 @@ def _threats(problem: Problem) -> dict[Scope, list[Requirement]]:
     initial = problem.initial
     required = (*problem.goals, *initial.obligations)
     watched: dict[Scope, list[Requirement]] = defaultdict(list)
-    for guard in (*required, *(g for a in problem.candidates for g in a.requires)):
+    for guard in (
+        *required,
+        *(g for a in problem.candidates for g in (*a.requires, *a.verification)),
+    ):
         if evaluate(guard, initial) is not Truth.TRUE:
             continue
         if isinstance(guard, Bind):
@@ -264,12 +265,8 @@ def _threats(problem: Problem) -> dict[Scope, list[Requirement]]:
         else:
             for scope in (guard.slot, *guard.certificates):
                 watched[enclosing(scope)].append(guard)
-    for slot in problem.protected:
-        old = initial.facts.get(slot)
-        if old is not None:
-            watched[enclosing(slot)].append(
-                Condition(slot, Equals(old.value) if isinstance(old, Known) else old)
-            )
+    for guard in initial.capture(problem.protected):
+        watched[enclosing(guard.slot)].append(guard)
     return watched
 
 
@@ -307,7 +304,9 @@ def close(problem: Problem) -> Problem:
             if candidate in selected:
                 continue
             selected.add(candidate)
-            pending.extend(unmet(candidate.requires, initial))
+            pending.extend(
+                unmet((*candidate.requires, *candidate.verification), initial)
+            )
             pending.extend(candidate.cleanup)
             pending.extend(
                 c
@@ -341,14 +340,6 @@ def partition(
     return links.regions(problem)
 
 
-def _snapshot(state: World, scopes: frozenset[Scope]) -> tuple[Condition, ...]:
-    return tuple(
-        Condition(slot, Equals(fact.value) if isinstance(fact, Known) else fact)
-        for slot, fact in state.facts.items()
-        if slot in scopes
-    )
-
-
 def occurrence(
     ordinal: int, candidate: Candidate, before: World, after: World
 ) -> Occurrence:
@@ -356,8 +347,8 @@ def occurrence(
     return Occurrence(
         ordinal,
         candidate,
-        _snapshot(before, candidate.reads | candidate.writes),
-        _snapshot(after, candidate.writes),
+        frozenset(before.capture(candidate.reads | candidate.writes)),
+        frozenset(after.capture(candidate.writes)),
         tuple(r for r in candidate.requires if isinstance(r, Bind)),
     )
 

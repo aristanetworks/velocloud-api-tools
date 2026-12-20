@@ -8,7 +8,9 @@ from pyvelo.config.compiler.actions import (
     Blocked,
     Candidate,
     Cost,
+    Invalidate,
     Invariant,
+    LimitCause,
     Limits,
     Operation,
     Problem,
@@ -139,7 +141,9 @@ def test_missing_health_refused_policy_and_invalid_final_are_distinct() -> None:
         (Limits(clock=iter((0.0, 3.0)).__next__), "time"),
     ],
 )
-def test_resource_limits_report_the_exact_cause(limits: Limits, cause: str) -> None:
+def test_resource_limits_report_the_exact_cause(
+    limits: Limits, cause: LimitCause
+) -> None:
     exhausted = _blocked(_SWAP, limits)
     assert exhausted.reason == "search_limit"
     assert exhausted.cause == cause
@@ -363,3 +367,50 @@ def test_restore_an_initially_satisfied_guard_with_a_downstream_producer() -> No
     result = solve(problem, Limits())
     assert isinstance(result, Witness)
     assert result.operations == (prepare.operation, reset.operation, publish.operation)
+
+
+def test_a_fresh_readiness_check_precedes_retirement_on_the_same_unit() -> None:
+    wait = Candidate(
+        Operation("wait", OWNER),
+        (_HEALTHY,),
+        (RequireRefresh(Need(OWNER.tenant, "edges"), 10),),
+    )
+    retire = replace(_RETIRE, requires=(_HEALTHY,))
+    problem = Problem(
+        _SWAP.initial, (expects(_OLD, "absent"),), frozenset(), (retire, wait)
+    )
+    plan = solve(problem, Limits())
+    assert isinstance(plan, Witness)
+    assert plan.operations == (wait.operation, retire.operation)
+
+
+def test_verification_keeps_a_producer_needed_only_for_readback() -> None:
+    prepare = Candidate(_PROVISION.operation, (), (put(_NEW, 1),))
+    publish = Candidate(
+        _RESTORE.operation, (), (put(_OLD, 1),), verification=(expects(_NEW, 1),)
+    )
+    problem = Problem(
+        World({_NEW: Known(0), _OLD: Known(0)}),
+        (expects(_OLD, 1),),
+        frozenset(),
+        (publish, prepare),
+    )
+    plan = solve(problem, Limits())
+    assert isinstance(plan, Witness)
+    assert plan.operations == (prepare.operation, publish.operation)
+
+
+def test_invalidated_verification_reports_unknown_on_the_proposed_result() -> None:
+    edit = Candidate(
+        _RESTORE.operation,
+        (),
+        (put(_OLD, 1), Invalidate(_NEW)),
+        verification=(expects(_NEW, 1),),
+    )
+    problem = Problem(
+        World({_OLD: Known(0), _NEW: Known(1)}),
+        (expects(_OLD, 1),),
+        frozenset(),
+        (edit,),
+    )
+    assert _blocked(problem).reason == "need_observation"

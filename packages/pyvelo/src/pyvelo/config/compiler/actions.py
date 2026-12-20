@@ -1,6 +1,6 @@
 """Finite semantic transitions and their conditional publication records."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from enum import Enum, auto
 from math import isfinite
@@ -146,34 +146,6 @@ type Effect = Set | Remove | Bind | Invalidate | RequireRefresh
 
 
 @dataclass(frozen=True, slots=True)
-class World:
-    """Canonical guard inputs, outstanding repairs and available symbolic bindings."""
-
-    facts: Mapping[Scope, Known | Missing] = field(repr=False)
-    outputs: frozenset[Bind] = frozenset()
-    obligations: frozenset[Condition] = frozenset()
-    stale: frozenset[Membership | Range] = frozenset()
-    renewed: frozenset[tuple[Scope, Membership | Range]] = frozenset()
-
-    def __post_init__(self) -> None:
-        """Take ownership of the supplied facts."""
-        object.__setattr__(self, "facts", MappingProxyType(dict(self.facts)))
-
-    @override
-    def __hash__(self) -> int:
-        """Compare states independently of edit order."""
-        return hash(
-            (
-                frozenset(self.facts.items()),
-                self.outputs,
-                self.obligations,
-                self.stale,
-                self.renewed,
-            )
-        )
-
-
-@dataclass(frozen=True, slots=True)
 class Footprint:
     """Additional physical and semantic dependencies beyond explicit predicates."""
 
@@ -236,6 +208,9 @@ class Candidate:
             raise ValueError("Each transition requires positive call cost")
         if self.operation.variant == "wait" and (
             not self.effects
+            or self.cleanup
+            or self.footprint.write_scopes
+            or self.footprint.invalidated_scopes
             or not self.requires
             or any(not isinstance(e, RequireRefresh) for e in self.effects)
         ):
@@ -270,6 +245,14 @@ class Candidate:
         )
         object.__setattr__(self, "reads", reads)
 
+    def gates(self, consumer: "Candidate") -> bool:
+        """Check readiness before a publication that relies on the same guard."""
+        return (
+            self.operation.variant == "wait"
+            and consumer.operation.variant != "wait"
+            and any(g in consumer.requires for g in self.requires)
+        )
+
 
 def postconditions(effects: tuple[Effect, ...]) -> tuple[Requirement, ...]:
     """Derive checked results without making invalidation an assertion."""
@@ -286,6 +269,50 @@ def postconditions(effects: tuple[Effect, ...]) -> tuple[Requirement, ...]:
             if changes.setdefault(effect.slot, result) != result:
                 raise ValueError("A publication has conflicting effects")
     return (*changes.values(), *outputs)
+
+
+@dataclass(frozen=True, slots=True)
+class World:
+    """Canonical guard inputs, outstanding repairs and available symbolic bindings."""
+
+    facts: Mapping[Scope, Known | Missing] = field(repr=False)
+    outputs: frozenset[Bind] = frozenset()
+    obligations: frozenset[Condition] = frozenset()
+    waits: frozenset[Candidate] = frozenset()
+    stale: frozenset[Membership | Range] = frozenset()
+    renewed: frozenset[tuple[Scope, Membership | Range]] = frozenset()
+
+    def __post_init__(self) -> None:
+        """Take ownership of the supplied facts."""
+        object.__setattr__(self, "facts", MappingProxyType(dict(self.facts)))
+
+    def capture(self, scopes: Iterable[Scope]) -> tuple[Condition, ...]:
+        """Pin the requested facts without traversing unrelated units."""
+        return tuple(
+            Condition(s, Equals(value.value) if isinstance(value, Known) else value)
+            for s in scopes
+            if (value := self.facts.get(s)) is not None
+        )
+
+    @override
+    def __hash__(self) -> int:
+        """Compare states independently of edit order."""
+        return hash(
+            (
+                frozenset(self.facts.items()),
+                self.outputs,
+                self.obligations,
+                self.waits,
+                self.stale,
+                self.renewed,
+            )
+        )
+
+
+def with_waits(initial: World, candidates: tuple[Candidate, ...]) -> World:
+    """Track mandatory observations independently of their unknown results."""
+    waits = initial.waits.union(c for c in candidates if c.operation.variant == "wait")
+    return replace(initial, waits=waits) if waits != initial.waits else initial
 
 
 @dataclass(frozen=True, slots=True)
@@ -370,8 +397,8 @@ class Occurrence:
 
     ordinal: int
     candidate: Candidate
-    expected_before: tuple[Condition, ...]
-    projected_after: tuple[Condition, ...]
+    expected_before: frozenset[Condition]
+    projected_after: frozenset[Condition]
     conditional_inputs: tuple[Bind, ...] = ()
     deps: tuple[int, ...] = ()
 

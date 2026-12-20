@@ -1,7 +1,7 @@
 """Finite publication variants for reconciled address groups and outbound rules."""
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Final
 
 from pyvelo.config.compiler.actions import (
@@ -18,7 +18,8 @@ from pyvelo.config.compiler.actions import (
 )
 from pyvelo.config.compiler.changes import ChangeSet
 from pyvelo.config.compiler.claims import Missing
-from pyvelo.config.compiler.coverage import Membership, Range
+from pyvelo.config.compiler.compose import origins
+from pyvelo.config.compiler.coverage import Membership, Need, Range
 from pyvelo.config.compiler.features.firewall import firewall_unit
 from pyvelo.config.compiler.features.groups import (
     group_settings,
@@ -27,7 +28,7 @@ from pyvelo.config.compiler.features.groups import (
 )
 from pyvelo.config.compiler.graph import Graph
 from pyvelo.config.compiler.issues import Origin
-from pyvelo.config.compiler.keys import Entity, Facet, Field, Layer, Slot
+from pyvelo.config.compiler.keys import Entity, Facet, Field, Layer, Slot, slot_order
 from pyvelo.config.compiler.values import Absent, Known
 
 
@@ -40,7 +41,7 @@ def conditions(graph: Graph, slots: Iterable[Slot]) -> tuple[Condition, ...]:
 
 def _effects(graph: Graph, slots: Iterable[Slot]) -> tuple[Effect, ...]:
     result: list[Effect] = []
-    for slot in slots:
+    for slot in sorted(slots, key=slot_order):
         fact = graph.facts.get(slot)
         if isinstance(fact, Known):
             result.append(Set(slot, fact))
@@ -50,13 +51,11 @@ def _effects(graph: Graph, slots: Iterable[Slot]) -> tuple[Effect, ...]:
 
 
 def _origins(changes: ChangeSet, owner: Entity) -> tuple[Origin, ...]:
-    return tuple(
-        dict.fromkeys(
-            o
-            for goal in changes.goals
-            if goal.slot.owner == owner
-            for o in goal.claim.origins
-        )
+    return origins(
+        o
+        for goal in changes.goals
+        if goal.slot.owner == owner
+        for o in goal.claim.origins
     )
 
 
@@ -73,7 +72,26 @@ def _group(changes: ChangeSet, operation: Operation) -> Candidate | None:
     allocating = operation.variant == "allocate_group"
     bindings = identity_outputs(owner)
     required: tuple[Requirement, ...] = conditions(before, fields)
-    if not allocating:
+    reserved = (
+        frozenset(
+            Slot(a, Layer.ENTERPRISE, (), Facet.EXISTS)
+            for a in changes.ledger_edits.allocations
+            if a.key.kind == "AddressGroup" and a != owner
+        )
+        if allocating
+        else frozenset()
+    )
+    if allocating:
+        need = Need(owner.tenant, "address_groups")
+        required = tuple(
+            replace(c, evidence_need=need)
+            if isinstance(c.slot, Slot)
+            and c.slot.facet == Facet.EXISTS
+            and isinstance(c.predicate, Missing)
+            else c
+            for c in required
+        )
+    else:
         required = (*required, *bindings)
     produced = _effects(changes.target, fields)
     return Candidate(
@@ -85,7 +103,9 @@ def _group(changes: ChangeSet, operation: Operation) -> Candidate | None:
             write_scopes=frozenset((owner, population))
             if allocating
             else frozenset({owner}),
-            verify_scopes=frozenset((*fields, *inputs, *(s.owner for s in inputs))),
+            verify_scopes=frozenset(
+                (*fields, *inputs, *reserved, *(s.owner for s in inputs))
+            ),
             units=frozenset({owner}),
             derived_inputs=frozenset(s for s in inputs if s.layer == Layer.EFFECTIVE),
         ),
@@ -124,7 +144,7 @@ def _firewall(changes: ChangeSet, operation: Operation) -> Candidate | None:
     existing = _policy_slots(before, owner)
     slots = (*_policy_slots(after, owner), *_affected(changes, owner))
     modified = tuple(s for s in slots if before.facts.get(s) != after.facts.get(s))
-    vanished = tuple(s for s in modified if s not in after.facts)
+    vanished = sorted((s for s in modified if s not in after.facts), key=slot_order)
     consumers = frozenset(s.owner for s in slots if s.layer == Layer.EFFECTIVE)
     dependencies = frozenset(
         source
@@ -139,7 +159,11 @@ def _firewall(changes: ChangeSet, operation: Operation) -> Candidate | None:
             if r.role == "rule" and r.source in slots and isinstance(r.target, Entity)
         )
     )
-    outputs = tuple(output for target in targets for output in identity_outputs(target))
+    outputs = tuple(
+        output
+        for target in sorted(targets, key=lambda t: (t.key, t.generation))
+        for output in identity_outputs(target)
+    )
     existence = Slot(owner, Layer.PROFILE, (), Facet.EXISTS)
     groups = tuple(Slot(t, Layer.ENTERPRISE, (), Facet.EXISTS) for t in targets)
     population = Membership(owner.tenant, "edges")

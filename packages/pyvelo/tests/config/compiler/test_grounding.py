@@ -7,6 +7,7 @@ from compiler_examples import (
     PREFIX,
     PROFILE,
     claim_for,
+    create_group,
     limited,
     load_reading,
     positioned,
@@ -16,6 +17,7 @@ from compiler_planning import OWNER, expects, put, setting
 from compiler_readings import CONTRACT
 from pyvelo.config.compiler.actions import (
     Bind,
+    Blocked,
     Candidate,
     Invalidate,
     Invariant,
@@ -26,8 +28,8 @@ from pyvelo.config.compiler.actions import (
     Witness,
     World,
 )
-from pyvelo.config.compiler.claims import ExactMembers
-from pyvelo.config.compiler.coverage import Unit
+from pyvelo.config.compiler.claims import Equals, ExactMembers
+from pyvelo.config.compiler.coverage import Membership, Unit
 from pyvelo.config.compiler.dag import check_dag, to_dag
 from pyvelo.config.compiler.ground import ground
 from pyvelo.config.compiler.keys import Facet, Field, Layer, Member
@@ -35,7 +37,7 @@ from pyvelo.config.compiler.reconcile import reconcile
 from pyvelo.config.compiler.regions import close
 from pyvelo.config.compiler.simulate import advance, unmet
 from pyvelo.config.compiler.solve import solve
-from pyvelo.config.compiler.values import Known
+from pyvelo.config.compiler.values import Known, Unknown
 
 _CAPS: Final = replace(
     CONTRACT, variants=frozenset({"allocate_group", "edit_group", "publish_firewall"})
@@ -190,3 +192,74 @@ async def test_rule_removal_retires_the_previous_effective_references() -> None:
     assert isinstance(final, World)
     assert removed <= action.footprint.verify_scopes
     assert all(not isinstance(final.facts.get(s), Known) for s in removed)
+
+
+async def test_reversing_claims_preserves_the_guarded_witness() -> None:
+    reading = await load_reading()
+    graph = limited(reading, 3)
+    forward = positioned()
+    reverse = replace(forward, claims=tuple(reversed(forward.claims)))
+    plans = tuple(
+        solve(ground(reconcile(intent, graph, reading.base), graph, _CAPS), Limits())
+        for intent in (forward, reverse)
+    )
+    assert isinstance(plans[0], Witness)
+    assert plans[0] == plans[1]
+
+
+async def test_stale_group_population_blocks_a_previously_proved_allocation() -> None:
+    reading = await load_reading()
+    graph = limited(reading, 3)
+    changes = reconcile(positioned(), graph, reading.base)
+    problem = ground(changes, graph, _CAPS)
+    allocate, _ = problem.candidates
+    population = Membership(NEW.tenant, "address_groups")
+    stale = advance(
+        problem.initial,
+        Candidate(Operation("publish", PROFILE), (), (Invalidate(population),)),
+    )
+    assert isinstance(stale, World)
+    result = advance(stale, allocate)
+    assert isinstance(result, Rejection)
+    assert result.reason == "need_observation"
+
+
+async def test_a_held_unknown_entry_reports_the_missing_observation() -> None:
+    reading = await load_reading()
+    intent = replace(EMPTY, claims=(claim_for(ADDRESSES, ExactMembers((PREFIX,))),))
+    slot = replace(ADDRESSES, owner=reading.base.bindings[0].external)
+    graph = replace(
+        reading.graph, facts={**reading.graph.facts, slot: Unknown("unread")}
+    )
+    changes = reconcile(intent, graph, reading.base)
+    result = solve(ground(changes, graph, _CAPS), Limits())
+    assert isinstance(result, Blocked)
+    assert result.reason == "need_observation"
+    assert any(n.population == "address_groups" for n in result.missing)
+
+
+async def test_checked_allocations_preserve_other_reserved_names() -> None:
+    reading = await load_reading()
+    first = create_group()
+    other = replace(NEW, key=replace(NEW.key, alias="third"))
+    second = tuple(
+        replace(
+            c,
+            address=replace(c.address, owner=other.key),
+            predicate=Equals("Third")
+            if c.address.path == (Field("name"),)
+            else c.predicate,
+        )
+        for c in first.claims
+    )
+    intent = replace(
+        first,
+        claims=(*first.claims, *second),
+        lifecycle=(*first.lifecycle, replace(first.lifecycle[0], key=other.key)),
+    )
+    changes = reconcile(intent, reading.graph, reading.base)
+    assert not changes.blocked
+    problem = ground(changes, reading.graph, _CAPS)
+    witness = solve(problem, Limits())
+    assert isinstance(witness, Witness)
+    assert witness.publications == 2
