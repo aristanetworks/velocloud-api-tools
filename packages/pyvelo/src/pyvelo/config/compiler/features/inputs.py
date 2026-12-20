@@ -98,8 +98,8 @@ class _Resource(_Header):
 
     @model_validator(mode="after")
     def _exclusive_removal(self) -> Self:
-        if self.ensure == "absent" and self.model_fields_set.intersection(
-            {"authority", "spec"}
+        if self.ensure == "absent" and (
+            self.authority is not MISSING or "spec" in self.model_fields_set
         ):
             raise ValueError("retirement excludes field contributions and authority")
         return self

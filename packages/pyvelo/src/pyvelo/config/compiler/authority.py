@@ -6,7 +6,13 @@ from dataclasses import replace
 from itertools import pairwise
 
 from pyvelo.config.compiler.claims import Claim, Equals, ExactMembers, Precedes
-from pyvelo.config.compiler.compose import Intent, Scope, merge_claims, origins
+from pyvelo.config.compiler.compose import (
+    Intent,
+    Scope,
+    by_address,
+    merge_claims,
+    origins,
+)
 from pyvelo.config.compiler.features.inputs import complete_contract
 from pyvelo.config.compiler.issues import Issue
 from pyvelo.config.compiler.keys import Address, Facet, Field, Key, Member
@@ -29,26 +35,26 @@ def _complete(
     contract = complete_contract(scope.key.kind, revision)
     if contract is None:
         return Issue("incomplete_authority", (), (), scope.origins)
-    slots: dict[Address, list[Claim]] = defaultdict(list)
-    for claim in claims:
-        slots[claim.address].append(claim)
+    slots = by_address(claims)
 
     pending: list[Claim] = []
     missing: list[Address] = []
     for name in contract.required:
         address = Address(scope.key, (Field(name),), Facet.VALUE)
-        if not any(isinstance(c.predicate, Equals) for c in slots[address]):
+        if not any(isinstance(c.predicate, Equals) for c in slots.get(address, ())):
             missing.append(address)
 
     has_entries = False
     for name in contract.empty_sets:
         address = Address(scope.key, (Field(name),), Facet.MEMBER)
         exact = [
-            c.predicate for c in slots[address] if isinstance(c.predicate, ExactMembers)
+            c.predicate
+            for c in slots.get(address, ())
+            if isinstance(c.predicate, ExactMembers)
         ]
         if exact:
             has_entries |= bool(exact[0].members)
-        elif slots[address]:
+        elif address in slots:
             missing.append(address)
         else:
             pending.append(Claim(address, ExactMembers(()), scope.origins))

@@ -208,3 +208,10 @@ def test_invalid_nested_rule_identifies_the_authored_field() -> None:
     assert any(
         "line 12, column 15" in problem.location for problem in caught.value.problems
     )
+
+
+def test_an_unset_authority_is_omitted_on_retirement() -> None:
+    header = GroupPart(
+        kind="AddressGroup", version=2, key="g", ensure="absent", authority=MISSING
+    )
+    assert header == _part("kind: AddressGroup\nkey: g\nensure: absent").header

@@ -257,3 +257,33 @@ def test_order_conflict_includes_the_member_that_makes_placement_impossible(
 def test_empty_exact_list_never_adds_a_segment(tmp_path: Path) -> None:
     result = _intent(tmp_path, _profile("clear", "exact: []"))
     assert len(result.claims) == 1
+
+
+def test_manifest_owns_coordinates_when_an_explicit_default_compares_equal(
+    tmp_path: Path,
+) -> None:
+    (target, implicit), manifest = _bundle(tmp_path / "implicit", _TARGET, _GROUP)
+    (_, explicit), _ = _bundle(tmp_path / "explicit", _TARGET, _GROUP + "part: main")
+    paired = Part(explicit.header, implicit.source)
+    assert compose((target, paired), manifest) == compose((target, implicit), manifest)
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("position: {a: first}", "position: {b: first}"),
+        ("position: {a: {before: b}}", "position: {b: {before: a}}"),
+        ("items: {a: {ensure: absent}}", "position: {b: {before: a}}"),
+        ("exact: [{key: a}, {key: b}, {key: c}]", "position: {b: first}"),
+    ],
+)
+def test_placement_conflict_names_only_the_involved_parts(
+    tmp_path: Path, first: str, second: str
+) -> None:
+    result = _intent(
+        tmp_path,
+        _profile("one", first),
+        _profile("two", second),
+        _profile("unrelated", "position: {c: last}"),
+    )
+    assert {o.part for o in result.issues[0].origins} == {"one", "two"}

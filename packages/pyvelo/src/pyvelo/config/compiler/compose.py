@@ -148,78 +148,106 @@ def _membership(claims: Sequence[Claim]) -> Iterator[Issue]:
                     yield _conflict("disagreement", (scope, claim))
 
 
+def _position_members(predicate: Predicate) -> tuple[Member, ...]:
+    match predicate:
+        case First(member) | Last(member):
+            return (member,)
+        case Precedes(before, after):
+            return before, after
+        case _:
+            return ()
+
+
+def _compatible(predicate: Predicate, positions: dict[Member, int]) -> bool:
+    if any(member not in positions for member in _position_members(predicate)):
+        return False
+    match predicate:
+        case First(member):
+            return positions[member] == 0
+        case Last(member):
+            return positions[member] == len(positions) - 1
+        case Precedes(before, after):
+            return positions[before] < positions[after]
+        case _:
+            return False
+
+
 def _order_conflicts(
     claims: Sequence[Claim], membership: Sequence[Claim]
 ) -> Iterator[Issue]:
-    leaders = {c.predicate.member for c in claims if isinstance(c.predicate, First)}
-    trailers = {c.predicate.member for c in claims if isinstance(c.predicate, Last)}
-    if len(leaders) > 1 or len(trailers) > 1:
-        yield _conflict("position_conflict", claims)
-        return
-    required = leaders | trailers
-    order = TopologicalSorter[Member]()
+    removed = {
+        c.predicate.member: c for c in membership if isinstance(c.predicate, Excludes)
+    }
     for claim in claims:
-        if isinstance(claim.predicate, Precedes):
-            before, after = claim.predicate.before, claim.predicate.after
-            required.update((before, after))
-            order.add(after, before)
-    yield from _check_positions(
-        order, (leaders, trailers), required, claims, membership
-    )
+        for key in _position_members(claim.predicate):
+            if key in removed:
+                yield _conflict("position_conflict", (claim, removed[key]))
+    for scope in membership:
+        if isinstance(scope.predicate, ExactMembers):
+            positions = {
+                m: i
+                for i, m in enumerate(scope.predicate.members)
+                if isinstance(m, Member)
+            }
+            for claim in claims:
+                if not _compatible(claim.predicate, positions):
+                    yield _conflict("position_conflict", (claim, scope))
+            return
+    yield from _relative_order(claims, membership)
 
 
-def _check_positions(
-    order: TopologicalSorter[Member],
-    endpoints: tuple[set[Member], set[Member]],
-    required: set[Member],
-    claims: Sequence[Claim],
-    membership: Sequence[Claim],
+def _relative_order(
+    claims: Sequence[Claim], membership: Sequence[Claim]
 ) -> Iterator[Issue]:
-    leaders, trailers = endpoints
-    participants = required.copy()
-    witnesses = list(claims)
-    for claim in membership:
-        match claim.predicate:
-            case Excludes(Member() as excluded) if excluded in required:
-                yield _conflict("position_conflict", (*claims, claim))
-            case ExactMembers(members):
-                sequence = [m for m in members if isinstance(m, Member)]
-                witnesses.append(claim)
-                if not required.issubset(sequence):
-                    yield _conflict("position_conflict", witnesses)
+    participants = {
+        c.predicate.member: c
+        for c in membership
+        if isinstance(c.predicate, Contains) and isinstance(c.predicate.member, Member)
+    }
+    participants.update((m, c) for c in claims for m in _position_members(c.predicate))
+    starts = {c.predicate.member: c for c in claims if isinstance(c.predicate, First)}
+    ends = {c.predicate.member: c for c in claims if isinstance(c.predicate, Last)}
+    for endpoints in (starts, ends):
+        if len(endpoints) > 1:
+            yield _conflict("position_conflict", tuple(endpoints.values()))
+            return
+    edges = {c.predicate: c for c in claims if isinstance(c.predicate, Precedes)}
+    for key, first in starts.items():
+        for other, witness in participants.items():
+            if other != key:
+                if key in ends:
+                    yield _conflict("position_conflict", (first, ends[key], witness))
                     return
-                participants.update(sequence)
-                for before, after in pairwise(sequence):
-                    order.add(after, before)
-            case Contains(Member() as member):
-                participants.add(member)
-                if leaders & trailers and member not in required:
-                    witnesses.append(claim)
-            case _:
-                continue
-    _endpoints(order, participants, leaders, trailers)
+                edges.setdefault(Precedes(key, other), first)
+    for key, last in ends.items():
+        for other in participants:
+            if other != key:
+                edges.setdefault(Precedes(other, key), last)
+    yield from _cycles(edges)
+
+
+def _cycles(edges: dict[Precedes, Claim]) -> Iterator[Issue]:
+    order = TopologicalSorter[Member]()
+    for edge in edges:
+        order.add(edge.after, edge.before)
     try:
         order.prepare()
-    except CycleError:
+    except CycleError as error:
+        cycle: list[Member] = error.args[1]
+        witnesses = [edges[Precedes(a, b)] for a, b in pairwise(cycle)]
         yield _conflict("position_conflict", witnesses)
 
 
-def _endpoints(
-    order: TopologicalSorter[Member],
-    participants: set[Member],
-    leaders: set[Member],
-    trailers: set[Member],
-) -> None:
-    for other in participants:
-        order.add(other, *(leaders - {other}))
-    for trailer in trailers:
-        order.add(trailer, *(participants - {trailer}))
-
-
-def _conflicts(claims: Sequence[Claim]) -> Iterator[Issue]:
+def by_address(claims: Iterable[Claim]) -> dict[Address, list[Claim]]:
+    """Index independent constraints on the same semantic facet."""
     slots: dict[Address, list[Claim]] = defaultdict(list)
     for claim in claims:
         slots[claim.address].append(claim)
+    return slots
+
+
+def _conflicts(claims: Sequence[Claim]) -> Iterator[Issue]:
+    slots = by_address(claims)
     for address, group in slots.items():
         if address.facet == Facet.MEMBER:
             yield from _membership(group)
@@ -290,17 +318,14 @@ def _references(
 def compose(parts: Sequence[Part], manifest: Manifest) -> Intent:
     """Index all declarations before checking references and merging their claims."""
     ordered = sorted(parts, key=lambda p: (p.source.file, p.source.document))
-    docs = manifest.documents
-    if tuple(p.source for p in ordered) != docs or any(
-        part.header != parse_part(doc).header
-        for part, doc in zip(ordered, docs, strict=True)
-    ):
+    verified = [parse_part(doc) for doc in manifest.documents]
+    if ordered != verified:
         issue = Issue("manifest_mismatch", (), (), ())
         return Intent(None, manifest.digest, (), (), (), (issue,))
     targets: list[Workspace] = []
     groups: dict[Key, list[_Contribution]] = defaultdict(list)
     ids: dict[tuple[Key, str], list[Origin]] = defaultdict(list)
-    for part in ordered:
+    for part in verified:
         header = part.header
         if isinstance(header, TargetPart):
             targets.append(_workspace(header, part.source))
