@@ -56,8 +56,6 @@ _PAGED_OPERATIONS = {
     "EventMixin.get_proxy_events",
     "SoftwareUpdateMixin.get_software_updates_list",
     "SoftwareUpdateMixin.get_firmware_updates_list",
-    "MonitoringMixin.get_link_degradation_details",
-    "MonitoringMixin.get_wss_location_creation_status",
     "FirewallMixin.get_firewall_logs",
 }
 

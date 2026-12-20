@@ -33,7 +33,9 @@ from pyvelo.client.enums.monitoring import DegradationViewBy
 from pyvelo.client.filters.spec import FilterSpec
 from pyvelo.client.filters.translate import in_reaches_vco
 from pyvelo.client.groups.enterprise import EnterpriseGroup
+from pyvelo.client.groups.link_quality_event import LinkQualityEventGroup
 from pyvelo.client.groups.metrics import MetricsGroup
+from pyvelo.client.groups.monitoring import MonitoringGroup
 from pyvelo.client.operations import vco_method_of
 from pyvelo.client.operations.event import ENTERPRISE_EVENT_READS
 from pyvelo.client.protocol import VcoClientProtocol
@@ -515,7 +517,9 @@ AGGREGATE_LINK_METRICS: Final = ReadDecl(
     kind="totals",
     output=aggregate_link(_AGGREGATE_MEASURES),
     picked_by={"metrics": _AGGREGATE_MEASURES},
-    calls=Calls(_methods_of(VcoClientProtocol.get_aggregate_edge_link_metrics), "one"),
+    calls=Calls(
+        _methods_of(MonitoringGroup.get_aggregate_edge_link_metrics.method), "one"
+    ),
 )
 
 EDGE_INTERFACE_METRICS: Final = ReadDecl(
@@ -675,7 +679,9 @@ GATEWAY_HEALTH_SERIES: Final = ReadDecl(
 EDGE_QOE_SERIES: Final = ReadDecl(
     kind="series",
     output=QOE_SERIES,
-    calls=Calls(_methods_of(VcoClientProtocol.get_link_quality_events), "one"),
+    calls=Calls(
+        _methods_of(LinkQualityEventGroup.GET_LINK_QUALITY_EVENTS_METHOD), "one"
+    ),
     lookups=_EDGES_LINKS_WITH_ROWS,
 )
 
@@ -685,7 +691,7 @@ NNI_METRICS: Final = ReadDecl(
     kind="totals",
     output=nni_totals(_NNI_MEASURES),
     picked_by={"metrics": _NNI_MEASURES},
-    calls=Calls(_methods_of(VcoClientProtocol.get_enterprise_nni_metrics), "one"),
+    calls=Calls(_methods_of(MonitoringGroup.get_enterprise_nni_metrics.method), "one"),
     lookups=_SEGMENTS_WITH_ROWS,
 )
 
@@ -693,7 +699,7 @@ NNI_SERIES: Final = ReadDecl(
     kind="series",
     output=nni_series(_NNI_MEASURES),
     picked_by={"metrics": _NNI_MEASURES},
-    calls=Calls(_methods_of(VcoClientProtocol.get_enterprise_nni_series), "one"),
+    calls=Calls(_methods_of(MonitoringGroup.get_enterprise_nni_series.method), "one"),
     lookups=_SEGMENTS_WITH_ROWS,
 )
 
@@ -744,7 +750,7 @@ LINK_INSIGHTS_OVERVIEW: Final = ReadDecl(
     kind="totals",
     output=OVERVIEW,
     filters=GetLinkInsightsOverview.filterable,
-    calls=Calls(_methods_of(VcoClientProtocol.get_link_insights_overview), "one"),
+    calls=Calls(_methods_of(MonitoringGroup.GET_LINK_INSIGHTS_OVERVIEW_METHOD), "one"),
     lookups=(_EDGES_LINKS_ON_ID_FILTER,),
 )
 
@@ -759,7 +765,9 @@ LINK_DEGRADATION_SUMMARY: Final = ReadDecl(
     output={view: degradation_summary(view) for view in DegradationViewBy},
     picked_by={"with_": DEGRADATION_MEASURES},
     filters=GetLinkDegradationSummary.filterable,
-    calls=Calls(_methods_of(VcoClientProtocol.get_link_degradation_summary), "one"),
+    calls=Calls(
+        _methods_of(MonitoringGroup.GET_LINK_DEGRADATION_SUMMARY_METHOD), "one"
+    ),
     lookups=_INSIGHTS_LOOKUPS,
 )
 
@@ -768,7 +776,7 @@ LINK_FLAP_SUMMARY: Final = ReadDecl(
     variants_by=ByValue[DegradationViewBy]("view_by"),
     output={view: flap_summary(view) for view in DegradationViewBy},
     filters=GetLinkFlapSummary.filterable,
-    calls=Calls(_methods_of(VcoClientProtocol.get_link_flap_summary), "one"),
+    calls=Calls(_methods_of(MonitoringGroup.GET_LINK_FLAP_SUMMARY_METHOD), "one"),
     lookups=_INSIGHTS_LOOKUPS,
 )
 
@@ -781,7 +789,7 @@ LINK_DEGRADATION_SERIES: Final = ReadDecl(
     picked_by={"with_": DEGRADATION_MEASURES},
     filters=GetLinkDegradationSummary.filterable,
     calls=Calls(
-        _methods_of(VcoClientProtocol.get_link_degradation_summary), "per_bucket"
+        _methods_of(MonitoringGroup.GET_LINK_DEGRADATION_SUMMARY_METHOD), "per_bucket"
     ),
     lookups=_INSIGHTS_LOOKUPS,
 )
@@ -791,7 +799,9 @@ LINK_FLAP_SERIES: Final = ReadDecl(
     variants_by=ByValue[DegradationViewBy]("view_by"),
     output={view: bucket_series(flap_summary(view)) for view in DegradationViewBy},
     filters=GetLinkFlapSummary.filterable,
-    calls=Calls(_methods_of(VcoClientProtocol.get_link_flap_summary), "per_bucket"),
+    calls=Calls(
+        _methods_of(MonitoringGroup.GET_LINK_FLAP_SUMMARY_METHOD), "per_bucket"
+    ),
     lookups=_INSIGHTS_LOOKUPS,
 )
 
@@ -800,7 +810,7 @@ COLLECT_LINK_DEGRADATION_DETAILS: Final = ReadDecl(
     output=DETAILS,
     filters=GetLinkDegradationDetails.filterable,
     calls=Calls(
-        _methods_of(VcoClientProtocol.get_link_degradation_details), "per_page"
+        _methods_of(MonitoringGroup.get_link_degradation_details.method), "per_page"
     ),
     lookups=_EDGES_LINKS_ALWAYS,
 )

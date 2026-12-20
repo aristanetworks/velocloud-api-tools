@@ -20,6 +20,7 @@ from pyvelo.client.endpoints import (
     RootCall,
     SortedList,
 )
+from pyvelo.client.filters.request import FilterableRequest
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.core import VcoModel
 from pyvelo.core.versions import Availability, VcoVersionError
@@ -97,14 +98,15 @@ def _operation(name: str, endpoint: Declared[..., VcoModel, object]) -> Operatio
     attrs = endpoint.attributes
     paged = isinstance(endpoint, (PagedRead, ExpandedRead, CountedRead))
     ranked = isinstance(endpoint, (FilteredList, SortedList))
+    filtered_pages = paged and issubclass(request, FilterableRequest)
     caps = Capabilities(
         paged=paged,
         countable=isinstance(endpoint, CountedRead),
         expanded=isinstance(endpoint, ExpandedRead),
-        filterable=paged or isinstance(endpoint, FilteredList),
-        sortable=paged or ranked,
-        quick_search=paged and "quick_search" in fields,
-        reported=ranked or paged,
+        filterable=filtered_pages or isinstance(endpoint, FilteredList),
+        sortable=filtered_pages or ranked,
+        quick_search=filtered_pages and "quick_search" in fields,
+        reported=ranked or filtered_pages,
     )
     result: object
     if isinstance(endpoint, ExpandedRead):

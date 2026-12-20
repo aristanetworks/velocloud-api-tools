@@ -91,7 +91,9 @@ async def test_read_passes() -> None:
     sent: list[str] = []
     client = _read_only_client(sent, [])
 
-    _ = await client.get_enterprise_edge_link_status(GetEnterpriseEdgeLinkStatus())
+    _ = await client.monitoring.get_enterprise_edge_link_status.send(
+        GetEnterpriseEdgeLinkStatus()
+    )
 
     assert sent == ["monitoring/getEnterpriseEdgeLinkStatus"]
 

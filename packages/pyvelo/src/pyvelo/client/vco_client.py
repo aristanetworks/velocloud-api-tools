@@ -24,6 +24,7 @@ from pyvelo.client.groups.edge import EdgeGroup
 from pyvelo.client.groups.enterprise import EnterpriseGroup
 from pyvelo.client.groups.enterprise_user import EnterpriseUserGroup
 from pyvelo.client.groups.event import EventGroup
+from pyvelo.client.groups.link_quality_event import LinkQualityEventGroup
 from pyvelo.client.groups.metrics import MetricsGroup
 from pyvelo.client.groups.monitoring import MonitoringGroup
 from pyvelo.client.groups.software_update import SoftwareUpdateGroup
@@ -85,6 +86,9 @@ class VcoClient(VcoClientProtocol):
             self, enterprise_id=enterprise_id
         )
         self.alert: AlertGroup = AlertGroup(self, enterprise_id=enterprise_id)
+        self.link_quality_event: LinkQualityEventGroup = LinkQualityEventGroup(
+            self, enterprise_id=enterprise_id
+        )
         self.edge: EdgeGroup = EdgeGroup(self, enterprise_id=enterprise_id)
         self.enterprise: EnterpriseGroup = EnterpriseGroup(
             self, enterprise_id=enterprise_id

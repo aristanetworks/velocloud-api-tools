@@ -33,7 +33,7 @@ _NOT_READ_WHEN_PAGED: Final[Mapping[str, str]] = {
     "count": (
         "count asks the VCO for a total instead of rows, which a paged read does "
         "not read; use the read's count operation where it has one, such as "
-        "count_link_degradation_details"
+        "get_link_degradation_details.count"
     ),
     "prev_page_link": (
         "prev_page_link is not read by a paged read, which pages forward, so the "

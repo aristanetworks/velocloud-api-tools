@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, NamedTuple, Protocol, cast
 import httpx2
 from pydantic import MISSING, BaseModel
 from pyvelo.client.groups.enterprise import EnterpriseGroup
+from pyvelo.client.groups.monitoring import MonitoringGroup
 from pyvelo.client.operations.event import EventMixin
 from pyvelo.client.paged import Paged
 from pyvelo.core import PaginatedResult, PaginationMetadata
@@ -100,6 +101,7 @@ class MockPaginatedClient[RequestT: BaseModel, ItemT: BaseModel]:
         *,
         on_page: Callable[[int], None] | None = None,
     ) -> None:
+        self.monitoring: MonitoringGroup = MonitoringGroup(self.protocol)
         self.enterprise: EnterpriseGroup = EnterpriseGroup(self.protocol)
         self.pages: list[list[ItemT]] = pages
         self.on_page: Callable[[int], None] | None = on_page
@@ -153,9 +155,6 @@ class MockPaginatedClient[RequestT: BaseModel, ItemT: BaseModel]:
         self, method: str, request: PaginatedVcoModel, _item_type: type[ItemT]
     ) -> Paged[ItemT]:
         return self._paged(method, cast("RequestT", request))
-
-    def get_link_degradation_details(self, request: RequestT) -> Paged[ItemT]:
-        return self._paged("monitoring/getLinkDegradationDetails", request)
 
 
 class MockListClient[RequestT: BaseModel, ItemT: BaseModel]:

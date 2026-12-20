@@ -16,7 +16,6 @@ from pyvelo.client.exceptions import (
     ConfigConflictError,
     LayerUnknownError,
     VcoError,
-    VcoOperationError,
 )
 from pyvelo.client.filters.spec import FilterError
 from pyvelo.client.groups.edge import EdgeGroup
@@ -31,7 +30,6 @@ from pyvelo.client.schemas.edge_filter_spec import EVERY_EDGE_STATE
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdgeList, GetEnterpriseEdges
 from pyvelo.client.schemas.event import GetEnterpriseEvents, GetEnterpriseEventsItem
 from pyvelo.client.schemas.monitoring import (
-    GetLinkDegradationDetails,
     LinkInsightsInterval,
 )
 from pyvelo.core import ApiInterval
@@ -284,42 +282,6 @@ async def test_a_resumed_read_starts_where_the_saved_link_says(
 _DEGRADATION_DAY = LinkInsightsInterval(
     start=datetime(2026, 8, 1, tzinfo=UTC), end=datetime(2026, 8, 2, tzinfo=UTC)
 )
-
-
-async def test_the_declared_count_sends_and_answers_as_the_count_operation(
-    mock_vco_client: MockVcoClientFactory,
-) -> None:
-    request = GetLinkDegradationDetails(interval=_DEGRADATION_DAY)
-    answer = make_jsonrpc_response(result={"totalCount": 7})
-    sent, outcomes = await _both(
-        mock_vco_client,
-        lambda sent: _fixed(sent, 200, answer),
-        lambda client: client.count_link_degradation_details(
-            request, filters=F.isp.contains("Com"), quick_search="Com"
-        ),
-        lambda vco: vco.monitoring.get_link_degradation_details.where(
-            F.isp.contains("Com"), quick_search="Com"
-        ).count_of(request),
-    )
-    assert sent[0] == sent[1]
-    assert outcomes == [7, 7]
-
-
-@pytest.mark.parametrize(
-    ("answer", "outcome"),
-    [({"totalCount": None}, VcoOperationError), ({}, VcoOperationError)],
-)
-async def test_a_count_answer_without_a_total_fails_as_the_count_operation(
-    mock_vco_client: MockVcoClientFactory, answer: JsonObject, outcome: type[VcoError]
-) -> None:
-    request = GetLinkDegradationDetails(interval=_DEGRADATION_DAY)
-    _, outcomes = await _both(
-        mock_vco_client,
-        lambda sent: _fixed(sent, 200, make_jsonrpc_response(result=answer)),
-        lambda client: client.count_link_degradation_details(request),
-        lambda vco: vco.monitoring.get_link_degradation_details.count_of(request),
-    )
-    assert outcomes == [outcome, outcome]
 
 
 async def test_a_count_refuses_a_filter_pyvelo_would_apply_before_sending(

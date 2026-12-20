@@ -15,6 +15,7 @@ from pyvelo.client.enums.metrics import (
 )
 from pyvelo.client.groups.enterprise import EnterpriseGroup
 from pyvelo.client.groups.metrics import MetricsGroup
+from pyvelo.client.groups.monitoring import MonitoringGroup
 from pyvelo.client.operations import vco_method_of
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.core import ApiInterval
@@ -119,7 +120,7 @@ REPLIES: Mapping[str, object] = {
     EnterpriseGroup.get_enterprise_edge_list.method: PAGE,
     vco_method_of(VcoClientProtocol.get_enterprise_events): PAGE,
     "event/getEnterpriseEvents": {**PAGE, "metadata": {"more": False, "limit": 2048}},
-    vco_method_of(VcoClientProtocol.get_link_degradation_details): PAGE,
+    MonitoringGroup.get_link_degradation_details.method: PAGE,
     vco_method_of(VcoClientProtocol.get_applications): {
         "all": CATALOG,
         "routable": CATALOG,
@@ -129,9 +130,9 @@ REPLIES: Mapping[str, object] = {
     MetricsGroup.get_gateway_status_metrics.method: {},
     MetricsGroup.get_gateway_status_series.method: {},
     MetricsGroup.get_enterprise_firewall_edge_count_metrics.method: {},
-    vco_method_of(VcoClientProtocol.get_link_insights_overview): {},
-    vco_method_of(VcoClientProtocol.get_link_degradation_summary): {},
-    vco_method_of(VcoClientProtocol.get_link_flap_summary): {},
+    MonitoringGroup.GET_LINK_INSIGHTS_OVERVIEW_METHOD: {},
+    MonitoringGroup.GET_LINK_DEGRADATION_SUMMARY_METHOD: {},
+    MonitoringGroup.GET_LINK_FLAP_SUMMARY_METHOD: {},
     EnterpriseGroup.get_enterprise.method: {
         "id": 1,
         "created": "2020-01-01T00:00:00.000Z",

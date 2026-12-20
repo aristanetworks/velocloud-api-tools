@@ -18,8 +18,11 @@ from pyvelo.frames import reader as reader_module
 from pyvelo.frames.meta import INTERVAL_AS_REQUESTED
 from pyvelo.frames.reader import FrameReader
 from pyvelo.testing import make_segment_resolver
+from pyvelo.testing.operations import stub_group
 
 if TYPE_CHECKING:
+    from types import SimpleNamespace
+
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.client.schemas.monitoring import (
         GetEnterpriseNniMetrics,
@@ -104,6 +107,13 @@ class NniFramesTestClient:
     ) -> list[GetEnterpriseNniSeriesResultItem]:
         self.captured_requests.append(request)
         return [GetEnterpriseNniSeriesResultItem.model_validate(i) for i in self.items]
+
+    @property
+    def monitoring(self) -> SimpleNamespace:
+        return stub_group(
+            get_enterprise_nni_metrics=self.get_enterprise_nni_metrics,
+            get_enterprise_nni_series=self.get_enterprise_nni_series,
+        )
 
 
 @pytest.fixture(autouse=True)

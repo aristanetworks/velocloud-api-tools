@@ -630,7 +630,9 @@ class FrameReader:
             interval=interval,
             metrics=metrics or MISSING,
         )
-        items = await self._client.get_aggregate_edge_link_metrics(request)
+        items = await self._client.monitoring.get_aggregate_edge_link_metrics.send(
+            request
+        )
         return aggregate_link_frame(
             items,
             metrics,
@@ -1173,7 +1175,7 @@ class FrameReader:
             minutes_per_sample=(missing_if_none(minutes_per_sample)),
             individual_scores=(missing_if_none(individual_scores)),
         )
-        result = await self._client.get_link_quality_events(request)
+        result = await self._client.link_quality_event.get_link_quality_events(request)
         ctx = QoeContext(
             enterprise_id=self._enterprise_id,
             edge_id=edge_id,
@@ -1211,7 +1213,7 @@ class FrameReader:
             interval=interval,
             metrics=metrics or MISSING,
         )
-        items = await self._client.get_enterprise_nni_metrics(request)
+        items = await self._client.monitoring.get_enterprise_nni_metrics.send(request)
         return nni_totals_frame(
             items,
             metrics,
@@ -1240,7 +1242,7 @@ class FrameReader:
             sort=sort or MISSING,
             nnis=nnis or MISSING,
         )
-        items = await self._client.get_enterprise_nni_series(request)
+        items = await self._client.monitoring.get_enterprise_nni_series.send(request)
         return nni_series_frame(
             items,
             metrics,
@@ -1537,7 +1539,7 @@ class FrameReader:
         )
         spec = GetLinkInsightsOverview.filterable
         ctx, lookup = await self._insights(window, source, filters, spec, resolve=False)
-        read = await self._client.get_link_insights_overview(
+        read = await self._client.monitoring.get_link_insights_overview(
             request, filters=filters, ids=lookup
         )
         ctx = dataclasses.replace(ctx, filters=applied_filter(read.filter_report))
@@ -1567,7 +1569,7 @@ class FrameReader:
             GetLinkDegradationSummary.filterable,
             resolve=resolves_ids(view_by),
         )
-        read = await self._client.get_link_degradation_summary(
+        read = await self._client.monitoring.get_link_degradation_summary(
             request, filters=filters, ids=lookup
         )
         ctx = dataclasses.replace(ctx, filters=applied_filter(read.filter_report))
@@ -1596,7 +1598,7 @@ class FrameReader:
             GetLinkFlapSummary.filterable,
             resolve=resolves_ids(view_by),
         )
-        read = await self._client.get_link_flap_summary(
+        read = await self._client.monitoring.get_link_flap_summary(
             request, filters=filters, ids=lookup
         )
         ctx = dataclasses.replace(ctx, filters=applied_filter(read.filter_report))
@@ -1854,9 +1856,9 @@ class FrameReader:
         ctx, lookup = await self._insights(
             window, source, filters, GetLinkDegradationDetails.filterable, resolve=True
         )
-        paged = self._client.get_link_degradation_details(
-            request, filters=filters, ids=lookup, sort=sort, quick_search=quick_search
-        )
+        paged = self._client.monitoring.get_link_degradation_details.where(
+            filters=filters, ids=lookup, sort=sort, quick_search=quick_search
+        ).send(request)
         collected = await paged.collect(max_items)
         ctx = dataclasses.replace(
             ctx, filters=collected_filter(paged.filter_report, collected)

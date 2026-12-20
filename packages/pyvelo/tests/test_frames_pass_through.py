@@ -173,6 +173,14 @@ class Stub:
             get_enterprise_firewall_url_reputation_metrics=self.get_enterprise_firewall_url_reputation_metrics,
         )
 
+    @property
+    def link_quality_event(self) -> SimpleNamespace:
+        return SimpleNamespace(get_link_quality_events=self.get_link_quality_events)
+
+    @property
+    def monitoring(self) -> SimpleNamespace:
+        return stub_group(get_enterprise_nni_series=self.get_enterprise_nni_series)
+
 
 @pytest.mark.anyio
 async def test_flow_exclude_edge_hubs_sent(interval: ApiInterval) -> None:

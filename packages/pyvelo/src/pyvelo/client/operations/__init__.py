@@ -19,7 +19,6 @@ from pyvelo.client.operations.gateway import GatewayMixin
 from pyvelo.client.operations.generic import GenericMixin
 from pyvelo.client.operations.license import LicenseMixin
 from pyvelo.client.operations.migration import MigrationMixin
-from pyvelo.client.operations.monitoring import MonitoringMixin
 from pyvelo.client.operations.network import NetworkMixin
 from pyvelo.client.operations.pki import PkiMixin
 from pyvelo.client.operations.role import RoleMixin
@@ -43,7 +42,6 @@ __all__ = [
     "GenericMixin",
     "LicenseMixin",
     "MigrationMixin",
-    "MonitoringMixin",
     "NetworkMixin",
     "PkiMixin",
     "RemoteDiagnosticsMixin",

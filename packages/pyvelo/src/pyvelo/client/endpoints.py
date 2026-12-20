@@ -451,6 +451,15 @@ class _BoundPagedRead[**P, Req: PaginatedVcoModel, Item]:
 
     def send(self, request: Req) -> Paged[Item]:
         """The read of a request already built."""
+        if self.endpoint.spec is None and not isinstance(request, FilterableRequest):
+            if replace(self.choices, start=None) != _Choices():
+                raise TypeError(f"{self.endpoint.method} does not support filtering")
+            prepared = self.endpoint.prepared(self.group, request)
+            if self.choices.start is not None:
+                prepared = prepared.model_copy(
+                    update={"next_page_link": self.choices.start}
+                )
+            return self.endpoint.items(self.group.client, prepared)
         prepared, plan = self._planned(request)
         start = self.choices.start
         if start is not None:

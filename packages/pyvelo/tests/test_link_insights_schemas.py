@@ -99,11 +99,11 @@ async def test_overview_and_summary_send_filters(
 
     client = await mock_vco_client(handler)
 
-    _ = await client.get_link_insights_overview(
+    _ = await client.monitoring.get_link_insights_overview(
         GetLinkInsightsOverview.model_validate({"interval": _INTERVAL}),
         filters=F.isp == "A",
     )
-    _ = await client.get_link_degradation_summary(
+    _ = await client.monitoring.get_link_degradation_summary(
         GetLinkDegradationSummary.model_validate(
             {"interval": _INTERVAL, "viewBy": "link"}
         ),
@@ -137,7 +137,10 @@ async def test_replay_serves_details_pages_in_order(
     )
 
     pages = [
-        page async for page in client.get_link_degradation_details(request).pages()
+        page
+        async for page in client.monitoring.get_link_degradation_details.send(
+            request
+        ).pages()
     ]
 
     expected = [

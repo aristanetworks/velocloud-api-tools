@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
 import pytest
@@ -26,7 +27,6 @@ from ._replay import recording
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from types import SimpleNamespace
 
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.client.schemas.metrics import (
@@ -117,6 +117,10 @@ class TestLinkFrameRequests:
         @property
         def metrics(self) -> SimpleNamespace:
             return stub_group(get_edge_link_series=self.get_edge_link_series)
+
+        @property
+        def link_quality_event(self) -> SimpleNamespace:
+            return SimpleNamespace(get_link_quality_events=self.get_link_quality_events)
 
     def _reader(self, client: FakeClient) -> FrameReader:
         protocol = cast("VcoClientProtocol", cast("object", client))

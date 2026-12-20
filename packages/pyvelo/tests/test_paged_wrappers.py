@@ -58,7 +58,7 @@ WRAPPERS: list[tuple[str, Callable[[], Any]]] = [
     ("get_software_updates_list", GetSoftwareUpdatesList),
     ("get_firmware_updates_list", GetFirmwareUpdatesList),
     (
-        "get_link_degradation_details",
+        "monitoring.get_link_degradation_details.send",
         lambda: GetLinkDegradationDetails(interval=LINK_INTERVAL),
     ),
     (
@@ -66,7 +66,7 @@ WRAPPERS: list[tuple[str, Callable[[], Any]]] = [
         lambda: GetEdgeFlowVisibilityMetrics(edge_id=7, interval=INTERVAL),
     ),
     (
-        "get_wss_location_creation_status",
+        "monitoring.get_wss_location_creation_status.send",
         lambda: GetWssLocationCreationStatus(integration_id=1),
     ),
     ("get_firewall_logs", lambda: GetFirewallLogs(interval=INTERVAL)),
@@ -131,15 +131,19 @@ async def test_flow_visibility_page_size_from_max_items(
 async def test_wss_status_unwraps_root(mock_vco_client: MockVcoClientFactory) -> None:
     client = await mock_vco_client(lambda _r: page_response([{"a": 1}]))
     request = GetWssLocationCreationStatus(integration_id=1)
-    assert await client.get_wss_location_creation_status(request) == [{"a": 1}]
+    assert await client.monitoring.get_wss_location_creation_status.send(request) == [
+        {"a": 1}
+    ]
 
 
 async def test_degradation_details_refuses_count(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     client = await mock_vco_client(lambda _r: page_response([]))
-    with pytest.raises(ValueError, match="count_link_degradation_details"):
-        _ = client.get_link_degradation_details(degradation_request(count=True))
+    with pytest.raises(ValueError, match=r"get_link_degradation_details\.count"):
+        _ = client.monitoring.get_link_degradation_details.send(
+            degradation_request(count=True)
+        )
 
 
 async def test_degradation_details_refuses_prev_page_link(
@@ -147,7 +151,7 @@ async def test_degradation_details_refuses_prev_page_link(
 ) -> None:
     client = await mock_vco_client(lambda _r: page_response([]))
     with pytest.raises(ValueError, match="prev_page_link"):
-        _ = client.get_link_degradation_details(
+        _ = client.monitoring.get_link_degradation_details.send(
             degradation_request(prev_page_link="back")
         )
 
@@ -162,7 +166,12 @@ async def test_count_link_degradation_details(
         return httpx2.Response(200, json={"result": {"totalCount": 7}})
 
     client = await mock_vco_client(handler)
-    assert await client.count_link_degradation_details(degradation_request()) == 7
+    assert (
+        await client.monitoring.get_link_degradation_details.count_of(
+            degradation_request()
+        )
+        == 7
+    )
     assert sent[0]["_count"] is True
 
 
@@ -173,7 +182,9 @@ async def test_count_link_degradation_details_without_total(
         lambda _r: httpx2.Response(200, json={"result": {"data": []}})
     )
     with pytest.raises(VcoOperationError):
-        _ = await client.count_link_degradation_details(degradation_request())
+        _ = await client.monitoring.get_link_degradation_details.count_of(
+            degradation_request()
+        )
 
 
 async def test_paged_reads_portal_paginated_at_read_time(
