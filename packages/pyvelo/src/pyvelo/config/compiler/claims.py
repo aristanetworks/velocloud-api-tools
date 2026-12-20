@@ -214,9 +214,10 @@ def _body(scope: _Scope, header: GroupPart | ProfilePart | EdgePart) -> Iterator
     elif header.spec.vlans is not MISSING:
         for key, vlan in header.spec.vlans.items():
             row = scope.field("vlans").child((Member(key),), key)
-            for name in ("address", "pool"):
-                if name in vlan.model_fields_set:
-                    yield row.field(name).claim(Facet.VALUE, Missing(), "state")
+            if vlan.address is not MISSING:
+                yield row.field("address").claim(Facet.VALUE, Missing(), "state")
+            if vlan.pool is not MISSING:
+                yield row.field("pool").claim(Facet.VALUE, Missing(), "state")
 
 
 def expand(part: Part) -> tuple[Claim, ...]:

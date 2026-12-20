@@ -14,6 +14,7 @@ from pyvelo.config.compiler.claims import (
     expand,
 )
 from pyvelo.config.compiler.features.inputs import (
+    EdgePart,
     GroupPart,
     Part,
     editor_schema,
@@ -183,3 +184,27 @@ def test_editor_requires_a_version_and_forbids_unsupported_fields() -> None:
     assert isinstance(required, list)
     assert "version" in required
     assert schema["additionalProperties"] is False
+
+
+def test_explicit_python_unset_does_not_authorize_a_clear() -> None:
+    part = _part("kind: Edge\nkey: east\nspec: {vlans: {staff: {}}}")
+    header = EdgePart.model_validate(
+        {
+            "version": 2,
+            "kind": "Edge",
+            "key": "east",
+            "spec": {"vlans": {"staff": {"address": MISSING}}},
+        }
+    )
+    assert expand(Part(header, part.source)) == ()
+
+
+def test_invalid_nested_rule_identifies_the_authored_field() -> None:
+    with pytest.raises(DocumentError) as caught:
+        _part(
+            _PROFILE
+            + "          items:\n            deny:\n              action: reject"
+        )
+    assert any(
+        "line 12, column 15" in problem.location for problem in caught.value.problems
+    )

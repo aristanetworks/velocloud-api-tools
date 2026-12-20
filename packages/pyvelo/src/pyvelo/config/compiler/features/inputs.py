@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from ipaddress import IPv4Network
 from types import MappingProxyType
-from typing import Annotated, ClassVar, Final, Literal, Self
+from typing import TYPE_CHECKING, Annotated, ClassVar, Final, Literal, Self
 
 from pydantic import (
     MISSING,
@@ -24,6 +24,9 @@ from pyvelo.config.model.address_group import Domain
 from pyvelo.config.model.common import Name, RuleName
 from pyvelo.config.problems import DocumentError, Problem
 from pyvelo.core.json import Json, whole
+
+if TYPE_CHECKING:
+    from pyvelo.config.yaml import YamlPath
 
 
 def _alias(value: str) -> str:
@@ -278,9 +281,10 @@ def parse_part(doc: SourceDoc) -> Part:
         for detail in error.errors(
             include_input=False, include_context=False, include_url=False
         ):
-            path = detail["loc"]
-            while path not in doc.positions:
-                path = path[:-1]
+            path: YamlPath = ()
+            for step in detail["loc"]:
+                if (*path, step) in doc.positions:
+                    path = (*path, step)
             origin = doc.origin(path)
             location = (
                 f"document {doc.document}, line {origin.line}, column {origin.column}"
