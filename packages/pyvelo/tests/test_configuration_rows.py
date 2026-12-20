@@ -65,16 +65,15 @@ async def test_the_versions_of_a_configurations_modules_are_read_without_data(
     store = a_store_holding(unset_provider_module())
     _ = with_a_row_that_does_not_parse(store)
     client = await mock_vco_client(store)
-    versions = await client.configuration.get_configuration_module_versions.send(
-        GetConfigurationModules(configuration_id=CONFIG)
-    )
+    send_versions = client.configuration.get_configuration_module_versions.send
+    versions = await send_versions(GetConfigurationModules(configuration_id=CONFIG))
     assert sorted(versions, key=lambda v: v.id_) == [
         ConfigurationModuleVersion(id_=DS_ID, name="deviceSettings", version="v1"),
         ConfigurationModuleVersion(id_=BROKEN_ID, name="QOS", version="v1"),
     ]
     ((_, params),) = store.requests
     assert params["noData"] is True
-    named = await client.configuration.get_configuration_module_versions.send(
+    named = await send_versions(
         GetConfigurationModules(
             configuration_id=CONFIG, modules=[ConfigurationModuleName.QOS]
         )
@@ -89,16 +88,15 @@ async def test_the_versions_of_all_a_configurations_modules_take_one_request(
     _ = with_a_row_that_does_not_parse(store)
     store.rows[BROKEN_ID]["version"] = "v7"
     client = await mock_vco_client(store)
-    assert await ModuleReads().versions(
-        client.configuration.get_configuration_module_versions.send, CONFIG, None
-    ) == {
+    send_versions = client.configuration.get_configuration_module_versions.send
+    assert await ModuleReads().versions(send_versions, CONFIG, None) == {
         DS_ID: "v1",
         BROKEN_ID: "v7",
     }
     assert methods(store) == ["configuration/getConfigurationModules"]
     assert "modules" not in store.requests[0][1]
     named = await ModuleReads().versions(
-        client.configuration.get_configuration_module_versions.send,
+        send_versions,
         CONFIG,
         None,
         modules=[ConfigurationModuleName.QOS],
@@ -124,20 +122,11 @@ async def test_one_read_gives_the_version_of_every_module_of_a_configuration(
     _ = with_a_row_that_does_not_parse(store)
     store.rows[BROKEN_ID]["version"] = "v7"
     client = await mock_vco_client(store)
+    send_versions = client.configuration.get_configuration_module_versions.send
     reads = ModuleReads()
     qos = another(module, id_=BROKEN_ID, name="QOS")
-    assert (
-        await reads.version(
-            client.configuration.get_configuration_module_versions.send, module, None
-        )
-        == "v1"
-    )
-    assert (
-        await reads.version(
-            client.configuration.get_configuration_module_versions.send, qos, None
-        )
-        == "v7"
-    )
+    assert await reads.version(send_versions, module, None) == "v1"
+    assert await reads.version(send_versions, qos, None) == "v7"
     assert methods(store) == [VERSIONS]
     assert "modules" not in store.requests[0][1]
 
@@ -149,36 +138,20 @@ async def test_a_module_about_to_be_written_is_read_again_and_the_others_are_not
     store = a_store_holding(module)
     _ = with_a_row_that_does_not_parse(store)
     client = await mock_vco_client(store)
+    send_versions = client.configuration.get_configuration_module_versions.send
     reads = ModuleReads()
     qos = another(module, id_=BROKEN_ID, name="QOS")
-    _ = await reads.version(
-        client.configuration.get_configuration_module_versions.send, module, None
-    )
+    _ = await reads.version(send_versions, module, None)
     reads.sending(qos, None, insert=False)
     store.rows[BROKEN_ID]["version"] = "v2"
-    assert (
-        await reads.version(
-            client.configuration.get_configuration_module_versions.send, module, None
-        )
-        == "v1"
-    )
+    assert await reads.version(send_versions, module, None) == "v1"
     assert methods(store) == [VERSIONS]
-    assert (
-        await reads.version(
-            client.configuration.get_configuration_module_versions.send, qos, None
-        )
-        == "v2"
-    )
+    assert await reads.version(send_versions, qos, None) == "v2"
     assert methods(store) == [VERSIONS, VERSIONS]
     # The version a write stored is kept.
     reads.sending(qos, None, insert=False)
     reads.stored(another(qos, version="v3"), None)
-    assert (
-        await reads.version(
-            client.configuration.get_configuration_module_versions.send, qos, None
-        )
-        == "v3"
-    )
+    assert await reads.version(send_versions, qos, None) == "v3"
     assert methods(store) == [VERSIONS, VERSIONS]
 
 
@@ -189,23 +162,16 @@ async def test_a_device_settings_write_or_an_insert_forgets_the_configuration(
     store = a_store_holding(module)
     _ = with_a_row_that_does_not_parse(store)
     client = await mock_vco_client(store)
+    send_versions = client.configuration.get_configuration_module_versions.send
     reads = ModuleReads()
     qos = another(module, id_=BROKEN_ID, name="QOS")
-    _ = await reads.version(
-        client.configuration.get_configuration_module_versions.send, qos, None
-    )
+    _ = await reads.version(send_versions, qos, None)
     reads.sending(module, None, insert=False)  # device settings
-    _ = await reads.version(
-        client.configuration.get_configuration_module_versions.send, qos, None
-    )
+    _ = await reads.version(send_versions, qos, None)
     reads.sending(qos, None, insert=True)
-    _ = await reads.version(
-        client.configuration.get_configuration_module_versions.send, module, None
-    )
+    _ = await reads.version(send_versions, module, None)
     reads.forget()
-    _ = await reads.version(
-        client.configuration.get_configuration_module_versions.send, module, None
-    )
+    _ = await reads.version(send_versions, module, None)
     assert methods(store) == [VERSIONS] * 4
 
 
@@ -216,28 +182,12 @@ async def test_rows_read_once_serve_every_module_and_a_read_back_reads_again(
     store = a_store_holding(module)
     broken = with_a_row_that_does_not_parse(store)
     client = await mock_vco_client(store)
+    get_rows = client.configuration.get_configuration_rows
     reads = ModuleReads()
     qos = another(module, id_=BROKEN_ID, name="QOS")
-    assert (
-        await reads.row(
-            client.configuration.get_configuration_rows, CONFIG, None, BROKEN_ID
-        )
-        == broken
-    )
-    assert (
-        await reads.row(
-            client.configuration.get_configuration_rows, CONFIG, None, DS_ID
-        )
-        or {}
-    )["id"] == DS_ID
-    assert (
-        len(
-            await reads.all_rows(
-                client.configuration.get_configuration_rows, CONFIG, None
-            )
-        )
-        == 2
-    )
+    assert await reads.row(get_rows, CONFIG, None, BROKEN_ID) == broken
+    assert (await reads.row(get_rows, CONFIG, None, DS_ID) or {})["id"] == DS_ID
+    assert len(await reads.all_rows(get_rows, CONFIG, None)) == 2
     assert (
         await reads.version(
             client.configuration.get_configuration_module_versions.send, qos, None
@@ -246,24 +196,10 @@ async def test_rows_read_once_serve_every_module_and_a_read_back_reads_again(
     )  # from the rows
     assert methods(store) == [ROWS]
     reads.sending(qos, None, insert=False)
-    assert (
-        await reads.row(
-            client.configuration.get_configuration_rows, CONFIG, None, DS_ID
-        )
-        or {}
-    )["id"] == DS_ID
+    assert (await reads.row(get_rows, CONFIG, None, DS_ID) or {})["id"] == DS_ID
     assert methods(store) == [ROWS]
-    _ = await reads.all_rows(
-        client.configuration.get_configuration_rows, CONFIG, None
-    )  # one row is unread
-    _ = await reads.fresh_rows(
-        client.configuration.get_configuration_rows, CONFIG, None
-    )  # always reads
+    _ = await reads.all_rows(get_rows, CONFIG, None)  # one row is unread
+    _ = await reads.fresh_rows(get_rows, CONFIG, None)  # always reads
     assert methods(store) == [ROWS, ROWS, ROWS]
-    assert (
-        await reads.row(
-            client.configuration.get_configuration_rows, CONFIG, None, DS_ID + 999
-        )
-        is None
-    )
+    assert await reads.row(get_rows, CONFIG, None, DS_ID + 999) is None
     assert methods(store) == [ROWS, ROWS, ROWS]

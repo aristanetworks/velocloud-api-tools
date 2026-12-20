@@ -16,7 +16,8 @@ import uuid
 from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from contextlib import nullcontext, suppress
 from dataclasses import dataclass, field
-from functools import cache
+from functools import cache, lru_cache
+from operator import attrgetter
 from pathlib import Path
 from types import TracebackType
 from typing import Any, ClassVar, Literal, Protocol, Self, cast, runtime_checkable
@@ -74,6 +75,7 @@ from pyvelo.client.groups.system_property import SystemPropertyGroup
 from pyvelo.client.groups.vco_diagnostics import VcoDiagnosticsGroup
 from pyvelo.client.groups.vco_inventory import VcoInventoryGroup
 from pyvelo.client.paged import Paged
+from pyvelo.client.schemas.enterprise import GetEnterprise
 from pyvelo.client.schemas.generic import GenericRequest, GenericResult
 from pyvelo.client.schemas.network import GetNetworkEnterprises
 from pyvelo.client.schemas.search import SearchReply, search_method
@@ -200,6 +202,15 @@ async def _guard_tls_handshake(request: httpx2.Request) -> None:
     _ = request.extensions.setdefault("trace", trace)
 
 
+@lru_cache(maxsize=128)
+def _dynamic_call(method: str) -> Call[..., GenericRequest, GenericResult]:
+    return Call(
+        method=method, request=GenericRequest, result=GenericResult, attributes=_DYNAMIC
+    )
+
+
+# Non-init fields tell type checkers the concrete client binds the annotated
+# groups in a loop. The protocol supplies no constructor or value semantics.
 @dataclass(init=False, repr=False, eq=False)
 class VcoClientProtocol(Protocol):
     """The VCO client: the portal request methods and the operation groups.
@@ -667,14 +678,14 @@ class VcoClientProtocol(Protocol):
             return UserType.OPERATOR
 
         try:
-            await EnterpriseProxyGroup(self).get_enterprise_proxy()
+            await self.enterprise_proxy.get_enterprise_proxy()
         except VcoError:
             pass
         else:
             return UserType.MSP
 
         try:
-            await EnterpriseGroup(self).get_enterprise()
+            await EnterpriseGroup.get_enterprise.unscoped(self, GetEnterprise())
         except VcoError:
             pass
         else:
@@ -699,15 +710,8 @@ class VcoClientProtocol(Protocol):
         Returns:
             API response
         """
-        method_name = api_path.lstrip("/")
-        request = GenericRequest.model_validate(body)
-        endpoint = Call(
-            method=method_name,
-            request=GenericRequest,
-            result=GenericResult,
-            attributes=_DYNAMIC,
-        )
-        return await endpoint.answer(Group(self), request, GenericResult)
+        endpoint = _dynamic_call(api_path.lstrip("/"))
+        return await endpoint.unscoped(self, GenericRequest.model_validate(body))
 
     @helper(_SOCKET)
     def websocket(self) -> VcoWebSocket:
@@ -742,3 +746,17 @@ def group_types() -> tuple[tuple[str, type[Group]], ...]:
         for name, group in inspect.get_annotations(VcoClientProtocol).items()
         if isinstance(group, type) and issubclass(group, Group)
     )
+
+
+@cache
+def _group_name(owner: type[Group]) -> str:
+    for name, group in group_types():
+        if group is owner:
+            return name
+    raise TypeError(f"{owner.__name__} is not a client group")
+
+
+def group_for[G: Group](client: VcoClientProtocol, owner: type[G]) -> G:
+    """Resolve the client attribute declared with this group type."""
+    # The annotation lookup verifies the type that attrgetter erases.
+    return cast("G", attrgetter(_group_name(owner))(client))

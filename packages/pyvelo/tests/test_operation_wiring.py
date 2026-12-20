@@ -1,5 +1,4 @@
 import ast
-import inspect
 import pkgutil
 import re
 from pathlib import Path
@@ -7,18 +6,13 @@ from pathlib import Path
 import pytest
 from pyvelo.client import VcoClient, groups
 from pyvelo.client.catalog import catalog
-from pyvelo.client.endpoints import Group
 from pyvelo.client.method_classes import READ_METHODS, WRITE_METHODS
-from pyvelo.client.protocol import VcoClientProtocol
+from pyvelo.client.protocol import group_types
 
 
 def test_each_module_exposes_one_matching_group() -> None:
     expected = {module.name for module in pkgutil.iter_modules(groups.__path__)}
-    declared = {
-        name: group
-        for name, group in inspect.get_annotations(VcoClientProtocol).items()
-        if isinstance(group, type) and issubclass(group, Group)
-    }
+    declared = dict(group_types())
     assert set(declared) == expected
     client = VcoClient("example.invalid", "test")
     for name, group in declared.items():

@@ -13,7 +13,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from operator import attrgetter
-from typing import Protocol, Self, cast, overload, override
+from typing import Never, Protocol, Self, cast, overload, override
 from uuid import UUID
 
 from pydantic import MISSING, BaseModel, RootModel
@@ -86,7 +86,8 @@ class Group:
 class Declared[**P, Req: VcoModel, Bound](ABC):
     """A descriptor for a typed VCO operation."""
 
-    name: str = field(init=False, repr=False, compare=False)
+    name: str = field(default="", repr=False, compare=False)
+    owner: type[Group] = field(default=Group, repr=False, compare=False)
     method: str
     attributes: OperationAttributes
     request: Callable[P, Req]
@@ -102,6 +103,7 @@ class Declared[**P, Req: VcoModel, Bound](ABC):
     def __set_name__(self, owner: type[Group], name: str) -> None:
         """Remember the Python attribute used to bind this declaration."""
         object.__setattr__(self, "name", name)
+        object.__setattr__(self, "owner", owner)
 
     @property
     def model(self) -> type[Req]:
@@ -113,12 +115,16 @@ class Declared[**P, Req: VcoModel, Bound](ABC):
 
     def on(self, group: Group) -> Bound:
         """Look up the bound operation, including a guard installed on the group."""
+        if isinstance(group, self.owner) and self.name not in vars(group):
+            return self._bind(group)
         # Dynamic descriptor lookup loses the generic return type of __get__.
         return cast("Bound", attrgetter(self.name)(group))
 
-    def prepared(self, group: Group, request: Req) -> Req:
+    def prepared(self, group: Group | None, request: Req) -> Req:
         """Apply enterprise scope before the operation adjustment."""
-        if not self.enterprise_selectors.intersection(request.model_fields_set):
+        if group is not None and not self.enterprise_selectors.intersection(
+            request.model_fields_set
+        ):
             request = group.scoped(request)
         return request if self.adjust is None else self.adjust(request)
 
@@ -166,18 +172,36 @@ class _Portal[**P, Req: VcoModel, Bound](Declared[P, Req, Bound], ABC):
     refuse: Refusal[Req] | None = None
     """pyvelo's error for a VCO error that means something about the request."""
 
-    async def answer[T: BaseModel](
-        self, group: Group, request: Req, answer: type[T]
-    ) -> T:
-        request = self.prepared(group, request)
+    async def answer[T: BaseModel, Empty = Never](
+        self,
+        group: Group,
+        request: Req,
+        answer: type[T],
+        *,
+        empty: Callable[[], Empty] | None = None,
+    ) -> T | Empty:
+        return await self._answer(
+            group.client, self.prepared(group, request), answer, empty=empty
+        )
+
+    async def _answer[T: BaseModel, Empty = Never](
+        self,
+        client: VcoClientBaseProtocol,
+        request: Req,
+        answer: type[T],
+        *,
+        empty: Callable[[], Empty] | None = None,
+    ) -> T | Empty:
         context = (
             None if self.validation_context is None else dict(self.validation_context)
         )
         try:
-            return await group.client.portal(
+            return await client.portal(
                 self.method, request, answer, validation_context=context
             )
         except VcoError as error:
+            if isinstance(error, VcoEmptyResultError) and empty is not None:
+                return empty()
             refusal = None if self.refuse is None else self.refuse(error, request)
             if refusal is None:
                 raise
@@ -185,29 +209,40 @@ class _Portal[**P, Req: VcoModel, Bound](Declared[P, Req, Bound], ABC):
 
 
 @dataclass(frozen=True, kw_only=True)
-class Call[**P, Req: VcoModel, Res: BaseModel](
-    _Portal[P, Req, "_BoundCall[P, Req, Res]"]
+class Call[**P, Req: VcoModel, Res: BaseModel, Empty = Never](
+    _Portal[P, Req, "_BoundCall[P, Req, Res, Empty]"]
 ):
     """A method whose result is one model."""
 
     result: type[Res]
+    empty: Callable[[], Empty] | None = None
+
+    async def unscoped(
+        self, client: VcoClientBaseProtocol, request: Req
+    ) -> Res | Empty:
+        """Send a token probe or arbitrary body without an enterprise default."""
+        return await self._answer(
+            client, self.prepared(None, request), self.result, empty=self.empty
+        )
 
     @override
-    def _bind(self, group: Group) -> "_BoundCall[P, Req, Res]":
+    def _bind(self, group: Group) -> "_BoundCall[P, Req, Res, Empty]":
         return _BoundCall(self, group)
 
 
-class _BoundCall[**P, Req: VcoModel, Res: BaseModel]:
-    def __init__(self, endpoint: Call[P, Req, Res], group: Group) -> None:
-        self.endpoint: Call[P, Req, Res] = endpoint
+class _BoundCall[**P, Req: VcoModel, Res: BaseModel, Empty = Never]:
+    def __init__(self, endpoint: Call[P, Req, Res, Empty], group: Group) -> None:
+        self.endpoint: Call[P, Req, Res, Empty] = endpoint
         self.group: Group = group
 
-    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Awaitable[Res]:
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Awaitable[Res | Empty]:
         return self.send(self.endpoint.request(*args, **kwargs))
 
-    async def send(self, request: Req) -> Res:
+    async def send(self, request: Req) -> Res | Empty:
         """The result for a request already built."""
-        return await self.endpoint.answer(self.group, request, self.endpoint.result)
+        return await self.endpoint.answer(
+            self.group, request, self.endpoint.result, empty=self.endpoint.empty
+        )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -218,7 +253,7 @@ class HandledCall[**P, Req: VcoModel, Res: BaseModel, Out](
 
     result: type[Res]
     handle: Callable[[Res], Out]
-    empty: Callable[[], Out] | None = None
+    empty: Callable[[], Res] | None = None
 
     @override
     def _bind(self, group: Group) -> "_BoundHandledCall[P, Req, Res, Out]":
@@ -235,14 +270,9 @@ class _BoundHandledCall[**P, Req: VcoModel, Res: BaseModel, Out]:
 
     async def send(self, request: Req) -> Out:
         """Apply the declared response policy to one call."""
-        try:
-            result = await self.endpoint.answer(
-                self.group, request, self.endpoint.result
-            )
-        except VcoEmptyResultError:
-            if self.endpoint.empty is None:
-                raise
-            return self.endpoint.empty()
+        result = await self.endpoint.answer(
+            self.group, request, self.endpoint.result, empty=self.endpoint.empty
+        )
         return self.endpoint.handle(result)
 
 

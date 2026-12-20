@@ -139,6 +139,8 @@ def _operation(name: str, endpoint: Declared[..., VcoModel, object]) -> Operatio
         result = endpoint.result.model_fields["root"].annotation or type(None)
     elif isinstance(endpoint, HandledCall):
         result = get_type_hints(endpoint.handle)["return"]
+    elif isinstance(endpoint, Call) and endpoint.empty is not None:
+        result = endpoint.result | get_type_hints(endpoint.empty)["return"]
     elif isinstance(endpoint, (Call, FilteredCall)):
         result = endpoint.result
     elif isinstance(

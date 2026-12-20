@@ -7,6 +7,7 @@ from pyvelo.client import Paged
 from pyvelo.client.catalog import catalog, find
 from pyvelo.client.groups.enterprise import EnterpriseGroup
 from pyvelo.client.groups.monitoring import MonitoringGroup
+from pyvelo.client.schemas.enterprise import EnterpriseServiceBase
 from pyvelo.core.entities import relationship
 from pyvelo.core.versions import VcoVersionError
 
@@ -156,3 +157,9 @@ def test_link_summaries_report_filters_on_a_single_answer(name: str) -> None:
 def test_handled_calls_describe_the_result_the_caller_receives() -> None:
     assert catalog()["edge.disable_edge_hub"].result is type(None)
     assert catalog()["edge.delete_edge"].result is type(None)
+
+
+def test_nullable_service_calls_include_the_empty_answer() -> None:
+    assert catalog()["edge.disable_edge_backhaul"].result == (
+        EnterpriseServiceBase | None
+    )

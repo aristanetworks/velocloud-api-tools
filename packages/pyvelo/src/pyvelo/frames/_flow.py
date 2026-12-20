@@ -213,7 +213,7 @@ async def read_edge_flow_metrics(  # noqa: PLR0913 (one argument per VCO request
     """The VCO's flow totals items for *group_by*, with where *filters* went."""
     if group_by is FlowGroupBy.APP_LINK:
         _refuse_ignored(group_by, {"limit": limit, "sort": sort})
-    ranked: dict[str, object] = {
+    fields: dict[str, object] = {
         "interval": interval.api,
         "enterprise_id": _given(enterprise_id),
         "metrics": _convert_metrics(group_by, metrics),
@@ -221,12 +221,14 @@ async def read_edge_flow_metrics(  # noqa: PLR0913 (one argument per VCO request
         "limit": _given(limit),
     }
     if group_by in DEST_ATTRIBUTE:
-        ranked["attribute"] = DEST_ATTRIBUTE[group_by]
+        fields["attribute"] = DEST_ATTRIBUTE[group_by]
     elif group_by is FlowGroupBy.APP_LINK:
-        ranked = {k: v for k, v in ranked.items() if k not in _RANKING}
-        ranked["id_"] = edge_id
+        fields = {k: v for k, v in fields.items() if k not in _RANKING}
+        fields["id_"] = edge_id
     call = _flow_call(EDGE_FLOW_TOTALS_CALLS, group_by)
-    return await call.send(client, ranked, filters=filters, sort=sort)
+    return await call.send(
+        client, call.request.model_validate(fields), filters=filters, sort=sort
+    )
 
 
 def enterprise_vantage(
@@ -316,8 +318,9 @@ async def read_edge_flow_series(  # noqa: PLR0913 (one argument per VCO request 
         sampled["attribute"] = DEST_ATTRIBUTE[group_by]
     elif group_by is FlowGroupBy.APP_LINK:
         sampled["id_"] = sampled.pop("edge_id")
-    items = await _flow_call(EDGE_FLOW_SERIES_CALLS, group_by).send(
-        client, sampled, filters=filters, sort=sort
+    call = _flow_call(EDGE_FLOW_SERIES_CALLS, group_by)
+    items = await call.send(
+        client, call.request.model_validate(sampled), filters=filters, sort=sort
     )
     return items, grid
 

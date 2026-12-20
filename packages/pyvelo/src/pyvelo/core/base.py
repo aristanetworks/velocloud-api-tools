@@ -87,11 +87,13 @@ from pydantic import (
     Tag,
     TypeAdapter,
     ValidationError,
+    field_validator,
     model_serializer,
     model_validator,
 )
 from pydantic.alias_generators import to_camel
 from pydantic.fields import FieldInfo
+from pydantic.json_schema import SkipJsonSchema
 from pydantic_core import PydanticUndefined
 
 from .fields import (
@@ -2044,9 +2046,18 @@ class ContextView:
 class PaginatedVcoModel(VcoModel):
     """A request of a paginated VCO method; ``next_page_link`` is the page to read."""
 
-    next_page_link: str | MISSING = Field(default=MISSING, init=False)  # ty: ignore[invalid-type-form]
+    next_page_link: SkipJsonSchema[str | MISSING] = Field(default=MISSING, init=False)
     max_page_size: ClassVar[int] = 2000
     """The largest page the VCO serves for this method."""
+
+    @field_validator("next_page_link", mode="before")
+    @classmethod
+    def _refuse_page_link(cls, value: object) -> object:
+        if value is not MISSING:
+            raise ValueError(
+                "Pass the page link to the operation as .resume(next_page_link)"
+            )
+        return value
 
     @classmethod
     def page_size_for(cls, max_items: int | None) -> int:

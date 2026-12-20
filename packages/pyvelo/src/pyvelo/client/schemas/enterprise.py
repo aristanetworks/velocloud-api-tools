@@ -137,7 +137,6 @@ class GetEnterpriseEdges(FilterableRequest, PaginatedVcoModel):
     edge_ids: list[int] | MISSING = MISSING
     prune_data: bool | MISSING = MISSING
     limit: int = 200
-    next_page_link: str | MISSING = Field(default=MISSING, init=False)
     prev_page_link: str | MISSING = Field(default=MISSING, init=False)
     sort_by: SkipJsonSchema[list[EdgeSortItem] | MISSING] = Field(
         default=MISSING, init=False
@@ -208,7 +207,6 @@ class GetEnterpriseEdgeList(FilterableRequest, PaginatedVcoModel):
     edge_ids: list[int] | MISSING = MISSING
     only_hub_edges: bool | MISSING = MISSING
     limit: int = 200
-    next_page_link: str | MISSING = Field(default=MISSING, init=False)
     prev_page_link: str | MISSING = Field(default=MISSING, init=False)
     sort_by: SkipJsonSchema[list[EdgeListSortItem] | MISSING] = Field(
         default=MISSING, init=False

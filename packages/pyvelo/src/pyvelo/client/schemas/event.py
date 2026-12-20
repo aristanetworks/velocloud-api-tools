@@ -143,7 +143,6 @@ class GetEnterpriseEvents(FilterableRequest, PaginatedVcoModel):
         default=MISSING, init=False
     )
     limit: int | MISSING = MISSING
-    next_page_link: str | MISSING = Field(default=MISSING, init=False)
     quick_search: SkipJsonSchema[str | MISSING] = Field(default=MISSING, init=False)
 
     filterable: ClassVar[FilterSpec[ApiFilterTree]] = _event_spec(

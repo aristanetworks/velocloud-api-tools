@@ -7,7 +7,7 @@ VPN status.
 
 import uuid
 from dataclasses import replace
-from typing import Annotated, Any, ClassVar, Final, Literal, Self
+from typing import Annotated, Any, ClassVar, Final, Literal
 
 from pydantic import (
     MISSING,
@@ -17,7 +17,6 @@ from pydantic import (
     PlainValidator,
     WithJsonSchema,
     field_validator,
-    model_validator,
 )
 from pydantic.json_schema import SkipJsonSchema
 
@@ -1150,10 +1149,6 @@ class DegradationDetailsSortItem(SortItem):
 
 
 class GetLinkDegradationDetails(LinkInsightsRequest, PaginatedVcoModel):
-    model_config: ClassVar[ConfigDict] = ConfigDict(
-        json_schema_extra={"not": {"required": ["nextPageLink", "prevPageLink"]}}
-    )
-
     max_page_size: ClassVar[int] = 2048
 
     interval: LinkInsightsInterval
@@ -1216,19 +1211,6 @@ class GetLinkDegradationDetails(LinkInsightsRequest, PaginatedVcoModel):
             max_length=255,
         ),
     )
-
-    @field_validator("next_page_link")
-    @classmethod
-    def _require_non_empty_next_page_link(cls, value: str | MISSING) -> str | MISSING:
-        if value is not MISSING and not value:
-            raise ValueError("nextPageLink must not be empty")
-        return value
-
-    @model_validator(mode="after")
-    def _require_at_most_one_page_link(self) -> Self:
-        if self.next_page_link is not MISSING and self.prev_page_link is not MISSING:
-            raise ValueError("provide at most one of nextPageLink/prevPageLink")
-        return self
 
 
 class DegradationDetailsMetadata(VcoModel):

@@ -171,3 +171,24 @@ class TestDetermineUserType:
         client = await mock_vco_client(handler)
         _ = await client.determine_user_type()
         assert "networkId" not in captured_params["network/getNetworkEnterprises"]
+
+
+async def test_probes_ignore_the_clients_default_enterprise(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    sent: list[JsonObject] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        body = parse_json_object(request.content)
+        sent.append(body)
+        return (
+            _success(ENTERPRISE_RESULT)
+            if body["method"] == "enterprise/getEnterprise"
+            else _error()
+        )
+
+    client = await mock_vco_client(handler)
+    client.enterprise.enterprise_id = 42
+    assert await client.determine_user_type() == UserType.ENTERPRISE
+    assert [body["params"] for body in sent[1:]] == [{}, {}]
+    assert client.enterprise.enterprise_id == 42

@@ -92,10 +92,6 @@ def _empty() -> None:
     return None
 
 
-def _service(answer: EnterpriseServiceBase) -> EnterpriseServiceBase | None:
-    return answer
-
-
 _EDGE_CONFIGURATION_READ = OperationAttributes(
     entity="edge", kind="configuration", effect="read", topics=frozenset({"platform"})
 )
@@ -459,7 +455,7 @@ class EdgeGroup(Group):
         attributes=_EDGE_NETWORK_SERVICE_CONFIGURATION_UPDATE,
         result=RowsModifiedConfirmation,
         handle=_confirmation("disable edge hub"),
-        empty=_empty,
+        empty=RowsModifiedConfirmation,
     )
     """Remove VPN hub designation from an edge on a profile segment.
 
@@ -467,12 +463,11 @@ class EdgeGroup(Group):
     returned as ``None`` too.
     """
 
-    disable_edge_to_edge_bridge = HandledCall(
+    disable_edge_to_edge_bridge = Call(
         method="edge/disableEdgeForEdgeToEdgeBridge",
         request=DisableEdgeToEdgeBridge,
         attributes=_EDGE_NETWORK_SERVICE_CONFIGURATION_UPDATE,
         result=EnterpriseServiceBase,
-        handle=_service,
         empty=_empty,
     )
     """Remove site-to-site bridge designation from an edge on a profile segment.
@@ -480,12 +475,11 @@ class EdgeGroup(Group):
     ``None`` when the VCO answers ``null``: the Edge has no hub service there.
     """
 
-    disable_edge_backhaul = HandledCall(
+    disable_edge_backhaul = Call(
         method="edge/disableEdgeForBackHaul",
         request=DisableEdgeBackHaul,
         attributes=_EDGE_NETWORK_SERVICE_CONFIGURATION_UPDATE,
         result=EnterpriseServiceBase,
-        handle=_service,
         empty=_empty,
     )
     """Remove backhaul designation from an edge on a profile segment.

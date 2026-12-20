@@ -182,7 +182,7 @@ import weakref
 from contextlib import aclosing, asynccontextmanager, contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Annotated, Any, Literal, NoReturn, cast
+from typing import TYPE_CHECKING, Annotated, Any, Literal, NamedTuple, NoReturn, cast
 
 import httpx2
 import pytest
@@ -1507,38 +1507,23 @@ def _checked_call(
     return checked
 
 
-ROLE_BINDINGS = {call.name: call for call in hub_calls.ROLE_CALLS.values()}
-ROLE_CALLS: dict[str, tuple[str, Literal["edge", "cluster"]]] = {
-    "enable_edge_hub": ("edge/enableEdgeForEdgeHub", "edge"),
-    "enable_edge_to_edge_bridge": ("edge/enableEdgeForEdgeToEdgeBridge", "edge"),
-    "enable_edge_backhaul": ("edge/enableEdgeForBackHaul", "edge"),
-    "disable_edge_hub": ("edge/disableEdgeForEdgeHub", "edge"),
-    "disable_edge_to_edge_bridge": ("edge/disableEdgeForEdgeToEdgeBridge", "edge"),
-    "disable_edge_backhaul": ("edge/disableEdgeForBackHaul", "edge"),
-    "enable_cluster_hub": ("enterprise/enableClusterForEdgeHub", "cluster"),
-    "enable_cluster_to_edge_bridge": (
-        "enterprise/enableClusterForEdgeToEdgeBridge",
-        "cluster",
-    ),
-    "enable_cluster_backhaul": ("enterprise/enableClusterForBackHaul", "cluster"),
-    "disable_cluster_hub": ("enterprise/disableClusterForEdgeHub", "cluster"),
-    "disable_cluster_to_edge_bridge": (
-        "enterprise/disableClusterForEdgeToEdgeBridge",
-        "cluster",
-    ),
-    "disable_cluster_backhaul": ("enterprise/disableClusterForBackHaul", "cluster"),
+class RoleBinding(NamedTuple):
+    call: hub_calls.RoleCall
+    kind: Literal["edge", "cluster"]
+
+
+ROLE_CALLS = {
+    call.name: RoleBinding(call, kind)
+    for (_, _, kind), call in hub_calls.ROLE_CALLS.items()
 }
-"""The twelve role calls of a hub: each client method, with its portal method and the
-kind of hub it is for.
-"""
 
 
 def _guarded_role_call(
     run: LiveRun,
-    original: Callable[..., Awaitable[Any]],
+    original: Callable[[hub_calls.RoleRequest], Awaitable[object]],
     method: str,
     kind: Literal["edge", "cluster"],
-) -> Callable[..., Awaitable[Any]]:
+) -> Callable[[hub_calls.RoleRequest], Awaitable[object]]:
     """*original*, a role call of the client, checked before it is sent.
 
     ``LiveRun.check_role_call`` checks it.
@@ -1548,7 +1533,7 @@ def _guarded_role_call(
     alone.
     """
 
-    async def guarded(request: Any) -> Any:
+    async def guarded(request: hub_calls.RoleRequest) -> object:
         run.check_role_call(
             kind, request.configuration_id, request.module_id, request.id_
         )
@@ -1822,10 +1807,12 @@ def run_of(client: VcoClient) -> LiveRun:
     vars(delete)["send"] = _guarded_delete(run, delete.send)
     vars(client.configuration)["delete_configuration_module"] = delete
     attributes["portal_paginated"] = _checked_pages(client.portal_paginated)
-    for name, (method, kind) in ROLE_CALLS.items():
-        bound = ROLE_BINDINGS[name].bind(client)
-        vars(bound)["send"] = _guarded_role_call(run, bound.send, method, kind)
-        vars(bound.group)[name] = bound
+    for name, (call, kind) in ROLE_CALLS.items():
+        bound = call.bind(client)
+        vars(bound.operation)["send"] = _guarded_role_call(
+            run, bound.send, call.method, kind
+        )
+        vars(bound.group)[name] = bound.operation
     for name in ("portal", "portal_list"):
         attributes[name] = _checked_call(getattr(client, name), run)
     return run

@@ -1,4 +1,5 @@
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -63,9 +64,8 @@ def test_a_field_pyvelo_fills_is_refused_however_it_is_spelled(
 
 def test_a_hidden_field_with_no_refusal_is_accepted() -> None:
     request = GetEnterpriseEdgeList.model_validate(
-        {"enterpriseId": 1, "nextPageLink": "c", "_filterSpec": False, "_count": True}
+        {"enterpriseId": 1, "_filterSpec": False, "_count": True}
     )
-    assert request.next_page_link == "c"
     assert request.filter_spec is False
     assert request.count is True
 
@@ -204,3 +204,37 @@ def test_the_edges_request_has_no_ignored_count_option() -> None:
     assert "count" not in GetEnterpriseEdges.model_fields
     with pytest.raises(ValidationError):
         GetEnterpriseEdges.model_validate({"_count": True})
+
+
+@pytest.mark.parametrize("key", ["next_page_link", "nextPageLink"])
+def test_only_the_read_can_supply_a_page_link(key: str) -> None:
+    with pytest.raises(ValidationError, match="resume"):
+        _ = GetEnterpriseEdgeList.model_validate({key: "saved"})
+    with pytest.raises(ValidationError, match="resume"):
+        _ = GetEnterpriseEvents.model_validate({key: "saved"})
+
+
+async def test_a_replaced_declaration_keeps_its_binding_and_applies_its_changes(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    sent: list[JsonObject] = []
+    methods: list[str] = []
+    async with await mock_vco_client(
+        recorder(sent, {"id": 7}, methods=methods)
+    ) as client:
+        copy = replace(EdgeGroup.get_edge, method="edge/readCopy")
+        assert copy.name == "get_edge"
+        _ = await copy.on(client.edge)(id_=7)
+    assert methods == ["edge/readCopy"]
+
+
+async def test_dynamic_calls_keep_their_own_method_and_body(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    sent: list[JsonObject] = []
+    methods: list[str] = []
+    async with await mock_vco_client(recorder(sent, {}, methods=methods)) as client:
+        for n, path in enumerate(["/edge/one", "edge/two", "edge/one"]):
+            _ = await client.execute_vco_api(path, {"number": n})
+    assert methods == ["edge/one", "edge/two", "edge/one"]
+    assert sent == [{"number": 0}, {"number": 1}, {"number": 2}]
