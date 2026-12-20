@@ -4,6 +4,7 @@ import inspect
 from collections.abc import Mapping
 from functools import cache
 
+from pyvelo.client.catalog import catalog
 from pyvelo.client.method_classes import READ_METHODS, WRITE_METHODS
 from pyvelo.client.operations._tagging import availability_of, vco_method_of
 from pyvelo.client.protocol import VcoClientProtocol
@@ -19,6 +20,9 @@ from pyvelo.core.versions import (
 @cache
 def _declared() -> Mapping[str, Availability]:
     found: dict[str, Availability] = {}
+    for entry in catalog().values():
+        if entry.method is not None and entry.availability is not None:
+            found[entry.method] = entry.availability
     for _, operation in inspect.getmembers(VcoClientProtocol, inspect.isfunction):
         try:
             method = vco_method_of(operation)
