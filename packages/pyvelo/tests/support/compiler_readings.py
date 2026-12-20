@@ -7,6 +7,7 @@ from fake_vco import FakeVco
 from lab_stages import SPOKE_EDGES_STAGE
 from lab_vco import ENTERPRISE
 from pyvelo.client import VcoClient
+from pyvelo.config.bindings.helpers import as_object, rows_at
 from pyvelo.config.compiler.envelopes import Capabilities
 from pyvelo.config.compiler.keys import Tenant
 from pyvelo.config.compiler.observe import ClientReader
@@ -59,3 +60,19 @@ class RecordedReader(ClientReader):
             result["logicalId"] = str(TENANT.logical_id)
             return httpx2.Response(200, json=body)
         return answer
+
+
+def consistent_reader() -> RecordedReader:
+    reader = RecordedReader()
+    store = reader.fake.store
+    (segment,) = (
+        row for row in store.objects.values() if row["object"] == "NETWORK_SEGMENT"
+    )
+    for module in store.rows.values():
+        if (
+            module["name"] == "firewall"
+            and module["configurationId"] in store.configurations
+        ):
+            for entry in rows_at(module, "data", "segments"):
+                as_object(entry["segment"])["segmentLogicalId"] = segment["logicalId"]
+    return reader

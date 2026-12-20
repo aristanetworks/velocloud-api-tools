@@ -1,0 +1,265 @@
+"""Observe policy lists and module associations as independent witnesses."""
+
+from dataclasses import dataclass
+from typing import Literal
+
+from pyvelo.config.bindings.helpers import as_object
+from pyvelo.config.bindings.rules_get import (
+    ADDRESS_GROUP_REF,
+    GROUP_KINDS,
+    GROUP_REFS,
+    SIDE_KEYS,
+)
+from pyvelo.config.compiler.envelopes import Module
+from pyvelo.config.compiler.features.groups import group, logical_id
+from pyvelo.config.compiler.graph import (
+    Domain,
+    Locator,
+    Observations,
+    Relation,
+    Unresolved,
+)
+from pyvelo.config.compiler.issues import EvidenceId
+from pyvelo.config.compiler.keys import (
+    External,
+    Facet,
+    Field,
+    Layer,
+    Member,
+    Path,
+    Slot,
+    Variant,
+)
+from pyvelo.config.compiler.resolver_view import ResolverView
+from pyvelo.config.compiler.values import Known, Unknown
+from pyvelo.config.snapshot import OBJECT_GROUP_TYPES
+from pyvelo.core.identity import ResolutionError, SegmentId
+from pyvelo.core.json import Json, dig, is_dict, is_list, whole
+
+type Section = Literal["rules", "defaults", "outbound"]
+type Policy = Literal["qos", "firewall"]
+
+
+def _domain(ref: str) -> Domain:
+    return "address_groups" if ref == ADDRESS_GROUP_REF else "service_groups"
+
+
+@dataclass(slots=True)
+class PolicyReader:
+    """A stored policy module at one owner and layer."""
+
+    observations: Observations
+    view: ResolverView
+    owner: External
+    layer: Layer
+    module: Module
+    policy: Policy
+
+    def _witness(self, path: Locator) -> EvidenceId:
+        unit = self.module.unit
+        return self.observations.witness(
+            self.module.coverage, unit.module_id, path, unit
+        )
+
+    def _slot(self, path: Path, facet: Facet = Facet.VALUE) -> Slot:
+        return Slot(self.owner, self.layer, path, facet)
+
+    def _uses(self, rule: dict[str, Json], path: Path, at: Locator) -> None:
+        obs = self.observations
+        match = rule.get("match")
+        if not is_dict(match):
+            obs.hold("unsupported_relation", self._witness(at))
+            return
+        action = dig(rule, "action", "allow_or_deny")
+        if self.policy == "firewall" and isinstance(action, str):
+            obs.record(
+                self._slot((*path, Field("action"))),
+                Known("drop" if action == "deny" else action),
+                self._witness((*at, "action", "allow_or_deny")),
+            )
+        if match.get("ipVersion") == "IPv4":
+            obs.record(
+                self._slot((*path, Field("match"), Field("family"))),
+                Known("ipv4"),
+                self._witness((*at, "match", "ipVersion")),
+            )
+        for side, keys in SIDE_KEYS.items():
+            for kind in GROUP_KINDS:
+                key = kind.key(keys)
+                if match.get(key) is None:
+                    continue
+                domain = _domain(kind.ref)
+                target = group(self.view, domain, match[key], association=False)
+                location = self._witness((*at, "match", key))
+                symbol = Field(
+                    "address_group" if domain == "address_groups" else "service_group"
+                )
+                source = self._slot(
+                    (*path, Field("match"), Field(side), symbol), Facet.REFERENCE
+                )
+                dormant = (
+                    rule.get("disabled") is True
+                    or rule.get("enabled") is False
+                    or dig(self.module.row, "data", "firewall_enabled") is False
+                )
+                obs.relations.append(
+                    Relation(
+                        source,
+                        "rule",
+                        target,
+                        (location,),
+                        "dormant" if dormant else "unknown",
+                    )
+                )
+                obs.record(
+                    source,
+                    Known(target)
+                    if isinstance(target, External)
+                    else Unknown("unresolved group"),
+                    location,
+                )
+
+    def _rules(
+        self, segment: dict[str, Json], section: Section, path: Path, at: Locator
+    ) -> None:
+        obs = self.observations
+        items = segment.get(section)
+        slot = self._slot(path, Facet.ORDER)
+        location = self._witness(at)
+        if not is_list(items):
+            obs.hold("unsupported_relation", location)
+            obs.record(slot, Unknown("missing rule list"), location)
+            return
+        members: list[Member] = []
+        occurrences: list[Slot] = []
+        for index, rule in enumerate(items):
+            here = self._witness((*at, index))
+            if not is_dict(rule):
+                obs.hold("unsupported_relation", here)
+                continue
+            logical = logical_id(rule.get("ruleLogicalId"))
+            name = rule.get("name")
+            if logical is None and not isinstance(name, str):
+                obs.hold("unsupported_relation", here)
+                continue
+            member = Member(str(logical or name))
+            occurrence = self._slot((*path, member), Facet.MEMBER)
+            if occurrence in obs.facts:
+                obs.hold("unsupported_relation", here)
+            occurrences.append(occurrence)
+            members.append(member)
+            obs.record(occurrence, Known(value=True), here)
+            if isinstance(name, str):
+                obs.record(
+                    self._slot((*occurrence.path, Field("name"))), Known(name), here
+                )
+            self._uses(rule, occurrence.path, (*at, index))
+        obs.collections[slot] = tuple(occurrences)
+        obs.record(slot, Known(tuple(members)), location)
+
+    def _segment(self, segment: Json, index: int) -> None:
+        at: Locator = ("data", "segments", index)
+        number = whole(dig(segment, "segment", "segmentId"))
+        if not is_dict(segment) or number is None:
+            self.observations.hold("unsupported_relation", self._witness(at))
+            return
+        try:
+            resolved = self.view.segments.lookup_key(SegmentId(number))
+        except ResolutionError:
+            self.observations.hold("unresolved_reference", self._witness(at))
+            return
+        logical = dig(segment, "segment", "segmentLogicalId")
+        if logical is not None and logical_id(logical) != resolved.logical_id:
+            self.observations.hold("unresolved_reference", self._witness(at))
+        path: Path = (
+            Field("segments"),
+            Member(str(resolved.logical_id)),
+            Field(self.policy),
+        )
+        sections: tuple[Section, ...] = (
+            ("outbound",) if self.policy == "firewall" else ("rules", "defaults")
+        )
+        for section in sections:
+            self._rules(segment, section, (*path, Field(section)), (*at, section))
+
+    def _associations(self, ref: str, value: Json) -> None:
+        obs = self.observations
+        rows = value if is_list(value) else [value]
+        domain = _domain(ref)
+        expected = OBJECT_GROUP_TYPES[
+            "AddressGroup" if domain == "address_groups" else "ServiceGroup"
+        ]
+        unit = self.module.unit
+        for index, row in enumerate(rows):
+            at: Locator = ("refs", ref, index) if is_list(value) else ("refs", ref)
+            evidence = self._witness(at)
+            target = group(
+                self.view, domain, dig(row, "enterpriseObjectId"), association=True
+            )
+            if (
+                dig(row, "ref") != ref
+                or whole(dig(row, "configurationId")) != unit.configuration_id
+                or whole(dig(row, "moduleId")) != unit.module_id
+                or dig(row, "type") != expected
+                or dig(row, "segmentObjectId") is not None
+            ):
+                obs.hold("association_mismatch", evidence)
+            if (
+                isinstance(target, External)
+                and dig(row, "logicalId") is not None
+                and group(self.view, domain, dig(row, "logicalId"), association=False)
+                != target
+            ):
+                obs.hold("association_mismatch", evidence)
+            token = whole(dig(row, "enterpriseObjectId"))
+            source = self._slot(
+                (
+                    Field(self.policy),
+                    Field("associations"),
+                    Variant(domain),
+                    Member(str(token)),
+                ),
+                Facet.REFERENCE,
+            )
+            if source in obs.facts:
+                obs.hold("association_mismatch", evidence)
+            obs.record(
+                source,
+                Known(target)
+                if isinstance(target, External)
+                else Unknown("unresolved association"),
+                evidence,
+            )
+            obs.relations.append(Relation(source, "association", target, (evidence,)))
+
+    def read(self) -> None:
+        """Compare the sets per module, preserving every individual occurrence."""
+        obs = self.observations
+        first = len(obs.relations)
+        data = as_object(self.module.row.get("data"))
+        if self.policy == "firewall" and "firewall_enabled" in data:
+            flag = data["firewall_enabled"]
+            obs.record(
+                self._slot((Field("firewall"), Field("enabled"))),
+                Known(flag) if isinstance(flag, bool) else Unknown("invalid flag"),
+                self._witness(("data", "firewall_enabled")),
+            )
+        segments = data.get("segments", [] if self.layer == Layer.LOCAL else None)
+        if not is_list(segments):
+            obs.hold("unsupported_relation", self._witness(("data", "segments")))
+        else:
+            for index, segment in enumerate(segments):
+                self._segment(segment, index)
+        for ref, value in as_object(self.module.row.get("refs")).items():
+            if ref in GROUP_REFS:
+                self._associations(ref, value)
+            elif ref.startswith("objectGroup:"):
+                obs.hold("unsupported_relation", self._witness(("refs", ref)))
+        uses = obs.relations[first:]
+        if {r.target for r in uses if r.role == "rule"} != {
+            r.target for r in uses if r.role == "association"
+        }:
+            obs.hold("association_mismatch", *(e for r in uses for e in r.evidence))
+        for relation in uses:
+            if isinstance(relation.target, Unresolved):
+                obs.hold("unresolved_reference", *relation.evidence)

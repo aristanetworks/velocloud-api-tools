@@ -21,6 +21,9 @@ type IssueCode = Literal[
     "incomplete_coverage",
     "read_failed",
     "invalid_observation",
+    "association_mismatch",
+    "unresolved_reference",
+    "unsupported_relation",
 ]
 
 

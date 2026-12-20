@@ -10,6 +10,7 @@ from pyvelo.core.identity import (
     EdgeIdentity,
     ProfileIdentity,
     SegmentIdentity,
+    ServiceGroupIdentity,
 )
 
 type ResourceKind = Literal["Profile", "AddressGroup", "Edge"]
@@ -30,6 +31,14 @@ type Symbol = Literal[
     "vlans",
     "address",
     "pool",
+    "profile",
+    "source",
+    "service_group",
+    "qos",
+    "rules",
+    "defaults",
+    "enabled",
+    "associations",
 ]
 
 
@@ -79,7 +88,11 @@ class External:
 
     tenant: Tenant
     resolver_identity: (
-        AddressGroupIdentity | EdgeIdentity | ProfileIdentity | SegmentIdentity
+        AddressGroupIdentity
+        | EdgeIdentity
+        | ProfileIdentity
+        | SegmentIdentity
+        | ServiceGroupIdentity
     )
 
 
