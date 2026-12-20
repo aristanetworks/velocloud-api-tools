@@ -39,6 +39,7 @@ from pyvelo.client.groups.branding import BrandingGroup
 from pyvelo.client.groups.composite_role import CompositeRoleGroup
 from pyvelo.client.groups.configuration import ConfigurationGroup
 from pyvelo.client.groups.diagnostic_bundle import DiagnosticBundleGroup
+from pyvelo.client.groups.disaster_recovery import DisasterRecoveryGroup
 from pyvelo.client.groups.edge import EdgeGroup
 from pyvelo.client.groups.enterprise import EnterpriseGroup
 from pyvelo.client.groups.enterprise_user import EnterpriseUserGroup
@@ -54,17 +55,16 @@ from pyvelo.client.groups.network import NetworkGroup
 from pyvelo.client.groups.operator_user import OperatorUserGroup
 from pyvelo.client.groups.pki import PkiGroup
 from pyvelo.client.groups.role import RoleGroup
+from pyvelo.client.groups.service import ServiceGroup
 from pyvelo.client.groups.software_update import SoftwareUpdateGroup
 from pyvelo.client.method_classes import is_read
 from pyvelo.client.operations.configuration import ConfigurationMixin
-from pyvelo.client.operations.disaster_recovery import DisasterRecoveryMixin
 from pyvelo.client.operations.enterprise import EnterpriseMixin
 from pyvelo.client.operations.enterprise_proxy import EnterpriseProxyMixin
 from pyvelo.client.operations.event import EventMixin
 from pyvelo.client.operations.firewall import FirewallMixin
 from pyvelo.client.operations.generic import GenericMixin
 from pyvelo.client.operations.license import LicenseMixin
-from pyvelo.client.operations.service import ServiceMixin
 from pyvelo.client.operations.system import SystemMixin
 from pyvelo.client.operations.websocket import RemoteDiagnosticsMixin
 from pyvelo.client.paged import Paged
@@ -187,14 +187,12 @@ async def _guard_tls_handshake(request: httpx2.Request) -> None:
 
 class VcoClientProtocol(
     ConfigurationMixin,
-    DisasterRecoveryMixin,
     EnterpriseMixin,
     EnterpriseProxyMixin,
     EventMixin,
     FirewallMixin,
     GenericMixin,
     LicenseMixin,
-    ServiceMixin,
     SystemMixin,
     RemoteDiagnosticsMixin,
     Protocol,
@@ -230,6 +228,8 @@ class VcoClientProtocol(
     gateway_property: GatewayPropertyGroup
     network: NetworkGroup
     operator_user: OperatorUserGroup
+    disaster_recovery: DisasterRecoveryGroup
+    service: ServiceGroup
     edge: EdgeGroup
     enterprise: EnterpriseGroup
     monitoring: MonitoringGroup

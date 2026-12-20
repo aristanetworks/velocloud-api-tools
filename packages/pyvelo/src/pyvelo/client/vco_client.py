@@ -23,6 +23,7 @@ from pyvelo.client.groups.branding import BrandingGroup
 from pyvelo.client.groups.composite_role import CompositeRoleGroup
 from pyvelo.client.groups.configuration import ConfigurationGroup
 from pyvelo.client.groups.diagnostic_bundle import DiagnosticBundleGroup
+from pyvelo.client.groups.disaster_recovery import DisasterRecoveryGroup
 from pyvelo.client.groups.edge import EdgeGroup
 from pyvelo.client.groups.enterprise import EnterpriseGroup
 from pyvelo.client.groups.enterprise_user import EnterpriseUserGroup
@@ -38,6 +39,7 @@ from pyvelo.client.groups.network import NetworkGroup
 from pyvelo.client.groups.operator_user import OperatorUserGroup
 from pyvelo.client.groups.pki import PkiGroup
 from pyvelo.client.groups.role import RoleGroup
+from pyvelo.client.groups.service import ServiceGroup
 from pyvelo.client.groups.software_update import SoftwareUpdateGroup
 from pyvelo.client.protocol import ExchangeHook, VcoClientProtocol
 from pyvelo.client.request_observation import RequestObservation, RequestObserver
@@ -123,6 +125,10 @@ class VcoClient(VcoClientProtocol):
         self.operator_user: OperatorUserGroup = OperatorUserGroup(
             self, enterprise_id=enterprise_id
         )
+        self.disaster_recovery: DisasterRecoveryGroup = DisasterRecoveryGroup(
+            self, enterprise_id=enterprise_id
+        )
+        self.service: ServiceGroup = ServiceGroup(self, enterprise_id=enterprise_id)
         self.edge: EdgeGroup = EdgeGroup(self, enterprise_id=enterprise_id)
         self.enterprise: EnterpriseGroup = EnterpriseGroup(
             self, enterprise_id=enterprise_id
