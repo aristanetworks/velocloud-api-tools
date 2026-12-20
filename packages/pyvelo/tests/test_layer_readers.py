@@ -28,12 +28,12 @@ from pydantic import (
 )
 from pydantic.fields import FieldInfo
 from pyvelo.client.exceptions import DetachedObjectError
-from pyvelo.client.models.configuration.ref_owners import ref_owners
-from pyvelo.client.module_write import wire_dump
-from pyvelo.client.operations.edge import (
+from pyvelo.client.groups.edge import (
     GetEdgeConfigurationStackResultModel,
     stack_with_levels,
 )
+from pyvelo.client.models.configuration.ref_owners import ref_owners
+from pyvelo.client.module_write import wire_dump
 from pyvelo.core import (
     Additive,
     ByPresence,

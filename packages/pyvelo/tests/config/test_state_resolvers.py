@@ -12,8 +12,8 @@ from typing import Any, override
 import pytest
 from pydantic import MISSING
 from pyvelo.client.enums.enterprise import NetworkSegmentType
+from pyvelo.client.groups.edge import GetEdgeConfigurationStackResult
 from pyvelo.client.models.enterprise.network_segment import NetworkSegmentData
-from pyvelo.client.operations.edge import GetEdgeConfigurationStackResult
 from pyvelo.client.schemas.configuration import (
     EdgeConfiguration,
     EnterpriseConfigurationProfile,

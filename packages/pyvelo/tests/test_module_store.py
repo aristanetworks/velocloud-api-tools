@@ -996,7 +996,7 @@ async def test_the_client_reads_the_composed_modules_and_the_store_records_the_r
     store = ModuleStore()
     store.composed[42] = {"firewall": copy.deepcopy(RULES)}
     client = await mock_vco_client(store)
-    result = await client.get_edge_configuration_modules(
+    result = await client.edge.get_edge_configuration_modules.send(
         GetEdgeConfigurationModules(
             edge_id=42, modules=[ConfigurationModuleName.FIREWALL], encrypt_keys=True
         )

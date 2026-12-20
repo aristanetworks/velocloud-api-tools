@@ -81,7 +81,7 @@ class LinkResolver(BaseResolver[LinkIdentity]):
         if context.enterprise_id is not None:
             request.enterprise_id = context.enterprise_id
 
-        edge = await self._client.get_edge(request)
+        edge = await self._client.edge.get_edge.send(request)
 
         self._clear()
         self._enterprise_wide = False

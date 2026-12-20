@@ -18,6 +18,7 @@ from pydantic import SecretStr
 from pyvelo.client._event_age import EventAgeCache
 from pyvelo.client.auth import clean_token
 from pyvelo.client.exceptions import VcoRateLimitError
+from pyvelo.client.groups.alert import AlertGroup
 from pyvelo.client.groups.configuration import ConfigurationGroup
 from pyvelo.client.groups.edge import EdgeGroup
 from pyvelo.client.groups.enterprise import EnterpriseGroup
@@ -83,6 +84,7 @@ class VcoClient(VcoClientProtocol):
         self.enterprise_user: EnterpriseUserGroup = EnterpriseUserGroup(
             self, enterprise_id=enterprise_id
         )
+        self.alert: AlertGroup = AlertGroup(self, enterprise_id=enterprise_id)
         self.edge: EdgeGroup = EdgeGroup(self, enterprise_id=enterprise_id)
         self.enterprise: EnterpriseGroup = EnterpriseGroup(
             self, enterprise_id=enterprise_id

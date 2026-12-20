@@ -354,7 +354,7 @@ class TestDeleteEdgeErrors:
         client.portal = AsyncMock(return_value=error_result)
 
         with pytest.raises(VcoOperationError, match="delete edge"):
-            await client.delete_edge(AsyncMock())
+            await client.edge.delete_edge(AsyncMock())
 
     async def test_success_returns_none(self) -> None:
         """delete_edge should return None on success."""
@@ -363,5 +363,5 @@ class TestDeleteEdgeErrors:
         success_result = RowsModifiedConfirmation.model_validate({"rows": 1})
         client.portal = AsyncMock(return_value=success_result)
 
-        result = await client.delete_edge(AsyncMock())
+        result = await client.edge.delete_edge(AsyncMock())
         assert result is None

@@ -30,6 +30,7 @@ from pyvelo.client.exceptions import (
     VersionRequiredError,
     WriteOutcomeUnknownError,
 )
+from pyvelo.client.groups.edge import stack_with_levels
 from pyvelo.client.hub_services import missing_services
 from pyvelo.client.models.configuration.common import SegmentMetadata
 from pyvelo.client.models.configuration.qos.rule import QosRule
@@ -41,7 +42,6 @@ from pyvelo.client.operations.configuration import (
     check_found_insert,
     find_named_module,
 )
-from pyvelo.client.operations.edge import stack_with_levels
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import (
     AnyStoredModule,
@@ -620,7 +620,7 @@ class ConfigPipeline:
             request.enterprise_id = enterprise_id
 
         stack = stack_with_levels(
-            await self.client.get_edge_configuration_stack(request)
+            await self.client.edge.get_edge_configuration_stack(request)
         )
         edge_config: EdgeConfiguration = stack[0]
         profile_config: EnterpriseConfigurationProfile = stack[1]
@@ -1877,7 +1877,7 @@ class ConfigPipeline:
         )
         if enterprise_id is not None:
             ask.enterprise_id = enterprise_id
-        composed = await self.client.get_edge_configuration_modules(ask)
+        composed = await self.client.edge.get_edge_configuration_modules.send(ask)
 
         edge = _ComparedEdge(
             edge_id, enterprise_id, EffectiveView(edge_config, fresh), composed

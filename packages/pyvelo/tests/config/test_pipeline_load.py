@@ -7,7 +7,7 @@ from typing import Any, ClassVar, override
 import pytest
 from pydantic import MISSING, BaseModel, ConfigDict
 from pyvelo.client.enums.configuration import ConfigurationModuleName
-from pyvelo.client.operations.edge import (
+from pyvelo.client.groups.edge import (
     GetEdgeConfigurationStackResult,
     GetEdgeConfigurationStackResultModel,
 )
@@ -405,7 +405,7 @@ async def test_every_module_of_the_stack_the_client_reads_has_its_layers_level()
         client.store.add_configuration(row)
     client.store.add_stack(_EDGE_CONFIG_ID, _PROFILE_CONFIG_ID)
 
-    edge, profile = await client.get_edge_configuration_stack(
+    edge, profile = await client.edge.get_edge_configuration_stack(
         GetEdgeConfigurationStack(edge_id=42)
     )
 

@@ -12,13 +12,13 @@ from typing import Any
 
 import pytest
 from pydantic import MISSING, ValidationError
+from pyvelo.client.groups.edge import GetEdgeConfigurationStackResultModel
 from pyvelo.client.models.configuration.device_settings.refs import (
     DeviceSettingsClientConnectorConfigRef,
     DeviceSettingsRefs,
     DeviceSettingsZscalerSubLocationRef,
 )
 from pyvelo.client.module_write import plan_module
-from pyvelo.client.operations.edge import GetEdgeConfigurationStackResultModel
 from pyvelo.client.schemas.configuration import (
     DeviceSettingsConfigurationModule,
     QosConfigurationModule,

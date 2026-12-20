@@ -245,7 +245,7 @@ async def discover_context(  # noqa: C901, PLR0912, PLR0915 (existing: split it 
 
     # Links
     try:
-        edge_detail = await client.get_edge(
+        edge_detail = await client.edge.get_edge.send(
             GetEdge(
                 id_=ctx.edge_id, enterprise_id=enterprise_id, with_=[GetEdgeWith.LINKS]
             )
@@ -264,7 +264,7 @@ async def discover_context(  # noqa: C901, PLR0912, PLR0915 (existing: split it 
 
     # SD-WAN peers
     try:
-        peers = await client.get_edge_sdwan_peers(
+        peers = await client.edge.get_edge_sdwan_peers.send(
             GetEdgeSdwanPeers(
                 edge_id=ctx.edge_id,
                 enterprise_id=enterprise_id,
@@ -284,7 +284,7 @@ async def discover_context(  # noqa: C901, PLR0912, PLR0915 (existing: split it 
 
     # Gateway
     try:
-        gw_view = await client.get_edge_gateway_assignment_view(
+        gw_view = await client.edge.get_edge_gateway_assignment_view.send(
             GetEdgeGatewayAssignmentsView(id_=ctx.edge_id, enterprise_id=enterprise_id)
         )
         if (

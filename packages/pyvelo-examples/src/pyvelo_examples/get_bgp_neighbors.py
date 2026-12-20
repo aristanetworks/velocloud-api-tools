@@ -137,7 +137,7 @@ async def collect_bgp_neighbors(
     """Extract BGP neighbors from a single edge's device settings."""
     rows: list[BgpNeighborRow] = []
     try:
-        stack = await client.get_edge_configuration_stack(
+        stack = await client.edge.get_edge_configuration_stack(
             GetEdgeConfigurationStack(edge_id=edge_id, enterprise_id=enterprise_id)  # type: ignore[arg-type]
         )
         edge_config, _profile = stack[0], stack[1]

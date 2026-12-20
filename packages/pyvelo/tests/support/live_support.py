@@ -440,7 +440,7 @@ async def read_stack(
     request = GetEdgeConfigurationStack(edge_id=edge_id)
     if enterprise_id is not None:
         request.enterprise_id = enterprise_id
-    stack = await client.get_edge_configuration_stack(request)
+    stack = await client.edge.get_edge_configuration_stack(request)
     return stack[0], stack[1]
 
 
@@ -1821,13 +1821,14 @@ def run_of(client: VcoClient) -> LiveRun:
     )
     attributes["portal_paginated"] = _checked_pages(client.portal_paginated)
     for name, (method, kind) in ROLE_CALLS.items():
-        if kind == "cluster":
-            bound = getattr(client.enterprise, name)
+        if kind == "cluster" or name.startswith("enable_"):
+            group = client.enterprise if kind == "cluster" else client.edge
+            bound = getattr(group, name)
             bound.send = _guarded_role_call(run, bound.send, method, kind)
-            vars(client.enterprise)[name] = bound
+            vars(group)[name] = bound
         else:
-            attributes[name] = _guarded_role_call(
-                run, getattr(client, name), method, kind
+            vars(client.edge)[name] = _guarded_role_call(
+                run, getattr(client.edge, name), method, kind
             )
     for name in ("portal", "portal_list"):
         attributes[name] = _checked_call(getattr(client, name), run)

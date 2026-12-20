@@ -44,7 +44,7 @@ async def test_an_edge_hub_disable_answered_null_returns_none(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     client = await mock_vco_client(answer_null)
-    assert await client.disable_edge_hub(DisableEdgeHub(**EDGE_ARGS)) is None
+    assert await client.edge.disable_edge_hub(DisableEdgeHub(**EDGE_ARGS)) is None
 
 
 async def test_an_edge_bridge_disable_answered_null_returns_none(
@@ -52,7 +52,9 @@ async def test_an_edge_bridge_disable_answered_null_returns_none(
 ) -> None:
     client = await mock_vco_client(answer_null)
     assert (
-        await client.disable_edge_to_edge_bridge(DisableEdgeToEdgeBridge(**EDGE_ARGS))
+        await client.edge.disable_edge_to_edge_bridge(
+            DisableEdgeToEdgeBridge(**EDGE_ARGS)
+        )
         is None
     )
 
@@ -61,7 +63,10 @@ async def test_an_edge_backhaul_disable_answered_null_returns_none(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     client = await mock_vco_client(answer_null)
-    assert await client.disable_edge_backhaul(DisableEdgeBackHaul(**EDGE_ARGS)) is None
+    assert (
+        await client.edge.disable_edge_backhaul(DisableEdgeBackHaul(**EDGE_ARGS))
+        is None
+    )
 
 
 async def test_an_edge_disable_answered_with_a_service_returns_it(
@@ -77,7 +82,7 @@ async def test_an_edge_disable_answered_with_a_service_returns_it(
         return httpx2.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": service})
 
     client = await mock_vco_client(answer)
-    got = await client.disable_edge_backhaul(DisableEdgeBackHaul(**EDGE_ARGS))
+    got = await client.edge.disable_edge_backhaul(DisableEdgeBackHaul(**EDGE_ARGS))
     assert got is not None
     assert got.id_ == 7
 

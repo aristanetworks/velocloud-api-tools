@@ -7,7 +7,7 @@ merge, override flags, template fill, to saving with correct API calls.
 import uuid
 
 import pytest
-from pyvelo.client.operations.edge import GetEdgeConfigurationStackResult
+from pyvelo.client.groups.edge import GetEdgeConfigurationStackResult
 from pyvelo.client.schemas.configuration import (
     EdgeConfiguration,
     EnterpriseConfigurationProfile,

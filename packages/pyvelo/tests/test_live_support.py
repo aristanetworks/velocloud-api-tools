@@ -2493,7 +2493,7 @@ WRITE_CALLS = [
             )
         ),
     ),
-    WriteCall("delete_edge", lambda client: client.delete_edge(DeleteEdge(id_=5))),
+    WriteCall("delete_edge", lambda client: client.edge.delete_edge(DeleteEdge(id_=5))),
     WriteCall(
         "a module update sent by hand",
         lambda client: client.portal(
@@ -3952,7 +3952,7 @@ def test_the_role_calls_are_the_twelve_methods_of_the_client() -> None:
         if kind == "cluster":
             assert catalog()["enterprise." + method].method == wire
         else:
-            assert callable(getattr(VcoClient, method))
+            assert "edge." + method in catalog()
         assert wire.startswith("edge/" if kind == "edge" else "enterprise/")
         assert not live._READ.match(wire.rsplit("/", 1)[-1])  # pyright: ignore[reportPrivateUsage]
         with pytest.raises(live.WritesRefusedError, match=r"^a call to "):
@@ -3974,7 +3974,9 @@ async def test_a_role_call_for_the_named_edge_on_a_marked_profile_is_sent(
         _ = await (
             getattr(lab.client.enterprise, method).send
             if method in CLUSTER_ROLE_CALLS
-            else getattr(lab.client, method)
+            else getattr(lab.client.edge, method).send
+            if method.startswith("enable_")
+            else getattr(lab.client.edge, method)
         )(role_request(method, EDGE_HUB_ID))
         assert run.sent == sent + 1
     assert role_requests(fake) == [live.ROLE_CALLS[method][0]]
@@ -3998,7 +4000,9 @@ async def test_a_role_call_for_the_named_cluster_on_a_marked_profile_is_sent(
         _ = await (
             getattr(lab.client.enterprise, method).send
             if method in CLUSTER_ROLE_CALLS
-            else getattr(lab.client, method)
+            else getattr(lab.client.edge, method).send
+            if method.startswith("enable_")
+            else getattr(lab.client.edge, method)
         )(role_request(method, CLUSTER_ID))
     assert role_requests(fake)[-1] == live.ROLE_CALLS[method][0]
 
@@ -4015,7 +4019,9 @@ async def test_a_role_call_is_refused_before_a_hub_is_admitted(
             _ = await (
                 getattr(lab.client.enterprise, method).send
                 if method in CLUSTER_ROLE_CALLS
-                else getattr(lab.client, method)
+                else getattr(lab.client.edge, method).send
+                if method.startswith("enable_")
+                else getattr(lab.client.edge, method)
             )(role_request(method, EDGE_HUB_ID if kind == "edge" else CLUSTER_ID))
     assert str(refused.value) == live.ROLE_CALL_NOT_ADMITTED
     assert role_requests(fake) == []
@@ -4033,7 +4039,9 @@ async def test_a_role_call_outside_a_block_is_refused(
         _ = await (
             getattr(lab.client.enterprise, method).send
             if method in CLUSTER_ROLE_CALLS
-            else getattr(lab.client, method)
+            else getattr(lab.client.edge, method).send
+            if method.startswith("enable_")
+            else getattr(lab.client.edge, method)
         )(role_request(method, target))
     assert str(refused.value) == live.OUTSIDE_RESTORING
     assert role_requests(fake) == []
@@ -4049,7 +4057,7 @@ async def test_a_role_call_for_a_profile_that_is_not_the_blocks_is_refused(
     async with live.restoring(lab.profile_site(20, DS)):
         for configuration_id, module_id in ((21, DS_MODULE), (10, DS_MODULE), (20, 3)):
             with pytest.raises(live.WritesRefusedError) as refused:
-                _ = await lab.client.enable_edge_hub(
+                _ = await lab.client.edge.enable_edge_hub.send(
                     role_request(
                         "enable_edge_hub",
                         EDGE_HUB_ID,
@@ -4097,7 +4105,7 @@ async def test_a_role_call_in_a_block_on_another_module_or_an_edge_is_refused(
         async with live.restoring(site):
             for configuration_id, module_id in ((20, DS_MODULE), (10, DS_MODULE)):
                 with pytest.raises(live.WritesRefusedError) as refused:
-                    _ = await lab.client.enable_edge_hub(
+                    _ = await lab.client.edge.enable_edge_hub.send(
                         role_request(
                             "enable_edge_hub",
                             EDGE_HUB_ID,
@@ -4130,7 +4138,9 @@ async def test_a_role_call_for_another_hub_is_refused(
             _ = await (
                 getattr(lab.client.enterprise, method).send
                 if method in CLUSTER_ROLE_CALLS
-                else getattr(lab.client, method)
+                else getattr(lab.client.edge, method).send
+                if method.startswith("enable_")
+                else getattr(lab.client.edge, method)
             )(role_request(method, target))
     assert str(refused.value) == live.ROLE_CALL_NOT_THE_HUB
     assert role_requests(fake) == []
@@ -4147,7 +4157,7 @@ async def test_a_role_call_of_a_test_that_is_not_marked_is_refused(
             live.writer_test(marked=False),
             pytest.raises(live.WritesRefusedError) as refused,
         ):
-            _ = await lab.client.enable_edge_hub(
+            _ = await lab.client.edge.enable_edge_hub.send(
                 role_request("enable_edge_hub", EDGE_HUB_ID)
             )
     assert str(refused.value) == live.NOT_MARKED
@@ -4161,7 +4171,7 @@ async def test_a_role_call_without_the_opt_in_is_refused(
     monkeypatch.setenv(live.HUB_ENV, EDGE_HUB_LOGICAL_ID)
     lab = await live.discover_lab(client_over(fake), None)
     with pytest.raises(live.WritesRefusedError, match="live write tests are off"):
-        _ = await lab.client.enable_edge_hub(
+        _ = await lab.client.edge.enable_edge_hub.send(
             role_request("enable_edge_hub", EDGE_HUB_ID)
         )
     with pytest.raises(pytest.skip.Exception, match="live write tests are off"):
@@ -4178,7 +4188,7 @@ async def test_a_refused_role_call_carries_its_codes_and_not_the_names_in_its_te
     _ = await live.admit_hub(lab.client, None)
     async with live.restoring(lab.profile_site(20, DS)):
         with pytest.raises(VcoOperationError) as caught:
-            _ = await lab.client.enable_edge_hub(
+            _ = await lab.client.edge.enable_edge_hub.send(
                 role_request("enable_edge_hub", EDGE_HUB_ID)
             )
     assert live.refusal_codes(caught.value) == "DS00000001 lan.networks"

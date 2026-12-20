@@ -41,10 +41,10 @@ from pyvelo.testing.module_store import ModuleStore, configuration_row, module_r
 from pyvelo.testing.operations import StubRead
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Awaitable, Callable, Sequence
 
+    from pyvelo.client.groups.edge import GetEdgeConfigurationStackResult
     from pyvelo.client.models.configuration.firewall.rules import FirewallOutboundRule
-    from pyvelo.client.operations.edge import GetEdgeConfigurationStackResult
     from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
     from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
     from pyvelo.config.state import ConfigState
@@ -213,6 +213,12 @@ class MockVcoClient(VcoClient):
             edges if edges is not None else []
         )
         self.calls: list[tuple[str, object]] = []
+        self._read_stack: Callable[
+            [GetEdgeConfigurationStack], Awaitable[GetEdgeConfigurationStackResult]
+        ] = self.edge.get_edge_configuration_stack
+        vars(self.edge)["get_edge_configuration_stack"] = (
+            self.get_edge_configuration_stack
+        )
         vars(self.enterprise).update(
             get_enterprise_edges=StubRead(self.get_enterprise_edges),
             get_enterprise_configurations=StubRead(self.get_enterprise_configurations),
@@ -268,14 +274,14 @@ class MockVcoClient(VcoClient):
             _register_stack(client.store, state.edge_config, state.profile_config)
         return client.seed(state.profile_config)
 
-    @override
     async def get_edge_configuration_stack(
         self, request: GetEdgeConfigurationStack
     ) -> GetEdgeConfigurationStackResult:
+        """Read the stack registered by the test."""
         self.calls.append(("get_edge_configuration_stack", request))
         if not self.store.stacks:
             raise RuntimeError("No configuration stack was provided to the mock client")
-        return await super().get_edge_configuration_stack(request)
+        return await self._read_stack(request)
 
     @override
     async def get_configuration(

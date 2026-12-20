@@ -34,6 +34,7 @@ from pyvelo.client.exceptions import (
     VcoOperationError,
     VcoReadOnlyError,
 )
+from pyvelo.client.groups.alert import AlertGroup
 from pyvelo.client.groups.configuration import ConfigurationGroup
 from pyvelo.client.groups.edge import EdgeGroup
 from pyvelo.client.groups.enterprise import EnterpriseGroup
@@ -43,13 +44,11 @@ from pyvelo.client.groups.metrics import MetricsGroup
 from pyvelo.client.groups.monitoring import MonitoringGroup
 from pyvelo.client.groups.software_update import SoftwareUpdateGroup
 from pyvelo.client.method_classes import is_read
-from pyvelo.client.operations.alert import AlertMixin
 from pyvelo.client.operations.branding import BrandingMixin
 from pyvelo.client.operations.composite_role import CompositeRoleMixin
 from pyvelo.client.operations.configuration import ConfigurationMixin
 from pyvelo.client.operations.diagnostic_bundles import DiagnosticBundlesMixin
 from pyvelo.client.operations.disaster_recovery import DisasterRecoveryMixin
-from pyvelo.client.operations.edge import EdgeMixin
 from pyvelo.client.operations.enterprise import EnterpriseMixin
 from pyvelo.client.operations.enterprise_proxy import EnterpriseProxyMixin
 from pyvelo.client.operations.event import EventMixin
@@ -187,13 +186,11 @@ async def _guard_tls_handshake(request: httpx2.Request) -> None:
 
 
 class VcoClientProtocol(
-    AlertMixin,
     BrandingMixin,
     CompositeRoleMixin,
     ConfigurationMixin,
     DiagnosticBundlesMixin,
     DisasterRecoveryMixin,
-    EdgeMixin,
     EnterpriseMixin,
     EnterpriseProxyMixin,
     EventMixin,
@@ -232,6 +229,7 @@ class VcoClientProtocol(
     metrics: MetricsGroup
     configuration: ConfigurationGroup
     enterprise_user: EnterpriseUserGroup
+    alert: AlertGroup
     edge: EdgeGroup
     enterprise: EnterpriseGroup
     monitoring: MonitoringGroup

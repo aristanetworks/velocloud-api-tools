@@ -5,13 +5,11 @@ Each mixin's methods send one kind of portal request through the client's
 """
 
 from pyvelo.client.operations._tagging import vco_method_of
-from pyvelo.client.operations.alert import AlertMixin
 from pyvelo.client.operations.branding import BrandingMixin
 from pyvelo.client.operations.composite_role import CompositeRoleMixin
 from pyvelo.client.operations.configuration import ConfigurationMixin
 from pyvelo.client.operations.diagnostic_bundles import DiagnosticBundlesMixin
 from pyvelo.client.operations.disaster_recovery import DisasterRecoveryMixin
-from pyvelo.client.operations.edge import EdgeMixin
 from pyvelo.client.operations.enterprise import EnterpriseMixin
 from pyvelo.client.operations.enterprise_proxy import EnterpriseProxyMixin
 from pyvelo.client.operations.event import EventMixin
@@ -32,13 +30,11 @@ from pyvelo.client.operations.system import SystemMixin
 from pyvelo.client.operations.websocket import RemoteDiagnosticsMixin
 
 __all__ = [
-    "AlertMixin",
     "BrandingMixin",
     "CompositeRoleMixin",
     "ConfigurationMixin",
     "DiagnosticBundlesMixin",
     "DisasterRecoveryMixin",
-    "EdgeMixin",
     "EnterpriseMixin",
     "EnterpriseProxyMixin",
     "EventMixin",

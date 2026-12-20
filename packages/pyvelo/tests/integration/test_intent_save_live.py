@@ -278,7 +278,7 @@ def stack_reads(vco_client: VcoClient, monkeypatch: pytest.MonkeyPatch) -> list[
     before what it counts.
     """
     reads: list[int] = []
-    read = vco_client.get_edge_configuration_stack
+    read = vco_client.edge.get_edge_configuration_stack
 
     async def spy_read(
         request: GetEdgeConfigurationStack,
@@ -286,7 +286,7 @@ def stack_reads(vco_client: VcoClient, monkeypatch: pytest.MonkeyPatch) -> list[
         reads.append(request.edge_id)
         return await read(request)
 
-    monkeypatch.setattr(vco_client, "get_edge_configuration_stack", spy_read)
+    monkeypatch.setattr(vco_client.edge, "get_edge_configuration_stack", spy_read)
     return reads
 
 

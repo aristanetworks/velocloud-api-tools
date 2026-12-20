@@ -113,7 +113,7 @@ async def _resolve_sdwan_peers(
     )
 
     try:
-        peers = await client.get_edge_sdwan_peers(
+        peers = await client.edge.get_edge_sdwan_peers.send(
             GetEdgeSdwanPeers(
                 edge_id=edge_id, enterprise_id=enterprise_id, interval=interval
             )
