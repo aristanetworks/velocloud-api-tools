@@ -67,6 +67,7 @@ from pyvelo.core.layers import L
 from pyvelo.core.names import named_value
 from pyvelo.resolvers.base import ResolverContext
 from pyvelo.testing import MockVcoClient, make_module_json
+from pyvelo.testing.operations import StubRead
 from shown_paths import round_trips
 from test_state_plan import desc  # pyright: ignore[reportImplicitRelativeImport]
 
@@ -1638,7 +1639,9 @@ async def test_a_composed_module_with_no_data_object_raises_composed_module_erro
             qos=CompositeQosModule.model_construct(),
         )
 
-    monkeypatch.setattr(client, "get_edge_configuration_modules", no_data)
+    monkeypatch.setitem(
+        vars(client.edge), "get_edge_configuration_modules", StubRead(no_data)
+    )
 
     with pytest.raises(ComposedModuleError) as raised:
         _ = await pipeline.compare_effective(state)

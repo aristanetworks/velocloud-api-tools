@@ -500,14 +500,16 @@ async def test_a_disable_answered_null_counts_as_done(
     )
     await edit(state, "backhaul", remove_hub(HUB_A.name))
     pipeline, store = hub_pipeline(state, vpn_check=True)
-    original = pipeline.client.disable_edge_backhaul
+    original = pipeline.client.edge.disable_edge_backhaul
     (service,) = services_of(store, "edgeHub")
 
     async def deleted_meanwhile(request: Any) -> Any:
         _ = store.objects.pop(service["id"])
         return await original(request)
 
-    monkeypatch.setattr(pipeline.client, "disable_edge_backhaul", deleted_meanwhile)
+    monkeypatch.setattr(
+        pipeline.client.edge, "disable_edge_backhaul", deleted_meanwhile
+    )
 
     # The row stays in the module: the service is gone, which the write does not check.
     result = await pipeline.save(state)
@@ -858,7 +860,7 @@ async def test_a_cancellation_of_a_step_propagates_unchanged() -> None:
     async def canceled_call(_request: Any) -> Any:
         raise canceled
 
-    pipeline.client.enable_edge_hub = canceled_call  # pyright: ignore[reportAttributeAccessIssue]
+    vars(pipeline.client.edge)["enable_edge_hub"] = StubRead(canceled_call)
 
     with pytest.raises(asyncio.CancelledError) as raised:
         _ = await pipeline.save(state)
@@ -879,7 +881,7 @@ def test_a_keyboard_interrupt_of_a_step_propagates_unchanged() -> None:
         async def interrupted_call(_request: Any) -> Any:
             raise interrupt
 
-        pipeline.client.enable_edge_hub = interrupted_call  # pyright: ignore[reportAttributeAccessIssue]
+        vars(pipeline.client.edge)["enable_edge_hub"] = StubRead(interrupted_call)
         _ = await pipeline.save(state)
 
     with pytest.raises(KeyboardInterrupt) as raised:

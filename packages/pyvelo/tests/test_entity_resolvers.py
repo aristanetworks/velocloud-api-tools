@@ -454,6 +454,9 @@ ABSENT_UUID = uuid.UUID("99999999-9999-4999-8999-999999999999")
 def _fake_client(**answers: object) -> VcoClientProtocol:
     client = AsyncMock()
     for method, answer in answers.items():
+        if method == "get_edge":
+            client.edge.get_edge.send.return_value = answer
+            continue
         if method == "get_enterprise_edges":
             client.enterprise.get_enterprise_edges.where = Mock(
                 return_value=AsyncMock()
