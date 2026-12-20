@@ -44,6 +44,8 @@ from pyvelo.client.groups.enterprise import EnterpriseGroup
 from pyvelo.client.groups.enterprise_user import EnterpriseUserGroup
 from pyvelo.client.groups.event import EventGroup
 from pyvelo.client.groups.functional_role import FunctionalRoleGroup
+from pyvelo.client.groups.gateway import GatewayGroup
+from pyvelo.client.groups.gateway_property import GatewayPropertyGroup
 from pyvelo.client.groups.link_quality_event import LinkQualityEventGroup
 from pyvelo.client.groups.metrics import MetricsGroup
 from pyvelo.client.groups.migration import MigrationGroup
@@ -58,7 +60,6 @@ from pyvelo.client.operations.enterprise import EnterpriseMixin
 from pyvelo.client.operations.enterprise_proxy import EnterpriseProxyMixin
 from pyvelo.client.operations.event import EventMixin
 from pyvelo.client.operations.firewall import FirewallMixin
-from pyvelo.client.operations.gateway import GatewayMixin
 from pyvelo.client.operations.generic import GenericMixin
 from pyvelo.client.operations.license import LicenseMixin
 from pyvelo.client.operations.network import NetworkMixin
@@ -190,7 +191,6 @@ class VcoClientProtocol(
     EnterpriseProxyMixin,
     EventMixin,
     FirewallMixin,
-    GatewayMixin,
     GenericMixin,
     LicenseMixin,
     NetworkMixin,
@@ -226,6 +226,8 @@ class VcoClientProtocol(
     pki: PkiGroup
     branding: BrandingGroup
     migration: MigrationGroup
+    gateway: GatewayGroup
+    gateway_property: GatewayPropertyGroup
     edge: EdgeGroup
     enterprise: EnterpriseGroup
     monitoring: MonitoringGroup

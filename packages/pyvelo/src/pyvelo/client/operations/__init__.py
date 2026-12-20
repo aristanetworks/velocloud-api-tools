@@ -11,7 +11,6 @@ from pyvelo.client.operations.enterprise import EnterpriseMixin
 from pyvelo.client.operations.enterprise_proxy import EnterpriseProxyMixin
 from pyvelo.client.operations.event import EventMixin
 from pyvelo.client.operations.firewall import FirewallMixin
-from pyvelo.client.operations.gateway import GatewayMixin
 from pyvelo.client.operations.generic import GenericMixin
 from pyvelo.client.operations.license import LicenseMixin
 from pyvelo.client.operations.network import NetworkMixin
@@ -26,7 +25,6 @@ __all__ = [
     "EnterpriseProxyMixin",
     "EventMixin",
     "FirewallMixin",
-    "GatewayMixin",
     "GenericMixin",
     "LicenseMixin",
     "NetworkMixin",
