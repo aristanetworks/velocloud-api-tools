@@ -1,7 +1,7 @@
 """Synchronous typed lookups over the identities in one reading."""
 
 from dataclasses import dataclass, field
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.config.compiler.coverage import Coverage, Population
@@ -45,6 +45,8 @@ class Inventory:
 
     tenant: Tenant
     listings: tuple[Listing, ...] = field(repr=False)
+
+    revision: UUID = field(default_factory=uuid4, init=False)
 
     def rows(self, population: Population) -> tuple[dict[str, Json], ...]:
         """The observed rows, including positive evidence from a partial read."""
@@ -100,6 +102,7 @@ class ResolverView:
     """Identity namespaces loaded from one inventory."""
 
     tenant: Tenant
+    inventory_revision: UUID
     profiles: Lookup[ProfileIdentity]
     edges: Lookup[EdgeIdentity]
     segments: Lookup[SegmentIdentity]
@@ -140,6 +143,7 @@ def resolver_view(
     services.seed(inventory.rows("service_groups"))
     return ResolverView(
         tenant,
+        inventory.revision,
         Lookup(profiles),
         Lookup(edges),
         Lookup(segments),

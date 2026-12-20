@@ -114,8 +114,11 @@ def _inventory(reading: Reading, view: ResolverView, obs: Observations) -> None:
 def decode(reading: Reading, identities: ResolverView) -> Graph:
     """Read unmanaged consumers without requiring a public-model import."""
     tenant = reading.inventory.tenant
-    if tenant != identities.tenant:
-        raise ValueError("Wrong resolver tenant")
+    if (
+        tenant != identities.tenant
+        or identities.inventory_revision != reading.inventory.revision
+    ):
+        raise ValueError("Wrong resolver inventory")
     obs = Observations(reading.revision, reading.capabilities.release)
     obs.issues.extend(reading.issues)
     _inventory(reading, identities, obs)
@@ -127,15 +130,14 @@ def decode(reading: Reading, identities: ResolverView) -> Graph:
             owner = External(tenant, identities.edges.lookup_key(module.owner))
             layer = Layer.LOCAL
         name = module.row.get("name")
-        if name in ("firewall", "QOS"):
-            PolicyReader(
-                obs,
-                identities,
-                owner,
-                layer,
-                module,
-                "firewall" if name == "firewall" else "qos",
-            ).read()
+        PolicyReader(
+            obs,
+            identities,
+            owner,
+            layer,
+            module,
+            "firewall" if name == "firewall" else "qos" if name == "QOS" else None,
+        ).read()
     sources = (
         *inventory_needs(tenant),
         *(

@@ -1,7 +1,7 @@
 """Observe policy lists and module associations as independent witnesses."""
 
-from dataclasses import dataclass
-from typing import Literal
+from dataclasses import dataclass, field
+from typing import Final, Literal
 
 from pyvelo.config.bindings.helpers import as_object
 from pyvelo.config.bindings.rules_get import (
@@ -44,6 +44,13 @@ def _domain(ref: str) -> Domain:
     return "address_groups" if ref == ADDRESS_GROUP_REF else "service_groups"
 
 
+_TOKENS: Final[dict[str, Domain]] = {
+    kind.key(keys): _domain(kind.ref)
+    for kind in GROUP_KINDS
+    for keys in SIDE_KEYS.values()
+}
+
+
 @dataclass(slots=True)
 class PolicyReader:
     """A stored policy module at one owner and layer."""
@@ -53,7 +60,8 @@ class PolicyReader:
     owner: External
     layer: Layer
     module: Module
-    policy: Policy
+    policy: Policy | None
+    _seen: set[Locator] = field(default_factory=set, init=False)
 
     def _witness(self, path: Locator) -> EvidenceId:
         unit = self.module.unit
@@ -90,6 +98,7 @@ class PolicyReader:
                     continue
                 domain = _domain(kind.ref)
                 target = group(self.view, domain, match[key], association=False)
+                self._seen.add((*at, "match", key))
                 location = self._witness((*at, "match", key))
                 symbol = Field(
                     "address_group" if domain == "address_groups" else "service_group"
@@ -158,6 +167,8 @@ class PolicyReader:
         obs.record(slot, Known(tuple(members)), location)
 
     def _segment(self, segment: Json, index: int) -> None:
+        if self.policy is None:
+            return
         at: Locator = ("data", "segments", index)
         number = whole(dig(segment, "segment", "segmentId"))
         if not is_dict(segment) or number is None:
@@ -214,7 +225,9 @@ class PolicyReader:
             token = whole(dig(row, "enterpriseObjectId"))
             source = self._slot(
                 (
-                    Field(self.policy),
+                    Field(self.policy)
+                    if self.policy is not None
+                    else Variant(str(self.module.unit.module_id)),
                     Field("associations"),
                     Variant(domain),
                     Member(str(token)),
@@ -232,10 +245,33 @@ class PolicyReader:
             )
             obs.relations.append(Relation(source, "association", target, (evidence,)))
 
-    def read(self) -> None:
-        """Compare the sets per module, preserving every individual occurrence."""
+    def _unmodeled(self, value: Json, at: Locator) -> None:
+        if is_list(value):
+            for index, child in enumerate(value):
+                self._unmodeled(child, (*at, index))
+        elif is_dict(value):
+            for key, child in value.items():
+                path = (*at, key)
+                if key in _TOKENS and child is not None and path not in self._seen:
+                    location = self._witness(path)
+                    target = group(self.view, _TOKENS[key], child, association=False)
+                    source = self._slot(
+                        (
+                            Variant(str(self.module.unit.module_id)),
+                            Variant(key),
+                            Member(str(logical_id(child))),
+                        ),
+                        Facet.REFERENCE,
+                    )
+                    self.observations.relations.append(
+                        Relation(source, "rule", target, (location,))
+                    )
+                    self.observations.hold("unsupported_relation", location)
+                else:
+                    self._unmodeled(child, path)
+
+    def _lists(self) -> None:
         obs = self.observations
-        first = len(obs.relations)
         data = as_object(self.module.row.get("data"))
         if self.policy == "firewall" and "firewall_enabled" in data:
             flag = data["firewall_enabled"]
@@ -250,9 +286,19 @@ class PolicyReader:
         else:
             for index, segment in enumerate(segments):
                 self._segment(segment, index)
+
+    def read(self) -> None:
+        """Compare the sets per module, preserving every individual occurrence."""
+        obs = self.observations
+        first = len(obs.relations)
+        if self.policy is not None:
+            self._lists()
+        self._unmodeled(self.module.row.get("data"), ("data",))
         for ref, value in as_object(self.module.row.get("refs")).items():
             if ref in GROUP_REFS:
                 self._associations(ref, value)
+                if self.policy is None:
+                    obs.hold("unsupported_relation", self._witness(("refs", ref)))
             elif ref.startswith("objectGroup:"):
                 obs.hold("unsupported_relation", self._witness(("refs", ref)))
         uses = obs.relations[first:]

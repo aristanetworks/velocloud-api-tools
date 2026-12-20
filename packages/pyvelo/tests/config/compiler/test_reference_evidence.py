@@ -138,3 +138,42 @@ async def test_unrecognized_association_owner_blocks_the_module() -> None:
     graph, group = await _graph(reader)
     assert graph.issues[0].code == "association_mismatch"
     assert len(graph.incoming(group)) == 2
+
+
+async def test_a_view_from_another_reading_cannot_certify_a_reused_id() -> None:
+    reader = consistent_reader()
+    old = await observe(reader, inventory_needs(TENANT))
+    view = resolver_view(TENANT, old.inventory, reader.client)
+    group = view.address_groups.identities()[0]
+    reader.fake.store.objects[group.id]["logicalId"] = str(UUID(int=9123))
+    fresh = await observe(reader, inventory_needs(TENANT))
+    with pytest.raises(ValueError, match="inventory"):
+        decode(fresh, view)
+
+
+async def test_group_ref_on_an_unsupported_owner_stays_visible() -> None:
+    reader = consistent_reader()
+    module = _policy(reader)
+    refs = as_object(module["refs"])
+    ref = as_object(refs[ADDRESS_GROUP_REF])
+    _remove_uses(reader)
+    config = module["configurationId"]
+    assert isinstance(config, int)
+    other = reader.fake.store.module_row(config, "deviceSettings")
+    other["refs"][ADDRESS_GROUP_REF] = ref | {"moduleId": other["id"]}
+    graph, group = await _graph(reader)
+    assert graph.incoming(group)
+    assert isinstance(prove_unused(graph, group, ()), Blockers)
+
+
+async def test_unmodeled_inbound_token_is_evidence_even_without_a_ref() -> None:
+    reader = consistent_reader()
+    module = _policy(reader)
+    token = as_object(as_object(module["refs"])[ADDRESS_GROUP_REF])["logicalId"]
+    _remove_uses(reader)
+    as_object(module["data"])["inbound"] = [
+        {"name": "old", "match": {"dAddressGroup": token}}
+    ]
+    graph, group = await _graph(reader)
+    assert graph.incoming(group)
+    assert isinstance(prove_unused(graph, group, ()), Blockers)
