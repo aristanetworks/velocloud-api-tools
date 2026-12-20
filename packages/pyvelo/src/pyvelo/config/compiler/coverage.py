@@ -120,5 +120,10 @@ def invalidate(
     return tuple(
         item
         for item in items
-        if item.need.membership not in writes and item.invalidators.isdisjoint(writes)
+        if item.need.membership not in writes
+        and item.invalidators.isdisjoint(writes)
+        and all(
+            Range(item.need.membership, family) not in writes
+            for family in item.need.families
+        )
     )

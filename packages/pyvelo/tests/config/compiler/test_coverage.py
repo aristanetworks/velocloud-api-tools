@@ -2,7 +2,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from pyvelo.config.compiler.coverage import Coverage, Need, covers, invalidate
+from pyvelo.config.compiler.coverage import Coverage, Need, Range, covers, invalidate
 from pyvelo.config.compiler.keys import Tenant
 from pyvelo.core.identity import EdgeId
 
@@ -61,3 +61,10 @@ def test_partial_evidence_cannot_certify_a_population() -> None:
         )
         == ()
     )
+
+
+def test_family_writes_invalidate_the_corresponding_population() -> None:
+    need = Need(_TENANT, "modules", families=frozenset({"firewall"}))
+    reads = (Coverage(need, _NOW, _NOW, "a", "full", exhausted=True),)
+    assert invalidate(reads, frozenset({Range(need.membership, "qos")})) == reads
+    assert not invalidate(reads, frozenset({Range(need.membership, "firewall")}))
