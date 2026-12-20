@@ -2050,6 +2050,15 @@ class PaginatedVcoModel(VcoModel):
     max_page_size: ClassVar[int] = 2000
     """The largest page the VCO serves for this method."""
 
+    @model_validator(mode="before")
+    @classmethod
+    def _refuse_previous_page(cls, data: object) -> object:
+        if isinstance(data, Mapping) and (
+            "prev_page_link" in data or "prevPageLink" in data
+        ):
+            raise ValueError("prev_page_link is unsupported because reads page forward")
+        return data
+
     @field_validator("next_page_link", mode="before")
     @classmethod
     def _refuse_page_link(cls, value: object) -> object:

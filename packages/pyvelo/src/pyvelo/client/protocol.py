@@ -743,5 +743,10 @@ def _group_name(owner: type[Group]) -> str:
 
 def group_for[G: Group](client: VcoClientProtocol, owner: type[G]) -> G:
     """Resolve the client attribute declared with this group type."""
-    # The annotation lookup verifies the type that attrgetter erases.
-    return cast("G", attrgetter(_group_name(owner))(client))
+    name = _group_name(owner)
+    group: object = attrgetter(name)(client)
+    if not isinstance(group, owner):
+        raise TypeError(
+            f"client.{name} must be a {owner.__name__}, got {type(group).__name__}"
+        )
+    return group

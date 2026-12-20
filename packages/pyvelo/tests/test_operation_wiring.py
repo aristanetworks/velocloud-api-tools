@@ -25,6 +25,16 @@ def test_each_module_exposes_one_matching_group() -> None:
                 assert member not in dir(client)
 
 
+def test_group_lookup_rejects_a_misbound_client_attribute(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = VcoClient("example.invalid", "test")
+    owner = type(client.edge)
+    monkeypatch.setattr(client, "edge", client.enterprise)
+    with pytest.raises(TypeError, match=r"edge.*EdgeGroup"):
+        _ = group_for(client, owner)
+
+
 def test_all_portal_methods_are_classified_and_match_read_only_enforcement() -> None:
     methods = set[str]()
     for entry in catalog().values():

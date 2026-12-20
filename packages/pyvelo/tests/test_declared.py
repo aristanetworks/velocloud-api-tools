@@ -238,3 +238,10 @@ async def test_dynamic_calls_keep_their_own_method_and_body(
             _ = await client.execute_vco_api(path, {"number": n})
     assert methods == ["edge/one", "edge/two", "edge/one"]
     assert sent == [{"number": 0}, {"number": 1}, {"number": 2}]
+
+
+@pytest.mark.parametrize("key", ["prev_page_link", "prevPageLink"])
+def test_edge_requests_reject_previous_page_links(key: str) -> None:
+    for request in (GetEnterpriseEdges, GetEnterpriseEdgeList):
+        with pytest.raises(ValidationError, match="prev_page_link"):
+            _ = request.model_validate({key: "back"})

@@ -120,12 +120,14 @@ class Declared[**P, Req: VcoModel, Bound](ABC):
         # Dynamic descriptor lookup loses the generic return type of __get__.
         return cast("Bound", attrgetter(self.name)(group))
 
-    def prepared(self, group: Group | None, request: Req) -> Req:
+    def prepared(self, group: Group, request: Req) -> Req:
         """Apply enterprise scope before the operation adjustment."""
-        if group is not None and not self.enterprise_selectors.intersection(
-            request.model_fields_set
-        ):
+        if not self.enterprise_selectors.intersection(request.model_fields_set):
             request = group.scoped(request)
+        return self.adjusted(request)
+
+    def adjusted(self, request: Req) -> Req:
+        """Apply the operation adjustment independently of enterprise scope."""
         return request if self.adjust is None else self.adjust(request)
 
     @overload
@@ -222,7 +224,7 @@ class Call[**P, Req: VcoModel, Res: BaseModel, Empty = Never](
     ) -> Res | Empty:
         """Send a token probe or arbitrary body without an enterprise default."""
         return await self._answer(
-            client, self.prepared(None, request), self.result, empty=self.empty
+            client, self.adjusted(request), self.result, empty=self.empty
         )
 
     @override

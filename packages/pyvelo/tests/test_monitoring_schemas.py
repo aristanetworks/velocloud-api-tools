@@ -1301,23 +1301,23 @@ class TestDegradationDetailsValidation:
                 {"interval": _INTERVAL, "limit": 2049}
             )
 
-    def test_previous_page_token_with_interval(self) -> None:
-        req = GetLinkDegradationDetails.model_validate(
-            {"interval": _INTERVAL, "prevPageLink": "token"}
-        )
-        assert req.prev_page_link == "token"
-        assert req.interval is not MISSING
+    @pytest.mark.parametrize("key", ["prev_page_link", "prevPageLink"])
+    def test_previous_page_token_is_refused(self, key: str) -> None:
+        with pytest.raises(ValidationError, match="prev_page_link"):
+            _ = GetLinkDegradationDetails.model_validate(
+                {"interval": _INTERVAL, key: "token"}
+            )
 
     @pytest.mark.parametrize(
         "params",
-        [{}, {"nextPageLink": "page-token"}, {"prevPageLink": "page-token"}],
+        [{}, {"nextPageLink": "page-token"}],
     )
     def test_interval_required(self, params: JsonObject) -> None:
         with pytest.raises(ValidationError, match="interval"):
             _ = GetLinkDegradationDetails.model_validate(params)
 
     def test_both_pagination_tokens_rejected(self) -> None:
-        with pytest.raises(ValidationError, match="resume"):
+        with pytest.raises(ValidationError, match="prev_page_link"):
             _ = GetLinkDegradationDetails.model_validate(
                 {
                     "interval": _INTERVAL,
@@ -1338,5 +1338,7 @@ class TestDegradationDetailsValidation:
     def test_json_schema_omits_the_internal_page_link(self) -> None:
         schema = cast("JsonObject", GetLinkDegradationDetails.model_json_schema())
 
-        assert "nextPageLink" not in cast("JsonObject", schema["properties"])
+        assert {"nextPageLink", "prevPageLink"}.isdisjoint(
+            cast("JsonObject", schema["properties"])
+        )
         assert "interval" in cast("list[str]", schema["required"])

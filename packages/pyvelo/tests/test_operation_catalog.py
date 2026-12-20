@@ -4,7 +4,7 @@ from typing import get_origin
 
 import pytest
 from pyvelo.client import Paged
-from pyvelo.client.catalog import catalog, find
+from pyvelo.client.catalog import catalog
 from pyvelo.client.groups.enterprise import EnterpriseGroup
 from pyvelo.client.groups.monitoring import MonitoringGroup
 from pyvelo.client.schemas.enterprise import EnterpriseServiceBase
@@ -110,14 +110,13 @@ def test_scope_and_subject_are_independent() -> None:
     assert entries["execute_vco_api"].attributes.effect == "dynamic"
 
 
-def test_filters_select_independent_semantic_and_derived_fields() -> None:
-    reads = find(entity="edge", effect="read", paged=True, public=True)
-    assert catalog()["enterprise.get_enterprise_edges"] in reads
-    assert catalog()["edge.get_edge"] not in reads
-    assert catalog()["enterprise.get_enterprise_edge_links"] not in reads
-    counted = find(countable=True)
-    assert catalog()["enterprise.get_enterprise_edge_list"] in counted
-    assert all(entry.capabilities.countable for entry in counted)
+def test_only_the_declared_counts_are_available() -> None:
+    assert {op.name for op in catalog().values() if op.capabilities.countable} == {
+        "enterprise.get_enterprise_edge_list",
+        "monitoring.get_link_degradation_details",
+        "software_update.get_firmware_updates_list",
+        "software_update.get_software_updates_list",
+    }
 
 
 @pytest.mark.parametrize("layer", ["edge", "profile"])
@@ -165,20 +164,21 @@ def test_nullable_service_calls_include_the_empty_answer() -> None:
     )
 
 
-def test_find_distinguishes_summary_results_from_reported_rows() -> None:
+def test_reported_summaries_and_streams_have_different_cardinality() -> None:
     overview = catalog()["monitoring.get_link_insights_overview"]
-    summaries = find(
-        shape="reported", cardinality="summary", mode="awaited", layer="shaped"
+    assert (overview.shape, overview.layer, overview.mode, overview.cardinality) == (
+        "reported",
+        "shaped",
+        "awaited",
+        "summary",
     )
-    assert overview in summaries
-    assert catalog()["metrics.get_edge_app_metrics"] not in summaries
-    assert catalog()["event.stream_events"] in find(
-        mode="streaming", layer="composite", cardinality="many"
+    assert catalog()["metrics.get_edge_app_metrics"].cardinality == "many"
+    stream = catalog()["event.stream_events"]
+    assert (stream.mode, stream.layer, stream.cardinality) == (
+        "streaming",
+        "composite",
+        "many",
     )
-    assert overview not in find(layer="wire")
-    assert overview not in find(shape="list")
-    assert overview not in find(mode="lazy")
     route = catalog()["enterprise.get_enterprise_route_table"]
-    assert route in find(tag="pm_health", time="now")
-    assert route not in find(time="bucketed")
-    assert route not in find(tag="security")
+    assert route.time == "now"
+    assert "pm_health" in route.tags

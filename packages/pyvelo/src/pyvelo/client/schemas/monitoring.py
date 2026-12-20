@@ -1157,9 +1157,7 @@ class GetLinkDegradationDetails(LinkInsightsRequest, PaginatedVcoModel):
         default=MISSING, init=False
     )
     quick_search: SkipJsonSchema[str | MISSING] = Field(default=MISSING, init=False)
-    prev_page_link: Annotated[str | MISSING, Field(min_length=1)] = Field(
-        default=MISSING, init=False
-    )
+    prev_page_link: SkipJsonSchema[str | MISSING] = Field(default=MISSING, init=False)
     count: Annotated[bool | MISSING, Alias("_count")] = Field(
         default=MISSING, init=False
     )

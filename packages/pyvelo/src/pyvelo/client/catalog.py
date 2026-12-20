@@ -11,11 +11,9 @@ from typing_extensions import TypeForm
 
 from pyvelo.client.attributes import (
     Anchor,
-    Effect,
     Helper,
     OperationAttributes,
     Time,
-    Topic,
 )
 from pyvelo.client.endpoints import (
     Call,
@@ -37,7 +35,7 @@ from pyvelo.client.protocol import VcoClientProtocol, group_types
 from pyvelo.client.schemas.search import SearchReply, search_method
 from pyvelo.client.tags import DomainTag
 from pyvelo.core import VcoModel
-from pyvelo.core.entities import Entity, Relationship, relationship
+from pyvelo.core.entities import Relationship, relationship
 from pyvelo.core.versions import EVERY_VERSION, Availability, VcoVersionError
 
 type Shape = Literal["model", "root", "list", "paged", "reported", "helper"]
@@ -309,47 +307,3 @@ def catalog() -> Mapping[str, Operation]:
         entries.update((op.name, op) for op in _members(name + ".", group))
     _validate(entries.values())
     return MappingProxyType(entries)
-
-
-def find(  # noqa: PLR0913 (independent keyword filters)
-    *,
-    method: str | None = None,
-    transport: Transport | None = None,
-    shape: Shape | None = None,
-    layer: Layer | None = None,
-    mode: Mode | None = None,
-    cardinality: Cardinality | None = None,
-    time: Time | None = None,
-    tag: DomainTag | None = None,
-    entity: Entity | None = None,
-    anchor: Anchor | None = None,
-    effect: Effect | None = None,
-    topic: Topic | None = None,
-    public: bool | None = None,
-    paged: bool | None = None,
-    countable: bool | None = None,
-    attributes: OperationAttributes | None = None,
-    capabilities: Capabilities | None = None,
-) -> tuple[Operation, ...]:
-    """Select catalog records that match all supplied criteria."""
-    return tuple(
-        op
-        for op in catalog().values()
-        if (method is None or method == op.method)
-        and (transport is None or op.transport == transport)
-        and (shape is None or op.shape == shape)
-        and (layer is None or op.layer == layer)
-        and (mode is None or op.mode == mode)
-        and (cardinality is None or op.cardinality == cardinality)
-        and (time is None or op.time == time)
-        and (tag is None or tag in op.tags)
-        and (entity is None or entity == op.attributes.entity)
-        and (anchor is None or anchor == op.anchor)
-        and (effect is None or effect == op.attributes.effect)
-        and (topic is None or topic in op.attributes.topics)
-        and (public is None or public == op.public)
-        and (paged is None or paged == op.capabilities.paged)
-        and (countable is None or countable == op.capabilities.countable)
-        and (attributes is None or attributes == op.attributes)
-        and (capabilities is None or capabilities == op.capabilities)
-    )
