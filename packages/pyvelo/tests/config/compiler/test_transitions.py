@@ -12,6 +12,7 @@ from pyvelo.config.compiler.actions import (
     Rejection,
     Remove,
     RequireRefresh,
+    Set,
     Truth,
     World,
 )
@@ -102,3 +103,23 @@ def test_state_equality_preserves_boolean_type_and_pending_cleanup() -> None:
         _ = Candidate(
             Operation("publish", OWNER), (), (put(slot, 1), put(slot, value=True))
         )
+
+
+def test_population_writes_retire_range_and_absence_certificates() -> None:
+    need = Need(TENANT, "edges")
+    users = Range(need.membership, "lan")
+    free = Condition(setting("name"), Missing(), evidence_need=need)
+    empty = Condition(users, Equals(frozenset()))
+    state = World({users: Known(frozenset()), free.slot: Missing()})
+    create = Candidate(
+        Operation("provision", OWNER), (free,), (put(setting("name"), "new"),)
+    )
+    for effect in (
+        Invalidate(need.membership),
+        Set(need.membership, Known(frozenset({OWNER}))),
+    ):
+        changed = advance(state, Candidate(Operation("publish", OWNER), (), (effect,)))
+        assert isinstance(changed, World)
+        assert evaluate(empty, changed) is Truth.UNKNOWN
+        assert isinstance(advance(changed, create), Rejection)
+    assert need.membership in create.reads

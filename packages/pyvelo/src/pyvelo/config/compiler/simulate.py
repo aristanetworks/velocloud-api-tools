@@ -12,7 +12,7 @@ from pyvelo.config.compiler.actions import (
     World,
 )
 from pyvelo.config.compiler.claims import Equals, Missing
-from pyvelo.config.compiler.coverage import Range, Scope
+from pyvelo.config.compiler.coverage import Membership, Range, Scope
 from pyvelo.config.compiler.keys import Slot
 from pyvelo.config.compiler.values import Known, same_value
 
@@ -22,7 +22,7 @@ def evaluate(condition: Requirement, state: World) -> Truth:
     if isinstance(condition, Bind):
         return Truth.TRUE if condition in state.outputs else Truth.FALSE
     fact = state.facts.get(condition.slot)
-    if fact is None:
+    if fact is None or not state.stale.isdisjoint(condition.certificates):
         return Truth.UNKNOWN
     predicate = condition.predicate
     matches = isinstance(fact, Missing) and isinstance(predicate, Missing)
@@ -73,7 +73,10 @@ def _propose(state: World, candidate: Candidate) -> World:
             changes[result.slot] = (
                 Known(predicate.value) if isinstance(predicate, Equals) else predicate
             )
-    invalid = candidate.invalidations
+    expired = frozenset(
+        s for s in candidate.writes if isinstance(s, (Membership, Range))
+    )
+    invalid = candidate.invalidations | expired
     facts = state.facts
     if invalid:
         parents = {enclosing(scope) for scope in invalid}
@@ -84,13 +87,16 @@ def _propose(state: World, candidate: Candidate) -> World:
         }
         outputs = {b for b in outputs if b.entity not in invalid}
     pending = state.obligations | candidate.cleanup
-    proposed = World({**facts, **changes}, frozenset(outputs))
+    proposed = World(
+        {**facts, **changes}, frozenset(outputs), stale=state.stale | expired
+    )
     if not pending:
         return proposed
     return World(
         proposed.facts,
         proposed.outputs,
         frozenset(c for c in pending if evaluate(c, proposed) is not Truth.TRUE),
+        proposed.stale,
     )
 
 

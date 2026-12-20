@@ -9,7 +9,7 @@ from types import MappingProxyType
 from typing import Literal, override
 
 from pyvelo.config.compiler.claims import Equals, Missing
-from pyvelo.config.compiler.coverage import Need, Scope, Unit
+from pyvelo.config.compiler.coverage import Membership, Need, Range, Scope, Unit
 from pyvelo.config.compiler.issues import Issue, Origin
 from pyvelo.config.compiler.keys import Entity, Key, Slot, Subject
 from pyvelo.config.compiler.values import Known
@@ -59,6 +59,16 @@ class Condition:
     predicate: Equals | Missing
     evidence_need: Need | None = None
 
+    @property
+    def certificates(self) -> frozenset[Membership | Range]:
+        """Populations and ranges whose evidence supports this predicate."""
+        need = self.evidence_need
+        if need is None:
+            return frozenset()
+        return frozenset(
+            (need.membership, *(Range(need.membership, f) for f in need.families))
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class Bind:
@@ -80,7 +90,12 @@ class Invariant:
     @property
     def inputs(self) -> frozenset[Scope]:
         """Return every possible read, including short-circuited checks."""
-        return frozenset(c.slot for branch in self.alternatives for c in branch)
+        return frozenset(
+            s
+            for branch in self.alternatives
+            for c in branch
+            for s in (c.slot, *c.certificates)
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,6 +143,7 @@ class World:
     facts: Mapping[Scope, Known | Missing] = field(repr=False)
     outputs: frozenset[Bind] = frozenset()
     obligations: frozenset[Condition] = frozenset()
+    stale: frozenset[Membership | Range] = frozenset()
 
     def __post_init__(self) -> None:
         """Take ownership of the supplied facts."""
@@ -136,7 +152,9 @@ class World:
     @override
     def __hash__(self) -> int:
         """Compare states independently of edit order."""
-        return hash((frozenset(self.facts.items()), self.outputs, self.obligations))
+        return hash(
+            (frozenset(self.facts.items()), self.outputs, self.obligations, self.stale)
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,9 +241,10 @@ class Candidate:
             fp.derived_inputs,
             fp.verify_scopes,
             (
-                r.slot
+                s
                 for r in (*self.requires, *self.verification)
                 if isinstance(r, Condition)
+                for s in (r.slot, *r.certificates)
             ),
             (e.need.membership for e in self.effects if isinstance(e, RequireRefresh)),
             *(i.inputs for i in self.invariants),
