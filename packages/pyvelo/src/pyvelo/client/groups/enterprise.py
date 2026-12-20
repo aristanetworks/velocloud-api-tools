@@ -119,17 +119,6 @@ from pyvelo.client.schemas.enterprise import (
 )
 from pyvelo.client.schemas.event import EnterpriseAlertItem, GetEnterpriseAlertsList
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
-from pyvelo.client.tags import (
-    ADMIN,
-    COMMON,
-    CONFIG,
-    EDGE,
-    EVENTS,
-    PM_HEALTH,
-    PM_QOE,
-    SECURITY,
-    DomainTag,
-)
 from pyvelo.core import InsertionConfirmation, RowsModifiedConfirmation
 from pyvelo.core.base import ApiFilterTree
 from pyvelo.core.filters import Filter
@@ -168,9 +157,6 @@ def _link_filters(_request: GetEnterpriseEdges) -> FilterSpec[ApiFilterTree]:
 
 
 _EDGE_INVENTORY_READ = read("edge", "inventory", "platform")
-_EDGE_TAGS: frozenset[DomainTag] = frozenset(
-    {EDGE, PM_QOE, PM_HEALTH, CONFIG, SECURITY}
-)
 
 _NETWORK_SERVICE_CONFIGURATION_READ = read(
     "network_service", "configuration", "services"
@@ -196,7 +182,6 @@ class EnterpriseGroup(Group):
         request=GetEnterpriseEdges,
         item=GetEnterpriseEdgesItem,
         prepare=_edge_request,
-        tags=_EDGE_TAGS,
     )
     """List the enterprise's Edge appliances with optional detail includes.
 
@@ -217,7 +202,6 @@ class EnterpriseGroup(Group):
         adjust=_with_links,
         spec=_link_filters,
         prepare=_edge_request,
-        tags=_EDGE_TAGS,
     )
     """The WAN links of the enterprise's edges, one item per link with its edge.
 
@@ -233,7 +217,6 @@ class EnterpriseGroup(Group):
         request=GetEnterpriseEdgeList,
         item=GetEnterpriseEdgeListItem,
         count=COUNT_RESULT,
-        tags=_EDGE_TAGS,
     )
     """List Edge appliances using the UI-oriented edge-list endpoint.
 
@@ -247,7 +230,6 @@ class EnterpriseGroup(Group):
         method="enterprise/getEnterpriseConfigurations",
         request=GetEnterpriseConfigurations,
         attributes=PROFILE_CONFIGURATION_READ,
-        tags=frozenset({CONFIG}),
         item=EnterpriseConfigurationProfile,
     )
     """List all configuration profiles in an enterprise."""
@@ -256,7 +238,6 @@ class EnterpriseGroup(Group):
         method="enterprise/getEnterpriseServices",
         request=GetEnterpriseServices,
         attributes=_NETWORK_SERVICE_CONFIGURATION_READ,
-        tags=frozenset({CONFIG}),
         item=cast("type[AnyEnterpriseService]", AnyEnterpriseService),
     )
     """List enterprise network services.
@@ -267,7 +248,6 @@ class EnterpriseGroup(Group):
         method="enterprise/getEnterpriseServices",
         request=GetEnterpriseServices,
         attributes=_NETWORK_SERVICE_CONFIGURATION_READ,
-        tags=frozenset({CONFIG}),
         item=EnterpriseServiceSummary,
     )
     """List enterprise network services by ID, logical ID, name and type only.
@@ -284,7 +264,6 @@ class EnterpriseGroup(Group):
             effect="create",
             topics=frozenset({"services"}),
         ),
-        tags=frozenset({CONFIG}),
         result=InsertionConfirmation,
     )
     """Create a new enterprise service.
@@ -309,7 +288,6 @@ class EnterpriseGroup(Group):
         method="enterprise/getNSDConfiguration",
         request=GetNsdConfiguration,
         attributes=_NETWORK_SERVICE_CONFIGURATION_READ,
-        tags=frozenset({CONFIG}),
         result=GetEnterpriseNsdConfigurationResult,
     )
     """Retrieve the NSD BGP configurations for an enterprise."""
@@ -318,7 +296,6 @@ class EnterpriseGroup(Group):
         method="enterprise/getEnterprisePrivateNetworks",
         request=GetEnterprisePrivateNetworks,
         attributes=_NETWORK_SERVICE_CONFIGURATION_READ,
-        tags=frozenset({CONFIG}),
         item=PrivateNetwork,
     )
     """List private network names in an enterprise.
@@ -329,7 +306,6 @@ class EnterpriseGroup(Group):
         method="enterprise/getObjectGroups",
         request=GetObjectGroups,
         attributes=_OBJECT_GROUP_CONFIGURATION_READ,
-        tags=frozenset({CONFIG}),
         item=cast("type[AnyObjectGroup]", AnyObjectGroup),
     )
     """List object groups used in firewall and business policies.
@@ -384,7 +360,6 @@ class EnterpriseGroup(Group):
         method="enterprise/getEnterpriseNetworkSegments",
         request=GetEnterpriseNetworkSegments,
         attributes=read("segment", "configuration", "platform"),
-        tags=frozenset({CONFIG}),
         item=NetworkSegment,
     )
     """List enterprise network segments with IDs and definitions. Segment 0 is the
@@ -422,7 +397,6 @@ class EnterpriseGroup(Group):
         method="enterprise/getEnterpriseCustomApps",
         request=GetEnterpriseCustomApps,
         attributes=APP_CATALOG_READ,
-        tags=frozenset({CONFIG}),
         item=CustomApp,
     )
     """List custom application definitions and their traffic matching criteria."""
@@ -432,7 +406,6 @@ class EnterpriseGroup(Group):
         method="enterprise/getEnterprise",
         request=GetEnterprise,
         attributes=read("enterprise", "inventory", "platform", anchor="enterprise"),
-        tags=frozenset({ADMIN, COMMON}),
         result=EnterpriseResult,
     )
     """Read enterprise identifiers, account details and service settings. Include
@@ -443,7 +416,6 @@ class EnterpriseGroup(Group):
         method="enterprise/getEnterpriseUsers",
         request=GetEnterpriseUsers,
         attributes=USER_ACCESS_READ,
-        tags=frozenset({ADMIN}),
         item=EnterpriseUser,
     )
     """List enterprise users with identities, roles and account status."""
@@ -452,7 +424,6 @@ class EnterpriseGroup(Group):
         method="enterprise/getEnterpriseGatewayHandoff",
         request=GetEnterpriseGatewayHandoff,
         attributes=read("gateway", "configuration", "platform"),
-        tags=frozenset({ADMIN}),
         result=EnterpriseGatewayHandoffResult,
     )
     """Inspect enterprise gateway handoff settings, including VLAN, QoS and NAT
@@ -463,7 +434,6 @@ class EnterpriseGroup(Group):
         method="enterprise/getEnterpriseCapabilities",
         request=GetEnterpriseCapabilities,
         attributes=ENTERPRISE_INVENTORY_READ,
-        tags=frozenset({ADMIN}),
         result=EnterpriseCapabilitiesResult,
     )
     """Check which capabilities are enabled for an enterprise by capability name."""
@@ -472,7 +442,6 @@ class EnterpriseGroup(Group):
         method="enterprise/getEnterpriseAddresses",
         request=GetEnterpriseAddresses,
         attributes=ENTERPRISE_INVENTORY_READ,
-        tags=frozenset({CONFIG}),
         item=EnterpriseAddressResult,
     )
     """List the IP addresses associated with the enterprise's Orchestrators, gateways
@@ -483,7 +452,6 @@ class EnterpriseGroup(Group):
         method="enterprise/getEnterpriseAllAlertsRecipients",
         request=GetEnterpriseAllAlertsRecipients,
         attributes=ALERT_CONFIGURATION_READ,
-        tags=frozenset({EVENTS}),
         result=EnterpriseAllAlertsRecipientsResult,
     )
     """List enterprise alert recipients with their notification settings and email
@@ -494,7 +462,6 @@ class EnterpriseGroup(Group):
         method="enterprise/getEnterpriseRateLimits",
         request=GetEnterpriseRateLimits,
         attributes=ENTERPRISE_INVENTORY_READ,
-        tags=frozenset({ADMIN}),
         result=EnterpriseRateLimitsResult,
     )
     """Read enterprise API limits on concurrent requests and requests per time
@@ -505,7 +472,6 @@ class EnterpriseGroup(Group):
         method="enterprise/getEnterpriseProperty",
         request=GetEnterpriseProperty,
         attributes=PROPERTY_CONFIGURATION_READ,
-        tags=frozenset({ADMIN}),
         result=EnterprisePropertyResult,
     )
     """Look up an enterprise property by name, including its value, type and
@@ -516,7 +482,6 @@ class EnterpriseGroup(Group):
         method="enterprise/getEnterpriseDefaultOperatorConfiguration",
         request=GetEnterpriseDefaultOperatorConfiguration,
         attributes=CONFIGURATION_READ,
-        tags=frozenset({ADMIN}),
         result=EnterpriseDefaultOperatorConfigurationResult,
     )
     """Read the default operator profile that supplies base settings for the
@@ -527,7 +492,6 @@ class EnterpriseGroup(Group):
         method="enterprise/getEnterpriseDistributedCostCalculation",
         request=GetEnterpriseDistributedCostCalculation,
         attributes=ENTERPRISE_INVENTORY_READ,
-        tags=frozenset({ADMIN}),
         result=EnterpriseDistributedCostCalculationResult,
     )
     """Check whether Edges participate in distributed route cost calculation."""
@@ -536,7 +500,6 @@ class EnterpriseGroup(Group):
         method="enterprise/getEnterpriseMaximumSegments",
         request=GetEnterpriseMaximumSegments,
         attributes=ENTERPRISE_INVENTORY_READ,
-        tags=frozenset({CONFIG}),
         result=EnterpriseMaximumSegmentsResult,
     )
     """Read the maximum number of network segments the enterprise may define."""
@@ -545,7 +508,6 @@ class EnterpriseGroup(Group):
         method="enterprise/getEnterpriseOperatorConfiguration",
         request=GetEnterpriseOperatorConfiguration,
         attributes=CONFIGURATION_READ,
-        tags=frozenset({ADMIN}),
         result=EnterpriseOperatorConfigurationResult,
     )
     """Read the enterprise's assigned operator profile and software image, optionally
@@ -556,7 +518,6 @@ class EnterpriseGroup(Group):
         method="enterprise/getEnterpriseSpecificOperatorConfigurations",
         request=GetEnterpriseSpecificOperatorConfigurations,
         attributes=PROFILE_CONFIGURATION_READ,
-        tags=frozenset({ADMIN}),
         item=EnterpriseSpecificOperatorConfigurationsResult,
     )
     """List the additional operator profiles available to the enterprise for Edge
@@ -567,7 +528,6 @@ class EnterpriseGroup(Group):
         method="enterprise/getEnterprisesMissingGateway",
         request=GetEnterprisesMissingGateway,
         attributes=ENTERPRISE_INVENTORY_READ,
-        tags=frozenset({ADMIN}),
         item=EnterprisesMissingGatewayResult,
     )
     """Find enterprises missing a gateway assignment of the requested type."""
@@ -576,7 +536,6 @@ class EnterpriseGroup(Group):
         method="enterprise/getEnterprisesWithProperty",
         request=GetEnterprisesWithProperty,
         attributes=read("enterprise", "configuration", "platform"),
-        tags=frozenset({ADMIN}),
         item=EnterprisesWithPropertyResult,
     )
     """Find enterprises with the specified property."""
@@ -585,7 +544,6 @@ class EnterpriseGroup(Group):
         method="enterprise/getAuthMigrationStatus",
         request=GetAuthMigrationStatus,
         attributes=PLATFORM_MIGRATION_STATUS_READ,
-        tags=frozenset({ADMIN}),
         result=AuthMigrationStatusResult,
     )
     """Check authentication migration progress and status for each selected
@@ -596,7 +554,6 @@ class EnterpriseGroup(Group):
         method="enterprise/getApiTokens",
         request=GetEnterpriseApiTokens,
         attributes=API_TOKEN_ACCESS_READ,
-        tags=frozenset({ADMIN}),
         item=EnterpriseApiTokenResult,
     )
     """List enterprise API token names and lifetimes. The token value is available only
@@ -607,7 +564,6 @@ class EnterpriseGroup(Group):
         method="enterprise/getSecurityObjects",
         request=GetEnterpriseSecurityObjects,
         attributes=_OBJECT_GROUP_CONFIGURATION_READ,
-        tags=frozenset({SECURITY, CONFIG}),
         item=EnterpriseSecurityObjectResult,
     )
     """List enterprise security objects, including address and service groups used by
@@ -618,7 +574,6 @@ class EnterpriseGroup(Group):
         method="enterprise/getEnterpriseAlertConfigurations",
         request=GetEnterpriseAlertConfigurations,
         attributes=ALERT_CONFIGURATION_READ,
-        tags=frozenset({EVENTS}),
         item=EnterpriseAlertConfigurationResult,
     )
     """List alert rules with their event types, severity, notification recipients and
@@ -629,7 +584,6 @@ class EnterpriseGroup(Group):
         method="enterprise/getEnterpriseRouteTable",
         request=GetEnterpriseRouteTable,
         attributes=read("route", "status", "routing"),
-        tags=frozenset({PM_HEALTH}),
         result=EnterpriseRouteTableResult,
     )
 
@@ -660,7 +614,6 @@ class EnterpriseGroup(Group):
         method="enterprise/getEnterpriseRouteConfiguration",
         request=GetEnterpriseRouteConfiguration,
         attributes=ROUTE_CONFIGURATION_READ,
-        tags=frozenset({CONFIG}),
         result=EnterpriseRouteConfigurationResult,
     )
     """Read global route advertisement preferences and routing configuration for the
@@ -671,7 +624,6 @@ class EnterpriseGroup(Group):
         method="enterprise/getEnterpriseUseNSDPolicy",
         request=GetEnterpriseUseNsdPolicy,
         attributes=_NETWORK_SERVICE_CONFIGURATION_READ,
-        tags=frozenset({ADMIN, CONFIG}),
         result=EnterpriseUseNsdPolicyResult,
     )
     """Check whether enterprise policies can steer traffic through non-SD-WAN
@@ -682,7 +634,6 @@ class EnterpriseGroup(Group):
         method="enterprise/getEnterpriseAlertsList",
         request=GetEnterpriseAlertsList,
         attributes=read("alert", "events", "alerts"),
-        tags=frozenset({EVENTS}),
         item=EnterpriseAlertItem,
     )
     """Read an enterprise's alerts in *interval*, built-in and configured alike.

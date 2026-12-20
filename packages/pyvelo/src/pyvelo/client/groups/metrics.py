@@ -87,7 +87,6 @@ from pyvelo.client.schemas.metrics import (
     SdwanEdgePeerPathSeriesItem,
     dest_filterable,
 )
-from pyvelo.client.tags import PM_FLOW, PM_HEALTH, PM_QOE, SECURITY
 from pyvelo.core.versions import Availability, FeatureRelease
 
 _RELEASE_6_0: Final = FeatureRelease(6, 0)
@@ -128,7 +127,6 @@ class MetricsGroup(Group):
         method="metrics/getEdgeSDWANPeerPathMetrics",
         request=GetEdgeSdwanPeerPathMetrics,
         item=SdwanEdgePeerPathMetricsItem,
-        tags=frozenset({PM_QOE}),
     )
     """Summarize traffic and performance over the selected interval for each SD-WAN
     peer and path.
@@ -139,7 +137,6 @@ class MetricsGroup(Group):
         method="metrics/getEdgeSDWANPeerPathSeries",
         request=GetEdgeSdwanPeerPathSeries,
         item=SdwanEdgePeerPathSeriesItem,
-        tags=frozenset({PM_QOE}),
     )
     """Read per-path metric series for SD-WAN peers, with timestamps and sampling
     intervals.
@@ -150,7 +147,6 @@ class MetricsGroup(Group):
         method="metrics/getEnterpriseFlowMetrics",
         request=GetEnterpriseFlowMetrics,
         item=EnterpriseFlowMetricsItem,
-        tags=frozenset({PM_FLOW}),
     )
     """Summarize enterprise traffic by the selected flow dimension. Rows include flow
     classification, traffic totals and the applicable business policy action.
@@ -161,7 +157,6 @@ class MetricsGroup(Group):
         method="metrics/getEdgeAppMetrics",
         request=GetEdgeAppMetrics,
         item=EdgeAppMetricsItem,
-        tags=frozenset({PM_FLOW}),
     )
     """Summarize Edge traffic in bytes, packets and duration by application."""
 
@@ -170,7 +165,6 @@ class MetricsGroup(Group):
         method="metrics/getEdgeDeviceMetrics",
         request=GetEdgeDeviceMetrics,
         item=EdgeDeviceMetricsItem,
-        tags=frozenset({PM_FLOW}),
     )
     """Summarize Edge traffic by client device over the selected interval."""
 
@@ -179,7 +173,6 @@ class MetricsGroup(Group):
         method="metrics/getEdgeStatusMetrics",
         request=GetEdgeStatusMetrics,
         result=EdgeStatusMetricsResult,
-        tags=frozenset({PM_HEALTH}),
     )
     """Read minimum, maximum and average Edge health metrics such as CPU, memory, flow
     and tunnel counts.
@@ -190,7 +183,6 @@ class MetricsGroup(Group):
         method="metrics/getEdgeLinkMetrics",
         request=GetEdgeLinkMetrics,
         item=EdgeLinkMetricsItem,
-        tags=frozenset({PM_QOE}),
     )
     """Summarize traffic and performance for each WAN link on the Edge."""
 
@@ -200,7 +192,6 @@ class MetricsGroup(Group):
         request=GetEdgeFlowVisibilityMetrics,
         item=FlowVisibilityItem,
         finish=_drop_summary_rows,
-        tags=frozenset({PM_FLOW}),
     )
     """Get individual flow stats for an edge.
 
@@ -218,7 +209,6 @@ class MetricsGroup(Group):
         method="metrics/getEdgeLinkSeries",
         request=GetEdgeLinkSeries,
         item=EdgeLinkSeriesItem,
-        tags=frozenset({PM_QOE}),
     )
     """Read a time series of traffic and performance metrics for each WAN link on the
     Edge.
@@ -229,7 +219,6 @@ class MetricsGroup(Group):
         method="metrics/getEdgeStatusSeries",
         request=GetEdgeStatusSeries,
         result=EdgeStatusSeriesResult,
-        tags=frozenset({PM_HEALTH}),
     )
     """Read time-stamped Edge health samples for the requested metrics."""
 
@@ -238,7 +227,6 @@ class MetricsGroup(Group):
         method="metrics/getEdgeAppSeries",
         request=GetEdgeAppSeries,
         item=EdgeAppSeriesItem,
-        tags=frozenset({PM_FLOW}),
     )
     """Read Edge traffic samples grouped by application, including byte and packet
     counts.
@@ -249,7 +237,6 @@ class MetricsGroup(Group):
         method="metrics/getEdgeCategoryMetrics",
         request=GetEdgeCategoryMetrics,
         item=EdgeCategoryMetricsItem,
-        tags=frozenset({PM_FLOW}),
     )
     """Summarize Edge traffic by application category over the selected interval."""
 
@@ -259,7 +246,6 @@ class MetricsGroup(Group):
         request=GetEdgeDestMetrics,
         item=EdgeDestMetricsItem,
         spec=_dest_spec,
-        tags=frozenset({PM_FLOW}),
     )
     """Summarize Edge traffic by destination, using the selected destination attribute
     for grouping.
@@ -270,7 +256,6 @@ class MetricsGroup(Group):
         method="metrics/getEdgeSegmentMetrics",
         request=GetEdgeSegmentMetrics,
         item=EdgeSegmentMetricsItem,
-        tags=frozenset({PM_FLOW}),
     )
     """Summarize Edge traffic for each network segment."""
 
@@ -279,7 +264,6 @@ class MetricsGroup(Group):
         method="metrics/getEdgeNetworkInterfaceMetrics",
         request=GetEdgeNetworkInterfaceMetrics,
         item=EdgeNetworkInterfaceMetricsItem,
-        tags=frozenset({PM_HEALTH}),
         availability=Availability(_RELEASE_6_4),
     )
     """Summarize traffic and performance for each network interface on the Edge."""
@@ -289,7 +273,6 @@ class MetricsGroup(Group):
         method="metrics/getEdgeNetworkInterfaceSeries",
         request=GetEdgeNetworkInterfaceSeries,
         item=EdgeNetworkInterfaceSeriesItem,
-        tags=frozenset({PM_HEALTH}),
         availability=Availability(_RELEASE_6_4),
     )
     """Read time-stamped traffic samples for each network interface on the Edge."""
@@ -299,7 +282,6 @@ class MetricsGroup(Group):
         method="metrics/getEdgeAppLinkMetrics",
         request=GetEdgeAppLinkMetrics,
         item=EdgeAppLinkMetricsItem,
-        tags=frozenset({PM_FLOW}),
     )
     """Summarize application traffic on each WAN link of the Edge."""
 
@@ -308,7 +290,6 @@ class MetricsGroup(Group):
         method="metrics/getEdgeAppLinkSeries",
         request=GetEdgeAppLinkSeries,
         item=EdgeAppLinkSeriesItem,
-        tags=frozenset({PM_FLOW}),
     )
     """Read a time series of application traffic for each WAN link of the Edge."""
 
@@ -317,7 +298,6 @@ class MetricsGroup(Group):
         method="metrics/getEdgeCategorySeries",
         request=GetEdgeCategorySeries,
         item=EdgeCategorySeriesItem,
-        tags=frozenset({PM_FLOW}),
     )
     """Read Edge traffic samples grouped by application category."""
 
@@ -327,7 +307,6 @@ class MetricsGroup(Group):
         request=GetEdgeDestSeries,
         item=EdgeDestSeriesItem,
         spec=_dest_spec,
-        tags=frozenset({PM_FLOW}),
     )
     """Read Edge traffic samples grouped by the selected destination attribute."""
 
@@ -336,7 +315,6 @@ class MetricsGroup(Group):
         method="metrics/getEdgeDeviceSeries",
         request=GetEdgeDeviceSeries,
         item=EdgeDeviceSeriesItem,
-        tags=frozenset({PM_FLOW}),
     )
     """Read Edge traffic samples for each client device."""
 
@@ -345,7 +323,6 @@ class MetricsGroup(Group):
         method="metrics/getEdgeSegmentSeries",
         request=GetEdgeSegmentSeries,
         item=EdgeSegmentSeriesItem,
-        tags=frozenset({PM_FLOW}),
     )
     """Read Edge traffic samples for each network segment."""
 
@@ -354,7 +331,6 @@ class MetricsGroup(Group):
         method="metrics/getGatewayStatusMetrics",
         request=GetGatewayStatusMetrics,
         result=GatewayStatusMetricsResult,
-        tags=frozenset({PM_HEALTH}),
     )
     """Read minimum, maximum and average gateway health metrics, including CPU, memory,
     tunnel counts, connected Edges and handoff queue drops.
@@ -365,7 +341,6 @@ class MetricsGroup(Group):
         method="metrics/getGatewayStatusSeries",
         request=GetGatewayStatusSeries,
         result=GatewayStatusSeriesResult,
-        tags=frozenset({PM_HEALTH}),
     )
     """Read gateway health series. Each requested metric has a start time, sampling
     interval and sequence of values.
@@ -376,7 +351,6 @@ class MetricsGroup(Group):
         method="metrics/getEdgeFirewallIdpsMetrics",
         request=GetEdgeFirewallIdpsMetrics,
         item=FirewallIdpsMetricsItem,
-        tags=frozenset({SECURITY}),
     )
     """Get an edge's Firewall IDPS (Intrusion Detection and Prevention) metrics.
 
@@ -391,7 +365,6 @@ class MetricsGroup(Group):
         method="metrics/getEdgeFirewallIdpsSeries",
         request=GetEdgeFirewallIdpsSeries,
         item=FirewallIdpsSeriesItem,
-        tags=frozenset({SECURITY}),
     )
     """Read Edge firewall IDPS threat counts over time. Each series represents one
     value of the selected dimension, such as threat impact.
@@ -402,7 +375,6 @@ class MetricsGroup(Group):
         method="metrics/getEdgeFirewallMaliciousIpMetrics",
         request=GetEdgeFirewallMaliciousIpMetrics,
         item=FirewallMaliciousIpMetricsItem,
-        tags=frozenset({SECURITY}),
         availability=Availability(_RELEASE_6_0),
     )
     """Get an edge's Firewall Malicious IP metrics.
@@ -418,7 +390,6 @@ class MetricsGroup(Group):
         method="metrics/getEdgeFirewallUrlCategoryMetrics",
         request=GetEdgeFirewallUrlCategoryMetrics,
         item=FirewallUrlCategoryMetricsItem,
-        tags=frozenset({SECURITY}),
         availability=Availability(_RELEASE_6_0),
     )
     """Summarize threats and blocked, monitored and allowed URLs by category for an
@@ -430,7 +401,6 @@ class MetricsGroup(Group):
         method="metrics/getEdgeFirewallUrlReputationMetrics",
         request=GetEdgeFirewallUrlReputationMetrics,
         item=FirewallUrlReputationMetricsItem,
-        tags=frozenset({SECURITY}),
         availability=Availability(_RELEASE_6_0),
     )
     """Get an edge's URL reputation metrics.
@@ -446,7 +416,6 @@ class MetricsGroup(Group):
         method="metrics/getEnterpriseFirewallIdpsMetrics",
         request=GetEnterpriseFirewallIdpsMetrics,
         item=FirewallIdpsMetricsItem,
-        tags=frozenset({SECURITY}),
     )
     """Summarize enterprise IDPS threat counts by the selected dimension, such as
     signature, impact, source, target or Edge.
@@ -457,7 +426,6 @@ class MetricsGroup(Group):
         method="metrics/getEnterpriseFirewallEdgeCountMetrics",
         request=GetEnterpriseFirewallEdgeCountMetrics,
         result=EnterpriseFirewallEdgeCountMetricsResult,
-        tags=frozenset({SECURITY}),
         availability=Availability(_RELEASE_6_0),
     )
     """Compare the enterprise's total Edge count with the number of Edges affected by
@@ -469,7 +437,6 @@ class MetricsGroup(Group):
         method="metrics/getEnterpriseFirewallEdgeSummaryMetrics",
         request=GetEnterpriseFirewallEdgeSummaryMetrics,
         item=FirewallEdgeSummaryMetricsItem,
-        tags=frozenset({SECURITY}),
         availability=Availability(_RELEASE_6_0),
     )
     """Get each edge's firewall action counts per security engine.
@@ -484,7 +451,6 @@ class MetricsGroup(Group):
         method="metrics/getEnterpriseFirewallMaliciousIpMetrics",
         request=GetEnterpriseFirewallMaliciousIpMetrics,
         item=FirewallMaliciousIpMetricsItem,
-        tags=frozenset({SECURITY}),
         availability=Availability(_RELEASE_6_0),
     )
     """Get Firewall Malicious IP metrics across the enterprise's edges.
@@ -499,7 +465,6 @@ class MetricsGroup(Group):
         method="metrics/getEnterpriseFirewallUrlCategoryMetrics",
         request=GetEnterpriseFirewallUrlCategoryMetrics,
         item=FirewallUrlCategoryMetricsItem,
-        tags=frozenset({SECURITY}),
         availability=Availability(_RELEASE_6_0),
     )
     """Summarize threats and blocked, monitored and allowed URLs by category across the
@@ -511,7 +476,6 @@ class MetricsGroup(Group):
         method="metrics/getEnterpriseFirewallUrlReputationMetrics",
         request=GetEnterpriseFirewallUrlReputationMetrics,
         item=FirewallUrlReputationMetricsItem,
-        tags=frozenset({SECURITY}),
         availability=Availability(_RELEASE_6_0),
     )
     """Get URL reputation metrics across the enterprise's edges.
@@ -526,7 +490,6 @@ class MetricsGroup(Group):
         method="metrics/getNSDTunnelStats",
         request=GetNsdTunnelStats,
         item=NsdTunnelStatsResultItem,
-        tags=frozenset({PM_HEALTH}),
         availability=Availability(_RELEASE_6_0),
     )
     """Read non-SD-WAN tunnel statistics for a data center. The result includes its
@@ -538,7 +501,6 @@ class MetricsGroup(Group):
         method="metrics/getNSDEdgeTunnelStats",
         request=GetNsdEdgeTunnelStats,
         item=NsdEdgeTunnelStatsResultItem,
-        tags=frozenset({PM_HEALTH}),
         availability=Availability(_RELEASE_6_4),
     )
     """Read Edge tunnel statistics for a non-SD-WAN site. The result includes the

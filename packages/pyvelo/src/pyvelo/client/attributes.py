@@ -4,7 +4,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final, Literal
 
-from pyvelo.client.tags import DomainTag
 from pyvelo.core.entities import Entity
 
 type Anchor = Literal["operator", "partner", "enterprise", "profile", "edge", "gateway"]
@@ -91,26 +90,13 @@ USER_ACCESS_READ: Final = read("user", "access", "access")
 USER_STATUS_READ: Final = read("user", "status", "access")
 
 
-@dataclass(frozen=True, slots=True)
-class Helper:
-    """Declared metadata of a composite operation."""
-
-    attributes: OperationAttributes
-    tags: frozenset[DomainTag]
-
-
-_NO_TAGS: Final[frozenset[DomainTag]] = frozenset()
-
-
 def helper[F: Callable[..., object]](
     attributes: OperationAttributes,
-    *,
-    tags: frozenset[DomainTag] = _NO_TAGS,
 ) -> Callable[[F], F]:
     """Describe a composition without assigning it a fictitious wire method."""
 
     def decorate(fn: F) -> F:
-        vars(fn)["__pyvelo_helper__"] = Helper(attributes, tags)
+        vars(fn)["__pyvelo_helper__"] = attributes
         return fn
 
     return decorate

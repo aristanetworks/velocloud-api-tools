@@ -24,7 +24,6 @@ from pyvelo.client.schemas.pki import (
     RenewEdgeCertificateResult,
     RevokedCertificatesResult,
 )
-from pyvelo.client.tags import EDGE, SECURITY, SYSTEM
 
 _CERTIFICATE_STATUS_READ = read("certificate", "status", "security")
 
@@ -37,7 +36,6 @@ class PkiGroup(Group):
         method="pki/getCurrentRevokedCertificates",
         request=GetCurrentRevokedCertificates,
         attributes=CERTIFICATE_INVENTORY_READ,
-        tags=frozenset({SECURITY}),
         result=RevokedCertificatesResult,
     )
     """List revoked Edge and gateway certificates separately. Supply a cutoff date to
@@ -48,7 +46,6 @@ class PkiGroup(Group):
         method="pki/getEdgeCSR",
         request=GetEdgeCsr,
         attributes=_CERTIFICATE_STATUS_READ,
-        tags=frozenset({SECURITY, EDGE}),
         result=EdgeCsrResult,
     )
     """Read an Edge certificate signing request in PEM format with its creation time
@@ -59,7 +56,6 @@ class PkiGroup(Group):
         method="pki/getEdgePendingCSRs",
         request=GetEdgePendingCsrs,
         attributes=_CERTIFICATE_STATUS_READ,
-        tags=frozenset({SECURITY, EDGE}),
         item=PendingCsrResult,
     )
     """List Edge certificate signing requests awaiting approval, including Edge
@@ -75,7 +71,6 @@ class PkiGroup(Group):
             effect="action",
             topics=frozenset({"security"}),
         ),
-        tags=frozenset({SECURITY, EDGE}),
         result=RenewEdgeCertificateResult,
     )
     """Request Edge certificate renewal. The Edge must be connected for renewal to take
@@ -86,7 +81,6 @@ class PkiGroup(Group):
         method="pki/getGatewayCSR",
         request=GetGatewayCsr,
         attributes=_CERTIFICATE_STATUS_READ,
-        tags=frozenset({SECURITY, SYSTEM}),
         result=GatewayCsrResult,
     )
     """Read a gateway certificate signing request in PEM format with its creation time
@@ -97,7 +91,6 @@ class PkiGroup(Group):
         method="pki/getGatewayPendingCSRs",
         request=GetGatewayPendingCsrs,
         attributes=_CERTIFICATE_STATUS_READ,
-        tags=frozenset({SECURITY, SYSTEM}),
         item=GatewayPendingCsrResult,
     )
     """List gateway certificate signing requests awaiting approval, including gateway

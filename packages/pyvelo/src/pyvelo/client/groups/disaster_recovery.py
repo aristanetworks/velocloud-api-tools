@@ -12,7 +12,6 @@ from pyvelo.client.schemas.replication import (
     ReplicationBlobResult,
     ReplicationStatusResult,
 )
-from pyvelo.client.tags import SYSTEM
 
 
 @final
@@ -23,7 +22,6 @@ class DisasterRecoveryGroup(Group):
         method="disasterRecovery/getReplicationStatus",
         request=GetReplicationStatus,
         attributes=SYSTEM_STATUS_READ,
-        tags=frozenset({SYSTEM}),
         result=ReplicationStatusResult,
     )
     """Check replication state and lag. Options include client contact counts,
@@ -34,7 +32,6 @@ class DisasterRecoveryGroup(Group):
         method="disasterRecovery/getReplicationBlob",
         request=GetReplicationBlob,
         attributes=SYSTEM_STATUS_READ,
-        tags=frozenset({SYSTEM}),
         result=ReplicationBlobResult,
     )
     """Fetch the replication connection settings for manual standby configuration when

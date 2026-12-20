@@ -10,9 +10,6 @@ from pyvelo.client.schemas.link_quality import (
     GetLinkQualityEvents,
     GetLinkQualityEventsResult,
 )
-from pyvelo.client.tags import (
-    PM_QOE,
-)
 
 
 @final
@@ -23,7 +20,6 @@ class LinkQualityEventGroup(Group):
         method="linkQualityEvent/getLinkQualityEvents",
         request=GetLinkQualityEvents,
         attributes=LINK_SERIES_READ,
-        tags=frozenset({PM_QOE}),
         result=GetLinkQualityEventsResult,
     )
     """Read overall and per-link QoE scores, distributions and samples. Operators

@@ -31,7 +31,6 @@ from pyvelo.client.schemas.network import (
     GetNetworkOperatorUsers,
     GetNetworkOperatorUsersResultItem,
 )
-from pyvelo.client.tags import SYSTEM
 
 
 @final
@@ -42,7 +41,6 @@ class NetworkGroup(Group):
         method="network/getNetworkEnterprises",
         request=GetNetworkEnterprises,
         attributes=ENTERPRISE_INVENTORY_READ,
-        tags=frozenset({SYSTEM}),
         item=GetNetworkEnterprisesResultItem,
     )
     """List all enterprises in the network (operator-level view)."""
@@ -51,7 +49,6 @@ class NetworkGroup(Group):
         method="network/getApiTokens",
         request=GetNetworkApiTokens,
         attributes=API_TOKEN_ACCESS_READ,
-        tags=frozenset({SYSTEM}),
         item=GetNetworkApiTokensResultItem,
     )
     """List network API token names and lifetimes."""
@@ -60,7 +57,6 @@ class NetworkGroup(Group):
         method="network/getEligibleReplacementGateways",
         request=GetEligibleReplacementGateways,
         attributes=GATEWAY_INVENTORY_READ,
-        tags=frozenset({SYSTEM}),
         item=GetEligibleReplacementGatewaysResultItem,
     )
     """Find replacement gateways that meet the requested eligibility criteria."""
@@ -69,7 +65,6 @@ class NetworkGroup(Group):
         method="network/getNetworkCloneableEnterprises",
         request=GetNetworkCloneableEnterprises,
         attributes=ENTERPRISE_INVENTORY_READ,
-        tags=frozenset({SYSTEM}),
         item=GetNetworkCloneableEnterprisesResultItem,
     )
     """List enterprises available as cloning templates at the network level."""
@@ -78,7 +73,6 @@ class NetworkGroup(Group):
         method="network/getNetworkConfigurations",
         request=GetNetworkConfigurations,
         attributes=PROFILE_CONFIGURATION_READ,
-        tags=frozenset({SYSTEM}),
         item=GetNetworkConfigurationsResultItem,
     )
     """List operator profiles with software images and default Edge settings. Include
@@ -89,7 +83,6 @@ class NetworkGroup(Group):
         method="network/getNetworkGatewayPools",
         request=GetNetworkGatewayPools,
         attributes=read("gateway_pool", "inventory", "platform"),
-        tags=frozenset({SYSTEM}),
         item=GetNetworkGatewayPoolsResultItem,
     )
     """List network gateway pools, optionally including member gateways and assigned
@@ -100,7 +93,6 @@ class NetworkGroup(Group):
         method="network/getNetworkGateways",
         request=GetNetworkGateways,
         attributes=GATEWAY_INVENTORY_READ,
-        tags=frozenset({SYSTEM}),
         item=GetNetworkGatewaysResultItem,
     )
     """List network gateways with IP addresses, state and location."""
@@ -109,7 +101,6 @@ class NetworkGroup(Group):
         method="network/getNetworkOperatorUsers",
         request=GetNetworkOperatorUsers,
         attributes=USER_ACCESS_READ,
-        tags=frozenset({SYSTEM}),
         item=GetNetworkOperatorUsersResultItem,
     )
     """List network operator accounts with roles and contact details."""

@@ -37,7 +37,6 @@ from pyvelo.client.schemas.firewall_log_filter_spec import (
     ROW_REPLY_SPEC,
     firewall_log_spec,
 )
-from pyvelo.client.tags import SECURITY
 from pyvelo.core import (
     EPOCH,
     ApiInterval,
@@ -179,7 +178,6 @@ class FirewallGroup(Group):
         method="firewall/getEnterpriseFirewallRules",
         request=GetEnterpriseFirewallRules,
         attributes=read("firewall_rule", "configuration", "security"),
-        tags=frozenset({SECURITY}),
         result=GetEnterpriseFirewallRulesResult,
     )
     """Read the enterprise firewall rule set, including match criteria and actions in
@@ -190,7 +188,6 @@ class FirewallGroup(Group):
         method="firewall/getMaliciousIpCategories",
         request=GetMaliciousIpCategories,
         attributes=read("firewall_malicious_ip", "catalog", "security"),
-        tags=frozenset({SECURITY}),
         result=GetMaliciousIpCategoriesResult,
     )
     """Resolve malicious IP category IDs to display names for policies and logs."""
@@ -199,14 +196,13 @@ class FirewallGroup(Group):
         method="firewall/getUrlFilteringCategories",
         request=GetUrlFilteringCategories,
         attributes=read("firewall_url_category", "catalog", "security"),
-        tags=frozenset({SECURITY}),
         result=GetUrlFilteringCategoriesResult,
     )
     """Resolve URL filtering category IDs to display names for policies and logs."""
 
     _search = SearchCall(resource=FIREWALL_LOG_RESOURCE, attributes=_LOGS)
 
-    @helper(_LOGS, tags=frozenset({SECURITY}))
+    @helper(_LOGS)
     def get_firewall_logs(
         self,
         request: GetFirewallLogs,

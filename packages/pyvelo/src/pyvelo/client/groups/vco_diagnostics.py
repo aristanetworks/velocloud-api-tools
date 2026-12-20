@@ -10,7 +10,6 @@ from pyvelo.client.schemas.vco_diagnostics import (
     GetVcoDbDiagnostics,
     VcoDbDiagnosticsResultItem,
 )
-from pyvelo.client.tags import SYSTEM
 
 
 @final
@@ -21,7 +20,6 @@ class VcoDiagnosticsGroup(Group):
         method="vcoDiagnostics/getVcoDbDiagnostics",
         request=GetVcoDbDiagnostics,
         attributes=SYSTEM_STATUS_READ,
-        tags=frozenset({SYSTEM}),
         item=VcoDbDiagnosticsResultItem,
     )
     """Inspect VCO database diagnostics and health metrics."""

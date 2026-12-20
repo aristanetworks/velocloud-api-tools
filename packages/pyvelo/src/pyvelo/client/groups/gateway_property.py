@@ -12,7 +12,6 @@ from pyvelo.client.schemas.gateway import (
     GetGatewayProperties,
     GetGatewayPropertiesResultItem,
 )
-from pyvelo.client.tags import SYSTEM
 
 
 @final
@@ -23,7 +22,6 @@ class GatewayPropertyGroup(Group):
         method="gatewayProperty/getGatewayProperties",
         request=GetGatewayProperties,
         attributes=PROPERTY_CONFIGURATION_READ,
-        tags=frozenset({SYSTEM}),
         item=GetGatewayPropertiesResultItem,
     )
     """Read gateway property names, values and data types."""

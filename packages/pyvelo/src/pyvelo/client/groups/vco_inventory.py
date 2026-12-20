@@ -10,7 +10,6 @@ from pyvelo.client.schemas.vco_inventory import (
     GetPendingInventory,
     PendingInventoryResult,
 )
-from pyvelo.client.tags import SYSTEM
 
 
 @final
@@ -26,7 +25,6 @@ class VcoInventoryGroup(Group):
             effect="action",
             topics=frozenset({"platform"}),
         ),
-        tags=frozenset({SYSTEM}),
         result=PendingInventoryResult,
     )
     """Retrieve pending Maestro inventory for a partner or enterprise. The VCO stores

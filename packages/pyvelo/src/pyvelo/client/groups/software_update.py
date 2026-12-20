@@ -16,9 +16,6 @@ from pyvelo.client.schemas.software_update import (
     GetFirmwareUpdatesList,
     GetSoftwareUpdatesList,
 )
-from pyvelo.client.tags import (
-    SYSTEM,
-)
 
 _UPDATE_TYPES = {
     GetSoftwareUpdatesList: (SoftwareUpdateType.IMAGE,),
@@ -51,7 +48,6 @@ class SoftwareUpdateGroup(Group):
         item=GenericSoftwareUpdateResult,
         count=COUNT_RESULT,
         prepare_count=_update_types,
-        tags=frozenset({SYSTEM}),
     )
     """Read the software images available to edges.
 
@@ -66,7 +62,6 @@ class SoftwareUpdateGroup(Group):
         item=GenericSoftwareUpdateResult,
         count=COUNT_RESULT,
         prepare_count=_update_types,
-        tags=frozenset({SYSTEM}),
     )
     """Read the firmware images available to edges.
 

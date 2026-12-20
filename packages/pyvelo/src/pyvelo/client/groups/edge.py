@@ -58,11 +58,6 @@ from pyvelo.client.schemas.edge import (
     SecureDeviceSecretsOptionResult,
 )
 from pyvelo.client.schemas.enterprise import EnterpriseServiceBase
-from pyvelo.client.tags import (
-    CONFIG,
-    EDGE,
-    PM_QOE,
-)
 from pyvelo.core import RowsModifiedConfirmation
 
 if TYPE_CHECKING:
@@ -123,7 +118,6 @@ class EdgeGroup(Group):
             effect="create",
             topics=frozenset({"platform"}),
         ),
-        tags=frozenset({EDGE}),
         result=CreateEdgeResult,
     )
     """Provision a new edge and return its ID and activation key."""
@@ -139,7 +133,6 @@ class EdgeGroup(Group):
             destructive=True,
             anchor="edge",
         ),
-        tags=frozenset({EDGE}),
         result=RowsModifiedConfirmation,
         handle=_confirmation("delete edge"),
     )
@@ -149,7 +142,6 @@ class EdgeGroup(Group):
         method="edge/getEdgeConfigurationStack",
         request=GetEdgeConfigurationStack,
         attributes=CONFIGURATION_READ,
-        tags=frozenset({EDGE, CONFIG}),
         result=GetEdgeConfigurationStackResultModel,
     )
 
@@ -169,7 +161,6 @@ class EdgeGroup(Group):
         method="edge/getEdgeSDWANPeers",
         request=GetEdgeSdwanPeers,
         attributes=read("peer", "status", "overlay"),
-        tags=frozenset({EDGE, PM_QOE}),
         item=EdgeSdwanPeerEntry,
     )
     """List SD-WAN peers for an Edge with peer identities, path counts, path state and
@@ -181,7 +172,6 @@ class EdgeGroup(Group):
         method="edge/getEdge",
         request=GetEdge,
         result=GetEdgeResult,
-        tags=frozenset({EDGE}),
     )
     """Read an Edge's identity, model and software version. Use with_ to include
     related records.
@@ -191,7 +181,6 @@ class EdgeGroup(Group):
         method="edge/getEdgeGatewayAssignmentsView",
         request=GetEdgeGatewayAssignmentsView,
         attributes=read("gateway", "inventory", "platform", anchor="edge"),
-        tags=frozenset({EDGE, CONFIG}),
         result=EdgeGatewayAssignmentResult,
     )
     """Inspect an Edge's primary, secondary and super gateway assignments, including
@@ -202,7 +191,6 @@ class EdgeGroup(Group):
         method="edge/getEdgeConfigurationModules",
         request=GetEdgeConfigurationModules,
         attributes=MODULE_CONFIGURATION_READ,
-        tags=frozenset({EDGE, CONFIG}),
         result=EdgeConfigurationModulesResult,
     )
     """Read the effective configuration modules for an Edge after applying its
@@ -213,7 +201,6 @@ class EdgeGroup(Group):
         method="edge/getClientVisibilityMode",
         request=GetClientVisibilityMode,
         attributes=_EDGE_CONFIGURATION_READ,
-        tags=frozenset({EDGE}),
         result=ClientVisibilityModeResult,
     )
     """Check how the Edge identifies clients, such as by IP or MAC address."""
@@ -222,7 +209,6 @@ class EdgeGroup(Group):
         method="edge/getHaInterfaces",
         request=GetHaInterfaces,
         attributes=read("interface", "status", "platform"),
-        tags=frozenset({EDGE}),
         item=HaInterfaceItem,
     )
     """Inspect HA interfaces, including IP and MAC addresses, link state and active or
@@ -240,7 +226,6 @@ class EdgeGroup(Group):
             destructive=True,
             anchor="edge",
         ),
-        tags=frozenset({EDGE}),
         result=RowsModifiedConfirmation,
         handle=_confirmation("request edge HA failover"),
     )
@@ -252,7 +237,6 @@ class EdgeGroup(Group):
         method="edge/getInterconnectGateways",
         request=GetInterconnectGateways,
         attributes=GATEWAY_INVENTORY_READ,
-        tags=frozenset({EDGE}),
         item=InterconnectGatewayItem,
     )
     """List gateways that provide interconnect service for the Edge, including
@@ -263,7 +247,6 @@ class EdgeGroup(Group):
         method="edge/getSecureDeviceSecretsOption",
         request=GetSecureDeviceSecretsOption,
         attributes=_EDGE_CONFIGURATION_READ,
-        tags=frozenset({EDGE}),
         item=SecureDeviceSecretsOptionResult,
     )
     """Check whether the Edge protects local credentials with secure device secrets."""
@@ -272,7 +255,6 @@ class EdgeGroup(Group):
         method="edge/getEdgeCertificates",
         request=GetEdgeCertificates,
         attributes=CERTIFICATE_INVENTORY_READ,
-        tags=frozenset({EDGE}),
         item=EdgeCertificate,
     )
     """Inspect one Edge's certificates, including validity dates, fingerprints, serial

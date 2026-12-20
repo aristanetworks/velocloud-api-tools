@@ -32,7 +32,6 @@ from pyvelo.client.filters.spec import FilterError, FilterSpec
 from pyvelo.client.filters.translate import Split, split
 from pyvelo.client.paged import Paged
 from pyvelo.client.schemas.search import SearchReply
-from pyvelo.client.tags import DomainTag
 from pyvelo.core import PaginatedVcoModel, VcoModel
 from pyvelo.core.base import CountResult, IdentityLookup
 from pyvelo.core.filters import Filter, Sort
@@ -94,7 +93,6 @@ class Declared[**P, Req: VcoModel, Bound](ABC):
     enterprise_selectors: frozenset[str] = frozenset()
     adjust: Callable[[Req], Req] | None = None
     """What this endpoint always changes on a request, such as a field it fixes."""
-    tags: frozenset[DomainTag] = frozenset()
     availability: Availability = EVERY_VERSION
 
     @abstractmethod

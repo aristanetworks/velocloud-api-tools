@@ -80,7 +80,7 @@ def test_helper_metadata_comes_from_the_operation_it_shapes() -> None:
     route = catalog()["enterprise.get_enterprise_route_table"]
     assert route.anchor == "enterprise"
     assert route.layer == "shaped"
-    assert route.tags == {"pm_health"}
+    assert route.attributes.topics == {"routing"}
     assert route.capabilities.filterable
     assert route.capabilities.reported
     rows = catalog()["configuration.get_configuration_rows"]
@@ -181,4 +181,4 @@ def test_reported_summaries_and_streams_have_different_cardinality() -> None:
     )
     route = catalog()["enterprise.get_enterprise_route_table"]
     assert route.time == "now"
-    assert "pm_health" in route.tags
+    assert route.attributes.kind == "status"

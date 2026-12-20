@@ -22,7 +22,6 @@ from pyvelo.client.schemas.diagnostic_bundles import (
     UpdateDiagnosticBundle,
     UpdateDiagnosticBundleResult,
 )
-from pyvelo.client.tags import EDGE
 
 _MIN_TS = dt.datetime.min.replace(tzinfo=dt.UTC)
 
@@ -43,7 +42,6 @@ class DiagnosticBundleGroup(Group):
             effect="create",
             topics=frozenset({"platform"}),
         ),
-        tags=frozenset({EDGE}),
         result=InsertDiagnosticBundleResult,
     )
     """Request a diagnostic bundle or a packet capture from an Edge.
@@ -56,7 +54,6 @@ class DiagnosticBundleGroup(Group):
         method="diagnosticBundle/getDiagnosticBundle",
         request=GetDiagnosticBundle,
         attributes=_DIAGNOSTIC_BUNDLE_INVENTORY_READ,
-        tags=frozenset({EDGE}),
         result=DiagnosticBundle,
     )
     """Get one diagnostic bundle by its ID.
@@ -68,7 +65,6 @@ class DiagnosticBundleGroup(Group):
         method="diagnosticBundle/getDiagnosticBundles",
         request=GetDiagnosticBundles,
         attributes=_DIAGNOSTIC_BUNDLE_INVENTORY_READ,
-        tags=frozenset({EDGE}),
         item=DiagnosticBundle,
     )
 
@@ -101,7 +97,6 @@ class DiagnosticBundleGroup(Group):
             topics=frozenset({"platform"}),
             destructive=True,
         ),
-        tags=frozenset({EDGE}),
         result=DeleteDiagnosticBundleResult,
     )
     """Delete a diagnostic bundle by its ID. Returns the count of rows deleted."""
@@ -115,7 +110,6 @@ class DiagnosticBundleGroup(Group):
             effect="update",
             topics=frozenset({"platform"}),
         ),
-        tags=frozenset({EDGE}),
         result=UpdateDiagnosticBundleResult,
     )
     """Set when a diagnostic bundle ages out, the one field this updates.

@@ -83,10 +83,6 @@ from pyvelo.client.schemas.profiles import (
     CreateProfile,
     CreateProfileResult,
 )
-from pyvelo.client.tags import (
-    CONFIG,
-    PM_FLOW,
-)
 from pyvelo.core import ConfigContext, RowsModifiedConfirmation, VcoModel
 from pyvelo.core.base import IdentityLookup
 from pyvelo.core.layers import Edge, Profile, layer_for
@@ -740,14 +736,12 @@ class ConfigurationGroup(Group):
         method="configuration/getConfiguration",
         request=GetConfiguration,
         result=_RawConfiguration,
-        tags=frozenset({CONFIG}),
         attributes=read("configuration", "configuration", "platform", anchor="profile"),
     )
     _module_rows = Call(
         method="configuration/getConfiguration",
         request=GetConfiguration,
         result=_ConfigurationRows,
-        tags=frozenset({CONFIG}),
         attributes=_PROFILE_MODULE_CONFIGURATION_READ,
     )
     delete_configuration_module = Call(
@@ -761,7 +755,6 @@ class ConfigurationGroup(Group):
         method="configuration/deleteConfigurationModule",
         request=DeleteConfigurationModule,
         result=RowsModifiedConfirmation,
-        tags=frozenset({CONFIG}),
     )
     """Delete one module of a configuration, by the module's ID.
 
@@ -775,7 +768,6 @@ class ConfigurationGroup(Group):
         request=GetConfigurationModules,
         result=ConfigurationModuleList[Edge],
         validation_context=_ROWS_NOT_LOADED,
-        tags=frozenset({CONFIG}),
     )
     """An edge configuration's modules."""
 
@@ -785,7 +777,6 @@ class ConfigurationGroup(Group):
         request=GetConfigurationModules,
         result=ConfigurationModuleList[Profile],
         validation_context=_ROWS_NOT_LOADED,
-        tags=frozenset({CONFIG}),
     )
     """A profile configuration's modules."""
 
@@ -795,7 +786,6 @@ class ConfigurationGroup(Group):
         request=GetConfigurationModules,
         item=ConfigurationModuleVersion,
         adjust=_without_data,
-        tags=frozenset({CONFIG}),
     )
     """The identity and ``version`` of each module row *request* selects.
 
@@ -811,7 +801,6 @@ class ConfigurationGroup(Group):
         result=RowsModifiedConfirmation,
         adjust=_rows_back,
         refuse=_stale_version,
-        tags=frozenset({CONFIG}),
     )
     """Update a module, answered with the count of rows written."""
 
@@ -823,7 +812,6 @@ class ConfigurationGroup(Group):
         adjust=_row_back,
         validation_context=_level_context(ConfigContext.EDGE),
         refuse=_stale_version,
-        tags=frozenset({CONFIG}),
     )
     """Update an edge's module, answered with the row as stored (or a row count)."""
 
@@ -835,7 +823,6 @@ class ConfigurationGroup(Group):
         adjust=_row_back,
         validation_context=_level_context(ConfigContext.PROFILE),
         refuse=_stale_version,
-        tags=frozenset({CONFIG}),
     )
     """Update a profile's module, answered with the row as stored (or a row count)."""
 
@@ -847,7 +834,6 @@ class ConfigurationGroup(Group):
         validation_context=_level_context(None),
         adjust=_row_back,
         refuse=_stale_version,
-        tags=frozenset({CONFIG}),
     )
     """Update a module of an unknown level; a firewall row stays raw JSON."""
 
@@ -860,7 +846,6 @@ class ConfigurationGroup(Group):
         self, request: GetConfigurationModules, *, layer: type[Profile]
     ) -> Sequence[AnyConfigurationModule[Profile]]: ...
     @helper(
-        tags=frozenset({CONFIG}),
         attributes=_PROFILE_MODULE_CONFIGURATION_READ,
     )
     async def get_configuration_modules(
@@ -880,7 +865,6 @@ class ConfigurationGroup(Group):
         return await self.get_profile_configuration_modules.send(request)
 
     @helper(
-        tags=frozenset({CONFIG}),
         attributes=_PROFILE_MODULE_CONFIGURATION_UPDATE,
     )
     async def update_configuration_module(
@@ -923,7 +907,6 @@ class ConfigurationGroup(Group):
         request=InsertConfigurationModuleBase,
         result=InsertedConfigurationModule[Edge],
         attributes=_INSERT_ATTRIBUTES,
-        tags=frozenset({CONFIG}),
         validation_context=_level_context(ConfigContext.EDGE, refs_loaded=False),
     )
 
@@ -932,7 +915,6 @@ class ConfigurationGroup(Group):
         request=InsertConfigurationModuleBase,
         result=InsertedConfigurationModule[Profile],
         attributes=_INSERT_ATTRIBUTES,
-        tags=frozenset({CONFIG}),
         validation_context=_level_context(ConfigContext.PROFILE, refs_loaded=False),
     )
 
@@ -941,7 +923,6 @@ class ConfigurationGroup(Group):
         request=InsertConfigurationModuleBase,
         result=InsertedConfigurationModule[Edge],
         attributes=_INSERT_ATTRIBUTES,
-        tags=frozenset({CONFIG}),
         validation_context=_level_context(None, refs_loaded=False),
     )
 
@@ -950,14 +931,12 @@ class ConfigurationGroup(Group):
         request=InsertConfigurationModuleBase,
         result=InsertConfigurationModuleResult,
         attributes=_INSERT_ATTRIBUTES,
-        tags=frozenset({CONFIG}),
     )
 
     create_enterprise_profile = Call(
         method="configuration/cloneEnterpriseTemplate",
         request=CreateProfile,
         result=CreateProfileResult,
-        tags=frozenset({CONFIG}),
         attributes=OperationAttributes(
             entity="profile",
             kind="configuration",
@@ -1006,7 +985,6 @@ class ConfigurationGroup(Group):
         method="configuration/deleteConfiguration",
         request=DeleteConfiguration,
         result=RowsModifiedConfirmation,
-        tags=frozenset({CONFIG}),
         attributes=OperationAttributes(
             entity="profile",
             kind="configuration",
@@ -1017,7 +995,7 @@ class ConfigurationGroup(Group):
     )
     """Delete a configuration/profile from the enterprise."""
 
-    @helper(_INSERT_ATTRIBUTES, tags=frozenset({CONFIG}))
+    @helper(_INSERT_ATTRIBUTES)
     async def insert_configuration_module(
         self,
         request: InsertConfigurationModule,
@@ -1160,7 +1138,6 @@ class ConfigurationGroup(Group):
 
     @helper(
         _PROFILE_MODULE_CONFIGURATION_UPDATE,
-        tags=frozenset({CONFIG}),
     )
     async def update_module[M: ConfigurationModuleBase](  # noqa: PLR0913 (existing: split it when it next changes)
         self,
@@ -1227,7 +1204,6 @@ class ConfigurationGroup(Group):
         method="configuration/getIdentifiableApplications",
         request=GetIdentifiableApplications,
         result=GetApplicationsResult,
-        tags=frozenset({CONFIG}),
         attributes=APP_CATALOG_READ,
     )
     """Look up application IDs, names and categories recognized by deep packet
@@ -1238,7 +1214,6 @@ class ConfigurationGroup(Group):
         method="configuration/getRoutableApplications",
         request=GetRoutableApplications,
         result=GetApplicationsResult,
-        tags=frozenset({CONFIG}),
         attributes=APP_CATALOG_READ,
     )
     """List applications the Edge can route from the first packet, before deep packet
@@ -1249,7 +1224,6 @@ class ConfigurationGroup(Group):
         method="configuration/getApplications",
         request=GetRoutableApplications,
         result=GetAllApplicationsResult,
-        tags=frozenset({CONFIG, PM_FLOW}),
         attributes=APP_CATALOG_READ,
     )
     """Read routable applications and the full application catalog in separate

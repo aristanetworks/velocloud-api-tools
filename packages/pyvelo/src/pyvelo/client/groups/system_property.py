@@ -14,7 +14,6 @@ from pyvelo.client.schemas.system import (
     SystemPropertyDetailResult,
     SystemPropertyResult,
 )
-from pyvelo.client.tags import SYSTEM
 
 
 @final
@@ -25,7 +24,6 @@ class SystemPropertyGroup(Group):
         method="systemProperty/getSystemProperties",
         request=GetSystemProperties,
         attributes=PROPERTY_CONFIGURATION_READ,
-        tags=frozenset({SYSTEM}),
         item=SystemPropertyResult,
     )
     """List global VCO properties with their names, types, values and defaults."""
@@ -34,7 +32,6 @@ class SystemPropertyGroup(Group):
         method="systemProperty/getSystemProperty",
         request=GetSystemProperty,
         attributes=PROPERTY_CONFIGURATION_READ,
-        tags=frozenset({SYSTEM}),
         result=SystemPropertyDetailResult,
     )
     """Read one global VCO property with its type, current value and default."""

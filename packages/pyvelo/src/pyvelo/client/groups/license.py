@@ -10,7 +10,6 @@ from pyvelo.client.schemas.license import (
     GetEnterpriseEdgeLicenses,
     GetEnterpriseEdgeLicensesResultItem,
 )
-from pyvelo.client.tags import ADMIN, EDGE
 
 
 @final
@@ -21,7 +20,6 @@ class LicenseGroup(Group):
         method="license/getEnterpriseEdgeLicenses",
         request=GetEnterpriseEdgeLicenses,
         attributes=read("license", "inventory", "platform"),
-        tags=frozenset({ADMIN, EDGE}),
         item=GetEnterpriseEdgeLicensesResultItem,
     )
     """List Edge licenses with tier, bandwidth and validity. The default counts option

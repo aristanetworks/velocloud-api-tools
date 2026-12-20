@@ -11,7 +11,6 @@ from typing_extensions import TypeForm
 
 from pyvelo.client.attributes import (
     Anchor,
-    Helper,
     OperationAttributes,
     Time,
 )
@@ -33,7 +32,6 @@ from pyvelo.client.filters.request import FilterableRequest
 from pyvelo.client.paged import Paged
 from pyvelo.client.protocol import VcoClientProtocol, group_types
 from pyvelo.client.schemas.search import SearchReply, search_method
-from pyvelo.client.tags import DomainTag
 from pyvelo.core import VcoModel
 from pyvelo.core.entities import Relationship, relationship
 from pyvelo.core.versions import EVERY_VERSION, Availability, VcoVersionError
@@ -71,7 +69,6 @@ class Operation:
     anchor: Anchor
     time: Time | None
     availability: Availability | None
-    tags: frozenset[DomainTag]
     capabilities: Capabilities
     shape: Shape
     layer: Layer
@@ -171,7 +168,6 @@ def _operation(name: str, endpoint: Declared[..., VcoModel, object]) -> Operatio
         anchor=attrs.anchor or _anchor(fields),
         time=time,
         availability=endpoint.availability,
-        tags=endpoint.tags,
         capabilities=caps,
         shape="paged"
         if paged
@@ -229,7 +225,6 @@ def _members(prefix: str, group: type) -> Iterable[Operation]:
                 anchor=value.attributes.anchor or "enterprise",
                 time=value.attributes.time,
                 availability=EVERY_VERSION,
-                tags=frozenset(),
                 capabilities=Capabilities(),
                 shape="model",
                 layer="wire",
@@ -261,9 +256,8 @@ def _members(prefix: str, group: type) -> Iterable[Operation]:
                     else wire.shape,
                 )
                 continue
-            info: object = vars(value).get("__pyvelo_helper__")
-            if isinstance(info, Helper):
-                attrs = info.attributes
+            attrs: object = vars(value).get("__pyvelo_helper__")
+            if isinstance(attrs, OperationAttributes):
                 result = get_type_hints(value)["return"]
                 sig = inspect.signature(value)
                 lazy = get_origin(result) is Paged
@@ -278,7 +272,6 @@ def _members(prefix: str, group: type) -> Iterable[Operation]:
                     anchor=attrs.anchor or "operator",
                     time=attrs.time,
                     availability=None,
-                    tags=info.tags,
                     capabilities=Capabilities(
                         paged=lazy,
                         filterable="filters" in sig.parameters,

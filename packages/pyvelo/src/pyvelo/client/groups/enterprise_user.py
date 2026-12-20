@@ -18,9 +18,6 @@ from pyvelo.client.schemas.enterprise_user import (
     GetEnterpriseUserApiTokens,
     GetEnterpriseUsersStatus,
 )
-from pyvelo.client.tags import (
-    ADMIN,
-)
 
 
 @final
@@ -31,7 +28,6 @@ class EnterpriseUserGroup(Group):
         method="enterpriseUser/getEnterpriseUser",
         request=GetEnterpriseUser,
         attributes=USER_ACCESS_READ,
-        tags=frozenset({ADMIN}),
         result=EnterpriseUserResult,
     )
     """Look up an enterprise user's username, email, role and role ID."""
@@ -40,7 +36,6 @@ class EnterpriseUserGroup(Group):
         method="enterpriseUser/getApiTokens",
         request=GetEnterpriseUserApiTokens,
         attributes=API_TOKEN_ACCESS_READ,
-        tags=frozenset({ADMIN}),
         item=EnterpriseUserApiTokenItem,
     )
     """List the enterprise user's API token names and lifetimes."""
@@ -49,7 +44,6 @@ class EnterpriseUserGroup(Group):
         method="enterpriseUser/getEnterpriseUsersStatus",
         request=GetEnterpriseUsersStatus,
         attributes=USER_STATUS_READ,
-        tags=frozenset({ADMIN}),
         result=EnterpriseUsersStatusResult,
     )
     """Check account status for each selected enterprise user."""

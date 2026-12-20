@@ -42,7 +42,6 @@ from pyvelo.client.schemas.enterprise_proxy import (
     GetEnterpriseProxyUser,
     GetEnterpriseProxyUsers,
 )
-from pyvelo.client.tags import ADMIN
 
 _PARTNER_INVENTORY_READ = read("partner", "inventory", "partner")
 _PARTNER_EDGE_INVENTORY_READ = read("edge", "inventory", "partner", "platform")
@@ -61,7 +60,6 @@ class EnterpriseProxyGroup(Group):
         method="enterpriseProxy/getEnterpriseProxy",
         request=GetEnterpriseProxy,
         attributes=read("partner", "inventory", "partner", anchor="partner"),
-        tags=frozenset({ADMIN}),
         result=EnterpriseProxyResult,
     )
     """Read partner identity, domain and contact details. Request gateway pool details
@@ -72,7 +70,6 @@ class EnterpriseProxyGroup(Group):
         method="enterpriseProxy/getEnterpriseProxies",
         request=GetEnterpriseProxies,
         attributes=_PARTNER_INVENTORY_READ,
-        tags=frozenset({ADMIN}),
         item=EnterpriseProxyItem,
     )
     """List enterprise proxies with partner names, domains and identifiers."""
@@ -81,7 +78,6 @@ class EnterpriseProxyGroup(Group):
         method="enterpriseProxy/getEnterpriseProxyEdges",
         request=GetEnterpriseProxyEdges,
         attributes=_PARTNER_EDGE_INVENTORY_READ,
-        tags=frozenset({ADMIN}),
         item=EnterpriseProxyEdgeItem,
     )
     """List Edges across the partner's managed enterprises with their enterprise
@@ -92,7 +88,6 @@ class EnterpriseProxyGroup(Group):
         method="enterpriseProxy/getEnterpriseProxyEnterprises",
         request=GetEnterpriseProxyEnterprises,
         attributes=_PARTNER_ENTERPRISE_INVENTORY_READ,
-        tags=frozenset({ADMIN}),
         item=EnterpriseProxyEnterpriseItem,
     )
     """List enterprises managed by the partner. Request Edge counts to avoid loading
@@ -104,7 +99,6 @@ class EnterpriseProxyGroup(Group):
         method="enterpriseProxy/getEnterpriseProxyGatewayPools",
         request=GetEnterpriseProxyGatewayPools,
         attributes=read("gateway_pool", "inventory", "partner", "platform"),
-        tags=frozenset({ADMIN}),
         item=EnterpriseProxyGatewayPoolItem,
     )
     """List partner gateway pools, optionally including member gateways and assigned
@@ -115,7 +109,6 @@ class EnterpriseProxyGroup(Group):
         method="enterpriseProxy/getEnterpriseProxyGateways",
         request=GetEnterpriseProxyGateways,
         attributes=read("gateway", "inventory", "partner", "platform"),
-        tags=frozenset({ADMIN}),
         item=EnterpriseProxyGatewayItem,
     )
     """List the partner's gateways with their IP addresses, state and location."""
@@ -124,7 +117,6 @@ class EnterpriseProxyGroup(Group):
         method="enterpriseProxy/getEnterpriseProxyOperatorProfiles",
         request=GetEnterpriseProxyOperatorProfiles,
         attributes=_PARTNER_PROFILE_CONFIGURATION_READ,
-        tags=frozenset({ADMIN}),
         item=EnterpriseProxyOperatorProfileItem,
     )
     """List the partner's operator profiles with software images and base configuration
@@ -135,7 +127,6 @@ class EnterpriseProxyGroup(Group):
         method="enterpriseProxy/getEnterpriseProxyProperty",
         request=GetEnterpriseProxyProperty,
         attributes=read("property", "configuration", "partner", "platform"),
-        tags=frozenset({ADMIN}),
         result=EnterpriseProxyPropertyResult,
     )
     """Read a partner property's value, data type and metadata."""
@@ -144,7 +135,6 @@ class EnterpriseProxyGroup(Group):
         method="enterpriseProxy/getEnterpriseProxyUser",
         request=GetEnterpriseProxyUser,
         attributes=_PARTNER_USER_ACCESS_READ,
-        tags=frozenset({ADMIN}),
         result=EnterpriseProxyUserResult,
     )
     """Look up a partner administrator's username, email, role and account status."""
@@ -153,7 +143,6 @@ class EnterpriseProxyGroup(Group):
         method="enterpriseProxy/getEnterpriseProxyUsers",
         request=GetEnterpriseProxyUsers,
         attributes=_PARTNER_USER_ACCESS_READ,
-        tags=frozenset({ADMIN}),
         item=EnterpriseProxyUserItem,
     )
     """List partner administrators with contact details, roles and account status."""
@@ -162,7 +151,6 @@ class EnterpriseProxyGroup(Group):
         method="enterpriseProxy/getEnterpriseProxyConfigurations",
         request=GetEnterpriseProxyConfigurations,
         attributes=_PARTNER_PROFILE_CONFIGURATION_READ,
-        tags=frozenset({ADMIN}),
         item=EnterpriseProxyConfigurationItem,
     )
     """List configuration profiles available to the partner, including names and
@@ -173,7 +161,6 @@ class EnterpriseProxyGroup(Group):
         method="enterpriseProxy/getEnterpriseProxyEdgeInventory",
         request=GetEnterpriseProxyEdgeInventory,
         attributes=_PARTNER_EDGE_INVENTORY_READ,
-        tags=frozenset({ADMIN}),
         item=EnterpriseProxyEdgeInventoryItem,
     )
     """Read partner Edge inventory grouped by enterprise with model, serial number and
@@ -184,7 +171,6 @@ class EnterpriseProxyGroup(Group):
         method="enterpriseProxy/getEnterpriseProxyRateLimits",
         request=GetEnterpriseProxyRateLimits,
         attributes=_PARTNER_INVENTORY_READ,
-        tags=frozenset({ADMIN}),
         result=EnterpriseProxyRateLimitsResult,
     )
     """Read partner API limits on concurrent requests and requests per time window."""
@@ -193,7 +179,6 @@ class EnterpriseProxyGroup(Group):
         method="enterpriseProxy/getEnterpriseProxyServices",
         request=GetEnterpriseProxyServices,
         attributes=read("network_service", "configuration", "partner", "services"),
-        tags=frozenset({ADMIN}),
         item=EnterpriseProxyServiceItem,
     )
     """List partner network services with their types and configuration."""
@@ -202,7 +187,6 @@ class EnterpriseProxyGroup(Group):
         method="enterpriseProxy/getEnterpriseProxyCapabilities",
         request=GetEnterpriseProxyCapabilities,
         attributes=_PARTNER_INVENTORY_READ,
-        tags=frozenset({ADMIN}),
         result=EnterpriseProxyCapabilitiesResult,
     )
     """Check which capabilities the VCO enables for the partner."""
@@ -211,7 +195,6 @@ class EnterpriseProxyGroup(Group):
         method="enterpriseProxy/getEnterpriseProxyCloneableEnterprises",
         request=GetEnterpriseProxyCloneableEnterprises,
         attributes=_PARTNER_ENTERPRISE_INVENTORY_READ,
-        tags=frozenset({ADMIN}),
         item=EnterpriseProxyCloneableEnterpriseItem,
     )
     """Find enterprises the partner can use as templates when provisioning customers."""
@@ -220,7 +203,6 @@ class EnterpriseProxyGroup(Group):
         method="enterpriseProxy/getEnterpriseProxyEnterprisesWithProperty",
         request=GetEnterpriseProxyEnterprisesWithProperty,
         attributes=read("enterprise", "configuration", "partner", "platform"),
-        tags=frozenset({ADMIN}),
         item=EnterpriseProxyEnterprisesWithPropertyItem,
     )
     """List managed enterprises that have the specified property."""

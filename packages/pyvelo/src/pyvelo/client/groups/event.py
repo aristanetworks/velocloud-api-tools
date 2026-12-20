@@ -48,12 +48,6 @@ from pyvelo.client.schemas.event import (
     OperatorEventItem,
     ProxyEventItem,
 )
-from pyvelo.client.tags import (
-    EDGE,
-    EVENTS,
-    PM_QOE,
-    DomainTag,
-)
 from pyvelo.core import (
     ApiInterval,
     PaginatedResult,
@@ -66,7 +60,6 @@ from pyvelo.core.filters import Filter
 _ENTERPRISE: Final = read(
     "event", "events", "alerts", anchor="enterprise", time="interval"
 )
-_TAGS: Final[frozenset[DomainTag]] = frozenset({EVENTS, PM_QOE, EDGE})
 _EVENT_LIST: Final = "event/getEnterpriseEventsList"
 ENTERPRISE_EVENT_PAGE: Final = "event/getEnterpriseEvents"
 
@@ -106,7 +99,6 @@ class EventGroup(Group):
         method=_EVENT_LIST,
         request=GetEnterpriseEvents,
         item=GetEnterpriseEventsItem,
-        tags=_TAGS,
         attributes=_ENTERPRISE,
     )
     """Retrieve enterprise events (alerts, edge state changes, link events).
@@ -115,7 +107,7 @@ class EventGroup(Group):
     *filters* and *sort*; pyvelo applies the rest and records the split as the
     read's ``filter_report``, with *quick_search*, which is matched literally."""
 
-    @helper(_ENTERPRISE, tags=_TAGS)
+    @helper(_ENTERPRISE)
     async def read_enterprise_events(
         self,
         enterprise_id: int | MISSING,
@@ -150,7 +142,7 @@ class EventGroup(Group):
             max_items=max_items,
         )
 
-    @helper(_ENTERPRISE, tags=_TAGS)
+    @helper(_ENTERPRISE)
     async def poll_events(
         self,
         cursor: str | None = None,
@@ -205,7 +197,7 @@ class EventGroup(Group):
             clock=utc_now,
         )
 
-    @helper(_ENTERPRISE, tags=_TAGS)
+    @helper(_ENTERPRISE)
     async def stream_events(
         self,
         enterprise_id: int | None = None,
@@ -266,7 +258,6 @@ class EventGroup(Group):
         method="event/getOperatorEventsList",
         request=GetOperatorEventsList,
         item=OperatorEventItem,
-        tags=frozenset({EVENTS}),
         attributes=read("event", "events", "alerts", anchor="operator"),
     )
     """Read the operator's gateway, user and system events, newest first.
@@ -278,7 +269,6 @@ class EventGroup(Group):
         method="event/getProxyEventsList",
         request=GetProxyEventsList,
         item=ProxyEventItem,
-        tags=frozenset({EVENTS}),
         attributes=read("event", "events", "alerts", anchor="partner"),
     )
     """Read a partner's events across its enterprises, newest first.

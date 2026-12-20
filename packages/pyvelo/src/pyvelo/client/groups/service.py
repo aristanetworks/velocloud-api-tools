@@ -10,7 +10,6 @@ from pyvelo.client.schemas.enterprise import (
     EnterpriseServiceLicenseResult,
     GetEnterpriseServiceLicense,
 )
-from pyvelo.client.tags import CONFIG
 
 
 @final
@@ -21,7 +20,6 @@ class ServiceGroup(Group):
         method="service/getEnterpriseServiceLicense",
         request=GetEnterpriseServiceLicense,
         attributes=read("license", "inventory", "services"),
-        tags=frozenset({CONFIG}),
         result=EnterpriseServiceLicenseResult,
     )
     """Read the enterprise service license, including license type, edition and

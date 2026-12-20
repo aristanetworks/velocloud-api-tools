@@ -16,7 +16,6 @@ from pyvelo.client.schemas.alert_definition import (
     GetEnterpriseAlertableEvents,
     GetEnterpriseAlertDefinitions,
 )
-from pyvelo.client.tags import EVENTS
 
 
 @final
@@ -27,7 +26,6 @@ class AlertGroup(Group):
         method="alert/getEnterpriseAlertDefinitions",
         request=GetEnterpriseAlertDefinitions,
         attributes=ALERT_CONFIGURATION_READ,
-        tags=frozenset({EVENTS}),
         item=AlertDefinitionResult,
     )
     """List supported enterprise alert types with their default severity and
@@ -38,7 +36,6 @@ class AlertGroup(Group):
         method="alert/getEnterpriseAlertableEvents",
         request=GetEnterpriseAlertableEvents,
         attributes=read("alert", "catalog", "alerts"),
-        tags=frozenset({EVENTS}),
         result=AlertableEventsResult,
     )
 

@@ -66,11 +66,6 @@ from pyvelo.client.schemas.monitoring import (
     GetVpnSiteStatusResultItem,
     GetWssLocationCreationStatus,
 )
-from pyvelo.client.tags import (
-    EVENTS,
-    PM_HEALTH,
-    PM_QOE,
-)
 from pyvelo.core.base import missing_or
 from pyvelo.core.versions import Availability, FeatureRelease
 
@@ -96,7 +91,6 @@ class MonitoringGroup(Group):
         method="monitoring/getEnterpriseEdgeLinkStatus",
         request=GetEnterpriseEdgeLinkStatus,
         attributes=read("link", "status", "overlay", anchor="enterprise"),
-        tags=frozenset({PM_QOE}),
         item=GetEnterpriseEdgeLinkStatusResultItem,
     )
     """Check current WAN link connectivity across the selected enterprises, including
@@ -107,7 +101,6 @@ class MonitoringGroup(Group):
         method="monitoring/getEnterpriseEdgeStatus",
         request=GetEnterpriseEdgeStatus,
         attributes=_EDGE_STATUS_READ,
-        tags=frozenset({PM_HEALTH}),
         item=GetEnterpriseEdgeStatusResultItem,
     )
     """Summarize Edge health across the enterprise over the selected interval."""
@@ -116,7 +109,6 @@ class MonitoringGroup(Group):
         method="monitoring/getEnterpriseBgpPeerStatus",
         request=GetEnterpriseBgpPeerStatus,
         attributes=_BGP_PEER_STATUS_READ,
-        tags=frozenset({PM_HEALTH}),
         item=GetEnterpriseBgpPeerStatusResultItem,
     )
     """Get gateway BGP peer status for all gateways serving the enterprise.
@@ -130,7 +122,6 @@ class MonitoringGroup(Group):
         method="monitoring/getEnterpriseBfdPeerStatus",
         request=GetEnterpriseBfdPeerStatus,
         attributes=_BFD_PEER_STATUS_READ,
-        tags=frozenset({PM_HEALTH}),
         item=GetEnterpriseBfdPeerStatusResultItem,
     )
     """Get gateway BFD peer status for all gateways serving the enterprise.
@@ -144,7 +135,6 @@ class MonitoringGroup(Group):
         method="monitoring/getEnterpriseEdgeBgpPeerStatus",
         request=GetEnterpriseEdgeBgpPeerStatus,
         attributes=_BGP_PEER_STATUS_READ,
-        tags=frozenset({PM_HEALTH}),
         item=GetEnterpriseEdgeBgpPeerStatusResultItem,
     )
     """Read BGP state changes. To find the current state of a neighbor, group by
@@ -158,7 +148,6 @@ class MonitoringGroup(Group):
         method="monitoring/getEnterpriseEdgeBfdPeerStatus",
         request=GetEnterpriseEdgeBfdPeerStatus,
         attributes=_BFD_PEER_STATUS_READ,
-        tags=frozenset({PM_HEALTH}),
         item=GetEnterpriseEdgeBfdPeerStatusResultItem,
     )
     """Inspect Edge BFD sessions with peer addresses, state, discriminators and
@@ -169,7 +158,6 @@ class MonitoringGroup(Group):
         method="monitoring/getEnterpriseEdgeClusterStatus",
         request=GetEnterpriseEdgeClusterStatus,
         attributes=read("cluster", "status", "services"),
-        tags=frozenset({PM_HEALTH}),
         item=GetEnterpriseEdgeClusterStatusResultItem,
     )
     """Inspect cluster membership, Edge roles, state and utilization."""
@@ -178,7 +166,6 @@ class MonitoringGroup(Group):
         method="monitoring/getEnterpriseEdgeNvsTunnelStatus",
         request=GetEnterpriseEdgeNvsTunnelStatus,
         attributes=read("tunnel", "status", "services"),
-        tags=frozenset({PM_HEALTH}),
         item=GetEnterpriseEdgeNvsTunnelStatusResultItem,
     )
     """Read IPsec and GRE tunnel state changes between an Edge and non-SD-WAN sites.
@@ -189,7 +176,6 @@ class MonitoringGroup(Group):
         method="monitoring/getVPNEdgeActionStatus",
         request=GetVpnEdgeActionStatus,
         attributes=_EDGE_STATUS_READ,
-        tags=frozenset({PM_HEALTH}),
         result=GetVpnEdgeActionStatusResult,
     )
     """Check the latest VPN Edge actions for progress, timestamps and failure
@@ -200,7 +186,6 @@ class MonitoringGroup(Group):
         method="monitoring/getVPNSiteStatus",
         request=GetVpnSiteStatus,
         attributes=read("site", "status", "services"),
-        tags=frozenset({PM_HEALTH}),
         item=GetVpnSiteStatusResultItem,
     )
     """Look up VPN site deployment actions with numeric status, explanatory messages,
@@ -211,7 +196,6 @@ class MonitoringGroup(Group):
         method="monitoring/getAggregateEnterpriseEvents",
         request=GetAggregateEnterpriseEvents,
         attributes=read("event", "metrics", "alerts", summary=True),
-        tags=frozenset({EVENTS}),
         result=GetAggregateEnterpriseEventsResult,
     )
     """Page through events across enterprises, with severity, message, time and
@@ -222,7 +206,6 @@ class MonitoringGroup(Group):
         method="monitoring/getAggregates",
         request=GetAggregates,
         attributes=read("enterprise", "metrics", "platform", summary=True),
-        tags=frozenset({PM_HEALTH}),
         result=GetAggregatesResult,
     )
     """Read the total Edge count, enterprise details and a map of Edge counts by
@@ -233,7 +216,6 @@ class MonitoringGroup(Group):
         method="monitoring/getEnterpriseAggregateEdgeNvsTunnelStatus",
         request=GetEnterpriseAggregateEdgeNvsTunnelStatus,
         attributes=read("tunnel", "metrics", "services", summary=True),
-        tags=frozenset({PM_HEALTH}),
         item=GetEnterpriseAggregateEdgeNvsTunnelStatusResultItem,
     )
     """Summarize tunnel counts by state and data center for each non-SD-WAN service
@@ -244,7 +226,6 @@ class MonitoringGroup(Group):
         method="monitoring/getEnterpriseNniMetrics",
         request=GetEnterpriseNniMetrics,
         attributes=read("nni", "metrics", "overlay"),
-        tags=frozenset({PM_HEALTH}),
         item=GetEnterpriseNniMetricsResultItem,
     )
     """Summarize throughput, packets, errors and utilization on each partner gateway
@@ -255,7 +236,6 @@ class MonitoringGroup(Group):
         method="monitoring/getEnterpriseNniSeries",
         request=GetEnterpriseNniSeries,
         attributes=read("nni", "series", "overlay"),
-        tags=frozenset({PM_HEALTH}),
         item=GetEnterpriseNniSeriesResultItem,
     )
     """Read time-stamped throughput, packet and utilization samples for partner gateway
@@ -266,7 +246,6 @@ class MonitoringGroup(Group):
         method="monitoring/getNetworkGatewayStatus",
         request=GetNetworkGatewayStatus,
         attributes=read("gateway", "status", "platform"),
-        tags=frozenset({PM_HEALTH}),
         item=GetNetworkGatewayStatusResultItem,
     )
     """Check gateway status at the absolute sample time supplied in time. Omit it for
@@ -277,7 +256,6 @@ class MonitoringGroup(Group):
         method="monitoring/getWssLocationCreationStatus",
         request=GetWssLocationCreationStatus,
         attributes=read("network_service", "status", "services", "security"),
-        tags=frozenset({PM_HEALTH}),
         row=RootModel[dict[str, object]],
         expand=_location,
     )
@@ -289,7 +267,6 @@ class MonitoringGroup(Group):
         method="monitoring/getAggregateEdgeLinkMetrics",
         request=GetAggregateEdgeLinkMetrics,
         attributes=_LINK_METRICS_READ,
-        tags=frozenset({PM_QOE}),
         item=AggregateEdgeLinkMetricsItem,
     )
     """Summarize throughput, packets and latency for each active enterprise WAN link.
@@ -301,7 +278,6 @@ class MonitoringGroup(Group):
         method="monitoring/getEnterpriseGatewayRouteTableConfig",
         request=GetEnterpriseGatewayRouteTableConfig,
         attributes=ROUTE_CONFIGURATION_READ,
-        tags=frozenset({PM_HEALTH}),
         result=EnterpriseGatewayRouteTableConfigResult,
     )
     """Read gateways and segments with their route table associations."""
@@ -311,7 +287,6 @@ class MonitoringGroup(Group):
         method="monitoring/getLinkInsightsOverviewInfo",
         request=GetLinkInsightsOverview,
         attributes=_LINK_METRICS_READ,
-        tags=frozenset({PM_QOE}),
         result=GetLinkInsightsOverviewResult,
     )
     """Retrieve an enterprise-wide link insights overview.
@@ -328,7 +303,6 @@ class MonitoringGroup(Group):
         method="monitoring/getLinkFlapSummary",
         request=GetLinkFlapSummary,
         attributes=_LINK_METRICS_READ,
-        tags=frozenset({PM_QOE}),
         result=GetLinkFlapSummaryResult,
     )
     """Retrieve top links, edges, or ISPs ranked by emitted LINK_FLAPPING episodes.
@@ -345,7 +319,6 @@ class MonitoringGroup(Group):
         method="monitoring/getLinkDegradationSummary",
         request=GetLinkDegradationSummary,
         attributes=_LINK_METRICS_READ,
-        tags=frozenset({PM_QOE}),
         result=GetLinkDegradationSummaryResult,
     )
     """Retrieve top links, edges, or ISPs ranked by degradation minutes.
@@ -366,7 +339,6 @@ class MonitoringGroup(Group):
             answer=GetLinkDegradationDetailsResult,
             total=lambda a: missing_or(a.total_count, None),
         ),
-        tags=frozenset({PM_QOE}),
         availability=Availability(_LINK_INSIGHTS),
     )
     """Retrieve per-link degradation details with uptime, QoE, and flap counts.
