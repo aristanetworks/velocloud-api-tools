@@ -57,6 +57,11 @@ class SoftwareUpdateGroup(Group):
         prepare_count=_update_types,
         tags=frozenset({SYSTEM}),
     )
+    """Read the software images available to edges.
+
+    The VCO applies what it can of *filters* and *sort*; pyvelo applies the rest
+    and records the split as the read's ``filter_report``, with *quick_search*,
+    which is matched literally."""
 
     get_firmware_updates_list = CountedRead(
         attributes=OperationAttributes(
@@ -72,3 +77,8 @@ class SoftwareUpdateGroup(Group):
         prepare_count=_update_types,
         tags=frozenset({SYSTEM}),
     )
+    """Read the firmware images available to edges.
+
+    The VCO applies what it can of *filters* and *sort*; pyvelo applies the rest
+    and records the split as the read's ``filter_report``, with *quick_search*,
+    which is matched literally."""

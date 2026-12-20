@@ -55,8 +55,8 @@ WRAPPERS: list[tuple[str, Callable[[], Any]]] = [
     ),
     ("get_operator_events", lambda: GetOperatorEventsList(network_id=1)),
     ("get_proxy_events", lambda: GetProxyEventsList(enterprise_proxy_id=1)),
-    ("get_software_updates_list", GetSoftwareUpdatesList),
-    ("get_firmware_updates_list", GetFirmwareUpdatesList),
+    ("software_update.get_software_updates_list.send", GetSoftwareUpdatesList),
+    ("software_update.get_firmware_updates_list.send", GetFirmwareUpdatesList),
     (
         "monitoring.get_link_degradation_details.send",
         lambda: GetLinkDegradationDetails(interval=LINK_INTERVAL),

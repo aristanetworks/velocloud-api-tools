@@ -20,6 +20,7 @@ from pyvelo.client.auth import clean_token
 from pyvelo.client.exceptions import VcoRateLimitError
 from pyvelo.client.groups.alert import AlertGroup
 from pyvelo.client.groups.configuration import ConfigurationGroup
+from pyvelo.client.groups.diagnostic_bundle import DiagnosticBundleGroup
 from pyvelo.client.groups.edge import EdgeGroup
 from pyvelo.client.groups.enterprise import EnterpriseGroup
 from pyvelo.client.groups.enterprise_user import EnterpriseUserGroup
@@ -87,6 +88,9 @@ class VcoClient(VcoClientProtocol):
         )
         self.alert: AlertGroup = AlertGroup(self, enterprise_id=enterprise_id)
         self.link_quality_event: LinkQualityEventGroup = LinkQualityEventGroup(
+            self, enterprise_id=enterprise_id
+        )
+        self.diagnostic_bundle: DiagnosticBundleGroup = DiagnosticBundleGroup(
             self, enterprise_id=enterprise_id
         )
         self.edge: EdgeGroup = EdgeGroup(self, enterprise_id=enterprise_id)

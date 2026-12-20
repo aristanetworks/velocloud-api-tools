@@ -8,7 +8,6 @@ from pyvelo.client.operations._tagging import vco_method_of
 from pyvelo.client.operations.branding import BrandingMixin
 from pyvelo.client.operations.composite_role import CompositeRoleMixin
 from pyvelo.client.operations.configuration import ConfigurationMixin
-from pyvelo.client.operations.diagnostic_bundles import DiagnosticBundlesMixin
 from pyvelo.client.operations.disaster_recovery import DisasterRecoveryMixin
 from pyvelo.client.operations.enterprise import EnterpriseMixin
 from pyvelo.client.operations.enterprise_proxy import EnterpriseProxyMixin
@@ -23,7 +22,6 @@ from pyvelo.client.operations.network import NetworkMixin
 from pyvelo.client.operations.pki import PkiMixin
 from pyvelo.client.operations.role import RoleMixin
 from pyvelo.client.operations.service import ServiceMixin
-from pyvelo.client.operations.software_update import SoftwareUpdateMixin
 from pyvelo.client.operations.system import SystemMixin
 from pyvelo.client.operations.websocket import RemoteDiagnosticsMixin
 
@@ -31,7 +29,6 @@ __all__ = [
     "BrandingMixin",
     "CompositeRoleMixin",
     "ConfigurationMixin",
-    "DiagnosticBundlesMixin",
     "DisasterRecoveryMixin",
     "EnterpriseMixin",
     "EnterpriseProxyMixin",
@@ -47,7 +44,6 @@ __all__ = [
     "RemoteDiagnosticsMixin",
     "RoleMixin",
     "ServiceMixin",
-    "SoftwareUpdateMixin",
     "SystemMixin",
     "vco_method_of",
 ]

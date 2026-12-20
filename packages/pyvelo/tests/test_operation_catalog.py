@@ -53,3 +53,16 @@ def test_verified_entity_relationships() -> None:
     assert relationship("css_site").parents == ("cloud_security_service", "edge")
     assert relationship("network_service").origin is None
     assert relationship("network_service").parents is None
+
+
+def test_all_group_members_are_classified() -> None:
+    entries = catalog()
+    assert len(entries) > 100
+    for name, entry in entries.items():
+        assert entry.name == name
+        assert entry.attributes.topics
+        if entry.method is not None:
+            assert entry.availability is not None
+            assert entry.method.count("/") == 1
+            assert entry.method.split("/")[0].isalpha()
+            assert entry.method.split("/")[1][0].islower()

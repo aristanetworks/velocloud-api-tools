@@ -36,6 +36,7 @@ from pyvelo.client.exceptions import (
 )
 from pyvelo.client.groups.alert import AlertGroup
 from pyvelo.client.groups.configuration import ConfigurationGroup
+from pyvelo.client.groups.diagnostic_bundle import DiagnosticBundleGroup
 from pyvelo.client.groups.edge import EdgeGroup
 from pyvelo.client.groups.enterprise import EnterpriseGroup
 from pyvelo.client.groups.enterprise_user import EnterpriseUserGroup
@@ -48,7 +49,6 @@ from pyvelo.client.method_classes import is_read
 from pyvelo.client.operations.branding import BrandingMixin
 from pyvelo.client.operations.composite_role import CompositeRoleMixin
 from pyvelo.client.operations.configuration import ConfigurationMixin
-from pyvelo.client.operations.diagnostic_bundles import DiagnosticBundlesMixin
 from pyvelo.client.operations.disaster_recovery import DisasterRecoveryMixin
 from pyvelo.client.operations.enterprise import EnterpriseMixin
 from pyvelo.client.operations.enterprise_proxy import EnterpriseProxyMixin
@@ -63,7 +63,6 @@ from pyvelo.client.operations.network import NetworkMixin
 from pyvelo.client.operations.pki import PkiMixin
 from pyvelo.client.operations.role import RoleMixin
 from pyvelo.client.operations.service import ServiceMixin
-from pyvelo.client.operations.software_update import SoftwareUpdateMixin
 from pyvelo.client.operations.system import SystemMixin
 from pyvelo.client.operations.websocket import RemoteDiagnosticsMixin
 from pyvelo.client.paged import Paged
@@ -188,7 +187,6 @@ class VcoClientProtocol(
     BrandingMixin,
     CompositeRoleMixin,
     ConfigurationMixin,
-    DiagnosticBundlesMixin,
     DisasterRecoveryMixin,
     EnterpriseMixin,
     EnterpriseProxyMixin,
@@ -203,7 +201,6 @@ class VcoClientProtocol(
     PkiMixin,
     RoleMixin,
     ServiceMixin,
-    SoftwareUpdateMixin,
     SystemMixin,
     RemoteDiagnosticsMixin,
     Protocol,
@@ -228,6 +225,7 @@ class VcoClientProtocol(
     enterprise_user: EnterpriseUserGroup
     alert: AlertGroup
     link_quality_event: LinkQualityEventGroup
+    diagnostic_bundle: DiagnosticBundleGroup
     edge: EdgeGroup
     enterprise: EnterpriseGroup
     monitoring: MonitoringGroup

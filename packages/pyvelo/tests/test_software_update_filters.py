@@ -252,8 +252,12 @@ def _read(
     sort: list[SortKey] | None = None,
 ) -> Paged[GenericSoftwareUpdateResult]:
     if request_type is FIRMWARE:
-        return client.get_firmware_updates_list(FIRMWARE(), filters=filters, sort=sort)
-    return client.get_software_updates_list(SOFTWARE(), filters=filters, sort=sort)
+        return client.software_update.get_firmware_updates_list.where(
+            filters=filters, sort=sort
+        ).send(FIRMWARE())
+    return client.software_update.get_software_updates_list.where(
+        filters=filters, sort=sort
+    ).send(SOFTWARE())
 
 
 @pytest.mark.parametrize("request_type", REQUESTS)
@@ -380,8 +384,10 @@ async def test_quick_search_is_sent_and_reported(
     read_name: str,
     request_: GetSoftwareUpdatesList | GetFirmwareUpdatesList,
 ) -> None:
-    paged: Paged[GenericSoftwareUpdateResult] = getattr(client, read_name)(
-        request_, quick_search="edge"
+    paged: Paged[GenericSoftwareUpdateResult] = (
+        getattr(client.software_update, read_name)
+        .where(quick_search="edge")
+        .send(request_)
     )
     _ = await paged
     assert sent[0]["quickSearch"] == "edge"

@@ -54,8 +54,6 @@ _PAGED_OPERATIONS = {
     "EventMixin.get_enterprise_events",
     "EventMixin.get_operator_events",
     "EventMixin.get_proxy_events",
-    "SoftwareUpdateMixin.get_software_updates_list",
-    "SoftwareUpdateMixin.get_firmware_updates_list",
     "FirewallMixin.get_firewall_logs",
 }
 
@@ -72,12 +70,6 @@ def _operation_signature(method: Callable[..., object]) -> inspect.Signature:
 
 
 class TestOperationDiscovery:
-    def test_mixins_found(self) -> None:
-        """VcoClientProtocol should compose multiple operation mixins."""
-        assert len(_MIXIN_CLASSES) > 20, (
-            f"Expected 20+ mixins, found {len(_MIXIN_CLASSES)}"
-        )
-
     def test_operations_found(self) -> None:
         """Should discover a large number of operation methods."""
         assert len(_ALL_OPERATIONS) + len(catalog()) > 200, (
