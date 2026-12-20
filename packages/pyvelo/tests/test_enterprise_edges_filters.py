@@ -316,11 +316,9 @@ async def test_quick_search_is_sent_escaped_and_reported_as_given(
     )
 
 
-async def test_a_request_that_sets_quick_search_is_refused(client: VcoClient) -> None:
-    with pytest.raises(FilterError, match="quick_search"):
-        _ = await client.get_enterprise_edges(
-            GetEnterpriseEdges(enterprise_id=1, quick_search="x")
-        )
+def test_a_request_that_sets_quick_search_is_refused() -> None:
+    with pytest.raises(ValidationError, match="quick_search="):
+        _ = GetEnterpriseEdges(enterprise_id=1, quick_search="x")  # pyright: ignore[reportCallIssue]  # the refusal under test
 
 
 def test_edge_links_have_no_quick_search() -> None:

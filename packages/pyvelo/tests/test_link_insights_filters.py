@@ -646,7 +646,7 @@ def test_raw_request_filters_refused() -> None:
     with pytest.raises(ValidationError, match="filters="):
         _ = GetLinkDegradationDetails(
             interval=INTERVAL,
-            filters=ApiTreeFilter(field="isp", operator="is", value="A"),
+            filters=ApiTreeFilter(field="isp", operator="is", value="A"),  # pyright: ignore[reportCallIssue]  # the refusal under test
         )
 
 

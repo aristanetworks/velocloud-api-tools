@@ -323,7 +323,9 @@ class TestPortalPaginated:
             )
 
         client = await mock_vco_client(_capped(handler))
-        request = SamplePaginatedRequest(enterprise_id=1, next_page_link="start")
+        request = SamplePaginatedRequest(enterprise_id=1).model_copy(
+            update={"next_page_link": "start"}
+        )
         with pytest.raises(VcoOperationError, match="repeated"):
             async for _ in client.portal_paginated(
                 "test/listStuff", request, SampleResult
@@ -528,7 +530,10 @@ class TestPagedOverTransport:
         cursor = first.next_page_link
         assert cursor is not None
         resumed = self.read(
-            client, SamplePaginatedRequest(enterprise_id=1, next_page_link=cursor)
+            client,
+            SamplePaginatedRequest(enterprise_id=1).model_copy(
+                update={"next_page_link": cursor}
+            ),
         )
         got = await resumed.collect(1)
 

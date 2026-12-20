@@ -997,8 +997,12 @@ _FIELDS_MAKING_CONTAINS_CASE_SENSITIVE: Final = frozenset(
 
 class LinkInsightsRequest(FilterableRequest):
     enterprise_id: int | MISSING = MISSING
-    filters: SkipJsonSchema[ApiFilterTree | MISSING] = MISSING
-    filter_spec: Annotated[bool | MISSING, Alias("_filterSpec")] = MISSING
+    filters: SkipJsonSchema[ApiFilterTree | MISSING] = Field(
+        default=MISSING, init=False
+    )
+    filter_spec: Annotated[bool | MISSING, Alias("_filterSpec")] = Field(
+        default=MISSING, init=False
+    )
 
     filterable: ClassVar[FilterSpec[ApiFilterTree]]
 
@@ -1154,10 +1158,16 @@ class GetLinkDegradationDetails(LinkInsightsRequest, PaginatedVcoModel):
 
     interval: LinkInsightsInterval
     limit: Annotated[int | MISSING, Field(ge=1, le=2048)] = MISSING
-    sort_by: SkipJsonSchema[list[DegradationDetailsSortItem] | MISSING] = MISSING
-    quick_search: SkipJsonSchema[str | MISSING] = MISSING
-    prev_page_link: Annotated[str | MISSING, Field(min_length=1)] = MISSING
-    count: Annotated[bool | MISSING, Alias("_count")] = MISSING
+    sort_by: SkipJsonSchema[list[DegradationDetailsSortItem] | MISSING] = Field(
+        default=MISSING, init=False
+    )
+    quick_search: SkipJsonSchema[str | MISSING] = Field(default=MISSING, init=False)
+    prev_page_link: Annotated[str | MISSING, Field(min_length=1)] = Field(
+        default=MISSING, init=False
+    )
+    count: Annotated[bool | MISSING, Alias("_count")] = Field(
+        default=MISSING, init=False
+    )
 
     filterable: ClassVar[FilterSpec[ApiFilterTree]] = FilterSpec(
         (

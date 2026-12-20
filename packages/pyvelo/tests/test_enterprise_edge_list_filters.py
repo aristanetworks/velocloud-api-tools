@@ -114,7 +114,7 @@ async def test_a_read_without_filters_sends_no_filter(
 
 def test_a_raw_filter_on_the_request_is_refused() -> None:
     with pytest.raises(ValidationError, match="filters="):
-        _ = GetEnterpriseEdgeList(filters={"and": []})  # pyright: ignore[reportArgumentType]  # the refusal under test
+        _ = GetEnterpriseEdgeList(filters={"and": []})  # pyright: ignore[reportCallIssue]  # the refusal under test
 
 
 def test_a_raw_sort_on_the_request_is_refused() -> None:
@@ -124,11 +124,9 @@ def test_a_raw_sort_on_the_request_is_refused() -> None:
         )
 
 
-async def test_a_request_that_sets_quick_search_is_refused(client: VcoClient) -> None:
-    with pytest.raises(FilterError, match="quick_search"):
-        _ = await client.get_enterprise_edge_list(
-            GetEnterpriseEdgeList(quick_search="x")
-        )
+def test_a_request_that_sets_quick_search_is_refused() -> None:
+    with pytest.raises(ValidationError, match="quick_search="):
+        _ = GetEnterpriseEdgeList(quick_search="x")  # pyright: ignore[reportCallIssue]  # the refusal under test
 
 
 _SHARED_WITH_EDGES = (

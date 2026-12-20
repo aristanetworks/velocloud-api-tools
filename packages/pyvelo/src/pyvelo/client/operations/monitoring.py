@@ -12,8 +12,7 @@ from pydantic import MISSING, RootModel, ValidationError
 
 from pyvelo.client._client_protocol import VcoClientBaseProtocol
 from pyvelo.client.exceptions import VcoOperationError
-from pyvelo.client.filters.report import Reported, report_or_none
-from pyvelo.client.filters.spec import FilterError, listed
+from pyvelo.client.filters.report import Reported, refuse_local_count, report_or_none
 from pyvelo.client.filters.translate import split
 from pyvelo.client.operations._tagging import (
     EVENTS,
@@ -77,7 +76,6 @@ from pyvelo.client.schemas.monitoring import (
     GetVpnSiteStatusResultItem,
     GetWssLocationCreationStatus,
 )
-from pyvelo.core.filters import iter_conditions
 from pyvelo.core.versions import FeatureRelease
 
 if TYPE_CHECKING:
@@ -89,7 +87,7 @@ if TYPE_CHECKING:
     from pyvelo.core.base import IdentityLookup
     from pyvelo.core.filters import Filter, Sort
 
-_LINK_INSIGHTS: Final = FeatureRelease(7, 0, 0)
+LINK_INSIGHTS: Final = FeatureRelease(7, 0, 0)
 
 
 def _filtered[R: LinkInsightsRequest](
@@ -581,7 +579,7 @@ class MonitoringMixin(Protocol):
         )
 
     @domain_tag(PM_QOE)
-    @vco_method("monitoring/getLinkInsightsOverviewInfo", since=_LINK_INSIGHTS)
+    @vco_method("monitoring/getLinkInsightsOverviewInfo", since=LINK_INSIGHTS)
     async def get_link_insights_overview(
         self: VcoClientBaseProtocol,
         request: GetLinkInsightsOverview,
@@ -606,7 +604,7 @@ class MonitoringMixin(Protocol):
         return Reported(result, report)
 
     @domain_tag(PM_QOE)
-    @vco_method("monitoring/getLinkFlapSummary", since=_LINK_INSIGHTS)
+    @vco_method("monitoring/getLinkFlapSummary", since=LINK_INSIGHTS)
     async def get_link_flap_summary(
         self: VcoClientBaseProtocol,
         request: GetLinkFlapSummary,
@@ -631,7 +629,7 @@ class MonitoringMixin(Protocol):
         return Reported(result, report)
 
     @domain_tag(PM_QOE)
-    @vco_method("monitoring/getLinkDegradationSummary", since=_LINK_INSIGHTS)
+    @vco_method("monitoring/getLinkDegradationSummary", since=LINK_INSIGHTS)
     async def get_link_degradation_summary(
         self: VcoClientBaseProtocol,
         request: GetLinkDegradationSummary,
@@ -656,7 +654,7 @@ class MonitoringMixin(Protocol):
         return Reported(result, report)
 
     @domain_tag(PM_QOE)
-    @vco_method("monitoring/getLinkDegradationDetails", since=_LINK_INSIGHTS)
+    @vco_method("monitoring/getLinkDegradationDetails", since=LINK_INSIGHTS)
     def get_link_degradation_details(
         self: VcoClientBaseProtocol,
         request: GetLinkDegradationDetails,
@@ -676,14 +674,6 @@ class MonitoringMixin(Protocol):
         split as the read's ``filter_report``. *ids* resolves ``edge_id`` and
         ``link_id``. *quick_search* is sent as given and recorded in the report.
         """
-        if request.count is not MISSING:
-            raise ValueError(
-                "count is not a paged read; use count_link_degradation_details"
-            )
-        if request.prev_page_link is not MISSING:
-            raise ValueError(
-                "prev_page_link is not read by a paged read, which pages forward"
-            )
         plan = split(
             filters, type(request).filterable, ids, sort=sort, quick_search=quick_search
         )
@@ -706,19 +696,8 @@ class MonitoringMixin(Protocol):
     ) -> int:
         """The links ``get_link_degradation_details`` reads, given the same filters."""
         filtered, report = _filtered(request, filters, ids, quick_search)
-        if report is not None and report.local:
-            raise FilterError(
-                f"a count is the VCO's own total, which pyvelo cannot narrow: "
-                f"conditions on {
-                    listed(
-                        dict.fromkeys(
-                            c.field for n in report.local for c in iter_conditions(n)
-                        )
-                    )
-                } "
-                f"would be ignored and the count would be too high. Filter on fields "
-                f"the VCO filters, or read the links and count them"
-            )
+        if report is not None:
+            refuse_local_count(report)
         result = await self.portal(
             "monitoring/getLinkDegradationDetails",
             filtered.model_copy(update={"count": True}),

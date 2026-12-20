@@ -135,12 +135,16 @@ class GetEnterpriseEventsItem(VcoModel):
 class GetEnterpriseEvents(FilterableRequest, PaginatedVcoModel):
     enterprise_id: int | MISSING = MISSING
     edge_id: list[int] | int | MISSING = MISSING
-    filters: SkipJsonSchema[ApiFilterTree | MISSING] = MISSING
+    filters: SkipJsonSchema[ApiFilterTree | MISSING] = Field(
+        default=MISSING, init=False
+    )
     interval: ApiInterval | MISSING = MISSING
-    sort_by: SkipJsonSchema[list[CheckedSortItem] | MISSING] = MISSING
+    sort_by: SkipJsonSchema[list[CheckedSortItem] | MISSING] = Field(
+        default=MISSING, init=False
+    )
     limit: int | MISSING = MISSING
-    next_page_link: str | MISSING = MISSING
-    quick_search: SkipJsonSchema[str | MISSING] = MISSING
+    next_page_link: str | MISSING = Field(default=MISSING, init=False)
+    quick_search: SkipJsonSchema[str | MISSING] = Field(default=MISSING, init=False)
 
     filterable: ClassVar[FilterSpec[ApiFilterTree]] = _event_spec(
         ENTERPRISE_EVENT_FILTER_FIELDS,
@@ -305,8 +309,12 @@ class EnterpriseAlertItem(VcoModel):
 class GetEnterpriseAlertsList(FilterableRequest, PaginatedVcoModel):
     enterprise_id: int | MISSING = MISSING
     interval: ApiInterval
-    filters: SkipJsonSchema[ApiFilterTree | MISSING] = MISSING
-    sort_by: SkipJsonSchema[list[CheckedSortItem] | MISSING] = MISSING
+    filters: SkipJsonSchema[ApiFilterTree | MISSING] = Field(
+        default=MISSING, init=False
+    )
+    sort_by: SkipJsonSchema[list[CheckedSortItem] | MISSING] = Field(
+        default=MISSING, init=False
+    )
     limit: int | MISSING = MISSING
 
     filterable: ClassVar[FilterSpec[ApiFilterTree]] = FilterSpec(
@@ -328,16 +336,20 @@ class GetEnterpriseAlertsList(FilterableRequest, PaginatedVcoModel):
 
 
 class _EventListRequest(FilterableRequest, PaginatedVcoModel):
-    filters: SkipJsonSchema[ApiFilterTree | MISSING] = MISSING
+    filters: SkipJsonSchema[ApiFilterTree | MISSING] = Field(
+        default=MISSING, init=False
+    )
     interval: ApiInterval | MISSING = MISSING
     limit: int | MISSING = MISSING
-    quick_search: SkipJsonSchema[str | MISSING] = MISSING
+    quick_search: SkipJsonSchema[str | MISSING] = Field(default=MISSING, init=False)
 
 
 class GetOperatorEventsList(_EventListRequest):
     network_id: int | MISSING = MISSING
     gateway_id: list[int] | MISSING = MISSING
-    sort_by: SkipJsonSchema[list[CheckedSortItem] | MISSING] = MISSING
+    sort_by: SkipJsonSchema[list[CheckedSortItem] | MISSING] = Field(
+        default=MISSING, init=False
+    )
 
     filterable: ClassVar[FilterSpec[ApiFilterTree]] = _event_spec(
         OPERATOR_EVENT_FILTER_FIELDS,
@@ -352,7 +364,9 @@ class OperatorEventItem(VcoModel):
 class GetProxyEventsList(_EventListRequest):
     enterprise_proxy_id: int  # The VCO refuses a proxy event read without it.
     enterprise_id: list[int] | MISSING = MISSING
-    sort_by: SkipJsonSchema[list[CheckedSortItem] | MISSING] = MISSING
+    sort_by: SkipJsonSchema[list[CheckedSortItem] | MISSING] = Field(
+        default=MISSING, init=False
+    )
 
     filterable: ClassVar[FilterSpec[ApiFilterTree]] = _event_spec(
         PROXY_EVENT_FILTER_FIELDS,

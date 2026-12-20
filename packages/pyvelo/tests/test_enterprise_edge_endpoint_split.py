@@ -57,8 +57,8 @@ class TestEnterpriseEdgeWithEnums:
             _ = GetEnterpriseEdgeList(enterprise_id=0)
 
     def test_edge_list_request_serializes_documented_helper_fields(self) -> None:
-        req = GetEnterpriseEdgeList(
-            enterprise_id=1, prev_page_link="previous", count=True
+        req = GetEnterpriseEdgeList(enterprise_id=1).model_copy(
+            update={"prev_page_link": "previous", "count": True}
         )
 
         dumped = req.model_dump(by_alias=True)

@@ -18,6 +18,13 @@ from pydantic import SecretStr
 from pyvelo.client._event_age import EventAgeCache
 from pyvelo.client.auth import clean_token
 from pyvelo.client.exceptions import VcoRateLimitError
+from pyvelo.client.groups.configuration import ConfigurationGroup
+from pyvelo.client.groups.edge import EdgeGroup
+from pyvelo.client.groups.enterprise import EnterpriseGroup
+from pyvelo.client.groups.event import EventGroup
+from pyvelo.client.groups.metrics import MetricsGroup
+from pyvelo.client.groups.monitoring import MonitoringGroup
+from pyvelo.client.groups.software_update import SoftwareUpdateGroup
 from pyvelo.client.protocol import ExchangeHook, VcoClientProtocol
 from pyvelo.client.request_observation import RequestObservation, RequestObserver
 
@@ -47,6 +54,7 @@ class VcoClient(VcoClientProtocol):
         vco_fqdn: str,
         token: str,
         *,
+        enterprise_id: int | None = None,
         verify_ssl: bool = True,
         timeout: float = 60.0,
         max_retries: int = _DEFAULT_MAX_RETRIES,
@@ -67,6 +75,21 @@ class VcoClient(VcoClientProtocol):
         synchronously, in the context of the task that made it. A *read_only* client
         raises ``VcoReadOnlyError`` before it sends a method that can change state.
         """
+        self.metrics: MetricsGroup = MetricsGroup(self, enterprise_id=enterprise_id)
+        self.configuration: ConfigurationGroup = ConfigurationGroup(
+            self, enterprise_id=enterprise_id
+        )
+        self.edge: EdgeGroup = EdgeGroup(self, enterprise_id=enterprise_id)
+        self.enterprise: EnterpriseGroup = EnterpriseGroup(
+            self, enterprise_id=enterprise_id
+        )
+        self.monitoring: MonitoringGroup = MonitoringGroup(
+            self, enterprise_id=enterprise_id
+        )
+        self.software_update: SoftwareUpdateGroup = SoftwareUpdateGroup(
+            self, enterprise_id=enterprise_id
+        )
+        self.event: EventGroup = EventGroup(self, enterprise_id=enterprise_id)
         self._vco_fqdn: str = vco_fqdn
         self._token: SecretStr = SecretStr(clean_token(token))
         self._verify_ssl: bool = verify_ssl

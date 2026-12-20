@@ -292,8 +292,8 @@ class GetEnterpriseFlowMetrics(FilterableRequest):
     interval: ApiInterval
     view_by: BasicMetricViewBy
     metrics: list[DestMetric] | MISSING = MISSING
-    sort: DestMetric | MISSING = MISSING
-    filters: list[EnterpriseFlowFilter] | MISSING = MISSING
+    sort: DestMetric | MISSING = Field(default=MISSING, init=False)
+    filters: list[EnterpriseFlowFilter] | MISSING = Field(default=MISSING, init=False)
     limit: int | MISSING = MISSING
     exclude_edge_hubs: bool | MISSING = MISSING
 
@@ -381,10 +381,10 @@ class GetEdgeAppMetrics(FilterableRequest):
     interval: ApiInterval
     resolve_application_names: bool | MISSING = MISSING
     limit: int | MISSING = MISSING
-    sort: AppMetric | MISSING = MISSING
+    sort: AppMetric | MISSING = Field(default=MISSING, init=False)
     metrics: list[AppMetric] | MISSING = MISSING
     applications: list[TextId] | MISSING = MISSING
-    filters: list[EdgeFlowFilter] | MISSING = MISSING
+    filters: list[EdgeFlowFilter] | MISSING = Field(default=MISSING, init=False)
 
 
 class EdgeAppMetricsItem(VcoModel):
@@ -417,10 +417,10 @@ class GetEdgeDeviceMetrics(FilterableRequest):
     interval: ApiInterval
     resolve_application_names: bool | MISSING = MISSING
     limit: int | MISSING = MISSING
-    sort: DeviceMetric | MISSING = MISSING
+    sort: DeviceMetric | MISSING = Field(default=MISSING, init=False)
     metrics: list[DeviceMetric] | MISSING = MISSING
     devices: list[str] | MISSING = MISSING
-    filters: list[EdgeFlowFilter] | MISSING = MISSING
+    filters: list[EdgeFlowFilter] | MISSING = Field(default=MISSING, init=False)
 
 
 def _utc_if_naive(value: object) -> object:
@@ -756,11 +756,11 @@ class GetEdgeFlowVisibilityMetrics(PaginatedVcoModel, FilterableRequest):
     )
     interval: ApiInterval
     limit: int | MISSING = MISSING
-    sort: FlowVisibilityMetric | MISSING = MISSING
+    sort: FlowVisibilityMetric | MISSING = Field(default=MISSING, init=False)
     metrics: list[FlowVisibilityMetric] | MISSING = MISSING
-    quick_search: SkipJsonSchema[str | MISSING] = MISSING
-    filters: FlowVisibilityFilters | MISSING = MISSING
-    sort_by: list[FlowVisibilitySortSpec] | MISSING = MISSING
+    quick_search: SkipJsonSchema[str | MISSING] = Field(default=MISSING, init=False)
+    filters: FlowVisibilityFilters | MISSING = Field(default=MISSING, init=False)
+    sort_by: list[FlowVisibilitySortSpec] | MISSING = Field(default=MISSING, init=False)
 
 
 # ---------------------------------------------------------------------------
@@ -908,12 +908,12 @@ class GetEdgeAppSeries(FilterableRequest):
     )
     interval: ApiInterval
     limit: int | MISSING = MISSING
-    sort: AppMetric | MISSING = MISSING
+    sort: AppMetric | MISSING = Field(default=MISSING, init=False)
     metrics: list[AppMetric] | MISSING = MISSING
     applications: list[TextId] | MISSING = MISSING
     max_samples: int | MISSING = MISSING
     resolve_application_names: bool | MISSING = MISSING
-    filters: list[EdgeFlowFilter] | MISSING = MISSING
+    filters: list[EdgeFlowFilter] | MISSING = Field(default=MISSING, init=False)
 
 
 def _coerce_none_in_series(values: Any, default: str | float) -> Any:
@@ -964,11 +964,11 @@ class GetEdgeCategoryMetrics(FilterableRequest):
     )
     interval: ApiInterval
     limit: int | MISSING = MISSING
-    sort: CategoryMetric | MISSING = MISSING
+    sort: CategoryMetric | MISSING = Field(default=MISSING, init=False)
     metrics: list[CategoryMetric] | MISSING = MISSING
     categories: list[int] | MISSING = MISSING
     resolve_category_names: bool | MISSING = MISSING
-    filters: list[EdgeFlowFilter] | MISSING = MISSING
+    filters: list[EdgeFlowFilter] | MISSING = Field(default=MISSING, init=False)
 
 
 class EdgeCategoryMetricsItem(VcoModel):
@@ -998,11 +998,11 @@ class GetEdgeDestMetrics(FilterableRequest):
     )
     interval: ApiInterval
     limit: int | MISSING = MISSING
-    sort: DestMetric | MISSING = MISSING
+    sort: DestMetric | MISSING = Field(default=MISSING, init=False)
     metrics: list[DestMetric] | MISSING = MISSING
     destinations: list[str] | MISSING = MISSING
     attribute: DestAttribute | MISSING = MISSING
-    filters: list[EdgeFlowFilter] | MISSING = MISSING
+    filters: list[EdgeFlowFilter] | MISSING = Field(default=MISSING, init=False)
 
 
 class EdgeDestMetricsItem(VcoModel):
@@ -1036,10 +1036,10 @@ class GetEdgeSegmentMetrics(FilterableRequest):
     )
     interval: ApiInterval
     limit: int | MISSING = MISSING
-    sort: SegmentMetric | MISSING = MISSING
+    sort: SegmentMetric | MISSING = Field(default=MISSING, init=False)
     metrics: list[SegmentMetric] | MISSING = MISSING
     segments: list[int] | MISSING = MISSING
-    filters: list[EdgeFlowFilter] | MISSING = MISSING
+    filters: list[EdgeFlowFilter] | MISSING = Field(default=MISSING, init=False)
 
 
 class EdgeSegmentMetricsItem(VcoModel):
@@ -1218,7 +1218,7 @@ class GetEdgeAppLinkMetrics(FilterableRequest):
     enterprise_id: int | MISSING = MISSING
     interval: ApiInterval
     metrics: list[AppLinkMetric] | MISSING = MISSING
-    filters: list[EdgeFlowFilter] | MISSING = MISSING
+    filters: list[EdgeFlowFilter] | MISSING = Field(default=MISSING, init=False)
 
 
 class EdgeAppLinkMetricsItem(VcoModel):
@@ -1257,9 +1257,9 @@ class GetEdgeAppLinkSeries(FilterableRequest):
     interval: ApiInterval
     metrics: list[AppLinkMetric] | MISSING = MISSING
     limit: int | MISSING = MISSING
-    sort: AppLinkMetric | MISSING = MISSING
+    sort: AppLinkMetric | MISSING = Field(default=MISSING, init=False)
     links: list[int] | MISSING = MISSING
-    filters: list[EdgeFlowFilter] | MISSING = MISSING
+    filters: list[EdgeFlowFilter] | MISSING = Field(default=MISSING, init=False)
     max_samples: int | MISSING = MISSING
     """Honored by the VCO, though its published schema leaves it out."""
 
@@ -1291,12 +1291,12 @@ class GetEdgeCategorySeries(FilterableRequest):
     )
     interval: ApiInterval
     limit: int | MISSING = MISSING
-    sort: CategoryMetric | MISSING = MISSING
+    sort: CategoryMetric | MISSING = Field(default=MISSING, init=False)
     metrics: list[CategoryMetric] | MISSING = MISSING
     categories: list[TextId] | MISSING = MISSING
     resolve_category_names: bool | MISSING = MISSING
     max_samples: int | MISSING = MISSING
-    filters: list[EdgeFlowFilter] | MISSING = MISSING
+    filters: list[EdgeFlowFilter] | MISSING = Field(default=MISSING, init=False)
 
 
 class EdgeCategorySeriesItem(VcoModel):
@@ -1318,11 +1318,11 @@ class GetEdgeDestSeries(FilterableRequest):
     )
     interval: ApiInterval
     limit: int | MISSING = MISSING
-    sort: DestMetric | MISSING = MISSING
+    sort: DestMetric | MISSING = Field(default=MISSING, init=False)
     destinations: list[str] | MISSING = MISSING
     attribute: DestAttribute | MISSING = MISSING
     max_samples: int | MISSING = MISSING
-    filters: list[EdgeFlowFilter] | MISSING = MISSING
+    filters: list[EdgeFlowFilter] | MISSING = Field(default=MISSING, init=False)
 
 
 class EdgeDestSeriesItem(VcoModel):
@@ -1346,11 +1346,11 @@ class GetEdgeDeviceSeries(FilterableRequest):
     )
     interval: ApiInterval
     limit: int | MISSING = MISSING
-    sort: DeviceMetric | MISSING = MISSING
+    sort: DeviceMetric | MISSING = Field(default=MISSING, init=False)
     metrics: list[DeviceMetric] | MISSING = MISSING
     devices: list[str] | MISSING = MISSING
     max_samples: int | MISSING = MISSING
-    filters: list[EdgeFlowFilter] | MISSING = MISSING
+    filters: list[EdgeFlowFilter] | MISSING = Field(default=MISSING, init=False)
 
 
 class EdgeDeviceSeriesItem(VcoModel):
@@ -1375,11 +1375,11 @@ class GetEdgeSegmentSeries(FilterableRequest):
     )
     interval: ApiInterval
     limit: int | MISSING = MISSING
-    sort: SegmentMetric | MISSING = MISSING
+    sort: SegmentMetric | MISSING = Field(default=MISSING, init=False)
     metrics: list[SegmentMetric] | MISSING = MISSING
     segments: list[TextId] | MISSING = MISSING
     max_samples: int | MISSING = MISSING
-    filters: list[EdgeFlowFilter] | MISSING = MISSING
+    filters: list[EdgeFlowFilter] | MISSING = Field(default=MISSING, init=False)
 
 
 class EdgeSegmentSeriesItem(VcoModel):
@@ -1589,7 +1589,7 @@ class GetEdgeFirewallIdpsMetrics(FilterableRequest):
     view_by: FirewallIdpsViewBy = Field(description="Dimension to group results by")
     interval: ApiInterval
     limit: int | MISSING = MISSING
-    sort: FirewallIdpsMetric | MISSING = MISSING
+    sort: FirewallIdpsMetric | MISSING = Field(default=MISSING, init=False)
     metrics: list[FirewallIdpsMetric] | MISSING = MISSING
     other: bool | MISSING = MISSING
 
@@ -1657,7 +1657,7 @@ class GetEdgeFirewallMaliciousIpMetrics(FilterableRequest):
     metrics: list[FirewallMaliciousIpMetric]
     interval: ApiInterval
     limit: int | MISSING = MISSING
-    sort: FirewallMaliciousIpMetric | MISSING = MISSING
+    sort: FirewallMaliciousIpMetric | MISSING = Field(default=MISSING, init=False)
 
 
 class FirewallMaliciousIpMetricsItem(VcoModel):
@@ -1686,9 +1686,9 @@ class GetEdgeFirewallUrlCategoryMetrics(FilterableRequest):
     view_by: FirewallUrlCategoryViewBy
     interval: ApiInterval
     limit: int | MISSING = MISSING
-    sort: FirewallUrlCategoryMetric | MISSING = MISSING
+    sort: FirewallUrlCategoryMetric | MISSING = Field(default=MISSING, init=False)
     metrics: list[FirewallUrlCategoryMetric] | MISSING = MISSING
-    filters: list[FirewallFilter] | MISSING = MISSING
+    filters: list[FirewallFilter] | MISSING = Field(default=MISSING, init=False)
     other: bool | MISSING = MISSING
 
 
@@ -1719,7 +1719,7 @@ class GetEdgeFirewallUrlReputationMetrics(FilterableRequest):
     view_by: FirewallUrlReputationViewBy
     interval: ApiInterval
     limit: int | MISSING = MISSING
-    sort: FirewallUrlReputationMetric | MISSING = MISSING
+    sort: FirewallUrlReputationMetric | MISSING = Field(default=MISSING, init=False)
     metrics: list[FirewallUrlReputationMetric] | MISSING = MISSING
 
 
@@ -1752,14 +1752,14 @@ class GetEnterpriseFirewallIdpsMetrics(FilterableRequest):
     view_by: EnterpriseFirewallIdpsViewBy
     interval: ApiInterval
     limit: int | MISSING = MISSING
-    sort: EnterpriseFirewallIdpsMetric | MISSING = MISSING
+    sort: EnterpriseFirewallIdpsMetric | MISSING = Field(default=MISSING, init=False)
     metrics: list[EnterpriseFirewallIdpsMetric] | MISSING = MISSING
     other: bool | MISSING = MISSING
     with_: Annotated[list[EnterpriseFirewallIdpsWith] | MISSING, Alias("with")] = (
         MISSING
     )
     edge_logical_ids: list[str] | MISSING = MISSING
-    filters: list[FirewallFilter] | MISSING = MISSING
+    filters: list[FirewallFilter] | MISSING = Field(default=MISSING, init=False)
 
 
 # ---------------------------------------------------------------------------
@@ -1790,7 +1790,9 @@ class GetEnterpriseFirewallEdgeSummaryMetrics(FilterableRequest):
     metrics: list[EnterpriseFirewallEdgeSummaryMetric]
     interval: ApiInterval
     limit: int | MISSING = MISSING
-    sort: EnterpriseFirewallEdgeSummarySortMetric | MISSING = MISSING
+    sort: EnterpriseFirewallEdgeSummarySortMetric | MISSING = Field(
+        default=MISSING, init=False
+    )
     edge_logical_ids: list[str] | MISSING = MISSING
 
 
@@ -1846,7 +1848,7 @@ class GetEnterpriseFirewallMaliciousIpMetrics(FilterableRequest):
     metrics: list[FirewallMaliciousIpMetric]
     interval: ApiInterval
     limit: int | MISSING = MISSING
-    sort: FirewallMaliciousIpMetric | MISSING = MISSING
+    sort: FirewallMaliciousIpMetric | MISSING = Field(default=MISSING, init=False)
     with_: Annotated[list[EnterpriseFirewallMetricsWith] | MISSING, Alias("with")] = (
         MISSING
     )
@@ -1866,14 +1868,14 @@ class GetEnterpriseFirewallUrlCategoryMetrics(FilterableRequest):
     view_by: EnterpriseFirewallUrlCategoryViewBy
     interval: ApiInterval
     limit: int | MISSING = MISSING
-    sort: FirewallUrlCategoryMetric | MISSING = MISSING
+    sort: FirewallUrlCategoryMetric | MISSING = Field(default=MISSING, init=False)
     metrics: list[FirewallUrlCategoryMetric] | MISSING = MISSING
     other: bool | MISSING = MISSING
     with_: Annotated[list[EnterpriseFirewallMetricsWith] | MISSING, Alias("with")] = (
         MISSING
     )
     edge_logical_ids: list[str] | MISSING = MISSING
-    filters: list[FirewallFilter] | MISSING = MISSING
+    filters: list[FirewallFilter] | MISSING = Field(default=MISSING, init=False)
 
 
 # ---------------------------------------------------------------------------
@@ -1889,7 +1891,7 @@ class GetEnterpriseFirewallUrlReputationMetrics(FilterableRequest):
     view_by: EnterpriseFirewallUrlReputationViewBy
     interval: ApiInterval
     limit: int | MISSING = MISSING
-    sort: FirewallUrlReputationMetric | MISSING = MISSING
+    sort: FirewallUrlReputationMetric | MISSING = Field(default=MISSING, init=False)
     metrics: list[FirewallUrlReputationMetric] | MISSING = MISSING
     with_: Annotated[list[EnterpriseFirewallMetricsWith] | MISSING, Alias("with")] = (
         MISSING

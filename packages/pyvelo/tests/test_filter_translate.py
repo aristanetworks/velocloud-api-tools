@@ -1134,17 +1134,21 @@ def test_native_literal_is_sent_as_given_and_capped() -> None:
         _ = split(None, spec, None, quick_search="x" * 256)
 
 
+def _with_quick_search(text: str) -> GetEnterpriseEdges:
+    return GetEnterpriseEdges(enterprise_id=1).model_copy(update={"quick_search": text})
+
+
 def test_a_request_that_sets_quick_search_is_refused() -> None:
     plan = split(None, _QUICK_SPEC, None, quick_search="edge")
     with pytest.raises(FilterError, match="quick_search"):
-        _ = plan.request(GetEnterpriseEdges(enterprise_id=1, quick_search="other"))
+        _ = plan.request(_with_quick_search("other"))
 
 
 def test_a_request_that_sets_quick_search_on_a_read_without_it_is_refused() -> None:
     spec = dataclasses.replace(_QUICK_SPEC, quick_search=None)
     plan = split(None, spec, None)
     with pytest.raises(FilterError, match="no quick search"):
-        _ = plan.request(GetEnterpriseEdges(enterprise_id=1, quick_search="x"))
+        _ = plan.request(_with_quick_search("x"))
 
 
 def test_a_quick_search_that_is_not_text_is_refused() -> None:

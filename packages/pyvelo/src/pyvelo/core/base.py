@@ -2044,7 +2044,7 @@ class ContextView:
 class PaginatedVcoModel(VcoModel):
     """A request of a paginated VCO method; ``next_page_link`` is the page to read."""
 
-    next_page_link: str | MISSING = Field(default=MISSING)  # ty: ignore[invalid-type-form]
+    next_page_link: str | MISSING = Field(default=MISSING, init=False)  # ty: ignore[invalid-type-form]
     max_page_size: ClassVar[int] = 2000
     """The largest page the VCO serves for this method."""
 
@@ -2108,6 +2108,12 @@ class PaginatedResult[ItemT: BaseModel](VcoModel):
 
     metadata: Annotated[PaginationMetadata, Alias("metaData")]
     data: list[ItemT]
+
+
+class CountResult(VcoModel):
+    """A paged read's answer when sent with ``_count``: the rows it would give."""
+
+    count: int
 
 
 class RowsModifiedConfirmation(VcoModel):

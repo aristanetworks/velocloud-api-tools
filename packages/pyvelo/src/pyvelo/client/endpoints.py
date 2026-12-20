@@ -1,0 +1,495 @@
+"""VCO operations declared as data and called with their request's fields.
+
+An endpoint names the VCO method, the request model and what comes back. Read
+from a ``Group``, it is bound to the group's client: calling it builds the request
+from the keyword arguments, which the type checker reads from the request model's
+constructor, so the fields are declared once, on the model. A read that filters or
+sorts takes those through ``where`` first. Every endpoint also takes a request
+already built through ``send``; hand-written methods call endpoints that way and
+never the client's portal methods.
+"""
+
+from abc import ABC, abstractmethod
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from typing import Any, Self, overload, override
+from uuid import UUID
+
+from pydantic import BaseModel, RootModel
+
+from pyvelo.client._client_protocol import VcoClientBaseProtocol
+from pyvelo.client.exceptions import VcoError, VcoOperationError
+from pyvelo.client.filters.report import Reported, refuse_local_count
+from pyvelo.client.filters.request import FilterableRequest
+from pyvelo.client.filters.spec import FilterSpec
+from pyvelo.client.filters.translate import Split, split
+from pyvelo.client.operations.metrics import (
+    reported,
+    series,
+)
+from pyvelo.client.paged import Paged
+from pyvelo.client.schemas.search import SearchReply
+from pyvelo.core import PaginatedVcoModel, VcoModel
+from pyvelo.core.base import IdentityLookup
+from pyvelo.core.filters import Filter, Sort
+from pyvelo.core.versions import EVERY_VERSION, Availability
+
+
+class Group:
+    """A group of endpoints sharing one client and its default enterprise."""
+
+    def __init__(
+        self, client: VcoClientBaseProtocol, *, enterprise_id: int | None = None
+    ) -> None:
+        """Bind the group to a client with an optional enterprise default."""
+        self.client: VcoClientBaseProtocol = client
+        self.enterprise_id: int | None = enterprise_id
+
+    def scoped[R: VcoModel](self, request: R) -> R:
+        """*request* with the default enterprise, unless it names one or has none."""
+        if (
+            self.enterprise_id is None
+            or "enterprise_id" not in type(request).model_fields
+            or "enterprise_id" in request.model_fields_set
+        ):
+            return request
+        return request.model_copy(update={"enterprise_id": self.enterprise_id})
+
+
+@dataclass(frozen=True, kw_only=True)
+class Declared[**P, Req: VcoModel, Bound](ABC):
+    """A descriptor for a typed VCO operation."""
+
+    method: str
+    request: Callable[P, Req]
+    adjust: Callable[[Req], Req] | None = None
+    """What this endpoint always changes on a request, such as a field it fixes."""
+    tags: frozenset[str] = frozenset()
+    availability: Availability = EVERY_VERSION
+
+    @abstractmethod
+    def _bind(self, group: Group) -> Bound: ...
+
+    def prepared(self, group: Group, request: Req) -> Req:
+        """Apply enterprise scope before the operation adjustment."""
+        request = group.scoped(request)
+        return request if self.adjust is None else self.adjust(request)
+
+    @overload
+    def __get__(self, group: None, owner: type[Group]) -> Self: ...
+    @overload
+    def __get__(self, group: Group, owner: type[Group]) -> Bound: ...
+    def __get__(self, group: Group | None, owner: type[Group]) -> Self | Bound:
+        """Bind only when accessed through a group instance."""
+        return self if group is None else self._bind(group)
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Choices:
+    filters: Filter | None = None
+    ids: IdentityLookup | None = None
+    sort: Sort | None = None
+    quick_search: str | None = None
+    start: str | None = None
+    """A ``next_page_link`` saved from an earlier read, to read on from."""
+
+    def split(self, spec: FilterSpec[Any]) -> Split[Any]:
+        return split(
+            self.filters, spec, self.ids, sort=self.sort, quick_search=self.quick_search
+        )
+
+
+def _spec_for[Req: VcoModel](
+    spec_of: Callable[[Req], FilterSpec[Any]] | None, request: Req
+) -> FilterSpec[Any]:
+    if spec_of is not None:
+        return spec_of(request)
+    if not isinstance(request, FilterableRequest):
+        raise TypeError(f"{type(request).__name__} declares no filters")
+    return request.filterable
+
+
+type Refusal[Req] = Callable[[VcoError, Req], Exception | None]
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Portal[**P, Req: VcoModel, Bound](Declared[P, Req, Bound], ABC):
+    validation_context: Mapping[str, object] | None = None
+    """The context the answer is validated with."""
+    refuse: Refusal[Req] | None = None
+    """pyvelo's error for a VCO error that means something about the request."""
+
+    async def answer[T: BaseModel](
+        self, group: Group, request: Req, answer: type[T]
+    ) -> T:
+        request = self.prepared(group, request)
+        context = (
+            None if self.validation_context is None else dict(self.validation_context)
+        )
+        try:
+            return await group.client.portal(
+                self.method, request, answer, validation_context=context
+            )
+        except VcoError as error:
+            refusal = None if self.refuse is None else self.refuse(error, request)
+            if refusal is None:
+                raise
+            raise refusal from error
+
+
+@dataclass(frozen=True, kw_only=True)
+class Call[**P, Req: VcoModel, Res: BaseModel](
+    _Portal[P, Req, "_BoundCall[P, Req, Res]"]
+):
+    """A method whose result is one model."""
+
+    result: type[Res]
+
+    @override
+    def _bind(self, group: Group) -> "_BoundCall[P, Req, Res]":
+        return _BoundCall(self, group)
+
+
+class _BoundCall[**P, Req: VcoModel, Res: BaseModel]:
+    def __init__(self, endpoint: Call[P, Req, Res], group: Group) -> None:
+        self.endpoint: Call[P, Req, Res] = endpoint
+        self.group: Group = group
+
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Awaitable[Res]:
+        return self.send(self.endpoint.request(*args, **kwargs))
+
+    async def send(self, request: Req) -> Res:
+        """The result for a request already built."""
+        return await self.endpoint.answer(self.group, request, self.endpoint.result)
+
+
+@dataclass(frozen=True, kw_only=True)
+class RootCall[**P, Req: VcoModel, Root](
+    _Portal[P, Req, "_BoundRootCall[P, Req, Root]"]
+):
+    """A method whose answer is read as a root model and given as its root."""
+
+    result: type[RootModel[Root]]
+
+    @override
+    def _bind(self, group: Group) -> "_BoundRootCall[P, Req, Root]":
+        return _BoundRootCall(self, group)
+
+
+class _BoundRootCall[**P, Req: VcoModel, Root]:
+    def __init__(self, endpoint: RootCall[P, Req, Root], group: Group) -> None:
+        self.endpoint: RootCall[P, Req, Root] = endpoint
+        self.group: Group = group
+
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Awaitable[Root]:
+        return self.send(self.endpoint.request(*args, **kwargs))
+
+    async def send(self, request: Req) -> Root:
+        """The answer's root for a request already built."""
+        answer = await self.endpoint.answer(self.group, request, self.endpoint.result)
+        return answer.root
+
+
+@dataclass(frozen=True, kw_only=True)
+class ListCall[**P, Req: VcoModel, Item: BaseModel](
+    Declared[P, Req, "_BoundListCall[P, Req, Item]"]
+):
+    """A method whose result is a list of models."""
+
+    item: type[Item]
+
+    @override
+    def _bind(self, group: Group) -> "_BoundListCall[P, Req, Item]":
+        return _BoundListCall(self, group)
+
+
+class _BoundListCall[**P, Req: VcoModel, Item: BaseModel]:
+    def __init__(self, endpoint: ListCall[P, Req, Item], group: Group) -> None:
+        self.endpoint: ListCall[P, Req, Item] = endpoint
+        self.group: Group = group
+
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Awaitable[Sequence[Item]]:
+        return self.send(self.endpoint.request(*args, **kwargs))
+
+    async def send(self, request: Req) -> Sequence[Item]:
+        """The items for a request already built."""
+        return await self.group.client.portal_list(
+            self.endpoint.method,
+            self.endpoint.prepared(self.group, request),
+            self.endpoint.item,
+        )
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Ranked[**P, Req: VcoModel, Item: BaseModel, Bound](Declared[P, Req, Bound], ABC):
+    item: type[Item]
+    series: bool = False
+    """Whether the VCO keeps only its top groups, so ``limit`` needs named groups."""
+    spec: Callable[[Req], FilterSpec[Any]] | None = None
+    """The filter spec for a request; the default is the request model's own."""
+
+
+@dataclass(frozen=True, kw_only=True)
+class FilteredList[**P, Req: VcoModel, Item: BaseModel](
+    _Ranked[P, Req, Item, "_BoundFilteredList[P, Req, Item]"]
+):
+    """A ranked list whose filters and sort are split between the VCO and pyvelo."""
+
+    @override
+    def _bind(self, group: Group) -> "_BoundFilteredList[P, Req, Item]":
+        return _BoundFilteredList(self, group, _Choices())
+
+
+@dataclass(frozen=True, kw_only=True)
+class SortedList[**P, Req: VcoModel, Item: BaseModel](
+    _Ranked[P, Req, Item, "_BoundSortedList[P, Req, Item]"]
+):
+    """A ranked list that takes a sort and no filters."""
+
+    @override
+    def _bind(self, group: Group) -> "_BoundSortedList[P, Req, Item]":
+        return _BoundSortedList(self, group, _Choices())
+
+
+class _BoundRanked[**P, Req: VcoModel, Item: BaseModel]:
+    def __init__(
+        self, endpoint: _Ranked[P, Req, Item, Any], group: Group, choices: _Choices
+    ) -> None:
+        self.endpoint: _Ranked[P, Req, Item, Any] = endpoint
+        self.group: Group = group
+        self.choices: _Choices = choices
+
+    def __call__(
+        self, *args: P.args, **kwargs: P.kwargs
+    ) -> Awaitable[Reported[list[Item]]]:
+        return self.send(self.endpoint.request(*args, **kwargs))
+
+    async def send(self, request: Req) -> Reported[list[Item]]:
+        """The ranked items for a request already built, with where the filter went."""
+        request = self.endpoint.prepared(self.group, request)
+        plan = self.choices.split(_spec_for(self.endpoint.spec, request))
+        prepared = (
+            series(plan, request) if self.endpoint.series else plan.request(request)
+        )
+        return await reported(
+            self.group.client.portal_list(
+                self.endpoint.method, prepared, self.endpoint.item
+            ),
+            plan.report,
+        )
+
+
+class _BoundFilteredList[**P, Req: VcoModel, Item: BaseModel](
+    _BoundRanked[P, Req, Item]
+):
+    def where(
+        self,
+        filters: Filter | None = None,
+        *,
+        ids: IdentityLookup | None = None,
+        sort: Sort | None = None,
+    ) -> Self:
+        """This read with *filters*, their IDs resolved through *ids*, and *sort*."""
+        return type(self)(
+            self.endpoint, self.group, _Choices(filters=filters, ids=ids, sort=sort)
+        )
+
+
+class _BoundSortedList[**P, Req: VcoModel, Item: BaseModel](_BoundRanked[P, Req, Item]):
+    def where(self, *, sort: Sort) -> Self:
+        """This read with *sort*."""
+        return type(self)(self.endpoint, self.group, _Choices(sort=sort))
+
+
+type Prepare[Req] = Callable[[Req, Split[Any], FilterSpec[Any]], Req]
+
+
+@dataclass(frozen=True, kw_only=True)
+class Counted[Answer: BaseModel]:
+    """How the VCO answers a read sent with ``_count``: the model and its total."""
+
+    answer: type[Answer]
+    total: Callable[[Answer], int | None]
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Paged[**P, Req: PaginatedVcoModel, Item, Bound](Declared[P, Req, Bound], ABC):
+    prepare: Prepare[Req] | None = None
+    """Apply the remote filters, defaulting to ``Split.request``."""
+    spec: Callable[[Req], FilterSpec[Any]] | None = None
+    """The filter spec for a request; the default is the request model's own."""
+
+    @abstractmethod
+    def items(self, client: VcoClientBaseProtocol, request: Req) -> Paged[Item]: ...
+
+
+@dataclass(frozen=True, kw_only=True)
+class _Rows[**P, Req: PaginatedVcoModel, Item: BaseModel, Bound](
+    _Paged[P, Req, Item, Bound], ABC
+):
+    item: type[Item]
+    finish: Callable[[Paged[Item]], Paged[Item]] | None = None
+    """A last step on the read, before pyvelo's part of the split."""
+
+    @override
+    def items(self, client: VcoClientBaseProtocol, request: Req) -> Paged[Item]:
+        read = client.paged(self.method, request, self.item)
+        return read if self.finish is None else self.finish(read)
+
+
+@dataclass(frozen=True, kw_only=True)
+class PagedRead[**P, Req: PaginatedVcoModel, Item: BaseModel](
+    _Rows[P, Req, Item, "_BoundPagedRead[P, Req, Item]"]
+):
+    """A lazy read with filtering and sorting split between VCO and pyvelo."""
+
+    @override
+    def _bind(self, group: Group) -> "_BoundPagedRead[P, Req, Item]":
+        return _BoundPagedRead(self, group, _Choices())
+
+
+@dataclass(frozen=True, kw_only=True)
+class CountedRead[**P, Req: PaginatedVcoModel, Item: BaseModel, Answer: BaseModel](
+    _Rows[P, Req, Item, "_BoundCountedRead[P, Req, Item, Answer]"]
+):
+    """A paged read that also counts its rows on the VCO, through the same filters."""
+
+    count: Counted[Answer]
+    prepare_count: Callable[[Req], Req] | None = None
+
+    def __post_init__(self) -> None:
+        """Require support for the VCO count field."""
+        request = self.request
+        if not isinstance(request, type) or "count" not in request.model_fields:
+            raise TypeError(f"{self.method}: the request model has no count field")
+
+    @override
+    def _bind(self, group: Group) -> "_BoundCountedRead[P, Req, Item, Answer]":
+        return _BoundCountedRead(self, group, _Choices())
+
+
+@dataclass(frozen=True, kw_only=True)
+class ExpandedRead[**P, Req: PaginatedVcoModel, Row: BaseModel, Item](
+    _Paged[P, Req, Item, "_BoundPagedRead[P, Req, Item]"]
+):
+    """A paged method whose rows each give any number of items, before filtering."""
+
+    row: type[Row]
+    expand: Callable[[Row], Iterable[Item]]
+
+    @override
+    def _bind(self, group: Group) -> "_BoundPagedRead[P, Req, Item]":
+        return _BoundPagedRead(self, group, _Choices())
+
+    @override
+    def items(self, client: VcoClientBaseProtocol, request: Req) -> Paged[Item]:
+        return client.paged(self.method, request, self.row).flat_map(self.expand)
+
+
+class _BoundPagedRead[**P, Req: PaginatedVcoModel, Item]:
+    def __init__(
+        self, endpoint: _Paged[P, Req, Item, Any], group: Group, choices: _Choices
+    ) -> None:
+        self.endpoint: _Paged[P, Req, Item, Any] = endpoint
+        self.group: Group = group
+        self.choices: _Choices = choices
+
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Paged[Item]:
+        return self.send(self.endpoint.request(*args, **kwargs))
+
+    def where(
+        self,
+        filters: Filter | None = None,
+        *,
+        ids: IdentityLookup | None = None,
+        sort: Sort | None = None,
+        quick_search: str | None = None,
+    ) -> Self:
+        """Apply filters, ID resolution, sorting and literal search to this read."""
+        return type(self)(
+            self.endpoint,
+            self.group,
+            replace(
+                self.choices,
+                filters=filters,
+                ids=ids,
+                sort=sort,
+                quick_search=quick_search,
+            ),
+        )
+
+    def resume(self, next_page_link: str) -> Self:
+        """This read, starting at *next_page_link* saved from an earlier read."""
+        return type(self)(
+            self.endpoint, self.group, replace(self.choices, start=next_page_link)
+        )
+
+    def send(self, request: Req) -> Paged[Item]:
+        """The read of a request already built."""
+        prepared, plan = self._planned(request)
+        start = self.choices.start
+        if start is not None:
+            prepared = prepared.model_copy(update={"next_page_link": start})
+        return plan.apply(self.endpoint.items(self.group.client, prepared))
+
+    def _planned(self, request: Req) -> tuple[Req, Split[Any]]:
+        request = self.endpoint.prepared(self.group, request)
+        spec = _spec_for(self.endpoint.spec, request)
+        plan = self.choices.split(spec)
+        prepare = self.endpoint.prepare
+        prepared = (
+            plan.request(request) if prepare is None else prepare(request, plan, spec)
+        )
+        return prepared, plan
+
+
+class _BoundCountedRead[
+    **P,
+    Req: PaginatedVcoModel,
+    Item: BaseModel,
+    Answer: BaseModel,
+](_BoundPagedRead[P, Req, Item]):
+    def __init__(
+        self,
+        endpoint: CountedRead[P, Req, Item, Answer],
+        group: Group,
+        choices: _Choices,
+    ) -> None:
+        super().__init__(endpoint, group, choices)
+        self.prepare_count: Callable[[Req], Req] | None = endpoint.prepare_count
+        self.counted: Counted[Answer] = endpoint.count
+
+    def count(self, *args: P.args, **kwargs: P.kwargs) -> Awaitable[int]:
+        """The VCO's count of the rows this read gives, through the same filters."""
+        return self.count_of(self.endpoint.request(*args, **kwargs))
+
+    async def count_of(self, request: Req) -> int:
+        """The VCO's count of the rows a request already built reads."""
+        prepared, plan = self._planned(request)
+        refuse_local_count(plan.report)
+        if self.prepare_count is not None:
+            prepared = self.prepare_count(prepared)
+        method = self.endpoint.method
+        answer = await self.group.client.portal(
+            method, prepared.model_copy(update={"count": True}), self.counted.answer
+        )
+        total = self.counted.total(answer)
+        if total is None:
+            raise VcoOperationError(method, "the count answer has no total")
+        return total
+
+
+@dataclass(frozen=True, kw_only=True)
+class SearchCall:
+    """Read a page of a search resource over HTTP GET."""
+
+    resource: str
+
+    async def send(
+        self,
+        client: VcoClientBaseProtocol,
+        enterprise_logical_id: UUID,
+        params: Mapping[str, str],
+    ) -> SearchReply:
+        """Send a single page request."""
+        return await client.search(self.resource, enterprise_logical_id, params)

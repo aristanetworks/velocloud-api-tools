@@ -34,6 +34,13 @@ from pyvelo.client.exceptions import (
     VcoOperationError,
     VcoReadOnlyError,
 )
+from pyvelo.client.groups.configuration import ConfigurationGroup
+from pyvelo.client.groups.edge import EdgeGroup
+from pyvelo.client.groups.enterprise import EnterpriseGroup
+from pyvelo.client.groups.event import EventGroup
+from pyvelo.client.groups.metrics import MetricsGroup
+from pyvelo.client.groups.monitoring import MonitoringGroup
+from pyvelo.client.groups.software_update import SoftwareUpdateGroup
 from pyvelo.client.method_classes import is_read
 from pyvelo.client.operations.alert import AlertMixin
 from pyvelo.client.operations.branding import BrandingMixin
@@ -221,6 +228,13 @@ class VcoClientProtocol(
     _exchange_hook: ExchangeHook | None = None
     _request_index: int = 0
     _ws_cache: VcoWebSocket | None = None
+    metrics: MetricsGroup
+    configuration: ConfigurationGroup
+    edge: EdgeGroup
+    enterprise: EnterpriseGroup
+    monitoring: MonitoringGroup
+    software_update: SoftwareUpdateGroup
+    event: EventGroup
     _read_only: bool = False
 
     @property

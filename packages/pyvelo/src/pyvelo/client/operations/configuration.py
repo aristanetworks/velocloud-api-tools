@@ -97,7 +97,7 @@ if TYPE_CHECKING:
     from pyvelo.core.response_check import ServerChange
 
 
-def _level_context(
+def level_context(
     level: ConfigContext | None, *, refs_loaded: bool = True
 ) -> dict[str, object] | None:
     """The validation context that puts a returned module at config level *level*.
@@ -150,7 +150,7 @@ def _is_firewall_row(value: object) -> str:
     )
 
 
-class _UnleveledAnswer(
+class UnleveledAnswer(
     RootModel[
         Annotated[
             Annotated[dict[str, Any], Tag("firewall")]
@@ -168,7 +168,7 @@ class _UnleveledAnswer(
     model_config: ClassVar[ConfigDict] = ConfigDict(hide_input_in_errors=True)
 
 
-def _unleveled_firewall_row(answer: dict[str, Any]) -> LayerUnknownError:
+def unleveled_firewall_row(answer: dict[str, Any]) -> LayerUnknownError:
     """The ``LayerUnknownError`` for the firewall row *answer*.
 
     *answer* is the row an update was answered with when it was given no level.
@@ -243,7 +243,7 @@ def _parse_row(
         else ConfigurationModuleList[Profile]
     )
     return rows.model_validate_json(
-        json.dumps([row]), context=_level_context(level)
+        json.dumps([row]), context=level_context(level)
     ).root[0]
 
 
@@ -870,7 +870,7 @@ class ConfigurationMixin(Protocol):
             "configuration/getConfigurationModules",
             request,
             rows,
-            validation_context=_level_context(None, refs_loaded=False),
+            validation_context=level_context(None, refs_loaded=False),
         )
         return result.root
 
@@ -918,7 +918,7 @@ class ConfigurationMixin(Protocol):
                 "configuration/insertConfigurationModule",
                 request,
                 inserted,
-                validation_context=_level_context(level, refs_loaded=False),
+                validation_context=level_context(level, refs_loaded=False),
             )
             result = answer.root
         else:
@@ -975,18 +975,18 @@ class ConfigurationMixin(Protocol):
                     unleveled = await self.portal(
                         "configuration/updateConfigurationModule",
                         request,
-                        _UnleveledAnswer,
-                        validation_context=_level_context(None),
+                        UnleveledAnswer,
+                        validation_context=level_context(None),
                     )
                     if isinstance(unleveled.root, dict):
-                        raise _unleveled_firewall_row(unleveled.root)
+                        raise unleveled_firewall_row(unleveled.root)
                     answer = unleveled.root
                 else:
                     answer = await self.portal(
                         "configuration/updateConfigurationModule",
                         request,
                         updated,
-                        validation_context=_level_context(level),
+                        validation_context=level_context(level),
                     )
                 result = answer.root
             else:

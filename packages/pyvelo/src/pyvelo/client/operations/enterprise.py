@@ -149,7 +149,7 @@ if TYPE_CHECKING:
     from pyvelo.core.filters import Filter, Sort
 
 
-def _edge_request(
+def edge_request(
     request: GetEnterpriseEdges,
     plan: Split[ApiFilterTree],
     spec: FilterSpec[ApiFilterTree],
@@ -197,7 +197,7 @@ class EnterpriseMixin(Protocol):
         return plan.apply(
             self.paged(
                 vco_method_of(_EnterpriseClient.get_enterprise_edges),
-                _edge_request(request, plan, spec),
+                edge_request(request, plan, spec),
                 GetEnterpriseEdgesItem,
             )
         )
@@ -226,7 +226,7 @@ class EnterpriseMixin(Protocol):
         return plan.apply(
             self.paged(
                 vco_method_of(_EnterpriseClient.get_enterprise_edge_links),
-                _edge_request(request, plan, EDGE_LINK_FILTERS),
+                edge_request(request, plan, EDGE_LINK_FILTERS),
                 GetEnterpriseEdgesItem,
             ).flat_map(EnterpriseEdgeLink.of_edge)
         )
