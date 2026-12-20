@@ -2053,8 +2053,10 @@ class PaginatedVcoModel(VcoModel):
     @model_validator(mode="before")
     @classmethod
     def _refuse_previous_page(cls, data: object) -> object:
-        if isinstance(data, Mapping) and (
-            "prev_page_link" in data or "prevPageLink" in data
+        if isinstance(data, Mapping) and any(
+            data[key] is not MISSING
+            for key in ("prev_page_link", "prevPageLink")
+            if key in data
         ):
             raise ValueError("prev_page_link is unsupported because reads page forward")
         return data
