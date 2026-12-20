@@ -2,6 +2,7 @@
 
 from typing import final
 
+from pyvelo.client.attributes import OperationAttributes
 from pyvelo.client.endpoints import (
     Group,
     PagedRead,
@@ -19,6 +20,9 @@ class EventGroup(Group):
     """The event operations."""
 
     get_enterprise_events = PagedRead(
+        attributes=OperationAttributes(
+            entity="event", kind="events", effect="read", topics=frozenset({"alerts"})
+        ),
         method="event/getEnterpriseEventsList",
         request=GetEnterpriseEvents,
         item=GetEnterpriseEventsItem,

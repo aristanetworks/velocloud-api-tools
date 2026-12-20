@@ -1,0 +1,235 @@
+"""Internal operation index built from unbound declarations."""
+
+import inspect
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from functools import cache
+from types import MappingProxyType
+from typing import Literal, cast, get_args, get_type_hints
+
+from pyvelo.client.attributes import Anchor, OperationAttributes, Time
+from pyvelo.client.endpoints import (
+    Call,
+    CountedRead,
+    Declared,
+    ExpandedRead,
+    FilteredList,
+    Group,
+    ListCall,
+    PagedRead,
+    RootCall,
+    SortedList,
+)
+from pyvelo.client.protocol import VcoClientProtocol
+from pyvelo.core import VcoModel
+from pyvelo.core.versions import Availability, VcoVersionError
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Capabilities:
+    """Choices available through a bound operation."""
+
+    paged: bool = False
+    countable: bool = False
+    expanded: bool = False
+    filterable: bool = False
+    sortable: bool = False
+    quick_search: bool = False
+    reported: bool = False
+
+    @property
+    def resumable(self) -> bool:
+        """A paged declaration accepts a saved page link."""
+        return self.paged
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Operation:
+    """One qualified name and its wire and public contracts."""
+
+    name: str
+    method: str | None
+    request: object
+    result: object
+    attributes: OperationAttributes
+    anchor: Anchor
+    time: Time | None
+    availability: Availability | None
+    tags: frozenset[str]
+    capabilities: Capabilities
+    shape: Literal["model", "root", "list", "paged", "reported", "helper"]
+    layer: Literal["wire", "shaped", "composite"]
+    transport: Literal["portal", "search"] | None
+    mode: Literal["awaited", "lazy", "streaming", "sync"]
+
+    @property
+    def public(self) -> bool:
+        """Whether this operation is part of the public API."""
+        return not self.name.split(".")[-1].startswith("_")
+
+    @property
+    def cardinality(self) -> Literal["summary", "many", "one"]:
+        """Describe the public rows independently of pagination."""
+        if self.attributes.summary:
+            return "summary"
+        return "many" if self.shape in ("list", "paged", "reported") else "one"
+
+
+def _anchor(fields: set[str]) -> Anchor:
+    if "edge_id" in fields:
+        return "edge"
+    if "gateway_id" in fields:
+        return "gateway"
+    if "profile_id" in fields or "configuration_id" in fields:
+        return "profile"
+    if "enterprise_id" in fields:
+        return "enterprise"
+    if "enterprise_proxy_id" in fields:
+        return "partner"
+    return "operator"
+
+
+def _operation(name: str, endpoint: Declared[..., VcoModel, object]) -> Operation:
+    request = endpoint.request
+    if not isinstance(request, type) or not issubclass(request, VcoModel):
+        raise TypeError(f"{name} needs a request model")
+    fields = set(request.model_fields)
+    attrs = endpoint.attributes
+    paged = isinstance(endpoint, (PagedRead, ExpandedRead, CountedRead))
+    ranked = isinstance(endpoint, (FilteredList, SortedList))
+    caps = Capabilities(
+        paged=paged,
+        countable=isinstance(endpoint, CountedRead),
+        expanded=isinstance(endpoint, ExpandedRead),
+        filterable=paged or isinstance(endpoint, FilteredList),
+        sortable=paged or ranked,
+        quick_search=paged and "quick_search" in fields,
+        reported=ranked or paged,
+    )
+    result: object
+    if isinstance(endpoint, ExpandedRead):
+        result = get_args(get_type_hints(endpoint.expand)["return"])[0]
+    elif isinstance(endpoint, (Call, RootCall)):
+        result = endpoint.result
+    elif isinstance(
+        endpoint, (ListCall, FilteredList, SortedList, PagedRead, CountedRead)
+    ):
+        result = endpoint.item
+    else:
+        raise TypeError(name)
+    time = attrs.time
+    if time is None and attrs.effect == "read":
+        time = (
+            "bucketed"
+            if attrs.kind == "series"
+            else "interval"
+            if "interval" in fields
+            else "now"
+        )
+    return Operation(
+        name=name,
+        method=endpoint.method,
+        request=request,
+        result=result,
+        attributes=attrs,
+        anchor=attrs.anchor or _anchor(fields),
+        time=time,
+        availability=endpoint.availability,
+        tags=endpoint.tags,
+        capabilities=caps,
+        shape="paged"
+        if paged
+        else "reported"
+        if ranked
+        else "list"
+        if isinstance(endpoint, ListCall)
+        else "root"
+        if isinstance(endpoint, RootCall)
+        else "model",
+        layer="shaped"
+        if caps.expanded or ranked or isinstance(endpoint, RootCall)
+        else "wire",
+        transport="portal",
+        mode="lazy" if paged else "awaited",
+    )
+
+
+def validate(operations: Iterable[Operation]) -> None:
+    """Reject conflicting facts about a single VCO method."""
+    seen: dict[str, Operation] = {}
+    for op in operations:
+        if op.method is None:
+            continue
+        old = seen.setdefault(op.method, op)
+        if old.availability != op.availability:
+            raise VcoVersionError(f"operations sending {op.method} differ in versions")
+        a, b = old.attributes, op.attributes
+        if (a.effect, a.destructive, a.idempotent, a.audience) != (
+            b.effect,
+            b.destructive,
+            b.idempotent,
+            b.audience,
+        ):
+            raise ValueError(
+                f"operations sending {op.method} disagree on effect or access"
+            )
+
+
+def _members(prefix: str, group: type) -> Iterable[Operation]:
+    for name, value in vars(group).items():
+        qualified = prefix + name
+        if isinstance(value, Declared):
+            yield _operation(qualified, cast("Declared[...,VcoModel,object]", value))
+        elif inspect.isfunction(value):
+            attrs: object = vars(value).get("__pyvelo_helper__")
+            if isinstance(attrs, OperationAttributes):
+                sig = inspect.signature(value)
+                yield Operation(
+                    name=qualified,
+                    method=None,
+                    request=sig.parameters,
+                    result=sig.return_annotation,
+                    attributes=attrs,
+                    anchor=attrs.anchor or "operator",
+                    time=attrs.time,
+                    availability=None,
+                    tags=frozenset(),
+                    capabilities=Capabilities(),
+                    shape="helper",
+                    layer="composite",
+                    transport=None,
+                    mode="streaming"
+                    if inspect.isasyncgenfunction(value)
+                    else "awaited"
+                    if inspect.iscoroutinefunction(value)
+                    else "sync",
+                )
+            elif prefix and not name.startswith("_"):
+                raise ValueError(f"missing operation attributes for {qualified}")
+
+
+@cache
+def catalog() -> Mapping[str, Operation]:
+    """Index all public and private operations without constructing a client."""
+    entries = {op.name: op for op in _members("", VcoClientProtocol)}
+    for name, group in inspect.get_annotations(VcoClientProtocol).items():
+        if isinstance(group, type) and issubclass(group, Group):
+            entries.update((op.name, op) for op in _members(name + ".", group))
+    validate(entries.values())
+    return MappingProxyType(entries)
+
+
+def find(
+    *,
+    method: str | None = None,
+    attributes: OperationAttributes | None = None,
+    capabilities: Capabilities | None = None,
+) -> tuple[Operation, ...]:
+    """Select catalog records that match all supplied criteria."""
+    return tuple(
+        op
+        for op in catalog().values()
+        if (method is None or method == op.method)
+        and (attributes is None or attributes == op.attributes)
+        and (capabilities is None or capabilities == op.capabilities)
+    )

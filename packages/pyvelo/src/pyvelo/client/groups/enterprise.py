@@ -4,6 +4,7 @@ from typing import final
 
 from pydantic import MISSING
 
+from pyvelo.client.attributes import OperationAttributes
 from pyvelo.client.endpoints import (
     Counted,
     CountedRead,
@@ -52,6 +53,12 @@ class EnterpriseGroup(Group):
     """The enterprise operations."""
 
     get_enterprise_edges = PagedRead(
+        attributes=OperationAttributes(
+            entity="edge",
+            kind="inventory",
+            effect="read",
+            topics=frozenset({"platform"}),
+        ),
         method="enterprise/getEnterpriseEdges",
         request=GetEnterpriseEdges,
         item=GetEnterpriseEdgesItem,
@@ -60,6 +67,12 @@ class EnterpriseGroup(Group):
     )
 
     get_enterprise_edge_links = ExpandedRead(
+        attributes=OperationAttributes(
+            entity="link",
+            kind="inventory",
+            effect="read",
+            topics=frozenset({"overlay"}),
+        ),
         method="enterprise/getEnterpriseEdges",
         request=GetEnterpriseEdges,
         row=GetEnterpriseEdgesItem,
@@ -72,6 +85,12 @@ class EnterpriseGroup(Group):
     """The WAN links of the enterprise's edges, one item per link with its edge."""
 
     get_enterprise_edge_list = CountedRead(
+        attributes=OperationAttributes(
+            entity="edge",
+            kind="inventory",
+            effect="read",
+            topics=frozenset({"platform"}),
+        ),
         method="enterprise/getEnterpriseEdgeList",
         request=GetEnterpriseEdgeList,
         item=GetEnterpriseEdgeListItem,

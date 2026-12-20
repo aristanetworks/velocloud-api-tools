@@ -2,6 +2,7 @@
 
 from typing import final
 
+from pyvelo.client.attributes import OperationAttributes
 from pyvelo.client.endpoints import (
     Counted,
     CountedRead,
@@ -27,6 +28,9 @@ class MonitoringGroup(Group):
     """The monitoring operations."""
 
     get_link_degradation_details = CountedRead(
+        attributes=OperationAttributes(
+            entity="link", kind="status", effect="read", topics=frozenset({"overlay"})
+        ),
         method="monitoring/getLinkDegradationDetails",
         request=GetLinkDegradationDetails,
         item=DegradationDetailItem,

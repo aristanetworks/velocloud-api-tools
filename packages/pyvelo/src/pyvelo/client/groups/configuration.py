@@ -9,6 +9,7 @@ from typing import Any, Final, final, overload
 
 from pydantic import MISSING
 
+from pyvelo.client.attributes import OperationAttributes, helper
 from pyvelo.client.endpoints import Call, Group, ListCall, RootCall
 from pyvelo.client.exceptions import (
     ConfigConflictError,
@@ -107,6 +108,13 @@ class ConfigurationGroup(Group):
     """The VCO's ``configuration/`` methods (a part of them)."""
 
     delete_configuration_module = Call(
+        attributes=OperationAttributes(
+            entity="module",
+            kind="configuration",
+            effect="delete",
+            topics=frozenset({"platform"}),
+            destructive=True,
+        ),
         method="configuration/deleteConfigurationModule",
         request=DeleteConfigurationModule,
         result=RowsModifiedConfirmation,
@@ -115,6 +123,12 @@ class ConfigurationGroup(Group):
     """Delete one module of a configuration; 0 rows means nothing was deleted."""
 
     get_edge_configuration_modules = RootCall(
+        attributes=OperationAttributes(
+            entity="module",
+            kind="configuration",
+            effect="read",
+            topics=frozenset({"platform"}),
+        ),
         method=_MODULES,
         request=GetConfigurationModules,
         result=ConfigurationModuleList[Edge],
@@ -124,6 +138,12 @@ class ConfigurationGroup(Group):
     """An edge configuration's modules."""
 
     get_profile_configuration_modules = RootCall(
+        attributes=OperationAttributes(
+            entity="module",
+            kind="configuration",
+            effect="read",
+            topics=frozenset({"platform"}),
+        ),
         method=_MODULES,
         request=GetConfigurationModules,
         result=ConfigurationModuleList[Profile],
@@ -133,6 +153,12 @@ class ConfigurationGroup(Group):
     """A profile configuration's modules."""
 
     get_configuration_module_versions = ListCall(
+        attributes=OperationAttributes(
+            entity="module",
+            kind="configuration",
+            effect="read",
+            topics=frozenset({"platform"}),
+        ),
         method=_MODULES,
         request=GetConfigurationModules,
         item=ConfigurationModuleVersion,
@@ -142,6 +168,12 @@ class ConfigurationGroup(Group):
     """The identity and ``version`` of each module row, read without its data."""
 
     _update_configuration_module_rows = Call(
+        attributes=OperationAttributes(
+            entity="module",
+            kind="configuration",
+            effect="update",
+            topics=frozenset({"platform"}),
+        ),
         method=_UPDATE,
         request=UpdateConfigurationModule,
         result=RowsModifiedConfirmation,
@@ -152,6 +184,12 @@ class ConfigurationGroup(Group):
     """Update a module, answered with the count of rows written."""
 
     _update_edge_configuration_module = RootCall(
+        attributes=OperationAttributes(
+            entity="module",
+            kind="configuration",
+            effect="update",
+            topics=frozenset({"platform"}),
+        ),
         method=_UPDATE,
         request=UpdateConfigurationModule,
         result=UpdateConfigurationModuleResult[Edge],
@@ -163,6 +201,12 @@ class ConfigurationGroup(Group):
     """Update an edge's module, answered with the row as stored (or a row count)."""
 
     _update_profile_configuration_module = RootCall(
+        attributes=OperationAttributes(
+            entity="module",
+            kind="configuration",
+            effect="update",
+            topics=frozenset({"platform"}),
+        ),
         method=_UPDATE,
         request=UpdateConfigurationModule,
         result=UpdateConfigurationModuleResult[Profile],
@@ -174,6 +218,12 @@ class ConfigurationGroup(Group):
     """Update a profile's module, answered with the row as stored (or a row count)."""
 
     _update_unleveled_configuration_module = RootCall(
+        attributes=OperationAttributes(
+            entity="module",
+            kind="configuration",
+            effect="update",
+            topics=frozenset({"platform"}),
+        ),
         method=_UPDATE,
         request=UpdateConfigurationModule,
         result=UnleveledAnswer,
@@ -191,6 +241,14 @@ class ConfigurationGroup(Group):
     async def get_configuration_modules(
         self, request: GetConfigurationModules, *, layer: type[Profile]
     ) -> Sequence[AnyConfigurationModule[Profile]]: ...
+    @helper(
+        OperationAttributes(
+            entity="module",
+            kind="configuration",
+            effect="read",
+            topics=frozenset({"platform"}),
+        )
+    )
     async def get_configuration_modules(
         self, request: GetConfigurationModules, *, layer: type[Edge | Profile]
     ) -> (
@@ -202,6 +260,14 @@ class ConfigurationGroup(Group):
             return await self.get_edge_configuration_modules.send(request)
         return await self.get_profile_configuration_modules.send(request)
 
+    @helper(
+        OperationAttributes(
+            entity="module",
+            kind="configuration",
+            effect="update",
+            topics=frozenset({"platform"}),
+        )
+    )
     async def update_configuration_module(
         self,
         request: UpdateConfigurationModule,

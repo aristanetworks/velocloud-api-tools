@@ -27,6 +27,7 @@ from pyvelo.client.exceptions import (
 from pyvelo.client.filters.spec import FilterError
 from pyvelo.client.groups.edge import EdgeGroup
 from pyvelo.client.groups.enterprise import EnterpriseGroup
+from pyvelo.client.groups.event import EventGroup
 from pyvelo.client.groups.metrics import MetricsGroup
 from pyvelo.client.operations.metrics import MetricsMixin
 from pyvelo.client.schemas.configuration import (
@@ -539,6 +540,7 @@ async def test_the_firmware_count_sends_its_update_types(
 def test_a_counted_read_needs_a_request_with_a_count_field() -> None:
     with pytest.raises(TypeError, match="no count field"):
         _ = CountedRead(
+            attributes=EventGroup.get_enterprise_events.attributes,
             method="event/getEnterpriseEventsList",
             request=GetEnterpriseEvents,
             item=GetEnterpriseEventsItem,

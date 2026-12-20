@@ -4,6 +4,7 @@ from typing import final
 
 from pydantic import MISSING
 
+from pyvelo.client.attributes import OperationAttributes
 from pyvelo.client.endpoints import (
     Counted,
     CountedRead,
@@ -43,6 +44,12 @@ class SoftwareUpdateGroup(Group):
     """The software_update operations."""
 
     get_software_updates_list = CountedRead(
+        attributes=OperationAttributes(
+            entity="software_image",
+            kind="catalog",
+            effect="read",
+            topics=frozenset({"platform"}),
+        ),
         method="softwareUpdate/getSoftwareUpdatesList",
         request=GetSoftwareUpdatesList,
         item=GenericSoftwareUpdateResult,
@@ -52,6 +59,12 @@ class SoftwareUpdateGroup(Group):
     )
 
     get_firmware_updates_list = CountedRead(
+        attributes=OperationAttributes(
+            entity="software_image",
+            kind="catalog",
+            effect="read",
+            topics=frozenset({"platform"}),
+        ),
         method="softwareUpdate/getFirmwareUpdatesList",
         request=GetFirmwareUpdatesList,
         item=GenericSoftwareUpdateResult,

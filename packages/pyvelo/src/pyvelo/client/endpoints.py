@@ -18,6 +18,7 @@ from uuid import UUID
 from pydantic import BaseModel, RootModel
 
 from pyvelo.client._client_protocol import VcoClientBaseProtocol
+from pyvelo.client.attributes import OperationAttributes
 from pyvelo.client.exceptions import VcoError, VcoOperationError
 from pyvelo.client.filters.report import Reported, refuse_local_count
 from pyvelo.client.filters.request import FilterableRequest
@@ -61,6 +62,7 @@ class Declared[**P, Req: VcoModel, Bound](ABC):
     """A descriptor for a typed VCO operation."""
 
     method: str
+    attributes: OperationAttributes
     request: Callable[P, Req]
     adjust: Callable[[Req], Req] | None = None
     """What this endpoint always changes on a request, such as a field it fixes."""
