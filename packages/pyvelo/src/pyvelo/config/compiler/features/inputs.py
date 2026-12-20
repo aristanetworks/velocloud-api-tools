@@ -18,7 +18,7 @@ from pydantic import (
     model_validator,
 )
 
-from pyvelo.config.compiler.keys import DocumentKind, Kind
+from pyvelo.config.compiler.keys import DocumentKind, Kind, Symbol
 from pyvelo.config.compiler.source import SourceDoc
 from pyvelo.config.model.address_group import Domain
 from pyvelo.config.model.common import Name, RuleName
@@ -81,7 +81,18 @@ class TargetPart(_Header):
     spec: Target
 
 
+@dataclass(frozen=True, slots=True)
+class Complete:
+    """The managed fields and construction requirements of one schema revision."""
+
+    revision: int
+    required: tuple[Symbol, ...]
+    empty_sets: tuple[Symbol, ...]
+    require_entries: bool
+
+
 class _Resource(_Header):
+    complete: ClassVar[Complete | None] = None
     ensure: Ensure | MISSING = MISSING
     authority: Authority | MISSING = MISSING
 
@@ -143,6 +154,12 @@ class Group(_Input):
 class GroupPart(_Resource):
     """A contribution to an IPv4 address group."""
 
+    complete: ClassVar[Complete | None] = Complete(
+        revision=2,
+        required=("name",),
+        empty_sets=("addresses", "domains"),
+        require_entries=True,
+    )
     kind: Literal["AddressGroup"]
     spec: Group = Field(default_factory=Group)
 
@@ -255,6 +272,23 @@ _HEADERS: Final[Mapping[DocumentKind, type[Header]]] = {
     "Edge": EdgePart,
     "AddressGroup": GroupPart,
 }
+
+
+def complete_contract(kind: Kind, revision: int) -> Complete | None:
+    """Find a declaration only when the entire managed surface is still covered."""
+    if kind == "Segment":
+        return None
+    model = _HEADERS[kind]
+    if not issubclass(model, _Resource):
+        return None
+    contract = model.complete
+    if contract is None or revision != contract.revision:
+        return None
+    body = model.model_fields["spec"].annotation
+    if not isinstance(body, type) or not issubclass(body, _Input):
+        return None
+    paths = {*contract.required, *contract.empty_sets}
+    return contract if paths == set(body.model_fields) else None
 
 
 @dataclass(frozen=True, slots=True)
