@@ -4,7 +4,7 @@ import asyncio
 import json
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, MutableMapping
-from contextlib import asynccontextmanager
+from contextlib import AbstractContextManager, asynccontextmanager
 from unittest.mock import AsyncMock, patch
 
 import anyio
@@ -22,6 +22,14 @@ from pyvelo.client import (
 )
 
 
+def _mock_session(
+    session: Callable[[str], AsyncGenerator[AsyncMock]],
+) -> AbstractContextManager[object]:
+    return patch.object(
+        httpx2.AsyncClient, "websocket", staticmethod(asynccontextmanager(session))
+    )
+
+
 @pytest.mark.parametrize("reconnect", [False, True])
 async def test_reader_owns_each_session_even_when_closed_by_a_different_task(
     *, reconnect: bool
@@ -29,7 +37,6 @@ async def test_reader_owns_each_session_even_when_closed_by_a_different_task(
     receiving = asyncio.Event()
     opened = closed = 0
 
-    @asynccontextmanager
     async def session(_url: str) -> AsyncGenerator[AsyncMock]:
         nonlocal opened, closed
         opened += 1
@@ -60,7 +67,7 @@ async def test_reader_owns_each_session_even_when_closed_by_a_different_task(
         asyncio.timeout(2),
         VcoClient("vco.example.net", "test-token") as client,
     ):
-        with patch.object(httpx2.AsyncClient, "websocket", staticmethod(session)):
+        with _mock_session(session):
             async with client.websocket() as ws:
                 await receiving.wait()
                 assert ws.connected
@@ -71,7 +78,9 @@ async def test_reader_owns_each_session_even_when_closed_by_a_different_task(
 
 
 @pytest.mark.parametrize("mode", ["group", "invalid", "cancel"])
-async def test_handshake_failure_closes_session(mode: str) -> None:
+async def test_handshake_failure_closes_session(
+    mode: str, caplog: pytest.LogCaptureFixture
+) -> None:
     listening = asyncio.Event()
     closed = asyncio.Event()
 
@@ -82,7 +91,6 @@ async def test_handshake_failure_closes_session(mode: str) -> None:
         await asyncio.Event().wait()
         raise AssertionError
 
-    @asynccontextmanager
     async def session(_url: str) -> AsyncGenerator[AsyncMock]:
         ws = AsyncMock()
         ws.receive_text.side_effect = receive
@@ -103,7 +111,7 @@ async def test_handshake_failure_closes_session(mode: str) -> None:
             async with client.websocket():
                 pytest.fail("unexpected successful handshake")
 
-        with patch.object(httpx2.AsyncClient, "websocket", staticmethod(session)):
+        with _mock_session(session):
             if mode == "group":
                 async with anyio.create_task_group() as workers:
                     workers.start_soon(connect)
@@ -118,6 +126,7 @@ async def test_handshake_failure_closes_session(mode: str) -> None:
             else:
                 with pytest.raises(VcoWebSocketConnectionError):
                     await connect()
+                assert "WebSocket reader failed" in caplog.text
             assert closed.is_set()
 
 
@@ -177,7 +186,6 @@ async def test_concurrent_and_nested_borrowers_share_one_client_session() -> Non
     closed = asyncio.Event()
     opens = 0
 
-    @asynccontextmanager
     async def session(_url: str) -> AsyncGenerator[AsyncMock]:
         nonlocal opens
         opens += 1
@@ -190,7 +198,7 @@ async def test_concurrent_and_nested_borrowers_share_one_client_session() -> Non
         finally:
             closed.set()
 
-    with patch.object(httpx2.AsyncClient, "websocket", staticmethod(session)):
+    with _mock_session(session):
         async with (
             asyncio.timeout(2),
             VcoClient("vco.example.net", "test-token") as client,
@@ -234,7 +242,6 @@ async def test_buffered_disconnect_waits_for_replacement_handshake() -> None:
     replacing = asyncio.Event()
     release = asyncio.Event()
 
-    @asynccontextmanager
     async def session(_url: str) -> AsyncGenerator[AsyncMock]:
         ws = AsyncMock()
         if not replacing.is_set():
@@ -251,7 +258,7 @@ async def test_buffered_disconnect_waits_for_replacement_handshake() -> None:
             async with client.websocket() as ws:
                 return ws.connected
 
-        with patch.object(httpx2.AsyncClient, "websocket", staticmethod(session)):
+        with _mock_session(session):
             task = asyncio.create_task(enter())
             await replacing.wait()
             await asyncio.sleep(0)
@@ -265,7 +272,6 @@ async def test_cancelled_close_releases_pending_before_transport_finishes() -> N
     release = asyncio.Event()
     closed = asyncio.Event()
 
-    @asynccontextmanager
     async def session(_url: str) -> AsyncGenerator[AsyncMock]:
         ws = AsyncMock()
         ws.receive_text.side_effect = _messages()
@@ -278,7 +284,7 @@ async def test_cancelled_close_releases_pending_before_transport_finishes() -> N
             closed.set()
 
     async with asyncio.timeout(2), VcoClient("vco.example.net", "test-token") as client:
-        with patch.object(httpx2.AsyncClient, "websocket", staticmethod(session)):
+        with _mock_session(session):
             async with client.websocket() as ws:
                 pending = asyncio.create_task(ws.list_diagnostics(uuid.uuid4()))
                 await sent.wait()
@@ -300,7 +306,6 @@ async def test_duplicate_request_keeps_original_reply() -> None:
     sent = asyncio.Event()
     reply = asyncio.Event()
 
-    @asynccontextmanager
     async def session(_url: str) -> AsyncGenerator[AsyncMock]:
         messages = 0
 
@@ -322,7 +327,7 @@ async def test_duplicate_request_keeps_original_reply() -> None:
         ws.send_text.side_effect = lambda _payload: sent.set()
         yield ws
 
-    with patch.object(httpx2.AsyncClient, "websocket", staticmethod(session)):
+    with _mock_session(session):
         async with (
             asyncio.timeout(2),
             VcoClient("vco.example.net", "test-token") as client,
@@ -339,7 +344,6 @@ async def test_duplicate_request_keeps_original_reply() -> None:
 async def test_standalone_socket_closes_on_last_exit() -> None:
     closed = asyncio.Event()
 
-    @asynccontextmanager
     async def session(_url: str) -> AsyncGenerator[AsyncMock]:
         ws = AsyncMock()
         ws.receive_text.side_effect = _messages()
@@ -348,7 +352,7 @@ async def test_standalone_socket_closes_on_last_exit() -> None:
         finally:
             closed.set()
 
-    with patch.object(httpx2.AsyncClient, "websocket", staticmethod(session)):
+    with _mock_session(session):
         async with httpx2.AsyncClient() as http:
             socket = VcoWebSocket("vco.example.net", http)
             async with socket:
@@ -366,7 +370,6 @@ async def test_reader_failure_releases_replies_before_session_exit(
     draining = asyncio.Event()
     release = asyncio.Event()
 
-    @asynccontextmanager
     async def session(_url: str) -> AsyncGenerator[AsyncMock]:
         initial = True
 
@@ -387,7 +390,7 @@ async def test_reader_failure_releases_replies_before_session_exit(
             draining.set()
             await release.wait()
 
-    with patch.object(httpx2.AsyncClient, "websocket", staticmethod(session)):
+    with _mock_session(session):
         async with (
             asyncio.timeout(2),
             VcoClient("vco.example.net", "test-token") as client,
@@ -409,7 +412,6 @@ async def test_client_exit_refuses_a_new_socket_while_the_reader_drains() -> Non
     release = asyncio.Event()
     client = VcoClient("vco.example.net", "test-token")
 
-    @asynccontextmanager
     async def session(_url: str) -> AsyncGenerator[AsyncMock]:
         transport = AsyncMock()
         transport.receive_text.side_effect = _messages()
@@ -423,7 +425,7 @@ async def test_client_exit_refuses_a_new_socket_while_the_reader_drains() -> Non
         async with client, client.websocket():
             pass
 
-    with patch.object(httpx2.AsyncClient, "websocket", staticmethod(session)):
+    with _mock_session(session):
         async with asyncio.timeout(2):
             task = asyncio.create_task(run())
             await draining.wait()
@@ -439,11 +441,10 @@ async def test_cancelled_scope_skips_handshake_and_send() -> None:
     transport = AsyncMock()
     transport.receive_text.side_effect = _messages()
 
-    @asynccontextmanager
     async def session(_url: str) -> AsyncGenerator[AsyncMock]:
         yield transport
 
-    with patch.object(httpx2.AsyncClient, "websocket", staticmethod(session)):
+    with _mock_session(session):
         async with (
             asyncio.timeout(2),
             VcoClient("vco.example.net", "test-token") as client,
@@ -473,7 +474,6 @@ async def test_cancelled_borrower_leaves_shared_handshake_running() -> None:
     release = asyncio.Event()
     closed = asyncio.Event()
 
-    @asynccontextmanager
     async def session(_url: str) -> AsyncGenerator[AsyncMock]:
         opening.set()
         try:
@@ -484,7 +484,7 @@ async def test_cancelled_borrower_leaves_shared_handshake_running() -> None:
         finally:
             closed.set()
 
-    with patch.object(httpx2.AsyncClient, "websocket", staticmethod(session)):
+    with _mock_session(session):
         async with (
             asyncio.timeout(2),
             VcoClient("vco.example.net", "test-token") as client,
@@ -517,7 +517,6 @@ async def test_last_borrower_cancellation_stops_reconnect_backoff() -> None:
     stopped = asyncio.Event()
     opens = 0
 
-    @asynccontextmanager
     async def session(_url: str) -> AsyncGenerator[AsyncMock]:
         nonlocal opens
         opens += 1
@@ -539,7 +538,7 @@ async def test_last_borrower_cancellation_stops_reconnect_backoff() -> None:
             stopped.set()
 
     with (
-        patch.object(httpx2.AsyncClient, "websocket", staticmethod(session)),
+        _mock_session(session),
         patch("pyvelo.client.websocket.sleep", backoff),
     ):
         async with (
@@ -557,3 +556,23 @@ async def test_last_borrower_cancellation_stops_reconnect_backoff() -> None:
                 workers.cancel_scope.cancel()
             assert stopped.is_set()
             assert opens == 2
+
+
+async def test_session_exit_error_during_close_is_quiet(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def session(_url: str) -> AsyncGenerator[AsyncMock]:
+        transport = AsyncMock()
+        transport.receive_text.side_effect = _messages()
+        try:
+            yield transport
+        finally:
+            raise OSError("connection already closed")
+
+    with _mock_session(session):
+        async with (
+            VcoClient("vco.example.net", "test-token") as client,
+            client.websocket(),
+        ):
+            await client.close_websocket()
+    assert "WebSocket reader failed" not in caplog.text

@@ -322,7 +322,9 @@ class VcoWebSocket:
                     await self._receive(ws)
                     failures = 0
             except Exception:
-                if failures is None or self._closing:
+                if self._closing:
+                    return
+                if failures is None:
                     raise
                 failures += 1
                 if failures >= _RECONNECT_MAX_ATTEMPTS:
