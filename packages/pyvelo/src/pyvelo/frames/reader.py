@@ -1174,7 +1174,9 @@ class FrameReader:
             minutes_per_sample=(missing_if_none(minutes_per_sample)),
             individual_scores=(missing_if_none(individual_scores)),
         )
-        result = await self._client.link_quality_event.get_link_quality_events(request)
+        result = await self._client.link_quality_event.get_link_quality_events.send(
+            request
+        )
         ctx = QoeContext(
             enterprise_id=self._enterprise_id,
             edge_id=edge_id,
@@ -1536,9 +1538,9 @@ class FrameReader:
         )
         spec = GetLinkInsightsOverview.filterable
         ctx, lookup = await self._insights(window, source, filters, spec, resolve=False)
-        read = await self._client.monitoring.get_link_insights_overview(
-            request, filters=filters, ids=lookup
-        )
+        read = await self._client.monitoring.get_link_insights_overview.where(
+            filters=filters, ids=lookup
+        ).send(request)
         ctx = dataclasses.replace(ctx, filters=applied_filter(read.filter_report))
         return overview_frame(read.result, ctx)
 
@@ -1566,9 +1568,9 @@ class FrameReader:
             GetLinkDegradationSummary.filterable,
             resolve=resolves_ids(view_by),
         )
-        read = await self._client.monitoring.get_link_degradation_summary(
-            request, filters=filters, ids=lookup
-        )
+        read = await self._client.monitoring.get_link_degradation_summary.where(
+            filters=filters, ids=lookup
+        ).send(request)
         ctx = dataclasses.replace(ctx, filters=applied_filter(read.filter_report))
         rows = degradation_summary_rows(read.result, view_by, _stages(with_), ctx)
         return rows, ctx
@@ -1595,9 +1597,9 @@ class FrameReader:
             GetLinkFlapSummary.filterable,
             resolve=resolves_ids(view_by),
         )
-        read = await self._client.monitoring.get_link_flap_summary(
-            request, filters=filters, ids=lookup
-        )
+        read = await self._client.monitoring.get_link_flap_summary.where(
+            filters=filters, ids=lookup
+        ).send(request)
         ctx = dataclasses.replace(ctx, filters=applied_filter(read.filter_report))
         return flap_summary_rows(read.result, view_by, ctx), ctx
 

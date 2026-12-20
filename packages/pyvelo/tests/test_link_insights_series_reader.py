@@ -22,6 +22,7 @@ from pyvelo.frames.frame import Frame
 from pyvelo.frames.meta import FrameMeta
 from pyvelo.frames.reader import FrameReader
 from pyvelo.testing import MockVcoClientFactory
+from pyvelo.testing.operations import StubRead
 
 from ._display import check_golden
 from ._type_support import CALLER_TAG, CallerTagObserver
@@ -260,7 +261,9 @@ async def test_bucket_calls_respect_series_limit(
         result = GetLinkDegradationSummaryResult.model_validate({"data": data})
         return Reported(result, None)
 
-    monkeypatch.setattr(client.monitoring, "get_link_degradation_summary", summary)
+    monkeypatch.setattr(
+        client.monitoring, "get_link_degradation_summary", StubRead(summary)
+    )
     reader = FrameReader(client, enterprise_id=1)
     frame = await reader.get_link_degradation_series(
         _days(days), DegradationViewBy.ISP, bucket=DAY
@@ -579,7 +582,9 @@ async def test_series_keeps_bucket_order_when_second_finishes_first(
             GetLinkDegradationSummaryResult.model_validate({"data": data}), None
         )
 
-    monkeypatch.setattr(client.monitoring, "get_link_degradation_summary", summary)
+    monkeypatch.setattr(
+        client.monitoring, "get_link_degradation_summary", StubRead(summary)
+    )
     async with asyncio.timeout(2):
         frame = await FrameReader(client).get_link_degradation_series(
             _days(2), DegradationViewBy.ISP, bucket=DAY
@@ -613,7 +618,9 @@ async def test_cancel_series_joins_active_buckets_and_skips_queued_reads(
         finally:
             closed += 1
 
-    monkeypatch.setattr(client.monitoring, "get_link_degradation_summary", summary)
+    monkeypatch.setattr(
+        client.monitoring, "get_link_degradation_summary", StubRead(summary)
+    )
 
     async def read() -> None:
         _ = await FrameReader(client).get_link_degradation_series(

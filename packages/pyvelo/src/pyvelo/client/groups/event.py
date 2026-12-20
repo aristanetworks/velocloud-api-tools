@@ -73,8 +73,7 @@ _ENTERPRISE: Final = OperationAttributes(
 )
 _TAGS: Final[frozenset[DomainTag]] = frozenset({EVENTS, PM_QOE, EDGE})
 _EVENT_LIST: Final = "event/getEnterpriseEventsList"
-_EVENT_PAGE: Final = "event/getEnterpriseEvents"
-ENTERPRISE_EVENT_READS: Final = (_EVENT_LIST, _EVENT_PAGE)
+ENTERPRISE_EVENT_PAGE: Final = "event/getEnterpriseEvents"
 
 
 @final
@@ -82,7 +81,7 @@ class EventGroup(Group):
     """Events and recovery of interrupted streams."""
 
     _read_enterprise_event_page = Call(
-        method=_EVENT_PAGE,
+        method=ENTERPRISE_EVENT_PAGE,
         request=GetEnterpriseEventPage,
         result=PaginatedResult[GetEnterpriseEventsItem],
         attributes=_ENTERPRISE,

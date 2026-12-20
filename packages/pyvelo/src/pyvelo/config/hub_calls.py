@@ -12,15 +12,18 @@ step removes whose service edge QoS rules use (``report_hubs_in_use`` says so).
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Final, cast
+from typing import Final, Literal, Never, Protocol, cast
 
 from pydantic import MISSING, ValidationError
 
+from pyvelo.client.endpoints import Declared, Group
 from pyvelo.client.enums.enterprise import (
     EnterpriseServicesParamsWith,
     EnterpriseServiceType,
 )
 from pyvelo.client.exceptions import HubListError
+from pyvelo.client.groups.edge import EdgeGroup
+from pyvelo.client.groups.enterprise import EnterpriseGroup
 from pyvelo.client.hub_services import BACKHAUL_REF, CLUSTER_HUB_REF, EDGE_HUB_REF
 from pyvelo.client.models.configuration.device_settings.root import DeviceSettingsData
 from pyvelo.client.models.configuration.ref_owners import rows_named
@@ -243,36 +246,67 @@ type _RoleRequest = (
     | DisableClusterBackHaul
 )
 
-_CALLS: Final[dict[tuple[Action, Role, str], tuple[type[_RoleRequest], str]]] = {
-    ("enable", "hub", "edge"): (EnableEdgeHub, "enable_edge_hub"),
-    ("enable", "bridge", "edge"): (
-        EnableEdgeToEdgeBridge,
-        "enable_edge_to_edge_bridge",
+
+class _Sender[R](Protocol):
+    @property
+    def group(self) -> Group: ...
+    async def send(self, request: R, /) -> object: ...
+
+
+@dataclass(frozen=True)
+class RoleCall:
+    """A hub role operation with its request and client binding."""
+
+    name: str
+    request: type[_RoleRequest]
+    bind: Callable[[VcoClientProtocol], _Sender[Never]]
+    send: Callable[[VcoClientProtocol, _RoleRequest], Awaitable[object]]
+
+
+def _role[**P, R: _RoleRequest](
+    endpoint: Declared[P, R, _Sender[R]], group: Callable[[VcoClientProtocol], Group]
+) -> RoleCall:
+    def bind(client: VcoClientProtocol) -> _Sender[R]:
+        return endpoint.on(group(client))
+
+    async def send(client: VcoClientProtocol, request: _RoleRequest) -> object:
+        if not isinstance(request, endpoint.model):
+            raise TypeError(f"{endpoint.method} requires {endpoint.model.__name__}")
+        return await bind(client).send(request)
+
+    return RoleCall(endpoint.name, endpoint.model, bind, send)
+
+
+def _edge(client: VcoClientProtocol) -> EdgeGroup:
+    return client.edge
+
+
+def _cluster(client: VcoClientProtocol) -> EnterpriseGroup:
+    return client.enterprise
+
+
+ROLE_CALLS: Final[
+    Mapping[tuple[Action, Role, Literal["edge", "cluster"]], RoleCall]
+] = {
+    ("enable", "hub", "edge"): _role(EdgeGroup.enable_edge_hub, _edge),
+    ("enable", "bridge", "edge"): _role(EdgeGroup.enable_edge_to_edge_bridge, _edge),
+    ("enable", "backhaul", "edge"): _role(EdgeGroup.enable_edge_backhaul, _edge),
+    ("disable", "hub", "edge"): _role(EdgeGroup.disable_edge_hub, _edge),
+    ("disable", "bridge", "edge"): _role(EdgeGroup.disable_edge_to_edge_bridge, _edge),
+    ("disable", "backhaul", "edge"): _role(EdgeGroup.disable_edge_backhaul, _edge),
+    ("enable", "hub", "cluster"): _role(EnterpriseGroup.enable_cluster_hub, _cluster),
+    ("enable", "bridge", "cluster"): _role(
+        EnterpriseGroup.enable_cluster_to_edge_bridge, _cluster
     ),
-    ("enable", "backhaul", "edge"): (EnableEdgeBackHaul, "enable_edge_backhaul"),
-    ("disable", "hub", "edge"): (DisableEdgeHub, "disable_edge_hub"),
-    ("disable", "bridge", "edge"): (
-        DisableEdgeToEdgeBridge,
-        "disable_edge_to_edge_bridge",
+    ("enable", "backhaul", "cluster"): _role(
+        EnterpriseGroup.enable_cluster_backhaul, _cluster
     ),
-    ("disable", "backhaul", "edge"): (DisableEdgeBackHaul, "disable_edge_backhaul"),
-    ("enable", "hub", "cluster"): (EnableClusterHub, "enable_cluster_hub"),
-    ("enable", "bridge", "cluster"): (
-        EnableClusterToEdgeBridge,
-        "enable_cluster_to_edge_bridge",
+    ("disable", "hub", "cluster"): _role(EnterpriseGroup.disable_cluster_hub, _cluster),
+    ("disable", "bridge", "cluster"): _role(
+        EnterpriseGroup.disable_cluster_to_edge_bridge, _cluster
     ),
-    ("enable", "backhaul", "cluster"): (
-        EnableClusterBackHaul,
-        "enable_cluster_backhaul",
-    ),
-    ("disable", "hub", "cluster"): (DisableClusterHub, "disable_cluster_hub"),
-    ("disable", "bridge", "cluster"): (
-        DisableClusterToEdgeBridge,
-        "disable_cluster_to_edge_bridge",
-    ),
-    ("disable", "backhaul", "cluster"): (
-        DisableClusterBackHaul,
-        "disable_cluster_backhaul",
+    ("disable", "backhaul", "cluster"): _role(
+        EnterpriseGroup.disable_cluster_backhaul, _cluster
     ),
 }
 """Each role call, by action, role and kind of hub.
@@ -388,8 +422,8 @@ async def send_step(  # noqa: PLR0913 (existing: split it when it next changes)
     An Edge disable the VCO answers with ``null`` counts as done. Any other
     error of the call propagates.
     """
-    request_type, method = _CALLS[step.action, step.role, step.hub.kind]
-    request = request_type(
+    call = ROLE_CALLS[step.action, step.role, step.hub.kind]
+    request = call.request(
         id_=target_id
         if target_id is not None
         else _target_id(
@@ -400,15 +434,7 @@ async def send_step(  # noqa: PLR0913 (existing: split it when it next changes)
         segment_object_id=step.segment_object_id,
         enterprise_id=missing_if_none(enterprise_id),
     )
-    send = cast(
-        "Callable[[_RoleRequest], Awaitable[object]]",
-        getattr(client.enterprise, method).send
-        if step.hub.kind == "cluster"
-        else getattr(client.edge, method).send
-        if step.action == "enable"
-        else getattr(client.edge, method),
-    )
-    _ = await send(request)
+    _ = await call.send(client, request)
 
 
 def hubs_in_use(

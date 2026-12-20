@@ -299,6 +299,7 @@ class FirewallGroup(Group):
             nonlocal keep
             record.missing = 0
             logical_id = await enterprise_logical_id(
+                # Resolution needs enterprise reads beyond the transport.
                 cast("VcoClientProtocol", self.client),
                 missing_or(request.enterprise_id, None),
             )

@@ -99,15 +99,15 @@ async def test_overview_and_summary_send_filters(
 
     client = await mock_vco_client(handler)
 
-    _ = await client.monitoring.get_link_insights_overview(
-        GetLinkInsightsOverview.model_validate({"interval": _INTERVAL}),
-        filters=F.isp == "A",
-    )
-    _ = await client.monitoring.get_link_degradation_summary(
+    _ = await client.monitoring.get_link_insights_overview.where(
+        filters=F.isp == "A"
+    ).send(GetLinkInsightsOverview.model_validate({"interval": _INTERVAL}))
+    _ = await client.monitoring.get_link_degradation_summary.where(
+        filters=F.isp == "A"
+    ).send(
         GetLinkDegradationSummary.model_validate(
             {"interval": _INTERVAL, "viewBy": "link"}
-        ),
-        filters=F.isp == "A",
+        )
     )
 
     assert [p["filters"] for p in sent] == [_ISP_FILTER, _ISP_FILTER]

@@ -20,7 +20,9 @@ from pyvelo.client.endpoints import (
     CountedRead,
     Declared,
     ExpandedRead,
+    FilteredCall,
     FilteredList,
+    HandledCall,
     ListCall,
     PagedRead,
     RootCall,
@@ -116,9 +118,7 @@ def _anchor(fields: set[str]) -> Anchor:
 
 
 def _operation(name: str, endpoint: Declared[..., VcoModel, object]) -> Operation:
-    request = endpoint.request
-    if not isinstance(request, type) or not issubclass(request, VcoModel):
-        raise TypeError(f"{name} needs a request model")
+    request = endpoint.model
     fields = set(request.model_fields)
     attrs = endpoint.attributes
     paged = isinstance(endpoint, (PagedRead, ExpandedRead, CountedRead))
@@ -131,17 +131,19 @@ def _operation(name: str, endpoint: Declared[..., VcoModel, object]) -> Operatio
         resumable=paged,
         countable=isinstance(endpoint, CountedRead),
         expanded=isinstance(endpoint, ExpandedRead),
-        filterable=filtered_pages or isinstance(endpoint, FilteredList),
+        filterable=filtered_pages or isinstance(endpoint, (FilteredList, FilteredCall)),
         sortable=filtered_pages or ranked,
         quick_search=filtered_pages and "quick_search" in fields,
-        reported=ranked or filtered_pages,
+        reported=ranked or filtered_pages or isinstance(endpoint, FilteredCall),
     )
     result: TypeForm[object]
     if isinstance(endpoint, ExpandedRead):
         result = get_args(get_type_hints(endpoint.expand)["return"])[0]
     elif isinstance(endpoint, RootCall):
         result = endpoint.result.model_fields["root"].annotation or type(None)
-    elif isinstance(endpoint, Call):
+    elif isinstance(endpoint, HandledCall):
+        result = get_type_hints(endpoint.handle)["return"]
+    elif isinstance(endpoint, (Call, FilteredCall)):
         result = endpoint.result
     elif isinstance(
         endpoint, (ListCall, FilteredList, SortedList, PagedRead, CountedRead)
@@ -172,14 +174,16 @@ def _operation(name: str, endpoint: Declared[..., VcoModel, object]) -> Operatio
         shape="paged"
         if paged
         else "reported"
-        if ranked
+        if ranked or isinstance(endpoint, FilteredCall)
         else "list"
         if isinstance(endpoint, ListCall)
         else "root"
         if isinstance(endpoint, RootCall)
         else "model",
         layer="shaped"
-        if caps.expanded or ranked or isinstance(endpoint, RootCall)
+        if caps.expanded
+        or ranked
+        or isinstance(endpoint, (RootCall, HandledCall, FilteredCall))
         else "wire",
         transport="portal",
         mode="lazy" if paged else "awaited",

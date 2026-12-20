@@ -504,9 +504,9 @@ async def test_summary_client_condition_refused_naming_server_fields(
         deep = Any_(any=[All(all=[deep, F.isp == "B"]), F.isp == "C"])
 
     with pytest.raises(FilterError, match="ranked") as raised:
-        _ = await client.monitoring.get_link_degradation_summary(
-            _summary(), filters=deep & (F.traffic_type == "VOICE")
-        )
+        _ = await client.monitoring.get_link_degradation_summary.where(
+            filters=deep & (F.traffic_type == "VOICE")
+        ).send(_summary())
 
     assert "'link_name'" in str(raised.value)
     assert "'traffic_type'" in str(raised.value)
@@ -519,9 +519,9 @@ async def test_summary_sends_server_filter(
     recorder = _Recorder({"data": []})
     client = await mock_vco_client(recorder)
 
-    _ = await client.monitoring.get_link_degradation_summary(
-        _summary(), filters=F.wan_link_mode == "PRIVATE"
-    )
+    _ = await client.monitoring.get_link_degradation_summary.where(
+        filters=F.wan_link_mode == "PRIVATE"
+    ).send(_summary())
 
     assert recorder.sent[0]["filters"] == {
         "field": "wanLinkMode",
@@ -545,7 +545,9 @@ async def test_flap_summary_refuses_fields_it_does_not_declare(
     )
 
     with pytest.raises(FilterError, match=named) as raised:
-        _ = await client.monitoring.get_link_flap_summary(request, filters=condition)
+        _ = await client.monitoring.get_link_flap_summary.where(filters=condition).send(
+            request
+        )
 
     assert "Declared fields" in str(raised.value)
 
@@ -558,9 +560,9 @@ async def test_overview_sends_server_filter(
     recorder = _Recorder({})
     client = await mock_vco_client(recorder)
 
-    _ = await client.monitoring.get_link_insights_overview(
-        GetLinkInsightsOverview(interval=INTERVAL), filters=F.interface == "GE3"
-    )
+    _ = await client.monitoring.get_link_insights_overview.where(
+        filters=F.interface == "GE3"
+    ).send(GetLinkInsightsOverview(interval=INTERVAL))
 
     assert recorder.sent[0]["filters"] == {
         "field": "interface",
@@ -598,13 +600,13 @@ async def test_summaries_refuse_measure_fields_the_vco_ignores(
     condition = getattr(F, field) > 1
 
     call = (
-        client.monitoring.get_link_insights_overview(
-            GetLinkInsightsOverview(interval=INTERVAL), filters=condition
+        client.monitoring.get_link_insights_overview.where(filters=condition).send(
+            GetLinkInsightsOverview(interval=INTERVAL)
         )
         if read == "overview"
-        else client.monitoring.get_link_degradation_summary(
-            _summary(), filters=condition
-        )
+        else client.monitoring.get_link_degradation_summary.where(
+            filters=condition
+        ).send(_summary())
     )
 
     with pytest.raises(FilterError, match=f"'{field}'"):
@@ -619,10 +621,9 @@ async def test_param_part_reaches_the_request(
     recorder = _Recorder({})
     client = await mock_vco_client(recorder)
 
-    _ = await client.monitoring.get_link_insights_overview(
-        _OverviewByLinks(interval=INTERVAL),
-        filters=F.link_id.in_([3, 4]) & (F.isp == "a"),
-    )
+    _ = await client.monitoring.get_link_insights_overview.where(
+        filters=F.link_id.in_([3, 4]) & (F.isp == "a")
+    ).send(_OverviewByLinks(interval=INTERVAL))
 
     assert recorder.sent[0]["linkIds"] == [3, 4]
     assert recorder.sent[0]["filters"] == {
@@ -656,9 +657,9 @@ async def test_param_not_a_request_field_refused_naming_fields(
     client = await mock_vco_client(recorder)
 
     with pytest.raises(FilterError, match=r"'link_ids'.*'interval'"):
-        _ = await client.monitoring.get_link_insights_overview(
-            _OverviewBadParam(interval=INTERVAL), filters=F.link_id == 3
-        )
+        _ = await client.monitoring.get_link_insights_overview.where(
+            filters=F.link_id == 3
+        ).send(_OverviewBadParam(interval=INTERVAL))
     assert recorder.sent == []
 
 
@@ -720,7 +721,7 @@ async def test_spec_defaults_never_meet_a_raw_filter(
                 "filters": {"field": "isp", "operator": "is", "value": "A"},
             }
         )
-    _ = await client.monitoring.get_link_insights_overview(
+    _ = await client.monitoring.get_link_insights_overview.send(
         _OverviewWithDefault(interval=INTERVAL)
     )
 
@@ -767,16 +768,16 @@ async def test_ranked_result_reports_filter(
         {"interval": INTERVAL, "viewBy": "link"}
     )
 
-    result = await client.monitoring.get_link_flap_summary(
-        request, filters=F.isp == "A"
-    )
-    unfiltered = await client.monitoring.get_link_flap_summary(request)
-    summary = await client.monitoring.get_link_degradation_summary(
-        _summary(), filters=F.isp == "B"
-    )
-    overview = await client.monitoring.get_link_insights_overview(
-        GetLinkInsightsOverview(interval=INTERVAL), filters=F.isp == "C"
-    )
+    result = await client.monitoring.get_link_flap_summary.where(
+        filters=F.isp == "A"
+    ).send(request)
+    unfiltered = await client.monitoring.get_link_flap_summary.send(request)
+    summary = await client.monitoring.get_link_degradation_summary.where(
+        filters=F.isp == "B"
+    ).send(_summary())
+    overview = await client.monitoring.get_link_insights_overview.where(
+        filters=F.isp == "C"
+    ).send(GetLinkInsightsOverview(interval=INTERVAL))
 
     assert result.filter_report is not None
     assert result.filter_report.sent == (F.isp == "A",)
@@ -800,7 +801,7 @@ async def test_a_read_reports_its_default_filters_when_the_caller_gave_none(
         {"interval": INTERVAL, "viewBy": "link"}
     )
 
-    result = await client.monitoring.get_link_flap_summary(request)
+    result = await client.monitoring.get_link_flap_summary.send(request)
 
     assert result.filter_report is not None
     assert result.filter_report.sent == (F.isp != "hidden",)
@@ -1568,10 +1569,10 @@ async def test_summary_returns_its_result_beside_the_filter_report(
 ) -> None:
     client = await mock_vco_client(_Recorder({"data": []}))
 
-    read = await client.monitoring.get_link_degradation_summary(
-        _summary(), filters=F.isp == "A"
-    )
-    unfiltered = await client.monitoring.get_link_degradation_summary(_summary())
+    read = await client.monitoring.get_link_degradation_summary.where(
+        filters=F.isp == "A"
+    ).send(_summary())
+    unfiltered = await client.monitoring.get_link_degradation_summary.send(_summary())
 
     assert isinstance(read.result, GetLinkDegradationSummaryResult)
     assert read.filter_report is not None

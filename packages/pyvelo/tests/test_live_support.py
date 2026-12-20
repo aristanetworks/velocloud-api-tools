@@ -40,8 +40,6 @@ from pyvelo.client.enums.configuration import ConfigurationModuleName as Name
 from pyvelo.client.exceptions import PRECONDITION_FAILED, LossyFieldError, WriteAnswer
 from pyvelo.client.models.configuration.qos.root import ServiceRateLimit
 from pyvelo.client.module_write import plan_module
-from pyvelo.client.schemas import edge as edge_schemas
-from pyvelo.client.schemas import enterprise as enterprise_schemas
 from pyvelo.client.schemas.configuration import (
     ConfigurationModuleUpdate,
     DeleteConfigurationModule,
@@ -2542,7 +2540,9 @@ WRITE_CALLS = [
             )
         ),
     ),
-    WriteCall("delete_edge", lambda client: client.edge.delete_edge(DeleteEdge(id_=5))),
+    WriteCall(
+        "delete_edge", lambda client: client.edge.delete_edge.send(DeleteEdge(id_=5))
+    ),
     WriteCall(
         "a module update sent by hand",
         lambda client: client.portal(
@@ -3957,11 +3957,7 @@ def role_request(
 
     It is on that profile and module.
     """
-    module = (
-        edge_schemas if live.ROLE_CALLS[method][1] == "edge" else enterprise_schemas
-    )
-    name = "".join(part.capitalize() for part in method.split("_"))
-    return getattr(module, name.replace("Backhaul", "BackHaul"))(
+    return live.ROLE_BINDINGS[method].request(
         id_=target_id,
         configuration_id=configuration_id,
         module_id=module_id,
@@ -4012,13 +4008,9 @@ async def test_a_role_call_for_the_named_edge_on_a_marked_profile_is_sent(
     site = lab.profile_site(20, DS)
     async with live.restoring(site):
         sent = run.sent
-        _ = await (
-            getattr(lab.client.enterprise, method).send
-            if method in CLUSTER_ROLE_CALLS
-            else getattr(lab.client.edge, method).send
-            if method.startswith("enable_")
-            else getattr(lab.client.edge, method)
-        )(role_request(method, EDGE_HUB_ID))
+        _ = await live.ROLE_BINDINGS[method].send(
+            lab.client, role_request(method, EDGE_HUB_ID)
+        )
         assert run.sent == sent + 1
     assert role_requests(fake) == [live.ROLE_CALLS[method][0]]
 
@@ -4038,13 +4030,9 @@ async def test_a_role_call_for_the_named_cluster_on_a_marked_profile_is_sent(
         _ = await lab.client.enterprise.enable_cluster_hub.send(
             role_request("enable_cluster_hub", CLUSTER_ID)
         )
-        _ = await (
-            getattr(lab.client.enterprise, method).send
-            if method in CLUSTER_ROLE_CALLS
-            else getattr(lab.client.edge, method).send
-            if method.startswith("enable_")
-            else getattr(lab.client.edge, method)
-        )(role_request(method, CLUSTER_ID))
+        _ = await live.ROLE_BINDINGS[method].send(
+            lab.client, role_request(method, CLUSTER_ID)
+        )
     assert role_requests(fake)[-1] == live.ROLE_CALLS[method][0]
 
 
@@ -4057,13 +4045,10 @@ async def test_a_role_call_is_refused_before_a_hub_is_admitted(
     kind = live.ROLE_CALLS[method][1]
     async with live.restoring(lab.profile_site(20, DS)):
         with pytest.raises(live.WritesRefusedError) as refused:
-            _ = await (
-                getattr(lab.client.enterprise, method).send
-                if method in CLUSTER_ROLE_CALLS
-                else getattr(lab.client.edge, method).send
-                if method.startswith("enable_")
-                else getattr(lab.client.edge, method)
-            )(role_request(method, EDGE_HUB_ID if kind == "edge" else CLUSTER_ID))
+            _ = await live.ROLE_BINDINGS[method].send(
+                lab.client,
+                role_request(method, EDGE_HUB_ID if kind == "edge" else CLUSTER_ID),
+            )
     assert str(refused.value) == live.ROLE_CALL_NOT_ADMITTED
     assert role_requests(fake) == []
 
@@ -4077,13 +4062,9 @@ async def test_a_role_call_outside_a_block_is_refused(
     _ = await live.admit_hub(lab.client, None)
     target = EDGE_HUB_ID if live.ROLE_CALLS[method][1] == "edge" else CLUSTER_ID
     with pytest.raises(live.WritesRefusedError) as refused:
-        _ = await (
-            getattr(lab.client.enterprise, method).send
-            if method in CLUSTER_ROLE_CALLS
-            else getattr(lab.client.edge, method).send
-            if method.startswith("enable_")
-            else getattr(lab.client.edge, method)
-        )(role_request(method, target))
+        _ = await live.ROLE_BINDINGS[method].send(
+            lab.client, role_request(method, target)
+        )
     assert str(refused.value) == live.OUTSIDE_RESTORING
     assert role_requests(fake) == []
 
@@ -4176,13 +4157,9 @@ async def test_a_role_call_for_another_hub_is_refused(
     _ = await live.admit_hub(lab.client, None)
     async with live.restoring(lab.profile_site(20, DS)):
         with pytest.raises(live.WritesRefusedError) as refused:
-            _ = await (
-                getattr(lab.client.enterprise, method).send
-                if method in CLUSTER_ROLE_CALLS
-                else getattr(lab.client.edge, method).send
-                if method.startswith("enable_")
-                else getattr(lab.client.edge, method)
-            )(role_request(method, target))
+            _ = await live.ROLE_BINDINGS[method].send(
+                lab.client, role_request(method, target)
+            )
     assert str(refused.value) == live.ROLE_CALL_NOT_THE_HUB
     assert role_requests(fake) == []
 

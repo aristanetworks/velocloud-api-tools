@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import final
+from typing import TYPE_CHECKING, final
 
 from pydantic import RootModel
 
@@ -10,10 +10,11 @@ from pyvelo.client.attributes import OperationAttributes
 from pyvelo.client.endpoints import (
     Call,
     Group,
+    HandledCall,
     ListCall,
     shaped,
 )
-from pyvelo.client.exceptions import VcoEmptyResultError, VcoOperationError
+from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.schemas.configuration import (
     EdgeConfiguration,
     EnterpriseConfigurationProfile,
@@ -57,6 +58,9 @@ from pyvelo.client.tags import (
 )
 from pyvelo.core import RowsModifiedConfirmation
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 GetEdgeConfigurationStackResult = tuple[
     EdgeConfiguration, EnterpriseConfigurationProfile
 ]
@@ -74,6 +78,22 @@ def stack_with_levels(
     ``get_configuration`` has. The two are changed in place and returned.
     """
     return (stack[0].for_edge(), stack[1].for_profile())
+
+
+def _confirmation(operation: str) -> Callable[[RowsModifiedConfirmation], None]:
+    def check(answer: RowsModifiedConfirmation) -> None:
+        if answer.error:
+            raise VcoOperationError(operation, answer.error)
+
+    return check
+
+
+def _empty() -> None:
+    return None
+
+
+def _service(answer: EnterpriseServiceBase) -> EnterpriseServiceBase | None:
+    return answer
 
 
 @final
@@ -95,7 +115,7 @@ class EdgeGroup(Group):
     )
     """Provision a new edge and return its ID and activation key."""
 
-    _delete_edge = Call(
+    delete_edge = HandledCall(
         method="edge/deleteEdge",
         request=DeleteEdge,
         attributes=OperationAttributes(
@@ -108,14 +128,9 @@ class EdgeGroup(Group):
         ),
         tags=frozenset({EDGE}),
         result=RowsModifiedConfirmation,
+        handle=_confirmation("delete edge"),
     )
-
-    @shaped(_delete_edge)
-    async def delete_edge(self, request: DeleteEdge) -> None:
-        """Delete an edge from the enterprise."""
-        result = await self._delete_edge.send(request)
-        if result.error:
-            raise VcoOperationError("delete edge", result.error)
+    """Delete an edge from the enterprise."""
 
     _get_edge_configuration_stack = Call(
         method="edge/getEdgeConfigurationStack",
@@ -302,7 +317,7 @@ class EdgeGroup(Group):
         HA interface details including active/standby status, IP addresses, MAC
         addresses, and link state for each HA member"""
 
-    _request_edge_ha_failover = Call(
+    request_edge_ha_failover = HandledCall(
         method="edge/edgeRequestEdgeHaFailover",
         request=RequestEdgeHaFailover,
         attributes=OperationAttributes(
@@ -315,25 +330,20 @@ class EdgeGroup(Group):
         ),
         tags=frozenset({EDGE}),
         result=RowsModifiedConfirmation,
+        handle=_confirmation("request edge HA failover"),
     )
+    """Trigger an HA failover on an edge, promoting the standby to active.
 
-    @shaped(_request_edge_ha_failover)
-    async def request_edge_ha_failover(self, request: RequestEdgeHaFailover) -> None:
-        """Trigger an HA failover on an edge, promoting the standby to active.
+    Instructs the VCO to initiate an HA failover for the specified edge. The current
+    active appliance transitions to standby and the standby appliance becomes
+    active. The edge must have HA configured and a healthy standby peer. This is a
+    destructive operation that causes a brief traffic interruption during the
+    switchover.
 
-        Instructs the VCO to initiate an HA failover for the specified edge. The current
-        active appliance transitions to standby and the standby appliance becomes
-        active. The edge must have HA configured and a healthy standby peer. This is a
-        destructive operation that causes a brief traffic interruption during the
-        switchover.
-
-        Raises:
-            VcoOperationError: If the failover request fails (e.g. no HA peer, edge
-                offline).
-        """
-        result = await self._request_edge_ha_failover.send(request)
-        if result.error:
-            raise VcoOperationError("request edge HA failover", result.error)
+    Raises:
+        VcoOperationError: If the failover request fails (e.g. no HA peer, edge
+            offline).
+    """
 
     get_interconnect_gateways = ListCall(
         method="edge/getInterconnectGateways",
@@ -459,7 +469,7 @@ class EdgeGroup(Group):
     )
     """Designate an edge hub for backhaul on a profile segment."""
 
-    _disable_edge_hub = Call(
+    disable_edge_hub = HandledCall(
         method="edge/disableEdgeForEdgeHub",
         request=DisableEdgeHub,
         attributes=OperationAttributes(
@@ -470,21 +480,16 @@ class EdgeGroup(Group):
             topics=frozenset({"services"}),
         ),
         result=RowsModifiedConfirmation,
+        handle=_confirmation("disable edge hub"),
+        empty=_empty,
     )
+    """Remove VPN hub designation from an edge on a profile segment.
 
-    @shaped(_disable_edge_hub)
-    async def disable_edge_hub(self, request: DisableEdgeHub) -> None:
-        """Remove VPN hub designation from an edge on a profile segment.
+    An Edge that is not a hub there is answered with ``null``; that is
+    returned as ``None`` too.
+    """
 
-        An Edge that is not a hub there is answered with ``null``; that is
-        returned as ``None`` too.
-        """
-        try:
-            await self._disable_edge_hub.send(request)
-        except VcoEmptyResultError:
-            return
-
-    _disable_edge_to_edge_bridge = Call(
+    disable_edge_to_edge_bridge = HandledCall(
         method="edge/disableEdgeForEdgeToEdgeBridge",
         request=DisableEdgeToEdgeBridge,
         attributes=OperationAttributes(
@@ -495,22 +500,15 @@ class EdgeGroup(Group):
             topics=frozenset({"services"}),
         ),
         result=EnterpriseServiceBase,
+        handle=_service,
+        empty=_empty,
     )
+    """Remove site-to-site bridge designation from an edge on a profile segment.
 
-    @shaped(_disable_edge_to_edge_bridge)
-    async def disable_edge_to_edge_bridge(
-        self, request: DisableEdgeToEdgeBridge
-    ) -> EnterpriseServiceBase | None:
-        """Remove site-to-site bridge designation from an edge on a profile segment.
+    ``None`` when the VCO answers ``null``: the Edge has no hub service there.
+    """
 
-        ``None`` when the VCO answers ``null``: the Edge has no hub service there.
-        """
-        try:
-            return await self._disable_edge_to_edge_bridge.send(request)
-        except VcoEmptyResultError:
-            return None
-
-    _disable_edge_backhaul = Call(
+    disable_edge_backhaul = HandledCall(
         method="edge/disableEdgeForBackHaul",
         request=DisableEdgeBackHaul,
         attributes=OperationAttributes(
@@ -521,17 +519,10 @@ class EdgeGroup(Group):
             topics=frozenset({"services"}),
         ),
         result=EnterpriseServiceBase,
+        handle=_service,
+        empty=_empty,
     )
+    """Remove backhaul designation from an edge on a profile segment.
 
-    @shaped(_disable_edge_backhaul)
-    async def disable_edge_backhaul(
-        self, request: DisableEdgeBackHaul
-    ) -> EnterpriseServiceBase | None:
-        """Remove backhaul designation from an edge on a profile segment.
-
-        ``None`` when the VCO answers ``null``: the Edge has no hub service there.
-        """
-        try:
-            return await self._disable_edge_backhaul.send(request)
-        except VcoEmptyResultError:
-            return None
+    ``None`` when the VCO answers ``null``: the Edge has no hub service there.
+    """

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-# ruff: noqa: TC001  # The catalog resolves helper annotations at runtime.
+# The catalog resolves helper annotations at runtime.
 from typing import Final, final
 
 from pydantic import RootModel
@@ -13,16 +13,10 @@ from pyvelo.client.endpoints import (
     Counted,
     CountedRead,
     ExpandedRead,
+    FilteredCall,
     Group,
     ListCall,
-    shaped,
 )
-from pyvelo.client.filters.report import (
-    FilterReport,
-    Reported,
-    report_or_none,
-)
-from pyvelo.client.filters.translate import split
 from pyvelo.client.schemas.metrics import (
     AggregateEdgeLinkMetricsItem,
     GetAggregateEdgeLinkMetrics,
@@ -72,15 +66,13 @@ from pyvelo.client.schemas.monitoring import (
     GetVpnSiteStatus,
     GetVpnSiteStatusResultItem,
     GetWssLocationCreationStatus,
-    LinkInsightsRequest,
 )
 from pyvelo.client.tags import (
     EVENTS,
     PM_HEALTH,
     PM_QOE,
 )
-from pyvelo.core.base import IdentityLookup, missing_or
-from pyvelo.core.filters import Filter
+from pyvelo.core.base import missing_or
 from pyvelo.core.versions import Availability, FeatureRelease
 
 
@@ -89,17 +81,6 @@ def _location(item: RootModel[dict[str, object]]) -> list[dict[str, object]]:
 
 
 _LINK_INSIGHTS: Final = FeatureRelease(7, 0, 0)
-
-
-def _filtered[R: LinkInsightsRequest](
-    request: R,
-    filters: Filter | None,
-    ids: IdentityLookup | None,
-    quick_search: str | None = None,
-) -> tuple[R, FilterReport | None]:
-    """*request* with the VCO's part of *filters* (all of it), and where it went."""
-    parts = split(filters, type(request).filterable, ids, quick_search=quick_search)
-    return parts.request(request), report_or_none(parts.report)
 
 
 @final
@@ -602,7 +583,7 @@ class MonitoringGroup(Group):
     Returns:
         Object containing gateway list and segment list with their associations"""
 
-    _get_link_insights_overview = Call(
+    get_link_insights_overview = FilteredCall(
         availability=Availability(_LINK_INSIGHTS),
         method="monitoring/getLinkInsightsOverviewInfo",
         request=GetLinkInsightsOverview,
@@ -616,28 +597,16 @@ class MonitoringGroup(Group):
         tags=frozenset({PM_QOE}),
         result=GetLinkInsightsOverviewResult,
     )
+    """Retrieve an enterprise-wide link insights overview.
 
-    @shaped(_get_link_insights_overview)
-    async def get_link_insights_overview(
-        self,
-        request: GetLinkInsightsOverview,
-        *,
-        filters: Filter | None = None,
-        ids: IdentityLookup | None = None,
-    ) -> Reported[GetLinkInsightsOverviewResult]:
-        """Retrieve an enterprise-wide link insights overview.
+    Returns total link, edge, and ISP counts along with link-flapping affected
+    counts and before/after SD-WAN degradation totals for the requested
+    interval. *filters* must be one the VCO applies whole, and the
+    ``filter_report`` beside the result records it; *ids* resolves
+    ``edge_id`` and ``link_id``.
+    """
 
-        Returns total link, edge, and ISP counts along with link-flapping affected
-        counts and before/after SD-WAN degradation totals for the requested
-        interval. *filters* must be one the VCO applies whole, and the
-        ``filter_report`` beside the result records it; *ids* resolves
-        ``edge_id`` and ``link_id``.
-        """
-        filtered, report = _filtered(request, filters, ids)
-        result = await self._get_link_insights_overview.send(filtered)
-        return Reported(result, report)
-
-    _get_link_flap_summary = Call(
+    get_link_flap_summary = FilteredCall(
         availability=Availability(_LINK_INSIGHTS),
         method="monitoring/getLinkFlapSummary",
         request=GetLinkFlapSummary,
@@ -651,28 +620,16 @@ class MonitoringGroup(Group):
         tags=frozenset({PM_QOE}),
         result=GetLinkFlapSummaryResult,
     )
+    """Retrieve top links, edges, or ISPs ranked by emitted LINK_FLAPPING episodes.
 
-    @shaped(_get_link_flap_summary)
-    async def get_link_flap_summary(
-        self,
-        request: GetLinkFlapSummary,
-        *,
-        filters: Filter | None = None,
-        ids: IdentityLookup | None = None,
-    ) -> Reported[GetLinkFlapSummaryResult]:
-        """Retrieve top links, edges, or ISPs ranked by emitted LINK_FLAPPING episodes.
+    Returns the top N entities with their emitted flap episode counts and an
+    optional Others Avg row; ``view_by`` picks link, edge or isp. The VCO ranks
+    before pyvelo sees the rows, so *filters* must be one the VCO applies whole,
+    and the ``filter_report`` beside the result records it; *ids* resolves
+    ``edge_id`` and ``link_id``.
+    """
 
-        Returns the top N entities with their emitted flap episode counts and an
-        optional Others Avg row; ``view_by`` picks link, edge or isp. The VCO ranks
-        before pyvelo sees the rows, so *filters* must be one the VCO applies whole,
-        and the ``filter_report`` beside the result records it; *ids* resolves
-        ``edge_id`` and ``link_id``.
-        """
-        filtered, report = _filtered(request, filters, ids)
-        result = await self._get_link_flap_summary.send(filtered)
-        return Reported(result, report)
-
-    _get_link_degradation_summary = Call(
+    get_link_degradation_summary = FilteredCall(
         availability=Availability(_LINK_INSIGHTS),
         method="monitoring/getLinkDegradationSummary",
         request=GetLinkDegradationSummary,
@@ -686,26 +643,14 @@ class MonitoringGroup(Group):
         tags=frozenset({PM_QOE}),
         result=GetLinkDegradationSummaryResult,
     )
+    """Retrieve top links, edges, or ISPs ranked by degradation minutes.
 
-    @shaped(_get_link_degradation_summary)
-    async def get_link_degradation_summary(
-        self,
-        request: GetLinkDegradationSummary,
-        *,
-        filters: Filter | None = None,
-        ids: IdentityLookup | None = None,
-    ) -> Reported[GetLinkDegradationSummaryResult]:
-        """Retrieve top links, edges, or ISPs ranked by degradation minutes.
-
-        Returns the top N entities with their before/after SD-WAN degradation
-        minutes, total degradation descending; ``view_by`` picks link, edge or isp.
-        The VCO ranks before pyvelo sees the rows, so *filters* must be one the VCO
-        applies whole, and the ``filter_report`` beside the result records it; *ids*
-        resolves ``edge_id`` and ``link_id``.
-        """
-        filtered, report = _filtered(request, filters, ids)
-        result = await self._get_link_degradation_summary.send(filtered)
-        return Reported(result, report)
+    Returns the top N entities with their before/after SD-WAN degradation
+    minutes, total degradation descending; ``view_by`` picks link, edge or isp.
+    The VCO ranks before pyvelo sees the rows, so *filters* must be one the VCO
+    applies whole, and the ``filter_report`` beside the result records it; *ids*
+    resolves ``edge_id`` and ``link_id``.
+    """
 
     get_link_degradation_details = CountedRead(
         attributes=OperationAttributes(
@@ -730,9 +675,3 @@ class MonitoringGroup(Group):
     and *sort*; pyvelo applies the rest within the scan budget and records the
     split as the read's ``filter_report``. *ids* resolves ``edge_id`` and
     ``link_id``. *quick_search* is sent as given and recorded in the report."""
-
-    GET_LINK_INSIGHTS_OVERVIEW_METHOD = _get_link_insights_overview.method
-
-    GET_LINK_FLAP_SUMMARY_METHOD = _get_link_flap_summary.method
-
-    GET_LINK_DEGRADATION_SUMMARY_METHOD = _get_link_degradation_summary.method

@@ -175,7 +175,7 @@ class Stub:
 
     @property
     def link_quality_event(self) -> SimpleNamespace:
-        return SimpleNamespace(get_link_quality_events=self.get_link_quality_events)
+        return stub_group(get_link_quality_events=self.get_link_quality_events)
 
     @property
     def monitoring(self) -> SimpleNamespace:

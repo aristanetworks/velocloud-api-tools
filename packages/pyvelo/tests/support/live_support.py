@@ -229,6 +229,7 @@ from pyvelo.client.schemas.edge import (
 from pyvelo.client.schemas.edge_filter_spec import EVERY_EDGE_STATE
 from pyvelo.client.schemas.enterprise import GetEnterprise, GetEnterpriseEdges
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
+from pyvelo.config import hub_calls
 from pyvelo.core import (
     Alias,
     ConfigContext,
@@ -1506,6 +1507,7 @@ def _checked_call(
     return checked
 
 
+ROLE_BINDINGS = {call.name: call for call in hub_calls.ROLE_CALLS.values()}
 ROLE_CALLS: dict[str, tuple[str, Literal["edge", "cluster"]]] = {
     "enable_edge_hub": ("edge/enableEdgeForEdgeHub", "edge"),
     "enable_edge_to_edge_bridge": ("edge/enableEdgeForEdgeToEdgeBridge", "edge"),
@@ -1821,15 +1823,9 @@ def run_of(client: VcoClient) -> LiveRun:
     vars(client.configuration)["delete_configuration_module"] = delete
     attributes["portal_paginated"] = _checked_pages(client.portal_paginated)
     for name, (method, kind) in ROLE_CALLS.items():
-        if kind == "cluster" or name.startswith("enable_"):
-            group = client.enterprise if kind == "cluster" else client.edge
-            bound = getattr(group, name)
-            bound.send = _guarded_role_call(run, bound.send, method, kind)
-            vars(group)[name] = bound
-        else:
-            vars(client.edge)[name] = _guarded_role_call(
-                run, getattr(client.edge, name), method, kind
-            )
+        bound = ROLE_BINDINGS[name].bind(client)
+        vars(bound)["send"] = _guarded_role_call(run, bound.send, method, kind)
+        vars(bound.group)[name] = bound
     for name in ("portal", "portal_list"):
         attributes[name] = _checked_call(getattr(client, name), run)
     return run

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Final, Protocol, Self
+from typing import TYPE_CHECKING, Any, Final
 
 from pydantic import MISSING
 
@@ -18,24 +18,11 @@ from pyvelo.client.enums.metrics import (
     SegmentMetric,
 )
 from pyvelo.client.groups.metrics import MetricsGroup
-from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.metrics import (
-    GetEdgeAppLinkMetrics,
-    GetEdgeAppLinkSeries,
-    GetEdgeAppMetrics,
-    GetEdgeAppSeries,
-    GetEdgeCategoryMetrics,
-    GetEdgeCategorySeries,
-    GetEdgeDestMetrics,
-    GetEdgeDestSeries,
-    GetEdgeDeviceMetrics,
-    GetEdgeDeviceSeries,
-    GetEdgeSegmentMetrics,
-    GetEdgeSegmentSeries,
     GetEnterpriseFlowMetrics,
     dest_filterable,
 )
-from pyvelo.frames._calls import VcoCall
+from pyvelo.frames._calls import VcoCall, ranked
 from pyvelo.frames._flow_columns import (
     EDGE_GROUPS,
     EDGE_SERIES_GROUPS,
@@ -61,12 +48,26 @@ from pyvelo.frames.id_columns import EDGE_ID, ENTERPRISE_ID
 from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, VANTAGE_UNKNOWN, Vantage
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Mapping, Sequence
+    from collections.abc import Mapping, Sequence
     from enum import StrEnum
 
     from pyvelo.client.filters.report import Reported
-    from pyvelo.client.filters.request import FilterableRequest
-    from pyvelo.client.schemas.metrics import EdgeFlowFilter
+    from pyvelo.client.protocol import VcoClientProtocol
+    from pyvelo.client.schemas.metrics import (
+        EdgeAppLinkMetricsItem,
+        EdgeAppLinkSeriesItem,
+        EdgeAppMetricsItem,
+        EdgeAppSeriesItem,
+        EdgeCategoryMetricsItem,
+        EdgeCategorySeriesItem,
+        EdgeDestMetricsItem,
+        EdgeDestSeriesItem,
+        EdgeDeviceMetricsItem,
+        EdgeDeviceSeriesItem,
+        EdgeFlowFilter,
+        EdgeSegmentMetricsItem,
+        EdgeSegmentSeriesItem,
+    )
     from pyvelo.core.base import IdentityLookup
     from pyvelo.core.filters import Filter, Sort
     from pyvelo.frames._flow_columns import FlowGroup
@@ -159,83 +160,32 @@ def _given[T](value: T | None) -> T | MISSING:
     return MISSING if value is None else value
 
 
-type _Send = Callable[
-    [VcoClientProtocol, dict[str, Any], Filter | None, Sort | None],
-    Awaitable[Reported[list[Any]]],
-]
-
-
-type FlowCall = VcoCall[list[EdgeFlowFilter], _Send]
-
-
-class _Sends[R](Protocol):
-    def where(self, *, filters: Filter | None, sort: Sort | None) -> Self: ...
-    def send(self, request: R, /) -> Awaitable[Reported[list[Any]]]: ...
-
-
-def _sent_as[R: FilterableRequest](
-    method: str,
-    request: type[R],
-    client_method: Callable[[VcoClientProtocol], _Sends[R]],
-) -> FlowCall:
-    return VcoCall(
-        method,
-        request.filterable,
-        lambda c, fields, filters, sort: (
-            client_method(c).where(filters=filters, sort=sort).send(request(**fields))
-        ),
-    )
-
-
-def _dest_totals(attribute: DestAttribute) -> FlowCall:
-    return VcoCall(
-        MetricsGroup.get_edge_dest_metrics.method,
-        dest_filterable(attribute),
-        lambda c, fields, filters, sort: c.metrics.get_edge_dest_metrics.where(
-            filters=filters, sort=sort
-        ).send(GetEdgeDestMetrics(**fields, attribute=attribute)),
-    )
-
-
-def _app_link_totals(
-    client: VcoClientProtocol,
-    ranked: dict[str, Any],
-    filters: Filter | None,
-    _sort: Sort | None,
-) -> Awaitable[Reported[list[Any]]]:
-    fields = {k: v for k, v in ranked.items() if k not in _RANKING}
-    return client.metrics.get_edge_app_link_metrics.where(filters=filters).send(
-        GetEdgeAppLinkMetrics(**fields, id_=ranked["edge_id"])
-    )
-
+type FlowResult = (
+    Reported[list[EdgeAppLinkMetricsItem]]
+    | Reported[list[EdgeAppLinkSeriesItem]]
+    | Reported[list[EdgeAppMetricsItem]]
+    | Reported[list[EdgeAppSeriesItem]]
+    | Reported[list[EdgeCategoryMetricsItem]]
+    | Reported[list[EdgeCategorySeriesItem]]
+    | Reported[list[EdgeDestMetricsItem]]
+    | Reported[list[EdgeDestSeriesItem]]
+    | Reported[list[EdgeDeviceMetricsItem]]
+    | Reported[list[EdgeDeviceSeriesItem]]
+    | Reported[list[EdgeSegmentMetricsItem]]
+    | Reported[list[EdgeSegmentSeriesItem]]
+)
+type FlowCall = VcoCall[list[EdgeFlowFilter], FlowResult]
 
 EDGE_FLOW_TOTALS_CALLS: Final[Mapping[FlowGroupBy, FlowCall]] = {
-    FlowGroupBy.APP: _sent_as(
-        MetricsGroup.get_edge_app_metrics.method,
-        GetEdgeAppMetrics,
-        lambda c: c.metrics.get_edge_app_metrics,
-    ),
-    FlowGroupBy.SOURCE: _sent_as(
-        MetricsGroup.get_edge_device_metrics.method,
-        GetEdgeDeviceMetrics,
-        lambda c: c.metrics.get_edge_device_metrics,
-    ),
-    FlowGroupBy.CATEGORY: _sent_as(
-        MetricsGroup.get_edge_category_metrics.method,
-        GetEdgeCategoryMetrics,
-        lambda c: c.metrics.get_edge_category_metrics,
-    ),
-    **{g: _dest_totals(a) for g, a in DEST_ATTRIBUTE.items()},
-    FlowGroupBy.SEGMENT: _sent_as(
-        MetricsGroup.get_edge_segment_metrics.method,
-        GetEdgeSegmentMetrics,
-        lambda c: c.metrics.get_edge_segment_metrics,
-    ),
-    FlowGroupBy.APP_LINK: VcoCall(
-        MetricsGroup.get_edge_app_link_metrics.method,
-        GetEdgeAppLinkMetrics.filterable,
-        _app_link_totals,
-    ),
+    FlowGroupBy.APP: ranked(MetricsGroup.get_edge_app_metrics),
+    FlowGroupBy.SOURCE: ranked(MetricsGroup.get_edge_device_metrics),
+    FlowGroupBy.CATEGORY: ranked(MetricsGroup.get_edge_category_metrics),
+    **{
+        g: ranked(MetricsGroup.get_edge_dest_metrics, dest_filterable(a))
+        for g, a in DEST_ATTRIBUTE.items()
+    },
+    FlowGroupBy.SEGMENT: ranked(MetricsGroup.get_edge_segment_metrics),
+    FlowGroupBy.APP_LINK: ranked(MetricsGroup.get_edge_app_link_metrics),
 }
 
 
@@ -263,15 +213,20 @@ async def read_edge_flow_metrics(  # noqa: PLR0913 (one argument per VCO request
     """The VCO's flow totals items for *group_by*, with where *filters* went."""
     if group_by is FlowGroupBy.APP_LINK:
         _refuse_ignored(group_by, {"limit": limit, "sort": sort})
-    ranked: dict[str, Any] = {
+    ranked: dict[str, object] = {
         "interval": interval.api,
         "enterprise_id": _given(enterprise_id),
         "metrics": _convert_metrics(group_by, metrics),
         "edge_id": edge_id,
         "limit": _given(limit),
     }
+    if group_by in DEST_ATTRIBUTE:
+        ranked["attribute"] = DEST_ATTRIBUTE[group_by]
+    elif group_by is FlowGroupBy.APP_LINK:
+        ranked = {k: v for k, v in ranked.items() if k not in _RANKING}
+        ranked["id_"] = edge_id
     call = _flow_call(EDGE_FLOW_TOTALS_CALLS, group_by)
-    return await call.send(client, ranked, filters, sort)
+    return await call.send(client, ranked, filters=filters, sort=sort)
 
 
 def enterprise_vantage(
@@ -319,64 +274,16 @@ def _refuse_series_ignored(
         _refuse_ignored(group_by, {"metrics": metrics})
 
 
-def _dest_series(attribute: DestAttribute) -> FlowCall:
-    def send(
-        client: VcoClientProtocol,
-        sampled: dict[str, Any],
-        filters: Filter | None,
-        sort: Sort | None,
-    ) -> Awaitable[Reported[list[Any]]]:
-        fields = {k: v for k, v in sampled.items() if k != "metrics"}
-        return client.metrics.get_edge_dest_series.where(
-            filters=filters, sort=sort
-        ).send(GetEdgeDestSeries(**fields, attribute=attribute))
-
-    return VcoCall(
-        MetricsGroup.get_edge_dest_series.method,
-        dest_filterable(attribute),
-        send,
-    )
-
-
-def _app_link_series(
-    client: VcoClientProtocol,
-    sampled: dict[str, Any],
-    filters: Filter | None,
-    sort: Sort | None,
-) -> Awaitable[Reported[list[Any]]]:
-    fields = {k: v for k, v in sampled.items() if k != "edge_id"}
-    return client.metrics.get_edge_app_link_series.where(
-        filters=filters, sort=sort
-    ).send(GetEdgeAppLinkSeries(**fields, id_=sampled["edge_id"]))
-
-
 EDGE_FLOW_SERIES_CALLS: Final[Mapping[FlowGroupBy, FlowCall]] = {
-    FlowGroupBy.APP: _sent_as(
-        MetricsGroup.get_edge_app_series.method,
-        GetEdgeAppSeries,
-        lambda c: c.metrics.get_edge_app_series,
-    ),
-    FlowGroupBy.SOURCE: _sent_as(
-        MetricsGroup.get_edge_device_series.method,
-        GetEdgeDeviceSeries,
-        lambda c: c.metrics.get_edge_device_series,
-    ),
-    FlowGroupBy.CATEGORY: _sent_as(
-        MetricsGroup.get_edge_category_series.method,
-        GetEdgeCategorySeries,
-        lambda c: c.metrics.get_edge_category_series,
-    ),
-    **{g: _dest_series(a) for g, a in DEST_ATTRIBUTE.items()},
-    FlowGroupBy.SEGMENT: _sent_as(
-        MetricsGroup.get_edge_segment_series.method,
-        GetEdgeSegmentSeries,
-        lambda c: c.metrics.get_edge_segment_series,
-    ),
-    FlowGroupBy.APP_LINK: VcoCall(
-        MetricsGroup.get_edge_app_link_series.method,
-        GetEdgeAppLinkSeries.filterable,
-        _app_link_series,
-    ),
+    FlowGroupBy.APP: ranked(MetricsGroup.get_edge_app_series),
+    FlowGroupBy.SOURCE: ranked(MetricsGroup.get_edge_device_series),
+    FlowGroupBy.CATEGORY: ranked(MetricsGroup.get_edge_category_series),
+    **{
+        g: ranked(MetricsGroup.get_edge_dest_series, dest_filterable(a))
+        for g, a in DEST_ATTRIBUTE.items()
+    },
+    FlowGroupBy.SEGMENT: ranked(MetricsGroup.get_edge_segment_series),
+    FlowGroupBy.APP_LINK: ranked(MetricsGroup.get_edge_app_link_series),
 }
 
 
@@ -396,7 +303,7 @@ async def read_edge_flow_series(  # noqa: PLR0913 (one argument per VCO request 
     """The VCO's flow series items and the grid they were sent on."""
     _refuse_series_ignored(group_by, metrics=metrics)
     grid = sample_grid(interval, max_samples)
-    sampled: dict[str, Any] = {
+    sampled: dict[str, object] = {
         "interval": grid.interval.api,
         "enterprise_id": _given(enterprise_id),
         "metrics": _convert_metrics(group_by, metrics),
@@ -404,8 +311,13 @@ async def read_edge_flow_series(  # noqa: PLR0913 (one argument per VCO request 
         "limit": _given(limit),
         "max_samples": grid.max_samples,
     }
+    if group_by in DEST_ATTRIBUTE:
+        del sampled["metrics"]
+        sampled["attribute"] = DEST_ATTRIBUTE[group_by]
+    elif group_by is FlowGroupBy.APP_LINK:
+        sampled["id_"] = sampled.pop("edge_id")
     items = await _flow_call(EDGE_FLOW_SERIES_CALLS, group_by).send(
-        client, sampled, filters, sort
+        client, sampled, filters=filters, sort=sort
     )
     return items, grid
 

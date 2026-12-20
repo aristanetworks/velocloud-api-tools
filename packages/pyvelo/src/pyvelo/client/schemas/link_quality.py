@@ -6,7 +6,7 @@ states.
 
 from typing import Annotated, Any, ClassVar
 
-from pydantic import MISSING, ConfigDict
+from pydantic import MISSING, ConfigDict, model_validator
 
 from pyvelo.client.enums.link_quality import (
     EnhancementAction,
@@ -120,6 +120,12 @@ class GetLinkQualityEventsResult(VcoModel):
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="allow")
     overall_link_quality: LinkQualityData | MISSING = MISSING
+
+    @model_validator(mode="before")
+    @classmethod
+    def _empty_samples(cls, value: object) -> object:
+        # The VCO sends [] instead of an object when no samples exist.
+        return {} if isinstance(value, list) and not value else value
 
     @property
     def link_entries(self) -> dict[str, LinkQualityData]:

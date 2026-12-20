@@ -12,7 +12,7 @@ from pyvelo.client.enums.enterprise import (
     EnterpriseServicesParamsWith,
     EnterpriseServiceType,
 )
-from pyvelo.client.exceptions import VcoEmptyResultError
+from pyvelo.client.exceptions import VcoEmptyResultError, VcoOperationError
 from pyvelo.client.schemas.edge import (
     DisableEdgeBackHaul,
     DisableEdgeHub,
@@ -44,7 +44,7 @@ async def test_an_edge_hub_disable_answered_null_returns_none(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     client = await mock_vco_client(answer_null)
-    assert await client.edge.disable_edge_hub(DisableEdgeHub(**EDGE_ARGS)) is None
+    assert await client.edge.disable_edge_hub.send(DisableEdgeHub(**EDGE_ARGS)) is None
 
 
 async def test_an_edge_bridge_disable_answered_null_returns_none(
@@ -52,7 +52,7 @@ async def test_an_edge_bridge_disable_answered_null_returns_none(
 ) -> None:
     client = await mock_vco_client(answer_null)
     assert (
-        await client.edge.disable_edge_to_edge_bridge(
+        await client.edge.disable_edge_to_edge_bridge.send(
             DisableEdgeToEdgeBridge(**EDGE_ARGS)
         )
         is None
@@ -64,7 +64,7 @@ async def test_an_edge_backhaul_disable_answered_null_returns_none(
 ) -> None:
     client = await mock_vco_client(answer_null)
     assert (
-        await client.edge.disable_edge_backhaul(DisableEdgeBackHaul(**EDGE_ARGS))
+        await client.edge.disable_edge_backhaul.send(DisableEdgeBackHaul(**EDGE_ARGS))
         is None
     )
 
@@ -82,7 +82,7 @@ async def test_an_edge_disable_answered_with_a_service_returns_it(
         return httpx2.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": service})
 
     client = await mock_vco_client(answer)
-    got = await client.edge.disable_edge_backhaul(DisableEdgeBackHaul(**EDGE_ARGS))
+    got = await client.edge.disable_edge_backhaul.send(DisableEdgeBackHaul(**EDGE_ARGS))
     assert got is not None
     assert got.id_ == 7
 
@@ -163,3 +163,16 @@ async def test_services_with_a_source_shaped_qos_usage_parse(
     usage = hub.edge_qos_usage
     assert usage is not MISSING
     assert [u.ref for u in usage] == ["deviceSettings:backHaulEdge"]
+
+
+async def test_disable_edge_hub_reports_a_refused_write(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    def refused(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            200, json={"jsonrpc": "2.0", "id": 1, "result": {"error": "in use"}}
+        )
+
+    client = await mock_vco_client(refused)
+    with pytest.raises(VcoOperationError, match="in use"):
+        await client.edge.disable_edge_hub.send(DisableEdgeHub(**EDGE_ARGS))

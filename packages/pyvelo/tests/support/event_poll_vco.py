@@ -9,7 +9,7 @@ from typing import Any
 import httpx2
 from event_rows import newest_first_page
 from pyvelo.client.exceptions import VcoOperationError
-from pyvelo.client.groups.event import ENTERPRISE_EVENT_READS
+from pyvelo.client.groups.event import ENTERPRISE_EVENT_PAGE
 from pyvelo.client.schemas.event import (
     CreatedRule,
     EventTypeRule,
@@ -145,7 +145,7 @@ class PollVco:
 
     def handler(self, request: httpx2.Request) -> httpx2.Response:
         body: dict[str, Any] = json.loads(request.content)
-        assert body["method"] == ENTERPRISE_EVENT_READS[1]
+        assert body["method"] == ENTERPRISE_EVENT_PAGE
         page = self.page(GetEnterpriseEventPage.model_validate(body["params"]))
         result = page.model_dump(mode="json", by_alias=True, exclude_unset=True)
         return httpx2.Response(200, json={"id": body["id"], "result": result})

@@ -130,9 +130,9 @@ REPLIES: Mapping[str, object] = {
     MetricsGroup.get_gateway_status_metrics.method: {},
     MetricsGroup.get_gateway_status_series.method: {},
     MetricsGroup.get_enterprise_firewall_edge_count_metrics.method: {},
-    MonitoringGroup.GET_LINK_INSIGHTS_OVERVIEW_METHOD: {},
-    MonitoringGroup.GET_LINK_DEGRADATION_SUMMARY_METHOD: {},
-    MonitoringGroup.GET_LINK_FLAP_SUMMARY_METHOD: {},
+    MonitoringGroup.get_link_insights_overview.method: {},
+    MonitoringGroup.get_link_degradation_summary.method: {},
+    MonitoringGroup.get_link_flap_summary.method: {},
     EnterpriseGroup.get_enterprise.method: {
         "id": 1,
         "created": "2020-01-01T00:00:00.000Z",

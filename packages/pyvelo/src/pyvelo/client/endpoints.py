@@ -11,8 +11,9 @@ never the client's portal methods.
 
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
-from typing import Any, Protocol, Self, overload, override
+from dataclasses import dataclass, field, replace
+from operator import attrgetter
+from typing import Any, Protocol, Self, cast, overload, override
 from uuid import UUID
 
 from pydantic import MISSING, BaseModel, RootModel
@@ -85,6 +86,7 @@ class Group:
 class Declared[**P, Req: VcoModel, Bound](ABC):
     """A descriptor for a typed VCO operation."""
 
+    name: str = field(init=False, repr=False, compare=False)
     method: str
     attributes: OperationAttributes
     request: Callable[P, Req]
@@ -96,6 +98,23 @@ class Declared[**P, Req: VcoModel, Bound](ABC):
 
     @abstractmethod
     def _bind(self, group: Group) -> Bound: ...
+
+    def __set_name__(self, owner: type[Group], name: str) -> None:
+        """Remember the Python attribute used to bind this declaration."""
+        object.__setattr__(self, "name", name)
+
+    @property
+    def model(self) -> type[Req]:
+        """The request class behind the typed constructor."""
+        if not isinstance(self.request, type) or not issubclass(self.request, VcoModel):
+            raise TypeError(f"{self.method} needs a request model")
+        # The constructor returns Req, but issubclass only narrows it to VcoModel.
+        return cast("type[Req]", self.request)
+
+    def on(self, group: Group) -> Bound:
+        """Look up the bound operation, including a guard installed on the group."""
+        # Dynamic descriptor lookup loses the generic return type of __get__.
+        return cast("Bound", attrgetter(self.name)(group))
 
     def prepared(self, group: Group, request: Req) -> Req:
         """Apply enterprise scope before the operation adjustment."""
@@ -189,6 +208,83 @@ class _BoundCall[**P, Req: VcoModel, Res: BaseModel]:
     async def send(self, request: Req) -> Res:
         """The result for a request already built."""
         return await self.endpoint.answer(self.group, request, self.endpoint.result)
+
+
+@dataclass(frozen=True, kw_only=True)
+class HandledCall[**P, Req: VcoModel, Res: BaseModel, Out](
+    _Portal[P, Req, "_BoundHandledCall[P,Req,Res,Out]"]
+):
+    """A response checked or transformed before returning it to the caller."""
+
+    result: type[Res]
+    handle: Callable[[Res], Out]
+    empty: Callable[[], Out] | None = None
+
+    @override
+    def _bind(self, group: Group) -> "_BoundHandledCall[P,Req,Res,Out]":
+        return _BoundHandledCall(self, group)
+
+
+class _BoundHandledCall[**P, Req: VcoModel, Res: BaseModel, Out]:
+    def __init__(self, endpoint: HandledCall[P, Req, Res, Out], group: Group) -> None:
+        self.endpoint: HandledCall[P, Req, Res, Out] = endpoint
+        self.group: Group = group
+
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Awaitable[Out]:
+        return self.send(self.endpoint.request(*args, **kwargs))
+
+    async def send(self, request: Req) -> Out:
+        """Apply the declared response policy to one call."""
+        try:
+            result = await self.endpoint.answer(
+                self.group, request, self.endpoint.result
+            )
+        except VcoEmptyResultError:
+            if self.endpoint.empty is None:
+                raise
+            return self.endpoint.empty()
+        return self.endpoint.handle(result)
+
+
+@dataclass(frozen=True, kw_only=True)
+class FilteredCall[**P, Req: FilterableRequest, Res: BaseModel](
+    _Portal[P, Req, "_BoundFilteredCall[P,Req,Res]"]
+):
+    """One result filtered entirely by the VCO."""
+
+    result: type[Res]
+
+    @override
+    def _bind(self, group: Group) -> "_BoundFilteredCall[P,Req,Res]":
+        return _BoundFilteredCall(self, group)
+
+
+class _BoundFilteredCall[**P, Req: FilterableRequest, Res: BaseModel]:
+    def __init__(self, endpoint: FilteredCall[P, Req, Res], group: Group) -> None:
+        self.endpoint: FilteredCall[P, Req, Res] = endpoint
+        self.group: Group = group
+        self.choices: _Choices = _Choices()
+
+    def where(
+        self, filters: Filter | None = None, *, ids: IdentityLookup | None = None
+    ) -> Self:
+        """Filter before the VCO computes the result."""
+        bound = type(self)(self.endpoint, self.group)
+        bound.choices = _Choices(filters=filters, ids=ids)
+        return bound
+
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Awaitable[Reported[Res]]:
+        return self.send(self.endpoint.request(*args, **kwargs))
+
+    async def send(self, request: Req) -> Reported[Res]:
+        """Send a filtered request with its report."""
+        plan = self.choices.split(request.filterable)
+        if plan.client is not None:
+            raise FilterError("a summary cannot be filtered locally")
+        result = await self.endpoint.answer(
+            self.group, plan.request(request), self.endpoint.result
+        )
+        return Reported(result, report_or_none(plan.report))
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -326,7 +422,7 @@ class _BoundFilteredList[**P, Req: VcoModel, Item: BaseModel](
 
 
 class _BoundSortedList[**P, Req: VcoModel, Item: BaseModel](_BoundRanked[P, Req, Item]):
-    def where(self, *, sort: Sort) -> Self:
+    def where(self, *, sort: Sort | None) -> Self:
         """This read with *sort*."""
         return type(self)(self.endpoint, self.group, _Choices(sort=sort))
 
