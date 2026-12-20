@@ -123,3 +123,16 @@ def test_population_writes_retire_range_and_absence_certificates() -> None:
         assert evaluate(empty, changed) is Truth.UNKNOWN
         assert isinstance(advance(changed, create), Rejection)
     assert need.membership in create.reads
+
+
+def test_refresh_only_reestablishes_the_checked_range() -> None:
+    need = Need(TENANT, "edges")
+    users = Range(need.membership, "lan")
+    free = Condition(setting("name"), Missing(), evidence_need=need)
+    empty = Condition(users, Equals(frozenset()), evidence_need=need)
+    state = World({users: Known(frozenset()), free.slot: Missing()})
+    changes = (Invalidate(need.membership), Set(users, Known(frozenset())))
+    changed = advance(state, Candidate(Operation("publish", OWNER), (), changes))
+    assert isinstance(changed, World)
+    assert evaluate(empty, changed) is Truth.TRUE
+    assert evaluate(free, changed) is Truth.UNKNOWN

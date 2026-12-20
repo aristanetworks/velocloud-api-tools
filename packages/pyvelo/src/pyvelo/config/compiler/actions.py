@@ -144,6 +144,7 @@ class World:
     outputs: frozenset[Bind] = frozenset()
     obligations: frozenset[Condition] = frozenset()
     stale: frozenset[Membership | Range] = frozenset()
+    renewed: frozenset[tuple[Scope, Membership | Range]] = frozenset()
 
     def __post_init__(self) -> None:
         """Take ownership of the supplied facts."""
@@ -153,7 +154,13 @@ class World:
     def __hash__(self) -> int:
         """Compare states independently of edit order."""
         return hash(
-            (frozenset(self.facts.items()), self.outputs, self.obligations, self.stale)
+            (
+                frozenset(self.facts.items()),
+                self.outputs,
+                self.obligations,
+                self.stale,
+                self.renewed,
+            )
         )
 
 

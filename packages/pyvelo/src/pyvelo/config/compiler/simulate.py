@@ -22,7 +22,10 @@ def evaluate(condition: Requirement, state: World) -> Truth:
     if isinstance(condition, Bind):
         return Truth.TRUE if condition in state.outputs else Truth.FALSE
     fact = state.facts.get(condition.slot)
-    if fact is None or not state.stale.isdisjoint(condition.certificates):
+    if fact is None or any(
+        (condition.slot, proof) not in state.renewed
+        for proof in state.stale & condition.certificates
+    ):
         return Truth.UNKNOWN
     predicate = condition.predicate
     matches = isinstance(fact, Missing) and isinstance(predicate, Missing)
@@ -86,9 +89,14 @@ def _propose(state: World, candidate: Candidate) -> World:
             if k not in invalid and enclosing(k) not in invalid and k not in parents
         }
         outputs = {b for b in outputs if b.entity not in invalid}
+    stale = state.stale | expired
+    renewed = frozenset(
+        (s, p) for s, p in state.renewed if p not in expired and s in facts
+    )
+    renewed = renewed.union((s, p) for p in stale for s in changes)
     pending = state.obligations | candidate.cleanup
     proposed = World(
-        {**facts, **changes}, frozenset(outputs), stale=state.stale | expired
+        {**facts, **changes}, frozenset(outputs), stale=stale, renewed=renewed
     )
     if not pending:
         return proposed
@@ -97,6 +105,7 @@ def _propose(state: World, candidate: Candidate) -> World:
         proposed.outputs,
         frozenset(c for c in pending if evaluate(c, proposed) is not Truth.TRUE),
         proposed.stale,
+        proposed.renewed,
     )
 
 
