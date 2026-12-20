@@ -34,6 +34,8 @@ from pyvelo.client.groups.link_quality_event import LinkQualityEventGroup
 from pyvelo.client.groups.metrics import MetricsGroup
 from pyvelo.client.groups.migration import MigrationGroup
 from pyvelo.client.groups.monitoring import MonitoringGroup
+from pyvelo.client.groups.network import NetworkGroup
+from pyvelo.client.groups.operator_user import OperatorUserGroup
 from pyvelo.client.groups.pki import PkiGroup
 from pyvelo.client.groups.role import RoleGroup
 from pyvelo.client.groups.software_update import SoftwareUpdateGroup
@@ -115,6 +117,10 @@ class VcoClient(VcoClientProtocol):
         )
         self.gateway: GatewayGroup = GatewayGroup(self, enterprise_id=enterprise_id)
         self.gateway_property: GatewayPropertyGroup = GatewayPropertyGroup(
+            self, enterprise_id=enterprise_id
+        )
+        self.network: NetworkGroup = NetworkGroup(self, enterprise_id=enterprise_id)
+        self.operator_user: OperatorUserGroup = OperatorUserGroup(
             self, enterprise_id=enterprise_id
         )
         self.edge: EdgeGroup = EdgeGroup(self, enterprise_id=enterprise_id)

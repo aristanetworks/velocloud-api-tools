@@ -13,7 +13,6 @@ from pyvelo.client.operations.event import EventMixin
 from pyvelo.client.operations.firewall import FirewallMixin
 from pyvelo.client.operations.generic import GenericMixin
 from pyvelo.client.operations.license import LicenseMixin
-from pyvelo.client.operations.network import NetworkMixin
 from pyvelo.client.operations.service import ServiceMixin
 from pyvelo.client.operations.system import SystemMixin
 from pyvelo.client.operations.websocket import RemoteDiagnosticsMixin
@@ -27,7 +26,6 @@ __all__ = [
     "FirewallMixin",
     "GenericMixin",
     "LicenseMixin",
-    "NetworkMixin",
     "RemoteDiagnosticsMixin",
     "ServiceMixin",
     "SystemMixin",

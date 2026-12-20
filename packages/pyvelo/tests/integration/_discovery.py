@@ -253,7 +253,9 @@ async def discover(client: VcoClient, enterprise_id: int) -> VcoTestContext:
     # Gateways
     gateways: list[GatewayInfo] = []
     try:
-        raw_gateways = await client.get_network_gateways(GetNetworkGateways())
+        raw_gateways = await client.network.get_network_gateways.send(
+            GetNetworkGateways()
+        )
         for gw in raw_gateways:
             gw_id = gw.id_ if (gw.id_ is not None and gw.id_ is not MISSING) else 0
             gateways.append(
