@@ -11,6 +11,7 @@ from pyvelo.config.compiler.actions import (
     Problem,
     Requirement,
     World,
+    effect_key,
 )
 from pyvelo.config.compiler.changes import ChangeSet
 from pyvelo.config.compiler.claims import Equals, Missing
@@ -43,12 +44,6 @@ def _initial(graph: Graph) -> World:
         elif isinstance(value, Absent):
             facts[slot] = Missing()
     return World(facts, frozenset(outputs))
-
-
-def _key(goal: Requirement) -> Requirement:
-    if isinstance(goal, Condition) and goal.evidence_need is not None:
-        return replace(goal, evidence_need=None)
-    return goal
 
 
 def _threats(problem: Problem) -> dict[Scope, list[Requirement]]:
@@ -89,7 +84,7 @@ def close(problem: Problem) -> Problem:
     selected: set[Candidate] = set()
     seen: set[Requirement] = set()
     while pending:
-        need = _key(pending.pop())
+        need = effect_key(pending.pop())
         if need in seen:
             continue
         seen.add(need)

@@ -1,7 +1,7 @@
 """Finite semantic transitions and their conditional publication records."""
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum, auto
 from math import isfinite
 from time import monotonic
@@ -79,6 +79,15 @@ class Bind:
 
 
 type Requirement = Condition | Bind
+
+
+def effect_key(goal: Requirement) -> Requirement:
+    """Index producers independently of the query needed to verify each use."""
+    return (
+        replace(goal, evidence_need=None)
+        if isinstance(goal, Condition) and goal.evidence_need
+        else goal
+    )
 
 
 @dataclass(frozen=True, slots=True)
