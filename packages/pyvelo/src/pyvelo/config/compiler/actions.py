@@ -184,6 +184,7 @@ class Footprint:
     units: frozenset[Physical] = frozenset()
     derived_inputs: frozenset[Scope] = frozenset()
     capacity_claims: frozenset[Scope] = frozenset()
+    opaque: bool = False
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -250,7 +251,8 @@ class Candidate:
         )
         object.__setattr__(self, "invalidations", invalidated)
         writes = fp.write_scopes.union(
-            invalidated, (p.slot for p in produces if isinstance(p, Condition))
+            invalidated,
+            (p.slot if isinstance(p, Condition) else p.entity for p in produces),
         )
         object.__setattr__(self, "writes", writes)
         reads = fp.read_scopes.union(

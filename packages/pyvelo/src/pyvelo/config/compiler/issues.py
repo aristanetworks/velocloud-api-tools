@@ -42,6 +42,9 @@ type IssueCode = Literal[
     "unsupported_transition",
     "blocked_by_policy",
     "invalid_final",
+    "invalid_dag",
+    "missing_dependency",
+    "invalid_claim",
 ]
 
 

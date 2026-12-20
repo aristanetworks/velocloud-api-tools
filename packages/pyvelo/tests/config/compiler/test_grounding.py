@@ -28,6 +28,7 @@ from pyvelo.config.compiler.actions import (
 )
 from pyvelo.config.compiler.claims import ExactMembers
 from pyvelo.config.compiler.coverage import Unit
+from pyvelo.config.compiler.dag import check_dag, to_dag
 from pyvelo.config.compiler.ground import ground
 from pyvelo.config.compiler.keys import Facet, Field, Layer, Member
 from pyvelo.config.compiler.reconcile import reconcile
@@ -66,6 +67,9 @@ async def test_first_rule_requires_both_group_outputs_and_preserves_other_rows()
     plan = solve(problem, Limits())
     assert isinstance(plan, Witness)
     assert plan.operations == (create_group.operation, insert.operation)
+    dag = to_dag(plan)
+    assert dag.nodes[2].deps == (1,)
+    assert not check_dag(problem, dag)
     order = replace(reading.source, path=reading.source.path[:4], facet=Facet.ORDER)
     old = problem.initial.facts[order]
     assert isinstance(old, Known)
