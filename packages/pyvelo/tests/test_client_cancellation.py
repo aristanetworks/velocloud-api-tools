@@ -4,13 +4,13 @@ import asyncio
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Never
+from typing import Never, Self, override
 from unittest.mock import AsyncMock, patch
 
 import anyio
 import httpx2
 import pytest
-from pyvelo.client import RequestObservation, VcoClient
+from pyvelo.client import RequestObservation, VcoClient, VcoClientNotInitializedError
 from pyvelo.client.schemas.event import GetEnterpriseEvents
 from pyvelo.core import ApiInterval, VcoModel
 from pyvelo.frames import FrameReader
@@ -236,7 +236,8 @@ async def test_connection_timeout_stops_event_probes(mode: str) -> None:
         assert calls == 1
 
 
-async def test_cancelling_group_closes_stalled_tls_connection() -> None:
+@pytest.mark.parametrize("caller", ["asyncio", "anyio"])
+async def test_cancelling_read_closes_stalled_tls_connection(caller: str) -> None:
     accepted: asyncio.Future[tuple[asyncio.StreamReader, asyncio.StreamWriter]] = (
         asyncio.Future()
     )
@@ -251,11 +252,22 @@ async def test_cancelling_group_closes_stalled_tls_connection() -> None:
             asyncio.timeout(3),
             VcoClient(f"127.0.0.1:{port}", _TOKEN) as client,
         ):
-            async with anyio.create_task_group() as workers:
-                workers.start_soon(_read, client)
+
+            async def wait_for_handshake() -> None:
                 reader, _ = await accepted
                 assert await reader.read(4096)  # Deliberately leave TLS unanswered.
-                workers.cancel_scope.cancel()
+
+            if caller == "asyncio":
+                task = asyncio.create_task(_read(client))
+                await wait_for_handshake()
+                _ = task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    _ = await task
+            else:
+                async with anyio.create_task_group() as workers:
+                    workers.start_soon(_read, client)
+                    await wait_for_handshake()
+                    workers.cancel_scope.cancel()
             reader, _ = accepted.result()
             _ = await reader.read()  # EOF while the client is still open.
     finally:
@@ -500,3 +512,100 @@ async def test_zero_request_limit_waits_until_group_cancellation() -> None:
         workers.cancel_scope.cancel()
     handler.assert_not_called()
     assert [(r.http_attempts, r.outcome) for r in observed] == [(0, "canceled")]
+
+
+async def test_anyio_deadline_allows_transport_cleanup() -> None:
+    closed = asyncio.Event()
+
+    class Transport(httpx2.AsyncBaseTransport):
+        @override
+        async def aclose(self) -> None:
+            await anyio.lowlevel.checkpoint()
+            closed.set()
+
+    client = VcoClient(_HOST, _TOKEN, transport=Transport())
+    with pytest.raises(TimeoutError), anyio.fail_after(0):
+        async with client:
+            await anyio.lowlevel.checkpoint()
+    assert closed.is_set()
+    with pytest.raises(VcoClientNotInitializedError):
+        _ = await _read(client)
+
+
+async def test_cancel_during_websocket_close_still_exits_http() -> None:
+    closing = asyncio.Event()
+    transport = httpx2.MockTransport(_stall)
+    client = VcoClient(_HOST, _TOKEN, transport=transport)
+
+    async def stall_close() -> None:
+        closing.set()
+        await anyio.sleep_forever()
+
+    async def run() -> None:
+        async with client:
+            pass
+
+    with (
+        patch.object(client, "close_websocket", stall_close),
+        patch.object(transport, "aclose") as close,
+    ):
+        async with asyncio.timeout(2):
+            task = asyncio.create_task(run())
+            await closing.wait()
+            _ = task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        close.assert_awaited_once()
+    with pytest.raises(VcoClientNotInitializedError):
+        _ = await _read(client)
+
+
+async def test_failed_transport_close_detaches_http_client() -> None:
+    transport = httpx2.MockTransport(_stall)
+    client = VcoClient(_HOST, _TOKEN, transport=transport)
+    error = OSError("transport close failed")
+    with (
+        patch.object(transport, "aclose", side_effect=error),
+        pytest.raises(OSError, match="transport close failed") as raised,
+    ):
+        async with client:
+            pass
+    assert raised.value is error
+    with pytest.raises(VcoClientNotInitializedError):
+        _ = await _read(client)
+
+
+async def test_transport_can_exit_its_own_cancel_scope() -> None:
+    scope = anyio.CancelScope()
+
+    class ScopedTransport(httpx2.AsyncBaseTransport):
+        @override
+        async def __aenter__(self) -> Self:
+            _ = scope.__enter__()
+            return self
+
+        @override
+        async def aclose(self) -> None:
+            _ = scope.__exit__(None, None, None)
+
+    with anyio.CancelScope() as outer:
+        async with VcoClient(_HOST, _TOKEN, transport=ScopedTransport()):
+            outer.cancel()
+    assert outer.cancelled_caught
+
+
+async def test_caller_can_cancel_a_stalled_transport_close() -> None:
+    transport = httpx2.MockTransport(_stall)
+    client = VcoClient(_HOST, _TOKEN, transport=transport)
+
+    async def stall() -> None:
+        scope.cancel()
+        await anyio.sleep_forever()
+
+    async with asyncio.timeout(2):
+        with anyio.CancelScope() as scope, patch.object(transport, "aclose", stall):
+            async with client:
+                pass
+        assert scope.cancelled_caught
+    with pytest.raises(VcoClientNotInitializedError):
+        _ = await _read(client)

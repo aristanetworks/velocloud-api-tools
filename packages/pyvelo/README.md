@@ -805,6 +805,12 @@ so a restart resumes from the last committed batch. Cancellation cannot undo
 a write that reached the server. Native asyncio callers can cancel their
 tasks directly and let `asyncio.CancelledError` propagate.
 
+If you supply an HTTP transport that overrides `__aenter__`, shield any
+cleanup that must finish under AnyIO cancellation inside the transport.
+The client leaves its exit unshielded so the transport can unwind any
+cancel scopes it opened. A direct `asyncio.Task.cancel()` can still
+interrupt shielded cleanup.
+
 ## WebSocket ownership
 
 `async with client.websocket() as ws` borrows the client's shared diagnostics
