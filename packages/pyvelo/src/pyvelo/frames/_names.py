@@ -15,6 +15,8 @@ import uuid
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
+from anyio import Lock
+
 from pyvelo.core.identity import (
     ApplicationId,
     EdgeId,
@@ -120,7 +122,7 @@ class Lazy[T]:
     def __init__(self, load: Callable[[], Awaitable[T]]) -> None:
         """Load the value with *load* when it is first asked for."""
         self._load: Callable[[], Awaitable[T]] = load
-        self._lock: asyncio.Lock = asyncio.Lock()
+        self._lock: Lock = Lock(fast_acquire=True)
         self._value: tuple[T] | None = None
 
     async def get(self) -> T:

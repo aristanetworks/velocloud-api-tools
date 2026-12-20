@@ -2,6 +2,7 @@ import asyncio
 import json
 from typing import Any, cast
 
+import anyio
 import httpx2
 import pytest
 from pyvelo.client.enums.metrics import BasicMetricViewBy
@@ -256,3 +257,32 @@ async def test_lazy_reset_during_a_load_keeps_its_callers_answered() -> None:
         assert await asyncio.gather(first, second) == [1, 1]
         lazy.reset()
         assert await lazy.get() == 2
+
+
+async def test_lazy_retries_after_cancelled_owner_and_waiter() -> None:
+    started = asyncio.Event()
+    waiting = asyncio.Event()
+
+    async def load() -> int:
+        if not started.is_set():
+            started.set()
+            await anyio.sleep_forever()
+        return 42
+
+    lazy = Lazy(load)
+
+    async def wait_for_load() -> None:
+        waiting.set()
+        _ = await lazy.get()
+
+    async with asyncio.timeout(2):
+        owner = asyncio.create_task(lazy.get())
+        await started.wait()
+        async with anyio.create_task_group() as group:
+            group.start_soon(wait_for_load)
+            await waiting.wait()
+            group.cancel_scope.cancel()
+        _ = owner.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            _ = await owner
+        assert await lazy.get() == 42

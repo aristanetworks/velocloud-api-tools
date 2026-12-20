@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import anyio
 import httpx2
 import pytest
 from event_rows import event_item, event_wire
@@ -317,3 +318,20 @@ async def test_no_evidence_is_reused_only_for_the_time_asked(
         outcome = await cache.estimate(estimate, now=now, reuse_no_evidence_for=keep)
         assert outcome is no_evidence
     assert len(counted) == runs
+
+
+async def test_cancelled_scope_does_not_start_or_cache_an_estimate() -> None:
+    cache = EventAgeCache()
+    runs: list[int] = []
+
+    async def estimate() -> AgeEstimate:
+        runs.append(1)
+        return _FOUND
+
+    with anyio.CancelScope() as scope:
+        scope.cancel()
+        _ = await cache.estimate(estimate, now=_NOW)
+    assert scope.cancelled_caught
+    assert not runs
+    assert await cache.estimate(estimate, now=_NOW) is _FOUND
+    assert len(runs) == 1

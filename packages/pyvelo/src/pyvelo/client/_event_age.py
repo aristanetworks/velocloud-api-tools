@@ -8,7 +8,6 @@
 - age bracket: what the events read so far show of the retention age.
 """
 
-import asyncio
 import math
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
@@ -17,6 +16,7 @@ from enum import StrEnum
 from typing import Final
 
 import httpx2
+from anyio import Lock
 from pydantic import MISSING, ValidationError
 
 from pyvelo.client.exceptions import (
@@ -203,7 +203,7 @@ class EventAgeCache:
 
     def __init__(self) -> None:
         """A cache with no estimate yet."""
-        self._lock: asyncio.Lock = asyncio.Lock()
+        self._lock: Lock = Lock(fast_acquire=True)
         self._kept: AgeEstimate | None = None
         self._no_evidence: _NoEvidence | None = None
         self._last: AgeEstimate | Exception = NoBracket.NO_ROWS
