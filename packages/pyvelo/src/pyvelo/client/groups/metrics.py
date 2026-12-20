@@ -90,8 +90,8 @@ from pyvelo.client.schemas.metrics import (
 from pyvelo.client.tags import PM_FLOW, PM_HEALTH, PM_QOE, SECURITY
 from pyvelo.core.versions import Availability, FeatureRelease
 
-RELEASE_6_0: Final = FeatureRelease(6, 0)
-RELEASE_6_4: Final = FeatureRelease(6, 4)
+_RELEASE_6_0: Final = FeatureRelease(6, 0)
+_RELEASE_6_4: Final = FeatureRelease(6, 4)
 
 
 def _drop_summary_rows(read: Paged[FlowVisibilityItem]) -> Paged[FlowVisibilityItem]:
@@ -335,7 +335,6 @@ class MetricsGroup(Group):
         method="metrics/getEdgeAppSeries",
         request=GetEdgeAppSeries,
         item=EdgeAppSeriesItem,
-        series=True,
         tags=frozenset({PM_FLOW}),
     )
     """Get flow metric time series data by application for an edge.
@@ -437,7 +436,7 @@ class MetricsGroup(Group):
         request=GetEdgeNetworkInterfaceMetrics,
         item=EdgeNetworkInterfaceMetricsItem,
         tags=frozenset({PM_HEALTH}),
-        availability=Availability(RELEASE_6_4),
+        availability=Availability(_RELEASE_6_4),
     )
     """Get network interface stats summaries for an edge.
 
@@ -459,7 +458,7 @@ class MetricsGroup(Group):
         request=GetEdgeNetworkInterfaceSeries,
         item=EdgeNetworkInterfaceSeriesItem,
         tags=frozenset({PM_HEALTH}),
-        availability=Availability(RELEASE_6_4),
+        availability=Availability(_RELEASE_6_4),
     )
     """Get network interface stats time series for an edge.
 
@@ -506,7 +505,6 @@ class MetricsGroup(Group):
         method="metrics/getEdgeAppLinkSeries",
         request=GetEdgeAppLinkSeries,
         item=EdgeAppLinkSeriesItem,
-        series=True,
         tags=frozenset({PM_FLOW}),
     )
     """Get flow metric time series data by WAN link for an edge.
@@ -530,7 +528,6 @@ class MetricsGroup(Group):
         method="metrics/getEdgeCategorySeries",
         request=GetEdgeCategorySeries,
         item=EdgeCategorySeriesItem,
-        series=True,
         tags=frozenset({PM_FLOW}),
     )
     """Get flow metric time series data by application category for an edge.
@@ -556,7 +553,6 @@ class MetricsGroup(Group):
         method="metrics/getEdgeDestSeries",
         request=GetEdgeDestSeries,
         item=EdgeDestSeriesItem,
-        series=True,
         spec=_dest_spec,
         tags=frozenset({PM_FLOW}),
     )
@@ -582,7 +578,6 @@ class MetricsGroup(Group):
         method="metrics/getEdgeDeviceSeries",
         request=GetEdgeDeviceSeries,
         item=EdgeDeviceSeriesItem,
-        series=True,
         tags=frozenset({PM_FLOW}),
     )
     """Get flow metric time series data by client device for an edge.
@@ -607,7 +602,6 @@ class MetricsGroup(Group):
         method="metrics/getEdgeSegmentSeries",
         request=GetEdgeSegmentSeries,
         item=EdgeSegmentSeriesItem,
-        series=True,
         tags=frozenset({PM_FLOW}),
     )
     """Get flow metric time series data by network segment for an edge.
@@ -735,7 +729,7 @@ class MetricsGroup(Group):
         request=GetEdgeFirewallMaliciousIpMetrics,
         item=FirewallMaliciousIpMetricsItem,
         tags=frozenset({SECURITY}),
-        availability=Availability(RELEASE_6_0),
+        availability=Availability(_RELEASE_6_0),
     )
     """Get an edge's Firewall Malicious IP metrics.
 
@@ -756,7 +750,7 @@ class MetricsGroup(Group):
         request=GetEdgeFirewallUrlCategoryMetrics,
         item=FirewallUrlCategoryMetricsItem,
         tags=frozenset({SECURITY}),
-        availability=Availability(RELEASE_6_0),
+        availability=Availability(_RELEASE_6_0),
     )
     """Get aggregate URL category filtering metrics for a specific edge.
 
@@ -787,7 +781,7 @@ class MetricsGroup(Group):
         request=GetEdgeFirewallUrlReputationMetrics,
         item=FirewallUrlReputationMetricsItem,
         tags=frozenset({SECURITY}),
-        availability=Availability(RELEASE_6_0),
+        availability=Availability(_RELEASE_6_0),
     )
     """Get an edge's URL reputation metrics.
 
@@ -840,7 +834,7 @@ class MetricsGroup(Group):
         request=GetEnterpriseFirewallEdgeCountMetrics,
         result=EnterpriseFirewallEdgeCountMetricsResult,
         tags=frozenset({SECURITY}),
-        availability=Availability(RELEASE_6_0),
+        availability=Availability(_RELEASE_6_0),
     )
     """Get total and impacted Edge counts for an enterprise.
 
@@ -869,7 +863,7 @@ class MetricsGroup(Group):
         request=GetEnterpriseFirewallEdgeSummaryMetrics,
         item=FirewallEdgeSummaryMetricsItem,
         tags=frozenset({SECURITY}),
-        availability=Availability(RELEASE_6_0),
+        availability=Availability(_RELEASE_6_0),
     )
     """Get each edge's firewall action counts per security engine.
 
@@ -889,7 +883,7 @@ class MetricsGroup(Group):
         request=GetEnterpriseFirewallMaliciousIpMetrics,
         item=FirewallMaliciousIpMetricsItem,
         tags=frozenset({SECURITY}),
-        availability=Availability(RELEASE_6_0),
+        availability=Availability(_RELEASE_6_0),
     )
     """Get Firewall Malicious IP metrics across the enterprise's edges.
 
@@ -909,7 +903,7 @@ class MetricsGroup(Group):
         request=GetEnterpriseFirewallUrlCategoryMetrics,
         item=FirewallUrlCategoryMetricsItem,
         tags=frozenset({SECURITY}),
-        availability=Availability(RELEASE_6_0),
+        availability=Availability(_RELEASE_6_0),
     )
     """Get aggregate URL category filtering metrics across all enterprise edges.
 
@@ -940,7 +934,7 @@ class MetricsGroup(Group):
         request=GetEnterpriseFirewallUrlReputationMetrics,
         item=FirewallUrlReputationMetricsItem,
         tags=frozenset({SECURITY}),
-        availability=Availability(RELEASE_6_0),
+        availability=Availability(_RELEASE_6_0),
     )
     """Get URL reputation metrics across the enterprise's edges.
 
@@ -960,7 +954,7 @@ class MetricsGroup(Group):
         request=GetNsdTunnelStats,
         item=NsdTunnelStatsResultItem,
         tags=frozenset({PM_HEALTH}),
-        availability=Availability(RELEASE_6_0),
+        availability=Availability(_RELEASE_6_0),
     )
     """Get NSD Gateway tunnel stats metric time series for a time interval.
 
@@ -990,7 +984,7 @@ class MetricsGroup(Group):
         request=GetNsdEdgeTunnelStats,
         item=NsdEdgeTunnelStatsResultItem,
         tags=frozenset({PM_HEALTH}),
-        availability=Availability(RELEASE_6_4),
+        availability=Availability(_RELEASE_6_4),
     )
     """Get NSD Edge tunnel stats metric time series for a time interval.
 

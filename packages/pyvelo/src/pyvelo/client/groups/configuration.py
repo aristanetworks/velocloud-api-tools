@@ -8,6 +8,7 @@ a ``ModuleWriteError`` when it is not known to be stored as planned, and
 
 from __future__ import annotations
 
+# ruff: noqa: TC001  # The catalog resolves helper annotations at runtime.
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -87,10 +88,10 @@ from pyvelo.client.tags import (
     PM_FLOW,
 )
 from pyvelo.core import ConfigContext, RowsModifiedConfirmation, VcoModel
+from pyvelo.core.base import IdentityLookup
 from pyvelo.core.layers import Edge, Profile, layer_for
 
 if TYPE_CHECKING:
-    from pyvelo.core.base import IdentityLookup
     from pyvelo.core.response_check import ServerChange
 
 
@@ -103,7 +104,7 @@ from pyvelo.client.exceptions import (
 )
 
 
-def level_context(
+def _level_context(
     level: ConfigContext | None, *, refs_loaded: bool = True
 ) -> dict[str, object] | None:
     """The validation context that puts a returned module at config level *level*.
@@ -174,7 +175,7 @@ class UnleveledAnswer(
     model_config: ClassVar[ConfigDict] = ConfigDict(hide_input_in_errors=True)
 
 
-def unleveled_firewall_row(answer: dict[str, Any]) -> LayerUnknownError:
+def _unleveled_firewall_row(answer: dict[str, Any]) -> LayerUnknownError:
     """The ``LayerUnknownError`` for the firewall row *answer*.
 
     *answer* is the row an update was answered with when it was given no level.
@@ -249,7 +250,7 @@ def _parse_row(
         else ConfigurationModuleList[Profile]
     )
     return rows.model_validate_json(
-        json.dumps([row]), context=level_context(level)
+        json.dumps([row]), context=_level_context(level)
     ).root[0]
 
 
@@ -767,7 +768,7 @@ _INSERT_ATTRIBUTES: Final = OperationAttributes(
 )
 _MODULES: Final = "configuration/getConfigurationModules"
 _UPDATE: Final = "configuration/updateConfigurationModule"
-_ROWS_NOT_LOADED: Final = level_context(None, refs_loaded=False)
+_ROWS_NOT_LOADED: Final = _level_context(None, refs_loaded=False)
 
 
 def _without_data(request: GetConfigurationModules) -> GetConfigurationModules:
@@ -827,7 +828,7 @@ def _leveled(
     answer: dict[str, Any] | UpdateConfigurationModuleResult[Edge],
 ) -> AnyStoredModule | RowsModifiedConfirmation:
     if isinstance(answer, dict):
-        raise unleveled_firewall_row(answer)
+        raise _unleveled_firewall_row(answer)
     return answer.root
 
 
@@ -957,7 +958,7 @@ class ConfigurationGroup(Group):
         request=UpdateConfigurationModule,
         result=UpdateConfigurationModuleResult[Edge],
         adjust=_row_back,
-        validation_context=level_context(ConfigContext.EDGE),
+        validation_context=_level_context(ConfigContext.EDGE),
         refuse=_stale_version,
         tags=frozenset({CONFIG}),
     )
@@ -974,7 +975,7 @@ class ConfigurationGroup(Group):
         request=UpdateConfigurationModule,
         result=UpdateConfigurationModuleResult[Profile],
         adjust=_row_back,
-        validation_context=level_context(ConfigContext.PROFILE),
+        validation_context=_level_context(ConfigContext.PROFILE),
         refuse=_stale_version,
         tags=frozenset({CONFIG}),
     )
@@ -990,7 +991,7 @@ class ConfigurationGroup(Group):
         method=_UPDATE,
         request=UpdateConfigurationModule,
         result=UnleveledAnswer,
-        validation_context=level_context(None),
+        validation_context=_level_context(None),
         adjust=_row_back,
         refuse=_stale_version,
         tags=frozenset({CONFIG}),
@@ -1100,7 +1101,7 @@ class ConfigurationGroup(Group):
         result=InsertedConfigurationModule[Edge],
         attributes=_INSERT_ATTRIBUTES,
         tags=frozenset({CONFIG}),
-        validation_context=level_context(ConfigContext.EDGE, refs_loaded=False),
+        validation_context=_level_context(ConfigContext.EDGE, refs_loaded=False),
     )
 
     _insert_profile = RootCall(
@@ -1109,7 +1110,7 @@ class ConfigurationGroup(Group):
         result=InsertedConfigurationModule[Profile],
         attributes=_INSERT_ATTRIBUTES,
         tags=frozenset({CONFIG}),
-        validation_context=level_context(ConfigContext.PROFILE, refs_loaded=False),
+        validation_context=_level_context(ConfigContext.PROFILE, refs_loaded=False),
     )
 
     _insert_unleveled = RootCall(
@@ -1118,7 +1119,7 @@ class ConfigurationGroup(Group):
         result=InsertedConfigurationModule[Edge],
         attributes=_INSERT_ATTRIBUTES,
         tags=frozenset({CONFIG}),
-        validation_context=level_context(None, refs_loaded=False),
+        validation_context=_level_context(None, refs_loaded=False),
     )
 
     _insert_confirmation = Call(

@@ -1,20 +1,26 @@
 """Internal operation index built from unbound declarations."""
 
 import inspect
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import cache
 from types import MappingProxyType
-from typing import Literal, cast, get_args, get_origin, get_type_hints
+from typing import TYPE_CHECKING, Literal, cast, get_args, get_origin, get_type_hints
 
-from pyvelo.client.attributes import Anchor, Effect, OperationAttributes, Time, Topic
+from pyvelo.client.attributes import (
+    Anchor,
+    Effect,
+    Helper,
+    OperationAttributes,
+    Time,
+    Topic,
+)
 from pyvelo.client.endpoints import (
     Call,
     CountedRead,
     Declared,
     ExpandedRead,
     FilteredList,
-    Group,
     ListCall,
     PagedRead,
     RootCall,
@@ -22,7 +28,14 @@ from pyvelo.client.endpoints import (
     SortedList,
 )
 from pyvelo.client.filters.request import FilterableRequest
-from pyvelo.client.protocol import VcoClientProtocol
+from pyvelo.client.paged import Paged
+from pyvelo.client.protocol import VcoClientProtocol, group_types
+from pyvelo.client.schemas.search import search_method
+from pyvelo.client.tags import DomainTag
+from pyvelo.core.entities import Relationship, relationship
+
+if TYPE_CHECKING:
+    from typing_extensions import TypeForm
 from pyvelo.client.schemas.search import SearchReply
 from pyvelo.core import VcoModel
 from pyvelo.core.entities import Entity
@@ -50,19 +63,24 @@ class Operation:
 
     name: str
     method: str | None
-    request: object
-    result: object
+    request: type[VcoModel] | Mapping[str, inspect.Parameter]
+    result: "TypeForm[object]"
     attributes: OperationAttributes
     anchor: Anchor
     time: Time | None
     availability: Availability | None
-    tags: frozenset[str]
+    tags: frozenset[DomainTag]
     capabilities: Capabilities
     shape: Literal["model", "root", "list", "paged", "reported", "helper"]
     layer: Literal["wire", "shaped", "composite"]
     transport: Literal["portal", "search"] | None
     helper: bool = False
     mode: Literal["awaited", "lazy", "streaming", "sync"]
+
+    @property
+    def relationship(self) -> Relationship:
+        """Verified facts about the subject of this operation."""
+        return relationship(self.attributes.entity)
 
     @property
     def public(self) -> bool:
@@ -78,8 +96,7 @@ class Operation:
             "many"
             if self.mode == "streaming"
             or self.shape in ("list", "paged", "reported")
-            or get_origin(self.result) is list
-            or str(self.result).startswith(("Sequence[", "list["))
+            or get_origin(self.result) in (list, Sequence)
             else "one"
         )
 
@@ -106,7 +123,7 @@ def _operation(name: str, endpoint: Declared[..., VcoModel, object]) -> Operatio
     attrs = endpoint.attributes
     paged = isinstance(endpoint, (PagedRead, ExpandedRead, CountedRead))
     ranked = isinstance(endpoint, (FilteredList, SortedList))
-    filtered_pages = isinstance(endpoint, (PagedRead, ExpandedRead, CountedRead)) and (
+    filtered_pages = paged and (
         endpoint.spec is not None or issubclass(request, FilterableRequest)
     )
     caps = Capabilities(
@@ -119,11 +136,11 @@ def _operation(name: str, endpoint: Declared[..., VcoModel, object]) -> Operatio
         quick_search=filtered_pages and "quick_search" in fields,
         reported=ranked or filtered_pages,
     )
-    result: object
+    result: TypeForm[object]
     if isinstance(endpoint, ExpandedRead):
         result = get_args(get_type_hints(endpoint.expand)["return"])[0]
     elif isinstance(endpoint, RootCall):
-        result = endpoint.result.model_fields["root"].annotation
+        result = endpoint.result.model_fields["root"].annotation or type(None)
     elif isinstance(endpoint, Call):
         result = endpoint.result
     elif isinstance(
@@ -194,11 +211,12 @@ def _members(prefix: str, group: type) -> Iterable[Operation]:
     for name, value in vars(group).items():
         qualified = prefix + name
         if isinstance(value, Declared):
+            # Reflection loses the constructor parameters and model type.
             yield _operation(qualified, cast("Declared[...,VcoModel,object]", value))
         elif isinstance(value, SearchCall):
             yield Operation(
                 name=qualified,
-                method=f"search/{value.resource}",
+                method=search_method(value.resource),
                 request=inspect.signature(value.send).parameters,
                 result=SearchReply,
                 attributes=value.attributes,
@@ -215,44 +233,46 @@ def _members(prefix: str, group: type) -> Iterable[Operation]:
         elif inspect.isfunction(value):
             endpoint: object = vars(value).get("__pyvelo_endpoint__")
             if isinstance(endpoint, Declared):
+                # Decorator metadata erases the descriptor parameters.
                 wire = _operation(
                     qualified, cast("Declared[...,VcoModel,object]", endpoint)
                 )
                 signature = inspect.signature(value)
+                result = get_type_hints(value)["return"]
                 filtered = "filters" in signature.parameters
                 yield replace(
                     wire,
                     layer="shaped",
                     helper=True,
-                    result=signature.return_annotation,
+                    result=result,
                     capabilities=replace(
                         wire.capabilities, filterable=filtered, reported=filtered
                     ),
                     shape="reported"
                     if filtered
                     else "list"
-                    if str(signature.return_annotation).startswith(
-                        ("Sequence[", "list[")
-                    )
+                    if get_origin(result) in (list, Sequence)
                     else wire.shape,
                 )
                 continue
-            attrs: object = vars(value).get("__pyvelo_helper__")
-            if isinstance(attrs, OperationAttributes):
+            info: object = vars(value).get("__pyvelo_helper__")
+            if isinstance(info, Helper):
+                attrs = info.attributes
+                result = get_type_hints(value)["return"]
                 sig = inspect.signature(value)
-                lazy = str(sig.return_annotation).startswith("Paged[")
+                lazy = get_origin(result) is Paged
                 streaming = inspect.isasyncgenfunction(value)
                 yield Operation(
                     name=qualified,
                     helper=True,
                     method=None,
                     request=sig.parameters,
-                    result=sig.return_annotation,
+                    result=result,
                     attributes=attrs,
                     anchor=attrs.anchor or "operator",
                     time=attrs.time,
                     availability=None,
-                    tags=vars(value).get("__pyvelo_domain_tags__", frozenset()),
+                    tags=info.tags,
                     capabilities=Capabilities(
                         paged=lazy,
                         filterable="filters" in sig.parameters,
@@ -277,9 +297,8 @@ def _members(prefix: str, group: type) -> Iterable[Operation]:
 def catalog() -> Mapping[str, Operation]:
     """Index all public and private operations without constructing a client."""
     entries = {op.name: op for op in _members("", VcoClientProtocol)}
-    for name, group in inspect.get_annotations(VcoClientProtocol).items():
-        if isinstance(group, type) and issubclass(group, Group):
-            entries.update((op.name, op) for op in _members(name + ".", group))
+    for name, group in group_types():
+        entries.update((op.name, op) for op in _members(name + ".", group))
     validate(entries.values())
     return MappingProxyType(entries)
 

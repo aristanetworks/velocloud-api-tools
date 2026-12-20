@@ -8,25 +8,18 @@ from pydantic import BaseModel
 
 if TYPE_CHECKING:
     import uuid
-    from collections.abc import AsyncGenerator, Mapping, Sequence
-
-    import httpx2
+    from collections.abc import Mapping, Sequence
 
     from pyvelo.client.paged import Paged
     from pyvelo.client.schemas.search import SearchReply
-    from pyvelo.core import PaginatedResult, PaginatedVcoModel, VcoModel
+    from pyvelo.core import PaginatedVcoModel, VcoModel
 
 
 class VcoClientBaseProtocol(Protocol):
     """Send requests without depending on the groups that use them."""
 
     @property
-    def read_only(self) -> bool: ...
-
-    @property
     def vco_fingerprint(self) -> str: ...
-
-    def _http_client(self) -> httpx2.AsyncClient: ...
 
     async def portal[T: BaseModel](
         self,
@@ -52,10 +45,6 @@ class VcoClientBaseProtocol(Protocol):
         enterprise_logical_id: uuid.UUID,
         params: Mapping[str, str],
     ) -> SearchReply: ...
-
-    def portal_paginated[T: BaseModel](
-        self, method: str, request: PaginatedVcoModel, item_type: type[T]
-    ) -> AsyncGenerator[PaginatedResult[T]]: ...
 
     def paged[T: BaseModel](
         self,

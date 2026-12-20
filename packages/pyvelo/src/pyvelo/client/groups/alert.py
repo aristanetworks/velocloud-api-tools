@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, final
+from collections.abc import Sequence
+
+# ruff: noqa: TC003  # The catalog resolves helper annotations at runtime.
+from typing import final
 
 from pyvelo.client.attributes import OperationAttributes
 from pyvelo.client.endpoints import Call, Group, ListCall, shaped
@@ -14,9 +17,6 @@ from pyvelo.client.schemas.alert_definition import (
     GetEnterpriseAlertDefinitions,
 )
 from pyvelo.client.tags import EVENTS
-
-if TYPE_CHECKING:
-    from collections.abc import Sequence
 
 
 @final

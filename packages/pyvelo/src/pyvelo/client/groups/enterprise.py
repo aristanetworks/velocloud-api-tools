@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+# ruff: noqa: TC001  # The catalog resolves helper annotations at runtime.
 from typing import TYPE_CHECKING, cast, final
 
 from pydantic import MISSING
@@ -117,15 +118,15 @@ from pyvelo.client.tags import (
 )
 from pyvelo.core import InsertionConfirmation, RowsModifiedConfirmation
 from pyvelo.core.base import ApiFilterTree, CountResult
+from pyvelo.core.filters import Filter
 
 if TYPE_CHECKING:
     from pyvelo.client.filters.spec import FilterSpec
-    from pyvelo.core.filters import Filter
 
 _COUNT: Counted[CountResult] = Counted(answer=CountResult, total=lambda a: a.count)
 
 
-def edge_request(
+def _edge_request(
     request: GetEnterpriseEdges,
     plan: Split[ApiFilterTree],
     spec: FilterSpec[ApiFilterTree],
@@ -168,7 +169,7 @@ class EnterpriseGroup(Group):
         method="enterprise/getEnterpriseEdges",
         request=GetEnterpriseEdges,
         item=GetEnterpriseEdgesItem,
-        prepare=edge_request,
+        prepare=_edge_request,
         tags=frozenset({EDGE, PM_QOE, PM_HEALTH, CONFIG, SECURITY}),
     )
     """List the enterprise's Edge appliances with optional detail includes.
@@ -194,7 +195,7 @@ class EnterpriseGroup(Group):
         expand=EnterpriseEdgeLink.of_edge,
         adjust=_with_links,
         spec=_link_filters,
-        prepare=edge_request,
+        prepare=_edge_request,
         tags=frozenset({EDGE, PM_QOE, PM_HEALTH, CONFIG, SECURITY}),
     )
     """The WAN links of the enterprise's edges, one item per link with its edge.

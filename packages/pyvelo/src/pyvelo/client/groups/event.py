@@ -5,10 +5,14 @@ The events of an enterprise, a partner or the operator.
 
 from __future__ import annotations
 
+# ruff: noqa: TC001, TC002, TC003  # The catalog resolves helper annotations at runtime.
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from datetime import datetime
 from functools import cached_property, partial
-from typing import TYPE_CHECKING, Final, final
+from typing import Final, final
 
 from anyio import sleep
+from pydantic import MISSING
 
 from pyvelo.client._event_age import (
     AgeBracket,
@@ -48,6 +52,7 @@ from pyvelo.client.tags import (
     EDGE,
     EVENTS,
     PM_QOE,
+    DomainTag,
 )
 from pyvelo.core import (
     ApiInterval,
@@ -56,15 +61,7 @@ from pyvelo.core import (
     missing_or,
     utc_now,
 )
-
-if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Awaitable, Callable
-    from datetime import datetime
-
-    from pydantic import MISSING
-
-    from pyvelo.core.filters import Filter
-
+from pyvelo.core.filters import Filter
 
 _ENTERPRISE: Final = OperationAttributes(
     entity="event",
@@ -74,7 +71,7 @@ _ENTERPRISE: Final = OperationAttributes(
     topics=frozenset({"alerts"}),
     time="interval",
 )
-_TAGS: Final = frozenset({EVENTS, PM_QOE, EDGE})
+_TAGS: Final[frozenset[DomainTag]] = frozenset({EVENTS, PM_QOE, EDGE})
 _EVENT_LIST: Final = "event/getEnterpriseEventsList"
 _EVENT_PAGE: Final = "event/getEnterpriseEvents"
 ENTERPRISE_EVENT_READS: Final = (_EVENT_LIST, _EVENT_PAGE)

@@ -11,7 +11,7 @@ from pydantic import Field
 
 from pyvelo.core import VcoModel
 
-__all__ = ["ReplyForm", "SearchMeta", "SearchReply", "SearchRow"]
+__all__ = ["ReplyForm", "SearchMeta", "SearchReply", "SearchRow", "search_method"]
 
 type ReplyForm = Literal["hit", "row"]
 
@@ -49,3 +49,8 @@ class SearchReply(VcoModel):
         ):
             return "row"
         return "hit"
+
+
+def search_method(resource: str) -> str:
+    """The method name recorded for a GET on a search resource."""
+    return f"search/{resource}"

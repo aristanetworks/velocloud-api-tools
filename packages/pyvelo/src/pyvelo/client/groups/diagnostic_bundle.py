@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+# ruff: noqa: TC003  # The catalog resolves helper annotations at runtime.
 import datetime as dt
-from typing import TYPE_CHECKING, final
+from collections.abc import Sequence
+from typing import final
 
 from pydantic import MISSING
 
@@ -21,9 +23,6 @@ from pyvelo.client.schemas.diagnostic_bundles import (
     UpdateDiagnosticBundleResult,
 )
 from pyvelo.client.tags import EDGE
-
-if TYPE_CHECKING:
-    from collections.abc import Sequence
 
 _MIN_TS = dt.datetime.min.replace(tzinfo=dt.UTC)
 

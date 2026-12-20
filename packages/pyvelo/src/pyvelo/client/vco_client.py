@@ -7,7 +7,7 @@ import logging
 import random
 import time
 from http import HTTPStatus
-from typing import Any, override
+from typing import Any, ClassVar, override
 from urllib.parse import urlsplit
 
 import httpx2
@@ -17,39 +17,8 @@ from pydantic import SecretStr
 
 from pyvelo.client.auth import clean_token
 from pyvelo.client.exceptions import VcoRateLimitError
-from pyvelo.client.groups.alert import AlertGroup
-from pyvelo.client.groups.branding import BrandingGroup
-from pyvelo.client.groups.composite_role import CompositeRoleGroup
-from pyvelo.client.groups.configuration import ConfigurationGroup
-from pyvelo.client.groups.diagnostic_bundle import DiagnosticBundleGroup
-from pyvelo.client.groups.disaster_recovery import DisasterRecoveryGroup
-from pyvelo.client.groups.edge import EdgeGroup
-from pyvelo.client.groups.enterprise import EnterpriseGroup
-from pyvelo.client.groups.enterprise_export import EnterpriseExportGroup
-from pyvelo.client.groups.enterprise_import import EnterpriseImportGroup
-from pyvelo.client.groups.enterprise_proxy import EnterpriseProxyGroup
-from pyvelo.client.groups.enterprise_user import EnterpriseUserGroup
-from pyvelo.client.groups.event import EventGroup
-from pyvelo.client.groups.firewall import FirewallGroup
-from pyvelo.client.groups.functional_role import FunctionalRoleGroup
-from pyvelo.client.groups.gateway import GatewayGroup
-from pyvelo.client.groups.gateway_property import GatewayPropertyGroup
-from pyvelo.client.groups.license import LicenseGroup
-from pyvelo.client.groups.link_quality_event import LinkQualityEventGroup
-from pyvelo.client.groups.metrics import MetricsGroup
-from pyvelo.client.groups.migration import MigrationGroup
-from pyvelo.client.groups.monitoring import MonitoringGroup
-from pyvelo.client.groups.network import NetworkGroup
-from pyvelo.client.groups.operator_user import OperatorUserGroup
-from pyvelo.client.groups.pki import PkiGroup
-from pyvelo.client.groups.role import RoleGroup
-from pyvelo.client.groups.service import ServiceGroup
-from pyvelo.client.groups.software_update import SoftwareUpdateGroup
-from pyvelo.client.groups.system import SystemGroup
-from pyvelo.client.groups.system_property import SystemPropertyGroup
-from pyvelo.client.groups.vco_diagnostics import VcoDiagnosticsGroup
-from pyvelo.client.groups.vco_inventory import VcoInventoryGroup
-from pyvelo.client.protocol import ExchangeHook, VcoClientProtocol
+from pyvelo.client.method_classes import READ_METHODS
+from pyvelo.client.protocol import ExchangeHook, VcoClientProtocol, group_types
 from pyvelo.client.request_observation import RequestObservation, RequestObserver
 
 logger = logging.getLogger(__name__)
@@ -73,77 +42,7 @@ class VcoClient(VcoClientProtocol):
     block.
     """
 
-    def _bind_groups(self, enterprise_id: int | None) -> None:
-        self.metrics: MetricsGroup = MetricsGroup(self, enterprise_id=enterprise_id)
-        self.configuration: ConfigurationGroup = ConfigurationGroup(
-            self, enterprise_id=enterprise_id
-        )
-        self.enterprise_user: EnterpriseUserGroup = EnterpriseUserGroup(
-            self, enterprise_id=enterprise_id
-        )
-        self.alert: AlertGroup = AlertGroup(self, enterprise_id=enterprise_id)
-        self.link_quality_event: LinkQualityEventGroup = LinkQualityEventGroup(
-            self, enterprise_id=enterprise_id
-        )
-        self.diagnostic_bundle: DiagnosticBundleGroup = DiagnosticBundleGroup(
-            self, enterprise_id=enterprise_id
-        )
-        self.role: RoleGroup = RoleGroup(self, enterprise_id=enterprise_id)
-        self.composite_role: CompositeRoleGroup = CompositeRoleGroup(
-            self, enterprise_id=enterprise_id
-        )
-        self.functional_role: FunctionalRoleGroup = FunctionalRoleGroup(
-            self, enterprise_id=enterprise_id
-        )
-        self.pki: PkiGroup = PkiGroup(self, enterprise_id=enterprise_id)
-        self.branding: BrandingGroup = BrandingGroup(self, enterprise_id=enterprise_id)
-        self.migration: MigrationGroup = MigrationGroup(
-            self, enterprise_id=enterprise_id
-        )
-        self.gateway: GatewayGroup = GatewayGroup(self, enterprise_id=enterprise_id)
-        self.gateway_property: GatewayPropertyGroup = GatewayPropertyGroup(
-            self, enterprise_id=enterprise_id
-        )
-        self.network: NetworkGroup = NetworkGroup(self, enterprise_id=enterprise_id)
-        self.operator_user: OperatorUserGroup = OperatorUserGroup(
-            self, enterprise_id=enterprise_id
-        )
-        self.disaster_recovery: DisasterRecoveryGroup = DisasterRecoveryGroup(
-            self, enterprise_id=enterprise_id
-        )
-        self.service: ServiceGroup = ServiceGroup(self, enterprise_id=enterprise_id)
-        self.license: LicenseGroup = LicenseGroup(self, enterprise_id=enterprise_id)
-        self.enterprise_export: EnterpriseExportGroup = EnterpriseExportGroup(
-            self, enterprise_id=enterprise_id
-        )
-        self.enterprise_import: EnterpriseImportGroup = EnterpriseImportGroup(
-            self, enterprise_id=enterprise_id
-        )
-        self.enterprise_proxy: EnterpriseProxyGroup = EnterpriseProxyGroup(
-            self, enterprise_id=enterprise_id
-        )
-        self.vco_diagnostics: VcoDiagnosticsGroup = VcoDiagnosticsGroup(
-            self, enterprise_id=enterprise_id
-        )
-        self.vco_inventory: VcoInventoryGroup = VcoInventoryGroup(
-            self, enterprise_id=enterprise_id
-        )
-        self.system_property: SystemPropertyGroup = SystemPropertyGroup(
-            self, enterprise_id=enterprise_id
-        )
-        self.system: SystemGroup = SystemGroup(self, enterprise_id=enterprise_id)
-        self.firewall: FirewallGroup = FirewallGroup(self, enterprise_id=enterprise_id)
-        self.edge: EdgeGroup = EdgeGroup(self, enterprise_id=enterprise_id)
-        self.enterprise: EnterpriseGroup = EnterpriseGroup(
-            self, enterprise_id=enterprise_id
-        )
-        self.monitoring: MonitoringGroup = MonitoringGroup(
-            self, enterprise_id=enterprise_id
-        )
-        self.software_update: SoftwareUpdateGroup = SoftwareUpdateGroup(
-            self, enterprise_id=enterprise_id
-        )
-        self.event: EventGroup = EventGroup(self, enterprise_id=enterprise_id)
+    _read_methods: ClassVar[frozenset[str]] = READ_METHODS
 
     def __init__(  # noqa: PLR0913 (existing: split it when it next changes)
         self,
@@ -171,7 +70,8 @@ class VcoClient(VcoClientProtocol):
         synchronously, in the context of the task that made it. A *read_only* client
         raises ``VcoReadOnlyError`` before it sends a method that can change state.
         """
-        self._bind_groups(enterprise_id)
+        for name, group in group_types():
+            setattr(self, name, group(self, enterprise_id=enterprise_id))
         self._vco_fqdn: str = vco_fqdn
         self._token: SecretStr = SecretStr(clean_token(token))
         self._verify_ssl: bool = verify_ssl

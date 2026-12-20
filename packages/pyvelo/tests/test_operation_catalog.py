@@ -1,6 +1,9 @@
+from collections.abc import Sequence
 from dataclasses import replace
+from typing import get_origin
 
 import pytest
+from pyvelo.client import Paged
 from pyvelo.client.catalog import catalog, find, validate
 from pyvelo.core.entities import relationship
 from pyvelo.core.versions import VcoVersionError
@@ -107,7 +110,9 @@ def test_filters_select_independent_semantic_and_derived_fields() -> None:
     assert catalog()["enterprise.get_enterprise_edges"] in reads
     assert catalog()["edge.get_edge"] not in reads
     assert catalog()["enterprise.get_enterprise_edge_links"] not in reads
-    assert all(entry.capabilities.countable for entry in find(countable=True))
+    counted = find(countable=True)
+    assert catalog()["enterprise.get_enterprise_edge_list"] in counted
+    assert all(entry.capabilities.countable for entry in counted)
 
 
 @pytest.mark.parametrize("layer", ["edge", "profile"])
@@ -116,3 +121,12 @@ def test_a_module_list_has_many_rows(layer: str) -> None:
         catalog()[f"configuration.get_{layer}_configuration_modules"].cardinality
         == "many"
     )
+
+
+def test_catalog_resolves_helper_result_types() -> None:
+    assert get_origin(catalog()["firewall.get_firewall_logs"].result) is Paged
+    assert (
+        get_origin(catalog()["diagnostic_bundle.get_diagnostic_bundles"].result)
+        is Sequence
+    )
+    assert catalog()["edge.get_edge"].relationship.origin is None

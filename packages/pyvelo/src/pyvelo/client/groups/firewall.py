@@ -5,6 +5,9 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
+
+# ruff: noqa: TC001, TC003  # The catalog resolves helper annotations at runtime.
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Final, cast, final
@@ -43,13 +46,11 @@ from pyvelo.core import (
     PaginationMetadata,
     missing_or,
 )
+from pyvelo.core.filters import Filter
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
-
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.client.schemas.search import ReplyForm, SearchReply
-    from pyvelo.core.filters import Filter
 
 _PRIVILEGE: Final = "needs the READ_FIREWALL_LOGS_SEARCH_SERVICE privilege: "
 _SEARCH_WINDOW: Final = 10_000

@@ -31,6 +31,7 @@ from pyvelo.client.filters.spec import FilterError, FilterSpec
 from pyvelo.client.filters.translate import Split, split
 from pyvelo.client.paged import Paged
 from pyvelo.client.schemas.search import SearchReply
+from pyvelo.client.tags import DomainTag
 from pyvelo.core import PaginatedVcoModel, VcoModel
 from pyvelo.core.base import IdentityLookup
 from pyvelo.core.filters import Filter, Sort
@@ -90,7 +91,7 @@ class Declared[**P, Req: VcoModel, Bound](ABC):
     enterprise_selectors: frozenset[str] = frozenset()
     adjust: Callable[[Req], Req] | None = None
     """What this endpoint always changes on a request, such as a field it fixes."""
-    tags: frozenset[str] = frozenset()
+    tags: frozenset[DomainTag] = frozenset()
     availability: Availability = EVERY_VERSION
 
     @abstractmethod
@@ -252,8 +253,6 @@ class _BoundListCall[**P, Req: VcoModel, Item: BaseModel]:
 @dataclass(frozen=True, kw_only=True)
 class _Ranked[**P, Req: VcoModel, Item: BaseModel, Bound](Declared[P, Req, Bound], ABC):
     item: type[Item]
-    series: bool = False
-    """Whether the VCO keeps only its top groups, so ``limit`` needs named groups."""
     spec: Callable[[Req], FilterSpec[Any]] | None = None
     """The filter spec for a request; the default is the request model's own."""
 
@@ -298,7 +297,9 @@ class _BoundRanked[**P, Req: VcoModel, Item: BaseModel]:
         request = self.endpoint.prepared(self.group, request)
         plan = self.choices.split(_spec_for(self.endpoint.spec, request))
         prepared = (
-            _series(plan, request) if self.endpoint.series else plan.request(request)
+            _series(plan, request)
+            if self.endpoint.attributes.kind == "series"
+            else plan.request(request)
         )
         return await _reported(
             self.group.client.portal_list(
@@ -454,21 +455,20 @@ class _BoundPagedRead[**P, Req: PaginatedVcoModel, Item]:
         )
 
     def send(self, request: Req) -> Paged[Item]:
-        """The read of a request already built."""
-        if self.endpoint.spec is None and not isinstance(request, FilterableRequest):
+        """Read a prepared request from the selected page."""
+        plan = None
+        if self.endpoint.spec is not None or isinstance(request, FilterableRequest):
+            prepared, plan = self._planned(request)
+        else:
             if replace(self.choices, start=None) != _Choices():
                 raise TypeError(f"{self.endpoint.method} does not support filtering")
             prepared = self.endpoint.prepared(self.group, request)
-            if self.choices.start is not None:
-                prepared = prepared.model_copy(
-                    update={"next_page_link": self.choices.start}
-                )
-            return self.endpoint.items(self.group.client, prepared)
-        prepared, plan = self._planned(request)
-        start = self.choices.start
-        if start is not None:
-            prepared = prepared.model_copy(update={"next_page_link": start})
-        return plan.apply(self.endpoint.items(self.group.client, prepared))
+        if self.choices.start is not None:
+            prepared = prepared.model_copy(
+                update={"next_page_link": self.choices.start}
+            )
+        read = self.endpoint.items(self.group.client, prepared)
+        return read if plan is None else plan.apply(read)
 
     def _planned(self, request: Req) -> tuple[Req, Split[object]]:
         request = self.endpoint.prepared(self.group, request)

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final, final
+# ruff: noqa: TC001  # The catalog resolves helper annotations at runtime.
+from typing import Final, final
 
 from pydantic import RootModel
 
@@ -79,17 +80,15 @@ from pyvelo.client.tags import (
     PM_QOE,
 )
 from pyvelo.core.base import IdentityLookup, missing_or
+from pyvelo.core.filters import Filter
 from pyvelo.core.versions import Availability, FeatureRelease
-
-if TYPE_CHECKING:
-    from pyvelo.core.filters import Filter
 
 
 def _location(item: RootModel[dict[str, object]]) -> list[dict[str, object]]:
     return [item.root]
 
 
-LINK_INSIGHTS: Final = FeatureRelease(7, 0, 0)
+_LINK_INSIGHTS: Final = FeatureRelease(7, 0, 0)
 
 
 def _filtered[R: LinkInsightsRequest](
@@ -604,7 +603,7 @@ class MonitoringGroup(Group):
         Object containing gateway list and segment list with their associations"""
 
     _get_link_insights_overview = Call(
-        availability=Availability(LINK_INSIGHTS),
+        availability=Availability(_LINK_INSIGHTS),
         method="monitoring/getLinkInsightsOverviewInfo",
         request=GetLinkInsightsOverview,
         attributes=OperationAttributes(
@@ -639,7 +638,7 @@ class MonitoringGroup(Group):
         return Reported(result, report)
 
     _get_link_flap_summary = Call(
-        availability=Availability(LINK_INSIGHTS),
+        availability=Availability(_LINK_INSIGHTS),
         method="monitoring/getLinkFlapSummary",
         request=GetLinkFlapSummary,
         attributes=OperationAttributes(
@@ -674,7 +673,7 @@ class MonitoringGroup(Group):
         return Reported(result, report)
 
     _get_link_degradation_summary = Call(
-        availability=Availability(LINK_INSIGHTS),
+        availability=Availability(_LINK_INSIGHTS),
         method="monitoring/getLinkDegradationSummary",
         request=GetLinkDegradationSummary,
         attributes=OperationAttributes(
@@ -720,7 +719,7 @@ class MonitoringGroup(Group):
             total=lambda a: missing_or(a.total_count, None),
         ),
         tags=frozenset({PM_QOE}),
-        availability=Availability(LINK_INSIGHTS),
+        availability=Availability(_LINK_INSIGHTS),
     )
     """Retrieve per-link degradation details with uptime, QoE, and flap counts.
 

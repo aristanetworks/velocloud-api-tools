@@ -4,10 +4,8 @@ from collections.abc import Mapping
 from functools import cache
 
 from pyvelo.client.catalog import catalog
-from pyvelo.client.method_classes import READ_METHODS, WRITE_METHODS
 from pyvelo.client.schemas.system import VersionInfoResult
 from pyvelo.core.versions import (
-    EVERY_VERSION,
     Availability,
     VcoVersion,
     VcoVersionError,
@@ -32,8 +30,6 @@ def method_availability(method: str) -> Availability:
     declared = _declared()
     if method in declared:
         return declared[method]
-    if method in READ_METHODS or method in WRITE_METHODS:
-        return EVERY_VERSION
     raise LookupError(f"pyvelo sends no VCO method {method}")
 
 

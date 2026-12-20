@@ -8,16 +8,18 @@ files. ``search`` reads one page of the REST search API with GET.
 """
 
 import asyncio
+import inspect
 import json
 import math
 import re
 import uuid
 from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from contextlib import nullcontext, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
 from types import TracebackType
-from typing import Any, Literal, Protocol, Self, cast, runtime_checkable
+from typing import Any, ClassVar, Literal, Protocol, Self, cast, runtime_checkable
 
 import httpx2
 from anyio import current_effective_deadline, move_on_after
@@ -71,11 +73,10 @@ from pyvelo.client.groups.system import SystemGroup
 from pyvelo.client.groups.system_property import SystemPropertyGroup
 from pyvelo.client.groups.vco_diagnostics import VcoDiagnosticsGroup
 from pyvelo.client.groups.vco_inventory import VcoInventoryGroup
-from pyvelo.client.method_classes import is_read
 from pyvelo.client.paged import Paged
 from pyvelo.client.schemas.generic import GenericRequest, GenericResult
 from pyvelo.client.schemas.network import GetNetworkEnterprises
-from pyvelo.client.schemas.search import SearchReply
+from pyvelo.client.schemas.search import SearchReply, search_method
 from pyvelo.client.websocket import VcoWebSocket
 from pyvelo.core import (
     JsonRpcRequest,
@@ -199,6 +200,7 @@ async def _guard_tls_handshake(request: httpx2.Request) -> None:
     _ = request.extensions.setdefault("trace", trace)
 
 
+@dataclass(init=False, repr=False, eq=False)
 class VcoClientProtocol(Protocol):
     """The VCO client: the portal request methods and the operation groups.
 
@@ -215,38 +217,39 @@ class VcoClientProtocol(Protocol):
     _exchange_hook: ExchangeHook | None = None
     _request_index: int = 0
     _ws_cache: VcoWebSocket | None = None
-    metrics: MetricsGroup
-    configuration: ConfigurationGroup
-    enterprise_user: EnterpriseUserGroup
-    alert: AlertGroup
-    link_quality_event: LinkQualityEventGroup
-    diagnostic_bundle: DiagnosticBundleGroup
-    role: RoleGroup
-    composite_role: CompositeRoleGroup
-    functional_role: FunctionalRoleGroup
-    pki: PkiGroup
-    branding: BrandingGroup
-    migration: MigrationGroup
-    gateway: GatewayGroup
-    gateway_property: GatewayPropertyGroup
-    network: NetworkGroup
-    operator_user: OperatorUserGroup
-    disaster_recovery: DisasterRecoveryGroup
-    service: ServiceGroup
-    license: LicenseGroup
-    enterprise_export: EnterpriseExportGroup
-    enterprise_import: EnterpriseImportGroup
-    enterprise_proxy: EnterpriseProxyGroup
-    vco_diagnostics: VcoDiagnosticsGroup
-    vco_inventory: VcoInventoryGroup
-    system_property: SystemPropertyGroup
-    system: SystemGroup
-    firewall: FirewallGroup
-    edge: EdgeGroup
-    enterprise: EnterpriseGroup
-    monitoring: MonitoringGroup
-    software_update: SoftwareUpdateGroup
-    event: EventGroup
+    metrics: MetricsGroup = field(init=False)
+    configuration: ConfigurationGroup = field(init=False)
+    enterprise_user: EnterpriseUserGroup = field(init=False)
+    alert: AlertGroup = field(init=False)
+    link_quality_event: LinkQualityEventGroup = field(init=False)
+    diagnostic_bundle: DiagnosticBundleGroup = field(init=False)
+    role: RoleGroup = field(init=False)
+    composite_role: CompositeRoleGroup = field(init=False)
+    functional_role: FunctionalRoleGroup = field(init=False)
+    pki: PkiGroup = field(init=False)
+    branding: BrandingGroup = field(init=False)
+    migration: MigrationGroup = field(init=False)
+    gateway: GatewayGroup = field(init=False)
+    gateway_property: GatewayPropertyGroup = field(init=False)
+    network: NetworkGroup = field(init=False)
+    operator_user: OperatorUserGroup = field(init=False)
+    disaster_recovery: DisasterRecoveryGroup = field(init=False)
+    service: ServiceGroup = field(init=False)
+    license: LicenseGroup = field(init=False)
+    enterprise_export: EnterpriseExportGroup = field(init=False)
+    enterprise_import: EnterpriseImportGroup = field(init=False)
+    enterprise_proxy: EnterpriseProxyGroup = field(init=False)
+    vco_diagnostics: VcoDiagnosticsGroup = field(init=False)
+    vco_inventory: VcoInventoryGroup = field(init=False)
+    system_property: SystemPropertyGroup = field(init=False)
+    system: SystemGroup = field(init=False)
+    firewall: FirewallGroup = field(init=False)
+    edge: EdgeGroup = field(init=False)
+    enterprise: EnterpriseGroup = field(init=False)
+    monitoring: MonitoringGroup = field(init=False)
+    software_update: SoftwareUpdateGroup = field(init=False)
+    event: EventGroup = field(init=False)
+    _read_methods: ClassVar[frozenset[str]] = frozenset()
     _read_only: bool = False
 
     @property
@@ -260,7 +263,7 @@ class VcoClientProtocol(Protocol):
         return vco_fingerprint(self._vco_fqdn)
 
     def _refuse_writes(self, method: str) -> None:
-        if self._read_only and not is_read(method):
+        if self._read_only and method not in self._read_methods:
             raise VcoReadOnlyError(method)
 
     async def __aenter__(self) -> Self:
@@ -562,7 +565,9 @@ class VcoClientProtocol(Protocol):
 
         A status that is not 2xx raises ``VcoHttpError`` with the VCO's message.
         """
-        content = json.dumps({"method": f"search/{resource}", "params": dict(params)})
+        content = json.dumps(
+            {"method": search_method(resource), "params": dict(params)}
+        )
         response = await self._send_request(
             "GET",
             f"/api/search/v1/enterprises/{enterprise_logical_id}/{resource}",
@@ -727,3 +732,13 @@ class VcoClientProtocol(Protocol):
             await ws.close()
             if self._ws_cache is ws:
                 self._ws_cache = None
+
+
+@cache
+def group_types() -> tuple[tuple[str, type[Group]], ...]:
+    """The groups named by the client contract, shared by binding and discovery."""
+    return tuple(
+        (name, group)
+        for name, group in inspect.get_annotations(VcoClientProtocol).items()
+        if isinstance(group, type) and issubclass(group, Group)
+    )
