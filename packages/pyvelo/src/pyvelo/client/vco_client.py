@@ -26,9 +26,11 @@ from pyvelo.client.groups.edge import EdgeGroup
 from pyvelo.client.groups.enterprise import EnterpriseGroup
 from pyvelo.client.groups.enterprise_user import EnterpriseUserGroup
 from pyvelo.client.groups.event import EventGroup
+from pyvelo.client.groups.functional_role import FunctionalRoleGroup
 from pyvelo.client.groups.link_quality_event import LinkQualityEventGroup
 from pyvelo.client.groups.metrics import MetricsGroup
 from pyvelo.client.groups.monitoring import MonitoringGroup
+from pyvelo.client.groups.pki import PkiGroup
 from pyvelo.client.groups.role import RoleGroup
 from pyvelo.client.groups.software_update import SoftwareUpdateGroup
 from pyvelo.client.protocol import ExchangeHook, VcoClientProtocol
@@ -99,6 +101,10 @@ class VcoClient(VcoClientProtocol):
         self.composite_role: CompositeRoleGroup = CompositeRoleGroup(
             self, enterprise_id=enterprise_id
         )
+        self.functional_role: FunctionalRoleGroup = FunctionalRoleGroup(
+            self, enterprise_id=enterprise_id
+        )
+        self.pki: PkiGroup = PkiGroup(self, enterprise_id=enterprise_id)
         self.edge: EdgeGroup = EdgeGroup(self, enterprise_id=enterprise_id)
         self.enterprise: EnterpriseGroup = EnterpriseGroup(
             self, enterprise_id=enterprise_id
