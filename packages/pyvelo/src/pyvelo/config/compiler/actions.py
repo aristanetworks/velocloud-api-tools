@@ -234,7 +234,7 @@ class Candidate:
         if len(fp.units) > 1:
             raise ValueError("A publication must have one physical owner")
         object.__setattr__(self, "unit", next(iter(fp.units), self.operation.entity))
-        produces = _postconditions(self.effects)
+        produces = postconditions(self.effects)
         object.__setattr__(self, "produces", produces)
         invalidated = fp.invalidated_scopes.union(
             e.scope for e in self.effects if isinstance(e, Invalidate)
@@ -259,7 +259,8 @@ class Candidate:
         object.__setattr__(self, "reads", reads)
 
 
-def _postconditions(effects: tuple[Effect, ...]) -> tuple[Requirement, ...]:
+def postconditions(effects: tuple[Effect, ...]) -> tuple[Requirement, ...]:
+    """Derive checked results without making invalidation an assertion."""
     changes: dict[Scope, Condition] = {}
     outputs: list[Bind] = []
     for effect in effects:

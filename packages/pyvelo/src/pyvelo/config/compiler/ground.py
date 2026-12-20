@@ -56,7 +56,9 @@ def _threats(problem: Problem) -> dict[Scope, list[Requirement]]:
     required = (*problem.goals, *initial.obligations)
     watched: dict[Scope, list[Requirement]] = defaultdict(list)
     for guard in required:
-        if isinstance(guard, Condition):
+        if isinstance(guard, Bind):
+            watched[guard.entity].append(guard)
+        else:
             for scope in (guard.slot, *guard.certificates):
                 watched[enclosing(scope)].append(guard)
     for slot in problem.protected:
@@ -78,6 +80,12 @@ def close(problem: Problem) -> Problem:
     required = (*problem.goals, *initial.obligations)
     watched = _threats(problem)
     pending = list(unmet(required, initial))
+    pending.extend(
+        c
+        for check in problem.invariants
+        for branch in check.alternatives
+        for c in branch
+    )
     selected: set[Candidate] = set()
     seen: set[Requirement] = set()
     while pending:
@@ -91,6 +99,12 @@ def close(problem: Problem) -> Problem:
             selected.add(candidate)
             pending.extend(candidate.requires)
             pending.extend(candidate.cleanup)
+            pending.extend(
+                c
+                for check in candidate.invariants
+                for branch in check.alternatives
+                for c in branch
+            )
             for scope in candidate.writes:
                 pending.extend(watched[enclosing(scope)])
     return replace(

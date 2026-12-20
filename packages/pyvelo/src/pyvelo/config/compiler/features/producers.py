@@ -14,9 +14,10 @@ from pyvelo.config.compiler.actions import (
     Requirement,
     Set,
     Variant,
+    postconditions,
 )
 from pyvelo.config.compiler.changes import ChangeSet
-from pyvelo.config.compiler.claims import Equals, Missing
+from pyvelo.config.compiler.claims import Missing
 from pyvelo.config.compiler.coverage import Membership, Range
 from pyvelo.config.compiler.features.firewall import firewall_unit
 from pyvelo.config.compiler.features.groups import (
@@ -32,14 +33,9 @@ from pyvelo.config.compiler.values import Absent, Known
 
 def conditions(graph: Graph, slots: Iterable[Slot]) -> tuple[Condition, ...]:
     """Pin exact normalized values after partial claims have been composed."""
-    result: list[Condition] = []
-    for slot in slots:
-        fact = graph.facts.get(slot)
-        if isinstance(fact, Known):
-            result.append(Condition(slot, Equals(fact.value)))
-        elif isinstance(fact, Absent):
-            result.append(Condition(slot, Missing()))
-    return tuple(result)
+    return tuple(
+        c for c in postconditions(_effects(graph, slots)) if isinstance(c, Condition)
+    )
 
 
 def _effects(graph: Graph, slots: Iterable[Slot]) -> tuple[Effect, ...]:
@@ -89,7 +85,7 @@ def _group(changes: ChangeSet, operation: Operation) -> Candidate | None:
             write_scopes=frozenset((owner, population))
             if allocating
             else frozenset({owner}),
-            verify_scopes=frozenset((*fields, *inputs, *changes.impact.consumers)),
+            verify_scopes=frozenset((*fields, *inputs, *(s.owner for s in inputs))),
             units=frozenset({owner}),
             derived_inputs=frozenset(s for s in inputs if s.layer == Layer.EFFECTIVE),
         ),
@@ -112,7 +108,7 @@ def _affected(changes: ChangeSet, owner: Entity) -> tuple[Slot, ...]:
     }
     return tuple(
         s
-        for s in changes.target.facts
+        for s in dict.fromkeys((*changes.before.facts, *changes.target.facts))
         if s.owner in children
         and s.layer == Layer.EFFECTIVE
         and Field("firewall") in s.path
@@ -127,7 +123,9 @@ def _firewall(changes: ChangeSet, operation: Operation) -> Candidate | None:
         return None
     existing = _policy_slots(before, owner)
     slots = (*_policy_slots(after, owner), *_affected(changes, owner))
-    modified = tuple(s for s in slots if before.facts.get(s) != after.facts[s])
+    modified = tuple(s for s in slots if before.facts.get(s) != after.facts.get(s))
+    vanished = tuple(s for s in modified if s not in after.facts)
+    consumers = frozenset(s.owner for s in slots if s.layer == Layer.EFFECTIVE)
     dependencies = frozenset(
         source
         for s in slots
@@ -153,20 +151,19 @@ def _firewall(changes: ChangeSet, operation: Operation) -> Candidate | None:
             *conditions(after, groups),
             *outputs,
         ),
-        _effects(after, modified),
+        (*_effects(after, modified), *(Remove(s) for s in vanished)),
         Footprint(
-            read_scopes=frozenset(
-                (unit, population, users, *existing, *changes.impact.consumers)
-            ),
+            read_scopes=frozenset((unit, population, users, *existing, *consumers)),
             write_scopes=frozenset((unit, users, *modified)),
             invalidated_scopes=frozenset({users}),
-            verify_scopes=frozenset(
-                (unit, population, *slots, *changes.impact.consumers)
-            ),
+            verify_scopes=frozenset((unit, population, *slots, *consumers)),
             units=frozenset({unit}),
             derived_inputs=dependencies,
         ),
-        verification=conditions(after, slots),
+        verification=(
+            *conditions(after, slots),
+            *(Condition(s, Missing()) for s in vanished),
+        ),
         origins=_origins(changes, owner),
     )
 

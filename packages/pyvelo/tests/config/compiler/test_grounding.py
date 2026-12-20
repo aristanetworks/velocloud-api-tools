@@ -17,6 +17,8 @@ from compiler_readings import CONTRACT
 from pyvelo.config.compiler.actions import (
     Bind,
     Candidate,
+    Invalidate,
+    Invariant,
     Operation,
     Problem,
     Rejection,
@@ -25,7 +27,7 @@ from pyvelo.config.compiler.actions import (
 from pyvelo.config.compiler.claims import ExactMembers
 from pyvelo.config.compiler.coverage import Unit
 from pyvelo.config.compiler.ground import close, ground
-from pyvelo.config.compiler.keys import Facet, Layer, Member
+from pyvelo.config.compiler.keys import Facet, Field, Layer, Member
 from pyvelo.config.compiler.reconcile import reconcile
 from pyvelo.config.compiler.simulate import advance, unmet
 from pyvelo.config.compiler.values import Known
@@ -130,3 +132,50 @@ async def test_no_producer_for_an_unapproved_or_incomplete_change() -> None:
     assert not held.candidates
     missing = ground(changes, replace(graph, revision=graph.revision + 1), _CAPS)
     assert missing.issues[0].code == "need_observation"
+
+
+def test_preserve_early_repairs_and_restore_invalidated_bindings() -> None:
+    binding = Bind(NEW, "logical_id")
+    first, second = setting("mode"), setting("enabled")
+    repair = Candidate(Operation("prepare", OWNER), (), (put(first, 1),))
+    replace_binding = Candidate(Operation("restore", OWNER), (), (binding,))
+    check = Invariant(((expects(first, 1),),))
+    edit = Candidate(
+        Operation("switch", OWNER),
+        (),
+        (put(second, 1), Invalidate(NEW)),
+        invariants=(check,),
+    )
+    initial = World({}, frozenset({binding}))
+    problem = Problem(
+        initial,
+        (binding, expects(second, 1)),
+        frozenset(),
+        (edit, repair, replace_binding),
+    )
+    assert close(problem).candidates == problem.candidates
+    assert close(replace(problem, goals=(), invariants=(check,))).candidates == (
+        repair,
+    )
+
+
+async def test_rule_removal_retires_the_previous_effective_references() -> None:
+    reading = await load_reading()
+    slot = replace(
+        reading.source,
+        path=(Field("segments"), Member("global"), *reading.source.path[2:4]),
+        facet=Facet.MEMBER,
+    )
+    changes = reconcile(
+        replace(EMPTY, claims=(claim_for(slot, ExactMembers(())),)),
+        reading.graph,
+        reading.base,
+    )
+    problem = ground(changes, reading.graph, _CAPS)
+    (action,) = problem.candidates
+    removed = {s for s in changes.impact.removed if s.layer == Layer.EFFECTIVE}
+    assert removed
+    final = advance(problem.initial, action)
+    assert isinstance(final, World)
+    assert removed <= action.footprint.verify_scopes
+    assert all(not isinstance(final.facts.get(s), Known) for s in removed)
