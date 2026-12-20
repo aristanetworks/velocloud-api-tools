@@ -5,11 +5,14 @@ from dataclasses import dataclass, replace
 from ipaddress import IPv4Address
 from typing import Final, Literal
 
+from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.helpers import as_object, cidr
 from pyvelo.config.bindings.interfaces_put import ROUTED, SWITCHED
+from pyvelo.config.bindings.vlan_override_rows import read_own
 from pyvelo.config.compiler.envelopes import Module
-from pyvelo.config.compiler.graph import Composition, Locator, Observations
+from pyvelo.config.compiler.graph import Composition, Graph, Locator, Observations
 from pyvelo.config.compiler.keys import (
+    Entity,
     External,
     Facet,
     Field,
@@ -19,7 +22,7 @@ from pyvelo.config.compiler.keys import (
     Slot,
 )
 from pyvelo.config.compiler.resolver_view import ResolverView
-from pyvelo.config.compiler.values import Fact, Known, Unknown
+from pyvelo.config.compiler.values import Absent, Fact, Inconsistent, Known, Unknown
 from pyvelo.core.identity import EdgeIdentity, ResolutionError, SegmentId
 from pyvelo.core.json import Json, dig, is_dict, is_list, whole
 from pyvelo.wire.families import block_key, ports
@@ -164,6 +167,20 @@ class LanReader:
             path = (*prefix, Member(str(segment.logical_id)), Member(str(tag)))
             self._record(path, Facet.MEMBER, Known(tag), at)
             self._record((*path, Field("address")), Facet.VALUE, _address(row), at)
+            if self.layer == Layer.LOCAL:
+                own = read_own("VLAN", row, ())
+                if isinstance(own, Unrepresentable):
+                    self._record(
+                        (*path, Field("pool")), Facet.VALUE, Unknown("unread pool"), at
+                    )
+                elif own.pool:
+                    pool = own.pool
+                    self._record(
+                        (*path, Field("pool")),
+                        Facet.VALUE,
+                        Known((pool.start, pool.size, pool.reserved)),
+                        at,
+                    )
             flag = row.get("override", False)
             if isinstance(flag, bool):
                 self._record(path, Facet.SELECTOR, Known(flag), at)
@@ -339,3 +356,62 @@ def project_lan(ctx: Composition) -> None:
         _select_port(
             ctx, path, local.get(path, {}), inherited.get(path, {}), family_slot
         )
+
+
+def local_value(slot: Slot) -> bool:
+    """Identify independently authored bindings, excluding effective mirrors."""
+    return (
+        slot.layer == Layer.LOCAL
+        and slot.facet == Facet.VALUE
+        and slot.path[:1] == (Field("vlans"),)
+        and slot.path[-1] in (Field("address"), Field("pool"))
+    )
+
+
+def removed_vlans(before: Graph, after: Graph) -> set[Slot]:
+    """Profile rows projected to disappear in the candidate graph."""
+    return {
+        s
+        for s, v in before.facts.items()
+        if s.layer == Layer.PROFILE
+        and s.path[:1] == (Field("vlans"),)
+        and s.facet == Facet.MEMBER
+        and isinstance(v, Known)
+        and (s not in after.facts or isinstance(after.facts[s], Absent))
+    }
+
+
+def vlan_cascades(
+    before: Graph, removed: set[Slot]
+) -> tuple[dict[Slot, Slot], set[Slot]]:
+    """Identify which profile removal would erase each old edge binding."""
+    losses: dict[Slot, Slot] = {}
+    unread: set[Slot] = set()
+    owners = {s.owner for s in removed}
+    for slot, value in before.facts.items():
+        if not owners or slot.layer != Layer.LOCAL:
+            continue
+        assignment = Slot(slot.owner, Layer.LOCAL, (Field("profile"),), Facet.REFERENCE)
+        parent = before.facts.get(assignment)
+        if not isinstance(parent, Known) or not isinstance(
+            parent.value, (Entity, External)
+        ):
+            unread.add(assignment)
+            continue
+        if parent.value not in owners:
+            continue
+        stored = Slot(slot.owner, Layer.LOCAL, (), Facet.MEMBER)
+        if before.facts.get(stored) != Known(value=True):
+            unread.add(stored)
+        if isinstance(value, (Unknown, Inconsistent)):
+            unread.add(slot)
+        if not local_value(slot):
+            continue
+        row = Slot(parent.value, Layer.PROFILE, slot.path[:-1], Facet.MEMBER)
+        if row not in removed:
+            continue
+        selector = replace(slot, path=row.path, facet=Facet.SELECTOR)
+        if before.facts.get(selector, Known(value=False)) != Known(value=False):
+            unread.add(selector)
+        losses[slot] = row
+    return losses, unread

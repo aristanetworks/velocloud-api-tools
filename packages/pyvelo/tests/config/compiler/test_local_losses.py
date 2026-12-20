@@ -1,0 +1,120 @@
+from dataclasses import replace
+from ipaddress import IPv4Interface
+from typing import Final
+from uuid import UUID
+
+from compiler_graphs import ORIGIN, covered
+from compiler_readings import TENANT
+from pyvelo.config.compiler.claims import Claim, ExactMembers, Missing, expand
+from pyvelo.config.compiler.graph import Graph, Relation
+from pyvelo.config.compiler.issues import ProofId
+from pyvelo.config.compiler.keys import (
+    Address,
+    Entity,
+    External,
+    Facet,
+    Field,
+    Key,
+    Layer,
+    Member,
+    Slot,
+    Subject,
+)
+from pyvelo.config.compiler.losses import Clear, authorize_losses, removal_fragments
+from pyvelo.config.compiler.queries import module_need
+from pyvelo.config.compiler.values import Absent, Fact, Known, Unknown
+from pyvelo.core.identity import EdgeId, EdgeIdentity, ProfileId
+
+_PARENT: Final = Entity(TENANT, Key("Profile", "parent"), 1)
+_LEFT: Final = Entity(TENANT, Key("Edge", "left"), 2)
+_RIGHT: Final = Entity(TENANT, Key("Edge", "right"), 1)
+_ROW: Final = (Field("vlans"), Member("staff"))
+_VLAN: Final = Slot(_PARENT, Layer.PROFILE, _ROW, Facet.MEMBER)
+_POOL: Final = Slot(_LEFT, Layer.LOCAL, (*_ROW, Field("pool")), Facet.VALUE)
+
+
+def _before(right: Subject = _RIGHT) -> Graph:
+    graph = covered(
+        module_need(TENANT, ProfileId(1)),
+        module_need(TENANT, EdgeId(1)),
+        module_need(TENANT, EdgeId(2)),
+    )
+    facts: dict[Slot, Fact] = {
+        _VLAN: Known(10),
+        _POOL: Known((2, 100, 0)),
+        Slot(_PARENT, Layer.PROFILE, (), Facet.EXISTS): Known(value=True),
+    }
+    relations: list[Relation] = []
+    for edge, address in ((_LEFT, "192.0.2.1/24"), (right, "198.51.100.1/24")):
+        assignment = Slot(edge, Layer.LOCAL, (Field("profile"),), Facet.REFERENCE)
+        facts[assignment] = Known(_PARENT)
+        relations.append(Relation(assignment, "assignment", _PARENT, ()))
+        facts[Slot(edge, Layer.LOCAL, (), Facet.EXISTS)] = Known(value=True)
+        facts[Slot(edge, Layer.LOCAL, (), Facet.MEMBER)] = Known(value=True)
+        facts[Slot(edge, Layer.LOCAL, _ROW, Facet.MEMBER)] = Known(10)
+        facts[Slot(edge, Layer.LOCAL, (*_ROW, Field("address")), Facet.VALUE)] = Known(
+            IPv4Interface(address)
+        )
+    return replace(graph, facts=facts, relations=tuple(relations))
+
+
+def _after(before: Graph) -> Graph:
+    return replace(before, facts={**before.facts, _VLAN: Absent(ProofId(1, 1))})
+
+
+def test_a_parent_cascade_needs_one_clear_per_independent_local_value() -> None:
+    before = _before()
+    after = _after(before)
+    parent = Claim(
+        Address(_PARENT.key, (Field("vlans"),), Facet.MEMBER),
+        ExactMembers(()),
+        (ORIGIN,),
+    )
+    initial = authorize_losses(before, after, (parent,))
+    assert not initial.allowed
+    assert len(initial.required) == 3
+    assert all(loss.cause == _VLAN for loss in initial.required)
+    parts = removal_fragments(initial)
+    assert len(parts) == 2
+    authored = tuple(c for part in parts for c in expand(part))
+    assert len(authored) == 3
+    assert all(c.predicate == Missing() for c in authored)
+    clears = tuple(Clear.bind(c, initial) for c in authored)
+    two = authorize_losses(before, after, clears[:2])
+    assert not two.allowed
+    assert len(removal_fragments(two)) == 1
+    assert authorize_losses(before, after, clears).allowed
+    assert not authorize_losses(before, after, authored).allowed
+    extra = replace(
+        before, facts={**before.facts, replace(_POOL, owner=_RIGHT): Known((2, 10, 0))}
+    )
+    for graph in (
+        extra,
+        replace(before, facts={**before.facts, _POOL: Known((2, 101, 0))}),
+        _before(replace(_RIGHT, generation=2)),
+        replace(before, coverage=before.coverage[:-1]),
+        replace(before, facts={**before.facts, _POOL: Unknown("unread")}),
+    ):
+        assert not authorize_losses(graph, _after(graph), clears).allowed
+
+
+def test_external_consumers_need_a_binding_proposal_and_cannot_be_auto_adopted() -> (
+    None
+):
+    outside = External(TENANT, EdgeIdentity("<selector>", 2, UUID(int=20)))
+    before = _before(outside)
+    report = authorize_losses(before, _after(before), ())
+    assert report.selectors == (outside,)
+    assert len(report.required) == 3
+    assert not report.allowed
+
+
+def test_direct_clear_and_unknown_projection_are_distinct_from_preservation() -> None:
+    before = _before()
+    assert authorize_losses(before, before, ()).allowed
+    after = replace(before, facts={**before.facts, _POOL: Absent(ProofId(1, 1))})
+    report = authorize_losses(before, after, ())
+    assert len(report.required) == 1
+    assert not report.allowed
+    unknown = replace(before, facts={**before.facts, _POOL: Unknown("unread")})
+    assert not authorize_losses(before, unknown, ()).allowed
