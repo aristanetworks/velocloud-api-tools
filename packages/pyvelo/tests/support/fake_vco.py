@@ -14,7 +14,7 @@ from fake_vco_seed import seed
 from lab_stages import FIXTURES
 from lab_vco import ENTERPRISE, catalogue
 from pyvelo.client import VcoClient
-from pyvelo.config.bindings.helpers import as_object
+from pyvelo.config.bindings.helpers import as_list, as_object
 from pyvelo.config.load import Documents
 from pyvelo.config.observe import observe
 from pyvelo.config.snapshot import Snapshot
@@ -169,11 +169,17 @@ class FakeVco:
 
     def _edge_list(self, params: dict[str, Json]) -> Json:
         answer = cast("dict[str, Any]", self.store.handle(EDGE_LIST, params))
+        recent = "recentLinks" in as_list(params.get("with"))
         for row in answer["data"]:
             held = self.store.edges[row["id"]]
-            row.update(deviceFamily=family_of(row["modelNumber"]).upper(), **PENDING)
+            row.update(PENDING)
+            if "modelNumber" in row:
+                row["deviceFamily"] = family_of(row["modelNumber"]).upper()
+            row.update({key: held[key] for key in PENDING if key in held})
             if "licenses" in held:
                 row["licenses"] = held["licenses"]
+            if recent:
+                row["recentLinks"] = copy.deepcopy(held.get("recentLinks", []))
         return answer
 
 
