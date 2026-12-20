@@ -494,13 +494,15 @@ def rule_relations(
             if r.role == "rule"
             and r.source.owner == owner
             and Field("firewall") in r.source.path
-            and Field("address_group") in r.source.path
+            and (
+                Field("address_group") in r.source.path
+                or Field("service_group") in r.source.path
+            )
         )
         for relation in before.outgoing(owner):
-            if relation.role != "association" or relation.source.path[:3] != (
+            if relation.role != "association" or relation.source.path[:2] != (
                 Field("firewall"),
                 Field("associations"),
-                Variant("address_groups"),
             ):
                 continue
             if relation.target in uses:
@@ -524,3 +526,20 @@ def rule_relations(
                 facts[source] = Known(target)
                 retained.append(Relation(source, "association", target, ()))
     return tuple(retained)
+
+
+def rule_names_valid(facts: Mapping[Slot, Fact], rows: tuple[Slot, ...]) -> bool:
+    """Require unique scoped labels before adding or renaming rules."""
+    labels: set[str] = set()
+    for row in rows:
+        label = facts.get(
+            replace(row, path=(*row.path, Field("name")), facet=Facet.VALUE)
+        )
+        if (
+            not isinstance(label, Known)
+            or not isinstance(label.value, str)
+            or label.value in labels
+        ):
+            return False
+        labels.add(label.value)
+    return True

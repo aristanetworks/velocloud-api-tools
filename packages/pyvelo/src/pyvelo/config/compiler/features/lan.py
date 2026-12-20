@@ -25,7 +25,7 @@ from pyvelo.config.compiler.resolver_view import ResolverView
 from pyvelo.config.compiler.values import Absent, Fact, Inconsistent, Known, Unknown
 from pyvelo.core.identity import EdgeIdentity, ResolutionError, SegmentId
 from pyvelo.core.json import Json, dig, is_dict, is_list, whole
-from pyvelo.wire.families import block_key, ports
+from pyvelo.wire.families import FAMILIES, block_key, ports
 
 type PortKind = Literal["switched", "routed"]
 _PORTS: Final[tuple[tuple[PortKind, tuple[str, ...]], ...]] = (
@@ -338,11 +338,14 @@ def project_lan(ctx: Composition) -> None:
                 (source,),
             )
     edge = ctx.edge
-    if not isinstance(edge, External) or not isinstance(
-        edge.resolver_identity, EdgeIdentity
-    ):
-        return
-    model = edge.resolver_identity.model_number
+    family_fact = ctx.graph.facts.get(
+        Slot(edge, Layer.LOCAL, (Field("family"),), Facet.VALUE)
+    )
+    family = (
+        family_fact.value
+        if isinstance(family_fact, Known) and isinstance(family_fact.value, str)
+        else None
+    )
     families = {
         s.path[1].key
         for s in ctx.inherited
@@ -350,8 +353,13 @@ def project_lan(ctx: Composition) -> None:
         and s.path[0] == Field("models")
         and isinstance(s.path[1], Member)
     }
-    family = block_key(model, families) if model else None
-    if not family or family not in families:
+    if (
+        isinstance(edge, External)
+        and isinstance(edge.resolver_identity, EdgeIdentity)
+        and edge.resolver_identity.model_number
+    ):
+        family = block_key(edge.resolver_identity.model_number, families)
+    if not family or family not in families or family not in FAMILIES:
         ctx.derive(
             Slot(edge, Layer.EFFECTIVE, (Field("ports"),), Facet.MEMBER),
             Unknown("unknown family"),

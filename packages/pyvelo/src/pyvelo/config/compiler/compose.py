@@ -260,7 +260,8 @@ def by_address(claims: Iterable[Claim]) -> dict[Address, list[Claim]]:
     return slots
 
 
-def _conflicts(claims: Sequence[Claim]) -> Iterator[Issue]:
+def conflicts(claims: Sequence[Claim]) -> Iterator[Issue]:
+    """Check the combined predicates after merging equal contributors."""
     slots = by_address(claims)
     for address, group in slots.items():
         if address.facet == Facet.MEMBER:
@@ -371,7 +372,7 @@ def compose(parts: Sequence[Part], manifest: Manifest) -> Intent:
     claims = merge_claims(
         c for key in sorted(groups) for part in groups[key] for c in part.claims
     )
-    issues.extend(_conflicts(claims))
+    issues.extend(conflicts(claims))
     issues.extend(_references(claims, target, lifecycle))
     return Intent(
         target,

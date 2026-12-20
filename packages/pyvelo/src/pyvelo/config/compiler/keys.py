@@ -34,6 +34,7 @@ type Symbol = Literal[
     "profile",
     "source",
     "service_group",
+    "group_limit",
     "qos",
     "rules",
     "defaults",

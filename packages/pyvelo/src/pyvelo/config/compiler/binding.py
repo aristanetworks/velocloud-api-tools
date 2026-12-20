@@ -317,7 +317,10 @@ class _Resolution:
         key = claim.address.owner
         entity = self.entities.get(key)
         target = referenced_key(claim)
-        if not entity or (target and target not in self.entities):
+        if target and target not in self.entities:
+            self.hold(target, "missing_target")
+            return None
+        if not entity:
             return None
         if target and isinstance(claim.predicate, Equals):
             claim = replace(claim, predicate=Equals(self.entities[target]))

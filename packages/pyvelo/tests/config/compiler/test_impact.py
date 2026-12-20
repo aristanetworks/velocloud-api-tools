@@ -1,6 +1,7 @@
 from dataclasses import dataclass, replace
 from ipaddress import IPv4Network
 from typing import Final
+from uuid import UUID
 
 import pytest
 from compiler_graphs import EMPTY, ORIGIN
@@ -16,7 +17,7 @@ from pyvelo.config.compiler.claims import (
 )
 from pyvelo.config.compiler.compose import Intent, Lifecycle
 from pyvelo.config.compiler.decode import decode
-from pyvelo.config.compiler.graph import Graph
+from pyvelo.config.compiler.graph import Graph, Relation
 from pyvelo.config.compiler.keys import (
     Address,
     Entity,
@@ -28,12 +29,15 @@ from pyvelo.config.compiler.keys import (
     Member,
     Slot,
     Subject,
+    Variant,
 )
 from pyvelo.config.compiler.observe import observe
+from pyvelo.config.compiler.projection import project
 from pyvelo.config.compiler.queries import inventory_needs
 from pyvelo.config.compiler.reconcile import reconcile
 from pyvelo.config.compiler.resolver_view import resolver_view
 from pyvelo.config.compiler.values import Known
+from pyvelo.core.identity import ServiceGroupIdentity
 
 _GROUP: Final = Entity(TENANT, Key("AddressGroup", "shared"), 1)
 _NEW: Final = Entity(TENANT, Key("AddressGroup", "second"), 1)
@@ -116,6 +120,8 @@ def test_group_only_change_reports_all_effective_users_and_preserves_rules(
     assert reading.source in result.protected
     assert result.target.facts[_ADDRESSES] == Known(frozenset({_PREFIX}))
     assert reading.graph == original
+    assert not result.impact.added
+    assert not result.impact.removed
     assert reconcile(intent, replace(reading.graph, coverage=()), reading.base).blocked
 
 
@@ -209,7 +215,30 @@ def test_new_profile_rule_requires_construction_and_preserves_existing_rows(
     assert reconcile(
         replace(new, claims=claims[:-1]), reading.graph, reading.base
     ).blocked
-    result = reconcile(replace(new, claims=claims), reading.graph, reading.base)
+    intent = replace(new, claims=claims)
+    assert reconcile(intent, reading.graph, reading.base).blocked
+
+    def limited(limit: int) -> Graph:
+        limits = {
+            Slot(edge, Layer.LOCAL, (Field("group_limit"),), Facet.VALUE): Known(limit)
+            for edge in reading.edges
+        }
+        return replace(reading.graph, facts={**reading.graph.facts, **limits})
+
+    assert reconcile(intent, limited(1), reading.base).blocked
+    graph = limited(3)
+    existing = next(
+        s
+        for s in graph.facts
+        if s.owner == reading.base.bindings[1].external
+        and s.path[:4] == old_path
+        and s.path[-1] == Field("name")
+    )
+    collision = replace(
+        graph, facts={**graph.facts, existing: Known("Additional rule")}
+    )
+    assert reconcile(intent, collision, reading.base).blocked
+    result = reconcile(intent, graph, reading.base)
     assert not result.blocked, result.issues
     rows = result.target.collections[stored]
     assert rows[0].path[-1] == rule
@@ -220,3 +249,89 @@ def test_new_profile_rule_requires_construction_and_preserves_existing_rows(
         ]
     )
     assert result.impact.consumers.issuperset(reading.edges)
+
+
+def test_removing_the_last_service_group_use_drops_its_association(
+    reading: _Reading,
+) -> None:
+    group = External(TENANT, ServiceGroupIdentity("Other", 101, UUID(int=201)))
+    profile = reading.base.bindings[1].external
+    source = replace(
+        reading.source,
+        owner=profile,
+        path=(*reading.source.path[:-1], Field("service_group")),
+    )
+    association = replace(
+        source,
+        path=(
+            Field("firewall"),
+            Field("associations"),
+            Variant("service_groups"),
+            Member("101"),
+        ),
+    )
+    graph = replace(
+        reading.graph,
+        facts={
+            **reading.graph.facts,
+            Slot(group, Layer.ENTERPRISE, (), Facet.EXISTS): Known(value=True),
+            source: Known(group),
+            association: Known(group),
+        },
+        relations=(
+            *reading.graph.relations,
+            Relation(source, "rule", group, ()),
+            Relation(association, "association", group, ()),
+        ),
+    )
+    membership = replace(
+        reading.source,
+        path=(Field("segments"), Member("global"), *source.path[2:4]),
+        facet=Facet.MEMBER,
+    )
+    result = reconcile(
+        replace(EMPTY, claims=(_claim(membership, ExactMembers(())),)),
+        graph,
+        reading.base,
+    )
+    assert not result.blocked
+    assert not result.target.incoming(group)
+    assert result.goals
+
+
+def test_cleanup_cannot_silently_override_new_intent(reading: _Reading) -> None:
+    claim = _claim(_ADDRESSES, ExactMembers((_PREFIX,)))
+    cleanup = BoundClaim(
+        _ADDRESSES, _claim(_ADDRESSES, ExactMembers((IPv4Network("192.0.2.0/24"),)))
+    )
+    base = replace(reading.base, obligations=(cleanup,))
+    result = reconcile(replace(EMPTY, claims=(claim,)), reading.graph, base)
+    assert result.blocked
+    assert not result.goals
+
+
+def test_a_bound_edge_retains_the_same_effective_ports_after_a_group_change(
+    reading: _Reading,
+) -> None:
+    graph = project(reading.graph, reading.edges)
+    original = {
+        s
+        for s in graph.facts
+        if s.owner in reading.edges
+        and s.layer == Layer.EFFECTIVE
+        and Field("ports") in s.path
+    }
+    assert original
+    edge = next(s.owner for s in original)
+    assert isinstance(edge, External)
+    bound = Entity(TENANT, Key("Edge", "local"), 1)
+    base = replace(
+        reading.base, bindings=(*reading.base.bindings, Binding(bound, edge))
+    )
+    intent = replace(EMPTY, claims=(_claim(_ADDRESSES, ExactMembers((_PREFIX,))),))
+    result = reconcile(intent, graph, base)
+    for slot in original:
+        if slot.owner == edge:
+            assert (
+                result.target.facts.get(replace(slot, owner=bound)) == graph.facts[slot]
+            )

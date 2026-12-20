@@ -34,6 +34,7 @@ type IssueCode = Literal[
     "retired",
     "ambiguous_binding",
     "invalid_constructor",
+    "group_budget",
     "unsafe_loss",
     "missing_projection",
     "unsupported_change",

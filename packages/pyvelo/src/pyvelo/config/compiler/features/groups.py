@@ -3,7 +3,15 @@
 from uuid import UUID
 
 from pyvelo.config.compiler.graph import Domain, Graph, Unresolved
-from pyvelo.config.compiler.keys import Entity, External, Facet, Field, Layer, Slot
+from pyvelo.config.compiler.keys import (
+    Entity,
+    External,
+    Facet,
+    Field,
+    Layer,
+    Slot,
+    Subject,
+)
 from pyvelo.config.compiler.resolver_view import ResolverView
 from pyvelo.config.compiler.values import Known
 from pyvelo.core.identity import (
@@ -67,3 +75,25 @@ def group_valid(graph: Graph, owner: Entity) -> bool:
             return False
         entries.extend(value.value)
     return bool(entries)
+
+
+def _usage(graph: Graph, edge: Subject) -> int:
+    return len({r.target for r in graph.outgoing(edge) if r.role == "effective"})
+
+
+def within_budget(before: Graph, after: Graph, consumers: frozenset[Subject]) -> bool:
+    """An increase needs the configured cap across local and inherited group uses."""
+    for owner in consumers:
+        count = _usage(after, owner)
+        if count <= _usage(before, owner):
+            continue
+        cap = before.facts.get(
+            Slot(owner, Layer.LOCAL, (Field("group_limit"),), Facet.VALUE)
+        )
+        if (
+            not isinstance(cap, Known)
+            or type(cap.value) is not int
+            or count > cap.value
+        ):
+            return False
+    return True

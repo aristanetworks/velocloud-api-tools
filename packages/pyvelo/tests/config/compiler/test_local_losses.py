@@ -43,6 +43,11 @@ def _before(right: Subject = _RIGHT) -> Graph:
     )
     facts: dict[Slot, Fact] = {
         _VLAN: Known(10),
+        Slot(_PARENT, Layer.PROFILE, (), Facet.MEMBER): Known(value=True),
+        Slot(
+            _PARENT, Layer.PROFILE, (Field("firewall"), Field("enabled")), Facet.VALUE
+        ): Known(value=False),
+        replace(_VLAN, facet=Facet.SELECTOR): Known(value=False),
         _POOL: Known((2, 100, 0)),
         Slot(_PARENT, Layer.PROFILE, (), Facet.EXISTS): Known(value=True),
     }
@@ -178,5 +183,9 @@ def test_simulated_parent_removal_yields_review_fragments_and_no_early_edge_goal
     )
     reviewed = reconcile(replace(intent, claims=(parent, *clears)), before, base)
     assert reviewed.losses.allowed
+    assert not reviewed.blocked
+    assert isinstance(
+        reviewed.target.facts[replace(_VLAN, facet=Facet.SELECTOR)], Absent
+    )
     assert [g.slot for g in reviewed.goals] == [_VLAN]
     assert isinstance(reviewed.target.facts[_POOL], Absent)

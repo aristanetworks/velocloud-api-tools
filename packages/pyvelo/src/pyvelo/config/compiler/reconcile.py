@@ -16,13 +16,14 @@ from pyvelo.config.compiler.claims import (
     Missing,
 )
 from pyvelo.config.compiler.compare import compare
-from pyvelo.config.compiler.compose import Intent
+from pyvelo.config.compiler.compose import Intent, conflicts, merge_claims
 from pyvelo.config.compiler.features.firewall import (
     new_rule_valid,
     rule_collection,
+    rule_names_valid,
     rule_relations,
 )
-from pyvelo.config.compiler.features.groups import group_valid
+from pyvelo.config.compiler.features.groups import group_valid, within_budget
 from pyvelo.config.compiler.features.lan import removed_vlans, vlan_cascades
 from pyvelo.config.compiler.graph import Graph, Unresolved
 from pyvelo.config.compiler.impact import impact
@@ -187,16 +188,25 @@ class _Overlay:
             for key in ordered.keys
         )
         original = set(self.collections[slot])
+        renamed = any(
+            g.slot.owner == slot.owner
+            and g.slot.path[: len(slot.path)] == slot.path
+            and g.slot.path[-1:] == (Field("name"),)
+            for g in self.goals
+        )
+        if (renamed or set(rows) - original) and not rule_names_valid(self.facts, rows):
+            self.issues.append(_issue("name_collision", claims))
         for row in set(rows) - original:
             if not new_rule_valid(self.facts, row):
                 self.issues.append(_issue("invalid_constructor", claims))
             self.facts[row] = Known(value=True)
-        for row in original - set(rows):
+        removed = {row.path for row in original - set(rows)}
+        if removed:
             for key in self.facts:
                 if (
-                    key.owner == row.owner
-                    and key.layer == row.layer
-                    and key.path[: len(row.path)] == row.path
+                    key.owner == slot.owner
+                    and key.layer == slot.layer
+                    and key.path[: len(slot.path) + 1] in removed
                 ):
                     self.facts[key] = self.absence
         self.facts[slot] = self.facts[replace(slot, facet=Facet.MEMBER)] = Known(
@@ -209,11 +219,15 @@ class _Overlay:
         removed, _ = removed_vlans(self.before, after)
         if removed:
             causes, _ = vlan_cascades(self.before, removed)
-            for slot in causes:
-                self.facts[slot] = self.absence
-                self.facts[replace(slot, path=slot.path[:-1], facet=Facet.MEMBER)] = (
-                    self.absence
-                )
+            rows = {(s.owner, s.layer, s.path) for s in removed}
+            rows.update((s.owner, s.layer, s.path[:-1]) for s in causes)
+            for slot in self.facts:
+                if (slot.owner, slot.layer, slot.path) in rows or (
+                    slot.owner,
+                    slot.layer,
+                    slot.path[:-1],
+                ) in rows:
+                    self.facts[slot] = self.absence
             self.goals = [g for g in self.goals if g.slot not in causes]
         changed = frozenset(
             s for s, v in self.facts.items() if v != self.before.facts.get(s)
@@ -261,11 +275,13 @@ def reconcile(intent: Intent, observed: Graph, baseline: Baseline) -> ChangeSet:
     expanded = expand_authority(intent, 2)
     alignment = align(expanded, observed, baseline)
     absence = Absent(ProofId(observed.revision, len(observed.evidence)))
-    before = _evidence(bound_graph(observed, alignment), alignment, absence)
+    requests = (*alignment.claims, *baseline.obligations)
+    graph = bound_graph(observed, alignment)
+    scope = frozenset(c.slot.owner for c in requests)
+    before = _evidence(project(graph, scope) if scope else graph, alignment, absence)
+    issues = [*alignment.issues, *conflicts(merge_claims(c.claim for c in requests))]
     decisions = (
-        ()
-        if alignment.issues
-        else compare((*alignment.claims, *baseline.obligations), before, baseline)
+        () if any(i.blocking for i in issues) else compare(requests, before, baseline)
     )
     overlay = _Overlay(before, absence)
     overlay.apply(decisions)
@@ -273,7 +289,7 @@ def reconcile(intent: Intent, observed: Graph, baseline: Baseline) -> ChangeSet:
     changed = frozenset(g.slot for g in overlay.goals)
     effects = impact(before, target, changed)
     losses = authorize_losses(before, target, intent.claims)
-    issues = [*alignment.issues, *overlay.issues]
+    issues.extend(overlay.issues)
     if not losses.allowed:
         issues.append(_issue("unsafe_loss"))
     missing = ()
@@ -283,6 +299,8 @@ def reconcile(intent: Intent, observed: Graph, baseline: Baseline) -> ChangeSet:
         if not before.sources or missing:
             issues.append(_issue("incomplete_coverage"))
         issues.extend(_validate(target, changed, effects.consumers))
+        if not within_budget(before, target, effects.consumers):
+            issues.append(_issue("group_budget"))
     ledger_edits = LedgerEdits(
         tuple(edit for r in decisions if (edit := r.owner_edit)),
         alignment.proposals,
