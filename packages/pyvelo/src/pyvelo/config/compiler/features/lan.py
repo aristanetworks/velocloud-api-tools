@@ -1,0 +1,315 @@
+"""Select switching, routing and VLAN facts by family and stored layer."""
+
+from collections import defaultdict
+from dataclasses import dataclass, replace
+from ipaddress import IPv4Address
+from typing import Final, Literal
+
+from pyvelo.config.bindings.helpers import as_object, cidr
+from pyvelo.config.compiler.envelopes import Module
+from pyvelo.config.compiler.graph import Composition, Locator, Observations
+from pyvelo.config.compiler.keys import (
+    External,
+    Facet,
+    Field,
+    Layer,
+    Member,
+    Path,
+    Slot,
+)
+from pyvelo.config.compiler.resolver_view import ResolverView
+from pyvelo.config.compiler.values import Fact, Known, Unknown
+from pyvelo.core.identity import EdgeIdentity, ResolutionError, SegmentId
+from pyvelo.core.json import Json, dig, is_dict, is_list, whole
+from pyvelo.wire.families import block_key, ports
+
+type PortKind = Literal["switched", "routed"]
+_PORTS: Final[tuple[tuple[PortKind, tuple[str, ...]], ...]] = (
+    ("switched", ("lan", "interfaces")),
+    ("routed", ("routedInterfaces",)),
+)
+
+
+def _address(row: dict[str, Json]) -> Fact:
+    ip, prefix = row.get("cidrIp"), whole(row.get("cidrPrefix"))
+    if isinstance(ip, str) and prefix is not None:
+        try:
+            return Known(cidr(ip, prefix))
+        except ValueError:
+            return Unknown("invalid address")
+    return Unknown("no local address")
+
+
+def _port_fields(row: dict[str, Json], kind: PortKind) -> dict[Field, Fact]:
+    fields: dict[Field, Fact] = {}
+    disabled = row.get("disabled")
+    if isinstance(disabled, bool):
+        fields[Field("disabled")] = Known(disabled)
+    if kind == "switched":
+        mode = row.get("portMode", row.get("type"))
+        ids = row.get("vlanIds")
+        if is_list(ids):
+            tags = tuple(i for i in ids if type(i) is int)
+            if len(tags) == len(ids):
+                fields[Field("vlan_ids")] = Known(tags or "all")
+    else:
+        addressing = as_object(row.get("addressing"))
+        mode = addressing.get("type")
+        if "cidrIp" in addressing:
+            fields[Field("address")] = _address(addressing)
+        gateway = addressing.get("gateway")
+        if isinstance(gateway, str):
+            try:
+                fields[Field("gateway")] = Known(str(IPv4Address(gateway)))
+            except ValueError:
+                fields[Field("gateway")] = Unknown("invalid gateway")
+    fields[Field("mode")] = (
+        Known(mode) if isinstance(mode, str) else Unknown("unknown mode")
+    )
+    return fields
+
+
+@dataclass(slots=True)
+class LanReader:
+    """Decode only the supported, non-secret parts of each row."""
+
+    observations: Observations
+    view: ResolverView
+    owner: External
+    layer: Layer
+    module: Module
+
+    def _record(self, path: Path, facet: Facet, value: Fact, at: Locator) -> None:
+        unit = self.module.unit
+        evidence = self.observations.witness(
+            self.module.coverage, unit.module_id, ("data", *at), unit
+        )
+        slot = Slot(self.owner, self.layer, path, facet)
+        if slot in self.observations.facts:
+            value = Unknown("duplicate row")
+        self.observations.record(slot, value, evidence)
+
+    def _port(
+        self,
+        row: dict[str, Json],
+        kind: PortKind,
+        path: Path,
+        at: Locator,
+    ) -> None:
+        self._record(path, Facet.MEMBER, Known(kind), at)
+        selector = row.get("override", False)
+        self._record(
+            path,
+            Facet.SELECTOR,
+            Known(selector)
+            if isinstance(selector, bool)
+            else Unknown("invalid selector"),
+            at,
+        )
+        for key, value in _port_fields(row, kind).items():
+            self._record((*path, key), Facet.VALUE, value, at)
+
+    def _ports(self, data: dict[str, Json], prefix: Path, at: Locator) -> None:
+        base = (*prefix, Field("ports"))
+        for kind, location in _PORTS:
+            rows = dig(data, *location)
+            if rows is None:
+                continue
+            if not is_list(rows):
+                self._record(
+                    base, Facet.MEMBER, Unknown("invalid ports"), (*at, *location)
+                )
+                continue
+            for index, row in enumerate(rows):
+                name = dig(row, "name")
+                here = (*at, *location, index)
+                if not isinstance(name, str) or not is_dict(row):
+                    self._record(base, Facet.MEMBER, Unknown("unknown port"), here)
+                    continue
+                path = (*base, Member(name))
+                self._port(row, kind, path, here)
+                children = row.get("subinterfaces", [])
+                if is_list(children):
+                    for i, child in enumerate(children):
+                        number = whole(dig(child, "subinterfaceId"))
+                        if number is not None and is_dict(child):
+                            self._port(
+                                child,
+                                "routed",
+                                (*path, Field("subinterfaces"), Member(str(number))),
+                                (*here, "subinterfaces", i),
+                            )
+
+    def _vlans(self, data: dict[str, Json]) -> None:
+        rows = dig(data, "lan", "networks")
+        prefix = (Field("vlans"),)
+        if not is_list(rows):
+            self._record(
+                prefix, Facet.MEMBER, Unknown("missing VLAN rows"), ("lan", "networks")
+            )
+            return
+        for index, row in enumerate(rows):
+            at = ("lan", "networks", index)
+            number = whole(dig(row, "segmentId"))
+            tag = whole(dig(row, "vlanId"))
+            if number is None or tag is None or not is_dict(row):
+                self._record(prefix, Facet.MEMBER, Unknown("invalid VLAN"), at)
+                continue
+            try:
+                segment = self.view.segments.lookup_key(SegmentId(number))
+            except ResolutionError:
+                self._record(prefix, Facet.MEMBER, Unknown("unknown segment"), at)
+                continue
+            path = (*prefix, Member(str(segment.logical_id)), Member(str(tag)))
+            self._record(path, Facet.MEMBER, Known(tag), at)
+            self._record((*path, Field("address")), Facet.VALUE, _address(row), at)
+            flag = row.get("override", False)
+            if isinstance(flag, bool):
+                self._record(path, Facet.SELECTOR, Known(flag), at)
+
+    def read(self) -> None:
+        """Keep model blocks distinct and record each local row by its identity."""
+        data = as_object(self.module.row.get("data"))
+        self._vlans(data)
+        if self.layer == Layer.LOCAL:
+            self._ports(data, (), ())
+        else:
+            for family, block in as_object(data.get("models")).items():
+                prefix = (Field("models"), Member(family))
+                self._record(
+                    prefix,
+                    Facet.MEMBER,
+                    Known(value=True)
+                    if is_dict(block)
+                    else Unknown("unsupported model"),
+                    ("models", family),
+                )
+                self._ports(as_object(block), prefix, ("models", family))
+
+
+type _Rows = dict[Path, dict[Field | Facet, Slot]]
+
+
+def _ports_by_path(slots: frozenset[Slot], prefix: Path) -> _Rows:
+    rows: _Rows = defaultdict(dict)
+    for slot in slots:
+        if slot.path[: len(prefix)] != prefix:
+            continue
+        path = slot.path[len(prefix) :]
+        if path[:1] != (Field("ports"),) or not path:
+            continue
+        if slot.facet == Facet.VALUE and isinstance(path[-1], Field):
+            rows[path[:-1]][path[-1]] = slot
+        else:
+            rows[path][slot.facet] = slot
+    return rows
+
+
+def _select_port(
+    ctx: Composition,
+    path: Path,
+    local: dict[Field | Facet, Slot],
+    parent: dict[Field | Facet, Slot],
+    model: Slot,
+) -> None:
+    slot = Slot(ctx.edge, Layer.EFFECTIVE, path, Facet.MEMBER)
+    facts = ctx.graph.facts
+    if Facet.MEMBER not in local and Facet.MEMBER not in parent:
+        return
+    inputs = (
+        model,
+        *(
+            x
+            for x in (
+                local.get(Facet.MEMBER),
+                local.get(Facet.SELECTOR),
+                parent.get(Facet.MEMBER),
+            )
+            if x is not None
+        ),
+    )
+    switched = Facet.MEMBER in local and facts[local[Facet.MEMBER]] == Known("switched")
+    override = (
+        facts[local[Facet.SELECTOR]] if Facet.SELECTOR in local else Known(value=False)
+    )
+    if not switched and not isinstance(override, Known):
+        ctx.derive(slot, Unknown("unknown selector"), "unknown", inputs)
+        return
+    selected = local if switched or override == Known(value=True) else parent
+    if Facet.MEMBER not in selected:
+        ctx.derive(slot, Unknown("missing port"), "unknown", inputs)
+        return
+    ctx.derive(
+        slot,
+        facts[selected[Facet.MEMBER]],
+        "presence" if switched else "selector",
+        inputs,
+    )
+    fields = dict(selected)
+    if selected is parent and facts[selected[Facet.MEMBER]] == Known("routed"):
+        for field in (Field("address"), Field("gateway")):
+            if field in local:
+                fields[field] = local[field]
+    for key, source in fields.items():
+        if isinstance(key, Field):
+            ctx.derive(
+                Slot(ctx.edge, Layer.EFFECTIVE, (*path, key), Facet.VALUE),
+                facts[source],
+                "selector",
+                (*inputs, source),
+            )
+
+
+def project_lan(ctx: Composition) -> None:
+    """VLAN rows come from the edge. Port policy comes from the matching family."""
+    for source in ctx.local:
+        if source.path[:1] == (Field("vlans"),):
+            ctx.derive(
+                replace(source, layer=Layer.EFFECTIVE),
+                ctx.graph.facts[source],
+                "local",
+                (source,),
+            )
+    edge = ctx.edge
+    if not isinstance(edge, External) or not isinstance(
+        edge.resolver_identity, EdgeIdentity
+    ):
+        return
+    model = edge.resolver_identity.model_number
+    families = {
+        s.path[1].key
+        for s in ctx.inherited
+        if len(s.path) > 1
+        and s.path[0] == Field("models")
+        and isinstance(s.path[1], Member)
+    }
+    family = block_key(model, families) if model else None
+    if not family or family not in families:
+        ctx.derive(
+            Slot(edge, Layer.EFFECTIVE, (Field("ports"),), Facet.MEMBER),
+            Unknown("unknown family"),
+            "unknown",
+            (),
+        )
+        return
+    prefix = (Field("models"), Member(family))
+    family_slot = Slot(ctx.profile, Layer.PROFILE, prefix, Facet.MEMBER)
+    local = _ports_by_path(ctx.local, ())
+    inherited = _ports_by_path(ctx.inherited, prefix)
+    devices = {port.name for port in ports(family)}
+    for path in local.keys() | inherited.keys():
+        if (
+            len(path) <= 1
+            or not isinstance(path[1], Member)
+            or path[1].key not in devices
+        ):
+            ctx.derive(
+                Slot(edge, Layer.EFFECTIVE, path, Facet.MEMBER),
+                Unknown("unknown port"),
+                "unknown",
+                (family_slot,),
+            )
+            continue
+        _select_port(
+            ctx, path, local.get(path, {}), inherited.get(path, {}), family_slot
+        )

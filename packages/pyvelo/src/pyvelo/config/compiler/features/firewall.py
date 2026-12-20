@@ -1,6 +1,6 @@
 """Observe policy lists and module associations as independent witnesses."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Final, Literal
 
 from pyvelo.config.bindings.helpers import as_object
@@ -13,6 +13,7 @@ from pyvelo.config.bindings.rules_get import (
 from pyvelo.config.compiler.envelopes import Module
 from pyvelo.config.compiler.features.groups import group, logical_id
 from pyvelo.config.compiler.graph import (
+    Composition,
     Domain,
     Locator,
     Observations,
@@ -309,3 +310,67 @@ class PolicyReader:
         for relation in uses:
             if isinstance(relation.target, Unresolved):
                 obs.hold("unresolved_reference", *relation.evidence)
+
+
+def _orders(ctx: Composition) -> None:
+    paths = {s.path for s in ctx.local | ctx.inherited if s.facet == Facet.ORDER}
+    for path in paths:
+        effective = Slot(ctx.edge, Layer.EFFECTIVE, path, Facet.ORDER)
+        local = replace(effective, layer=Layer.LOCAL)
+        parent = replace(effective, layer=Layer.PROFILE, owner=ctx.profile)
+        inputs = tuple(s for s in (local, parent) if s in ctx.graph.facts)
+        if parent not in inputs or any(
+            s not in ctx.graph.collections or not isinstance(ctx.graph.facts[s], Known)
+            for s in inputs
+        ):
+            ctx.derive(effective, Unknown("incomplete rule lists"), "unknown", inputs)
+            continue
+        rows = tuple(row for s in inputs for row in ctx.graph.collections[s])
+        ctx.outputs.collections[effective] = rows
+        ctx.derive(
+            effective,
+            Known(tuple(r.path[-1] for r in rows if isinstance(r.path[-1], Member))),
+            "edge_first",
+            inputs,
+        )
+
+
+def project_policy(ctx: Composition) -> None:
+    """Concatenate stored lists and apply the profile firewall cap."""
+    facts = ctx.graph.facts
+    enabled = Slot(
+        ctx.edge, Layer.EFFECTIVE, (Field("firewall"), Field("enabled")), Facet.VALUE
+    )
+    local = replace(enabled, layer=Layer.LOCAL)
+    parent = replace(enabled, owner=ctx.profile, layer=Layer.PROFILE)
+    cap = facts.get(parent, Unknown("missing firewall setting"))
+    flag = cap if cap != Known(value=True) else facts.get(local, cap)
+    ctx.derive(
+        enabled, flag, "profile_cap", tuple(s for s in (parent, local) if s in facts)
+    )
+    _orders(ctx)
+    for owner in (ctx.edge, ctx.profile):
+        for relation in ctx.graph.outgoing(owner):
+            if relation.role != "rule":
+                continue
+            source = relation.source
+            activity = relation.activity
+            if Field("firewall") in source.path and flag == Known(value=False):
+                activity = "dormant"
+            result = Slot(
+                ctx.edge,
+                Layer.EFFECTIVE,
+                (Variant(source.layer), *source.path),
+                Facet.REFERENCE,
+            )
+            ctx.derive(
+                result,
+                facts.get(source, Unknown("unsupported reference")),
+                "edge_first",
+                (source, enabled),
+            )
+            ctx.outputs.relations.append(
+                Relation(
+                    result, "effective", relation.target, relation.evidence, activity
+                )
+            )

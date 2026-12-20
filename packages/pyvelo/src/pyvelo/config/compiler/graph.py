@@ -16,6 +16,16 @@ from pyvelo.config.compiler.values import Fact, Known
 from pyvelo.core.identity import AddressGroupIdentity, ServiceGroupIdentity
 
 type Locator = tuple[str | int, ...]
+type Selection = Literal[
+    "observed",
+    "edge_first",
+    "profile_cap",
+    "presence",
+    "selector",
+    "local",
+    "unknown",
+]
+
 type Domain = Literal["address_groups", "service_groups"]
 
 
@@ -54,15 +64,7 @@ class Relation:
 class Derivation:
     """Selectors, membership and stored values used to derive a fact."""
 
-    rule: Literal[
-        "observed",
-        "edge_first",
-        "profile_cap",
-        "presence",
-        "selector",
-        "local",
-        "unknown",
-    ]
+    rule: Selection
     inputs: tuple[Slot, ...]
     evidence: tuple[EvidenceId, ...]
 
@@ -222,3 +224,25 @@ class Observations:
     def hold(self, code: IssueCode, *evidence: EvidenceId) -> None:
         """Preserve the identities of all conflicting witnesses."""
         self.issues.append(Issue(code, (), evidence, ()))
+
+
+@dataclass(slots=True)
+class Composition:
+    """Effective outputs and their stored inputs on one consuming edge."""
+
+    graph: Graph
+    edge: Subject
+    profile: Subject
+    assignment: Slot
+    local: frozenset[Slot]
+    inherited: frozenset[Slot]
+    outputs: Observations
+
+    def derive(
+        self, slot: Slot, value: Fact, rule: Selection, inputs: tuple[Slot, ...]
+    ) -> None:
+        """Every selection also depends on current profile membership."""
+        self.outputs.facts[slot] = value
+        self.outputs.derivations[slot] = Derivation(
+            rule, (self.assignment, *inputs), ()
+        )

@@ -7,6 +7,7 @@ from pyvelo.config.bindings.resources_get import (
 )
 from pyvelo.config.compiler.envelopes import Reading
 from pyvelo.config.compiler.features.firewall import PolicyReader
+from pyvelo.config.compiler.features.lan import LanReader
 from pyvelo.config.compiler.graph import Graph, Observations, Relation
 from pyvelo.config.compiler.issues import EvidenceId
 from pyvelo.config.compiler.keys import External, Facet, Field, Layer, Slot
@@ -130,6 +131,8 @@ def decode(reading: Reading, identities: ResolverView) -> Graph:
             owner = External(tenant, identities.edges.lookup_key(module.owner))
             layer = Layer.LOCAL
         name = module.row.get("name")
+        if name == "deviceSettings":
+            LanReader(obs, identities, owner, layer, module).read()
         PolicyReader(
             obs,
             identities,

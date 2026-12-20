@@ -39,6 +39,16 @@ type Symbol = Literal[
     "defaults",
     "enabled",
     "associations",
+    "ports",
+    "models",
+    "mode",
+    "disabled",
+    "subinterfaces",
+    "gateway",
+    "vlan_ids",
+    "tag",
+    "stateful",
+    "logging",
 ]
 
 
