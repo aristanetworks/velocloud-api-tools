@@ -752,6 +752,18 @@ async with contextlib.aclosing(aiter(p)) as rows:
         break
 ```
 
+## Concurrent read errors
+
+When several series buckets or name lookups fail together, `FrameReader`
+raises the first reported error directly. For example, if two buckets both
+return VCO errors, `except VcoError` still catches the failure. Which bucket
+fails first can vary. The original `ExceptionGroup` is available through
+the error's `__context__` for diagnostics.
+
+`VcoClient.read_enterprise_events()` and `FrameReader.collect_events()`
+raise a single event-slice failure directly. If multiple slices fail before
+cancellation finishes, they raise an `ExceptionGroup` containing those errors.
+
 ## Timeouts and cancellation
 
 `VcoClient(timeout=15)` gives HTTPX 15 seconds for each connect, pool, read
@@ -804,6 +816,15 @@ the group can also interrupt `save_batch`. Persist the cursor with the batch
 so a restart resumes from the last committed batch. Cancellation cannot undo
 a write that reached the server. Native asyncio callers can cancel their
 tasks directly and let `asyncio.CancelledError` propagate.
+
+When HTTP cleanup starts under AnyIO cancellation, pyvelo gives it a
+five-second grace period. This includes an explicitly supplied
+`httpx2.AsyncHTTPTransport`. The deadline is cooperative and cannot interrupt
+a transport's own shield. A direct `asyncio.Task.cancel()` can interrupt
+pyvelo's shield.
+
+If your transport defines its own `__aenter__`, it must shield any necessary
+cleanup itself so it can exit its cancel scopes innermost first.
 
 ## WebSocket ownership
 

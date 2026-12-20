@@ -11,6 +11,7 @@ from typing import Any, override
 from urllib.parse import urlsplit
 
 import httpx2
+from anyio import Lock, Semaphore, sleep
 from anyio.lowlevel import checkpoint_if_cancelled
 from pydantic import SecretStr
 
@@ -79,8 +80,9 @@ class VcoClient(VcoClientProtocol):
             self._http: httpx2.AsyncClient | None = self._new_http_client()
 
         if max_concurrent_requests is not None:
-            self._concurrency_semaphore: asyncio.Semaphore | None = asyncio.Semaphore(
-                max_concurrent_requests
+            # A nested request in the same task can use another free permit.
+            self._concurrency_semaphore: Semaphore | None = Semaphore(
+                max_concurrent_requests, fast_acquire=True
             )
             logger.debug(
                 "Concurrency semaphore configured: %d max in-flight requests",
@@ -99,7 +101,7 @@ class VcoClient(VcoClientProtocol):
         else:
             self._rate_limit = None
 
-        self._rate_lock: asyncio.Lock = asyncio.Lock()
+        self._rate_lock: Lock = Lock(fast_acquire=True)
         self._event_age: EventAgeCache = EventAgeCache()
         self._window_start: float = time.monotonic()
         self._window_count: int = 0
@@ -131,7 +133,7 @@ class VcoClient(VcoClientProtocol):
                         self._rate_limit,
                         sleep_time,
                     )
-                    await asyncio.sleep(sleep_time)
+                    await sleep(sleep_time)
                 self._window_start = time.monotonic()
                 self._window_count = 0
                 logger.debug("Rate-limit window reset after sleep")
@@ -160,13 +162,11 @@ class VcoClient(VcoClientProtocol):
         retry_delays: list[float] = []
         retry_after_delays: list[float] = []
         try:
-            if (
-                self._concurrency_semaphore is not None
-                and self._concurrency_semaphore.locked()
-            ):
+            gate = self._concurrency_semaphore
+            if gate is not None and gate.value == 0:
                 logger.debug("Waiting for concurrency semaphore")
 
-            async with self._concurrency_semaphore or contextlib.nullcontext():
+            async with gate or contextlib.nullcontext():
                 for attempt in range(self._max_retries + 1):
                     # A cached or mock transport may otherwise never yield.
                     await checkpoint_if_cancelled()
@@ -232,7 +232,7 @@ class VcoClient(VcoClientProtocol):
                     retry_delays.append(delay)
                     waiting = time.monotonic()
                     try:
-                        await asyncio.sleep(delay)
+                        await sleep(delay)
                     finally:
                         retry_wait += time.monotonic() - waiting
 

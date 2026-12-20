@@ -10,11 +10,13 @@ Name lookups, each loaded once per reader, and again after
 
 from __future__ import annotations
 
-import asyncio
 import uuid
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
+from anyio import Lock, gather
+
+from pyvelo._concurrency import unwrap_task_errors
 from pyvelo.core.identity import (
     ApplicationId,
     EdgeId,
@@ -107,7 +109,7 @@ async def load_ids(
     links = LinkResolver(client)
     registry.register(edges)
     registry.register(links)
-    _ = await asyncio.gather(edges.load(context), links.load(context))
+    _ = await unwrap_task_errors(gather(edges.load(context), links.load(context)))
     return registry
 
 
@@ -120,7 +122,7 @@ class Lazy[T]:
     def __init__(self, load: Callable[[], Awaitable[T]]) -> None:
         """Load the value with *load* when it is first asked for."""
         self._load: Callable[[], Awaitable[T]] = load
-        self._lock: asyncio.Lock = asyncio.Lock()
+        self._lock: Lock = Lock(fast_acquire=True)
         self._value: tuple[T] | None = None
 
     async def get(self) -> T:

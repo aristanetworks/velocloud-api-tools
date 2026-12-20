@@ -2,14 +2,17 @@ import asyncio
 import json
 from typing import Any, cast
 
+import anyio
 import httpx2
 import pytest
+from pyvelo.client import VcoClient
 from pyvelo.client.enums.metrics import BasicMetricViewBy
 from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.core import ApiInterval
 from pyvelo.core.identity import EdgeName
 from pyvelo.frames._names import (
     Lazy,
+    NameLookup,
     Names,
     load_applications,
     load_ids,
@@ -256,3 +259,96 @@ async def test_lazy_reset_during_a_load_keeps_its_callers_answered() -> None:
         assert await asyncio.gather(first, second) == [1, 1]
         lazy.reset()
         assert await lazy.get() == 2
+
+
+async def test_lazy_retries_after_cancelled_owner_and_waiter() -> None:
+    started = asyncio.Event()
+    waiting = asyncio.Event()
+
+    async def load() -> int:
+        if not started.is_set():
+            started.set()
+            await anyio.sleep_forever()
+        return 42
+
+    lazy = Lazy(load)
+
+    async def wait_for_load() -> None:
+        waiting.set()
+        _ = await lazy.get()
+
+    async with asyncio.timeout(2):
+        owner = asyncio.create_task(lazy.get())
+        await started.wait()
+        async with anyio.create_task_group() as group:
+            group.start_soon(wait_for_load)
+            await waiting.wait()
+            group.cancel_scope.cancel()
+        _ = owner.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            _ = await owner
+        assert await lazy.get() == 42
+
+
+@pytest.mark.parametrize("lookups", [("apps", "segments"), ("edges_links",)])
+@pytest.mark.parametrize("failure", [httpx2.ReadTimeout, asyncio.CancelledError])
+async def test_failed_resolver_joins_its_sibling_before_returning(
+    lookups: tuple[NameLookup, ...],
+    failure: type[httpx2.ReadTimeout | asyncio.CancelledError],
+) -> None:
+    started = asyncio.Event()
+    closed = asyncio.Event()
+    error = failure("resolver unavailable")
+
+    async def handler(_request: httpx2.Request) -> httpx2.Response:
+        if started.is_set():
+            raise error
+        started.set()
+        try:
+            await anyio.sleep_forever()
+            raise AssertionError
+        finally:
+            closed.set()
+
+    async with (
+        asyncio.timeout(2),
+        VcoClient(
+            "vco.example.net", "test-token", transport=httpx2.MockTransport(handler)
+        ) as client,
+    ):
+        reader = FrameReader(client, enterprise_id=1)
+        with pytest.raises(failure) as raised:
+            _ = await reader._names(*lookups)  # pyright: ignore[reportPrivateUsage]
+        if isinstance(error, httpx2.ReadTimeout):
+            assert raised.value is error
+        assert closed.is_set()
+
+
+async def test_resolver_raises_first_error_when_sibling_cleanup_fails() -> None:
+    ready = asyncio.Event()
+    first = httpx2.ReadTimeout("first lookup failed")
+    second = httpx2.ConnectError("second lookup failed")
+
+    async def handler(_request: httpx2.Request) -> httpx2.Response:
+        if ready.is_set():
+            raise second
+        ready.set()
+        try:
+            await anyio.sleep_forever()
+        except asyncio.CancelledError as exc:
+            raise first from exc
+        raise AssertionError
+
+    async with (
+        asyncio.timeout(2),
+        VcoClient(
+            "vco.example.net", "test-token", transport=httpx2.MockTransport(handler)
+        ) as client,
+    ):
+        reader = FrameReader(client, enterprise_id=1)
+        with pytest.raises(httpx2.ConnectError) as raised:
+            _ = await reader._names("apps", "segments")  # pyright: ignore[reportPrivateUsage]
+        assert raised.value is second
+        group = raised.value.__context__
+        assert isinstance(group, ExceptionGroup)
+        assert set(group.exceptions) == {first, second}

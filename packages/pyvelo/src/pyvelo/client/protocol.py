@@ -9,17 +9,19 @@ files. ``search`` reads one page of the REST search API with GET.
 
 import asyncio
 import json
+import math
 import re
 import uuid
 from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Literal, Protocol, Self, cast, runtime_checkable
 
 import httpx2
-from anyio import CancelScope
+from anyio import current_effective_deadline, move_on_after
+from anyio.lowlevel import checkpoint_if_cancelled
 from pydantic import BaseModel, SecretStr, ValidationError
 
 from pyvelo.client._stream_cursor import vco_fingerprint
@@ -91,6 +93,7 @@ ExchangeHook = Callable[[Exchange], None]
 
 _UNSAFE = re.compile(r"[^\w.-]+")
 _MAX_EMPTY_PAGES = 3
+_CANCELLED_CLOSE_TIMEOUT = 5.0
 
 
 def make_file_dump_hook(dump_dir: Path) -> ExchangeHook:
@@ -165,7 +168,10 @@ async def _guard_tls_handshake(request: httpx2.Request) -> None:
             stream = None
         elif name == "connection.start_tls.failed" and stream is not None:
             if isinstance(info.get("exception"), asyncio.CancelledError):
-                with CancelScope(shield=True), suppress(OSError):
+                with (
+                    move_on_after(_CANCELLED_CLOSE_TIMEOUT, shield=True),
+                    suppress(OSError),
+                ):
                     await stream.aclose()
             stream = None
 
@@ -243,10 +249,32 @@ class VcoClientProtocol(
         _exc_tb: TracebackType | None,
     ) -> None:
         """Close the remote diagnostics WebSocket, then the HTTP client."""
-        await self.close_websocket()
-        if self._http is not None:
-            await self._http.__aexit__(_exc_type, _exc_val, _exc_tb)
-            self._http = None
+        # Refuse new connections while the existing reader drains.
+        http, self._http = self._http, None
+        try:
+            await self.close_websocket()
+        finally:
+            if http is not None:
+                # Shield an already cancelled exit, but let a new deadline
+                # interrupt a normal close. A transport with custom entry may
+                # need to exit its own scope and must shield inside it.
+                transport = self._transport
+                shield = current_effective_deadline() == -math.inf and (
+                    transport is None
+                    or type(transport).__aenter__
+                    in (
+                        httpx2.AsyncBaseTransport.__aenter__,
+                        httpx2.AsyncHTTPTransport.__aenter__,
+                    )
+                )
+                with (
+                    move_on_after(_CANCELLED_CLOSE_TIMEOUT, shield=True)
+                    if shield
+                    else nullcontext()
+                ):
+                    await http.__aexit__(_exc_type, _exc_val, _exc_tb)
+        if _exc_val is None:
+            await checkpoint_if_cancelled()
 
     async def _connect(self) -> None:
         self._http = await self._new_http_client().__aenter__()
