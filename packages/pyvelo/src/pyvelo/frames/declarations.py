@@ -66,9 +66,8 @@ from pyvelo.frames._firewall import (
 )
 from pyvelo.frames._firewall_log import FIREWALL_LOG
 from pyvelo.frames._flow import (
+    EDGE_FLOW_CALLS,
     EDGE_FLOW_PARENTS,
-    EDGE_FLOW_SERIES_CALLS,
-    EDGE_FLOW_TOTALS_CALLS,
     ENTERPRISE_FLOW_PARENTS,
     ENTERPRISE_NAMES,
     FLOW_NAMES,
@@ -449,9 +448,9 @@ EDGE_FLOW_METRICS: Final = ReadDecl(
         for g, group in EDGE_GROUPS.items()
     },
     picked_by={"metrics": _FLOW_MEASURES},
-    filters={g: call.filters for g, call in EDGE_FLOW_TOTALS_CALLS.items()},
+    filters={g: call.totals.filters for g, call in EDGE_FLOW_CALLS.items()},
     calls=Calls(
-        _methods(c.method for c in EDGE_FLOW_TOTALS_CALLS.values()),
+        _methods(c.totals.method for c in EDGE_FLOW_CALLS.values()),
         "one",
         by_arguments=True,
     ),
@@ -466,9 +465,9 @@ EDGE_FLOW_SERIES: Final = ReadDecl(
         for g, group in EDGE_SERIES_GROUPS.items()
     },
     picked_by={"metrics": _FLOW_MEASURES},
-    filters={g: call.filters for g, call in EDGE_FLOW_SERIES_CALLS.items()},
+    filters={g: call.series.filters for g, call in EDGE_FLOW_CALLS.items()},
     calls=Calls(
-        _methods(c.method for c in EDGE_FLOW_SERIES_CALLS.values()),
+        _methods(c.series.method for c in EDGE_FLOW_CALLS.values()),
         "one",
         by_arguments=True,
     ),
