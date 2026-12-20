@@ -89,7 +89,15 @@ def _inventory(reading: Reading, view: ResolverView, obs: Observations) -> None:
                     )
                     layer = Layer.PROFILE
                 case "edges":
-                    owner = External(tenant, view.edges.lookup_key(EdgeId(number)))
+                    identity = view.edges.lookup_key(EdgeId(number))
+                    owner = External(tenant, identity)
+                    obs.record(
+                        Slot(owner, Layer.LOCAL, (Field("family"),), Facet.VALUE),
+                        Known(identity.device_family)
+                        if identity.device_family
+                        else Unknown("unknown family"),
+                        obs.witness(read, number, ("modelNumber",)),
+                    )
                     layer = Layer.LOCAL
                     _assignment(
                         obs,
@@ -132,6 +140,11 @@ def decode(reading: Reading, identities: ResolverView) -> Graph:
             layer = Layer.LOCAL
         name = module.row.get("name")
         if name == "deviceSettings":
+            obs.record(
+                Slot(owner, layer, (), Facet.MEMBER),
+                Known(value=True),
+                obs.witness(module.coverage, module.unit.module_id, (), module.unit),
+            )
             LanReader(obs, identities, owner, layer, module).read()
         PolicyReader(
             obs,

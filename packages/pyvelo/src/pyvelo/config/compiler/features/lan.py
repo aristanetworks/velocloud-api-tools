@@ -6,6 +6,7 @@ from ipaddress import IPv4Address
 from typing import Final, Literal
 
 from pyvelo.config.bindings.helpers import as_object, cidr
+from pyvelo.config.bindings.interfaces_put import ROUTED, SWITCHED
 from pyvelo.config.compiler.envelopes import Module
 from pyvelo.config.compiler.graph import Composition, Locator, Observations
 from pyvelo.config.compiler.keys import (
@@ -25,8 +26,8 @@ from pyvelo.wire.families import block_key, ports
 
 type PortKind = Literal["switched", "routed"]
 _PORTS: Final[tuple[tuple[PortKind, tuple[str, ...]], ...]] = (
-    ("switched", ("lan", "interfaces")),
-    ("routed", ("routedInterfaces",)),
+    ("switched", SWITCHED),
+    ("routed", ROUTED),
 )
 
 
@@ -205,6 +206,21 @@ def _ports_by_path(slots: frozenset[Slot], prefix: Path) -> _Rows:
     return rows
 
 
+def _selected_fields(
+    ctx: Composition,
+    selected: dict[Field | Facet, Slot],
+    local: dict[Field | Facet, Slot],
+) -> dict[Field | Facet, Slot]:
+    fields = dict(selected)
+    if selected is not local and ctx.graph.facts[selected[Facet.MEMBER]] == Known(
+        "routed"
+    ):
+        for key in (Field("address"), Field("gateway")):
+            if key in local:
+                fields[key] = local[key]
+    return fields
+
+
 def _select_port(
     ctx: Composition,
     path: Path,
@@ -217,6 +233,7 @@ def _select_port(
     if Facet.MEMBER not in local and Facet.MEMBER not in parent:
         return
     inputs = (
+        Slot(ctx.edge, Layer.LOCAL, (Field("family"),), Facet.VALUE),
         model,
         *(
             x
@@ -228,12 +245,25 @@ def _select_port(
             if x is not None
         ),
     )
+    if Field("subinterfaces") in path:
+        parent_port = replace(slot, path=path[:2])
+        if ctx.outputs.facts.get(parent_port) != Known("routed"):
+            return
+        inputs = (*inputs, parent_port)
     switched = Facet.MEMBER in local and facts[local[Facet.MEMBER]] == Known("switched")
     override = (
         facts[local[Facet.SELECTOR]] if Facet.SELECTOR in local else Known(value=False)
     )
     if not switched and not isinstance(override, Known):
         ctx.derive(slot, Unknown("unknown selector"), "unknown", inputs)
+        return
+    if (
+        not switched
+        and override == Known(value=True)
+        and Facet.MEMBER in parent
+        and facts[parent[Facet.MEMBER]] == Known("switched")
+    ):
+        ctx.derive(slot, Unknown("switched and routed collision"), "unknown", inputs)
         return
     selected = local if switched or override == Known(value=True) else parent
     if Facet.MEMBER not in selected:
@@ -245,11 +275,7 @@ def _select_port(
         "presence" if switched else "selector",
         inputs,
     )
-    fields = dict(selected)
-    if selected is parent and facts[selected[Facet.MEMBER]] == Known("routed"):
-        for field in (Field("address"), Field("gateway")):
-            if field in local:
-                fields[field] = local[field]
+    fields = _selected_fields(ctx, selected, local)
     for key, source in fields.items():
         if isinstance(key, Field):
             ctx.derive(
@@ -297,7 +323,7 @@ def project_lan(ctx: Composition) -> None:
     local = _ports_by_path(ctx.local, ())
     inherited = _ports_by_path(ctx.inherited, prefix)
     devices = {port.name for port in ports(family)}
-    for path in local.keys() | inherited.keys():
+    for path in sorted(local.keys() | inherited.keys(), key=len):
         if (
             len(path) <= 1
             or not isinstance(path[1], Member)

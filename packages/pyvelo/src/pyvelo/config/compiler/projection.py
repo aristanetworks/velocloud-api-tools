@@ -34,12 +34,12 @@ def project(graph: Graph, affected: frozenset[Subject]) -> Graph:
     """Replace affected derivations, including those that have become unknown."""
     reached = _affected(graph, affected)
     by_owner: dict[Subject, set[Slot]] = defaultdict(set)
-    stale: set[Slot] = set()
+    old: dict[Subject, set[Slot]] = defaultdict(set)
     for slot in graph.facts:
         if slot.layer in (Layer.PROFILE, Layer.LOCAL):
             by_owner[slot.owner].add(slot)
         elif slot.layer == Layer.EFFECTIVE and slot.owner in reached:
-            stale.add(slot)
+            old[slot.owner].add(slot)
     outputs = Observations(graph.revision, "")
     for edge in reached:
         assignment = Slot(edge, Layer.LOCAL, (Field("profile"),), Facet.REFERENCE)
@@ -52,12 +52,15 @@ def project(graph: Graph, affected: frozenset[Subject]) -> Graph:
         if (
             not isinstance(parent, Known)
             or not isinstance(parent.value, (External, Entity))
+            or Slot(edge, Layer.LOCAL, (), Facet.MEMBER) not in by_owner[edge]
+            or Slot(parent.value, Layer.PROFILE, (), Facet.MEMBER)
+            not in by_owner[parent.value]
             or graph.facts.get(Slot(parent.value, Layer.PROFILE, (), Facet.EXISTS))
             != Known(value=True)
         ):
             missing = Slot(edge, Layer.EFFECTIVE, (), Facet.EXISTS)
-            for item in {missing, *(s for s in stale if s.owner == edge)}:
-                outputs.facts[item] = Unknown("missing parent")
+            for item in old[edge] | {missing}:
+                outputs.facts[item] = Unknown("missing parent or stored layer")
                 outputs.derivations[item] = Derivation("unknown", (assignment,), ())
             continue
         ctx = Composition(
@@ -71,6 +74,7 @@ def project(graph: Graph, affected: frozenset[Subject]) -> Graph:
         )
         project_policy(ctx)
         project_lan(ctx)
+    stale = {s for slots in old.values() for s in slots}
     relations = tuple(r for r in graph.relations if r.role != "effective")
     order = {owner: i for i, owner in enumerate(by_owner)}
     retained = (

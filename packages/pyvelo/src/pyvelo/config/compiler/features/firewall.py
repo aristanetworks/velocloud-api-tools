@@ -45,6 +45,13 @@ def _domain(ref: str) -> Domain:
     return "address_groups" if ref == ADDRESS_GROUP_REF else "service_groups"
 
 
+_FLAGS: Final = (
+    ("firewall_enabled", Field("enabled")),
+    ("stateful_firewall_enabled", Field("stateful")),
+    ("firewall_logging_enabled", Field("logging")),
+)
+
+
 _TOKENS: Final[dict[str, Domain]] = {
     kind.key(keys): _domain(kind.ref)
     for kind in GROUP_KINDS
@@ -107,11 +114,7 @@ class PolicyReader:
                 source = self._slot(
                     (*path, Field("match"), Field(side), symbol), Facet.REFERENCE
                 )
-                dormant = (
-                    rule.get("disabled") is True
-                    or rule.get("enabled") is False
-                    or dig(self.module.row, "data", "firewall_enabled") is False
-                )
+                dormant = rule.get("disabled") is True or rule.get("enabled") is False
                 obs.relations.append(
                     Relation(
                         source,
@@ -274,13 +277,17 @@ class PolicyReader:
     def _lists(self) -> None:
         obs = self.observations
         data = as_object(self.module.row.get("data"))
-        if self.policy == "firewall" and "firewall_enabled" in data:
-            flag = data["firewall_enabled"]
-            obs.record(
-                self._slot((Field("firewall"), Field("enabled"))),
-                Known(flag) if isinstance(flag, bool) else Unknown("invalid flag"),
-                self._witness(("data", "firewall_enabled")),
-            )
+        if self.policy == "firewall":
+            for key, symbol in _FLAGS:
+                if key in data:
+                    flag = data[key]
+                    obs.record(
+                        self._slot((Field("firewall"), symbol)),
+                        Known(flag)
+                        if isinstance(flag, bool)
+                        else Unknown("invalid flag"),
+                        self._witness(("data", key)),
+                    )
         segments = data.get("segments", [] if self.layer == Layer.LOCAL else None)
         if not is_list(segments):
             obs.hold("unsupported_relation", self._witness(("data", "segments")))
@@ -348,6 +355,13 @@ def project_policy(ctx: Composition) -> None:
     ctx.derive(
         enabled, flag, "profile_cap", tuple(s for s in (parent, local) if s in facts)
     )
+    for _, symbol in _FLAGS[1:]:
+        setting = replace(enabled, path=(Field("firewall"), symbol))
+        edge_setting = replace(setting, layer=Layer.LOCAL)
+        profile_setting = replace(setting, owner=ctx.profile, layer=Layer.PROFILE)
+        selected = edge_setting if edge_setting in facts else profile_setting
+        if selected in facts:
+            ctx.derive(setting, facts[selected], "presence", (selected,))
     _orders(ctx)
     for owner in (ctx.edge, ctx.profile):
         for relation in ctx.graph.outgoing(owner):
@@ -355,8 +369,13 @@ def project_policy(ctx: Composition) -> None:
                 continue
             source = relation.source
             activity = relation.activity
-            if Field("firewall") in source.path and flag == Known(value=False):
-                activity = "dormant"
+            inputs = (source,)
+            if Field("firewall") in source.path:
+                inputs = (source, enabled)
+                if flag == Known(value=False):
+                    activity = "dormant"
+                elif flag == Known(value=True) and activity != "dormant":
+                    activity = "active"
             result = Slot(
                 ctx.edge,
                 Layer.EFFECTIVE,
@@ -367,7 +386,7 @@ def project_policy(ctx: Composition) -> None:
                 result,
                 facts.get(source, Unknown("unsupported reference")),
                 "edge_first",
-                (source, enabled),
+                inputs,
             )
             ctx.outputs.relations.append(
                 Relation(

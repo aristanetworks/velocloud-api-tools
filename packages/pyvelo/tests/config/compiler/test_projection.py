@@ -61,6 +61,8 @@ async def _observed() -> tuple[Graph, External, External]:
     ]
     firewall: dict[str, Json] = store.module_row(stack.profile, "firewall")["data"]
     firewall["firewall_enabled"] = False
+    firewall["stateful_firewall_enabled"] = True
+    firewall["firewall_logging_enabled"] = True
     segment = rows_at(firewall, "segments")[0]
     original = rows_at(segment, "outbound")[0]
     original["action"] = {"allow_or_deny": "deny"}
@@ -72,6 +74,7 @@ async def _observed() -> tuple[Graph, External, External]:
     }
     store.module_row(stack.edge, "firewall")["data"] = {
         "firewall_enabled": True,
+        "firewall_logging_enabled": False,
         "segments": [{"segment": segment["segment"], "outbound": [rule]}],
     }
     reading = await observe(reader, inventory_needs(TENANT))
@@ -169,3 +172,68 @@ async def test_missing_parent_cannot_leave_stale_derived_values() -> None:
     ]
     assert effective
     assert all(isinstance(v, Unknown) for v in effective)
+
+
+async def test_switching_shadows_routed_children_and_an_ambiguous_mode_is_unknown() -> (
+    None
+):
+    graph, edge, _ = await _observed()
+    facts = dict(graph.facts)
+    switched = Slot(edge, Layer.LOCAL, (Field("ports"), Member("GE3")), Facet.MEMBER)
+    facts[switched] = Known("switched")
+    collision = replace(switched, path=(Field("ports"), Member("GE1")))
+    facts[collision] = Known("routed")
+    facts[replace(collision, facet=Facet.SELECTOR)] = Known(value=True)
+    result = project(replace(graph, facts=facts), frozenset({edge}))
+    child = Slot(
+        edge,
+        Layer.EFFECTIVE,
+        (*switched.path, Field("subinterfaces"), Member("1"), Field("mode")),
+        Facet.VALUE,
+    )
+    assert child not in result.facts
+    assert isinstance(result.facts[replace(collision, layer=Layer.EFFECTIVE)], Unknown)
+
+
+async def test_reenabling_firewall_recomputes_rule_activity() -> None:
+    graph, edge, profile = await _observed()
+    flag = Slot(
+        profile, Layer.PROFILE, (Field("firewall"), Field("enabled")), Facet.VALUE
+    )
+    updated = replace(graph, facts={**graph.facts, flag: Known(value=True)})
+    result = project(updated, frozenset({profile}))
+    assert any(
+        r.role == "effective" and r.activity == "active" for r in result.outgoing(edge)
+    )
+
+
+async def test_a_failed_stack_never_implies_inheritance() -> None:
+    reader = consistent_reader()
+    reader.fake.fail_next("edge/getEdgeConfigurationStack")
+    reading = await observe(reader, inventory_needs(TENANT))
+    view = resolver_view(TENANT, reading.inventory, reader.client)
+    edge = External(TENANT, view.edges.identities()[0])
+    projected = project(decode(reading, view), frozenset({edge}))
+    effective = [
+        v
+        for s, v in projected.facts.items()
+        if s.owner == edge and s.layer == Layer.EFFECTIVE
+    ]
+    assert effective
+    assert all(isinstance(v, Unknown) for v in effective)
+
+
+async def test_individual_settings_select_local_false_and_inherit_missing_values() -> (
+    None
+):
+    graph, edge, _ = await _observed()
+    result = project(graph, frozenset({edge}))
+    logging = Slot(
+        edge, Layer.EFFECTIVE, (Field("firewall"), Field("logging")), Facet.VALUE
+    )
+    stateful = replace(logging, path=(Field("firewall"), Field("stateful")))
+    assert result.facts[logging] == Known(value=False)
+    assert result.facts[stateful] == Known(value=True)
+    assert {result.evidence[e].path for e in explain(result, logging)} >= {
+        ("data", "firewall_logging_enabled")
+    }
