@@ -1,8 +1,17 @@
 from dataclasses import replace
 
-from compiler_examples import limited, load_reading, positioned
+from compiler_examples import (
+    ADDRESSES,
+    PREFIX,
+    claim_for,
+    limited,
+    load_reading,
+    positioned,
+)
+from compiler_graphs import EMPTY
 from compiler_readings import CONTRACT
 from pyvelo.config.compiler.actions import Blocked, Limits, Rejection, Witness, World
+from pyvelo.config.compiler.claims import ExactMembers
 from pyvelo.config.compiler.ground import ground
 from pyvelo.config.compiler.keys import Field, Slot
 from pyvelo.config.compiler.reconcile import reconcile
@@ -49,6 +58,18 @@ async def test_rule_growth_pins_capacity_on_each_affected_consumer() -> None:
         missing = advance(replace(state, facts=facts), publish)
         assert isinstance(missing, Rejection)
         assert missing.reason == "need_observation"
-        facts[slot] = Known(1)
-        assert isinstance(advance(replace(state, facts=facts), publish), Rejection)
+        for cap in (1, 3):
+            facts[slot] = Known(cap)
+            assert isinstance(advance(replace(state, facts=facts), publish), Rejection)
     assert capacities == publish.footprint.capacity_claims
+
+
+async def test_edit_with_unchanged_group_usage_needs_no_capacity_read() -> None:
+    reading = await load_reading()
+    intent = replace(EMPTY, claims=(claim_for(ADDRESSES, ExactMembers((PREFIX,))),))
+    caps = replace(CONTRACT, variants=frozenset({"edit_group"}))
+    changes = reconcile(intent, reading.graph, reading.base)
+    plan = solve(ground(changes, reading.graph, caps), Limits())
+    assert isinstance(plan, Witness)
+    (edit,) = plan.occurrences
+    assert not edit.candidate.footprint.capacity_claims
