@@ -2,8 +2,9 @@ from ipaddress import IPv4Network
 from pathlib import PurePosixPath
 
 import pytest
-from pydantic import MISSING
+from pydantic import MISSING, create_model
 from pyvelo.config.compiler.claims import (
+    Claim,
     Contains,
     Equals,
     ExactMembers,
@@ -15,12 +16,13 @@ from pyvelo.config.compiler.claims import (
 )
 from pyvelo.config.compiler.features.inputs import (
     EdgePart,
+    Group,
     GroupPart,
     Part,
     editor_schema,
     parse_part,
 )
-from pyvelo.config.compiler.keys import Facet, Field, Key, Member
+from pyvelo.config.compiler.keys import Address, Facet, Field, Key, Member
 from pyvelo.config.compiler.source import parse_source
 from pyvelo.config.problems import DocumentError
 
@@ -70,6 +72,13 @@ def test_clearing_one_local_value_never_claims_its_ancestors() -> None:
     assert claims[0].predicate == Missing()
     assert claims[0].address.path == (Field("vlans"), Member("staff"), Field("address"))
     assert claims[0].origins[0].part == "retirement"
+    assert claims[0].origins[0].source_path == (
+        "spec",
+        "vlans",
+        "staff",
+        "address",
+        "state",
+    )
     assert (
         len(
             expand(
@@ -107,15 +116,15 @@ def test_position_and_target_are_independent_of_rule_fields() -> None:
 """
         )
     )
-    assert {c.predicate for c in claims} == {
+    assert [c.predicate for c in claims] == [
         Contains(Key("Segment", "global")),
         Contains(Member("isolate")),
         Equals("Isolate"),
+        Equals("drop"),
         Equals("ipv4"),
         Equals(Key("AddressGroup", "quarantine")),
-        Equals("drop"),
         First(Member("isolate")),
-    }
+    ]
     (target,) = [c for c in claims if c.address.facet == Facet.REFERENCE]
     assert target.address.path[-3:] == (
         Field("match"),
@@ -215,3 +224,58 @@ def test_an_unset_authority_is_omitted_on_retirement() -> None:
         kind="AddressGroup", version=2, key="g", ensure="absent", authority=MISSING
     )
     assert header == _part("kind: AddressGroup\nkey: g\nensure: absent").header
+
+
+def test_added_scalar_claims_only_the_value_authored_in_this_part() -> None:
+    class ExtendedGroup(Group):
+        enabled: bool = True
+
+    (doc,) = parse_source(
+        PurePosixPath("g.yaml"),
+        """version: 2
+kind: AddressGroup
+key: g
+spec: {enabled: false, domains: {exact: []}}
+""",
+    )
+    spec = ExtendedGroup.model_validate(doc.data["spec"])
+    header = GroupPart(kind="AddressGroup", version=2, key="g", spec=spec)
+    claims = expand(Part(header, doc))
+    group = Key("AddressGroup", "g")
+    assert set(claims) == {
+        Claim(
+            Address(group, (Field("enabled"),), Facet.VALUE),
+            Equals(value=False),
+            (doc.origin(("spec", "enabled")),),
+        ),
+        Claim(
+            Address(group, (Field("domains"),), Facet.MEMBER),
+            ExactMembers(()),
+            (doc.origin(("spec", "domains", "exact")),),
+        ),
+    }
+    omitted = header.model_copy(update={"spec": ExtendedGroup()})
+    assert expand(Part(omitted, doc)) == ()
+
+
+def test_schema_extension_requires_a_known_semantic_field() -> None:
+    with pytest.raises(ValueError, match="unknown_setting"):
+        create_model("InvalidGroup", __base__=Group, unknown_setting=bool)
+
+
+def test_exact_rule_values_cite_the_authored_index_and_address_the_member() -> None:
+    part = _part(_PROFILE + "          exact: [{key: b}, {key: a, action: drop}]")
+    segment, membership, action = expand(part)
+    assert segment.predicate == Contains(Key("Segment", "global"))
+    assert membership.predicate == ExactMembers((Member("b"), Member("a")))
+    assert action.predicate == Equals("drop")
+    assert action.address.path == (
+        *membership.address.path,
+        Member("a"),
+        Field("action"),
+    )
+    assert action.origins == (
+        part.source.origin(
+            ("spec", "segments", "global", "firewall", "outbound", "exact", 1, "action")
+        ),
+    )

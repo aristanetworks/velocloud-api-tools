@@ -1,24 +1,41 @@
 """Partial configuration documents with explicit presence and closed alternatives."""
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from ipaddress import IPv4Network
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Annotated, ClassVar, Final, Literal, Self
+from typing import TYPE_CHECKING, Annotated, ClassVar, Final, Literal, Self, override
 
 from pydantic import (
     MISSING,
     AfterValidator,
-    BaseModel,
     BeforeValidator,
-    ConfigDict,
     Field,
     StringConstraints,
     ValidationError,
     model_validator,
 )
 
-from pyvelo.config.compiler.keys import DocumentKind, Kind, Symbol
+from pyvelo.config.compiler.claims import (
+    Claim,
+    Contains,
+    Equals,
+    ExactMembers,
+    Excludes,
+    First,
+    Last,
+    Missing,
+    Order,
+    Precedes,
+)
+from pyvelo.config.compiler.features.expansion import (
+    Contribution,
+    Fields,
+    Input,
+    Reference,
+    Scope,
+)
+from pyvelo.config.compiler.keys import DocumentKind, Facet, Key, Kind, Member, Symbol
 from pyvelo.config.compiler.source import SourceDoc
 from pyvelo.config.model.address_group import Domain
 from pyvelo.config.model.common import Name, RuleName
@@ -45,28 +62,19 @@ type _Map[K, V] = Annotated[Mapping[K, V], AfterValidator(MappingProxyType)]
 type _Rows[T] = Annotated[tuple[T, ...], Field(strict=False)]
 
 
-class _Input(BaseModel):
-    model_config: ClassVar[ConfigDict] = ConfigDict(
-        extra="forbid",
-        frozen=True,
-        strict=True,
-        hide_input_in_errors=True,
-    )
-
-
-class _Header(_Input):
+class _Header(Input):
     version: Annotated[Literal[2], BeforeValidator(whole)]
     key: Alias
     part: Alias = "main"
 
 
-class Selector(_Input):
+class Selector(Input):
     """An exact name in the scope of its inventory kind."""
 
     name: _Label
 
 
-class Target(_Input):
+class Target(Input):
     """Connection selection and reference-only inventory."""
 
     connection: _Label
@@ -117,13 +125,19 @@ type _Prefix = Annotated[IPv4Network, BeforeValidator(_network)]
 type _Domain = Annotated[Domain, AfterValidator(str.lower)]
 
 
-class ExactSet[T](_Input):
+class ExactSet[T: (str, IPv4Network)](Contribution):
     """All members of an unordered collection."""
 
     exact: _Rows[T]
 
+    @override
+    def claims(self, scope: Scope) -> Iterator[Claim]:
+        yield scope.claim(
+            Facet.MEMBER, ExactMembers(tuple(sorted(set(self.exact)))), "exact"
+        )
 
-class PartialSet[T](_Input):
+
+class PartialSet[T: (str, IPv4Network)](Contribution):
     """Independent positive and negative membership assertions."""
 
     include: _Rows[T] | MISSING = MISSING
@@ -139,11 +153,20 @@ class PartialSet[T](_Input):
             raise ValueError("a member cannot be both included and excluded")
         return self
 
+    @override
+    def claims(self, scope: Scope) -> Iterator[Claim]:
+        if self.include is not MISSING:
+            for index, value in enumerate(self.include):
+                yield scope.claim(Facet.MEMBER, Contains(value), "include", index)
+        if self.exclude is not MISSING:
+            for index, value in enumerate(self.exclude):
+                yield scope.claim(Facet.MEMBER, Excludes(value), "exclude", index)
 
-type Entries[T] = ExactSet[T] | PartialSet[T]
+
+type Entries[T: (str, IPv4Network)] = ExactSet[T] | PartialSet[T]
 
 
-class Group(_Input):
+class Group(Fields):
     """Independently authored name, network prefixes and domains."""
 
     name: Name | MISSING = MISSING
@@ -164,16 +187,20 @@ class GroupPart(_Resource):
     spec: Group = Field(default_factory=Group)
 
 
-class _Clear(_Input):
+class _Clear(Contribution):
     state: Literal["clear"]
 
+    @override
+    def claims(self, scope: Scope) -> Iterator[Claim]:
+        yield scope.claim(Facet.VALUE, Missing(), "state")
 
-class _Vlan(_Input):
+
+class _Vlan(Fields):
     address: _Clear | MISSING = MISSING
     pool: _Clear | MISSING = MISSING
 
 
-class _Edge(_Input):
+class _Edge(Fields):
     vlans: _Map[Alias, _Vlan] | MISSING = MISSING
 
 
@@ -184,16 +211,16 @@ class EdgePart(_Resource):
     spec: _Edge = Field(default_factory=_Edge)
 
 
-class _Destination(_Input):
-    address_group: Alias
+class _Destination(Fields):
+    address_group: Annotated[Alias, Reference("AddressGroup")]
 
 
-class _Match(_Input):
+class _Match(Fields):
     family: Literal["ipv4"] | MISSING = MISSING
     destination: _Destination | MISSING = MISSING
 
 
-class Rule(_Input):
+class Rule(Fields):
     """Authored fields of an outbound rule."""
 
     name: RuleName | MISSING = MISSING
@@ -202,22 +229,23 @@ class Rule(_Input):
 
 
 class _KeyedRule(Rule):
+    keyed: ClassVar[bool] = True
     key: Alias
 
 
-class Remove(_Input):
+class Remove(Input):
     """Exclusive removal of one keyed child."""
 
     ensure: Literal["absent"]
 
 
-class Before(_Input):
+class Before(Input):
     """Precede the named rule."""
 
     before: Alias
 
 
-class After(_Input):
+class After(Input):
     """Follow the named rule."""
 
     after: Alias
@@ -226,7 +254,7 @@ class After(_Input):
 type Position = Literal["first", "last"] | Before | After
 
 
-class ExactRules(_Input):
+class ExactRules(Contribution):
     """The entire sequence, with partial fields on each retained rule."""
 
     exact: _Rows[_KeyedRule]
@@ -237,24 +265,61 @@ class ExactRules(_Input):
             raise ValueError("repeated rule key")
         return self
 
+    @override
+    def claims(self, scope: Scope) -> Iterator[Claim]:
+        members = tuple(Member(row.key) for row in self.exact)
+        yield scope.claim(Facet.MEMBER, ExactMembers(members), "exact")
+        for index, row in enumerate(self.exact):
+            yield from row.claims(scope.child((Member(row.key),), "exact", index))
 
-class RuleEdits(_Input):
+
+def _position(key: Member, position: Position) -> Order:
+    match position:
+        case Before(before=anchor):
+            return Precedes(key, Member(anchor))
+        case After(after=anchor):
+            return Precedes(Member(anchor), key, move_after=True)
+        case "first":
+            return First(key)
+        case "last":
+            return Last(key)
+
+
+class RuleEdits(Contribution):
     """Rule membership, individual fields and independent position constraints."""
 
     items: _Map[Alias, Rule | Remove] | MISSING = MISSING
     position: _Map[Alias, Position] | MISSING = MISSING
 
+    @override
+    def claims(self, scope: Scope) -> Iterator[Claim]:
+        if self.items is not MISSING:
+            for key, item in self.items.items():
+                member = Member(key)
+                if isinstance(item, Remove):
+                    yield scope.claim(
+                        Facet.MEMBER, Excludes(member), "items", key, "ensure"
+                    )
+                else:
+                    yield scope.claim(Facet.MEMBER, Contains(member), "items", key)
+                    yield from item.claims(scope.child((member,), "items", key))
+        if self.position is not MISSING:
+            for key, position in self.position.items():
+                yield scope.claim(
+                    Facet.ORDER, _position(Member(key), position), "position", key
+                )
 
-class _Firewall(_Input):
+
+class _Firewall(Fields):
     outbound: ExactRules | RuleEdits | MISSING = MISSING
 
 
-class _Segment(_Input):
+class _Segment(Fields):
     firewall: _Firewall | MISSING = MISSING
 
 
-class _Profile(_Input):
-    segments: _Map[Alias, _Segment] | MISSING = MISSING
+class _Profile(Fields):
+    segments: Annotated[_Map[Alias, _Segment] | MISSING, Reference("Segment")] = MISSING
 
 
 class ProfilePart(_Resource):
@@ -285,7 +350,7 @@ def complete_contract(kind: Kind, revision: int) -> Complete | None:
     if contract is None or revision != contract.revision:
         return None
     body = model.model_fields["spec"].annotation
-    if not isinstance(body, type) or not issubclass(body, _Input):
+    if not isinstance(body, type) or not issubclass(body, Input):
         return None
     paths = {*contract.required, *contract.empty_sets}
     return contract if paths == set(body.model_fields) else None
@@ -297,6 +362,20 @@ class Part:
 
     header: Header
     source: SourceDoc = field(repr=False)
+
+    def expand(self) -> tuple[Claim, ...]:
+        """Keep existence and authored fields independent."""
+        header = self.header
+        if isinstance(header, TargetPart):
+            return ()
+        scope = Scope(self.source, Key(header.kind, header.key))
+        if header.ensure == "absent":
+            return (scope.claim(Facet.EXISTS, Missing(), "ensure"),)
+        claims: list[Claim] = []
+        if header.ensure == "present":
+            claims.append(scope.claim(Facet.EXISTS, Equals(value=True), "ensure"))
+        claims.extend(header.spec.claims(scope.child((), "spec")))
+        return tuple(claims)
 
 
 def parse_part(doc: SourceDoc) -> Part:
