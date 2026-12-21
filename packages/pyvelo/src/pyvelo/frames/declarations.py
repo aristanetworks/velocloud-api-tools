@@ -108,7 +108,7 @@ from pyvelo.frames._link_insights import (
     degradation_summary,
     flap_summary,
 )
-from pyvelo.frames._link_insights_series import bucket_series
+from pyvelo.frames._link_insights_series import insights_series
 from pyvelo.frames._names import NameLookup
 from pyvelo.frames._nni import nni_measures, nni_series, nni_totals
 from pyvelo.frames._nsd import nsd_measures, nsd_metrics, nsd_series
@@ -771,7 +771,7 @@ LINK_DEGRADATION_SERIES: Final = ReadDecl(
     kind="series",
     variants_by=ByValue[DegradationViewBy]("view_by"),
     output={
-        view: bucket_series(degradation_summary(view)) for view in DegradationViewBy
+        view: insights_series(degradation_summary(view)) for view in DegradationViewBy
     },
     picked_by={"with_": DEGRADATION_MEASURES},
     filters=GetLinkDegradationSummary.filterable,
@@ -782,7 +782,7 @@ LINK_DEGRADATION_SERIES: Final = ReadDecl(
 LINK_FLAP_SERIES: Final = ReadDecl(
     kind="series",
     variants_by=ByValue[DegradationViewBy]("view_by"),
-    output={view: bucket_series(flap_summary(view)) for view in DegradationViewBy},
+    output={view: insights_series(flap_summary(view)) for view in DegradationViewBy},
     filters=GetLinkFlapSummary.filterable,
     calls=Calls((MonitoringGroup.get_link_flap_summary.method,), "per_bucket"),
     lookups=_INSIGHTS_LOOKUPS,

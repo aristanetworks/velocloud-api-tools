@@ -1,4 +1,4 @@
-"""The bucket grid of a link insights series: hour-aligned, time-zone-aware buckets."""
+"""Bucketed series: the hour-aligned, time-zone-aware grid, its columns and frames."""
 
 from __future__ import annotations
 
@@ -11,10 +11,19 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import MISSING
 
 from pyvelo.core import DAY, HOUR, ceil_to, floor_to, utc_now
+from pyvelo.frames.columns import UTC_TIMESTAMP, Col, Output, declared_frame
+from pyvelo.frames.meta import ColumnMeta
 
 if TYPE_CHECKING:
-    from pyvelo.core import ApiInterval
+    from collections.abc import Mapping, Sequence
 
+    from pydantic import JsonValue
+
+    from pyvelo.core import ApiInterval
+    from pyvelo.frames.frame import Frame
+    from pyvelo.frames.meta import AppliedFilter, Source, Vantage
+
+SERIES_IN_FLIGHT: Final = 2
 MAX_BUCKETS: Final = 200
 MAX_SPAN: Final = timedelta(days=31)
 INTERVAL_WIDENED: Final = "interval widened to whole hours"
@@ -24,14 +33,35 @@ INTERVAL_CUT: Final = (
 )
 _CLOCK_SLACK: Final = timedelta(minutes=5)
 
+BUCKET_START: Final = Col(
+    ColumnMeta(name="ts", role="time", agg="none", description="The bucket's start."),
+    UTC_TIMESTAMP,
+)
+BUCKET_END: Final = Col(
+    ColumnMeta(
+        name="bucket_end",
+        role="attribute",
+        agg="none",
+        description="The bucket's end; may differ from the bucket"
+        " at the interval's edges and on DST days.",
+    ),
+    UTC_TIMESTAMP,
+)
+
 __all__ = [
+    "BUCKET_END",
+    "BUCKET_START",
     "INTERVAL_CUT",
     "INTERVAL_WIDENED",
     "MAX_BUCKETS",
     "MAX_SPAN",
+    "SERIES_IN_FLIGHT",
     "Bucket",
     "BucketGrid",
+    "bucket_cells",
     "bucket_grid",
+    "bucket_series",
+    "bucket_series_frame",
 ]
 
 
@@ -153,4 +183,50 @@ def bucket_grid(
         widened=widened,
         cut=cut,
         bucket=bucket,
+    )
+
+
+def bucket_cells(span: Bucket) -> dict[str, object]:
+    """The cells that place a row in bucket *span*."""
+    return {BUCKET_START.name: span.start, BUCKET_END.name: span.end}
+
+
+def bucket_series(output: Output) -> Output:
+    """The output of *output*'s rows per bucket, led by the bucket's start and end."""
+    return Output(output.entity, (BUCKET_START, BUCKET_END, *output.columns))
+
+
+def bucket_series_frame(  # noqa: PLR0913 (the parts of one frame)
+    rows: Sequence[Mapping[str, object]],
+    output: Output,
+    *,
+    grid: BucketGrid,
+    keys: Sequence[str],
+    enterprise_id: int | None,
+    source: Source,
+    warnings: Sequence[str],
+    vantage: Vantage | None = None,
+    filters: AppliedFilter | None = None,
+    others: dict[str, JsonValue] | None = None,
+) -> Frame:
+    """A series frame of *output* over *grid*, keyed by bucket start, then *keys*."""
+    moved = [
+        *([INTERVAL_WIDENED] if grid.widened else []),
+        *([INTERVAL_CUT] if grid.cut else []),
+    ]
+    return declared_frame(
+        rows,
+        output.columns,
+        kind="series",
+        entity=output.entity,
+        grain=[BUCKET_START.name, *keys],
+        enterprise_id=enterprise_id,
+        vantage=vantage,
+        interval_start=grid.start,
+        interval_end=grid.end,
+        bucket_s=int(grid.bucket.total_seconds()),
+        source=source,
+        filters=filters,
+        others=others,
+        warnings=list(dict.fromkeys([*moved, *warnings])),
     )
