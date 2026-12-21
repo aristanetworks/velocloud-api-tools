@@ -15,14 +15,22 @@ from pyvelo.config.compiler.execute import EXECUTION_FAILURES, evidence, fresh
 from pyvelo.config.compiler.graph import Graph
 from pyvelo.config.compiler.ground import ground
 from pyvelo.config.compiler.issues import IssueCode
-from pyvelo.config.compiler.journal import Attempt, Expectation, RunId, Stage
+from pyvelo.config.compiler.journal import (
+    Attempt,
+    BindCreated,
+    ConfirmAbsent,
+    Expectation,
+    Resolution,
+    RunId,
+    Stage,
+)
 from pyvelo.config.compiler.keys import External
 from pyvelo.config.compiler.ledger import Busy, Lease, Ledger
 from pyvelo.config.compiler.publish.contract import GroupImage
 from pyvelo.config.compiler.publish.firewall import stored_module, stored_rules
 from pyvelo.config.compiler.queries import inventory_needs
 from pyvelo.config.compiler.reconcile import reconcile
-from pyvelo.config.compiler.review import EvidenceSet, Review, digest_of, review
+from pyvelo.config.compiler.review import Review, digest_of, review
 from pyvelo.config.compiler.solve import solve
 from pyvelo.config.compiler.transport import (
     ExecutionPort,
@@ -86,9 +94,20 @@ def _identity(attempt: Attempt, reading: Reading) -> AddressGroupIdentity | None
     return identity if continuity(old, identity) == "same" else None
 
 
-def _group(attempt: Attempt, reading: Reading) -> Recovery:
+def _group(
+    attempt: Attempt, reading: Reading, approval: BindCreated | None = None
+) -> Recovery:
     expected = attempt.expected
-    identity = _identity(attempt, reading)
+    if approval:
+        if not expected.outputs or not reading.identities:
+            raise ValueError("Missing create evidence")
+        identity = reading.identities.address_groups.lookup_key(
+            AddressGroupId(approval.identity.id)
+        )
+        if identity != approval.identity:
+            return Recovery("quarantine")
+    else:
+        identity = _identity(attempt, reading)
     if not identity:
         return Recovery("quarantine" if expected.outputs else "changed")
     if (
@@ -114,7 +133,8 @@ def _group(attempt: Attempt, reading: Reading) -> Recovery:
         return Recovery("record")
     owner = expected.entity
     return Recovery(
-        "record", Binding(owner, External(owner.tenant, identity), custody=True)
+        "record",
+        Binding(owner, External(owner.tenant, identity), custody=approval is None),
     )
 
 
@@ -165,39 +185,86 @@ def _blocked(code: IssueCode) -> Blocked:
     return Blocked("need_observation", (), issues=(limitation(code),))
 
 
-def _resolve(
-    lease: Lease,
-    ledger: Ledger,
-    observation: tuple[Reading, Graph],
-    intent: Intent,
-    current: EvidenceSet,
-) -> Blocked | None:
-    reading, graph = observation
-    for attempt in ledger.pending(lease.tenant):
+@dataclass(frozen=True, slots=True)
+class _Reconciliation:
+    lease: Lease
+    ledger: Ledger
+    port: ExecutionPort
+    intent: Intent
+
+    def resolve(
+        self, observation: tuple[Reading, Graph], approval: Resolution | None
+    ) -> Blocked | None:
+        reading, graph = observation
+        pending = self.ledger.pending(self.lease.tenant)
+        if not pending:
+            return _blocked("review_required") if approval else None
+        (attempt,) = pending
+        expected = attempt.expected
         recovery = recover(attempt, reading, graph)
+        if approval:
+            if (
+                approval.key != attempt.key
+                or expected.source != digest_of(self.intent)
+                or expected.capabilities != digest_of(reading.capabilities)
+                or not self.port.authorizes(approval)
+            ):
+                raise Busy
+            if isinstance(approval, ConfirmAbsent):
+                if recovery.outcome != "pending":
+                    raise Busy
+                self.ledger.confirm_absence(self.lease, approval, digest_of(graph))
+                return None
+            if recovery.outcome != "quarantine":
+                raise Busy
+            recovery = _group(attempt, reading, approval)
         if recovery.outcome == "unsent":
-            ledger.unsent(lease, attempt.key)
+            self.ledger.unsent(self.lease, attempt.key)
         elif recovery.outcome == "record":
-            expected = attempt.expected
-            if expected.operation is None and expected.protected != digest_of(current):
-                return _blocked("review_required")
-            if expected.source and expected.source != digest_of(intent):
-                return _blocked("review_required")
-            result = evidence(
-                expected, graph, intent, ledger.snapshot(lease.tenant), recovery.binding
-            )
-            ledger.record(lease, attempt.key, result)
-        elif attempt.expected.outputs:
-            return _blocked("uncertain_create")
-        elif recovery.outcome == "partial":
-            return _blocked("partial_effect")
+            self.record(attempt, graph, recovery, approval)
         else:
-            return _blocked("stale" if recovery.requires_review else "pending_effect")
-    return None
+            return _unresolved(attempt, recovery)
+        return None
+
+    def record(
+        self,
+        attempt: Attempt,
+        graph: Graph,
+        recovery: Recovery,
+        approval: BindCreated | None,
+    ) -> None:
+        expected = attempt.expected
+        if expected.operation is None and expected.protected != digest_of(
+            self.port.contract(graph)
+        ):
+            raise Busy
+        if expected.source and expected.source != digest_of(self.intent):
+            raise Busy
+        result = evidence(
+            expected,
+            graph,
+            self.intent,
+            self.ledger.snapshot(self.lease.tenant),
+            recovery.binding,
+        )
+        self.ledger.record(self.lease, attempt.key, result, approval=approval)
+
+
+def _unresolved(attempt: Attempt, recovery: Recovery) -> Blocked:
+    if attempt.expected.outputs:
+        return _blocked("uncertain_create")
+    if recovery.outcome == "partial":
+        return _blocked("partial_effect")
+    return _blocked("stale" if recovery.requires_review else "pending_effect")
 
 
 async def resume(
-    run: RunId, ledger: Ledger, port: ExecutionPort, intent: Intent
+    run: RunId,
+    ledger: Ledger,
+    port: ExecutionPort,
+    intent: Intent,
+    *,
+    approval: Resolution | None = None,
 ) -> Review | Blocked:
     """Acquire a recovery-only lease and return a new review without dispatching."""
     if (
@@ -221,12 +288,20 @@ async def resume(
         def renew() -> None:
             ledger.renew(active, int(ledger.clock()) + 60)
 
-        observation = await fresh(port, run.tenant, verification=True, renew=renew)
-        _, graph = observation
+        pending = ledger.pending(run.tenant)
+        scope = pending[0].expected.scope if pending else None
+        observation = await fresh(
+            port, run.tenant, verification=True, scope=scope, renew=renew
+        )
         ledger.check(lease)
-        current = port.contract(graph)
-        if blocked := _resolve(lease, ledger, observation, intent, current):
+        resolution = _Reconciliation(lease, ledger, port, intent)
+        if blocked := resolution.resolve(observation, approval):
             return blocked
+        if scope:
+            active = replace(lease, revision=ledger.snapshot(run.tenant).revision)
+            observation = await fresh(port, run.tenant, verification=True, renew=renew)
+        _, graph = observation
+        current = port.contract(graph)
         base = ledger.snapshot(run.tenant)
         changes = reconcile(intent, graph, base)
         solution = solve(ground(changes, graph, current.contracts), current.limits)

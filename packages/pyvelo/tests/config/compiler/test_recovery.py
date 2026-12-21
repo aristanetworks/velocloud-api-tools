@@ -20,13 +20,15 @@ from pyvelo.config.compiler.baseline import BoundClaim
 from pyvelo.config.compiler.binding import align
 from pyvelo.config.compiler.claims import ExactMembers
 from pyvelo.config.compiler.compare import compare, satisfies
-from pyvelo.config.compiler.coverage import Need, Unit
+from pyvelo.config.compiler.coverage import Need, ReadScope, Unit
 from pyvelo.config.compiler.decode import decode
 from pyvelo.config.compiler.envelopes import Reading
 from pyvelo.config.compiler.execute import execute, fresh
 from pyvelo.config.compiler.journal import (
     Attempt,
     AttemptKey,
+    BindCreated,
+    ConfirmAbsent,
     Expectation,
     Obligation,
     RunId,
@@ -375,7 +377,10 @@ async def test_reopened_progress_allows_only_the_verified_intermediate_membershi
 async def test_resume_stops_and_preserves_pending_work_on_read_timeout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def unavailable(_port: Port, _needs: tuple[Need, ...]) -> Reading:
+    async def unavailable(
+        _port: Port, _needs: tuple[Need, ...], *, scope: ReadScope | None = None
+    ) -> Reading:
+        assert scope is not None
         raise TimeoutError
 
     with open_ledger(tmp_path / "db", workspace="test") as store:
@@ -415,3 +420,98 @@ async def test_unrelated_module_edits_do_not_quarantine_a_confirmed_write(
         assert len(restored.dag.nodes) == 2 - ordinal
         assert not store.pending(TENANT)
         assert port.fake.count(INSERT_GROUP) == 1
+
+
+async def test_approved_identity_resolves_a_lost_create_without_granting_custody(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "db"
+    with open_ledger(path, workspace="test", clock=lambda: 1) as store:
+        plan, port = await installed(store)
+        port.fake.lose_next(INSERT_GROUP)
+        lost = await execute(plan, approve(plan), store, port)
+        (attempt,) = store.pending(TENANT)
+        reading, _ = await fresh(port, TENANT, verification=True)
+        assert reading.identities
+        known = {b.external.resolver_identity for b in plan.baseline.bindings}
+        (created,) = (
+            i for i in reading.identities.address_groups.identities() if i not in known
+        )
+        approval = BindCreated(attempt.key, lost.revision, 200, UUID(int=41), created)
+    with open_ledger(path, workspace="test", clock=lambda: 100) as reopened:
+        restarted = Port(reopened, port.case)
+        rejected = await resume(
+            lost.run, reopened, restarted, plan.intent, approval=approval
+        )
+        assert isinstance(rejected, Blocked)
+        for invalid in (
+            replace(approval, identity=replace(created, logical_id=UUID(int=1234567))),
+            replace(approval, expires_at=100),
+            replace(approval, revision=0),
+            replace(approval, key=replace(attempt.key, number=2)),
+        ):
+            restarted.approvals.add(invalid)
+            blocked = await resume(
+                lost.run, reopened, restarted, plan.intent, approval=invalid
+            )
+            assert isinstance(blocked, Blocked)
+            assert reopened.pending(TENANT) == (attempt,)
+        restarted.approvals.add(approval)
+        remaining = await resume(
+            lost.run, reopened, restarted, plan.intent, approval=approval
+        )
+        assert isinstance(remaining, Review)
+        assert not reopened.pending(TENANT)
+        assert not reopened.can_retire("test", NEW)
+        assert len(remaining.dag.nodes) == 1
+        assert not port.fake.count(UPDATE)
+        assert isinstance(
+            await resume(lost.run, reopened, restarted, plan.intent, approval=approval),
+            Blocked,
+        )
+        assert (
+            await execute(remaining, approve(remaining), reopened, restarted)
+        ).stored
+        assert port.fake.count(INSERT_GROUP) == port.fake.count(UPDATE) == 1
+
+
+@pytest.mark.parametrize("ordinal", [1, 2])
+async def test_only_terminal_absence_and_new_review_can_release_a_dispatch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    ordinal: int,
+) -> None:
+    path = tmp_path / "ledger"
+    with open_ledger(path, workspace="test", clock=lambda: 1) as store:
+        plan, port = await installed(store)
+        with monkeypatch.context() as patch:
+            _interrupt(patch, ordinal, "sending", path)
+            receipt = await execute(plan, approve(plan), store, port)
+    with open_ledger(
+        path.with_suffix(".restart"), workspace="test", clock=lambda: 100
+    ) as reopened:
+        restarted = Port(reopened, port.case)
+        (attempt,) = reopened.pending(TENANT)
+        approval = ConfirmAbsent(attempt.key, receipt.revision, 200, UUID(int=42))
+        for candidate in (None, approval):
+            result = await resume(
+                receipt.run, reopened, restarted, plan.intent, approval=candidate
+            )
+            assert isinstance(result, Blocked)
+            assert reopened.pending(TENANT) == (attempt,)
+        restarted.approvals.add(approval)
+        remaining = await resume(
+            receipt.run, reopened, restarted, plan.intent, approval=approval
+        )
+        assert isinstance(remaining, Review)
+        assert remaining.baseline.revision == receipt.revision + 1
+        assert not reopened.pending(TENANT)
+        assert port.fake.count(INSERT_GROUP) == ordinal - 1
+        assert not port.fake.count(UPDATE)
+        assert (
+            await execute(plan, approve(plan), reopened, restarted)
+        ).reason == "stale"
+        assert (
+            await execute(remaining, approve(remaining), reopened, restarted)
+        ).stored
+        assert port.fake.count(INSERT_GROUP) == port.fake.count(UPDATE) == 1

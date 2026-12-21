@@ -22,6 +22,7 @@ from pyvelo.config.compiler.envelopes import (
     fingerprint,
 )
 from pyvelo.config.compiler.graph import Graph
+from pyvelo.config.compiler.journal import Resolution
 from pyvelo.config.compiler.observe import membership
 from pyvelo.config.compiler.publish.contract import Answer, GroupImage, Postimage
 from pyvelo.config.compiler.publish.materialize import Prepared
@@ -45,6 +46,14 @@ class ExecutionPort(Protocol):
 
     def contract(self, graph: Graph) -> EvidenceSet:
         """Capture current permissions, limits and release evidence."""
+        ...
+
+    def authorizes(self, approval: Resolution) -> bool:
+        """Check an authenticated decision against independent terminal evidence.
+
+        A negative inventory result cannot establish that processing has ended.
+        This check uses local evidence and must never dispatch a request.
+        """
         ...
 
     async def send(self, prepared: Prepared) -> Answer:

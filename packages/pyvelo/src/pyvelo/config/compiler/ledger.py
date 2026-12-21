@@ -22,7 +22,10 @@ from pyvelo.config.compiler.compare import claim_unit, covers_slot, satisfies
 from pyvelo.config.compiler.journal import (
     Attempt,
     AttemptKey,
+    BindCreated,
+    ConfirmAbsent,
     Expectation,
+    Resolution,
     RunId,
     Stage,
     Verified,
@@ -434,7 +437,8 @@ class Ledger:
             )
             for run, occurrence, number, intent, stage, answer in self._db.execute(
                 """SELECT run,occurrence,number,intent,stage,answer FROM attempts
-            WHERE tenant=? AND stage NOT IN ('recorded','unsent') ORDER BY rowid""",
+            WHERE tenant=? AND stage NOT IN ('recorded','unsent','absent')
+            ORDER BY rowid""",
                 (encode(tenant),),
             )
         )
@@ -722,32 +726,102 @@ class Ledger:
                     "UPDATE obligations SET resolution=? WHERE rowid=?", (witness, row)
                 )
 
-    def record(self, lease: Lease, key: AttemptKey, result: Verified) -> int:
+    def _authorize(self, lease: Lease, attempt: Attempt, approval: Resolution) -> None:
+        key = attempt.key
+        if (
+            lease.recovery != key.run
+            or approval.key != key
+            or approval.revision != lease.revision
+            or approval.expires_at <= self.clock()
+            or not approval.proof.int
+            or attempt.stage == Stage.PREPARED
+            or attempt.expected.skipped
+            or (attempt.answer and attempt.answer.status != "lost")
+        ):
+            raise Busy
+        self._db.execute(
+            """UPDATE attempts SET resolution=? WHERE tenant=? AND run=?
+            AND occurrence=? AND number=? AND resolution IS NULL""",
+            (
+                str(approval.proof),
+                self._check(lease),
+                str(key.run.value),
+                key.occurrence,
+                key.number,
+            ),
+        )
+
+    def confirm_absence(
+        self, lease: Lease, approval: ConfirmAbsent, witness: str
+    ) -> None:
+        """Close a proven terminal failure and invalidate prior execution grants."""
+        key = approval.key
+        with self._write(lease) as tenant:
+            attempt = self._current(lease, key)
+            if witness != attempt.expected.preimage:
+                raise Busy
+            self._authorize(lease, attempt, approval)
+            run = str(key.run.value)
+            self._db.execute(
+                """UPDATE attempts SET stage='absent',result=?,revision=?
+                WHERE tenant=? AND run=? AND occurrence=? AND number=?""",
+                (witness, lease.revision + 1, tenant, run, key.occurrence, key.number),
+            )
+            if not self._db.execute(
+                """UPDATE runs SET status='stopped',expected=?
+                WHERE tenant=? AND run=? AND expected=? AND workspace=?""",
+                (lease.revision + 1, tenant, run, lease.revision, self.workspace),
+            ).rowcount:
+                raise Busy
+            self._advance(lease)
+
+    def record(
+        self,
+        lease: Lease,
+        key: AttemptKey,
+        result: Verified,
+        *,
+        approval: BindCreated | None = None,
+    ) -> int:
         """Commit proof, bindings, residual work and the new revision exactly once."""
         with transaction(self._db):
             tenant = self._check(lease, exact=False)
             coordinates = (tenant, str(key.run.value), key.occurrence, key.number)
             row = self._db.execute(
-                """SELECT result,revision FROM attempts WHERE tenant=?
+                """SELECT result,revision,resolution FROM attempts WHERE tenant=?
                 AND run=? AND occurrence=? AND number=? AND stage='recorded'""",
                 coordinates,
             ).fetchone()
             proof = encode(result)
-            if row and key.run.tenant == lease.tenant and row[0] == proof:
+            if (
+                row
+                and key.run.tenant == lease.tenant
+                and row[0] == proof
+                and row[2] == (str(approval.proof) if approval else None)
+            ):
                 return int(row[1])
             if row:
                 raise Busy
             try:
-                return self._settle(lease, key, result, proof)
+                return self._settle(lease, key, result, proof, approval)
             except sqlite3.IntegrityError as exc:
                 raise Busy from exc
 
     def _settle(
-        self, lease: Lease, key: AttemptKey, result: Verified, proof: str
+        self,
+        lease: Lease,
+        key: AttemptKey,
+        result: Verified,
+        proof: str,
+        approval: BindCreated | None,
     ) -> int:
         tenant = self._check(lease)
         attempt = self._current(lease, key)
-        if not attempt.accepts(result, recovery=lease.recovery is not None):
+        if approval:
+            self._authorize(lease, attempt, approval)
+        if not attempt.accepts(
+            result, recovery=lease.recovery is not None, approval=approval
+        ):
             raise Busy
         run = str(key.run.value)
         revision = lease.revision + 1

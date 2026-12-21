@@ -13,6 +13,7 @@ from pyvelo.config.compiler.budget import Budget
 from pyvelo.config.compiler.coverage import Need, ReadScope
 from pyvelo.config.compiler.envelopes import Reading
 from pyvelo.config.compiler.graph import Graph
+from pyvelo.config.compiler.journal import Resolution
 from pyvelo.config.compiler.ledger import Ledger
 from pyvelo.config.compiler.observe import observe
 from pyvelo.config.compiler.publish.contract import Answer
@@ -31,6 +32,7 @@ class Port:
     def __init__(self, store: Ledger, case: Scenario) -> None:
         self.case: Scenario = case
         self.fake: FakeVco = case.reader.fake
+        self.approvals: set[Resolution] = set()
         self.limit: int = 3
         self.before_send: Callable[[], None] | None = None
         self.after_send: Callable[[], None] | None = None
@@ -64,6 +66,9 @@ class Port:
 
     def contract(self, graph: Graph) -> EvidenceSet:
         return self.case.plan.evidence.refresh(graph)
+
+    def authorizes(self, approval: Resolution) -> bool:
+        return approval in self.approvals
 
     async def send(self, prepared: Prepared) -> Answer:
         if self.before_send:

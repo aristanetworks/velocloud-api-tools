@@ -35,6 +35,31 @@ class AttemptKey:
             raise ValueError("Invalid attempt coordinates")
 
 
+@dataclass(frozen=True, slots=True)
+class RecoveryApproval:
+    """An authenticated, single-use decision for one unresolved dispatch."""
+
+    key: AttemptKey
+    revision: int
+    expires_at: int
+    proof: UUID
+
+
+@dataclass(frozen=True, slots=True)
+class BindCreated(RecoveryApproval):
+    """Approve the exact independently identified object for field management."""
+
+    identity: AddressGroupIdentity
+
+
+@dataclass(frozen=True, slots=True)
+class ConfirmAbsent(RecoveryApproval):
+    """Attest that processing ended without an effect, independently of inventory."""
+
+
+type Resolution = BindCreated | ConfirmAbsent
+
+
 class Stage(StrEnum):
     """A committed boundary in the delivery protocol."""
 
@@ -44,6 +69,7 @@ class Stage(StrEnum):
     UNCERTAIN = "uncertain"
     DIVERGENT = "divergent"
     UNSENT = "unsent"
+    ABSENT = "absent"
     VERIFIED = "verified"
     RECORDED = "recorded"
 
@@ -96,7 +122,9 @@ class Attempt:
             Stage.ANSWERED,
         )
 
-    def accepts(self, result: "Verified", *, recovery: bool) -> bool:
+    def accepts(
+        self, result: "Verified", *, recovery: bool, approval: BindCreated | None = None
+    ) -> bool:
         """Require the anticipated binding and an eligible verification boundary."""
         if not result.witness or self.stage == Stage.PREPARED:
             return False
@@ -114,7 +142,29 @@ class Attempt:
         wanted = (with_children(c, result.children) for c in self.expected.claims)
         if any((c.slot, c.claim.predicate) not in facts for c in wanted):
             return False
+        return (
+            self._accepts_bindings(result, approval)
+            if recovery or not approval
+            else False
+        )
+
+    def _accepts_bindings(
+        self, result: "Verified", approval: BindCreated | None
+    ) -> bool:
         created = tuple(p for p in result.bindings if p.custody)
+        if approval:
+            matches = tuple(
+                p for p in result.bindings if p.entity == self.expected.entity
+            )
+            return (
+                approval.key == self.key
+                and bool(self.expected.outputs)
+                and all(b.entity == self.expected.entity for b in self.expected.outputs)
+                and not created
+                and len(matches) == 1
+                and matches[0].external.resolver_identity == approval.identity
+                and (not self.answer or self.answer.status == "lost")
+            )
         if not self.expected.outputs:
             return not created
         if len(created) != 1 or not self.answer:
