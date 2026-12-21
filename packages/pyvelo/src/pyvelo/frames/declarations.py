@@ -51,7 +51,6 @@ from pyvelo.client.schemas.monitoring import (
     GetLinkInsightsOverview,
 )
 from pyvelo.client.schemas.search import ReplyForm
-from pyvelo.core.entities import FrameEntity
 from pyvelo.frames._events import EVENTS
 from pyvelo.frames._firewall import (
     EDGE_FIREWALL_CALLS,
@@ -117,7 +116,7 @@ from pyvelo.frames.columns import Col, Output
 from pyvelo.frames.enums import EnterpriseFirewallType, FirewallType, FlowGroupBy
 from pyvelo.frames.frame import Frame
 from pyvelo.frames.id_columns import SHARED_COLUMNS
-from pyvelo.frames.meta import Kind
+from pyvelo.frames.meta import FrameEntity, Kind
 
 type Shape = Literal["one", "per_page", "per_bucket"]
 type LookupWhen = Literal["always", "with_rows", "id_filter"]

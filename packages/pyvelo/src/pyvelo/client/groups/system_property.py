@@ -4,9 +4,7 @@ from __future__ import annotations
 
 from typing import final
 
-from pyvelo.client.attributes import (
-    PROPERTY_CONFIGURATION_READ,
-)
+from pyvelo.client.attributes import read
 from pyvelo.client.endpoints import Call, Group, ListCall
 from pyvelo.client.schemas.system import (
     GetSystemProperties,
@@ -23,7 +21,7 @@ class SystemPropertyGroup(Group):
     get_system_properties = ListCall(
         method="systemProperty/getSystemProperties",
         request=GetSystemProperties,
-        attributes=PROPERTY_CONFIGURATION_READ,
+        attributes=read("configuration"),
         item=SystemPropertyResult,
     )
     """List global VCO properties with their names, types, values and defaults."""
@@ -31,7 +29,7 @@ class SystemPropertyGroup(Group):
     get_system_property = Call(
         method="systemProperty/getSystemProperty",
         request=GetSystemProperty,
-        attributes=PROPERTY_CONFIGURATION_READ,
+        attributes=read("configuration"),
         result=SystemPropertyDetailResult,
     )
     """Read one global VCO property with its type, current value and default."""

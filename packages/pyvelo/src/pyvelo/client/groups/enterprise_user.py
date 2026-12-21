@@ -4,11 +4,7 @@ from __future__ import annotations
 
 from typing import final
 
-from pyvelo.client.attributes import (
-    API_TOKEN_ACCESS_READ,
-    USER_ACCESS_READ,
-    USER_STATUS_READ,
-)
+from pyvelo.client.attributes import read
 from pyvelo.client.endpoints import Call, Group, ListCall
 from pyvelo.client.schemas.enterprise_user import (
     EnterpriseUserApiTokenItem,
@@ -27,7 +23,7 @@ class EnterpriseUserGroup(Group):
     get_enterprise_user = Call(
         method="enterpriseUser/getEnterpriseUser",
         request=GetEnterpriseUser,
-        attributes=USER_ACCESS_READ,
+        attributes=read("access"),
         result=EnterpriseUserResult,
     )
     """Look up an enterprise user's username, email, role and role ID."""
@@ -35,7 +31,7 @@ class EnterpriseUserGroup(Group):
     get_enterprise_user_api_tokens = ListCall(
         method="enterpriseUser/getApiTokens",
         request=GetEnterpriseUserApiTokens,
-        attributes=API_TOKEN_ACCESS_READ,
+        attributes=read("access"),
         item=EnterpriseUserApiTokenItem,
     )
     """List the enterprise user's API token names and lifetimes."""
@@ -43,7 +39,7 @@ class EnterpriseUserGroup(Group):
     get_enterprise_users_status = Call(
         method="enterpriseUser/getEnterpriseUsersStatus",
         request=GetEnterpriseUsersStatus,
-        attributes=USER_STATUS_READ,
+        attributes=read("status"),
         result=EnterpriseUsersStatusResult,
     )
     """Check account status for each selected enterprise user."""

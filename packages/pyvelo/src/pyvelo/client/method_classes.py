@@ -14,8 +14,3 @@ def _partition() -> tuple[frozenset[str], frozenset[str]]:
 
 
 READ_METHODS, WRITE_METHODS = _partition()
-
-
-def is_read(method: str) -> bool:
-    """True when *method* is a listed read; an unknown method counts as a write."""
-    return method in READ_METHODS

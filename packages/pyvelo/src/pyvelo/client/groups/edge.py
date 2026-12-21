@@ -6,20 +6,12 @@ from typing import TYPE_CHECKING, final
 
 from pydantic import RootModel
 
-from pyvelo.client.attributes import (
-    CERTIFICATE_INVENTORY_READ,
-    CONFIGURATION_READ,
-    GATEWAY_INVENTORY_READ,
-    MODULE_CONFIGURATION_READ,
-    OperationAttributes,
-    read,
-)
+from pyvelo.client.attributes import OperationAttributes, helper, read
 from pyvelo.client.endpoints import (
     Call,
     Group,
     HandledCall,
     ListCall,
-    shaped,
 )
 from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.schemas.configuration import (
@@ -94,16 +86,6 @@ def _empty() -> None:
     return None
 
 
-_EDGE_CONFIGURATION_READ = read("edge", "configuration", "platform")
-_EDGE_NETWORK_SERVICE_CONFIGURATION_UPDATE = OperationAttributes(
-    anchor="edge",
-    entity="network_service",
-    kind="configuration",
-    effect="update",
-    topics=frozenset({"services"}),
-)
-
-
 @final
 class EdgeGroup(Group):
     """The edge operations."""
@@ -111,13 +93,7 @@ class EdgeGroup(Group):
     create_edge = Call(
         method="edge/edgeProvision",
         request=CreateEdge,
-        attributes=OperationAttributes(
-            anchor="enterprise",
-            entity="edge",
-            kind="inventory",
-            effect="create",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=OperationAttributes(kind="inventory", effect="create"),
         result=CreateEdgeResult,
     )
     """Provision a new edge and return its ID and activation key."""
@@ -125,14 +101,7 @@ class EdgeGroup(Group):
     delete_edge = HandledCall(
         method="edge/deleteEdge",
         request=DeleteEdge,
-        attributes=OperationAttributes(
-            entity="edge",
-            kind="inventory",
-            effect="delete",
-            topics=frozenset({"platform"}),
-            destructive=True,
-            anchor="edge",
-        ),
+        attributes=OperationAttributes(kind="inventory", effect="delete"),
         result=RowsModifiedConfirmation,
         handle=_confirmation("delete edge"),
     )
@@ -141,11 +110,11 @@ class EdgeGroup(Group):
     _get_edge_configuration_stack = Call(
         method="edge/getEdgeConfigurationStack",
         request=GetEdgeConfigurationStack,
-        attributes=CONFIGURATION_READ,
+        attributes=read("configuration"),
         result=GetEdgeConfigurationStackResultModel,
     )
 
-    @shaped(_get_edge_configuration_stack)
+    @helper(_get_edge_configuration_stack.attributes)
     async def get_edge_configuration_stack(
         self, request: GetEdgeConfigurationStack
     ) -> GetEdgeConfigurationStackResult:
@@ -160,7 +129,7 @@ class EdgeGroup(Group):
     get_edge_sdwan_peers = ListCall(
         method="edge/getEdgeSDWANPeers",
         request=GetEdgeSdwanPeers,
-        attributes=read("peer", "status", "overlay"),
+        attributes=read("status"),
         item=EdgeSdwanPeerEntry,
     )
     """List SD-WAN peers for an Edge with peer identities, path counts, path state and
@@ -168,7 +137,7 @@ class EdgeGroup(Group):
     """
 
     get_edge = Call(
-        attributes=read("edge", "inventory", "platform", anchor="edge"),
+        attributes=read("inventory"),
         method="edge/getEdge",
         request=GetEdge,
         result=GetEdgeResult,
@@ -180,7 +149,7 @@ class EdgeGroup(Group):
     get_edge_gateway_assignment_view = Call(
         method="edge/getEdgeGatewayAssignmentsView",
         request=GetEdgeGatewayAssignmentsView,
-        attributes=read("gateway", "inventory", "platform", anchor="edge"),
+        attributes=read("inventory"),
         result=EdgeGatewayAssignmentResult,
     )
     """Inspect an Edge's primary, secondary and super gateway assignments, including
@@ -190,7 +159,7 @@ class EdgeGroup(Group):
     get_edge_configuration_modules = Call(
         method="edge/getEdgeConfigurationModules",
         request=GetEdgeConfigurationModules,
-        attributes=MODULE_CONFIGURATION_READ,
+        attributes=read("configuration"),
         result=EdgeConfigurationModulesResult,
     )
     """Read the effective configuration modules for an Edge after applying its
@@ -200,7 +169,7 @@ class EdgeGroup(Group):
     get_client_visibility_mode = Call(
         method="edge/getClientVisibilityMode",
         request=GetClientVisibilityMode,
-        attributes=_EDGE_CONFIGURATION_READ,
+        attributes=read("configuration"),
         result=ClientVisibilityModeResult,
     )
     """Check how the Edge identifies clients, such as by IP or MAC address."""
@@ -208,7 +177,7 @@ class EdgeGroup(Group):
     get_ha_interfaces = ListCall(
         method="edge/getHaInterfaces",
         request=GetHaInterfaces,
-        attributes=read("interface", "status", "platform"),
+        attributes=read("status"),
         item=HaInterfaceItem,
     )
     """Inspect HA interfaces, including IP and MAC addresses, link state and active or
@@ -218,14 +187,7 @@ class EdgeGroup(Group):
     request_edge_ha_failover = HandledCall(
         method="edge/edgeRequestEdgeHaFailover",
         request=RequestEdgeHaFailover,
-        attributes=OperationAttributes(
-            entity="edge",
-            kind="action",
-            effect="action",
-            topics=frozenset({"platform"}),
-            destructive=True,
-            anchor="edge",
-        ),
+        attributes=OperationAttributes(kind="action", effect="action"),
         result=RowsModifiedConfirmation,
         handle=_confirmation("request edge HA failover"),
     )
@@ -236,7 +198,7 @@ class EdgeGroup(Group):
     get_interconnect_gateways = ListCall(
         method="edge/getInterconnectGateways",
         request=GetInterconnectGateways,
-        attributes=GATEWAY_INVENTORY_READ,
+        attributes=read("inventory"),
         item=InterconnectGatewayItem,
     )
     """List gateways that provide interconnect service for the Edge, including
@@ -246,7 +208,7 @@ class EdgeGroup(Group):
     get_secure_device_secrets_option = ListCall(
         method="edge/getSecureDeviceSecretsOption",
         request=GetSecureDeviceSecretsOption,
-        attributes=_EDGE_CONFIGURATION_READ,
+        attributes=read("configuration"),
         item=SecureDeviceSecretsOptionResult,
     )
     """Check whether the Edge protects local credentials with secure device secrets."""
@@ -254,7 +216,7 @@ class EdgeGroup(Group):
     get_edge_certificates = ListCall(
         method="edge/getEdgeCertificates",
         request=GetEdgeCertificates,
-        attributes=CERTIFICATE_INVENTORY_READ,
+        attributes=read("inventory"),
         item=EdgeCertificate,
     )
     """Inspect one Edge's certificates, including validity dates, fingerprints, serial
@@ -266,7 +228,7 @@ class EdgeGroup(Group):
     enable_edge_hub = Call(
         method="edge/enableEdgeForEdgeHub",
         request=EnableEdgeHub,
-        attributes=_EDGE_NETWORK_SERVICE_CONFIGURATION_UPDATE,
+        attributes=OperationAttributes(kind="configuration", effect="update"),
         result=EnterpriseServiceBase,
     )
     """Designate an edge as a VPN hub on a profile segment."""
@@ -274,7 +236,7 @@ class EdgeGroup(Group):
     enable_edge_to_edge_bridge = Call(
         method="edge/enableEdgeForEdgeToEdgeBridge",
         request=EnableEdgeToEdgeBridge,
-        attributes=_EDGE_NETWORK_SERVICE_CONFIGURATION_UPDATE,
+        attributes=OperationAttributes(kind="configuration", effect="update"),
         result=EnterpriseServiceBase,
     )
     """Designate an edge hub as a site-to-site bridge on a profile segment."""
@@ -282,7 +244,7 @@ class EdgeGroup(Group):
     enable_edge_backhaul = Call(
         method="edge/enableEdgeForBackHaul",
         request=EnableEdgeBackHaul,
-        attributes=_EDGE_NETWORK_SERVICE_CONFIGURATION_UPDATE,
+        attributes=OperationAttributes(kind="configuration", effect="update"),
         result=EnterpriseServiceBase,
     )
     """Designate an edge hub for backhaul on a profile segment."""
@@ -290,7 +252,7 @@ class EdgeGroup(Group):
     disable_edge_hub = HandledCall(
         method="edge/disableEdgeForEdgeHub",
         request=DisableEdgeHub,
-        attributes=_EDGE_NETWORK_SERVICE_CONFIGURATION_UPDATE,
+        attributes=OperationAttributes(kind="configuration", effect="update"),
         result=RowsModifiedConfirmation,
         handle=_confirmation("disable edge hub"),
         empty=RowsModifiedConfirmation,
@@ -304,7 +266,7 @@ class EdgeGroup(Group):
     disable_edge_to_edge_bridge = Call(
         method="edge/disableEdgeForEdgeToEdgeBridge",
         request=DisableEdgeToEdgeBridge,
-        attributes=_EDGE_NETWORK_SERVICE_CONFIGURATION_UPDATE,
+        attributes=OperationAttributes(kind="configuration", effect="update"),
         result=EnterpriseServiceBase,
         empty=_empty,
     )
@@ -316,7 +278,7 @@ class EdgeGroup(Group):
     disable_edge_backhaul = Call(
         method="edge/disableEdgeForBackHaul",
         request=DisableEdgeBackHaul,
-        attributes=_EDGE_NETWORK_SERVICE_CONFIGURATION_UPDATE,
+        attributes=OperationAttributes(kind="configuration", effect="update"),
         result=EnterpriseServiceBase,
         empty=_empty,
     )

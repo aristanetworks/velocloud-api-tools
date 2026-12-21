@@ -3,8 +3,18 @@ from typing import Any
 
 import pytest
 from pydantic import MISSING, BaseModel
-from pyvelo.client.catalog import catalog
+from pyvelo.client.endpoints import (
+    Call,
+    CountedRead,
+    FilteredCall,
+    FilteredList,
+    ListCall,
+    PagedRead,
+    RootCall,
+    SortedList,
+)
 from pyvelo.client.enums.metrics import BasicMetricViewBy
+from pyvelo.client.protocol import group_types
 from pyvelo.client.schemas.metrics import (
     EdgeAppMetricsItem,
     EdgeDeviceMetricsItem,
@@ -25,22 +35,33 @@ _INTERVAL = {"start": "2026-12-03T06:00:00Z", "end": "2026-12-10T06:00:00Z"}
 
 def _method_results() -> dict[str, list[tuple[str, type[BaseModel]]]]:
     found: dict[str, list[tuple[str, type[BaseModel]]]] = {}
-    for entry in sorted(catalog().values(), key=lambda op: not op.public):
-        if (
-            entry.method
-            and isinstance(entry.result, type)
-            and issubclass(entry.result, BaseModel)
-            and not entry.capabilities.expanded
-        ):
-            shape = (
-                "data"
-                if entry.capabilities.paged
-                else "list"
-                if entry.shape in ("list", "reported")
-                else "portal"
-            )
-            found.setdefault(entry.method, []).append((shape, entry.result))
+    declared = [
+        (name, value)
+        for _, group in group_types()
+        for name, value in vars(group).items()
+    ]
+    for _, value in sorted(declared, key=lambda pair: pair[0].startswith("_")):
+        read = _read(value)
+        if read is None:
+            continue
+        method, shape, result = read
+        if isinstance(result, type) and issubclass(result, BaseModel):
+            found.setdefault(method, []).append((shape, result))
     return found
+
+
+def _read(value: object) -> tuple[str, str, object] | None:
+    if isinstance(value, (PagedRead, CountedRead)):
+        return value.method, "data", value.item
+    if isinstance(value, (ListCall, FilteredList, SortedList)):
+        return value.method, "list", value.item
+    if isinstance(value, RootCall):
+        return value.method, "portal", value.result.model_fields["root"].annotation
+    if isinstance(value, (Call, FilteredCall)) and not (
+        isinstance(value, Call) and value.empty is not None
+    ):
+        return value.method, "portal", value.result
+    return None
 
 
 def _result(name: str) -> Any:

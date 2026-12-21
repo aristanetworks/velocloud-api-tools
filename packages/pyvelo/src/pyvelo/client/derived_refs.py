@@ -36,6 +36,7 @@ from pyvelo.client.models.configuration.ref_owners import (
     rows_named,
     segment_object_ids,
 )
+from pyvelo.client.schemas.configuration import module_name
 from pyvelo.core import ConfigContext, OwnsRef, RefOnly, VcoModel
 from pyvelo.core.base import IdentityLookup, is_dict, is_int, is_list
 from pyvelo.core.identity import (
@@ -596,7 +597,7 @@ def sends_refs_always(
     """
     return (
         not module.is_new
-        and str(getattr(module, "name", "")) in ALWAYS_SEND_REFS
+        and module_name(module) in ALWAYS_SEND_REFS
         and _non_empty_list(payload.get("segments"))
     )
 

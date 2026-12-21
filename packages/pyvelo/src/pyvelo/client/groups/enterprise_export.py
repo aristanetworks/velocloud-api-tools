@@ -4,9 +4,7 @@ from __future__ import annotations
 
 from typing import final
 
-from pyvelo.client.attributes import (
-    PARTNER_MIGRATION_STATUS_READ,
-)
+from pyvelo.client.attributes import read
 from pyvelo.client.endpoints import Call, Group
 from pyvelo.client.schemas.enterprise_export import (
     ExportMetadataResult,
@@ -21,7 +19,7 @@ class EnterpriseExportGroup(Group):
     get_export_metadata = Call(
         method="enterpriseExport/getExportMetadata",
         request=GetExportMetadata,
-        attributes=PARTNER_MIGRATION_STATUS_READ,
+        attributes=read("status"),
         result=ExportMetadataResult,
     )
     """Read export metadata including job status, file size, secret key and HMAC for

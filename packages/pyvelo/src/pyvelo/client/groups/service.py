@@ -19,7 +19,7 @@ class ServiceGroup(Group):
     get_enterprise_service_license = Call(
         method="service/getEnterpriseServiceLicense",
         request=GetEnterpriseServiceLicense,
-        attributes=read("license", "inventory", "services"),
+        attributes=read("inventory"),
         result=EnterpriseServiceLicenseResult,
     )
     """Read the enterprise service license, including license type, edition and

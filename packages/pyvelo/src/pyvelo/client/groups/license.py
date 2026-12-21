@@ -19,7 +19,7 @@ class LicenseGroup(Group):
     get_enterprise_edge_licenses = ListCall(
         method="license/getEnterpriseEdgeLicenses",
         request=GetEnterpriseEdgeLicenses,
-        attributes=read("license", "inventory", "platform"),
+        attributes=read("inventory"),
         item=GetEnterpriseEdgeLicensesResultItem,
     )
     """List Edge licenses with tier, bandwidth and validity. The default counts option

@@ -7,20 +7,7 @@ from typing import TYPE_CHECKING, cast, final
 
 from pydantic import MISSING
 
-from pyvelo.client.attributes import (
-    ALERT_CONFIGURATION_READ,
-    API_TOKEN_ACCESS_READ,
-    APP_CATALOG_READ,
-    CONFIGURATION_READ,
-    ENTERPRISE_INVENTORY_READ,
-    PLATFORM_MIGRATION_STATUS_READ,
-    PROFILE_CONFIGURATION_READ,
-    PROPERTY_CONFIGURATION_READ,
-    ROUTE_CONFIGURATION_READ,
-    USER_ACCESS_READ,
-    OperationAttributes,
-    read,
-)
+from pyvelo.client.attributes import OperationAttributes, helper, read
 from pyvelo.client.endpoints import (
     COUNT_RESULT,
     Call,
@@ -29,7 +16,6 @@ from pyvelo.client.endpoints import (
     Group,
     ListCall,
     PagedRead,
-    shaped,
 )
 from pyvelo.client.enums.edge import EdgeField, GetEdgesWith
 from pyvelo.client.exceptions import (
@@ -156,28 +142,12 @@ def _link_filters(_request: GetEnterpriseEdges) -> FilterSpec[ApiFilterTree]:
     return EDGE_LINK_FILTERS
 
 
-_EDGE_INVENTORY_READ = read("edge", "inventory", "platform")
-
-_NETWORK_SERVICE_CONFIGURATION_READ = read(
-    "network_service", "configuration", "services"
-)
-_OBJECT_GROUP_CONFIGURATION_READ = read("object_group", "configuration", "security")
-
-
-_NETWORK_SERVICE_CONFIGURATION_UPDATE = OperationAttributes(
-    entity="network_service",
-    kind="configuration",
-    effect="update",
-    topics=frozenset({"services"}),
-)
-
-
 @final
 class EnterpriseGroup(Group):
     """The enterprise operations."""
 
     get_enterprise_edges = PagedRead(
-        attributes=_EDGE_INVENTORY_READ,
+        attributes=read("inventory"),
         method="enterprise/getEnterpriseEdges",
         request=GetEnterpriseEdges,
         item=GetEnterpriseEdgesItem,
@@ -194,7 +164,7 @@ class EnterpriseGroup(Group):
     *quick_search*, which is matched literally."""
 
     get_enterprise_edge_links = ExpandedRead(
-        attributes=read("link", "inventory", "overlay"),
+        attributes=read("inventory"),
         method="enterprise/getEnterpriseEdges",
         request=GetEnterpriseEdges,
         row=GetEnterpriseEdgesItem,
@@ -212,7 +182,7 @@ class EnterpriseGroup(Group):
     default included; those on link fields are applied to each link here."""
 
     get_enterprise_edge_list = CountedRead(
-        attributes=_EDGE_INVENTORY_READ,
+        attributes=read("inventory"),
         method="enterprise/getEnterpriseEdgeList",
         request=GetEnterpriseEdgeList,
         item=GetEnterpriseEdgeListItem,
@@ -229,7 +199,7 @@ class EnterpriseGroup(Group):
     get_enterprise_configurations = ListCall(
         method="enterprise/getEnterpriseConfigurations",
         request=GetEnterpriseConfigurations,
-        attributes=PROFILE_CONFIGURATION_READ,
+        attributes=read("configuration"),
         item=EnterpriseConfigurationProfile,
     )
     """List all configuration profiles in an enterprise."""
@@ -237,7 +207,7 @@ class EnterpriseGroup(Group):
     get_enterprise_services = ListCall(
         method="enterprise/getEnterpriseServices",
         request=GetEnterpriseServices,
-        attributes=_NETWORK_SERVICE_CONFIGURATION_READ,
+        attributes=read("configuration"),
         item=cast("type[AnyEnterpriseService]", AnyEnterpriseService),
     )
     """List enterprise network services.
@@ -247,7 +217,7 @@ class EnterpriseGroup(Group):
     get_enterprise_service_summaries = ListCall(
         method="enterprise/getEnterpriseServices",
         request=GetEnterpriseServices,
-        attributes=_NETWORK_SERVICE_CONFIGURATION_READ,
+        attributes=read("configuration"),
         item=EnterpriseServiceSummary,
     )
     """List enterprise network services by ID, logical ID, name and type only.
@@ -258,12 +228,7 @@ class EnterpriseGroup(Group):
     insert_enterprise_service = Call(
         method="enterprise/insertEnterpriseService",
         request=InsertEnterpriseService,
-        attributes=OperationAttributes(
-            entity="network_service",
-            kind="configuration",
-            effect="create",
-            topics=frozenset({"services"}),
-        ),
+        attributes=OperationAttributes(kind="configuration", effect="create"),
         result=InsertionConfirmation,
     )
     """Create a new enterprise service.
@@ -273,13 +238,7 @@ class EnterpriseGroup(Group):
     delete_enterprise_service = Call(
         method="enterprise/deleteEnterpriseService",
         request=DeleteEnterpriseService,
-        attributes=OperationAttributes(
-            entity="network_service",
-            kind="configuration",
-            effect="delete",
-            topics=frozenset({"services"}),
-            destructive=True,
-        ),
+        attributes=OperationAttributes(kind="configuration", effect="delete"),
         result=RowsModifiedConfirmation,
     )
     """Delete an enterprise service by ID or logical ID."""
@@ -287,7 +246,7 @@ class EnterpriseGroup(Group):
     get_nsd_configuration = Call(
         method="enterprise/getNSDConfiguration",
         request=GetNsdConfiguration,
-        attributes=_NETWORK_SERVICE_CONFIGURATION_READ,
+        attributes=read("configuration"),
         result=GetEnterpriseNsdConfigurationResult,
     )
     """Retrieve the NSD BGP configurations for an enterprise."""
@@ -295,7 +254,7 @@ class EnterpriseGroup(Group):
     get_enterprise_private_networks = ListCall(
         method="enterprise/getEnterprisePrivateNetworks",
         request=GetEnterprisePrivateNetworks,
-        attributes=_NETWORK_SERVICE_CONFIGURATION_READ,
+        attributes=read("configuration"),
         item=PrivateNetwork,
     )
     """List private network names in an enterprise.
@@ -305,7 +264,7 @@ class EnterpriseGroup(Group):
     get_object_groups = ListCall(
         method="enterprise/getObjectGroups",
         request=GetObjectGroups,
-        attributes=_OBJECT_GROUP_CONFIGURATION_READ,
+        attributes=read("configuration"),
         item=cast("type[AnyObjectGroup]", AnyObjectGroup),
     )
     """List object groups used in firewall and business policies.
@@ -315,12 +274,7 @@ class EnterpriseGroup(Group):
     insert_object_group = Call(
         method="enterprise/insertObjectGroup",
         request=InsertObjectGroup,
-        attributes=OperationAttributes(
-            entity="object_group",
-            kind="configuration",
-            effect="create",
-            topics=frozenset({"security"}),
-        ),
+        attributes=OperationAttributes(kind="configuration", effect="create"),
         result=InsertionConfirmation,
     )
     """Create a new object group for use in firewall and business policies.
@@ -330,12 +284,7 @@ class EnterpriseGroup(Group):
     update_object_group = Call(
         method="enterprise/updateObjectGroup",
         request=UpdateObjectGroup,
-        attributes=OperationAttributes(
-            entity="object_group",
-            kind="configuration",
-            effect="update",
-            topics=frozenset({"security"}),
-        ),
+        attributes=OperationAttributes(kind="configuration", effect="update"),
         result=RowsModifiedConfirmation,
     )
     """Update an existing object group's name, description, or data entries."""
@@ -343,13 +292,7 @@ class EnterpriseGroup(Group):
     delete_object_group = Call(
         method="enterprise/deleteObjectGroup",
         request=DeleteObjectGroup,
-        attributes=OperationAttributes(
-            entity="object_group",
-            kind="configuration",
-            effect="delete",
-            topics=frozenset({"security"}),
-            destructive=True,
-        ),
+        attributes=OperationAttributes(kind="configuration", effect="delete"),
         result=RowsModifiedConfirmation,
     )
     """Delete an object group.
@@ -359,7 +302,7 @@ class EnterpriseGroup(Group):
     get_enterprise_network_segments = ListCall(
         method="enterprise/getEnterpriseNetworkSegments",
         request=GetEnterpriseNetworkSegments,
-        attributes=read("segment", "configuration", "platform"),
+        attributes=read("configuration"),
         item=NetworkSegment,
     )
     """List enterprise network segments with IDs and definitions. Segment 0 is the
@@ -369,12 +312,7 @@ class EnterpriseGroup(Group):
     insert_enterprise_network_segment = Call(
         method="enterprise/insertEnterpriseNetworkSegment",
         request=InsertEnterpriseNetworkSegment,
-        attributes=OperationAttributes(
-            entity="segment",
-            kind="configuration",
-            effect="create",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=OperationAttributes(kind="configuration", effect="create"),
         result=NetworkSegment,
     )
     """Create a new network segment (VRF) in the enterprise."""
@@ -382,13 +320,7 @@ class EnterpriseGroup(Group):
     delete_enterprise_network_segment = Call(
         method="enterprise/deleteEnterpriseNetworkSegment",
         request=DeleteEnterpriseNetworkSegment,
-        attributes=OperationAttributes(
-            entity="segment",
-            kind="configuration",
-            effect="delete",
-            topics=frozenset({"platform"}),
-            destructive=True,
-        ),
+        attributes=OperationAttributes(kind="configuration", effect="delete"),
         result=RowsModifiedConfirmation,
     )
     """Delete a network segment from the enterprise."""
@@ -396,7 +328,7 @@ class EnterpriseGroup(Group):
     get_enterprise_custom_apps = ListCall(
         method="enterprise/getEnterpriseCustomApps",
         request=GetEnterpriseCustomApps,
-        attributes=APP_CATALOG_READ,
+        attributes=read("catalog"),
         item=CustomApp,
     )
     """List custom application definitions and their traffic matching criteria."""
@@ -405,7 +337,7 @@ class EnterpriseGroup(Group):
         enterprise_selectors=frozenset({"id_", "enterprise_logical_id"}),
         method="enterprise/getEnterprise",
         request=GetEnterprise,
-        attributes=read("enterprise", "inventory", "platform", anchor="enterprise"),
+        attributes=read("inventory"),
         result=EnterpriseResult,
     )
     """Read enterprise identifiers, account details and service settings. Include
@@ -415,7 +347,7 @@ class EnterpriseGroup(Group):
     get_enterprise_users = ListCall(
         method="enterprise/getEnterpriseUsers",
         request=GetEnterpriseUsers,
-        attributes=USER_ACCESS_READ,
+        attributes=read("access"),
         item=EnterpriseUser,
     )
     """List enterprise users with identities, roles and account status."""
@@ -423,7 +355,7 @@ class EnterpriseGroup(Group):
     get_enterprise_gateway_handoff = Call(
         method="enterprise/getEnterpriseGatewayHandoff",
         request=GetEnterpriseGatewayHandoff,
-        attributes=read("gateway", "configuration", "platform"),
+        attributes=read("configuration"),
         result=EnterpriseGatewayHandoffResult,
     )
     """Inspect enterprise gateway handoff settings, including VLAN, QoS and NAT
@@ -433,7 +365,7 @@ class EnterpriseGroup(Group):
     get_enterprise_capabilities = Call(
         method="enterprise/getEnterpriseCapabilities",
         request=GetEnterpriseCapabilities,
-        attributes=ENTERPRISE_INVENTORY_READ,
+        attributes=read("inventory"),
         result=EnterpriseCapabilitiesResult,
     )
     """Check which capabilities are enabled for an enterprise by capability name."""
@@ -441,7 +373,7 @@ class EnterpriseGroup(Group):
     get_enterprise_addresses = ListCall(
         method="enterprise/getEnterpriseAddresses",
         request=GetEnterpriseAddresses,
-        attributes=ENTERPRISE_INVENTORY_READ,
+        attributes=read("inventory"),
         item=EnterpriseAddressResult,
     )
     """List the IP addresses associated with the enterprise's Orchestrators, gateways
@@ -451,7 +383,7 @@ class EnterpriseGroup(Group):
     get_enterprise_all_alerts_recipients = Call(
         method="enterprise/getEnterpriseAllAlertsRecipients",
         request=GetEnterpriseAllAlertsRecipients,
-        attributes=ALERT_CONFIGURATION_READ,
+        attributes=read("configuration"),
         result=EnterpriseAllAlertsRecipientsResult,
     )
     """List enterprise alert recipients with their notification settings and email
@@ -461,7 +393,7 @@ class EnterpriseGroup(Group):
     get_enterprise_rate_limits = Call(
         method="enterprise/getEnterpriseRateLimits",
         request=GetEnterpriseRateLimits,
-        attributes=ENTERPRISE_INVENTORY_READ,
+        attributes=read("inventory"),
         result=EnterpriseRateLimitsResult,
     )
     """Read enterprise API limits on concurrent requests and requests per time
@@ -471,7 +403,7 @@ class EnterpriseGroup(Group):
     get_enterprise_property = Call(
         method="enterprise/getEnterpriseProperty",
         request=GetEnterpriseProperty,
-        attributes=PROPERTY_CONFIGURATION_READ,
+        attributes=read("configuration"),
         result=EnterprisePropertyResult,
     )
     """Look up an enterprise property by name, including its value, type and
@@ -481,7 +413,7 @@ class EnterpriseGroup(Group):
     get_enterprise_default_operator_configuration = Call(
         method="enterprise/getEnterpriseDefaultOperatorConfiguration",
         request=GetEnterpriseDefaultOperatorConfiguration,
-        attributes=CONFIGURATION_READ,
+        attributes=read("configuration"),
         result=EnterpriseDefaultOperatorConfigurationResult,
     )
     """Read the default operator profile that supplies base settings for the
@@ -491,7 +423,7 @@ class EnterpriseGroup(Group):
     get_enterprise_distributed_cost_calculation = Call(
         method="enterprise/getEnterpriseDistributedCostCalculation",
         request=GetEnterpriseDistributedCostCalculation,
-        attributes=ENTERPRISE_INVENTORY_READ,
+        attributes=read("inventory"),
         result=EnterpriseDistributedCostCalculationResult,
     )
     """Check whether Edges participate in distributed route cost calculation."""
@@ -499,7 +431,7 @@ class EnterpriseGroup(Group):
     get_enterprise_maximum_segments = Call(
         method="enterprise/getEnterpriseMaximumSegments",
         request=GetEnterpriseMaximumSegments,
-        attributes=ENTERPRISE_INVENTORY_READ,
+        attributes=read("inventory"),
         result=EnterpriseMaximumSegmentsResult,
     )
     """Read the maximum number of network segments the enterprise may define."""
@@ -507,7 +439,7 @@ class EnterpriseGroup(Group):
     get_enterprise_operator_configuration = Call(
         method="enterprise/getEnterpriseOperatorConfiguration",
         request=GetEnterpriseOperatorConfiguration,
-        attributes=CONFIGURATION_READ,
+        attributes=read("configuration"),
         result=EnterpriseOperatorConfigurationResult,
     )
     """Read the enterprise's assigned operator profile and software image, optionally
@@ -517,7 +449,7 @@ class EnterpriseGroup(Group):
     get_enterprise_specific_operator_configurations = ListCall(
         method="enterprise/getEnterpriseSpecificOperatorConfigurations",
         request=GetEnterpriseSpecificOperatorConfigurations,
-        attributes=PROFILE_CONFIGURATION_READ,
+        attributes=read("configuration"),
         item=EnterpriseSpecificOperatorConfigurationsResult,
     )
     """List the additional operator profiles available to the enterprise for Edge
@@ -527,7 +459,7 @@ class EnterpriseGroup(Group):
     get_enterprises_missing_gateway = ListCall(
         method="enterprise/getEnterprisesMissingGateway",
         request=GetEnterprisesMissingGateway,
-        attributes=ENTERPRISE_INVENTORY_READ,
+        attributes=read("inventory"),
         item=EnterprisesMissingGatewayResult,
     )
     """Find enterprises missing a gateway assignment of the requested type."""
@@ -535,7 +467,7 @@ class EnterpriseGroup(Group):
     get_enterprises_with_property = ListCall(
         method="enterprise/getEnterprisesWithProperty",
         request=GetEnterprisesWithProperty,
-        attributes=read("enterprise", "configuration", "platform"),
+        attributes=read("configuration"),
         item=EnterprisesWithPropertyResult,
     )
     """Find enterprises with the specified property."""
@@ -543,7 +475,7 @@ class EnterpriseGroup(Group):
     get_auth_migration_status = Call(
         method="enterprise/getAuthMigrationStatus",
         request=GetAuthMigrationStatus,
-        attributes=PLATFORM_MIGRATION_STATUS_READ,
+        attributes=read("status"),
         result=AuthMigrationStatusResult,
     )
     """Check authentication migration progress and status for each selected
@@ -553,7 +485,7 @@ class EnterpriseGroup(Group):
     get_enterprise_api_tokens = ListCall(
         method="enterprise/getApiTokens",
         request=GetEnterpriseApiTokens,
-        attributes=API_TOKEN_ACCESS_READ,
+        attributes=read("access"),
         item=EnterpriseApiTokenResult,
     )
     """List enterprise API token names and lifetimes. The token value is available only
@@ -563,7 +495,7 @@ class EnterpriseGroup(Group):
     get_security_objects = ListCall(
         method="enterprise/getSecurityObjects",
         request=GetEnterpriseSecurityObjects,
-        attributes=_OBJECT_GROUP_CONFIGURATION_READ,
+        attributes=read("configuration"),
         item=EnterpriseSecurityObjectResult,
     )
     """List enterprise security objects, including address and service groups used by
@@ -573,7 +505,7 @@ class EnterpriseGroup(Group):
     get_enterprise_alert_configurations = ListCall(
         method="enterprise/getEnterpriseAlertConfigurations",
         request=GetEnterpriseAlertConfigurations,
-        attributes=ALERT_CONFIGURATION_READ,
+        attributes=read("configuration"),
         item=EnterpriseAlertConfigurationResult,
     )
     """List alert rules with their event types, severity, notification recipients and
@@ -583,11 +515,11 @@ class EnterpriseGroup(Group):
     _get_enterprise_route_table = Call(
         method="enterprise/getEnterpriseRouteTable",
         request=GetEnterpriseRouteTable,
-        attributes=read("route", "status", "routing"),
+        attributes=read("status"),
         result=EnterpriseRouteTableResult,
     )
 
-    @shaped(_get_enterprise_route_table)
+    @helper(_get_enterprise_route_table.attributes)
     async def get_enterprise_route_table(
         self,
         request: GetEnterpriseRouteTable,
@@ -613,7 +545,7 @@ class EnterpriseGroup(Group):
     get_enterprise_route_configuration = Call(
         method="enterprise/getEnterpriseRouteConfiguration",
         request=GetEnterpriseRouteConfiguration,
-        attributes=ROUTE_CONFIGURATION_READ,
+        attributes=read("configuration"),
         result=EnterpriseRouteConfigurationResult,
     )
     """Read global route advertisement preferences and routing configuration for the
@@ -623,7 +555,7 @@ class EnterpriseGroup(Group):
     get_enterprise_use_nsd_policy = Call(
         method="enterprise/getEnterpriseUseNSDPolicy",
         request=GetEnterpriseUseNsdPolicy,
-        attributes=_NETWORK_SERVICE_CONFIGURATION_READ,
+        attributes=read("configuration"),
         result=EnterpriseUseNsdPolicyResult,
     )
     """Check whether enterprise policies can steer traffic through non-SD-WAN
@@ -633,7 +565,7 @@ class EnterpriseGroup(Group):
     get_enterprise_alerts = PagedRead(
         method="enterprise/getEnterpriseAlertsList",
         request=GetEnterpriseAlertsList,
-        attributes=read("alert", "events", "alerts"),
+        attributes=read("events"),
         item=EnterpriseAlertItem,
     )
     """Read an enterprise's alerts in *interval*, built-in and configured alike.
@@ -645,7 +577,7 @@ class EnterpriseGroup(Group):
     enable_cluster_hub = Call(
         method="enterprise/enableClusterForEdgeHub",
         request=EnableClusterHub,
-        attributes=_NETWORK_SERVICE_CONFIGURATION_UPDATE,
+        attributes=OperationAttributes(kind="configuration", effect="update"),
         result=EnterpriseServiceBase,
     )
     """Designate a cluster as a VPN hub on a profile segment."""
@@ -653,7 +585,7 @@ class EnterpriseGroup(Group):
     enable_cluster_to_edge_bridge = Call(
         method="enterprise/enableClusterForEdgeToEdgeBridge",
         request=EnableClusterToEdgeBridge,
-        attributes=_NETWORK_SERVICE_CONFIGURATION_UPDATE,
+        attributes=OperationAttributes(kind="configuration", effect="update"),
         result=EnterpriseServiceBase,
     )
     """Designate a cluster hub as a site-to-site bridge on a profile segment."""
@@ -661,7 +593,7 @@ class EnterpriseGroup(Group):
     enable_cluster_backhaul = Call(
         method="enterprise/enableClusterForBackHaul",
         request=EnableClusterBackHaul,
-        attributes=_NETWORK_SERVICE_CONFIGURATION_UPDATE,
+        attributes=OperationAttributes(kind="configuration", effect="update"),
         result=EnterpriseServiceBase,
     )
     """Designate a cluster hub for backhaul on a profile segment."""
@@ -669,7 +601,7 @@ class EnterpriseGroup(Group):
     disable_cluster_hub = Call(
         method="enterprise/disableClusterForEdgeHub",
         request=DisableClusterHub,
-        attributes=_NETWORK_SERVICE_CONFIGURATION_UPDATE,
+        attributes=OperationAttributes(kind="configuration", effect="update"),
         result=EnterpriseServiceBase,
     )
     """Remove VPN hub designation from a cluster on a profile segment."""
@@ -677,7 +609,7 @@ class EnterpriseGroup(Group):
     disable_cluster_to_edge_bridge = Call(
         method="enterprise/disableClusterForEdgeToEdgeBridge",
         request=DisableClusterToEdgeBridge,
-        attributes=_NETWORK_SERVICE_CONFIGURATION_UPDATE,
+        attributes=OperationAttributes(kind="configuration", effect="update"),
         result=EnterpriseServiceBase,
     )
     """Remove a cluster's site-to-site bridge designation on a profile segment."""
@@ -685,7 +617,7 @@ class EnterpriseGroup(Group):
     disable_cluster_backhaul = Call(
         method="enterprise/disableClusterForBackHaul",
         request=DisableClusterBackHaul,
-        attributes=_NETWORK_SERVICE_CONFIGURATION_UPDATE,
+        attributes=OperationAttributes(kind="configuration", effect="update"),
         result=EnterpriseServiceBase,
     )
     """Remove backhaul designation from a cluster on a profile segment."""

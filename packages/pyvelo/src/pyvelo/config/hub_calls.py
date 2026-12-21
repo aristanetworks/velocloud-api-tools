@@ -259,18 +259,18 @@ class RoleCall:
     method: str
     request: type[RoleRequest]
     owner: type[Group]
-    _send: Callable[[Group, RoleRequest], Awaitable[object]]
+    _send: Callable[[Group, RoleRequest], Awaitable[None]]
 
-    async def send(self, client: VcoClientProtocol, request: RoleRequest) -> object:
+    async def send(self, client: VcoClientProtocol, request: RoleRequest) -> None:
         """Send a request through the client's current binding."""
-        return await self._send(group_for(client, self.owner), request)
+        await self._send(group_for(client, self.owner), request)
 
 
 def _role[**P, R: RoleRequest](endpoint: Declared[P, R, _Sender[R]]) -> RoleCall:
-    async def send(group: Group, request: RoleRequest) -> object:
+    async def send(group: Group, request: RoleRequest) -> None:
         if not isinstance(request, endpoint.model):
             raise TypeError(f"{endpoint.method} requires {endpoint.model.__name__}")
-        return await endpoint.on(group).send(request)
+        _ = await endpoint.on(group).send(request)
 
     return RoleCall(
         endpoint.name, endpoint.method, endpoint.model, endpoint.owner, send
@@ -422,7 +422,7 @@ async def send_step(  # noqa: PLR0913 (existing: split it when it next changes)
         segment_object_id=step.segment_object_id,
         enterprise_id=missing_if_none(enterprise_id),
     )
-    _ = await call.send(client, request)
+    await call.send(client, request)
 
 
 def hubs_in_use(

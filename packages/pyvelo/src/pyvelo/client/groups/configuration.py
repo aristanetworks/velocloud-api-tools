@@ -79,6 +79,9 @@ from pyvelo.client.schemas.configuration import (
     UpdateConfigurationModule,
     UpdateConfigurationModuleResult,
 )
+from pyvelo.client.schemas.configuration import (
+    module_name as configuration_module_name,
+)
 from pyvelo.client.schemas.profiles import (
     CreateProfile,
     CreateProfileResult,
@@ -93,14 +96,8 @@ if TYPE_CHECKING:
 
 from typing import Final, final
 
-from pyvelo.client.attributes import (
-    APP_CATALOG_READ,
-    MODULE_CONFIGURATION_READ,
-    OperationAttributes,
-    helper,
-    read,
-)
-from pyvelo.client.endpoints import Call, Group, ListCall, RootCall, shaped
+from pyvelo.client.attributes import OperationAttributes, helper, read
+from pyvelo.client.endpoints import Call, Group, ListCall, RootCall
 from pyvelo.client.exceptions import (
     VcoError,
 )
@@ -435,7 +432,7 @@ def check_found_insert[M: ConfigurationModuleBase](
 
 def _require_plan_for(plan: ModulePlan, module: ConfigurationModuleBase) -> str:
     """Reject a plan for another module name before sending."""
-    module_name = str(getattr(module, "name", MISSING))
+    module_name = configuration_module_name(module)
     if plan.name != module_name:
         raise ValueError(
             f"the plan is for {python_module_name(plan.name)}, not "
@@ -636,13 +633,7 @@ def _check_stored[M: ConfigurationModuleBase](
 
 
 _INSERT: Final = "configuration/insertConfigurationModule"
-_INSERT_ATTRIBUTES: Final = OperationAttributes(
-    anchor="profile",
-    entity="module",
-    kind="configuration",
-    effect="create",
-    topics=frozenset({"platform"}),
-)
+
 _MODULES: Final = "configuration/getConfigurationModules"
 _UPDATE: Final = "configuration/updateConfigurationModule"
 _ROWS_NOT_LOADED: Final = _level_context(None, refs_loaded=False)
@@ -652,18 +643,6 @@ def _without_data(request: GetConfigurationModules) -> GetConfigurationModules:
     if request.no_data is False:
         raise ValueError("module versions require no_data=True")
     return request.model_copy(update={"no_data": True})
-
-
-def _row_back(request: UpdateConfigurationModule) -> UpdateConfigurationModule:
-    if request.return_data is False:
-        raise ValueError("return_data=False conflicts with a stored row")
-    return request.model_copy(update={"return_data": True})
-
-
-def _rows_back(request: UpdateConfigurationModule) -> UpdateConfigurationModule:
-    if request.return_data is True:
-        raise ValueError("row count conflicts with return_data=True")
-    return request
 
 
 def _stale_version(
@@ -709,25 +688,6 @@ def _leveled(
     return answer.root
 
 
-_PROFILE_MODULE_CONFIGURATION_READ = read(
-    "module", "configuration", "platform", anchor="profile"
-)
-_PROFILE_MODULE_CONFIGURATION_UPDATE = OperationAttributes(
-    anchor="profile",
-    entity="module",
-    kind="configuration",
-    effect="update",
-    topics=frozenset({"platform"}),
-)
-
-_MODULE_CONFIGURATION_UPDATE = OperationAttributes(
-    entity="module",
-    kind="configuration",
-    effect="update",
-    topics=frozenset({"platform"}),
-)
-
-
 @final
 class ConfigurationGroup(Group):
     """The VCO's ``configuration/`` methods."""
@@ -736,22 +696,16 @@ class ConfigurationGroup(Group):
         method="configuration/getConfiguration",
         request=GetConfiguration,
         result=_RawConfiguration,
-        attributes=read("configuration", "configuration", "platform", anchor="profile"),
+        attributes=read("configuration"),
     )
     _module_rows = Call(
         method="configuration/getConfiguration",
         request=GetConfiguration,
         result=_ConfigurationRows,
-        attributes=_PROFILE_MODULE_CONFIGURATION_READ,
+        attributes=read("configuration"),
     )
     delete_configuration_module = Call(
-        attributes=OperationAttributes(
-            entity="module",
-            kind="configuration",
-            effect="delete",
-            topics=frozenset({"platform"}),
-            destructive=True,
-        ),
+        attributes=OperationAttributes(kind="configuration", effect="delete"),
         method="configuration/deleteConfigurationModule",
         request=DeleteConfigurationModule,
         result=RowsModifiedConfirmation,
@@ -763,7 +717,7 @@ class ConfigurationGroup(Group):
     was deleted."""
 
     get_edge_configuration_modules = RootCall(
-        attributes=MODULE_CONFIGURATION_READ,
+        attributes=read("configuration"),
         method=_MODULES,
         request=GetConfigurationModules,
         result=ConfigurationModuleList[Edge],
@@ -772,7 +726,7 @@ class ConfigurationGroup(Group):
     """An edge configuration's modules."""
 
     get_profile_configuration_modules = RootCall(
-        attributes=MODULE_CONFIGURATION_READ,
+        attributes=read("configuration"),
         method=_MODULES,
         request=GetConfigurationModules,
         result=ConfigurationModuleList[Profile],
@@ -781,7 +735,7 @@ class ConfigurationGroup(Group):
     """A profile configuration's modules."""
 
     get_configuration_module_versions = ListCall(
-        attributes=MODULE_CONFIGURATION_READ,
+        attributes=read("configuration"),
         method=_MODULES,
         request=GetConfigurationModules,
         item=ConfigurationModuleVersion,
@@ -789,50 +743,46 @@ class ConfigurationGroup(Group):
     )
     """The identity and ``version`` of each module row *request* selects.
 
-    One ``configuration/getConfigurationModules`` request, sent with
-    ``noData`` whatever *request* says, so that no row's data or refs is
-    read or parsed. ``write_module`` reads a module's version so before
-    an update that sends refs."""
+    One ``configuration/getConfigurationModules`` request, always sent with
+    ``noData``, so that no row's data or refs is read or parsed; a request with
+    ``no_data=False`` raises ``ValueError``. ``write_module`` reads a module's
+    version so before an update that sends refs."""
 
     _update_configuration_module_rows = Call(
-        attributes=_MODULE_CONFIGURATION_UPDATE,
+        attributes=OperationAttributes(kind="configuration", effect="update"),
         method=_UPDATE,
         request=UpdateConfigurationModule,
         result=RowsModifiedConfirmation,
-        adjust=_rows_back,
         refuse=_stale_version,
     )
     """Update a module, answered with the count of rows written."""
 
     _update_edge_configuration_module = RootCall(
-        attributes=_MODULE_CONFIGURATION_UPDATE,
+        attributes=OperationAttributes(kind="configuration", effect="update"),
         method=_UPDATE,
         request=UpdateConfigurationModule,
         result=UpdateConfigurationModuleResult[Edge],
-        adjust=_row_back,
         validation_context=_level_context(ConfigContext.EDGE),
         refuse=_stale_version,
     )
     """Update an edge's module, answered with the row as stored (or a row count)."""
 
     _update_profile_configuration_module = RootCall(
-        attributes=_MODULE_CONFIGURATION_UPDATE,
+        attributes=OperationAttributes(kind="configuration", effect="update"),
         method=_UPDATE,
         request=UpdateConfigurationModule,
         result=UpdateConfigurationModuleResult[Profile],
-        adjust=_row_back,
         validation_context=_level_context(ConfigContext.PROFILE),
         refuse=_stale_version,
     )
     """Update a profile's module, answered with the row as stored (or a row count)."""
 
     _update_unleveled_configuration_module = RootCall(
-        attributes=_MODULE_CONFIGURATION_UPDATE,
+        attributes=OperationAttributes(kind="configuration", effect="update"),
         method=_UPDATE,
         request=UpdateConfigurationModule,
         result=UnleveledAnswer,
         validation_context=_level_context(None),
-        adjust=_row_back,
         refuse=_stale_version,
     )
     """Update a module of an unknown level; a firewall row stays raw JSON."""
@@ -846,7 +796,7 @@ class ConfigurationGroup(Group):
         self, request: GetConfigurationModules, *, layer: type[Profile]
     ) -> Sequence[AnyConfigurationModule[Profile]]: ...
     @helper(
-        attributes=_PROFILE_MODULE_CONFIGURATION_READ,
+        attributes=read("configuration"),
     )
     async def get_configuration_modules(
         self, request: GetConfigurationModules, *, layer: type[Edge | Profile]
@@ -865,7 +815,7 @@ class ConfigurationGroup(Group):
         return await self.get_profile_configuration_modules.send(request)
 
     @helper(
-        attributes=_PROFILE_MODULE_CONFIGURATION_UPDATE,
+        attributes=OperationAttributes(kind="configuration", effect="update"),
     )
     async def update_configuration_module(
         self,
@@ -906,7 +856,7 @@ class ConfigurationGroup(Group):
         method=_INSERT,
         request=InsertConfigurationModuleBase,
         result=InsertedConfigurationModule[Edge],
-        attributes=_INSERT_ATTRIBUTES,
+        attributes=OperationAttributes(kind="configuration", effect="create"),
         validation_context=_level_context(ConfigContext.EDGE, refs_loaded=False),
     )
 
@@ -914,7 +864,7 @@ class ConfigurationGroup(Group):
         method=_INSERT,
         request=InsertConfigurationModuleBase,
         result=InsertedConfigurationModule[Profile],
-        attributes=_INSERT_ATTRIBUTES,
+        attributes=OperationAttributes(kind="configuration", effect="create"),
         validation_context=_level_context(ConfigContext.PROFILE, refs_loaded=False),
     )
 
@@ -922,7 +872,7 @@ class ConfigurationGroup(Group):
         method=_INSERT,
         request=InsertConfigurationModuleBase,
         result=InsertedConfigurationModule[Edge],
-        attributes=_INSERT_ATTRIBUTES,
+        attributes=OperationAttributes(kind="configuration", effect="create"),
         validation_context=_level_context(None, refs_loaded=False),
     )
 
@@ -930,23 +880,18 @@ class ConfigurationGroup(Group):
         method=_INSERT,
         request=InsertConfigurationModuleBase,
         result=InsertConfigurationModuleResult,
-        attributes=_INSERT_ATTRIBUTES,
+        attributes=OperationAttributes(kind="configuration", effect="create"),
     )
 
     create_enterprise_profile = Call(
         method="configuration/cloneEnterpriseTemplate",
         request=CreateProfile,
         result=CreateProfileResult,
-        attributes=OperationAttributes(
-            entity="profile",
-            kind="configuration",
-            effect="create",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=OperationAttributes(kind="configuration", effect="create"),
     )
     """Create a new enterprise configuration profile."""
 
-    @shaped(_configuration_record)
+    @helper(_configuration_record.attributes)
     async def get_configuration(
         self, request: GetConfiguration
     ) -> EdgeConfiguration | EnterpriseConfigurationProfile:
@@ -966,7 +911,7 @@ class ConfigurationGroup(Group):
             return EdgeConfiguration.model_validate_json(text).for_edge()
         return EnterpriseConfigurationProfile.model_validate_json(text).for_profile()
 
-    @shaped(_module_rows)
+    @helper(_module_rows.attributes)
     async def get_configuration_rows(
         self, request: GetConfiguration
     ) -> list[dict[str, Any]]:
@@ -985,17 +930,11 @@ class ConfigurationGroup(Group):
         method="configuration/deleteConfiguration",
         request=DeleteConfiguration,
         result=RowsModifiedConfirmation,
-        attributes=OperationAttributes(
-            entity="profile",
-            kind="configuration",
-            effect="delete",
-            topics=frozenset({"platform"}),
-            destructive=True,
-        ),
+        attributes=OperationAttributes(kind="configuration", effect="delete"),
     )
     """Delete a configuration/profile from the enterprise."""
 
-    @helper(_INSERT_ATTRIBUTES)
+    @helper(OperationAttributes(kind="configuration", effect="create"))
     async def insert_configuration_module(
         self,
         request: InsertConfigurationModule,
@@ -1027,7 +966,7 @@ class ConfigurationGroup(Group):
             raise VcoOperationError("insert configuration module", result.error)
         return result
 
-    @helper(_PROFILE_MODULE_CONFIGURATION_READ)
+    @helper(read("configuration"))
     async def check_module_version[M: ConfigurationModuleBase](
         self,
         module: M,
@@ -1047,8 +986,7 @@ class ConfigurationGroup(Group):
         different module name raises ValueError.
         """
         _require_plan_for(plan, module)
-        if enterprise_id is None:
-            enterprise_id = self.enterprise_id
+        enterprise_id = self.enterprise_or_default(enterprise_id)
         if (
             plan.operation != "update"
             or plan.refs is None
@@ -1066,7 +1004,7 @@ class ConfigurationGroup(Group):
             return None
         return await _check_stale(self, module, plan, enterprise_id, reads)
 
-    @helper(_PROFILE_MODULE_CONFIGURATION_UPDATE)
+    @helper(OperationAttributes(kind="configuration", effect="update"))
     async def write_module[M: ConfigurationModuleBase](  # noqa: PLR0913 (a public operation: each argument is an option of the write)
         self,
         module: M,
@@ -1091,8 +1029,7 @@ class ConfigurationGroup(Group):
         Reread before retrying after WriteOutcomeUnknownError.
         """
         _require_plan_for(plan, module)
-        if enterprise_id is None:
-            enterprise_id = self.enterprise_id
+        enterprise_id = self.enterprise_or_default(enterprise_id)
         if plan.operation == "none":
             return ModuleWrite(plan.name, "none", module, plan)
         sending = _Sending(
@@ -1137,7 +1074,7 @@ class ConfigurationGroup(Group):
         return write
 
     @helper(
-        _PROFILE_MODULE_CONFIGURATION_UPDATE,
+        OperationAttributes(kind="configuration", effect="update"),
     )
     async def update_module[M: ConfigurationModuleBase](  # noqa: PLR0913 (existing: split it when it next changes)
         self,
@@ -1204,7 +1141,7 @@ class ConfigurationGroup(Group):
         method="configuration/getIdentifiableApplications",
         request=GetIdentifiableApplications,
         result=GetApplicationsResult,
-        attributes=APP_CATALOG_READ,
+        attributes=read("catalog"),
     )
     """Look up application IDs, names and categories recognized by deep packet
     inspection, including custom applications.
@@ -1214,7 +1151,7 @@ class ConfigurationGroup(Group):
         method="configuration/getRoutableApplications",
         request=GetRoutableApplications,
         result=GetApplicationsResult,
-        attributes=APP_CATALOG_READ,
+        attributes=read("catalog"),
     )
     """List applications the Edge can route from the first packet, before deep packet
     inspection identifies the flow.
@@ -1224,7 +1161,7 @@ class ConfigurationGroup(Group):
         method="configuration/getApplications",
         request=GetRoutableApplications,
         result=GetAllApplicationsResult,
-        attributes=APP_CATALOG_READ,
+        attributes=read("catalog"),
     )
     """Read routable applications and the full application catalog in separate
     sections.

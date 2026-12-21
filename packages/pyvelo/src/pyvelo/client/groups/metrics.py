@@ -2,7 +2,7 @@
 
 from typing import Final, final
 
-from pyvelo.client.attributes import LINK_SERIES_READ, read
+from pyvelo.client.attributes import read
 from pyvelo.client.endpoints import (
     Call,
     FilteredList,
@@ -103,27 +103,12 @@ def _dest_spec(
     return dest_filterable(request.attribute)
 
 
-_FLOW_METRICS_READ = read("flow", "metrics", "applications")
-_FIREWALL_IDPS_METRICS_READ = read("firewall_idps", "metrics", "security")
-_FIREWALL_MALICIOUS_IP_METRICS_READ = read(
-    "firewall_malicious_ip", "metrics", "security"
-)
-_FIREWALL_URL_CATEGORY_METRICS_READ = read(
-    "firewall_url_category", "metrics", "security"
-)
-_FIREWALL_URL_REPUTATION_METRICS_READ = read(
-    "firewall_url_reputation", "metrics", "security"
-)
-_EDGE_METRICS_READ = read("edge", "metrics", "security", summary=True)
-_NSD_TUNNEL_METRICS_READ = read("nsd_tunnel", "metrics", "services")
-
-
 @final
 class MetricsGroup(Group):
     """The VCO's ``metrics/`` methods."""
 
     get_edge_sdwan_peer_path_metrics = ListCall(
-        attributes=read("path", "metrics", "overlay"),
+        attributes=read("metrics"),
         method="metrics/getEdgeSDWANPeerPathMetrics",
         request=GetEdgeSdwanPeerPathMetrics,
         item=SdwanEdgePeerPathMetricsItem,
@@ -133,7 +118,7 @@ class MetricsGroup(Group):
     """
 
     get_edge_sdwan_peer_path_series = ListCall(
-        attributes=read("path", "series", "overlay"),
+        attributes=read("series"),
         method="metrics/getEdgeSDWANPeerPathSeries",
         request=GetEdgeSdwanPeerPathSeries,
         item=SdwanEdgePeerPathSeriesItem,
@@ -143,7 +128,7 @@ class MetricsGroup(Group):
     """
 
     get_enterprise_flow_metrics = FilteredList(
-        attributes=_FLOW_METRICS_READ,
+        attributes=read("metrics"),
         method="metrics/getEnterpriseFlowMetrics",
         request=GetEnterpriseFlowMetrics,
         item=EnterpriseFlowMetricsItem,
@@ -153,7 +138,7 @@ class MetricsGroup(Group):
     """
 
     get_edge_app_metrics = FilteredList(
-        attributes=read("app", "metrics", "applications"),
+        attributes=read("metrics"),
         method="metrics/getEdgeAppMetrics",
         request=GetEdgeAppMetrics,
         item=EdgeAppMetricsItem,
@@ -161,7 +146,7 @@ class MetricsGroup(Group):
     """Summarize Edge traffic in bytes, packets and duration by application."""
 
     get_edge_device_metrics = FilteredList(
-        attributes=read("device", "metrics", "applications"),
+        attributes=read("metrics"),
         method="metrics/getEdgeDeviceMetrics",
         request=GetEdgeDeviceMetrics,
         item=EdgeDeviceMetricsItem,
@@ -169,7 +154,7 @@ class MetricsGroup(Group):
     """Summarize Edge traffic by client device over the selected interval."""
 
     get_edge_status_metrics = Call(
-        attributes=read("edge", "metrics", "platform"),
+        attributes=read("metrics"),
         method="metrics/getEdgeStatusMetrics",
         request=GetEdgeStatusMetrics,
         result=EdgeStatusMetricsResult,
@@ -179,7 +164,7 @@ class MetricsGroup(Group):
     """
 
     get_edge_link_metrics = ListCall(
-        attributes=read("link", "metrics", "overlay"),
+        attributes=read("metrics"),
         method="metrics/getEdgeLinkMetrics",
         request=GetEdgeLinkMetrics,
         item=EdgeLinkMetricsItem,
@@ -187,7 +172,7 @@ class MetricsGroup(Group):
     """Summarize traffic and performance for each WAN link on the Edge."""
 
     get_edge_flow_visibility_metrics = PagedRead(
-        attributes=_FLOW_METRICS_READ,
+        attributes=read("metrics"),
         method="metrics/getEdgeFlowVisibilityMetrics",
         request=GetEdgeFlowVisibilityMetrics,
         item=FlowVisibilityItem,
@@ -205,7 +190,7 @@ class MetricsGroup(Group):
     read's ``filter_report``, with *quick_search*, which is matched literally."""
 
     get_edge_link_series = ListCall(
-        attributes=LINK_SERIES_READ,
+        attributes=read("series"),
         method="metrics/getEdgeLinkSeries",
         request=GetEdgeLinkSeries,
         item=EdgeLinkSeriesItem,
@@ -215,7 +200,7 @@ class MetricsGroup(Group):
     """
 
     get_edge_status_series = Call(
-        attributes=read("edge", "series", "platform"),
+        attributes=read("series"),
         method="metrics/getEdgeStatusSeries",
         request=GetEdgeStatusSeries,
         result=EdgeStatusSeriesResult,
@@ -223,7 +208,7 @@ class MetricsGroup(Group):
     """Read time-stamped Edge health samples for the requested metrics."""
 
     get_edge_app_series = FilteredList(
-        attributes=read("app", "series", "applications"),
+        attributes=read("series"),
         method="metrics/getEdgeAppSeries",
         request=GetEdgeAppSeries,
         item=EdgeAppSeriesItem,
@@ -233,7 +218,7 @@ class MetricsGroup(Group):
     """
 
     get_edge_category_metrics = FilteredList(
-        attributes=read("app_category", "metrics", "applications"),
+        attributes=read("metrics"),
         method="metrics/getEdgeCategoryMetrics",
         request=GetEdgeCategoryMetrics,
         item=EdgeCategoryMetricsItem,
@@ -241,7 +226,7 @@ class MetricsGroup(Group):
     """Summarize Edge traffic by application category over the selected interval."""
 
     get_edge_dest_metrics = FilteredList(
-        attributes=read("destination", "metrics", "applications"),
+        attributes=read("metrics"),
         method="metrics/getEdgeDestMetrics",
         request=GetEdgeDestMetrics,
         item=EdgeDestMetricsItem,
@@ -252,7 +237,7 @@ class MetricsGroup(Group):
     """
 
     get_edge_segment_metrics = FilteredList(
-        attributes=read("segment", "metrics", "platform"),
+        attributes=read("metrics"),
         method="metrics/getEdgeSegmentMetrics",
         request=GetEdgeSegmentMetrics,
         item=EdgeSegmentMetricsItem,
@@ -260,7 +245,7 @@ class MetricsGroup(Group):
     """Summarize Edge traffic for each network segment."""
 
     get_edge_network_interface_metrics = ListCall(
-        attributes=read("interface", "metrics", "overlay"),
+        attributes=read("metrics"),
         method="metrics/getEdgeNetworkInterfaceMetrics",
         request=GetEdgeNetworkInterfaceMetrics,
         item=EdgeNetworkInterfaceMetricsItem,
@@ -269,7 +254,7 @@ class MetricsGroup(Group):
     """Summarize traffic and performance for each network interface on the Edge."""
 
     get_edge_network_interface_series = ListCall(
-        attributes=read("interface", "series", "overlay"),
+        attributes=read("series"),
         method="metrics/getEdgeNetworkInterfaceSeries",
         request=GetEdgeNetworkInterfaceSeries,
         item=EdgeNetworkInterfaceSeriesItem,
@@ -278,7 +263,7 @@ class MetricsGroup(Group):
     """Read time-stamped traffic samples for each network interface on the Edge."""
 
     get_edge_app_link_metrics = FilteredList(
-        attributes=read("app", "metrics", "applications", anchor="edge"),
+        attributes=read("metrics"),
         method="metrics/getEdgeAppLinkMetrics",
         request=GetEdgeAppLinkMetrics,
         item=EdgeAppLinkMetricsItem,
@@ -286,7 +271,7 @@ class MetricsGroup(Group):
     """Summarize application traffic on each WAN link of the Edge."""
 
     get_edge_app_link_series = FilteredList(
-        attributes=read("app", "series", "applications", anchor="edge"),
+        attributes=read("series"),
         method="metrics/getEdgeAppLinkSeries",
         request=GetEdgeAppLinkSeries,
         item=EdgeAppLinkSeriesItem,
@@ -294,7 +279,7 @@ class MetricsGroup(Group):
     """Read a time series of application traffic for each WAN link of the Edge."""
 
     get_edge_category_series = FilteredList(
-        attributes=read("app_category", "series", "applications"),
+        attributes=read("series"),
         method="metrics/getEdgeCategorySeries",
         request=GetEdgeCategorySeries,
         item=EdgeCategorySeriesItem,
@@ -302,7 +287,7 @@ class MetricsGroup(Group):
     """Read Edge traffic samples grouped by application category."""
 
     get_edge_dest_series = FilteredList(
-        attributes=read("destination", "series", "applications"),
+        attributes=read("series"),
         method="metrics/getEdgeDestSeries",
         request=GetEdgeDestSeries,
         item=EdgeDestSeriesItem,
@@ -311,7 +296,7 @@ class MetricsGroup(Group):
     """Read Edge traffic samples grouped by the selected destination attribute."""
 
     get_edge_device_series = FilteredList(
-        attributes=read("device", "series", "applications"),
+        attributes=read("series"),
         method="metrics/getEdgeDeviceSeries",
         request=GetEdgeDeviceSeries,
         item=EdgeDeviceSeriesItem,
@@ -319,7 +304,7 @@ class MetricsGroup(Group):
     """Read Edge traffic samples for each client device."""
 
     get_edge_segment_series = FilteredList(
-        attributes=read("segment", "series", "platform"),
+        attributes=read("series"),
         method="metrics/getEdgeSegmentSeries",
         request=GetEdgeSegmentSeries,
         item=EdgeSegmentSeriesItem,
@@ -327,7 +312,7 @@ class MetricsGroup(Group):
     """Read Edge traffic samples for each network segment."""
 
     get_gateway_status_metrics = Call(
-        attributes=read("gateway", "metrics", "platform"),
+        attributes=read("metrics"),
         method="metrics/getGatewayStatusMetrics",
         request=GetGatewayStatusMetrics,
         result=GatewayStatusMetricsResult,
@@ -337,7 +322,7 @@ class MetricsGroup(Group):
     """
 
     get_gateway_status_series = Call(
-        attributes=read("gateway", "series", "platform"),
+        attributes=read("series"),
         method="metrics/getGatewayStatusSeries",
         request=GetGatewayStatusSeries,
         result=GatewayStatusSeriesResult,
@@ -347,7 +332,7 @@ class MetricsGroup(Group):
     """
 
     get_edge_firewall_idps_metrics = SortedList(
-        attributes=_FIREWALL_IDPS_METRICS_READ,
+        attributes=read("metrics"),
         method="metrics/getEdgeFirewallIdpsMetrics",
         request=GetEdgeFirewallIdpsMetrics,
         item=FirewallIdpsMetricsItem,
@@ -361,7 +346,7 @@ class MetricsGroup(Group):
     ``filter_report`` beside them records the rank sent."""
 
     get_edge_firewall_idps_series = ListCall(
-        attributes=read("firewall_idps", "series", "security"),
+        attributes=read("series"),
         method="metrics/getEdgeFirewallIdpsSeries",
         request=GetEdgeFirewallIdpsSeries,
         item=FirewallIdpsSeriesItem,
@@ -371,7 +356,7 @@ class MetricsGroup(Group):
     """
 
     get_edge_firewall_malicious_ip_metrics = SortedList(
-        attributes=_FIREWALL_MALICIOUS_IP_METRICS_READ,
+        attributes=read("metrics"),
         method="metrics/getEdgeFirewallMaliciousIpMetrics",
         request=GetEdgeFirewallMaliciousIpMetrics,
         item=FirewallMaliciousIpMetricsItem,
@@ -386,7 +371,7 @@ class MetricsGroup(Group):
     records the rank sent."""
 
     get_edge_firewall_url_category_metrics = FilteredList(
-        attributes=_FIREWALL_URL_CATEGORY_METRICS_READ,
+        attributes=read("metrics"),
         method="metrics/getEdgeFirewallUrlCategoryMetrics",
         request=GetEdgeFirewallUrlCategoryMetrics,
         item=FirewallUrlCategoryMetricsItem,
@@ -397,7 +382,7 @@ class MetricsGroup(Group):
     """
 
     get_edge_firewall_url_reputation_metrics = SortedList(
-        attributes=_FIREWALL_URL_REPUTATION_METRICS_READ,
+        attributes=read("metrics"),
         method="metrics/getEdgeFirewallUrlReputationMetrics",
         request=GetEdgeFirewallUrlReputationMetrics,
         item=FirewallUrlReputationMetricsItem,
@@ -412,7 +397,7 @@ class MetricsGroup(Group):
     beside them records the rank sent."""
 
     get_enterprise_firewall_idps_metrics = FilteredList(
-        attributes=_FIREWALL_IDPS_METRICS_READ,
+        attributes=read("metrics"),
         method="metrics/getEnterpriseFirewallIdpsMetrics",
         request=GetEnterpriseFirewallIdpsMetrics,
         item=FirewallIdpsMetricsItem,
@@ -422,7 +407,7 @@ class MetricsGroup(Group):
     """
 
     get_enterprise_firewall_edge_count_metrics = Call(
-        attributes=_EDGE_METRICS_READ,
+        attributes=read("metrics"),
         method="metrics/getEnterpriseFirewallEdgeCountMetrics",
         request=GetEnterpriseFirewallEdgeCountMetrics,
         result=EnterpriseFirewallEdgeCountMetricsResult,
@@ -433,7 +418,7 @@ class MetricsGroup(Group):
     """
 
     get_enterprise_firewall_edge_summary_metrics = SortedList(
-        attributes=_EDGE_METRICS_READ,
+        attributes=read("metrics"),
         method="metrics/getEnterpriseFirewallEdgeSummaryMetrics",
         request=GetEnterpriseFirewallEdgeSummaryMetrics,
         item=FirewallEdgeSummaryMetricsItem,
@@ -447,7 +432,7 @@ class MetricsGroup(Group):
     the ``filter_report`` beside them records the rank sent."""
 
     get_enterprise_firewall_malicious_ip_metrics = SortedList(
-        attributes=_FIREWALL_MALICIOUS_IP_METRICS_READ,
+        attributes=read("metrics"),
         method="metrics/getEnterpriseFirewallMaliciousIpMetrics",
         request=GetEnterpriseFirewallMaliciousIpMetrics,
         item=FirewallMaliciousIpMetricsItem,
@@ -461,7 +446,7 @@ class MetricsGroup(Group):
     keeps its top rows; the ``filter_report`` beside them records the rank sent."""
 
     get_enterprise_firewall_url_category_metrics = FilteredList(
-        attributes=_FIREWALL_URL_CATEGORY_METRICS_READ,
+        attributes=read("metrics"),
         method="metrics/getEnterpriseFirewallUrlCategoryMetrics",
         request=GetEnterpriseFirewallUrlCategoryMetrics,
         item=FirewallUrlCategoryMetricsItem,
@@ -472,7 +457,7 @@ class MetricsGroup(Group):
     """
 
     get_enterprise_firewall_url_reputation_metrics = SortedList(
-        attributes=_FIREWALL_URL_REPUTATION_METRICS_READ,
+        attributes=read("metrics"),
         method="metrics/getEnterpriseFirewallUrlReputationMetrics",
         request=GetEnterpriseFirewallUrlReputationMetrics,
         item=FirewallUrlReputationMetricsItem,
@@ -486,7 +471,7 @@ class MetricsGroup(Group):
     beside them records the rank sent."""
 
     get_nsd_tunnel_stats = ListCall(
-        attributes=_NSD_TUNNEL_METRICS_READ,
+        attributes=read("metrics"),
         method="metrics/getNSDTunnelStats",
         request=GetNsdTunnelStats,
         item=NsdTunnelStatsResultItem,
@@ -497,7 +482,7 @@ class MetricsGroup(Group):
     """
 
     get_nsd_edge_tunnel_stats = ListCall(
-        attributes=_NSD_TUNNEL_METRICS_READ,
+        attributes=read("metrics"),
         method="metrics/getNSDEdgeTunnelStats",
         request=GetNsdEdgeTunnelStats,
         item=NsdEdgeTunnelStatsResultItem,

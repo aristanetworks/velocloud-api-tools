@@ -12,8 +12,7 @@ never the client's portal methods.
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from operator import attrgetter
-from typing import Never, Protocol, Self, cast, overload, override
+from typing import Never, Self, cast, overload, override
 from uuid import UUID
 
 from pydantic import MISSING, BaseModel, RootModel
@@ -70,6 +69,10 @@ class Group:
         self.client: VcoClientBaseProtocol = client
         self.enterprise_id: int | None = enterprise_id
 
+    def enterprise_or_default(self, enterprise_id: int | None) -> int | None:
+        """*enterprise_id*, or the group's default when it is None."""
+        return self.enterprise_id if enterprise_id is None else enterprise_id
+
     def scoped[R: VcoModel](self, request: R) -> R:
         """*request* with the default enterprise, unless it names one or has none."""
         if (
@@ -113,10 +116,15 @@ class Declared[**P, Req: VcoModel, Bound](ABC):
 
     def on(self, group: Group) -> Bound:
         """Look up the bound operation, including a guard installed on the group."""
-        if isinstance(group, self.owner) and self.name not in vars(group):
+        if not isinstance(group, self.owner):
+            raise TypeError(
+                f"{self.method} belongs to {self.owner.__name__}, "
+                f"not {type(group).__name__}"
+            )
+        if self.name not in vars(group):
             return self._bind(group)
-        # Dynamic descriptor lookup loses the generic return type of __get__.
-        return cast("Bound", attrgetter(self.name)(group))
+        # A guard set on the group instance is found by name, which loses Bound.
+        return cast("Bound", getattr(group, self.name))
 
     def prepared(self, group: Group, request: Req) -> Req:
         """Apply enterprise scope before the operation adjustment."""
@@ -286,22 +294,22 @@ class FilteredCall[**P, Req: FilterableRequest, Res: BaseModel](
 
     @override
     def _bind(self, group: Group) -> "_BoundFilteredCall[P, Req, Res]":
-        return _BoundFilteredCall(self, group)
+        return _BoundFilteredCall(self, group, _Choices())
 
 
 class _BoundFilteredCall[**P, Req: FilterableRequest, Res: BaseModel]:
-    def __init__(self, endpoint: FilteredCall[P, Req, Res], group: Group) -> None:
+    def __init__(
+        self, endpoint: FilteredCall[P, Req, Res], group: Group, choices: _Choices
+    ) -> None:
         self.endpoint: FilteredCall[P, Req, Res] = endpoint
         self.group: Group = group
-        self.choices: _Choices = _Choices()
+        self.choices: _Choices = choices
 
     def where(
         self, filters: Filter | None = None, *, ids: IdentityLookup | None = None
     ) -> Self:
         """Filter before the VCO computes the result."""
-        bound = type(self)(self.endpoint, self.group)
-        bound.choices = _Choices(filters=filters, ids=ids)
-        return bound
+        return type(self)(self.endpoint, self.group, _Choices(filters=filters, ids=ids))
 
     def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Awaitable[Reported[Res]]:
         return self.send(self.endpoint.request(*args, **kwargs))
@@ -680,17 +688,3 @@ class SearchCall:
     ) -> SearchReply:
         """Send a single page request."""
         return await client.search(self.resource, enterprise_logical_id, params)
-
-
-class _Decorator(Protocol):
-    def __call__[F: Callable[..., object]](self, fn: F, /) -> F: ...
-
-
-def shaped[**P, R: VcoModel, B](endpoint: Declared[P, R, B]) -> _Decorator:
-    """Link a helper to the declaration whose response it shapes."""
-
-    def decorate[F: Callable[..., object]](fn: F) -> F:
-        vars(fn)["__pyvelo_endpoint__"] = endpoint
-        return fn
-
-    return decorate

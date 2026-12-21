@@ -57,9 +57,6 @@ from pyvelo.core import (
 )
 from pyvelo.core.filters import Filter
 
-_ENTERPRISE: Final = read(
-    "event", "events", "alerts", anchor="enterprise", time="interval"
-)
 _EVENT_LIST: Final = "event/getEnterpriseEventsList"
 ENTERPRISE_EVENT_PAGE: Final = "event/getEnterpriseEvents"
 
@@ -72,13 +69,13 @@ class EventGroup(Group):
         method=ENTERPRISE_EVENT_PAGE,
         request=GetEnterpriseEventPage,
         result=PaginatedResult[GetEnterpriseEventsItem],
-        attributes=_ENTERPRISE,
+        attributes=read("events"),
     )
     _read_enterprise_event_list_page = Call(
         method=_EVENT_LIST,
         request=GetEnterpriseEvents,
         result=PaginatedResult[GetEnterpriseEventsItem],
-        attributes=_ENTERPRISE,
+        attributes=read("events"),
     )
 
     @cached_property
@@ -89,7 +86,7 @@ class EventGroup(Group):
         method=_EVENT_LIST,
         request=EnterpriseEventCount,
         result=EventCount,
-        attributes=_ENTERPRISE,
+        attributes=read("events"),
     )
 
     async def _count_enterprise_events(self, request: EnterpriseEventCount) -> int:
@@ -99,7 +96,7 @@ class EventGroup(Group):
         method=_EVENT_LIST,
         request=GetEnterpriseEvents,
         item=GetEnterpriseEventsItem,
-        attributes=_ENTERPRISE,
+        attributes=read("events"),
     )
     """Retrieve enterprise events (alerts, edge state changes, link events).
 
@@ -107,7 +104,7 @@ class EventGroup(Group):
     *filters* and *sort*; pyvelo applies the rest and records the split as the
     read's ``filter_report``, with *quick_search*, which is matched literally."""
 
-    @helper(_ENTERPRISE)
+    @helper(read("events"))
     async def read_enterprise_events(
         self,
         enterprise_id: int | MISSING,
@@ -142,7 +139,7 @@ class EventGroup(Group):
             max_items=max_items,
         )
 
-    @helper(_ENTERPRISE)
+    @helper(read("events"))
     async def poll_events(
         self,
         cursor: str | None = None,
@@ -161,8 +158,7 @@ class EventGroup(Group):
         EventRecoveryError carries unchecked ranges and the original checkpoint.
         StreamCursorError indicates an invalid or mismatched checkpoint.
         """
-        if enterprise_id is None:
-            enterprise_id = self.enterprise_id
+        enterprise_id = self.enterprise_or_default(enterprise_id)
         if cursor is None:
             position = StreamCursor.events(
                 self.client,
@@ -197,7 +193,7 @@ class EventGroup(Group):
             clock=utc_now,
         )
 
-    @helper(_ENTERPRISE)
+    @helper(read("events"))
     async def stream_events(
         self,
         enterprise_id: int | None = None,
@@ -258,7 +254,7 @@ class EventGroup(Group):
         method="event/getOperatorEventsList",
         request=GetOperatorEventsList,
         item=OperatorEventItem,
-        attributes=read("event", "events", "alerts", anchor="operator"),
+        attributes=read("events"),
     )
     """Read the operator's gateway, user and system events, newest first.
 
@@ -269,7 +265,7 @@ class EventGroup(Group):
         method="event/getProxyEventsList",
         request=GetProxyEventsList,
         item=ProxyEventItem,
-        attributes=read("event", "events", "alerts", anchor="partner"),
+        attributes=read("events"),
     )
     """Read a partner's events across its enterprises, newest first.
 

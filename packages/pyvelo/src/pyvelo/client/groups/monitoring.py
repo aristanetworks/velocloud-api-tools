@@ -6,7 +6,7 @@ from typing import Final, final
 
 from pydantic import RootModel
 
-from pyvelo.client.attributes import ROUTE_CONFIGURATION_READ, read
+from pyvelo.client.attributes import read
 from pyvelo.client.endpoints import (
     Call,
     Counted,
@@ -77,12 +77,6 @@ def _location(item: RootModel[dict[str, object]]) -> list[dict[str, object]]:
 _LINK_INSIGHTS: Final = FeatureRelease(7, 0, 0)
 
 
-_EDGE_STATUS_READ = read("edge", "status", "platform")
-_BGP_PEER_STATUS_READ = read("bgp_peer", "status", "routing")
-_BFD_PEER_STATUS_READ = read("bfd_peer", "status", "routing")
-_LINK_METRICS_READ = read("link", "metrics", "overlay", summary=True)
-
-
 @final
 class MonitoringGroup(Group):
     """The monitoring operations."""
@@ -90,7 +84,7 @@ class MonitoringGroup(Group):
     get_enterprise_edge_link_status = ListCall(
         method="monitoring/getEnterpriseEdgeLinkStatus",
         request=GetEnterpriseEdgeLinkStatus,
-        attributes=read("link", "status", "overlay", anchor="enterprise"),
+        attributes=read("status"),
         item=GetEnterpriseEdgeLinkStatusResultItem,
     )
     """Check current WAN link connectivity across the selected enterprises, including
@@ -100,7 +94,7 @@ class MonitoringGroup(Group):
     get_enterprise_edge_status = ListCall(
         method="monitoring/getEnterpriseEdgeStatus",
         request=GetEnterpriseEdgeStatus,
-        attributes=_EDGE_STATUS_READ,
+        attributes=read("status"),
         item=GetEnterpriseEdgeStatusResultItem,
     )
     """Summarize Edge health across the enterprise over the selected interval."""
@@ -108,7 +102,7 @@ class MonitoringGroup(Group):
     get_enterprise_bgp_peer_status = ListCall(
         method="monitoring/getEnterpriseBgpPeerStatus",
         request=GetEnterpriseBgpPeerStatus,
-        attributes=_BGP_PEER_STATUS_READ,
+        attributes=read("status"),
         item=GetEnterpriseBgpPeerStatusResultItem,
     )
     """Get gateway BGP peer status for all gateways serving the enterprise.
@@ -121,7 +115,7 @@ class MonitoringGroup(Group):
     get_enterprise_bfd_peer_status = ListCall(
         method="monitoring/getEnterpriseBfdPeerStatus",
         request=GetEnterpriseBfdPeerStatus,
-        attributes=_BFD_PEER_STATUS_READ,
+        attributes=read("status"),
         item=GetEnterpriseBfdPeerStatusResultItem,
     )
     """Get gateway BFD peer status for all gateways serving the enterprise.
@@ -134,7 +128,7 @@ class MonitoringGroup(Group):
     get_enterprise_edge_bgp_peer_status = ListCall(
         method="monitoring/getEnterpriseEdgeBgpPeerStatus",
         request=GetEnterpriseEdgeBgpPeerStatus,
-        attributes=_BGP_PEER_STATUS_READ,
+        attributes=read("status"),
         item=GetEnterpriseEdgeBgpPeerStatusResultItem,
     )
     """Read BGP state changes. To find the current state of a neighbor, group by
@@ -147,7 +141,7 @@ class MonitoringGroup(Group):
     get_enterprise_edge_bfd_peer_status = ListCall(
         method="monitoring/getEnterpriseEdgeBfdPeerStatus",
         request=GetEnterpriseEdgeBfdPeerStatus,
-        attributes=_BFD_PEER_STATUS_READ,
+        attributes=read("status"),
         item=GetEnterpriseEdgeBfdPeerStatusResultItem,
     )
     """Inspect Edge BFD sessions with peer addresses, state, discriminators and
@@ -157,7 +151,7 @@ class MonitoringGroup(Group):
     get_enterprise_edge_cluster_status = ListCall(
         method="monitoring/getEnterpriseEdgeClusterStatus",
         request=GetEnterpriseEdgeClusterStatus,
-        attributes=read("cluster", "status", "services"),
+        attributes=read("status"),
         item=GetEnterpriseEdgeClusterStatusResultItem,
     )
     """Inspect cluster membership, Edge roles, state and utilization."""
@@ -165,7 +159,7 @@ class MonitoringGroup(Group):
     get_enterprise_edge_nvs_tunnel_status = ListCall(
         method="monitoring/getEnterpriseEdgeNvsTunnelStatus",
         request=GetEnterpriseEdgeNvsTunnelStatus,
-        attributes=read("tunnel", "status", "services"),
+        attributes=read("status"),
         item=GetEnterpriseEdgeNvsTunnelStatusResultItem,
     )
     """Read IPsec and GRE tunnel state changes between an Edge and non-SD-WAN sites.
@@ -175,7 +169,7 @@ class MonitoringGroup(Group):
     get_vpn_edge_action_status = Call(
         method="monitoring/getVPNEdgeActionStatus",
         request=GetVpnEdgeActionStatus,
-        attributes=_EDGE_STATUS_READ,
+        attributes=read("status"),
         result=GetVpnEdgeActionStatusResult,
     )
     """Check the latest VPN Edge actions for progress, timestamps and failure
@@ -185,7 +179,7 @@ class MonitoringGroup(Group):
     get_vpn_site_status = ListCall(
         method="monitoring/getVPNSiteStatus",
         request=GetVpnSiteStatus,
-        attributes=read("site", "status", "services"),
+        attributes=read("status"),
         item=GetVpnSiteStatusResultItem,
     )
     """Look up VPN site deployment actions with numeric status, explanatory messages,
@@ -195,7 +189,7 @@ class MonitoringGroup(Group):
     get_aggregate_enterprise_events = Call(
         method="monitoring/getAggregateEnterpriseEvents",
         request=GetAggregateEnterpriseEvents,
-        attributes=read("event", "metrics", "alerts", summary=True),
+        attributes=read("metrics"),
         result=GetAggregateEnterpriseEventsResult,
     )
     """Page through events across enterprises, with severity, message, time and
@@ -205,7 +199,7 @@ class MonitoringGroup(Group):
     get_aggregates = Call(
         method="monitoring/getAggregates",
         request=GetAggregates,
-        attributes=read("enterprise", "metrics", "platform", summary=True),
+        attributes=read("metrics"),
         result=GetAggregatesResult,
     )
     """Read the total Edge count, enterprise details and a map of Edge counts by
@@ -215,7 +209,7 @@ class MonitoringGroup(Group):
     get_enterprise_aggregate_edge_nvs_tunnel_status = ListCall(
         method="monitoring/getEnterpriseAggregateEdgeNvsTunnelStatus",
         request=GetEnterpriseAggregateEdgeNvsTunnelStatus,
-        attributes=read("tunnel", "metrics", "services", summary=True),
+        attributes=read("metrics"),
         item=GetEnterpriseAggregateEdgeNvsTunnelStatusResultItem,
     )
     """Summarize tunnel counts by state and data center for each non-SD-WAN service
@@ -225,7 +219,7 @@ class MonitoringGroup(Group):
     get_enterprise_nni_metrics = ListCall(
         method="monitoring/getEnterpriseNniMetrics",
         request=GetEnterpriseNniMetrics,
-        attributes=read("nni", "metrics", "overlay"),
+        attributes=read("metrics"),
         item=GetEnterpriseNniMetricsResultItem,
     )
     """Summarize throughput, packets, errors and utilization on each partner gateway
@@ -235,7 +229,7 @@ class MonitoringGroup(Group):
     get_enterprise_nni_series = ListCall(
         method="monitoring/getEnterpriseNniSeries",
         request=GetEnterpriseNniSeries,
-        attributes=read("nni", "series", "overlay"),
+        attributes=read("series"),
         item=GetEnterpriseNniSeriesResultItem,
     )
     """Read time-stamped throughput, packet and utilization samples for partner gateway
@@ -245,7 +239,7 @@ class MonitoringGroup(Group):
     get_network_gateway_status = ListCall(
         method="monitoring/getNetworkGatewayStatus",
         request=GetNetworkGatewayStatus,
-        attributes=read("gateway", "status", "platform"),
+        attributes=read("status"),
         item=GetNetworkGatewayStatusResultItem,
     )
     """Check gateway status at the absolute sample time supplied in time. Omit it for
@@ -255,7 +249,7 @@ class MonitoringGroup(Group):
     get_wss_location_creation_status = ExpandedRead(
         method="monitoring/getWssLocationCreationStatus",
         request=GetWssLocationCreationStatus,
-        attributes=read("network_service", "status", "services", "security"),
+        attributes=read("status"),
         row=RootModel[dict[str, object]],
         expand=_location,
     )
@@ -266,7 +260,7 @@ class MonitoringGroup(Group):
     get_aggregate_edge_link_metrics = ListCall(
         method="monitoring/getAggregateEdgeLinkMetrics",
         request=GetAggregateEdgeLinkMetrics,
-        attributes=_LINK_METRICS_READ,
+        attributes=read("metrics"),
         item=AggregateEdgeLinkMetricsItem,
     )
     """Summarize throughput, packets and latency for each active enterprise WAN link.
@@ -277,7 +271,7 @@ class MonitoringGroup(Group):
     get_enterprise_gateway_route_table_config = Call(
         method="monitoring/getEnterpriseGatewayRouteTableConfig",
         request=GetEnterpriseGatewayRouteTableConfig,
-        attributes=ROUTE_CONFIGURATION_READ,
+        attributes=read("configuration"),
         result=EnterpriseGatewayRouteTableConfigResult,
     )
     """Read gateways and segments with their route table associations."""
@@ -286,7 +280,7 @@ class MonitoringGroup(Group):
         availability=Availability(_LINK_INSIGHTS),
         method="monitoring/getLinkInsightsOverviewInfo",
         request=GetLinkInsightsOverview,
-        attributes=_LINK_METRICS_READ,
+        attributes=read("metrics"),
         result=GetLinkInsightsOverviewResult,
     )
     """Retrieve an enterprise-wide link insights overview.
@@ -302,7 +296,7 @@ class MonitoringGroup(Group):
         availability=Availability(_LINK_INSIGHTS),
         method="monitoring/getLinkFlapSummary",
         request=GetLinkFlapSummary,
-        attributes=_LINK_METRICS_READ,
+        attributes=read("metrics"),
         result=GetLinkFlapSummaryResult,
     )
     """Retrieve top links, edges, or ISPs ranked by emitted LINK_FLAPPING episodes.
@@ -318,7 +312,7 @@ class MonitoringGroup(Group):
         availability=Availability(_LINK_INSIGHTS),
         method="monitoring/getLinkDegradationSummary",
         request=GetLinkDegradationSummary,
-        attributes=_LINK_METRICS_READ,
+        attributes=read("metrics"),
         result=GetLinkDegradationSummaryResult,
     )
     """Retrieve top links, edges, or ISPs ranked by degradation minutes.
@@ -331,7 +325,7 @@ class MonitoringGroup(Group):
     """
 
     get_link_degradation_details = CountedRead(
-        attributes=read("link", "status", "overlay"),
+        attributes=read("status"),
         method="monitoring/getLinkDegradationDetails",
         request=GetLinkDegradationDetails,
         item=DegradationDetailItem,

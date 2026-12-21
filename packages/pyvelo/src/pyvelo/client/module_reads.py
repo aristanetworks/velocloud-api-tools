@@ -31,6 +31,7 @@ from pyvelo.client.enums.profiles import GetConfigurationWith
 from pyvelo.client.schemas.configuration import (
     GetConfiguration,
     GetConfigurationModules,
+    module_name,
 )
 from pyvelo.core.base import missing_if_none
 
@@ -216,9 +217,7 @@ class ModuleReads:
         if configuration_id is None:
             return
         key = (enterprise_id, configuration_id)
-        if insert or getattr(module, "name", None) == (
-            ConfigurationModuleName.DEVICE_SETTINGS
-        ):
+        if insert or module_name(module) == ConfigurationModuleName.DEVICE_SETTINGS:
             _ = self._held.pop(key, None)
             return
         held = self._held.get(key)

@@ -4,10 +4,7 @@ from __future__ import annotations
 
 from typing import final
 
-from pyvelo.client.attributes import (
-    GATEWAY_INVENTORY_READ,
-    PLATFORM_MIGRATION_STATUS_READ,
-)
+from pyvelo.client.attributes import read
 from pyvelo.client.endpoints import Group, ListCall
 from pyvelo.client.schemas.migration import (
     GetMigrationActions,
@@ -24,7 +21,7 @@ class MigrationGroup(Group):
     get_migration_actions = ListCall(
         method="migration/getMigrationActions",
         request=GetMigrationActions,
-        attributes=PLATFORM_MIGRATION_STATUS_READ,
+        attributes=read("status"),
         item=MigrationActionResult,
     )
     """List migration actions with their types, status and timing."""
@@ -32,7 +29,7 @@ class MigrationGroup(Group):
     get_migration_gateways = ListCall(
         method="migration/getMigrationGateways",
         request=GetMigrationGateways,
-        attributes=GATEWAY_INVENTORY_READ,
+        attributes=read("inventory"),
         item=MigrationGatewayResult,
     )
     """List gateways involved in migrating a non-SD-WAN destination."""

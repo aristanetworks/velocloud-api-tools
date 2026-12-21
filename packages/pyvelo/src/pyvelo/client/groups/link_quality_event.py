@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import final
 
-from pyvelo.client.attributes import LINK_SERIES_READ
+from pyvelo.client.attributes import read
 from pyvelo.client.endpoints import Call, Group
 from pyvelo.client.schemas.link_quality import (
     GetLinkQualityEvents,
@@ -19,7 +19,7 @@ class LinkQualityEventGroup(Group):
     get_link_quality_events = Call(
         method="linkQualityEvent/getLinkQualityEvents",
         request=GetLinkQualityEvents,
-        attributes=LINK_SERIES_READ,
+        attributes=read("series"),
         result=GetLinkQualityEventsResult,
     )
     """Read overall and per-link QoE scores, distributions and samples. Operators

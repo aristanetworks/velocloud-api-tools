@@ -12,7 +12,7 @@ from pyvelo import frames as frames_package
 from pyvelo.client import VcoClient, VcoReadOnlyError
 from pyvelo.client.enums.metrics import BasicMetricViewBy
 from pyvelo.client.enums.monitoring import DegradationViewBy
-from pyvelo.client.method_classes import READ_METHODS, WRITE_METHODS, is_read
+from pyvelo.client.method_classes import READ_METHODS, WRITE_METHODS
 from pyvelo.client.schemas.configuration import (
     ConfigurationModuleUpdate,
     UpdateConfigurationModule,
@@ -105,7 +105,7 @@ async def test_unknown_method_counts_as_write() -> None:
         _ = await client.portal("made/upMethod", _Empty(), _Empty)
 
     assert caught.value.method == "made/upMethod"
-    assert not is_read("made/upMethod")
+    assert "made/upMethod" not in READ_METHODS
     assert sent == []
 
 

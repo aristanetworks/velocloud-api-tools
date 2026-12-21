@@ -9,8 +9,8 @@ from typing import final
 
 from pydantic import MISSING
 
-from pyvelo.client.attributes import OperationAttributes, read
-from pyvelo.client.endpoints import Call, Group, ListCall, shaped
+from pyvelo.client.attributes import OperationAttributes, helper, read
+from pyvelo.client.endpoints import Call, Group, ListCall
 from pyvelo.client.schemas.diagnostic_bundles import (
     DeleteDiagnosticBundle,
     DeleteDiagnosticBundleResult,
@@ -26,9 +26,6 @@ from pyvelo.client.schemas.diagnostic_bundles import (
 _MIN_TS = dt.datetime.min.replace(tzinfo=dt.UTC)
 
 
-_DIAGNOSTIC_BUNDLE_INVENTORY_READ = read("diagnostic_bundle", "inventory", "platform")
-
-
 @final
 class DiagnosticBundleGroup(Group):
     """The diagnostic_bundle operations."""
@@ -36,12 +33,7 @@ class DiagnosticBundleGroup(Group):
     insert_diagnostic_bundle = Call(
         method="diagnosticBundle/insertDiagnosticBundle",
         request=InsertDiagnosticBundle,
-        attributes=OperationAttributes(
-            entity="diagnostic_bundle",
-            kind="action",
-            effect="create",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=OperationAttributes(kind="action", effect="create"),
         result=InsertDiagnosticBundleResult,
     )
     """Request a diagnostic bundle or a packet capture from an Edge.
@@ -53,7 +45,7 @@ class DiagnosticBundleGroup(Group):
     get_diagnostic_bundle = Call(
         method="diagnosticBundle/getDiagnosticBundle",
         request=GetDiagnosticBundle,
-        attributes=_DIAGNOSTIC_BUNDLE_INVENTORY_READ,
+        attributes=read("inventory"),
         result=DiagnosticBundle,
     )
     """Get one diagnostic bundle by its ID.
@@ -64,11 +56,11 @@ class DiagnosticBundleGroup(Group):
     _get_diagnostic_bundles = ListCall(
         method="diagnosticBundle/getDiagnosticBundles",
         request=GetDiagnosticBundles,
-        attributes=_DIAGNOSTIC_BUNDLE_INVENTORY_READ,
+        attributes=read("inventory"),
         item=DiagnosticBundle,
     )
 
-    @shaped(_get_diagnostic_bundles)
+    @helper(_get_diagnostic_bundles.attributes)
     async def get_diagnostic_bundles(
         self, request: GetDiagnosticBundles
     ) -> Sequence[DiagnosticBundle]:
@@ -90,13 +82,7 @@ class DiagnosticBundleGroup(Group):
     delete_diagnostic_bundle = Call(
         method="diagnosticBundle/deleteDiagnosticBundle",
         request=DeleteDiagnosticBundle,
-        attributes=OperationAttributes(
-            entity="diagnostic_bundle",
-            kind="action",
-            effect="delete",
-            topics=frozenset({"platform"}),
-            destructive=True,
-        ),
+        attributes=OperationAttributes(kind="action", effect="delete"),
         result=DeleteDiagnosticBundleResult,
     )
     """Delete a diagnostic bundle by its ID. Returns the count of rows deleted."""
@@ -104,12 +90,7 @@ class DiagnosticBundleGroup(Group):
     update_diagnostic_bundle = Call(
         method="diagnosticBundle/updateDiagnosticBundle",
         request=UpdateDiagnosticBundle,
-        attributes=OperationAttributes(
-            entity="diagnostic_bundle",
-            kind="action",
-            effect="update",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=OperationAttributes(kind="action", effect="update"),
         result=UpdateDiagnosticBundleResult,
     )
     """Set when a diagnostic bundle ages out, the one field this updates.

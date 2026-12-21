@@ -7,7 +7,7 @@ import pytest
 from event_rows import event_wire
 from pydantic import MISSING, ValidationError
 from pyvelo.client.enums.event import EventType
-from pyvelo.client.method_classes import is_read
+from pyvelo.client.method_classes import READ_METHODS
 from pyvelo.client.schemas.event import (
     CreatedRule,
     EnterpriseEventCount,
@@ -62,7 +62,7 @@ async def _sent_params(
 
 
 def test_the_older_method_is_a_read() -> None:
-    assert is_read("event/getEnterpriseEvents")
+    assert "event/getEnterpriseEvents" in READ_METHODS
 
 
 async def test_page_request_params(mock_vco_client: MockVcoClientFactory) -> None:

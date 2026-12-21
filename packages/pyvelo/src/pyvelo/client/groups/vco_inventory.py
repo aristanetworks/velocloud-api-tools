@@ -19,12 +19,7 @@ class VcoInventoryGroup(Group):
     get_pending_inventory = Call(
         method="vcoInventory/getPendingInventory",
         request=GetPendingInventory,
-        attributes=OperationAttributes(
-            entity="edge",
-            kind="inventory",
-            effect="action",
-            topics=frozenset({"platform"}),
-        ),
+        attributes=OperationAttributes(kind="inventory", effect="action"),
         result=PendingInventoryResult,
     )
     """Retrieve pending Maestro inventory for a partner or enterprise. The VCO stores

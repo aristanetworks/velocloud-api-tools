@@ -17,7 +17,6 @@ from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from contextlib import nullcontext, suppress
 from dataclasses import dataclass, field
 from functools import cache, lru_cache
-from operator import attrgetter
 from pathlib import Path
 from types import TracebackType
 from typing import Any, ClassVar, Literal, Protocol, Self, cast, runtime_checkable
@@ -86,13 +85,6 @@ from pyvelo.core import (
     PaginatedResult,
     PaginatedVcoModel,
     VcoModel,
-)
-
-_DYNAMIC = OperationAttributes(
-    entity="dynamic", kind="action", effect="dynamic", topics=frozenset({"platform"})
-)
-_SOCKET = OperationAttributes(
-    entity="websocket", kind="action", effect="action", topics=frozenset({"platform"})
 )
 
 
@@ -205,7 +197,10 @@ async def _guard_tls_handshake(request: httpx2.Request) -> None:
 @lru_cache(maxsize=128)
 def _dynamic_call(method: str) -> Call[..., GenericRequest, GenericResult]:
     return Call(
-        method=method, request=GenericRequest, result=GenericResult, attributes=_DYNAMIC
+        method=method,
+        request=GenericRequest,
+        result=GenericResult,
+        attributes=OperationAttributes(kind="action", effect="dynamic"),
     )
 
 
@@ -651,11 +646,7 @@ class VcoClientProtocol(Protocol):
             )
         return page.data
 
-    @helper(
-        OperationAttributes(
-            entity="user", kind="access", effect="read", topics=frozenset({"access"})
-        )
-    )
+    @helper(OperationAttributes(kind="access", effect="read"))
     async def determine_user_type(self) -> UserType:
         """Identify an operator, partner (MSP) or enterprise token, in that order.
 
@@ -686,7 +677,7 @@ class VcoClientProtocol(Protocol):
 
         raise VcoUserTypeUnknownError
 
-    @helper(_DYNAMIC)
+    @helper(OperationAttributes(kind="action", effect="dynamic"))
     async def execute_vco_api(
         self, api_path: str, body: Mapping[str, object]
     ) -> GenericResult:
@@ -698,7 +689,7 @@ class VcoClientProtocol(Protocol):
         endpoint = _dynamic_call(api_path.lstrip("/"))
         return await endpoint.unscoped(self, GenericRequest.model_validate(body))
 
-    @helper(_SOCKET)
+    @helper(OperationAttributes(kind="action", effect="action"))
     def websocket(self) -> VcoWebSocket:
         """Borrow the client's WebSocket with `async with client.websocket() as ws`.
 
@@ -713,7 +704,7 @@ class VcoClientProtocol(Protocol):
         )
         return self._ws_cache
 
-    @helper(_SOCKET)
+    @helper(OperationAttributes(kind="action", effect="action"))
     async def close_websocket(self) -> None:
         """Close the shared connection for every caller and fail pending requests."""
         ws = self._ws_cache
@@ -744,7 +735,7 @@ def _group_name(owner: type[Group]) -> str:
 def group_for[G: Group](client: VcoClientProtocol, owner: type[G]) -> G:
     """Resolve the client attribute declared with this group type."""
     name = _group_name(owner)
-    group: object = attrgetter(name)(client)
+    group: object = getattr(client, name)
     if not isinstance(group, owner):
         raise TypeError(
             f"client.{name} must be a {owner.__name__}, got {type(group).__name__}"

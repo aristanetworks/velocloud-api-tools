@@ -34,15 +34,12 @@ def _update_types[R: GetSoftwareUpdatesList | GetFirmwareUpdatesList](request: R
     return request.model_copy(update={"update_type": types})
 
 
-_SOFTWARE_IMAGE_CATALOG_READ = read("software_image", "catalog", "platform")
-
-
 @final
 class SoftwareUpdateGroup(Group):
     """The software_update operations."""
 
     get_software_updates_list = CountedRead(
-        attributes=_SOFTWARE_IMAGE_CATALOG_READ,
+        attributes=read("catalog"),
         method="softwareUpdate/getSoftwareUpdatesList",
         request=GetSoftwareUpdatesList,
         item=GenericSoftwareUpdateResult,
@@ -56,7 +53,7 @@ class SoftwareUpdateGroup(Group):
     which is matched literally."""
 
     get_firmware_updates_list = CountedRead(
-        attributes=_SOFTWARE_IMAGE_CATALOG_READ,
+        attributes=read("catalog"),
         method="softwareUpdate/getFirmwareUpdatesList",
         request=GetFirmwareUpdatesList,
         item=GenericSoftwareUpdateResult,

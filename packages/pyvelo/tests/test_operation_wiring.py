@@ -53,21 +53,32 @@ def test_all_portal_methods_are_classified_and_match_read_only_enforcement() -> 
 
 
 @pytest.mark.parametrize("name", sorted(catalog()))
-def test_bound_operations_offer_the_declared_capabilities(name: str) -> None:
+def test_bound_operations_can_be_sent(name: str) -> None:
     entry = catalog()[name]
     client = VcoClient("example.invalid", "test")
     group, _, member = name.rpartition(".")
     owner = vars(client)[group] if group else client
     operation: object = getattr(owner, member)
     assert callable(operation) or entry.transport == "search"
-    caps = entry.capabilities
-    assert ("count" in dir(operation)) == caps.countable
-    assert ("count_of" in dir(operation)) == caps.countable
-    assert ("resume" in dir(operation)) == caps.resumable
-    if entry.transport == "portal" and not entry.helper:
+    if entry.transport == "portal":
         assert "send" in dir(operation)
-    if caps.expanded:
-        assert not caps.countable
+
+
+def test_only_the_declared_counts_are_available() -> None:
+    client = VcoClient("example.invalid", "test")
+    counted = {
+        name
+        for name in catalog()
+        if "." in name
+        and "count"
+        in dir(getattr(vars(client)[name.split(".")[0]], name.split(".")[1]))
+    }
+    assert counted == {
+        "enterprise.get_enterprise_edge_list",
+        "monitoring.get_link_degradation_details",
+        "software_update.get_firmware_updates_list",
+        "software_update.get_software_updates_list",
+    }
 
 
 def test_only_the_transport_and_declarations_can_send_requests() -> None:

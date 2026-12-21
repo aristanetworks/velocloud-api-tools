@@ -13,8 +13,6 @@ from pyvelo.client.schemas.branding import (
     GetBrandingAssetBlob,
 )
 
-_BRANDING_ASSET_CONFIGURATION_READ = read("branding_asset", "configuration", "platform")
-
 
 @final
 class BrandingGroup(Group):
@@ -23,7 +21,7 @@ class BrandingGroup(Group):
     get_branding_asset = Call(
         method="branding/getBrandingAsset",
         request=GetBrandingAsset,
-        attributes=_BRANDING_ASSET_CONFIGURATION_READ,
+        attributes=read("configuration"),
         result=BrandingAssetResult,
     )
     """Look up a branding asset's name, content type and blob ID. Use the ID to fetch
@@ -33,7 +31,7 @@ class BrandingGroup(Group):
     get_branding_asset_blob = Call(
         method="branding/getBrandingAssetBlob",
         request=GetBrandingAssetBlob,
-        attributes=_BRANDING_ASSET_CONFIGURATION_READ,
+        attributes=read("configuration"),
         result=BrandingAssetBlobResult,
     )
     """Fetch the content of a branding asset by blob ID. Images contain binary data and

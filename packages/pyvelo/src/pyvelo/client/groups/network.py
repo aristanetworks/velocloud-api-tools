@@ -4,14 +4,7 @@ from __future__ import annotations
 
 from typing import final
 
-from pyvelo.client.attributes import (
-    API_TOKEN_ACCESS_READ,
-    ENTERPRISE_INVENTORY_READ,
-    GATEWAY_INVENTORY_READ,
-    PROFILE_CONFIGURATION_READ,
-    USER_ACCESS_READ,
-    read,
-)
+from pyvelo.client.attributes import read
 from pyvelo.client.endpoints import Group, ListCall
 from pyvelo.client.schemas.network import (
     GetEligibleReplacementGateways,
@@ -40,7 +33,7 @@ class NetworkGroup(Group):
     get_network_enterprises = ListCall(
         method="network/getNetworkEnterprises",
         request=GetNetworkEnterprises,
-        attributes=ENTERPRISE_INVENTORY_READ,
+        attributes=read("inventory"),
         item=GetNetworkEnterprisesResultItem,
     )
     """List all enterprises in the network (operator-level view)."""
@@ -48,7 +41,7 @@ class NetworkGroup(Group):
     get_network_api_tokens = ListCall(
         method="network/getApiTokens",
         request=GetNetworkApiTokens,
-        attributes=API_TOKEN_ACCESS_READ,
+        attributes=read("access"),
         item=GetNetworkApiTokensResultItem,
     )
     """List network API token names and lifetimes."""
@@ -56,7 +49,7 @@ class NetworkGroup(Group):
     get_eligible_replacement_gateways = ListCall(
         method="network/getEligibleReplacementGateways",
         request=GetEligibleReplacementGateways,
-        attributes=GATEWAY_INVENTORY_READ,
+        attributes=read("inventory"),
         item=GetEligibleReplacementGatewaysResultItem,
     )
     """Find replacement gateways that meet the requested eligibility criteria."""
@@ -64,7 +57,7 @@ class NetworkGroup(Group):
     get_network_cloneable_enterprises = ListCall(
         method="network/getNetworkCloneableEnterprises",
         request=GetNetworkCloneableEnterprises,
-        attributes=ENTERPRISE_INVENTORY_READ,
+        attributes=read("inventory"),
         item=GetNetworkCloneableEnterprisesResultItem,
     )
     """List enterprises available as cloning templates at the network level."""
@@ -72,7 +65,7 @@ class NetworkGroup(Group):
     get_network_configurations = ListCall(
         method="network/getNetworkConfigurations",
         request=GetNetworkConfigurations,
-        attributes=PROFILE_CONFIGURATION_READ,
+        attributes=read("configuration"),
         item=GetNetworkConfigurationsResultItem,
     )
     """List operator profiles with software images and default Edge settings. Include
@@ -82,7 +75,7 @@ class NetworkGroup(Group):
     get_network_gateway_pools = ListCall(
         method="network/getNetworkGatewayPools",
         request=GetNetworkGatewayPools,
-        attributes=read("gateway_pool", "inventory", "platform"),
+        attributes=read("inventory"),
         item=GetNetworkGatewayPoolsResultItem,
     )
     """List network gateway pools, optionally including member gateways and assigned
@@ -92,7 +85,7 @@ class NetworkGroup(Group):
     get_network_gateways = ListCall(
         method="network/getNetworkGateways",
         request=GetNetworkGateways,
-        attributes=GATEWAY_INVENTORY_READ,
+        attributes=read("inventory"),
         item=GetNetworkGatewaysResultItem,
     )
     """List network gateways with IP addresses, state and location."""
@@ -100,7 +93,7 @@ class NetworkGroup(Group):
     get_network_operator_users = ListCall(
         method="network/getNetworkOperatorUsers",
         request=GetNetworkOperatorUsers,
-        attributes=USER_ACCESS_READ,
+        attributes=read("access"),
         item=GetNetworkOperatorUsersResultItem,
     )
     """List network operator accounts with roles and contact details."""

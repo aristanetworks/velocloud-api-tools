@@ -165,11 +165,6 @@ def _check_filters(filters: Filter | None) -> None:
     _ = split(filters, ROW_REPLY_SPEC, None)
 
 
-_LOGS: Final = read(
-    "firewall_log_entry", "events", "security", anchor="enterprise", time="interval"
-)
-
-
 @final
 class FirewallGroup(Group):
     """The firewall operations."""
@@ -177,7 +172,7 @@ class FirewallGroup(Group):
     get_enterprise_firewall_rules = Call(
         method="firewall/getEnterpriseFirewallRules",
         request=GetEnterpriseFirewallRules,
-        attributes=read("firewall_rule", "configuration", "security"),
+        attributes=read("configuration"),
         result=GetEnterpriseFirewallRulesResult,
     )
     """Read the enterprise firewall rule set, including match criteria and actions in
@@ -187,7 +182,7 @@ class FirewallGroup(Group):
     get_malicious_ip_categories = Call(
         method="firewall/getMaliciousIpCategories",
         request=GetMaliciousIpCategories,
-        attributes=read("firewall_malicious_ip", "catalog", "security"),
+        attributes=read("catalog"),
         result=GetMaliciousIpCategoriesResult,
     )
     """Resolve malicious IP category IDs to display names for policies and logs."""
@@ -195,14 +190,14 @@ class FirewallGroup(Group):
     get_url_filtering_categories = Call(
         method="firewall/getUrlFilteringCategories",
         request=GetUrlFilteringCategories,
-        attributes=read("firewall_url_category", "catalog", "security"),
+        attributes=read("catalog"),
         result=GetUrlFilteringCategoriesResult,
     )
     """Resolve URL filtering category IDs to display names for policies and logs."""
 
-    _search = SearchCall(resource=FIREWALL_LOG_RESOURCE, attributes=_LOGS)
+    _search = SearchCall(resource=FIREWALL_LOG_RESOURCE, attributes=read("events"))
 
-    @helper(_LOGS)
+    @helper(read("events"))
     def get_firewall_logs(
         self,
         request: GetFirewallLogs,
