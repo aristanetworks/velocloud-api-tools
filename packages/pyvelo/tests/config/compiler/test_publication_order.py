@@ -214,3 +214,17 @@ def test_alternative_population_writes_choose_only_the_cheaper_save() -> None:
     result = solve(problem, Limits())
     assert isinstance(result, Witness)
     assert result.operations == (actions[1].operation,)
+
+
+def test_module_proofs_on_independent_goals_do_not_force_a_search() -> None:
+    problem = _firewalls(65)
+    goals = tuple(
+        replace(guard, evidence_need=module_need(TENANT, ProfileId(i)))
+        for i, guard in enumerate(problem.goals, 1)
+        if isinstance(guard, Condition)
+    )
+    assert len(goals) == 65
+    plan = solve(replace(problem, goals=goals), Limits())
+    assert isinstance(plan, Witness)
+    assert plan.publications == 65
+    assert plan.searched_regions == 0

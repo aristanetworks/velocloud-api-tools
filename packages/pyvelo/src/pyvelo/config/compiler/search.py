@@ -11,9 +11,9 @@ from pyvelo.config.compiler.actions import (
     Counts,
     LimitCause,
     Limits,
+    RegionWitness,
     Rejection,
     Requirement,
-    Witness,
     World,
     effect_key,
     with_waits,
@@ -72,7 +72,7 @@ class _Search:
         heappush(self.queue, _Entry(total, self.serial, state))
         return True
 
-    def path(self, entry: _Entry) -> Witness:
+    def path(self, entry: _Entry) -> RegionWitness:
         state = entry.state
         chain: list[tuple[Candidate, World, World]] = []
         while state in self.parents:
@@ -82,8 +82,13 @@ class _Search:
         visits = tuple(
             occurrence(i, *step) for i, step in enumerate(reversed(chain), 1)
         )
-        return Witness(
-            visits, entry.cost, self.region.required, self.counts, self.limits
+        return RegionWitness(
+            visits,
+            entry.cost,
+            self.region.required,
+            self.counts,
+            self.limits,
+            exit_state=entry.state,
         )
 
     def reject(self, rejection: Rejection, supplied: set[Requirement]) -> None:
@@ -95,7 +100,7 @@ class _Search:
             ):
                 self.missing[guard] = None
 
-    def explore(self, initial: World) -> Witness | Blocked:
+    def explore(self, initial: World) -> RegionWitness | Blocked:
         deadline = self.limits.clock() + self.limits.seconds
         actions = sorted(self.region.candidates, key=lambda c: c.operation.key)
         supplied = {output for c in actions for output in c.produces}
@@ -111,7 +116,7 @@ class _Search:
 
     def run(
         self, deadline: float, actions: list[Candidate], supplied: set[Requirement]
-    ) -> Witness | Blocked:
+    ) -> RegionWitness | Blocked:
         while self.queue:
             if self.limits.clock() >= deadline:
                 return self.refusal("time")
@@ -135,6 +140,6 @@ class _Search:
         return self.refusal()
 
 
-def search(region: Region, initial: World, limits: Limits) -> Witness | Blocked:
+def search(region: Region, initial: World, limits: Limits) -> RegionWitness | Blocked:
     """Minimize approved disruption and temporary work before minimizing calls."""
     return _Search(region, limits).explore(with_waits(initial, region.candidates))

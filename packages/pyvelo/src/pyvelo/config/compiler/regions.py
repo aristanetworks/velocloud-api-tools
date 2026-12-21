@@ -15,9 +15,9 @@ from pyvelo.config.compiler.actions import (
     Occurrence,
     Physical,
     Problem,
+    RegionWitness,
     Requirement,
     Truth,
-    Witness,
     World,
     effect_key,
 )
@@ -358,7 +358,7 @@ def _independent_saves(region: Region, initial: World) -> bool:
     actions = region.candidates
     if len(actions) <= 1 or len({a.unit for a in actions}) != len(actions):
         return False
-    required = set(unmet(region.required, initial))
+    required = {effect_key(need) for need in unmet(region.required, initial)}
     reservations = {
         guard.slot
         for action in actions
@@ -394,14 +394,14 @@ def _independent_saves(region: Region, initial: World) -> bool:
     return True
 
 
-def direct(region: Region, initial: World) -> tuple[Witness, World] | Coupled:
+def forced(region: Region, initial: World) -> RegionWitness | Coupled:
     """Try one stable order of necessary saves, restarting at entry on failure."""
     goals = region.required
     if region.coupled or len(region.candidates) != 1:
         if not _independent_saves(region, initial):
             return Coupled(initial)
     elif region.satisfied(initial) and region.candidates[0].operation.variant != "wait":
-        return Witness((), Cost(), goals), initial
+        return RegionWitness((), Cost(), goals, exit_state=initial)
     state = initial
     cost = Cost()
     visits = []
@@ -414,10 +414,4 @@ def direct(region: Region, initial: World) -> tuple[Witness, World] | Coupled:
         cost += action.cost
     if not region.satisfied(state):
         return Coupled(initial)
-    return Witness(tuple(visits), cost, goals), state
-
-
-def forced(region: Region, initial: World) -> Witness | Coupled:
-    """Report the direct proof without retaining its working state."""
-    result = direct(region, initial)
-    return result if isinstance(result, Coupled) else result[0]
+    return RegionWitness(tuple(visits), cost, goals, exit_state=state)

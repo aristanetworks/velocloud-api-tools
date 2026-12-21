@@ -287,11 +287,7 @@ class World:
 
     def __post_init__(self, updates: Mapping[Scope, Known | Missing] | None) -> None:
         """Apply a delta to a single private copy of the working facts."""
-        facts = (
-            self.facts.copy()
-            if isinstance(self.facts, MappingProxyType)
-            else dict(self.facts)
-        )
+        facts = dict(self.facts)
         if updates:
             facts.update(updates)
         object.__setattr__(self, "facts", MappingProxyType(facts))
@@ -487,3 +483,10 @@ class Witness:
     def searched_regions(self) -> int:
         """Count regions that needed bounded exploration."""
         return self.counts.searched_regions
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class RegionWitness(Witness):
+    """A region proof carries its checked exit until the next region starts."""
+
+    exit_state: World

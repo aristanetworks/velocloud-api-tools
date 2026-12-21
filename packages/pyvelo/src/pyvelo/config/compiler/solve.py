@@ -25,7 +25,7 @@ from pyvelo.config.compiler.regions import (
     Coupled,
     Region,
     close,
-    direct,
+    forced,
     occurrence,
     partition,
 )
@@ -162,31 +162,18 @@ class _Plan:
     path: list[Candidate] = field(default_factory=list)
 
     def step(self, region: Region, state: World) -> World | Blocked:
-        result = direct(region, state)
-        if not isinstance(result, Coupled):
-            proof, after = result
-            self.path.extend(visit.candidate for visit in proof.occurrences)
-            return after
-        decision = search(region, result.entrance, self.limits)
-        self.counts = replace(
-            self.counts,
-            searched_regions=self.counts.searched_regions + 1,
-            expansions=self.counts.expansions + decision.counts.expansions,
-        )
+        decision = forced(region, state)
+        if isinstance(decision, Coupled):
+            decision = search(region, decision.entrance, self.limits)
+            self.counts = replace(
+                self.counts,
+                searched_regions=self.counts.searched_regions + 1,
+                expansions=self.counts.expansions + decision.counts.expansions,
+            )
         if isinstance(decision, Blocked):
             return replace(decision, counts=self.counts)
-        for visit in decision.occurrences:
-            after = advance(state, visit.candidate)
-            if isinstance(after, Rejection):
-                return Blocked(
-                    "no_modeled_path",
-                    after.requirements,
-                    counts=self.counts,
-                    limits=self.limits,
-                )
-            self.path.append(visit.candidate)
-            state = after
-        return state
+        self.path.extend(visit.candidate for visit in decision.occurrences)
+        return decision.exit_state
 
     def run(self) -> Witness | Blocked:
         joins: list[frozenset[Candidate]] = []
