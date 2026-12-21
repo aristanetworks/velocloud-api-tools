@@ -44,15 +44,31 @@ def entry_key(entry: Json) -> IPv4Network | str:
     return parsed[0]
 
 
+def new_entry(key: IPv4Network | str) -> dict[str, Json]:
+    """The supported initial form of one additional group member."""
+    if isinstance(key, str):
+        return {"domain": key}
+    return stamped(
+        "address_group_entry",
+        ip=str(key.network_address),
+        mask=str(key.netmask),
+        rule_type="prefix",
+    )
+
+
+def opaque_entry(entry: Json, key: IPv4Network | str) -> bool:
+    """Whether removal could discard additional data."""
+    fields = {"domain"} if isinstance(key, str) else {"ip", "mask", "rule_type"}
+    return not is_dict(entry) or bool(entry.keys() - fields)
+
+
 def _retained(rows: list[Json], wanted: frozenset[IPv4Network | str]) -> list[Json]:
     kept: list[Json] = []
     for entry in rows:
         key = entry_key(entry)
         if key in wanted:
             kept.append(entry)
-        elif is_dict(entry) and entry.keys() - (
-            {"domain"} if isinstance(key, str) else {"ip", "mask", "rule_type"}
-        ):
+        elif opaque_entry(entry, key):
             raise PutError("Cannot remove an opaque entry")
     return kept
 
@@ -78,16 +94,7 @@ def edit_prefixes(
         return written
     addresses: list[Json] = [
         *kept,
-        *(
-            stamped(
-                "address_group_entry",
-                ip=str(prefix.network_address),
-                mask=str(prefix.netmask),
-                rule_type="prefix",
-            )
-            for prefix in sorted(value)
-            if prefix not in held
-        ),
+        *(new_entry(prefix) for prefix in sorted(value) if prefix not in held),
     ]
     return _with_data(written, addresses, stored.domains)
 
@@ -119,6 +126,6 @@ def edit_domains(
     ):
         return written
     domains.extend(
-        {"domain": name} for name in sorted(value) if name.lower() not in held
+        new_entry(name) for name in sorted(value) if name.lower() not in held
     )
     return _with_data(written, stored.addresses, domains)

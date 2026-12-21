@@ -3,13 +3,17 @@
 from dataclasses import dataclass, replace
 from typing import Literal
 
-from pyvelo.config.bindings.address_group_put import entry_key
 from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.bindings.helpers import rows_at
 from pyvelo.config.compiler.actions import Footprint
 from pyvelo.config.compiler.baseline import Binding
 from pyvelo.config.compiler.decode import decode
-from pyvelo.config.compiler.envelopes import Reading, association_ids
+from pyvelo.config.compiler.envelopes import (
+    Reading,
+    association_ids,
+    entry_witnesses,
+    same_entries,
+)
 from pyvelo.config.compiler.graph import Graph
 from pyvelo.config.compiler.keys import External, Slot
 from pyvelo.config.compiler.publish import Output, VerifiedBindings
@@ -85,17 +89,6 @@ def _outcome(expected: Expected, answer: Answer) -> Divergent | Uncertain | None
     return None
 
 
-def _networks(entries: list[Json]) -> list[Json]:
-    normalized = copy_json(entries)
-    for entry in normalized:
-        key = entry_key(entry)
-        if is_dict(entry) and not isinstance(key, str):
-            entry.update(
-                ip=str(key.network_address), mask=str(key.netmask), rule_type="prefix"
-            )
-    return normalized
-
-
 def _group(
     expected: Expected, image: GroupImage, answer: Answer, reading: Reading
 ) -> Output | Divergent | Uncertain | None:
@@ -116,10 +109,9 @@ def _group(
         or (image.identity and image.identity.logical_id != identity.logical_id)
     ):
         return Divergent("postcondition", scope)
-    wanted = image.data
-    if "network" in reading.capabilities.transforms:
-        data, wanted = _networks(data), _networks(wanted)
-    if not same_json(data, wanted):
+    network = "network" in reading.capabilities.transforms
+    actual, wanted = entry_witnesses(data), entry_witnesses(image.data)
+    if not same_entries(actual, wanted, network=network):
         return Divergent("outside_edit", scope)
     owner = expected.step.candidate.operation.entity
     if image.identity is not None:
@@ -152,6 +144,9 @@ def _firewall(
     (module,) = (m for m in reading.modules if m.unit == expected.step.unit)
     data = module.row.get("data")
     refs = module.row.get("refs")
+    if not is_dict(refs) and reading.capabilities.refs_known(module.row):
+        refs = {}
+        module = replace(module, row={**module.row, "refs": refs})
     if not is_dict(data) or not is_dict(refs) or not reading.identities:
         return Uncertain("unverified", scope)
     validate_refs(

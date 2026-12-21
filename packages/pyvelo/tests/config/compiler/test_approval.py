@@ -37,6 +37,7 @@ async def test_review_pins_the_population_and_effects_without_a_grant() -> None:
         graph, caps, dag.admission_limits, permissions="writer", policy="restricted"
     )
     original = review(intent, example.base, changes, dag, evidence)
+    assert evidence.refresh(replace(graph, relations=graph.relations[::-1])) == evidence
     reordered = replace(
         evidence, witnesses=dict(reversed(tuple(evidence.witnesses.items())))
     )

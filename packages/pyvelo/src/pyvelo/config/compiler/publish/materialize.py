@@ -52,7 +52,12 @@ from pyvelo.config.compiler.publish.firewall import (
     RuleEdit,
     edit_firewall,
 )
-from pyvelo.config.compiler.publish.groups import GroupBase, GroupEdit, edit_group
+from pyvelo.config.compiler.publish.groups import (
+    GroupBase,
+    GroupEdit,
+    edit_group,
+    matches_delta,
+)
 from pyvelo.config.compiler.reconcile import reconcile
 from pyvelo.config.compiler.review import EvidenceSet, Progress, Review, check_inputs
 from pyvelo.config.compiler.values import Absent, Known, Value
@@ -328,6 +333,42 @@ def _matches(graph: Graph, condition: Condition, matched: Matches) -> bool:
     return isinstance(fact, (Known, Absent)) and satisfies(condition.predicate, fact)
 
 
+def _rule_matches(expected: Expected, current: Graph, owner: Entity) -> Matches:
+    names: dict[tuple[Member, Known], list[Member]] = defaultdict(list)
+    for row in current.slots(owner):
+        if not outbound(row):
+            continue
+        match row.path, current.facts[row]:
+            case (
+                _,
+                Member() as segment,
+                _,
+                _,
+                Member() as key,
+                Field("name"),
+            ), Known() as name:
+                names[segment, name].append(key)
+            case _:
+                continue
+    matched: Matches = {}
+    for claim in expected.claims:
+        slot = claim.slot
+        if (
+            not isinstance(slot, Slot)
+            or not outbound(slot)
+            or not isinstance(claim.predicate, Equals)
+        ):
+            continue
+        match slot.path:
+            case (_, Member() as segment, _, _, Member() as key, Field("name")):
+                keys = names[segment, Known(claim.predicate.value)]
+                if len(keys) == 1:
+                    matched.setdefault(segment, {})[key] = keys[0]
+            case _:
+                continue
+    return matched
+
+
 def settled(expected: Expected, graph: Graph, pins: tuple[Binding, ...]) -> bool:
     """Check the independent stored and effective interpretation against the phase."""
     plan = expected.contract.plan
@@ -336,27 +377,11 @@ def settled(expected: Expected, graph: Graph, pins: tuple[Binding, ...]) -> bool
         return False
     owner = expected.step.candidate.operation.entity
     current = project(bound_graph(graph, resolved), frozenset({owner}))
-    matched: Matches = {}
-    edits = (
-        outbound_edits(expected.step) if isinstance(expected.image, Postimage) else ()
+    matched = (
+        _rule_matches(expected, current, owner)
+        if isinstance(expected.image, Postimage)
+        else {}
     )
-    for edit in edits:
-        labels: dict[Member, Member] = {}
-        matched[edit.segment] = labels
-        order = Slot(owner, Layer.PROFILE, outbound_path(edit.segment), Facet.ORDER)
-        for rule in edit.rules:
-            if rule.name is not None:
-                matches = [
-                    s.path[-1]
-                    for s in current.collections.get(order, ())
-                    if current.facts.get(
-                        replace(s, path=(*s.path, Field("name")), facet=Facet.VALUE)
-                    )
-                    == Known(rule.name)
-                ]
-                if len(matches) != 1 or not isinstance(matches[0], Member):
-                    return False
-                labels[rule.key] = matches[0]
     return all(_matches(current, c, matched) for c in expected.claims)
 
 
@@ -512,12 +537,18 @@ def _skippable(expected: Expected, graph: Graph) -> bool:
         return False
     fresh = old.refresh(graph)
     image = expected.image
-    if old != fresh and not (
-        isinstance(image, GroupImage)
-        and image.identity is not None
-        and old.permits_group(fresh, AddressGroupId(image.identity.id), create=False)
-    ):
-        return False
+    if old != fresh:
+        if not isinstance(image, GroupImage) or image.identity is None:
+            return False
+        key = AddressGroupId(image.identity.id)
+        if not old.permits_group(fresh, key, create=False):
+            return False
+        (before,) = (w for w in old.groups if w.key == key)
+        (after,) = (w for w in fresh.groups if w.key == key)
+        if not matches_delta(
+            before, after, network="network" in old.contracts.transforms
+        ):
+            return False
     return settled(expected, graph, expected.pins)
 
 

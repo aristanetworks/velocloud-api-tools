@@ -139,6 +139,22 @@ async def test_removing_all_rules_proves_absence_on_effective_consumers() -> Non
     assert isinstance(result, Prepared)
     assert isinstance(result.request, UpdateConfigurationModule)
     assert result.request.update.refs == {}
+    request = result.request
+    await case.reader.fake.client().update_configuration_module(request)
+    module = case.reader.fake.store.rows[request.configuration_module_id]
+    module.pop("refs", None)
+    after = await case.read()
+    assert after.identities
+    assert after.coverage_complete
+    assert isinstance(
+        verify(
+            result.expected,
+            Answer("confirmed", 1),
+            decode(after, after.identities),
+            after,
+        ),
+        Verified,
+    )
 
 
 async def test_two_segments_keep_separate_placements_in_one_publication() -> None:

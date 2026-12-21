@@ -214,16 +214,6 @@ def _id(row: _Row, key: str = "id") -> int:
     return number
 
 
-def _refs_known(row: _Row, capabilities: Capabilities) -> bool:
-    if "refs" not in row:
-        return capabilities.omitted_refs_empty
-    return is_dict(row["refs"]) or (
-        row["refs"] is None
-        and row.get("name") == "firewall"
-        and capabilities.null_firewall_refs_empty
-    )
-
-
 def _modules(
     rows: tuple[_Row, ...],
     owner: ProfileId | EdgeId,
@@ -245,7 +235,7 @@ def _modules(
             raise ValueError("Invalid module owner")
         names.add(name)
         if name in PROFILE_MODULES and (
-            not is_dict(row.get("data")) or not _refs_known(row, capabilities)
+            not is_dict(row.get("data")) or not capabilities.refs_known(row)
         ):
             raise ValueError("Incomplete module")
         result.append(

@@ -21,7 +21,7 @@ from pyvelo.config.compiler.publish.groups import GroupBase, GroupEdit, edit_gro
 from pyvelo.config.compiler.resolver_view import resolver_view
 from pyvelo.config.compiler.values import Absent
 from pyvelo.core.identity import AddressGroupId
-from pyvelo.core.json import copy_json, dig
+from pyvelo.core.json import Json, copy_json, dig
 
 
 async def test_insertion_keeps_unclaimed_rules_and_all_surviving_targets() -> None:
@@ -66,6 +66,7 @@ async def test_insertion_keeps_unclaimed_rules_and_all_surviving_targets() -> No
     assert actual[-1]["moduleId"] == module.unit.module_id
     assert actual[-1]["configurationId"] == module.unit.configuration_id
     assert module.row == original
+    _check_ordinary(base, edit, bindings)
     mixed = copy_json(module.row)
     first = rows_at(mixed, "data", "segments")[0]
     as_object(rows_at(first, "outbound")[0]["match"]).update(
@@ -102,3 +103,26 @@ async def test_removal_requires_explicit_keys_and_drops_the_final_use() -> None:
     assert not isinstance(after, Hold)
     assert ADDRESS_GROUP_REF not in after.refs
     assert rows_at(after.data, "segments")[0]["outbound"] == []
+
+
+def _check_ordinary(
+    base: ModuleBase, edit: OutboundEdit, bindings: VerifiedBindings
+) -> None:
+    module = base.module
+    wire = copy_json(module.row)
+    ordinary: dict[str, Json] = {
+        "configurationId": module.unit.configuration_id,
+        "moduleId": module.unit.module_id,
+        "ref": "ordinary",
+        "type": "retained",
+        "segmentObjectId": None,
+        "enterpriseObjectId": 501,
+        "data": {"setting": False},
+    }
+    as_object(wire["refs"])["ordinary"] = ordinary
+    expanded = replace(base, module=replace(module, row=wire))
+    assert isinstance(edit_firewall(expanded, edit, bindings), Hold)
+    certified = replace(expanded, ordinary=frozenset({("ordinary", "retained")}))
+    preserved = edit_firewall(certified, edit, bindings)
+    assert not isinstance(preserved, Hold)
+    assert preserved.refs["ordinary"] == ordinary

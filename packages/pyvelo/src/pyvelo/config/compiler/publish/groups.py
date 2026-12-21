@@ -7,8 +7,13 @@ from pydantic import MISSING
 
 from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.schemas.enterprise import InsertObjectGroup, UpdateObjectGroup
-from pyvelo.config.bindings.address_group_put import edit_domains, edit_prefixes
+from pyvelo.config.bindings.address_group_put import (
+    edit_domains,
+    edit_prefixes,
+    new_entry,
+)
 from pyvelo.config.bindings.desired import PutError
+from pyvelo.config.compiler.envelopes import EntryWitness, GroupWitness, same_entries
 from pyvelo.config.compiler.keys import Tenant
 from pyvelo.config.compiler.publish import NoChange
 from pyvelo.config.compiler.resolver_view import check_tenant
@@ -77,3 +82,30 @@ def edit_group(
         name=name if name != row["name"] else MISSING,
         data=data,
     )
+
+
+def matches_delta(before: GroupWitness, after: GroupWitness, *, network: bool) -> bool:
+    """Prove preservation when a membership update already converged elsewhere."""
+    old, new = before.entries, after.entries
+    if old is None or new is None:
+        return False
+    base = {entry.key for entry in old}
+    wanted = {entry.key for entry in new}
+    if any(entry.opaque and entry.key not in wanted for entry in old):
+        return False
+    predicted = old
+    if base != wanted:
+        kept = [entry for entry in old if entry.key in wanted]
+        added = wanted - base
+        additions = [
+            EntryWitness.capture(new_entry(key))
+            for key in (
+                *sorted(k for k in added if isinstance(k, IPv4Network)),
+                *sorted(k for k in added if isinstance(k, str)),
+            )
+        ]
+        ordered = [*kept, *additions]
+        predicted = tuple(
+            sorted(ordered, key=lambda member: isinstance(member.key, str))
+        )
+    return same_entries(predicted, new, network=network)

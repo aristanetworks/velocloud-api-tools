@@ -3,9 +3,12 @@
 from collections import Counter
 from dataclasses import dataclass, field
 from hashlib import sha256
+from ipaddress import IPv4Network
 from json import dumps
 from typing import Literal
 
+from pyvelo.config.bindings.address_group_put import entry_key, new_entry, opaque_entry
+from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.compiler.actions import Operation
 from pyvelo.config.compiler.coverage import Coverage, Population, Unit
 from pyvelo.config.compiler.issues import Issue, IssueCode
@@ -30,6 +33,16 @@ class Capabilities:
     conditional_version: bool = False
     transforms: frozenset[Literal["network", "rule_id", "ref_id"]] = frozenset()
     ordinary: frozenset[tuple[str, str]] = frozenset()
+
+    def refs_known(self, row: dict[str, Json]) -> bool:
+        """Distinguish a proven empty response from a missing expansion."""
+        if "refs" not in row:
+            return self.omitted_refs_empty
+        return is_dict(row["refs"]) or (
+            row["refs"] is None
+            and row.get("name") == "firewall"
+            and self.null_firewall_refs_empty
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +73,56 @@ class Witness:
     revision: str
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class EntryWitness:
+    """A member and its exact and network-normalized preservation evidence."""
+
+    key: IPv4Network | str
+    original: str
+    normalized: str
+    opaque: bool
+
+    @classmethod
+    def capture(cls, entry: Json) -> "EntryWitness":
+        """Preserve domain spelling and all non-address attributes."""
+        if not is_dict(entry):
+            raise PutError("Invalid group row")
+        key = entry_key(entry)
+        original = fingerprint(entry)
+        normalized = (
+            original if isinstance(key, str) else fingerprint(entry | new_entry(key))
+        )
+        return cls(key, original, normalized, opaque_entry(entry, key))
+
+    def digest(self, *, network: bool) -> str:
+        """Apply only an authorized network transformation."""
+        return self.normalized if network else self.original
+
+
+def entry_witnesses(data: Json) -> tuple[EntryWitness, ...] | None:
+    """Keep order and multiplicity, treating unreadable membership as unknown."""
+    if not is_list(data):
+        return None
+    try:
+        return tuple(EntryWitness.capture(entry) for entry in data)
+    except PutError:
+        return None
+
+
+def same_entries(
+    left: tuple[EntryWitness, ...] | None,
+    right: tuple[EntryWitness, ...] | None,
+    *,
+    network: bool,
+) -> bool:
+    """Compare ordered evidence without treating an unavailable value as empty."""
+    if left is None or right is None:
+        raise PutError("Unreadable group contents")
+    return tuple(e.digest(network=network) for e in left) == tuple(
+        e.digest(network=network) for e in right
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class GroupWitness:
     """The entire row and the part a membership or name edit must retain."""
@@ -67,6 +130,7 @@ class GroupWitness:
     key: AddressGroupId
     revision: str
     protected: str
+    entries: tuple[EntryWitness, ...] | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,6 +158,7 @@ class Reading:
                 AddressGroupId(number),
                 fingerprint(row),
                 fingerprint({k: v for k, v in row.items() if k not in editable}),
+                entry_witnesses(row.get("data")),
             )
             for row in self.inventory.rows("address_groups")
             if (number := whole(row.get("id"))) is not None

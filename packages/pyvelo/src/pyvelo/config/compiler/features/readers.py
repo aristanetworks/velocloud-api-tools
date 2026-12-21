@@ -3,11 +3,10 @@
 from typing import Final
 
 from pyvelo.client.enums.enterprise import EnterpriseServiceType
+from pyvelo.config.bindings.address_group_put import entry_key
 from pyvelo.config.bindings.base import Unrepresentable
-from pyvelo.config.bindings.resources_get import (
-    address_group_domains,
-    address_group_prefixes,
-)
+from pyvelo.config.bindings.desired import PutError
+from pyvelo.config.bindings.resources_get import split_entries
 from pyvelo.config.compiler.coverage import Family, Need
 from pyvelo.config.compiler.envelopes import Module
 from pyvelo.config.compiler.features.firewall import PolicyReader, project_policy
@@ -69,15 +68,20 @@ def _edge(obs: Observations, item: InventoryRow) -> None:
 
 
 def _entries(obs: Observations, item: InventoryRow) -> None:
-    for symbol, value in (
-        (Field("addresses"), address_group_prefixes(item.row)),
-        (Field("domains"), address_group_domains(item.row)),
-    ):
+    entries = split_entries(item.row)
+    for symbol in (Field("addresses"), Field("domains")):
+        value: Known | Unknown = Unknown("unsupported entries")
+        if not isinstance(entries, Unrepresentable):
+            rows = (
+                entries.addresses if symbol == Field("addresses") else entries.domains
+            )
+            try:
+                value = Known(frozenset(entry_key(entry) for entry in rows))
+            except PutError:
+                value = Unknown("unsupported entries")
         obs.record(
             Slot(item.owner, Layer.ENTERPRISE, (symbol,), Facet.MEMBER),
-            Unknown("unsupported entries")
-            if isinstance(value, Unrepresentable)
-            else Known(frozenset(value)),
+            value,
             obs.witness(item.coverage, item.number, ("data",)),
         )
 

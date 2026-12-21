@@ -79,6 +79,12 @@ async def _replay(number: int) -> dict[str, Json]:
     )
     assert check_review(case.plan, case.plan.evidence, grant, verified=progress)
     await client.update_configuration_module(request)
+    if number == 102:
+        saved = case.reader.fake.store.rows[request.configuration_module_id]
+        for index, rule in enumerate(
+            rows_at(rows_at(saved, "data", "segments")[0], "outbound"), 1
+        ):
+            rule["ruleLogicalId"] = str(UUID(int=1000 + index))
     after = await case.read()
     _check_module(expected, after)
     return _unbound(request, assigned)
@@ -273,6 +279,20 @@ async def test_verified_update_compares_only_permitted_network_normalization() -
         Verified,
     )
 
+    data = case.reader.fake.store.objects[request.id_]["data"]
+    data.append(copy_json(entry))
+    repeated_entry = await case.read()
+    assert repeated_entry.identities
+    assert isinstance(
+        materialize(
+            step,
+            repeated_entry,
+            VerifiedBindings(repeated_entry.identities, case.baseline.bindings),
+            contract,
+        ),
+        Hold,
+    )
+    data.pop()
     case.reader.fake.store.objects[request.id_]["description"] = "outside"
     changed = await case.read()
     assert changed.identities
@@ -311,3 +331,48 @@ async def test_renaming_a_referenced_group_preserves_its_uses() -> None:
         after,
     )
     assert isinstance(result, Verified)
+
+
+async def test_prefix_publication_protects_domain_spelling_and_extra_attributes() -> (
+    None
+):
+    example = await load_reading()
+    original = await scenario()
+    row = next(
+        r
+        for r in original.reader.fake.store.objects.values()
+        if r["type"] == "address_group"
+    )
+    domain: dict[str, Json] = {"domain": "Example.org", "extra": [False]}
+    row["data"].append(copy_json(domain))
+    before = await original.read()
+    assert before.identities
+    intent = replace(EMPTY, claims=(claim_for(ADDRESSES, ExactMembers((PREFIX,))),))
+    case = publication(
+        replace(example, graph=decode(before, before.identities)), intent
+    )
+    step = case.dag.nodes[1]
+    contract = Contract(case.plan)
+    prepared = materialize(
+        step,
+        before,
+        VerifiedBindings(before.identities, case.baseline.bindings),
+        contract,
+    )
+    assert isinstance(prepared, Prepared)
+    assert isinstance(prepared.request, UpdateObjectGroup)
+    assert isinstance(prepared.request.data, list)
+    assert prepared.request.data[-1] == domain
+    row["data"] = [copy_json(entry) for entry in prepared.request.data]
+    row["data"][-1]["domain"] = "example.org"
+    moved = await original.read()
+    assert moved.identities
+    assert isinstance(
+        materialize(
+            step,
+            moved,
+            VerifiedBindings(moved.identities, case.baseline.bindings),
+            contract,
+        ),
+        Hold,
+    )

@@ -69,7 +69,7 @@ def _structure(value: object) -> Json:
             (
                 value.tenant,
                 value.facts,
-                value.relations,
+                tuple(sorted(_digest(r) for r in value.relations)),
                 value.collections,
                 value.issues,
             )
