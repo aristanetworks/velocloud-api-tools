@@ -13,7 +13,7 @@ from compiler_examples import (
     positioned,
 )
 from compiler_graphs import EMPTY
-from compiler_planning import OWNER, expects, put, setting
+from compiler_planning import OWNER, Step, expects, put, setting
 from compiler_readings import CONTRACT
 from pyvelo.config.compiler.actions import (
     Bind,
@@ -114,16 +114,16 @@ def test_close_adds_alternatives_and_restoration_for_an_initially_satisfied_goal
     initial = World({selection: Known("old"), shared_consumer: Known(1)})
     select = expects(selection, "old")
     expose = Candidate(
-        Operation("publish", OWNER), (), (put(target, 1), put(selection, "spare"))
+        Operation(Step.PUBLISH, OWNER), (), (put(target, 1), put(selection, "spare"))
     )
-    alternate = Candidate(Operation("prepare", OWNER), (), (put(target, 1),))
+    alternate = Candidate(Operation(Step.PREPARE, OWNER), (), (put(target, 1),))
     restore_selection = Candidate(
-        Operation("restore", OWNER),
+        Operation(Step.RESTORE, OWNER),
         (expects(prerequisite, 1),),
         (put(selection, "old"),),
     )
-    prepare = Candidate(Operation("switch", OWNER), (), (put(prerequisite, 1),))
-    unrelated = Candidate(Operation("detach", OWNER), (), (put(setting("tag"), 1),))
+    prepare = Candidate(Operation(Step.SWITCH, OWNER), (), (put(prerequisite, 1),))
+    unrelated = Candidate(Operation(Step.DETACH, OWNER), (), (put(setting("tag"), 1),))
     problem = Problem(
         initial,
         (expects(target, 1), select),
@@ -150,11 +150,11 @@ async def test_no_producer_for_an_unapproved_or_incomplete_change() -> None:
 def test_preserve_early_repairs_and_restore_invalidated_bindings() -> None:
     binding = Bind(NEW, "logical_id")
     first, second = setting("mode"), setting("enabled")
-    repair = Candidate(Operation("prepare", OWNER), (), (put(first, 1),))
-    replace_binding = Candidate(Operation("restore", OWNER), (), (binding,))
+    repair = Candidate(Operation(Step.PREPARE, OWNER), (), (put(first, 1),))
+    replace_binding = Candidate(Operation(Step.RESTORE, OWNER), (), (binding,))
     check = Invariant(((expects(first, 1),),))
     edit = Candidate(
-        Operation("switch", OWNER),
+        Operation(Step.SWITCH, OWNER),
         (),
         (put(second, 1), Invalidate(NEW)),
         invariants=(check,),
@@ -216,7 +216,7 @@ async def test_stale_group_population_blocks_a_previously_proved_allocation() ->
     population = Membership(NEW.tenant, "address_groups")
     stale = advance(
         problem.initial,
-        Candidate(Operation("publish", PROFILE), (), (Invalidate(population),)),
+        Candidate(Operation(Step.PUBLISH, PROFILE), (), (Invalidate(population),)),
     )
     assert isinstance(stale, World)
     result = advance(stale, allocate)

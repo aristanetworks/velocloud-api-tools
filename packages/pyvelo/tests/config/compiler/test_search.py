@@ -3,7 +3,7 @@ from itertools import permutations
 from typing import Final
 
 import pytest
-from compiler_planning import OWNER, expects, put, setting
+from compiler_planning import OWNER, Step, expects, put, setting
 from pyvelo.config.compiler.actions import (
     Blocked,
     Candidate,
@@ -33,25 +33,25 @@ _SELECTION: Final = setting("destination")
 _HEALTHY: Final = expects(_SPARE, "healthy")
 _RESTORED: Final = expects(_SELECTION, "new")
 _BACKUP: Final = Candidate(
-    Operation("switch", OWNER),
+    Operation(Step.SWITCH, OWNER),
     (expects(_SELECTION, "old"), _HEALTHY),
     (put(_SELECTION, "spare"),),
     cost=Cost(temporary=1, calls=1),
     cleanup=frozenset({_RESTORED}),
 )
 _RETIRE: Final = Candidate(
-    Operation("retire", OWNER),
+    Operation(Step.RETIRE, OWNER),
     (expects(_SELECTION, "spare"), expects(_OLD, "present")),
     (put(_OLD, "absent"),),
     cost=Cost(irreversible=1, calls=1),
 )
 _PROVISION: Final = Candidate(
-    Operation("provision", replace(OWNER, generation=2)),
+    Operation(Step.PROVISION, replace(OWNER, generation=2)),
     (expects(_OLD, "absent"), expects(_NEW, "absent")),
     (put(_NEW, "present"),),
 )
 _RESTORE: Final = Candidate(
-    Operation("restore", OWNER),
+    Operation(Step.RESTORE, OWNER),
     (expects(_SELECTION, "spare"), expects(_NEW, "present")),
     (put(_SELECTION, "new"),),
 )
@@ -209,7 +209,9 @@ def test_direct_choice_skips_the_disruptive_prerequisite() -> None:
         _PROVISION.operation, (expects(_OLD, 1),), (put(_SELECTION, "new"),)
     )
     direct = Candidate(
-        Operation("switch", replace(OWNER, generation=3)), (), (put(_SELECTION, "new"),)
+        Operation(Step.SWITCH, replace(OWNER, generation=3)),
+        (),
+        (put(_SELECTION, "new"),),
     )
     result = solve(
         Problem(
@@ -242,7 +244,7 @@ def test_failure_at_a_boundary_restarts_before_a_satisfied_guard_is_destroyed() 
 
 
 def test_failed_neighbor_reopens_only_the_choices_that_can_change_its_result() -> None:
-    approved = Operation("prepare", OWNER)
+    approved = Operation(Step.PREPARE, OWNER)
     fast = Candidate(_BACKUP.operation, (), (put(_OLD, 1), put(_SELECTION, 0)))
     safe = Candidate(
         approved, (), (put(_OLD, 1), put(_SELECTION, 1)), cost=Cost(calls=2)
@@ -256,7 +258,9 @@ def test_failed_neighbor_reopens_only_the_choices_that_can_change_its_result() -
     )
     others = tuple(
         Candidate(
-            Operation("publish", replace(OWNER, generation=n + 10)), (), (put(slot, 1),)
+            Operation(Step.PUBLISH, replace(OWNER, generation=n + 10)),
+            (),
+            (put(slot, 1),),
         )
         for n, slot in enumerate(independent)
     )
@@ -300,10 +304,10 @@ def test_broken_invariant_requires_a_repair_without_an_explicit_edit() -> None:
 
 
 def test_reopen_a_nonadjacent_producer_to_restore_a_threatened_goal() -> None:
-    first = Candidate(Operation("publish", OWNER), (), (put(_OLD, 1),))
+    first = Candidate(Operation(Step.PUBLISH, OWNER), (), (put(_OLD, 1),))
     second = Candidate(_PROVISION.operation, (expects(_OLD, 1),), (put(_NEW, 1),))
     third = Candidate(
-        Operation("switch", replace(OWNER, generation=3)),
+        Operation(Step.SWITCH, replace(OWNER, generation=3)),
         (expects(_NEW, 1),),
         (put(_SELECTION, 1), put(_OLD, 0)),
     )
@@ -354,7 +358,7 @@ def test_restore_an_initially_satisfied_guard_with_a_downstream_producer() -> No
         (put(_NEW, 1), put(_SELECTION, 1)),
     )
     reset = Candidate(
-        Operation("restore", replace(OWNER, generation=3)),
+        Operation(Step.RESTORE, replace(OWNER, generation=3)),
         (expects(_OLD, 1),),
         (put(_SELECTION, 0),),
     )

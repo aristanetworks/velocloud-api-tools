@@ -1,7 +1,9 @@
+from enum import auto
 from typing import Final
 
 from compiler_readings import TENANT
 from pyvelo.config.compiler.actions import (
+    AuxiliaryOperation,
     Candidate,
     Condition,
     Operation,
@@ -15,6 +17,16 @@ from pyvelo.config.compiler.keys import Entity, Facet, Field, Key, Layer, Slot, 
 from pyvelo.config.compiler.values import Known, Value
 
 OWNER: Final = Entity(TENANT, Key("Profile", "main"), 1)
+
+
+class Step(AuxiliaryOperation):
+    PUBLISH = auto()
+    PREPARE = auto()
+    SWITCH = auto()
+    RETIRE = auto()
+    PROVISION = auto()
+    RESTORE = auto()
+    DETACH = auto()
 
 
 def setting(symbol: Symbol, owner: Entity = OWNER) -> Slot:
@@ -39,10 +51,10 @@ def rollout(size: int) -> Problem:
     population = Membership(TENANT, "edges")
     assigned = Condition(population, Equals(frozenset(edges)))
     ready, active = setting("vlans"), setting("ports")
-    prepare = Candidate(Operation("prepare", OWNER), (), (put(ready, 1),))
+    prepare = Candidate(Operation(Step.PREPARE, OWNER), (), (put(ready, 1),))
     edits = tuple(
         Candidate(
-            Operation("publish", edge),
+            Operation(Step.PUBLISH, edge),
             (expects(ready, 1),),
             (put(setting("address", edge), 1),),
         )
@@ -50,7 +62,7 @@ def rollout(size: int) -> Problem:
     )
     verified = tuple(expects(setting("address", edge), 1) for edge in edges)
     finish = Candidate(
-        Operation("publish", OWNER), (assigned, *verified), (put(active, 1),)
+        Operation(Step.PUBLISH, OWNER), (assigned, *verified), (put(active, 1),)
     )
     return Problem(
         World({population: Known(frozenset(edges))}),

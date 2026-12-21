@@ -1,6 +1,6 @@
 from dataclasses import replace
 
-from compiler_planning import OWNER, expects, put, rollout, setting
+from compiler_planning import OWNER, Step, expects, put, rollout, setting
 from pyvelo.config.compiler.actions import (
     Bind,
     Candidate,
@@ -59,7 +59,7 @@ def test_mutual_retirement_and_self_guard_are_coupled_at_entry() -> None:
     initial = World({left: Known(1), right: Known(1)})
     actions = tuple(
         Candidate(
-            Operation("retire" if i == 0 else "detach", OWNER),
+            Operation(Step.RETIRE if i == 0 else Step.DETACH, OWNER),
             (expects(a, 0),),
             (put(b, 0),),
         )
@@ -81,9 +81,9 @@ def test_detach_precedes_the_loss_of_its_target() -> None:
     target, source = setting("vlans"), setting("destination")
     other = replace(OWNER, key=Key("Profile", "another"))
     detach = Candidate(
-        Operation("detach", OWNER), (expects(target, 1),), (put(source, 0),)
+        Operation(Step.DETACH, OWNER), (expects(target, 1),), (put(source, 0),)
     )
-    retire = Candidate(Operation("retire", other), (), (put(target, 0),))
+    retire = Candidate(Operation(Step.RETIRE, other), (), (put(target, 0),))
     problem = Problem(
         World({target: Known(1)}),
         (expects(source, 0), expects(target, 0)),
@@ -95,14 +95,14 @@ def test_detach_precedes_the_loss_of_its_target() -> None:
 
 def test_optional_prerequisite_stays_inside_the_choice() -> None:
     left, right = setting("source"), setting("destination")
-    first = Candidate(Operation("prepare", OWNER), (), (put(left, 1),))
+    first = Candidate(Operation(Step.PREPARE, OWNER), (), (put(left, 1),))
     second = Candidate(
-        Operation("publish", replace(OWNER, generation=2)),
+        Operation(Step.PUBLISH, replace(OWNER, generation=2)),
         (expects(left, 1),),
         (put(right, 1),),
     )
     direct = Candidate(
-        Operation("publish", replace(OWNER, generation=3)), (), (put(right, 1),)
+        Operation(Step.PUBLISH, replace(OWNER, generation=3)), (), (put(right, 1),)
     )
     problem = Problem(
         World({}), (expects(right, 1),), frozenset(), (first, second, direct)
@@ -116,10 +116,14 @@ def test_verified_binding_is_consumed_before_invalidation() -> None:
     output = Bind(OWNER, "logical_id")
     target = setting("destination", replace(OWNER, generation=2))
     consume = Candidate(
-        Operation("publish", replace(OWNER, generation=2)), (output,), (put(target, 1),)
+        Operation(Step.PUBLISH, replace(OWNER, generation=2)),
+        (output,),
+        (put(target, 1),),
     )
     retire = Candidate(
-        Operation("retire", OWNER), (), (Invalidate(OWNER), put(setting("enabled"), 0))
+        Operation(Step.RETIRE, OWNER),
+        (),
+        (Invalidate(OWNER), put(setting("enabled"), 0)),
     )
     problem = Problem(
         World({}, frozenset({output})),

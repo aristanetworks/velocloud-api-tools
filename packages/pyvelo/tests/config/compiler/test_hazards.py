@@ -1,7 +1,7 @@
 from dataclasses import replace
 from itertools import permutations
 
-from compiler_planning import OWNER, expects, put, setting
+from compiler_planning import OWNER, Step, expects, put, setting
 from compiler_readings import TENANT
 from pyvelo.config.compiler.actions import (
     Bind,
@@ -55,9 +55,9 @@ def test_negative_membership_read_precedes_invalidation() -> None:
     users = Range(population, "lan")
     no_users = Condition(users, Equals(frozenset()))
     target, assignment = setting("vlans"), setting("profile")
-    retire = Candidate(Operation("retire", OWNER), (no_users,), (put(target, 0),))
+    retire = Candidate(Operation(Step.RETIRE, OWNER), (no_users,), (put(target, 0),))
     move = Candidate(
-        Operation("publish", replace(OWNER, generation=2)),
+        Operation(Step.PUBLISH, replace(OWNER, generation=2)),
         (),
         (put(assignment, 1), Invalidate(population)),
     )
@@ -75,12 +75,12 @@ def test_negative_membership_read_precedes_invalidation() -> None:
 
 def test_both_independent_producers_precede_their_consumer() -> None:
     left, right, joined = setting("source"), setting("destination"), setting("ports")
-    first = Candidate(Operation("prepare", OWNER), (), (put(left, 1),))
+    first = Candidate(Operation(Step.PREPARE, OWNER), (), (put(left, 1),))
     second = Candidate(
-        Operation("prepare", replace(OWNER, generation=2)), (), (put(right, 1),)
+        Operation(Step.PREPARE, replace(OWNER, generation=2)), (), (put(right, 1),)
     )
     consume = Candidate(
-        Operation("publish", replace(OWNER, generation=3)),
+        Operation(Step.PUBLISH, replace(OWNER, generation=3)),
         (expects(left, 1), expects(right, 1)),
         (put(joined, 1),),
     )
@@ -105,15 +105,15 @@ def test_rebinding_visits_one_unit_twice_with_different_readings() -> None:
     both = frozenset({"old", "new"})
     new = frozenset({"new"})
     prepare = Candidate(
-        Operation("prepare", OWNER), (expects(targets, old),), (put(targets, both),)
+        Operation(Step.PREPARE, OWNER), (expects(targets, old),), (put(targets, both),)
     )
     switch = Candidate(
-        Operation("switch", replace(OWNER, generation=2)),
+        Operation(Step.SWITCH, replace(OWNER, generation=2)),
         (expects(targets, both), expects(rule, "old")),
         (put(rule, "new"),),
     )
     retire = Candidate(
-        Operation("retire", OWNER),
+        Operation(Step.RETIRE, OWNER),
         (expects(rule, "new"), expects(targets, both)),
         (put(targets, new),),
     )
@@ -138,12 +138,14 @@ def test_direct_binding_dependency_survives_an_intervening_publication() -> None
     allocated = setting("enabled")
     complete = setting("address")
     use = setting("destination")
-    create = Candidate(Operation("provision", OWNER), (), (output, put(allocated, 1)))
+    create = Candidate(
+        Operation(Step.PROVISION, OWNER), (), (output, put(allocated, 1))
+    )
     populate = Candidate(
-        Operation("publish", OWNER), (expects(allocated, 1),), (put(complete, 1),)
+        Operation(Step.PUBLISH, OWNER), (expects(allocated, 1),), (put(complete, 1),)
     )
     consume = Candidate(
-        Operation("switch", replace(OWNER, generation=2)),
+        Operation(Step.SWITCH, replace(OWNER, generation=2)),
         (output, expects(complete, 1)),
         (put(use, 1),),
     )
@@ -168,8 +170,8 @@ def test_verification_capacity_and_opaque_access_keep_serial_order() -> None:
         ),
         (Footprint(opaque=True), Footprint()),
     ):
-        one = Candidate(Operation("publish", OWNER), (), (put(first, 1),), earlier)
-        two = Candidate(Operation("publish", other), (), (put(second, 1),), later)
+        one = Candidate(Operation(Step.PUBLISH, OWNER), (), (put(first, 1),), earlier)
+        two = Candidate(Operation(Step.PUBLISH, other), (), (put(second, 1),), later)
         problem = Problem(
             World({}), (expects(first, 1), expects(second, 1)), frozenset(), (one, two)
         )
@@ -179,11 +181,11 @@ def test_verification_capacity_and_opaque_access_keep_serial_order() -> None:
 def test_binding_producer_cannot_cross_an_earlier_invalidation() -> None:
     binding = Bind(OWNER, "logical_id")
     clear = Candidate(
-        Operation("detach", replace(OWNER, generation=2)),
+        Operation(Step.DETACH, replace(OWNER, generation=2)),
         (),
         (Invalidate(OWNER), put(setting("ports", replace(OWNER, generation=2)), 1)),
     )
-    restore = Candidate(Operation("restore", OWNER), (), (binding,))
+    restore = Candidate(Operation(Step.RESTORE, OWNER), (), (binding,))
     problem = Problem(
         World({}, frozenset({binding})),
         (binding, expects(setting("ports", replace(OWNER, generation=2)), 1)),
@@ -203,9 +205,11 @@ def test_capacity_and_cleanup_only_scopes_overlap_child_changes() -> None:
     )
     clean = Condition(OWNER, Equals(1))
     one = Candidate(
-        Operation("publish", other), (), (put(left, 1),), cleanup=frozenset({clean})
+        Operation(Step.PUBLISH, other), (), (put(left, 1),), cleanup=frozenset({clean})
     )
-    two = Candidate(Operation("publish", spare), (), (put(right, 1), Invalidate(child)))
+    two = Candidate(
+        Operation(Step.PUBLISH, spare), (), (put(right, 1), Invalidate(child))
+    )
     problem = Problem(
         World({OWNER: Known(1)}),
         (expects(left, 1), expects(right, 1)),

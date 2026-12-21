@@ -7,6 +7,7 @@ from uuid import UUID
 import pytest
 from compiler_examples import claim_for, create_group
 from compiler_graphs import EMPTY, covered
+from compiler_planning import Step
 from compiler_readings import CONTRACT, TENANT
 from pyvelo.config.compiler.actions import (
     Blocked,
@@ -200,7 +201,7 @@ def test_alternative_population_writes_choose_only_the_cheaper_save() -> None:
     empty = frozenset()
     actions = tuple(
         Candidate(
-            Operation("publish", Entity(TENANT, Key("Profile", f"owner-{i}"), 1)),
+            Operation(Step.PUBLISH, Entity(TENANT, Key("Profile", f"owner-{i}"), 1)),
             (),
             (Set(population, Known(empty)),),
             Footprint(write_scopes=frozenset({population})),

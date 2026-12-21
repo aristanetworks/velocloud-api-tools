@@ -1,7 +1,7 @@
 from dataclasses import replace
 
 import pytest
-from compiler_planning import OWNER, expects, put, setting
+from compiler_planning import OWNER, Step, expects, put, setting
 from compiler_readings import TENANT
 from pyvelo.config.compiler.actions import (
     Candidate,
@@ -29,9 +29,9 @@ def test_incomplete_population_cannot_authorize_retirement_or_allocation() -> No
     target = setting("address_group")
     missing = Condition(target, Missing(), evidence_need=need)
     partial = World({})
-    delete = Candidate(Operation("retire", OWNER), (no_users,), (Remove(target),))
+    delete = Candidate(Operation(Step.RETIRE, OWNER), (no_users,), (Remove(target),))
     create_if_missing = Candidate(
-        Operation("provision", OWNER), (missing,), (put(target, value=True),)
+        Operation(Step.PROVISION, OWNER), (missing,), (put(target, value=True),)
     )
     assert evaluate(no_users, partial) is Truth.UNKNOWN
     for action in (delete, create_if_missing):
@@ -58,7 +58,7 @@ def test_validate_joint_port_and_target_save_only_after_both_edits() -> None:
         tuple((expects(vlans, key), expects(port, key)) for key in ("old", "new"))
     )
     combined_edit = Candidate(
-        Operation("publish", OWNER),
+        Operation(Step.PUBLISH, OWNER),
         (),
         (put(vlans, "new"), put(port, "new")),
         invariants=(match,),
@@ -101,7 +101,7 @@ def test_state_equality_preserves_boolean_type_and_pending_cleanup() -> None:
     )
     with pytest.raises(ValueError, match="conflicting"):
         _ = Candidate(
-            Operation("publish", OWNER), (), (put(slot, 1), put(slot, value=True))
+            Operation(Step.PUBLISH, OWNER), (), (put(slot, 1), put(slot, value=True))
         )
 
 
@@ -112,13 +112,15 @@ def test_population_writes_retire_range_and_absence_certificates() -> None:
     empty = Condition(users, Equals(frozenset()))
     state = World({users: Known(frozenset()), free.slot: Missing()})
     create = Candidate(
-        Operation("provision", OWNER), (free,), (put(setting("name"), "new"),)
+        Operation(Step.PROVISION, OWNER), (free,), (put(setting("name"), "new"),)
     )
     for effect in (
         Invalidate(need.membership),
         Set(need.membership, Known(frozenset({OWNER}))),
     ):
-        changed = advance(state, Candidate(Operation("publish", OWNER), (), (effect,)))
+        changed = advance(
+            state, Candidate(Operation(Step.PUBLISH, OWNER), (), (effect,))
+        )
         assert isinstance(changed, World)
         assert evaluate(empty, changed) is Truth.UNKNOWN
         assert isinstance(advance(changed, create), Rejection)
@@ -132,7 +134,7 @@ def test_refresh_only_reestablishes_the_checked_range() -> None:
     empty = Condition(users, Equals(frozenset()), evidence_need=need)
     state = World({users: Known(frozenset()), free.slot: Missing()})
     changes = (Invalidate(need.membership), Set(users, Known(frozenset())))
-    changed = advance(state, Candidate(Operation("publish", OWNER), (), changes))
+    changed = advance(state, Candidate(Operation(Step.PUBLISH, OWNER), (), changes))
     assert isinstance(changed, World)
     assert evaluate(empty, changed) is Truth.TRUE
     assert evaluate(free, changed) is Truth.UNKNOWN

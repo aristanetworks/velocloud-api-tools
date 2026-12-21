@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import InitVar, dataclass, field, replace
-from enum import Enum, auto
+from enum import Enum, StrEnum, auto
 from math import isfinite
 from time import monotonic
 from types import MappingProxyType
@@ -12,21 +12,15 @@ from pyvelo.config.compiler.claims import Equals, Missing
 from pyvelo.config.compiler.coverage import Membership, Need, Range, Scope, Unit
 from pyvelo.config.compiler.issues import Issue, Origin
 from pyvelo.config.compiler.keys import Entity, Key, Slot, Subject
+from pyvelo.config.compiler.operations import Publication
 from pyvelo.config.compiler.values import Known
 
-type Variant = Literal[
-    "allocate_group",
-    "edit_group",
-    "publish_firewall",
-    "publish",
-    "prepare",
-    "switch",
-    "retire",
-    "provision",
-    "restore",
-    "detach",
-    "wait",
-]
+
+class AuxiliaryOperation(StrEnum):
+    """A typed extension for operations outside release capabilities."""
+
+
+type Variant = Publication | Literal["wait"] | AuxiliaryOperation
 type Physical = Unit | Subject
 
 

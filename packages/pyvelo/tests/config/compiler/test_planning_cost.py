@@ -3,7 +3,7 @@ from time import monotonic
 
 import pytest
 from compiler_examples import limited, load_reading, positioned
-from compiler_planning import OWNER, expects, put, rollout, setting
+from compiler_planning import OWNER, Step, expects, put, rollout, setting
 from compiler_readings import CONTRACT, TENANT
 from pyvelo.config.compiler.actions import (
     Blocked,
@@ -39,7 +39,9 @@ def test_only_threatened_protections_enter_the_search_state() -> None:
     child = setting("enabled")
     other = setting("address", replace(OWNER, generation=2))
     goal = setting("mode")
-    edit = Candidate(Operation("publish", OWNER), (), (Invalidate(OWNER), put(goal, 1)))
+    edit = Candidate(
+        Operation(Step.PUBLISH, OWNER), (), (Invalidate(OWNER), put(goal, 1))
+    )
     problem = Problem(
         World({child: Known(1), other: Known(0)}),
         (expects(goal, 1),),
