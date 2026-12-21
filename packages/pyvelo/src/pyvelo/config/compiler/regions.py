@@ -21,7 +21,8 @@ from pyvelo.config.compiler.actions import (
     World,
     effect_key,
 )
-from pyvelo.config.compiler.coverage import Scope
+from pyvelo.config.compiler.claims import Missing
+from pyvelo.config.compiler.coverage import Membership, Range, Scope
 from pyvelo.config.compiler.simulate import (
     advance,
     enclosing,
@@ -353,15 +354,64 @@ def occurrence(
     )
 
 
+def _independent_saves(region: Region, initial: World) -> bool:
+    actions = region.candidates
+    if len(actions) <= 1 or len({a.unit for a in actions}) != len(actions):
+        return False
+    required = set(unmet(region.required, initial))
+    reservations = {
+        guard.slot
+        for action in actions
+        for guard in action.requires
+        if isinstance(guard, Condition)
+        and guard.evidence_need
+        and isinstance(guard.predicate, Missing)
+    }
+    scopes = Scopes(actions)
+    writers: set[Scope] = set()
+    readers: set[Scope] = set()
+    for action in actions:
+        fp = action.footprint
+        evidence = {s for s in fp.write_scopes if isinstance(s, (Membership, Range))}
+        if (
+            fp.opaque
+            or action.cleanup
+            or not evidence
+            or any(
+                isinstance(r, Condition) and r.slot in evidence for r in action.produces
+            )
+            or required.isdisjoint(action.produces)
+        ):
+            return False
+        # Only certificates and their checked reservations may overlap. The DAG
+        # still serializes those accesses in the order verified by advance().
+        writes = scopes.expand((action.writes - evidence) | fp.capacity_claims)
+        reads = scopes.expand(action.reads - (reservations & fp.verify_scopes))
+        if not writers.isdisjoint(reads | writes) or not readers.isdisjoint(writes):
+            return False
+        writers.update(writes)
+        readers.update(reads)
+    return True
+
+
 def forced(region: Region, initial: World) -> Witness | Coupled:
-    """Commit only a single necessary enabled choice with a proved exit."""
+    """Try one stable order of necessary saves, restarting at entry on failure."""
     goals = region.required
     if region.coupled or len(region.candidates) != 1:
-        return Coupled(initial)
-    (action,) = region.candidates
-    if region.satisfied(initial) and action.operation.variant != "wait":
+        if not _independent_saves(region, initial):
+            return Coupled(initial)
+    elif region.satisfied(initial) and region.candidates[0].operation.variant != "wait":
         return Witness((), Cost(), goals)
-    result = advance(initial, action)
-    if not isinstance(result, World) or not region.satisfied(result):
+    state = initial
+    cost = Cost()
+    visits = []
+    for ordinal, action in enumerate(region.candidates, 1):
+        result = advance(state, action)
+        if not isinstance(result, World):
+            return Coupled(initial)
+        visits.append(occurrence(ordinal, action, state, result))
+        state = result
+        cost += action.cost
+    if not region.satisfied(state):
         return Coupled(initial)
-    return Witness((occurrence(1, action, initial, result),), action.cost, goals)
+    return Witness(tuple(visits), cost, goals)

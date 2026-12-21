@@ -86,20 +86,25 @@ async def load_reading() -> Example:
     return Example(graph, base, replace(source, owner=PROFILE), edges)
 
 
-def create_group() -> Intent:
-    root = Slot(NEW, Layer.ENTERPRISE, (), Facet.EXISTS)
-    return replace(
-        EMPTY,
-        lifecycle=(Lifecycle(NEW.key, "present", (ORIGIN,)),),
-        claims=(
-            claim_for(root, Equals(value=True)),
-            claim_for(
-                replace(root, path=(Field("name"),), facet=Facet.VALUE),
-                Equals("Additional"),
-            ),
-            claim_for(replace(ADDRESSES, owner=NEW), Contains(PREFIX)),
-        ),
-    )
+def create_group(*, size: int = 1) -> Intent:
+    claims: list[Claim] = []
+    lifecycle: list[Lifecycle] = []
+    for i in range(size):
+        owner = (
+            NEW if i == 0 else replace(NEW, key=replace(NEW.key, alias=f"extra-{i:03}"))
+        )
+        name = "Additional" if i == 0 else f"Additional {i}"
+        root = Slot(owner, Layer.ENTERPRISE, (), Facet.EXISTS)
+        label = replace(root, path=(Field("name"),), facet=Facet.VALUE)
+        lifecycle.append(Lifecycle(owner.key, "present", (ORIGIN,)))
+        claims.extend(
+            (
+                claim_for(root, Equals(value=True)),
+                claim_for(label, Equals(name)),
+                claim_for(replace(ADDRESSES, owner=owner), Contains(PREFIX)),
+            )
+        )
+    return replace(EMPTY, lifecycle=tuple(lifecycle), claims=tuple(claims))
 
 
 def positioned() -> Intent:

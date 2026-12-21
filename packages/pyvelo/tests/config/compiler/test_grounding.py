@@ -28,7 +28,7 @@ from pyvelo.config.compiler.actions import (
     Witness,
     World,
 )
-from pyvelo.config.compiler.claims import Equals, ExactMembers
+from pyvelo.config.compiler.claims import ExactMembers
 from pyvelo.config.compiler.coverage import Membership, Unit
 from pyvelo.config.compiler.dag import check_dag, to_dag
 from pyvelo.config.compiler.ground import ground
@@ -240,23 +240,7 @@ async def test_a_held_unknown_entry_reports_the_missing_observation() -> None:
 
 async def test_checked_allocations_preserve_other_reserved_names() -> None:
     reading = await load_reading()
-    first = create_group()
-    other = replace(NEW, key=replace(NEW.key, alias="third"))
-    second = tuple(
-        replace(
-            c,
-            address=replace(c.address, owner=other.key),
-            predicate=Equals("Third")
-            if c.address.path == (Field("name"),)
-            else c.predicate,
-        )
-        for c in first.claims
-    )
-    intent = replace(
-        first,
-        claims=(*first.claims, *second),
-        lifecycle=(*first.lifecycle, replace(first.lifecycle[0], key=other.key)),
-    )
+    intent = create_group(size=2)
     changes = reconcile(intent, reading.graph, reading.base)
     assert not changes.blocked
     problem = ground(changes, reading.graph, _CAPS)
