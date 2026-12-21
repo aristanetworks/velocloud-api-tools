@@ -1,0 +1,128 @@
+"""Durable operation evidence, independent of transport payloads."""
+
+from dataclasses import dataclass
+from enum import StrEnum
+from uuid import UUID
+
+from pyvelo.config.compiler.actions import Bind
+from pyvelo.config.compiler.baseline import Binding, BoundClaim, ChildBinding, Previous
+from pyvelo.config.compiler.coverage import Unit
+from pyvelo.config.compiler.keys import Entity, Slot, Tenant
+from pyvelo.config.compiler.publish.contract import Answer
+
+
+@dataclass(frozen=True, slots=True)
+class RunId:
+    """One approved run within a tenant."""
+
+    tenant: Tenant
+    value: UUID
+
+
+@dataclass(frozen=True, slots=True)
+class AttemptKey:
+    """A distinct dispatch attempt, even when the operation repeats."""
+
+    run: RunId
+    occurrence: int
+    number: int
+
+    def __post_init__(self) -> None:
+        """Require positive occurrence and attempt ordinals."""
+        if any(type(i) is not int or i < 1 for i in (self.occurrence, self.number)):
+            raise ValueError("Invalid attempt coordinates")
+
+
+class Stage(StrEnum):
+    """A committed boundary in the delivery protocol."""
+
+    PREPARED = "prepared"
+    SENDING = "sending"
+    ANSWERED = "answered"
+    UNCERTAIN = "uncertain"
+    DIVERGENT = "divergent"
+    UNSENT = "unsent"
+    VERIFIED = "verified"
+    RECORDED = "recorded"
+
+
+@dataclass(frozen=True, slots=True)
+class Expectation:
+    """A guarded effect, with fingerprints in place of protected fragments."""
+
+    entity: Entity
+    preimage: str
+    postimage: str
+    outputs: tuple[Bind, ...]
+    claims: tuple[BoundClaim, ...]
+    unit: Unit | None = None
+    protected: str = ""
+    pins: tuple[Binding, ...] = ()
+    skipped: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Attempt:
+    """Recoverable dispatch intent and the sanitized answer, if received."""
+
+    key: AttemptKey
+    expected: Expectation
+    stage: Stage = Stage.PREPARED
+    answer: Answer | None = None
+
+    def permits(self, stage: Stage, *, answer: Answer | None, recovery: bool) -> bool:
+        """Forbid replay, including any dispatch by a recovery lease."""
+        if stage == Stage.UNSENT:
+            return self.stage == Stage.PREPARED or (
+                not recovery and self.stage == Stage.SENDING
+            )
+        if recovery:
+            return False
+        if stage == Stage.SENDING:
+            return self.stage == Stage.PREPARED and not self.expected.skipped
+        if stage == Stage.ANSWERED and answer:
+            if answer.status == "skipped":
+                return self.stage == Stage.PREPARED and self.expected.skipped
+            return self.stage == Stage.SENDING
+        return stage in (Stage.UNCERTAIN, Stage.DIVERGENT) and self.stage in (
+            Stage.SENDING,
+            Stage.ANSWERED,
+        )
+
+    def accepts(self, result: "Verified", *, recovery: bool) -> bool:
+        """Require the anticipated binding and an eligible verification boundary."""
+        if not result.witness or self.stage == Stage.PREPARED:
+            return False
+        if not recovery and (
+            self.stage != Stage.ANSWERED
+            or self.answer is None
+            or self.answer.status not in ("confirmed", "module_updated", "skipped")
+            or self.answer.rows == 0
+        ):
+            return False
+        return {p.entity for p in result.bindings if p.custody} == {
+            b.entity for b in self.expected.outputs
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class Obligation:
+    """An approved temporary effect that must be restored by its deadline."""
+
+    key: str
+    effect: Previous
+    deadline: int
+    restore: BoundClaim
+
+
+@dataclass(frozen=True, slots=True)
+class Verified:
+    """Only the verified semantic portion of a publication receipt."""
+
+    witness: str
+    bindings: tuple[Binding, ...] = ()
+    previous: tuple[Previous, ...] = ()
+    released: tuple[Slot, ...] = ()
+    progress: tuple[Previous, ...] = ()
+    obligations: tuple[Obligation, ...] = ()
+    children: tuple[ChildBinding, ...] = ()

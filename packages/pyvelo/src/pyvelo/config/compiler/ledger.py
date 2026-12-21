@@ -10,9 +10,24 @@ from types import TracebackType
 from typing import Self
 from uuid import UUID
 
-from pyvelo.config.compiler.baseline import Baseline, Binding, Previous
+from pyvelo.config.compiler.baseline import (
+    Baseline,
+    Binding,
+    BoundClaim,
+    ChildBinding,
+    Previous,
+)
 from pyvelo.config.compiler.compare import claim_unit, covers_slot, satisfies
+from pyvelo.config.compiler.journal import (
+    Attempt,
+    AttemptKey,
+    Expectation,
+    RunId,
+    Stage,
+    Verified,
+)
 from pyvelo.config.compiler.keys import Entity, External, Slot, Tenant
+from pyvelo.config.compiler.publish.contract import Answer
 from pyvelo.config.compiler.read_registry import inventory_reader
 from pyvelo.config.compiler.storage import connect, decode, encode, transaction
 from pyvelo.config.compiler.values import Known, Value
@@ -40,6 +55,7 @@ class Lease:
     owner: str
     token: int
     revision: int
+    recovery: RunId | None = None
 
 
 @dataclass(slots=True)
@@ -92,7 +108,43 @@ class Ledger:
                     (key, self.workspace),
                 )
             )
-            return Baseline(tenant, row[0], pins, previous, self._owners(key))
+            progress = tuple(
+                decode(item, Previous)
+                for (item,) in self._db.execute(
+                    """SELECT fact FROM progress JOIN runs USING(tenant,run)
+                WHERE tenant=? AND workspace=? AND superseded IS NULL""",
+                    (key, self.workspace),
+                )
+            )
+            obligations = tuple(
+                decode(item, BoundClaim)
+                for (item,) in self._db.execute(
+                    "SELECT restoration FROM obligations WHERE tenant=? "
+                    "AND resolution IS NULL",
+                    (key,),
+                )
+            )
+            children = tuple(
+                decode(item, ChildBinding)
+                for (item,) in self._db.execute(
+                    "SELECT binding FROM children WHERE tenant=? AND workspace=?",
+                    (key, self.workspace),
+                )
+            )
+            pending = tuple(
+                a.expected.entity for a in self.pending(tenant) if a.expected.outputs
+            )
+            return Baseline(
+                tenant,
+                row[0],
+                pins,
+                previous,
+                self._owners(key),
+                progress,
+                obligations,
+                pending,
+                children=children,
+            )
 
     def _owners(self, key: str) -> tuple[Slot, ...]:
         return tuple(
@@ -116,12 +168,31 @@ class Ledger:
         )
 
     def acquire(
-        self, tenant: Tenant, revision: int, owner: str, expires_at: int
+        self,
+        tenant: Tenant,
+        revision: int,
+        owner: str,
+        expires_at: int,
+        *,
+        recovery: RunId | None = None,
     ) -> Lease:
         """Fence stale readers even if a previous writer made no changes."""
         key = encode(tenant)
         with transaction(self._db):
             now = self.clock()
+            pending = self.pending(tenant)
+            if pending and (
+                not recovery or any(a.key.run != recovery for a in pending)
+            ):
+                raise Busy
+            if recovery and (
+                recovery.tenant != tenant
+                or not self._db.execute(
+                    "SELECT 1 FROM runs WHERE tenant=? AND run=? AND workspace=?",
+                    (key, str(recovery.value), self.workspace),
+                ).fetchone()
+            ):
+                raise Busy
             if (
                 not owner.strip()
                 or type(revision) is not int
@@ -137,7 +208,7 @@ class Ledger:
             ).fetchone()
             if not row:
                 raise Busy
-            return Lease(tenant, self.workspace, owner, row[0], revision)
+            return Lease(tenant, self.workspace, owner, row[0], revision, recovery)
 
     def _check(self, lease: Lease, *, exact: bool = True) -> str:
         key = encode(lease.tenant)
@@ -251,6 +322,7 @@ class Ledger:
     ) -> int:
         """Import field-only pins and already verified ownership atomically."""
         with self._write(lease) as key:
+            self._idle(lease)
             for pin in bindings:
                 if pin.custody:
                     raise Busy
@@ -264,6 +336,7 @@ class Ledger:
     def grant_custody(self, lease: Lease, pin: Binding, approval: UUID) -> int:
         """Record the caller-authenticated administrator grant for this exact pin."""
         with self._write(lease) as key:
+            self._idle(lease)
             if any(s.owner == pin.entity for s in self._owners(key)):
                 raise Busy
             changed = self._db.execute(
@@ -276,6 +349,267 @@ class Ledger:
                 raise Busy
             self._advance(lease)
         return lease.revision + 1
+
+    def _idle(self, lease: Lease) -> None:
+        if lease.recovery or self.pending(lease.tenant):
+            raise Busy
+
+    def pending(self, tenant: Tenant) -> tuple[Attempt, ...]:
+        """Return unresolved attempts, including sends with no durable answer."""
+        return tuple(
+            Attempt(
+                AttemptKey(RunId(tenant, UUID(run)), occurrence, number),
+                decode(intent, Expectation),
+                Stage(stage),
+                decode(answer, Answer) if answer else None,
+            )
+            for run, occurrence, number, intent, stage, answer in self._db.execute(
+                """SELECT run,occurrence,number,intent,stage,answer FROM attempts
+            WHERE tenant=? AND stage NOT IN ('recorded','unsent') ORDER BY rowid""",
+                (encode(tenant),),
+            )
+        )
+
+    def begin(
+        self, lease: Lease, run: RunId, source: str, digest: str, approval: str
+    ) -> None:
+        """Bind the authorization scope and starting revision before preparation."""
+        with self._write(lease) as key:
+            self._idle(lease)
+            if run.tenant != lease.tenant:
+                raise Busy
+            self._db.execute(
+                "INSERT INTO runs VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (
+                    key,
+                    str(run.value),
+                    self.workspace,
+                    source,
+                    digest,
+                    lease.revision,
+                    lease.revision,
+                    approval,
+                    "approved",
+                    lease.token,
+                ),
+            )
+
+    def prepare(self, lease: Lease, attempt: Attempt) -> None:
+        """Commit one symbolic effect under the approved lease."""
+        key = attempt.key
+        with self._write(lease) as tenant:
+            self._idle(lease)
+            if (
+                attempt.stage != Stage.PREPARED
+                or attempt.answer is not None
+                or key.run.tenant != lease.tenant
+                or attempt.expected.entity.tenant != lease.tenant
+            ):
+                raise Busy
+            inserted = self._db.execute(
+                """INSERT INTO attempts(tenant,run,occurrence,number,stage,token,intent)
+                SELECT tenant,run,?,?,'prepared',token,? FROM runs WHERE tenant=?
+                AND run=? AND workspace=? AND expected=? AND token=?
+                AND status='approved'
+                AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.tenant=runs.tenant
+                AND a.run=runs.run AND a.occurrence=? AND a.stage='recorded')""",
+                (
+                    key.occurrence,
+                    key.number,
+                    encode(attempt.expected),
+                    tenant,
+                    str(key.run.value),
+                    self.workspace,
+                    lease.revision,
+                    lease.token,
+                    key.occurrence,
+                ),
+            )
+            if not inserted.rowcount:
+                raise Busy
+
+    def _current(self, lease: Lease, key: AttemptKey) -> Attempt:
+        pending = self.pending(lease.tenant)
+        if (
+            len(pending) != 1
+            or pending[0].key != key
+            or (lease.recovery is not None and key.run != lease.recovery)
+        ):
+            raise Busy
+        return pending[0]
+
+    def _transition(
+        self,
+        lease: Lease,
+        key: AttemptKey,
+        stage: Stage,
+        *,
+        answer: Answer | None = None,
+    ) -> None:
+        with self._write(lease) as tenant:
+            current = self._current(lease, key)
+            if not current.permits(
+                stage, answer=answer, recovery=lease.recovery is not None
+            ):
+                raise Busy
+            self._db.execute(
+                """UPDATE attempts SET stage=?,answer=coalesce(?,answer)
+                WHERE tenant=? AND run=? AND occurrence=? AND number=?""",
+                (
+                    stage,
+                    encode(answer) if answer else None,
+                    tenant,
+                    str(key.run.value),
+                    key.occurrence,
+                    key.number,
+                ),
+            )
+
+    def sending(self, lease: Lease, key: AttemptKey) -> None:
+        """Commit the point beyond which a crash can mean a lost answer."""
+        self._transition(lease, key, Stage.SENDING)
+
+    def answer(self, lease: Lease, key: AttemptKey, answer: Answer) -> None:
+        """Save only the delivery status and typed response coordinates."""
+        self._transition(lease, key, Stage.ANSWERED, answer=answer)
+
+    def unsent(self, lease: Lease, key: AttemptKey) -> None:
+        """Close an attempt that never crossed the transport boundary."""
+        self._transition(lease, key, Stage.UNSENT)
+
+    def stop(self, lease: Lease, key: AttemptKey, *, divergent: bool) -> None:
+        """Keep unresolved evidence while fencing successors."""
+        self._transition(lease, key, Stage.DIVERGENT if divergent else Stage.UNCERTAIN)
+
+    def _apply(self, lease: Lease, key: AttemptKey, result: Verified) -> None:
+        tenant = encode(lease.tenant)
+        revision = lease.revision + 1
+        for pin in result.bindings:
+            self._pin(tenant, pin)
+        for child in result.children:
+            if child.entity.tenant != lease.tenant:
+                raise Busy
+            self._db.execute(
+                "INSERT OR REPLACE INTO children VALUES(?,?,?,?,?)",
+                (
+                    tenant,
+                    self.workspace,
+                    encode(child.entity),
+                    encode(child.authored),
+                    encode(child),
+                ),
+            )
+        changed = set(result.released).union(p.slot for p in result.previous)
+        for slot in changed:
+            self._db.execute(
+                "DELETE FROM ownership WHERE tenant=? AND workspace=? AND address=?",
+                (tenant, self.workspace, encode(slot)),
+            )
+        owners = self._owners(tenant)
+        for record in result.previous:
+            self._claim(tenant, record, revision, owners)
+            self._resolve(tenant, record, result.witness)
+        for slot in changed.union(p.slot for p in result.progress):
+            self._db.execute(
+                """UPDATE progress SET superseded=? WHERE tenant=? AND slot=?
+                AND superseded IS NULL AND run IN
+                (SELECT run FROM runs WHERE tenant=? AND workspace=?)""",
+                (revision, tenant, encode(slot), tenant, self.workspace),
+            )
+        self._temporary(lease, key, result)
+
+    def _temporary(self, lease: Lease, key: AttemptKey, result: Verified) -> None:
+        run = str(key.run.value)
+        tenant = encode(lease.tenant)
+        for fact in result.progress:
+            if fact.slot.owner.tenant != lease.tenant:
+                raise Busy
+            self._db.execute(
+                "INSERT INTO progress VALUES(?,?,?,?,?,NULL)",
+                (tenant, run, key.occurrence, encode(fact.slot), encode(fact)),
+            )
+        for obligation in result.obligations:
+            if (
+                obligation.effect not in result.progress
+                or obligation.restore.slot.owner.tenant != lease.tenant
+            ):
+                raise Busy
+            self._db.execute(
+                "INSERT INTO obligations VALUES(?,?,?,?,?,?,NULL)",
+                (
+                    tenant,
+                    run,
+                    obligation.key,
+                    encode(obligation.effect),
+                    obligation.deadline,
+                    encode(obligation.restore),
+                ),
+            )
+
+    def _resolve(self, tenant: str, record: Previous, witness: str) -> None:
+        for row, encoded in self._db.execute(
+            """SELECT rowid,restoration FROM obligations
+            WHERE tenant=? AND resolution IS NULL""",
+            (tenant,),
+        ):
+            restore = decode(encoded, BoundClaim)
+            if restore.slot == record.slot and satisfies(
+                restore.claim.predicate, record.verified
+            ):
+                self._db.execute(
+                    "UPDATE obligations SET resolution=? WHERE rowid=?", (witness, row)
+                )
+
+    def record(self, lease: Lease, key: AttemptKey, result: Verified) -> int:
+        """Commit proof, bindings, residual work and the new revision exactly once."""
+        with transaction(self._db):
+            tenant = self._check(lease, exact=False)
+            coordinates = (tenant, str(key.run.value), key.occurrence, key.number)
+            row = self._db.execute(
+                """SELECT result,revision FROM attempts WHERE tenant=?
+                AND run=? AND occurrence=? AND number=? AND stage='recorded'""",
+                coordinates,
+            ).fetchone()
+            proof = encode(result)
+            if row and key.run.tenant == lease.tenant and row[0] == proof:
+                return int(row[1])
+            if row:
+                raise Busy
+            try:
+                return self._settle(lease, key, result, proof)
+            except sqlite3.IntegrityError as exc:
+                raise Busy from exc
+
+    def _settle(
+        self, lease: Lease, key: AttemptKey, result: Verified, proof: str
+    ) -> int:
+        tenant = self._check(lease)
+        attempt = self._current(lease, key)
+        if not attempt.accepts(result, recovery=lease.recovery is not None):
+            raise Busy
+        run = str(key.run.value)
+        revision = lease.revision + 1
+        coordinates = (tenant, run, key.occurrence, key.number)
+        self._db.execute(
+            """UPDATE attempts SET stage='verified',result=?
+            WHERE tenant=? AND run=? AND occurrence=? AND number=?""",
+            (proof, *coordinates),
+        )
+        self._apply(lease, key, result)
+        if not self._db.execute(
+            """UPDATE runs SET expected=? WHERE tenant=? AND run=?
+            AND expected=? AND workspace=?""",
+            (revision, tenant, run, lease.revision, self.workspace),
+        ).rowcount:
+            raise Busy
+        self._advance(lease)
+        self._db.execute(
+            """UPDATE attempts SET stage='recorded',revision=?
+            WHERE tenant=? AND run=? AND occurrence=? AND number=?""",
+            (revision, *coordinates),
+        )
+        self._check(lease, exact=False)
+        return revision
 
     def _advance(self, lease: Lease) -> None:
         self._db.execute(

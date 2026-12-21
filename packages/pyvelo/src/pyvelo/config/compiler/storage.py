@@ -14,8 +14,12 @@ from typing import Final
 from uuid import UUID
 
 from pyvelo.config.compiler import claims, keys
+from pyvelo.config.compiler.actions import Bind
 from pyvelo.config.compiler.baseline import Binding, BoundClaim, ChildBinding, Previous
+from pyvelo.config.compiler.coverage import Unit
 from pyvelo.config.compiler.issues import Origin, ProofId
+from pyvelo.config.compiler.journal import Expectation, Obligation, Verified
+from pyvelo.config.compiler.publish.contract import Answer
 from pyvelo.config.compiler.values import Absent, Known
 from pyvelo.core.enums import ModelNumber, NetworkSegmentType
 from pyvelo.core.identity import (
@@ -31,6 +35,12 @@ _VERSION: Final = 1
 _TYPES: Final[Mapping[str, type]] = {
     t.__name__: t
     for t in (
+        Expectation,
+        Obligation,
+        Verified,
+        Answer,
+        Bind,
+        Unit,
         keys.Entity,
         keys.External,
         keys.Tenant,
@@ -158,9 +168,14 @@ CREATE TABLE IF NOT EXISTS ownership (
  claim TEXT NOT NULL, proof_revision INTEGER NOT NULL,
  PRIMARY KEY(tenant,workspace,contribution,address)
 );
+CREATE TABLE IF NOT EXISTS children (
+ tenant TEXT REFERENCES tenants, workspace TEXT, entity TEXT, path TEXT, binding TEXT,
+ PRIMARY KEY(tenant,workspace,entity,path)
+);
 CREATE TABLE IF NOT EXISTS runs (
  tenant TEXT REFERENCES tenants, run TEXT, workspace TEXT, source TEXT, digest TEXT,
- start INTEGER, expected INTEGER, approval TEXT, status TEXT, PRIMARY KEY(tenant,run)
+ start INTEGER, expected INTEGER, approval TEXT, status TEXT, token INTEGER,
+ PRIMARY KEY(tenant,run)
 );
 CREATE TABLE IF NOT EXISTS attempts (
  tenant TEXT, run TEXT, occurrence INTEGER, number INTEGER,
