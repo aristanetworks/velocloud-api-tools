@@ -1,9 +1,4 @@
-"""Base transport contract shared by VCO operation mixins.
-
-Keeping this contract separate from the composed client protocol prevents
-type-only imports in operation modules from cycling back through
-``pyvelo.client`` while ``client.protocol`` is composing the mixins.
-"""
+"""The transport contract shared by operation groups."""
 
 from __future__ import annotations
 
@@ -13,33 +8,18 @@ from pydantic import BaseModel
 
 if TYPE_CHECKING:
     import uuid
-    from collections.abc import AsyncGenerator, Mapping, Sequence
-
-    import httpx2
+    from collections.abc import Mapping, Sequence
 
     from pyvelo.client.paged import Paged
     from pyvelo.client.schemas.search import SearchReply
-    from pyvelo.client.websocket import VcoWebSocket
-    from pyvelo.core import PaginatedResult, PaginatedVcoModel, VcoModel
+    from pyvelo.core import PaginatedVcoModel, VcoModel
 
 
 class VcoClientBaseProtocol(Protocol):
-    """The transport that every operation mixin's methods are built on.
-
-    It holds no operation. A mixin method that calls an operation of its own
-    mixin on ``self`` types ``self`` as this protocol together with that mixin.
-    """
-
-    _vco_fqdn: str
-    _ws_cache: VcoWebSocket | None
-
-    @property
-    def read_only(self) -> bool: ...
+    """Send requests without depending on the groups that use them."""
 
     @property
     def vco_fingerprint(self) -> str: ...
-
-    def _http_client(self) -> httpx2.AsyncClient: ...
 
     async def portal[T: BaseModel](
         self,
@@ -65,10 +45,6 @@ class VcoClientBaseProtocol(Protocol):
         enterprise_logical_id: uuid.UUID,
         params: Mapping[str, str],
     ) -> SearchReply: ...
-
-    def portal_paginated[T: BaseModel](
-        self, method: str, request: PaginatedVcoModel, item_type: type[T]
-    ) -> AsyncGenerator[PaginatedResult[T]]: ...
 
     def paged[T: BaseModel](
         self,

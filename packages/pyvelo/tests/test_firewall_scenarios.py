@@ -86,7 +86,7 @@ async def test_an_explicit_local_false_survives_a_reload(
     assert (owned.is_local, owned.local) == (True, False)
     edge.data.firewall_logging_enabled.set_local(True)  # an unrelated edit
     client = await mock_vco_client(store_of(edge))
-    stored = await client.update_module(edge, edge.data)
+    stored = await client.configuration.update_module(edge, edge.data)
     again = stored.data.syslog_forwarding
     assert (again.stored, again.is_local, again.local) == (False, True, False)
     raw = stored.raw_data

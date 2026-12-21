@@ -134,7 +134,7 @@ async def test_the_qos_entry_has_the_template_defaults_match_key_for_key() -> No
 async def test_a_segment_read_from_the_vco_is_assigned() -> None:
     state = await global_only()
     client = AsyncMock()
-    client.get_enterprise_network_segments.return_value = [
+    client.enterprise.get_enterprise_network_segments.send.return_value = [
         NetworkSegment.model_validate(
             network_segment_wire(
                 "Global Segment", 0, object_id=1, logical_id=uuid.UUID(int=0)

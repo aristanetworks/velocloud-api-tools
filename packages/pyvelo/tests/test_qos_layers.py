@@ -277,7 +277,7 @@ async def test_a_planned_removal_of_a_stored_client_connector_is_stored(
     store = store_of(edge)
     client = await mock_vco_client(store)
     plan = plan_module(edge, {"segments": []}, level=EDGE)
-    write = await client.write_module(edge, plan)
+    write = await client.configuration.write_module(edge, plan)
     assert write.module.raw_data == {"segments": []}
     assert store.rows[edge.id_]["data"] == {"segments": []}
 

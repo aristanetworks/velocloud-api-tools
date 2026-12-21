@@ -370,7 +370,9 @@ async def test_update_module_repairs_by_default_and_not_with_repair_defaults_fal
         client = await mock_vco_client(store)
         data = module.mutable_data()
         data.segments[0].rules[0].name = "Edited"
-        _ = await client.update_module(module, data, repair_defaults=repair)
+        _ = await client.configuration.update_module(
+            module, data, repair_defaults=repair
+        )
         (sent,) = [
             p for m, p in store.requests if m.endswith("updateConfigurationModule")
         ]

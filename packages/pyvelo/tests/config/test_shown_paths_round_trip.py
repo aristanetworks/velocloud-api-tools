@@ -1441,7 +1441,7 @@ async def refusals_below_a_state() -> dict[str, Exception]:
         _ = with_additions({"segments": []}, (AddedDefaults(2, "Guest", ()),))
     plan = plan_module(qos_module({"segments": []}), {"segments": [], "x": 1})
     with pytest.raises(ValueError, match="the plan is for") as another_module:
-        _ = await MockVcoClient().write_module(firewall_disabled(), plan)
+        _ = await MockVcoClient().configuration.write_module(firewall_disabled(), plan)
     return {
         "fixed list, a patch": patched,
         "fixed list, a list value": listed,

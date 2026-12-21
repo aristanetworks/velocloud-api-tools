@@ -197,7 +197,7 @@ async def read_edge_profiles(
             edge_ids=list(edge_ids[start : start + _PROFILE_PAGE]),
             limit=_PROFILE_PAGE,
         )
-        for item in await client.get_enterprise_edge_list(request):
+        for item in await client.enterprise.get_enterprise_edge_list.send(request):
             edge_id, profile = value_or(item.id_, None), _profile(item)
             if edge_id is not None and profile is not None:
                 profiles[edge_id] = profile

@@ -35,12 +35,15 @@ from pyvelo.client import (
     WriteNotAppliedError,
     WriteOutcomeUnknownError,
 )
+from pyvelo.client.catalog import catalog
+from pyvelo.client.endpoints import Declared
 from pyvelo.client.enums.configuration import ConfigurationModuleName as Name
 from pyvelo.client.exceptions import PRECONDITION_FAILED, LossyFieldError, WriteAnswer
+from pyvelo.client.groups.configuration import ConfigurationGroup
+from pyvelo.client.groups.edge import EdgeGroup
+from pyvelo.client.groups.enterprise import EnterpriseGroup
 from pyvelo.client.models.configuration.qos.root import ServiceRateLimit
 from pyvelo.client.module_write import plan_module
-from pyvelo.client.schemas import edge as edge_schemas
-from pyvelo.client.schemas import enterprise as enterprise_schemas
 from pyvelo.client.schemas.configuration import (
     ConfigurationModuleUpdate,
     DeleteConfigurationModule,
@@ -68,6 +71,7 @@ from pyvelo.testing import (
     make_module_json,
     make_transport,
 )
+from pyvelo.testing.operations import stub
 from refs_helpers import (
     DNS_A,
     SEG0,
@@ -403,7 +407,7 @@ async def write_error(
     else:
         client = client_over(store if read_back else held_elsewhere(store))
     with pytest.raises(ModuleWriteError) as caught:
-        _ = await client.write_module(module, plan)
+        _ = await client.configuration.write_module(module, plan)
     return caught.value
 
 
@@ -1208,7 +1212,7 @@ async def test_connect_puts_the_write_guard_on_the_client(
             configuration_module_id=1, update=ConfigurationModuleUpdate(data={})
         )
         with pytest.raises(live.WritesRefusedError, match="live write tests are off"):
-            _ = await client.update_configuration_module(request)
+            _ = await client.configuration.update_configuration_module(request)
 
 
 def qos_update(module_id: int) -> UpdateConfigurationModule:
@@ -1227,7 +1231,7 @@ async def test_without_the_opt_in_restoring_skips_and_nothing_is_sent() -> None:
         async with live.restoring(site):
             pass
     with pytest.raises(live.WritesRefusedError, match="live write tests are off"):
-        _ = await lab.client.update_configuration_module(qos_update(1))
+        _ = await lab.client.configuration.update_configuration_module(qos_update(1))
     assert fake.requests == []
 
 
@@ -1258,7 +1262,9 @@ async def test_a_test_that_is_not_marked_cannot_write(
                 pass
         assert str(caught.value) == live.NOT_MARKED
         with pytest.raises(live.WritesRefusedError) as refused:
-            _ = await lab.client.update_configuration_module(qos_update(1))
+            _ = await lab.client.configuration.update_configuration_module(
+                qos_update(1)
+            )
         assert str(refused.value) == live.NOT_MARKED
     assert "updateConfigurationModule" not in fake.methods()
 
@@ -1269,7 +1275,7 @@ async def test_a_write_outside_a_block_is_refused(
     fake = lab_fake()
     lab = await opened(fake, monkeypatch)
     with pytest.raises(live.WritesRefusedError) as refused:
-        _ = await lab.client.update_configuration_module(qos_update(1))
+        _ = await lab.client.configuration.update_configuration_module(qos_update(1))
     assert str(refused.value) == live.OUTSIDE_RESTORING
     assert "updateConfigurationModule" not in fake.methods()
 
@@ -1285,7 +1291,9 @@ async def test_a_block_covers_its_own_module_and_no_other(
         assert fake.data(1)["serviceRateLimit"]["value"] == 2
         # Module 2 is the profile's: no block is open on it.
         with pytest.raises(live.WritesRefusedError) as refused:
-            _ = await lab.client.update_configuration_module(qos_update(2))
+            _ = await lab.client.configuration.update_configuration_module(
+                qos_update(2)
+            )
         assert str(refused.value) == (
             "an update of a module that no open restoring block covers; "
             "nothing was sent; open `restoring(site)` on the module's own site "
@@ -1310,7 +1318,7 @@ async def test_an_insert_is_covered_by_the_block_of_its_configuration_and_name(
     async with live.restoring(site) as original:
         assert original is None
         with pytest.raises(live.WritesRefusedError) as refused:
-            _ = await lab.client.insert_configuration_module(elsewhere)
+            _ = await lab.client.configuration.insert_configuration_module(elsewhere)
         assert str(refused.value) == (
             "an insert of a QOS module that no open restoring block covers; "
             "nothing was sent; open `restoring(site)` on the module's own site "
@@ -1675,7 +1683,9 @@ async def test_write_module_outside_a_block_is_refused(
     data = copy.deepcopy(QOS)
     data["serviceRateLimit"]["value"] = 2
     with pytest.raises(live.WritesRefusedError) as refused:
-        _ = await lab.client.write_module(module, plan_module(module, data))
+        _ = await lab.client.configuration.write_module(
+            module, plan_module(module, data)
+        )
     assert str(refused.value) == live.OUTSIDE_RESTORING
     assert "updateConfigurationModule" not in fake.methods()
     assert fake.data(1) == QOS
@@ -1691,7 +1701,9 @@ async def test_write_module_inside_a_block_writes_the_module_it_covers(
         module = await site.read_present()
         data = copy.deepcopy(QOS)
         data["serviceRateLimit"]["value"] = 2
-        _ = await lab.client.write_module(module, plan_module(module, data))
+        _ = await lab.client.configuration.write_module(
+            module, plan_module(module, data)
+        )
         assert fake.data(1)["serviceRateLimit"]["value"] == 2
     assert fake.data(1) == QOS
 
@@ -1741,7 +1753,9 @@ async def test_a_module_a_block_inserted_is_not_covered_once_the_block_is_closed
     assert run.inserted == {}
     async with live.restoring(site):
         with pytest.raises(live.WritesRefusedError, match="an update of a module"):
-            _ = await lab.client.update_configuration_module(qos_update(added))
+            _ = await lab.client.configuration.update_configuration_module(
+                qos_update(added)
+            )
 
 
 def module_delete(module_id: int) -> DeleteConfigurationModule:
@@ -1777,7 +1791,9 @@ async def test_the_clients_own_delete_of_the_module_a_block_found_is_sent(
     run = live.run_of(lab.client)
     async with live.restoring(site):
         sent = run.sent
-        answer = await lab.client.delete_configuration_module(module_delete(1))
+        answer = await lab.client.configuration.delete_configuration_module.send(
+            module_delete(1)
+        )
         assert (answer.error, answer.rows) == (None, 1)
         assert run.sent == sent + 1
         assert 1 not in fake.store.rows
@@ -1804,7 +1820,9 @@ async def test_the_clients_own_delete_of_a_module_inserted_in_the_block_is_sent(
         await live.insert_module(site, copy.deepcopy(QOS), None)
         (added,) = set(fake.store.rows) - {1, 2, 3}
         assert set(run.inserted) == {added}
-        answer = await lab.client.delete_configuration_module(module_delete(added))
+        answer = await lab.client.configuration.delete_configuration_module.send(
+            module_delete(added)
+        )
         assert (answer.error, answer.rows) == (None, 1)
         assert set(run.deleted) == {added}
         assert run.maybe_deleted == {}
@@ -1824,7 +1842,9 @@ async def test_the_clients_own_delete_from_a_test_that_is_not_marked_is_refused(
         live.writer_test(marked=False),
         pytest.raises(live.WritesRefusedError) as refused,
     ):
-        _ = await lab.client.delete_configuration_module(module_delete(1))
+        _ = await lab.client.configuration.delete_configuration_module.send(
+            module_delete(1)
+        )
     assert str(refused.value) == live.NOT_MARKED
     assert deletes_of(fake) == []
 
@@ -1833,7 +1853,9 @@ async def test_the_clients_own_delete_without_the_opt_in_is_refused() -> None:
     fake = replaceable_lab()
     lab = await live.discover_lab(client_over(fake), None)
     with pytest.raises(live.WritesRefusedError, match="live write tests are off"):
-        _ = await lab.client.delete_configuration_module(module_delete(1))
+        _ = await lab.client.configuration.delete_configuration_module.send(
+            module_delete(1)
+        )
     assert deletes_of(fake) == []
 
 
@@ -1843,7 +1865,9 @@ async def test_the_clients_own_delete_outside_a_block_is_refused(
     fake = replaceable_lab()
     lab = await opened(fake, monkeypatch)
     with pytest.raises(live.WritesRefusedError) as refused:
-        _ = await lab.client.delete_configuration_module(module_delete(1))
+        _ = await lab.client.configuration.delete_configuration_module.send(
+            module_delete(1)
+        )
     assert str(refused.value) == live.OUTSIDE_RESTORING
     assert deletes_of(fake) == []
 
@@ -1856,7 +1880,9 @@ async def test_the_clients_own_delete_needs_the_mark_for_modules_on_the_blocks_s
     site = lab.edge_site(lab.layouts[0], Name.QOS)
     async with live.restoring(site):
         with pytest.raises(live.WritesRefusedError) as refused:
-            _ = await lab.client.delete_configuration_module(module_delete(1))
+            _ = await lab.client.configuration.delete_configuration_module.send(
+                module_delete(1)
+            )
     assert str(refused.value) == (
         "a delete of a QOS module of an edge that is not marked "
         "pyvelo-it-replace-modules; nothing was sent; put "
@@ -1886,7 +1912,7 @@ async def test_the_clients_own_delete_of_a_module_no_open_block_covers_is_refuse
         # and an ID of no module at all.
         for module_id in (3, 2, added, 99):
             with pytest.raises(live.WritesRefusedError) as refused:
-                _ = await lab.client.delete_configuration_module(
+                _ = await lab.client.configuration.delete_configuration_module.send(
                     module_delete(module_id)
                 )
             assert str(refused.value) == (
@@ -1912,7 +1938,9 @@ async def test_a_delete_is_not_covered_by_a_marked_block_that_is_not_the_modules
     profile = lab.profile_site(20, Name.QOS)
     async with live.restoring(profile), live.restoring(site):
         with pytest.raises(live.WritesRefusedError, match="that is not marked"):
-            _ = await lab.client.delete_configuration_module(module_delete(2))
+            _ = await lab.client.configuration.delete_configuration_module.send(
+                module_delete(2)
+            )
         with pytest.raises(live.WritesRefusedError, match="that is not marked"):
             await live.delete_module(site, 2)
     assert deletes_of(fake) == []
@@ -1926,14 +1954,18 @@ async def test_delete_module_sends_through_the_clients_own_delete(
     lab = await opened(fake, monkeypatch)
     site = lab.edge_site(lab.layouts[0], Name.QOS)
     run = live.run_of(lab.client)
-    delete = lab.client.delete_configuration_module
+    delete = lab.client.configuration.delete_configuration_module.send
     seen: list[int] = []
 
     async def spy(request: DeleteConfigurationModule) -> RowsModifiedConfirmation:
         seen.append(request.id_)
         return await delete(request)
 
-    monkeypatch.setattr(lab.client, "delete_configuration_module", spy)
+    monkeypatch.setitem(
+        vars(lab.client.configuration),
+        "delete_configuration_module",
+        stub(ConfigurationGroup.delete_configuration_module, spy),
+    )
     async with live.restoring(site):
         await live.delete_module(site, 1)
         assert seen == [1]
@@ -1959,7 +1991,9 @@ async def test_after_a_delete_answered_as_not_done_the_module_found_is_put_right
     async with live.restoring(site):
         await raise_limit(site, 2)
         fake.delete_answer = answer
-        told = await lab.client.delete_configuration_module(module_delete(1))
+        told = await lab.client.configuration.delete_configuration_module.send(
+            module_delete(1)
+        )
         assert (told.error, told.rows) == (answer.get("error"), answer.get("rows"))
         fake.delete_answer = None
         # Not known to be deleted, and not forgotten either.
@@ -1989,7 +2023,9 @@ async def test_after_a_delete_answered_as_not_done_the_module_inserted_is_put_ri
         await live.insert_module(site, copy.deepcopy(QOS), None)
         (added,) = set(run.inserted)
         fake.delete_answer = answer
-        _ = await lab.client.delete_configuration_module(module_delete(added))
+        _ = await lab.client.configuration.delete_configuration_module.send(
+            module_delete(added)
+        )
         fake.delete_answer = None
         assert run.deleted == {}
         assert set(run.maybe_deleted) == {added}
@@ -2022,7 +2058,9 @@ async def test_after_a_delete_that_raised_once_sent_the_module_found_is_put_righ
         else:
             fake.before = fails
         with pytest.raises(httpx2.TransportError):
-            _ = await lab.client.delete_configuration_module(module_delete(1))
+            _ = await lab.client.configuration.delete_configuration_module.send(
+                module_delete(1)
+            )
         fake.before = None
         assert (1 in fake.store.rows) is not gone
         assert run.deleted == {}
@@ -2050,7 +2088,9 @@ async def test_after_a_delete_that_raised_once_sent_the_module_inserted_is_put_r
         else:
             fake.refused_methods = {"configuration/deleteConfigurationModule"}
         with pytest.raises((httpx2.ReadTimeout, VcoOperationError)) as caught:
-            _ = await lab.client.delete_configuration_module(module_delete(added))
+            _ = await lab.client.configuration.delete_configuration_module.send(
+                module_delete(added)
+            )
         fake.refused_methods = set()
         # A refusal of the Orchestrator carries its codes and no name of the lab.
         assert "secret-lab-name" not in str(caught.value)
@@ -2077,7 +2117,9 @@ async def test_a_delete_that_failed_before_it_was_sent_changes_no_record(
 
             patched.setattr(lab.client, "portal", unsendable)
             with pytest.raises(RuntimeError):
-                _ = await lab.client.delete_configuration_module(module_delete(1))
+                _ = await lab.client.configuration.delete_configuration_module.send(
+                    module_delete(1)
+                )
         assert run.deleted == {}
         assert run.maybe_deleted == {}
         assert run.seen == seen
@@ -2098,7 +2140,9 @@ async def test_delete_again_sends_the_delete_of_a_module_this_run_deleted(
         await live.delete_module(site, added)
         # The client's own delete is not sent for a module that is gone.
         with pytest.raises(live.WritesRefusedError, match="no open restoring block"):
-            _ = await lab.client.delete_configuration_module(module_delete(added))
+            _ = await lab.client.configuration.delete_configuration_module.send(
+                module_delete(added)
+            )
         assert deletes_of(fake) == [added]
         sent = run.sent
         answer = await live.delete_again(site, added)
@@ -2119,7 +2163,9 @@ async def test_delete_again_is_refused_for_a_module_this_run_did_not_delete(
     run = live.run_of(lab.client)
     async with live.restoring(site):
         fake.delete_answer = {"rows": 0}
-        _ = await lab.client.delete_configuration_module(module_delete(1))
+        _ = await lab.client.configuration.delete_configuration_module.send(
+            module_delete(1)
+        )
         fake.delete_answer = None
         assert set(run.maybe_deleted) == {1}
         # The module the block found, one whose delete was answered as not done,
@@ -2240,7 +2286,9 @@ async def test_a_delete_answered_as_not_done_is_forgotten_when_a_restore_sees_th
     async with live.restoring(site):
         async with live.restoring(site):
             fake.delete_answer = {"rows": 0}
-            _ = await lab.client.delete_configuration_module(module_delete(1))
+            _ = await lab.client.configuration.delete_configuration_module.send(
+                module_delete(1)
+            )
             fake.delete_answer = None
             assert set(run.maybe_deleted) == {1}
         # The inner restore saw the module there. The outer block, which the
@@ -2259,7 +2307,9 @@ async def test_a_delete_answered_as_not_done_is_forgotten_when_its_block_closes(
     run = live.run_of(lab.client)
     async with live.restoring(site):
         fake.delete_answer = {"rows": 0}
-        _ = await lab.client.delete_configuration_module(module_delete(1))
+        _ = await lab.client.configuration.delete_configuration_module.send(
+            module_delete(1)
+        )
         fake.delete_answer = None
         del fake.store.rows[1]  # the Orchestrator deleted it all the same
         assert set(run.maybe_deleted) == {1}
@@ -2282,7 +2332,9 @@ async def test_a_later_block_does_not_take_an_earlier_unsure_delete_for_its_own(
     site = lab.edge_site(lab.layouts[0], Name.QOS)
     async with live.restoring(site):
         fake.delete_answer = {"rows": 0}
-        _ = await lab.client.delete_configuration_module(module_delete(1))
+        _ = await lab.client.configuration.delete_configuration_module.send(
+            module_delete(1)
+        )
         fake.delete_answer = None
     assert 1 in fake.store.rows
     with pytest.raises(pytest.fail.Exception) as caught:
@@ -2319,7 +2371,9 @@ async def test_a_delete_of_a_module_the_suite_cannot_insert_again_is_refused(
         assert original is not None
         assert original.module_id == 4
         with pytest.raises(live.WritesRefusedError) as own:
-            _ = await lab.client.delete_configuration_module(module_delete(4))
+            _ = await lab.client.configuration.delete_configuration_module.send(
+                module_delete(4)
+            )
         with pytest.raises(live.WritesRefusedError) as helper:
             await live.delete_module(site, 4)
     assert str(own.value) == refusal
@@ -2351,7 +2405,7 @@ async def test_an_insert_of_a_module_the_suite_could_not_delete_again_is_refused
         assert original is None
         sent = run.sent
         with pytest.raises(live.WritesRefusedError) as refused:
-            _ = await lab.client.insert_configuration_module(
+            _ = await lab.client.configuration.insert_configuration_module(
                 InsertWanModule(configuration_id=12, data=copy.deepcopy(WAN))  # pyright: ignore[reportArgumentType] (a module name the typed requests do not cover: the guard is what refuses it)
             )
         assert run.sent == sent
@@ -2492,7 +2546,9 @@ WRITE_CALLS = [
             )
         ),
     ),
-    WriteCall("delete_edge", lambda client: client.delete_edge(DeleteEdge(id_=5))),
+    WriteCall(
+        "delete_edge", lambda client: client.edge.delete_edge.send(DeleteEdge(id_=5))
+    ),
     WriteCall(
         "a module update sent by hand",
         lambda client: client.portal(
@@ -2547,7 +2603,7 @@ async def test_a_read_passes_every_form_of_the_call(
         GetEnterpriseConfigurations(),
         EnterpriseConfigurationProfile,
     )
-    _ = await client.get_enterprise_edges(GetEnterpriseEdges())
+    _ = await client.enterprise.get_enterprise_edges.send(GetEnterpriseEdges())
     pages = [
         page
         async for page in client.portal_paginated(
@@ -2620,14 +2676,11 @@ def test_every_method_the_read_only_live_tests_reach_passes_the_guard() -> None:
             for text in string_constants(ast.parse(path.read_text()))
             if method.fullmatch(text)
         )
-    for path in (source / "client" / "operations").glob("*.py"):
-        for node in ast.walk(ast.parse(path.read_text())):
-            if isinstance(
-                node, (ast.FunctionDef, ast.AsyncFunctionDef)
-            ) and node.name.startswith(("get_", "list_", "is_")):
-                reached.update(
-                    text for text in string_constants(node) if method.fullmatch(text)
-                )
+    reached.update(
+        op.method
+        for op in catalog().values()
+        if op.method and op.transport == "portal" and op.attributes.effect == "read"
+    )
     assert "enterprise/getEnterpriseEdges" in reached
     assert len(reached) > 20
     for name in sorted(reached):
@@ -2841,7 +2894,7 @@ async def test_an_insert_and_a_delete_need_the_mark_for_modules(
             f"pyvelo-it-replace-modules; nothing was sent; {remedy}"
         )
         with pytest.raises(live.WritesRefusedError) as refused:
-            _ = await lab.client.insert_configuration_module(insert)
+            _ = await lab.client.configuration.insert_configuration_module(insert)
         assert str(refused.value) == (
             "an insert of a QOS module of an edge that is not marked "
             f"pyvelo-it-replace-modules; nothing was sent; {remedy}"
@@ -3778,7 +3831,7 @@ async def test_answers_are_recorded_with_their_status(
     client = client_over(store)
     answers = live.record_answers(client, monkeypatch)
     with pytest.raises(ModuleWriteError):
-        _ = await client.write_module(module, plan_module(module))
+        _ = await client.configuration.write_module(module, plan_module(module))
     assert answers[0].method == "configuration/updateConfigurationModule"
     assert live.answer_form(answers[0]) == form
 
@@ -3798,7 +3851,7 @@ async def test_a_refusal_with_an_http_error_status_is_recorded(
         return_data=True,
     )
     with pytest.raises(ConfigConflictError):
-        _ = await client.update_configuration_module(request)
+        _ = await client.configuration.update_configuration_module(request)
     (only,) = answers
     assert live.answer_form(only) == "refused with the precondition error (HTTP 412)"
 
@@ -3815,7 +3868,7 @@ async def test_without_return_data_the_module_is_read_back(
     client = client_over(store)
     live.without_return_data(client, monkeypatch)
     answers = live.record_answers(client, monkeypatch)
-    write = await client.write_module(module, plan_module(module))
+    write = await client.configuration.write_module(module, plan_module(module))
     assert [method.rsplit("/", 1)[-1] for method, _ in store.requests] == [
         "updateConfigurationModule",
         "getConfiguration",
@@ -3841,7 +3894,7 @@ async def test_the_helpers_sit_behind_the_write_guard(
     request = qos_update(1)
     request.return_data = True
     with pytest.raises(live.WritesRefusedError) as refused:
-        _ = await lab.client.update_configuration_module(request)
+        _ = await lab.client.configuration.update_configuration_module(request)
     assert str(refused.value) == live.OUTSIDE_RESTORING
     assert request.return_data is MISSING  # the wrapper ran, the guard refused
     assert fake.requests == []
@@ -3895,7 +3948,7 @@ def role_requests(fake: FakeLab) -> list[str]:
     return [
         method
         for method, _ in fake.requests
-        if method in {wire for wire, _ in live.ROLE_CALLS.values()}
+        if method in {call.method for call, _ in live.ROLE_CALLS.values()}
     ]
 
 
@@ -3910,11 +3963,7 @@ def role_request(
 
     It is on that profile and module.
     """
-    module = (
-        edge_schemas if live.ROLE_CALLS[method][1] == "edge" else enterprise_schemas
-    )
-    name = "".join(part.capitalize() for part in method.split("_"))
-    return getattr(module, name.replace("Backhaul", "BackHaul"))(
+    return live.ROLE_CALLS[method].call.request(
         id_=target_id,
         configuration_id=configuration_id,
         module_id=module_id,
@@ -3942,8 +3991,13 @@ CLUSTER_ROLE_CALLS = [
 def test_the_role_calls_are_the_twelve_methods_of_the_client() -> None:
     assert len(live.ROLE_CALLS) == 12
     assert len(EDGE_ROLE_CALLS) == len(CLUSTER_ROLE_CALLS) == 6
-    for method, (wire, kind) in live.ROLE_CALLS.items():
-        assert callable(getattr(VcoClient, method))
+    for method, (call, kind) in live.ROLE_CALLS.items():
+        wire = call.method
+        group = EnterpriseGroup if kind == "cluster" else EdgeGroup
+        declared = vars(group)[method]
+        assert isinstance(declared, Declared)
+        assert declared.method == wire
+        assert declared.model is call.request
         assert wire.startswith("edge/" if kind == "edge" else "enterprise/")
         assert not live._READ.match(wire.rsplit("/", 1)[-1])  # pyright: ignore[reportPrivateUsage]
         with pytest.raises(live.WritesRefusedError, match=r"^a call to "):
@@ -3962,9 +4016,11 @@ async def test_a_role_call_for_the_named_edge_on_a_marked_profile_is_sent(
     site = lab.profile_site(20, DS)
     async with live.restoring(site):
         sent = run.sent
-        _ = await getattr(lab.client, method)(role_request(method, EDGE_HUB_ID))
+        await live.ROLE_CALLS[method].call.send(
+            lab.client, role_request(method, EDGE_HUB_ID)
+        )
         assert run.sent == sent + 1
-    assert role_requests(fake) == [live.ROLE_CALLS[method][0]]
+    assert role_requests(fake) == [live.ROLE_CALLS[method].call.method]
 
 
 @pytest.mark.parametrize("method", CLUSTER_ROLE_CALLS)
@@ -3979,11 +4035,13 @@ async def test_a_role_call_for_the_named_cluster_on_a_marked_profile_is_sent(
     async with live.restoring(site):
         # A disable of a cluster that was never enabled is failed by the Orchestrator:
         # enable first, as a test would.
-        _ = await lab.client.enable_cluster_hub(
+        _ = await lab.client.enterprise.enable_cluster_hub.send(
             role_request("enable_cluster_hub", CLUSTER_ID)
         )
-        _ = await getattr(lab.client, method)(role_request(method, CLUSTER_ID))
-    assert role_requests(fake)[-1] == live.ROLE_CALLS[method][0]
+        await live.ROLE_CALLS[method].call.send(
+            lab.client, role_request(method, CLUSTER_ID)
+        )
+    assert role_requests(fake)[-1] == live.ROLE_CALLS[method].call.method
 
 
 @pytest.mark.parametrize("method", list(live.ROLE_CALLS))
@@ -3992,11 +4050,29 @@ async def test_a_role_call_is_refused_before_a_hub_is_admitted(
 ) -> None:
     fake = hub_lab()
     lab = await hub_opened(fake, monkeypatch)
-    kind = live.ROLE_CALLS[method][1]
+    kind = live.ROLE_CALLS[method].kind
     async with live.restoring(lab.profile_site(20, DS)):
         with pytest.raises(live.WritesRefusedError) as refused:
-            _ = await getattr(lab.client, method)(
-                role_request(method, EDGE_HUB_ID if kind == "edge" else CLUSTER_ID)
+            await live.ROLE_CALLS[method].call.send(
+                lab.client,
+                role_request(method, EDGE_HUB_ID if kind == "edge" else CLUSTER_ID),
+            )
+    assert str(refused.value) == live.ROLE_CALL_NOT_ADMITTED
+    assert role_requests(fake) == []
+
+
+async def test_keyword_role_calls_also_require_an_admitted_hub(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = hub_lab()
+    lab = await hub_opened(fake, monkeypatch)
+    async with live.restoring(lab.profile_site(20, DS)):
+        with pytest.raises(live.WritesRefusedError) as refused:
+            await lab.client.edge.disable_edge_hub(
+                id_=EDGE_HUB_ID,
+                configuration_id=20,
+                module_id=DS_MODULE,
+                segment_object_id=SEG0_OBJECT,
             )
     assert str(refused.value) == live.ROLE_CALL_NOT_ADMITTED
     assert role_requests(fake) == []
@@ -4009,9 +4085,11 @@ async def test_a_role_call_outside_a_block_is_refused(
     fake = hub_lab()
     lab = await hub_opened(fake, monkeypatch)
     _ = await live.admit_hub(lab.client, None)
-    target = EDGE_HUB_ID if live.ROLE_CALLS[method][1] == "edge" else CLUSTER_ID
+    target = EDGE_HUB_ID if live.ROLE_CALLS[method].kind == "edge" else CLUSTER_ID
     with pytest.raises(live.WritesRefusedError) as refused:
-        _ = await getattr(lab.client, method)(role_request(method, target))
+        await live.ROLE_CALLS[method].call.send(
+            lab.client, role_request(method, target)
+        )
     assert str(refused.value) == live.OUTSIDE_RESTORING
     assert role_requests(fake) == []
 
@@ -4026,7 +4104,7 @@ async def test_a_role_call_for_a_profile_that_is_not_the_blocks_is_refused(
     async with live.restoring(lab.profile_site(20, DS)):
         for configuration_id, module_id in ((21, DS_MODULE), (10, DS_MODULE), (20, 3)):
             with pytest.raises(live.WritesRefusedError) as refused:
-                _ = await lab.client.enable_edge_hub(
+                _ = await lab.client.edge.enable_edge_hub.send(
                     role_request(
                         "enable_edge_hub",
                         EDGE_HUB_ID,
@@ -4074,7 +4152,7 @@ async def test_a_role_call_in_a_block_on_another_module_or_an_edge_is_refused(
         async with live.restoring(site):
             for configuration_id, module_id in ((20, DS_MODULE), (10, DS_MODULE)):
                 with pytest.raises(live.WritesRefusedError) as refused:
-                    _ = await lab.client.enable_edge_hub(
+                    _ = await lab.client.edge.enable_edge_hub.send(
                         role_request(
                             "enable_edge_hub",
                             EDGE_HUB_ID,
@@ -4104,7 +4182,9 @@ async def test_a_role_call_for_another_hub_is_refused(
     _ = await live.admit_hub(lab.client, None)
     async with live.restoring(lab.profile_site(20, DS)):
         with pytest.raises(live.WritesRefusedError) as refused:
-            _ = await getattr(lab.client, method)(role_request(method, target))
+            await live.ROLE_CALLS[method].call.send(
+                lab.client, role_request(method, target)
+            )
     assert str(refused.value) == live.ROLE_CALL_NOT_THE_HUB
     assert role_requests(fake) == []
 
@@ -4120,7 +4200,7 @@ async def test_a_role_call_of_a_test_that_is_not_marked_is_refused(
             live.writer_test(marked=False),
             pytest.raises(live.WritesRefusedError) as refused,
         ):
-            _ = await lab.client.enable_edge_hub(
+            _ = await lab.client.edge.enable_edge_hub.send(
                 role_request("enable_edge_hub", EDGE_HUB_ID)
             )
     assert str(refused.value) == live.NOT_MARKED
@@ -4134,7 +4214,7 @@ async def test_a_role_call_without_the_opt_in_is_refused(
     monkeypatch.setenv(live.HUB_ENV, EDGE_HUB_LOGICAL_ID)
     lab = await live.discover_lab(client_over(fake), None)
     with pytest.raises(live.WritesRefusedError, match="live write tests are off"):
-        _ = await lab.client.enable_edge_hub(
+        _ = await lab.client.edge.enable_edge_hub.send(
             role_request("enable_edge_hub", EDGE_HUB_ID)
         )
     with pytest.raises(pytest.skip.Exception, match="live write tests are off"):
@@ -4151,7 +4231,7 @@ async def test_a_refused_role_call_carries_its_codes_and_not_the_names_in_its_te
     _ = await live.admit_hub(lab.client, None)
     async with live.restoring(lab.profile_site(20, DS)):
         with pytest.raises(VcoOperationError) as caught:
-            _ = await lab.client.enable_edge_hub(
+            _ = await lab.client.edge.enable_edge_hub.send(
                 role_request("enable_edge_hub", EDGE_HUB_ID)
             )
     assert live.refusal_codes(caught.value) == "DS00000001 lan.networks"

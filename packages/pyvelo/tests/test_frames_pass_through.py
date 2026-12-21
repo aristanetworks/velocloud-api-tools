@@ -28,6 +28,7 @@ from pyvelo.core.filters import F
 from pyvelo.frames._firewall import FILTERED_FIREWALL
 from pyvelo.frames.enums import EnterpriseFirewallType
 from pyvelo.frames.reader import FrameReader
+from pyvelo.testing.operations import StubGroups
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -91,7 +92,7 @@ def interval() -> ApiInterval:
 
 
 @final
-class Stub:
+class Stub(StubGroups):
     def __init__(self) -> None:
         self.requests: list[Any] = []
         self.given: list[dict[str, object]] = []

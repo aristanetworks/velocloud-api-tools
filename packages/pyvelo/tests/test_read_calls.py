@@ -13,8 +13,11 @@ from pyvelo.client.enums.metrics import (
     FirewallUrlCategoryViewBy,
     FirewallUrlReputationViewBy,
 )
-from pyvelo.client.operations import vco_method_of
-from pyvelo.client.protocol import VcoClientProtocol
+from pyvelo.client.groups.configuration import ConfigurationGroup
+from pyvelo.client.groups.enterprise import EnterpriseGroup
+from pyvelo.client.groups.event import EventGroup
+from pyvelo.client.groups.metrics import MetricsGroup
+from pyvelo.client.groups.monitoring import MonitoringGroup
 from pyvelo.core import ApiInterval
 from pyvelo.frames._names import NameLookup
 from pyvelo.frames.declarations import AnyReadDecl, ByPresence, ByValue
@@ -80,9 +83,9 @@ ARGUMENTS: dict[str, dict[str, object]] = {
     "collect_link_degradation_details": {"interval": INTERVAL},
 }
 LOOKUP_METHODS: Mapping[NameLookup, str] = {
-    "edges_links": vco_method_of(VcoClientProtocol.get_enterprise_edges),
-    "apps": vco_method_of(VcoClientProtocol.get_applications),
-    "segments": vco_method_of(VcoClientProtocol.get_enterprise_network_segments),
+    "edges_links": EnterpriseGroup.get_enterprise_edges.method,
+    "apps": ConfigurationGroup.get_applications.method,
+    "segments": EnterpriseGroup.get_enterprise_network_segments.method,
 }
 
 
@@ -113,24 +116,24 @@ CATALOG: dict[str, object] = {
     "applicationToApplicationClass": {},
 }
 REPLIES: Mapping[str, object] = {
-    vco_method_of(VcoClientProtocol.get_enterprise_edges): PAGE,
-    vco_method_of(VcoClientProtocol.get_enterprise_edge_list): PAGE,
-    vco_method_of(VcoClientProtocol.get_enterprise_events): PAGE,
+    EnterpriseGroup.get_enterprise_edges.method: PAGE,
+    EnterpriseGroup.get_enterprise_edge_list.method: PAGE,
+    EventGroup.get_enterprise_events.method: PAGE,
     "event/getEnterpriseEvents": {**PAGE, "metadata": {"more": False, "limit": 2048}},
-    vco_method_of(VcoClientProtocol.get_link_degradation_details): PAGE,
-    vco_method_of(VcoClientProtocol.get_applications): {
+    MonitoringGroup.get_link_degradation_details.method: PAGE,
+    ConfigurationGroup.get_applications.method: {
         "all": CATALOG,
         "routable": CATALOG,
     },
-    vco_method_of(VcoClientProtocol.get_edge_status_metrics): {},
-    vco_method_of(VcoClientProtocol.get_edge_status_series): {},
-    vco_method_of(VcoClientProtocol.get_gateway_status_metrics): {},
-    vco_method_of(VcoClientProtocol.get_gateway_status_series): {},
-    vco_method_of(VcoClientProtocol.get_enterprise_firewall_edge_count_metrics): {},
-    vco_method_of(VcoClientProtocol.get_link_insights_overview): {},
-    vco_method_of(VcoClientProtocol.get_link_degradation_summary): {},
-    vco_method_of(VcoClientProtocol.get_link_flap_summary): {},
-    vco_method_of(VcoClientProtocol.get_enterprise): {
+    MetricsGroup.get_edge_status_metrics.method: {},
+    MetricsGroup.get_edge_status_series.method: {},
+    MetricsGroup.get_gateway_status_metrics.method: {},
+    MetricsGroup.get_gateway_status_series.method: {},
+    MetricsGroup.get_enterprise_firewall_edge_count_metrics.method: {},
+    MonitoringGroup.get_link_insights_overview.method: {},
+    MonitoringGroup.get_link_degradation_summary.method: {},
+    MonitoringGroup.get_link_flap_summary.method: {},
+    EnterpriseGroup.get_enterprise.method: {
         "id": 1,
         "created": "2020-01-01T00:00:00.000Z",
         "name": "test",
@@ -139,7 +142,7 @@ REPLIES: Mapping[str, object] = {
 }
 EDGES_WITH_PROFILE: Mapping[str, object] = {
     **REPLIES,
-    vco_method_of(VcoClientProtocol.get_enterprise_edges): EDGE_ROW,
+    EnterpriseGroup.get_enterprise_edges.method: EDGE_ROW,
 }
 FLAG_CASES: Mapping[str, tuple[Case, ...]] = {
     "collect_edges": (Case({"with_profile": True}, EDGES_WITH_PROFILE),),

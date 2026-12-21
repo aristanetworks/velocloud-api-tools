@@ -18,6 +18,7 @@ from pyvelo.core import ApiInterval
 from pyvelo.core.identity import EdgeIdentity
 from pyvelo.frames._time import INTERVAL_ALIGNED
 from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, IRREGULAR
+from pyvelo.testing.operations import StubGroups
 
 if TYPE_CHECKING:
     from pyvelo.frames.frame import Frame
@@ -139,7 +140,7 @@ def _series(metric: str, data: list[float | None], **summary: float) -> dict[str
 
 
 @final
-class Stub:
+class Stub(StubGroups):
     def __init__(self, items: list[dict[str, Any]]) -> None:
         self.items = items
         self.sent: list[GetEdgeSdwanPeerPathSeries] = []

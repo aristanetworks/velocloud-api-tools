@@ -164,12 +164,15 @@ async def test_details_sends_tree_with_vco_names_and_ops(
     recorder = _pages([])
     client = await mock_vco_client(recorder)
 
-    _ = await client.get_link_degradation_details(
-        _details(),
-        filters=F.isp.contains("Com")
-        & F.degradation_min_before_fair.between(1, 5)
-        & (F.traffic_type == "VOICE"),
-    ).collect(100)
+    _ = (
+        await client.monitoring.get_link_degradation_details.where(
+            filters=F.isp.contains("Com")
+            & F.degradation_min_before_fair.between(1, 5)
+            & (F.traffic_type == "VOICE")
+        )
+        .send(_details())
+        .collect(100)
+    )
 
     assert recorder.sent[0]["filters"] == {
         "and": [
@@ -196,9 +199,9 @@ async def test_count_sends_the_server_filter(
     client = await mock_vco_client(recorder)
 
     assert (
-        await client.count_link_degradation_details(
-            _details(), filters=F.isp.contains("Com")
-        )
+        await client.monitoring.get_link_degradation_details.where(
+            filters=F.isp.contains("Com")
+        ).count_of(_details())
         == 3
     )
     assert recorder.sent[0]["filters"] == {
@@ -216,7 +219,10 @@ async def test_count_sends_the_quick_search(
     client = await mock_vco_client(recorder)
 
     assert (
-        await client.count_link_degradation_details(_details(), quick_search="Com") == 3
+        await client.monitoring.get_link_degradation_details.where(
+            quick_search="Com"
+        ).count_of(_details())
+        == 3
     )
     assert recorder.sent[0]["quickSearch"] == "Com"
 
@@ -228,7 +234,7 @@ async def test_count_refuses_a_request_that_sets_quick_search(
     request = _details().model_copy(update={"quick_search": "Com"})
 
     with pytest.raises(FilterError, match="quick_search"):
-        _ = await client.count_link_degradation_details(request)
+        _ = await client.monitoring.get_link_degradation_details.count_of(request)
 
 
 async def test_count_refuses_a_condition_pyvelo_would_apply(
@@ -237,9 +243,9 @@ async def test_count_refuses_a_condition_pyvelo_would_apply(
     client = await mock_vco_client(_pages([]))
 
     with pytest.raises(FilterError, match="current_state"):
-        _ = await client.count_link_degradation_details(
-            _details(), filters=F.current_state == "DOWN"
-        )
+        _ = await client.monitoring.get_link_degradation_details.where(
+            filters=F.current_state == "DOWN"
+        ).count_of(_details())
 
 
 async def test_details_edge_id_sent_as_logical_id(
@@ -248,9 +254,13 @@ async def test_details_edge_id_sent_as_logical_id(
     recorder = _pages([])
     client = await mock_vco_client(recorder)
 
-    _ = await client.get_link_degradation_details(
-        _details(), filters=F.edge_id.in_([7]) & (F.link_id == 9), ids=IDS
-    ).collect(100)
+    _ = (
+        await client.monitoring.get_link_degradation_details.where(
+            filters=F.edge_id.in_([7]) & (F.link_id == 9), ids=IDS
+        )
+        .send(_details())
+        .collect(100)
+    )
 
     assert recorder.sent[0]["filters"] == {
         "and": [
@@ -266,7 +276,9 @@ async def test_details_edge_id_without_ids_refused_naming_native_field(
     client = await mock_vco_client(_pages([]))
 
     with pytest.raises(FilterError, match="edge_logical_id"):
-        _ = client.get_link_degradation_details(_details(), filters=F.edge_id == 7)
+        _ = client.monitoring.get_link_degradation_details.where(
+            filters=F.edge_id == 7
+        ).send(_details())
 
 
 async def test_details_client_condition_filters_items_and_reports(
@@ -278,9 +290,9 @@ async def test_details_client_condition_filters_items_and_reports(
     client = await mock_vco_client(recorder)
     condition = F.current_state == "DOWN"
 
-    paged = client.get_link_degradation_details(
-        _details(), filters=(F.uptime_pct > 90) & condition
-    )
+    paged = client.monitoring.get_link_degradation_details.where(
+        filters=(F.uptime_pct > 90) & condition
+    ).send(_details())
     got = await paged.collect(100)
 
     assert [item.isp for item in got.items] == ["A", "C"]
@@ -308,9 +320,9 @@ async def test_details_text_goes_local_when_an_uptime_field_is_filtered(
     client = await mock_vco_client(recorder)
     text = F.isp.contains("acme")
 
-    paged = client.get_link_degradation_details(
-        _details(), filters=text & (F.uptime_pct >= 50)
-    )
+    paged = client.monitoring.get_link_degradation_details.where(
+        filters=text & (F.uptime_pct >= 50)
+    ).send(_details())
     got = await paged.collect(100)
 
     assert recorder.sent[0]["filters"] == {
@@ -331,9 +343,9 @@ async def test_details_text_goes_local_when_a_flap_field_is_sorted(
     recorder = _pages([_row("Acme", 1.0, "STABLE"), _row("other", 2.0, "STABLE")])
     client = await mock_vco_client(recorder)
 
-    paged = client.get_link_degradation_details(
-        _details(), filters=F.isp.not_contains("ACME"), sort=[S.total_flaps.desc()]
-    )
+    paged = client.monitoring.get_link_degradation_details.where(
+        filters=F.isp.not_contains("ACME"), sort=[S.total_flaps.desc()]
+    ).send(_details())
     got = await paged.collect(100)
 
     assert "filters" not in recorder.sent[0]
@@ -351,9 +363,9 @@ async def test_details_text_goes_local_when_sorted_by_flaps_ascending(
     recorder = _pages([_row("Acme", 1.0, "STABLE"), _row("other", 2.0, "STABLE")])
     client = await mock_vco_client(recorder)
 
-    paged = client.get_link_degradation_details(
-        _details(), filters=F.isp.contains("x"), sort=[S.total_flaps.asc()]
-    )
+    paged = client.monitoring.get_link_degradation_details.where(
+        filters=F.isp.contains("x"), sort=[S.total_flaps.asc()]
+    ).send(_details())
     got = await paged.collect(100)
 
     assert "filters" not in recorder.sent[0]
@@ -370,7 +382,9 @@ async def test_details_text_alone_is_sent_to_the_vco(
     recorder = _pages([])
     client = await mock_vco_client(recorder)
 
-    paged = client.get_link_degradation_details(_details(), filters=F.isp.contains("x"))
+    paged = client.monitoring.get_link_degradation_details.where(
+        filters=F.isp.contains("x")
+    ).send(_details())
     _ = await paged.collect(100)
 
     assert recorder.sent[0]["filters"] == {
@@ -390,9 +404,9 @@ async def test_details_text_any_goes_local_whole_with_an_uptime_field(
     client = await mock_vco_client(recorder)
     either = F.isp.contains("a") | F.link_name.contains("b")
 
-    paged = client.get_link_degradation_details(
-        _details(), filters=either & (F.uptime_pct > 1)
-    )
+    paged = client.monitoring.get_link_degradation_details.where(
+        filters=either & (F.uptime_pct > 1)
+    ).send(_details())
     got = await paged.collect(100)
 
     assert recorder.sent[0]["filters"] == {
@@ -412,9 +426,13 @@ async def test_details_equality_text_stays_with_the_vco_when_uptime_is_filtered(
     recorder = _pages([])
     client = await mock_vco_client(recorder)
 
-    _ = await client.get_link_degradation_details(
-        _details(), filters=(F.isp == "x") & (F.uptime_pct > 1)
-    ).collect(100)
+    _ = (
+        await client.monitoring.get_link_degradation_details.where(
+            filters=(F.isp == "x") & (F.uptime_pct > 1)
+        )
+        .send(_details())
+        .collect(100)
+    )
 
     assert recorder.sent[0]["filters"] == {
         "and": [
@@ -430,9 +448,13 @@ async def test_details_client_id_condition_compares_logical_ids(
     other = {**_row("B", 1.0, "DOWN"), "edgeLogicalId": str(uuid.uuid4())}
     client = await mock_vco_client(_pages([_row("A", 1.0, "DOWN"), other]))
 
-    got = await client.get_link_degradation_details(
-        _details(), filters=F.edge_id.in_([7]) | (F.current_state == "DEAD"), ids=IDS
-    ).collect(100)
+    got = (
+        await client.monitoring.get_link_degradation_details.where(
+            filters=F.edge_id.in_([7]) | (F.current_state == "DEAD"), ids=IDS
+        )
+        .send(_details())
+        .collect(100)
+    )
 
     assert [item.isp for item in got.items] == ["A"]
 
@@ -482,9 +504,9 @@ async def test_summary_client_condition_refused_naming_server_fields(
         deep = Any_(any=[All(all=[deep, F.isp == "B"]), F.isp == "C"])
 
     with pytest.raises(FilterError, match="ranked") as raised:
-        _ = await client.get_link_degradation_summary(
-            _summary(), filters=deep & (F.traffic_type == "VOICE")
-        )
+        _ = await client.monitoring.get_link_degradation_summary.where(
+            filters=deep & (F.traffic_type == "VOICE")
+        ).send(_summary())
 
     assert "'link_name'" in str(raised.value)
     assert "'traffic_type'" in str(raised.value)
@@ -497,9 +519,9 @@ async def test_summary_sends_server_filter(
     recorder = _Recorder({"data": []})
     client = await mock_vco_client(recorder)
 
-    _ = await client.get_link_degradation_summary(
-        _summary(), filters=F.wan_link_mode == "PRIVATE"
-    )
+    _ = await client.monitoring.get_link_degradation_summary.where(
+        filters=F.wan_link_mode == "PRIVATE"
+    ).send(_summary())
 
     assert recorder.sent[0]["filters"] == {
         "field": "wanLinkMode",
@@ -523,7 +545,9 @@ async def test_flap_summary_refuses_fields_it_does_not_declare(
     )
 
     with pytest.raises(FilterError, match=named) as raised:
-        _ = await client.get_link_flap_summary(request, filters=condition)
+        _ = await client.monitoring.get_link_flap_summary.where(filters=condition).send(
+            request
+        )
 
     assert "Declared fields" in str(raised.value)
 
@@ -536,9 +560,9 @@ async def test_overview_sends_server_filter(
     recorder = _Recorder({})
     client = await mock_vco_client(recorder)
 
-    _ = await client.get_link_insights_overview(
-        GetLinkInsightsOverview(interval=INTERVAL), filters=F.interface == "GE3"
-    )
+    _ = await client.monitoring.get_link_insights_overview.where(
+        filters=F.interface == "GE3"
+    ).send(GetLinkInsightsOverview(interval=INTERVAL))
 
     assert recorder.sent[0]["filters"] == {
         "field": "interface",
@@ -576,11 +600,13 @@ async def test_summaries_refuse_measure_fields_the_vco_ignores(
     condition = getattr(F, field) > 1
 
     call = (
-        client.get_link_insights_overview(
-            GetLinkInsightsOverview(interval=INTERVAL), filters=condition
+        client.monitoring.get_link_insights_overview.where(filters=condition).send(
+            GetLinkInsightsOverview(interval=INTERVAL)
         )
         if read == "overview"
-        else client.get_link_degradation_summary(_summary(), filters=condition)
+        else client.monitoring.get_link_degradation_summary.where(
+            filters=condition
+        ).send(_summary())
     )
 
     with pytest.raises(FilterError, match=f"'{field}'"):
@@ -595,10 +621,9 @@ async def test_param_part_reaches_the_request(
     recorder = _Recorder({})
     client = await mock_vco_client(recorder)
 
-    _ = await client.get_link_insights_overview(
-        _OverviewByLinks(interval=INTERVAL),
-        filters=F.link_id.in_([3, 4]) & (F.isp == "a"),
-    )
+    _ = await client.monitoring.get_link_insights_overview.where(
+        filters=F.link_id.in_([3, 4]) & (F.isp == "a")
+    ).send(_OverviewByLinks(interval=INTERVAL))
 
     assert recorder.sent[0]["linkIds"] == [3, 4]
     assert recorder.sent[0]["filters"] == {
@@ -614,9 +639,13 @@ async def test_details_param_part_reaches_the_request(
     recorder = _pages([])
     client = await mock_vco_client(recorder)
 
-    _ = await client.get_link_degradation_details(
-        _DetailsByLinks(interval=INTERVAL), filters=F.link_id == 3
-    ).collect(100)
+    _ = (
+        await client.monitoring.get_link_degradation_details.where(
+            filters=F.link_id == 3
+        )
+        .send(_DetailsByLinks(interval=INTERVAL))
+        .collect(100)
+    )
 
     assert recorder.sent[0]["linkIds"] == [3]
 
@@ -628,9 +657,9 @@ async def test_param_not_a_request_field_refused_naming_fields(
     client = await mock_vco_client(recorder)
 
     with pytest.raises(FilterError, match=r"'link_ids'.*'interval'"):
-        _ = await client.get_link_insights_overview(
-            _OverviewBadParam(interval=INTERVAL), filters=F.link_id == 3
-        )
+        _ = await client.monitoring.get_link_insights_overview.where(
+            filters=F.link_id == 3
+        ).send(_OverviewBadParam(interval=INTERVAL))
     assert recorder.sent == []
 
 
@@ -646,7 +675,7 @@ def test_raw_request_filters_refused() -> None:
     with pytest.raises(ValidationError, match="filters="):
         _ = GetLinkDegradationDetails(
             interval=INTERVAL,
-            filters=ApiTreeFilter(field="isp", operator="is", value="A"),
+            filters=ApiTreeFilter(field="isp", operator="is", value="A"),  # pyright: ignore[reportCallIssue]  # the refusal under test
         )
 
 
@@ -692,7 +721,9 @@ async def test_spec_defaults_never_meet_a_raw_filter(
                 "filters": {"field": "isp", "operator": "is", "value": "A"},
             }
         )
-    _ = await client.get_link_insights_overview(_OverviewWithDefault(interval=INTERVAL))
+    _ = await client.monitoring.get_link_insights_overview.send(
+        _OverviewWithDefault(interval=INTERVAL)
+    )
 
     assert recorder.sent[0]["filters"] == {
         "field": "isp",
@@ -717,9 +748,9 @@ async def test_second_page_keeps_server_filter(
 
     client = await mock_vco_client(handler)
 
-    paged = client.get_link_degradation_details(
-        _details(), filters=F.isp == "A", sort=[S.isp.desc()]
-    )
+    paged = client.monitoring.get_link_degradation_details.where(
+        filters=F.isp == "A", sort=[S.isp.desc()]
+    ).send(_details())
     got = await paged.collect(100)
 
     isp_a = {"field": "isp", "operator": "is", "value": "A"}
@@ -737,14 +768,16 @@ async def test_ranked_result_reports_filter(
         {"interval": INTERVAL, "viewBy": "link"}
     )
 
-    result = await client.get_link_flap_summary(request, filters=F.isp == "A")
-    unfiltered = await client.get_link_flap_summary(request)
-    summary = await client.get_link_degradation_summary(
-        _summary(), filters=F.isp == "B"
-    )
-    overview = await client.get_link_insights_overview(
-        GetLinkInsightsOverview(interval=INTERVAL), filters=F.isp == "C"
-    )
+    result = await client.monitoring.get_link_flap_summary.where(
+        filters=F.isp == "A"
+    ).send(request)
+    unfiltered = await client.monitoring.get_link_flap_summary.send(request)
+    summary = await client.monitoring.get_link_degradation_summary.where(
+        filters=F.isp == "B"
+    ).send(_summary())
+    overview = await client.monitoring.get_link_insights_overview.where(
+        filters=F.isp == "C"
+    ).send(GetLinkInsightsOverview(interval=INTERVAL))
 
     assert result.filter_report is not None
     assert result.filter_report.sent == (F.isp == "A",)
@@ -768,7 +801,7 @@ async def test_a_read_reports_its_default_filters_when_the_caller_gave_none(
         {"interval": INTERVAL, "viewBy": "link"}
     )
 
-    result = await client.get_link_flap_summary(request)
+    result = await client.monitoring.get_link_flap_summary.send(request)
 
     assert result.filter_report is not None
     assert result.filter_report.sent == (F.isp != "hidden",)
@@ -782,14 +815,13 @@ async def test_details_sort_server_and_client(
     )
     client = await mock_vco_client(recorder)
 
-    paged = client.get_link_degradation_details(
-        _details(),
+    paged = client.monitoring.get_link_degradation_details.where(
         sort=[
             S.isp.desc(),
             S.degradation_min_after_critical.asc(),
             S.current_state.asc(),
-        ],
-    )
+        ]
+    ).send(_details())
     got = await paged.collect(100)
 
     assert recorder.sent[0]["sortBy"] == [
@@ -1537,8 +1569,10 @@ async def test_summary_returns_its_result_beside_the_filter_report(
 ) -> None:
     client = await mock_vco_client(_Recorder({"data": []}))
 
-    read = await client.get_link_degradation_summary(_summary(), filters=F.isp == "A")
-    unfiltered = await client.get_link_degradation_summary(_summary())
+    read = await client.monitoring.get_link_degradation_summary.where(
+        filters=F.isp == "A"
+    ).send(_summary())
+    unfiltered = await client.monitoring.get_link_degradation_summary.send(_summary())
 
     assert isinstance(read.result, GetLinkDegradationSummaryResult)
     assert read.filter_report is not None
@@ -1551,7 +1585,9 @@ async def test_details_quick_search_is_sent_as_given_and_reported(
 ) -> None:
     recorder = _pages([])
     client = await mock_vco_client(recorder)
-    paged = client.get_link_degradation_details(_details(), quick_search="50%_isp")
+    paged = client.monitoring.get_link_degradation_details.where(
+        quick_search="50%_isp"
+    ).send(_details())
     _ = await paged.collect(100)
     assert recorder.sent[0]["quickSearch"] == "50%_isp"
     assert paged.filter_report is not None

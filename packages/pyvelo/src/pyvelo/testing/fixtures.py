@@ -173,7 +173,7 @@ async def make_segment_resolver(segments: Sequence[SegmentSpec]) -> SegmentResol
         for seg in segments
     ]
     client = AsyncMock()
-    client.get_enterprise_network_segments.return_value = parsed
+    client.enterprise.get_enterprise_network_segments.send.return_value = parsed
     resolver = SegmentResolver(client)
     await resolver.load(ResolverContext())
     return resolver
@@ -184,7 +184,7 @@ async def make_network_service_resolver(
 ) -> NetworkServiceResolver:
     """Build a ``NetworkServiceResolver`` loaded with *services*, over a mock answer."""
     client = AsyncMock()
-    client.get_enterprise_service_summaries.return_value = [
+    client.enterprise.get_enterprise_service_summaries.send.return_value = [
         EnterpriseServiceSummary(
             id_=service.object_id,
             logical_id=service.logical_id,
@@ -262,8 +262,8 @@ async def make_hub_resolver(
         return []
 
     client = AsyncMock()
-    client.get_enterprise_edge_list.return_value = edges
-    client.get_enterprise_services.side_effect = services
+    client.enterprise.get_enterprise_edge_list.send.return_value = edges
+    client.enterprise.get_enterprise_services.send.side_effect = services
     resolver = HubResolver(client)
     await resolver.load(ResolverContext())
     return resolver

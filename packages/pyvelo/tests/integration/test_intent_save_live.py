@@ -242,16 +242,20 @@ def refused_writes(vco_client: VcoClient, monkeypatch: pytest.MonkeyPatch) -> li
         attempts.append("insert")
         raise WriteRefusedError
 
-    monkeypatch.setattr(vco_client, "update_configuration_module", refuse_update)
-    monkeypatch.setattr(vco_client, "insert_configuration_module", refuse_insert)
+    monkeypatch.setattr(
+        vco_client.configuration, "update_configuration_module", refuse_update
+    )
+    monkeypatch.setattr(
+        vco_client.configuration, "insert_configuration_module", refuse_insert
+    )
     return attempts
 
 
 @pytest.fixture
 def writes(vco_client: VcoClient, monkeypatch: pytest.MonkeyPatch) -> Writes:
     record = Writes(updates=[], inserts=[])
-    update = vco_client.update_configuration_module
-    insert = vco_client.insert_configuration_module
+    update = vco_client.configuration.update_configuration_module
+    insert = vco_client.configuration.insert_configuration_module
 
     async def spy_update(
         request: UpdateConfigurationModule, *, level: ConfigContext | None = None
@@ -265,8 +269,12 @@ def writes(vco_client: VcoClient, monkeypatch: pytest.MonkeyPatch) -> Writes:
         record.inserts.append(request)
         return await insert(request, level=level)
 
-    monkeypatch.setattr(vco_client, "update_configuration_module", spy_update)
-    monkeypatch.setattr(vco_client, "insert_configuration_module", spy_insert)
+    monkeypatch.setattr(
+        vco_client.configuration, "update_configuration_module", spy_update
+    )
+    monkeypatch.setattr(
+        vco_client.configuration, "insert_configuration_module", spy_insert
+    )
     return record
 
 
@@ -278,7 +286,7 @@ def stack_reads(vco_client: VcoClient, monkeypatch: pytest.MonkeyPatch) -> list[
     before what it counts.
     """
     reads: list[int] = []
-    read = vco_client.get_edge_configuration_stack
+    read = vco_client.edge.get_edge_configuration_stack
 
     async def spy_read(
         request: GetEdgeConfigurationStack,
@@ -286,7 +294,7 @@ def stack_reads(vco_client: VcoClient, monkeypatch: pytest.MonkeyPatch) -> list[
         reads.append(request.edge_id)
         return await read(request)
 
-    monkeypatch.setattr(vco_client, "get_edge_configuration_stack", spy_read)
+    monkeypatch.setattr(vco_client.edge, "get_edge_configuration_stack", spy_read)
     return reads
 
 
@@ -2010,7 +2018,9 @@ async def _dns_services(lab: Lab) -> list[EnterpriseServiceSummary]:
     request = GetEnterpriseServices()
     if lab.enterprise_id is not None:
         request.enterprise_id = lab.enterprise_id
-    services = await lab.client.get_enterprise_service_summaries(request)
+    services = await lab.client.enterprise.get_enterprise_service_summaries.send(
+        request
+    )
     return [service for service in services if service.type_ == "dns"]
 
 

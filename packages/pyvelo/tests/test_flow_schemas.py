@@ -1,16 +1,20 @@
-import ast
 import datetime as dt
-import importlib
-import pkgutil
-from pathlib import Path
-from types import ModuleType
 from typing import Any
 
 import pytest
 from pydantic import MISSING, BaseModel
-from pyvelo.client import operations
+from pyvelo.client.endpoints import (
+    Call,
+    CountedRead,
+    FilteredCall,
+    FilteredList,
+    ListCall,
+    PagedRead,
+    RootCall,
+    SortedList,
+)
 from pyvelo.client.enums.metrics import BasicMetricViewBy
-from pyvelo.client.operations import vco_method_of
+from pyvelo.client.protocol import group_types
 from pyvelo.client.schemas.metrics import (
     EdgeAppMetricsItem,
     EdgeDeviceMetricsItem,
@@ -25,46 +29,39 @@ from ._replay import (
 
 _FOLDER = "flows_events"
 _SKIPPED = {"edges", "segments", "applications", "identifiable_apps_ent"}
-_LIST_CALLS = {"portal_list": "list", "paged": "data"}
 _EMPTY_IS_ABSENT = {"enterpriseUsername", "edgeName", "segmentName", "edgeId"}
 _INTERVAL = {"start": "2026-12-03T06:00:00Z", "end": "2026-12-10T06:00:00Z"}
 
 
 def _method_results() -> dict[str, list[tuple[str, type[BaseModel]]]]:
     found: dict[str, list[tuple[str, type[BaseModel]]]] = {}
-    for info in pkgutil.iter_modules(operations.__path__):
-        module = importlib.import_module(f"{operations.__name__}.{info.name}")
-        source = module.__file__
-        assert source is not None
-        tree = ast.parse(Path(source).read_text())
-        for call in ast.walk(tree):
-            if not isinstance(call, ast.Call) or not isinstance(
-                call.func, ast.Attribute
-            ):
-                continue
-            kind = _LIST_CALLS.get(call.func.attr, call.func.attr)
-            if not call.func.attr.startswith(("portal", "paged")) or len(call.args) < 3:
-                continue
-            method, model = _method_name(module, call.args[0]), call.args[2]
-            if method is None or not isinstance(model, ast.Name):
-                continue
-            result_type = getattr(module, model.id, None)
-            if isinstance(result_type, type) and issubclass(result_type, BaseModel):
-                found.setdefault(method, []).append((kind, result_type))
+    declared = [
+        (name, value)
+        for _, group in group_types()
+        for name, value in vars(group).items()
+    ]
+    for _, value in sorted(declared, key=lambda pair: pair[0].startswith("_")):
+        read = _read(value)
+        if read is None:
+            continue
+        method, shape, result = read
+        if isinstance(result, type) and issubclass(result, BaseModel):
+            found.setdefault(method, []).append((shape, result))
     return found
 
 
-def _method_name(module: ModuleType, node: ast.expr) -> str | None:
-    match node:
-        case ast.Constant(value=str(method)):
-            return method
-        case ast.Call(
-            func=ast.Name(id="vco_method_of"),
-            args=[ast.Attribute(value=ast.Name(id=owner), attr=operation)],
-        ):
-            return vco_method_of(getattr(getattr(module, owner), operation))
-        case _:
-            return None
+def _read(value: object) -> tuple[str, str, object] | None:
+    if isinstance(value, (PagedRead, CountedRead)):
+        return value.method, "data", value.item
+    if isinstance(value, (ListCall, FilteredList, SortedList)):
+        return value.method, "list", value.item
+    if isinstance(value, RootCall):
+        return value.method, "portal", value.result.model_fields["root"].annotation
+    if isinstance(value, (Call, FilteredCall)) and not (
+        isinstance(value, Call) and value.empty is not None
+    ):
+        return value.method, "portal", value.result
+    return None
 
 
 def _result(name: str) -> Any:

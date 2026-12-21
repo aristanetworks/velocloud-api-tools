@@ -7,12 +7,15 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Self, cast, overload, override
+from typing import TYPE_CHECKING, Self, cast, overload
 
 from pydantic import MISSING
 
 from pyvelo.client.enums.configuration import ConfigurationModuleType
 from pyvelo.client.enums.enterprise import NetworkSegmentType
+from pyvelo.client.groups.configuration import ConfigurationGroup
+from pyvelo.client.groups.edge import EdgeGroup
+from pyvelo.client.groups.enterprise import EnterpriseGroup
 from pyvelo.client.models.configuration.common import SegmentMetadata
 from pyvelo.client.models.configuration.firewall.root import FirewallData
 from pyvelo.client.models.configuration.firewall.segment import FirewallSegment
@@ -38,12 +41,13 @@ from pyvelo.client.vco_client import VcoClient
 from pyvelo.core.layers import Edge, Profile
 from pyvelo.testing.fixtures import make_transport, network_segment_wire
 from pyvelo.testing.module_store import ModuleStore, configuration_row, module_row
+from pyvelo.testing.operations import answer, replace_method
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Awaitable, Callable, Sequence
 
+    from pyvelo.client.groups.edge import GetEdgeConfigurationStackResult
     from pyvelo.client.models.configuration.firewall.rules import FirewallOutboundRule
-    from pyvelo.client.operations.edge import GetEdgeConfigurationStackResult
     from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
     from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
     from pyvelo.config.state import ConfigState
@@ -212,6 +216,34 @@ class MockVcoClient(VcoClient):
             edges if edges is not None else []
         )
         self.calls: list[tuple[str, object]] = []
+        self._configuration_calls: ConfigurationGroup = ConfigurationGroup(self)
+        self._read_stack: Callable[
+            [GetEdgeConfigurationStack], Awaitable[GetEdgeConfigurationStackResult]
+        ] = self.edge.get_edge_configuration_stack
+        replace_method(self.edge, EdgeGroup.get_edge_configuration_stack)(
+            self.get_edge_configuration_stack
+        )
+        replace_method(self.configuration, ConfigurationGroup.get_configuration)(
+            self.get_configuration
+        )
+        replace_method(
+            self.configuration, ConfigurationGroup.update_configuration_module
+        )(self.update_configuration_module)
+        replace_method(
+            self.configuration, ConfigurationGroup.insert_configuration_module
+        )(self.insert_configuration_module)
+        answer(self.configuration, ConfigurationGroup.delete_configuration_module)(
+            self.delete_configuration_module
+        )
+        answer(self.enterprise, EnterpriseGroup.get_enterprise_edges)(
+            self.get_enterprise_edges
+        )
+        answer(self.enterprise, EnterpriseGroup.get_enterprise_configurations)(
+            self.get_enterprise_configurations
+        )
+        answer(self.enterprise, EnterpriseGroup.get_enterprise_network_segments)(
+            self.get_enterprise_network_segments
+        )
         self.update_requests: list[UpdateConfigurationModule] = []
         self.insert_requests: list[InsertConfigurationModule] = []
         self.delete_requests: list[DeleteConfigurationModule] = []
@@ -260,16 +292,15 @@ class MockVcoClient(VcoClient):
             _register_stack(client.store, state.edge_config, state.profile_config)
         return client.seed(state.profile_config)
 
-    @override
     async def get_edge_configuration_stack(
         self, request: GetEdgeConfigurationStack
     ) -> GetEdgeConfigurationStackResult:
+        """Read the stack registered by the test."""
         self.calls.append(("get_edge_configuration_stack", request))
         if not self.store.stacks:
             raise RuntimeError("No configuration stack was provided to the mock client")
-        return await super().get_edge_configuration_stack(request)
+        return await self._read_stack(request)
 
-    @override
     async def get_configuration(
         self, request: GetConfiguration
     ) -> EdgeConfiguration | EnterpriseConfigurationProfile:
@@ -279,12 +310,11 @@ class MockVcoClient(VcoClient):
         """
         self.calls.append(("get_configuration", request))
         if request.id_ in self.store.configurations:
-            return await super().get_configuration(request)
+            return await self._configuration_calls.get_configuration(request)
         if self.stack is None:
             raise RuntimeError("No configuration stack was provided to the mock client")
         return self.stack[1]
 
-    @override
     def get_enterprise_edges(
         self,
         request: GetEnterpriseEdges,
@@ -299,17 +329,17 @@ class MockVcoClient(VcoClient):
         )
         return Paged.from_pages([self._edges])
 
-    @override
     async def get_enterprise_configurations(
         self, request: GetEnterpriseConfigurations
-    ) -> Sequence[EnterpriseConfigurationProfile]:
+    ) -> list[EnterpriseConfigurationProfile]:
+        """Return the empty profile list."""
         self.calls.append(("get_enterprise_configurations", request))
         return []
 
-    @override
     async def get_enterprise_network_segments(
         self, request: GetEnterpriseNetworkSegments
-    ) -> Sequence[NetworkSegment]:
+    ) -> list[NetworkSegment]:
+        """Return the global segment."""
         self.calls.append(("get_enterprise_network_segments", request))
         return [
             NetworkSegment.model_validate(
@@ -322,32 +352,36 @@ class MockVcoClient(VcoClient):
             )
         ]
 
-    @override
     async def update_configuration_module(
         self,
         request: UpdateConfigurationModule,
         *,
         level: ConfigContext | None = None,
     ) -> AnyStoredModule | None:
+        """Record the update configuration module call and send it to the store."""
         self.calls.append(("update_configuration_module", request))
         self.update_requests.append(request)
-        return await super().update_configuration_module(request, level=level)
+        return await self._configuration_calls.update_configuration_module(
+            request, level=level
+        )
 
-    @override
     async def insert_configuration_module(
         self,
         request: InsertConfigurationModule,
         *,
         level: ConfigContext | None = None,
     ) -> InsertConfigurationModuleResult | AnyStoredModule:
+        """Record the insert configuration module call and send it to the store."""
         self.calls.append(("insert_configuration_module", request))
         self.insert_requests.append(request)
-        return await super().insert_configuration_module(request, level=level)
+        return await self._configuration_calls.insert_configuration_module(
+            request, level=level
+        )
 
-    @override
     async def delete_configuration_module(
         self, request: DeleteConfigurationModule
     ) -> RowsModifiedConfirmation:
+        """Record the delete configuration module call and send it to the store."""
         self.calls.append(("delete_configuration_module", request))
         self.delete_requests.append(request)
-        return await super().delete_configuration_module(request)
+        return await self._configuration_calls.delete_configuration_module.send(request)

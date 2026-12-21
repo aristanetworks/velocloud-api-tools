@@ -113,7 +113,7 @@ async def _resolve_sdwan_peers(
     )
 
     try:
-        peers = await client.get_edge_sdwan_peers(
+        peers = await client.edge.get_edge_sdwan_peers.send(
             GetEdgeSdwanPeers(
                 edge_id=edge_id, enterprise_id=enterprise_id, interval=interval
             )
@@ -124,7 +124,7 @@ async def _resolve_sdwan_peers(
 
     async def _resolve_paths(peer_logical_id: str) -> tuple[str, str]:
         try:
-            path_items = await client.get_edge_sdwan_peer_path_metrics(
+            path_items = await client.metrics.get_edge_sdwan_peer_path_metrics.send(
                 GetEdgeSdwanPeerPathMetrics(
                     edge_id=edge_id,
                     enterprise_id=enterprise_id,
@@ -179,12 +179,13 @@ async def _resolve_sdwan_peers(
 async def discover(client: VcoClient, enterprise_id: int) -> VcoTestContext:
     """Query a real VCO and build a VcoTestContext with all discovered entities."""
     # Edges with site + links
-    raw_edges = await client.get_enterprise_edges(
+    raw_edges = await client.enterprise.get_enterprise_edges.where(
+        filters=EVERY_EDGE_STATE
+    ).send(
         GetEnterpriseEdges(
             enterprise_id=enterprise_id,
             with_=[GetEdgesWith.SITE, GetEdgesWith.LINKS],
-        ),
-        filters=EVERY_EDGE_STATE,
+        )
     )
 
     edges: list[EdgeInfo] = []
@@ -252,7 +253,9 @@ async def discover(client: VcoClient, enterprise_id: int) -> VcoTestContext:
     # Gateways
     gateways: list[GatewayInfo] = []
     try:
-        raw_gateways = await client.get_network_gateways(GetNetworkGateways())
+        raw_gateways = await client.network.get_network_gateways.send(
+            GetNetworkGateways()
+        )
         for gw in raw_gateways:
             gw_id = gw.id_ if (gw.id_ is not None and gw.id_ is not MISSING) else 0
             gateways.append(
@@ -272,7 +275,7 @@ async def discover(client: VcoClient, enterprise_id: int) -> VcoTestContext:
     # Segments
     segments: list[SegmentInfo] = []
     try:
-        raw_segments = await client.get_enterprise_network_segments(
+        raw_segments = await client.enterprise.get_enterprise_network_segments.send(
             GetEnterpriseNetworkSegments(enterprise_id=enterprise_id)
         )
         segments.extend(

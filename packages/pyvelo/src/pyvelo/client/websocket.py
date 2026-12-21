@@ -220,7 +220,7 @@ class VcoWebSocket:
         except BaseException:
             self._users -= 1
             if not self._users:
-                await self._close()
+                await self.close()
             raise
         return self
 
@@ -246,11 +246,27 @@ class VcoWebSocket:
         """Only standalone sockets close when their last context exits."""
         self._users -= 1
         if not self._client_owned and not self._users:
-            await self._close()
+            await self.close()
 
     # -- Connection lifecycle ------------------------------------------------
 
-    async def _close(self) -> None:
+    @staticmethod
+    def shared(
+        current: VcoWebSocket | None,
+        fqdn: str,
+        http: httpx2.AsyncClient,
+        *,
+        read_only: bool,
+    ) -> VcoWebSocket:
+        """Reuse the client's socket until it starts closing."""
+        if current is not None and not current._closing:
+            return current
+        ws = VcoWebSocket(fqdn, http, read_only=read_only)
+        ws._client_owned = True
+        return ws
+
+    async def close(self) -> None:
+        """Close the connection and release all pending requests."""
         reader = self._reader_task
         if not self._closing:
             self._closing = True

@@ -288,8 +288,8 @@ async def test_the_client_probes_one_page_and_keeps_the_bracket(
 
     client = await mock_vco_client(handler, read_only=True)
 
-    first = await client._event_age_bracket(7)  # pyright: ignore[reportPrivateUsage]
-    again = await client._event_age_bracket(8)  # pyright: ignore[reportPrivateUsage]
+    first = await client.event._event_age_bracket(7)  # pyright: ignore[reportPrivateUsage]
+    again = await client.event._event_age_bracket(8)  # pyright: ignore[reportPrivateUsage]
 
     assert isinstance(first, AgeBracket)
     assert first.likely_days == 30
@@ -302,8 +302,8 @@ async def test_the_client_probes_one_page_and_keeps_the_bracket(
 
 def test_a_mock_client_has_its_own_cache() -> None:
     first, second = MockVcoClient(), MockVcoClient()
-    assert isinstance(first._event_age, EventAgeCache)  # pyright: ignore[reportPrivateUsage]
-    assert first._event_age is not second._event_age  # pyright: ignore[reportPrivateUsage]
+    assert isinstance(first.event._event_age, EventAgeCache)  # pyright: ignore[reportPrivateUsage]
+    assert first.event._event_age is not second.event._event_age  # pyright: ignore[reportPrivateUsage]
 
 
 @pytest.mark.parametrize("no_evidence", [NoBracket.NO_ROWS, NoBracket.OLD_ROWS_ONLY])

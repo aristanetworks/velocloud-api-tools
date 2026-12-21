@@ -431,6 +431,23 @@ class GenericConfigurationModule(ConfigurationModuleBase):
     data: dict[str, Any]
 
 
+_NAMED_MODULES: Final = (
+    ControlPlaneConfigurationModule,
+    DeviceSettingsConfigurationModule,
+    WanConfigurationModule,
+    QosConfigurationModule,
+    FirewallConfigurationModule,
+    GenericConfigurationModule,
+)
+
+
+def module_name(module: ConfigurationModuleBase) -> str:
+    """The VCO name of *module*; TypeError for a class that declares no name."""
+    if isinstance(module, _NAMED_MODULES):
+        return module.name
+    raise TypeError(f"{type(module).__name__} declares no module name")
+
+
 type AnyConfigurationModule[X: (Edge, Profile, Effective, Composed)] = Annotated[
     ControlPlaneConfigurationModule
     | DeviceSettingsConfigurationModule
@@ -1173,6 +1190,7 @@ __all__ = [
     "UpdateConfigurationModule",
     "UpdateConfigurationModuleResult",
     "WanConfigurationModule",
+    "module_name",
     "new_edge_module",
     "row_classes",
 ]

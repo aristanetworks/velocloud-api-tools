@@ -67,7 +67,9 @@ async def client(
 async def test_a_read_without_filters_sends_and_reports_the_default(
     client: VcoClient, sent: list[dict[str, Any]]
 ) -> None:
-    paged = client.get_enterprise_edges(GetEnterpriseEdges(enterprise_id=1))
+    paged = client.enterprise.get_enterprise_edges.send(
+        GetEnterpriseEdges(enterprise_id=1)
+    )
     _ = await paged.collect(10)
     assert sent[0]["filters"] == {
         "field": "edgeState",
@@ -81,9 +83,11 @@ async def test_a_read_without_filters_sends_and_reports_the_default(
 async def test_every_edge_state_sends_both_halves_and_no_default(
     client: VcoClient, sent: list[dict[str, Any]]
 ) -> None:
-    _ = await client.get_enterprise_edges(
-        GetEnterpriseEdges(), filters=EVERY_EDGE_STATE
-    ).collect(10)
+    _ = (
+        await client.enterprise.get_enterprise_edges.where(filters=EVERY_EDGE_STATE)
+        .send(GetEnterpriseEdges())
+        .collect(10)
+    )
     assert sent[0]["filters"] == {
         "or": [
             {"field": "edgeState", "operator": "is", "value": "NEVER_ACTIVATED"},
@@ -95,10 +99,9 @@ async def test_every_edge_state_sends_both_halves_and_no_default(
 async def test_service_state_is_applied_here_and_its_field_is_needed(
     client: VcoClient, sent: list[dict[str, Any]]
 ) -> None:
-    paged = client.get_enterprise_edges(
-        GetEnterpriseEdges(fields_needed=[EdgeField.ID]),
-        filters=F.service_state == "IN_SERVICE",
-    )
+    paged = client.enterprise.get_enterprise_edges.where(
+        filters=F.service_state == "IN_SERVICE"
+    ).send(GetEnterpriseEdges(fields_needed=[EdgeField.ID]))
     collected = await paged.collect(10)
     assert "serviceState" in sent[0]["fieldsNeeded"]
     assert [e.id_ for e in collected.items] == [1]
@@ -111,9 +114,13 @@ async def test_a_needed_field_already_asked_for_is_not_added_twice(
     client: VcoClient, sent: list[dict[str, Any]]
 ) -> None:
     request = GetEnterpriseEdges(fields_needed=[EdgeField.SERVICE_STATE])
-    _ = await client.get_enterprise_edges(
-        request, filters=F.service_state == "IN_SERVICE"
-    ).collect(10)
+    _ = (
+        await client.enterprise.get_enterprise_edges.where(
+            filters=F.service_state == "IN_SERVICE"
+        )
+        .send(request)
+        .collect(10)
+    )
     assert sent[0]["fieldsNeeded"] == ["serviceState"]
     assert request.fields_needed == [EdgeField.SERVICE_STATE]
 
@@ -121,9 +128,13 @@ async def test_a_needed_field_already_asked_for_is_not_added_twice(
 async def test_ha_state_never_reaches_the_vco(
     client: VcoClient, sent: list[dict[str, Any]]
 ) -> None:
-    collected = await client.get_enterprise_edges(
-        GetEnterpriseEdges(), filters=F.ha_state == "READY"
-    ).collect(10)
+    collected = (
+        await client.enterprise.get_enterprise_edges.where(
+            filters=F.ha_state == "READY"
+        )
+        .send(GetEnterpriseEdges())
+        .collect(10)
+    )
     assert "haState" not in json.dumps(sent[0].get("filters"))
     assert [e.id_ for e in collected.items] == [3]
 
@@ -131,9 +142,9 @@ async def test_ha_state_never_reaches_the_vco(
 async def test_a_like_wildcard_is_matched_here(
     client: VcoClient, sent: list[dict[str, Any]]
 ) -> None:
-    paged = client.get_enterprise_edges(
-        GetEnterpriseEdges(), filters=F.edge_name.contains("b_1")
-    )
+    paged = client.enterprise.get_enterprise_edges.where(
+        filters=F.edge_name.contains("b_1")
+    ).send(GetEnterpriseEdges())
     collected = await paged.collect(10)
     assert "b_1" not in json.dumps(sent[0].get("filters"))
     assert [e.id_ for e in collected.items] == [3]
@@ -152,28 +163,31 @@ async def test_a_like_wildcard_is_matched_here(
 async def test_text_equality_tested_here_ignores_case_as_the_vcos_does(
     client: VcoClient, text: Filter
 ) -> None:
-    paged = client.get_enterprise_edges(
-        GetEnterpriseEdges(), filters=text | (F.service_state == "OUT_OF_SERVICE")
-    )
+    paged = client.enterprise.get_enterprise_edges.where(
+        filters=text | (F.service_state == "OUT_OF_SERVICE")
+    ).send(GetEnterpriseEdges())
     assert [e.id_ for e in await paged] == [1, 2]
 
 
 async def test_text_inequality_tested_here_ignores_case(client: VcoClient) -> None:
-    paged = client.get_enterprise_edges(
-        GetEnterpriseEdges(),
-        filters=((F.edge_name != "A") & (F.service_state == "IN_SERVICE"))
-        | (F.edge_name.not_in(["B"]) & (F.service_state == "OUT_OF_SERVICE"))
-        | (F.ha_state == "READY"),
-    )
+    paged = client.enterprise.get_enterprise_edges.where(
+        filters=(F.edge_name != "A") & (F.service_state == "IN_SERVICE")
+        | F.edge_name.not_in(["B"]) & (F.service_state == "OUT_OF_SERVICE")
+        | (F.ha_state == "READY")
+    ).send(GetEnterpriseEdges())
     assert [e.id_ for e in await paged] == [3]
 
 
 async def test_edge_id_goes_to_the_vco_id_field(
     client: VcoClient, sent: list[dict[str, Any]]
 ) -> None:
-    _ = await client.get_enterprise_edges(
-        GetEnterpriseEdges(), filters=F.edge_id.in_([1, 2])
-    ).collect(10)
+    _ = (
+        await client.enterprise.get_enterprise_edges.where(
+            filters=F.edge_id.in_([1, 2])
+        )
+        .send(GetEnterpriseEdges())
+        .collect(10)
+    )
     assert {"field": "id", "operator": "in", "value": [1, 2]} in sent[0]["filters"][
         "and"
     ]
@@ -182,9 +196,9 @@ async def test_edge_id_goes_to_the_vco_id_field(
 async def test_sort_sends_vco_keys_in_order(
     client: VcoClient, sent: list[dict[str, Any]]
 ) -> None:
-    paged = client.get_enterprise_edges(
-        GetEnterpriseEdges(), sort=[S.edge_state.asc(), S.edge_name.desc()]
-    )
+    paged = client.enterprise.get_enterprise_edges.where(
+        sort=[S.edge_state.asc(), S.edge_name.desc()]
+    ).send(GetEnterpriseEdges())
     _ = await paged.collect(10)
     assert sent[0]["sortBy"] == [
         {"attribute": "edgeState", "type": "ASC"},
@@ -197,9 +211,9 @@ async def test_sort_sends_vco_keys_in_order(
 async def test_a_client_sort_key_orders_the_rows_here(
     client: VcoClient, sent: list[dict[str, Any]]
 ) -> None:
-    paged = client.get_enterprise_edges(
-        GetEnterpriseEdges(), sort=[S.ha_state.asc(), S.edge_id.desc()]
-    )
+    paged = client.enterprise.get_enterprise_edges.where(
+        sort=[S.ha_state.asc(), S.edge_id.desc()]
+    ).send(GetEnterpriseEdges())
     got = await paged
     assert "sortBy" not in sent[0]
     assert [e.id_ for e in got] == [3, 4, 2, 1]
@@ -210,10 +224,9 @@ async def test_a_client_sort_key_orders_the_rows_here(
 async def test_a_mixed_sort_with_needed_fields_reads_every_sort_key(
     client: VcoClient, sent: list[dict[str, Any]]
 ) -> None:
-    _ = await client.get_enterprise_edges(
-        GetEnterpriseEdges(fields_needed=[EdgeField.ID]),
-        sort=[S.build_number.asc(), S.service_state.asc()],
-    )
+    _ = await client.enterprise.get_enterprise_edges.where(
+        sort=[S.build_number.asc(), S.service_state.asc()]
+    ).send(GetEnterpriseEdges(fields_needed=[EdgeField.ID]))
     assert sent[0]["sortBy"] == [{"attribute": "buildNumber", "type": "ASC"}]
     assert sent[0]["fieldsNeeded"] == ["id", "buildNumber", "serviceState"]
 
@@ -221,10 +234,9 @@ async def test_a_mixed_sort_with_needed_fields_reads_every_sort_key(
 async def test_a_mixed_sort_on_edge_id_with_needed_fields_reads_the_id(
     client: VcoClient, sent: list[dict[str, Any]]
 ) -> None:
-    got = await client.get_enterprise_edges(
-        GetEnterpriseEdges(fields_needed=[EdgeField.NAME]),
-        sort=[S.service_state.asc(), S.edge_id.desc()],
-    )
+    got = await client.enterprise.get_enterprise_edges.where(
+        sort=[S.service_state.asc(), S.edge_id.desc()]
+    ).send(GetEnterpriseEdges(fields_needed=[EdgeField.NAME]))
     assert sent[0]["fieldsNeeded"] == ["name", "serviceState", "id"]
     assert [e.id_ for e in got] == [1, 2, 4, 3]
 
@@ -232,10 +244,9 @@ async def test_a_mixed_sort_on_edge_id_with_needed_fields_reads_the_id(
 async def test_an_any_mixing_edge_id_with_needed_fields_reads_the_id(
     client: VcoClient, sent: list[dict[str, Any]]
 ) -> None:
-    got = await client.get_enterprise_edges(
-        GetEnterpriseEdges(fields_needed=[EdgeField.NAME]),
-        filters=(F.edge_id == 4) | (F.service_state == "IN_SERVICE"),
-    )
+    got = await client.enterprise.get_enterprise_edges.where(
+        filters=(F.edge_id == 4) | (F.service_state == "IN_SERVICE")
+    ).send(GetEnterpriseEdges(fields_needed=[EdgeField.NAME]))
     assert sent[0]["fieldsNeeded"] == ["name", "id", "serviceState"]
     assert {e.id_ for e in got} == {1, 4}
 
@@ -243,9 +254,9 @@ async def test_an_any_mixing_edge_id_with_needed_fields_reads_the_id(
 async def test_an_edge_state_condition_replaces_the_default_and_is_reported(
     client: VcoClient, sent: list[dict[str, Any]]
 ) -> None:
-    paged = client.get_enterprise_edges(
-        GetEnterpriseEdges(), filters=F.edge_state == "OFFLINE"
-    )
+    paged = client.enterprise.get_enterprise_edges.where(
+        filters=F.edge_state == "OFFLINE"
+    ).send(GetEnterpriseEdges())
     _ = await paged
     assert sent[0]["filters"] == {
         "field": "edgeState",
@@ -258,9 +269,9 @@ async def test_an_edge_state_condition_replaces_the_default_and_is_reported(
 
 async def test_the_request_is_left_unchanged(client: VcoClient) -> None:
     request = GetEnterpriseEdges(fields_needed=[EdgeField.ID])
-    _ = await client.get_enterprise_edges(
-        request, filters=F.service_state == "IN_SERVICE", sort=[S.edge_name.asc()]
-    )
+    _ = await client.enterprise.get_enterprise_edges.where(
+        filters=F.service_state == "IN_SERVICE", sort=[S.edge_name.asc()]
+    ).send(request)
     assert request.filters is GetEnterpriseEdges().filters
     assert request.sort_by is GetEnterpriseEdges().sort_by
     assert request.fields_needed == [EdgeField.ID]
@@ -303,8 +314,8 @@ def test_every_server_sort_name_is_an_edge_sort_attribute() -> None:
 async def test_quick_search_is_sent_escaped_and_reported_as_given(
     client: VcoClient, sent: list[dict[str, Any]]
 ) -> None:
-    paged = client.get_enterprise_edges(
-        GetEnterpriseEdges(enterprise_id=1), quick_search="50%_hub"
+    paged = client.enterprise.get_enterprise_edges.where(quick_search="50%_hub").send(
+        GetEnterpriseEdges(enterprise_id=1)
     )
     _ = await paged
     assert sent[0]["quickSearch"] == "50\\%\\_hub"
@@ -316,11 +327,9 @@ async def test_quick_search_is_sent_escaped_and_reported_as_given(
     )
 
 
-async def test_a_request_that_sets_quick_search_is_refused(client: VcoClient) -> None:
-    with pytest.raises(FilterError, match="quick_search"):
-        _ = await client.get_enterprise_edges(
-            GetEnterpriseEdges(enterprise_id=1, quick_search="x")
-        )
+def test_a_request_that_sets_quick_search_is_refused() -> None:
+    with pytest.raises(ValidationError, match="quick_search="):
+        _ = GetEnterpriseEdges(enterprise_id=1, quick_search="x")  # pyright: ignore[reportCallIssue]  # the refusal under test
 
 
 def test_edge_links_have_no_quick_search() -> None:

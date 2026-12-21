@@ -20,6 +20,7 @@ from pyvelo.client.schemas.metrics import (
 from pyvelo.core import ApiInterval
 from pyvelo.frames.enums import FlowGroupBy
 from pyvelo.frames.reader import FrameReader
+from pyvelo.testing.operations import StubGroups
 
 from ._replay import recording
 
@@ -94,7 +95,7 @@ class TestLinkRequestSchemas:
 
 
 class TestLinkFrameRequests:
-    class FakeClient:
+    class FakeClient(StubGroups):
         def __init__(self, series: Sequence[EdgeLinkSeriesItem] = ()) -> None:
             self.series: Sequence[EdgeLinkSeriesItem] = series
             self.link_series_requests: list[GetEdgeLinkSeries] = []
@@ -146,7 +147,7 @@ class TestLinkFrameRequests:
         assert payload["links"] == [17]
 
 
-class AppFlowTestClient:
+class AppFlowTestClient(StubGroups):
     async def get_applications(self, _request: object) -> GetAllApplicationsResult:
         return GetAllApplicationsResult.model_validate(
             recording("applications", "flows_events")
@@ -211,3 +212,9 @@ async def test_app_metrics_keep_app_named_other(
     assert [(row["app_id"], row["bytes_rx"]) for row in frame] == [(42, 10), (43, 20)]
     assert frame.meta is not None
     assert frame.meta.others is None
+
+
+def test_only_an_empty_array_means_no_link_quality_samples() -> None:
+    assert GetLinkQualityEventsResult.model_validate([]).link_entries == {}
+    with pytest.raises(ValidationError):
+        GetLinkQualityEventsResult.model_validate([{"unexpected": True}])

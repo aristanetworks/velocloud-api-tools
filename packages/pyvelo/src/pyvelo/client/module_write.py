@@ -8,7 +8,7 @@ does not know, values it coerced and defaults it added never reach the VCO. Only
 what the caller changed (the difference between the module as re-parsed from the
 raw JSON and the model as it is now) is applied to it.
 
-After the plan: ``VcoClient.write_module`` sends it as an update or an insert
+After the plan: ``client.configuration.write_module`` sends it as an update or an insert
 (the requests are built here) that asks for the module as stored
 (``returnData``), and reads the module back when the VCO answers without it.
 An insert is always read back, with its refs, because its row does not promise
@@ -49,7 +49,7 @@ Rebase: ``rebase_onto`` is the plan of a module that another write changed
 after it was read, applied to the module as it is now: the caller's edits (the
 plan's changes) go onto the fresh data, and the write goes on with the fresh
 version. It is for a module written after a profile's device settings (see
-``VcoClient.write_module``).
+``client.configuration.write_module``).
 
 Missing defaults: every QoS segment of a profile holds the template's four
 ``defaults`` rules, which the VCO does not enforce. ``plan_module`` pairs the

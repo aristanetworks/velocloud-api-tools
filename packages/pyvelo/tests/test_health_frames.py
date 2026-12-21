@@ -20,6 +20,7 @@ from pyvelo.core.identity import EdgeIdentity
 from pyvelo.frames._helpers import camel_to_snake
 from pyvelo.frames.meta import INTERVAL_AS_REQUESTED, IRREGULAR
 from pyvelo.frames.reader import FrameReader
+from pyvelo.testing.operations import StubGroups
 
 if TYPE_CHECKING:
     from pyvelo.client.protocol import VcoClientProtocol
@@ -70,7 +71,7 @@ def _snake(metrics: type[StatusMetric | GatewayStatusMetric]) -> list[str]:
 
 
 @final
-class Stub:
+class Stub(StubGroups):
     def __init__(self, answer: dict[str, Any]) -> None:
         self.answer = answer
         self.requests: list[Any] = []

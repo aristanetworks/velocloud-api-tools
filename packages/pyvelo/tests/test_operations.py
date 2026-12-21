@@ -16,6 +16,7 @@ from pydantic import MISSING
 from pyvelo.client import VcoClient
 from pyvelo.client.enums.configuration import ConfigurationModuleName
 from pyvelo.client.exceptions import VcoOperationError, VersionRequiredError
+from pyvelo.client.groups.configuration import ConfigurationGroup
 from pyvelo.client.models.configuration.device_settings.segment import (
     DnsPrimaryProvider,
     SegmentDns,
@@ -70,7 +71,7 @@ class TestUpdateConfigurationModuleErrors:
         client.portal = AsyncMock(return_value=error_result)
 
         with pytest.raises(VcoOperationError, match="update configuration module"):
-            _ = await client.update_configuration_module(AsyncMock())
+            _ = await client.configuration.update_configuration_module(AsyncMock())
 
     async def test_success_returns_none(self) -> None:
         """update_configuration_module should return None on success."""
@@ -79,7 +80,7 @@ class TestUpdateConfigurationModuleErrors:
         success_result = RowsModifiedConfirmation.model_validate({"rows": 1})
         client.portal = AsyncMock(return_value=success_result)
 
-        result = await client.update_configuration_module(AsyncMock())
+        result = await client.configuration.update_configuration_module(AsyncMock())
         assert result is None
 
 
@@ -94,7 +95,7 @@ class TestInsertConfigurationModuleErrors:
         client.portal = AsyncMock(return_value=error_result)
 
         with pytest.raises(VcoOperationError, match="insert configuration module"):
-            _ = await client.insert_configuration_module(AsyncMock())
+            _ = await client.configuration.insert_configuration_module(AsyncMock())
 
     async def test_success_returns_result(self) -> None:
         """insert_configuration_module should return the result on success."""
@@ -105,7 +106,7 @@ class TestInsertConfigurationModuleErrors:
         )
         client.portal = AsyncMock(return_value=success_result)
 
-        result = await client.insert_configuration_module(AsyncMock())
+        result = await client.configuration.insert_configuration_module(AsyncMock())
         assert result.id_ == 42
 
 
@@ -119,7 +120,7 @@ class TestGetConfiguration:
         store.add_configuration({"id": 10, "name": "Edge Specific Profile"})
         client = await mock_vco_client(store)
 
-        config = await client.get_configuration(GetConfiguration(id_=10))
+        config = await client.configuration.get_configuration(GetConfiguration(id_=10))
         assert type(config) is EdgeConfiguration
         assert config.config_context is ConfigContext.EDGE
 
@@ -130,7 +131,7 @@ class TestGetConfiguration:
         store.add_configuration({"id": 20, "name": "Quick Start Profile"})
         client = await mock_vco_client(store)
 
-        config = await client.get_configuration(GetConfiguration(id_=20))
+        config = await client.configuration.get_configuration(GetConfiguration(id_=20))
         assert type(config) is EnterpriseConfigurationProfile
         assert config.config_context is ConfigContext.PROFILE
 
@@ -208,7 +209,7 @@ class TestUpdateModule:
         client, store = await self._make_client(mock_vco_client, module)
         data = module.mutable_data()
         data.firewall_enabled.set_local(False)
-        _ = await client.update_module(module, data, enterprise_id=99)
+        _ = await client.configuration.update_module(module, data, enterprise_id=99)
         (req,) = self._updates(store)
         assert (req.configuration_module_id, req.enterprise_id, req.version) == (
             42,
@@ -241,7 +242,7 @@ class TestUpdateModule:
     ) -> None:
         module = self._fw({"segments": []}, layer=Edge)
         client, store = await self._make_client(mock_vco_client, module)
-        _ = await client.update_module(module, module.mutable_data())
+        _ = await client.configuration.update_module(module, module.mutable_data())
         assert store.requests == []
 
     async def test_null_version_is_refused_and_omitted_when_asked_for(
@@ -252,16 +253,16 @@ class TestUpdateModule:
         data = module.mutable_data()
         data.firewall_enabled.set_local(False)
         with pytest.raises(VersionRequiredError):
-            _ = await client.update_module(module, data)
+            _ = await client.configuration.update_module(module, data)
         assert self._updates(store) == []
         asked = dataclasses.replace(plan_module(module, data), unconditional=True)
-        _ = await client.write_module(module, asked)
+        _ = await client.configuration.write_module(module, asked)
         (req,) = self._updates(store)
         assert req.version is MISSING
         assert req.enterprise_id is MISSING
 
     def test_update_module_has_no_refs_parameter(self) -> None:
-        parameters = inspect.signature(VcoClient.update_module).parameters
+        parameters = inspect.signature(ConfigurationGroup.update_module).parameters
         assert "refs" not in parameters
         assert "resolvers" in parameters
 
@@ -288,8 +289,8 @@ class TestUpdateModule:
             plans.append(plan)
             return ModuleWrite(plan.name, plan.operation, module, plan)
 
-        client.write_module = write_module
-        _ = await client.update_module(module, data, resolvers=resolvers)
+        client.configuration.write_module = write_module
+        _ = await client.configuration.update_module(module, data, resolvers=resolvers)
         (plan,) = plans
         (change,) = plan.ref_changes
         assert (change.added, change.row["enterpriseObjectId"]) == (True, 701)
@@ -309,7 +310,7 @@ class TestUpdateModule:
         client, store = await self._make_client(mock_vco_client, edge)
         data = edge.mutable_data().for_edge()
         data.firewall_enabled.set_local(False)
-        _ = await client.update_module(
+        _ = await client.configuration.update_module(
             edge,
             data,
             profile=self._fw({"segments": [seg]}, layer=Profile, module_id=2),
@@ -324,7 +325,7 @@ class TestUpdateModule:
         mod = new_edge_module(ConfigurationModuleName.FIREWALL, 10)
         client, _ = await self._make_client(mock_vco_client, mod)
         with pytest.raises(ValueError, match="insert"):
-            _ = await client.update_module(mod, mod.data)
+            _ = await client.configuration.update_module(mod, mod.data)
 
     async def test_unsupported_type_raises(
         self, mock_vco_client: MockVcoClientFactory
@@ -334,7 +335,7 @@ class TestUpdateModule:
         module = self._make_module()
 
         with pytest.raises(TypeError, match="Unsupported data type"):
-            _ = await client.update_module(
+            _ = await client.configuration.update_module(
                 module,
                 cast(
                     "DeviceSettingsData | QosData[Edge] | WanData | FirewallData[Edge]",
@@ -354,7 +355,7 @@ class TestDeleteEdgeErrors:
         client.portal = AsyncMock(return_value=error_result)
 
         with pytest.raises(VcoOperationError, match="delete edge"):
-            await client.delete_edge(AsyncMock())
+            await client.edge.delete_edge.send(AsyncMock())
 
     async def test_success_returns_none(self) -> None:
         """delete_edge should return None on success."""
@@ -363,5 +364,5 @@ class TestDeleteEdgeErrors:
         success_result = RowsModifiedConfirmation.model_validate({"rows": 1})
         client.portal = AsyncMock(return_value=success_result)
 
-        result = await client.delete_edge(AsyncMock())
+        result = await client.edge.delete_edge.send(AsyncMock())
         assert result is None

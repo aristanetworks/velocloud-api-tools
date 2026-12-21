@@ -1,0 +1,276 @@
+"""The client's ``event/`` methods.
+
+The events of an enterprise, a partner or the operator.
+"""
+
+from __future__ import annotations
+
+from functools import cached_property, partial
+from typing import TYPE_CHECKING, Final, final
+
+from anyio import sleep
+
+from pyvelo.client._event_age import (
+    AgeBracket,
+    AgeEstimate,
+    EventAgeCache,
+    estimate_age_bracket,
+)
+from pyvelo.client._event_poll import (
+    EventBatch,
+    poll_from_cursor,
+    reliable_poll,
+)
+from pyvelo.client._event_slices import (
+    EnterpriseEvents,
+    EventReads,
+    read_sliced_events,
+)
+from pyvelo.client._stream_cursor import StreamCursor
+from pyvelo.client.attributes import helper, read
+from pyvelo.client.endpoints import Call, Group, PagedRead
+from pyvelo.client.exceptions import StreamCursorError
+from pyvelo.client.schemas.event import (
+    EVENT_PAGE_LIMIT,
+    EnterpriseEventCount,
+    EventCount,
+    EventPageFilter,
+    EventTypeInput,
+    GetEnterpriseEventPage,
+    GetEnterpriseEvents,
+    GetEnterpriseEventsItem,
+    GetOperatorEventsList,
+    GetProxyEventsList,
+    OperatorEventItem,
+    ProxyEventItem,
+)
+from pyvelo.core import (
+    ApiInterval,
+    PaginatedResult,
+    missing_if_none,
+    missing_or,
+    utc_now,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator, Awaitable, Callable
+    from datetime import datetime
+
+    from pydantic import MISSING
+
+    from pyvelo.core.filters import Filter
+
+_EVENT_LIST: Final = "event/getEnterpriseEventsList"
+ENTERPRISE_EVENT_PAGE: Final = "event/getEnterpriseEvents"
+
+
+@final
+class EventGroup(Group):
+    """Events and recovery of interrupted streams."""
+
+    _read_enterprise_event_page = Call(
+        method=ENTERPRISE_EVENT_PAGE,
+        request=GetEnterpriseEventPage,
+        result=PaginatedResult[GetEnterpriseEventsItem],
+        attributes=read("events"),
+    )
+    _read_enterprise_event_list_page = Call(
+        method=_EVENT_LIST,
+        request=GetEnterpriseEvents,
+        result=PaginatedResult[GetEnterpriseEventsItem],
+        attributes=read("events"),
+    )
+
+    @cached_property
+    def _event_age(self) -> EventAgeCache:
+        return EventAgeCache()
+
+    _event_count = Call(
+        method=_EVENT_LIST,
+        request=EnterpriseEventCount,
+        result=EventCount,
+        attributes=read("events"),
+    )
+
+    async def _count_enterprise_events(self, request: EnterpriseEventCount) -> int:
+        return (await self._event_count.send(request)).count
+
+    get_enterprise_events = PagedRead(
+        method=_EVENT_LIST,
+        request=GetEnterpriseEvents,
+        item=GetEnterpriseEventsItem,
+        attributes=read("events"),
+    )
+    """Retrieve enterprise events (alerts, edge state changes, link events).
+
+    Newest first unless *sort* says otherwise. The VCO applies what it can of
+    *filters* and *sort*; pyvelo applies the rest and records the split as the
+    read's ``filter_report``, with *quick_search*, which is matched literally."""
+
+    @helper(read("events"))
+    async def read_enterprise_events(
+        self,
+        enterprise_id: int | MISSING,
+        interval: ApiInterval,
+        *,
+        event_types: EventTypeInput | None = None,
+        filters: Filter | None = None,
+        max_items: int | None = 10_000,
+    ) -> EnterpriseEvents:
+        """Read events in event-time order up to the start of the read.
+
+        Omit enterprise_id for a single-enterprise token. Combine event_types
+        and filters with AND. Select Edges by equality or membership using
+        positive IDs. max_items keeps the earliest events.
+        Check stopped_at and unresolved for incomplete ranges. Late arrivals
+        can be missed. Events received in a later calendar month may lack an
+        Edge ID unless scoped to one Edge.
+        """
+        return await read_sliced_events(
+            EventReads(
+                page=self._read_enterprise_event_list_page.send,
+                count=self._count_enterprise_events,
+                sweep_page=self._read_enterprise_event_page.send,
+            ),
+            enterprise_id,
+            start=interval.start,
+            end=missing_or(interval.end, None),
+            types=event_types,
+            filters=filters,
+            bracket=partial(self._event_age_bracket, enterprise_id),
+            clock=utc_now,
+            max_items=max_items,
+        )
+
+    @helper(read("events"))
+    async def poll_events(
+        self,
+        cursor: str | None = None,
+        *,
+        enterprise_id: int | None = None,
+        event_types: EventTypeInput | None = None,
+        filters: Filter | None = None,
+        start: datetime | None = None,
+    ) -> EventBatch:
+        """Poll one batch and repair gaps before checkpointing.
+
+        Start with a selection and receipt time or reuse batch.cursor for the
+        same enterprise. Save the cursor even on empty batches, deduplicate
+        by logical_id and schedule the next poll using poll_after.
+        Recovery allows a day of skew on either side within retention.
+        EventRecoveryError carries unchecked ranges and the original checkpoint.
+        StreamCursorError indicates an invalid or mismatched checkpoint.
+        """
+        enterprise_id = self.enterprise_or_default(enterprise_id)
+        if cursor is None:
+            position = StreamCursor.events(
+                self.client,
+                enterprise_id,
+                event_types=event_types,
+                filters=filters,
+                start=utc_now() if start is None else start,
+            )
+        else:
+            if event_types is not None or filters is not None or start is not None:
+                raise StreamCursorError(
+                    "a saved checkpoint already sets the selection and start"
+                )
+            position = StreamCursor.resume(self.client, cursor, enterprise_id)
+        enterprise = missing_if_none(position.enterprise_id)
+        return await reliable_poll(
+            position,
+            poll=partial(
+                poll_from_cursor,
+                self._read_enterprise_event_page.send,
+                ages=self._event_age,
+                run_estimate=self._event_age_estimate(enterprise),
+                clock=utc_now,
+            ),
+            read=partial(
+                self.read_enterprise_events,
+                enterprise,
+                event_types=position.event_types,
+                filters=position.filters,
+                max_items=None,
+            ),
+            clock=utc_now,
+        )
+
+    @helper(read("events"))
+    async def stream_events(
+        self,
+        enterprise_id: int | None = None,
+        *,
+        event_types: EventTypeInput | None = None,
+        filters: Filter | None = None,
+        start: datetime | None = None,
+        cursor: str | None = None,
+    ) -> AsyncGenerator[EventBatch]:
+        """Yield batches on demand, waiting between polls and catching up immediately.
+
+        Supply a selection on first use, then resume with cursor=batch.cursor.
+        Empty batches carry checkpoints too. No background task or open request
+        remains while the consumer processes a batch.
+        """
+        batch = await self.poll_events(
+            cursor,
+            enterprise_id=enterprise_id,
+            event_types=event_types,
+            filters=filters,
+            start=start,
+        )
+        while True:
+            yield batch
+            delay = (batch.poll_after - utc_now()).total_seconds()
+            if delay > 0:
+                await sleep(delay)
+            batch = await self.poll_events(batch.cursor, enterprise_id=enterprise_id)
+
+    async def _event_age_bracket(
+        self, enterprise_id: int | MISSING
+    ) -> AgeBracket | None:
+        """The VCO's event age bracket, or None when unknown; read on first use."""
+        return await self._event_age.bracket(
+            self._event_age_estimate(enterprise_id), now=utc_now()
+        )
+
+    def _event_age_estimate(
+        self, enterprise_id: int | MISSING
+    ) -> Callable[[], Awaitable[AgeEstimate]]:
+        """An age bracket estimate from the enterprise's events, to run when needed."""
+
+        async def read_probe(
+            start: datetime, end: datetime
+        ) -> list[GetEnterpriseEventsItem]:
+            page = await self._read_enterprise_event_page.send(
+                GetEnterpriseEventPage(
+                    enterprise_id=enterprise_id,
+                    interval=ApiInterval(start=start, end=end),
+                    filter=EventPageFilter(rules=[], limit=EVENT_PAGE_LIMIT),
+                )
+            )
+            return page.data
+
+        return partial(estimate_age_bracket, read_probe, clock=utc_now)
+
+    get_operator_events = PagedRead(
+        method="event/getOperatorEventsList",
+        request=GetOperatorEventsList,
+        item=OperatorEventItem,
+        attributes=read("events"),
+    )
+    """Read the operator's gateway, user and system events, newest first.
+
+    The VCO applies *filters* and *sort*; one it cannot apply is refused.
+    *quick_search* is matched literally and recorded in the ``filter_report``."""
+
+    get_proxy_events = PagedRead(
+        method="event/getProxyEventsList",
+        request=GetProxyEventsList,
+        item=ProxyEventItem,
+        attributes=read("events"),
+    )
+    """Read a partner's events across its enterprises, newest first.
+
+    The VCO applies *filters* and *sort*; one it cannot apply is refused.
+    *quick_search* is matched literally and recorded in the ``filter_report``."""

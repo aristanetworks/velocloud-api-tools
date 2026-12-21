@@ -39,7 +39,7 @@ async def _read(
 ) -> tuple[Any, list[EnterpriseEdgeLink]]:
     sent: list[JsonObject] = []
     client = await mock_vco_client(_vco(sent, rows or []))
-    got = await client.get_enterprise_edge_links(request)
+    got = await client.enterprise.get_enterprise_edge_links.send(request)
     assert sent[0]["method"] == "enterprise/getEnterpriseEdges"
     return sent[0]["params"], got
 
@@ -124,9 +124,9 @@ async def client(
 async def test_a_link_condition_is_applied_to_links(
     client: VcoClient, sent: list[dict[str, Any]]
 ) -> None:
-    paged = client.get_enterprise_edge_links(
-        GetEnterpriseEdges(), filters=F.isp.contains("comcast")
-    )
+    paged = client.enterprise.get_enterprise_edge_links.where(
+        filters=F.isp.contains("comcast")
+    ).send(GetEnterpriseEdges())
     items = (await paged.collect(50)).items
     assert [i.link.id_ for i in items] == [11, 21]
     assert paged.filter_report is not None
@@ -142,9 +142,13 @@ async def test_a_link_condition_is_applied_to_links(
 async def test_an_edge_condition_goes_to_the_vco(
     client: VcoClient, sent: list[dict[str, Any]]
 ) -> None:
-    _ = await client.get_enterprise_edge_links(
-        GetEnterpriseEdges(), filters=F.edge_name == "a"
-    ).collect(10)
+    _ = (
+        await client.enterprise.get_enterprise_edge_links.where(
+            filters=F.edge_name == "a"
+        )
+        .send(GetEnterpriseEdges())
+        .collect(10)
+    )
     assert {"field": "name", "operator": "is", "value": "a"} in sent[0]["filters"][
         "and"
     ]
@@ -154,9 +158,11 @@ async def test_a_link_enum_condition_matches_the_link_state(
     client: VcoClient,
 ) -> None:
     items = (
-        await client.get_enterprise_edge_links(
-            GetEnterpriseEdges(), filters=F.link_state == LinkState.STABLE.value
-        ).collect(10)
+        await client.enterprise.get_enterprise_edge_links.where(
+            filters=F.link_state == LinkState.STABLE.value
+        )
+        .send(GetEnterpriseEdges())
+        .collect(10)
     ).items
     assert [i.link.id_ for i in items] == [11, 21]
 
@@ -164,10 +170,9 @@ async def test_a_link_enum_condition_matches_the_link_state(
 async def test_a_local_edge_condition_tests_each_link_edge_and_needs_its_key(
     client: VcoClient, sent: list[dict[str, Any]]
 ) -> None:
-    paged = client.get_enterprise_edge_links(
-        GetEnterpriseEdges(fields_needed=[EdgeField.ID]),
-        filters=F.service_state == "IN_SERVICE",
-    )
+    paged = client.enterprise.get_enterprise_edge_links.where(
+        filters=F.service_state == "IN_SERVICE"
+    ).send(GetEnterpriseEdges(fields_needed=[EdgeField.ID]))
     items = (await paged.collect(10)).items
     assert [i.link.id_ for i in items] == [11, 12]
     assert sent[0]["fieldsNeeded"] == ["id", "serviceState"]
@@ -176,29 +181,35 @@ async def test_a_local_edge_condition_tests_each_link_edge_and_needs_its_key(
 async def test_a_link_field_is_never_a_needed_edge_key(
     client: VcoClient, sent: list[dict[str, Any]]
 ) -> None:
-    _ = await client.get_enterprise_edge_links(
-        GetEnterpriseEdges(fields_needed=[EdgeField.ID]),
-        filters=F.isp == "Verizon",
-    ).collect(10)
+    _ = (
+        await client.enterprise.get_enterprise_edge_links.where(
+            filters=F.isp == "Verizon"
+        )
+        .send(GetEnterpriseEdges(fields_needed=[EdgeField.ID]))
+        .collect(10)
+    )
     assert sent[0]["fieldsNeeded"] == ["id"]
 
 
 async def test_a_local_edge_and_link_condition_need_only_the_edge_key(
     client: VcoClient, sent: list[dict[str, Any]]
 ) -> None:
-    _ = await client.get_enterprise_edge_links(
-        GetEnterpriseEdges(fields_needed=[EdgeField.ID]),
-        filters=(F.service_state == "IN_SERVICE") & (F.isp == "Verizon"),
-    ).collect(10)
+    _ = (
+        await client.enterprise.get_enterprise_edge_links.where(
+            filters=(F.service_state == "IN_SERVICE") & (F.isp == "Verizon")
+        )
+        .send(GetEnterpriseEdges(fields_needed=[EdgeField.ID]))
+        .collect(10)
+    )
     assert sent[0]["fieldsNeeded"] == ["id", "serviceState"]
 
 
 async def test_an_edge_sort_goes_to_the_vco_and_a_link_sort_is_applied_here(
     client: VcoClient, sent: list[dict[str, Any]]
 ) -> None:
-    paged = client.get_enterprise_edge_links(
-        GetEnterpriseEdges(), sort=[S.edge_name.asc(), S.link_id.desc()]
-    )
+    paged = client.enterprise.get_enterprise_edge_links.where(
+        sort=[S.edge_name.asc(), S.link_id.desc()]
+    ).send(GetEnterpriseEdges())
     items = (await paged.collect(10)).items
     assert sent[0]["sortBy"] == [{"attribute": "name", "type": "ASC"}]
     assert [i.link.id_ for i in items] == [12, 11, 21]
@@ -208,10 +219,11 @@ async def test_a_mixed_sort_with_needed_fields_reads_every_sort_key(
     client: VcoClient, sent: list[dict[str, Any]]
 ) -> None:
     items = (
-        await client.get_enterprise_edge_links(
-            GetEnterpriseEdges(fields_needed=[EdgeField.ID]),
-            sort=[S.edge_name.asc(), S.link_id.desc()],
-        ).collect(10)
+        await client.enterprise.get_enterprise_edge_links.where(
+            sort=[S.edge_name.asc(), S.link_id.desc()]
+        )
+        .send(GetEnterpriseEdges(fields_needed=[EdgeField.ID]))
+        .collect(10)
     ).items
     assert sent[0]["fieldsNeeded"] == ["id", "name"]
     assert [i.link.id_ for i in items] == [12, 11, 21]
@@ -221,9 +233,9 @@ async def test_a_link_sort_alone_is_applied_here(
     client: VcoClient, sent: list[dict[str, Any]]
 ) -> None:
     items = (
-        await client.get_enterprise_edge_links(
-            GetEnterpriseEdges(), sort=[S.link_id.desc()]
-        ).collect(10)
+        await client.enterprise.get_enterprise_edge_links.where(sort=[S.link_id.desc()])
+        .send(GetEnterpriseEdges())
+        .collect(10)
     ).items
     assert "sortBy" not in sent[0]
     assert [i.link.id_ for i in items] == [21, 12, 11]
@@ -231,4 +243,6 @@ async def test_a_link_sort_alone_is_applied_here(
 
 async def test_an_unknown_link_field_is_refused(client: VcoClient) -> None:
     with pytest.raises(FilterError, match="no filter field 'nope'"):
-        _ = client.get_enterprise_edge_links(GetEnterpriseEdges(), filters=F.nope == 1)
+        _ = client.enterprise.get_enterprise_edge_links.where(filters=F.nope == 1).send(
+            GetEnterpriseEdges()
+        )

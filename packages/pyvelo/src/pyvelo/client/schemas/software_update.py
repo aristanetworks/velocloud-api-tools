@@ -2,7 +2,7 @@
 
 from typing import Annotated, ClassVar
 
-from pydantic import MISSING, AfterValidator
+from pydantic import MISSING, AfterValidator, Field
 from pydantic.functional_validators import PlainValidator
 from pydantic.json_schema import SkipJsonSchema
 
@@ -67,11 +67,19 @@ class _UpdatesListRequest(FilterableRequest, PaginatedVcoModel):
     with_: Annotated[list[str] | MISSING, Alias("with")] = MISSING
     update_type: list[SoftwareUpdateType] | MISSING = MISSING
     limit: int | MISSING = MISSING
-    quick_search: SkipJsonSchema[str | MISSING] = MISSING
-    filters: SkipJsonSchema[ApiFilterTree | MISSING] = MISSING
-    sort_by: SkipJsonSchema[list[CheckedSortItem] | MISSING] = MISSING
-    count: Annotated[bool | MISSING, Alias("_count")] = MISSING
-    filter_spec: Annotated[bool | MISSING, Alias("_filterSpec")] = MISSING
+    quick_search: SkipJsonSchema[str | MISSING] = Field(default=MISSING, init=False)
+    filters: SkipJsonSchema[ApiFilterTree | MISSING] = Field(
+        default=MISSING, init=False
+    )
+    sort_by: SkipJsonSchema[list[CheckedSortItem] | MISSING] = Field(
+        default=MISSING, init=False
+    )
+    count: Annotated[bool | MISSING, Alias("_count")] = Field(
+        default=MISSING, init=False
+    )
+    filter_spec: Annotated[bool | MISSING, Alias("_filterSpec")] = Field(
+        default=MISSING, init=False
+    )
 
 
 class GetSoftwareUpdatesList(_UpdatesListRequest):

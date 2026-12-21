@@ -7,7 +7,7 @@ import logging
 import random
 import time
 from http import HTTPStatus
-from typing import Any, override
+from typing import Any, ClassVar, override
 from urllib.parse import urlsplit
 
 import httpx2
@@ -15,10 +15,10 @@ from anyio import Lock, Semaphore, sleep
 from anyio.lowlevel import checkpoint_if_cancelled
 from pydantic import SecretStr
 
-from pyvelo.client._event_age import EventAgeCache
 from pyvelo.client.auth import clean_token
 from pyvelo.client.exceptions import VcoRateLimitError
-from pyvelo.client.protocol import ExchangeHook, VcoClientProtocol
+from pyvelo.client.method_classes import READ_METHODS
+from pyvelo.client.protocol import ExchangeHook, VcoClientProtocol, group_types
 from pyvelo.client.request_observation import RequestObservation, RequestObserver
 
 logger = logging.getLogger(__name__)
@@ -42,11 +42,14 @@ class VcoClient(VcoClientProtocol):
     block.
     """
 
+    _read_methods: ClassVar[frozenset[str]] = READ_METHODS
+
     def __init__(  # noqa: PLR0913 (existing: split it when it next changes)
         self,
         vco_fqdn: str,
         token: str,
         *,
+        enterprise_id: int | None = None,
         verify_ssl: bool = True,
         timeout: float = 60.0,
         max_retries: int = _DEFAULT_MAX_RETRIES,
@@ -59,6 +62,7 @@ class VcoClient(VcoClientProtocol):
     ) -> None:
         """A client of the VCO at *vco_fqdn*, signed in with the API *token*.
 
+        *enterprise_id* is sent with every request that takes one and leaves it unset.
         *max_concurrent_requests* caps the requests in flight, and
         *max_requests_per_window* the requests sent in each 5-second window; ``None``
         sets no cap. A request answered 429 is sent again up to *max_retries* times,
@@ -67,6 +71,8 @@ class VcoClient(VcoClientProtocol):
         synchronously, in the context of the task that made it. A *read_only* client
         raises ``VcoReadOnlyError`` before it sends a method that can change state.
         """
+        for name, group in group_types():
+            setattr(self, name, group(self, enterprise_id=enterprise_id))
         self._vco_fqdn: str = vco_fqdn
         self._token: SecretStr = SecretStr(clean_token(token))
         self._verify_ssl: bool = verify_ssl
@@ -102,7 +108,6 @@ class VcoClient(VcoClientProtocol):
             self._rate_limit = None
 
         self._rate_lock: Lock = Lock(fast_acquire=True)
-        self._event_age: EventAgeCache = EventAgeCache()
         self._window_start: float = time.monotonic()
         self._window_count: int = 0
 

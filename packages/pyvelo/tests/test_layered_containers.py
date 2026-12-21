@@ -192,7 +192,7 @@ async def test_get_configuration_validates_into_the_layer_it_learns(
     )
     client = await mock_vco_client(store)
 
-    config = await client.get_configuration(
+    config = await client.configuration.get_configuration(
         GetConfiguration(id_=10, with_=[GetConfigurationWith.MODULES])
     )
 
@@ -214,12 +214,16 @@ async def test_get_configuration_modules_needs_the_layer(
     request = GetConfigurationModules(configuration_id=10)
 
     with pytest.raises(TypeError, match="layer"):
-        _ = await client.get_configuration_modules(request)  # pyright: ignore[reportCallIssue]
+        _ = await client.configuration.get_configuration_modules(request)  # pyright: ignore[reportCallIssue]
 
-    (listed,) = await client.get_configuration_modules(request, layer=Profile)
+    (listed,) = await client.configuration.get_configuration_modules(
+        request, layer=Profile
+    )
     assert type(listed) is FirewallConfigurationModule[Profile]
     assert listed.refs_loaded is False
-    (listed,) = await client.get_configuration_modules(request, layer=Edge)
+    (listed,) = await client.configuration.get_configuration_modules(
+        request, layer=Edge
+    )
     assert type(listed) is FirewallConfigurationModule[Edge]
 
 
@@ -234,10 +238,12 @@ async def test_a_firewall_insert_that_asks_for_its_row_names_the_layer_before_it
     )
 
     with pytest.raises(TypeError, match=r"level=ConfigContext\.EDGE.*Nothing was sent"):
-        _ = await client.insert_configuration_module(insert)
+        _ = await client.configuration.insert_configuration_module(insert)
     assert store.requests == []
 
-    inserted = await client.insert_configuration_module(insert, level=PROFILE)
+    inserted = await client.configuration.insert_configuration_module(
+        insert, level=PROFILE
+    )
     assert type(inserted) is FirewallConfigurationModule[Profile]
 
 
@@ -261,11 +267,13 @@ async def test_an_update_answered_with_a_firewall_row_names_the_layer(
     with pytest.raises(
         LayerUnknownError, match=r"was sent.*level=ConfigContext\.PROFILE"
     ) as caught:
-        _ = await client.update_configuration_module(update())
+        _ = await client.configuration.update_configuration_module(update())
     assert len(store.requests) == 1
     assert caught.value.module_id == 1
     assert caught.value.answer == store.rows[1]  # as the VCO sent it
-    updated = await client.update_configuration_module(update(), level=PROFILE)
+    updated = await client.configuration.update_configuration_module(
+        update(), level=PROFILE
+    )
     assert type(updated) is FirewallConfigurationModule[Profile]
 
 
@@ -275,7 +283,7 @@ async def test_a_write_that_does_not_ask_for_its_row_needs_no_layer(
     store = ModuleStore()
     store.add_configuration({"id": 10, "name": "Default Profile"})
     client = await mock_vco_client(store)
-    result = await client.insert_configuration_module(
+    result = await client.configuration.insert_configuration_module(
         InsertFirewallConfigurationModule(configuration_id=10, data={"segments": []})
     )
     assert not isinstance(result, FirewallConfigurationModule)
@@ -408,7 +416,7 @@ async def test_a_firewall_save_is_unchanged(  # noqa: PLR0913, PLR0917 (existing
 
     store = store_of(module)
     client = await mock_vco_client(store)
-    stored = await client.update_module(module, module.data)
+    stored = await client.configuration.update_module(module, module.data)
     ((method, params),) = store.requests
     assert method == UPDATE
     assert params["_update"]["data"] == plan.data

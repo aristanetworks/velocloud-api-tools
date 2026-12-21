@@ -448,7 +448,7 @@ async def test_update_module_does_not_run_it() -> None:
     data = module.mutable_data()
     data.lan.networks.append(type(data.lan.networks[0]).model_validate(network(9)))
 
-    _ = await client.update_module(module, data)
+    _ = await client.configuration.update_module(module, data)
 
     assert [m for m, _ in client.store.requests if m == UPDATE] == [UPDATE]
 

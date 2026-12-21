@@ -87,11 +87,13 @@ from pydantic import (
     Tag,
     TypeAdapter,
     ValidationError,
+    field_validator,
     model_serializer,
     model_validator,
 )
 from pydantic.alias_generators import to_camel
 from pydantic.fields import FieldInfo
+from pydantic.json_schema import SkipJsonSchema
 from pydantic_core import PydanticUndefined
 
 from .fields import (
@@ -2044,9 +2046,29 @@ class ContextView:
 class PaginatedVcoModel(VcoModel):
     """A request of a paginated VCO method; ``next_page_link`` is the page to read."""
 
-    next_page_link: str | MISSING = Field(default=MISSING)  # ty: ignore[invalid-type-form]
+    next_page_link: SkipJsonSchema[str | MISSING] = Field(default=MISSING, init=False)
     max_page_size: ClassVar[int] = 2000
     """The largest page the VCO serves for this method."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _refuse_previous_page(cls, data: object) -> object:
+        if isinstance(data, Mapping) and any(
+            data[key] is not MISSING
+            for key in ("prev_page_link", "prevPageLink")
+            if key in data
+        ):
+            raise ValueError("prev_page_link is unsupported because reads page forward")
+        return data
+
+    @field_validator("next_page_link", mode="before")
+    @classmethod
+    def _refuse_page_link(cls, value: object) -> object:
+        if value is not MISSING:
+            raise ValueError(
+                "Pass the page link to the operation as .resume(next_page_link)"
+            )
+        return value
 
     @classmethod
     def page_size_for(cls, max_items: int | None) -> int:
@@ -2108,6 +2130,12 @@ class PaginatedResult[ItemT: BaseModel](VcoModel):
 
     metadata: Annotated[PaginationMetadata, Alias("metaData")]
     data: list[ItemT]
+
+
+class CountResult(VcoModel):
+    """A paged read's answer when sent with ``_count``: the rows it would give."""
+
+    count: int
 
 
 class RowsModifiedConfirmation(VcoModel):

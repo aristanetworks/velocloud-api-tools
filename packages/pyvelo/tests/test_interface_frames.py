@@ -15,6 +15,7 @@ from pyvelo.core import ApiInterval
 from pyvelo.core.identity import EdgeIdentity
 from pyvelo.frames._time import INTERVAL_ALIGNED
 from pyvelo.frames.display_names import METRIC_NAMES, display_for
+from pyvelo.testing.operations import StubGroups
 
 if TYPE_CHECKING:
     from pyvelo.frames.reader import FrameReader
@@ -34,7 +35,7 @@ ITEM = {
 
 
 @final
-class Stub:
+class Stub(StubGroups):
     def __init__(self, items: list[Any]) -> None:
         self.items = items
         self.sent: list[GetEdgeNetworkInterfaceSeries] = []

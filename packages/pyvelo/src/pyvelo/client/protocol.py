@@ -1,4 +1,4 @@
-"""The VCO client contract: the portal request methods and every operation mixin.
+"""The VCO client contract: the portal request methods and the operation groups.
 
 ``VcoClientProtocol`` sends JSON-RPC requests to ``/portal/`` and checks their
 HTTP status, JSON-RPC error and result. ``VcoClient`` subclasses it to add
@@ -8,16 +8,18 @@ files. ``search`` reads one page of the REST search API with GET.
 """
 
 import asyncio
+import inspect
 import json
 import math
 import re
 import uuid
 from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from contextlib import nullcontext, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from functools import cache, lru_cache
 from pathlib import Path
 from types import TracebackType
-from typing import Any, Literal, Protocol, Self, cast, runtime_checkable
+from typing import Any, ClassVar, Literal, Protocol, Self, cast, runtime_checkable
 
 import httpx2
 from anyio import current_effective_deadline, move_on_after
@@ -25,43 +27,57 @@ from anyio.lowlevel import checkpoint_if_cancelled
 from pydantic import BaseModel, SecretStr, ValidationError
 
 from pyvelo.client._stream_cursor import vco_fingerprint
+from pyvelo.client.attributes import OperationAttributes, helper
 from pyvelo.client.auth import VcoAuth
+from pyvelo.client.endpoints import Call, Group
+from pyvelo.client.enums import UserType
 from pyvelo.client.exceptions import (
     VcoApiError,
     VcoClientNotInitializedError,
     VcoEmptyResultError,
+    VcoError,
     VcoHttpError,
     VcoOperationError,
     VcoReadOnlyError,
+    VcoUserTypeUnknownError,
 )
-from pyvelo.client.method_classes import is_read
-from pyvelo.client.operations.alert import AlertMixin
-from pyvelo.client.operations.branding import BrandingMixin
-from pyvelo.client.operations.composite_role import CompositeRoleMixin
-from pyvelo.client.operations.configuration import ConfigurationMixin
-from pyvelo.client.operations.diagnostic_bundles import DiagnosticBundlesMixin
-from pyvelo.client.operations.disaster_recovery import DisasterRecoveryMixin
-from pyvelo.client.operations.edge import EdgeMixin
-from pyvelo.client.operations.enterprise import EnterpriseMixin
-from pyvelo.client.operations.enterprise_proxy import EnterpriseProxyMixin
-from pyvelo.client.operations.event import EventMixin
-from pyvelo.client.operations.firewall import FirewallMixin
-from pyvelo.client.operations.functional_role import FunctionalRoleMixin
-from pyvelo.client.operations.gateway import GatewayMixin
-from pyvelo.client.operations.generic import GenericMixin
-from pyvelo.client.operations.license import LicenseMixin
-from pyvelo.client.operations.metrics import MetricsMixin
-from pyvelo.client.operations.migration import MigrationMixin
-from pyvelo.client.operations.monitoring import MonitoringMixin
-from pyvelo.client.operations.network import NetworkMixin
-from pyvelo.client.operations.pki import PkiMixin
-from pyvelo.client.operations.role import RoleMixin
-from pyvelo.client.operations.service import ServiceMixin
-from pyvelo.client.operations.software_update import SoftwareUpdateMixin
-from pyvelo.client.operations.system import SystemMixin
-from pyvelo.client.operations.websocket import RemoteDiagnosticsMixin
+from pyvelo.client.groups.alert import AlertGroup
+from pyvelo.client.groups.branding import BrandingGroup
+from pyvelo.client.groups.composite_role import CompositeRoleGroup
+from pyvelo.client.groups.configuration import ConfigurationGroup
+from pyvelo.client.groups.diagnostic_bundle import DiagnosticBundleGroup
+from pyvelo.client.groups.disaster_recovery import DisasterRecoveryGroup
+from pyvelo.client.groups.edge import EdgeGroup
+from pyvelo.client.groups.enterprise import EnterpriseGroup
+from pyvelo.client.groups.enterprise_export import EnterpriseExportGroup
+from pyvelo.client.groups.enterprise_import import EnterpriseImportGroup
+from pyvelo.client.groups.enterprise_proxy import EnterpriseProxyGroup
+from pyvelo.client.groups.enterprise_user import EnterpriseUserGroup
+from pyvelo.client.groups.event import EventGroup
+from pyvelo.client.groups.firewall import FirewallGroup
+from pyvelo.client.groups.functional_role import FunctionalRoleGroup
+from pyvelo.client.groups.gateway import GatewayGroup
+from pyvelo.client.groups.gateway_property import GatewayPropertyGroup
+from pyvelo.client.groups.license import LicenseGroup
+from pyvelo.client.groups.link_quality_event import LinkQualityEventGroup
+from pyvelo.client.groups.metrics import MetricsGroup
+from pyvelo.client.groups.migration import MigrationGroup
+from pyvelo.client.groups.monitoring import MonitoringGroup
+from pyvelo.client.groups.network import NetworkGroup
+from pyvelo.client.groups.operator_user import OperatorUserGroup
+from pyvelo.client.groups.pki import PkiGroup
+from pyvelo.client.groups.role import RoleGroup
+from pyvelo.client.groups.service import ServiceGroup
+from pyvelo.client.groups.software_update import SoftwareUpdateGroup
+from pyvelo.client.groups.system import SystemGroup
+from pyvelo.client.groups.system_property import SystemPropertyGroup
+from pyvelo.client.groups.vco_diagnostics import VcoDiagnosticsGroup
+from pyvelo.client.groups.vco_inventory import VcoInventoryGroup
 from pyvelo.client.paged import Paged
-from pyvelo.client.schemas.search import SearchReply
+from pyvelo.client.schemas.enterprise import GetEnterprise
+from pyvelo.client.schemas.generic import GenericRequest, GenericResult
+from pyvelo.client.schemas.network import GetNetworkEnterprises
+from pyvelo.client.schemas.search import SearchReply, search_method
 from pyvelo.client.websocket import VcoWebSocket
 from pyvelo.core import (
     JsonRpcRequest,
@@ -178,35 +194,21 @@ async def _guard_tls_handshake(request: httpx2.Request) -> None:
     _ = request.extensions.setdefault("trace", trace)
 
 
-class VcoClientProtocol(
-    AlertMixin,
-    BrandingMixin,
-    CompositeRoleMixin,
-    ConfigurationMixin,
-    DiagnosticBundlesMixin,
-    DisasterRecoveryMixin,
-    EdgeMixin,
-    EnterpriseMixin,
-    EnterpriseProxyMixin,
-    EventMixin,
-    FirewallMixin,
-    FunctionalRoleMixin,
-    GatewayMixin,
-    GenericMixin,
-    LicenseMixin,
-    MetricsMixin,
-    MigrationMixin,
-    MonitoringMixin,
-    NetworkMixin,
-    PkiMixin,
-    RoleMixin,
-    ServiceMixin,
-    SoftwareUpdateMixin,
-    SystemMixin,
-    RemoteDiagnosticsMixin,
-    Protocol,
-):
-    """The VCO client: the portal request methods and every operation mixin's methods.
+@lru_cache(maxsize=128)
+def _dynamic_call(method: str) -> Call[..., GenericRequest, GenericResult]:
+    return Call(
+        method=method,
+        request=GenericRequest,
+        result=GenericResult,
+        attributes=OperationAttributes(kind="action", effect="dynamic"),
+    )
+
+
+# Non-init fields tell type checkers the concrete client binds the annotated
+# groups in a loop. The protocol supplies no constructor or value semantics.
+@dataclass(init=False, repr=False, eq=False)
+class VcoClientProtocol(Protocol):
+    """The VCO client: the portal request methods and the operation groups.
 
     It is used inside ``async with``, which opens the HTTP client and, on leaving,
     closes it and any remote diagnostics WebSocket.
@@ -221,6 +223,39 @@ class VcoClientProtocol(
     _exchange_hook: ExchangeHook | None = None
     _request_index: int = 0
     _ws_cache: VcoWebSocket | None = None
+    metrics: MetricsGroup = field(init=False)
+    configuration: ConfigurationGroup = field(init=False)
+    enterprise_user: EnterpriseUserGroup = field(init=False)
+    alert: AlertGroup = field(init=False)
+    link_quality_event: LinkQualityEventGroup = field(init=False)
+    diagnostic_bundle: DiagnosticBundleGroup = field(init=False)
+    role: RoleGroup = field(init=False)
+    composite_role: CompositeRoleGroup = field(init=False)
+    functional_role: FunctionalRoleGroup = field(init=False)
+    pki: PkiGroup = field(init=False)
+    branding: BrandingGroup = field(init=False)
+    migration: MigrationGroup = field(init=False)
+    gateway: GatewayGroup = field(init=False)
+    gateway_property: GatewayPropertyGroup = field(init=False)
+    network: NetworkGroup = field(init=False)
+    operator_user: OperatorUserGroup = field(init=False)
+    disaster_recovery: DisasterRecoveryGroup = field(init=False)
+    service: ServiceGroup = field(init=False)
+    license: LicenseGroup = field(init=False)
+    enterprise_export: EnterpriseExportGroup = field(init=False)
+    enterprise_import: EnterpriseImportGroup = field(init=False)
+    enterprise_proxy: EnterpriseProxyGroup = field(init=False)
+    vco_diagnostics: VcoDiagnosticsGroup = field(init=False)
+    vco_inventory: VcoInventoryGroup = field(init=False)
+    system_property: SystemPropertyGroup = field(init=False)
+    system: SystemGroup = field(init=False)
+    firewall: FirewallGroup = field(init=False)
+    edge: EdgeGroup = field(init=False)
+    enterprise: EnterpriseGroup = field(init=False)
+    monitoring: MonitoringGroup = field(init=False)
+    software_update: SoftwareUpdateGroup = field(init=False)
+    event: EventGroup = field(init=False)
+    _read_methods: ClassVar[frozenset[str]] = frozenset()
     _read_only: bool = False
 
     @property
@@ -234,7 +269,7 @@ class VcoClientProtocol(
         return vco_fingerprint(self._vco_fqdn)
 
     def _refuse_writes(self, method: str) -> None:
-        if self._read_only and not is_read(method):
+        if self._read_only and method not in self._read_methods:
             raise VcoReadOnlyError(method)
 
     async def __aenter__(self) -> Self:
@@ -536,7 +571,9 @@ class VcoClientProtocol(
 
         A status that is not 2xx raises ``VcoHttpError`` with the VCO's message.
         """
-        content = json.dumps({"method": f"search/{resource}", "params": dict(params)})
+        content = json.dumps(
+            {"method": search_method(resource), "params": dict(params)}
+        )
         response = await self._send_request(
             "GET",
             f"/api/search/v1/enterprises/{enterprise_logical_id}/{resource}",
@@ -608,3 +645,99 @@ class VcoClientProtocol(
                 "Response is incomplete: pagination is unsupported for this request",
             )
         return page.data
+
+    @helper(OperationAttributes(kind="access", effect="read"))
+    async def determine_user_type(self) -> UserType:
+        """Identify an operator, partner (MSP) or enterprise token, in that order.
+
+        The probes omit tenant selectors so the VCO infers scope from the token.
+        The first success determines UserType. If all probes fail, the token may
+        be invalid or expired and VcoUserTypeUnknownError is raised.
+        """
+        try:
+            await self.network.get_network_enterprises.send(GetNetworkEnterprises())
+        except VcoError:
+            pass
+        else:
+            return UserType.OPERATOR
+
+        try:
+            await self.enterprise_proxy.get_enterprise_proxy()
+        except VcoError:
+            pass
+        else:
+            return UserType.MSP
+
+        try:
+            await EnterpriseGroup.get_enterprise.unscoped(self, GetEnterprise())
+        except VcoError:
+            pass
+        else:
+            return UserType.ENTERPRISE
+
+        raise VcoUserTypeUnknownError
+
+    @helper(OperationAttributes(kind="action", effect="dynamic"))
+    async def execute_vco_api(
+        self, api_path: str, body: Mapping[str, object]
+    ) -> GenericResult:
+        """Send a VCO method and return its response as a GenericResult.
+
+        Supply a path such as /edge/getEdge and its JSON-RPC parameters. The
+        client accepts a leading slash and applies no enterprise default.
+        """
+        endpoint = _dynamic_call(api_path.lstrip("/"))
+        return await endpoint.unscoped(self, GenericRequest.model_validate(body))
+
+    @helper(OperationAttributes(kind="action", effect="action"))
+    def websocket(self) -> VcoWebSocket:
+        """Borrow the client's WebSocket with `async with client.websocket() as ws`.
+
+        Sequential, nested and concurrent callers share the connection. Leaving
+        the block does not close it. Use close_websocket() for early teardown.
+        """
+        self._ws_cache = VcoWebSocket.shared(
+            self._ws_cache,
+            self._vco_fqdn,
+            self._http_client(),
+            read_only=self.read_only,
+        )
+        return self._ws_cache
+
+    @helper(OperationAttributes(kind="action", effect="action"))
+    async def close_websocket(self) -> None:
+        """Close the shared connection for every caller and fail pending requests."""
+        ws = self._ws_cache
+        if ws is not None:
+            await ws.close()
+            if self._ws_cache is ws:
+                self._ws_cache = None
+
+
+@cache
+def group_types() -> tuple[tuple[str, type[Group]], ...]:
+    """The groups named by the client contract, shared by binding and discovery."""
+    return tuple(
+        (name, group)
+        for name, group in inspect.get_annotations(VcoClientProtocol).items()
+        if isinstance(group, type) and issubclass(group, Group)
+    )
+
+
+@cache
+def _group_name(owner: type[Group]) -> str:
+    for name, group in group_types():
+        if group is owner:
+            return name
+    raise TypeError(f"{owner.__name__} is not a client group")
+
+
+def group_for[G: Group](client: VcoClientProtocol, owner: type[G]) -> G:
+    """Resolve the client attribute declared with this group type."""
+    name = _group_name(owner)
+    group: object = getattr(client, name)
+    if not isinstance(group, owner):
+        raise TypeError(
+            f"client.{name} must be a {owner.__name__}, got {type(group).__name__}"
+        )
+    return group

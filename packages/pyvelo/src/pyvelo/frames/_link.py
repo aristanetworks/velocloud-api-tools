@@ -8,8 +8,7 @@ import polars as pl
 
 from pyvelo.client.enums.metrics import AggregateEdgeLinkMetric, LinkMetric
 from pyvelo.client.exceptions import VcoOperationError
-from pyvelo.client.operations import vco_method_of
-from pyvelo.client.protocol import VcoClientProtocol
+from pyvelo.client.groups.monitoring import MonitoringGroup
 from pyvelo.client.schemas.metrics import (
     AggregateEdgeLinkMetricsLink,
     EdgeLinkMetricsLink,
@@ -309,7 +308,7 @@ def edge_link_series_frame(
     )
 
 
-_METHOD: Final = vco_method_of(VcoClientProtocol.get_aggregate_edge_link_metrics)
+_METHOD: Final = MonitoringGroup.get_aggregate_edge_link_metrics.method
 EDGE_STATE: Final = attr(
     "edge_state",
     pl.Utf8,

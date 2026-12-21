@@ -11,6 +11,7 @@ from pyvelo.core import ApiInterval
 from pyvelo.frames._helpers import others_meta, without_synthetic_other
 from pyvelo.frames.enums import FlowGroupBy
 from pyvelo.frames.reader import FrameReader
+from pyvelo.testing.operations import StubGroups
 
 if TYPE_CHECKING:
     from pyvelo.client.protocol import VcoClientProtocol
@@ -49,7 +50,7 @@ def test_capitalised_other_kept() -> None:
 
 
 @final
-class DestTestClient:
+class DestTestClient(StubGroups):
     async def get_edge_dest_metrics(
         self, _request: GetEdgeDestMetrics, **_: object
     ) -> Reported[list[EdgeDestMetricsItem]]:

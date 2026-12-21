@@ -1272,7 +1272,7 @@ firewall: update
   `warning: <message>` line in `render()`. The warning's `module` is the
   module's python name, its `path` the value's path within that module
   (`lan.networks[Guests].segment_id`), and its `segment` the name of a hub
-  reference's segment. `client.update_module` writes one
+  reference's segment. `client.configuration.update_module` writes one
   module and does not run the check.
 - A QoS rule's route action (`edge2EdgeRouteAction`,
   `edge2DataCenterRouteAction` or `edge2CloudRouteAction`, whatever the rule's
@@ -1857,7 +1857,7 @@ edit needs, then writes the module.
   (`device_settings`, or `business_policy` for a rule), its `segment` by name,
   and in `path` the place within that module's data, with no module before it
   (`segments["Global Segment"].vpn` for the three about the hub lists). One
-  module alone cannot change these lists: `client.update_module` and
+  module alone cannot change these lists: `client.configuration.update_module` and
   `plan_module` raise `HubListError` for a payload that does, which names the
   module, the lists and the patch in the same names.
 - **The save.** A save with steps does this, in order. It reads the version of

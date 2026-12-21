@@ -53,7 +53,7 @@ class Case(NamedTuple):
 CASES = [
     Case(
         "event/getOperatorEventsList",
-        lambda c, r, f, s: c.get_operator_events(r, filters=f, sort=s),
+        lambda c, r, f, s: c.event.get_operator_events.where(filters=f, sort=s).send(r),
         lambda **kw: GetOperatorEventsList(network_id=1, **kw),
         GetOperatorEventsList.filterable,
         "operatorUsername",
@@ -64,7 +64,7 @@ CASES = [
     ),
     Case(
         "event/getProxyEventsList",
-        lambda c, r, f, s: c.get_proxy_events(r, filters=f, sort=s),
+        lambda c, r, f, s: c.event.get_proxy_events.where(filters=f, sort=s).send(r),
         lambda **kw: GetProxyEventsList(enterprise_proxy_id=1, **kw),
         GetProxyEventsList.filterable,
         "proxyUsername",
@@ -295,7 +295,11 @@ async def test_operator_request_fields_on_the_wire(
     sent: list[JsonObject] = []
     client = await mock_vco_client(_recording_vco(sent))
     request = GetOperatorEventsList(network_id=1, gateway_id=[3], limit=10)
-    _ = await client.get_operator_events(request, quick_search="up").collect(10)
+    _ = (
+        await client.event.get_operator_events.where(quick_search="up")
+        .send(request)
+        .collect(10)
+    )
     params = sent[0]["params"]
     assert isinstance(params, dict)
     assert params["networkId"] == 1
@@ -325,7 +329,7 @@ async def test_quick_search_is_sent_and_reported(
 ) -> None:
     sent: list[JsonObject] = []
     client = await mock_vco_client(_recording_vco(sent))
-    paged = getattr(client, read_name)(request_, quick_search="gw")
+    paged = getattr(client.event, read_name).where(quick_search="gw").send(request_)
     _ = await paged.collect(10)
     params = sent[0]["params"]
     assert isinstance(params, dict)

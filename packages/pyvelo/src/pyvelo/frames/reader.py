@@ -41,7 +41,6 @@ from pyvelo.client.enums.profiles import GetEnterpriseConfigurationsWith
 from pyvelo.client.filters.report import report_or_none
 from pyvelo.client.filters.spec import FilterSpec, IdOf
 from pyvelo.client.protocol import VcoClientProtocol
-from pyvelo.client.schemas.configuration import EnterpriseConfigurationProfile
 from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
 from pyvelo.client.schemas.event import EventTypeInput, event_type_set
 from pyvelo.client.schemas.firewall_log import GetFirewallLogs
@@ -538,7 +537,7 @@ class FrameReader:
             metrics=metrics or MISSING,
             links=links or MISSING,
         )
-        result = await self._client.get_edge_link_metrics(request)
+        result = await self._client.metrics.get_edge_link_metrics.send(request)
         ctx = self._edge_context(
             "get_edge_link_metrics",
             edge_id,
@@ -579,7 +578,7 @@ class FrameReader:
             links=links or MISSING,
             max_samples=grid.max_samples,
         )
-        result = await self._client.get_edge_link_series(request)
+        result = await self._client.metrics.get_edge_link_series.send(request)
         ctx = self._edge_context(
             "get_edge_link_series",
             edge_id,
@@ -630,7 +629,9 @@ class FrameReader:
             interval=interval,
             metrics=metrics or MISSING,
         )
-        items = await self._client.get_aggregate_edge_link_metrics(request)
+        items = await self._client.monitoring.get_aggregate_edge_link_metrics.send(
+            request
+        )
         return aggregate_link_frame(
             items,
             metrics,
@@ -660,7 +661,9 @@ class FrameReader:
             enterprise_id=self._enterprise_or_missing,
             metrics=metrics or MISSING,
         )
-        result = await self._client.get_edge_network_interface_metrics(request)
+        result = await self._client.metrics.get_edge_network_interface_metrics.send(
+            request
+        )
         ctx = self._edge_context(
             "get_edge_interface_metrics", edge_id, interval, metrics=metrics
         )
@@ -692,7 +695,9 @@ class FrameReader:
             metrics=metrics or MISSING,
             max_samples=grid.max_samples,
         )
-        result = await self._client.get_edge_network_interface_series(request)
+        result = await self._client.metrics.get_edge_network_interface_series.send(
+            request
+        )
         ctx = self._edge_context(
             "get_edge_interface_series",
             edge_id,
@@ -730,7 +735,9 @@ class FrameReader:
             peer_logical_id=peer_logical_id,
             metrics=requested,
         )
-        result = await self._client.get_edge_sdwan_peer_path_metrics(request)
+        result = await self._client.metrics.get_edge_sdwan_peer_path_metrics.send(
+            request
+        )
         ctx = self._edge_context(
             "get_edge_path_metrics",
             edge_id,
@@ -778,7 +785,9 @@ class FrameReader:
             view_by=view,
             max_samples=grid.max_samples,
         )
-        result = await self._client.get_edge_sdwan_peer_path_series(request)
+        result = await self._client.metrics.get_edge_sdwan_peer_path_series.send(
+            request
+        )
         ctx = self._edge_context(
             "get_edge_path_series",
             edge_id,
@@ -816,7 +825,7 @@ class FrameReader:
         sent = nsd_metrics(metrics, edge=edge_id is not None)
         result: Sequence[NsdTunnelStatsResultItem | NsdEdgeTunnelStatsResultItem]
         if edge_id is not None:
-            result = await self._client.get_nsd_edge_tunnel_stats(
+            result = await self._client.metrics.get_nsd_edge_tunnel_stats.send(
                 GetNsdEdgeTunnelStats(
                     enterprise_id=self._enterprise_or_missing,
                     nsd_logical_id=nsd_logical_id,
@@ -826,7 +835,7 @@ class FrameReader:
                 )
             )
         else:
-            result = await self._client.get_nsd_tunnel_stats(
+            result = await self._client.metrics.get_nsd_tunnel_stats.send(
                 GetNsdTunnelStats(
                     enterprise_id=self._enterprise_or_missing,
                     nsd_logical_id=nsd_logical_id,
@@ -1043,7 +1052,7 @@ class FrameReader:
             enterprise_id=self._enterprise_or_missing,
             metrics=requested,
         )
-        result = await self._client.get_edge_status_metrics(request)
+        result = await self._client.metrics.get_edge_status_metrics.send(request)
         ctx = await self._edge_health_context(
             "get_edge_health_metrics", edge_id, interval, metrics=metrics
         )
@@ -1065,7 +1074,7 @@ class FrameReader:
             enterprise_id=self._enterprise_or_missing,
             metrics=requested,
         )
-        result = await self._client.get_edge_status_series(request)
+        result = await self._client.metrics.get_edge_status_series.send(request)
         ctx = await self._edge_health_context(
             "get_edge_health_series",
             edge_id,
@@ -1106,7 +1115,7 @@ class FrameReader:
             interval=interval,
             metrics=requested,
         )
-        result = await self._client.get_gateway_status_metrics(request)
+        result = await self._client.metrics.get_gateway_status_metrics.send(request)
         ctx = self._gateway_health_context(
             "get_gateway_health_metrics", gateway_id, interval, metrics=metrics
         )
@@ -1127,7 +1136,7 @@ class FrameReader:
             interval=interval,
             metrics=requested,
         )
-        result = await self._client.get_gateway_status_series(request)
+        result = await self._client.metrics.get_gateway_status_series.send(request)
         ctx = self._gateway_health_context(
             "get_gateway_health_series", gateway_id, interval, metrics=metrics
         )
@@ -1165,7 +1174,9 @@ class FrameReader:
             minutes_per_sample=(missing_if_none(minutes_per_sample)),
             individual_scores=(missing_if_none(individual_scores)),
         )
-        result = await self._client.get_link_quality_events(request)
+        result = await self._client.link_quality_event.get_link_quality_events.send(
+            request
+        )
         ctx = QoeContext(
             enterprise_id=self._enterprise_id,
             edge_id=edge_id,
@@ -1203,7 +1214,7 @@ class FrameReader:
             interval=interval,
             metrics=metrics or MISSING,
         )
-        items = await self._client.get_enterprise_nni_metrics(request)
+        items = await self._client.monitoring.get_enterprise_nni_metrics.send(request)
         return nni_totals_frame(
             items,
             metrics,
@@ -1232,7 +1243,7 @@ class FrameReader:
             sort=sort or MISSING,
             nnis=nnis or MISSING,
         )
-        items = await self._client.get_enterprise_nni_series(request)
+        items = await self._client.monitoring.get_enterprise_nni_series.send(request)
         return nni_series_frame(
             items,
             metrics,
@@ -1270,7 +1281,7 @@ class FrameReader:
         *max_items* keeps the earliest events, None every one; a cut adds a warning
         naming where it stopped. A part of the interval whose events could not be
         checked complete adds a warning with its time range and the reason. Gaps as
-        in ``VcoClient.read_enterprise_events``.
+        in ``VcoClient.event.read_enterprise_events``.
         """
         if event_types is not None:
             event_types = list(event_type_set(event_types))
@@ -1281,7 +1292,7 @@ class FrameReader:
             filters=filters,
             max_items=max_items,
         )
-        result = await self._client.read_enterprise_events(
+        result = await self._client.event.read_enterprise_events(
             self._enterprise_or_missing,
             interval,
             event_types=event_types,
@@ -1315,7 +1326,7 @@ class FrameReader:
         request = GetFirewallLogs(
             enterprise_id=self._enterprise_or_missing, interval=interval
         )
-        paged = self._client.get_firewall_logs(request, filters=filters)
+        paged = self._client.firewall.get_firewall_logs(request, filters=filters)
         collected = await paged.collect(max_items)
         report = paged.filter_report
         warnings = cut_warnings(collected, max_items)
@@ -1367,7 +1378,9 @@ class FrameReader:
             fields_needed=EDGE_FIELDS,
         )
         as_of = snapshot_time()
-        paged = self._client.get_enterprise_edges(request, filters=filters, sort=sort)
+        paged = self._client.enterprise.get_enterprise_edges.where(
+            filters=filters, sort=sort
+        ).send(request)
         collected = await paged.collect(max_items)
         profiles: dict[int, ProfileIdentity] = {}
         if with_profile:
@@ -1409,9 +1422,9 @@ class FrameReader:
             fields_needed=LINK_EDGE_FIELDS,
         )
         as_of = snapshot_time()
-        links = self._client.get_enterprise_edge_links(
-            request, filters=filters, sort=sort
-        )
+        links = self._client.enterprise.get_enterprise_edge_links.where(
+            filters=filters, sort=sort
+        ).send(request)
         read = await collect_link_rows(links, self._enterprise_id, max_items=max_items)
         return links_frame(
             read.rows,
@@ -1461,10 +1474,8 @@ class FrameReader:
             enterprise_id=self._enterprise_or_missing,
             with_=with_ or MISSING,
         )
-        items = await self._client.portal_list(
-            "enterprise/getEnterpriseConfigurations",
-            request,
-            EnterpriseConfigurationProfile,
+        items = await self._client.enterprise.get_enterprise_configurations.send(
+            request
         )
 
         rows: list[dict[str, Any]] = []
@@ -1527,9 +1538,9 @@ class FrameReader:
         )
         spec = GetLinkInsightsOverview.filterable
         ctx, lookup = await self._insights(window, source, filters, spec, resolve=False)
-        read = await self._client.get_link_insights_overview(
-            request, filters=filters, ids=lookup
-        )
+        read = await self._client.monitoring.get_link_insights_overview.where(
+            filters=filters, ids=lookup
+        ).send(request)
         ctx = dataclasses.replace(ctx, filters=applied_filter(read.filter_report))
         return overview_frame(read.result, ctx)
 
@@ -1557,9 +1568,9 @@ class FrameReader:
             GetLinkDegradationSummary.filterable,
             resolve=resolves_ids(view_by),
         )
-        read = await self._client.get_link_degradation_summary(
-            request, filters=filters, ids=lookup
-        )
+        read = await self._client.monitoring.get_link_degradation_summary.where(
+            filters=filters, ids=lookup
+        ).send(request)
         ctx = dataclasses.replace(ctx, filters=applied_filter(read.filter_report))
         rows = degradation_summary_rows(read.result, view_by, _stages(with_), ctx)
         return rows, ctx
@@ -1586,9 +1597,9 @@ class FrameReader:
             GetLinkFlapSummary.filterable,
             resolve=resolves_ids(view_by),
         )
-        read = await self._client.get_link_flap_summary(
-            request, filters=filters, ids=lookup
-        )
+        read = await self._client.monitoring.get_link_flap_summary.where(
+            filters=filters, ids=lookup
+        ).send(request)
         ctx = dataclasses.replace(ctx, filters=applied_filter(read.filter_report))
         return flap_summary_rows(read.result, view_by, ctx), ctx
 
@@ -1844,9 +1855,9 @@ class FrameReader:
         ctx, lookup = await self._insights(
             window, source, filters, GetLinkDegradationDetails.filterable, resolve=True
         )
-        paged = self._client.get_link_degradation_details(
-            request, filters=filters, ids=lookup, sort=sort, quick_search=quick_search
-        )
+        paged = self._client.monitoring.get_link_degradation_details.where(
+            filters=filters, ids=lookup, sort=sort, quick_search=quick_search
+        ).send(request)
         collected = await paged.collect(max_items)
         ctx = dataclasses.replace(
             ctx, filters=collected_filter(paged.filter_report, collected)

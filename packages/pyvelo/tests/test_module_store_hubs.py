@@ -193,7 +193,9 @@ async def test_the_edge_list_is_one_page_of_the_edges(
 ) -> None:
     store = make_store()
     client = await mock_vco_client(store)
-    edges = await client.get_enterprise_edge_list(GetEnterpriseEdgeList())
+    edges = await client.enterprise.get_enterprise_edge_list.send(
+        GetEnterpriseEdgeList()
+    )
     assert {(e.id_, e.name, str(e.logical_id)) for e in edges} == {
         (h.id, h.name, h.logical_id) for h in (HUB_A, HUB_B, MEMBER, NOT_A_HUB)
     }

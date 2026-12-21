@@ -199,7 +199,7 @@ async def discover_context(  # noqa: C901, PLR0912, PLR0915 (existing: split it 
     """
     ctx = DiscoveredContext()
 
-    edges = await client.get_enterprise_edges(
+    edges = await client.enterprise.get_enterprise_edges.send(
         GetEnterpriseEdges(enterprise_id=enterprise_id)
     )
     connected = [
@@ -245,7 +245,7 @@ async def discover_context(  # noqa: C901, PLR0912, PLR0915 (existing: split it 
 
     # Links
     try:
-        edge_detail = await client.get_edge(
+        edge_detail = await client.edge.get_edge.send(
             GetEdge(
                 id_=ctx.edge_id, enterprise_id=enterprise_id, with_=[GetEdgeWith.LINKS]
             )
@@ -264,7 +264,7 @@ async def discover_context(  # noqa: C901, PLR0912, PLR0915 (existing: split it 
 
     # SD-WAN peers
     try:
-        peers = await client.get_edge_sdwan_peers(
+        peers = await client.edge.get_edge_sdwan_peers.send(
             GetEdgeSdwanPeers(
                 edge_id=ctx.edge_id,
                 enterprise_id=enterprise_id,
@@ -284,7 +284,7 @@ async def discover_context(  # noqa: C901, PLR0912, PLR0915 (existing: split it 
 
     # Gateway
     try:
-        gw_view = await client.get_edge_gateway_assignment_view(
+        gw_view = await client.edge.get_edge_gateway_assignment_view.send(
             GetEdgeGatewayAssignmentsView(id_=ctx.edge_id, enterprise_id=enterprise_id)
         )
         if (
@@ -300,7 +300,7 @@ async def discover_context(  # noqa: C901, PLR0912, PLR0915 (existing: split it 
 
     # NSD (NVS via Edge services)
     try:
-        services = await client.get_enterprise_services(
+        services = await client.enterprise.get_enterprise_services.send(
             GetEnterpriseServices(enterprise_id=enterprise_id)
         )
         for svc in services:
@@ -642,7 +642,7 @@ async def main() -> None:
 
         enterprise_id = args.enterprise_id
         if enterprise_id is None:
-            ent = await client.get_enterprise(GetEnterprise())
+            ent = await client.enterprise.get_enterprise.send(GetEnterprise())
             enterprise_id = ent.id_
             logger.info(
                 "Auto-discovered enterprise: %s (ID %d)", ent.name, enterprise_id

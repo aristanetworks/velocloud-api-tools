@@ -70,7 +70,7 @@ class ApplicationResolver(BaseResolver[ApplicationIdentity]):
         if context.edge_id is not None:
             request.edge_id = context.edge_id
 
-        result = await self._client.get_applications(request)
+        result = await self._client.configuration.get_applications.send(request)
 
         self._clear()
 

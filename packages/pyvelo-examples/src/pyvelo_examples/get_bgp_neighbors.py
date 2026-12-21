@@ -137,7 +137,7 @@ async def collect_bgp_neighbors(
     """Extract BGP neighbors from a single edge's device settings."""
     rows: list[BgpNeighborRow] = []
     try:
-        stack = await client.get_edge_configuration_stack(
+        stack = await client.edge.get_edge_configuration_stack(
             GetEdgeConfigurationStack(edge_id=edge_id, enterprise_id=enterprise_id)  # type: ignore[arg-type]
         )
         edge_config, _profile = stack[0], stack[1]
@@ -295,7 +295,7 @@ async def main() -> None:
     async with VcoClient(vco_host, vco_token) as client:
         logger.info("Fetching edges for enterprise %s...", args.enterprise_id)
         request = GetEnterpriseEdges(enterprise_id=args.enterprise_id)
-        edges = await client.get_enterprise_edges(request)
+        edges = await client.enterprise.get_enterprise_edges.send(request)
         logger.info("Found %d edges", len(edges))
 
         semaphore = asyncio.Semaphore(args.concurrency)

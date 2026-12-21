@@ -1301,32 +1301,23 @@ class TestDegradationDetailsValidation:
                 {"interval": _INTERVAL, "limit": 2049}
             )
 
-    @pytest.mark.parametrize("token_field", ["nextPageLink", "prevPageLink"])
-    def test_pagination_token_with_interval(
-        self, token_field: Literal["nextPageLink", "prevPageLink"]
-    ) -> None:
-        req = GetLinkDegradationDetails.model_validate(
-            {"interval": _INTERVAL, token_field: "eyJwYWdlIjogMn0="}
-        )
-        assert (
-            getattr(
-                req,
-                "next_page_link" if token_field == "nextPageLink" else "prev_page_link",
+    @pytest.mark.parametrize("key", ["prev_page_link", "prevPageLink"])
+    def test_previous_page_token_is_refused(self, key: str) -> None:
+        with pytest.raises(ValidationError, match=key):
+            _ = GetLinkDegradationDetails.model_validate(
+                {"interval": _INTERVAL, key: "token"}
             )
-            == "eyJwYWdlIjogMn0="
-        )
-        assert req.interval is not MISSING
 
     @pytest.mark.parametrize(
         "params",
-        [{}, {"nextPageLink": "page-token"}, {"prevPageLink": "page-token"}],
+        [{}, {"nextPageLink": "page-token"}],
     )
     def test_interval_required(self, params: JsonObject) -> None:
         with pytest.raises(ValidationError, match="interval"):
             _ = GetLinkDegradationDetails.model_validate(params)
 
     def test_both_pagination_tokens_rejected(self) -> None:
-        with pytest.raises(ValidationError, match="provide at most one"):
+        with pytest.raises(ValidationError, match="prevPageLink"):
             _ = GetLinkDegradationDetails.model_validate(
                 {
                     "interval": _INTERVAL,
@@ -1344,8 +1335,10 @@ class TestDegradationDetailsValidation:
                 {"interval": _INTERVAL, token_field: ""}
             )
 
-    def test_json_schema_exposes_single_page_token_contract(self) -> None:
+    def test_json_schema_omits_the_internal_page_link(self) -> None:
         schema = cast("JsonObject", GetLinkDegradationDetails.model_json_schema())
 
-        assert schema["not"] == {"required": ["nextPageLink", "prevPageLink"]}
+        assert {"nextPageLink", "prevPageLink"}.isdisjoint(
+            cast("JsonObject", schema["properties"])
+        )
         assert "interval" in cast("list[str]", schema["required"])

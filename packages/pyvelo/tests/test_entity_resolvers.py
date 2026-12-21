@@ -9,14 +9,14 @@ import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from types import SimpleNamespace
 from typing import Any, cast, final
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import httpx2
 import pytest
 from pyvelo.client.enums.enterprise import NetworkSegmentType
 from pyvelo.client.models.configuration.profile_segments import descriptor_of
 from pyvelo.client.paged import Paged
-from pyvelo.client.protocol import VcoClientProtocol
+from pyvelo.client.protocol import VcoClientProtocol, group_types
 from pyvelo.client.schemas.configuration import GetRoutableApplications
 from pyvelo.client.schemas.enterprise import (
     GetEnterpriseEdges,
@@ -75,6 +75,7 @@ from pyvelo.testing import (
     network_segment_wire,
 )
 from pyvelo.testing.fixtures import make_hub_resolver, make_network_service_resolver
+from pyvelo.testing.operations import StubGroups
 
 from ._replay import Replay, recording
 
@@ -135,7 +136,7 @@ class FakeLicense:
 
 
 @final
-class FakeResolverClient:
+class FakeResolverClient(StubGroups):
     def __init__(self) -> None:
         self.profiles: list[FakeProfile] = []
         self.applications: FakeAllAppsResult = FakeAllAppsResult([])
@@ -444,10 +445,13 @@ ABSENT_UUID = uuid.UUID("99999999-9999-4999-8999-999999999999")
 
 
 def _fake_client(**answers: object) -> VcoClientProtocol:
-    client = AsyncMock()
+    client = Mock(spec_set=[name for name, _ in group_types()])
     for method, answer in answers.items():
-        getattr(client, method).return_value = answer
-    return cast("VcoClientProtocol", client)
+        (group,) = (name for name, cls in group_types() if method in vars(cls))
+        read = Mock(send=AsyncMock(return_value=answer))
+        read.where.return_value = read
+        client.configure_mock(**{f"{group}.{method}": read})
+    return client
 
 
 def _erased[T](resolver: BaseResolver[T]) -> BaseResolver[object]:
@@ -478,10 +482,13 @@ async def _segments() -> BaseResolver[object]:
 
 @pytest.mark.asyncio
 async def test_a_segment_parsed_from_the_wire_has_its_type_as_the_enum() -> None:
-    client = AsyncMock()
-    client.get_enterprise_network_segments.return_value = [
-        NetworkSegment.model_validate(network_segment_wire("Guest", 2, type_="PRIVATE"))
-    ]
+    client = _fake_client(
+        get_enterprise_network_segments=[
+            NetworkSegment.model_validate(
+                network_segment_wire("Guest", 2, type_="PRIVATE")
+            )
+        ]
+    )
     resolver = SegmentResolver(client)
     await resolver.load(ResolverContext())
     identity = resolver.lookup("Guest")
@@ -934,7 +941,7 @@ async def test_an_unloaded_copy_of_an_enterprise_wide_resolver_holds_nothing(
 
 
 @final
-class _FailingSecondPage:
+class _FailingSecondPage(StubGroups):
     def __init__(self) -> None:
         self.edge: GetEnterpriseEdgesItem = GetEnterpriseEdgesItem.model_validate(
             _wire_edge(10, [_wire_link(1, 10, "mac-a", "wan")])
@@ -959,7 +966,7 @@ class _FailingSecondPage:
 
 
 @final
-class _PagedEdges:
+class _PagedEdges(StubGroups):
     def __init__(self, pages: list[list[GetEnterpriseEdgesItem]]) -> None:
         self.pages: list[list[GetEnterpriseEdgesItem]] = pages
 

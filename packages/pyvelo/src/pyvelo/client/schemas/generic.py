@@ -17,7 +17,7 @@ class GenericRequest(VcoModel):
     """Generic API request body for arbitrary VCO endpoints.
 
     Accepts any extra fields so callers can pass through arbitrary JSON-RPC
-    parameters without a typed schema. Use the typed mixins where possible;
+    parameters without a typed schema. Use the typed groups where possible;
     this exists for unsupported endpoints.
     """
 

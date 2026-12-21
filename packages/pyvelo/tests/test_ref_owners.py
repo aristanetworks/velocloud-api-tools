@@ -608,7 +608,7 @@ async def test_get_configuration_modules_and_an_insert_answer_are_not_loaded(
     )
     client = await mock_vco_client(store)
 
-    listed = await client.get_configuration_modules(
+    listed = await client.configuration.get_configuration_modules(
         GetConfigurationModules(configuration_id=CONFIG, no_data=False),
         layer=Profile,
     )
@@ -617,7 +617,7 @@ async def test_get_configuration_modules_and_an_insert_answer_are_not_loaded(
     assert read.refs_loaded is False
     assert primary_of(read.data).service is MISSING
 
-    config = await client.get_configuration(
+    config = await client.configuration.get_configuration(
         GetConfiguration(id_=CONFIG, with_=[GetConfigurationWith.MODULES])
     )
     assert config.modules is not MISSING
@@ -626,7 +626,7 @@ async def test_get_configuration_modules_and_an_insert_answer_are_not_loaded(
     assert loaded.refs_loaded is True
     assert primary_of(loaded.data).service == UUID(DNS_A)
 
-    inserted = await client.insert_configuration_module(
+    inserted = await client.configuration.insert_configuration_module(
         InsertFirewallConfigurationModule(
             configuration_id=CONFIG, data={"segments": []}, return_data=True
         ),
@@ -635,7 +635,7 @@ async def test_get_configuration_modules_and_an_insert_answer_are_not_loaded(
     assert isinstance(inserted, FirewallConfigurationModule)
     assert inserted.refs_loaded is False
 
-    updated = await client.update_configuration_module(
+    updated = await client.configuration.update_configuration_module(
         UpdateConfigurationModule(
             configuration_module_id=DS_ID,
             version="v1",

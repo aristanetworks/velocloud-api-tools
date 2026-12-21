@@ -182,7 +182,8 @@ import weakref
 from contextlib import aclosing, asynccontextmanager, contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Annotated, Any, Literal, NoReturn, cast
+from operator import attrgetter
+from typing import TYPE_CHECKING, Annotated, Any, Literal, NamedTuple, NoReturn, cast
 
 import httpx2
 import pytest
@@ -208,6 +209,7 @@ from pyvelo.client.exceptions import (
     is_precondition_answer,
 )
 from pyvelo.client.module_check import data_model
+from pyvelo.client.protocol import group_for
 from pyvelo.client.schemas.configuration import (
     AnyStoredModule,
     ConfigurationModuleBase,
@@ -229,6 +231,7 @@ from pyvelo.client.schemas.edge import (
 from pyvelo.client.schemas.edge_filter_spec import EVERY_EDGE_STATE
 from pyvelo.client.schemas.enterprise import GetEnterprise, GetEnterpriseEdges
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
+from pyvelo.config import hub_calls
 from pyvelo.core import (
     Alias,
     ConfigContext,
@@ -440,7 +443,7 @@ async def read_stack(
     request = GetEdgeConfigurationStack(edge_id=edge_id)
     if enterprise_id is not None:
         request.enterprise_id = enterprise_id
-    stack = await client.get_edge_configuration_stack(request)
+    stack = await client.edge.get_edge_configuration_stack(request)
     return stack[0], stack[1]
 
 
@@ -450,7 +453,7 @@ async def read_profile(
     request = GetConfiguration(id_=profile_id, with_=[GetConfigurationWith.MODULES])
     if enterprise_id is not None:
         request.enterprise_id = enterprise_id
-    return await client.get_configuration(request)
+    return await client.configuration.get_configuration(request)
 
 
 LAB_LIMIT = 50
@@ -461,10 +464,9 @@ async def list_edges(
     client: VcoClient, enterprise_id: int | None
 ) -> list[tuple[int, frozenset[str]]]:
     """The ID of each edge, with the marks in its description."""
-    edges = await client.get_enterprise_edges(
-        GetEnterpriseEdges(enterprise_id=enterprise_id or MISSING),
-        filters=EVERY_EDGE_STATE,
-    )
+    edges = await client.enterprise.get_enterprise_edges.where(
+        filters=EVERY_EDGE_STATE
+    ).send(GetEnterpriseEdges(enterprise_id=enterprise_id or MISSING))
     return [(e.id_, marks_in(e.description)) for e in edges if isinstance(e.id_, int)][
         :LAB_LIMIT
     ]
@@ -477,7 +479,7 @@ async def list_profiles(
 
     And the number of edges assigned.
     """
-    profiles = await client.get_enterprise_configurations(
+    profiles = await client.enterprise.get_enterprise_configurations.send(
         GetEnterpriseConfigurations(
             enterprise_id=enterprise_id or MISSING,
             with_=[GetEnterpriseConfigurationsWith.EDGE_COUNT],
@@ -1507,37 +1509,23 @@ def _checked_call(
     return checked
 
 
-ROLE_CALLS: dict[str, tuple[str, Literal["edge", "cluster"]]] = {
-    "enable_edge_hub": ("edge/enableEdgeForEdgeHub", "edge"),
-    "enable_edge_to_edge_bridge": ("edge/enableEdgeForEdgeToEdgeBridge", "edge"),
-    "enable_edge_backhaul": ("edge/enableEdgeForBackHaul", "edge"),
-    "disable_edge_hub": ("edge/disableEdgeForEdgeHub", "edge"),
-    "disable_edge_to_edge_bridge": ("edge/disableEdgeForEdgeToEdgeBridge", "edge"),
-    "disable_edge_backhaul": ("edge/disableEdgeForBackHaul", "edge"),
-    "enable_cluster_hub": ("enterprise/enableClusterForEdgeHub", "cluster"),
-    "enable_cluster_to_edge_bridge": (
-        "enterprise/enableClusterForEdgeToEdgeBridge",
-        "cluster",
-    ),
-    "enable_cluster_backhaul": ("enterprise/enableClusterForBackHaul", "cluster"),
-    "disable_cluster_hub": ("enterprise/disableClusterForEdgeHub", "cluster"),
-    "disable_cluster_to_edge_bridge": (
-        "enterprise/disableClusterForEdgeToEdgeBridge",
-        "cluster",
-    ),
-    "disable_cluster_backhaul": ("enterprise/disableClusterForBackHaul", "cluster"),
+class RoleBinding(NamedTuple):
+    call: hub_calls.RoleCall
+    kind: Literal["edge", "cluster"]
+
+
+ROLE_CALLS = {
+    call.name: RoleBinding(call, kind)
+    for (_, _, kind), call in hub_calls.ROLE_CALLS.items()
 }
-"""The twelve role calls of a hub: each client method, with its portal method and the
-kind of hub it is for.
-"""
 
 
 def _guarded_role_call(
     run: LiveRun,
-    original: Callable[..., Awaitable[Any]],
+    original: Callable[[hub_calls.RoleRequest], Awaitable[object]],
     method: str,
     kind: Literal["edge", "cluster"],
-) -> Callable[..., Awaitable[Any]]:
+) -> Callable[[hub_calls.RoleRequest], Awaitable[object]]:
     """*original*, a role call of the client, checked before it is sent.
 
     ``LiveRun.check_role_call`` checks it.
@@ -1547,7 +1535,7 @@ def _guarded_role_call(
     alone.
     """
 
-    async def guarded(request: Any) -> Any:
+    async def guarded(request: hub_calls.RoleRequest) -> object:
         run.check_role_call(
             kind, request.configuration_id, request.module_id, request.id_
         )
@@ -1811,18 +1799,21 @@ def run_of(client: VcoClient) -> LiveRun:
     # Instance attributes, which shadow the methods: a spy a test puts over them
     # (``monkeypatch.setattr``) wraps these.
     attributes = vars(client)
-    attributes["update_configuration_module"] = _guarded_update(
-        run, client.update_configuration_module
+    vars(client.configuration)["update_configuration_module"] = _guarded_update(
+        run, client.configuration.update_configuration_module
     )
-    attributes["insert_configuration_module"] = _guarded_insert(
-        run, client.insert_configuration_module
+    vars(client.configuration)["insert_configuration_module"] = _guarded_insert(
+        run, client.configuration.insert_configuration_module
     )
-    attributes["delete_configuration_module"] = _guarded_delete(
-        run, client.delete_configuration_module
-    )
+    delete = client.configuration.delete_configuration_module
+    vars(delete)["send"] = _guarded_delete(run, delete.send)
+    vars(client.configuration)["delete_configuration_module"] = delete
     attributes["portal_paginated"] = _checked_pages(client.portal_paginated)
-    for name, (method, kind) in ROLE_CALLS.items():
-        attributes[name] = _guarded_role_call(run, getattr(client, name), method, kind)
+    for name, (call, kind) in ROLE_CALLS.items():
+        group = group_for(client, call.owner)
+        bound = attrgetter(name)(group)
+        vars(bound)["send"] = _guarded_role_call(run, bound.send, call.method, kind)
+        vars(group)[name] = bound
     for name in ("portal", "portal_list"):
         attributes[name] = _checked_call(getattr(client, name), run)
     return run
@@ -1976,7 +1967,7 @@ async def delete_module(site: Site, module_id: int) -> None:
     """
     run = run_of(site.client)
     run.check_delete(site.configuration_id, site.name.value, module_id)
-    result = await site.client.delete_configuration_module(
+    result = await site.client.configuration.delete_configuration_module.send(
         _delete_request(site, module_id)
     )
     check(not result.error, f"deleting the {site.name.value} module was refused")
@@ -1997,7 +1988,7 @@ async def delete_again(site: Site, module_id: int) -> RowsModifiedConfirmation:
     run.check_delete_again(site.configuration_id, site.name.value, module_id)
     token = _deleting_again.set(module_id)
     try:
-        return await site.client.delete_configuration_module(
+        return await site.client.configuration.delete_configuration_module.send(
             _delete_request(site, module_id)
         )
     finally:
@@ -2009,7 +2000,7 @@ async def insert_module(site: Site, data: object, refs: object) -> None:
     data = expect(data, dict, "the data to insert")
     enterprise = site.enterprise_id if site.enterprise_id is not None else MISSING
     if site.name is ConfigurationModuleName.FIREWALL:
-        _ = await site.client.insert_configuration_module(
+        _ = await site.client.configuration.insert_configuration_module(
             InsertFirewallConfigurationModule(
                 configuration_id=site.configuration_id,
                 data=copy.deepcopy(data),
@@ -2017,7 +2008,7 @@ async def insert_module(site: Site, data: object, refs: object) -> None:
             )
         )
     elif site.name is ConfigurationModuleName.QOS:
-        _ = await site.client.insert_configuration_module(
+        _ = await site.client.configuration.insert_configuration_module(
             InsertQosConfigurationModule(
                 configuration_id=site.configuration_id,
                 data=copy.deepcopy(data),
@@ -2287,7 +2278,7 @@ async def write_data(site: Site, module: AnyStoredModule, data: object) -> None:
     Send it with the refs a library write of it carries (``refs_as_read``).
     """
     document = expect(data, dict, "the data to write")
-    _ = await site.client.update_configuration_module(
+    _ = await site.client.configuration.update_configuration_module(
         UpdateConfigurationModule(
             configuration_module_id=module.id_,
             enterprise_id=(
@@ -2857,8 +2848,8 @@ def without_return_data(client: VcoClient, monkeypatch: pytest.MonkeyPatch) -> N
     counts every write before anything is sent. The request passed in is
     changed.
     """
-    update = client.update_configuration_module
-    insert = client.insert_configuration_module
+    update = client.configuration.update_configuration_module
+    insert = client.configuration.insert_configuration_module
 
     async def update_without(
         request: UpdateConfigurationModule, *, level: ConfigContext | None = None
@@ -2872,8 +2863,12 @@ def without_return_data(client: VcoClient, monkeypatch: pytest.MonkeyPatch) -> N
         request.return_data = MISSING
         return await insert(request, level=level)
 
-    monkeypatch.setattr(client, "update_configuration_module", update_without)
-    monkeypatch.setattr(client, "insert_configuration_module", insert_without)
+    monkeypatch.setattr(
+        client.configuration, "update_configuration_module", update_without
+    )
+    monkeypatch.setattr(
+        client.configuration, "insert_configuration_module", insert_without
+    )
 
 
 def losing_the_insert_answer(
@@ -2897,7 +2892,7 @@ def losing_the_insert_answer(
     block to take it off sooner.
     """
     inserted: list[int] = []
-    insert = client.insert_configuration_module
+    insert = client.configuration.insert_configuration_module
     lost = False
 
     async def losing(
@@ -2912,7 +2907,7 @@ def losing_the_insert_answer(
             inserted.append(stored.id_)
         raise httpx2.ReadTimeout("the answer to the insert was lost")
 
-    monkeypatch.setattr(client, "insert_configuration_module", losing)
+    monkeypatch.setattr(client.configuration, "insert_configuration_module", losing)
     return inserted
 
 

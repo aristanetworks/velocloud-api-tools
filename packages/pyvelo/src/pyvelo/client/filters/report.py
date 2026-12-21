@@ -3,7 +3,8 @@
 from dataclasses import dataclass
 from typing import NamedTuple
 
-from pyvelo.core.filters import Filter, SortKey
+from pyvelo.client.filters.spec import FilterError, listed
+from pyvelo.core.filters import Filter, SortKey, iter_conditions
 
 
 class QuickSearchReport(NamedTuple):
@@ -28,6 +29,18 @@ class FilterReport(NamedTuple):
     def local_only(self) -> tuple[Filter, ...]:
         """The local parts that were not also sent to the VCO."""
         return tuple(part for part in self.local if part not in self.sent)
+
+
+def refuse_local_count(report: FilterReport) -> None:
+    """Refuse a count whose filter has parts pyvelo would apply to the rows."""
+    if not report.local:
+        return
+    fields = dict.fromkeys(c.field for n in report.local for c in iter_conditions(n))
+    raise FilterError(
+        f"a count is the VCO's own total, which pyvelo cannot narrow: conditions on "
+        f"{listed(fields)} would be ignored and the count would be too high. Filter "
+        f"on fields the VCO filters, or read the rows and count them"
+    )
 
 
 def report_or_none(report: FilterReport) -> FilterReport | None:

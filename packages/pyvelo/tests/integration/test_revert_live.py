@@ -88,10 +88,10 @@ from pydantic import MISSING
 from pyvelo.client import VcoClient, VcoOperationError
 from pyvelo.client.enums.configuration import ConfigurationModuleName as Name
 from pyvelo.client.enums.profiles import GetConfigurationWith
+from pyvelo.client.groups.configuration import ConfigurationGroup, find_named_module
 from pyvelo.client.models.configuration.qos.root import ServiceRateLimit
 from pyvelo.client.models.configuration.ref_owners import ref_owners
 from pyvelo.client.module_check import data_model
-from pyvelo.client.operations.configuration import find_named_module
 from pyvelo.client.schemas.configuration import (
     AnyStoredModule,
     DeleteConfigurationModule,
@@ -105,6 +105,7 @@ from pyvelo.client.schemas.configuration import (
 from pyvelo.config import ConfigPipeline, ConfigState, add, delete
 from pyvelo.core import ConfigContext, RowsModifiedConfirmation, VcoModel
 from pyvelo.core.rebase import RawChange, raw_changes
+from pyvelo.testing.operations import stub
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -132,8 +133,8 @@ class Calls:
 def calls(vco_client: VcoClient, monkeypatch: pytest.MonkeyPatch) -> Calls:
     """Spies over the client's insert and delete, which the write guard is under."""
     seen = Calls(inserts=[], deletes=[])
-    insert = vco_client.insert_configuration_module
-    delete_module_ = vco_client.delete_configuration_module
+    insert = vco_client.configuration.insert_configuration_module
+    delete_module_ = vco_client.configuration.delete_configuration_module.send
 
     async def spy_insert(
         request: InsertConfigurationModule, *, level: ConfigContext | None = None
@@ -152,8 +153,14 @@ def calls(vco_client: VcoClient, monkeypatch: pytest.MonkeyPatch) -> Calls:
         seen.deletes.append((request.id_, answer))
         return answer
 
-    monkeypatch.setattr(vco_client, "insert_configuration_module", spy_insert)
-    monkeypatch.setattr(vco_client, "delete_configuration_module", spy_delete)
+    monkeypatch.setattr(
+        vco_client.configuration, "insert_configuration_module", spy_insert
+    )
+    monkeypatch.setitem(
+        vars(vco_client.configuration),
+        "delete_configuration_module",
+        stub(ConfigurationGroup.delete_configuration_module, spy_delete),
+    )
     return seen
 
 
@@ -218,7 +225,7 @@ async def _ids_as_listed(site: Site) -> list[int]:
     )
     if site.enterprise_id is not None:
         request.enterprise_id = site.enterprise_id
-    modules = (await site.client.get_configuration(request)).modules
+    modules = (await site.client.configuration.get_configuration(request)).modules
     return [
         module.id_
         for module in ([] if modules is MISSING else modules)
@@ -1210,7 +1217,7 @@ async def _insert(site: Site, data: dict[str, Any]) -> int:
             data=copy.deepcopy(data),
             enterprise_id=enterprise,
         )
-    return (await site.client.insert_configuration_module(request)).id_
+    return (await site.client.configuration.insert_configuration_module(request)).id_
 
 
 async def _delete_each(site: Site, module_ids: list[int]) -> int:
@@ -1308,7 +1315,7 @@ async def test_record_whether_a_configuration_takes_two_modules_of_one_name(
             record(capsys, f"two {name.value} modules in one configuration: {outcome}")
             if len(held) > 1:
                 found = await find_named_module(
-                    lab.client,
+                    lab.client.configuration,
                     state.module(name),
                     plan,
                     enterprise_id=lab.enterprise_id,

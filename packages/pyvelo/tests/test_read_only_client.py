@@ -10,10 +10,9 @@ import pytest
 import pyvelo
 from pyvelo import frames as frames_package
 from pyvelo.client import VcoClient, VcoReadOnlyError
-from pyvelo.client import operations as operations_package
 from pyvelo.client.enums.metrics import BasicMetricViewBy
 from pyvelo.client.enums.monitoring import DegradationViewBy
-from pyvelo.client.method_classes import READ_METHODS, WRITE_METHODS, is_read
+from pyvelo.client.method_classes import READ_METHODS, WRITE_METHODS
 from pyvelo.client.schemas.configuration import (
     ConfigurationModuleUpdate,
     UpdateConfigurationModule,
@@ -77,7 +76,7 @@ async def test_write_is_refused_before_the_transport_sees_it() -> None:
     )
 
     with pytest.raises(VcoReadOnlyError) as caught:
-        _ = await client.update_configuration_module(request)
+        _ = await client.configuration.update_configuration_module(request)
 
     assert caught.value.method == "configuration/updateConfigurationModule"
     assert str(caught.value) == (
@@ -91,7 +90,9 @@ async def test_read_passes() -> None:
     sent: list[str] = []
     client = _read_only_client(sent, [])
 
-    _ = await client.get_enterprise_edge_link_status(GetEnterpriseEdgeLinkStatus())
+    _ = await client.monitoring.get_enterprise_edge_link_status.send(
+        GetEnterpriseEdgeLinkStatus()
+    )
 
     assert sent == ["monitoring/getEnterpriseEdgeLinkStatus"]
 
@@ -104,7 +105,7 @@ async def test_unknown_method_counts_as_write() -> None:
         _ = await client.portal("made/upMethod", _Empty(), _Empty)
 
     assert caught.value.method == "made/upMethod"
-    assert not is_read("made/upMethod")
+    assert "made/upMethod" not in READ_METHODS
     assert sent == []
 
 
@@ -144,7 +145,7 @@ def _method_sources() -> set[Path]:
         if _PORTAL_CALL.search(path.read_text(encoding="utf-8"))
     }
     return {
-        *Path(next(iter(operations_package.__path__))).glob("*.py"),
+        *src.joinpath("client", "groups").glob("*.py"),
         *Path(next(iter(frames_package.__path__))).glob("*.py"),
         *callers,
     }

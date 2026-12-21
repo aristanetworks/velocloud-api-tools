@@ -18,6 +18,7 @@ from pyvelo.core import ApiInterval
 from pyvelo.core.identity import EdgeIdentity
 from pyvelo.frames.meta import INTERVAL_AS_REQUESTED
 from pyvelo.frames.reader import FrameReader
+from pyvelo.testing.operations import StubGroups
 
 if TYPE_CHECKING:
     from pyvelo.client.protocol import VcoClientProtocol
@@ -78,7 +79,7 @@ def _via_edge(ip: str, edge_ip: str, *series: dict[str, Any]) -> dict[str, Any]:
 
 
 @final
-class Stub:
+class Stub(StubGroups):
     def __init__(self, items: list[dict[str, Any]]) -> None:
         self.items = items
         self.requests: list[GetNsdTunnelStats | GetNsdEdgeTunnelStats] = []

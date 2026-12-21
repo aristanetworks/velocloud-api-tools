@@ -137,14 +137,15 @@ class GetEnterpriseEdges(FilterableRequest, PaginatedVcoModel):
     edge_ids: list[int] | MISSING = MISSING
     prune_data: bool | MISSING = MISSING
     limit: int = 200
-    next_page_link: str | MISSING = MISSING
-    prev_page_link: str | MISSING = MISSING
-    sort_by: SkipJsonSchema[list[EdgeSortItem] | MISSING] = MISSING
-    count: Annotated[bool | MISSING, Alias("_count")] = MISSING
-    quick_search: SkipJsonSchema[str | MISSING] = MISSING
+    sort_by: SkipJsonSchema[list[EdgeSortItem] | MISSING] = Field(
+        default=MISSING, init=False
+    )
+    quick_search: SkipJsonSchema[str | MISSING] = Field(default=MISSING, init=False)
     fields_needed: list[EdgeField] | MISSING = MISSING
-    filters: SkipJsonSchema[ApiFilterTree | MISSING] = MISSING
-    filter_spec: Annotated[bool, Alias("_filterSpec")] = True
+    filters: SkipJsonSchema[ApiFilterTree | MISSING] = Field(
+        default=MISSING, init=False
+    )
+    filter_spec: Annotated[bool, Alias("_filterSpec")] = Field(default=True, init=False)
 
     filterable: ClassVar[FilterSpec[ApiFilterTree]] = FilterSpec(
         EDGE_FILTER_FIELDS,
@@ -205,13 +206,17 @@ class GetEnterpriseEdgeList(FilterableRequest, PaginatedVcoModel):
     edge_ids: list[int] | MISSING = MISSING
     only_hub_edges: bool | MISSING = MISSING
     limit: int = 200
-    next_page_link: str | MISSING = MISSING
-    prev_page_link: str | MISSING = MISSING
-    sort_by: SkipJsonSchema[list[EdgeListSortItem] | MISSING] = MISSING
-    count: Annotated[bool | MISSING, Alias("_count")] = MISSING
-    quick_search: SkipJsonSchema[str | MISSING] = MISSING
-    filters: SkipJsonSchema[ApiFilterTree | MISSING] = MISSING
-    filter_spec: Annotated[bool, Alias("_filterSpec")] = True
+    sort_by: SkipJsonSchema[list[EdgeListSortItem] | MISSING] = Field(
+        default=MISSING, init=False
+    )
+    count: Annotated[bool | MISSING, Alias("_count")] = Field(
+        default=MISSING, init=False
+    )
+    quick_search: SkipJsonSchema[str | MISSING] = Field(default=MISSING, init=False)
+    filters: SkipJsonSchema[ApiFilterTree | MISSING] = Field(
+        default=MISSING, init=False
+    )
+    filter_spec: Annotated[bool, Alias("_filterSpec")] = Field(default=True, init=False)
 
     filterable: ClassVar[FilterSpec[ApiFilterTree]] = FilterSpec(
         EDGE_LIST_FILTER_FIELDS,
@@ -1335,7 +1340,9 @@ class GetEnterpriseRouteTable(FilterableRequest):
     )
     enterprise_id: int | MISSING = MISSING
     profiles: list[int] | MISSING = MISSING
-    filters: Annotated[RouteTableFilter | MISSING, Alias("filter")] = MISSING
+    filters: Annotated[RouteTableFilter | MISSING, Alias("filter")] = Field(
+        default=MISSING, init=False
+    )
 
 
 # --- get_enterprise_route_configuration ---

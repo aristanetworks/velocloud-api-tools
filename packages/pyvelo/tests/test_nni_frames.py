@@ -18,6 +18,7 @@ from pyvelo.frames import reader as reader_module
 from pyvelo.frames.meta import INTERVAL_AS_REQUESTED
 from pyvelo.frames.reader import FrameReader
 from pyvelo.testing import make_segment_resolver
+from pyvelo.testing.operations import StubGroups
 
 if TYPE_CHECKING:
     from pyvelo.client.protocol import VcoClientProtocol
@@ -79,7 +80,7 @@ def _series(metric: str, data: list[int | None]) -> dict[str, object]:
 
 
 @final
-class NniFramesTestClient:
+class NniFramesTestClient(StubGroups):
     def __init__(self, items: list[dict[str, Any]] | None = None) -> None:
         self.items = items or []
         self.captured_requests: list[

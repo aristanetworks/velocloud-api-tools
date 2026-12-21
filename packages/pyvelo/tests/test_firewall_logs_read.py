@@ -108,7 +108,7 @@ async def test_a_read_without_filters_pages_by_offset_and_reports_late(
 ) -> None:
     server = FakeSearch(_hit_rows(3, timedelta(minutes=1)))
     client = await mock_vco_client(server)
-    paged = client.get_firewall_logs(_request(limit=2))
+    paged = client.firewall.get_firewall_logs(_request(limit=2))
 
     assert isinstance(paged, Paged)
     assert paged.filter_report is None
@@ -131,7 +131,9 @@ async def test_a_filtered_read_asks_for_one_row_first_then_sends_the_filter(
     server = FakeSearch(_hit_rows(2, timedelta(minutes=1)))
     client = await mock_vco_client(server)
 
-    entries = await client.get_firewall_logs(_request(), filters=F.session_id == 1)
+    entries = await client.firewall.get_firewall_logs(
+        _request(), filters=F.session_id == 1
+    )
 
     probe, page = server.calls
     assert (probe["from"], probe["size"]) == ("0", "1")
@@ -146,7 +148,9 @@ async def test_a_text_condition_on_hit_replies_is_sent_and_tested_again(
 ) -> None:
     server = FakeSearch(_hit_rows(2, timedelta(minutes=1)))
     client = await mock_vco_client(server)
-    paged = client.get_firewall_logs(_request(), filters=F.edge_name == "edge-a")
+    paged = client.firewall.get_firewall_logs(
+        _request(), filters=F.edge_name == "edge-a"
+    )
 
     assert await paged == []
     assert server.calls[-1]["EDGE_NAME"] == '{"IS":"edge-a"}'
@@ -160,7 +164,9 @@ async def test_row_replies_test_free_text_in_pyvelo(
 ) -> None:
     server = FakeSearch(built_row_reply_rows, form="row")
     client = await mock_vco_client(server)
-    paged = client.get_firewall_logs(_request(), filters=F.edge_name.contains("edge-a"))
+    paged = client.firewall.get_firewall_logs(
+        _request(), filters=F.edge_name.contains("edge-a")
+    )
 
     entries = await paged
 
@@ -178,7 +184,7 @@ async def test_a_deep_hit_interval_is_split_into_windows_reading_every_row_once(
 ) -> None:
     server = FakeSearch(_hit_rows(25_000, timedelta(milliseconds=100)))
     client = await mock_vco_client(server)
-    paged = client.get_firewall_logs(_request())
+    paged = client.firewall.get_firewall_logs(_request())
 
     entries = await paged
 
@@ -198,7 +204,9 @@ async def test_a_deep_hit_read_the_search_api_filters_is_not_held_to_a_scan_budg
     for row in rows:
         row["_source"]["edgeName"] = "edge-a"
     client = await mock_vco_client(FakeSearch(rows))
-    paged = client.get_firewall_logs(_request(), filters=F.edge_name == "edge-a")
+    paged = client.firewall.get_firewall_logs(
+        _request(), filters=F.edge_name == "edge-a"
+    )
 
     entries = await paged
 
@@ -213,7 +221,7 @@ async def test_a_filter_no_reply_form_takes_is_refused_before_any_call(
     client = await mock_vco_client(server)
 
     with pytest.raises(FilterError, match="no_such_field"):
-        _ = client.get_firewall_logs(_request(), filters=F.no_such_field == 1)
+        _ = client.firewall.get_firewall_logs(_request(), filters=F.no_such_field == 1)
     assert server.calls == []
 
 
@@ -229,7 +237,7 @@ async def test_an_empty_hit_page_short_of_the_count_raises(
     client = await mock_vco_client(handler)
 
     with pytest.raises(VcoOperationError, match=r"offset 0 is empty .* 5 entries"):
-        await client.get_firewall_logs(_request())
+        await client.firewall.get_firewall_logs(_request())
 
 
 async def test_more_rows_at_one_timestamp_than_the_window_raises(
@@ -239,14 +247,14 @@ async def test_more_rows_at_one_timestamp_than_the_window_raises(
     client = await mock_vco_client(server)
 
     with pytest.raises(VcoOperationError, match="narrower filter"):
-        await client.get_firewall_logs(_request())
+        await client.firewall.get_firewall_logs(_request())
 
 
 async def test_an_empty_interval_reads_nothing_and_reports(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     client = await mock_vco_client(FakeSearch([]))
-    paged = client.get_firewall_logs(_request())
+    paged = client.firewall.get_firewall_logs(_request())
 
     assert await paged == []
     assert paged.filter_report is not None
@@ -256,7 +264,7 @@ async def test_the_report_is_kept_by_a_second_read(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     client = await mock_vco_client(FakeSearch(_hit_rows(2, timedelta(minutes=1))))
-    paged = client.get_firewall_logs(_request())
+    paged = client.firewall.get_firewall_logs(_request())
 
     _ = await paged
     report = paged.filter_report
@@ -276,7 +284,7 @@ async def test_a_refused_search_surfaces_unchanged(
     client = await mock_vco_client(handler)
 
     with pytest.raises(VcoHttpError, match="unknown parameter"):
-        await client.get_firewall_logs(_request())
+        await client.firewall.get_firewall_logs(_request())
 
 
 async def test_forbidden_firewall_search_names_the_privilege(
@@ -290,7 +298,7 @@ async def test_forbidden_firewall_search_names_the_privilege(
     client = await mock_vco_client(handler)
 
     with pytest.raises(VcoHttpError) as caught:
-        await client.get_firewall_logs(_request())
+        await client.firewall.get_firewall_logs(_request())
 
     assert caught.value.status_code == 403
     assert str(caught.value) == (
@@ -303,7 +311,9 @@ async def test_collect_on_a_read_tested_in_pyvelo_asks_for_full_pages(
 ) -> None:
     server = FakeSearch(built_row_reply_rows * 5, form="row")
     client = await mock_vco_client(server)
-    paged = client.get_firewall_logs(_request(), filters=F.edge_name.contains("a"))
+    paged = client.firewall.get_firewall_logs(
+        _request(), filters=F.edge_name.contains("a")
+    )
 
     got = await paged.collect(2)
 
@@ -317,7 +327,7 @@ async def test_row_reply_pages_keep_within_the_max_limit(
     server = FakeSearch(built_row_reply_rows, form="row", max_limit=2)
     client = await mock_vco_client(server)
 
-    entries = await client.get_firewall_logs(_request())
+    entries = await client.firewall.get_firewall_logs(_request())
 
     assert len(entries) == 3
     assert [(c["from"], c["size"]) for c in server.calls] == [("0", "1000"), ("2", "2")]
@@ -328,7 +338,7 @@ async def test_a_filtered_read_of_an_empty_interval_stops_after_one_row_call(
 ) -> None:
     server = FakeSearch([])
     client = await mock_vco_client(server)
-    paged = client.get_firewall_logs(_request(), filters=F.session_id == 1)
+    paged = client.firewall.get_firewall_logs(_request(), filters=F.session_id == 1)
 
     assert await paged == []
     assert [call["size"] for call in server.calls] == ["1"]
@@ -340,7 +350,7 @@ async def test_a_window_whose_pages_repeat_one_row_and_skip_another_is_read_agai
 ) -> None:
     server = FakeSearch(_hit_rows(5, timedelta(minutes=1)), unstable=True)
     client = await mock_vco_client(server)
-    paged = client.get_firewall_logs(_request(limit=2))
+    paged = client.firewall.get_firewall_logs(_request(limit=2))
 
     entries = await paged
 
@@ -354,7 +364,7 @@ async def test_a_millisecond_still_short_of_its_count_is_reported_as_missing_row
 ) -> None:
     server = FakeSearch([_hit_row(n, START) for n in range(5)], unstable=True)
     client = await mock_vco_client(server)
-    paged = client.get_firewall_logs(_request(limit=2))
+    paged = client.firewall.get_firewall_logs(_request(limit=2))
 
     entries = await paged
 
@@ -371,7 +381,7 @@ async def test_a_row_repeated_within_one_page_is_returned_once(
     rows = _hit_rows(3, timedelta(minutes=1))
     client = await mock_vco_client(FakeSearch([*rows[:2], rows[1], rows[2]]))
 
-    entries = await client.get_firewall_logs(_request())
+    entries = await client.firewall.get_firewall_logs(_request())
 
     assert [e.session_id for e in entries] == [2, 1, 0]
 
@@ -388,7 +398,7 @@ async def test_a_row_reply_ending_on_an_empty_page_short_of_its_count_is_missing
         return httpx2.Response(200, json={"count": 5, "data": page, "metaData": meta})
 
     client = await mock_vco_client(handler)
-    paged = client.get_firewall_logs(_request())
+    paged = client.firewall.get_firewall_logs(_request())
 
     assert len(await paged) == 3
     assert (paged.truncated_reason, paged.missing) == ("short_of_count", 2)

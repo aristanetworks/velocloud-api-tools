@@ -30,6 +30,11 @@ from pyvelo.client.exceptions import (
     VersionRequiredError,
     WriteOutcomeUnknownError,
 )
+from pyvelo.client.groups.configuration import (
+    check_found_insert,
+    find_named_module,
+)
+from pyvelo.client.groups.edge import stack_with_levels
 from pyvelo.client.hub_services import missing_services
 from pyvelo.client.models.configuration.common import SegmentMetadata
 from pyvelo.client.models.configuration.qos.rule import QosRule
@@ -37,11 +42,6 @@ from pyvelo.client.models.configuration.ref_owners import ref_only_values
 from pyvelo.client.module_check import ModuleWrite, is_vco_assigned
 from pyvelo.client.module_reads import ModuleReads
 from pyvelo.client.module_write import ModulePlan, has_version, with_hub_rows
-from pyvelo.client.operations.configuration import (
-    check_found_insert,
-    find_named_module,
-)
-from pyvelo.client.operations.edge import stack_with_levels
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import (
     AnyStoredModule,
@@ -620,7 +620,7 @@ class ConfigPipeline:
             request.enterprise_id = enterprise_id
 
         stack = stack_with_levels(
-            await self.client.get_edge_configuration_stack(request)
+            await self.client.edge.get_edge_configuration_stack(request)
         )
         edge_config: EdgeConfiguration = stack[0]
         profile_config: EnterpriseConfigurationProfile = stack[1]
@@ -695,7 +695,7 @@ class ConfigPipeline:
         if enterprise_id is not None:
             request.enterprise_id = enterprise_id
 
-        config = await self.client.get_configuration(request)
+        config = await self.client.configuration.get_configuration(request)
 
         if isinstance(config, EdgeConfiguration):
             raise ValueError(  # noqa: TRY004 (an edge configuration is a valid answer, which this call refuses)
@@ -1173,12 +1173,12 @@ class ConfigPipeline:
         plan = _plan_to_compare(state, module)
         enterprise_id = state.resolver_context.enterprise_id
         found = await find_named_module(
-            client, module, plan, enterprise_id=enterprise_id
+            client.configuration, module, plan, enterprise_id=enterprise_id
         )
         if found is None:
             return
         _require_the_states(module, plan, found)
-        answer = await client.delete_configuration_module(
+        answer = await client.configuration.delete_configuration_module.send(
             DeleteConfigurationModule(
                 id_=found.id_,
                 enterprise_id=MISSING if enterprise_id is None else enterprise_id,
@@ -1513,11 +1513,13 @@ class ConfigPipeline:
         module = _profile_device_settings(state)
         at = sending.device_settings_at
         try:
-            sending.stored_already = await self.client.check_module_version(
-                module,
-                sending.changed[at],
-                enterprise_id=state.resolver_context.enterprise_id,
-                reads=sending.reads,
+            sending.stored_already = (
+                await self.client.configuration.check_module_version(
+                    module,
+                    sending.changed[at],
+                    enterprise_id=state.resolver_context.enterprise_id,
+                    reads=sending.reads,
+                )
             )
         except ModuleWriteError as error:
             # As a write refused for a stale version does: the state holds
@@ -1863,7 +1865,7 @@ class ConfigPipeline:
         read = GetConfiguration(id_=profile_id, with_=[GetConfigurationWith.MODULES])
         if enterprise_id is not None:
             read.enterprise_id = enterprise_id
-        fresh = await self.client.get_configuration(read)
+        fresh = await self.client.configuration.get_configuration(read)
         if not isinstance(fresh, EnterpriseConfigurationProfile):
             raise ValueError(  # noqa: TRY004 (an edge configuration is a valid answer, which this call refuses)
                 f"configuration {profile_id} is no longer a profile's: the VCO "
@@ -1877,7 +1879,7 @@ class ConfigPipeline:
         )
         if enterprise_id is not None:
             ask.enterprise_id = enterprise_id
-        composed = await self.client.get_edge_configuration_modules(ask)
+        composed = await self.client.edge.get_edge_configuration_modules.send(ask)
 
         edge = _ComparedEdge(
             edge_id, enterprise_id, EffectiveView(edge_config, fresh), composed
@@ -1961,7 +1963,7 @@ class ConfigPipeline:
                 ask.enterprise_id = enterprise_id
             rows.extend(
                 row.model_dump(mode="json", by_alias=True)
-                for row in await self.client.get_security_objects(ask)
+                for row in await self.client.enterprise.get_security_objects.send(ask)
             )
         return SecurityObjects.from_rows(rows)
 
@@ -3145,7 +3147,7 @@ async def _write_module(  # noqa: PLR0913 (existing: split it when it next chang
     profile_device_settings: DeviceSettingsConfigurationModule | None,
     reads: ModuleReads,
 ) -> ModuleWrite[Any]:
-    """``client.write_module``, with ``version_checked`` passed only when it is true.
+    """``client.configuration.write_module``. Pass ``version_checked`` only if true.
 
     A save without steps calls it as it always did, with the save's *reads*.
 
@@ -3153,7 +3155,7 @@ async def _write_module(  # noqa: PLR0913 (existing: split it when it next chang
     of the module's refs, and make no difference to a write that is not rebased.
     """
     if version_checked:
-        return await client.write_module(
+        return await client.configuration.write_module(
             module,
             plan,
             enterprise_id=enterprise_id,
@@ -3164,7 +3166,7 @@ async def _write_module(  # noqa: PLR0913 (existing: split it when it next chang
             profile_device_settings=profile_device_settings,
             reads=reads,
         )
-    return await client.write_module(
+    return await client.configuration.write_module(
         module,
         plan,
         enterprise_id=enterprise_id,

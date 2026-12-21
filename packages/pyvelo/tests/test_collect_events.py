@@ -361,13 +361,13 @@ async def test_recovery_selects_by_receipt_and_preserves_scope(
         ]
     )
     client = await mock_vco_client(vco.handler)
-    result = await client.poll_events(
+    result = await client.event.poll_events(
         enterprise_id=1, filters=F.edge_id == 1, event_types="EDGE_DOWN", start=start
     )
     assert [row.event_time for row in result.events] == [earlier]
     assert isinstance(result.cursor, str)
     assert result.behind > timedelta(0)
-    next_batch = await client.poll_events(result.cursor)
+    next_batch = await client.event.poll_events(result.cursor)
     assert [row.created for row in next_batch.events] == [end]
     assert next_batch.behind < result.behind
 
@@ -378,10 +378,10 @@ async def test_recovery_reports_unverified_history(
     vco = EventsVco([event_wire(event_time=START)], failing=True)
     client = await mock_vco_client(vco.handler)
     with pytest.raises(EventRecoveryError) as failed:
-        await client.poll_events(enterprise_id=1, start=START)
+        await client.event.poll_events(enterprise_id=1, start=START)
     assert failed.value.unresolved
     vco.failing = False
-    retried = await client.poll_events(failed.value.cursor)
+    retried = await client.event.poll_events(failed.value.cursor)
     assert [row.event_time for row in retried.events] == [START]
 
 
@@ -390,11 +390,11 @@ async def test_resume_refuses_scope_changes_before_reading(
 ) -> None:
     vco = EventsVco([])
     client = await mock_vco_client(vco.handler)
-    batch = await client.poll_events(enterprise_id=1)
+    batch = await client.event.poll_events(enterprise_id=1)
     with pytest.raises(StreamCursorError):
-        await client.poll_events(batch.cursor, enterprise_id=2)
+        await client.event.poll_events(batch.cursor, enterprise_id=2)
     with pytest.raises(StreamCursorError):
-        await client.poll_events(batch.cursor, filters=F.edge_id == 1)
+        await client.event.poll_events(batch.cursor, filters=F.edge_id == 1)
     with pytest.raises(StreamCursorError):
-        await client.poll_events("bad checkpoint")
+        await client.event.poll_events("bad checkpoint")
     assert not vco.requests

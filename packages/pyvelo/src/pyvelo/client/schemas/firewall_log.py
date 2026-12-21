@@ -15,7 +15,7 @@ from pyvelo.client.enums.firewall_log import (
     UrlReputationBand,
 )
 from pyvelo.client.exceptions import VcoOperationError
-from pyvelo.client.schemas.search import ReplyForm, SearchRow
+from pyvelo.client.schemas.search import ReplyForm, SearchRow, search_method
 from pyvelo.core import ApiInterval, PaginatedVcoModel, VcoModel
 
 __all__ = [
@@ -31,7 +31,7 @@ __all__ = [
 ]
 
 FIREWALL_LOG_RESOURCE: Final = "edgeFirewall"
-FIREWALL_LOG_METHOD: Final = f"search/{FIREWALL_LOG_RESOURCE}"
+FIREWALL_LOG_METHOD: Final = search_method(FIREWALL_LOG_RESOURCE)
 
 REPLY_FORM_NOTES: Final[Mapping[ReplyForm, str]] = {
     "hit": "served by hit replies",

@@ -11,6 +11,7 @@ from pyvelo.core.filters import F, S
 from pyvelo.frames import _time
 from pyvelo.frames.enums import FlowGroupBy, FlowMetric
 from pyvelo.frames.reader import FrameReader
+from pyvelo.testing.operations import StubGroups
 
 from ._replay import Replay
 
@@ -49,7 +50,7 @@ def _clock(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @final
-class FlowStub:
+class FlowStub(StubGroups):
     def __init__(self) -> None:
         self.requests: list[object] = []
 

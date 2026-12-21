@@ -57,14 +57,11 @@ class TestEnterpriseEdgeWithEnums:
             _ = GetEnterpriseEdgeList(enterprise_id=0)
 
     def test_edge_list_request_serializes_documented_helper_fields(self) -> None:
-        req = GetEnterpriseEdgeList(
-            enterprise_id=1, prev_page_link="previous", count=True
-        )
+        req = GetEnterpriseEdgeList(enterprise_id=1).model_copy(update={"count": True})
 
         dumped = req.model_dump(by_alias=True)
 
         assert dumped["enterpriseId"] == 1
-        assert dumped["prevPageLink"] == "previous"
         assert dumped["_count"] is True
 
 
@@ -78,7 +75,7 @@ class TestGetEnterpriseEdgeListOperation:
             with_=[GetEnterpriseEdgeListWith.SECURE_DEVICE_SECRETS],
         )
 
-        result = await client.get_enterprise_edge_list(request)
+        result = await client.enterprise.get_enterprise_edge_list.send(request)
 
         assert result == []
         client.paged.assert_called_once_with(
@@ -127,7 +124,7 @@ class TestGetEnterpriseEdgeListOperation:
         client = await mock_vco_client(handler)
         request = GetEnterpriseEdgeList(enterprise_id=1, limit=1)
 
-        result = await client.get_enterprise_edge_list(request)
+        result = await client.enterprise.get_enterprise_edge_list.send(request)
 
         assert [edge.name for edge in result] == ["Edge 1", "Edge 2"]
         assert sent == [None, "edge-cursor"]

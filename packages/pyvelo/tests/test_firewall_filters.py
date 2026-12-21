@@ -6,7 +6,7 @@ from uuid import UUID
 import pytest
 from firewall_ranks import VCO_RANK_NAMES
 from pydantic import BaseModel, ValidationError
-from pyvelo.client import FilterError
+from pyvelo.client import FilterError, VcoClient
 from pyvelo.client.enums.metrics import (
     EnterpriseFirewallEdgeSummaryMetric,
     EnterpriseFirewallEdgeSummarySortMetric,
@@ -237,28 +237,32 @@ async def test_firewall_operations_send_the_flat_list_and_rank(
     sent: list[JsonObject] = []
     client = await mock_vco_client(recorder(sent, [{"name": "a", "threatsCount": 3}]))
     given = F.source_ip.in_(["10.0.0.1", "10.0.0.2"]) & (F.dest_port == 0)
-    idps = await client.get_enterprise_firewall_idps_metrics(
+    idps = await client.metrics.get_enterprise_firewall_idps_metrics.where(
+        filters=given
+    ).send(
         m.GetEnterpriseFirewallIdpsMetrics(
             enterprise_id=1,
             view_by=EnterpriseFirewallIdpsViewBy.SIGNATURE_NAME,
             interval=INTERVAL,
-        ),
-        filters=given,
+        )
     )
-    edge = await client.get_edge_firewall_url_category_metrics(
+    edge = await client.metrics.get_edge_firewall_url_category_metrics.where(
+        filters=F.source_ip == "10.0.0.1", sort=[S.urls_blocked_count.desc()]
+    ).send(
         m.GetEdgeFirewallUrlCategoryMetrics(
             edge_id=1, view_by=FirewallUrlCategoryViewBy.URL_CATEGORY, interval=INTERVAL
-        ),
-        filters=F.source_ip == "10.0.0.1",
-        sort=[S.urls_blocked_count.desc()],
+        )
     )
-    enterprise = await client.get_enterprise_firewall_url_category_metrics(
-        m.GetEnterpriseFirewallUrlCategoryMetrics(
-            enterprise_id=1,
-            view_by=EnterpriseFirewallUrlCategoryViewBy.URL_CATEGORY,
-            interval=INTERVAL,
-        ),
-        filters=F.segment_logical_id == "seg",
+    enterprise = (
+        await client.metrics.get_enterprise_firewall_url_category_metrics.where(
+            filters=F.segment_logical_id == "seg"
+        ).send(
+            m.GetEnterpriseFirewallUrlCategoryMetrics(
+                enterprise_id=1,
+                view_by=EnterpriseFirewallUrlCategoryViewBy.URL_CATEGORY,
+                interval=INTERVAL,
+            )
+        )
     )
     assert sent[0]["filters"] == [
         {"field": "sourceIp", "op": "is", "value": "10.0.0.1"},
@@ -287,13 +291,14 @@ async def test_firewall_operation_refuses_an_integer_edge_id_without_a_lookup(
     sent: list[JsonObject] = []
     client = await mock_vco_client(recorder(sent, []))
     with pytest.raises(FilterError, match="edge"):
-        await client.get_enterprise_firewall_idps_metrics(
+        await client.metrics.get_enterprise_firewall_idps_metrics.where(
+            filters=F.edge_id == 42
+        ).send(
             m.GetEnterpriseFirewallIdpsMetrics(
                 enterprise_id=1,
                 view_by=EnterpriseFirewallIdpsViewBy.SIGNATURE_NAME,
                 interval=INTERVAL,
-            ),
-            filters=F.edge_id == 42,
+            )
         )
     assert sent == []
 
@@ -302,11 +307,12 @@ async def test_firewall_operation_keeps_its_report_on_an_empty_result(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     client = await mock_vco_client(recorder([], None))
-    read = await client.get_edge_firewall_url_category_metrics(
+    read = await client.metrics.get_edge_firewall_url_category_metrics.where(
+        filters=F.source_ip == "10.0.0.1"
+    ).send(
         m.GetEdgeFirewallUrlCategoryMetrics(
             edge_id=1, view_by=FirewallUrlCategoryViewBy.URL_CATEGORY, interval=INTERVAL
-        ),
-        filters=F.source_ip == "10.0.0.1",
+        )
     )
     assert read.result == []
     assert read.filter_report is not None
@@ -314,12 +320,13 @@ async def test_firewall_operation_keeps_its_report_on_an_empty_result(
 
 
 async def _ranks_only(
-    client: object, method: str, sort: Sort | None
+    client: VcoClient, method: str, sort: Sort | None
 ) -> Reported[list[BaseModel]]:
     read = cast(
-        "Callable[..., Awaitable[Reported[list[BaseModel]]]]", getattr(client, method)
+        "Callable[..., Awaitable[Reported[list[BaseModel]]]]",
+        getattr(client.metrics, method).where(sort=sort).send,
     )
-    return await read(RANKS_ONLY_READS[method][0], sort=sort)
+    return await read(RANKS_ONLY_READS[method][0])
 
 
 @pytest.mark.parametrize("method", RANKS_ONLY_READS)

@@ -792,7 +792,7 @@ class TestNsdTunnelMetrics:
     ) -> None:
         with skip_on_vco_limitation():
             try:
-                config = await vco_client.get_nsd_configuration(
+                config = await vco_client.enterprise.get_nsd_configuration.send(
                     GetNsdConfiguration(enterprise_id=enterprise_id)
                 )
             except VcoOperationError:

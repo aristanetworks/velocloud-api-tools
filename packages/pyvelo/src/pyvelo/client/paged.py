@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator, Callable, Generator, Iterable, Sequence
+from collections.abc import (
+    AsyncGenerator,
+    Callable,
+    Generator,
+    Iterable,
+    Sequence,
+)
 from contextlib import aclosing
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast, final, override
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, Final, Literal, cast, final, override
 
 from pydantic import MISSING
 
@@ -15,16 +21,24 @@ from pyvelo.core import PaginatedResult, PaginatedVcoModel, PaginationMetadata
 if TYPE_CHECKING:
     from pyvelo.client.filters.report import FilterReport
 
-type Fetch = Callable[[PaginatedVcoModel], AsyncGenerator[PaginatedResult[Any]]]
+type _Page = PaginatedResult[Any]
+type Fetch = Callable[[PaginatedVcoModel], AsyncGenerator[_Page]]
 type TruncationReason = Literal[
     "max_items", "scan_budget", "short_of_count", "unverified"
 ]
 
 FILTERED_SCAN_BUDGET = 20_000
 COLLECT_SCAN_FACTOR = 10
+_COUNT_NOT_READ: Final = (
+    "count asks the VCO for a total instead of rows, which a paged read does not "
+    "read; use the read's count operation where it has one, such as "
+    "get_link_degradation_details.count"
+)
 
 
-class Collected[T](NamedTuple):
+@final
+@dataclass(frozen=True, slots=True)
+class Collected[T]:
     """The items read, whether the read stopped early, and why."""
 
     items: list[T]
@@ -33,6 +47,8 @@ class Collected[T](NamedTuple):
     scanned: int = 0
     matched: int = 0
     missing: int = 0
+    rest: Paged[T] | None = field(default=None, compare=False, repr=False)
+    """The read of what this collect left, from where it stopped; None if nothing."""
 
 
 @final
@@ -66,6 +82,13 @@ class Paged[T]:
         """Read *request* through *fetch*; nothing is sent until consumed."""
         if scan_budget is not None and scan_budget < 0:
             raise ValueError("scan_budget must not be negative")
+        if request.model_dump(include={"count"}):
+            raise ValueError(_COUNT_NOT_READ)
+        self._start(fetch, request, scan_budget)
+
+    def _start(
+        self, fetch: Fetch, request: PaginatedVcoModel, scan_budget: int | None
+    ) -> None:
         self._fetch = fetch
         self._request = request
         self._scan_budget = scan_budget
@@ -75,6 +98,9 @@ class Paged[T]:
         self._truncated = False
         self._truncated_reason: TruncationReason | None = None
         self._transform: Callable[[list[Any]], list[T]] = list
+        self._head: list[Any] = []
+        self._head_transform: Callable[[list[Any]], list[T]] = list
+        self._sent: PaginatedVcoModel | None = None
         self._has_more = False
         self._next_page_link: str | None = None
         self._record = ReadRecord()
@@ -149,6 +175,7 @@ class Paged[T]:
         if self._sort is not None:
             return await self._collect_sorted(max_items, self._sort)
         items: list[T] = []
+        left: list[T] = []
         async with aclosing(self._pages(max_items)) as pages:
             async for page in pages:
                 room = max_items - len(items)
@@ -157,15 +184,31 @@ class Paged[T]:
                 if len(items) >= max_items and (len(page) > room or self._has_more):
                     self._truncated = True
                     self._truncated_reason = "max_items"
+                    left = page[room:]
                     break
-        return Collected(
-            items,
-            self._truncated,
-            self._truncated_reason,
-            self._scanned,
-            self._matched,
-            self.missing,
-        )
+        return self._collected(items, self._continuation(left))
+
+    async def batches(self, size: int) -> AsyncGenerator[list[T]]:
+        """Lists of at most *size* items, each collected where the one before stopped.
+
+        Each list gets a fresh scan budget. A budget stop with items yields them and
+        reads on; a budget stop with none raises ``VcoScanBudgetError``. A sorted read
+        reads to the end once, then serves its lists.
+        """
+        if size < 1:
+            raise ValueError("size must be at least 1")
+        read: Paged[T] | None = self
+        while read is not None:
+            collected = await read.collect(size)
+            if not collected.items and collected.reason == "scan_budget":
+                raise VcoScanBudgetError(
+                    scanned=collected.scanned,
+                    matched=0,
+                    scan_budget=read._budget(size),
+                )
+            if collected.items:
+                yield collected.items
+            read = collected.rest
 
     def within(self, scan_budget: int) -> Paged[T]:
         """The same read stopping after *scan_budget* VCO rows; 0 is unlimited."""
@@ -205,35 +248,32 @@ class Paged[T]:
 
     def filter(self, keep: Callable[[T], bool], *, budgeted: bool = True) -> Paged[T]:
         """A read of the items *keep* accepts; unbudgeted drops spend no scan budget."""
-        previous = self._transform
-        derived = self._derive()
+        derived = self._then(lambda page: [x for x in page if keep(x)])
         derived._filtered = self._filtered or budgeted
-        derived._transform = lambda page: [x for x in previous(page) if keep(x)]
         return derived
 
     def map[U](self, fn: Callable[[T], U]) -> Paged[U]:
         """A read of *fn* applied to each item."""
         self._unsorted()
-        previous = self._transform
-        derived: Paged[U] = self._derive()
-        derived._transform = lambda page: [fn(x) for x in previous(page)]
-        return derived
+        return self._then(lambda page: [fn(x) for x in page])
 
     def flat_map[U](self, fn: Callable[[T], Iterable[U]]) -> Paged[U]:
         """A read of the items *fn* makes from each item; ``scanned`` counts rows."""
         self._unsorted()
-        previous = self._transform
-        derived: Paged[U] = self._derive()
-        derived._transform = lambda page: [u for x in previous(page) for u in fn(x)]
-        return derived
+        return self._then(lambda page: [u for x in page for u in fn(x)])
 
     @classmethod
     def from_pages(cls, pages: Sequence[Sequence[T]]) -> Paged[T]:
         """A read over fixed *pages*, for mocks."""
         last = len(pages) - 1
 
-        async def fetch(_request: PaginatedVcoModel) -> AsyncGenerator[Any]:
-            for index, page in enumerate(pages):
+        async def fetch(
+            request: PaginatedVcoModel,
+        ) -> AsyncGenerator[_Page]:
+            link = request.next_page_link
+            start = 0 if link is MISSING else int(link.removeprefix("p")) + 1
+            for index in range(start, len(pages)):
+                page = pages[index]
                 more = index < last
                 meta = PaginationMetadata(
                     more=more, next_page_link=f"p{index}" if more else None
@@ -242,15 +282,62 @@ class Paged[T]:
 
         return cls(fetch, PaginatedVcoModel())
 
+    def _sibling[U](self, fetch: Fetch, request: PaginatedVcoModel) -> Paged[U]:
+        """A read of *request* with this read's budget, its request already checked."""
+        read: Paged[U] = object.__new__(Paged)
+        read._start(fetch, request, self._scan_budget)
+        return read
+
     def _derive[U](self) -> Paged[U]:
-        derived: Paged[U] = Paged(
-            self._fetch, self._request, scan_budget=self._scan_budget
-        )
+        derived: Paged[U] = self._sibling(self._fetch, self._request)
         derived._filtered = self._filtered
         derived._record = self._record
         derived._sort = self._sort
         derived._transform = cast("Callable[[list[Any]], list[U]]", self._transform)
+        derived._head = self._head
+        derived._head_transform = cast(
+            "Callable[[list[Any]], list[U]]", self._head_transform
+        )
         return derived
+
+    def _then[U](self, step: Callable[[list[T]], list[U]]) -> Paged[U]:
+        transform, head_transform = self._transform, self._head_transform
+        derived: Paged[U] = self._derive()
+        derived._transform = lambda page: step(transform(page))
+        derived._head_transform = lambda page: step(head_transform(page))
+        return derived
+
+    def _continuation(self, left: list[T]) -> Paged[T] | None:
+        """The read serving *left*, then the pages after the last one read."""
+        link = self._next_page_link
+        if self._sent is None:
+            fetch, request = self._fetch, self._request
+        elif not self._has_more or self._truncated_reason == "short_of_count":
+            if not left:
+                return None
+            fetch, request = _no_pages, self._request
+        elif link is None:
+            fetch, request = _no_link, self._request
+        else:
+            fetch = self._fetch
+            request = self._sent.model_copy(update={"next_page_link": link})
+        rest: Paged[T] = self._sibling(fetch, request)
+        rest._filtered = self._filtered
+        rest._record = self._record
+        rest._transform = self._transform
+        rest._head = left
+        return rest
+
+    def _collected(self, items: list[T], rest: Paged[T] | None) -> Collected[T]:
+        return Collected(
+            items,
+            self._truncated,
+            self._truncated_reason,
+            self._scanned,
+            self._matched,
+            self.missing,
+            rest,
+        )
 
     def _unsorted(self) -> None:
         if self._sort is not None:
@@ -295,7 +382,17 @@ class Paged[T]:
         self._scanned = self._matched = 0
         self._truncated = False
         self._truncated_reason = None
-        async with aclosing(self._fetch(self._first_request(max_items))) as results:
+        self._sent = None
+        if self._head:
+            self._has_more = self._fetch is not _no_pages
+            if self._has_more and self._request.next_page_link is not MISSING:
+                self._next_page_link = self._request.next_page_link
+            head = self._head_transform(self._head)
+            if count and max_items is None:
+                self._matched += len(head)
+            yield head
+        self._sent = self._first_request(max_items)
+        async with aclosing(self._fetch(self._sent)) as results:
             async for result in results:
                 budget = self._budget(max_items)
                 meta = result.metadata
@@ -355,19 +452,13 @@ class Paged[T]:
         self, max_items: int, sort: tuple[Callable[[Any], Any], bool]
     ) -> Collected[T]:
         items = await self._read_sorted(sort)
+        left: list[T] = []
         if len(items) > max_items:
             self._truncated = True
             self._truncated_reason = "max_items"
-            items = items[:max_items]
+            items, left = items[:max_items], items[max_items:]
         self._matched = len(items)
-        return Collected(
-            items,
-            self._truncated,
-            self._truncated_reason,
-            self._scanned,
-            self._matched,
-            self.missing,
-        )
+        return self._collected(items, self._continuation(left))
 
     async def _read_all(self) -> list[T]:
         if self._sort is not None:
@@ -385,3 +476,15 @@ class Paged[T]:
                 scan_budget=self._budget(None),
             )
         return items
+
+
+async def _no_pages(_request: PaginatedVcoModel) -> AsyncGenerator[_Page]:
+    for page in ():
+        yield page
+
+
+def _no_link(_request: PaginatedVcoModel) -> AsyncGenerator[_Page]:
+    raise ValueError(
+        "this read gives no page link to continue from; read it with async for "
+        "or pages() instead of continuing a collect"
+    )

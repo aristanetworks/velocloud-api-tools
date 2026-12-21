@@ -1,8 +1,10 @@
 """The base of every request a ``FilterSpec`` read sends."""
 
-from typing import Any, ClassVar, override
+from collections.abc import Mapping
+from typing import Any, ClassVar, Final, NamedTuple, override
 
-from pydantic import MISSING, AliasChoices, ConfigDict, field_validator, model_validator
+from pydantic import AliasChoices, ConfigDict, model_validator
+from pydantic.fields import FieldInfo
 
 from pyvelo.client.filters.spec import FilterSpec
 from pyvelo.core.base import VcoModel
@@ -23,6 +25,24 @@ _RAW_SORT = (
     "ordering of the keys the VCO cannot sort by, so the rows come back silently "
     "in another order. Pass the sort to the operation as sort="
 )
+_RAW_QUICK_SEARCH = (
+    "quick_search set on the request skips pyvelo's escaping and its filter report, "
+    "so the search is matched other than as written and goes unreported. Pass it "
+    "to the operation as quick_search="
+)
+_REFUSED: Final[Mapping[str, str]] = {
+    "filters": _RAW_FILTERS,
+    "sort_by": _RAW_SORT,
+    "sort": _RAW_SORT,
+    "quick_search": _RAW_QUICK_SEARCH,
+}
+"""Why a caller may not set each field pyvelo fills; one with no entry is accepted."""
+
+
+class _Refused(NamedTuple):
+    keys: frozenset[str]
+    default: object
+    reason: str
 
 
 class FilterableRequest(VcoModel):
@@ -30,6 +50,7 @@ class FilterableRequest(VcoModel):
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
     filterable: ClassVar[FilterSpec[Any]]
+    _refused: ClassVar[tuple[_Refused, ...]] = ()
 
     @model_validator(mode="before")
     @classmethod
@@ -41,32 +62,25 @@ class FilterableRequest(VcoModel):
                 raise ValueError(f"{', '.join(unknown)}: {_UNKNOWN_KEYS}")
         return data
 
-    @field_validator("filters", mode="before", check_fields=False)
+    @model_validator(mode="before")
     @classmethod
-    def _refuse_raw_filters(cls, value: object) -> object:
-        if value is not MISSING:
-            raise ValueError(_RAW_FILTERS)
-        return value
-
-    @field_validator("sort_by", mode="before", check_fields=False)
-    @classmethod
-    def _refuse_raw_sort_by(cls, value: object) -> object:
-        if value is not MISSING:
-            raise ValueError(_RAW_SORT)
-        return value
-
-    @field_validator("sort", mode="before", check_fields=False)
-    @classmethod
-    def _refuse_raw_rank(cls, value: object) -> object:
-        spec: FilterSpec[Any] | None = getattr(cls, "filterable", None)
-        if value is not MISSING and spec is not None and spec.ranks:
-            raise ValueError(_RAW_SORT)
-        return value
+    def _refuse_fields_pyvelo_fills(cls, data: object) -> object:
+        if isinstance(data, Mapping):
+            for keys, default, reason in cls._refused:
+                given = [data[key] for key in keys if key in data]  # pyright: ignore[reportUnknownVariableType]  # validator input is untyped JSON or keywords
+                if any(value != default for value in given):  # pyright: ignore[reportUnknownVariableType]  # validator input is untyped JSON or keywords
+                    raise ValueError(reason)
+        return data
 
     @classmethod
     @override
     def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:
         super().__pydantic_init_subclass__(**kwargs)
+        cls._refused = tuple(
+            _Refused(frozenset(_field_keys(name, info)), info.default, reason)
+            for name, info in cls.model_fields.items()
+            if info.init is False and (reason := _REFUSED.get(name)) is not None
+        )
         spec = cls.__dict__.get("filterable")
         if spec is None:
             return
@@ -90,13 +104,19 @@ class FilterableRequest(VcoModel):
             )
 
 
-def _keys(cls: type[FilterableRequest]) -> set[str]:
-    keys: set[str] = set()
-    for name, info in cls.model_fields.items():
-        keys |= {name, info.alias or name}
-        alias = info.validation_alias
-        if isinstance(alias, str):
-            keys.add(alias)
-        elif isinstance(alias, AliasChoices):
-            keys |= {choice for choice in alias.choices if isinstance(choice, str)}
+def _field_keys(name: str, info: FieldInfo) -> set[str]:
+    keys = {name, info.alias or name}
+    alias = info.validation_alias
+    if isinstance(alias, str):
+        keys.add(alias)
+    elif isinstance(alias, AliasChoices):
+        keys |= {choice for choice in alias.choices if isinstance(choice, str)}
     return keys
+
+
+def _keys(cls: type[FilterableRequest]) -> set[str]:
+    return {
+        key
+        for name, info in cls.model_fields.items()
+        for key in _field_keys(name, info)
+    }

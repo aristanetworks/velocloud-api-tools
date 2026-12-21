@@ -107,7 +107,7 @@ a list key, raise one without a path.
 
 ## Writing a configuration module
 
-`VcoClient.update_module(module, data)` writes a module's data as it was read,
+`client.configuration.update_module(module, data)` writes a module's data as it was read,
 with only the caller's changes applied, and returns the module as stored, of
 the class of `module`. When nothing changed it sends nothing and returns
 `module` itself. It is `plan_module` (`pyvelo.client.module_write`) followed by
@@ -227,7 +227,7 @@ set is, so that the pipeline needs no list of paths of its own:
 
 The module you pass in is not updated: it keeps the data and the `version` from
 before the write. Continue from the module `update_module` returns (`module =
-await client.update_module(module, data)`), and after `ConfigConflictError` or
+await client.configuration.update_module(module, data)`), and after `ConfigConflictError` or
 `WriteNotAppliedError` from `error.module`. After `WriteOutcomeUnknownError` the
 module as stored could not be read and the write may be stored: read the
 configuration again and compare before you write this module again.
@@ -241,7 +241,7 @@ given. `update_module` returns only the module; to see what the VCO stored its
 own way, use `write_module`, whose `ModuleWrite` has `left_out` and
 `server_changes`.
 
-`VcoClient.write_module(module, plan)` sends a plan as an update or an insert
+`client.configuration.write_module(module, plan)` sends a plan as an update or an insert
 that asks for the module as stored (`returnData`), and reads the module back
 when the VCO answers without it. An insert is always read back, whatever the
 VCO answered, because an insert's `returnData` does not promise refs: the module
@@ -658,7 +658,7 @@ stored one is kept as read by every write, like any key the models do not know,
 and `compare_effective` reports one the VCO composed as `unconverted`. To
 change or remove it, plan the module from the data as a mapping, with the key
 changed or left out, and write the plan: `plan = plan_module(module, data,
-level=ConfigContext.EDGE)`, then `await client.write_module(module, plan)`
+level=ConfigContext.EDGE)`, then `await client.configuration.write_module(module, plan)`
 (`ConfigContext.PROFILE` for a profile's module). (`update_module`
 takes a model, not a mapping.)
 
@@ -721,7 +721,12 @@ A paginated wrapper returns `Paged[T]`. Nothing is sent until it is read.
 | `await p` | Every row, as a list. |
 | `async for row in p` | Rows, one page fetched at a time. |
 | `async for page in p.pages()` | One list per page. |
-| `await p.collect(n)` | `Collected(items, truncated, reason, scanned, matched)` with at most `n` items. |
+| `await p.collect(n)` | `Collected(items, truncated, reason, scanned, matched, missing, rest)` with at most `n` items; `rest` reads on from where the collect stopped, or is `None`. |
+| `async for items in p.batches(n)` | Lists of at most `n` items, each collected where the one before stopped. |
+
+A paged operation read from a client group can also start from a saved cursor
+(`client.enterprise.get_enterprise_edges.resume(link)(enterprise_id=1)`), and one
+the VCO counts has `count(...)`, which takes the same fields and filters.
 
 `has_more`, `next_page_link`, `scanned`, `matched`, `truncated` and
 `truncated_reason` live on the `Paged` and reset on each read. The request is
@@ -801,7 +806,7 @@ async def follow(host, token, enterprise_ids, shutdown, save_batch):
     async with VcoClient(host, token) as client:
 
         async def consume(enterprise_id):
-            async for batch in client.stream_events(enterprise_id):
+            async for batch in client.event.stream_events(enterprise_id):
                 await save_batch(enterprise_id, batch)
 
         async with anyio.create_task_group() as workers:

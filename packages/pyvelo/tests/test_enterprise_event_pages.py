@@ -7,7 +7,7 @@ import pytest
 from event_rows import event_wire
 from pydantic import MISSING, ValidationError
 from pyvelo.client.enums.event import EventType
-from pyvelo.client.method_classes import is_read
+from pyvelo.client.method_classes import READ_METHODS
 from pyvelo.client.schemas.event import (
     CreatedRule,
     EnterpriseEventCount,
@@ -56,13 +56,13 @@ async def _sent_params(
         )
 
     client = await mock_vco_client(handler, read_only=True)
-    _ = await client._read_enterprise_event_page(request)  # pyright: ignore[reportPrivateUsage]
+    _ = await client.event._read_enterprise_event_page.send(request)  # pyright: ignore[reportPrivateUsage]
     assert sent[0]["method"] == "event/getEnterpriseEvents"
     return sent[0]["params"]
 
 
 def test_the_older_method_is_a_read() -> None:
-    assert is_read("event/getEnterpriseEvents")
+    assert "event/getEnterpriseEvents" in READ_METHODS
 
 
 async def test_page_request_params(mock_vco_client: MockVcoClientFactory) -> None:
@@ -135,7 +135,7 @@ async def test_a_page_parses_rows_with_and_without_id(
 
     client = await mock_vco_client(handler, read_only=True)
 
-    page = await client._read_enterprise_event_page(_page())  # pyright: ignore[reportPrivateUsage]
+    page = await client.event._read_enterprise_event_page.send(_page())  # pyright: ignore[reportPrivateUsage]
 
     assert [item.id_ for item in page.data] == [5, MISSING]
     assert (page.metadata.more, page.metadata.next_page_link) == (True, "next")
@@ -154,7 +154,7 @@ async def test_count_sends_the_request_with_count_and_returns_an_int(
     client = await mock_vco_client(handler, read_only=True)
     request = EnterpriseEventCount(enterprise_id=7, interval=_INTERVAL, edge_id=3)
 
-    assert await client._count_enterprise_events(request) == 297  # pyright: ignore[reportPrivateUsage]
+    assert await client.event._count_enterprise_events(request) == 297  # pyright: ignore[reportPrivateUsage]
     assert sent[0]["method"] == "event/getEnterpriseEventsList"
     assert sent[0]["params"] == {"enterpriseId": 7, "interval": _WIRE_INTERVAL, "edgeId": 3, "_count": True}  # fmt: skip  # noqa: E501
 
@@ -174,7 +174,7 @@ async def test_list_page_sends_the_request_and_returns_its_cursor(
     client = await mock_vco_client(handler, read_only=True)
     request = GetEnterpriseEvents(enterprise_id=7, interval=_INTERVAL, limit=2048)
 
-    page = await client._read_enterprise_event_list_page(request)  # pyright: ignore[reportPrivateUsage]
+    page = await client.event._read_enterprise_event_list_page.send(request)  # pyright: ignore[reportPrivateUsage]
 
     assert sent[0]["method"] == "event/getEnterpriseEventsList"
     assert sent[0]["params"] == {"enterpriseId": 7, "interval": _WIRE_INTERVAL, "limit": 2048}  # fmt: skip  # noqa: E501
@@ -222,7 +222,7 @@ async def test_the_count_sends_the_page_request_without_limit_and_a_second_earli
     end = utc_now().replace(microsecond=0) - 2 * DAY
     interval = ApiInterval(start=end - DAY, end=end)
 
-    result = await client.read_enterprise_events(
+    result = await client.event.read_enterprise_events(
         7, interval, event_types=[EventType.EDGE_DOWN], filters=F.severity == "CRITICAL"
     )
 

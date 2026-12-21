@@ -158,13 +158,13 @@ async def test_cancel_stalled_read_without_returning_partial_data(mode: str) -> 
 
         async def run() -> None:
             if mode == "paged":
-                _ = await client.get_enterprise_events(
+                _ = await client.event.get_enterprise_events.send(
                     GetEnterpriseEvents(enterprise_id=1)
                 )
             elif mode == "frame":
                 _ = await FrameReader(client, enterprise_id=1).collect_events(_WINDOW)
             else:
-                _ = await client.poll_events(enterprise_id=1, start=_START)
+                _ = await client.event.poll_events(enterprise_id=1, start=_START)
 
         async with asyncio.timeout(2), anyio.create_task_group() as workers:
             workers.start_soon(run)
@@ -198,7 +198,7 @@ async def test_caller_cancels_idle_stream() -> None:
     async with VcoClient(
         _HOST, _TOKEN, transport=httpx2.MockTransport(_stall)
     ) as client:
-        stream = client.stream_events(1)
+        stream = client.event.stream_events(1)
         first = await anext(stream)
         assert not first.events
         async with asyncio.timeout(2):
@@ -223,13 +223,13 @@ async def test_connection_timeout_stops_event_probes(mode: str) -> None:
 
         async def run() -> None:
             if mode == "get":
-                _ = await client.get_enterprise_events(
+                _ = await client.event.get_enterprise_events.send(
                     GetEnterpriseEvents(enterprise_id=1)
                 )
             elif mode == "collect":
                 _ = await FrameReader(client, enterprise_id=1).collect_events(_WINDOW)
             else:
-                _ = await client.poll_events(enterprise_id=1, start=_START)
+                _ = await client.event.poll_events(enterprise_id=1, start=_START)
 
         with pytest.raises(httpx2.ConnectTimeout):
             await run()
@@ -353,9 +353,9 @@ async def test_caller_cancels_concurrent_event_slices() -> None:
         asyncio.timeout(2),
         VcoClient(_HOST, _TOKEN, transport=httpx2.MockTransport(handler)) as client,
     ):
-        with patch.object(client, "_event_age_bracket", return_value=None):
+        with patch.object(client.event, "_event_age_bracket", return_value=None):
             async with anyio.create_task_group() as workers:
-                workers.start_soon(client.read_enterprise_events, 1, interval)
+                workers.start_soon(client.event.read_enterprise_events, 1, interval)
                 await stalled.wait()
                 workers.cancel_scope.cancel()
         assert blocked == 2
@@ -677,7 +677,7 @@ async def test_collect_events_preserves_multiple_slice_failures() -> None:
     ):
         reader = FrameReader(client, enterprise_id=1)
         with (
-            patch.object(client, "_event_age_bracket", return_value=None),
+            patch.object(client.event, "_event_age_bracket", return_value=None),
             pytest.raises(ExceptionGroup) as raised,
         ):
             _ = await reader.collect_events(interval)

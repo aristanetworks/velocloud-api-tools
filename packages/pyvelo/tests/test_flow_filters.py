@@ -330,11 +330,9 @@ async def test_ranked_operation_sends_its_plan_and_reports_it(
 ) -> None:
     sent: list[JsonObject] = []
     client = await mock_vco_client(recorder(sent, [{"name": 5, "application": 5}]))
-    read = await client.get_edge_app_metrics(
-        m.GetEdgeAppMetrics(edge_id=1, interval=INTERVAL, limit=5),
-        filters=F.app_id == 5,
-        sort=[S.bytes_rx.desc()],
-    )
+    read = await client.metrics.get_edge_app_metrics.where(
+        filters=F.app_id == 5, sort=[S.bytes_rx.desc()]
+    ).send(m.GetEdgeAppMetrics(edge_id=1, interval=INTERVAL, limit=5))
     assert [row.application for row in read.result] == [5]
     assert sent[0]["applications"] == ["5"]
     assert sent[0]["sort"] == "bytesRx"
@@ -346,9 +344,9 @@ async def test_empty_ranked_result_keeps_its_report(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     client = await mock_vco_client(recorder([], None))
-    read = await client.get_edge_app_series(
-        m.GetEdgeAppSeries(edge_id=1, interval=INTERVAL), filters=F.dest_port == 443
-    )
+    read = await client.metrics.get_edge_app_series.where(
+        filters=F.dest_port == 443
+    ).send(m.GetEdgeAppSeries(edge_id=1, interval=INTERVAL))
     assert read.result == []
     assert read.filter_report is not None
     assert read.filter_report.sort_sent == (S.total_bytes.desc(),)
@@ -364,11 +362,10 @@ async def test_visibility_operation_pages_with_the_vcos_part_and_filters_the_res
         {"name": "other", "count": 2},
     ]
     client = await mock_vco_client(paged_rows_handler(sent, rows))
-    found = await client.get_edge_flow_visibility_metrics(
-        m.GetEdgeFlowVisibilityMetrics(edge_id=1, interval=INTERVAL),
+    found = await client.metrics.get_edge_flow_visibility_metrics.where(
         filters=All(all=[F.app_id == 1, F.next_hop == "hub"]),
         sort=[S.total_bytes.desc()],
-    )
+    ).send(m.GetEdgeFlowVisibilityMetrics(edge_id=1, interval=INTERVAL))
     assert [row.next_hop for row in found] == ["hub"]
     assert sent[0]["filters"] == {
         "and": [{"field": "application", "operator": "is", "value": 1}]
@@ -402,10 +399,9 @@ async def test_visibility_quick_search_is_sent_and_reported(
 ) -> None:
     sent: list[JsonObject] = []
     client = await mock_vco_client(paged_rows_handler(sent, []))
-    found = client.get_edge_flow_visibility_metrics(
-        m.GetEdgeFlowVisibilityMetrics(edge_id=1, interval=INTERVAL),
-        quick_search="10.0",
-    )
+    found = client.metrics.get_edge_flow_visibility_metrics.where(
+        quick_search="10.0"
+    ).send(m.GetEdgeFlowVisibilityMetrics(edge_id=1, interval=INTERVAL))
     _ = await found
     assert sent[0]["quickSearch"] == "10.0"
     assert found.filter_report is not None

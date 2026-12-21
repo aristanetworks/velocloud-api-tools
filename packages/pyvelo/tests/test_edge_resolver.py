@@ -13,12 +13,13 @@ from pyvelo.core.filters import Filter
 from pyvelo.core.identity import EdgeId, EdgeIdentity, EdgeLogicalId
 from pyvelo.resolvers.base import ResolverContext
 from pyvelo.resolvers.edge import EdgeResolver
+from pyvelo.testing.operations import StubGroups
 
 EDGE1_UUID = uuid.UUID("11111111-1111-1111-1111-111111111111")
 EDGE2_UUID = uuid.UUID("22222222-2222-2222-2222-222222222222")
 
 
-class FakeEdgeClient:
+class FakeEdgeClient(StubGroups):
     def __init__(self, edges: Sequence[GetEnterpriseEdgesItem]) -> None:
         self.edges: list[GetEnterpriseEdgesItem] = list(edges)
         self.requests: list[GetEnterpriseEdges] = []

@@ -1,4 +1,3 @@
-import json
 from typing import cast
 
 import httpx2
@@ -57,15 +56,11 @@ def test_every_recording_parses_without_dropping_keys(name: str) -> None:
     assert missing_paths(raw, dumped) == []
 
 
-def test_details_request_takes_interval_with_a_page_link() -> None:
-    request = GetLinkDegradationDetails.model_validate(
-        {"interval": _INTERVAL, "nextPageLink": "t"}
-    )
-
-    body = json.loads(request.model_dump_json(by_alias=True, exclude_unset=True))
-
-    assert "interval" in body
-    assert body["nextPageLink"] == "t"
+def test_details_request_refuses_a_page_link_with_interval() -> None:
+    with pytest.raises(ValidationError, match="resume"):
+        _ = GetLinkDegradationDetails.model_validate(
+            {"interval": _INTERVAL, "nextPageLink": "t"}
+        )
 
 
 def test_details_request_requires_interval() -> None:
@@ -76,7 +71,7 @@ def test_details_request_requires_interval() -> None:
 
 
 def test_details_request_refuses_both_page_links() -> None:
-    with pytest.raises(ValidationError, match="at most one"):
+    with pytest.raises(ValidationError, match="prevPageLink"):
         _ = GetLinkDegradationDetails.model_validate(
             {"interval": _INTERVAL, "nextPageLink": "n", "prevPageLink": "p"}
         )
@@ -99,15 +94,15 @@ async def test_overview_and_summary_send_filters(
 
     client = await mock_vco_client(handler)
 
-    _ = await client.get_link_insights_overview(
-        GetLinkInsightsOverview.model_validate({"interval": _INTERVAL}),
-        filters=F.isp == "A",
-    )
-    _ = await client.get_link_degradation_summary(
+    _ = await client.monitoring.get_link_insights_overview.where(
+        filters=F.isp == "A"
+    ).send(GetLinkInsightsOverview.model_validate({"interval": _INTERVAL}))
+    _ = await client.monitoring.get_link_degradation_summary.where(
+        filters=F.isp == "A"
+    ).send(
         GetLinkDegradationSummary.model_validate(
             {"interval": _INTERVAL, "viewBy": "link"}
-        ),
-        filters=F.isp == "A",
+        )
     )
 
     assert [p["filters"] for p in sent] == [_ISP_FILTER, _ISP_FILTER]
@@ -137,7 +132,10 @@ async def test_replay_serves_details_pages_in_order(
     )
 
     pages = [
-        page async for page in client.get_link_degradation_details(request).pages()
+        page
+        async for page in client.monitoring.get_link_degradation_details.send(
+            request
+        ).pages()
     ]
 
     expected = [

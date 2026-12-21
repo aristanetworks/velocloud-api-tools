@@ -1,5 +1,6 @@
 from collections.abc import AsyncGenerator, Sequence
 from contextlib import aclosing
+from itertools import pairwise
 from typing import Any, ClassVar, final
 
 import pytest
@@ -40,12 +41,14 @@ class FakeFetch:
 
     def __call__(self, request: PaginatedVcoModel) -> AsyncGenerator[Any]:
         self.requests.append(request)
-        return self._run()
+        link = request.next_page_link
+        start = int(link[1:]) + 1 if isinstance(link, str) and link[1:].isdigit() else 0
+        return self._run(start)
 
-    async def _run(self) -> AsyncGenerator[PaginatedResult[Item]]:
+    async def _run(self, start: int) -> AsyncGenerator[PaginatedResult[Item]]:
         last = len(self.pages) - 1
         try:
-            for index, page in enumerate(self.pages):
+            for index, page in list(enumerate(self.pages))[start:]:
                 self.served += 1
                 more = index < last
                 meta = PaginationMetadata(
@@ -193,7 +196,7 @@ async def test_second_read_starts_at_request_cursor() -> None:
 
 
 async def test_starts_from_request_next_page_link() -> None:
-    paged, fetch = make([items(1)], Req(next_page_link="c9"))
+    paged, fetch = make([items(1)], Req().model_copy(update={"next_page_link": "c9"}))
     await paged
     assert fetch.requests[0].next_page_link == "c9"
 
@@ -735,3 +738,155 @@ async def test_sorted_leaves_the_original_unsorted() -> None:
     paged, _ = scrambled([2, 1])
     _ = paged.sorted(by_n)
     assert [x.n for x in await paged] == [2, 1]
+
+
+LAYOUTS = [[3, 3, 2], [1, 1, 1, 1], [5], [2, 0, 3]]
+
+
+def pages_of(sizes: Sequence[int]) -> list[list[Item]]:
+    flat = items(sum(sizes))
+    cuts = [sum(sizes[:k]) for k in range(len(sizes) + 1)]
+    return [flat[a:b] for a, b in pairwise(cuts)]
+
+
+def shaped(paged: Paged[Item], shape: str) -> Paged[Any]:
+    if shape == "filter":
+        return paged.filter(lambda x: x.n % 2 == 0)
+    if shape == "flat_map":
+        return paged.flat_map(lambda x: [x.n, -x.n])
+    if shape == "sorted":
+        return paged.sorted(lambda x: -x.n)
+    return paged
+
+
+@pytest.mark.parametrize("shape", ["plain", "filter", "flat_map", "sorted"])
+@pytest.mark.parametrize("sizes", LAYOUTS)
+@pytest.mark.parametrize("batch", [1, 2, 3, 4, 7])
+async def test_batches_lose_and_repeat_nothing(
+    shape: str, sizes: list[int], batch: int
+) -> None:
+    whole, _ = make(pages_of(sizes))
+    read, _ = make(pages_of(sizes))
+    got = [b async for b in shaped(read, shape).batches(batch)]
+    assert [x for b in got for x in b] == await shaped(whole, shape)
+    assert all(0 < len(b) <= batch for b in got)
+
+
+async def test_rest_after_mid_page_cut_serves_the_cut_page_then_reads_on() -> None:
+    i = items(8)
+    paged, fetch = make([i[:3], i[3:6], i[6:]])
+    first = await paged.collect(4)
+    assert first.items == i[:4]
+    assert first.rest is not None
+    second = await first.rest.collect(10)
+    assert second.items == i[4:]
+    assert second.rest is None
+    assert not second.truncated
+    assert second.scanned == 2
+    assert [r.next_page_link for r in fetch.requests] == [MISSING, "p1"]
+    assert (
+        fetch.requests[1].model_dump()["limit"]
+        == fetch.requests[0].model_dump()["limit"]
+    )
+
+
+async def test_rest_at_page_boundary_reads_the_next_page() -> None:
+    i = items(6)
+    paged, fetch = make([i[:3], i[3:]])
+    first = await paged.collect(3)
+    assert first.rest is not None
+    assert await first.rest == i[3:]
+    assert fetch.requests[-1].next_page_link == "p0"
+
+
+async def test_rest_is_none_when_nothing_is_left() -> None:
+    i = items(3)
+    paged, _ = make([i[:2], i[2:]])
+    assert (await paged.collect(3)).rest is None
+
+
+async def test_rest_of_last_page_reads_nothing_more() -> None:
+    i = items(3)
+    paged, fetch = make([i])
+    first = await paged.collect(1)
+    assert first.rest is not None
+    assert await first.rest == i[1:]
+    assert len(fetch.requests) == 1
+
+
+async def test_rest_of_sorted_read_serves_the_sorted_remainder_without_fetching() -> (
+    None
+):
+    i = items(5)
+    paged, fetch = make([i[:2], i[2:]])
+    first = await paged.sorted(lambda x: -x.n).collect(2)
+    assert first.rest is not None
+    assert [x.n for x in await first.rest] == [2, 1, 0]
+    assert len(fetch.requests) == 1
+
+
+async def test_rest_can_be_read_again_and_filtered() -> None:
+    i = items(8)
+    paged, _ = make([i[:3], i[3:6], i[6:]])
+    rest = (await paged.collect(4)).rest
+    assert rest is not None
+    assert await rest == await rest
+    assert [x.n async for x in rest.filter(lambda x: x.n % 2 == 1)] == [5, 7]
+
+
+async def test_rest_gets_a_fresh_scan_budget() -> None:
+    i = items(6)
+    paged, _ = make([[x] for x in i])
+    first = await paged.filter(lambda x: x.n >= 4).within(2).collect(5)
+    assert (first.items, first.reason) == ([], "scan_budget")
+    assert first.rest is not None
+    second = await first.rest.collect(5)
+    assert (second.items, second.reason, second.scanned) == ([], "scan_budget", 2)
+    assert second.rest is not None
+    assert await second.rest.collect(5) == Collected(
+        i[4:], truncated=False, scanned=2, matched=2
+    )
+
+
+async def test_batches_raise_when_a_budget_stop_finds_nothing() -> None:
+    i = items(6)
+    paged, _ = make([[x] for x in i])
+    with pytest.raises(VcoScanBudgetError):
+        _ = [b async for b in paged.filter(lambda x: x.n > 9).within(2).batches(3)]
+
+
+async def test_rest_of_a_read_without_page_links_refuses_to_read_on() -> None:
+    async def fetch(_request: PaginatedVcoModel) -> AsyncGenerator[Any]:
+        for page in (items(2), items(2)):
+            meta = PaginationMetadata(more=True)
+            yield PaginatedResult.model_construct(metadata=meta, data=page)
+
+    rest = (await Paged(fetch, Req()).collect(1)).rest
+    assert rest is not None
+    with pytest.raises(ValueError, match="no page link"):
+        await rest
+
+
+async def test_batches_reject_size_below_one() -> None:
+    paged, _ = make([[]])
+    with pytest.raises(ValueError, match="at least 1"):
+        _ = [b async for b in paged.batches(0)]
+
+
+async def test_fixed_pages_continue_after_the_saved_link() -> None:
+    async with aclosing(Paged.from_pages([[1], [2]]).batches(1)) as batches:
+        assert await anext(batches) == [1]
+        assert await anext(batches) == [2]
+        assert await anext(batches, None) is None
+
+
+async def test_buffered_rows_fill_a_batch_without_reading_ahead() -> None:
+    rows = items(3)
+    paged, fetch = make([rows[:2], rows[2:]])
+    rest = (await paged.collect(1)).rest
+    assert rest is not None
+    second = await rest.collect(1)
+    assert second.items == rows[1:2]
+    assert len(fetch.requests) == 1
+    assert second.rest is not None
+    assert await second.rest == rows[2:]

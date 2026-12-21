@@ -6,14 +6,13 @@ is in enterprise 2, where Voice is segment 1 and Guest is 2.
 
 import asyncio
 import uuid
-from collections.abc import Sequence
 from typing import Any, override
 
 import pytest
 from pydantic import MISSING
 from pyvelo.client.enums.enterprise import NetworkSegmentType
+from pyvelo.client.groups.edge import GetEdgeConfigurationStackResult
 from pyvelo.client.models.enterprise.network_segment import NetworkSegmentData
-from pyvelo.client.operations.edge import GetEdgeConfigurationStackResult
 from pyvelo.client.schemas.configuration import (
     EdgeConfiguration,
     EnterpriseConfigurationProfile,
@@ -136,7 +135,7 @@ class TwoEnterprises(MockVcoClient):
     @override
     async def get_enterprise_network_segments(
         self, request: GetEnterpriseNetworkSegments
-    ) -> Sequence[NetworkSegment]:
+    ) -> list[NetworkSegment]:
         await asyncio.sleep(0)
         assert request.enterprise_id is not MISSING
         return self.segments[request.enterprise_id]

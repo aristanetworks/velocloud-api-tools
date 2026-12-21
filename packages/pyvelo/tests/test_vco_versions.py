@@ -5,7 +5,6 @@ from pathlib import Path
 
 import pytest
 from pyvelo.client.availability import method_availability, parse_vco_version
-from pyvelo.client.operations._tagging import vco_method
 from pyvelo.client.schemas.system import VersionInfoResult
 from pyvelo.core.versions import (
     EVERY_VERSION,
@@ -135,9 +134,7 @@ def test_removed_in_at_or_before_since_is_refused_when_declared(
     removed_in: FeatureRelease,
 ) -> None:
     with pytest.raises(VcoVersionError, match="not after since"):
-        _ = vco_method(
-            "monitoring/getLinkFlapSummary", since=V7_0_0, removed_in=removed_in
-        )
+        _ = Availability(since=V7_0_0, removed_in=removed_in)
 
 
 def test_a_feature_release_before_7_has_no_third_number() -> None:

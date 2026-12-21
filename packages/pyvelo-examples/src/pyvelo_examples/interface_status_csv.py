@@ -462,13 +462,13 @@ async def run(args: InterfaceStatusArgs, out: TextIO) -> int:
     ) as client:
         enterprise_id = args.enterprise_id
         if enterprise_id is None:
-            enterprise = await client.get_enterprise(GetEnterprise())
+            enterprise = await client.enterprise.get_enterprise.send(GetEnterprise())
             enterprise_id = enterprise.id_
             logger.info(
                 "Enterprise from token: %s (ID %s)", enterprise.name, enterprise_id
             )
 
-        items = await client.get_enterprise_edges(
+        items = await client.enterprise.get_enterprise_edges.send(
             GetEnterpriseEdges(enterprise_id=enterprise_id)
         )
         edges = [Edge.from_item(item) for item in items]

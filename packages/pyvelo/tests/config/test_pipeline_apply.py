@@ -1,7 +1,6 @@
 """Tests for ConfigPipeline.apply()."""
 
 import uuid
-from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any, ClassVar, final, overload, override
 
@@ -870,7 +869,7 @@ class _ClientWithLab(MockVcoClient):
     @override
     async def get_enterprise_network_segments(
         self, request: GetEnterpriseNetworkSegments
-    ) -> Sequence[NetworkSegment]:
+    ) -> list[NetworkSegment]:
         answered = await super().get_enterprise_network_segments(request)
         return [
             *answered,

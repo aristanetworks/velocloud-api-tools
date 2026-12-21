@@ -7,7 +7,7 @@ from typing import Any, ClassVar, override
 import pytest
 from pydantic import MISSING, BaseModel, ConfigDict
 from pyvelo.client.enums.configuration import ConfigurationModuleName
-from pyvelo.client.operations.edge import (
+from pyvelo.client.groups.edge import (
     GetEdgeConfigurationStackResult,
     GetEdgeConfigurationStackResultModel,
 )
@@ -325,7 +325,7 @@ async def test_the_mock_client_holds_the_services_it_adds_as_objects() -> None:
 @pytest.mark.asyncio
 async def test_the_mock_client_holds_the_segment_it_answers_as_an_object() -> None:
     client = MockVcoClient()
-    (segment,) = await client.get_enterprise_network_segments(
+    (segment,) = await client.enterprise.get_enterprise_network_segments.send(
         GetEnterpriseNetworkSegments()
     )
     held = client.store.objects[segment.id_]
@@ -405,7 +405,7 @@ async def test_every_module_of_the_stack_the_client_reads_has_its_layers_level()
         client.store.add_configuration(row)
     client.store.add_stack(_EDGE_CONFIG_ID, _PROFILE_CONFIG_ID)
 
-    edge, profile = await client.get_edge_configuration_stack(
+    edge, profile = await client.edge.get_edge_configuration_stack(
         GetEdgeConfigurationStack(edge_id=42)
     )
 

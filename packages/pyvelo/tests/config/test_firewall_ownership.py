@@ -28,6 +28,7 @@ from pyvelo.resolvers.address_group import AddressGroupResolver
 from pyvelo.resolvers.base import ResolverContext, ResolverRegistry
 from pyvelo.resolvers.service_group import ServiceGroupResolver
 from pyvelo.testing import MockVcoClient, make_module_json, make_segment_resolver
+from pyvelo.testing.operations import StubGroups
 from segment_helpers import GLOBAL, GUEST, ds_entry, firewall_entry, qos_entry
 from test_state_plan import (  # pyright: ignore[reportImplicitRelativeImport]
     PROFILE_FW,
@@ -352,7 +353,7 @@ class FakeGroup:
 
 
 @final
-class ObjectGroupClient:
+class ObjectGroupClient(StubGroups):
     """Answers ``get_object_groups``.
 
     The answer holds the address group ``printers`` and the service group ``web``.

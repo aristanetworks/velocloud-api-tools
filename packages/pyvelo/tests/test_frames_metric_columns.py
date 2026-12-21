@@ -22,6 +22,7 @@ from pyvelo.core import ApiInterval
 from pyvelo.frames._helpers import camel_to_snake, metric_columns
 from pyvelo.frames.enums import FlowGroupBy, FlowMetric
 from pyvelo.frames.reader import FrameReader
+from pyvelo.testing.operations import StubGroups
 
 from ._replay import recording
 
@@ -43,7 +44,7 @@ def interval() -> ApiInterval:
 
 
 @final
-class Stub:
+class Stub(StubGroups):
     def __init__(
         self,
         *,
