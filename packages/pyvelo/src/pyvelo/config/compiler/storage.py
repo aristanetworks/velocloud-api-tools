@@ -143,7 +143,8 @@ CREATE TABLE IF NOT EXISTS tenants (
 CREATE TABLE IF NOT EXISTS bindings (
  tenant TEXT REFERENCES tenants, entity TEXT, kind TEXT, native INTEGER,
  logical TEXT, parent TEXT NOT NULL DEFAULT '', witness TEXT NOT NULL,
- state TEXT NOT NULL DEFAULT 'live', custodian TEXT, PRIMARY KEY(tenant,entity)
+ state TEXT NOT NULL DEFAULT 'live', custodian TEXT, grant_id TEXT,
+ PRIMARY KEY(tenant,entity)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS native_id
  ON bindings(tenant,kind,parent,native) WHERE state='live';
@@ -198,7 +199,7 @@ def connect(path: Path) -> sqlite3.Connection:
             raise PermissionError("Ledger requires a private file")
     finally:
         os.close(fd)
-    db = sqlite3.connect(path, isolation_level=None)
+    db = sqlite3.connect(path.absolute(), isolation_level=None)
     try:
         _initialize(db)
     except BaseException:

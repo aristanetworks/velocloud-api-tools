@@ -43,15 +43,18 @@ def test_two_workspaces_cannot_acquire_overlapping_claims(
         lease = store.acquire(TENANT, 0, "worker", future)
         with pytest.raises(Busy):
             other.acquire(TENANT, 0, "competing", future)
-        assert store.adopt(lease, (_PIN,), (first,)) == 1
+        pin = replace(_PIN, custody=False)
+        assert store.adopt(lease, (pin,), (first,)) == 1
+        assert not store.can_retire("one", GROUP)
+        assert store.grant_custody(replace(lease, revision=1), pin, UUID(int=1)) == 2
         store.release(lease)
         with pytest.raises(Busy):
             other.acquire(TENANT, 0, "competing", future)
         assert other.snapshot(TENANT).owners == (first.slot,)
-        next_lease = other.acquire(TENANT, 1, "competing", future)
+        next_lease = other.acquire(TENANT, 2, "competing", future)
         with pytest.raises(Busy):
             other.adopt(next_lease, (), (second,))
-        assert other.snapshot(TENANT).revision == 1
+        assert other.snapshot(TENANT).revision == 2
         assert not other.can_retire("two", GROUP)
         assert not store.can_retire("one", replace(GROUP, generation=2))
     with open_ledger(path, workspace="one") as reopened:
@@ -71,7 +74,7 @@ def test_expiry_fences_the_same_holder_even_without_a_revision_change(
         stale = store.acquire(TENANT, 0, "same", 5)
         now = 5
         with pytest.raises(Busy):
-            store.adopt(stale, (_PIN,), ())
+            store.adopt(stale, (replace(_PIN, custody=False),), ())
         current = store.acquire(TENANT, 0, "same", 10)
         assert current.token > stale.token
         with pytest.raises(Busy):
@@ -86,8 +89,9 @@ def test_expiry_fences_the_same_holder_even_without_a_revision_change(
 def test_live_native_identity_cannot_be_bound_twice(tmp_path: Path) -> None:
     with open_ledger(tmp_path / "ledger") as store:
         lease = store.acquire(TENANT, 0, "runner", int(time()) + 60)
+        pin = replace(_PIN, custody=False)
         with pytest.raises(Busy):
-            store.adopt(lease, (_PIN, replace(_PIN, entity=NEW)), ())
+            store.adopt(lease, (pin, replace(pin, entity=NEW)), ())
         assert store.snapshot(TENANT).bindings == ()
 
 
@@ -100,3 +104,33 @@ def test_future_schema_is_refused(tmp_path: Path) -> None:
     db.close()
     with pytest.raises(ValueError, match="schema"):
         open_ledger(path)
+
+
+def test_import_cannot_grant_itself_custody(tmp_path: Path) -> None:
+    with open_ledger(tmp_path / "ledger", clock=lambda: 1) as store:
+        lease = store.acquire(TENANT, 0, "writer", 5)
+        with pytest.raises(Busy):
+            store.adopt(lease, (_PIN,), ())
+
+
+def test_conflicting_scalar_claims_cannot_share_a_slot(tmp_path: Path) -> None:
+    with open_ledger(tmp_path / "ledger", clock=lambda: 1) as store:
+        lease = store.acquire(TENANT, 0, "writer", 5)
+        opposite = replace(
+            _PARENT, predicate=Equals(value=False), verified=Known(value=False)
+        )
+        with pytest.raises(Busy):
+            store.adopt(lease, (), (_PARENT, opposite))
+
+
+def test_sqlite_special_names_still_open_durable_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    with (
+        open_ledger(Path(":memory:"), clock=lambda: 1) as first,
+        open_ledger(Path(":memory:"), clock=lambda: 1) as second,
+    ):
+        first.acquire(TENANT, 0, "first", 4)
+        with pytest.raises(Busy):
+            second.acquire(TENANT, 0, "second", 4)

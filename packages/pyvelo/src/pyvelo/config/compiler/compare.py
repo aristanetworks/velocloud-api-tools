@@ -82,7 +82,8 @@ def decide(previous: Previous | None, wanted: Claim | None, observed: Fact) -> D
     return Decision(_outcome(previous, wanted, observed), previous, wanted, observed)
 
 
-def _unit(predicate: Predicate) -> Predicate | None:
+def claim_unit(predicate: Predicate) -> Predicate | None:
+    """Identify independent contributions on the same slot."""
     match predicate:
         case Excludes(member) | Contains(member):
             return Contains(member)
@@ -102,7 +103,7 @@ def _bit(predicate: Contains | Excludes, exact: ExactMembers) -> Contains | Excl
 
 def _prior(old: list[Previous], predicate: Predicate) -> Previous | None:
     for record in old:
-        if _unit(record.predicate) == _unit(predicate):
+        if claim_unit(record.predicate) == claim_unit(predicate):
             return record
     if isinstance(predicate, (Contains, Excludes)):
         for record in old:
@@ -144,7 +145,7 @@ def _assess(
         (
             p
             for p in base.progress
-            if p.slot == slot and _unit(p.predicate) == _unit(predicate)
+            if p.slot == slot and claim_unit(p.predicate) == claim_unit(predicate)
         ),
         None,
     )
@@ -190,7 +191,7 @@ def compare(
     for record in baseline.previous:
         previous[record.slot].append(record)
     results = [_assess(c, previous[c.slot], graph, baseline) for c in claims]
-    held = {(c.slot, _unit(c.claim.predicate)) for c in claims}
+    held = {(c.slot, claim_unit(c.claim.predicate)) for c in claims}
     suspended = {
         r.slot
         for r in results
@@ -204,7 +205,7 @@ def compare(
         )
         for slot, remaining in previous.items()
         for p in remaining
-        if slot not in suspended and (slot, _unit(p.predicate)) not in held
+        if slot not in suspended and (slot, claim_unit(p.predicate)) not in held
     )
     blocked = [
         r.slot

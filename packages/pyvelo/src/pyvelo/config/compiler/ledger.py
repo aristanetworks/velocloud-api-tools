@@ -8,9 +8,10 @@ from pathlib import Path
 from time import time
 from types import TracebackType
 from typing import Self
+from uuid import UUID
 
 from pyvelo.config.compiler.baseline import Baseline, Binding, Previous
-from pyvelo.config.compiler.compare import covers_slot, satisfies
+from pyvelo.config.compiler.compare import claim_unit, covers_slot, satisfies
 from pyvelo.config.compiler.keys import Entity, Slot, Tenant
 from pyvelo.config.compiler.read_registry import inventory_reader
 from pyvelo.config.compiler.storage import connect, decode, encode, transaction
@@ -216,7 +217,7 @@ class Ledger:
                 (
                     key,
                     self.workspace,
-                    encode((part, record.predicate)),
+                    encode((part, claim_unit(record.predicate))),
                     encode(slot),
                     claim,
                     revision,
@@ -229,12 +230,30 @@ class Ledger:
         bindings: tuple[Binding, ...],
         previous: tuple[Previous, ...],
     ) -> int:
-        """Import explicitly granted pins and already verified ownership atomically."""
+        """Import field-only pins and already verified ownership atomically."""
         with self._write(lease) as key:
             for pin in bindings:
+                if pin.custody:
+                    raise Busy
                 self._pin(key, pin)
             for record in previous:
                 self._claim(key, record, lease.revision + 1)
+            self._advance(lease)
+        return lease.revision + 1
+
+    def grant_custody(self, lease: Lease, pin: Binding, approval: UUID) -> int:
+        """Record the caller-authenticated administrator grant for this exact pin."""
+        with self._write(lease) as key:
+            if any(s.owner == pin.entity for s in self._owners(key)):
+                raise Busy
+            changed = self._db.execute(
+                """UPDATE bindings SET custodian=?,grant_id=?
+                WHERE tenant=? AND entity=? AND witness=? AND state='live'
+                AND custodian IS NULL""",
+                (self.workspace, str(approval), key, encode(pin.entity), encode(pin)),
+            )
+            if not changed.rowcount:
+                raise Busy
             self._advance(lease)
         return lease.revision + 1
 
