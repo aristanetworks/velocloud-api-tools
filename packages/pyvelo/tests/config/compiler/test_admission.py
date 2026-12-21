@@ -99,7 +99,7 @@ async def test_shared_window_counts_dispatches_and_prioritizes_verification(
         budget = Budget(first, clock=lambda: now, sleep=delay)
         peer = Budget(other, clock=lambda: now, sleep=delay)
         transport = budget.wrap("connection", httpx2.MockTransport(send))
-        for _ in range(44):
+        for _ in range(43):
             with budget.dispatch(Dispatch("read")):
                 await transport.handle_async_request(httpx2.Request("GET", "/"))
         await peer.reserve("connection", "probe")
@@ -114,7 +114,7 @@ async def test_shared_window_counts_dispatches_and_prioritizes_verification(
             tasks.start_soon(visit, Dispatch("read"))
             tasks.start_soon(visit, Dispatch("verify"))
         assert order == ["verify", "read"]
-        assert calls[-2:] == [15.0, 15.0]
+        assert calls[-2:] == [10.0, 15.0]
         assert len([t for t in calls if t < 15]) == 44
 
 
@@ -129,7 +129,7 @@ async def test_cancellation_before_and_after_dispatch(tmp_path: Path) -> None:
     with open_ledger(tmp_path / "db") as store:
         budget = Budget(store, clock=lambda: 1, sleep=stall, max_pending=1)
         transport = budget.wrap("connection", httpx2.MockTransport(send))
-        for _ in range(44):
+        for _ in range(43):
             await budget.reserve("connection", "read")
         for expected in (True, False):
             dispatch = Dispatch("write", lambda: None)
@@ -137,3 +137,26 @@ async def test_cancellation_before_and_after_dispatch(tmp_path: Path) -> None:
                 await transport.handle_async_request(httpx2.Request("POST", "/"))
             assert dispatch.started == expected
             assert budget.pending == 0
+
+
+async def test_guard_time_does_not_shorten_the_window(tmp_path: Path) -> None:
+    now = 10.0
+
+    def guard() -> None:
+        nonlocal now
+        now = 11.0
+
+    async def delay(seconds: float) -> None:
+        nonlocal now
+        now += seconds
+
+    with open_ledger(tmp_path / "db") as store:
+        budget = Budget(store, clock=lambda: now, sleep=delay)
+        transport = budget.wrap(
+            "connection", httpx2.MockTransport(lambda _: httpx2.Response(200))
+        )
+        with budget.dispatch(Dispatch("write", guard)):
+            await transport.handle_async_request(httpx2.Request("POST", "/"))
+        for _ in range(44):
+            await budget.reserve("connection", "read")
+        assert now == 16

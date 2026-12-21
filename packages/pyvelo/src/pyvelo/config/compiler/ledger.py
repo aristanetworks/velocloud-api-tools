@@ -250,7 +250,14 @@ class Ledger:
             raise Busy
         return key
 
-    def reserve_call(self, connection: str, clock: Callable[[], float]) -> float:
+    def reserve_call(
+        self,
+        connection: str,
+        clock: Callable[[], float],
+        guard: Callable[[], None] | None,
+        *,
+        verification: bool,
+    ) -> float:
         """Charge the installation window atomically or return the remaining delay."""
         with transaction(self._db):
             now = clock()
@@ -261,9 +268,11 @@ class Ledger:
             count, first = self._db.execute(
                 "SELECT count(*),min(sent) FROM calls WHERE connection=?", (connection,)
             ).fetchone()
-            if count >= _CALL_LIMIT:
+            if count >= _CALL_LIMIT - int(not verification):
                 return float(first) + 5 - now
-            self._db.execute("INSERT INTO calls VALUES(?,?)", (connection, now))
+            if guard:
+                guard()
+            self._db.execute("INSERT INTO calls VALUES(?,?)", (connection, clock()))
             return 0
 
     def renew(self, lease: Lease, expires_at: int) -> None:

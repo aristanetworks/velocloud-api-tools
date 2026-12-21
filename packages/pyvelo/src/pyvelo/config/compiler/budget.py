@@ -25,13 +25,12 @@ class Dispatch:
     guard: Callable[[], None] | None = None
     started: bool = False
 
-    def start(self) -> None:
+    def check(self) -> None:
         """Check authorization after all client and transport waits."""
         if self.purpose == "write" and (self.started or self.guard is None):
             raise ValueError("Unapproved or repeated dispatch")
         if self.guard:
             self.guard()
-        self.started = True
 
 
 @dataclass(eq=False, slots=True)
@@ -62,8 +61,10 @@ class Budget:
 
     async def reserve(self, connection: ConnectionKey, purpose: Purpose) -> None:
         """Wait for a rolling-window slot without holding a database transaction."""
-        if self.pending >= self.max_pending:
+        if self.pending >= self.max_pending + int(purpose == "verify"):
             raise ValueError("Call queue full")
+        dispatch = self._current.get()
+        guard = dispatch.check if dispatch else None
         queue = self._queues[connection]
         ticket = _Ticket(verify=purpose == "verify")
         index = (
@@ -78,7 +79,11 @@ class Budget:
                 if queue[0] is not ticket:
                     await ticket.wake.wait()
                     ticket.wake = anyio.Event()
-                elif (delay := self.ledger.reserve_call(connection, self.clock)) > 0:
+                elif (
+                    delay := self.ledger.reserve_call(
+                        connection, self.clock, guard, verification=ticket.verify
+                    )
+                ) > 0:
                     await self.sleep(delay)
                 else:
                     return
@@ -118,7 +123,7 @@ class _Transport(httpx2.AsyncBaseTransport):
         if dispatch is None:
             raise ValueError("Missing dispatch context")
         await self.budget.reserve(self.connection, dispatch.purpose)
-        dispatch.start()
+        dispatch.started = True
         return await self.inner.handle_async_request(request)
 
     @override
