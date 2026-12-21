@@ -147,7 +147,8 @@ def decode[T](data: str, expected: type[T]) -> T:
 _SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS tenants (
  tenant TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 0,
- token INTEGER NOT NULL DEFAULT 0, holder TEXT, deadline INTEGER NOT NULL DEFAULT 0,
+ token INTEGER NOT NULL DEFAULT 0, holder TEXT, workspace TEXT, recovery TEXT,
+ deadline INTEGER NOT NULL DEFAULT 0,
  version INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS bindings (

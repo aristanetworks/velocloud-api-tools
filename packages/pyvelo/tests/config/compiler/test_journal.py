@@ -7,8 +7,9 @@ from uuid import UUID
 import pytest
 from compiler_examples import ADDRESSES, GROUP, PREFIX, claim_for
 from compiler_readings import TENANT
+from pyvelo.config.compiler.actions import Bind
 from pyvelo.config.compiler.baseline import Binding, BoundClaim, Previous
-from pyvelo.config.compiler.claims import Contains
+from pyvelo.config.compiler.claims import Contains, Equals
 from pyvelo.config.compiler.journal import (
     Attempt,
     AttemptKey,
@@ -100,3 +101,64 @@ def test_temporary_facts_and_restoration_survive_restart(tmp_path: Path) -> None
         assert not base.previous
         assert base.progress == (_RECORD,)
         assert base.obligations == (_RESTORE,)
+
+
+def test_recovery_cannot_erase_a_possible_send_by_changing_local_state(
+    tmp_path: Path,
+) -> None:
+    with open_ledger(tmp_path / "progress", clock=lambda: 1) as store:
+        lease = store.acquire(TENANT, 0, "writer", 5)
+        store.begin(lease, _RUN, "source", "digest", "scope")
+        store.prepare(lease, Attempt(_KEY, _EXPECTED))
+        store.sending(lease, _KEY)
+        store.release(lease)
+        recovery = store.acquire(TENANT, 0, "writer", 5, recovery=_RUN)
+        with pytest.raises(Busy):
+            store.unsent(replace(recovery, recovery=None), _KEY)
+        assert store.pending(TENANT)[0].stage == "sending"
+
+
+def test_create_binding_requires_the_confirmed_identity_and_all_expected_claims(
+    tmp_path: Path,
+) -> None:
+    with open_ledger(tmp_path / "progress", clock=lambda: 1) as store:
+        lease = store.acquire(TENANT, 0, "writer", 5)
+        store.begin(lease, _RUN, "source", "digest", "scope")
+        expected = replace(
+            _EXPECTED,
+            outputs=(Bind(GROUP, "numeric_id"), Bind(GROUP, "logical_id")),
+            claims=(_RESTORE,),
+        )
+        store.prepare(lease, Attempt(_KEY, expected))
+        store.sending(lease, _KEY)
+        store.answer(lease, _KEY, Answer("confirmed", created_id=24))
+        result = replace(_RESULT, bindings=(replace(_PIN, custody=True),))
+        with pytest.raises(Busy):
+            store.record(lease, _KEY, result)
+        right = Binding(
+            GROUP,
+            External(TENANT, AddressGroupIdentity("g", 24, UUID(int=9))),
+            custody=True,
+        )
+        with pytest.raises(Busy):
+            store.record(lease, _KEY, replace(result, bindings=(right,), previous=()))
+
+
+def test_restoration_is_scoped_and_rejects_foreign_references(tmp_path: Path) -> None:
+    with open_ledger(tmp_path / "db", clock=lambda: 1) as store:
+        lease = store.acquire(TENANT, 0, "writer", 5)
+        store.begin(lease, _RUN, "source", "digest", "scope")
+        store.prepare(lease, Attempt(_KEY, _EXPECTED))
+        store.sending(lease, _KEY)
+        store.answer(lease, _KEY, Answer("confirmed", 1))
+        foreign = replace(GROUP, tenant=replace(TENANT, enterprise_id=91))
+        fact = Previous(ADDRESSES, Equals(foreign), Known(foreign))
+        with pytest.raises(Busy):
+            store.record(lease, _KEY, Verified("proof", progress=(fact,)))
+        effect = Obligation("restore", _RECORD, 17, _RESTORE)
+        store.record(
+            lease, _KEY, Verified("proof", progress=(_RECORD,), obligations=(effect,))
+        )
+    with open_ledger(tmp_path / "db", workspace="other") as other:
+        assert not other.snapshot(TENANT).obligations
+        assert ADDRESSES in other.snapshot(TENANT).owners

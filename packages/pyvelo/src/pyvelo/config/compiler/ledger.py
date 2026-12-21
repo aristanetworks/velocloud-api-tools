@@ -17,6 +17,7 @@ from pyvelo.config.compiler.baseline import (
     ChildBinding,
     Previous,
 )
+from pyvelo.config.compiler.claims import Equals
 from pyvelo.config.compiler.compare import claim_unit, covers_slot, satisfies
 from pyvelo.config.compiler.journal import (
     Attempt,
@@ -116,14 +117,7 @@ class Ledger:
                     (key, self.workspace),
                 )
             )
-            obligations = tuple(
-                decode(item, BoundClaim)
-                for (item,) in self._db.execute(
-                    "SELECT restoration FROM obligations WHERE tenant=? "
-                    "AND resolution IS NULL",
-                    (key,),
-                )
-            )
+            obligations = tuple(claim for _, claim in self._obligations(key))
             children = tuple(
                 decode(item, ChildBinding)
                 for (item,) in self._db.execute(
@@ -146,6 +140,19 @@ class Ledger:
                 children=children,
             )
 
+    def _obligations(
+        self, key: str, *, foreign: bool = False
+    ) -> tuple[tuple[int, BoundClaim], ...]:
+        return tuple(
+            (row, decode(item, BoundClaim))
+            for row, item in self._db.execute(
+                """SELECT obligations.rowid,restoration FROM obligations JOIN runs
+            USING(tenant,run) WHERE tenant=? AND (workspace<>?)=?
+            AND resolution IS NULL""",
+                (key, self.workspace, foreign),
+            )
+        )
+
     def _owners(self, key: str) -> tuple[Slot, ...]:
         return tuple(
             decode(s, Slot)
@@ -154,7 +161,7 @@ class Ledger:
                 " AND workspace<>?",
                 (key, self.workspace),
             )
-        )
+        ) + tuple(c.slot for _, c in self._obligations(key, foreign=True))
 
     def can_retire(self, workspace: str, entity: Entity) -> bool:
         """Require an exact live generation and its recorded custodian."""
@@ -202,9 +209,18 @@ class Ledger:
                 raise Busy
             self._db.execute("INSERT OR IGNORE INTO tenants(tenant) VALUES(?)", (key,))
             row = self._db.execute(
-                """UPDATE tenants SET token=token+1,holder=?,deadline=?
+                """UPDATE tenants SET token=token+1,holder=?,deadline=?,
+                workspace=?,recovery=?
                 WHERE tenant=? AND revision=? AND deadline<=? RETURNING token""",
-                (owner, expires_at, key, revision, now),
+                (
+                    owner,
+                    expires_at,
+                    self.workspace,
+                    str(recovery.value) if recovery else None,
+                    key,
+                    revision,
+                    now,
+                ),
             ).fetchone()
             if not row:
                 raise Busy
@@ -214,8 +230,15 @@ class Ledger:
         key = encode(lease.tenant)
         row = self._db.execute(
             """SELECT revision FROM tenants WHERE tenant=? AND token=?
-            AND holder=? AND deadline>?""",
-            (key, lease.token, lease.owner, self.clock()),
+            AND holder=? AND workspace=? AND recovery IS ? AND deadline>?""",
+            (
+                key,
+                lease.token,
+                lease.owner,
+                self.workspace,
+                str(lease.recovery.value) if lease.recovery else None,
+                self.clock(),
+            ),
         ).fetchone()
         if (
             not row
@@ -506,9 +529,10 @@ class Ledger:
                 (tenant, self.workspace, encode(slot)),
             )
         owners = self._owners(tenant)
+        outstanding = self._obligations(tenant)
         for record in result.previous:
             self._claim(tenant, record, revision, owners)
-            self._resolve(tenant, record, result.witness)
+            self._resolve(outstanding, record, result.witness)
         for slot in changed.union(p.slot for p in result.progress):
             self._db.execute(
                 """UPDATE progress SET superseded=? WHERE tenant=? AND slot=?
@@ -522,7 +546,10 @@ class Ledger:
         run = str(key.run.value)
         tenant = encode(lease.tenant)
         for fact in result.progress:
-            if fact.slot.owner.tenant != lease.tenant:
+            if fact.slot.owner.tenant != lease.tenant or (
+                isinstance(fact.verified, Known)
+                and not _local(fact.verified.value, lease.tenant)
+            ):
                 raise Busy
             self._db.execute(
                 "INSERT INTO progress VALUES(?,?,?,?,?,NULL)",
@@ -532,6 +559,12 @@ class Ledger:
             if (
                 obligation.effect not in result.progress
                 or obligation.restore.slot.owner.tenant != lease.tenant
+                or (
+                    isinstance(obligation.restore.claim.predicate, Equals)
+                    and not _local(
+                        obligation.restore.claim.predicate.value, lease.tenant
+                    )
+                )
             ):
                 raise Busy
             self._db.execute(
@@ -546,13 +579,13 @@ class Ledger:
                 ),
             )
 
-    def _resolve(self, tenant: str, record: Previous, witness: str) -> None:
-        for row, encoded in self._db.execute(
-            """SELECT rowid,restoration FROM obligations
-            WHERE tenant=? AND resolution IS NULL""",
-            (tenant,),
-        ):
-            restore = decode(encoded, BoundClaim)
+    def _resolve(
+        self,
+        outstanding: tuple[tuple[int, BoundClaim], ...],
+        record: Previous,
+        witness: str,
+    ) -> None:
+        for row, restore in outstanding:
             if restore.slot == record.slot and satisfies(
                 restore.claim.predicate, record.verified
             ):

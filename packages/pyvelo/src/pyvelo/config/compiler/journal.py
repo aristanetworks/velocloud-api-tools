@@ -9,6 +9,7 @@ from pyvelo.config.compiler.baseline import Binding, BoundClaim, ChildBinding, P
 from pyvelo.config.compiler.coverage import Unit
 from pyvelo.config.compiler.keys import Entity, Slot, Tenant
 from pyvelo.config.compiler.publish.contract import Answer
+from pyvelo.core.identity import AddressGroupIdentity
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,9 +101,22 @@ class Attempt:
             or self.answer.rows == 0
         ):
             return False
-        return {p.entity for p in result.bindings if p.custody} == {
-            b.entity for b in self.expected.outputs
-        }
+        facts = {(p.slot, p.predicate) for p in (*result.previous, *result.progress)}
+        if any((c.slot, c.claim.predicate) not in facts for c in self.expected.claims):
+            return False
+        created = tuple(p for p in result.bindings if p.custody)
+        if not self.expected.outputs:
+            return not created
+        if len(created) != 1 or not self.answer:
+            return False
+        identity = created[0].external.resolver_identity
+        return (
+            created[0].entity == self.expected.entity
+            and all(b.entity == created[0].entity for b in self.expected.outputs)
+            and isinstance(identity, AddressGroupIdentity)
+            and self.answer.status == "confirmed"
+            and identity.id == self.answer.created_id
+        )
 
 
 @dataclass(frozen=True, slots=True)
