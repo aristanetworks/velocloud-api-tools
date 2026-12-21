@@ -133,6 +133,17 @@ class GroupWitness:
     protected: str
     entries: tuple[EntryWitness, ...] | None
 
+    @classmethod
+    def capture(cls, key: AddressGroupId, row: dict[str, Json]) -> "GroupWitness":
+        """Separate group membership and server save markers from protected fields."""
+        editable = {"name", "data", "version", "modified"}
+        return cls(
+            key,
+            fingerprint(row),
+            fingerprint({k: v for k, v in row.items() if k not in editable}),
+            entry_witnesses(row.get("data")),
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class Reading:
@@ -189,14 +200,8 @@ class Reading:
     @property
     def group_witnesses(self) -> frozenset[GroupWitness]:
         """Separate protected object fields from membership and save markers."""
-        editable = {"name", "data", "version", "modified"}
         return frozenset(
-            GroupWitness(
-                AddressGroupId(number),
-                fingerprint(row),
-                fingerprint({k: v for k, v in row.items() if k not in editable}),
-                entry_witnesses(row.get("data")),
-            )
+            GroupWitness.capture(AddressGroupId(number), row)
             for row in self.inventory.rows("address_groups")
             if (number := whole(row.get("id"))) is not None
         )

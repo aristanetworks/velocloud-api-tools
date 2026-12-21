@@ -7,9 +7,10 @@ import compiler_compare
 import pytest
 from compiler_compare import ComparisonCase, Revision, compare_runs
 from compiler_examples import PREFIX
+from compiler_publication import CAPS
 from compiler_readings import TENANT, consistent_reader
 from execute_helpers import U1, record_all
-from fake_vco import UPDATE
+from fake_vco import UPDATE, FakeVco
 from fake_vco_groups import INSERT_GROUP
 from fake_vco_renames import UPDATE_GROUP
 from lab_vco import ENTERPRISE
@@ -18,6 +19,7 @@ from pyvelo.config.compiler.source import read_workspace
 from pyvelo.config.load import Documents
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.profile import FirewallMatch, FirewallRule, GroupRef
+from pyvelo.config.state import Building
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.state_rename import JOURNAL
 from pyvelo.core.json import Json
@@ -336,3 +338,58 @@ async def test_unclaimed_firewall_settings_survive_rule_insertion(
     assert not result.legacy.preserved
     assert result.compiler
     assert result.compiler.preserved
+
+
+@pytest.mark.parametrize("status", ["pending", "created", "building"])
+async def test_unsettled_source_cannot_become_an_equivalent_create(
+    tmp_path: Path, state: Path, status: str
+) -> None:
+    store = FolderStore(state, GROUP_ONLY.target.name)
+    if status == "pending":
+        store.set_pending(GROUP)
+    elif status == "created":
+        store.set_id(GROUP, 1)
+    else:
+        store.write_building(GROUP, Building({}))
+    original = _digest_tree(state)
+    result = await compare_runs(ComparisonCase(_pair(tmp_path / "v2")), state)
+    assert _digest_tree(state) == original
+    assert result.status == "missing_evidence"
+    assert result.legacy is None
+    assert result.compiler is None
+
+
+async def test_verified_contents_cannot_replace_missing_ownership(
+    tmp_path: Path, state: Path
+) -> None:
+    await record_all(consistent_reader().fake, U1, FolderStore(state, U1.target.name))
+    pair = _pair(tmp_path / "v2", U1, group=False)
+    result = await compare_runs(ComparisonCase(pair, existing=True), state)
+    assert "ownership" in result.unexplained
+
+
+async def test_group_update_keeps_unmanaged_fields(
+    tmp_path: Path, state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeVco(release=CAPS.release)
+    after = fake.after[UPDATE_GROUP]
+
+    def disturb(_params: dict[str, Json], _result: Json) -> None:
+        after(_params, _result)
+        for row in fake.store.objects.values():
+            if row.get("type") == "address_group":
+                row["description"] = "changed"
+
+    fake.after[UPDATE_GROUP] = disturb
+    monkeypatch.setattr(compiler_compare, "FakeVco", lambda **_kwargs: fake)
+    original = GROUP_ONLY.address_groups[GROUP.name]
+    changed = original.model_copy(update={"prefixes": (PREFIX,)})
+    docs = replace(GROUP_ONLY, address_groups={GROUP.name: changed})
+    case = ComparisonCase(
+        _pair(tmp_path / "first"), _pair(tmp_path / "next", docs, different=True)
+    )
+    result = await compare_runs(case, state)
+    assert fake.count(UPDATE_GROUP) == 1
+    assert "preservation" in result.unexplained
+    assert result.legacy
+    assert not result.legacy.preserved

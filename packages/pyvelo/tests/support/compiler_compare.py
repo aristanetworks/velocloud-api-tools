@@ -21,7 +21,7 @@ from pyvelo.config.compiler.baseline import Baseline
 from pyvelo.config.compiler.claims import ExactMembers
 from pyvelo.config.compiler.compose import Intent, compose
 from pyvelo.config.compiler.decode import decode
-from pyvelo.config.compiler.envelopes import association_ids
+from pyvelo.config.compiler.envelopes import GroupWitness, association_ids, same_entries
 from pyvelo.config.compiler.execute import execute, fresh
 from pyvelo.config.compiler.keys import External, Field, Subject
 from pyvelo.config.compiler.ledger import Ledger, open_ledger
@@ -47,7 +47,7 @@ from pyvelo.config.run_report import RunReport
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.state_rename import JOURNAL
 from pyvelo.config.steps import Call, Write
-from pyvelo.core.identity import AddressGroupIdentity
+from pyvelo.core.identity import AddressGroupId, AddressGroupIdentity
 from pyvelo.core.json import Json, copy_json, dig, same_json
 from pyvelo.wire.fills import completed, fill_for
 from wire_approx import comparable
@@ -190,14 +190,45 @@ def _survives(before: dict[str, Json], after: dict[str, Json], *, fills: bool) -
     ) <= association_ids(as_object(after.get("refs")), churn=True)
 
 
-def _preservation(fake: FakeVco, docs: Documents) -> Callable[[int], bool]:
-    outside = others(fake, docs)
+def _group_preserved(fake: FakeVco, before: GroupWitness) -> bool:
+    row = fake.store.objects.get(before.key.value)
+    if row is None:
+        return False
+    after = GroupWitness.capture(before.key, row)
+    if (
+        before.protected != after.protected
+        or before.entries is None
+        or after.entries is None
+    ):
+        return False
+    retained = {e.key for e in before.entries} & {e.key for e in after.entries}
+    return same_entries(
+        tuple(e for e in before.entries if e.key in retained),
+        tuple(e for e in after.entries if e.key in retained),
+        network="network" in CAPS.transforms,
+    )
+
+
+def _preservation(
+    fake: FakeVco, scope: Documents, *, managed: Documents
+) -> Callable[[int], bool]:
+    outside = others(fake, scope)
+    groups = tuple(
+        GroupWitness.capture(AddressGroupId(number), row)
+        for number, row in fake.store.objects.items()
+        if row.get("type") == "address_group"
+        and row.get("name") in managed.address_groups
+    )
     modules = {number: copy_json(row) for number, row in fake.store.rows.items()}
 
     def preserved(fills: int) -> bool:
-        return outside == others(fake, docs) and all(
-            _survives(row, fake.store.rows.get(number, {}), fills=bool(fills))
-            for number, row in modules.items()
+        return (
+            outside == others(fake, scope)
+            and all(_group_preserved(fake, group) for group in groups)
+            and all(
+                _survives(row, fake.store.rows.get(number, {}), fills=bool(fills))
+                for number, row in modules.items()
+            )
         )
 
     return preserved
@@ -212,7 +243,7 @@ async def _legacy(
     previous: Documents | None = None,
 ) -> Effects:
     scope = docs if previous is None else _scope(docs, previous)
-    preserved = _preservation(fake, scope)
+    preserved = _preservation(fake, scope, managed=docs)
     since = len(fake.calls)
     report = await run(fake, docs, state)
     if recover and not report.ok:
@@ -265,20 +296,23 @@ async def _port(
 
 def _ownership_matches(base: Baseline, docs: Documents) -> bool:
     """A managed legacy group covers both collections, including empty ones."""
+    remaining = set(docs.address_groups)
     for pin in base.bindings:
         identity = pin.external.resolver_identity
         if not isinstance(identity, AddressGroupIdentity):
             continue
         owned = [p for p in base.previous if p.slot.owner == pin.entity]
-        if identity.name not in docs.address_groups:
+        if identity.name not in remaining:
             if owned:
                 return False
-        elif {p.slot.path for p in owned if isinstance(p.predicate, ExactMembers)} != {
+            continue
+        remaining.remove(identity.name)
+        if {p.slot.path for p in owned if isinstance(p.predicate, ExactMembers)} != {
             (Field("addresses"),),
             (Field("domains"),),
         }:
             return False
-    return True
+    return not remaining
 
 
 @dataclass(slots=True)
@@ -294,7 +328,7 @@ class _Replay:
 
     async def apply(self, plan: Review, docs: Documents) -> Effects:
         fake = self.port.fake
-        preserved = _preservation(fake, docs)
+        preserved = _preservation(fake, docs, managed=docs)
         since = len(fake.calls)
         previous = self.ledger.snapshot(TENANT).previous
         receipt = await execute(plan, approve(plan), self.ledger, self.port)
@@ -499,7 +533,7 @@ def _valid_pair(case: ComparisonCase, state: Path, expected: str) -> bool:
         *(m.resource for m in stored.completed),
     ):
         name.validate_python(key.name)
-    return True
+    return not (stored.pending or stored.building or stored.created_not_applied)
 
 
 async def compare_runs(case: ComparisonCase, root: Path) -> Differences:
