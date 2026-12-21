@@ -5,7 +5,7 @@ from typing import Final
 from uuid import UUID
 
 import pytest
-from compiler_examples import claim_for, create_group
+from compiler_examples import ADDRESSES, PREFIX, claim_for, create_group, load_reading
 from compiler_graphs import EMPTY, covered
 from compiler_planning import Step
 from compiler_readings import CONTRACT, TENANT
@@ -24,7 +24,7 @@ from pyvelo.config.compiler.actions import (
     World,
 )
 from pyvelo.config.compiler.baseline import Baseline, Binding
-from pyvelo.config.compiler.claims import Equals, Missing
+from pyvelo.config.compiler.claims import Equals, ExactMembers, Missing
 from pyvelo.config.compiler.coverage import Membership, Unit
 from pyvelo.config.compiler.dag import check_dag, to_dag
 from pyvelo.config.compiler.envelopes import Witness as ModuleWitness
@@ -229,3 +229,21 @@ def test_module_proofs_on_independent_goals_do_not_force_a_search() -> None:
     assert isinstance(plan, Witness)
     assert plan.publications == 65
     assert plan.searched_regions == 0
+
+
+async def test_a_population_reader_can_share_the_checked_allocation_order() -> None:
+    reading = await load_reading()
+    allocations = create_group(size=64)
+    edit = claim_for(ADDRESSES, ExactMembers((PREFIX,)))
+    intent = replace(allocations, claims=(*allocations.claims, edit))
+    changes = reconcile(intent, reading.graph, reading.base)
+    caps = replace(CONTRACT, variants=frozenset({"allocate_group", "edit_group"}))
+    problem = ground(changes, reading.graph, caps)
+    assert len(problem.candidates) == 65
+    plan = solve(problem, Limits())
+    assert isinstance(plan, Witness)
+    assert plan.publications == 65
+    assert plan.searched_regions == 0
+    assert not check_dag(problem, to_dag(plan))
+    reversed_actions = tuple(reversed(problem.candidates))
+    assert solve(replace(problem, candidates=reversed_actions), Limits()) == plan

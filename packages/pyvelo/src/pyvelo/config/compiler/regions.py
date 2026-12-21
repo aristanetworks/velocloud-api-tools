@@ -367,16 +367,22 @@ def _independent_saves(region: Region, initial: World) -> bool:
         and guard.evidence_need
         and isinstance(guard.predicate, Missing)
     }
+    certificates = {
+        scope
+        for action in actions
+        for scope in action.footprint.write_scopes
+        if isinstance(scope, (Membership, Range))
+    }
     scopes = Scopes(actions)
     writers: set[Scope] = set()
     readers: set[Scope] = set()
     for action in actions:
         fp = action.footprint
-        evidence = {s for s in fp.write_scopes if isinstance(s, (Membership, Range))}
+        evidence = fp.write_scopes & certificates
         if (
             fp.opaque
             or action.cleanup
-            or not evidence
+            or (not evidence and action.reads.isdisjoint(certificates))
             or any(
                 isinstance(r, Condition) and r.slot in evidence for r in action.produces
             )
