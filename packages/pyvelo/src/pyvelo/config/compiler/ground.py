@@ -56,7 +56,7 @@ def _missing(changes: ChangeSet, graph: Graph) -> tuple[Need, ...]:
         dict.fromkeys(
             (
                 *changes.missing,
-                *inventory_needs(graph.tenant),
+                *inventory_needs(graph.tenant, graph.scope),
                 *changes.observed.sources,
             )
         )

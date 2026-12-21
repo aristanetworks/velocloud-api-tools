@@ -192,8 +192,8 @@ class EvidenceSet:
             return self
         keys: set[Need | Unit | Slot] = {
             n
-            for n in inventory_needs(self.tenant)
-            if scope.needs(n) and n.population not in ("profiles", "edges")
+            for n in inventory_needs(self.tenant, scope)
+            if n.population not in ("profiles", "edges")
         }
         regions: dict[ProfileId, _Region] = {}
         if scope.profile and (region := self.regions.get(scope.profile)):

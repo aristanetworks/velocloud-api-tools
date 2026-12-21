@@ -5,7 +5,7 @@ from typing import Protocol
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.config.compiler import read_registry
 from pyvelo.config.compiler.compose import Intent
-from pyvelo.config.compiler.coverage import Need
+from pyvelo.config.compiler.coverage import Need, ReadScope
 from pyvelo.config.compiler.envelopes import Capabilities, PageBatch
 from pyvelo.config.compiler.keys import Subject, Tenant
 from pyvelo.core.identity import EdgeId, ProfileId
@@ -28,7 +28,7 @@ class Reader(Protocol):
         ...
 
 
-def inventory_needs(tenant: Tenant) -> tuple[Need, ...]:
+def inventory_needs(tenant: Tenant, scope: ReadScope | None = None) -> tuple[Need, ...]:
     """Complete owner, assignment and reference populations."""
     needs: list[Need] = []
     for feature in read_registry.read_features():
@@ -38,7 +38,7 @@ def inventory_needs(tenant: Tenant) -> tuple[Need, ...]:
         )
         if feature.additional:
             needs.extend(feature.additional(tenant))
-    return tuple(needs)
+    return tuple(n for n in needs if scope is None or scope.needs(n))
 
 
 def requirements(intent: Intent, subjects: tuple[Subject, ...]) -> tuple[Need, ...]:

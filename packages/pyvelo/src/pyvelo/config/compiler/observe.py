@@ -616,7 +616,7 @@ async def observe(
     if any(n.tenant != tenant for n in needs):
         raise ValueError("Mixed tenant query")
     queue = tuple(dict.fromkeys(needs))
-    if scope and queue != tuple(n for n in inventory_needs(tenant) if scope.needs(n)):
+    if scope and queue != inventory_needs(tenant, scope):
         raise ValueError("Incomplete scoped query")
     reading = await _read(reader, queue, 1, scope)
     if (
@@ -634,7 +634,5 @@ async def observe_step(
     """Read the complete dependency population selected by the owning feature."""
     operation = step.candidate.operation
     scope = registry.FEATURES.publisher(operation).scope(step.candidate)
-    needs = inventory_needs(operation.entity.tenant)
-    if scope:
-        needs = tuple(n for n in needs if scope.needs(n))
+    needs = inventory_needs(operation.entity.tenant, scope)
     return await observe(reader, needs, attempts=attempts, scope=scope)

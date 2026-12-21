@@ -109,7 +109,7 @@ def decode(reading: Reading, identities: ResolverView) -> Graph:
         for read in readers:
             read(obs, identities, owner, layer, module)
     sources = (
-        *(n for n in inventory_needs(tenant) if not scope or scope.needs(n)),
+        *inventory_needs(tenant, scope),
         *(
             module_need(tenant, ProfileId(p.id))
             for p in identities.profiles.identities()

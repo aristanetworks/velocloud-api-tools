@@ -250,7 +250,15 @@ def reconcile(intent: Intent, observed: Graph, baseline: Baseline) -> ChangeSet:
         issues.append(_issue("unsafe_loss"))
     missing = ()
     if changed:
-        needs = tuple(dict.fromkeys((*inventory_needs(before.tenant), *before.sources)))
+        allocations = frozenset(alignment.allocations)
+        scope_needed = (
+            before.scope if all(s.owner in allocations for s in changed) else None
+        )
+        needs = tuple(
+            dict.fromkeys(
+                (*inventory_needs(before.tenant, scope_needed), *before.sources)
+            )
+        )
         missing = tuple(n for n in needs if not before.covers(n))
         if not before.sources or missing:
             issues.append(_issue("incomplete_coverage"))
