@@ -435,16 +435,17 @@ def _same_rules(
     wanted: dict[str, Json], actual: dict[str, Json], *, assign_ids: bool
 ) -> bool:
     """Only unkeyed rules can acquire new IDs on a save."""
-    if not assign_ids or same_json(wanted, actual):
-        return same_json(wanted, actual)
+    same = same_json(wanted, actual)
+    if not assign_ids or same:
+        return same
     data = copy_json(actual)
     for before, after in zip(
-        rows_at(wanted, "segments"), rows_at(data, "segments"), strict=True
+        rows_at(wanted, "segments"), rows_at(data, "segments"), strict=False
     ):
         seen: set[UUID] = set()
         names: set[str] = set()
         for rule, saved in zip(
-            rows_at(before, "outbound"), rows_at(after, "outbound"), strict=True
+            rows_at(before, "outbound"), rows_at(after, "outbound"), strict=False
         ):
             name = saved.get("name")
             if not isinstance(name, str) or name in names:

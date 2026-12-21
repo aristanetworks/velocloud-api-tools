@@ -141,6 +141,14 @@ def _check_module(expected: Expected, after: Reading, success: Answer) -> None:
             ),
         )
 
+    extra = copy_json(row.row)
+    segment = rows_at(extra, "data", "segments")[0]
+    rules = rows_at(segment, "outbound")
+    segment["outbound"] = [*rules, {"name": "unexpected", "match": {}}]
+    longer = changed(extra)
+    result = verify(expected, success, decode(longer, after.identities), longer)
+    assert isinstance(result, Divergent)
+    assert result.reason == "outside_edit"
     foreign = copy_json(row.row)
     module_refs(foreign, ADDRESS_GROUP_REF)[0]["enterpriseId"] = (
         row.unit.tenant.enterprise_id + 1
