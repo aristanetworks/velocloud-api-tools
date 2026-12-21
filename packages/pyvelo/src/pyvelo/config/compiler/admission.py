@@ -10,7 +10,29 @@ import anyio
 from pyvelo.config.compiler.actions import Occurrence
 from pyvelo.config.compiler.coverage import Scope
 from pyvelo.config.compiler.dag import Dag, structure_issue
-from pyvelo.config.compiler.publish import Output
+from pyvelo.config.compiler.issues import IssueCode
+from pyvelo.config.compiler.publish import HoldCode, Output
+from pyvelo.config.compiler.publish.contract import Divergence, Uncertainty
+
+type Reason = (
+    IssueCode
+    | HoldCode
+    | Divergence
+    | Uncertainty
+    | Literal[
+        "lease_expired",
+        "busy",
+        "budget_wait",
+        "connection_failed",
+        "timeout",
+        "canceled",
+        "storage",
+        "stopped",
+        "prerequisite",
+        "invalid_transport",
+        "obligation_overdue",
+    ]
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,6 +42,7 @@ class Outcome:
     status: Literal["verified", "blocked", "refused", "uncertain", "divergent"]
     by: tuple[int, ...] = ()
     output: Output | None = None
+    reason: Reason | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,10 +140,14 @@ class Admission:
 
         async def worker(job: Job) -> None:
             nonlocal stopped
-            result = Outcome("uncertain")
+            result = Outcome("uncertain", reason="canceled")
             try:
                 await anyio.lowlevel.checkpoint_if_cancelled()
-                result = Outcome("refused") if stopped else await handler(job)
+                result = (
+                    Outcome("refused", reason="stopped")
+                    if stopped
+                    else await handler(job)
+                )
             finally:
                 if result.status != "verified":
                     stopped = True
@@ -152,6 +179,8 @@ class Admission:
             if i not in results:
                 failed = tuple(d for d in node.deps if results[d].status != "verified")
                 results[i] = (
-                    Outcome("blocked", failed) if failed else Outcome("refused")
+                    Outcome("blocked", failed, reason="prerequisite")
+                    if failed
+                    else Outcome("refused", reason="stopped")
                 )
         return dict(sorted(results.items()))

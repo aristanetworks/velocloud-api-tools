@@ -6,6 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import anyio
+import httpx2
 import pytest
 from api_tokens import TOKEN
 from compiler_examples import (
@@ -37,7 +38,9 @@ from pyvelo.config.compiler.ledger import Lease, Ledger, open_ledger
 from pyvelo.config.compiler.observe import ClientReader
 from pyvelo.config.compiler.queries import inventory_needs
 from pyvelo.config.compiler.reconcile import reconcile
+from pyvelo.config.compiler.recover import resume
 from pyvelo.config.compiler.registry import Selector
+from pyvelo.config.compiler.review import Review
 from pyvelo.config.compiler.values import Known
 from pyvelo.core.identity import ProfileIdentity
 from pyvelo.testing import make_transport
@@ -82,6 +85,7 @@ async def test_changed_guard_or_unapproved_effect_never_reaches_dispatch(
         port.limit = 4
         stale = await execute(plan, approve(plan), store, port)
         assert stale.sent == 0
+        assert stale.reason == "stale"
         assert not stale.stored
         assert not port.fake.count(INSERT_GROUP)
         assert store.snapshot(TENANT) == plan.baseline
@@ -119,6 +123,7 @@ async def test_expiry_after_dispatch_leaves_a_fenced_attempt(tmp_path: Path) -> 
         port.after_send = lambda: setattr(store, "clock", lambda: 10**12)
         receipt = await execute(plan, approve(plan), store, port)
         assert receipt.uncertain == (1,)
+        assert receipt.reason == "lease_expired"
         assert store.pending(TENANT)[0].stage == "sending"
         assert not receipt.started(2)
         assert len(store.snapshot(TENANT).bindings) == 3
@@ -467,4 +472,100 @@ async def test_a_long_read_renews_its_writer_lease(
         assert result.stored
         assert result.recorded == (1, 2)
         assert result.sent == 2
+        assert not store.pending(TENANT)
+
+
+@pytest.mark.parametrize("failed", [1, 2])
+async def test_connection_failure_before_request_is_unsent_and_replanned(
+    tmp_path: Path, failed: int
+) -> None:
+    with open_ledger(tmp_path / "db", workspace="test") as store:
+        plan, port = await installed(store)
+        calls = 0
+
+        def connect(request: httpx2.Request) -> httpx2.Response:
+            nonlocal calls
+            calls += 1
+            if calls == failed:
+                raise httpx2.ConnectError("unavailable")
+            return port.fake(request)
+
+        port.writer = port.fake.client(
+            transport=port.budget.wrap(
+                TENANT.connection_key, httpx2.MockTransport(connect)
+            )
+        )
+        stopped = await execute(plan, approve(plan), store, port)
+        assert stopped.sent == failed - 1
+        assert stopped.outcomes[failed - 1].reason == "connection_failed"
+        assert stopped.reason == "connection_failed"
+        assert not store.pending(TENANT)
+        with closing(sqlite3.connect(tmp_path / "db")) as db:
+            assert db.execute(
+                "SELECT stage FROM attempts WHERE occurrence=?", (failed,)
+            ).fetchone() == ("unsent",)
+        again = await resume(stopped.run, store, port, plan.intent)
+        assert isinstance(again, Review)
+        assert len(again.dag.nodes) == 3 - failed
+        assert calls == failed
+        completed = await execute(again, approve(again), store, port)
+        assert completed.stored
+        assert port.fake.count(INSERT_GROUP) == 1
+
+
+async def test_read_error_after_send_is_not_an_unsent_connection_failure(
+    tmp_path: Path,
+) -> None:
+    with open_ledger(tmp_path / "db", workspace="test") as store:
+        plan, port = await installed(store)
+
+        def disconnect(request: httpx2.Request) -> httpx2.Response:
+            port.fake(request)
+            raise httpx2.ReadError("disconnected")
+
+        port.writer = port.fake.client(
+            transport=port.budget.wrap(
+                TENANT.connection_key, httpx2.MockTransport(disconnect)
+            )
+        )
+        receipt = await execute(plan, approve(plan), store, port)
+        assert receipt.uncertain == (1,)
+        assert receipt.reason == "lost"
+        assert store.pending(TENANT)
+        assert port.fake.count(INSERT_GROUP) == 1
+
+
+async def test_budget_starvation_has_a_bounded_refusal_reason(tmp_path: Path) -> None:
+    with open_ledger(tmp_path / "db", workspace="test") as store:
+        plan, port = await installed(store)
+
+        def saturate() -> None:
+            for _ in range(44):
+                store.reserve_call(
+                    TENANT.connection_key, lambda: port.now, None, purpose="probe"
+                )
+
+        port.before_send = saturate
+        receipt = await execute(plan, approve(plan), store, port)
+        assert not receipt.sent
+        assert receipt.outcomes[0].reason == "budget_wait"
+        assert not store.pending(TENANT)
+
+
+async def test_permission_revoked_after_preparation_prevents_dispatch(
+    tmp_path: Path,
+) -> None:
+    with open_ledger(tmp_path / "db", workspace="test") as store:
+        plan, port = await installed(store)
+
+        def revoke() -> None:
+            port.case = replace(
+                port.case,
+                plan=replace(plan, evidence=replace(plan.evidence, permissions="read")),
+            )
+
+        port.before_send = revoke
+        receipt = await execute(plan, approve(plan), store, port)
+        assert receipt.reason == "stale"
+        assert receipt.sent == 0
         assert not store.pending(TENANT)

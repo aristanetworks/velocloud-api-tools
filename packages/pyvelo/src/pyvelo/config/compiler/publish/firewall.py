@@ -18,7 +18,14 @@ from pyvelo.config.bindings.rules_get import (
     SIDE_KEYS,
     GroupKind,
 )
-from pyvelo.config.compiler.actions import Candidate, Condition, Occurrence, Physical, Remove, Set
+from pyvelo.config.compiler.actions import (
+    Candidate,
+    Condition,
+    Occurrence,
+    Physical,
+    Remove,
+    Set,
+)
 from pyvelo.config.compiler.baseline import Binding, BoundClaim, ChildBinding
 from pyvelo.config.compiler.changes import ChangeSet
 from pyvelo.config.compiler.claims import Equals, Missing

@@ -26,13 +26,16 @@ class Dispatch:
     journal: tuple[Lease, AttemptKey] | None = None
     renew: Callable[[], None] | None = None
     started: bool = False
+    revalidate: Callable[[], None] | None = None
 
     def check(self) -> None:
         """Check authorization after all client and transport waits."""
         if self.purpose == "write" and (
             self.started or self.guard is None or self.journal is None
         ):
-            raise ValueError("A single write requires a guard and journal attempt")
+            raise InvalidTransportError(
+                "A single write requires a guard and journal attempt"
+            )
         if self.guard:
             self.guard()
 
@@ -46,6 +49,18 @@ class Dispatch:
         self.refresh()
         if self.purpose == "write":
             raise RecheckRequiredError
+
+
+class InvalidTransportError(ValueError):
+    """The active transport cannot attest the authorized dispatch."""
+
+
+class UnsentError(Exception):
+    """The transport proved that no connection was established."""
+
+
+class BudgetError(TimeoutError):
+    """Dispatch capacity was unavailable within the admission limits."""
 
 
 class RecheckRequiredError(Exception):
@@ -81,10 +96,10 @@ class Budget:
     async def reserve(self, connection: ConnectionKey, purpose: Purpose) -> None:
         """Wait for a rolling-window slot without holding a database transaction."""
         if self.pending >= self.max_pending + int(purpose == "verify"):
-            raise ValueError("Call queue full")
+            raise BudgetError
         dispatch = self._current.get()
         if purpose == "write" and (not dispatch or dispatch.purpose != purpose):
-            raise ValueError("Missing journal for write")
+            raise InvalidTransportError("Missing journal for write")
         queue = self._queues[connection]
         ticket = _Ticket(verify=purpose == "verify")
         index = (
@@ -125,13 +140,15 @@ class Budget:
                 dispatch.journal is None
                 or dispatch.journal[0].tenant.connection_key != connection
             ):
-                raise ValueError("Wrong journal for connection")
+                raise InvalidTransportError("Wrong journal for connection")
             delay, _ = self.ledger.reserve_call(
                 connection, self.clock, None, purpose=purpose, check_only=True
             )
             if delay:
                 return delay
             self.ledger.sending(*dispatch.journal)
+            if dispatch.revalidate:
+                dispatch.revalidate()
         delay, deadline = self.ledger.reserve_call(
             connection,
             self.clock,
@@ -143,7 +160,7 @@ class Budget:
         if guard:
             guard()
         if self.clock() > deadline:
-            raise TimeoutError("Dispatch reservation expired")
+            raise BudgetError
         return 0
 
     @contextmanager
@@ -187,10 +204,21 @@ class _Transport(httpx2.AsyncBaseTransport):
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         dispatch = self.current.get()
         if dispatch is None:
-            raise ValueError("Missing dispatch context")
+            raise InvalidTransportError("Missing dispatch context")
         await self.budget.reserve(self.connection, dispatch.purpose)
         dispatch.started = True
-        response = await self.inner.handle_async_request(request)
+        try:
+            response = await self.inner.handle_async_request(request)
+        except (
+            httpx2.ConnectError,
+            httpx2.ConnectTimeout,
+            httpx2.PoolTimeout,
+            ConnectionRefusedError,
+        ) as exc:
+            if dispatch.purpose != "write":
+                raise
+            dispatch.started = False
+            raise UnsentError from exc
         dispatch.refresh()
         return response
 

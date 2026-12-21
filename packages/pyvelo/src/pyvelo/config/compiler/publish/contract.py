@@ -58,21 +58,27 @@ class Answer:
         return cls("module_updated")
 
 
+type Divergence = Literal[
+    "conflict", "refused", "association_lost", "outside_edit", "postcondition"
+]
+
+
 @dataclass(frozen=True, slots=True)
 class Divergent:
     """A conflict or an observed mismatch requires reconciliation."""
 
-    reason: Literal[
-        "conflict", "refused", "association_lost", "outside_edit", "postcondition"
-    ]
+    reason: Divergence
     refresh: Footprint
+
+
+type Uncertainty = Literal["unverified", "lost"]
 
 
 @dataclass(frozen=True, slots=True)
 class Uncertain:
     """A potentially dispatched operation without sufficient independent evidence."""
 
-    reason: Literal["unverified", "lost"]
+    reason: Uncertainty
     refresh: Footprint
 
 

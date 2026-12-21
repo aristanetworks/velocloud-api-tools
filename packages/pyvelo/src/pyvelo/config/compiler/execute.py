@@ -13,10 +13,16 @@ import httpx2
 from pyvelo.client.exceptions import VcoError
 from pyvelo.config.compiler import registry
 from pyvelo.config.compiler.actions import Bind, Occurrence
-from pyvelo.config.compiler.admission import Admission, Job, Outcome
+from pyvelo.config.compiler.admission import Admission, Job, Outcome, Reason
 from pyvelo.config.compiler.baseline import Baseline, Binding, BoundClaim, Previous
 from pyvelo.config.compiler.binding import with_children
-from pyvelo.config.compiler.budget import Dispatch, RecheckRequiredError
+from pyvelo.config.compiler.budget import (
+    BudgetError,
+    Dispatch,
+    InvalidTransportError,
+    RecheckRequiredError,
+    UnsentError,
+)
 from pyvelo.config.compiler.changes import ChangeSet
 from pyvelo.config.compiler.claims import Predicate
 from pyvelo.config.compiler.compose import Intent
@@ -24,6 +30,7 @@ from pyvelo.config.compiler.coverage import ReadScope, Scope, Unit
 from pyvelo.config.compiler.decode import decode
 from pyvelo.config.compiler.envelopes import Reading
 from pyvelo.config.compiler.graph import Graph
+from pyvelo.config.compiler.issues import Issue, IssueCode
 from pyvelo.config.compiler.journal import (
     Attempt,
     AttemptKey,
@@ -32,7 +39,7 @@ from pyvelo.config.compiler.journal import (
     Verified,
 )
 from pyvelo.config.compiler.keys import Entity, Slot, Tenant
-from pyvelo.config.compiler.ledger import Busy, Lease, Ledger
+from pyvelo.config.compiler.ledger import Busy, Lease, LeaseExpiredError, Ledger
 from pyvelo.config.compiler.publish import Hold, NoChange, Output, VerifiedBindings
 from pyvelo.config.compiler.publish.contract import Answer, Divergent, GroupImage
 from pyvelo.config.compiler.publish.firewall import unkeyed_rules
@@ -62,7 +69,43 @@ from pyvelo.config.compiler.transport import (
 from pyvelo.config.compiler.values import Absent, Known
 from pyvelo.core.identity import AddressGroupId, ResolutionError
 
+
+class RefusalError(Exception):
+    """A sanitized reason, safe to include in a receipt."""
+
+    def __init__(self, reason: Reason) -> None:
+        """Retain only the public diagnostic code."""
+        self.reason: Reason = reason
+        super().__init__(reason)
+
+
+def _reason(error: Exception) -> Reason:
+    if isinstance(error, RefusalError):
+        return error.reason
+    for kind, code in _FAILURES:
+        if isinstance(error, kind):
+            return code
+    return "invalid"
+
+
+_FAILURES: Final[tuple[tuple[type[Exception], Reason], ...]] = (
+    (LeaseExpiredError, "lease_expired"),
+    (UnsentError, "connection_failed"),
+    (BudgetError, "budget_wait"),
+    (Busy, "busy"),
+    (sqlite3.Error, "storage"),
+    (TimeoutError, "timeout"),
+    (httpx2.TimeoutException, "timeout"),
+    (VcoError, "read_failed"),
+    (httpx2.HTTPError, "read_failed"),
+    (ResolutionError, "unbound"),
+    (InvalidTransportError, "invalid_transport"),
+)
+
+
 EXECUTION_FAILURES: Final = (
+    RefusalError,
+    UnsentError,
     Busy,
     ValueError,
     ResolutionError,
@@ -84,6 +127,7 @@ class Receipt:
     revision: int
     stored: bool
     delivery: Literal["unverified"] = "unverified"
+    reason: Reason | None = None
 
     @property
     def recorded(self) -> tuple[int, ...]:
@@ -104,6 +148,13 @@ class Receipt:
         return 0 < ordinal <= len(self.outcomes) and self.outcomes[
             ordinal - 1
         ].status not in ("refused", "blocked")
+
+
+def _blocking(issues: tuple[Issue, ...]) -> IssueCode:
+    for issue in issues:
+        if issue.blocking:
+            return issue.code
+    return "incomplete_coverage"
 
 
 async def fresh(
@@ -128,14 +179,14 @@ async def fresh(
         or not reading.witnesses_match
         or reading.inventory.tenant != tenant
     ):
-        raise Busy
+        raise RefusalError(_blocking(reading.issues))
     identities = reading.identities
     reading = reading.restrict(scope)
     graph = decode(reading, identities)
     if any(i.blocking for i in graph.issues) or not all(
         graph.covers(n) for n in (*needs, *graph.sources)
     ):
-        raise Busy
+        raise RefusalError(_blocking(graph.issues))
     return reading, graph
 
 
@@ -312,7 +363,7 @@ class RunContext:
         """Check the grant and lease at the final transport boundary."""
         self.ledger.check(self.lease)
         if check_grant(self.plan, self.grant):
-            raise Busy
+            raise RefusalError("review_required")
 
     def validate(self, graph: Graph) -> None:
         """Compare exactly the witnesses read for this admission."""
@@ -321,7 +372,13 @@ class RunContext:
         if not current.complete or current.select(
             graph.scope
         ) != self.contract.current.select(graph.scope):
-            raise Busy
+            raise RefusalError("stale")
+
+    def revalidate(self) -> None:
+        """Recheck policy and scope just before charging the final slot."""
+        if self.latest is None:
+            raise RefusalError("incomplete_coverage")
+        self.validate(self.latest)
 
     def renew(self) -> None:
         """Renew while the current fence still holds."""
@@ -340,7 +397,13 @@ async def _dispatch(
     if isinstance(prepared, NoChange):
         answer = Answer("skipped")
     else:
-        dispatch = Dispatch("write", context.guard, (context.lease, key), context.renew)
+        dispatch = Dispatch(
+            "write",
+            context.guard,
+            (context.lease, key),
+            context.renew,
+            revalidate=context.revalidate,
+        )
         try:
             with (
                 store.dispatching(context.lease, key, lambda: dispatch.started),
@@ -352,7 +415,7 @@ async def _dispatch(
         except anyio.get_cancelled_exc_class() as exc:
             if dispatch.started:
                 raise
-            raise Busy from exc
+            raise RefusalError("canceled") from exc
         finally:
             if dispatch.started:
                 context.sent += 1
@@ -379,7 +442,7 @@ async def _visit(step: Occurrence, context: RunContext, number: int) -> Outcome:
     )
     prepared = materialize(step, reading, pins, context.contract)
     if isinstance(prepared, Hold):
-        return Outcome("refused")
+        return Outcome("refused", reason=prepared.code)
     key = AttemptKey(context.run, step.ordinal, number)
     expected = _expect(
         prepared.expected,
@@ -395,7 +458,7 @@ async def _visit(step: Occurrence, context: RunContext, number: int) -> Outcome:
     if not isinstance(checked, Publication):
         divergent = isinstance(checked, Divergent)
         context.ledger.stop(context.lease, key, divergent=divergent)
-        return Outcome("divergent" if divergent else "uncertain")
+        return Outcome("divergent" if divergent else "uncertain", reason=checked.reason)
     base = context.ledger.snapshot(tenant)
     result = evidence(
         expected,
@@ -420,9 +483,11 @@ async def run_one(step: Occurrence, context: RunContext) -> Outcome:
                 return await _visit(step, context, number)
             except RecheckRequiredError:
                 continue
-        return Outcome("refused")
-    except EXECUTION_FAILURES:
-        return Outcome("uncertain" if context.sent > before else "refused")
+        return Outcome("refused", reason="budget_wait")
+    except EXECUTION_FAILURES as exc:
+        return Outcome(
+            "uncertain" if context.sent > before else "refused", reason=_reason(exc)
+        )
 
 
 async def _finish(context: RunContext) -> bool:
@@ -437,7 +502,7 @@ async def _finish(context: RunContext) -> bool:
     )
     context.validate(context.latest)
     if reading.capabilities != plan.evidence.contracts:
-        raise Busy
+        raise RefusalError("stale")
     base = context.ledger.snapshot(context.lease.tenant)
     if not plan.dag.nodes:
         base = replace(base, reviewed=plan.baseline.reviewed)
@@ -515,14 +580,12 @@ def _start(
 ) -> RunContext:
     base = plan.baseline
     target = plan.intent.target
-    if (
-        not target
-        or ledger.workspace != target.key
-        or ledger is not port.budget.ledger
-        or check_review(plan, plan.evidence, grant)
-        or replace(ledger.snapshot(run.tenant), reviewed=base.reviewed) != base
-    ):
-        raise Busy
+    if not target or ledger.workspace != target.key or ledger is not port.budget.ledger:
+        raise RefusalError("tenant_mismatch")
+    if issues := check_review(plan, plan.evidence, grant):
+        raise RefusalError(issues[0].code)
+    if replace(ledger.snapshot(run.tenant), reviewed=base.reviewed) != base:
+        raise RefusalError("stale")
     lease = ledger.acquire(
         run.tenant, base.revision, str(run.value), int(ledger.clock()) + 60
     )
@@ -534,7 +597,8 @@ async def execute(
 ) -> Receipt:
     """Run this approval once and stop before any unsafe successor."""
     run = RunId(plan.baseline.tenant, uuid4())
-    outcomes = tuple(Outcome("refused") for _ in plan.dag.nodes)
+    outcomes: tuple[Outcome, ...] = ()
+    reason: Reason | None = None
     context = None
     stored = False
     try:
@@ -559,9 +623,20 @@ async def execute(
         outcomes = tuple((await admission.run(visit)).values())
         if all(o.status == "verified" for o in outcomes):
             stored = await _finish(context)
+        if not stored:
+            reason = (
+                next(
+                    (o.reason for o in outcomes if o.reason and o.status != "blocked"),
+                    None,
+                )
+                or "invalid_final"
+            )
         ledger.finish(context.lease, run, stored=stored)
-    except EXECUTION_FAILURES:
+    except EXECUTION_FAILURES as exc:
         stored = False
+        reason = _reason(exc)
+        if not outcomes:
+            outcomes = tuple(Outcome("refused", reason=reason) for _ in plan.dag.nodes)
     finally:
         if context:
             with suppress(Busy):
@@ -574,4 +649,5 @@ async def execute(
         base.obligations,
         base.revision,
         stored,
+        reason=reason,
     )

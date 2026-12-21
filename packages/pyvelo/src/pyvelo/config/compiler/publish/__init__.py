@@ -17,19 +17,22 @@ class NoChange[T]:
     expected: T = field(repr=False)
 
 
+type HoldCode = Literal[
+    "coverage",
+    "unbound",
+    "association",
+    "unsupported",
+    "stale",
+    "invalid",
+    "version",
+]
+
+
 @dataclass(frozen=True, slots=True)
 class Hold:
     """Why no request can be prepared."""
 
-    code: Literal[
-        "coverage",
-        "unbound",
-        "association",
-        "unsupported",
-        "stale",
-        "invalid",
-        "version",
-    ]
+    code: HoldCode
 
 
 @dataclass(frozen=True, slots=True, repr=False)

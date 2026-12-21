@@ -78,7 +78,9 @@ def settled(expected: Expected, graph: Graph, pins: tuple[Binding, ...]) -> bool
     """Check the independent stored and effective interpretation against the phase."""
     plan = expected.contract.plan
     if graph.scope is None or graph.scope.profile is not None:
-        resolved = align(plan.intent, graph, replace(expected.contract.baseline, bindings=pins))
+        resolved = align(
+            plan.intent, graph, replace(expected.contract.baseline, bindings=pins)
+        )
     else:
         resolved = Alignment(
             (), {b.external: b.entity for b in pins}, (), frozenset(), (), graph.issues

@@ -12,7 +12,7 @@ from pyvelo.client.exceptions import (
     VcoRateLimitError,
 )
 from pyvelo.client.schemas.enterprise import InsertObjectGroup, UpdateObjectGroup
-from pyvelo.config.compiler.budget import Budget
+from pyvelo.config.compiler.budget import Budget, BudgetError, InvalidTransportError
 from pyvelo.config.compiler.coverage import Need, ReadScope, Unit
 from pyvelo.config.compiler.envelopes import (
     Capabilities,
@@ -57,7 +57,9 @@ async def send_once(client: VcoClient, prepared: Prepared, budget: Budget) -> An
     if not budget.owns(
         client.single_attempt_transport, prepared.expected.before.tenant.connection_key
     ):
-        raise ValueError("Missing single-attempt transport for the approved connection")
+        raise InvalidTransportError(
+            "Missing single-attempt transport for the approved connection"
+        )
     request = prepared.request
     try:
         if isinstance(request, InsertObjectGroup):
@@ -71,6 +73,8 @@ async def send_once(client: VcoClient, prepared: Prepared, budget: Budget) -> An
                 else Answer("confirmed", updated.rows)
             )
         return Answer.module(await client.update_configuration_module(request))
+    except BudgetError:
+        raise
     except ConfigConflictError:
         return Answer("conflict")
     except (VcoOperationError, VcoRateLimitError):

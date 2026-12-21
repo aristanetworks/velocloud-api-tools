@@ -51,6 +51,10 @@ class Busy(Exception):  # noqa: N818 (a lease contention outcome)
     """A lease, authority boundary or generation prevents this transition."""
 
 
+class LeaseExpiredError(Busy):
+    """The writer no longer holds an unexpired fencing token."""
+
+
 @dataclass(frozen=True, slots=True)
 class Lease:
     """A fencing token at one tenant revision."""
@@ -250,7 +254,7 @@ class Ledger:
             or lease.workspace != self.workspace
             or (exact and row[0] != lease.revision)
         ):
-            raise Busy
+            raise LeaseExpiredError
         return key
 
     def check(self, lease: Lease) -> None:
