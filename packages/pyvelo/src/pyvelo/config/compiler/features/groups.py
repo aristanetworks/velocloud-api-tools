@@ -115,6 +115,7 @@ def check_capacity(
                 (),
                 (),
                 (),
+                blocking=not exceeded,
                 slots=tuple(sorted(unknown, key=slot_order)),
             )
         )

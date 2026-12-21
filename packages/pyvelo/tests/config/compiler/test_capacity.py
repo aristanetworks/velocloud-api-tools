@@ -13,7 +13,7 @@ from compiler_readings import CONTRACT
 from pyvelo.config.compiler.actions import Blocked, Limits, Rejection, Witness, World
 from pyvelo.config.compiler.claims import ExactMembers
 from pyvelo.config.compiler.ground import ground
-from pyvelo.config.compiler.keys import Field, Slot
+from pyvelo.config.compiler.keys import Facet, Field, Layer, Slot
 from pyvelo.config.compiler.reconcile import reconcile
 from pyvelo.config.compiler.simulate import advance
 from pyvelo.config.compiler.solve import solve
@@ -73,3 +73,22 @@ async def test_edit_with_unchanged_group_usage_needs_no_capacity_read() -> None:
     assert isinstance(plan, Witness)
     (edit,) = plan.occurrences
     assert not edit.candidate.footprint.capacity_claims
+
+
+async def test_one_proven_overflow_blocks_even_with_another_limit_unread() -> None:
+    reading = await load_reading()
+    known, unknown = reading.edges
+    slot = Slot(known, Layer.LOCAL, (Field("group_limit"),), Facet.VALUE)
+    graph = replace(reading.graph, facts={**reading.graph.facts, slot: Known(1)})
+    changes = reconcile(positioned(), graph, reading.base)
+    result = solve(ground(changes, graph, CONTRACT), Limits())
+    assert isinstance(result, Blocked)
+    assert {i.code: i.slots for i in result.issues} == {
+        "group_budget": (slot,),
+        "unknown_group_limit": (replace(slot, owner=unknown),),
+    }
+    assert result.reason == "invalid_final"
+    incomplete = replace(graph, coverage=())
+    blocked = solve(ground(changes, incomplete, CONTRACT), Limits())
+    assert isinstance(blocked, Blocked)
+    assert blocked.reason == "need_observation"
