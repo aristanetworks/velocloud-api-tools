@@ -2,7 +2,8 @@ from dataclasses import replace
 
 import pytest
 from compiler_readings import TENANT, consistent_reader
-from pyvelo.config.compiler import read_registry
+from pyvelo.config.compiler import read_registry, registry
+from pyvelo.config.compiler.coverage import Family
 from pyvelo.config.compiler.decode import decode
 from pyvelo.config.compiler.envelopes import Module
 from pyvelo.config.compiler.graph import (
@@ -86,7 +87,10 @@ async def test_unused_proof_requires_explicit_population_support(
     segment = External(TENANT, identities.segments.identities()[0])
     assert isinstance(prove_unused(graph, segment, ()), Blockers)
 
-    eligible = replace(read_registry.inventory_reader("Segment"), can_prove_unused=True)
+    eligible = replace(
+        read_registry.inventory_reader("Segment"),
+        proof_families=frozenset({"firewall", "qos"}),
+    )
     features = tuple(
         replace(
             feature,
@@ -101,3 +105,36 @@ async def test_unused_proof_requires_explicit_population_support(
     assert isinstance(prove_unused(graph, segment, ()), Blockers)
     fresh = decode(reading, identities)
     assert isinstance(prove_unused(fresh, segment, ()), Proof)
+
+
+@pytest.mark.parametrize("other_family", [None, "lan", "firewall", "qos"])
+async def test_nonuse_needs_a_scanner_for_each_reference_family(
+    monkeypatch: pytest.MonkeyPatch,
+    other_family: Family | None,
+) -> None:
+    reader = consistent_reader()
+    reading = await observe(reader, inventory_needs(TENANT))
+    identities = resolver_view(TENANT, reading.inventory, reader.client)
+    group = External(TENANT, identities.address_groups.identities()[0])
+    assert decode(reading, identities).incoming(group)
+
+    profile = registry.FEATURES.by_kind["Profile"]
+    edge = registry.FEATURES.by_kind["Edge"]
+    incomplete = replace(profile, read=replace(profile.read, scan=None))
+    other = (
+        replace(
+            edge,
+            read=replace(
+                edge.read, scan=_observe_module, families=frozenset({other_family})
+            ),
+        )
+        if other_family
+        else edge
+    )
+    configured = registry.Registry(
+        (registry.FEATURES.by_kind["AddressGroup"], incomplete, other)
+    )
+    monkeypatch.setattr(registry, "FEATURES", configured)
+    graph = decode(reading, identities)
+    assert not graph.incoming(group)
+    assert isinstance(prove_unused(graph, group, ()), Blockers)

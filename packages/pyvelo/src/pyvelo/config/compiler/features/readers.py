@@ -8,7 +8,7 @@ from pyvelo.config.bindings.resources_get import (
     address_group_domains,
     address_group_prefixes,
 )
-from pyvelo.config.compiler.coverage import Need
+from pyvelo.config.compiler.coverage import Family, Need
 from pyvelo.config.compiler.envelopes import Module
 from pyvelo.config.compiler.features.firewall import PolicyReader, project_policy
 from pyvelo.config.compiler.features.lan import LanReader, project_lan
@@ -152,6 +152,7 @@ SHARED: Final = ReadFeature(
         ),
     )
 )
+_POLICY_FAMILIES: Final[frozenset[Family]] = frozenset({"firewall", "qos"})
 GROUPS: Final = ReadFeature(
     inventory=(
         InventoryReader(
@@ -162,7 +163,7 @@ GROUPS: Final = ReadFeature(
             lambda view, n: view.address_groups.lookup_key(AddressGroupId(n)),
             fields=frozenset({"identity", "entries"}),
             read=_entries,
-            can_prove_unused=True,
+            proof_families=_POLICY_FAMILIES,
         ),
         InventoryReader(
             None,
@@ -171,13 +172,13 @@ GROUPS: Final = ReadFeature(
             ServiceGroupIdentity,
             lambda view, n: view.service_groups.lookup_key(ServiceGroupId(n)),
             fields=frozenset({"identity", "entries"}),
-            can_prove_unused=True,
+            proof_families=_POLICY_FAMILIES,
         ),
     )
 )
 FIREWALL: Final = ReadFeature(
     additional=_services,
-    families=frozenset({"firewall", "qos"}),
+    families=_POLICY_FAMILIES,
     scan=_policy,
     project=project_policy,
 )

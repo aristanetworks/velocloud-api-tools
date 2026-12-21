@@ -3,12 +3,12 @@ from dataclasses import replace
 from pathlib import Path, PurePosixPath
 
 import pytest
-from compiler_examples import GROUP, load_reading
+from compiler_examples import GROUP, NEW, create_group, load_reading
 from compiler_graphs import EMPTY
 from compiler_readings import CONTRACT
 from pydantic import create_model
 from pyvelo.config.compiler import registry
-from pyvelo.config.compiler.actions import Condition, Limits, Witness
+from pyvelo.config.compiler.actions import Condition, Limits, Operation, Witness
 from pyvelo.config.compiler.claims import Equals, expand
 from pyvelo.config.compiler.features.inputs import Group, GroupPart
 from pyvelo.config.compiler.graph import Composition, Observations
@@ -116,3 +116,41 @@ spec: {{tag: changed}}
     result = solve(problem, Limits())
     assert isinstance(result, Witness)
     assert result.publications == 1
+
+
+def test_only_declared_publications_can_be_registered() -> None:
+    group = FEATURES.by_kind["AddressGroup"]
+    unsupported = replace(group.producers[0], variant="wait")
+    with pytest.raises(ValueError, match="Unsupported publication"):
+        Registry((replace(group, producers=(unsupported,)),))
+
+
+@pytest.mark.parametrize(
+    "different", [Operation("edit_group", NEW), Operation("allocate_group", GROUP)]
+)
+async def test_verified_publication_must_match_the_requested_operation(
+    different: Operation,
+) -> None:
+    reading = await load_reading()
+    changes = reconcile(create_group(), reading.graph, reading.base)
+    _, producer = FEATURES.producers["allocate_group"]
+    requested = Operation("allocate_group", NEW)
+    valid = producer.candidate(changes, requested)
+    assert valid is not None
+    wrong = replace(valid, operation=different)
+    redirected = replace(producer, build=lambda _changes, _operation: wrong)
+    assert redirected.candidate(changes, requested) is None
+
+
+def test_inventory_population_and_kind_have_one_reader() -> None:
+    edge = FEATURES.by_kind["Edge"]
+    original = next(item for item in registry.SHARED.inventory if item.kind == "Edge")
+    for duplicate in (
+        replace(original, read=None),
+        replace(original, kind=None),
+        replace(original, population="services"),
+        FEATURES.by_kind["AddressGroup"].read.inventory[0],
+    ):
+        read = replace(edge.read, inventory=(duplicate,))
+        with pytest.raises(ValueError, match="Duplicate inventory"):
+            Registry(tuple(replace(f, read=read) if f is edge else f for f in FEATURES))

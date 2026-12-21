@@ -9,7 +9,7 @@ from pyvelo.config.compiler.changes import Loss, LossReport
 from pyvelo.config.compiler.claims import Claim
 from pyvelo.config.compiler.coverage import Need
 from pyvelo.config.compiler.graph import Graph
-from pyvelo.config.compiler.keys import External, Facet, Slot
+from pyvelo.config.compiler.keys import External, Facet, Layer, Slot
 from pyvelo.config.compiler.loss_contract import Cascades, LossFeature
 from pyvelo.config.compiler.registry import Part, parse_part
 from pyvelo.config.compiler.values import Absent, Known
@@ -110,10 +110,22 @@ def authorize_losses(
     )
 
 
+def _owned(feature: LossFeature, losses: tuple[Loss, ...]) -> tuple[Loss, ...]:
+    return tuple(
+        loss
+        for loss in losses
+        if feature.local_value(Slot(loss.subject, Layer.LOCAL, loss.path, Facet.VALUE))
+    )
+
+
 def removal_fragments(report: LossReport) -> tuple[Part, ...]:
     """Propose explicit clears for review without authorizing any removals."""
-    return tuple(
-        parse_part(source)
-        for feature in loss_features()
-        for source in feature.render(report)
-    )
+    parts: list[Part] = []
+    for feature in loss_features():
+        missing = _owned(feature, report.missing)
+        if missing:
+            owned = replace(
+                report, required=_owned(feature, report.required), missing=missing
+            )
+            parts.extend(parse_part(source) for source in feature.render(owned))
+    return tuple(parts)

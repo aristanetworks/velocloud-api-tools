@@ -117,6 +117,19 @@ class Feature:
     needs_continuity: bool = False
 
 
+def _check_inventory(entries: tuple[Feature, ...]) -> None:
+    inventory = tuple(
+        item
+        for read in (readers.SHARED, *(feature.read for feature in entries))
+        for item in read.inventory
+    )
+    if len({item.population for item in inventory}) != len(inventory):
+        raise ValueError("Duplicate inventory population")
+    kinds = [item.kind for item in inventory if item.kind is not None]
+    if len(set(kinds)) != len(kinds):
+        raise ValueError("Duplicate inventory kind")
+
+
 @dataclass(frozen=True, slots=True)
 class Registry:
     """Indexed declarations, immutable after checking each ownership boundary."""
@@ -138,11 +151,14 @@ class Registry:
                 raise ValueError("Wrong document kind")
             features[feature.kind] = feature
             for producer in feature.producers:
+                if producer.variant not in get_args(Publication.__value__):
+                    raise ValueError("Unsupported publication variant")
                 if producer.verify is None:
                     raise ValueError("A supported variant requires a verifier")
                 if producer.variant in producers:
                     raise ValueError("Duplicate publication ownership")
                 producers[producer.variant] = feature.kind, producer
+        _check_inventory(self.entries)
         object.__setattr__(self, "by_kind", MappingProxyType(features))
         object.__setattr__(self, "producers", MappingProxyType(producers))
 

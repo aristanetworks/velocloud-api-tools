@@ -64,6 +64,7 @@ def decode(reading: Reading, identities: ResolverView) -> Graph:
         *(f.module for f in features if f.module is not None),
         *(f.scan for f in features if f.scan is not None),
     )
+    scanned = {family for f in features if f.scan is not None for family in f.families}
     for module in reading.modules:
         if isinstance(module.owner, ProfileId):
             owner = External(tenant, identities.profiles.lookup_key(module.owner))
@@ -97,6 +98,6 @@ def decode(reading: Reading, identities: ResolverView) -> Graph:
             reader.identity
             for feature in features
             for reader in feature.inventory
-            if reader.can_prove_unused
+            if reader.proof_families and reader.proof_families <= scanned
         ),
     )

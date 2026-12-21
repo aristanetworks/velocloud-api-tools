@@ -44,7 +44,7 @@ class InventoryReader:
     lookup: Callable[[ResolverView, int], Identity]
     fields: frozenset[Attribute] = frozenset({"identity"})
     read: ReadRow | None = None
-    can_prove_unused: bool = False
+    proof_families: frozenset[Family] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)

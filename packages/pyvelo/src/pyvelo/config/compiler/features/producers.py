@@ -207,8 +207,10 @@ class Producer:
 
     def candidate(self, changes: ChangeSet, operation: Operation) -> Candidate | None:
         """A supported save needs an independent description of its postimage."""
+        if operation.variant != self.variant or self.verify is None:
+            return None
         result = self.build(changes, operation)
-        if result is None or self.verify is None:
+        if result is None or result.operation != operation:
             return None
         expected = self.verify(changes, result)
         return replace(result, verification=expected) if expected else None

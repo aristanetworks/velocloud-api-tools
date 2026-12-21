@@ -251,3 +251,5 @@ def test_a_clear_requires_a_reviewed_row_for_every_local_field(
     report = authorize_losses(before, after, ())
     assert row in report.unread
     assert [loss.path for loss in report.missing] == [_POOL.path]
+    (fragment,) = removal_fragments(report)
+    assert [c.address.path for c in expand(fragment)] == [_POOL.path]
