@@ -1,11 +1,9 @@
 from dataclasses import replace
 
-from compiler_planning import OWNER, expects, put, setting
-from compiler_readings import TENANT
+from compiler_planning import OWNER, expects, put, rollout, setting
 from pyvelo.config.compiler.actions import (
     Bind,
     Candidate,
-    Condition,
     Invalidate,
     Limits,
     Operation,
@@ -13,53 +11,25 @@ from pyvelo.config.compiler.actions import (
     Witness,
     World,
 )
-from pyvelo.config.compiler.claims import Equals
-from pyvelo.config.compiler.coverage import Membership
-from pyvelo.config.compiler.keys import Entity, Key
+from pyvelo.config.compiler.keys import Key
 from pyvelo.config.compiler.regions import Coupled, forced, partition
 from pyvelo.config.compiler.simulate import advance, unmet
 from pyvelo.config.compiler.solve import solve
 from pyvelo.config.compiler.values import Known
 
 
-def _rollout(size: int) -> Problem:
-    edges = tuple(Entity(TENANT, Key("Edge", f"child-{i:04}"), 1) for i in range(size))
-    population = Membership(TENANT, "edges")
-    assigned = Condition(population, Equals(frozenset(edges)))
-    ready, active = setting("vlans"), setting("ports")
-    prepare = Candidate(Operation("prepare", OWNER), (), (put(ready, 1),))
-    edits = tuple(
-        Candidate(
-            Operation("publish", edge),
-            (expects(ready, 1),),
-            (put(setting("address", edge), 1),),
-        )
-        for edge in edges
-    )
-    verified = tuple(expects(setting("address", edge), 1) for edge in edges)
-    finish = Candidate(
-        Operation("publish", OWNER), (assigned, *verified), (put(active, 1),)
-    )
-    return Problem(
-        World({population: Known(frozenset(edges))}),
-        (expects(active, 1),),
-        frozenset(),
-        (finish, *reversed(edits), prepare),
-    )
-
-
 def test_each_child_is_forced_between_two_fixed_publications() -> None:
-    problem = _rollout(1000)
+    problem = rollout(1000)
     regions = partition(problem)
     assert len(regions) == 1002
     state = problem.initial
     publications = searched = 0
     for region in regions:
-        rollout = forced(region, state)
-        assert isinstance(rollout, Witness)
-        searched += rollout.searched_regions
-        publications += rollout.publications
-        (occurrence,) = rollout.occurrences
+        plan = forced(region, state)
+        assert isinstance(plan, Witness)
+        searched += plan.searched_regions
+        publications += plan.publications
+        (occurrence,) = plan.occurrences
         proposed = advance(state, occurrence.candidate)
         assert isinstance(proposed, World)
         state = proposed
@@ -72,7 +42,7 @@ def test_each_child_is_forced_between_two_fixed_publications() -> None:
 
 
 def test_join_needs_exact_assignment_set_even_after_each_child_is_verified() -> None:
-    problem = _rollout(2)
+    problem = rollout(2)
     region = partition(problem)[-1]
     state = World(
         {
@@ -161,9 +131,9 @@ def test_verified_binding_is_consumed_before_invalidation() -> None:
 
 
 def test_solver_counts_the_whole_rollout_without_spending_search_budget() -> None:
-    rollout = solve(_rollout(1000), Limits(expansions=0, region_size=0))
-    assert isinstance(rollout, Witness)
-    assert rollout.searched_regions == 0
-    assert rollout.counts.expansions == 0
-    assert rollout.counts.candidates == rollout.counts.regions == 1002
-    assert rollout.publications == 1002
+    plan = solve(rollout(1000), Limits(expansions=0, region_size=0))
+    assert isinstance(plan, Witness)
+    assert plan.searched_regions == 0
+    assert plan.counts.expansions == 0
+    assert plan.counts.candidates == plan.counts.regions == 1002
+    assert plan.publications == 1002
