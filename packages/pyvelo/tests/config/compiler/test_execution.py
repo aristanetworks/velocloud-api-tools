@@ -4,6 +4,7 @@ import time
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
+from uuid import UUID
 
 import anyio
 import httpx2
@@ -363,18 +364,37 @@ async def test_approved_existing_binding_can_settle_without_a_remote_edit(
         assert after.previous == (prior,)
 
 
+@pytest.mark.parametrize("extra", [0, 500, 1000])
 async def test_execution_reads_only_the_affected_profile_and_its_consumers(
     tmp_path: Path,
+    extra: int,
 ) -> None:
     with open_ledger(tmp_path / "db", workspace="test") as store:
         plan, port = await installed(store)
         unit = plan.dag.nodes[2].unit
         assert isinstance(unit, Unit)
-        outside = next(
-            stack.edge
-            for stack in port.fake.store.stacks.values()
+        store_data = port.fake.store
+        other = next(
+            stack
+            for stack in store_data.stacks.values()
             if stack.profile != unit.configuration_id
         )
+        outside = other.edge
+        for number in range(10000, 10000 + extra):
+            store_data.add_edge(
+                number,
+                logical_id=str(UUID(int=number)),
+                name=f"unrelated-{number}",
+                model_number="EDGE510",
+            )
+            store_data.add_configuration(
+                {
+                    "id": number,
+                    "modules": [],
+                    "name": store_data.configurations[outside]["name"],
+                }
+            )
+            store_data.add_stack(number, other.profile, edge_id=number)
 
         def change() -> None:
             port.fake.store.module_row(outside, "deviceSettings")["data"]["note"] = (
@@ -384,6 +404,7 @@ async def test_execution_reads_only_the_affected_profile_and_its_consumers(
         port.after_send = change
         result = await execute(plan, approve(plan), store, port)
         assert result.stored
+        assert len(port.fake.calls) <= 82
         profiles = port.fake.count("configuration/getConfiguration")
         assert 0 < profiles <= 4
         assert port.fake.count("edge/getEdgeConfigurationStack") == profiles * len(
@@ -568,4 +589,18 @@ async def test_permission_revoked_after_preparation_prevents_dispatch(
         receipt = await execute(plan, approve(plan), store, port)
         assert receipt.reason == "stale"
         assert receipt.sent == 0
+        assert not store.pending(TENANT)
+
+
+async def test_lease_loss_during_concurrent_reads_is_reported(tmp_path: Path) -> None:
+    with open_ledger(tmp_path / "ledger", workspace="test") as store:
+        plan, port = await installed(store)
+
+        def expire() -> float:
+            return 100 if len(port.fake.calls) >= 3 else 1
+
+        store.clock = expire
+        receipt = await execute(plan, approve(plan), store, port)
+        assert receipt.reason == "lease_expired"
+        assert not receipt.sent
         assert not store.pending(TENANT)

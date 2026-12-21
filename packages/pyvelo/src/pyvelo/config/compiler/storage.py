@@ -159,7 +159,7 @@ CREATE TABLE IF NOT EXISTS tenants (
 );
 CREATE TABLE IF NOT EXISTS bindings (
  tenant TEXT REFERENCES tenants, entity TEXT, kind TEXT, native INTEGER,
- logical TEXT, segment INTEGER, parent TEXT NOT NULL DEFAULT '',
+ logical TEXT, segment INTEGER, parent TEXT NOT NULL,
  witness TEXT NOT NULL,
  state TEXT NOT NULL DEFAULT 'live', custodian TEXT, grant_id TEXT,
  PRIMARY KEY(tenant,entity)
@@ -195,7 +195,7 @@ CREATE TABLE IF NOT EXISTS progress (
  PRIMARY KEY(tenant,run,occurrence,slot), FOREIGN KEY(tenant,run) REFERENCES runs
 );
 CREATE TABLE IF NOT EXISTS obligations (
- tenant TEXT, run TEXT, obligation TEXT, effect TEXT, deadline INTEGER,
+ tenant TEXT, run TEXT, obligation TEXT, effect TEXT, deadline INTEGER NOT NULL,
  restoration TEXT, resolution TEXT, PRIMARY KEY(tenant,run,obligation),
  FOREIGN KEY(tenant,run) REFERENCES runs
 );

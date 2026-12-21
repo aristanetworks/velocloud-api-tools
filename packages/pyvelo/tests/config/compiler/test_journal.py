@@ -228,3 +228,37 @@ def test_an_active_intermediate_fences_competing_ownership(tmp_path: Path) -> No
         current = other.acquire(TENANT, 1, "competing", 8)
         with pytest.raises(Busy):
             other.adopt(current, (), (_RECORD,))
+
+
+def test_overdue_restoration_stops_new_writes_but_allows_the_repair(
+    tmp_path: Path,
+) -> None:
+    now = 1
+    with open_ledger(tmp_path / "ledger", clock=lambda: now) as store:
+        lease = store.acquire(TENANT, 0, "a", 60)
+        store.begin(lease, _RUN, "manifest", "digest", "scope")
+        store.prepare(lease, Attempt(_KEY, _EXPECTED))
+        store.sending(lease, _KEY)
+        store.answer(lease, _KEY, Answer("confirmed", 1))
+        effect = Obligation("restore", _RECORD, 17, _RESTORE)
+        store.record(
+            lease, _KEY, Verified("witness", progress=(_RECORD,), obligations=(effect,))
+        )
+        lease = replace(lease, revision=1)
+        next_key = replace(_KEY, occurrence=2)
+        store.prepare(lease, Attempt(next_key, _EXPECTED))
+        assert not store.overdue(TENANT)
+        now = 17
+        assert store.overdue(TENANT) == (_RESTORE,)
+        with pytest.raises(Busy):
+            store.sending(lease, next_key)
+        store.unsent(lease, next_key)
+        retry = replace(next_key, number=2)
+        with pytest.raises(Busy):
+            store.prepare(lease, Attempt(retry, _EXPECTED))
+        store.prepare(lease, Attempt(retry, replace(_EXPECTED, claims=(_RESTORE,))))
+        store.sending(lease, retry)
+        store.answer(lease, retry, Answer("confirmed", 1))
+        store.record(lease, retry, Verified("restored", restored=(_RECORD,)))
+        assert not store.overdue(TENANT)
+        assert not store.snapshot(TENANT).obligations

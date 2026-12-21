@@ -54,6 +54,10 @@ class Busy(Exception):  # noqa: N818 (a lease contention outcome)
     """A lease, authority boundary or generation prevents this transition."""
 
 
+class OverdueError(Busy):
+    """A temporary effect must be restored before unrelated writes."""
+
+
 class LeaseExpiredError(Busy):
     """The writer no longer holds an unexpired fencing token."""
 
@@ -104,14 +108,7 @@ class Ledger:
             ).fetchone()
             if not row:
                 return Baseline(tenant, 0)
-            pins = tuple(
-                replace(decode(w, Binding), custody=holder == self.workspace)
-                for w, holder in self._db.execute(
-                    "SELECT witness,custodian FROM bindings WHERE tenant=?"
-                    " AND state='live' ORDER BY rowid",
-                    (key,),
-                )
-            )
+            pins = self._bindings(tenant)
             previous = tuple(
                 decode(c, Previous)
                 for (c,) in self._db.execute(
@@ -151,18 +148,54 @@ class Ledger:
                 children=children,
             )
 
+    def _bindings(self, tenant: Tenant) -> tuple[Binding, ...]:
+        pins: list[Binding] = []
+        for witness, holder, grant, parent in self._db.execute(
+            """SELECT witness,custodian,grant_id,parent FROM bindings
+            WHERE tenant=? AND state='live' ORDER BY rowid""",
+            (encode(tenant),),
+        ):
+            if parent != str(tenant.logical_id):
+                raise Busy
+            managed = holder == self.workspace and bool(grant)
+            pins.append(replace(decode(witness, Binding), custody=managed))
+        return tuple(pins)
+
     def _obligations(
-        self, key: str, *, foreign: bool = False
+        self, key: str, *, foreign: bool = False, overdue: bool = False
     ) -> tuple[tuple[int, BoundClaim], ...]:
         return tuple(
             (row, decode(item, BoundClaim))
             for row, item in self._db.execute(
                 """SELECT obligations.rowid,restoration FROM obligations JOIN runs
             USING(tenant,run) WHERE tenant=? AND (workspace<>?)=?
-            AND resolution IS NULL""",
-                (key, self.workspace, foreign),
+            AND resolution IS NULL AND (NOT ? OR obligations.deadline<=?)""",
+                (key, self.workspace, foreign, overdue, self.clock()),
             )
         )
+
+    def overdue(self, tenant: Tenant) -> tuple[BoundClaim, ...]:
+        """Expose unpaid restoration work even after the permitted interval."""
+        return tuple(c for _, c in self._obligations(encode(tenant), overdue=True))
+
+    def check_restoration(self, tenant: Tenant, expected: Expectation) -> None:
+        """After the deadline admit only a reviewed restoration or local proof."""
+        if expected.skipped:
+            return
+        due = self.overdue(tenant)
+        if not due:
+            return
+        repairs = {(c.slot, c.claim.predicate) for c in due}
+        if (
+            expected.outputs
+            or not expected.claims
+            or any(
+                (c.slot, c.claim.predicate) not in repairs
+                or c.slot.owner != expected.entity
+                for c in expected.claims
+            )
+        ):
+            raise OverdueError
 
     def _owners(self, key: str) -> tuple[Slot, ...]:
         return tuple(
@@ -180,8 +213,13 @@ class Ledger:
         return (
             self._db.execute(
                 "SELECT 1 FROM bindings WHERE tenant=? AND entity=?"
-                " AND state='live' AND custodian=?",
-                (encode(entity.tenant), encode(entity), workspace),
+                " AND state='live' AND custodian=? AND parent=? AND grant_id<>''",
+                (
+                    encode(entity.tenant),
+                    encode(entity),
+                    workspace,
+                    str(entity.tenant.logical_id),
+                ),
             ).fetchone()
             is not None
         )
@@ -320,11 +358,12 @@ class Ledger:
         except sqlite3.IntegrityError as exc:
             raise Busy from exc
 
-    def _pin(self, key: str, binding: Binding) -> None:
+    def _pin(self, key: str, binding: Binding, *, grant: UUID | None = None) -> None:
         entity = binding.entity
         identity = binding.external.resolver_identity
         if (
-            encode(entity.tenant) != key
+            (binding.custody and not grant)
+            or encode(entity.tenant) != key
             or binding.external.tenant != entity.tenant
             or not isinstance(identity, inventory_reader(entity.key.kind).identity)
         ):
@@ -335,8 +374,8 @@ class Ledger:
         logical = str(identity.logical_id) if identity.logical_id is not None else None
         self._db.execute(
             """INSERT INTO bindings(tenant,entity,kind,native,logical,
-            segment,witness,custodian)
-            VALUES(?,?,?,?,?,?,?,?)""",
+            segment,witness,custodian,parent,grant_id)
+            VALUES(?,?,?,?,?,?,?,?,?,?)""",
             (
                 key,
                 encode(entity),
@@ -346,6 +385,8 @@ class Ledger:
                 identity.segment_id if isinstance(identity, SegmentIdentity) else None,
                 encode(binding),
                 self.workspace if binding.custody else None,
+                str(entity.tenant.logical_id),
+                str(grant) if binding.custody else None,
             ),
         )
 
@@ -409,13 +450,22 @@ class Ledger:
         """Record the caller-authenticated administrator grant for this exact pin."""
         with self._write(lease) as key:
             self._idle(lease)
-            if any(s.owner == pin.entity for s in self._owners(key)):
+            if not approval.int or any(
+                s.owner == pin.entity for s in self._owners(key)
+            ):
                 raise Busy
             changed = self._db.execute(
                 """UPDATE bindings SET custodian=?,grant_id=?
                 WHERE tenant=? AND entity=? AND witness=? AND state='live'
-                AND custodian IS NULL""",
-                (self.workspace, str(approval), key, encode(pin.entity), encode(pin)),
+                AND custodian IS NULL AND parent=?""",
+                (
+                    self.workspace,
+                    str(approval),
+                    key,
+                    encode(pin.entity),
+                    encode(pin),
+                    str(lease.tenant.logical_id),
+                ),
             )
             if not changed.rowcount:
                 raise Busy
@@ -498,6 +548,7 @@ class Ledger:
                 or attempt.expected.entity.tenant != lease.tenant
             ):
                 raise Busy
+            self.check_restoration(lease.tenant, attempt.expected)
             inserted = self._db.execute(
                 """INSERT INTO attempts(tenant,run,occurrence,number,stage,token,intent)
                 SELECT tenant,run,?,?,'prepared',token,? FROM runs WHERE tenant=?
@@ -540,6 +591,8 @@ class Ledger:
     ) -> None:
         with self._write(lease) as tenant:
             current = self._current(lease, key)
+            if stage == Stage.SENDING:
+                self.check_restoration(lease.tenant, current.expected)
             if not current.permits(
                 stage, answer=answer, recovery=lease.recovery is not None
             ):
@@ -625,7 +678,7 @@ class Ledger:
         tenant = encode(lease.tenant)
         revision = lease.revision + 1
         for pin in result.bindings:
-            self._pin(tenant, pin)
+            self._pin(tenant, pin, grant=key.run.value)
         for child in result.children:
             if child.entity.tenant != lease.tenant:
                 raise Busy

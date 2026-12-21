@@ -1,8 +1,8 @@
 """Execute a reviewed publication path and expose only verified effects."""
 
 import sqlite3
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import Callable, Generator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from typing import Final, Literal
 from uuid import uuid4
@@ -39,7 +39,13 @@ from pyvelo.config.compiler.journal import (
     Verified,
 )
 from pyvelo.config.compiler.keys import Entity, Slot, Tenant
-from pyvelo.config.compiler.ledger import Busy, Lease, LeaseExpiredError, Ledger
+from pyvelo.config.compiler.ledger import (
+    Busy,
+    Lease,
+    LeaseExpiredError,
+    Ledger,
+    OverdueError,
+)
 from pyvelo.config.compiler.publish import Hold, NoChange, Output, VerifiedBindings
 from pyvelo.config.compiler.publish.contract import Answer, Divergent, GroupImage
 from pyvelo.config.compiler.publish.firewall import unkeyed_rules
@@ -92,6 +98,7 @@ _FAILURES: Final[tuple[tuple[type[Exception], Reason], ...]] = (
     (LeaseExpiredError, "lease_expired"),
     (UnsentError, "connection_failed"),
     (BudgetError, "budget_wait"),
+    (OverdueError, "obligation_overdue"),
     (Busy, "busy"),
     (sqlite3.Error, "storage"),
     (TimeoutError, "timeout"),
@@ -128,6 +135,7 @@ class Receipt:
     stored: bool
     delivery: Literal["unverified"] = "unverified"
     reason: Reason | None = None
+    overdue: tuple[BoundClaim, ...] = ()
 
     @property
     def recorded(self) -> tuple[int, ...]:
@@ -157,6 +165,21 @@ def _blocking(issues: tuple[Issue, ...]) -> IssueCode:
     return "incomplete_coverage"
 
 
+@contextmanager
+def _read_failures() -> Generator[None]:
+    """Translate concurrent reader failures without masking unexpected exceptions."""
+    try:
+        yield
+    except ExceptionGroup as errors:
+        _, unexpected = errors.split(EXECUTION_FAILURES)
+        if unexpected:
+            raise
+        error = errors.exceptions[0]
+        while isinstance(error, ExceptionGroup):
+            error = error.exceptions[0]
+        raise RefusalError(_reason(error)) from errors
+
+
 async def fresh(
     port: ExecutionPort,
     tenant: Tenant,
@@ -168,7 +191,7 @@ async def fresh(
     """Require fresh identity and coverage for the complete affected closure."""
     needs = inventory_needs(tenant, scope)
     dispatch = Dispatch("verify" if verification else "read", renew=renew)
-    with port.budget.dispatch(dispatch):
+    with _read_failures(), port.budget.dispatch(dispatch):
         reading = (
             await port.read(needs, scope=scope) if scope else await port.read(needs)
         )
@@ -391,15 +414,23 @@ class RunContext:
 
 
 async def _dispatch(
-    prepared: Prepared | NoChange[Expected], key: AttemptKey, context: RunContext
+    prepared: Prepared | NoChange[Expected],
+    key: AttemptKey,
+    context: RunContext,
+    expected: Expectation,
 ) -> Answer:
     store = context.ledger
     if isinstance(prepared, NoChange):
         answer = Answer("skipped")
     else:
+
+        def guard() -> None:
+            context.guard()
+            store.check_restoration(context.lease.tenant, expected)
+
         dispatch = Dispatch(
             "write",
-            context.guard,
+            guard,
             (context.lease, key),
             context.renew,
             revalidate=context.revalidate,
@@ -450,7 +481,7 @@ async def _visit(step: Occurrence, context: RunContext, number: int) -> Outcome:
         last=len(context.contract.verified) + 1 == len(plan.dag.nodes),
     )
     context.ledger.prepare(context.lease, Attempt(key, expected))
-    answer = await _dispatch(prepared, key, context)
+    answer = await _dispatch(prepared, key, context, expected)
     after, graph = await fresh(
         context.port, tenant, verification=True, scope=scope, renew=context.renew
     )
@@ -650,4 +681,5 @@ async def execute(
         base.revision,
         stored,
         reason=reason,
+        overdue=ledger.overdue(run.tenant),
     )

@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from time import time
@@ -159,3 +160,27 @@ def test_ownership_needs_a_live_pin_and_local_targets(tmp_path: Path) -> None:
         record = Previous(ADDRESSES, Equals(foreign), Known(foreign))
         with pytest.raises(Busy):
             store.adopt(lease, (replace(_PIN, custody=False),), (record,))
+
+
+def test_retirement_requires_the_live_parent_and_grant(tmp_path: Path) -> None:
+    path = tmp_path / "db"
+    with open_ledger(path, clock=lambda: 1) as store:
+        lease = store.acquire(TENANT, 0, "worker", 8)
+        pin = replace(_PIN, custody=False)
+        store.adopt(lease, (pin,), ())
+        store.grant_custody(replace(lease, revision=1), pin, UUID(int=1))
+        assert store.can_retire("default", GROUP)
+        with closing(sqlite3.connect(path, isolation_level=None)) as db:
+            assert db.execute("SELECT parent FROM bindings").fetchone() == (
+                str(TENANT.logical_id),
+            )
+            db.execute("UPDATE bindings SET grant_id=NULL")
+            assert not store.can_retire("default", GROUP)
+            assert store.snapshot(TENANT).bindings == (pin,)
+            db.execute(
+                "UPDATE bindings SET parent=?,grant_id=?",
+                (str(UUID(int=4096)), str(UUID(int=1))),
+            )
+            assert not store.can_retire("default", GROUP)
+            with pytest.raises(Busy):
+                store.snapshot(TENANT)
