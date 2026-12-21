@@ -417,7 +417,7 @@ def project_policy(ctx: Composition) -> None:
             source = relation.source
             activity = relation.activity
             inputs = (source,)
-            if Field("firewall") in source.path:
+            if firewall_setting(source):
                 inputs = (source, enabled)
                 if flag == Known(value=False):
                     activity = "dormant"
@@ -509,7 +509,7 @@ def rule_relations(
             for r in retained
             if r.role == "rule"
             and r.source.owner == owner
-            and Field("firewall") in r.source.path
+            and firewall_setting(r.source)
             and (
                 Field("address_group") in r.source.path
                 or Field("service_group") in r.source.path
@@ -642,7 +642,7 @@ def validate_policy(graph: Graph, consumers: frozenset[Subject]) -> tuple[Issue,
         if (
             slot.owner in consumers
             and slot.layer == Layer.EFFECTIVE
-            and (not slot.path or Field("firewall") in slot.path)
+            and (not slot.path or firewall_setting(slot))
             and not isinstance(value, (Known, Absent))
         ):
             issues.append(Issue("missing_projection", (), (), ()))
