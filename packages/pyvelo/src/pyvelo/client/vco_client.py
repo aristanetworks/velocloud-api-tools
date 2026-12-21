@@ -105,8 +105,14 @@ class VcoClient(VcoClientProtocol):
 
     @property
     def single_attempt_transport(self) -> httpx2.AsyncBaseTransport | None:
-        """Expose the injected transport only when automatic retries are disabled."""
-        return self._transport if self._max_retries == 0 else None
+        """Require the transport to own all admission waits and retry decisions."""
+        if (
+            self._max_retries != 0
+            or self._rate_limit is not None
+            or self._concurrency_semaphore is not None
+        ):
+            return None
+        return self._transport
 
     # -- Retry / rate-limit infrastructure ----------------------------------
 

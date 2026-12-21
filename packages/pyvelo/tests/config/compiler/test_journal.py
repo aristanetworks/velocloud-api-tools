@@ -18,7 +18,7 @@ from pyvelo.config.compiler.journal import (
     RunId,
     Verified,
 )
-from pyvelo.config.compiler.keys import External
+from pyvelo.config.compiler.keys import External, Facet, Field
 from pyvelo.config.compiler.ledger import Busy, open_ledger
 from pyvelo.config.compiler.publish.contract import Answer
 from pyvelo.config.compiler.values import Known
@@ -167,3 +167,64 @@ def test_restoration_is_scoped_and_rejects_foreign_references(tmp_path: Path) ->
     with open_ledger(tmp_path / "db", workspace="other") as other:
         assert not other.snapshot(TENANT).obligations
         assert ADDRESSES in other.snapshot(TENANT).owners
+
+
+@pytest.mark.parametrize("conflict", ["effect", "restoration"])
+def test_temporary_work_cannot_overlap_another_workspace(
+    tmp_path: Path, conflict: str
+) -> None:
+    path = tmp_path / "db"
+    with open_ledger(path, workspace="first", clock=lambda: 1) as owner:
+        first = owner.acquire(TENANT, 0, "owner", 8)
+        owner.adopt(first, (_PIN,), (_RECORD,))
+        owner.release(first)
+    with open_ledger(path, workspace="second", clock=lambda: 2) as store:
+        lease = store.acquire(TENANT, 1, "worker", 8)
+        store.begin(lease, _RUN, "source", "digest", "approval")
+        store.prepare(lease, Attempt(_KEY, _EXPECTED))
+        store.sending(lease, _KEY)
+        store.answer(lease, _KEY, Answer("confirmed", 1))
+        independent = replace(ADDRESSES, path=(Field("name"),), facet=Facet.VALUE)
+        other = replace(
+            _RECORD,
+            slot=independent,
+            predicate=Equals("temporary"),
+            verified=Known("temporary"),
+        )
+        effect = _RECORD if conflict == "effect" else other
+        restore = (
+            _RESTORE
+            if conflict == "restoration"
+            else BoundClaim(independent, claim_for(independent, other.predicate))
+        )
+        with pytest.raises(Busy):
+            store.record(
+                lease,
+                _KEY,
+                Verified(
+                    "verified",
+                    progress=(effect,),
+                    obligations=(Obligation("restore", effect, 17, restore),),
+                ),
+            )
+        assert not store.snapshot(TENANT).progress
+        assert not store.snapshot(TENANT).obligations
+
+
+def test_an_active_intermediate_fences_competing_ownership(tmp_path: Path) -> None:
+    path = tmp_path / "db"
+    with open_ledger(path, workspace="first", clock=lambda: 1) as store:
+        lease = store.acquire(TENANT, 0, "worker", 8)
+        store.begin(lease, _RUN, "source", "digest", "approval")
+        store.prepare(lease, Attempt(_KEY, _EXPECTED))
+        store.sending(lease, _KEY)
+        store.answer(lease, _KEY, Answer("confirmed", 1))
+        store.record(
+            lease, _KEY, Verified("effect", bindings=(_PIN,), progress=(_RECORD,))
+        )
+        store.release(lease)
+    with open_ledger(path, workspace="second", clock=lambda: 2) as other:
+        assert ADDRESSES in other.snapshot(TENANT).owners
+        current = other.acquire(TENANT, 1, "competing", 8)
+        with pytest.raises(Busy):
+            other.adopt(current, (), (_RECORD,))

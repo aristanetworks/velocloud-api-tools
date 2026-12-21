@@ -106,7 +106,10 @@ class Attempt:
             or self.answer.rows == 0
         ):
             return False
-        facts = {(p.slot, p.predicate) for p in (*result.previous, *result.progress)}
+        facts = {
+            (p.slot, p.predicate)
+            for p in (*result.previous, *result.progress, *result.restored)
+        }
         wanted = (with_children(c, result.children) for c in self.expected.claims)
         if any((c.slot, c.claim.predicate) not in facts for c in wanted):
             return False
@@ -146,3 +149,4 @@ class Verified:
     progress: tuple[Previous, ...] = ()
     obligations: tuple[Obligation, ...] = ()
     children: tuple[ChildBinding, ...] = ()
+    restored: tuple[Previous, ...] = ()

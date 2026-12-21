@@ -5,6 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from api_tokens import TOKEN
 from compiler_examples import (
     ADDRESSES,
     PREFIX,
@@ -13,14 +14,16 @@ from compiler_examples import (
     load_reading,
     positioned,
 )
-from compiler_execution import approve, installed
-from compiler_graphs import EMPTY
+from compiler_execution import Port, approve, installed
+from compiler_graphs import EMPTY, ORIGIN
 from compiler_publication import CAPS, publication
 from compiler_readings import TENANT, consistent_reader
 from fake_vco_groups import INSERT_GROUP
+from pyvelo.client import VcoClient
 from pyvelo.config.compiler.baseline import Binding
 from pyvelo.config.compiler.budget import Dispatch
 from pyvelo.config.compiler.claims import ExactMembers
+from pyvelo.config.compiler.compose import Selection
 from pyvelo.config.compiler.coverage import Need
 from pyvelo.config.compiler.decode import decode
 from pyvelo.config.compiler.envelopes import PageBatch
@@ -31,8 +34,10 @@ from pyvelo.config.compiler.ledger import Lease, Ledger, open_ledger
 from pyvelo.config.compiler.observe import ClientReader
 from pyvelo.config.compiler.queries import inventory_needs
 from pyvelo.config.compiler.reconcile import reconcile
+from pyvelo.config.compiler.registry import Selector
 from pyvelo.config.compiler.values import Known
 from pyvelo.core.identity import ProfileIdentity
+from pyvelo.testing import make_transport
 
 
 async def test_two_verified_publications_converge_and_cannot_be_replayed(
@@ -296,3 +301,55 @@ async def test_a_second_publication_retains_verified_rule_identities(
         assert receipt.recorded == (1, 2, 3)
         assert receipt.stored
         assert {c.entity for c in store.snapshot(TENANT).children} == {PROFILE, second}
+
+
+@pytest.mark.parametrize(("window", "concurrency"), [(1, None), (None, 1)])
+async def test_writer_with_an_independent_wait_queue_is_refused(
+    tmp_path: Path, window: int | None, concurrency: int | None
+) -> None:
+    with open_ledger(tmp_path / "db", workspace="test") as store:
+        plan, port = await installed(store)
+        port.writer = VcoClient(
+            TENANT.connection_key,
+            TOKEN,
+            max_retries=0,
+            max_requests_per_window=window,
+            max_concurrent_requests=concurrency,
+            transport=port.budget.wrap(
+                TENANT.connection_key, make_transport(port.fake)
+            ),
+        )
+        receipt = await execute(plan, approve(plan), store, port)
+        assert not port.fake.count(INSERT_GROUP)
+        assert not receipt.sent
+        assert not store.pending(TENANT)
+
+
+async def test_approved_existing_binding_can_settle_without_a_remote_edit(
+    tmp_path: Path,
+) -> None:
+    example = await load_reading()
+    pin, *rest = example.base.bindings
+    (prior,) = example.base.previous
+    assert EMPTY.target
+    selected = Selection(
+        pin.entity.key, Selector(name=pin.external.resolver_identity.name), ORIGIN
+    )
+    intent = replace(
+        EMPTY,
+        target=replace(EMPTY.target, inventory=(selected,)),
+        claims=(claim_for(ADDRESSES, prior.predicate),),
+    )
+    base = replace(example.base, bindings=tuple(rest), previous=(), reviewed=(pin,))
+    case = publication(replace(example, base=base), intent)
+    with open_ledger(tmp_path / "db", workspace="test") as store:
+        lease = store.acquire(TENANT, 0, "setup", int(store.clock()) + 60)
+        store.adopt(lease, base.bindings, ())
+        store.release(lease)
+        assert not case.dag.nodes
+        receipt = await execute(case.plan, approve(case.plan), store, Port(store, case))
+        assert not receipt.sent
+        assert receipt.stored
+        after = store.snapshot(TENANT)
+        assert pin in after.bindings
+        assert after.previous == (prior,)

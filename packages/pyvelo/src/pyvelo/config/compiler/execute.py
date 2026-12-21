@@ -54,7 +54,7 @@ from pyvelo.config.compiler.transport import (
 from pyvelo.config.compiler.values import Absent, Known
 from pyvelo.core.identity import AddressGroupId, ResolutionError
 
-_FAILURES: Final = (
+EXECUTION_FAILURES: Final = (
     Busy,
     ValueError,
     ResolutionError,
@@ -159,12 +159,18 @@ def _expect(expected: Expected, reading: Reading, *, last: bool) -> Expectation:
     )
 
 
-def settled_claims(changes: ChangeSet, owner: Entity | None) -> tuple[Previous, ...]:
+def settled_claims(
+    changes: ChangeSet, owner: Entity | None, *, restoration: bool = False
+) -> tuple[Previous, ...]:
     """Accept only desired predicates proved by the post-publication observation."""
     result: list[Previous] = []
     for item in changes.decisions:
         decision = item.decision
-        if not decision.wanted or (owner is not None and item.slot.owner != owner):
+        if (
+            item.restoration_only != restoration
+            or not decision.wanted
+            or (owner is not None and item.slot.owner != owner)
+        ):
             continue
         if decision.outcome != "converged" or not isinstance(
             decision.observed, (Known, Absent)
@@ -213,6 +219,7 @@ def evidence(
         settled_claims(changes, owner),
         expected.releases,
         children=children,
+        restored=settled_claims(changes, owner, restoration=True),
     )
 
 
@@ -335,7 +342,7 @@ async def run_one(step: Occurrence, context: RunContext) -> Outcome:
     before = context.sent
     try:
         return await _visit(step, context)
-    except _FAILURES:
+    except EXECUTION_FAILURES:
         return Outcome("uncertain" if context.sent > before else "refused")
 
 
@@ -349,6 +356,8 @@ async def _finish(context: RunContext) -> bool:
     if reading.capabilities != plan.evidence.contracts:
         raise Busy
     base = context.ledger.snapshot(context.lease.tenant)
+    if not plan.dag.nodes:
+        base = replace(base, reviewed=plan.baseline.reviewed)
     residual = reconcile(plan.intent, context.latest, base)
     if residual.blocked or residual.goals or base.pending:
         return False
@@ -396,6 +405,8 @@ def _local(context: RunContext, changes: ChangeSet) -> None:
         witness,
         (),
         claims,
+        protected=digest_of(context.contract.current),
+        capabilities=digest_of(context.contract.current.contracts),
         skipped=True,
         releases=releases,
         acquired=edits.bindings,
@@ -405,7 +416,13 @@ def _local(context: RunContext, changes: ChangeSet) -> None:
     context.ledger.answer(context.lease, key, Answer("skipped"))
     context.advance(
         key,
-        Verified(witness, edits.bindings, settled_claims(changes, None), releases),
+        Verified(
+            witness,
+            edits.bindings,
+            settled_claims(changes, None),
+            releases,
+            restored=settled_claims(changes, None, restoration=True),
+        ),
     )
 
 
@@ -459,7 +476,7 @@ async def execute(
         if all(o.status == "verified" for o in outcomes):
             stored = await _finish(context)
         ledger.finish(context.lease, run, stored=stored)
-    except _FAILURES:
+    except EXECUTION_FAILURES:
         stored = False
     finally:
         if context:

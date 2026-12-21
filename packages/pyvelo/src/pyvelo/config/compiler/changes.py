@@ -57,12 +57,13 @@ class Assessment:
 
     slot: Slot
     decision: Decision
+    restoration_only: bool = False
 
     @property
     def owner_edit(self) -> OwnerEdit | None:
         """Expose both releases and changes in shared ownership."""
         old = self.decision.previous
-        new = self.decision.wanted
+        new = None if self.restoration_only else self.decision.wanted
         before = old.origins if old else ()
         after = new.origins if new else ()
         if self.decision.blocked:

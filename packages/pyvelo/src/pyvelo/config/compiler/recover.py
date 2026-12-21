@@ -11,7 +11,7 @@ from pyvelo.config.compiler.compose import Intent
 from pyvelo.config.compiler.dag import to_dag
 from pyvelo.config.compiler.decode import decode
 from pyvelo.config.compiler.envelopes import Reading, limitation
-from pyvelo.config.compiler.execute import evidence, fresh
+from pyvelo.config.compiler.execute import EXECUTION_FAILURES, evidence, fresh
 from pyvelo.config.compiler.graph import Graph
 from pyvelo.config.compiler.ground import ground
 from pyvelo.config.compiler.issues import IssueCode
@@ -22,7 +22,7 @@ from pyvelo.config.compiler.publish.contract import GroupImage
 from pyvelo.config.compiler.publish.firewall import stored_module, stored_rules
 from pyvelo.config.compiler.queries import inventory_needs
 from pyvelo.config.compiler.reconcile import reconcile
-from pyvelo.config.compiler.review import Review, digest_of, review
+from pyvelo.config.compiler.review import EvidenceSet, Review, digest_of, review
 from pyvelo.config.compiler.solve import solve
 from pyvelo.config.compiler.transport import (
     ExecutionPort,
@@ -138,12 +138,12 @@ def recover(attempt: Attempt, fresh: Reading, graph: Graph) -> Recovery:
 
 def _observed(attempt: Attempt, fresh: Reading, graph: Graph) -> Recovery:
     expected = attempt.expected
-    if expected.skipped and not expected.capabilities:
+    if digest_of(fresh.capabilities) != expected.capabilities:
+        return Recovery("changed")
+    if expected.skipped and expected.operation is None:
         return Recovery(
             "record" if digest_of(graph) == expected.postimage else "changed"
         )
-    if digest_of(fresh.capabilities) != expected.capabilities:
-        return Recovery("changed")
     if digest_of(graph) == expected.preimage and not expected.skipped:
         return Recovery("pending")
     try:
@@ -157,14 +157,21 @@ def _blocked(code: IssueCode) -> Blocked:
 
 
 def _resolve(
-    lease: Lease, ledger: Ledger, reading: Reading, graph: Graph, intent: Intent
+    lease: Lease,
+    ledger: Ledger,
+    observation: tuple[Reading, Graph],
+    intent: Intent,
+    current: EvidenceSet,
 ) -> Blocked | None:
+    reading, graph = observation
     for attempt in ledger.pending(lease.tenant):
         recovery = recover(attempt, reading, graph)
         if recovery.outcome == "unsent":
             ledger.unsent(lease, attempt.key)
         elif recovery.outcome == "record":
             expected = attempt.expected
+            if expected.operation is None and expected.protected != digest_of(current):
+                return _blocked("review_required")
             if expected.source and expected.source != digest_of(intent):
                 return _blocked("review_required")
             result = evidence(
@@ -190,9 +197,9 @@ async def resume(
         or intent.target.key != ledger.workspace
     ):
         return _blocked("tenant_mismatch")
-    base = ledger.snapshot(run.tenant)
     lease = None
     try:
+        base = ledger.snapshot(run.tenant)
         lease = ledger.acquire(
             run.tenant,
             base.revision,
@@ -200,18 +207,19 @@ async def resume(
             int(ledger.clock()) + 60,
             recovery=run,
         )
-        reading, graph = await fresh(port, run.tenant, verification=True)
+        observation = await fresh(port, run.tenant, verification=True)
+        _, graph = observation
         ledger.check(lease)
-        if blocked := _resolve(lease, ledger, reading, graph, intent):
+        current = port.contract(graph)
+        if blocked := _resolve(lease, ledger, observation, intent, current):
             return blocked
         base = ledger.snapshot(run.tenant)
         changes = reconcile(intent, graph, base)
-        current = port.contract(graph)
         solution = solve(ground(changes, graph, current.contracts), current.limits)
         if isinstance(solution, Blocked):
             return solution
         return review(intent, base, changes, to_dag(solution), current)
-    except (Busy, ValueError, ResolutionError):
+    except EXECUTION_FAILURES:
         return _blocked("review_required")
     finally:
         if lease:

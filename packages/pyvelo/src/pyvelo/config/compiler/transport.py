@@ -108,14 +108,14 @@ def protected_digest(
     """Exclude only the approved write from the surrounding observation."""
     return digest_of(
         (
-            tuple(w for w in reading.witnesses if w.unit != unit),
+            frozenset(w for w in reading.witnesses if w.unit != unit),
             frozenset(w for w in reading.group_witnesses if w.key != group),
             tuple(
                 w.protected
                 for w in reading.group_witnesses
                 if w.key == group and not created
             ),
-            tuple(
+            frozenset(
                 (c.need, c.revision)
                 for c in reading.coverage
                 if c.need.population not in ("modules", "stacks", "address_groups")

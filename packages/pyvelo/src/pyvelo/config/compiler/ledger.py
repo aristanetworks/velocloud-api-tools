@@ -159,9 +159,10 @@ class Ledger:
         return tuple(
             decode(s, Slot)
             for (s,) in self._db.execute(
-                "SELECT DISTINCT address FROM ownership WHERE tenant=?"
-                " AND workspace<>?",
-                (key, self.workspace),
+                """SELECT address FROM ownership WHERE tenant=? AND workspace<>?
+                UNION SELECT slot FROM progress JOIN runs USING(tenant,run)
+                WHERE tenant=? AND workspace<>? AND superseded IS NULL""",
+                (key, self.workspace, key, self.workspace),
             )
         ) + tuple(c.slot for _, c in self._obligations(key, foreign=True))
 
@@ -336,6 +337,10 @@ class Ledger:
             ),
         )
 
+    @staticmethod
+    def _overlap(slot: Slot, owners: tuple[Slot, ...]) -> bool:
+        return any(covers_slot(s, slot) or covers_slot(slot, s) for s in owners)
+
     def _claim(
         self, key: str, record: Previous, revision: int, owners: tuple[Slot, ...]
     ) -> None:
@@ -352,7 +357,7 @@ class Ledger:
                 and not _local(record.verified.value, slot.owner.tenant)
             )
             or not satisfies(record.predicate, record.verified)
-            or any(covers_slot(s, slot) or covers_slot(slot, s) for s in owners)
+            or self._overlap(slot, owners)
         ):
             raise Busy
         claim = encode(record)
@@ -632,21 +637,32 @@ class Ledger:
         for record in result.previous:
             self._claim(tenant, record, revision, owners)
             self._resolve(outstanding, record, result.witness)
-        for slot in changed.union(p.slot for p in result.progress):
+        for record in result.restored:
+            if not any(
+                restore.slot == record.slot
+                and restore.claim.predicate == record.predicate
+                for _, restore in outstanding
+            ) or not satisfies(record.predicate, record.verified):
+                raise Busy
+            self._resolve(outstanding, record, result.witness)
+        for slot in changed.union(p.slot for p in (*result.progress, *result.restored)):
             self._db.execute(
                 """UPDATE progress SET superseded=? WHERE tenant=? AND slot=?
                 AND superseded IS NULL AND run IN
                 (SELECT run FROM runs WHERE tenant=? AND workspace=?)""",
                 (revision, tenant, encode(slot), tenant, self.workspace),
             )
-        self._temporary(lease, key, result)
+        self._temporary(lease, key, result, owners)
 
-    def _temporary(self, lease: Lease, key: AttemptKey, result: Verified) -> None:
+    def _temporary(
+        self, lease: Lease, key: AttemptKey, result: Verified, owners: tuple[Slot, ...]
+    ) -> None:
         run = str(key.run.value)
         tenant = encode(lease.tenant)
         for fact in result.progress:
             if (
                 fact.slot.owner.tenant != lease.tenant
+                or self._overlap(fact.slot, owners)
                 or not satisfies(fact.predicate, fact.verified)
                 or (
                     isinstance(fact.verified, Known)
@@ -662,6 +678,7 @@ class Ledger:
             if (
                 obligation.effect not in result.progress
                 or obligation.restore.slot.owner.tenant != lease.tenant
+                or self._overlap(obligation.restore.slot, owners)
                 or (
                     isinstance(obligation.restore.claim.predicate, Equals)
                     and not _local(

@@ -20,6 +20,9 @@ from pyvelo.config.compiler.baseline import BoundClaim
 from pyvelo.config.compiler.binding import align
 from pyvelo.config.compiler.claims import ExactMembers
 from pyvelo.config.compiler.compare import compare, satisfies
+from pyvelo.config.compiler.coverage import Need
+from pyvelo.config.compiler.decode import decode
+from pyvelo.config.compiler.envelopes import Reading
 from pyvelo.config.compiler.execute import execute, fresh
 from pyvelo.config.compiler.journal import (
     Attempt,
@@ -162,6 +165,14 @@ async def test_answer_is_insufficient_after_a_partial_effect(
         assert attempt.answer.created_id
         reading, graph = await fresh(port, TENANT, verification=True)
         assert recover(attempt, reading, graph).outcome == "record"
+        reordered = replace(
+            reading, modules=reading.modules[::-1], witnesses=reading.witnesses[::-1]
+        )
+        assert reordered.identities
+        assert (
+            recover(attempt, reordered, decode(reordered, reordered.identities)).outcome
+            == "record"
+        )
         port.fake.store.objects[attempt.answer.created_id]["data"] = []
         altered, current = await fresh(port, TENANT, verification=True)
         assert recover(attempt, altered, current).outcome == "partial"
@@ -219,8 +230,9 @@ async def test_recovery_accepts_network_normalization_but_protects_group_metadat
         assert recover(attempt, reading, graph).requires_review
 
 
-async def test_interrupted_release_does_not_settle_a_different_intent(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("change", ["manifest", "capabilities", "permissions", "none"])
+async def test_interrupted_release_still_requires_the_reviewed_inputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
     path = tmp_path / "ledger"
     case = publication(await load_reading(), EMPTY)
@@ -231,14 +243,32 @@ async def test_interrupted_release_does_not_settle_a_different_intent(
             with pytest.raises(asyncio.CancelledError):
                 await execute(plan, approve(plan), store, port)
         (attempt,) = store.pending(TENANT)
-        changed = replace(plan.intent, manifest_digest="changed")
-        result = await resume(attempt.key.run, store, port, changed)
+        intent = plan.intent
+        if change == "manifest":
+            intent = replace(intent, manifest_digest="changed")
+        elif change == "capabilities":
+            case.reader.capabilities = replace(
+                case.reader.capabilities, conditional_version=False
+            )
+        elif change == "permissions":
+            port.case = replace(
+                case,
+                plan=replace(plan, evidence=replace(plan.evidence, permissions="read")),
+            )
+        result = await resume(attempt.key.run, store, port, intent)
+        if change == "none":
+            assert isinstance(result, Review)
+            assert not store.snapshot(TENANT).previous
+            return
         assert isinstance(result, Blocked)
         assert store.snapshot(TENANT).previous == plan.baseline.previous
 
 
+@pytest.mark.parametrize("repeated", [False, True])
 async def test_completed_restoration_survives_changed_manifest_and_settles_locally(
     tmp_path: Path,
+    *,
+    repeated: bool,
 ) -> None:
     case = publication(await load_reading(), EMPTY)
     with open_ledger(tmp_path / "ledger", workspace="test") as store:
@@ -268,7 +298,14 @@ async def test_completed_restoration_survives_changed_manifest_and_settles_local
         )
         store.release(lease)
         renewed = await resume(
-            run, store, port, replace(EMPTY, manifest_digest="changed")
+            run,
+            store,
+            port,
+            replace(
+                EMPTY,
+                manifest_digest="changed",
+                claims=(restore.claim,) if repeated else (),
+            ),
         )
         assert isinstance(renewed, Review)
         assert renewed.baseline.obligations == (restore,)
@@ -276,7 +313,15 @@ async def test_completed_restoration_survives_changed_manifest_and_settles_local
         assert not receipt.sent
         assert receipt.stored
         assert not receipt.obligations
-        assert not store.snapshot(TENANT).progress
+        after = store.snapshot(TENANT)
+        assert not after.progress
+        assert after.previous == ((prior,) if repeated else ())
+        again = await resume(receipt.run, store, port, renewed.intent)
+        assert isinstance(again, Review)
+        assert not again.changes.ledger_edits.owners
+        unchanged = await execute(again, approve(again), store, port)
+        assert unchanged.stored
+        assert unchanged.revision == after.revision
 
 
 async def test_reopened_progress_allows_only_the_verified_intermediate_membership(
@@ -323,3 +368,21 @@ async def test_reopened_progress_allows_only_the_verified_intermediate_membershi
             graph = replace(example.graph, facts={ADDRESSES: fact})
             (assessment,) = compare((final,), graph, base)
             assert assessment.decision.outcome == outcome
+
+
+async def test_resume_stops_and_preserves_pending_work_on_read_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def unavailable(_port: Port, _needs: tuple[Need, ...]) -> Reading:
+        raise TimeoutError
+
+    with open_ledger(tmp_path / "db", workspace="test") as store:
+        plan, port = await installed(store)
+        port.fake.lose_next(INSERT_GROUP)
+        receipt = await execute(plan, approve(plan), store, port)
+        pending = store.pending(TENANT)
+        monkeypatch.setattr(Port, "read", unavailable)
+        result = await resume(receipt.run, store, port, plan.intent)
+        assert isinstance(result, Blocked)
+        assert store.pending(TENANT) == pending
+        assert port.fake.count(INSERT_GROUP) == 1

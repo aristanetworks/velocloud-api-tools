@@ -231,7 +231,15 @@ def reconcile(intent: Intent, observed: Graph, baseline: Baseline) -> ChangeSet:
     expanded = expand_authority(intent, SCHEMA_REVISION)
     alignment = align(expanded, observed, baseline)
     absence = Absent(ProofId(observed.revision, len(observed.evidence)))
-    requests = (*alignment.claims, *baseline.obligations)
+    # A restoration can also be a current contribution. Only the manifest
+    # confers ownership, even when both require exactly the same value.
+    declared = {(c.slot, c.claim.predicate) for c in alignment.claims}
+    cleanup = {
+        (c.slot, c.claim.predicate): c
+        for c in baseline.obligations
+        if (c.slot, c.claim.predicate) not in declared
+    }
+    requests = (*alignment.claims, *cleanup.values())
     graph = bound_graph(observed, alignment)
     scope = frozenset(c.slot.owner for c in requests)
     before = _evidence(project(graph, scope) if scope else graph, alignment, absence)
@@ -239,6 +247,14 @@ def reconcile(intent: Intent, observed: Graph, baseline: Baseline) -> ChangeSet:
     decisions = (
         () if any(i.blocking for i in issues) else compare(requests, before, baseline)
     )
+    if cleanup:
+        decisions = tuple(
+            replace(item, restoration_only=True)
+            if item.decision.wanted
+            and (item.slot, item.decision.wanted.predicate) in cleanup
+            else item
+            for item in decisions
+        )
     overlay = _Overlay(before, absence)
     overlay.apply(decisions)
     target = overlay.finish()
