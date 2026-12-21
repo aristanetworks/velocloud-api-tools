@@ -7,7 +7,12 @@ from uuid import UUID
 from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.bindings.firewall_put import stamp_rule
 from pyvelo.config.bindings.helpers import rows_at
-from pyvelo.config.bindings.rules_get import SIDE_KEYS, GroupKind
+from pyvelo.config.bindings.rules_get import (
+    ANY_HOST,
+    PROTOCOL_KEY,
+    SIDE_KEYS,
+    GroupKind,
+)
 from pyvelo.config.compiler.features.firewall import rule_member
 from pyvelo.config.compiler.features.groups import logical_id
 from pyvelo.config.compiler.keys import Entity, Member
@@ -17,6 +22,7 @@ from pyvelo.config.compiler.publish.associations import (
     Postimage,
     associations,
 )
+from pyvelo.config.model.common import ANY_NUMBER
 from pyvelo.config.model.profile import FirewallMatch, FirewallRule
 from pyvelo.config.model.rule_match import GroupRef
 from pyvelo.core.identity import AddressGroupIdentity, ResolutionError, SegmentLogicalId
@@ -41,6 +47,7 @@ class OutboundEdit:
     segment: Member
     order: tuple[Member, ...] | None
     rules: tuple[RuleEdit, ...]
+    removed: frozenset[Member] = frozenset()
 
 
 def _rule(
@@ -85,8 +92,17 @@ def _patch(
         if not is_dict(match) or match.get("ipVersion") != "IPv4":
             raise PutError("Unsupported match")
         if target:
-            key = SIDE_KEYS["destination"].address_group
-            if not logical_id(match.get(key)):
+            side = SIDE_KEYS["destination"]
+            key = side.address_group
+            if (
+                not logical_id(match.get(key))
+                or match.get(side.ip) != "any"
+                or match.get(side.mask) not in ("any", ANY_HOST)
+                or any(
+                    whole(match.get(key)) != ANY_NUMBER
+                    for key in (side.port_low, side.port_high, PROTOCOL_KEY)
+                )
+            ):
                 raise PutError("Unverified destination change")
             match[key] = str(target.logical_id)
     return row
@@ -114,6 +130,12 @@ def _apply(
         if key is None or key in by_key:
             raise PutError("Ambiguous rule")
         by_key[key] = row
+    if not edit.removed <= by_key.keys() or any(
+        e.key in edit.removed for e in edit.rules
+    ):
+        raise PutError("Unverified removal")
+    for key in edit.removed:
+        del by_key[key]
     old = tuple(by_key)
     if len({e.key for e in edit.rules}) != len(edit.rules):
         raise PutError("Conflicting edits")

@@ -22,6 +22,7 @@ from pyvelo.core.identity import (
     AddressGroupIdentity,
     ProfileId,
     ResolutionError,
+    SegmentObjectId,
     ServiceGroupIdentity,
 )
 from pyvelo.core.json import Json, copy_json, is_dict, is_list, whole
@@ -35,7 +36,7 @@ class ModuleBase:
 
     module: Module
     inventory: Inventory
-    ordinary: frozenset[str] = frozenset()
+    ordinary: frozenset[tuple[str, str]] = frozenset()
 
     @property
     def complete(self) -> bool:
@@ -64,7 +65,19 @@ class Postimage:
     refs: Rows = field(default_factory=dict)
 
 
-def _validate_refs(base: ModuleBase) -> None:
+def _scope(item: dict[str, Json], bindings: VerifiedBindings) -> None:
+    logical = item.get("segmentLogicalId")
+    if item.get("segmentObjectId") is None and logical is None:
+        return
+    number = whole(item.get("segmentObjectId"))
+    if number is None or number < 1:
+        raise PutError("Invalid segment")
+    segment = bindings.view.segments.lookup_key(SegmentObjectId(number))
+    if logical != str(segment.logical_id):
+        raise PutError("Invalid segment identity")
+
+
+def _validate_refs(base: ModuleBase, bindings: VerifiedBindings) -> None:
     unit = base.module.unit
     row = base.module.row
     check_tenant(unit.tenant, row)
@@ -72,18 +85,22 @@ def _validate_refs(base: ModuleBase) -> None:
     if not is_dict(refs):
         raise PutError("Missing associations")
     for family, value in refs.items():
-        if family not in GROUP_REFS and family not in base.ordinary:
-            raise PutError("Unverified association family")
         for item in value if is_list(value) else [value]:
             if (
                 not is_dict(item)
                 or item.get("ref") != family
                 or whole(item.get("configurationId")) != unit.configuration_id
                 or whole(item.get("moduleId")) != unit.module_id
-                or not whole(item.get("enterpriseObjectId"))
+                or (whole(item.get("enterpriseObjectId")) or 0) <= 0
                 or "segmentObjectId" not in item
             ):
                 raise PutError("Mismatched association owner")
+            if (
+                family not in GROUP_REFS
+                and (family, str(item.get("type"))) not in base.ordinary
+            ):
+                raise PutError("Unverified association family")
+            _scope(item, bindings)
             check_tenant(unit.tenant, item)
 
 
@@ -128,7 +145,7 @@ def associations(
     if not base.complete or base.inventory.revision != bindings.view.inventory_revision:
         return Hold("coverage")
     try:
-        _validate_refs(base)
+        _validate_refs(base, bindings)
         module = copy_json(base.module.row)
         for family, targets in _uses(base, proposed, bindings).items():
             existing = module_refs(module, family)

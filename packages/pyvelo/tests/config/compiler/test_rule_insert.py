@@ -66,13 +66,39 @@ async def test_insertion_keeps_unclaimed_rules_and_all_surviving_targets() -> No
     assert actual[-1]["moduleId"] == module.unit.module_id
     assert actual[-1]["configurationId"] == module.unit.configuration_id
     assert module.row == original
+    mixed = copy_json(module.row)
+    first = rows_at(mixed, "data", "segments")[0]
+    as_object(rows_at(first, "outbound")[0]["match"]).update(
+        ipVersion="IPv4", dip="192.0.2.1"
+    )
+    changed = replace(base, module=replace(module, row=mixed))
+    rebind = OutboundEdit(edit.segment, None, (RuleEdit(existing[0], destination=NEW),))
+    assert isinstance(edit_firewall(changed, rebind, bindings), Hold)
     assert isinstance(edit_firewall(base, edit, replace(bindings, outputs=())), Hold)
     for key, value in (
         ("moduleId", -1),
         ("configurationId", -1),
         ("type", "port_group"),
+        ("segmentLogicalId", str(group.logical_id)),
     ):
         broken = copy_json(module.row)
         as_object(dig(broken, "refs", ADDRESS_GROUP_REF))[key] = value
         invalid = replace(base, module=replace(module, row=broken))
         assert isinstance(edit_firewall(invalid, edit, bindings), Hold)
+
+
+async def test_removal_requires_explicit_keys_and_drops_the_final_use() -> None:
+    case = await scenario()
+    reading = await case.read()
+    view = resolver_view(TENANT, reading.inventory, case.reader.client)
+    bindings = VerifiedBindings(view, case.baseline.bindings)
+    module = next(m for m in reading.modules if m.unit == case.dag.nodes[2].unit)
+    base = ModuleBase(module, reading.inventory)
+    (segment,) = rows_at(module.row, "data", "segments")
+    keys = tuple(Member(str(r["name"])) for r in rows_at(segment, "outbound"))
+    edit = OutboundEdit(Member(str(view.segments.identities()[0].logical_id)), (), ())
+    assert isinstance(edit_firewall(base, edit, bindings), Hold)
+    after = edit_firewall(base, replace(edit, removed=frozenset(keys)), bindings)
+    assert not isinstance(after, Hold)
+    assert ADDRESS_GROUP_REF not in after.refs
+    assert rows_at(after.data, "segments")[0]["outbound"] == []
