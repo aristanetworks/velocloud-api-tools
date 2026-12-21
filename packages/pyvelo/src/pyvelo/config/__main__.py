@@ -325,7 +325,7 @@ def _preview(
     async def read() -> Preview:
         if client is not None:
             return await inspect(client)
-        async with inspection_client(settings, contract) as live:
+        async with inspection_client(settings) as live:
             return await inspect(live)
 
     try:

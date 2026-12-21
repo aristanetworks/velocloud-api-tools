@@ -30,7 +30,8 @@ from pyvelo.testing import make_transport
 
 
 @pytest.fixture
-def reader(monkeypatch: pytest.MonkeyPatch) -> RecordedReader:
+def reader(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> RecordedReader:
+    monkeypatch.setattr(publication, "_RUNTIME", tmp_path)
     result = consistent_reader()
     monkeypatch.setattr(
         publication, "get_vco_credentials", lambda _: (TENANT.connection_key, TOKEN)

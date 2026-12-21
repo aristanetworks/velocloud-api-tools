@@ -4,6 +4,7 @@ import sqlite3
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from hashlib import sha256
 from pathlib import Path
 from time import time
 from types import TracebackType
@@ -87,10 +88,58 @@ class Lease:
 
 
 @dataclass(slots=True)
-class Ledger:
-    """One synchronous owner of a connection to the installation ledger."""
+class CallWindow:
+    """A rolling allowance shared by transports using this database."""
 
     _db: sqlite3.Connection
+
+    def reserve_call(
+        self,
+        connection: str,
+        clock: Callable[[], float],
+        guard: Callable[[], None] | None,
+        *,
+        purpose: Purpose,
+        check_only: bool = False,
+    ) -> tuple[float, CallSlot | None]:
+        """Charge the installation window atomically or return the remaining delay."""
+        connection = sha256(connection.encode()).hexdigest()
+        with transaction(self._db):
+            now = clock()
+            self._db.execute(
+                "DELETE FROM calls WHERE connection=? AND sent<=?",
+                (connection, now - _WINDOW),
+            )
+            count, first = self._db.execute(
+                "SELECT count(*),min(sent) FROM calls WHERE connection=?", (connection,)
+            ).fetchone()
+            if count >= _CALL_LIMIT - int(purpose != "verify") - int(purpose == "read"):
+                return float(first) + _WINDOW - now, None
+            if guard:
+                guard()
+            if check_only:
+                return 0, None
+            # Keep a conservative bound if the process dies before reporting handoff.
+            deadline = clock() + _WINDOW
+            row = self._db.execute(
+                "INSERT INTO calls(connection,sent) VALUES(?,?) RETURNING id",
+                (connection, deadline),
+            ).fetchone()
+            return 0, CallSlot(row[0], deadline)
+
+    def settle_call(self, slot: CallSlot) -> None:
+        """Tighten a reservation only after the transport has taken the call."""
+        with transaction(self._db):
+            self._db.execute(
+                "UPDATE calls SET sent=min(sent,?) WHERE id=?",
+                (slot.deadline, slot.number),
+            )
+
+
+@dataclass(slots=True)
+class Ledger(CallWindow):
+    """One synchronous owner of a connection to the installation ledger."""
+
     workspace: str
     clock: Callable[[], float]
 
@@ -318,47 +367,6 @@ class Ledger:
     def check(self, lease: Lease) -> None:
         """Check the fence and data revision immediately before dispatch."""
         self._check(lease)
-
-    def reserve_call(
-        self,
-        connection: str,
-        clock: Callable[[], float],
-        guard: Callable[[], None] | None,
-        *,
-        purpose: Purpose,
-        check_only: bool = False,
-    ) -> tuple[float, CallSlot | None]:
-        """Charge the installation window atomically or return the remaining delay."""
-        with transaction(self._db):
-            now = clock()
-            self._db.execute(
-                "DELETE FROM calls WHERE connection=? AND sent<=?",
-                (connection, now - _WINDOW),
-            )
-            count, first = self._db.execute(
-                "SELECT count(*),min(sent) FROM calls WHERE connection=?", (connection,)
-            ).fetchone()
-            if count >= _CALL_LIMIT - int(purpose != "verify") - int(purpose == "read"):
-                return float(first) + _WINDOW - now, None
-            if guard:
-                guard()
-            if check_only:
-                return 0, None
-            # Keep a conservative bound if the process dies before reporting handoff.
-            deadline = clock() + _WINDOW
-            row = self._db.execute(
-                "INSERT INTO calls(connection,sent) VALUES(?,?) RETURNING id",
-                (connection, deadline),
-            ).fetchone()
-            return 0, CallSlot(row[0], deadline)
-
-    def settle_call(self, slot: CallSlot) -> None:
-        """Tighten a reservation only after the transport has taken the call."""
-        with transaction(self._db):
-            self._db.execute(
-                "UPDATE calls SET sent=min(sent,?) WHERE id=?",
-                (slot.deadline, slot.number),
-            )
 
     def renew(self, lease: Lease, expires_at: int) -> None:
         """Extend only the unexpired holder's deadline."""

@@ -1,11 +1,10 @@
 """Opt-in review, execution and recovery with metered Orchestrator clients."""
 
 from collections.abc import AsyncGenerator, Mapping
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
-from time import time
-from typing import ClassVar, Literal
+from typing import ClassVar, Final, Literal
 from uuid import UUID
 
 import httpx2
@@ -36,7 +35,7 @@ from pyvelo.config.compiler.execute import (
 from pyvelo.config.compiler.graph import Graph
 from pyvelo.config.compiler.journal import RecoveryEvidence, Resolution, RunId
 from pyvelo.config.compiler.keys import External, Tenant
-from pyvelo.config.compiler.ledger import Ledger
+from pyvelo.config.compiler.ledger import CallWindow, Ledger
 from pyvelo.config.compiler.observe import ClientReader, observe
 from pyvelo.config.compiler.publish.contract import Answer
 from pyvelo.config.compiler.publish.materialize import Prepared
@@ -51,9 +50,11 @@ from pyvelo.config.compiler.review import (
     plan_review,
 )
 from pyvelo.config.compiler.source import read_manifest, read_metadata, read_workspace
-from pyvelo.config.compiler.storage import transient
+from pyvelo.config.compiler.storage import connect_calls
 from pyvelo.config.compiler.transport import send_once
 from pyvelo.core.identity import EdgeId, ProfileId, ProfileIdentity
+
+_RUNTIME: Final = Path("/dev/shm")  # noqa: S108 (connect_calls checks the private subdirectory)
 
 
 class GroupLimit(BaseModel):
@@ -142,16 +143,11 @@ def _new_transport() -> httpx2.AsyncBaseTransport:
 
 
 @asynccontextmanager
-async def inspection_client(
-    settings: Settings, contract: Path
-) -> AsyncGenerator[VcoClient]:
-    """Meter one read-only session without using the installation's durable store."""
-    import fcntl  # noqa: PLC0415  # Only live inspection requires file locking.
-
+async def inspection_client(settings: Settings) -> AsyncGenerator[VcoClient]:
+    """Open a metered reader without acquiring a configuration ledger."""
     host, token = get_vco_credentials(None)
-    with contract.open("rb") as lock, Ledger(transient(), "inspection", time) as calls:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        budget = Budget(calls)
+    with closing(connect_calls(_RUNTIME)) as calls:
+        budget = Budget(CallWindow(calls))
         transport = budget.wrap(settings.tenant.connection_key, _new_transport())
         with budget.dispatch(Dispatch("read")):
             async with VcoClient(
@@ -283,27 +279,28 @@ async def connect(
     if not target or target.key != ledger.workspace or target.connection != connection:
         raise RefusalError("tenant_mismatch")
     host, token = get_vco_credentials(env_file)
-    budget = Budget(ledger)
+    with closing(connect_calls(_RUNTIME)) as calls:
+        budget = Budget(CallWindow(calls), journal=ledger)
 
-    def client(*, read_only: bool) -> VcoClient:
-        return VcoClient(
-            host,
-            token,
-            read_only=read_only,
-            max_retries=0,
-            transport=budget.wrap(connection, _new_transport()),
-        )
+        def client(*, read_only: bool) -> VcoClient:
+            return VcoClient(
+                host,
+                token,
+                read_only=read_only,
+                max_retries=0,
+                transport=budget.wrap(connection, _new_transport()),
+            )
 
-    async with (
-        client(read_only=True) as reader,
-        client(read_only=settings.permissions != "writer") as writer,
-    ):
-        source = ClientReader(
-            reader, settings.tenant, target.enterprise, settings.capabilities
-        )
-        yield Session(
-            intent,
-            _ClientPort(
-                budget, source, writer, settings, recovery or RecoveryEvidence()
-            ),
-        )
+        async with (
+            client(read_only=True) as reader,
+            client(read_only=settings.permissions != "writer") as writer,
+        ):
+            source = ClientReader(
+                reader, settings.tenant, target.enterprise, settings.capabilities
+            )
+            yield Session(
+                intent,
+                _ClientPort(
+                    budget, source, writer, settings, recovery or RecoveryEvidence()
+                ),
+            )

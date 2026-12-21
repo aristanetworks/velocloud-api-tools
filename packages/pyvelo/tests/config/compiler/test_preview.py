@@ -1,4 +1,6 @@
 import json
+import sqlite3
+from contextlib import closing
 from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
@@ -27,6 +29,7 @@ from pyvelo.config.compiler.queries import inventory_needs
 from pyvelo.config.compiler.registry import Selector
 from pyvelo.config.compiler.review import EvidenceSet
 from pyvelo.config.publication import GroupLimit, Settings
+from pyvelo.config.publication import __main__ as commands
 from pyvelo.testing import make_transport
 
 
@@ -269,6 +272,10 @@ async def test_known_capacity_failure_is_invalid() -> None:
 async def test_existing_edit_uses_the_trusted_exclusive_window() -> None:
     case = await scenario()
     intent = replace(EMPTY, claims=(claim_for(ADDRESSES, ExactMembers((PREFIX,))),))
+    refused = await preview(intent, case.baseline, case.reader, settings=_settings())
+    assert "blocked_by_policy" in refused.diagnostics
+    assert refused.exit_code == 3
+    assert refused.plan is None
     guarded = _settings().model_copy(update={"exclusive_window": WINDOW})
     result = await preview(intent, case.baseline, case.reader, settings=guarded)
     assert result.plan is not None
@@ -303,8 +310,42 @@ def test_preview_opens_only_a_metered_reader(
         publication, "_new_transport", lambda: make_transport(reader.answer)
     )
     args = _arguments(tmp_path)
-    files = set(tmp_path.rglob("*"))
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    monkeypatch.setattr(publication, "_RUNTIME", runtime)
+
+    def sources() -> set[Path]:
+        return {p for p in tmp_path.rglob("*") if not p.is_relative_to(runtime)}
+
+    files = sources()
     assert main(args) == 0
     assert not writes(reader.fake)
     assert reader.fake.count("enterprise/getEnterprise") == 1
-    assert set(tmp_path.rglob("*")) == files
+    assert sources() == files
+    copied = tmp_path / "other.json"
+    copied.write_bytes(Path(args[-1]).read_bytes())
+    reader.fake.fail_next("enterprise/getEnterprise")
+    assert main([*args[:-1], str(copied)]) == 4
+    calls = len(reader.fake.calls)
+    (accounting,) = runtime.rglob("requests.sqlite")
+    with closing(sqlite3.connect(accounting)) as db:
+        assert db.execute("SELECT count(*) FROM calls").fetchone()[0] == calls
+        assert not db.execute(
+            "SELECT name FROM sqlite_master WHERE name='tenants'"
+        ).fetchone()
+    reader.fake.fail_next("enterprise/getEnterprise")
+    assert (
+        commands.main(
+            ["plan", args[1], "--contract", args[-1], "--ledger", str(tmp_path / "db")]
+        )
+        != 0
+    )
+    assert len(reader.fake.calls) > calls
+    with closing(sqlite3.connect(accounting)) as db:
+        assert db.execute("SELECT count(*) FROM calls").fetchone()[0] == len(
+            reader.fake.calls
+        )
+    before = len(reader.fake.calls)
+    monkeypatch.setattr(publication, "_RUNTIME", tmp_path / "absent")
+    assert main(args) == 4
+    assert len(reader.fake.calls) == before

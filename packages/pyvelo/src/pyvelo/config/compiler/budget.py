@@ -12,7 +12,7 @@ import anyio
 import httpx2
 
 from pyvelo.config.compiler.journal import AttemptKey
-from pyvelo.config.compiler.ledger import CallSlot, Lease, Ledger, Purpose
+from pyvelo.config.compiler.ledger import CallSlot, CallWindow, Lease, Ledger, Purpose
 
 type ConnectionKey = str
 
@@ -77,7 +77,8 @@ class _Ticket:
 class Budget:
     """Share an installation window and give verification priority within this owner."""
 
-    ledger: Ledger
+    window: CallWindow
+    journal: Ledger | None = field(default=None, kw_only=True)
     clock: Callable[[], float] = time
     sleep: Callable[[float], Awaitable[None]] = anyio.sleep
     max_pending: int = 128
@@ -89,13 +90,22 @@ class Budget:
     )
 
     @property
+    def ledger(self) -> Ledger:
+        """Require a durable owner for any operation that can send a mutation."""
+        if self.journal is not None:
+            return self.journal
+        if isinstance(self.window, Ledger):
+            return self.window
+        raise InvalidTransportError("Read-only dispatch has no execution journal")
+
+    @property
     def pending(self) -> int:
         """Count waiters across connections."""
         return sum(map(len, self._queues.values()))
 
     async def reserve(self, connection: ConnectionKey, purpose: Purpose) -> None:
         """Charge a caller that handles its own immediate handoff."""
-        self.ledger.settle_call(await self.reserve_slot(connection, purpose))
+        self.window.settle_call(await self.reserve_slot(connection, purpose))
 
     async def reserve_slot(
         self, connection: ConnectionKey, purpose: Purpose
@@ -147,7 +157,7 @@ class Budget:
                 or dispatch.journal[0].tenant.connection_key != connection
             ):
                 raise InvalidTransportError("Wrong journal for connection")
-            delay, _ = self.ledger.reserve_call(
+            delay, _ = self.window.reserve_call(
                 connection, self.clock, None, purpose=purpose, check_only=True
             )
             if delay:
@@ -156,7 +166,7 @@ class Budget:
             if dispatch.revalidate:
                 dispatch.revalidate()
             dispatch.refresh()
-        delay, slot = self.ledger.reserve_call(
+        delay, slot = self.window.reserve_call(
             connection,
             self.clock,
             guard,
@@ -228,7 +238,7 @@ class _Transport(httpx2.AsyncBaseTransport):
             dispatch.started = False
             raise UnsentError from exc
         finally:
-            self.budget.ledger.settle_call(slot)
+            self.budget.window.settle_call(slot)
         dispatch.refresh()
         return response
 

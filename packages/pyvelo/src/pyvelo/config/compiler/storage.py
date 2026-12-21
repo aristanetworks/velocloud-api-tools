@@ -162,11 +162,15 @@ def decode[T](data: str, expected: type[T]) -> T:
     raise ValueError("Invalid ledger record")
 
 
-_SCHEMA: Final = """
+_CALLS: Final = """
 CREATE TABLE IF NOT EXISTS calls(
  id INTEGER PRIMARY KEY AUTOINCREMENT, connection TEXT, sent REAL
 );
 CREATE INDEX IF NOT EXISTS dispatches ON calls(connection,sent);
+"""
+_SCHEMA: Final = (
+    _CALLS
+    + """
 CREATE TABLE IF NOT EXISTS tenants (
  tenant TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 0,
  token INTEGER NOT NULL DEFAULT 0, holder TEXT, workspace TEXT, recovery TEXT,
@@ -216,6 +220,7 @@ CREATE TABLE IF NOT EXISTS obligations (
  FOREIGN KEY(tenant,run) REFERENCES runs
 );
 """
+)
 
 
 @contextmanager
@@ -226,7 +231,7 @@ def transaction(db: sqlite3.Connection, *, write: bool = True) -> Generator[None
         yield
 
 
-def connect(path: Path, *, read_only: bool = False) -> sqlite3.Connection:
+def _private(path: Path, *, read_only: bool) -> sqlite3.Connection:
     """Open only a private, user-owned local database."""
     if not read_only:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -244,16 +249,32 @@ def connect(path: Path, *, read_only: bool = False) -> sqlite3.Connection:
     finally:
         os.close(fd)
     location = path.absolute().as_uri() + "?mode=ro" if read_only else path.absolute()
-    return _open(location, read_only=read_only)
+    return sqlite3.connect(location, uri=read_only, isolation_level=None)
 
 
-def transient() -> sqlite3.Connection:
-    """Keep request accounting in memory for an isolated inspection."""
-    return _open(":memory:", read_only=False)
+def connect_calls(runtime: Path) -> sqlite3.Connection:
+    """Keep only dispatch times in private shared memory across live sessions."""
+    directory = runtime / f"pyvelo-{os.getuid()}"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    info = directory.lstat()
+    if (
+        not stat.S_ISDIR(info.st_mode)
+        or info.st_uid != os.getuid()
+        or info.st_mode & 0o077
+    ):
+        raise PermissionError("Request accounting requires a private directory")
+    db = _private(directory / "requests.sqlite", read_only=False)
+    try:
+        db.executescript(_CALLS)
+    except BaseException:
+        db.close()
+        raise
+    return db
 
 
-def _open(location: Path | str, *, read_only: bool) -> sqlite3.Connection:
-    db = sqlite3.connect(location, uri=read_only, isolation_level=None)
+def connect(path: Path, *, read_only: bool = False) -> sqlite3.Connection:
+    """Open one installation ledger without initializing read-only history."""
+    db = _private(path, read_only=read_only)
     try:
         _initialize(db, read_only=read_only)
     except BaseException:

@@ -33,6 +33,7 @@ from pyvelo.config.compiler.queries import Reader, inventory_needs
 from pyvelo.config.compiler.review import (
     EvidenceSet,
     PublicationPolicy,
+    Review,
     digest_of,
     plan_review,
 )
@@ -179,14 +180,24 @@ async def _inspect(
             policy=PublicationPolicy("inspection"),
         )
     )
-    result = plan_review(intent, baseline, graph, evidence)
+    return _inspection(
+        plan_review(intent, baseline, graph, evidence), baseline.revision
+    )
+
+
+def _inspection(result: Review | Blocked, revision: int) -> Preview | Blocked:
     if isinstance(result, Blocked):
         return result
-    if not baseline.revision and _removes(result.changes):
+    if refusal := next((issue for issue in result.admission if issue.blocking), None):
+        return Preview(
+            _exit_code(refusal.reason),
+            diagnostics=tuple(i.code for i in result.admission),
+        )
+    if not revision and _removes(result.changes):
         return Preview(3, diagnostics=("review_required",))
     return Preview(
         0,
-        Inspection(result.changes, result.dag, baseline.revision),
+        Inspection(result.changes, result.dag, revision),
         tuple(i.code for i in result.admission),
     )
 
