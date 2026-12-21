@@ -40,6 +40,7 @@ from pyvelo.config.compiler.journal import (
     Expectation,
     Obligation,
     RunId,
+    TerminalReceipt,
     Verified,
 )
 from pyvelo.config.compiler.keys import Facet, Field
@@ -515,6 +516,27 @@ async def test_only_terminal_absence_and_new_review_can_release_a_dispatch(
             assert isinstance(result, Blocked)
             assert reopened.pending(TENANT) == (attempt,)
         restarted.approvals.add(approval)
+        assert attempt.sending_at == 1
+        proof = TerminalReceipt(
+            attempt.key, approval.proof, attempt.sending_at, 99, "rejected"
+        )
+        for invalid in (
+            None,
+            replace(proof, sending_at=0),
+            replace(proof, observed_at=1),
+            replace(proof, observed_at=101),
+            replace(proof, key=replace(proof.key, occurrence=3)),
+        ):
+            if invalid:
+                restarted.receipts.add(invalid)
+            assert isinstance(
+                await resume(
+                    receipt.run, reopened, restarted, plan.intent, approval=approval
+                ),
+                Blocked,
+            )
+            assert reopened.pending(TENANT) == (attempt,)
+        restarted.receipts.add(proof)
         remaining = await resume(
             receipt.run, reopened, restarted, plan.intent, approval=approval
         )
@@ -533,7 +555,7 @@ async def test_only_terminal_absence_and_new_review_can_release_a_dispatch(
 
 
 @pytest.mark.parametrize("ordinal", [1, 2])
-async def test_refusal_requires_independent_absence_before_a_fresh_review(
+async def test_explicit_rejection_and_unchanged_readback_allow_a_fresh_review(
     tmp_path: Path, ordinal: int
 ) -> None:
     with open_ledger(tmp_path / "db", workspace="test", clock=lambda: 1) as store:
@@ -543,12 +565,7 @@ async def test_refusal_requires_independent_absence_before_a_fresh_review(
         stopped = await execute(plan, approve(plan), store, port)
         (attempt,) = store.pending(TENANT)
         assert attempt.answer == Answer("refused")
-        assert isinstance(await resume(stopped.run, store, port, plan.intent), Blocked)
-        approval = ConfirmAbsent(attempt.key, stopped.revision, 60, UUID(int=94))
-        port.approvals.add(approval)
-        reviewed = await resume(
-            stopped.run, store, port, plan.intent, approval=approval
-        )
+        reviewed = await resume(stopped.run, store, port, plan.intent)
         assert isinstance(reviewed, Review)
         assert not store.pending(TENANT)
         assert port.fake.count(method) == 1
@@ -622,3 +639,52 @@ async def test_overdue_repair_can_preserve_an_already_converged_name(
         assert receipt.stored
         assert receipt.sent == 1
         assert not receipt.overdue
+
+
+@pytest.mark.parametrize("alter_target", [False, True])
+async def test_in_scope_edit_is_reported_separately_from_a_verified_save(
+    tmp_path: Path, *, alter_target: bool
+) -> None:
+    path = tmp_path / "db"
+    with open_ledger(path, workspace="test") as store:
+        plan, port = await installed(store)
+        unit = plan.dag.nodes[2].unit
+        assert isinstance(unit, Unit)
+        affected = next(
+            stack.edge
+            for stack in port.fake.store.stacks.values()
+            if stack.profile == unit.configuration_id
+        )
+        sibling = port.fake.store.module_row(affected, "deviceSettings")
+
+        def outside_edit() -> None:
+            if port.fake.count(UPDATE):
+                sibling["data"]["note"] = "external value"
+
+        port.after_send = outside_edit
+        stopped = await execute(plan, approve(plan), store, port)
+        assert stopped.reason == "outside_edit"
+        assert stopped.recorded == (1,)
+        if alter_target:
+            port.fake.store.rows[unit.module_id]["data"]["note"] = "target changed"
+    with open_ledger(path, workspace="test") as reopened:
+        restarted = Port(reopened, port.case)
+        result = await resume(stopped.run, reopened, restarted, plan.intent)
+        assert port.fake.count(UPDATE) == 1
+        if alter_target:
+            assert isinstance(result, Blocked)
+            assert reopened.pending(TENANT)
+            return
+        assert isinstance(result, Review)
+        assert not reopened.pending(TENANT)
+        assert not result.dag.nodes
+        (edit,) = result.outside_edits
+        assert edit.unit.configuration_id == affected
+        assert edit.unit.module_id == sibling["id"]
+        assert edit.before != edit.after
+        assert "deviceSettings" in result.render()
+        assert "external value" not in result.render()
+        assert result.digest != replace(result, outside_edits=()).digest
+        assert (await execute(result, approve(result), reopened, restarted)).stored
+        assert port.fake.count(UPDATE) == 1
+        assert sibling["data"]["note"] == "external value"

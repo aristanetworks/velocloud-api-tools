@@ -22,6 +22,7 @@ from pyvelo.config.compiler.envelopes import Capabilities, GroupWitness, limitat
 from pyvelo.config.compiler.graph import Graph
 from pyvelo.config.compiler.ground import ground
 from pyvelo.config.compiler.issues import EvidenceId, Issue, ProofId
+from pyvelo.config.compiler.journal import OutsideEdit
 from pyvelo.config.compiler.keys import External, Field, Slot, Tenant
 from pyvelo.config.compiler.queries import inventory_needs
 from pyvelo.config.compiler.reconcile import reconcile
@@ -309,6 +310,7 @@ class Review:
     changes: ChangeSet
     dag: Dag
     evidence: EvidenceSet
+    outside_edits: tuple[OutsideEdit, ...] = ()
     digest: str = field(init=False)
     admission: tuple[Issue, ...] = field(init=False, repr=False)
 
@@ -325,6 +327,11 @@ class Review:
     def render(self) -> str:
         """Expose only known operations, dependencies and counts."""
         lines = [self.digest, f"{len(self.changes.impact.consumers)} consumers"]
+        lines.extend(
+            f"Outside edit in {edit.module or 'module'} "
+            f"{edit.unit.module_id} of configuration {edit.unit.configuration_id}"
+            for edit in self.outside_edits
+        )
         for index, step in sorted(self.dag.nodes.items()):
             variant = step.candidate.operation.variant
             name = (

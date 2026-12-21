@@ -17,8 +17,17 @@ from pyvelo.config.compiler import claims, keys
 from pyvelo.config.compiler.actions import Bind, Operation
 from pyvelo.config.compiler.baseline import Binding, BoundClaim, ChildBinding, Previous
 from pyvelo.config.compiler.coverage import ReadScope, Unit
+from pyvelo.config.compiler.envelopes import Witness
 from pyvelo.config.compiler.issues import Origin, ProofId
-from pyvelo.config.compiler.journal import Expectation, Obligation, Verified
+from pyvelo.config.compiler.journal import (
+    AttemptKey,
+    Expectation,
+    Obligation,
+    OutsideEdit,
+    RunId,
+    TerminalReceipt,
+    Verified,
+)
 from pyvelo.config.compiler.publish.contract import Answer
 from pyvelo.config.compiler.values import Absent, Known
 from pyvelo.core.enums import ModelNumber, NetworkSegmentType
@@ -37,6 +46,11 @@ _TYPES: Final[Mapping[str, type]] = {
     t.__name__: t
     for t in (
         Expectation,
+        Witness,
+        OutsideEdit,
+        TerminalReceipt,
+        AttemptKey,
+        RunId,
         Obligation,
         Verified,
         Answer,
@@ -189,7 +203,7 @@ CREATE TABLE IF NOT EXISTS runs (
 CREATE TABLE IF NOT EXISTS attempts (
  tenant TEXT, run TEXT, occurrence INTEGER, number INTEGER,
  stage TEXT, token INTEGER, intent TEXT, answer TEXT, result TEXT, revision INTEGER,
- resolution TEXT UNIQUE, sending_at REAL, answered_at REAL,
+ resolution TEXT UNIQUE, sending_at REAL, answered_at REAL, terminal TEXT,
  PRIMARY KEY(tenant,run,occurrence,number), FOREIGN KEY(tenant,run) REFERENCES runs
 );
 CREATE TABLE IF NOT EXISTS progress (

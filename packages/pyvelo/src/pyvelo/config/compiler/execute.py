@@ -70,6 +70,7 @@ from pyvelo.config.compiler.review import (
 from pyvelo.config.compiler.transport import (
     ExecutionPort,
     image_digest,
+    preimage,
     protected_digest,
 )
 from pyvelo.config.compiler.values import Absent, Known
@@ -232,7 +233,7 @@ def _expect(expected: Expected, reading: Reading, *, last: bool) -> Expectation:
     changes = expected.contract.plan.changes
     return Expectation(
         entity,
-        digest_of(expected.before),
+        preimage(expected.before, reading),
         image_digest(image, reading.capabilities),
         tuple(e for e in step.candidate.effects if isinstance(e, Bind)),
         tuple(
@@ -261,6 +262,7 @@ def _expect(expected: Expected, reading: Reading, *, last: bool) -> Expectation:
             for c in changes.goals
             if c.slot.owner == entity
         ),
+        tuple(w for w in reading.witnesses if w.unit != unit) if unit else (),
     )
 
 

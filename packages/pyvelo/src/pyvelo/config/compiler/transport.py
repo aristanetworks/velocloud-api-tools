@@ -22,7 +22,7 @@ from pyvelo.config.compiler.envelopes import (
     fingerprint,
 )
 from pyvelo.config.compiler.graph import Graph
-from pyvelo.config.compiler.journal import Resolution
+from pyvelo.config.compiler.journal import RecoveryEvidence
 from pyvelo.config.compiler.observe import membership
 from pyvelo.config.compiler.publish.contract import Answer, GroupImage, Postimage
 from pyvelo.config.compiler.publish.materialize import Prepared
@@ -48,12 +48,9 @@ class ExecutionPort(Protocol):
         """Capture current permissions, limits and release evidence."""
         ...
 
-    def authorizes(self, approval: Resolution) -> bool:
-        """Check an authenticated decision against independent terminal evidence.
-
-        A negative inventory result cannot establish that processing has ended.
-        This check uses local evidence and must never dispatch a request.
-        """
+    @property
+    def recovery(self) -> RecoveryEvidence:
+        """Authenticated decisions and processing evidence supplied by the caller."""
         ...
 
     async def send(self, prepared: Prepared) -> Answer:
@@ -114,6 +111,11 @@ def image_digest(image: GroupImage | Postimage, contracts: Capabilities) -> str:
     )
 
 
+def preimage(graph: Graph, reading: Reading) -> str:
+    """Include preservation evidence for fields outside the semantic graph."""
+    return digest_of((graph, protected_digest(reading, None, None)))
+
+
 def protected_digest(
     reading: Reading,
     unit: Unit | None,
@@ -124,7 +126,9 @@ def protected_digest(
     """Exclude only the approved write from the surrounding observation."""
     return digest_of(
         (
-            frozenset(w for w in reading.witnesses if w.unit != unit),
+            frozenset((m.owner, m.unit, m.row.get("name")) for m in reading.modules)
+            if unit
+            else frozenset(reading.witnesses),
             frozenset(w for w in reading.group_witnesses if w.key != group),
             tuple(
                 w.protected

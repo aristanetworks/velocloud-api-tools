@@ -25,6 +25,8 @@ from pyvelo.config.compiler.journal import (
     BindCreated,
     ConfirmAbsent,
     Expectation,
+    OutsideEdit,
+    RecoveryEvidence,
     Resolution,
     RunId,
     Stage,
@@ -836,20 +838,40 @@ class Ledger:
         )
 
     def confirm_absence(
-        self, lease: Lease, approval: ConfirmAbsent, witness: str
+        self,
+        lease: Lease,
+        key: AttemptKey,
+        witness: str,
+        *,
+        approval: ConfirmAbsent | None = None,
+        evidence: RecoveryEvidence,
     ) -> None:
         """Close a proven terminal failure and invalidate prior execution grants."""
-        key = approval.key
         with self._write(lease) as tenant:
             attempt = self._current(lease, key)
-            if witness != attempt.expected.preimage:
+            if lease.recovery != key.run or witness != attempt.expected.preimage:
                 raise Busy
-            self._authorize(lease, attempt, approval)
+            proof = None
+            if approval:
+                proof = evidence.terminal(attempt, approval, self.clock())
+                if not proof:
+                    raise Busy
+                self._authorize(lease, attempt, approval)
+            elif not attempt.answer or attempt.answer.status != "refused":
+                raise Busy
             run = str(key.run.value)
             self._db.execute(
-                """UPDATE attempts SET stage='absent',result=?,revision=?
+                """UPDATE attempts SET stage='absent',result=?,revision=?,terminal=?
                 WHERE tenant=? AND run=? AND occurrence=? AND number=?""",
-                (witness, lease.revision + 1, tenant, run, key.occurrence, key.number),
+                (
+                    witness,
+                    lease.revision + 1,
+                    encode(proof) if proof else None,
+                    tenant,
+                    run,
+                    key.occurrence,
+                    key.number,
+                ),
             )
             if not self._db.execute(
                 """UPDATE runs SET status='stopped',expected=?
@@ -858,6 +880,20 @@ class Ledger:
             ).rowcount:
                 raise Busy
             self._advance(lease)
+
+    def outside_edits(self, run: RunId) -> tuple[OutsideEdit, ...]:
+        """Retain the explanation even if recovery stops before returning the review."""
+        rows = self._db.execute(
+            """SELECT result FROM attempts JOIN runs USING(tenant,run)
+            WHERE tenant=? AND run=? AND workspace=? AND stage='recorded'
+            ORDER BY occurrence""",
+            (encode(run.tenant), str(run.value), self.workspace),
+        )
+        return tuple(
+            edit
+            for (result,) in rows
+            for edit in decode(result, Verified).outside_edits
+        )
 
     def record(
         self,

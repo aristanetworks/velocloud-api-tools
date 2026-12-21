@@ -2,14 +2,17 @@
 
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Literal
 from uuid import UUID
 
 from pyvelo.config.compiler.actions import Bind, Operation
 from pyvelo.config.compiler.baseline import Binding, BoundClaim, ChildBinding, Previous
 from pyvelo.config.compiler.binding import with_children
 from pyvelo.config.compiler.coverage import ReadScope, Unit
+from pyvelo.config.compiler.envelopes import Witness
 from pyvelo.config.compiler.keys import Entity, Slot, Tenant
 from pyvelo.config.compiler.publish.contract import Answer
+from pyvelo.config.snapshot import Module
 from pyvelo.core.identity import AddressGroupIdentity
 
 
@@ -60,6 +63,59 @@ class ConfirmAbsent(RecoveryApproval):
 type Resolution = BindCreated | ConfirmAbsent
 
 
+@dataclass(frozen=True, slots=True)
+class TerminalReceipt:
+    """Independent confirmation that this exact dispatch cannot take effect."""
+
+    key: AttemptKey
+    proof: UUID
+    sending_at: float
+    observed_at: float
+    outcome: Literal["rejected", "canceled"]
+
+
+@dataclass(frozen=True, slots=True)
+class RecoveryEvidence:
+    """Authenticated decisions and independently obtained processing results."""
+
+    approvals: frozenset[Resolution] = frozenset()
+    receipts: frozenset[TerminalReceipt] = frozenset()
+
+    def terminal(
+        self, attempt: "Attempt", approval: ConfirmAbsent, now: float
+    ) -> TerminalReceipt | None:
+        """A local timeout or a negative listing supplies no processing result."""
+        sent = attempt.sending_at
+        if (
+            sent is None
+            or approval not in self.approvals
+            or approval.key != attempt.key
+        ):
+            return None
+        return next(
+            (
+                r
+                for r in self.receipts
+                if r.key == attempt.key
+                and r.proof == approval.proof
+                and r.sending_at == sent
+                and r.outcome in ("rejected", "canceled")
+                and max(sent, attempt.answered_at or sent) < r.observed_at <= now
+            ),
+            None,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class OutsideEdit:
+    """A changed neighboring module, without any of its contents."""
+
+    unit: Unit
+    module: Module | None
+    before: str
+    after: str
+
+
 class Stage(StrEnum):
     """A committed boundary in the delivery protocol."""
 
@@ -95,6 +151,7 @@ class Expectation:
     operation: Operation | None = None
     scope: ReadScope | None = None
     goals: tuple[BoundClaim, ...] = ()
+    neighbors: tuple[Witness, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -215,3 +272,4 @@ class Verified:
     obligations: tuple[Obligation, ...] = ()
     children: tuple[ChildBinding, ...] = ()
     restored: tuple[Previous, ...] = ()
+    outside_edits: tuple[OutsideEdit, ...] = ()

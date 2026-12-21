@@ -20,6 +20,7 @@ from pyvelo.config.compiler.journal import (
     BindCreated,
     ConfirmAbsent,
     Expectation,
+    OutsideEdit,
     Resolution,
     RunId,
     Stage,
@@ -30,13 +31,15 @@ from pyvelo.config.compiler.publish.contract import GroupImage
 from pyvelo.config.compiler.publish.firewall import stored_module, stored_rules
 from pyvelo.config.compiler.queries import inventory_needs
 from pyvelo.config.compiler.reconcile import reconcile
-from pyvelo.config.compiler.review import Review, digest_of, review
+from pyvelo.config.compiler.review import Review, digest_of
 from pyvelo.config.compiler.solve import solve
 from pyvelo.config.compiler.transport import (
     ExecutionPort,
     image_digest,
+    preimage,
     protected_digest,
 )
+from pyvelo.config.snapshot import EDGE_MODULES_IF_PRESENT, PROFILE_MODULES
 from pyvelo.core.identity import AddressGroupId, AddressGroupIdentity, ResolutionError
 from pyvelo.core.json import is_list, whole
 from pyvelo.resolvers.inventory import continuity
@@ -48,6 +51,7 @@ class Recovery:
 
     outcome: Literal["unsent", "record", "partial", "pending", "changed", "quarantine"]
     binding: Binding | None = None
+    outside_edits: tuple[OutsideEdit, ...] = ()
 
     @property
     def requires_review(self) -> bool:
@@ -58,10 +62,9 @@ class Recovery:
 def _module(expected: Expectation, reading: Reading) -> Recovery:
     if (
         not reading.identities
+        or expected.unit is None
         or protected_digest(reading, expected.unit, None) != expected.protected
     ):
-        return Recovery("changed")
-    if expected.unit is None:
         return Recovery("changed")
     image = stored_module(reading, expected.unit, expected.pins)
     if not image:
@@ -73,7 +76,29 @@ def _module(expected: Expectation, reading: Reading) -> Recovery:
         image = replace(image, data=data)
     if image_digest(image, reading.capabilities) != expected.postimage:
         return Recovery("partial")
-    return Recovery("record")
+    previous = {w.unit: w.revision for w in expected.neighbors}
+    current = {w.unit: w.revision for w in reading.witnesses if w.unit != expected.unit}
+    if current.keys() != previous.keys():
+        return Recovery("changed")
+    names = {m.unit: m.row.get("name") for m in reading.modules}
+    edits = tuple(
+        OutsideEdit(
+            unit,
+            next(
+                (
+                    n
+                    for n in PROFILE_MODULES | EDGE_MODULES_IF_PRESENT
+                    if n == names[unit]
+                ),
+                None,
+            ),
+            revision,
+            current[unit],
+        )
+        for unit, revision in previous.items()
+        if current[unit] != revision
+    )
+    return Recovery("record", outside_edits=edits)
 
 
 def _identity(attempt: Attempt, reading: Reading) -> AddressGroupIdentity | None:
@@ -173,7 +198,7 @@ def _observed(attempt: Attempt, fresh: Reading, graph: Graph) -> Recovery:
         return Recovery(
             "record" if digest_of(graph) == expected.postimage else "changed"
         )
-    if digest_of(graph) == expected.preimage and not expected.skipped:
+    if not expected.skipped and preimage(graph, fresh) == expected.preimage:
         return Recovery("pending")
     try:
         return _module(expected, fresh) if expected.unit else _group(attempt, fresh)
@@ -202,19 +227,28 @@ class _Reconciliation:
         (attempt,) = pending
         expected = attempt.expected
         recovery = recover(attempt, reading, graph)
-        if approval:
-            if (
-                approval.key != attempt.key
-                or expected.source != digest_of(self.intent)
-                or expected.capabilities != digest_of(reading.capabilities)
-                or not self.port.authorizes(approval)
-            ):
+        if approval and (
+            approval.key != attempt.key
+            or expected.source != digest_of(self.intent)
+            or expected.capabilities != digest_of(reading.capabilities)
+            or approval not in self.port.recovery.approvals
+        ):
+            raise Busy
+        rejected = attempt.answer and attempt.answer.status == "refused"
+        if isinstance(approval, ConfirmAbsent) or (
+            rejected and not approval and recovery.outcome == "pending"
+        ):
+            if recovery.outcome != "pending" or isinstance(approval, BindCreated):
                 raise Busy
-            if isinstance(approval, ConfirmAbsent):
-                if recovery.outcome != "pending":
-                    raise Busy
-                self.ledger.confirm_absence(self.lease, approval, digest_of(graph))
-                return None
+            self.ledger.confirm_absence(
+                self.lease,
+                attempt.key,
+                preimage(graph, reading),
+                approval=approval,
+                evidence=self.port.recovery,
+            )
+            return None
+        if approval:
             if recovery.outcome != "quarantine":
                 raise Busy
             recovery = _group(attempt, reading, approval)
@@ -247,6 +281,8 @@ class _Reconciliation:
             self.ledger.snapshot(self.lease.tenant),
             recovery.binding,
         )
+        if recovery.outside_edits:
+            result = replace(result, outside_edits=recovery.outside_edits, released=())
         self.ledger.record(self.lease, attempt.key, result, approval=approval)
 
 
@@ -307,7 +343,9 @@ async def resume(
         solution = solve(ground(changes, graph, current.contracts), current.limits)
         if isinstance(solution, Blocked):
             return solution
-        return review(intent, base, changes, to_dag(solution), current)
+        return Review(
+            intent, base, changes, to_dag(solution), current, ledger.outside_edits(run)
+        )
     except EXECUTION_FAILURES:
         return _blocked("review_required")
     finally:
