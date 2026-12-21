@@ -25,8 +25,8 @@ from pyvelo.config.compiler.features.firewall import (
 )
 from pyvelo.config.compiler.features.groups import (
     canonical_domains,
+    check_capacity,
     group_valid,
-    within_budget,
 )
 from pyvelo.config.compiler.features.lan import removed_vlans, vlan_cascades
 from pyvelo.config.compiler.graph import Graph, Unresolved
@@ -305,8 +305,7 @@ def reconcile(intent: Intent, observed: Graph, baseline: Baseline) -> ChangeSet:
         if not before.sources or missing:
             issues.append(_issue("incomplete_coverage"))
         issues.extend(_validate(target, changed, effects.consumers))
-        if not within_budget(before, target, effects.consumers):
-            issues.append(_issue("group_budget"))
+        issues.extend(check_capacity(before, target, effects.consumers))
     ledger_edits = LedgerEdits(
         tuple(edit for r in decisions if (edit := r.owner_edit)),
         alignment.proposals,

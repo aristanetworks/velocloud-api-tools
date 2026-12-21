@@ -22,6 +22,7 @@ from pyvelo.config.compiler.compose import origins
 from pyvelo.config.compiler.coverage import Membership, Need, Range
 from pyvelo.config.compiler.features.firewall import firewall_unit
 from pyvelo.config.compiler.features.groups import (
+    capacity_increases,
     group_settings,
     group_valid,
     identity_outputs,
@@ -146,6 +147,7 @@ def _firewall(changes: ChangeSet, operation: Operation) -> Candidate | None:
     modified = tuple(s for s in slots if before.facts.get(s) != after.facts.get(s))
     vanished = sorted((s for s in modified if s not in after.facts), key=slot_order)
     consumers = frozenset(s.owner for s in slots if s.layer == Layer.EFFECTIVE)
+    capacity = frozenset(capacity_increases(before, after, consumers))
     dependencies = frozenset(
         source
         for s in slots
@@ -173,6 +175,7 @@ def _firewall(changes: ChangeSet, operation: Operation) -> Candidate | None:
         (
             *conditions(before, (existence, *existing)),
             *conditions(after, groups),
+            *conditions(before, capacity),
             *outputs,
         ),
         (*_effects(after, modified), *(Remove(s) for s in vanished)),
@@ -183,6 +186,7 @@ def _firewall(changes: ChangeSet, operation: Operation) -> Candidate | None:
             verify_scopes=frozenset((unit, population, *slots, *consumers)),
             units=frozenset({unit}),
             derived_inputs=dependencies,
+            capacity_claims=capacity,
         ),
         verification=(
             *conditions(after, slots),

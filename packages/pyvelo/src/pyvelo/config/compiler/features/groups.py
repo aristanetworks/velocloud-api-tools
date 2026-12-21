@@ -4,6 +4,7 @@ from uuid import UUID
 
 from pyvelo.config.compiler.actions import Bind
 from pyvelo.config.compiler.graph import Domain, Graph, Unresolved
+from pyvelo.config.compiler.issues import Issue
 from pyvelo.config.compiler.keys import (
     Entity,
     External,
@@ -12,6 +13,7 @@ from pyvelo.config.compiler.keys import (
     Layer,
     Slot,
     Subject,
+    slot_order,
 )
 from pyvelo.config.compiler.resolver_view import ResolverView
 from pyvelo.config.compiler.values import Fact, Known
@@ -82,22 +84,51 @@ def _usage(graph: Graph, edge: Subject) -> int:
     return len({r.target for r in graph.outgoing(edge) if r.role == "effective"})
 
 
-def within_budget(before: Graph, after: Graph, consumers: frozenset[Subject]) -> bool:
-    """An increase needs the configured cap across local and inherited group uses."""
-    for owner in consumers:
-        count = _usage(after, owner)
-        if count <= _usage(before, owner):
-            continue
-        cap = before.facts.get(
-            Slot(owner, Layer.LOCAL, (Field("group_limit"),), Facet.VALUE)
+def capacity_increases(
+    before: Graph, after: Graph, consumers: frozenset[Subject]
+) -> dict[Slot, int]:
+    """Only a net increase consumes additional shared capacity."""
+    return {
+        Slot(owner, Layer.LOCAL, (Field("group_limit"),), Facet.VALUE): count
+        for owner in consumers
+        if (count := _usage(after, owner)) > _usage(before, owner)
+    }
+
+
+def check_capacity(
+    before: Graph, after: Graph, consumers: frozenset[Subject]
+) -> tuple[Issue, ...]:
+    """Distinguish an absent or untrustworthy measurement from a proven overflow."""
+    unknown: list[Slot] = []
+    exceeded: list[Slot] = []
+    for slot, count in capacity_increases(before, after, consumers).items():
+        cap = before.facts.get(slot)
+        if not isinstance(cap, Known) or type(cap.value) is not int or cap.value < 0:
+            unknown.append(slot)
+        elif count > cap.value:
+            exceeded.append(slot)
+    issues: list[Issue] = []
+    if unknown:
+        issues.append(
+            Issue(
+                "unknown_group_limit",
+                (),
+                (),
+                (),
+                slots=tuple(sorted(unknown, key=slot_order)),
+            )
         )
-        if (
-            not isinstance(cap, Known)
-            or type(cap.value) is not int
-            or count > cap.value
-        ):
-            return False
-    return True
+    if exceeded:
+        issues.append(
+            Issue(
+                "group_budget",
+                (),
+                (),
+                (),
+                slots=tuple(sorted(exceeded, key=slot_order)),
+            )
+        )
+    return tuple(issues)
 
 
 def canonical_domains(slot: Slot, fact: Fact) -> Fact:

@@ -44,28 +44,14 @@ if TYPE_CHECKING:
 
 
 def _hold(problem: Problem) -> Reason | None:
-    codes = {i.code for i in problem.issues if i.blocking}
-    if problem.missing or codes & {
-        "need_observation",
-        "incomplete_coverage",
-        "missing_projection",
-        "read_failed",
-        "unstable_population",
-        "invalid_observation",
-    }:
+    reasons = {i.reason for i in problem.issues if i.blocking}
+    if problem.missing or "need_observation" in reasons:
         return "need_observation"
-    if codes & {"unsupported_transition", "unsupported_change", "unsupported_relation"}:
+    if "unsupported_transition" in reasons:
         return "unsupported_transition"
-    if codes & {
-        "invalid_final",
-        "invalid_constructor",
-        "group_budget",
-        "name_collision",
-        "position_conflict",
-        "disagreement",
-    }:
+    if "invalid_final" in reasons:
         return "invalid_final"
-    return "blocked_by_policy" if codes else None
+    return "blocked_by_policy" if reasons else None
 
 
 def _terminal(problem: Problem) -> tuple[Requirement, ...]:
