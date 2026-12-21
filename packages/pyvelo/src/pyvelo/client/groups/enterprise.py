@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-# ruff: noqa: TC001  # The catalog resolves helper annotations at runtime.
 from typing import TYPE_CHECKING, cast, final
 
 from pydantic import MISSING
@@ -106,11 +105,11 @@ from pyvelo.client.schemas.enterprise import (
 from pyvelo.client.schemas.event import EnterpriseAlertItem, GetEnterpriseAlertsList
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 from pyvelo.core import InsertionConfirmation, RowsModifiedConfirmation
-from pyvelo.core.base import ApiFilterTree
-from pyvelo.core.filters import Filter
 
 if TYPE_CHECKING:
     from pyvelo.client.filters.spec import FilterSpec
+    from pyvelo.core.base import ApiFilterTree
+    from pyvelo.core.filters import Filter
 
 
 def _edge_request(

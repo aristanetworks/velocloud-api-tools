@@ -8,11 +8,10 @@ a ``ModuleWriteError`` when it is not known to be stored as planned, and
 
 from __future__ import annotations
 
-# ruff: noqa: TC001  # The catalog resolves helper annotations at runtime.
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Annotated, Any, ClassVar, cast, overload
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Final, cast, final, overload
 
 from pydantic import (
     MISSING,
@@ -23,14 +22,15 @@ from pydantic import (
     ValidationError,
 )
 
-from pyvelo.client.enums.configuration import (
-    python_module_name,
-)
+from pyvelo.client.attributes import OperationAttributes, helper, read
+from pyvelo.client.endpoints import Call, Group, ListCall, RootCall
+from pyvelo.client.enums.configuration import python_module_name
 from pyvelo.client.exceptions import (
     ConfigConflictError,
     DetachedObjectError,
     LayerUnknownError,
     ModuleWriteError,
+    VcoError,
     VcoHttpError,
     VcoOperationError,
     WriteAnswer,
@@ -87,20 +87,11 @@ from pyvelo.client.schemas.profiles import (
     CreateProfileResult,
 )
 from pyvelo.core import ConfigContext, RowsModifiedConfirmation, VcoModel
-from pyvelo.core.base import IdentityLookup
 from pyvelo.core.layers import Edge, Profile, layer_for
 
 if TYPE_CHECKING:
+    from pyvelo.core.base import IdentityLookup
     from pyvelo.core.response_check import ServerChange
-
-
-from typing import Final, final
-
-from pyvelo.client.attributes import OperationAttributes, helper, read
-from pyvelo.client.endpoints import Call, Group, ListCall, RootCall
-from pyvelo.client.exceptions import (
-    VcoError,
-)
 
 
 def _level_context(

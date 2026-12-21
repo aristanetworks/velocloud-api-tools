@@ -5,14 +5,10 @@ The events of an enterprise, a partner or the operator.
 
 from __future__ import annotations
 
-# ruff: noqa: TC001, TC002, TC003  # The catalog resolves helper annotations at runtime.
-from collections.abc import AsyncGenerator, Awaitable, Callable
-from datetime import datetime
 from functools import cached_property, partial
-from typing import Final, final
+from typing import TYPE_CHECKING, Final, final
 
 from anyio import sleep
-from pydantic import MISSING
 
 from pyvelo.client._event_age import (
     AgeBracket,
@@ -55,7 +51,14 @@ from pyvelo.core import (
     missing_or,
     utc_now,
 )
-from pyvelo.core.filters import Filter
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator, Awaitable, Callable
+    from datetime import datetime
+
+    from pydantic import MISSING
+
+    from pyvelo.core.filters import Filter
 
 _EVENT_LIST: Final = "event/getEnterpriseEventsList"
 ENTERPRISE_EVENT_PAGE: Final = "event/getEnterpriseEvents"
