@@ -21,6 +21,7 @@ type IssueCode = Literal[
     "unstable_population",
     "incomplete_coverage",
     "read_failed",
+    "read_budget_exhausted",
     "invalid_observation",
     "association_mismatch",
     "unresolved_reference",
@@ -117,6 +118,7 @@ class Issue:
                 | "incomplete_coverage"
                 | "missing_projection"
                 | "read_failed"
+                | "read_budget_exhausted"
                 | "unstable_population"
                 | "invalid_observation"
                 | "unknown_group_limit"

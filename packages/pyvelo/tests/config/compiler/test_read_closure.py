@@ -1,18 +1,20 @@
 from dataclasses import replace
 from typing import override
+from unittest.mock import patch
 from uuid import UUID
 
 import pytest
 from compiler_readings import CONTRACT, TENANT, RecordedReader
+from pyvelo.client.paged import Paged
 from pyvelo.config.bindings.helpers import as_object, rows_at
 from pyvelo.config.compiler.coverage import Need, covers
 from pyvelo.config.compiler.decode import decode
 from pyvelo.config.compiler.envelopes import PageBatch
-from pyvelo.config.compiler.observe import observe
+from pyvelo.config.compiler.observe import ReadBudget, observe
 from pyvelo.config.compiler.queries import inventory_needs
 from pyvelo.config.compiler.values import Unknown
 from pyvelo.core.identity import EdgeId
-from pyvelo.core.json import is_dict, is_list
+from pyvelo.core.json import Json, copy_json, is_dict, is_list
 
 _STACK = "edge/getEdgeConfigurationStack"
 
@@ -107,9 +109,10 @@ async def test_fetch_certifies_only_the_fields_of_the_actual_operation() -> None
 
 async def test_read_budget_is_shared_by_page_and_module_requests() -> None:
     reader = RecordedReader()
-    reader.budget.remaining = 5
+    reader.budget = ReadBudget(5)
     reading = await observe(reader, inventory_needs(TENANT))
     assert len(reader.fake.calls) == 5
+    assert reading.issues[0].code == "read_budget_exhausted"
     assert not reading.coverage_complete
 
 
@@ -278,3 +281,48 @@ async def test_missing_local_firewall_needs_explicit_inheritance_evidence() -> N
     assert not (await observe(reader, inventory_needs(TENANT))).coverage_complete
     reader.capabilities = replace(CONTRACT, optional_edge_firewall=True)
     assert (await observe(reader, inventory_needs(TENANT))).coverage_complete
+
+
+async def test_pages_and_retries_spend_one_bounded_allowance_per_read() -> None:
+    reader = RecordedReader()
+    needs = inventory_needs(TENANT)
+    full = await observe(reader, needs)
+    rows = full.inventory.rows("edges")
+    changed = copy_json(rows[0])
+    changed["name"] = "Different"
+
+    def pages() -> tuple[Paged[dict[str, Json]], ...]:
+        return (
+            Paged.from_pages((rows[:1], rows[1:])),
+            Paged.from_pages(((changed, *rows[1:]),)),
+            Paged.from_pages((rows,)),
+            Paged.from_pages((rows[:1], rows[1:2], rows[2:])),
+        )
+
+    start = len(reader.fake.calls)
+    reader.budget = ReadBudget(40)
+    with patch.object(
+        reader.client, "get_enterprise_edge_list_rows", side_effect=pages()
+    ):
+        complete = await observe(reader, needs)
+    assert complete.coverage_complete
+    assert complete.attempts == 2
+    assert reader.budget.admitted == 40
+    assert len(reader.fake.calls) - start == 33
+    reader.budget = ReadBudget(39)
+    with patch.object(
+        reader.client, "get_enterprise_edge_list_rows", side_effect=pages()
+    ):
+        short = await observe(reader, needs)
+    assert reader.budget.admitted == 39
+    assert not short.coverage_complete
+    assert any(i.code == "read_budget_exhausted" for i in short.issues)
+    assert (await observe(reader, needs)).coverage_complete
+    assert reader.budget.admitted == 21
+    reader.budget = ReadBudget(100, max_pages=1)
+    with patch.object(
+        reader.client, "get_enterprise_edge_list_rows", side_effect=pages()
+    ):
+        partial = await observe(reader, needs)
+    assert not partial.coverage_complete
+    assert not partial.coverage

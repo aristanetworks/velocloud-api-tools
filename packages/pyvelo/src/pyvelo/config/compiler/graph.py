@@ -8,7 +8,14 @@ from types import MappingProxyType
 from typing import Literal
 from uuid import UUID
 
-from pyvelo.config.compiler.coverage import Coverage, Membership, Need, Unit, covers
+from pyvelo.config.compiler.coverage import (
+    Coverage,
+    Membership,
+    Need,
+    ReadScope,
+    Unit,
+    covers,
+)
 from pyvelo.config.compiler.envelopes import GroupWitness, Witness
 from pyvelo.config.compiler.issues import EvidenceId, Issue, IssueCode, ProofId
 from pyvelo.config.compiler.keys import External, Facet, Layer, Slot, Subject, Tenant
@@ -87,6 +94,7 @@ class Graph:
     evidence: Mapping[EvidenceId, Evidence]
     sources: tuple[Need, ...]
     witnesses: tuple[Witness, ...]
+    scope: ReadScope | None = field(default=None, kw_only=True)
     group_witnesses: frozenset[GroupWitness] = field(default=frozenset(), kw_only=True)
     proof_identities: tuple[type[Identity], ...] = field(default=(), kw_only=True)
     _coverage: Mapping[Membership, tuple[Coverage, ...]] = field(init=False, repr=False)
@@ -207,6 +215,7 @@ def prove_unused(
     existence = Slot(target, Layer.ENTERPRISE, (), Facet.EXISTS)
     if (
         not supported
+        or graph.scope is not None
         or not graph.sources
         or target.tenant != graph.tenant
         or graph.facts.get(existence) != Known(value=True)

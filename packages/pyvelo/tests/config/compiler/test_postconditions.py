@@ -77,7 +77,7 @@ async def _replay(number: int) -> dict[str, Json]:
     (verified,) = progress
     for invalid in (
         replace(verified, output=None),
-        replace(verified, after=replace(verified.after, guard_digest="changed")),
+        replace(verified, after=replace(verified.after, permissions="changed")),
     ):
         assert check_review(case.plan, invalid.after, grant, verified=(invalid,))
     assert not check_review(

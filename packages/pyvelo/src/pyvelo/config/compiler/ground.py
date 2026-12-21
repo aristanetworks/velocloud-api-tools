@@ -12,7 +12,7 @@ from pyvelo.config.compiler.actions import (
 )
 from pyvelo.config.compiler.changes import ChangeSet
 from pyvelo.config.compiler.claims import Missing
-from pyvelo.config.compiler.coverage import Need, Scope
+from pyvelo.config.compiler.coverage import Need, ReadScope, Scope
 from pyvelo.config.compiler.envelopes import Capabilities, limitation
 from pyvelo.config.compiler.graph import Graph
 from pyvelo.config.compiler.issues import Issue
@@ -113,6 +113,12 @@ def _build(changes: ChangeSet, caps: Capabilities) -> tuple[Candidate, ...] | Is
                 continue
             built = producer.candidate(changes, op)
             if built is None:
+                return limitation("need_observation")
+            scope = changes.observed.scope
+            if scope is not None and producer.publisher.scope(built) not in (
+                scope,
+                ReadScope(),
+            ):
                 return limitation("need_observation")
             actions[op] = built
     return tuple(sorted(actions.values(), key=lambda c: c.operation.key))

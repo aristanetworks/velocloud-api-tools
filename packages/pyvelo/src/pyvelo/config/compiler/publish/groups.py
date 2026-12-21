@@ -18,6 +18,7 @@ from pyvelo.config.compiler.actions import Bind, Condition, Occurrence, Set
 from pyvelo.config.compiler.baseline import Binding
 from pyvelo.config.compiler.changes import ChangeSet
 from pyvelo.config.compiler.claims import Equals
+from pyvelo.config.compiler.coverage import ReadScope
 from pyvelo.config.compiler.envelopes import (
     EntryWitness,
     GroupWitness,
@@ -290,3 +291,6 @@ def _matches(claims: frozenset[Condition], graph: Graph, owner: Entity) -> bool:
 
 
 GROUP_PUBLISHER = Publisher(_render, _readback, _matches)
+ALLOCATION_PUBLISHER = Publisher(
+    _render, _readback, _matches, lambda _candidate: ReadScope()
+)

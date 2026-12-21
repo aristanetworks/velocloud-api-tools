@@ -1,7 +1,7 @@
 """In-memory wire evidence and its scope."""
 
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from ipaddress import IPv4Network
 from json import dumps
@@ -10,13 +10,13 @@ from typing import Literal
 from pyvelo.config.bindings.address_group_put import entry_key, new_entry, opaque_entry
 from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.compiler.actions import Operation
-from pyvelo.config.compiler.coverage import Coverage, Population, Unit
+from pyvelo.config.compiler.coverage import Coverage, Population, ReadScope, Unit
 from pyvelo.config.compiler.issues import Issue, IssueCode
-from pyvelo.config.compiler.keys import Subject
+from pyvelo.config.compiler.keys import External, Subject
 from pyvelo.config.compiler.operations import Publication
 from pyvelo.config.compiler.resolver_view import Inventory, ResolverView
-from pyvelo.core.identity import AddressGroupId, EdgeId, ProfileId
-from pyvelo.core.json import Json, is_dict, is_list, whole
+from pyvelo.core.identity import AddressGroupId, EdgeId, EdgeIdentity, ProfileId
+from pyvelo.core.json import Json, dig, is_dict, is_list, whole
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,6 +149,40 @@ class Reading:
     attempts: int
     identities: ResolverView | None = field(default=None, repr=False, compare=False)
     group_limits: tuple[tuple[Subject, int], ...] = ()
+    scope: ReadScope | None = None
+
+    def restrict(self, scope: ReadScope | None) -> "Reading":
+        """Retain exactly the selected layers without issuing new certificates."""
+        if self.scope is not None and self.scope != scope:
+            raise ValueError("Incompatible reading")
+        if scope is None:
+            return self
+        edges = assigned(self.inventory.rows("edges"), scope)
+        owners = {*edges, scope.profile}
+        modules = tuple(m for m in self.modules if m.owner in owners)
+        units = {m.unit for m in modules}
+        return replace(
+            self,
+            scope=scope,
+            modules=modules,
+            witnesses=tuple(w for w in self.witnesses if w.unit in units),
+            coverage=tuple(
+                c
+                for c in self.coverage
+                if scope.needs(c.need)
+                and (
+                    c.need.population not in ("modules", "stacks")
+                    or c.need.parent in owners
+                )
+            ),
+            group_limits=tuple(
+                (s, n)
+                for s, n in self.group_limits
+                if isinstance(s, External)
+                and isinstance(s.resolver_identity, EdgeIdentity)
+                and EdgeId(s.resolver_identity.id) in edges
+            ),
+        )
 
     @property
     def group_witnesses(self) -> frozenset[GroupWitness]:
@@ -177,6 +211,21 @@ class Reading:
     def coverage_complete(self) -> bool:
         """Whether every requested population was established."""
         return bool(self.coverage) and not any(issue.blocking for issue in self.issues)
+
+
+def assigned(rows: tuple[dict[str, Json], ...], scope: ReadScope) -> frozenset[EdgeId]:
+    """An unreadable parent could conceal a consumer of the selected policy."""
+    if scope.profile is None:
+        return frozenset()
+    edges: set[EdgeId] = set()
+    for row in rows:
+        owner = whole(dig(row, "configuration", "enterprise", "id"))
+        number = whole(row.get("id"))
+        if not owner or owner < 0 or not number or number < 0:
+            raise ValueError("Unresolved assignment")
+        if owner == scope.profile.value:
+            edges.add(EdgeId(number))
+    return frozenset(edges)
 
 
 def fingerprint(*rows: dict[str, Json]) -> str:

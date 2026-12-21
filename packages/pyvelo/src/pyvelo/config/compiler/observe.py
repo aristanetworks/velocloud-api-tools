@@ -28,13 +28,16 @@ from pyvelo.client.schemas.enterprise import (
 )
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 from pyvelo.client.schemas.system import GetVersionInfo
-from pyvelo.config.compiler.coverage import Coverage, Need, Unit, covers
+from pyvelo.config.compiler import registry
+from pyvelo.config.compiler.actions import Occurrence
+from pyvelo.config.compiler.coverage import Coverage, Need, ReadScope, Unit, covers
 from pyvelo.config.compiler.envelopes import (
     Capabilities,
     Module,
     PageBatch,
     Reading,
     Witness,
+    assigned,
     fingerprint,
     limitation,
     module_witness,
@@ -63,17 +66,49 @@ type _Row = dict[str, Json]
 _FAILED: Final = (VcoError, httpx2.HTTPError, ValueError, TypeError, TimeoutError)
 
 
+class _ExhaustedError(ValueError):
+    pass
+
+
 @dataclass(slots=True)
 class ReadBudget:
-    """Finite page allowance shared across the entire closure and its retries."""
+    """Count actual admissions across all attempts of a single observation."""
 
-    remaining: int = 10000
+    ceiling: int = 100_000
+    max_pages: int = 4096
+    admitted: int = field(default=0, init=False)
+    _limit: int = field(init=False)
+
+    def __post_init__(self) -> None:
+        """Reject unbounded or unusable request limits."""
+        if any(type(n) is not int or n < 1 for n in (self.ceiling, self.max_pages)):
+            raise ValueError("Expected finite positive limits")
+        self._limit = self.ceiling
+
+    def begin(self, queue: tuple[Need, ...], attempt: int) -> None:
+        """Bound both inventory passes and tenant checks before discovering owners."""
+        if attempt == 1:
+            self.admitted = 0
+        calls = sum(self.max_pages if n.population == "edges" else 1 for n in queue)
+        self._limit = min(self.ceiling, self.admitted + 2 + 2 * calls)
+
+    def hydrate(self, owners: int, validation: int) -> None:
+        """Extend this attempt only by the observed number of stored configurations."""
+        if self.admitted + owners + validation > self.ceiling:
+            raise _ExhaustedError
+        self._limit = min(self.ceiling, self._limit + owners)
+
+    def next_page(self, count: int) -> None:
+        """Reject a continuation before requesting an out-of-budget page."""
+        if count >= self.max_pages:
+            raise _ExhaustedError
+        self.admit()
 
     def admit(self) -> None:
         """Stop before issuing a request beyond the allowance."""
-        if self.remaining <= 0:
-            raise ValueError("Read allowance exhausted")
-        self.remaining -= 1
+        if self.admitted >= self._limit:
+            raise _ExhaustedError
+        self.admitted += 1
 
 
 @dataclass(slots=True)
@@ -179,12 +214,15 @@ class ClientReader:
                         rows.extend(page)
                         sizes.append(len(page))
                         if pages.has_more:
-                            self.budget.admit()
+                            self.budget.next_page(len(sizes))
                 exhausted = not (pages.truncated or pages.has_more or pages.missing)
             else:
                 rows = await self._rows(need)
                 sizes.append(len(rows))
                 exhausted = True
+        except _ExhaustedError:
+            exhausted = False
+            issues = (limitation("read_budget_exhausted"),)
         except _FAILED:
             exhausted = False
             issues = (limitation("read_failed"),)
@@ -254,7 +292,17 @@ def _modules(
     return result
 
 
-def _membership(batch: PageBatch) -> str:
+def _membership(batch: PageBatch, scope: ReadScope | None = None) -> str:
+    if scope and scope.profile:
+        if batch.coverage.need.population == "profiles":
+            return fingerprint(
+                *(row for row in batch.rows if _id(row) == scope.profile.value)
+            )
+        if batch.coverage.need.population == "edges":
+            selected = assigned(batch.rows, scope)
+            batch = replace(
+                batch, rows=tuple(r for r in batch.rows if EdgeId(_id(r)) in selected)
+            )
     if batch.coverage.need.population in ("modules", "stacks"):
         return fingerprint(
             *(
@@ -313,10 +361,12 @@ def _stack(
 
 
 def _validate_services(
-    batch: PageBatch, modules: list[Module], view: ResolverView
+    batch: PageBatch, modules: list[Module], view: ResolverView, scope: ReadScope | None
 ) -> None:
     need = batch.coverage.need
     units = {m.unit for m in modules if m.row.get("name") in ("deviceSettings", "QOS")}
+    configurations = {m.unit.configuration_id for m in modules}
+    owners = {m.owner for m in modules}
     qos = {
         (m.unit.configuration_id, m.owner)
         for m in modules
@@ -329,6 +379,12 @@ def _validate_services(
             raise ValueError("Invalid service")
         if need.parent == EnterpriseServiceType.EDGE_HUB:
             for usage in _objects(row.get("edgeQOSUsage")):
+                if (
+                    scope
+                    and EdgeId(_id(usage, "edgeId")) not in owners
+                    and _id(usage, "profileId") not in configurations
+                ):
+                    continue
                 _ = view.segments.lookup_key(
                     SegmentObjectId(_id(usage, "segmentObjectId"))
                 )
@@ -340,6 +396,8 @@ def _validate_services(
         for usage in _objects(row.get("configuration")):
             _ = view.segments.lookup_key(SegmentObjectId(_id(usage, "segmentObjectId")))
             unit = Unit(need.tenant, _id(usage), _id(usage, "moduleId"))
+            if scope and unit.configuration_id not in configurations:
+                continue
             if unit not in units or _id(usage, "enterpriseObjectId") != number:
                 raise ValueError("Unidentified service user")
 
@@ -348,6 +406,7 @@ def _validate_services(
 class _Round:
     reader: Reader
     capabilities: Capabilities
+    scope: ReadScope | None
     batches: list[PageBatch] = field(default_factory=list)
     issues: list[Issue] = field(default_factory=list)
     modules: list[Module] = field(default_factory=list)
@@ -380,14 +439,48 @@ class _Round:
     ) -> None:
         for need, first in zip(needs, listings, strict=True):
             last = await self.fetch(need)
-            if not last.issues and _membership(first) != _membership(last):
+            if (
+                covers(first.coverage, need)
+                and covers(last.coverage, need)
+                and _membership(first, self.scope) != _membership(last, self.scope)
+            ):
                 raise _MovedError
+
+    async def complete(
+        self,
+        inventory: Inventory,
+        view: ResolverView,
+        queue: tuple[Need, ...],
+        listings: tuple[PageBatch, ...],
+    ) -> None:
+        for entry in entries(inventory.rows("services")):
+            _ = entry.logical_id()
+        for row in (
+            *inventory.rows("address_groups"),
+            *inventory.rows("service_groups"),
+        ):
+            _ = _objects(row.get("data"))
+        if isinstance(self.reader, ClientReader):
+            count = (
+                len(inventory.rows("profiles")) + len(inventory.rows("edges"))
+                if self.scope is None
+                else int(self.scope.profile is not None)
+                + len(assigned(inventory.rows("edges"), self.scope))
+            )
+            self.reader.budget.hydrate(count, len(queue))
+        await self.hydrate(inventory)
+        for batch in listings:
+            if batch.coverage.need.population == "services":
+                _validate_services(batch, self.modules, view, self.scope)
+        await self.recheck(queue, listings)
 
     async def hydrate(self, inventory: Inventory) -> None:
         profiles: dict[ProfileId, _ProfileWitness] = {}
         tenant = inventory.tenant
         for row in inventory.rows("profiles"):
             profile = ProfileId(_id(row))
+            if self.scope and profile != self.scope.profile:
+                continue
             batch = await self.fetch(module_need(tenant, profile))
             if not batch.issues:
                 stored = _modules(
@@ -399,9 +492,14 @@ class _Round:
                     logical if isinstance(logical, str) else None,
                     frozenset(map(module_witness, stored)),
                 )
-        configs = {p.value for p in profiles}
+        if self.scope and self.scope.profile and self.scope.profile not in profiles:
+            raise ValueError("Missing profile")
+        configs = {_id(row) for row in inventory.rows("profiles")}
+        edges = assigned(inventory.rows("edges"), self.scope) if self.scope else None
         for row in inventory.rows("edges"):
             edge = EdgeId(_id(row))
+            if edges is not None and edge not in edges:
+                continue
             batch = await self.fetch(module_need(tenant, edge))
             if batch.issues:
                 continue
@@ -415,30 +513,45 @@ class _Round:
             raise ValueError("Duplicate module")
 
 
-async def _read(reader: Reader, needs: tuple[Need, ...], attempt: int) -> Reading:
+async def _read(
+    reader: Reader, needs: tuple[Need, ...], attempt: int, scope: ReadScope | None
+) -> Reading:
     tenant = needs[0].tenant
-    capabilities = await reader.establish(tenant)
-    current = _Round(reader, capabilities)
     required = inventory_needs(tenant)
     requested = {n.membership for n in needs}
-    queue = tuple(n for n in required if n in required[:2] or n.membership in requested)
+    queue = tuple(
+        n
+        for n in required
+        if (scope is None and n in required[:2]) or n.membership in requested
+    )
+    if isinstance(reader, ClientReader):
+        reader.budget.begin(queue, attempt)
+    try:
+        capabilities = await reader.establish(tenant)
+    except _ExhaustedError:
+        if not isinstance(reader, ClientReader):
+            raise
+        return Reading(
+            uuid4().int,
+            reader.capabilities,
+            Inventory(tenant, ()),
+            (),
+            (),
+            (),
+            (),
+            (limitation("read_budget_exhausted"),),
+            attempt,
+            scope=scope,
+        )
+    current = _Round(reader, capabilities, scope)
     listings = tuple([await current.fetch(n) for n in queue])
     inventory = Inventory(tenant, tuple(Listing(b.coverage, b.rows) for b in listings))
     view = None
     try:
         view = resolver_view(tenant, inventory, reader.client)
-        for entry in entries(inventory.rows("services")):
-            _ = entry.logical_id()
-        for row in (
-            *inventory.rows("address_groups"),
-            *inventory.rows("service_groups"),
-        ):
-            _ = _objects(row.get("data"))
-        await current.hydrate(inventory)
-        for batch in listings:
-            if batch.coverage.need.population == "services":
-                _validate_services(batch, current.modules, view)
-        await current.recheck(queue, listings)
+        await current.complete(inventory, view, queue, listings)
+    except _ExhaustedError:
+        current.issues.append(limitation("read_budget_exhausted"))
     except _MovedError:
         current.issues.insert(0, limitation("unstable_population"))
     except (ValueError, TypeError, ResolutionError):
@@ -462,11 +575,16 @@ async def _read(reader: Reader, needs: tuple[Need, ...], attempt: int) -> Readin
         tuple(current.issues),
         attempt,
         view,
+        scope=scope,
     )
 
 
 async def observe(
-    reader: Reader, needs: tuple[Need, ...], *, attempts: int = 2
+    reader: Reader,
+    needs: tuple[Need, ...],
+    *,
+    attempts: int = 2,
+    scope: ReadScope | None = None,
 ) -> Reading:
     """Discard an unstable interval and retry the whole closure at most once."""
     if not needs or attempts not in (1, 2):
@@ -475,11 +593,25 @@ async def observe(
     if any(n.tenant != tenant for n in needs):
         raise ValueError("Mixed tenant query")
     queue = tuple(dict.fromkeys(needs))
-    reading = await _read(reader, queue, 1)
+    if scope and queue != tuple(n for n in inventory_needs(tenant) if scope.needs(n)):
+        raise ValueError("Incomplete scoped query")
+    reading = await _read(reader, queue, 1, scope)
     if (
         attempts > 1
         and reading.issues
         and reading.issues[0].code == "unstable_population"
     ):
-        return await _read(reader, queue, 2)
+        return await _read(reader, queue, 2, scope)
     return reading
+
+
+async def observe_step(
+    reader: Reader, step: Occurrence, *, attempts: int = 2
+) -> Reading:
+    """Read the complete dependency population selected by the owning feature."""
+    operation = step.candidate.operation
+    scope = registry.FEATURES.publisher(operation).scope(step.candidate)
+    needs = inventory_needs(operation.entity.tenant)
+    if scope:
+        needs = tuple(n for n in needs if scope.needs(n))
+    return await observe(reader, needs, attempts=attempts, scope=scope)

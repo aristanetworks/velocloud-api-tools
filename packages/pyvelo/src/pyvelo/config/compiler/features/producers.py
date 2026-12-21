@@ -35,7 +35,7 @@ from pyvelo.config.compiler.keys import Entity, Facet, Layer, Slot, slot_order
 from pyvelo.config.compiler.operations import Publication
 from pyvelo.config.compiler.publish.contract import Publisher
 from pyvelo.config.compiler.publish.firewall import FIREWALL_PUBLISHER
-from pyvelo.config.compiler.publish.groups import GROUP_PUBLISHER
+from pyvelo.config.compiler.publish.groups import ALLOCATION_PUBLISHER, GROUP_PUBLISHER
 from pyvelo.config.compiler.values import Absent, Known
 
 
@@ -244,7 +244,7 @@ GROUP_SAVES: Final = (
         lambda s, new: new and s.layer == Layer.ENTERPRISE,
         _group,
         _group_result,
-        GROUP_PUBLISHER,
+        ALLOCATION_PUBLISHER,
     ),
     Producer(
         "edit_group",

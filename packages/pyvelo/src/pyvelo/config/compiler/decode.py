@@ -1,7 +1,7 @@
 """Join an observed population to its stored facts and reference occurrences."""
 
 from pyvelo.config.compiler import read_registry
-from pyvelo.config.compiler.envelopes import Reading
+from pyvelo.config.compiler.envelopes import Reading, assigned
 from pyvelo.config.compiler.graph import Graph, Observations
 from pyvelo.config.compiler.keys import External, Facet, Field, Layer, Slot
 from pyvelo.config.compiler.queries import inventory_needs, module_need
@@ -23,13 +23,29 @@ def _inventory(
         for feature in features
         for reader in feature.inventory
     }
+    scope = reading.scope
+    selected = assigned(reading.inventory.rows("edges"), scope) if scope else None
     for listing in reading.inventory.listings:
         read = listing.coverage
+        if scope and not scope.needs(read.need):
+            continue
         reader = readers.get(read.need.population)
         for row in listing.rows:
             number = whole(row.get("id"))
             if number is None:
                 obs.hold("invalid_observation")
+                continue
+            if scope and (
+                (
+                    read.need.population == "profiles"
+                    and ProfileId(number) != scope.profile
+                )
+                or (
+                    read.need.population == "edges"
+                    and selected is not None
+                    and EdgeId(number) not in selected
+                )
+            ):
                 continue
             evidence = obs.witness(read, number, ())
             if reader is None:
@@ -56,6 +72,7 @@ def decode(reading: Reading, identities: ResolverView) -> Graph:
         or identities.inventory_revision != reading.inventory.revision
     ):
         raise ValueError("Wrong resolver inventory")
+    reading = reading.restrict(reading.scope)
     obs = Observations(reading.revision, reading.capabilities.release)
     obs.issues.extend(reading.issues)
     features = read_registry.read_features()
@@ -85,13 +102,20 @@ def decode(reading: Reading, identities: ResolverView) -> Graph:
             layer = Layer.LOCAL
         for read in readers:
             read(obs, identities, owner, layer, module)
+    scope = reading.scope
+    edges = assigned(reading.inventory.rows("edges"), scope) if scope else None
     sources = (
-        *inventory_needs(tenant),
+        *(n for n in inventory_needs(tenant) if not scope or scope.needs(n)),
         *(
             module_need(tenant, ProfileId(p.id))
             for p in identities.profiles.identities()
+            if not scope or ProfileId(p.id) == scope.profile
         ),
-        *(module_need(tenant, EdgeId(e.id)) for e in identities.edges.identities()),
+        *(
+            module_need(tenant, EdgeId(e.id))
+            for e in identities.edges.identities()
+            if edges is None or EdgeId(e.id) in edges
+        ),
     )
     return Graph(
         tenant,
@@ -105,6 +129,7 @@ def decode(reading: Reading, identities: ResolverView) -> Graph:
         obs.evidence,
         sources,
         reading.witnesses,
+        scope=scope,
         group_witnesses=reading.group_witnesses,
         proof_identities=tuple(
             reader.identity

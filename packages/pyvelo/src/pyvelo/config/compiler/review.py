@@ -1,7 +1,7 @@
 """Approval of symbolic effects and their input evidence."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field, fields, is_dataclass
+from dataclasses import dataclass, field, fields, is_dataclass, replace
 from datetime import UTC, datetime
 from enum import Enum
 from hashlib import sha256
@@ -11,20 +11,28 @@ from pathlib import PurePath
 from types import MappingProxyType
 from uuid import UUID
 
+from pyvelo.config.compiler import registry
 from pyvelo.config.compiler.actions import Bind, Limits, Occurrence, Operation
 from pyvelo.config.compiler.baseline import Baseline, Binding
 from pyvelo.config.compiler.changes import ChangeSet
 from pyvelo.config.compiler.compose import Intent
-from pyvelo.config.compiler.coverage import Need, Unit, covers
+from pyvelo.config.compiler.coverage import Need, ReadScope, Unit, covers
 from pyvelo.config.compiler.dag import Dag, check_dag
 from pyvelo.config.compiler.envelopes import Capabilities, GroupWitness, limitation
 from pyvelo.config.compiler.graph import Graph
 from pyvelo.config.compiler.ground import ground
 from pyvelo.config.compiler.issues import EvidenceId, Issue, ProofId
-from pyvelo.config.compiler.keys import Field, Slot, Tenant
+from pyvelo.config.compiler.keys import External, Field, Slot, Tenant
+from pyvelo.config.compiler.queries import inventory_needs
 from pyvelo.config.compiler.reconcile import reconcile
 from pyvelo.config.compiler.registry import Selector
-from pyvelo.core.identity import AddressGroupId
+from pyvelo.core.identity import (
+    AddressGroupId,
+    EdgeId,
+    EdgeIdentity,
+    ProfileId,
+    ProfileIdentity,
+)
 from pyvelo.core.json import Json
 
 
@@ -87,6 +95,58 @@ def _structure(value: object) -> Json:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
+class _Region:
+    """The positive and negative assignment evidence belonging to one profile."""
+
+    members: frozenset[External]
+    inputs: frozenset[Need | Unit | Slot]
+
+
+def _regions(graph: Graph) -> Mapping[ProfileId, _Region]:
+    parents: dict[ProfileId | EdgeId, ProfileId] = {}
+    members: dict[ProfileId, set[External]] = {}
+    for slot in graph.facts:
+        owner = slot.owner
+        if isinstance(owner, External) and isinstance(
+            owner.resolver_identity, ProfileIdentity
+        ):
+            profile = ProfileId(owner.resolver_identity.id)
+            parents[profile] = profile
+            members[profile] = {owner}
+    for r in graph.relations:
+        edge = r.source.owner
+        if (
+            r.role == "assignment"
+            and isinstance(r.target, External)
+            and isinstance(r.target.resolver_identity, ProfileIdentity)
+            and isinstance(edge, External)
+            and isinstance(edge.resolver_identity, EdgeIdentity)
+        ):
+            profile = ProfileId(r.target.resolver_identity.id)
+            parents[EdgeId(edge.resolver_identity.id)] = profile
+            members.setdefault(profile, set()).add(edge)
+    keys: dict[ProfileId, set[Need | Unit | Slot]] = {p: set() for p in members}
+    for read in graph.coverage:
+        parent = read.need.parent
+        if isinstance(parent, (ProfileId, EdgeId)) and parent in parents:
+            inputs = keys[parents[parent]]
+            inputs.add(read.need)
+            inputs.update(k for k in read.invalidators if isinstance(k, Unit))
+    for slot in graph.facts:
+        if (
+            slot.path == (Field("group_limit"),)
+            and isinstance(slot.owner, External)
+            and isinstance(slot.owner.resolver_identity, EdgeIdentity)
+            and (parent_id := parents.get(EdgeId(slot.owner.resolver_identity.id)))
+        ):
+            keys[parent_id].add(slot)
+    return {
+        p: _Region(frozenset(owners), frozenset(keys[p]))
+        for p, owners in members.items()
+    }
+
+
+@dataclass(frozen=True, slots=True, repr=False)
 class EvidenceSet:
     """Immutable certificates and caller-verified admission context."""
 
@@ -96,8 +156,9 @@ class EvidenceSet:
     permissions: str
     limits: Limits
     policy: str
-    guard_digest: str
+    regions: Mapping[ProfileId, _Region]
     groups: frozenset[GroupWitness]
+    complete: bool
 
     def permits_group(
         self, after: "EvidenceSet", key: AddressGroupId, *, create: bool
@@ -123,6 +184,37 @@ class EvidenceSet:
     def __post_init__(self) -> None:
         """Detach caller-owned indexes."""
         object.__setattr__(self, "witnesses", MappingProxyType(dict(self.witnesses)))
+        object.__setattr__(self, "regions", MappingProxyType(dict(self.regions)))
+
+    def select(self, scope: ReadScope | None) -> "EvidenceSet":
+        """Compare complete shared listings and just the required assignment closure."""
+        if scope is None:
+            return self
+        keys: set[Need | Unit | Slot] = {
+            n
+            for n in inventory_needs(self.tenant)
+            if scope.needs(n) and n.population not in ("profiles", "edges")
+        }
+        regions: dict[ProfileId, _Region] = {}
+        if scope.profile and (region := self.regions.get(scope.profile)):
+            regions[scope.profile] = region
+            keys.update(region.inputs)
+        return replace(
+            self,
+            witnesses={k: self.witnesses[k] for k in keys if k in self.witnesses},
+            regions=regions,
+        )
+
+    def advance(self, new: "EvidenceSet", scope: ReadScope | None) -> "EvidenceSet":
+        """Only a verified write advances the witnesses that its readback covered."""
+        if scope is None:
+            return new
+        return replace(
+            self,
+            witnesses={**self.witnesses, **new.witnesses},
+            groups=new.groups,
+            regions={**self.regions, **new.regions},
+        )
 
     def refresh(self, graph: Graph) -> "EvidenceSet":
         """Recapture the input witnesses under the same admission policy."""
@@ -161,8 +253,11 @@ class EvidenceSet:
             permissions,
             limits,
             policy,
-            _digest(graph),
+            _regions(graph),
             graph.group_witnesses,
+            bool(graph.sources)
+            and all(graph.covers(n) for n in graph.sources)
+            and not any(i.blocking for i in graph.issues),
         )
 
 
@@ -256,6 +351,7 @@ def check_review(
     grant: Grant,
     *,
     verified: tuple[Progress, ...] = (),
+    step: Occurrence | None = None,
 ) -> tuple[Issue, ...]:
     """Validate authorization and reject changed evidence before dispatch."""
     if (
@@ -267,11 +363,15 @@ def check_review(
         or grant.expires <= datetime.now(UTC)
     ):
         return (limitation("review_required"),)
-    return check_inputs(plan, current, verified)
+    return check_inputs(plan, current, verified, pending=step)
 
 
 def check_inputs(
-    plan: Review, current: EvidenceSet, verified: tuple[Progress, ...]
+    plan: Review,
+    current: EvidenceSet,
+    verified: tuple[Progress, ...],
+    *,
+    pending: Occurrence | None = None,
 ) -> tuple[Issue, ...]:
     """Match fresh witnesses to a continuous chain of verified predecessors."""
     expected = plan.evidence
@@ -288,8 +388,21 @@ def check_inputs(
             return (limitation("stale"),)
         seen.add(step.ordinal)
         expected = receipt.after
+    if pending is not None:
+        if (
+            plan.dag.nodes.get(pending.ordinal) != pending
+            or pending.ordinal in seen
+            or not seen.issuperset(pending.deps)
+        ):
+            return (limitation("stale"),)
+        scope = registry.FEATURES.publisher(pending.candidate.operation).scope(
+            pending.candidate
+        )
+        expected = expected.select(scope)
+        current = current.select(scope)
     if (
-        current != expected
+        not current.complete
+        or current != expected
         or current.contracts != plan.evidence.contracts
         or current.permissions != plan.evidence.permissions
         or current.policy != plan.evidence.policy

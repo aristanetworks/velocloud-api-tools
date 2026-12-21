@@ -5,28 +5,19 @@ from dataclasses import dataclass, replace
 from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.compiler import registry
 from pyvelo.config.compiler.actions import (
-    Bind,
     Occurrence,
 )
 from pyvelo.config.compiler.baseline import Binding
-from pyvelo.config.compiler.binding import align, bound_graph
-from pyvelo.config.compiler.changes import ChangeSet
+from pyvelo.config.compiler.binding import Alignment, align, bound_graph
 from pyvelo.config.compiler.decode import decode
 from pyvelo.config.compiler.envelopes import Reading
 from pyvelo.config.compiler.graph import Graph
-from pyvelo.config.compiler.ground import ground
-from pyvelo.config.compiler.keys import (
-    Facet,
-    Layer,
-    Slot,
-)
 from pyvelo.config.compiler.projection import project
 from pyvelo.config.compiler.publish import Hold, NoChange, Output, VerifiedBindings
 from pyvelo.config.compiler.publish.contract import GroupImage, Request, Visit
 from pyvelo.config.compiler.publish.groups import (
     matches_delta,
 )
-from pyvelo.config.compiler.reconcile import reconcile
 from pyvelo.config.compiler.review import EvidenceSet, Progress, Review, check_inputs
 from pyvelo.core.identity import AddressGroupId, ResolutionError
 
@@ -62,7 +53,12 @@ class Prepared:
 def settled(expected: Expected, graph: Graph, pins: tuple[Binding, ...]) -> bool:
     """Check the independent stored and effective interpretation against the phase."""
     plan = expected.contract.plan
-    resolved = align(plan.intent, graph, replace(plan.baseline, bindings=pins))
+    if graph.scope is None:
+        resolved = align(plan.intent, graph, replace(plan.baseline, bindings=pins))
+    else:
+        resolved = Alignment(
+            (), {b.external: b.entity for b in pins}, (), frozenset(), (), graph.issues
+        )
     if any(i.blocking for i in resolved.issues):
         return False
     owner = expected.step.candidate.operation.entity
@@ -83,7 +79,8 @@ def _guard(
     ):
         return Hold("invalid")
     if (
-        reading.capabilities != plan.evidence.contracts
+        check_inputs(plan, contract.current, contract.verified)
+        or reading.capabilities != plan.evidence.contracts
         or reading.inventory.tenant != plan.baseline.tenant
     ):
         return Hold("stale")
@@ -115,16 +112,16 @@ def _prepare(
     reading: Reading,
     bindings: VerifiedBindings,
     contract: Contract,
-    changes: ChangeSet,
+    graph: Graph,
 ) -> Prepared | NoChange[Expected] | Hold:
     publisher = registry.FEATURES.publisher(step.candidate.operation)
-    rendered = publisher.editor(step, reading, bindings, changes)
+    rendered = publisher.editor(step, reading, bindings, contract.plan.changes)
     if isinstance(rendered, Hold):
         return rendered
     expected = Expected(
         step,
         bindings.bindings,
-        changes.observed,
+        graph,
         rendered.image,
         rendered.request is None,
         contract,
@@ -140,35 +137,10 @@ def _prepare(
     )
 
 
-def _admitted(
-    expected: Expected, changes: ChangeSet, bindings: VerifiedBindings
-) -> bool:
-    contract = expected.contract
-    graph = changes.observed
-    if check_inputs(contract.plan, contract.current.refresh(graph), contract.verified):
-        return False
-    candidate = expected.step.candidate
-    if any(isinstance(effect, Bind) for effect in candidate.effects):
-        discharged = {
-            Slot(o.binding.entity, Layer.ENTERPRISE, (), Facet.EXISTS)
-            for o in bindings.outputs
-        }
-        fp = candidate.footprint
-        candidate = replace(
-            candidate,
-            footprint=replace(fp, verify_scopes=fp.verify_scopes - discharged),
-        )
-    return (
-        candidate in ground(changes, graph, contract.plan.evidence.contracts).candidates
-    )
-
-
 def _skippable(expected: Expected, graph: Graph) -> bool:
     contract = expected.contract
-    old = contract.current
-    if check_inputs(contract.plan, old, contract.verified):
-        return False
-    fresh = old.refresh(graph)
+    old = contract.current.select(graph.scope)
+    fresh = old.refresh(graph).select(graph.scope)
     image = expected.image
     if old != fresh:
         if not isinstance(image, GroupImage) or image.identity is None:
@@ -191,20 +163,22 @@ def materialize(
     """Revalidate the selected visit and decode its proposed result before use."""
     if held := _guard(step, reading, bindings, contract):
         return held
-    plan = contract.plan
     try:
+        scope = registry.FEATURES.publisher(step.candidate.operation).scope(
+            step.candidate
+        )
+        reading = reading.restrict(scope)
         graph = decode(reading, bindings.view)
-        baseline = replace(plan.baseline, bindings=bindings.bindings)
-        changes = reconcile(plan.intent, graph, baseline)
-        if changes.blocked or not all(graph.covers(n) for n in graph.sources):
+        if any(i.blocking for i in graph.issues) or not all(
+            graph.covers(n) for n in graph.sources
+        ):
             return Hold("coverage")
-        result = _prepare(step, reading, bindings, contract, changes)
+        result = _prepare(step, reading, bindings, contract, graph)
         if isinstance(result, Hold) or not reading.witnesses_match:
             return result if isinstance(result, Hold) else Hold("stale")
         if isinstance(result, NoChange):
             return result if _skippable(result.expected, graph) else Hold("stale")
-        return (
-            result if _admitted(result.expected, changes, bindings) else Hold("stale")
-        )
+        old = contract.current.select(scope)
+        return result if old.refresh(graph).select(scope) == old else Hold("stale")
     except (PutError, ResolutionError, ValueError):
         return Hold("invalid")

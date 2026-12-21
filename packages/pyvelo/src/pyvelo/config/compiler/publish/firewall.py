@@ -18,10 +18,10 @@ from pyvelo.config.bindings.rules_get import (
     SIDE_KEYS,
     GroupKind,
 )
-from pyvelo.config.compiler.actions import Condition, Occurrence, Remove, Set
+from pyvelo.config.compiler.actions import Candidate, Condition, Occurrence, Remove, Set
 from pyvelo.config.compiler.changes import ChangeSet
 from pyvelo.config.compiler.claims import Equals, Missing
-from pyvelo.config.compiler.coverage import Unit
+from pyvelo.config.compiler.coverage import ReadScope, Unit
 from pyvelo.config.compiler.envelopes import Reading, association_ids
 from pyvelo.config.compiler.features.firewall import (
     outbound,
@@ -59,7 +59,12 @@ from pyvelo.config.compiler.values import Absent, Known, Value
 from pyvelo.config.model.common import ANY_NUMBER
 from pyvelo.config.model.profile import FirewallMatch, FirewallRule
 from pyvelo.config.model.rule_match import GroupRef
-from pyvelo.core.identity import AddressGroupIdentity, ResolutionError, SegmentLogicalId
+from pyvelo.core.identity import (
+    AddressGroupIdentity,
+    ProfileId,
+    ResolutionError,
+    SegmentLogicalId,
+)
 from pyvelo.core.json import Json, copy_json, dig, is_dict, is_list, same_json, whole
 
 
@@ -493,4 +498,12 @@ def _readback(
     return None
 
 
-FIREWALL_PUBLISHER = Publisher(_render, _readback, _settled)
+def _scope(step: Candidate) -> ReadScope | None:
+    if isinstance(step.unit, Unit) and not any(
+        isinstance(e, Remove) for e in step.effects
+    ):
+        return ReadScope(ProfileId(step.unit.configuration_id))
+    return None
+
+
+FIREWALL_PUBLISHER = Publisher(_render, _readback, _settled, _scope)

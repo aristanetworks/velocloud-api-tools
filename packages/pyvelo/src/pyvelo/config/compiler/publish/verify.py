@@ -24,7 +24,7 @@ from pyvelo.config.compiler.publish.materialize import (
     Expected,
     settled,
 )
-from pyvelo.config.compiler.review import Progress
+from pyvelo.config.compiler.review import EvidenceSet, Progress
 from pyvelo.config.compiler.values import Fact, Known
 from pyvelo.core.identity import AddressGroupId, AddressGroupIdentity, ResolutionError
 from pyvelo.core.json import whole
@@ -77,10 +77,14 @@ def _readback(
         or reading.inventory.tenant != before.tenant
     ):
         return Uncertain("unverified", scope)
-    fresh = decode(reading, reading.identities)
-    if fresh != observed or not all(
-        fresh.covers(n) for n in (*before.sources, *fresh.sources)
-    ):
+    identities = reading.identities
+    fresh = decode(reading, identities)
+    if fresh != observed:
+        return Uncertain("unverified", scope)
+    if reading.scope != before.scope:
+        reading = reading.restrict(before.scope)
+        fresh = decode(reading, identities)
+    if not all(fresh.covers(n) for n in (*before.sources, *fresh.sources)):
         return Uncertain("unverified", scope)
     publisher = registry.FEATURES.publisher(expected.step.candidate.operation)
     result = publisher.readback(expected, answer, reading)
@@ -97,28 +101,30 @@ def _settle(
     scope = expected.footprint
     if any(i.blocking for i in fresh.issues):
         return Uncertain("unverified", scope)
-    if not _preserved(expected, fresh, result):
+    contract = expected.contract
+    new = contract.current.refresh(fresh).select(fresh.scope)
+    if not _preserved(expected, fresh, result, new):
         return Divergent("outside_edit", scope)
     pins = expected.pins if result is None else (*expected.pins, result.binding)
     if not settled(expected, fresh, pins):
         return Divergent("postcondition", scope)
-    contract = expected.contract
     progress = Progress(
         expected.step,
         contract.current,
-        contract.current.refresh(fresh),
+        contract.current.advance(new, fresh.scope),
         result.binding if result else None,
     )
     object.__setattr__(progress, "_review", contract.plan)
     return Verified(replace(contract, verified=(*contract.verified, progress)), result)
 
 
-def _preserved(expected: Expected, after: Graph, output: Output | None) -> bool:
+def _preserved(
+    expected: Expected, after: Graph, output: Output | None, new: EvidenceSet
+) -> bool:
     before = expected.before
     unit = expected.step.unit
     group = expected.image if isinstance(expected.image, GroupImage) else None
-    old = expected.contract.current
-    new = old.refresh(after)
+    old = expected.contract.current.select(after.scope)
     target = (
         output.binding.external.resolver_identity
         if output
@@ -131,8 +137,12 @@ def _preserved(expected: Expected, after: Graph, output: Output | None) -> bool:
             new, AddressGroupId(target.id), create=output is not None
         ):
             return False
-    elif old.witnesses.keys() != new.witnesses.keys() or any(
-        old.witnesses[k] != new.witnesses[k] and k != unit for k in old.witnesses
+    elif (
+        old.regions != new.regions
+        or old.witnesses.keys() != new.witnesses.keys()
+        or any(
+            old.witnesses[k] != new.witnesses[k] and k != unit for k in old.witnesses
+        )
     ):
         return False
 
