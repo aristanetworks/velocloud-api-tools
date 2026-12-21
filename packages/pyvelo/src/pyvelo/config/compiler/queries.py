@@ -2,8 +2,8 @@
 
 from typing import Protocol
 
-from pyvelo.client.enums.enterprise import EnterpriseServiceType
 from pyvelo.client.protocol import VcoClientProtocol
+from pyvelo.config.compiler import read_registry
 from pyvelo.config.compiler.compose import Intent
 from pyvelo.config.compiler.coverage import Need
 from pyvelo.config.compiler.envelopes import Capabilities, PageBatch
@@ -30,27 +30,15 @@ class Reader(Protocol):
 
 def inventory_needs(tenant: Tenant) -> tuple[Need, ...]:
     """Complete owner, assignment and reference populations."""
-    return (
-        Need(tenant, "profiles"),
-        Need(tenant, "edges", fields=frozenset({"identity", "assignment", "family"})),
-        Need(tenant, "segments"),
-        Need(tenant, "address_groups", fields=frozenset({"identity", "entries"})),
-        Need(tenant, "service_groups", fields=frozenset({"identity", "entries"})),
-        *(
-            Need(
-                tenant,
-                "services",
-                parent=kind,
-                fields=frozenset({"identity", "configurations"}),
-                families=frozenset({"services"}),
-                purpose="uses",
-            )
-            for kind in (
-                EnterpriseServiceType.EDGE_HUB,
-                EnterpriseServiceType.CLOUD_SECURITY_SERVICE,
-            )
-        ),
-    )
+    needs: list[Need] = []
+    for feature in read_registry.read_features():
+        needs.extend(
+            Need(tenant, reader.population, fields=reader.fields)
+            for reader in feature.inventory
+        )
+        if feature.additional:
+            needs.extend(feature.additional(tenant))
+    return tuple(needs)
 
 
 def requirements(intent: Intent, subjects: tuple[Subject, ...]) -> tuple[Need, ...]:
@@ -72,7 +60,11 @@ def module_need(tenant: Tenant, owner: ProfileId | EdgeId) -> Need:
         "modules" if isinstance(owner, ProfileId) else "stacks",
         parent=owner,
         fields=frozenset({"modules", "refs"}),
-        families=frozenset({"firewall", "qos", "lan"}),
+        families=frozenset(
+            family
+            for feature in read_registry.read_features()
+            for family in feature.families
+        ),
         purpose="uses",
     )
 

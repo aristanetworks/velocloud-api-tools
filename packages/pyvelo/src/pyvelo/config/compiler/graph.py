@@ -12,8 +12,8 @@ from pyvelo.config.compiler.coverage import Coverage, Membership, Need, Unit, co
 from pyvelo.config.compiler.envelopes import Witness
 from pyvelo.config.compiler.issues import EvidenceId, Issue, IssueCode, ProofId
 from pyvelo.config.compiler.keys import External, Facet, Layer, Slot, Subject, Tenant
+from pyvelo.config.compiler.resolver_view import Identity
 from pyvelo.config.compiler.values import Fact, Known
-from pyvelo.core.identity import AddressGroupIdentity, ServiceGroupIdentity
 
 type Locator = tuple[str | int, ...]
 type Selection = Literal[
@@ -87,6 +87,7 @@ class Graph:
     evidence: Mapping[EvidenceId, Evidence]
     sources: tuple[Need, ...]
     witnesses: tuple[Witness, ...]
+    proof_identities: tuple[type[Identity], ...] = field(default=(), kw_only=True)
     _coverage: Mapping[Membership, tuple[Coverage, ...]] = field(init=False, repr=False)
     _incoming: _Index = field(init=False, repr=False)
     _outgoing: _Index = field(init=False, repr=False)
@@ -182,7 +183,7 @@ def prove_unused(
 ) -> Proof | Blockers:
     """Caller-supplied requirements can only strengthen an absence proof."""
     supported = isinstance(target, External) and isinstance(
-        target.resolver_identity, (AddressGroupIdentity, ServiceGroupIdentity)
+        target.resolver_identity, graph.proof_identities
     )
     needs = tuple(dict.fromkeys((*graph.sources, *sources)))
     missing = tuple(n for n in needs if not graph.covers(n))

@@ -3,8 +3,7 @@
 from collections import defaultdict
 from dataclasses import replace
 
-from pyvelo.config.compiler.features.firewall import project_policy
-from pyvelo.config.compiler.features.lan import project_lan
+from pyvelo.config.compiler import read_registry
 from pyvelo.config.compiler.graph import Composition, Derivation, Graph, Observations
 from pyvelo.config.compiler.issues import EvidenceId
 from pyvelo.config.compiler.keys import (
@@ -41,6 +40,9 @@ def project(graph: Graph, affected: frozenset[Subject]) -> Graph:
         elif slot.layer == Layer.EFFECTIVE and slot.owner in reached:
             old[slot.owner].add(slot)
     outputs = Observations(graph.revision, "")
+    projections = tuple(
+        f.project for f in read_registry.read_features() if f.project is not None
+    )
     for edge in reached:
         assignment = Slot(edge, Layer.LOCAL, (Field("profile"),), Facet.REFERENCE)
         if (
@@ -72,8 +74,8 @@ def project(graph: Graph, affected: frozenset[Subject]) -> Graph:
             frozenset(by_owner[parent.value]),
             outputs,
         )
-        project_policy(ctx)
-        project_lan(ctx)
+        for derive in projections:
+            derive(ctx)
     stale = {s for slots in old.values() for s in slots}
     relations = tuple(r for r in graph.relations if r.role != "effective")
     order = {owner: i for i, owner in enumerate(by_owner)}
