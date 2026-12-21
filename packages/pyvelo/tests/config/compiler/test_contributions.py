@@ -258,6 +258,20 @@ spec: {enabled: false, domains: {exact: []}}
     assert expand(Part(omitted, doc)) == ()
 
 
+def test_keyed_extension_rejects_noncontributing_members() -> None:
+    class ExtendedGroup(Group):
+        enabled: dict[str, str]
+
+    (doc,) = parse_source(
+        PurePosixPath("g.yaml"),
+        "version: 2\nkind: AddressGroup\nkey: g\nspec: {enabled: {item: value}}",
+    )
+    spec = ExtendedGroup.model_validate(doc.data["spec"])
+    header = GroupPart(kind="AddressGroup", version=2, key="g", spec=spec)
+    with pytest.raises(TypeError, match="enabled"):
+        expand(Part(header, doc))
+
+
 def test_schema_extension_requires_a_known_semantic_field() -> None:
     with pytest.raises(ValueError, match="unknown_setting"):
         create_model("InvalidGroup", __base__=Group, unknown_setting=bool)

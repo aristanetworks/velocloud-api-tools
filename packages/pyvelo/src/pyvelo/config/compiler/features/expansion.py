@@ -68,6 +68,8 @@ class Reference:
     kind: Kind
 
 
+type _Leaf = Input | str | float | IPv4Network
+
 _SYMBOLS: Final[tuple[Symbol, ...]] = get_args(Symbol.__value__)
 
 
@@ -80,14 +82,18 @@ class _Property:
     field: Field
     reference: Reference | None
 
-    def walk(
+    def walk[K](
         self,
         parent: Scope,
-        value: Input | Mapping[str, Contribution] | str | float | IPv4Network,
+        value: _Leaf | Mapping[K, _Leaf],
     ) -> Iterator[Claim]:
         scope = parent.child((self.field,), self.field.symbol)
         if isinstance(value, Mapping):
             for key, child in value.items():
+                if not isinstance(key, str) or not isinstance(child, Contribution):
+                    raise TypeError(
+                        f"Unsupported keyed contribution for {self.field.symbol}"
+                    )
                 claims = tuple(child.claims(scope.child((Member(key),), key)))
                 if self.reference and any(not negative(c.predicate) for c in claims):
                     yield scope.claim(
