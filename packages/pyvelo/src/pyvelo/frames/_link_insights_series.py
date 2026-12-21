@@ -5,58 +5,37 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, NamedTuple
 
-from pyvelo.frames._buckets import INTERVAL_CUT, INTERVAL_WIDENED
-from pyvelo.frames._inventory import attr
+from pyvelo.frames._buckets import bucket_cells, bucket_series, bucket_series_frame
 from pyvelo.frames._link_insights import (
     COUNT_COLUMNS,
     VIEWS,
     ZERO_UUID,
 )
-from pyvelo.frames.columns import UTC_TIMESTAMP, Col, Output, declared_frame
-from pyvelo.frames.meta import ColumnMeta
+from pyvelo.frames.columns import Col, Output
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
-
-    from pydantic import JsonValue
 
     from pyvelo.client.enums.monitoring import DegradationViewBy
     from pyvelo.frames._buckets import Bucket, BucketGrid
     from pyvelo.frames._link_insights import InsightsContext, SummaryRows
     from pyvelo.frames.frame import Frame
-    from pyvelo.frames.meta import AppliedFilter, Source, Vantage
 
-SERIES_IN_FLIGHT: Final = 2
 BUCKET_ROW_LIMIT: Final = 100
 MAX_LIMIT: Final = BUCKET_ROW_LIMIT - 1
 FOLDED: Final = "a bucket's Others row may hold chosen items; their rows there are null"
 NARROWED: Final = "each bucket read only the chosen items, by {key} in {count} values"
 ZERO_FILLED: Final = "a zero means the VCO recorded none; it sends no row for that"
 
-BUCKET_START: Final = Col(
-    ColumnMeta(name="ts", role="time", agg="none", description="The bucket's start."),
-    UTC_TIMESTAMP,
-)
-BUCKET_END: Final = attr(
-    "bucket_end",
-    UTC_TIMESTAMP,
-    "The bucket's end; may differ from the bucket"
-    " at the interval's edges and on DST days.",
-)
-
 __all__ = [
-    "BUCKET_END",
     "BUCKET_ROW_LIMIT",
-    "BUCKET_START",
     "FOLDED",
     "MAX_LIMIT",
     "NARROWED",
-    "SERIES_IN_FLIGHT",
     "ZERO_FILLED",
     "ChosenItems",
-    "bucket_series",
-    "bucket_series_frame",
     "chosen_items",
+    "insights_series",
     "series_frame",
 ]
 
@@ -104,45 +83,10 @@ def _series_column(col: Col) -> Col:
     return Col(col.meta.model_copy(update={"agg": "none"}), col.dtype)
 
 
-def bucket_series(output: Output) -> Output:
-    """The output of *output*'s rows per bucket, led by the bucket's start and end."""
-    columns = (BUCKET_START, BUCKET_END, *(_series_column(c) for c in output.columns))
-    return Output(output.entity, columns)
-
-
-def bucket_series_frame(  # noqa: PLR0913 (the parts of one frame)
-    rows: Sequence[Mapping[str, object]],
-    output: Output,
-    *,
-    grid: BucketGrid,
-    grain: Sequence[str],
-    enterprise_id: int | None,
-    source: Source,
-    warnings: Sequence[str],
-    vantage: Vantage | None = None,
-    filters: AppliedFilter | None = None,
-    others: dict[str, JsonValue] | None = None,
-) -> Frame:
-    """A series frame of *output* over *grid*, noting where it moved the interval."""
-    moved = [
-        *([INTERVAL_WIDENED] if grid.widened else []),
-        *([INTERVAL_CUT] if grid.cut else []),
-    ]
-    return declared_frame(
-        rows,
-        output.columns,
-        kind="series",
-        entity=output.entity,
-        grain=list(grain),
-        enterprise_id=enterprise_id,
-        vantage=vantage,
-        interval_start=grid.start,
-        interval_end=grid.end,
-        bucket_s=int(grid.bucket.total_seconds()),
-        source=source,
-        filters=filters,
-        others=others,
-        warnings=list(dict.fromkeys([*moved, *warnings])),
+def insights_series(summary: Output) -> Output:
+    """The output of a link insights *summary* per bucket; its counts do not sum."""
+    return bucket_series(
+        Output(summary.entity, tuple(map(_series_column, summary.columns)))
     )
 
 
@@ -172,7 +116,7 @@ def _bucket_rows(
     zero_columns: frozenset[str],
 ) -> _BucketRows:
     order = chosen.order
-    times = {"ts": bucket.start, "bucket_end": bucket.end}
+    times = bucket_cells(bucket)
     ranked: list[tuple[int, dict[str, object]]] = []
     seen: set[str] = set()
     dropped = 0
@@ -241,9 +185,9 @@ def series_frame(  # noqa: PLR0913 (the ranking, the buckets and the request)
     ]
     return bucket_series_frame(
         rows,
-        bucket_series(ranking.output),
+        insights_series(ranking.output),
         grid=grid,
-        grain=[BUCKET_START.name, *ranking.grain],
+        keys=ranking.grain,
         enterprise_id=ctx.enterprise_id,
         source=ctx.source,
         filters=ctx.filters,

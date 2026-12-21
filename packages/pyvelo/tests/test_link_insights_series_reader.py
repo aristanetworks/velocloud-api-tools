@@ -18,7 +18,8 @@ from pyvelo.client.schemas.monitoring import (
 )
 from pyvelo.core.base import ApiInterval
 from pyvelo.core.filters import F, Filter
-from pyvelo.frames._link_insights_series import NARROWED, SERIES_IN_FLIGHT, ZERO_FILLED
+from pyvelo.frames._buckets import SERIES_IN_FLIGHT
+from pyvelo.frames._link_insights_series import NARROWED, ZERO_FILLED
 from pyvelo.frames.frame import Frame
 from pyvelo.frames.meta import FrameMeta
 from pyvelo.frames.reader import FrameReader

@@ -15,6 +15,7 @@ from pyvelo.client.schemas.metrics import (
 )
 from pyvelo.core import value_or
 from pyvelo.core.identity import link_name
+from pyvelo.frames._buckets import bucket_cells, bucket_series, bucket_series_frame
 from pyvelo.frames._edge import (
     edge_cells,
     edge_series_frame,
@@ -33,12 +34,6 @@ from pyvelo.frames._helpers import (
 )
 from pyvelo.frames._inventory import attr, plain
 from pyvelo.frames._link_insights import LINK_IDENTITY_COLUMNS, LINK_IP_ADDRESS
-from pyvelo.frames._link_insights_series import (
-    BUCKET_END,
-    BUCKET_START,
-    bucket_series,
-    bucket_series_frame,
-)
 from pyvelo.frames._metric_series import series_output
 from pyvelo.frames.columns import UTC_TIMESTAMP, Col, Output, totals_frame
 from pyvelo.frames.id_columns import (
@@ -467,7 +462,7 @@ def aggregate_link_series_frame(
     rows: list[dict[str, object]] = []
     filled = False
     for span, keyed in found:
-        times = {BUCKET_START.name: span.start, BUCKET_END.name: span.end}
+        times = bucket_cells(span)
         for key, last in latest.items():
             row = keyed.get(key)
             if row is None:
@@ -478,7 +473,7 @@ def aggregate_link_series_frame(
         rows,
         aggregate_link_series(measures),
         grid=grid,
-        grain=[BUCKET_START.name, *_LINK_GRAIN],
+        keys=_LINK_GRAIN,
         enterprise_id=enterprise_id,
         vantage=_AGGREGATE_VANTAGE,
         source=source,

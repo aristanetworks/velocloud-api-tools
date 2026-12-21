@@ -78,7 +78,7 @@ from pyvelo.core import ApiInterval, utc_now, value_or
 from pyvelo.core.base import ApiFilterTree, missing_if_none
 from pyvelo.core.filters import FieldRef, Filter, Scalar, Sort, iter_conditions
 from pyvelo.core.identity import ProfileIdentity
-from pyvelo.frames._buckets import Bucket, BucketGrid, bucket_grid
+from pyvelo.frames._buckets import SERIES_IN_FLIGHT, Bucket, BucketGrid, bucket_grid
 from pyvelo.frames._collect import applied_filter, collected_filter, cut_warnings
 from pyvelo.frames._edge import EdgeReadContext, edge_cells
 from pyvelo.frames._events import event_read_filter, event_read_warnings, events_frame
@@ -147,7 +147,6 @@ from pyvelo.frames._link_insights import (
 from pyvelo.frames._link_insights_series import (
     BUCKET_ROW_LIMIT,
     MAX_LIMIT,
-    SERIES_IN_FLIGHT,
     chosen_items,
     series_frame,
 )
