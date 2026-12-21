@@ -14,7 +14,7 @@ from pyvelo.client.exceptions import (
 from pyvelo.client.schemas.enterprise import InsertObjectGroup, UpdateObjectGroup
 from pyvelo.config.compiler.budget import Budget
 from pyvelo.config.compiler.coverage import Need, Unit
-from pyvelo.config.compiler.envelopes import Reading, fingerprint
+from pyvelo.config.compiler.envelopes import Reading, association_ids, fingerprint
 from pyvelo.config.compiler.graph import Graph
 from pyvelo.config.compiler.publish.contract import Answer, GroupImage, Postimage
 from pyvelo.config.compiler.publish.materialize import Prepared
@@ -66,11 +66,13 @@ async def send_once(client: VcoClient, prepared: Prepared) -> Answer:
         return Answer("lost")
 
 
-def image_digest(image: GroupImage | Postimage) -> str:
+def image_digest(image: GroupImage | Postimage, *, churn: bool = False) -> str:
     """Fingerprint an exact proposed group or complete module without retaining it."""
     if isinstance(image, GroupImage):
         return fingerprint({"name": image.name, "data": image.data})
-    return fingerprint({"data": image.data, "refs": image.refs})
+    return digest_of(
+        (fingerprint(image.data), association_ids(image.refs, churn=churn))
+    )
 
 
 def protected_digest(

@@ -29,6 +29,8 @@ type IssueCode = Literal[
     "replaced",
     "missing_bound",
     "uncertain_create",
+    "pending_effect",
+    "partial_effect",
     "review_required",
     "stale",
     "no_custody",

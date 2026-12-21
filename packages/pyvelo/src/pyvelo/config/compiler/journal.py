@@ -64,6 +64,7 @@ class Expectation:
     releases: tuple[Slot, ...] = ()
     acquired: tuple[Binding, ...] = ()
     capabilities: str = ""
+    source: str = ""
 
 
 @dataclass(frozen=True, slots=True)

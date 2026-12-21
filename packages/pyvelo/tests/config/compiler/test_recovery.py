@@ -1,0 +1,146 @@
+import asyncio
+import sqlite3
+from contextlib import closing
+from dataclasses import replace
+from pathlib import Path
+from typing import Literal
+
+import pytest
+from compiler_examples import NEW
+from compiler_execution import Port, approve, installed
+from compiler_readings import TENANT
+from fake_vco import UPDATE
+from fake_vco_groups import INSERT_GROUP
+from pyvelo.config.compiler.actions import Blocked
+from pyvelo.config.compiler.execute import execute, fresh
+from pyvelo.config.compiler.journal import Attempt, AttemptKey, Verified
+from pyvelo.config.compiler.ledger import Lease, Ledger, open_ledger
+from pyvelo.config.compiler.publish.contract import Answer
+from pyvelo.config.compiler.recover import recover, resume
+from pyvelo.config.compiler.review import Review
+
+type Boundary = Literal[
+    "prepared", "sending", "sent", "answered", "verified", "recorded"
+]
+
+
+def _interrupt(
+    patch: pytest.MonkeyPatch, ordinal: int, stage: Boundary, path: Path
+) -> None:
+    prepare = Ledger.prepare
+    sending = Ledger.sending
+    answer = Ledger.answer
+    record = Ledger.record
+
+    def stop(index: int, point: Boundary) -> None:
+        if index == ordinal and stage == point:
+            path.with_suffix(".restart").touch(mode=0o600)
+            with (
+                closing(sqlite3.connect(path)) as db,
+                closing(sqlite3.connect(path.with_suffix(".restart"))) as restart,
+            ):
+                db.backup(restart)
+            raise asyncio.CancelledError
+
+    def prepared(store: Ledger, lease: Lease, attempt: Attempt) -> None:
+        prepare(store, lease, attempt)
+        stop(attempt.key.occurrence, "prepared")
+
+    def marked(store: Ledger, lease: Lease, key: AttemptKey) -> None:
+        sending(store, lease, key)
+        stop(key.occurrence, "sending")
+
+    def answered(store: Ledger, lease: Lease, key: AttemptKey, result: Answer) -> None:
+        stop(key.occurrence, "sent")
+        answer(store, lease, key, result)
+        stop(key.occurrence, "answered")
+
+    def verified(store: Ledger, lease: Lease, key: AttemptKey, result: Verified) -> int:
+        stop(key.occurrence, "verified")
+        revision = record(store, lease, key, result)
+        stop(key.occurrence, "recorded")
+        return revision
+
+    patch.setattr(Ledger, "prepare", prepared)
+    patch.setattr(Ledger, "sending", marked)
+    patch.setattr(Ledger, "answer", answered)
+    patch.setattr(Ledger, "record", verified)
+
+
+@pytest.mark.parametrize("ordinal", [1, 2])
+@pytest.mark.parametrize(
+    "stage", ["prepared", "sending", "sent", "answered", "verified", "recorded"]
+)
+async def test_reopen_at_each_boundary_never_blindly_replays_an_insert(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ordinal: int, stage: Boundary
+) -> None:
+    path = tmp_path / "ledger"
+    with open_ledger(path, workspace="test", clock=lambda: 1) as store:
+        plan, port = await installed(store)
+        with monkeypatch.context() as patch:
+            _interrupt(patch, ordinal, stage, path)
+            interrupted = await execute(plan, approve(plan), store, port)
+    with open_ledger(
+        path.with_suffix(".restart"), workspace="test", clock=lambda: 100
+    ) as reopened:
+        restarted = Port(reopened, port.case)
+        result = await resume(interrupted.run, reopened, restarted, plan.intent)
+        if stage == "sending" or (ordinal == 1 and stage == "sent"):
+            assert isinstance(result, Blocked)
+            assert result.issues[0].code == (
+                "uncertain_create" if ordinal == 1 else "pending_effect"
+            )
+            assert reopened.pending(TENANT)
+            assert port.fake.count(INSERT_GROUP) <= 1
+            return
+        assert isinstance(result, Review)
+        assert not result.admission
+        assert not reopened.pending(TENANT)
+        expected_count = 3 - ordinal if stage == "prepared" else 2 - ordinal
+        assert len(result.dag.nodes) == expected_count
+        if expected_count == 1:
+            assert result.dag.nodes[1].candidate.operation.variant == "publish_firewall"
+        complete = await execute(result, approve(result), reopened, restarted)
+        assert complete.stored
+        assert port.fake.count(INSERT_GROUP) == 1
+        assert port.fake.count(UPDATE) == 1
+        base = reopened.snapshot(TENANT)
+        assert base.revision == 3
+        assert len(base.previous) == len(plan.intent.claims)
+        assert reopened.can_retire("test", NEW)
+
+
+async def test_same_name_after_lost_insert_is_quarantined_even_with_new_intent(
+    tmp_path: Path,
+) -> None:
+    with open_ledger(tmp_path / "ledger", workspace="test") as store:
+        plan, port = await installed(store)
+        port.fake.lose_next(INSERT_GROUP)
+        lost = await execute(plan, approve(plan), store, port)
+        reading, graph = await fresh(port, TENANT, verification=True)
+        (attempt,) = store.pending(TENANT)
+        assert recover(attempt, reading, graph).outcome == "quarantine"
+        changed = replace(plan.intent, manifest_digest="changed")
+        assert isinstance(await resume(lost.run, store, port, changed), Blocked)
+        assert port.fake.count(INSERT_GROUP) == 1
+
+
+async def test_answer_is_insufficient_after_a_partial_effect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "ledger"
+    with open_ledger(path, workspace="test") as store:
+        plan, port = await installed(store)
+        with monkeypatch.context() as patch:
+            _interrupt(patch, 1, "answered", path)
+            receipt = await execute(plan, approve(plan), store, port)
+        (attempt,) = store.pending(TENANT)
+        assert attempt.answer
+        assert attempt.answer.created_id
+        reading, graph = await fresh(port, TENANT, verification=True)
+        assert recover(attempt, reading, graph).outcome == "record"
+        port.fake.store.objects[attempt.answer.created_id]["data"] = []
+        altered, current = await fresh(port, TENANT, verification=True)
+        assert recover(attempt, altered, current).outcome == "partial"
+        assert isinstance(await resume(receipt.run, store, port, plan.intent), Blocked)
+        assert not store.can_retire("test", NEW)

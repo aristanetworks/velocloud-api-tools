@@ -139,7 +139,7 @@ def _expect(expected: Expected, reading: Reading, *, last: bool) -> Expectation:
     return Expectation(
         entity,
         expected.contract.current.guard_digest,
-        image_digest(image),
+        image_digest(image, churn="ref_id" in reading.capabilities.transforms),
         tuple(e for e in step.candidate.effects if isinstance(e, Bind)),
         _claims(changes, None if last else entity),
         unit,
@@ -151,6 +151,7 @@ def _expect(expected: Expected, reading: Reading, *, last: bool) -> Expectation:
         else (),
         changes.ledger_edits.bindings if not expected.contract.verified else (),
         digest_of(reading.capabilities),
+        digest_of(expected.contract.plan.intent),
     )
 
 
