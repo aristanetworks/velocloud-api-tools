@@ -35,8 +35,13 @@ CONTRACT: Final = Capabilities(
 
 
 class RecordedReader(ClientReader):
-    def __init__(self, *, contract: Capabilities = CONTRACT) -> None:
-        self.fake: FakeVco = FakeVco(SPOKE_EDGES_STAGE, release=CONTRACT.release)
+    def __init__(
+        self,
+        *,
+        contract: Capabilities = CONTRACT,
+        stage: str | None = SPOKE_EDGES_STAGE,
+    ) -> None:
+        self.fake: FakeVco = FakeVco(stage, release=CONTRACT.release)
         template = self.fake.store.object_store.template
         assert template is not None
         del self.fake.store.configurations[template]

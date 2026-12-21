@@ -3,6 +3,7 @@ from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 
+import compiler_compare
 import pytest
 from compiler_compare import ComparisonCase, Revision, compare_runs
 from compiler_examples import PREFIX
@@ -10,13 +11,16 @@ from compiler_readings import TENANT, consistent_reader
 from execute_helpers import U1, record_all
 from fake_vco import UPDATE
 from fake_vco_groups import INSERT_GROUP
+from fake_vco_renames import UPDATE_GROUP
 from lab_vco import ENTERPRISE
+from pyvelo.config.bindings.helpers import as_object
 from pyvelo.config.compiler.source import read_workspace
 from pyvelo.config.load import Documents
 from pyvelo.config.model.common import GLOBAL_SEGMENT
 from pyvelo.config.model.profile import FirewallMatch, FirewallRule, GroupRef
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.state_rename import JOURNAL
+from pyvelo.core.json import Json
 from schedule_documents import DOCS, GROUP_ONLY, with_profile
 from schedule_helpers import GROUP, SPOKE
 
@@ -205,7 +209,8 @@ async def test_full_build_counts_completion_and_keeps_unsupported_work_open(
     assert result.legacy is not None
     assert len(result.legacy.sends) == 22
     assert result.legacy.sends.count(UPDATE) == 11
-    assert result.legacy.verified == 22
+    assert result.legacy.completed == 22
+    assert result.legacy.verified == 19
     assert not result.legacy.residue
     assert result.compiler is None
 
@@ -222,6 +227,8 @@ async def test_group_dependency_matches_but_the_firewall_address_family_differs(
     assert result.status == "unexplained", result
     assert "rule_family" in result.unexplained
     assert "holds" in result.unexplained
+    assert "completion" in result.unexplained
+    assert "preservation" not in result.unexplained
     assert "dependencies" not in result.unexplained
     assert result.legacy is not None
     assert result.legacy.dependencies == ("group_before_firewall",)
@@ -229,3 +236,103 @@ async def test_group_dependency_matches_but_the_firewall_address_family_differs(
     assert result.compiler.sends == (INSERT_GROUP, UPDATE)
     assert result.compiler.dependencies == ("group_before_firewall",)
     assert not result.compiler.residue
+
+
+@pytest.mark.parametrize("omit", [False, True])
+async def test_partial_release_is_never_a_matching_whole_group(
+    tmp_path: Path,
+    state: Path,
+    *,
+    omit: bool,
+) -> None:
+    initial = _pair(tmp_path / "first")
+    directory = tmp_path / "next"
+    docs = GROUP_ONLY.without([GROUP]) if omit else GROUP_ONLY
+    _pair(directory, docs)
+    path = directory / "source.yaml"
+    path.write_text(path.read_text().replace("  domains: {exact: []}\n", ""))
+    followup = Revision(docs, read_workspace(directory))
+    result = await compare_runs(ComparisonCase(initial, followup), state)
+    assert result.status == "unexplained"
+    assert result.expected == ()
+    assert "ownership" in result.unexplained
+
+
+async def test_replay_rejects_invalid_recorded_resource_names(
+    tmp_path: Path,
+    state: Path,
+) -> None:
+    (state / DOCS.target.name / "ids.yaml").write_text(
+        "AddressGroup invalid/child: 1\n"
+    )
+    original = _digest_tree(state)
+    result = await compare_runs(ComparisonCase(_pair(tmp_path / "v2")), state)
+    assert result.status == "unsafe_source"
+    assert result.legacy is None
+    assert _digest_tree(state) == original
+
+
+async def test_a_different_target_blocks_the_comparison(
+    tmp_path: Path, state: Path
+) -> None:
+    directory = tmp_path / "next"
+    _pair(directory)
+    path = directory / "source.yaml"
+    path.write_text(path.read_text().replace(json.dumps(ENTERPRISE), '"other"'))
+    other = Revision(GROUP_ONLY, read_workspace(directory))
+    result = await compare_runs(ComparisonCase(_pair(tmp_path / "first"), other), state)
+    assert result.status == "missing_evidence"
+    assert result.compiler is None
+
+
+async def test_joint_group_changes_compare_verified_effects_independently_of_sends(
+    tmp_path: Path,
+    state: Path,
+) -> None:
+    directory = tmp_path / "next"
+    old = GROUP_ONLY.address_groups[GROUP.name]
+    changed = old.model_copy(
+        update={"prefixes": (PREFIX,), "domains": ("example.org",)}
+    )
+    docs = replace(GROUP_ONLY, address_groups={GROUP.name: changed})
+    _pair(directory, docs, different=True)
+    path = directory / "source.yaml"
+    path.write_text(
+        path.read_text().replace(
+            "domains: {exact: []}", "domains: {exact: [example.org]}"
+        )
+    )
+    followup = Revision(docs, read_workspace(directory))
+    case = ComparisonCase(_pair(tmp_path / "first"), followup)
+    result = await compare_runs(case, state)
+    assert result.status == "equivalent", result
+    assert result.legacy is not None
+    assert result.legacy.sends == (UPDATE_GROUP,)
+    assert result.legacy.verified == 2
+    assert result.compiler is not None
+    assert result.compiler.sends == (UPDATE_GROUP,)
+
+
+async def test_unclaimed_firewall_settings_survive_rule_insertion(
+    tmp_path: Path, state: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    legacy = consistent_reader()
+    store = legacy.fake.store
+    await record_all(legacy.fake, U1, FolderStore(state, U1.target.name))
+
+    def disturb(_params: dict[str, Json], _result: Json) -> None:
+        for row in store.rows.values():
+            config = store.configurations.get(row["configurationId"])
+            if row["name"] == "firewall" and config and config["name"] == SPOKE.name:
+                as_object(row["data"])["unclaimed"] = True
+
+    legacy.fake.after[UPDATE] = disturb
+    readers = iter((legacy, consistent_reader()))
+    monkeypatch.setattr(compiler_compare, "consistent_reader", lambda: next(readers))
+    pair = _pair(tmp_path / "v2", _with_rule(), rule=True)
+    result = await compare_runs(ComparisonCase(pair, existing=True), state)
+    assert "preservation" in result.unexplained
+    assert result.legacy
+    assert not result.legacy.preserved
+    assert result.compiler
+    assert result.compiler.preserved

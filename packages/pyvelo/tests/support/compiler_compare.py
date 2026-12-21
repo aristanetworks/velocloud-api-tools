@@ -1,7 +1,8 @@
 """Compare verified effects on independent test transports and disposable state."""
 
 import shutil
-from dataclasses import dataclass, replace
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal
@@ -12,13 +13,17 @@ from compiler_readings import TENANT, RecordedReader, consistent_reader
 from execute_helpers import converged, others, run, writes
 from fake_vco import FakeVco, snapshot_of
 from fake_vco_groups import INSERT_GROUP
-from pyvelo.config.bindings.helpers import rows_at
+from lab_vco import ENTERPRISE
+from pydantic import TypeAdapter
+from pyvelo.config.bindings.helpers import as_object, rows_at
 from pyvelo.config.compiler.actions import Bind, Blocked, Limits
+from pyvelo.config.compiler.baseline import Baseline
+from pyvelo.config.compiler.claims import ExactMembers
 from pyvelo.config.compiler.compose import Intent, compose
-from pyvelo.config.compiler.coverage import ReadScope
 from pyvelo.config.compiler.decode import decode
+from pyvelo.config.compiler.envelopes import association_ids
 from pyvelo.config.compiler.execute import execute, fresh
-from pyvelo.config.compiler.keys import External, Subject
+from pyvelo.config.compiler.keys import External, Field, Subject
 from pyvelo.config.compiler.ledger import Ledger, open_ledger
 from pyvelo.config.compiler.observe import observe
 from pyvelo.config.compiler.queries import inventory_needs
@@ -35,13 +40,17 @@ from pyvelo.config.flatten import FieldPath, Flat
 from pyvelo.config.load import Documents
 from pyvelo.config.markers import references
 from pyvelo.config.model import ResourceKey
+from pyvelo.config.model.common import Name
 from pyvelo.config.operations.create import CreateAddressGroup
-from pyvelo.config.read import observed_flat, read_snapshot
+from pyvelo.config.read import observed_flats, read_snapshot
 from pyvelo.config.run_report import RunReport
 from pyvelo.config.state_folder import FolderStore
 from pyvelo.config.state_rename import JOURNAL
 from pyvelo.config.steps import Call, Write
-from pyvelo.core.json import dig
+from pyvelo.core.identity import AddressGroupIdentity
+from pyvelo.core.json import Json, copy_json, dig, same_json
+from pyvelo.wire.fills import completed, fill_for
+from wire_approx import comparable
 
 type _Status = Literal[
     "equivalent",
@@ -60,6 +69,8 @@ type _Difference = Literal[
     "dependencies",
     "holds",
     "verification",
+    "completion",
+    "ownership",
     "omission_releases",
     "uncertain_create",
 ]
@@ -70,10 +81,11 @@ class Revision:
     documents: Documents
     manifest: Manifest
 
-    def intent(self) -> Intent:
-        return compose(
-            tuple(parse_part(d) for d in self.manifest.documents), self.manifest
-        )
+    intent: Intent = field(init=False)
+
+    def __post_init__(self) -> None:
+        parts = tuple(parse_part(d) for d in self.manifest.documents)
+        object.__setattr__(self, "intent", compose(parts, self.manifest))
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -87,13 +99,16 @@ class ComparisonCase:
 @dataclass(frozen=True, slots=True)
 class Effects:
     sends: tuple[str, ...]
+    completed: int
     verified: int
     preserved: bool
     dependencies: tuple[_Reason, ...]
     held: bool
     residue: bool
+    ownership_matches: bool = True
     releases: int = 0
     uncertain_create: bool = False
+    fills: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,6 +169,40 @@ def _scope(docs: Documents, previous: Documents) -> Documents:
     )
 
 
+def _survives(before: dict[str, Json], after: dict[str, Json], *, fills: bool) -> bool:
+    """Compare existing rows within one replay, allowing firewall insertions."""
+    if before.get("name") != "firewall":
+        return same_json(comparable(before), comparable(after))
+    old = as_object(before.get("data"))
+    new = copy_json(as_object(after.get("data")))
+    for initial, final in zip(
+        rows_at(old, "segments"), rows_at(new, "segments"), strict=False
+    ):
+        if "outbound" in initial:
+            names = [row.get("name") for row in rows_at(initial, "outbound")]
+            final["outbound"] = [
+                row for row in rows_at(final, "outbound") if row.get("name") in names
+            ]
+    if fills and not same_json(old, new) and (fill := fill_for(CAPS.release)):
+        old = completed("firewall", old, fill)
+    return same_json(old, new) and association_ids(
+        as_object(before.get("refs")), churn=True
+    ) <= association_ids(as_object(after.get("refs")), churn=True)
+
+
+def _preservation(fake: FakeVco, docs: Documents) -> Callable[[int], bool]:
+    outside = others(fake, docs)
+    modules = {number: copy_json(row) for number, row in fake.store.rows.items()}
+
+    def preserved(fills: int) -> bool:
+        return outside == others(fake, docs) and all(
+            _survives(row, fake.store.rows.get(number, {}), fills=bool(fills))
+            for number, row in modules.items()
+        )
+
+    return preserved
+
+
 async def _legacy(
     fake: FakeVco,
     docs: Documents,
@@ -163,28 +212,36 @@ async def _legacy(
     previous: Documents | None = None,
 ) -> Effects:
     scope = docs if previous is None else _scope(docs, previous)
-    before = others(fake, scope)
+    preserved = _preservation(fake, scope)
     since = len(fake.calls)
     report = await run(fake, docs, state)
     if recover and not report.ok:
         report = await run(fake, docs, state)
     count = report.executed.done if report.executed else 0
+    steps = report.schedule.steps[:count] if report.schedule else ()
+    unread = sum(
+        isinstance(step, Call) and step.operation.verified_by == "unread"
+        for step in steps
+    )
+    fills = sum(isinstance(step, Write) and step.completes != () for step in steps)
     stable = report.ok and await converged(fake, docs, state)
     stored = FolderStore(state, docs.target.name).load()
     return Effects(
         tuple(writes(fake, since)),
         count,
-        before == others(fake, scope),
+        count - unread,
+        preserved(fills),
         _legacy_dependencies(report, docs),
         not report.ok or bool(report.schedule and report.schedule.held),
         not stable or bool(stored.pending or stored.building),
+        fills=fills,
     )
 
 
 async def _port(
-    reader: RecordedReader, ledger: Ledger, intent: Intent, scope: ReadScope | None
+    reader: RecordedReader, ledger: Ledger, intent: Intent
 ) -> Port | Blocked:
-    reading = await observe(reader, inventory_needs(TENANT, scope), scope=scope)
+    reading = await observe(reader, inventory_needs(TENANT))
     view = reading.identities
     if not view or not reading.coverage_complete:
         return Blocked("need_observation", (), issues=reading.issues)
@@ -206,22 +263,40 @@ async def _port(
     return Port(ledger, Scenario(reader, base, plan.dag, plan, edges))
 
 
+def _ownership_matches(base: Baseline, docs: Documents) -> bool:
+    """A managed legacy group covers both collections, including empty ones."""
+    for pin in base.bindings:
+        identity = pin.external.resolver_identity
+        if not isinstance(identity, AddressGroupIdentity):
+            continue
+        owned = [p for p in base.previous if p.slot.owner == pin.entity]
+        if identity.name not in docs.address_groups:
+            if owned:
+                return False
+        elif {p.slot.path for p in owned if isinstance(p.predicate, ExactMembers)} != {
+            (Field("addresses"),),
+            (Field("domains"),),
+        }:
+            return False
+    return True
+
+
 @dataclass(slots=True)
 class _Replay:
     port: Port
     ledger: Ledger
-    scope: ReadScope | None
 
     async def plan(self, intent: Intent) -> Review | Blocked:
-        _, graph = await fresh(self.port, TENANT, verification=True, scope=self.scope)
+        _, graph = await fresh(self.port, TENANT, verification=True)
         return plan_review(
             intent, self.ledger.snapshot(TENANT), graph, self.port.contract(graph)
         )
 
     async def apply(self, plan: Review, docs: Documents) -> Effects:
         fake = self.port.fake
-        before = others(fake, docs)
+        preserved = _preservation(fake, docs)
         since = len(fake.calls)
+        previous = self.ledger.snapshot(TENANT).previous
         receipt = await execute(plan, approve(plan), self.ledger, self.port)
         repeat = (
             await self.plan(plan.intent)
@@ -235,14 +310,18 @@ class _Replay:
             or bool(receipt.obligations)
             or bool(self.ledger.pending(TENANT))
         )
+        committed = self.ledger.snapshot(TENANT)
+        retained = {p.slot for p in committed.previous}
         return Effects(
             tuple(writes(fake, since)),
             len(receipt.recorded),
-            before == others(fake, docs),
+            len(receipt.recorded),
+            preserved(0),
             _dependencies(plan),
             not receipt.stored or isinstance(repeat, Blocked),
             unsettled,
-            sum(not edit.after for edit in plan.changes.ledger_edits.owners),
+            _ownership_matches(committed, docs),
+            sum(p.slot not in retained for p in previous),
             isinstance(repeat, Blocked)
             and any(i.code == "uncertain_create" for i in repeat.issues),
         )
@@ -259,7 +338,7 @@ async def _values(fake: FakeVco, docs: Documents) -> _Observed:
     snapshot = await snapshot_of(fake, docs)
     seen = read_snapshot(snapshot)
     return _Observed(
-        {key: observed_flat(obs) for key, obs in seen.items()},
+        observed_flats(seen),
         frozenset((key, path) for key, obs in seen.items() for path in obs.held),
         {
             name: tuple(
@@ -273,6 +352,23 @@ async def _values(fake: FakeVco, docs: Documents) -> _Observed:
     )
 
 
+def _effects(
+    legacy: Effects, compiler: Effects, left: _Observed, right: _Observed
+) -> list[_Difference]:
+    unexplained: list[_Difference] = []
+    if left.families != right.families:
+        unexplained.append("rule_family")
+    if left.values != right.values:
+        unexplained.append("target_values")
+    if not legacy.preserved or not compiler.preserved:
+        unexplained.append("preservation")
+    if legacy.fills != compiler.fills:
+        unexplained.append("completion")
+    if legacy.dependencies != compiler.dependencies:
+        unexplained.append("dependencies")
+    return unexplained
+
+
 async def _compare(
     case: ComparisonCase,
     legacy: Effects,
@@ -281,7 +377,6 @@ async def _compare(
     new: FakeVco,
 ) -> Differences:
     expected: list[_Difference] = []
-    unexplained: list[_Difference] = []
     docs = (case.followup or case.initial).documents
     original = case.initial.documents
     observed = _scope(docs, original)
@@ -290,7 +385,9 @@ async def _compare(
     omitted = {key for key, _ in original.resources() if docs.get(key) is None}
     if (
         omitted
+        and compiler.ownership_matches
         and compiler.releases
+        and not compiler.residue
         and not compiler.sends
         and set(right.values) - set(left.values) == omitted
     ):
@@ -298,14 +395,7 @@ async def _compare(
         right = replace(
             right, values={k: v for k, v in right.values.items() if k not in omitted}
         )
-    if left.families != right.families:
-        unexplained.append("rule_family")
-    if left.values != right.values:
-        unexplained.append("target_values")
-    if not legacy.preserved or not compiler.preserved:
-        unexplained.append("preservation")
-    if legacy.dependencies != compiler.dependencies:
-        unexplained.append("dependencies")
+    unexplained = _effects(legacy, compiler, left, right)
     if (
         case.lose_create
         and not legacy.held
@@ -318,12 +408,14 @@ async def _compare(
     ):
         expected.append("uncertain_create")
     else:
+        if not compiler.ownership_matches:
+            unexplained.append("ownership")
         if legacy.held != compiler.held or left.held != right.held:
             unexplained.append("holds")
         if (
             legacy.residue
             or compiler.residue
-            or any(run.verified != len(run.sends) for run in (legacy, compiler))
+            or any(run.verified != run.completed for run in (legacy, compiler))
         ):
             unexplained.append("verification")
     status: _Status = (
@@ -340,12 +432,9 @@ async def _replay(case: ComparisonCase, state: Path, ledger: Ledger) -> Differen
     legacy = await _legacy(old, docs, state, recover=case.lose_create)
     if docs.service_groups or (not case.existing and (docs.profiles or docs.edges)):
         return Differences("unsupported", legacy)
-    reader = consistent_reader() if case.existing else RecordedReader()
+    reader = consistent_reader() if case.existing else RecordedReader(stage=None)
     reader.capabilities = CAPS
-    if not case.existing:
-        reader.fake = FakeVco(release=CAPS.release)
-    scope = None if case.existing else ReadScope()
-    port = await _port(reader, ledger, case.initial.intent(), scope)
+    port = await _port(reader, ledger, case.initial.intent)
     if isinstance(port, Blocked):
         return Differences(
             "unsupported"
@@ -355,7 +444,7 @@ async def _replay(case: ComparisonCase, state: Path, ledger: Ledger) -> Differen
         )
     if case.lose_create:
         port.fake.lose_next(INSERT_GROUP)
-    replay = _Replay(port, ledger, scope)
+    replay = _Replay(port, ledger)
     compiler = await replay.apply(port.case.plan, docs)
     result = await _compare(
         case if not case.followup else replace(case, followup=None),
@@ -370,14 +459,51 @@ async def _replay(case: ComparisonCase, state: Path, ledger: Ledger) -> Differen
     legacy = await _legacy(
         old, docs, state, recover=False, previous=case.initial.documents
     )
-    plan = await replay.plan(case.followup.intent())
+    plan = await replay.plan(case.followup.intent)
     if isinstance(plan, Blocked):
-        return Differences("missing_evidence", legacy)
+        return Differences(
+            "unsupported"
+            if plan.reason == "unsupported_transition"
+            else "missing_evidence",
+            legacy,
+        )
     compiler = await replay.apply(plan, docs)
     return await _compare(case, legacy, compiler, old, port.fake)
 
 
+def _valid_pair(case: ComparisonCase, state: Path, expected: str) -> bool:
+    name = TypeAdapter(Name)
+    for revision in (case.initial, case.followup):
+        if revision is None:
+            continue
+        workspace = revision.intent.target
+        docs = revision.documents
+        if (
+            workspace is None
+            or workspace.key != expected
+            or workspace.connection != TENANT.connection_key
+            or workspace.enterprise != ENTERPRISE
+            or docs.target.enterprise != ENTERPRISE
+            or docs.target.name != case.initial.documents.target.name
+        ):
+            return False
+        name.validate_python(docs.target.name)
+        for key, _ in docs.resources():
+            name.validate_python(key.name)
+    stored = FolderStore(state, case.initial.documents.target.name).load()
+    for key in (
+        *stored.ids,
+        *stored.pending,
+        *stored.previous,
+        *stored.building,
+        *(m.resource for m in stored.completed),
+    ):
+        name.validate_python(key.name)
+    return True
+
+
 async def compare_runs(case: ComparisonCase, root: Path) -> Differences:
+    target = case.initial.intent.target
     with TemporaryDirectory() as scratch:
         if Path(scratch).resolve().is_relative_to(root.resolve()):
             return Differences("unsafe_source")
@@ -388,7 +514,9 @@ async def compare_runs(case: ComparisonCase, root: Path) -> Differences:
             shutil.copytree(root, state, symlinks=True)
             if refusal := _preflight(state):
                 return Differences(refusal)
-        except OSError:
+            if target is None or not _valid_pair(case, state, target.key):
+                return Differences("missing_evidence")
+        except (OSError, ValueError):
             return Differences("unsafe_source")
-        with open_ledger(Path(scratch) / "ledger", workspace="test") as ledger:
+        with open_ledger(Path(scratch) / "ledger", workspace=target.key) as ledger:
             return await _replay(case, state, ledger)
