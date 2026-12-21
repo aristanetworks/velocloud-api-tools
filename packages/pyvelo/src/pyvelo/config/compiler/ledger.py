@@ -40,6 +40,16 @@ from pyvelo.core.identity import SegmentIdentity
 type Purpose = Literal["read", "verify", "probe", "write"]
 
 _CALL_LIMIT: Final = 45
+_WINDOW: Final = 5.0
+_LEASE_SECONDS: Final = 90
+
+
+@dataclass(frozen=True, slots=True)
+class CallSlot:
+    """A durable upper bound on the handoff time for one call."""
+
+    number: int
+    deadline: float
 
 
 def _local(value: Value, tenant: Tenant) -> bool:
@@ -224,6 +234,10 @@ class Ledger:
             is not None
         )
 
+    def writer_deadline(self) -> int:
+        """Leave time to persist an answer after a full client timeout."""
+        return int(self.clock()) + _LEASE_SECONDS
+
     def acquire(
         self,
         tenant: Tenant,
@@ -310,26 +324,38 @@ class Ledger:
         *,
         purpose: Purpose,
         check_only: bool = False,
-    ) -> tuple[float, float]:
+    ) -> tuple[float, CallSlot | None]:
         """Charge the installation window atomically or return the remaining delay."""
         with transaction(self._db):
             now = clock()
             self._db.execute(
                 "DELETE FROM calls WHERE connection=? AND sent<=?",
-                (connection, now - 5),
+                (connection, now - _WINDOW),
             )
             count, first = self._db.execute(
                 "SELECT count(*),min(sent) FROM calls WHERE connection=?", (connection,)
             ).fetchone()
             if count >= _CALL_LIMIT - int(purpose != "verify") - int(purpose == "read"):
-                return float(first) + 5 - now, 0
+                return float(first) + _WINDOW - now, None
             if guard:
                 guard()
             if check_only:
-                return 0, 0
-            deadline = clock() + 0.1
-            self._db.execute("INSERT INTO calls VALUES(?,?)", (connection, deadline))
-            return 0, deadline
+                return 0, None
+            # Keep a conservative bound if the process dies before reporting handoff.
+            deadline = clock() + _WINDOW
+            row = self._db.execute(
+                "INSERT INTO calls(connection,sent) VALUES(?,?) RETURNING id",
+                (connection, deadline),
+            ).fetchone()
+            return 0, CallSlot(row[0], deadline)
+
+    def settle_call(self, slot: CallSlot) -> None:
+        """Tighten a reservation only after the transport has taken the call."""
+        with transaction(self._db):
+            self._db.execute(
+                "UPDATE calls SET sent=min(sent,?) WHERE id=?",
+                (slot.deadline, slot.number),
+            )
 
     def renew(self, lease: Lease, expires_at: int) -> None:
         """Extend only the unexpired holder's deadline."""
@@ -478,19 +504,23 @@ class Ledger:
 
     def pending(self, tenant: Tenant) -> tuple[Attempt, ...]:
         """Return unresolved attempts, including sends with no durable answer."""
+        rows = self._db.execute(
+            """SELECT run,occurrence,number,intent,stage,answer,
+            sending_at,answered_at FROM attempts
+            WHERE tenant=? AND stage NOT IN ('recorded','unsent','absent')
+            ORDER BY rowid""",
+            (encode(tenant),),
+        )
         return tuple(
             Attempt(
                 AttemptKey(RunId(tenant, UUID(run)), occurrence, number),
                 decode(intent, Expectation),
                 Stage(stage),
                 decode(answer, Answer) if answer else None,
+                sent,
+                received,
             )
-            for run, occurrence, number, intent, stage, answer in self._db.execute(
-                """SELECT run,occurrence,number,intent,stage,answer FROM attempts
-            WHERE tenant=? AND stage NOT IN ('recorded','unsent','absent')
-            ORDER BY rowid""",
-                (encode(tenant),),
-            )
+            for run, occurrence, number, intent, stage, answer, sent, received in rows
         )
 
     def begin(
@@ -598,11 +628,14 @@ class Ledger:
             ):
                 raise Busy
             self._db.execute(
-                """UPDATE attempts SET stage=?,answer=coalesce(?,answer)
+                """UPDATE attempts SET stage=?,answer=coalesce(?,answer),
+                sending_at=coalesce(?,sending_at),answered_at=coalesce(?,answered_at)
                 WHERE tenant=? AND run=? AND occurrence=? AND number=?""",
                 (
                     stage,
                     encode(answer) if answer else None,
+                    self.clock() if stage == Stage.SENDING else None,
+                    self.clock() if stage == Stage.ANSWERED else None,
                     tenant,
                     str(key.run.value),
                     key.occurrence,
@@ -641,7 +674,7 @@ class Ledger:
                         lease.tenant,
                         lease.revision,
                         lease.owner,
-                        int(self.clock()) + 60,
+                        self.writer_deadline(),
                         recovery=key.run,
                     )
                     try:

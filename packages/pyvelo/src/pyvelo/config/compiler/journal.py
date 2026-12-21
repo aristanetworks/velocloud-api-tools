@@ -105,6 +105,8 @@ class Attempt:
     expected: Expectation
     stage: Stage = Stage.PREPARED
     answer: Answer | None = None
+    sending_at: float | None = None
+    answered_at: float | None = None
 
     def can_resolve(self, approval: Resolution) -> bool:
         """Only terminal absence evidence can clear an explicit negative answer."""

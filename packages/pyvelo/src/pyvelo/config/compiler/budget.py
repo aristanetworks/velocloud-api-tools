@@ -12,7 +12,7 @@ import anyio
 import httpx2
 
 from pyvelo.config.compiler.journal import AttemptKey
-from pyvelo.config.compiler.ledger import Lease, Ledger, Purpose
+from pyvelo.config.compiler.ledger import CallSlot, Lease, Ledger, Purpose
 
 type ConnectionKey = str
 
@@ -94,7 +94,13 @@ class Budget:
         return sum(map(len, self._queues.values()))
 
     async def reserve(self, connection: ConnectionKey, purpose: Purpose) -> None:
-        """Wait for a rolling-window slot without holding a database transaction."""
+        """Charge a caller that handles its own immediate handoff."""
+        self.ledger.settle_call(await self.reserve_slot(connection, purpose))
+
+    async def reserve_slot(
+        self, connection: ConnectionKey, purpose: Purpose
+    ) -> CallSlot:
+        """Wait for a committed reservation immediately before handoff."""
         if self.pending >= self.max_pending + int(purpose == "verify"):
             raise BudgetError
         dispatch = self._current.get()
@@ -117,9 +123,9 @@ class Budget:
                         dispatch.waited()
                     ticket.wake = anyio.Event()
                     continue
-                delay = self._charge(connection, purpose, dispatch)
-                if delay <= 0:
-                    return
+                delay, slot = self._charge(connection, purpose, dispatch)
+                if slot:
+                    return slot
                 await self.sleep(delay)
                 if dispatch:
                     dispatch.waited()
@@ -132,7 +138,7 @@ class Budget:
 
     def _charge(
         self, connection: str, purpose: Purpose, dispatch: Dispatch | None
-    ) -> float:
+    ) -> tuple[float, CallSlot | None]:
         guard = dispatch.check if dispatch else None
         if dispatch and purpose == "write":
             dispatch.check()
@@ -145,23 +151,25 @@ class Budget:
                 connection, self.clock, None, purpose=purpose, check_only=True
             )
             if delay:
-                return delay
+                return delay, None
             self.ledger.sending(*dispatch.journal)
             if dispatch.revalidate:
                 dispatch.revalidate()
-        delay, deadline = self.ledger.reserve_call(
+            dispatch.refresh()
+        delay, slot = self.ledger.reserve_call(
             connection,
             self.clock,
             guard,
             purpose=purpose,
         )
-        if delay:
-            return delay
+        if slot is None:
+            return delay, None
+        deadline = min(slot.deadline, self.clock() + 0.1)
         if guard:
             guard()
         if self.clock() > deadline:
             raise BudgetError
-        return 0
+        return 0, CallSlot(slot.number, deadline)
 
     @contextmanager
     def dispatch(self, dispatch: Dispatch) -> Generator[None]:
@@ -205,7 +213,7 @@ class _Transport(httpx2.AsyncBaseTransport):
         dispatch = self.current.get()
         if dispatch is None:
             raise InvalidTransportError("Missing dispatch context")
-        await self.budget.reserve(self.connection, dispatch.purpose)
+        slot = await self.budget.reserve_slot(self.connection, dispatch.purpose)
         dispatch.started = True
         try:
             response = await self.inner.handle_async_request(request)
@@ -219,6 +227,8 @@ class _Transport(httpx2.AsyncBaseTransport):
                 raise
             dispatch.started = False
             raise UnsentError from exc
+        finally:
+            self.budget.ledger.settle_call(slot)
         dispatch.refresh()
         return response
 

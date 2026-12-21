@@ -640,3 +640,35 @@ async def test_group_creation_checks_an_accompanying_profile_acquisition(
         assert receipt.sent == int(change != "before")
         assert receipt.stored == (change == "none")
         assert (pin in store.snapshot(TENANT).bindings) == (change == "none")
+
+
+async def test_slow_send_starts_with_a_fresh_lease_and_records_the_answer(
+    tmp_path: Path,
+) -> None:
+    now = 1
+
+    def build() -> None:
+        nonlocal now
+        now += 45
+
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        nonlocal now
+        now += 60
+        return port.fake(request)
+
+    with open_ledger(tmp_path / "ledger", workspace="test", clock=lambda: now) as store:
+        plan, port = await installed(store)
+        port.before_send = build
+        port.writer = port.fake.client(
+            transport=port.budget.wrap(
+                TENANT.connection_key, httpx2.MockTransport(respond)
+            )
+        )
+        result = await execute(plan, approve(plan), store, port)
+        assert result.stored
+        assert result.sent == 2
+        assert not store.pending(TENANT)
+        with closing(sqlite3.connect(tmp_path / "ledger")) as db:
+            assert db.execute(
+                "SELECT sending_at,answered_at FROM attempts ORDER BY occurrence"
+            ).fetchall() == [(46, 106), (151, 211)]

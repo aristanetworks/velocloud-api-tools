@@ -426,7 +426,7 @@ class RunContext:
 
     def renew(self) -> None:
         """Renew while the current fence still holds."""
-        self.ledger.renew(self.lease, int(self.ledger.clock()) + 60)
+        self.ledger.renew(self.lease, self.ledger.writer_deadline())
 
     def advance(self, key: AttemptKey, result: Verified) -> None:
         """Release a new revision only after durable settlement."""
@@ -638,7 +638,7 @@ def _start(
     if replace(ledger.snapshot(run.tenant), reviewed=base.reviewed) != base:
         raise RefusalError("stale")
     lease = ledger.acquire(
-        run.tenant, base.revision, str(run.value), int(ledger.clock()) + 60
+        run.tenant, base.revision, str(run.value), ledger.writer_deadline()
     )
     return RunContext(lease, run, grant, ledger, port, Contract(plan))
 

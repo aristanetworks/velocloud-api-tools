@@ -32,7 +32,7 @@ from pyvelo.core.identity import (
 )
 from pyvelo.core.json import Json
 
-_VERSION: Final = 2
+_VERSION: Final = 3
 _TYPES: Final[Mapping[str, type]] = {
     t.__name__: t
     for t in (
@@ -149,13 +149,15 @@ def decode[T](data: str, expected: type[T]) -> T:
 
 
 _SCHEMA: Final = """
-CREATE TABLE IF NOT EXISTS calls(connection TEXT, sent REAL);
+CREATE TABLE IF NOT EXISTS calls(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, connection TEXT, sent REAL
+);
 CREATE INDEX IF NOT EXISTS dispatches ON calls(connection,sent);
 CREATE TABLE IF NOT EXISTS tenants (
  tenant TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 0,
  token INTEGER NOT NULL DEFAULT 0, holder TEXT, workspace TEXT, recovery TEXT,
  deadline INTEGER NOT NULL DEFAULT 0,
- version INTEGER NOT NULL DEFAULT 2
+ version INTEGER NOT NULL DEFAULT 3
 );
 CREATE TABLE IF NOT EXISTS bindings (
  tenant TEXT REFERENCES tenants, entity TEXT, kind TEXT, native INTEGER,
@@ -187,7 +189,7 @@ CREATE TABLE IF NOT EXISTS runs (
 CREATE TABLE IF NOT EXISTS attempts (
  tenant TEXT, run TEXT, occurrence INTEGER, number INTEGER,
  stage TEXT, token INTEGER, intent TEXT, answer TEXT, result TEXT, revision INTEGER,
- resolution TEXT UNIQUE,
+ resolution TEXT UNIQUE, sending_at REAL, answered_at REAL,
  PRIMARY KEY(tenant,run,occurrence,number), FOREIGN KEY(tenant,run) REFERENCES runs
 );
 CREATE TABLE IF NOT EXISTS progress (
@@ -242,4 +244,4 @@ def _initialize(db: sqlite3.Connection) -> None:
         for statement in _SCHEMA.split(";"):
             if statement.strip():
                 db.execute(statement)
-        db.execute("PRAGMA user_version=2")
+        db.execute("PRAGMA user_version=3")

@@ -1,4 +1,7 @@
 import asyncio
+import sqlite3
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
@@ -8,6 +11,7 @@ import anyio.lowlevel
 import httpx2
 import pytest
 from compiler_planning import OWNER, Step, put, setting
+from pyvelo.config.compiler import ledger
 from pyvelo.config.compiler.actions import (
     Candidate,
     Footprint,
@@ -20,6 +24,7 @@ from pyvelo.config.compiler.budget import Budget, Dispatch
 from pyvelo.config.compiler.dag import Dag
 from pyvelo.config.compiler.journal import Attempt, AttemptKey, Expectation, RunId
 from pyvelo.config.compiler.ledger import Lease, Ledger, open_ledger
+from pyvelo.config.compiler.storage import transaction
 
 _SLOT = setting("vlans")
 
@@ -219,3 +224,31 @@ async def test_write_needs_a_committed_journal_marker_even_with_a_guard(
         ):
             await transport.handle_async_request(httpx2.Request("POST", "/"))
         assert not calls
+
+
+async def test_slow_slot_commit_does_not_expire_an_unhanded_write(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = 10.0
+    calls: list[float] = []
+
+    @contextmanager
+    def delayed(db: sqlite3.Connection, *, write: bool = True) -> Generator[None]:
+        nonlocal now
+        with transaction(db, write=write):
+            yield
+        if db.execute("SELECT count(*) FROM calls").fetchone()[0]:
+            now += 0.25
+
+    def send(_: httpx2.Request) -> httpx2.Response:
+        calls.append(now)
+        return httpx2.Response(200)
+
+    monkeypatch.setattr(ledger, "transaction", delayed)
+    with open_ledger(tmp_path / "db") as store:
+        budget = Budget(store, clock=lambda: now)
+        transport = budget.wrap(OWNER.tenant.connection_key, httpx2.MockTransport(send))
+        with budget.dispatch(Dispatch("write", lambda: None, _journal(store))):
+            await transport.handle_async_request(httpx2.Request("POST", "/"))
+        assert calls == [10.25]

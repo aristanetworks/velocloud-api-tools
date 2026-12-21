@@ -280,13 +280,13 @@ async def resume(
             run.tenant,
             base.revision,
             str(run.value),
-            int(ledger.clock()) + 60,
+            ledger.writer_deadline(),
             recovery=run,
         )
         active = lease
 
         def renew() -> None:
-            ledger.renew(active, int(ledger.clock()) + 60)
+            ledger.renew(active, ledger.writer_deadline())
 
         pending = ledger.pending(run.tenant)
         scope = pending[0].expected.scope if pending else None
