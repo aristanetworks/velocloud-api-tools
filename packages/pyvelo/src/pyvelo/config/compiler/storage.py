@@ -244,6 +244,15 @@ def connect(path: Path, *, read_only: bool = False) -> sqlite3.Connection:
     finally:
         os.close(fd)
     location = path.absolute().as_uri() + "?mode=ro" if read_only else path.absolute()
+    return _open(location, read_only=read_only)
+
+
+def transient() -> sqlite3.Connection:
+    """Keep request accounting in memory for an isolated inspection."""
+    return _open(":memory:", read_only=False)
+
+
+def _open(location: Path | str, *, read_only: bool) -> sqlite3.Connection:
     db = sqlite3.connect(location, uri=read_only, isolation_level=None)
     try:
         _initialize(db, read_only=read_only)

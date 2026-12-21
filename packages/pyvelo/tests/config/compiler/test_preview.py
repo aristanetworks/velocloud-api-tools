@@ -4,12 +4,16 @@ from hashlib import sha256
 from pathlib import Path
 
 import pytest
+from api_tokens import TOKEN
 from compiler_examples import ADDRESSES, PREFIX, claim_for, create_group
 from compiler_graphs import EMPTY
-from compiler_publication import CAPS, group_limits, scenario
+from compiler_publication import CAPS, WINDOW, group_limits, scenario
 from compiler_readings import TENANT, consistent_reader
 from execute_helpers import writes
 from lab_vco import ENTERPRISE
+from pyvelo.client.exceptions import VcoCredentialsError
+from pyvelo.config import __main__ as cli
+from pyvelo.config import publication
 from pyvelo.config.__main__ import main
 from pyvelo.config.compiler import preview as inspection
 from pyvelo.config.compiler.actions import Blocked
@@ -23,6 +27,7 @@ from pyvelo.config.compiler.queries import inventory_needs
 from pyvelo.config.compiler.registry import Selector
 from pyvelo.config.compiler.review import EvidenceSet
 from pyvelo.config.publication import GroupLimit, Settings
+from pyvelo.testing import make_transport
 
 
 def _settings(*limits: GroupLimit) -> Settings:
@@ -53,6 +58,7 @@ ensure: present
 spec:
   name: Additional
   addresses: {{exact: [203.0.113.0/24]}}
+  domains: {{exact: []}}
 """)
     manifest = root / "digests.json"
     manifest.write_text(
@@ -170,6 +176,9 @@ async def test_preview_needs_capacity_to_publish_after_verified_creation() -> No
     assert result.plan.dag.nodes[2].deps == (1,)
     assert "publish_firewall" in render_preview(result)
     assert "logical_id" in render_preview(result)
+    assert "source " in render_preview(result)
+    assert "Profile/consumer" in render_preview(result)
+    assert "local rules before" in render_preview(result)
     assert not writes(case.reader.fake)
 
 
@@ -243,3 +252,59 @@ def test_preview_refuses_another_connection_before_inventory(tmp_path: Path) -> 
     Path(args[-1]).write_text(settings.model_dump_json())
     assert main(args, reader.client) == 3
     assert not reader.fake.calls
+
+
+async def test_known_capacity_failure_is_invalid() -> None:
+    case = await scenario()
+    settings = _settings(
+        *(item.model_copy(update={"limit": 1}) for item in group_limits(case))
+    )
+    result = await preview(
+        case.plan.intent, case.baseline, case.reader, settings=settings
+    )
+    assert "group_budget" in result.diagnostics
+    assert result.exit_code == 1
+
+
+async def test_existing_edit_uses_the_trusted_exclusive_window() -> None:
+    case = await scenario()
+    intent = replace(EMPTY, claims=(claim_for(ADDRESSES, ExactMembers((PREFIX,))),))
+    guarded = _settings().model_copy(update={"exclusive_window": WINDOW})
+    result = await preview(intent, case.baseline, case.reader, settings=guarded)
+    assert result.plan is not None
+    assert not result.diagnostics
+    assert not writes(case.reader.fake)
+
+
+def test_preview_refuses_a_verified_tenant_mismatch(tmp_path: Path) -> None:
+    args = _arguments(tmp_path)
+    settings = _settings().model_copy(
+        update={"tenant": replace(TENANT, enterprise_id=12)}
+    )
+    Path(args[-1]).write_text(settings.model_dump_json())
+    reader = consistent_reader()
+    assert main(args, reader.client) == 3
+    assert reader.fake.count("enterprise/getEnterprise") == 1
+    assert reader.fake.count("configuration/getConfiguration") == 0
+
+
+def test_preview_opens_only_a_metered_reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def no_credentials() -> tuple[str, str]:
+        raise VcoCredentialsError("unavailable")
+
+    monkeypatch.setattr(cli, "get_vco_credentials", no_credentials)
+    reader = consistent_reader()
+    monkeypatch.setattr(
+        publication, "get_vco_credentials", lambda _: (TENANT.connection_key, TOKEN)
+    )
+    monkeypatch.setattr(
+        publication, "_new_transport", lambda: make_transport(reader.answer)
+    )
+    args = _arguments(tmp_path)
+    files = set(tmp_path.rglob("*"))
+    assert main(args) == 0
+    assert not writes(reader.fake)
+    assert reader.fake.count("enterprise/getEnterprise") == 1
+    assert set(tmp_path.rglob("*")) == files

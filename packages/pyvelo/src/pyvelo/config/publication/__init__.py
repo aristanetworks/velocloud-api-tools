@@ -4,6 +4,7 @@ from collections.abc import AsyncGenerator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
+from time import time
 from typing import ClassVar, Literal
 from uuid import UUID
 
@@ -21,7 +22,7 @@ from pyvelo.client import VcoClient
 from pyvelo.client.credentials import get_vco_credentials
 from pyvelo.config.compiler.actions import Blocked, Limits
 from pyvelo.config.compiler.baseline import Baseline
-from pyvelo.config.compiler.budget import Budget
+from pyvelo.config.compiler.budget import Budget, Dispatch
 from pyvelo.config.compiler.compose import Intent, compose
 from pyvelo.config.compiler.coverage import Need, ReadScope
 from pyvelo.config.compiler.envelopes import Capabilities, Reading, assigned, limitation
@@ -50,6 +51,7 @@ from pyvelo.config.compiler.review import (
     plan_review,
 )
 from pyvelo.config.compiler.source import read_manifest, read_metadata, read_workspace
+from pyvelo.config.compiler.storage import transient
 from pyvelo.config.compiler.transport import send_once
 from pyvelo.core.identity import EdgeId, ProfileId, ProfileIdentity
 
@@ -93,6 +95,16 @@ class Settings(BaseModel):
         """Load a bounded installation contract from a regular file."""
         return cls.model_validate_json(read_metadata(path), extra="forbid")
 
+    def evidence(self, graph: Graph, *, read_only: bool = False) -> EvidenceSet:
+        """Bind the verified capability and coordination contract to this graph."""
+        return EvidenceSet.capture(
+            graph,
+            self.capabilities,
+            Limits(),
+            permissions="read" if read_only else self.permissions,
+            policy=PublicationPolicy(self.policy, self.exclusive_window),
+        )
+
     def with_limits(self, reading: Reading) -> Reading:
         """Attach only capacity evidence matching the observed edge identities."""
         scope = reading.scope
@@ -129,6 +141,25 @@ def _new_transport() -> httpx2.AsyncBaseTransport:
     return httpx2.AsyncHTTPTransport(retries=0)
 
 
+@asynccontextmanager
+async def inspection_client(
+    settings: Settings, contract: Path
+) -> AsyncGenerator[VcoClient]:
+    """Meter one read-only session without using the installation's durable store."""
+    import fcntl  # noqa: PLC0415  # Only live inspection requires file locking.
+
+    host, token = get_vco_credentials(None)
+    with contract.open("rb") as lock, Ledger(transient(), "inspection", time) as calls:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        budget = Budget(calls)
+        transport = budget.wrap(settings.tenant.connection_key, _new_transport())
+        with budget.dispatch(Dispatch("read")):
+            async with VcoClient(
+                host, token, read_only=True, max_retries=0, transport=transport
+            ) as client:
+                yield client
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class _ClientPort:
     budget: Budget
@@ -144,15 +175,7 @@ class _ClientPort:
         return self.settings.with_limits(reading)
 
     def contract(self, graph: Graph) -> EvidenceSet:
-        return EvidenceSet.capture(
-            graph,
-            self.settings.capabilities,
-            Limits(),
-            permissions=self.settings.permissions,
-            policy=PublicationPolicy(
-                self.settings.policy, self.settings.exclusive_window
-            ),
-        )
+        return self.settings.evidence(graph)
 
     async def send(self, prepared: Prepared) -> Answer:
         if self.settings.permissions != "writer":

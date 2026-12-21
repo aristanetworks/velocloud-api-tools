@@ -32,7 +32,7 @@ from pyvelo.config.observe import ObserveError, observe
 from pyvelo.config.plan import holds_refusals, plan_offline, render_plan
 from pyvelo.config.plan_run import Planned, plan_unwritten
 from pyvelo.config.problems import DocumentError
-from pyvelo.config.publication import Settings
+from pyvelo.config.publication import Settings, inspection_client
 from pyvelo.config.read import read_snapshot, render_observations
 from pyvelo.config.run import apply, roll_back
 from pyvelo.config.run_report import RunReport, render_report
@@ -122,17 +122,11 @@ async def _with_client[T](
     act: Callable[[VcoClientProtocol], Awaitable[T]],
     *,
     read_only: bool,
-    max_requests_per_window: int | None = None,
 ) -> T:
     if client is not None:
         return await act(client)
     host, token = get_vco_credentials()
-    async with VcoClient(
-        host,
-        token,
-        read_only=read_only,
-        max_requests_per_window=max_requests_per_window,
-    ) as live:
+    async with VcoClient(host, token, read_only=read_only) as live:
         return await act(live)
 
 
@@ -286,9 +280,7 @@ def _history(path: Path | None, settings: Settings, workspace: str) -> Baseline:
     if path is None:
         return Baseline(settings.tenant, 0)
     with open_ledger(path, workspace=workspace, read_only=True) as ledger:
-        if ledger.pending(settings.tenant):
-            raise Busy
-        return ledger.snapshot(settings.tenant)
+        return ledger.snapshot(settings.tenant, require_settled=True)
 
 
 def _preview(
@@ -307,7 +299,7 @@ def _preview(
     if not intent.target or intent.issues:
         sys.stderr.write(" ".join(i.code for i in intent.issues) + "\n")
         return 1
-    if settings is None:
+    if settings is None or contract is None:
         sys.stderr.write("Missing trusted evidence. Supply --contract.\n")
         return _HELD
     tenant = settings.tenant
@@ -330,12 +322,16 @@ def _preview(
         source = ClientReader(vco, tenant, enterprise, settings.capabilities)
         return await preview(intent, base, source, settings=settings)
 
+    async def read() -> Preview:
+        if client is not None:
+            return await inspect(client)
+        async with inspection_client(settings, contract) as live:
+            return await inspect(live)
+
     try:
-        result = asyncio.run(
-            _with_client(client, inspect, read_only=True, max_requests_per_window=45)
-        )
-    except VcoCredentialsError:
-        sys.stderr.write("Credentials unavailable\n")
+        result = asyncio.run(read())
+    except (VcoCredentialsError, OSError, ModuleNotFoundError, sqlite3.Error):
+        sys.stderr.write("Read-only connection unavailable\n")
         return _HELD
     sys.stdout.write(render_preview(result))
     return result.exit_code

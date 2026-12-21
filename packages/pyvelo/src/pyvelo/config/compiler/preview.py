@@ -9,19 +9,33 @@ from typing import Final, Literal
 import httpx2
 
 from pyvelo.client.exceptions import VcoError
-from pyvelo.config.compiler.actions import Bind, Blocked, Limits
+from pyvelo.config.compiler.actions import Bind, Blocked, Limits, Reason
+from pyvelo.config.compiler.admission import Reason as AdmissionReason
 from pyvelo.config.compiler.baseline import Baseline
 from pyvelo.config.compiler.changes import ChangeSet
-from pyvelo.config.compiler.claims import ExactMembers, Missing, negative
+from pyvelo.config.compiler.claims import ExactMembers, Excludes, Missing
 from pyvelo.config.compiler.compose import Intent
 from pyvelo.config.compiler.coverage import Need
 from pyvelo.config.compiler.dag import Dag
 from pyvelo.config.compiler.decode import decode
 from pyvelo.config.compiler.execute import RefusalError
-from pyvelo.config.compiler.keys import Field
-from pyvelo.config.compiler.observe import observe
+from pyvelo.config.compiler.keys import (
+    Entity,
+    Facet,
+    Field,
+    Layer,
+    Member,
+    Slot,
+    slot_order,
+)
+from pyvelo.config.compiler.observe import TenantMismatchError, observe
 from pyvelo.config.compiler.queries import Reader, inventory_needs
-from pyvelo.config.compiler.review import EvidenceSet, PublicationPolicy, plan_review
+from pyvelo.config.compiler.review import (
+    EvidenceSet,
+    PublicationPolicy,
+    digest_of,
+    plan_review,
+)
 from pyvelo.config.compiler.source import read_metadata
 from pyvelo.config.compiler.values import Known
 from pyvelo.config.publication import Settings, load_intent
@@ -78,7 +92,7 @@ class Preview:
 
     exit_code: Literal[0, 1, 3, 4]
     plan: Inspection | None = None
-    diagnostics: tuple[str, ...] = ()
+    diagnostics: tuple[Reason | AdmissionReason, ...] = ()
     missing: tuple[Need, ...] = ()
 
 
@@ -126,10 +140,7 @@ def _preflight(
     if not baseline.revision and (
         baseline != Baseline(tenant, 0)
         or any(life.ensure == "absent" for life in intent.lifecycle)
-        or any(
-            isinstance(c.predicate, Missing) or negative(c.predicate)
-            for c in intent.claims
-        )
+        or any(isinstance(c.predicate, (Missing, Excludes)) for c in intent.claims)
     ):
         return Preview(3, diagnostics=("review_required",))
     return None
@@ -157,12 +168,16 @@ async def _inspect(
     graph = decode(reading, view)
     if any(i.blocking for i in graph.issues):
         return Preview(4, diagnostics=tuple(i.code for i in graph.issues))
-    evidence = EvidenceSet.capture(
-        graph,
-        reading.capabilities,
-        Limits(),
-        permissions="read",
-        policy=PublicationPolicy("inspection"),
+    evidence = (
+        settings.evidence(graph, read_only=True)
+        if settings
+        else EvidenceSet.capture(
+            graph,
+            reading.capabilities,
+            Limits(),
+            permissions="read",
+            policy=PublicationPolicy("inspection"),
+        )
     )
     result = plan_review(intent, baseline, graph, evidence)
     if isinstance(result, Blocked):
@@ -174,6 +189,12 @@ async def _inspect(
         Inspection(result.changes, result.dag, baseline.revision),
         tuple(i.code for i in result.admission),
     )
+
+
+def _exit_code(reason: Reason) -> Literal[1, 3, 4]:
+    if reason == "invalid_final":
+        return 1
+    return 4 if reason in ("need_observation", "search_limit") else 3
 
 
 async def _closure(
@@ -192,7 +213,7 @@ async def _closure(
         expanded = tuple(dict.fromkeys((*needs, *missing)))
         if result.reason != "need_observation" or expanded == needs:
             return Preview(
-                4 if result.reason in ("need_observation", "search_limit") else 3,
+                _exit_code(result.reason),
                 diagnostics=tuple(
                     dict.fromkeys((result.reason, *(i.code for i in result.issues)))
                 ),
@@ -214,6 +235,8 @@ async def preview(
         return invalid
     try:
         return await _closure(intent, baseline, reader, settings)
+    except TenantMismatchError:
+        return Preview(3, diagnostics=("tenant_mismatch",))
     except RefusalError as error:
         return Preview(3, diagnostics=(error.reason,))
     except _READ_FAILURES:
@@ -222,6 +245,39 @@ async def preview(
         if errors.split(_READ_FAILURES)[1]:
             raise
         return Preview(4, diagnostics=("read_failed",))
+
+
+def _target(slot: Slot) -> str:
+    owner = slot.owner
+    label = (
+        f"{owner.key.kind}/{owner.key.alias}"
+        if isinstance(owner, Entity)
+        else f"consumer {digest_of(owner)[:12]}"
+    )
+    for token in slot.path:
+        if isinstance(token, Field):
+            label += f".{token.symbol}"
+        elif isinstance(token, Member):
+            label += f"[{digest_of(token)[:8]}]"
+    return f"{label} {slot.facet}"
+
+
+def _precedence(changes: ChangeSet) -> list[str]:
+    result: list[str] = []
+    for slot in sorted(changes.target.collections, key=slot_order):
+        if (
+            slot.layer == Layer.EFFECTIVE
+            and slot.facet == Facet.ORDER
+            and slot.owner in changes.impact.consumers
+            and slot.path[-1:] == (Field("outbound"),)
+        ):
+            rows = changes.target.collections[slot]
+            local = sum(row.layer == Layer.LOCAL for row in rows)
+            result.append(
+                f"{_target(slot)}  {local} local rules before "
+                f"{len(rows) - local} profile rules"
+            )
+    return result
 
 
 def render_preview(value: Preview) -> str:
@@ -240,16 +296,18 @@ def render_preview(value: Preview) -> str:
             decision = item.decision
             if decision.outcome == "preserve":
                 continue
-            path = ".".join(t.symbol for t in item.slot.path if isinstance(t, Field))
             claim = decision.wanted or decision.previous
             origins = (
-                ", ".join(f"document {o.document} line {o.line}" for o in claim.origins)
+                ", ".join(
+                    f"source {digest_of(o.file)[:12]} "
+                    f"document {o.document} line {o.line}"
+                    for o in claim.origins
+                )
                 if claim
                 else ""
             )
-            lines.append(
-                f"{decision.outcome} {path or item.slot.facet} {origins}".rstrip()
-            )
+            lines.append(f"{decision.outcome} {_target(item.slot)} {origins}".rstrip())
+        lines.extend(_precedence(changes))
         lines.append(f"{len(plan.dag.nodes)} proposed operations")
         for ordinal, node in sorted(plan.dag.nodes.items()):
             lines.append(

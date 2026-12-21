@@ -111,7 +111,7 @@ class Ledger:
         """Disconnect from the shared store."""
         self._db.close()
 
-    def snapshot(self, tenant: Tenant) -> Baseline:
+    def snapshot(self, tenant: Tenant, *, require_settled: bool = False) -> Baseline:
         """Read a consistent view including competing authority."""
         key = encode(tenant)
         with transaction(self._db, write=False):
@@ -145,9 +145,10 @@ class Ledger:
                     (key, self.workspace),
                 )
             )
-            pending = tuple(
-                a.expected.entity for a in self.pending(tenant) if a.expected.outputs
-            )
+            attempts = self.pending(tenant)
+            if require_settled and attempts:
+                raise Busy
+            pending = tuple(a.expected.entity for a in attempts if a.expected.outputs)
             return Baseline(
                 tenant,
                 row[0],

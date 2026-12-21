@@ -67,6 +67,10 @@ type _Row = dict[str, Json]
 _FAILED: Final = (VcoError, httpx2.HTTPError, ValueError, TypeError, TimeoutError)
 
 
+class TenantMismatchError(ValueError):
+    """The observed enterprise differs from the installation contract."""
+
+
 class _ExhaustedError(ValueError):
     pass
 
@@ -135,7 +139,7 @@ class ClientReader:
             or own.logical_id != tenant.logical_id
             or own.name != self.enterprise
         ):
-            raise ValueError("Wrong tenant")
+            raise TenantMismatchError("Wrong tenant")
         self.budget.admit()
         version = await self.client.get_version_info(GetVersionInfo())
         if (
