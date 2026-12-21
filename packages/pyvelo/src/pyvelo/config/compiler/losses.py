@@ -1,6 +1,7 @@
 """Enumerate collateral losses independently of their authorization."""
 
-from collections.abc import Iterator
+from collections import defaultdict
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from typing import Self
 
@@ -10,7 +11,7 @@ from pyvelo.config.compiler.claims import Claim
 from pyvelo.config.compiler.coverage import Need
 from pyvelo.config.compiler.graph import Graph
 from pyvelo.config.compiler.keys import External, Facet, Layer, Slot
-from pyvelo.config.compiler.loss_contract import Cascades, LossFeature
+from pyvelo.config.compiler.loss_contract import Cascades, LossFeature, Renderer
 from pyvelo.config.compiler.registry import Part, parse_part
 from pyvelo.config.compiler.values import Absent, Known
 
@@ -110,22 +111,28 @@ def authorize_losses(
     )
 
 
-def _owned(feature: LossFeature, losses: tuple[Loss, ...]) -> tuple[Loss, ...]:
-    return tuple(
-        loss
-        for loss in losses
-        if feature.local_value(Slot(loss.subject, Layer.LOCAL, loss.path, Facet.VALUE))
-    )
+def _owned(
+    features: Sequence[LossFeature], losses: tuple[Loss, ...]
+) -> tuple[Loss, ...]:
+    owned: list[Loss] = []
+    for loss in losses:
+        slot = Slot(loss.subject, Layer.LOCAL, loss.path, Facet.VALUE)
+        if any(feature.local_value(slot) for feature in features):
+            owned.append(loss)
+    return tuple(owned)
 
 
 def removal_fragments(report: LossReport) -> tuple[Part, ...]:
     """Propose explicit clears for review without authorizing any removals."""
-    parts: list[Part] = []
+    renderers: dict[Renderer, list[LossFeature]] = defaultdict(list)
     for feature in loss_features():
-        missing = _owned(feature, report.missing)
+        renderers[feature.render].append(feature)
+    parts: list[Part] = []
+    for render, features in renderers.items():
+        missing = _owned(features, report.missing)
         if missing:
             owned = replace(
-                report, required=_owned(feature, report.required), missing=missing
+                report, required=_owned(features, report.required), missing=missing
             )
-            parts.extend(parse_part(source) for source in feature.render(owned))
+            parts.extend(parse_part(source) for source in render(owned))
     return tuple(parts)

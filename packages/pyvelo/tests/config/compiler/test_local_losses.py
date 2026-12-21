@@ -1,5 +1,8 @@
 from dataclasses import replace
+from hashlib import sha256
 from ipaddress import IPv4Interface
+from json import dumps
+from pathlib import PurePosixPath
 from typing import Final
 from uuid import UUID
 
@@ -8,7 +11,9 @@ from compiler_graphs import EMPTY, ORIGIN, covered
 from compiler_readings import TENANT
 from pyvelo.config.compiler import losses
 from pyvelo.config.compiler.baseline import Baseline, Binding
+from pyvelo.config.compiler.changes import LossReport
 from pyvelo.config.compiler.claims import Claim, ExactMembers, Missing, expand
+from pyvelo.config.compiler.compose import compose
 from pyvelo.config.compiler.features.lan import LOSSES
 from pyvelo.config.compiler.graph import Graph, Relation
 from pyvelo.config.compiler.issues import ProofId
@@ -27,6 +32,8 @@ from pyvelo.config.compiler.keys import (
 from pyvelo.config.compiler.losses import Clear, authorize_losses, removal_fragments
 from pyvelo.config.compiler.queries import module_need
 from pyvelo.config.compiler.reconcile import reconcile
+from pyvelo.config.compiler.registry import parse_part
+from pyvelo.config.compiler.source import Manifest, SourceDoc, SourceFile, parse_source
 from pyvelo.config.compiler.values import Absent, Fact, Known, Unknown
 from pyvelo.core.identity import EdgeId, EdgeIdentity, ProfileId, ProfileIdentity
 
@@ -38,7 +45,7 @@ _VLAN: Final = Slot(_PARENT, Layer.PROFILE, _ROW, Facet.MEMBER)
 _POOL: Final = Slot(_LEFT, Layer.LOCAL, (*_ROW, Field("pool")), Facet.VALUE)
 
 
-def _before(right: Subject = _RIGHT) -> Graph:
+def _before(right: Subject = _RIGHT, *, left: Subject = _LEFT) -> Graph:
     graph = covered(
         module_need(TENANT, ProfileId(1)),
         module_need(TENANT, EdgeId(1)),
@@ -51,11 +58,11 @@ def _before(right: Subject = _RIGHT) -> Graph:
             _PARENT, Layer.PROFILE, (Field("firewall"), Field("enabled")), Facet.VALUE
         ): Known(value=False),
         replace(_VLAN, facet=Facet.SELECTOR): Known(value=False),
-        _POOL: Known((2, 100, 0)),
+        replace(_POOL, owner=left): Known((2, 100, 0)),
         Slot(_PARENT, Layer.PROFILE, (), Facet.EXISTS): Known(value=True),
     }
     relations: list[Relation] = []
-    for edge, address in ((_LEFT, "192.0.2.1/24"), (right, "198.51.100.1/24")):
+    for edge, address in ((left, "192.0.2.1/24"), (right, "198.51.100.1/24")):
         assignment = Slot(edge, Layer.LOCAL, (Field("profile"),), Facet.REFERENCE)
         facts[assignment] = Known(_PARENT)
         relations.append(Relation(assignment, "assignment", _PARENT, ()))
@@ -232,6 +239,20 @@ def test_shared_mirrors_disappear_with_the_parent_without_a_local_clear() -> Non
     assert isinstance(result.target.facts[address], Absent)
 
 
+def _split_fields(
+    monkeypatch: pytest.MonkeyPatch, unreviewed: Slot | None = None
+) -> None:
+    addresses = replace(
+        LOSSES, local_value=lambda slot: slot.path[-1:] == (Field("address"),)
+    )
+    pools = replace(
+        LOSSES,
+        local_value=lambda slot: slot == _POOL,
+        valid_row=lambda candidate: candidate != unreviewed,
+    )
+    monkeypatch.setattr(losses, "loss_features", lambda: (addresses, pools))
+
+
 def test_a_clear_requires_a_reviewed_row_for_every_local_field(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -239,17 +260,63 @@ def test_a_clear_requires_a_reviewed_row_for_every_local_field(
     after = replace(before, facts={**before.facts, _POOL: Absent(ProofId(1, 1))})
     row = replace(_POOL, path=_ROW, facet=Facet.MEMBER)
     assert not authorize_losses(before, after, ()).unread
-    addresses = replace(
-        LOSSES, local_value=lambda slot: slot.path[-1:] == (Field("address"),)
-    )
-    pools = replace(
-        LOSSES,
-        local_value=lambda slot: slot == _POOL,
-        valid_row=lambda candidate: candidate != row,
-    )
-    monkeypatch.setattr(losses, "loss_features", lambda: (addresses, pools))
+    _split_fields(monkeypatch, row)
     report = authorize_losses(before, after, ())
     assert row in report.unread
     assert [loss.path for loss in report.missing] == [_POOL.path]
     (fragment,) = removal_fragments(report)
     assert [c.address.path for c in expand(fragment)] == [_POOL.path]
+
+
+def test_shared_renderer_combines_fields_in_one_retirement_part_per_owner(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    before = _before()
+    _split_fields(monkeypatch)
+    parent_report = authorize_losses(before, _after(before), ())
+    fragments = removal_fragments(parent_report)
+    target = EMPTY.target
+    assert target is not None
+    spec = {"connection": target.connection, "enterprise": target.enterprise}
+    header = {"version": 2, "kind": "Target", "key": target.key, "spec": spec}
+    (workspace,) = parse_source(PurePosixPath("target.yaml"), dumps(header))
+    parts = sorted((*fragments, parse_part(workspace)), key=lambda p: p.source.file)
+    manifest = Manifest(
+        tuple(
+            SourceFile(
+                p.source.file, sha256(p.source.text.encode()).hexdigest(), (p.source,)
+            )
+            for p in parts
+        )
+    )
+    intent = compose(parts, manifest)
+    assert not intent.issues
+    assert len(fragments) == 2
+    assert len(intent.claims) == len(parent_report.missing) == 3
+
+
+def test_distinct_renderers_keep_global_selector_numbers_and_only_their_losses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    left = External(TENANT, EdgeIdentity(_LEFT.key.alias, 1, UUID(int=10)))
+    right = External(TENANT, EdgeIdentity(_RIGHT.key.alias, 2, UUID(int=20)))
+    before = _before(right, left=left)
+
+    def render_right(report: LossReport) -> tuple[SourceDoc, ...]:
+        assert report.required == report.missing
+        assert [loss.subject for loss in report.missing] == [right]
+        return LOSSES.render(report)
+
+    first = replace(
+        LOSSES, local_value=lambda s: s.owner == left and LOSSES.local_value(s)
+    )
+    second = replace(
+        LOSSES,
+        local_value=lambda s: s.owner == right and LOSSES.local_value(s),
+        render=render_right,
+    )
+    monkeypatch.setattr(losses, "loss_features", lambda: (first, second))
+    report = authorize_losses(before, _after(before), ())
+    parts = removal_fragments(report)
+    assert [part.header.key for part in parts] == ["external-1", "external-2"]
+    assert [len(expand(part)) for part in parts] == [2, 1]

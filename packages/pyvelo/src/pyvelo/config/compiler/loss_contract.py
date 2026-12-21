@@ -8,6 +8,8 @@ from pyvelo.config.compiler.graph import Graph
 from pyvelo.config.compiler.keys import Slot
 from pyvelo.config.compiler.source import SourceDoc
 
+type Renderer = Callable[[LossReport], tuple[SourceDoc, ...]]
+
 
 @dataclass(frozen=True, slots=True)
 class Cascades:
@@ -26,4 +28,4 @@ class LossFeature:
     analyze: Callable[[Graph, Graph], Cascades]
     local_value: Callable[[Slot], bool]
     valid_row: Callable[[Slot], bool]
-    render: Callable[[LossReport], tuple[SourceDoc, ...]]
+    render: Renderer
