@@ -12,12 +12,12 @@ from types import MappingProxyType
 from uuid import UUID
 
 from pyvelo.config.compiler import registry
-from pyvelo.config.compiler.actions import Bind, Limits, Occurrence, Operation
+from pyvelo.config.compiler.actions import Bind, Blocked, Limits, Occurrence, Operation
 from pyvelo.config.compiler.baseline import Baseline, Binding, ChildBinding
 from pyvelo.config.compiler.changes import ChangeSet
 from pyvelo.config.compiler.compose import Intent
 from pyvelo.config.compiler.coverage import Need, ReadScope, Unit, covers
-from pyvelo.config.compiler.dag import Dag, check_dag
+from pyvelo.config.compiler.dag import Dag, check_dag, to_dag
 from pyvelo.config.compiler.envelopes import Capabilities, GroupWitness, limitation
 from pyvelo.config.compiler.graph import Graph
 from pyvelo.config.compiler.ground import ground
@@ -27,6 +27,7 @@ from pyvelo.config.compiler.keys import External, Field, Slot, Tenant
 from pyvelo.config.compiler.queries import inventory_needs
 from pyvelo.config.compiler.reconcile import reconcile
 from pyvelo.config.compiler.registry import Selector
+from pyvelo.config.compiler.solve import solve
 from pyvelo.core.identity import (
     AddressGroupId,
     EdgeId,
@@ -328,6 +329,15 @@ class Review:
     def render(self) -> str:
         """Expose only known operations, dependencies and counts."""
         lines = [self.digest, f"{len(self.changes.impact.consumers)} consumers"]
+        edits = self.changes.ledger_edits
+        lines.append(
+            f"{len(edits.owners)} ownership changes, "
+            f"{len(edits.allocations)} new resources"
+        )
+        lines.extend(
+            f"Bind {pin.entity.key.kind} {pin.external.native_id} for field management"
+            for pin in edits.bindings
+        )
         lines.extend(
             f"Outside edit in {edit.module or 'module'} "
             f"{edit.unit.module_id} of configuration {edit.unit.configuration_id}"
@@ -340,8 +350,30 @@ class Review:
                 if variant in self.evidence.contracts.variants
                 else "unsupported"
             )
-            lines.append(f"{index} {name} after {step.deps}")
+            unit = step.unit
+            target = (
+                f"module {unit.module_id} of configuration {unit.configuration_id}"
+                if isinstance(unit, Unit)
+                else step.candidate.operation.entity.key.kind
+            )
+            lines.append(f"{index} {name} {target} after {step.deps}")
         return "\n".join(lines)
+
+
+def plan_review(
+    intent: Intent,
+    base: Baseline,
+    graph: Graph,
+    current: EvidenceSet,
+    *,
+    outside_edits: tuple[OutsideEdit, ...] = (),
+) -> Review | Blocked:
+    """Compile a review against one observed revision of the workspace."""
+    changes = reconcile(intent, graph, base)
+    solution = solve(ground(changes, graph, current.contracts), current.limits)
+    if isinstance(solution, Blocked):
+        return solution
+    return Review(intent, base, changes, to_dag(solution), current, outside_edits)
 
 
 def review(

@@ -360,7 +360,7 @@ def _scope(step: Occurrence) -> ReadScope | None:
     return registry.FEATURES.publisher(step.candidate.operation).scope(step.candidate)
 
 
-def _closure(plan: Review) -> ReadScope | None:
+def review_scope(plan: Review) -> ReadScope | None:
     """Include every reviewed profile and its entire assignment region."""
     scopes = {_scope(s) for s in plan.dag.nodes.values()}
     if not scopes:
@@ -480,7 +480,7 @@ async def _visit(step: Occurrence, context: RunContext, number: int) -> Outcome:
     plan = context.plan
     tenant = context.lease.tenant
     scope = _scope(step)
-    guard_scope = _closure(plan) if not context.contract.verified else scope
+    guard_scope = review_scope(plan) if not context.contract.verified else scope
     reading, context.latest = await fresh(
         context.port, tenant, verification=False, scope=guard_scope, renew=context.renew
     )
@@ -546,7 +546,7 @@ async def run_one(step: Occurrence, context: RunContext) -> Outcome:
 async def _finish(context: RunContext) -> bool:
     plan = context.plan
     context.renew()
-    closure = _closure(plan)
+    closure = review_scope(plan)
     # A complete last readback already follows the last write. A narrower
     # verification or a local-only run still needs the complete final reading.
     if context.latest is None or context.latest.scope != closure:

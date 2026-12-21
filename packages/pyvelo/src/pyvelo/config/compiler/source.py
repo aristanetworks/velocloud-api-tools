@@ -109,17 +109,26 @@ def _paths(root: Path) -> set[PurePosixPath]:
 
 def read_manifest(root: Path, expected: Mapping[PurePosixPath, str]) -> Manifest:
     """Verify the whole checkout before exposing any contribution."""
+    return _manifest(root, expected)
+
+
+def read_workspace(root: Path) -> Manifest:
+    """Capture the complete local revision to bind to a new review."""
+    return _manifest(root, None)
+
+
+def _manifest(root: Path, expected: Mapping[PurePosixPath, str] | None) -> Manifest:
     files: list[SourceFile] = []
     try:
         paths = _paths(root)
-        if paths != set(expected):
+        if expected is not None and paths != set(expected):
             raise DocumentError(
                 (Problem(None, "", "workspace files differ from manifest"),)
             )
         for path in sorted(paths):
             raw = (root / path).read_bytes()
             digest = sha256(raw).hexdigest()
-            if digest != expected[path]:
+            if expected is not None and digest != expected[path]:
                 raise DocumentError((Problem(path, "", "source digest mismatch"),))
             files.append(SourceFile(path, digest, parse_source(path, raw.decode())))
     except (OSError, UnicodeError):

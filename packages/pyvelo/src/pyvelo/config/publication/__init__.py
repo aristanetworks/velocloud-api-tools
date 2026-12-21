@@ -1,0 +1,262 @@
+"""Opt-in review, execution and recovery with metered Orchestrator clients."""
+
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import ClassVar, Literal
+
+import httpx2
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    NonNegativeInt,
+    PositiveInt,
+    field_validator,
+)
+
+from pyvelo.client import VcoClient
+from pyvelo.client.credentials import get_vco_credentials
+from pyvelo.config.compiler.actions import Blocked, Limits
+from pyvelo.config.compiler.baseline import Baseline
+from pyvelo.config.compiler.binding import align
+from pyvelo.config.compiler.budget import Budget
+from pyvelo.config.compiler.compose import Intent, compose
+from pyvelo.config.compiler.coverage import Need, ReadScope
+from pyvelo.config.compiler.envelopes import Capabilities, Reading, limitation
+from pyvelo.config.compiler.execute import (
+    Receipt,
+    RefusalError,
+    execute,
+    fresh,
+    review_scope,
+)
+from pyvelo.config.compiler.graph import Graph
+from pyvelo.config.compiler.journal import RecoveryEvidence, Resolution, RunId
+from pyvelo.config.compiler.keys import External, Tenant
+from pyvelo.config.compiler.ledger import Ledger
+from pyvelo.config.compiler.observe import ClientReader, observe
+from pyvelo.config.compiler.publish.contract import Answer
+from pyvelo.config.compiler.publish.materialize import Prepared
+from pyvelo.config.compiler.recover import resume
+from pyvelo.config.compiler.registry import parse_part
+from pyvelo.config.compiler.review import EvidenceSet, Grant, Review, plan_review
+from pyvelo.config.compiler.source import read_workspace
+from pyvelo.config.compiler.transport import send_once
+from pyvelo.core.identity import EdgeId, ProfileId, ProfileIdentity
+
+
+class GroupLimit(BaseModel):
+    """An independently verified group capacity for one edge."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(
+        frozen=True, strict=True, extra="forbid"
+    )
+    edge_id: PositiveInt
+    limit: NonNegativeInt
+
+
+class Settings(BaseModel):
+    """Trusted installation evidence, separate from the authored configuration."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(
+        frozen=True, strict=True, extra="forbid"
+    )
+    tenant: Tenant
+    capabilities: Capabilities
+    permissions: Literal["writer", "read"]
+    policy: str = Field(pattern=r"\S")
+    group_limits: tuple[GroupLimit, ...] = ()
+
+    @field_validator("group_limits")
+    @classmethod
+    def distinct_edges(cls, limits: tuple[GroupLimit, ...]) -> tuple[GroupLimit, ...]:
+        """Reject conflicting or repeated capacity records."""
+        if len({item.edge_id for item in limits}) != len(limits):
+            raise ValueError("Duplicate capacity record")
+        return limits
+
+
+def load_intent(directory: Path) -> Intent:
+    """Bind the full local YAML revision to the intent used for review."""
+    manifest = read_workspace(directory)
+    return compose(tuple(parse_part(doc) for doc in manifest.documents), manifest)
+
+
+def new_transport() -> httpx2.AsyncBaseTransport:
+    """Disable transport retries so each request has a single admission."""
+    return httpx2.AsyncHTTPTransport(retries=0)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _ClientPort:
+    budget: Budget
+    reader: ClientReader
+    writer: VcoClient
+    settings: Settings
+    recovery: RecoveryEvidence
+
+    async def read(
+        self, needs: tuple[Need, ...], *, scope: ReadScope | None = None
+    ) -> Reading:
+        reading = await observe(self.reader, needs, scope=scope)
+        if not reading.identities or (scope and not scope.profiles):
+            return reading
+        edges = reading.identities.edges
+        return replace(
+            reading,
+            group_limits=tuple(
+                (
+                    External(
+                        self.settings.tenant, edges.lookup_key(EdgeId(item.edge_id))
+                    ),
+                    item.limit,
+                )
+                for item in self.settings.group_limits
+            ),
+        )
+
+    def contract(self, graph: Graph) -> EvidenceSet:
+        return EvidenceSet.capture(
+            graph,
+            self.settings.capabilities,
+            Limits(),
+            permissions=self.settings.permissions,
+            policy=self.settings.policy,
+        )
+
+    async def send(self, prepared: Prepared) -> Answer:
+        if self.settings.permissions != "writer":
+            raise RefusalError("review_required")
+        return await send_once(self.writer, prepared, self.budget)
+
+
+def _scope(intent: Intent, base: Baseline) -> ReadScope | None:
+    """Plan from proven profile assignments and the complete group listing."""
+    if not intent.target or base.obligations:
+        return None
+    keys = {
+        *(item.key for item in intent.lifecycle),
+        *(c.address.owner for c in intent.claims),
+        *(a.key for a in intent.authorities),
+        *(item.key for item in intent.target.inventory),
+        *(b.entity.key for b in base.bindings),
+    }
+    profiles = {
+        b.entity.key: ProfileId(b.external.resolver_identity.id)
+        for b in base.bindings
+        if isinstance(b.external.resolver_identity, ProfileIdentity)
+    }
+    if any(
+        k.kind == "Edge" or (k.kind == "Profile" and k not in profiles) for k in keys
+    ):
+        return None
+    if not profiles and any(k.kind != "AddressGroup" for k in keys):
+        return None
+    return ReadScope(frozenset(profiles.values()))
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Session:
+    """One workspace and tenant with a shared dispatch budget."""
+
+    intent: Intent
+    _port: _ClientPort
+
+    async def _preview(
+        self, base: Baseline, scope: ReadScope | None
+    ) -> Review | Blocked:
+        _, graph = await fresh(self._port, base.tenant, verification=False, scope=scope)
+        proposed = (
+            align(self.intent, graph, base).proposals
+            if self.intent.target and self.intent.target.inventory
+            else ()
+        )
+        return plan_review(
+            self.intent,
+            replace(base, reviewed=proposed),
+            graph,
+            self._port.contract(graph),
+        )
+
+    async def plan(self) -> Review | Blocked:
+        """Propose bindings and effects without modifying the tenant."""
+        ledger = self._port.budget.ledger
+        tenant = self._port.settings.tenant
+        if ledger.pending(tenant):
+            return Blocked(
+                "need_observation", (), issues=(limitation("pending_effect"),)
+            )
+        base = ledger.snapshot(tenant)
+        if scope := _scope(self.intent, base):
+            preview = await self._preview(base, scope)
+            if (
+                isinstance(preview, Review)
+                and (required := review_scope(preview))
+                and required.profiles <= scope.profiles
+            ):
+                return preview
+        return await self._preview(base, None)
+
+    async def execute(self, plan: Review, grant: Grant) -> Receipt:
+        """Publish only the approved effects for this exact workspace."""
+        if (
+            self.intent != plan.intent
+            or plan.baseline.tenant != self._port.settings.tenant
+        ):
+            raise RefusalError("tenant_mismatch")
+        if self._port.settings.permissions != "writer":
+            raise RefusalError("review_required")
+        return await execute(plan, grant, self._port.budget.ledger, self._port)
+
+    async def resume(
+        self, run: RunId, *, approval: Resolution | None = None
+    ) -> Review | Blocked:
+        """Reconcile persisted attempts and return a fresh review without sending."""
+        if run.tenant != self._port.settings.tenant:
+            raise RefusalError("tenant_mismatch")
+        return await resume(
+            run, self._port.budget.ledger, self._port, self.intent, approval=approval
+        )
+
+
+@asynccontextmanager
+async def connect(
+    intent: Intent,
+    ledger: Ledger,
+    settings: Settings,
+    *,
+    env_file: Path | None = None,
+    recovery: RecoveryEvidence | None = None,
+) -> AsyncGenerator[Session]:
+    """Open two single-attempt clients under the same installation ledger."""
+    target = intent.target
+    connection = settings.tenant.connection_key
+    if not target or target.key != ledger.workspace or target.connection != connection:
+        raise RefusalError("tenant_mismatch")
+    host, token = get_vco_credentials(env_file)
+    budget = Budget(ledger)
+
+    def client(*, read_only: bool) -> VcoClient:
+        return VcoClient(
+            host,
+            token,
+            read_only=read_only,
+            max_retries=0,
+            transport=budget.wrap(connection, new_transport()),
+        )
+
+    async with (
+        client(read_only=True) as reader,
+        client(read_only=settings.permissions != "writer") as writer,
+    ):
+        source = ClientReader(
+            reader, settings.tenant, target.enterprise, settings.capabilities
+        )
+        yield Session(
+            intent,
+            _ClientPort(
+                budget, source, writer, settings, recovery or RecoveryEvidence()
+            ),
+        )

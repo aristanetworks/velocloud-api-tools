@@ -106,6 +106,14 @@ class External:
         | ServiceGroupIdentity
     )
 
+    @property
+    def native_id(self) -> int:
+        """Return the storage identity, including the object ID for a segment."""
+        identity = self.resolver_identity
+        return (
+            identity.object_id if isinstance(identity, SegmentIdentity) else identity.id
+        )
+
 
 type Subject = Entity | External
 
@@ -200,11 +208,8 @@ def slot_order(
     if isinstance(owner, Entity):
         kind, alias, number = owner.key.kind, owner.key.alias, owner.generation
     else:
-        identity = owner.resolver_identity
-        kind, alias = type(identity).__name__, ""
-        number = (
-            identity.object_id if isinstance(identity, SegmentIdentity) else identity.id
-        )
+        kind, alias = type(owner.resolver_identity).__name__, ""
+        number = owner.native_id
     return (
         kind,
         alias,

@@ -8,12 +8,10 @@ from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.compiler.actions import Blocked
 from pyvelo.config.compiler.baseline import Binding
 from pyvelo.config.compiler.compose import Intent
-from pyvelo.config.compiler.dag import to_dag
 from pyvelo.config.compiler.decode import decode
 from pyvelo.config.compiler.envelopes import Reading, limitation
 from pyvelo.config.compiler.execute import EXECUTION_FAILURES, evidence, fresh
 from pyvelo.config.compiler.graph import Graph
-from pyvelo.config.compiler.ground import ground
 from pyvelo.config.compiler.issues import IssueCode
 from pyvelo.config.compiler.journal import (
     Attempt,
@@ -30,9 +28,7 @@ from pyvelo.config.compiler.ledger import Busy, Lease, Ledger
 from pyvelo.config.compiler.publish.contract import GroupImage
 from pyvelo.config.compiler.publish.firewall import stored_module, stored_rules
 from pyvelo.config.compiler.queries import inventory_needs
-from pyvelo.config.compiler.reconcile import reconcile
-from pyvelo.config.compiler.review import Review, digest_of
-from pyvelo.config.compiler.solve import solve
+from pyvelo.config.compiler.review import Review, digest_of, plan_review
 from pyvelo.config.compiler.transport import (
     ExecutionPort,
     image_digest,
@@ -339,12 +335,8 @@ async def resume(
         _, graph = observation
         current = port.contract(graph)
         base = ledger.snapshot(run.tenant)
-        changes = reconcile(intent, graph, base)
-        solution = solve(ground(changes, graph, current.contracts), current.limits)
-        if isinstance(solution, Blocked):
-            return solution
-        return Review(
-            intent, base, changes, to_dag(solution), current, ledger.outside_edits(run)
+        return plan_review(
+            intent, base, graph, current, outside_edits=ledger.outside_edits(run)
         )
     except EXECUTION_FAILURES:
         return _blocked("review_required")

@@ -396,9 +396,7 @@ class Ledger:
             or not isinstance(identity, inventory_reader(entity.key.kind).identity)
         ):
             raise Busy
-        native = (
-            identity.object_id if isinstance(identity, SegmentIdentity) else identity.id
-        )
+        native = binding.external.native_id
         logical = str(identity.logical_id) if identity.logical_id is not None else None
         self._db.execute(
             """INSERT INTO bindings(tenant,entity,kind,native,logical,

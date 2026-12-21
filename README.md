@@ -79,6 +79,58 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+## Opt in to reviewed publication
+
+Use `python -m pyvelo.config.publication` for version 2 YAML workspaces.
+The existing `python -m pyvelo.config` commands keep their current behavior.
+Publication supports address group creation and edits and supported profile
+firewall changes. Review the workspace files alongside the proposed bindings,
+operation order and consumer counts. A successful run verifies stored
+configuration. It makes no claim about delivery to devices.
+
+Supply credentials through the environment or `--env-file` with the
+`dotenv` extra. Keep the contract and ledger private and outside the
+workspace. All writers for the same installation must share the same
+SQLite ledger and use one stable connection key per Orchestrator.
+
+```sh
+python -m pyvelo.config.publication plan ./workspace --contract "$CONTRACT" --ledger "$LEDGER"
+python -m pyvelo.config.publication apply ./workspace --contract "$CONTRACT" --ledger "$LEDGER" \
+    --approve "$REVIEW_DIGEST" --expires "$EXPIRATION"
+python -m pyvelo.config.publication resume ./workspace --contract "$CONTRACT" --ledger "$LEDGER" \
+    --run "$RUN_ID"
+```
+
+Use the first line of the plan as the digest and an ISO 8601 expiration
+with a UTC offset. The local operator approves the exact proposed effects,
+including acquisitions of existing resources for field management. Apply
+rebuilds the review and refuses stale or expired approvals. Each run reports
+its UUID. Resume can also find an unresolved attempt if you omit `--run`.
+It checks the result without sending another write. After reviewing the
+remaining work, use `apply --from-run "$RUN_ID"` with the new approval.
+Keep the original workspace revision available until recovery completes.
+
+A trusted operator supplies a JSON contract matching
+`pyvelo.config.publication.Settings.model_json_schema()`. Set `tenant`
+to the target's `connection_key`, numeric `enterprise_id` and UUID
+`logical_id`. Set `permissions` to `read` or `writer` and `policy` to
+the policy revision. Supply verified `capabilities` for the exact release,
+including the visible populations and authorized publication variants.
+When required, supply `group_limits` as records with `edge_id` and `limit`.
+Do not infer capabilities from a successful read.
+
+Python callers can open the same ledger with
+`pyvelo.config.compiler.ledger.open_ledger(path, workspace=intent.target.key)`
+and use `async with pyvelo.config.publication.connect(intent, ledger, settings)`
+to call `plan()`, `execute(review, grant)` and `resume(run)`. Load the
+workspace with `pyvelo.config.publication.load_intent(directory)`.
+For ambiguous results, the trusted caller can supply authenticated
+`RecoveryEvidence` to `connect` and the corresponding approval to `resume`.
+An uncertain create needs a verified identity to bind. Confirming absence
+requires an independent terminal rejection or cancellation for the exact
+attempt and sending timestamp. A timeout and a negative read alone leave
+the attempt fenced. Keep the ledger intact while investigating.
+
 ## Development
 
 ```bash
