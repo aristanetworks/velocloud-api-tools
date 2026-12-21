@@ -18,8 +18,8 @@ from pyvelo.config.bindings.rules_get import (
     SIDE_KEYS,
     GroupKind,
 )
-from pyvelo.config.compiler.actions import Candidate, Condition, Occurrence, Remove, Set
-from pyvelo.config.compiler.baseline import BoundClaim, ChildBinding
+from pyvelo.config.compiler.actions import Candidate, Condition, Occurrence, Physical, Remove, Set
+from pyvelo.config.compiler.baseline import Binding, BoundClaim, ChildBinding
 from pyvelo.config.compiler.changes import ChangeSet
 from pyvelo.config.compiler.claims import Equals, Missing
 from pyvelo.config.compiler.coverage import ReadScope, Unit
@@ -444,31 +444,43 @@ def _same_rules(
     same = same_json(wanted, actual)
     if not assign_ids or same:
         return same
+    normalized = stored_rules(actual, unkeyed_rules(wanted))
+    return normalized is not None and same_json(wanted, normalized)
+
+
+def unkeyed_rules(data: dict[str, Json]) -> tuple[tuple[bool, ...], ...]:
+    """Remember the positions allowed to receive new rule IDs."""
+    return tuple(
+        tuple("ruleLogicalId" not in r for r in rows_at(seg, "outbound"))
+        for seg in rows_at(data, "segments")
+    )
+
+
+def stored_rules(
+    actual: dict[str, Json], unkeyed: tuple[tuple[bool, ...], ...]
+) -> dict[str, Json] | None:
+    """Compare generated IDs only where the submitted rule already had one."""
     data = copy_json(actual)
-    for before, after in zip(
-        rows_at(wanted, "segments"), rows_at(data, "segments"), strict=False
-    ):
+    for before, after in zip(unkeyed, rows_at(data, "segments"), strict=False):
         seen: set[UUID] = set()
         names: set[str] = set()
-        for rule, saved in zip(
-            rows_at(before, "outbound"), rows_at(after, "outbound"), strict=False
-        ):
+        for assign, saved in zip(before, rows_at(after, "outbound"), strict=False):
             name = saved.get("name")
             if not isinstance(name, str) or name in names:
-                return False
+                return None
             names.add(name)
             if "ruleLogicalId" in saved:
                 key = logical_id(saved["ruleLogicalId"])
                 if key is None:
-                    if "ruleLogicalId" not in rule:
-                        return False
+                    if assign:
+                        return None
                     continue
                 if key in seen:
-                    return False
+                    return None
                 seen.add(key)
-                if "ruleLogicalId" not in rule:
+                if assign:
                     del saved["ruleLogicalId"]
-    return same_json(wanted, data)
+    return data
 
 
 def _readback(
@@ -478,18 +490,10 @@ def _readback(
     image = expected.image
     if not isinstance(image, Postimage) or answer.created_id is not None:
         return Uncertain("unverified", scope)
-    (module,) = (m for m in reading.modules if m.unit == expected.step.unit)
-    data = module.row.get("data")
-    refs = module.row.get("refs")
-    if not is_dict(refs) and reading.capabilities.refs_known(module.row):
-        refs = {}
-        module = replace(module, row={**module.row, "refs": refs})
-    if not is_dict(data) or not is_dict(refs) or not reading.identities:
+    observed = stored_module(reading, expected.step.unit, expected.pins)
+    if observed is None:
         return Uncertain("unverified", scope)
-    validate_refs(
-        ModuleBase(module, reading.inventory, reading.capabilities.ordinary),
-        VerifiedBindings(reading.identities, expected.pins),
-    )
+    data, refs = observed.data, observed.refs
     churn = "ref_id" in reading.capabilities.transforms
     if association_ids(image.refs, churn=churn) != association_ids(refs, churn=churn):
         return Divergent("association_lost", scope)
@@ -507,7 +511,23 @@ def _scope(step: Candidate) -> ReadScope | None:
     return None
 
 
-FIREWALL_PUBLISHER = Publisher(_render, _readback, _settled, _scope)
+def stored_module(
+    reading: Reading, unit: Physical, pins: tuple[Binding, ...]
+) -> Postimage | None:
+    """Validate the complete module and its independent associations."""
+    (module,) = (m for m in reading.modules if m.unit == unit)
+    data = module.row.get("data")
+    refs = module.row.get("refs")
+    if not is_dict(refs) and reading.capabilities.refs_known(module.row):
+        refs = {}
+        module = replace(module, row={**module.row, "refs": refs})
+    if not is_dict(data) or not is_dict(refs) or not reading.identities:
+        return None
+    validate_refs(
+        ModuleBase(module, reading.inventory, reading.capabilities.ordinary),
+        VerifiedBindings(reading.identities, pins),
+    )
+    return Postimage(data, refs)
 
 
 def verified_children(
@@ -547,3 +567,6 @@ def verified_children(
             case _:
                 continue
     return tuple(children)
+
+
+FIREWALL_PUBLISHER = Publisher(_render, _readback, _settled, _scope, verified_children)

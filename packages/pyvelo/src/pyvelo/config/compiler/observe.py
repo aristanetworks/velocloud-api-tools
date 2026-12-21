@@ -425,6 +425,8 @@ class _Round:
             async with anyio.create_task_group() as group:
                 for need in needs[start : start + 4]:
                     group.start_soon(fetch, need)
+            if len(results) != min(start + 4, len(needs)):
+                raise ValueError("Incomplete inventory read")
         return tuple(self._accept(n, results[n]) for n in needs)
 
     def _accept(self, need: Need, batch: PageBatch) -> PageBatch:

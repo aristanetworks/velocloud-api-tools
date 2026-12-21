@@ -10,7 +10,7 @@ from pyvelo.client.schemas.configuration import (
 )
 from pyvelo.client.schemas.enterprise import InsertObjectGroup, UpdateObjectGroup
 from pyvelo.config.compiler.actions import Candidate, Condition, Footprint, Occurrence
-from pyvelo.config.compiler.baseline import Binding
+from pyvelo.config.compiler.baseline import Binding, BoundClaim, ChildBinding
 from pyvelo.config.compiler.changes import ChangeSet
 from pyvelo.config.compiler.coverage import ReadScope
 from pyvelo.config.compiler.envelopes import Reading
@@ -116,3 +116,7 @@ class Publisher:
     readback: Callable[[Visit, Answer, Reading], Output | Divergent | Uncertain | None]
     matches: Callable[[frozenset[Condition], Graph, Entity], bool]
     scope: Callable[[Candidate], ReadScope | None] = lambda _candidate: None
+    children: (
+        Callable[[tuple[BoundClaim, ...], Graph, Entity], tuple[ChildBinding, ...]]
+        | None
+    ) = None

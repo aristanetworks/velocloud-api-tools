@@ -1,20 +1,38 @@
 import asyncio
+import sqlite3
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from compiler_examples import load_reading
+from compiler_examples import (
+    ADDRESSES,
+    PREFIX,
+    PROFILE,
+    claim_for,
+    load_reading,
+    positioned,
+)
 from compiler_execution import approve, installed
 from compiler_graphs import EMPTY
-from compiler_publication import publication
-from compiler_readings import TENANT
+from compiler_publication import CAPS, publication
+from compiler_readings import TENANT, consistent_reader
 from fake_vco_groups import INSERT_GROUP
+from pyvelo.config.compiler.baseline import Binding
 from pyvelo.config.compiler.budget import Dispatch
+from pyvelo.config.compiler.claims import ExactMembers
+from pyvelo.config.compiler.coverage import Need
 from pyvelo.config.compiler.decode import decode
+from pyvelo.config.compiler.envelopes import PageBatch
 from pyvelo.config.compiler.execute import execute
-from pyvelo.config.compiler.ledger import open_ledger
+from pyvelo.config.compiler.journal import AttemptKey
+from pyvelo.config.compiler.keys import Entity, External, Key
+from pyvelo.config.compiler.ledger import Lease, Ledger, open_ledger
+from pyvelo.config.compiler.observe import ClientReader
 from pyvelo.config.compiler.queries import inventory_needs
 from pyvelo.config.compiler.reconcile import reconcile
+from pyvelo.config.compiler.values import Known
+from pyvelo.core.identity import ProfileIdentity
 
 
 async def test_two_verified_publications_converge_and_cannot_be_replayed(
@@ -27,6 +45,11 @@ async def test_two_verified_publications_converge_and_cannot_be_replayed(
         assert healthy.stored
         assert healthy.delivery == "unverified"
         assert healthy.revision == 3
+        with closing(sqlite3.connect(tmp_path / "ledger")) as db:
+            assert db.execute("SELECT status,expected FROM runs").fetchone() == (
+                "stored",
+                3,
+            )
         assert healthy.sent == 2
         assert not store.pending(TENANT)
         assert port.fake.count(INSERT_GROUP) == 1
@@ -134,4 +157,142 @@ async def test_cancelled_dispatch_preserves_its_delivery_boundary(
         assert not receipt.started(2)
         assert port.fake.count(INSERT_GROUP) == int(after)
         assert bool(store.pending(TENANT)) == after
+        assert receipt.started(1) == after
         assert not receipt.stored
+
+
+async def test_unmetered_client_is_refused_before_a_write(tmp_path: Path) -> None:
+    with open_ledger(tmp_path / "ledger", workspace="test") as store:
+        plan, port = await installed(store)
+        port.writer = port.fake.client()
+        receipt = await execute(plan, approve(plan), store, port)
+        assert not port.fake.count(INSERT_GROUP)
+        assert not receipt.stored
+
+
+async def test_changed_capabilities_stop_a_release(tmp_path: Path) -> None:
+    case = publication(await load_reading(), EMPTY)
+    with open_ledger(tmp_path / "ledger", workspace="test") as store:
+        plan, port = await installed(store, case)
+        case.reader.capabilities = replace(
+            case.reader.capabilities, conditional_version=False
+        )
+        receipt = await execute(plan, approve(plan), store, port)
+        assert not receipt.stored
+        assert store.snapshot(TENANT) == case.baseline
+
+
+async def test_independently_converged_value_becomes_the_verified_baseline(
+    tmp_path: Path,
+) -> None:
+    example = await load_reading()
+    (original,) = example.base.previous
+    old = replace(
+        original, predicate=ExactMembers((PREFIX,)), verified=Known(frozenset({PREFIX}))
+    )
+    intent = replace(EMPTY, claims=(claim_for(ADDRESSES, original.predicate),))
+    case = publication(
+        replace(example, base=replace(example.base, previous=(old,))), intent
+    )
+    with open_ledger(tmp_path / "ledger", workspace="test") as store:
+        plan, port = await installed(store, case)
+        result = await execute(plan, approve(plan), store, port)
+        assert not result.sent
+        assert result.stored
+        assert store.snapshot(TENANT).previous == (original,)
+
+
+async def test_lease_expires_between_sending_marker_and_dispatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sending = Ledger.sending
+
+    def expire(store: Ledger, lease: Lease, key: AttemptKey) -> None:
+        sending(store, lease, key)
+        store.clock = lambda: 10**12
+
+    with open_ledger(tmp_path / "ledger", workspace="test") as store:
+        plan, port = await installed(store)
+        monkeypatch.setattr(Ledger, "sending", expire)
+        receipt = await execute(plan, approve(plan), store, port)
+        assert not receipt.sent
+        assert not store.pending(TENANT)
+        assert not port.fake.count(INSERT_GROUP)
+
+
+async def test_a_budget_wait_invalidates_the_prepared_mutation(tmp_path: Path) -> None:
+    with open_ledger(tmp_path / "ledger", workspace="test") as store:
+        plan, port = await installed(store)
+
+        def fill() -> None:
+            for _ in range(44):
+                store.reserve_call(
+                    TENANT.connection_key, lambda: port.now, None, verification=False
+                )
+
+        async def change(seconds: float) -> None:
+            port.limit = 4
+            await port.delay(seconds)
+
+        port.before_send = fill
+        port.budget.sleep = change
+        receipt = await execute(plan, approve(plan), store, port)
+        assert not port.fake.count(INSERT_GROUP)
+        assert not receipt.sent
+        assert not store.pending(TENANT)
+
+
+async def test_cancelled_inventory_worker_stops_before_a_mutation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def cancelled(_reader: ClientReader, _need: Need) -> PageBatch:
+        raise asyncio.CancelledError
+
+    with open_ledger(tmp_path / "ledger", workspace="test") as store:
+        plan, port = await installed(store)
+        monkeypatch.setattr(ClientReader, "fetch", cancelled)
+        stopped = await execute(plan, approve(plan), store, port)
+        assert not stopped.sent
+        assert not stopped.stored
+
+
+async def test_a_second_publication_retains_verified_rule_identities(
+    tmp_path: Path,
+) -> None:
+    reader = consistent_reader()
+    reader.capabilities = CAPS
+    for row in reader.fake.store.rows.values():
+        if row["name"] == "firewall":
+            row.setdefault("refs", {})
+    example = await load_reading(reader)
+    second = Entity(TENANT, Key("Profile", "another"), 1)
+    owner = next(
+        s.owner
+        for s in example.graph.facts
+        if isinstance(s.owner, External)
+        and isinstance(s.owner.resolver_identity, ProfileIdentity)
+        and s.owner != example.base.bindings[1].external
+    )
+    base = replace(
+        example.base, bindings=(*example.base.bindings, Binding(second, owner))
+    )
+    intent = positioned()
+    extra = tuple(
+        replace(c, address=replace(c.address, owner=second.key))
+        for c in intent.claims
+        if c.address.owner == PROFILE.key
+    )
+    edges = example.edges.union(
+        r.source.owner for r in example.graph.incoming(owner) if r.role == "assignment"
+    )
+    case = publication(
+        replace(example, base=base, edges=edges),
+        replace(intent, claims=(*intent.claims, *extra)),
+    )
+    case = replace(case, reader=reader)
+    with open_ledger(tmp_path / "db", workspace="test") as store:
+        plan, port = await installed(store, case)
+        receipt = await execute(plan, approve(plan), store, port)
+        assert receipt.recorded == (1, 2, 3)
+        assert receipt.stored
+        assert {c.entity for c in store.snapshot(TENANT).children} == {PROFILE, second}

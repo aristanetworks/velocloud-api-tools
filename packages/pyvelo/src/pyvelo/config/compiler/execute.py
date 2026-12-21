@@ -6,15 +6,17 @@ from dataclasses import dataclass, replace
 from typing import Final, Literal
 from uuid import uuid4
 
+import anyio
 import httpx2
 
 from pyvelo.client.exceptions import VcoError
 from pyvelo.config.compiler.actions import Bind, Occurrence
 from pyvelo.config.compiler.admission import Admission, Job, Outcome
 from pyvelo.config.compiler.baseline import Baseline, Binding, BoundClaim, Previous
-from pyvelo.config.compiler.binding import align, bound_graph
+from pyvelo.config.compiler.binding import with_children
 from pyvelo.config.compiler.budget import Dispatch
 from pyvelo.config.compiler.changes import ChangeSet
+from pyvelo.config.compiler.claims import Predicate
 from pyvelo.config.compiler.compose import Intent
 from pyvelo.config.compiler.coverage import Scope, Unit
 from pyvelo.config.compiler.decode import decode
@@ -27,15 +29,16 @@ from pyvelo.config.compiler.journal import (
     RunId,
     Verified,
 )
-from pyvelo.config.compiler.keys import Entity, Tenant
+from pyvelo.config.compiler.keys import Entity, Slot, Tenant
 from pyvelo.config.compiler.ledger import Busy, Lease, Ledger
 from pyvelo.config.compiler.publish import Hold, NoChange, Output, VerifiedBindings
 from pyvelo.config.compiler.publish.contract import Answer, Divergent, GroupImage
-from pyvelo.config.compiler.publish.firewall import verified_children
+from pyvelo.config.compiler.publish.firewall import unkeyed_rules
 from pyvelo.config.compiler.publish.materialize import (
     Contract,
     Expected,
     Prepared,
+    child_bindings,
     materialize,
 )
 from pyvelo.config.compiler.publish.verify import Verified as Publication
@@ -117,14 +120,6 @@ async def fresh(
     return reading, graph
 
 
-def _claims(changes: ChangeSet, entity: Entity | None) -> tuple[BoundClaim, ...]:
-    return tuple(
-        BoundClaim(a.slot, a.decision.wanted)
-        for a in changes.decisions
-        if a.decision.wanted and (entity is None or a.slot.owner == entity)
-    )
-
-
 def _expect(expected: Expected, reading: Reading, *, last: bool) -> Expectation:
     step = expected.step
     entity = step.candidate.operation.entity
@@ -139,9 +134,12 @@ def _expect(expected: Expected, reading: Reading, *, last: bool) -> Expectation:
     return Expectation(
         entity,
         expected.contract.current.guard_digest,
-        image_digest(image, churn="ref_id" in reading.capabilities.transforms),
+        image_digest(image, reading.capabilities),
         tuple(e for e in step.candidate.effects if isinstance(e, Bind)),
-        _claims(changes, None if last else entity),
+        tuple(
+            with_children(c, expected.contract.baseline.children)
+            for c in changes.claims_for(None if last else entity)
+        ),
         unit,
         protected_digest(reading, unit, group),
         expected.pins,
@@ -152,6 +150,12 @@ def _expect(expected: Expected, reading: Reading, *, last: bool) -> Expectation:
         changes.ledger_edits.bindings if not expected.contract.verified else (),
         digest_of(reading.capabilities),
         digest_of(expected.contract.plan.intent),
+        unkeyed_rules(image.data)
+        if not isinstance(image, GroupImage)
+        and not expected.skipped
+        and "rule_id" in reading.capabilities.transforms
+        else (),
+        step.candidate.operation,
     )
 
 
@@ -190,9 +194,10 @@ def evidence(
         base, bindings=(*base.bindings, *bindings), pending=(), reviewed=()
     )
     children = ()
-    if expected.unit:
-        current = bound_graph(graph, align(intent, graph, pinned))
-        children = verified_children(expected.claims, current, expected.entity)
+    if expected.operation:
+        children = child_bindings(
+            expected.operation, expected.claims, graph, intent, pinned
+        )
         pinned = replace(pinned, children=(*children, *pinned.children))
     changes = reconcile(intent, graph, pinned)
     if changes.blocked:
@@ -251,24 +256,6 @@ class RunContext:
         self.lease = replace(self.lease, revision=revision)
 
 
-def _withdraw(context: RunContext, key: AttemptKey) -> None:
-    store = context.ledger
-    try:
-        store.unsent(context.lease, key)
-    except Busy:
-        lease = store.acquire(
-            context.lease.tenant,
-            context.lease.revision,
-            str(context.run.value),
-            int(store.clock()) + 60,
-            recovery=context.run,
-        )
-        try:
-            store.unsent(lease, key)
-        finally:
-            store.release(lease)
-
-
 async def _dispatch(
     prepared: Prepared | NoChange[Expected], key: AttemptKey, context: RunContext
 ) -> Answer:
@@ -280,15 +267,20 @@ async def _dispatch(
             "write", context.guard, lambda: store.sending(context.lease, key)
         )
         try:
-            with context.port.budget.dispatch(dispatch):
+            with (
+                store.dispatching(context.lease, key, lambda: dispatch.started),
+                context.port.budget.dispatch(dispatch),
+            ):
                 answer = await context.port.send(prepared)
             if not dispatch.started:
                 raise Busy
+        except anyio.get_cancelled_exc_class() as exc:
+            if dispatch.started:
+                raise
+            raise Busy from exc
         finally:
             if dispatch.started:
                 context.sent += 1
-            else:
-                _withdraw(context, key)
     store.answer(context.lease, key, answer)
     return answer
 
@@ -350,29 +342,52 @@ async def run_one(step: Occurrence, context: RunContext) -> Outcome:
 async def _finish(context: RunContext) -> bool:
     plan = context.plan
     context.renew()
-    _, context.latest = await fresh(
+    reading, context.latest = await fresh(
         context.port, context.lease.tenant, verification=True
     )
     context.guard()
+    if reading.capabilities != plan.evidence.contracts:
+        raise Busy
     base = context.ledger.snapshot(context.lease.tenant)
     residual = reconcile(plan.intent, context.latest, base)
-    if residual.blocked or residual.goals or base.pending or base.obligations:
+    if residual.blocked or residual.goals or base.pending:
         return False
     if not plan.dag.nodes and (
-        residual.ledger_edits.owners or residual.ledger_edits.bindings
+        residual.ledger_edits.owners
+        or residual.ledger_edits.bindings
+        or base.obligations
+        or _changed(residual, base)
     ):
         context.guard()
         _local(context, residual)
-    return not context.ledger.pending(context.lease.tenant)
+    settled = context.ledger.snapshot(context.lease.tenant)
+    return not (settled.obligations or context.ledger.pending(context.lease.tenant))
+
+
+def _changed(changes: ChangeSet, base: Baseline) -> bool:
+    def signature(p: Previous) -> tuple[Slot, Predicate, Known | None]:
+        return (
+            p.slot,
+            p.predicate,
+            p.verified if isinstance(p.verified, Known) else None,
+        )
+
+    return set(map(signature, settled_claims(changes, None))) != set(
+        map(signature, base.previous)
+    )
 
 
 def _local(context: RunContext, changes: ChangeSet) -> None:
     key = AttemptKey(context.run, 1, 1)
     edits = changes.ledger_edits
-    owner = edits.owners[0].slot.owner if edits.owners else edits.bindings[0].entity
+    owner = (
+        changes.decisions[0].slot.owner
+        if changes.decisions
+        else edits.bindings[0].entity
+    )
     if not isinstance(owner, Entity):
         raise Busy
-    claims = _claims(changes, None)
+    claims = changes.claims_for(None)
     releases = tuple(e.slot for e in edits.owners if not e.after)
     witness = digest_of(changes.observed)
     expected = Expectation(
@@ -384,11 +399,13 @@ def _local(context: RunContext, changes: ChangeSet) -> None:
         skipped=True,
         releases=releases,
         acquired=edits.bindings,
+        source=digest_of(context.plan.intent),
     )
     context.ledger.prepare(context.lease, Attempt(key, expected))
     context.ledger.answer(context.lease, key, Answer("skipped"))
     context.advance(
-        key, Verified(witness, edits.bindings, settled_claims(changes, None), releases)
+        key,
+        Verified(witness, edits.bindings, settled_claims(changes, None), releases),
     )
 
 
@@ -441,6 +458,7 @@ async def execute(
         outcomes = tuple((await admission.run(visit)).values())
         if all(o.status == "verified" for o in outcomes):
             stored = await _finish(context)
+        ledger.finish(context.lease, run, stored=stored)
     except _FAILURES:
         stored = False
     finally:

@@ -6,9 +6,11 @@ from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.compiler import registry
 from pyvelo.config.compiler.actions import (
     Occurrence,
+    Operation,
 )
-from pyvelo.config.compiler.baseline import Binding
+from pyvelo.config.compiler.baseline import Baseline, Binding, BoundClaim, ChildBinding
 from pyvelo.config.compiler.binding import Alignment, align, bound_graph
+from pyvelo.config.compiler.compose import Intent
 from pyvelo.config.compiler.decode import decode
 from pyvelo.config.compiler.envelopes import Reading
 from pyvelo.config.compiler.graph import Graph
@@ -28,6 +30,13 @@ class Contract:
 
     plan: Review
     verified: tuple[Progress, ...] = ()
+
+    @property
+    def baseline(self) -> Baseline:
+        """Continue from the rule identities attested by earlier readbacks."""
+        base = self.plan.baseline
+        children = tuple(c for r in reversed(self.verified) for c in r.children)
+        return replace(base, children=(*children, *base.children))
 
     @property
     def current(self) -> EvidenceSet:
@@ -50,11 +59,26 @@ class Prepared:
     expected: Expected
 
 
+def child_bindings(
+    operation: Operation,
+    claims: tuple[BoundClaim, ...],
+    graph: Graph,
+    intent: Intent,
+    base: Baseline,
+) -> tuple[ChildBinding, ...]:
+    """Resolve generated identities only against the verified publication."""
+    resolve = registry.FEATURES.publisher(operation).children
+    if resolve is None:
+        return ()
+    current = bound_graph(graph, align(intent, graph, base))
+    return resolve(claims, current, operation.entity)
+
+
 def settled(expected: Expected, graph: Graph, pins: tuple[Binding, ...]) -> bool:
     """Check the independent stored and effective interpretation against the phase."""
     plan = expected.contract.plan
     if graph.scope is None or graph.scope.profile is not None:
-        resolved = align(plan.intent, graph, replace(plan.baseline, bindings=pins))
+        resolved = align(plan.intent, graph, replace(expected.contract.baseline, bindings=pins))
     else:
         resolved = Alignment(
             (), {b.external: b.entity for b in pins}, (), frozenset(), (), graph.issues

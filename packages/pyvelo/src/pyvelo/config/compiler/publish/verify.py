@@ -22,6 +22,7 @@ from pyvelo.config.compiler.publish.contract import (
 from pyvelo.config.compiler.publish.materialize import (
     Contract,
     Expected,
+    child_bindings,
     settled,
 )
 from pyvelo.config.compiler.review import EvidenceSet, Progress
@@ -108,11 +109,20 @@ def _settle(
     pins = expected.pins if result is None else (*expected.pins, result.binding)
     if not settled(expected, fresh, pins):
         return Divergent("postcondition", scope)
+    operation = expected.step.candidate.operation
+    children = child_bindings(
+        operation,
+        contract.plan.changes.claims_for(operation.entity),
+        fresh,
+        contract.plan.intent,
+        replace(contract.baseline, bindings=pins),
+    )
     progress = Progress(
         expected.step,
         contract.current,
         contract.current.advance(new, fresh.scope),
         result.binding if result else None,
+        children,
     )
     object.__setattr__(progress, "_review", contract.plan)
     return Verified(replace(contract, verified=(*contract.verified, progress)), result)

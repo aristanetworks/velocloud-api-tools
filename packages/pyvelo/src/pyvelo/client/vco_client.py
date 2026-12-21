@@ -103,6 +103,11 @@ class VcoClient(VcoClientProtocol):
         self._window_start: float = time.monotonic()
         self._window_count: int = 0
 
+    @property
+    def single_attempt_transport(self) -> httpx2.AsyncBaseTransport | None:
+        """Expose the injected transport only when automatic retries are disabled."""
+        return self._transport if self._max_retries == 0 else None
+
     # -- Retry / rate-limit infrastructure ----------------------------------
 
     async def _apply_rate_limit(self) -> None:

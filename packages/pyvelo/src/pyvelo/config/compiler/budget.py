@@ -34,6 +34,11 @@ class Dispatch:
             self.guard()
 
 
+def _after_wait(dispatch: Dispatch | None) -> None:
+    if dispatch and dispatch.commit:
+        raise TimeoutError("Mutation requires fresh input after a budget wait")
+
+
 @dataclass(eq=False, slots=True)
 class _Ticket:
     verify: bool
@@ -79,6 +84,7 @@ class Budget:
                 await anyio.lowlevel.checkpoint_if_cancelled()
                 if queue[0] is not ticket:
                     await ticket.wake.wait()
+                    _after_wait(dispatch)
                     ticket.wake = anyio.Event()
                     continue
                 delay, deadline = self.ledger.reserve_call(
@@ -86,6 +92,7 @@ class Budget:
                 )
                 if delay > 0:
                     await self.sleep(delay)
+                    _after_wait(dispatch)
                     continue
                 if dispatch and dispatch.commit:
                     dispatch.commit()
@@ -109,6 +116,20 @@ class Budget:
             yield
         finally:
             self._current.reset(token)
+
+    def owns(
+        self, transport: httpx2.AsyncBaseTransport | None, connection: str
+    ) -> bool:
+        """Require the exact budget and connection before invoking a mutation."""
+        dispatch = self._current.get()
+        return (
+            isinstance(transport, _Transport)
+            and transport.budget is self
+            and transport.connection == connection
+            and dispatch is not None
+            and dispatch.purpose == "write"
+            and dispatch.commit is not None
+        )
 
     def wrap(
         self, connection: ConnectionKey, inner: httpx2.AsyncBaseTransport

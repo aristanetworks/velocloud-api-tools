@@ -66,7 +66,7 @@ class Port:
     async def send(self, prepared: Prepared) -> Answer:
         if self.before_send:
             self.before_send()
-        answer = await send_once(self.writer, prepared)
+        answer = await send_once(self.writer, prepared, self.budget)
         if self.after_send:
             self.after_send()
         return answer

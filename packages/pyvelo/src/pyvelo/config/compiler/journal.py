@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from uuid import UUID
 
-from pyvelo.config.compiler.actions import Bind
+from pyvelo.config.compiler.actions import Bind, Operation
 from pyvelo.config.compiler.baseline import Binding, BoundClaim, ChildBinding, Previous
 from pyvelo.config.compiler.binding import with_children
 from pyvelo.config.compiler.coverage import Unit
@@ -65,6 +65,8 @@ class Expectation:
     acquired: tuple[Binding, ...] = ()
     capabilities: str = ""
     source: str = ""
+    unkeyed: tuple[tuple[bool, ...], ...] = ()
+    operation: Operation | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,9 +81,7 @@ class Attempt:
     def permits(self, stage: Stage, *, answer: Answer | None, recovery: bool) -> bool:
         """Forbid replay, including any dispatch by a recovery lease."""
         if stage == Stage.UNSENT:
-            return self.stage == Stage.PREPARED or (
-                not recovery and self.stage == Stage.SENDING
-            )
+            return self.stage == Stage.PREPARED
         if recovery:
             return False
         if stage == Stage.SENDING:

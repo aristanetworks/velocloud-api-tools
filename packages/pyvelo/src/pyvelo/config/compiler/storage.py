@@ -14,7 +14,7 @@ from typing import Final
 from uuid import UUID
 
 from pyvelo.config.compiler import claims, keys
-from pyvelo.config.compiler.actions import Bind
+from pyvelo.config.compiler.actions import Bind, Operation
 from pyvelo.config.compiler.baseline import Binding, BoundClaim, ChildBinding, Previous
 from pyvelo.config.compiler.coverage import Unit
 from pyvelo.config.compiler.issues import Origin, ProofId
@@ -40,6 +40,7 @@ _TYPES: Final[Mapping[str, type]] = {
         Verified,
         Answer,
         Bind,
+        Operation,
         Unit,
         keys.Entity,
         keys.External,

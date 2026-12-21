@@ -14,7 +14,13 @@ from pyvelo.client.exceptions import (
 from pyvelo.client.schemas.enterprise import InsertObjectGroup, UpdateObjectGroup
 from pyvelo.config.compiler.budget import Budget
 from pyvelo.config.compiler.coverage import Need, Unit
-from pyvelo.config.compiler.envelopes import Reading, association_ids, fingerprint
+from pyvelo.config.compiler.envelopes import (
+    Capabilities,
+    Reading,
+    association_ids,
+    entry_witnesses,
+    fingerprint,
+)
 from pyvelo.config.compiler.graph import Graph
 from pyvelo.config.compiler.publish.contract import Answer, GroupImage, Postimage
 from pyvelo.config.compiler.publish.materialize import Prepared
@@ -43,8 +49,12 @@ class ExecutionPort(Protocol):
         ...
 
 
-async def send_once(client: VcoClient, prepared: Prepared) -> Answer:
+async def send_once(client: VcoClient, prepared: Prepared, budget: Budget) -> Answer:
     """Translate typed client results without retaining a wire body or an error."""
+    if not budget.owns(
+        client.single_attempt_transport, prepared.expected.before.tenant.connection_key
+    ):
+        raise ValueError("Missing single-attempt transport for the approved connection")
     request = prepared.request
     try:
         if isinstance(request, InsertObjectGroup):
@@ -66,23 +76,45 @@ async def send_once(client: VcoClient, prepared: Prepared) -> Answer:
         return Answer("lost")
 
 
-def image_digest(image: GroupImage | Postimage, *, churn: bool = False) -> str:
+def image_digest(image: GroupImage | Postimage, contracts: Capabilities) -> str:
     """Fingerprint an exact proposed group or complete module without retaining it."""
     if isinstance(image, GroupImage):
-        return fingerprint({"name": image.name, "data": image.data})
+        entries = entry_witnesses(image.data)
+        if entries is None:
+            raise ValueError("Missing membership evidence")
+        return digest_of(
+            (
+                image.name,
+                tuple(
+                    e.digest(network="network" in contracts.transforms) for e in entries
+                ),
+            )
+        )
     return digest_of(
-        (fingerprint(image.data), association_ids(image.refs, churn=churn))
+        (
+            fingerprint(image.data),
+            association_ids(image.refs, churn="ref_id" in contracts.transforms),
+        )
     )
 
 
 def protected_digest(
-    reading: Reading, unit: Unit | None, group: AddressGroupId | None
+    reading: Reading,
+    unit: Unit | None,
+    group: AddressGroupId | None,
+    *,
+    created: bool = False,
 ) -> str:
     """Exclude only the approved write from the surrounding observation."""
     return digest_of(
         (
             tuple(w for w in reading.witnesses if w.unit != unit),
             frozenset(w for w in reading.group_witnesses if w.key != group),
+            tuple(
+                w.protected
+                for w in reading.group_witnesses
+                if w.key == group and not created
+            ),
             tuple(
                 (c.need, c.revision)
                 for c in reading.coverage

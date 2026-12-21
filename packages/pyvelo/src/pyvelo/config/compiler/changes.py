@@ -145,3 +145,11 @@ class ChangeSet:
             or any(i.blocking for i in self.issues)
             or any(d.decision.blocked for d in self.decisions)
         )
+
+    def claims_for(self, entity: Entity | None) -> tuple[BoundClaim, ...]:
+        """Collect all reviewed predicates for one owner or the full settlement."""
+        return tuple(
+            BoundClaim(a.slot, a.decision.wanted)
+            for a in self.decisions
+            if a.decision.wanted and (entity is None or a.slot.owner == entity)
+        )

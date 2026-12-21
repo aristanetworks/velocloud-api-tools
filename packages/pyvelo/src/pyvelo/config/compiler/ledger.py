@@ -449,6 +449,25 @@ class Ledger:
                 ),
             )
 
+    def finish(self, lease: Lease, run: RunId, *, stored: bool) -> None:
+        """Close an approval so it can no longer authorize another preparation."""
+        with self._write(lease) as tenant:
+            if run.tenant != lease.tenant or (stored and self.pending(run.tenant)):
+                raise Busy
+            if not self._db.execute(
+                """UPDATE runs SET status=? WHERE tenant=? AND run=?
+                AND workspace=? AND token=? AND expected=? AND status='approved'""",
+                (
+                    "stored" if stored else "stopped",
+                    tenant,
+                    str(run.value),
+                    self.workspace,
+                    lease.token,
+                    lease.revision,
+                ),
+            ).rowcount:
+                raise Busy
+
     def prepare(self, lease: Lease, attempt: Attempt) -> None:
         """Commit one symbolic effect under the approved lease."""
         key = attempt.key
@@ -531,6 +550,54 @@ class Ledger:
     def unsent(self, lease: Lease, key: AttemptKey) -> None:
         """Close an attempt that never crossed the transport boundary."""
         self._transition(lease, key, Stage.UNSENT)
+
+    @contextmanager
+    def dispatching(
+        self, lease: Lease, key: AttemptKey, started: Callable[[], bool]
+    ) -> Generator[None]:
+        """Only the original sender can attest a canceled handoff to the transport."""
+        self.check(lease)
+        if lease.recovery or self._current(lease, key).stage != Stage.PREPARED:
+            raise Busy
+        try:
+            yield
+        finally:
+            if not started():
+                try:
+                    self._withdraw(lease, key, lease)
+                except Busy:
+                    recovery = self.acquire(
+                        lease.tenant,
+                        lease.revision,
+                        lease.owner,
+                        int(self.clock()) + 60,
+                        recovery=key.run,
+                    )
+                    try:
+                        self._withdraw(recovery, key, lease)
+                    finally:
+                        self.release(recovery)
+
+    def _withdraw(self, lease: Lease, key: AttemptKey, original: Lease) -> None:
+        with self._write(lease) as tenant:
+            if lease != original and (
+                lease.recovery != key.run or lease.token != original.token + 1
+            ):
+                raise Busy
+            changed = self._db.execute(
+                """UPDATE attempts SET stage='unsent' WHERE tenant=? AND run=?
+                AND occurrence=? AND number=? AND token=?
+                AND stage IN ('prepared','sending')""",
+                (
+                    tenant,
+                    str(key.run.value),
+                    key.occurrence,
+                    key.number,
+                    original.token,
+                ),
+            )
+            if not changed.rowcount:
+                raise Busy
 
     def stop(self, lease: Lease, key: AttemptKey, *, divergent: bool) -> None:
         """Keep unresolved evidence while fencing successors."""

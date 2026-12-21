@@ -13,7 +13,7 @@ from uuid import UUID
 
 from pyvelo.config.compiler import registry
 from pyvelo.config.compiler.actions import Bind, Limits, Occurrence, Operation
-from pyvelo.config.compiler.baseline import Baseline, Binding
+from pyvelo.config.compiler.baseline import Baseline, Binding, ChildBinding
 from pyvelo.config.compiler.changes import ChangeSet
 from pyvelo.config.compiler.compose import Intent
 from pyvelo.config.compiler.coverage import Need, ReadScope, Unit, covers
@@ -270,6 +270,7 @@ class Progress:
     before: EvidenceSet
     after: EvidenceSet
     output: Binding | None
+    children: tuple[ChildBinding, ...] = ()
     _review: "Review | None" = field(init=False, default=None, compare=False)
 
     def checked(self, plan: "Review") -> bool:

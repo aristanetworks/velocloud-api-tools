@@ -4,20 +4,37 @@ from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from typing import Literal
+from uuid import UUID
 
 import pytest
-from compiler_examples import NEW
+from compiler_examples import ADDRESSES, GROUP, NEW, PREFIX, claim_for, load_reading
 from compiler_execution import Port, approve, installed
+from compiler_graphs import EMPTY
+from compiler_publication import publication
 from compiler_readings import TENANT
 from fake_vco import UPDATE
 from fake_vco_groups import INSERT_GROUP
+from pyvelo.config.bindings.helpers import rows_at
 from pyvelo.config.compiler.actions import Blocked
+from pyvelo.config.compiler.baseline import BoundClaim
+from pyvelo.config.compiler.binding import align
+from pyvelo.config.compiler.claims import ExactMembers
+from pyvelo.config.compiler.compare import compare, satisfies
 from pyvelo.config.compiler.execute import execute, fresh
-from pyvelo.config.compiler.journal import Attempt, AttemptKey, Verified
+from pyvelo.config.compiler.journal import (
+    Attempt,
+    AttemptKey,
+    Expectation,
+    Obligation,
+    RunId,
+    Verified,
+)
 from pyvelo.config.compiler.ledger import Lease, Ledger, open_ledger
 from pyvelo.config.compiler.publish.contract import Answer
 from pyvelo.config.compiler.recover import recover, resume
 from pyvelo.config.compiler.review import Review
+from pyvelo.config.compiler.values import Known
+from pyvelo.core.identity import AddressGroupIdentity
 
 type Boundary = Literal[
     "prepared", "sending", "sent", "answered", "verified", "recorded"
@@ -106,6 +123,12 @@ async def test_reopen_at_each_boundary_never_blindly_replays_an_insert(
         assert port.fake.count(UPDATE) == 1
         base = reopened.snapshot(TENANT)
         assert base.revision == 3
+        _, graph = await fresh(restarted, TENANT, verification=True)
+        wanted = align(plan.intent, graph, base).claims
+        assert {(p.slot, p.predicate, p.origins) for p in base.previous} == {
+            (c.slot, c.claim.predicate, c.claim.origins) for c in wanted
+        }
+        assert all(satisfies(p.predicate, p.verified) for p in base.previous)
         assert len(base.previous) == len(plan.intent.claims)
         assert reopened.can_retire("test", NEW)
 
@@ -144,3 +167,159 @@ async def test_answer_is_insufficient_after_a_partial_effect(
         assert recover(attempt, altered, current).outcome == "partial"
         assert isinstance(await resume(receipt.run, store, port, plan.intent), Blocked)
         assert not store.can_retire("test", NEW)
+
+
+async def test_recovery_preserves_rule_id_assignment_after_a_save(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "ledger"
+    with open_ledger(path, workspace="test") as store:
+        plan, port = await installed(store)
+        with monkeypatch.context() as patch:
+            _interrupt(patch, 2, "answered", path)
+            receipt = await execute(plan, approve(plan), store, port)
+        (attempt,) = store.pending(TENANT)
+        unit = attempt.expected.unit
+        assert unit
+        row = port.fake.store.rows[unit.module_id]
+        rules = rows_at(rows_at(row, "data", "segments")[0], "outbound")
+        rules[0]["ruleLogicalId"] = str(UUID(int=1007))
+        result = await resume(receipt.run, store, port, plan.intent)
+        assert isinstance(result, Review)
+        assert not result.dag.nodes
+        assert not result.admission
+
+
+async def test_recovery_accepts_network_normalization_but_protects_group_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "ledger"
+    case = publication(
+        await load_reading(),
+        replace(EMPTY, claims=(claim_for(ADDRESSES, ExactMembers((PREFIX,))),)),
+    )
+    with open_ledger(path, workspace="test") as store:
+        plan, port = await installed(store, case)
+        with monkeypatch.context() as patch:
+            _interrupt(patch, 1, "answered", path)
+            await execute(plan, approve(plan), store, port)
+        (attempt,) = store.pending(TENANT)
+        identity = next(
+            b.external.resolver_identity
+            for b in attempt.expected.pins
+            if b.entity == GROUP
+        )
+        assert isinstance(identity, AddressGroupIdentity)
+        row = port.fake.store.objects[identity.id]
+        row["data"][0]["ip"] = "203.0.113.4"
+        reading, graph = await fresh(port, TENANT, verification=True)
+        assert recover(attempt, reading, graph).outcome == "record"
+        row["description"] = "changed"
+        reading, graph = await fresh(port, TENANT, verification=True)
+        assert recover(attempt, reading, graph).requires_review
+
+
+async def test_interrupted_release_does_not_settle_a_different_intent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "ledger"
+    case = publication(await load_reading(), EMPTY)
+    with open_ledger(path, workspace="test") as store:
+        plan, port = await installed(store, case)
+        with monkeypatch.context() as patch:
+            _interrupt(patch, 1, "answered", path)
+            with pytest.raises(asyncio.CancelledError):
+                await execute(plan, approve(plan), store, port)
+        (attempt,) = store.pending(TENANT)
+        changed = replace(plan.intent, manifest_digest="changed")
+        result = await resume(attempt.key.run, store, port, changed)
+        assert isinstance(result, Blocked)
+        assert store.snapshot(TENANT).previous == plan.baseline.previous
+
+
+async def test_completed_restoration_survives_changed_manifest_and_settles_locally(
+    tmp_path: Path,
+) -> None:
+    case = publication(await load_reading(), EMPTY)
+    with open_ledger(tmp_path / "ledger", workspace="test") as store:
+        plan, port = await installed(store, case)
+        run = RunId(TENANT, UUID(int=33))
+        lease = store.acquire(TENANT, 1, "worker", int(store.clock()) + 60)
+        store.begin(lease, run, "old", "digest", "scope")
+        step = AttemptKey(run, 1, 1)
+        (prior,) = plan.baseline.previous
+        restore = BoundClaim(ADDRESSES, claim_for(ADDRESSES, prior.predicate))
+        effect = replace(
+            prior,
+            predicate=ExactMembers((PREFIX,)),
+            verified=Known(frozenset({PREFIX})),
+        )
+        store.prepare(lease, Attempt(step, Expectation(GROUP, "pre", "post", (), ())))
+        store.sending(lease, step)
+        store.answer(lease, step, Answer("confirmed", 1))
+        store.record(
+            lease,
+            step,
+            Verified(
+                "verified",
+                progress=(effect,),
+                obligations=(Obligation("restore", effect, 9999999999, restore),),
+            ),
+        )
+        store.release(lease)
+        renewed = await resume(
+            run, store, port, replace(EMPTY, manifest_digest="changed")
+        )
+        assert isinstance(renewed, Review)
+        assert renewed.baseline.obligations == (restore,)
+        receipt = await execute(renewed, approve(renewed), store, port)
+        assert not receipt.sent
+        assert receipt.stored
+        assert not receipt.obligations
+        assert not store.snapshot(TENANT).progress
+
+
+async def test_reopened_progress_allows_only_the_verified_intermediate_membership(
+    tmp_path: Path,
+) -> None:
+    example = await load_reading()
+    (prior,) = example.base.previous
+    assert isinstance(prior.predicate, ExactMembers)
+    members = (*prior.predicate.members, PREFIX)
+    temporary = replace(
+        prior, predicate=ExactMembers(members), verified=Known(frozenset(members))
+    )
+    final = BoundClaim(ADDRESSES, claim_for(ADDRESSES, ExactMembers((PREFIX,))))
+    path = tmp_path / "db"
+    run = RunId(TENANT, UUID(int=89))
+    with open_ledger(path, workspace="test", clock=lambda: 1) as store:
+        await installed(store, publication(example, EMPTY))
+        lease = store.acquire(TENANT, 1, "worker", 8)
+        store.begin(lease, run, "old", "digest", "scope")
+        key = AttemptKey(run, 1, 1)
+        addition = BoundClaim(ADDRESSES, claim_for(ADDRESSES, temporary.predicate))
+        store.prepare(
+            lease, Attempt(key, Expectation(GROUP, "pre", "post", (), (addition,)))
+        )
+        store.sending(lease, key)
+        store.answer(lease, key, Answer("confirmed", 1))
+        store.record(
+            lease,
+            key,
+            Verified(
+                "effect",
+                progress=(temporary,),
+                obligations=(Obligation("cutover", temporary, 17, final),),
+            ),
+        )
+    with open_ledger(path, workspace="test", clock=lambda: 9) as reopened:
+        base = reopened.snapshot(TENANT)
+        assert base.previous == (prior,)
+        assert base.obligations == (final,)
+        for fact, outcome in (
+            (temporary.verified, "apply"),
+            (prior.verified, "conflict"),
+        ):
+            graph = replace(example.graph, facts={ADDRESSES: fact})
+            (assessment,) = compare((final,), graph, base)
+            assert assessment.decision.outcome == outcome

@@ -3,7 +3,7 @@ from ipaddress import IPv4Network
 from typing import Final
 
 from compiler_graphs import EMPTY, ORIGIN
-from compiler_readings import TENANT, consistent_reader
+from compiler_readings import TENANT, RecordedReader, consistent_reader
 from pyvelo.config.compiler.baseline import Baseline, Binding, Previous
 from pyvelo.config.compiler.claims import (
     Claim,
@@ -54,8 +54,8 @@ class Example:
     edges: frozenset[Subject]
 
 
-async def load_reading() -> Example:
-    reader = consistent_reader()
+async def load_reading(reader: RecordedReader | None = None) -> Example:
+    reader = reader or consistent_reader()
     observed = await observe(reader, inventory_needs(TENANT))
     view = resolver_view(TENANT, observed.inventory, reader.client)
     graph = decode(observed, view)

@@ -1,7 +1,7 @@
 """Prove interrupted effects from fresh evidence and recompile the remaining intent."""
 
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 from pyvelo.config.bindings.desired import PutError
@@ -18,9 +18,8 @@ from pyvelo.config.compiler.issues import IssueCode
 from pyvelo.config.compiler.journal import Attempt, Expectation, RunId, Stage
 from pyvelo.config.compiler.keys import External
 from pyvelo.config.compiler.ledger import Busy, Lease, Ledger
-from pyvelo.config.compiler.publish import VerifiedBindings
-from pyvelo.config.compiler.publish.associations import ModuleBase, validate_refs
-from pyvelo.config.compiler.publish.contract import GroupImage, Postimage
+from pyvelo.config.compiler.publish.contract import GroupImage
+from pyvelo.config.compiler.publish.firewall import stored_module, stored_rules
 from pyvelo.config.compiler.queries import inventory_needs
 from pyvelo.config.compiler.reconcile import reconcile
 from pyvelo.config.compiler.review import Review, digest_of, review
@@ -31,7 +30,7 @@ from pyvelo.config.compiler.transport import (
     protected_digest,
 )
 from pyvelo.core.identity import AddressGroupId, AddressGroupIdentity, ResolutionError
-from pyvelo.core.json import is_dict, is_list, whole
+from pyvelo.core.json import is_list, whole
 from pyvelo.resolvers.inventory import continuity
 
 
@@ -54,21 +53,17 @@ def _module(expected: Expectation, reading: Reading) -> Recovery:
         or protected_digest(reading, expected.unit, None) != expected.protected
     ):
         return Recovery("changed")
-    (module,) = (m for m in reading.modules if m.unit == expected.unit)
-    data = module.row.get("data")
-    refs = module.row.get("refs")
-    if not is_dict(data) or not is_dict(refs):
+    if expected.unit is None:
+        return Recovery("changed")
+    image = stored_module(reading, expected.unit, expected.pins)
+    if not image:
         return Recovery("partial")
-    validate_refs(
-        ModuleBase.for_write(module, reading),
-        VerifiedBindings(reading.identities, expected.pins),
-    )
-    if (
-        image_digest(
-            Postimage(data, refs), churn="ref_id" in reading.capabilities.transforms
-        )
-        != expected.postimage
-    ):
+    if expected.unkeyed:
+        data = stored_rules(image.data, expected.unkeyed)
+        if data is None:
+            return Recovery("partial")
+        image = replace(image, data=data)
+    if image_digest(image, reading.capabilities) != expected.postimage:
         return Recovery("partial")
     return Recovery("record")
 
@@ -97,7 +92,9 @@ def _group(attempt: Attempt, reading: Reading) -> Recovery:
     if not identity:
         return Recovery("quarantine" if expected.outputs else "changed")
     if (
-        protected_digest(reading, None, AddressGroupId(identity.id))
+        protected_digest(
+            reading, None, AddressGroupId(identity.id), created=bool(expected.outputs)
+        )
         != expected.protected
     ):
         return Recovery("changed")
@@ -109,7 +106,8 @@ def _group(attempt: Attempt, reading: Reading) -> Recovery:
     data = row.get("data")
     if (
         not is_list(data)
-        or image_digest(GroupImage(identity.name, data, identity)) != expected.postimage
+        or image_digest(GroupImage(identity.name, data, identity), reading.capabilities)
+        != expected.postimage
     ):
         return Recovery("partial")
     if not expected.outputs:

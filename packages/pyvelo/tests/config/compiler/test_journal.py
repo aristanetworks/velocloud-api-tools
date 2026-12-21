@@ -111,6 +111,8 @@ def test_recovery_cannot_erase_a_possible_send_by_changing_local_state(
         store.begin(lease, _RUN, "source", "digest", "scope")
         store.prepare(lease, Attempt(_KEY, _EXPECTED))
         store.sending(lease, _KEY)
+        with pytest.raises(Busy):
+            store.unsent(lease, _KEY)
         store.release(lease)
         recovery = store.acquire(TENANT, 0, "writer", 5, recovery=_RUN)
         with pytest.raises(Busy):
