@@ -60,6 +60,17 @@ def decode(reading: Reading, identities: ResolverView) -> Graph:
     obs.issues.extend(reading.issues)
     features = read_registry.read_features()
     _inventory(reading, identities, obs, features)
+    for edge, limit in reading.group_limits:
+        slot = Slot(edge, Layer.LOCAL, (Field("group_limit"),), Facet.VALUE)
+        if (
+            edge.tenant != tenant
+            or slot in obs.facts
+            or type(limit) is not int
+            or limit < 0
+        ):
+            obs.hold("unknown_group_limit")
+        else:
+            obs.facts[slot] = Known(limit)
     readers = (
         *(f.module for f in features if f.module is not None),
         *(f.scan for f in features if f.scan is not None),

@@ -3,12 +3,14 @@
 from dataclasses import dataclass, field
 from hashlib import sha256
 from json import dumps
+from typing import Literal
 
 from pyvelo.config.compiler.actions import Operation
 from pyvelo.config.compiler.coverage import Coverage, Population, Unit
 from pyvelo.config.compiler.issues import Issue, IssueCode
+from pyvelo.config.compiler.keys import Subject
 from pyvelo.config.compiler.operations import Publication
-from pyvelo.config.compiler.resolver_view import Inventory
+from pyvelo.config.compiler.resolver_view import Inventory, ResolverView
 from pyvelo.core.identity import EdgeId, ProfileId
 from pyvelo.core.json import Json
 
@@ -24,6 +26,9 @@ class Capabilities:
     null_firewall_refs_empty: bool = False
     variants: frozenset[Publication] = frozenset()
     authorized: frozenset[Operation] = frozenset()
+    conditional_version: bool = False
+    transforms: frozenset[Literal["network", "rule_id", "ref_id"]] = frozenset()
+    ordinary: frozenset[tuple[str, str]] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,6 +72,8 @@ class Reading:
     witnesses: tuple[Witness, ...]
     issues: tuple[Issue, ...]
     attempts: int
+    identities: ResolverView | None = field(default=None, repr=False, compare=False)
+    group_limits: tuple[tuple[Subject, int], ...] = ()
 
     @property
     def coverage_complete(self) -> bool:

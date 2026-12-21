@@ -422,6 +422,7 @@ async def _read(reader: Reader, needs: tuple[Need, ...], attempt: int) -> Readin
     queue = tuple(n for n in required if n in required[:2] or n.membership in requested)
     listings = tuple([await current.fetch(n) for n in queue])
     inventory = Inventory(tenant, tuple(Listing(b.coverage, b.rows) for b in listings))
+    view = None
     try:
         view = resolver_view(tenant, inventory, reader.client)
         if any(edge.device_family is None for edge in view.edges.identities()):
@@ -460,6 +461,7 @@ async def _read(reader: Reader, needs: tuple[Need, ...], attempt: int) -> Readin
         witnesses,
         tuple(current.issues),
         attempt,
+        view,
     )
 
 

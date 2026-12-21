@@ -8,13 +8,18 @@ from pyvelo.config.compiler.baseline import Baseline
 from pyvelo.config.compiler.dag import Dag, to_dag
 from pyvelo.config.compiler.envelopes import Reading
 from pyvelo.config.compiler.ground import ground
+from pyvelo.config.compiler.keys import Subject
 from pyvelo.config.compiler.observe import observe
 from pyvelo.config.compiler.queries import inventory_needs
 from pyvelo.config.compiler.reconcile import reconcile
+from pyvelo.config.compiler.review import EvidenceSet, Review, review
 from pyvelo.config.compiler.solve import solve
 
 CAPS: Final = replace(
-    CONTRACT, variants=frozenset({"allocate_group", "edit_group", "publish_firewall"})
+    CONTRACT,
+    conditional_version=True,
+    transforms=frozenset({"network", "rule_id", "ref_id"}),
+    variants=frozenset({"allocate_group", "edit_group", "publish_firewall"}),
 )
 
 
@@ -23,9 +28,14 @@ class Scenario:
     reader: RecordedReader
     baseline: Baseline
     dag: Dag
+    plan: Review
+    edges: frozenset[Subject]
 
     async def read(self) -> Reading:
-        return await observe(self.reader, inventory_needs(TENANT))
+        return replace(
+            await observe(self.reader, inventory_needs(TENANT)),
+            group_limits=tuple((e, 3) for e in self.edges),
+        )
 
 
 async def scenario() -> Scenario:
@@ -36,4 +46,9 @@ async def scenario() -> Scenario:
     assert isinstance(solution, Witness)
     reader = consistent_reader()
     reader.capabilities = CAPS
-    return Scenario(reader, example.base, to_dag(solution))
+    dag = to_dag(solution)
+    evidence = EvidenceSet.capture(
+        graph, CAPS, solution.limits, permissions="writer", policy="restricted"
+    )
+    plan = review(positioned(), example.base, changes, dag, evidence)
+    return Scenario(reader, example.base, dag, plan, example.edges)
