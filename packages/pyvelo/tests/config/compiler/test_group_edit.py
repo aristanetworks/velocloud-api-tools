@@ -49,6 +49,10 @@ def test_prefix_change_retains_network_metadata_and_domain_without_a_later_edit(
         NoChange,
     )
     assert before == row
+    interleaved = GroupBase(TENANT, {**row, "data": [original_domain, old]})
+    assert isinstance(
+        edit_group(GroupEdit(addresses=frozenset({network})), interleaved), NoChange
+    )
     with pytest.raises(PutError):
         edit_group(GroupEdit(addresses=frozenset({PREFIX})), base)
 

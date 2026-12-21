@@ -74,6 +74,8 @@ def edit_prefixes(
     written, stored = _stored(row)
     kept = _retained(stored.addresses, frozenset(value)) if retain else []
     held = {entry_key(entry) for entry in kept}
+    if retain and len(kept) == len(stored.addresses) and held == set(value):
+        return written
     addresses: list[Json] = [
         *kept,
         *(
@@ -110,6 +112,12 @@ def edit_domains(
         kept = _retained(list(stored.domains), frozenset(v.lower() for v in value))
         domains.extend(d for d in kept if is_dict(d))
     held = {entry_key(d) for d in domains}
+    if (
+        retain
+        and len(domains) == len(stored.domains)
+        and held == {v.lower() for v in value}
+    ):
+        return written
     domains.extend(
         {"domain": name} for name in sorted(value) if name.lower() not in held
     )
