@@ -14,6 +14,8 @@ from pydantic import MISSING
 from pyvelo.client.enums.configuration import ConfigurationModuleType
 from pyvelo.client.enums.enterprise import NetworkSegmentType
 from pyvelo.client.groups.configuration import ConfigurationGroup
+from pyvelo.client.groups.edge import EdgeGroup
+from pyvelo.client.groups.enterprise import EnterpriseGroup
 from pyvelo.client.models.configuration.common import SegmentMetadata
 from pyvelo.client.models.configuration.firewall.root import FirewallData
 from pyvelo.client.models.configuration.firewall.segment import FirewallSegment
@@ -39,7 +41,7 @@ from pyvelo.client.vco_client import VcoClient
 from pyvelo.core.layers import Edge, Profile
 from pyvelo.testing.fixtures import make_transport, network_segment_wire
 from pyvelo.testing.module_store import ModuleStore, configuration_row, module_row
-from pyvelo.testing.operations import bind_handlers
+from pyvelo.testing.operations import answer, replace_method
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Sequence
@@ -218,8 +220,30 @@ class MockVcoClient(VcoClient):
         self._read_stack: Callable[
             [GetEdgeConfigurationStack], Awaitable[GetEdgeConfigurationStackResult]
         ] = self.edge.get_edge_configuration_stack
-        for group in (self.configuration, self.edge, self.enterprise):
-            bind_handlers(group, self)
+        replace_method(self.edge, EdgeGroup.get_edge_configuration_stack)(
+            self.get_edge_configuration_stack
+        )
+        replace_method(self.configuration, ConfigurationGroup.get_configuration)(
+            self.get_configuration
+        )
+        replace_method(
+            self.configuration, ConfigurationGroup.update_configuration_module
+        )(self.update_configuration_module)
+        replace_method(
+            self.configuration, ConfigurationGroup.insert_configuration_module
+        )(self.insert_configuration_module)
+        answer(self.configuration, ConfigurationGroup.delete_configuration_module)(
+            self.delete_configuration_module
+        )
+        answer(self.enterprise, EnterpriseGroup.get_enterprise_edges)(
+            self.get_enterprise_edges
+        )
+        answer(self.enterprise, EnterpriseGroup.get_enterprise_configurations)(
+            self.get_enterprise_configurations
+        )
+        answer(self.enterprise, EnterpriseGroup.get_enterprise_network_segments)(
+            self.get_enterprise_network_segments
+        )
         self.update_requests: list[UpdateConfigurationModule] = []
         self.insert_requests: list[InsertConfigurationModule] = []
         self.delete_requests: list[DeleteConfigurationModule] = []
@@ -307,14 +331,14 @@ class MockVcoClient(VcoClient):
 
     async def get_enterprise_configurations(
         self, request: GetEnterpriseConfigurations
-    ) -> Sequence[EnterpriseConfigurationProfile]:
+    ) -> list[EnterpriseConfigurationProfile]:
         """Return the empty profile list."""
         self.calls.append(("get_enterprise_configurations", request))
         return []
 
     async def get_enterprise_network_segments(
         self, request: GetEnterpriseNetworkSegments
-    ) -> Sequence[NetworkSegment]:
+    ) -> list[NetworkSegment]:
         """Return the global segment."""
         self.calls.append(("get_enterprise_network_segments", request))
         return [

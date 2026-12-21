@@ -11,6 +11,7 @@ import pytest
 from pyvelo.client.enums.monitoring import DegradationViewBy, DegradationWith
 from pyvelo.client.exceptions import VcoError, VcoOperationError
 from pyvelo.client.filters.report import Reported
+from pyvelo.client.groups.monitoring import MonitoringGroup
 from pyvelo.client.schemas.monitoring import (
     GetLinkDegradationSummary,
     GetLinkDegradationSummaryResult,
@@ -22,7 +23,7 @@ from pyvelo.frames.frame import Frame
 from pyvelo.frames.meta import FrameMeta
 from pyvelo.frames.reader import FrameReader
 from pyvelo.testing import MockVcoClientFactory
-from pyvelo.testing.operations import StubRead
+from pyvelo.testing.operations import stub
 
 from ._display import check_golden
 from ._type_support import CALLER_TAG, CallerTagObserver
@@ -262,7 +263,9 @@ async def test_bucket_calls_respect_series_limit(
         return Reported(result, None)
 
     monkeypatch.setattr(
-        client.monitoring, "get_link_degradation_summary", StubRead(summary)
+        client.monitoring,
+        "get_link_degradation_summary",
+        stub(MonitoringGroup.get_link_degradation_summary, summary),
     )
     reader = FrameReader(client, enterprise_id=1)
     frame = await reader.get_link_degradation_series(
@@ -583,7 +586,9 @@ async def test_series_keeps_bucket_order_when_second_finishes_first(
         )
 
     monkeypatch.setattr(
-        client.monitoring, "get_link_degradation_summary", StubRead(summary)
+        client.monitoring,
+        "get_link_degradation_summary",
+        stub(MonitoringGroup.get_link_degradation_summary, summary),
     )
     async with asyncio.timeout(2):
         frame = await FrameReader(client).get_link_degradation_series(
@@ -619,7 +624,9 @@ async def test_cancel_series_joins_active_buckets_and_skips_queued_reads(
             closed += 1
 
     monkeypatch.setattr(
-        client.monitoring, "get_link_degradation_summary", StubRead(summary)
+        client.monitoring,
+        "get_link_degradation_summary",
+        stub(MonitoringGroup.get_link_degradation_summary, summary),
     )
 
     async def read() -> None:

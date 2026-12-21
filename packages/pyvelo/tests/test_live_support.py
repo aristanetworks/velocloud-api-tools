@@ -39,6 +39,7 @@ from pyvelo.client.catalog import catalog
 from pyvelo.client.endpoints import Declared
 from pyvelo.client.enums.configuration import ConfigurationModuleName as Name
 from pyvelo.client.exceptions import PRECONDITION_FAILED, LossyFieldError, WriteAnswer
+from pyvelo.client.groups.configuration import ConfigurationGroup
 from pyvelo.client.groups.edge import EdgeGroup
 from pyvelo.client.groups.enterprise import EnterpriseGroup
 from pyvelo.client.models.configuration.qos.root import ServiceRateLimit
@@ -70,7 +71,7 @@ from pyvelo.testing import (
     make_module_json,
     make_transport,
 )
-from pyvelo.testing.operations import StubRead
+from pyvelo.testing.operations import stub
 from refs_helpers import (
     DNS_A,
     SEG0,
@@ -1961,7 +1962,9 @@ async def test_delete_module_sends_through_the_clients_own_delete(
         return await delete(request)
 
     monkeypatch.setitem(
-        vars(lab.client.configuration), "delete_configuration_module", StubRead(spy)
+        vars(lab.client.configuration),
+        "delete_configuration_module",
+        stub(ConfigurationGroup.delete_configuration_module, spy),
     )
     async with live.restoring(site):
         await live.delete_module(site, 1)

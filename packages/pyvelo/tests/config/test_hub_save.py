@@ -37,6 +37,8 @@ from pyvelo.client.exceptions import (
     RefsDroppedError,
     VcoError,
 )
+from pyvelo.client.groups.edge import EdgeGroup
+from pyvelo.client.groups.enterprise import EnterpriseGroup
 from pyvelo.client.hub_services import BACKHAUL_REF, CLUSTER_HUB_REF, EDGE_HUB_REF
 from pyvelo.client.models.configuration.device_settings.root import DeviceSettingsData
 from pyvelo.client.schemas.enterprise import EdgeHubClusterService, EdgeHubService
@@ -59,7 +61,7 @@ from pyvelo.config.state import ConfigState
 from pyvelo.core import ConfigContext, delete
 from pyvelo.core.identity import HubServiceNotFoundError
 from pyvelo.testing import ModuleStore
-from pyvelo.testing.operations import StubRead
+from pyvelo.testing.operations import stub
 from refs_helpers import CONFIG, DS_ID, QOS_ID, segment_row
 from segment_helpers import GLOBAL, GUEST, Segment, ds_entry, firewall_entry, qos_entry
 from test_backhaul_refs_state import (  # pyright: ignore[reportImplicitRelativeImport]
@@ -508,7 +510,9 @@ async def test_a_disable_answered_null_counts_as_done(
         return await original(request)
 
     monkeypatch.setitem(
-        vars(pipeline.client.edge), "disable_edge_backhaul", StubRead(deleted_meanwhile)
+        vars(pipeline.client.edge),
+        "disable_edge_backhaul",
+        stub(EdgeGroup.disable_edge_backhaul, deleted_meanwhile),
     )
 
     # The row stays in the module: the service is gone, which the write does not check.
@@ -676,8 +680,8 @@ async def test_a_conflict_of_the_module_write_after_a_step_is_the_cause() -> Non
             store.other_writer(DS_ID, elsewhere)
         return await original(request)
 
-    vars(pipeline.client.enterprise)["get_enterprise_services"] = StubRead(
-        other_writer_after_the_steps
+    vars(pipeline.client.enterprise)["get_enterprise_services"] = stub(
+        EnterpriseGroup.get_enterprise_services, other_writer_after_the_steps
     )
 
     with pytest.raises(SaveStepError) as failed:
@@ -827,8 +831,8 @@ async def test_a_failure_of_the_second_services_read_is_a_save_step_error() -> N
             raise VcoError("the VCO is gone")
         return await original(request)
 
-    vars(pipeline.client.enterprise)["get_enterprise_services"] = StubRead(
-        second_read_fails
+    vars(pipeline.client.enterprise)["get_enterprise_services"] = stub(
+        EnterpriseGroup.get_enterprise_services, second_read_fails
     )
 
     with pytest.raises(SaveStepError) as failed:
@@ -860,7 +864,9 @@ async def test_a_cancellation_of_a_step_propagates_unchanged() -> None:
     async def canceled_call(_request: Any) -> Any:
         raise canceled
 
-    vars(pipeline.client.edge)["enable_edge_hub"] = StubRead(canceled_call)
+    vars(pipeline.client.edge)["enable_edge_hub"] = stub(
+        EdgeGroup.enable_edge_hub, canceled_call
+    )
 
     with pytest.raises(asyncio.CancelledError) as raised:
         _ = await pipeline.save(state)
@@ -881,7 +887,9 @@ def test_a_keyboard_interrupt_of_a_step_propagates_unchanged() -> None:
         async def interrupted_call(_request: Any) -> Any:
             raise interrupt
 
-        vars(pipeline.client.edge)["enable_edge_hub"] = StubRead(interrupted_call)
+        vars(pipeline.client.edge)["enable_edge_hub"] = stub(
+            EdgeGroup.enable_edge_hub, interrupted_call
+        )
         _ = await pipeline.save(state)
 
     with pytest.raises(KeyboardInterrupt) as raised:
@@ -932,8 +940,8 @@ async def test_a_stored_write_the_version_read_finds_counts_as_done_before_the_s
             raise VcoError("the VCO is gone")
         return await original(request)
 
-    vars(pipeline.client.enterprise)["get_enterprise_services"] = StubRead(
-        third_read_fails
+    vars(pipeline.client.enterprise)["get_enterprise_services"] = stub(
+        EnterpriseGroup.get_enterprise_services, third_read_fails
     )
 
     with pytest.raises(VcoError) as failed:

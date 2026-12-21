@@ -88,7 +88,7 @@ from pydantic import MISSING
 from pyvelo.client import VcoClient, VcoOperationError
 from pyvelo.client.enums.configuration import ConfigurationModuleName as Name
 from pyvelo.client.enums.profiles import GetConfigurationWith
-from pyvelo.client.groups.configuration import find_named_module
+from pyvelo.client.groups.configuration import ConfigurationGroup, find_named_module
 from pyvelo.client.models.configuration.qos.root import ServiceRateLimit
 from pyvelo.client.models.configuration.ref_owners import ref_owners
 from pyvelo.client.module_check import data_model
@@ -105,7 +105,7 @@ from pyvelo.client.schemas.configuration import (
 from pyvelo.config import ConfigPipeline, ConfigState, add, delete
 from pyvelo.core import ConfigContext, RowsModifiedConfirmation, VcoModel
 from pyvelo.core.rebase import RawChange, raw_changes
-from pyvelo.testing.operations import StubRead
+from pyvelo.testing.operations import stub
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable
@@ -159,7 +159,7 @@ def calls(vco_client: VcoClient, monkeypatch: pytest.MonkeyPatch) -> Calls:
     monkeypatch.setitem(
         vars(vco_client.configuration),
         "delete_configuration_module",
-        StubRead(spy_delete),
+        stub(ConfigurationGroup.delete_configuration_module, spy_delete),
     )
     return seen
 
