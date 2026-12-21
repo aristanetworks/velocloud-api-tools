@@ -3,7 +3,7 @@ import typing
 from typing import get_args
 
 import pytest
-from pyvelo.core.entities import FrameEntity
+from pyvelo.frames.meta import FrameEntity
 from pyvelo.frames.reader import FrameReader
 from pyvelo.frames.refs import ReadInput, read_inputs
 

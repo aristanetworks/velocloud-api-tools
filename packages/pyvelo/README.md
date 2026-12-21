@@ -721,7 +721,12 @@ A paginated wrapper returns `Paged[T]`. Nothing is sent until it is read.
 | `await p` | Every row, as a list. |
 | `async for row in p` | Rows, one page fetched at a time. |
 | `async for page in p.pages()` | One list per page. |
-| `await p.collect(n)` | `Collected(items, truncated, reason, scanned, matched)` with at most `n` items. |
+| `await p.collect(n)` | `Collected(items, truncated, reason, scanned, matched, missing, rest)` with at most `n` items; `rest` reads on from where the collect stopped, or is `None`. |
+| `async for items in p.batches(n)` | Lists of at most `n` items, each collected where the one before stopped. |
+
+A paged operation read from a client group can also start from a saved cursor
+(`client.enterprise.get_enterprise_edges.resume(link)(enterprise_id=1)`), and one
+the VCO counts has `count(...)`, which takes the same fields and filters.
 
 `has_more`, `next_page_link`, `scanned`, `matched`, `truncated` and
 `truncated_reason` live on the `Paged` and reset on each read. The request is
@@ -801,7 +806,7 @@ async def follow(host, token, enterprise_ids, shutdown, save_batch):
     async with VcoClient(host, token) as client:
 
         async def consume(enterprise_id):
-            async for batch in client.stream_events(enterprise_id):
+            async for batch in client.event.stream_events(enterprise_id):
                 await save_batch(enterprise_id, batch)
 
         async with anyio.create_task_group() as workers:

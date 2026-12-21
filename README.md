@@ -36,14 +36,12 @@ import asyncio
 
 from pyvelo.client import VcoClient, get_vco_credentials
 from pyvelo.client.enums import EdgeState
-from pyvelo.client.schemas.enterprise import GetEnterpriseEdges
 
 
 async def main() -> None:
     host, token = get_vco_credentials()
     async with VcoClient(host, token) as client:
-        edges = await client.get_enterprise_edges(GetEnterpriseEdges(enterprise_id=1))
-        for edge in edges:
+        async for edge in client.enterprise.get_enterprise_edges(enterprise_id=1):
             if edge.edge_state != EdgeState.CONNECTED:
                 print(f"{edge.name}: {edge.edge_state}")
 

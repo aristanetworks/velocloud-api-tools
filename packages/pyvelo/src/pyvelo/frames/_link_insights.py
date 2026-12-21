@@ -56,10 +56,16 @@ if TYPE_CHECKING:
         GetLinkInsightsOverviewResult,
         LinkFlapSummaryItem,
     )
-    from pyvelo.core.entities import FrameEntity
     from pyvelo.core.identity import EdgeIdentity, LinkIdentity
     from pyvelo.frames.frame import Frame
-    from pyvelo.frames.meta import AppliedFilter, Direction, Severity, Source, Stage
+    from pyvelo.frames.meta import (
+        AppliedFilter,
+        Direction,
+        FrameEntity,
+        Severity,
+        Source,
+        Stage,
+    )
     from pyvelo.resolvers.base import ResolverRegistry
 
 ZERO_UUID: Final = "00000000-0000-0000-0000-000000000000"

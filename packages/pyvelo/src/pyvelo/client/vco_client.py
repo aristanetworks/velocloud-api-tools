@@ -62,6 +62,7 @@ class VcoClient(VcoClientProtocol):
     ) -> None:
         """A client of the VCO at *vco_fqdn*, signed in with the API *token*.
 
+        *enterprise_id* is sent with every request that takes one and leaves it unset.
         *max_concurrent_requests* caps the requests in flight, and
         *max_requests_per_window* the requests sent in each 5-second window; ``None``
         sets no cap. A request answered 429 is sent again up to *max_retries* times,

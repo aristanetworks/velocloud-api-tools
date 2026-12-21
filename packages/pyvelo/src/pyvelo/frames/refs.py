@@ -14,7 +14,7 @@ from pyvelo.client.schemas.monitoring import NniIdentifier
 if typing.TYPE_CHECKING:
     from collections.abc import Callable
 
-    from pyvelo.core.entities import FrameEntity
+    from pyvelo.frames.meta import FrameEntity
 
 
 @dataclass(frozen=True)
