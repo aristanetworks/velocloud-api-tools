@@ -34,6 +34,7 @@ from pyvelo.config.compiler.envelopes import (
     Module,
     PageBatch,
     Reading,
+    Witness,
     fingerprint,
     limitation,
     module_witness,
@@ -246,6 +247,8 @@ def _modules(
         if isinstance(owner, EdgeId) and capabilities.optional_edge_qos
         else PROFILE_MODULES
     )
+    if isinstance(owner, EdgeId) and capabilities.optional_edge_firewall:
+        required = required.difference({"firewall"})
     if not required <= names:
         raise ValueError("Required module absent")
     return result
@@ -277,7 +280,7 @@ def _membership(batch: PageBatch) -> str:
 @dataclass(frozen=True, slots=True)
 class _ProfileWitness:
     logical_id: str | None
-    content: str
+    content: frozenset[Witness]
 
 
 class _MovedError(ValueError):
@@ -301,7 +304,10 @@ def _stack(
     witness = profiles[profile]
     if witness.logical_id is not None and parent.get("logicalId") != witness.logical_id:
         raise _MovedError
-    if fingerprint(*_objects(parent.get("modules"))) != witness.content:
+    copied = _modules(
+        _objects(parent.get("modules")), profile, profile.value, batch, capabilities
+    )
+    if frozenset(map(module_witness, copied)) != witness.content:
         raise _MovedError
     return _modules(_objects(own.get("modules")), edge, _id(own), batch, capabilities)
 
@@ -384,15 +390,14 @@ class _Round:
             profile = ProfileId(_id(row))
             batch = await self.fetch(module_need(tenant, profile))
             if not batch.issues:
-                self.modules.extend(
-                    _modules(
-                        batch.rows, profile, profile.value, batch, self.capabilities
-                    )
+                stored = _modules(
+                    batch.rows, profile, profile.value, batch, self.capabilities
                 )
+                self.modules.extend(stored)
                 logical = row.get("logicalId")
                 profiles[profile] = _ProfileWitness(
                     logical if isinstance(logical, str) else None,
-                    fingerprint(*batch.rows),
+                    frozenset(map(module_witness, stored)),
                 )
         configs = {p.value for p in profiles}
         for row in inventory.rows("edges"):
@@ -422,8 +427,6 @@ async def _read(reader: Reader, needs: tuple[Need, ...], attempt: int) -> Readin
     view = None
     try:
         view = resolver_view(tenant, inventory, reader.client)
-        if any(edge.device_family is None for edge in view.edges.identities()):
-            current.issues.append(limitation("incomplete_coverage"))
         for entry in entries(inventory.rows("services")):
             _ = entry.logical_id()
         for row in (

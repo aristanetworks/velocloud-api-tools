@@ -4,10 +4,13 @@ from uuid import UUID
 
 import pytest
 from compiler_readings import CONTRACT, TENANT, RecordedReader
+from pyvelo.config.bindings.helpers import as_object, rows_at
 from pyvelo.config.compiler.coverage import Need, covers
+from pyvelo.config.compiler.decode import decode
 from pyvelo.config.compiler.envelopes import PageBatch
 from pyvelo.config.compiler.observe import observe
 from pyvelo.config.compiler.queries import inventory_needs
+from pyvelo.config.compiler.values import Unknown
 from pyvelo.core.identity import EdgeId
 from pyvelo.core.json import is_dict, is_list
 
@@ -156,8 +159,14 @@ async def test_only_assignment_and_identity_changes_invalidate_edge_membership()
     reader = RecordedReader()
     next(iter(reader.fake.store.edges.values()))["modelNumber"] = "unsupported"
     unknown = await observe(reader, inventory_needs(TENANT))
-    assert not unknown.coverage_complete
-    assert unknown.inventory.rows("edges")
+    assert unknown.coverage_complete
+    assert unknown.identities
+    graph = decode(unknown, unknown.identities)
+    assert Unknown("unknown family") in graph.facts.values()
+    next(iter(reader.fake.store.edges.values()))["modelNumber"] = "EDGE510"
+    known = await observe(reader, inventory_needs(TENANT))
+    assert known.identities
+    assert all(e.device_family is not None for e in known.identities.edges.identities())
 
 
 class _ReplacedParent(RecordedReader):
@@ -216,3 +225,56 @@ async def test_null_firewall_associations_require_an_explicit_response_contract(
     reader.capabilities = replace(CONTRACT, null_firewall_refs_empty=True)
     complete = await observe(reader, inventory_needs(TENANT))
     assert complete.coverage_complete
+
+
+class _StackReader(RecordedReader):
+    change: str = "copy"
+
+    @override
+    async def fetch(self, need: Need) -> PageBatch:
+        batch = await super().fetch(need)
+        if need.population not in ("modules", "stacks"):
+            return batch
+        if self.change == "missing":
+            if need.population == "stacks":
+                own = batch.rows[0]
+                own["modules"] = [
+                    m for m in rows_at(own, "modules") if m["name"] != "firewall"
+                ]
+            return batch
+        direct = need.population == "modules"
+        rows = batch.rows if direct else rows_at(batch.rows[1], "modules")
+        module = next(m for m in rows if m["name"] == "deviceSettings")
+        module["refs"] = {
+            "example": {
+                "ref": "example",
+                "moduleId": module["id"],
+                "configurationId": module["configurationId"],
+                "type": "example",
+                "enterpriseObjectId": 7,
+                "id": 10 if direct else 11,
+                "data": {"value": direct},
+            }
+        }
+        if not direct and self.change == "target":
+            as_object(as_object(module["refs"])["example"])["enterpriseObjectId"] = 8
+        return batch
+
+
+async def test_stack_comparison_pins_associations_but_ignores_refreshed_copies() -> (
+    None
+):
+    reader = _StackReader()
+    assert (await observe(reader, inventory_needs(TENANT))).coverage_complete
+    reader.change = "target"
+    changed = await observe(reader, inventory_needs(TENANT))
+    assert not changed.coverage_complete
+    assert changed.issues[0].code == "unstable_population"
+
+
+async def test_missing_local_firewall_needs_explicit_inheritance_evidence() -> None:
+    reader = _StackReader()
+    reader.change = "missing"
+    assert not (await observe(reader, inventory_needs(TENANT))).coverage_complete
+    reader.capabilities = replace(CONTRACT, optional_edge_firewall=True)
+    assert (await observe(reader, inventory_needs(TENANT))).coverage_complete

@@ -27,6 +27,7 @@ class Capabilities:
     visible: frozenset[Population] = frozenset()
     omitted_refs_empty: bool = False
     optional_edge_qos: bool = False
+    optional_edge_firewall: bool = False
     null_firewall_refs_empty: bool = False
     variants: frozenset[Publication] = frozenset()
     authorized: frozenset[Operation] = frozenset()
@@ -233,7 +234,7 @@ def module_witness(module: Module) -> Witness:
         try:
             selected["refs"] = [*sorted(association_ids(refs, churn=True).elements())]
         except ValueError:
-            selected["refs"] = "invalid"
+            selected["refs"] = refs
     elif "refs" in row:
         selected["refs"] = None
     return Witness(module.unit, fingerprint(selected))

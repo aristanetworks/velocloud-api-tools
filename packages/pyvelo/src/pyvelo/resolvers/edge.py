@@ -21,7 +21,7 @@ from pyvelo.core.identity import (
 from pyvelo.core.json import Json
 from pyvelo.resolvers._listing import entries
 from pyvelo.resolvers.base import BaseResolver, ResolverContext
-from pyvelo.wire.families import family_of
+from pyvelo.wire.families import FAMILIES, family_of
 
 _KEPT_FIELDS = (
     EdgeField.ID,
@@ -101,7 +101,7 @@ class EdgeResolver(BaseResolver[EdgeIdentity]):
                 entry.name,
                 entry.number,
                 entry.logical_id(),
-                ModelNumber(model) if model in ModelNumber else None,
+                model,
             )
         self._mark_loaded()
 
@@ -110,10 +110,10 @@ class EdgeResolver(BaseResolver[EdgeIdentity]):
         name: str,
         edge_id: int,
         logical_id: UUID,
-        model_number: ModelNumber | None,
+        model_number: str | None,
     ) -> None:
-        family = (
-            DeviceFamily(family_of(model_number)) if model_number is not None else None
-        )
-        identity = EdgeIdentity(name, edge_id, logical_id, model_number, family)
+        key = family_of(model_number) if model_number else None
+        family = DeviceFamily(key) if key is not None and key in FAMILIES else None
+        model = ModelNumber(model_number) if model_number in ModelNumber else None
+        identity = EdgeIdentity(name, edge_id, logical_id, model, family)
         self._register(name, identity, id=edge_id, logical_id=logical_id)
