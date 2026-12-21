@@ -33,6 +33,12 @@ from pyvelo.frames._helpers import (
 )
 from pyvelo.frames._inventory import attr, plain
 from pyvelo.frames._link_insights import LINK_IDENTITY_COLUMNS, LINK_IP_ADDRESS
+from pyvelo.frames._link_insights_series import (
+    BUCKET_END,
+    BUCKET_START,
+    bucket_series,
+    bucket_series_frame,
+)
 from pyvelo.frames._metric_series import series_output
 from pyvelo.frames.columns import UTC_TIMESTAMP, Col, Output, totals_frame
 from pyvelo.frames.id_columns import (
@@ -48,10 +54,10 @@ from pyvelo.frames.id_columns import (
     LINK_LOGICAL_ID,
     LINK_NAME,
 )
-from pyvelo.frames.meta import ColumnMeta, Facets, Vantage
+from pyvelo.frames.meta import ENTITY_KEYS, ColumnMeta, Facets, Vantage
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
     from pyvelo.client.schemas.metrics import (
         AggregateEdgeLinkMetricsItem,
@@ -59,6 +65,7 @@ if TYPE_CHECKING:
         EdgeLinkSeriesItem,
     )
     from pyvelo.core import ApiInterval
+    from pyvelo.frames._buckets import Bucket, BucketGrid
     from pyvelo.frames._edge import EdgeReadContext
     from pyvelo.frames._names import Names
     from pyvelo.frames._time import SentGrid
@@ -338,6 +345,14 @@ AGGREGATE_IDENTITY: Final[tuple[Col, ...]] = (
 )
 
 
+_AGGREGATE_VANTAGE: Final = Vantage(entity="edge", column="edge_id")
+_LINK_GRAIN: Final = ENTITY_KEYS["link"]
+NULL_FILLED: Final = (
+    "a null measure means the VCO sent no row for that link in that bucket,"
+    " as it does when the link's edge reported no samples; it is not a zero"
+)
+
+
 def _aggregate_identity(
     item: AggregateEdgeLinkMetricsItem, enterprise_id: int | None
 ) -> dict[str, object]:
@@ -377,6 +392,19 @@ def aggregate_link(measures: Sequence[Col]) -> Output:
     return Output("link", (*AGGREGATE_IDENTITY, *measures))
 
 
+def _aggregate_rows(
+    items: Sequence[AggregateEdgeLinkMetricsItem],
+    measures: Sequence[Col],
+    enterprise_id: int | None,
+) -> list[dict[str, object]]:
+    convert = {m.name: cell_converter(m) for m in measures}
+    return [
+        _aggregate_identity(item, enterprise_id)
+        | {name: f(getattr(item, name, None)) for name, f in convert.items()}
+        for item in items
+    ]
+
+
 def aggregate_link_frame(
     items: Sequence[AggregateEdgeLinkMetricsItem],
     metrics: Sequence[AggregateEdgeLinkMetric] | None,
@@ -387,17 +415,72 @@ def aggregate_link_frame(
 ) -> Frame:
     """One row per link across the enterprises the VCO returned."""
     measures = link_measures(metrics, AggregateEdgeLinkMetric)
-    convert = {m.name: cell_converter(m) for m in measures}
-    rows = [
-        _aggregate_identity(item, enterprise_id)
-        | {name: f(getattr(item, name, None)) for name, f in convert.items()}
-        for item in items
-    ]
     return totals_frame(
-        rows,
+        _aggregate_rows(items, measures, enterprise_id),
         aggregate_link(measures),
         enterprise_id=enterprise_id,
         source=source,
         interval=interval,
-        vantage=Vantage(entity="edge", column="edge_id"),
+        vantage=_AGGREGATE_VANTAGE,
+    )
+
+
+def aggregate_link_series(measures: Sequence[Col]) -> Output:
+    """The output of the enterprise's link metrics per bucket with *measures*."""
+    return bucket_series(aggregate_link(measures))
+
+
+def _link_key(row: Mapping[str, object]) -> tuple[object, ...]:
+    return tuple(row[name] for name in _LINK_GRAIN)
+
+
+def _keyed_rows(
+    rows: Sequence[dict[str, object]], span: Bucket
+) -> dict[tuple[object, ...], dict[str, object]]:
+    keyed: dict[tuple[object, ...], dict[str, object]] = {}
+    for row in rows:
+        key = _link_key(row)
+        if key in keyed:
+            msg = f"Returned link {key} twice in bucket {span.start:%Y-%m-%dT%H:%MZ}"
+            raise VcoOperationError(_METHOD, msg)
+        keyed[key] = row
+    return keyed
+
+
+def aggregate_link_series_frame(
+    buckets: Sequence[tuple[Bucket, Sequence[AggregateEdgeLinkMetricsItem]]],
+    metrics: Sequence[AggregateEdgeLinkMetric] | None,
+    *,
+    enterprise_id: int | None,
+    grid: BucketGrid,
+    source: Source,
+) -> Frame:
+    """One row per bucket and link seen in any bucket; null where the VCO sent none."""
+    measures = link_measures(metrics, AggregateEdgeLinkMetric)
+    found = [
+        (span, _keyed_rows(_aggregate_rows(items, measures, enterprise_id), span))
+        for span, items in buckets
+    ]
+    latest: dict[tuple[object, ...], dict[str, object]] = {}
+    for _, keyed in found:
+        latest.update(keyed)
+    rows: list[dict[str, object]] = []
+    filled = False
+    for span, keyed in found:
+        times = {BUCKET_START.name: span.start, BUCKET_END.name: span.end}
+        for key, last in latest.items():
+            row = keyed.get(key)
+            if row is None:
+                filled = True
+                row = {c.name: last[c.name] for c in AGGREGATE_IDENTITY}
+            rows.append(times | row)
+    return bucket_series_frame(
+        rows,
+        aggregate_link_series(measures),
+        grid=grid,
+        grain=[BUCKET_START.name, *_LINK_GRAIN],
+        enterprise_id=enterprise_id,
+        vantage=_AGGREGATE_VANTAGE,
+        source=source,
+        warnings=[NULL_FILLED] if filled else [],
     )

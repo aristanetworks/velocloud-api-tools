@@ -18,10 +18,13 @@ from pyvelo.frames.meta import ColumnMeta
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
+    from pydantic import JsonValue
+
     from pyvelo.client.enums.monitoring import DegradationViewBy
     from pyvelo.frames._buckets import Bucket, BucketGrid
     from pyvelo.frames._link_insights import InsightsContext, SummaryRows
     from pyvelo.frames.frame import Frame
+    from pyvelo.frames.meta import AppliedFilter, Source, Vantage
 
 SERIES_IN_FLIGHT: Final = 2
 BUCKET_ROW_LIMIT: Final = 100
@@ -52,6 +55,7 @@ __all__ = [
     "ZERO_FILLED",
     "ChosenItems",
     "bucket_series",
+    "bucket_series_frame",
     "chosen_items",
     "series_frame",
 ]
@@ -100,10 +104,46 @@ def _series_column(col: Col) -> Col:
     return Col(col.meta.model_copy(update={"agg": "none"}), col.dtype)
 
 
-def bucket_series(ranking: Output) -> Output:
-    """The output of a bucketed series over the items the summary *ranking* ranks."""
-    columns = (BUCKET_START, BUCKET_END, *(_series_column(c) for c in ranking.columns))
-    return Output(ranking.entity, columns)
+def bucket_series(output: Output) -> Output:
+    """The output of *output*'s rows per bucket, led by the bucket's start and end."""
+    columns = (BUCKET_START, BUCKET_END, *(_series_column(c) for c in output.columns))
+    return Output(output.entity, columns)
+
+
+def bucket_series_frame(  # noqa: PLR0913 (the parts of one frame)
+    rows: Sequence[Mapping[str, object]],
+    output: Output,
+    *,
+    grid: BucketGrid,
+    grain: Sequence[str],
+    enterprise_id: int | None,
+    source: Source,
+    warnings: Sequence[str],
+    vantage: Vantage | None = None,
+    filters: AppliedFilter | None = None,
+    others: dict[str, JsonValue] | None = None,
+) -> Frame:
+    """A series frame of *output* over *grid*, noting where it moved the interval."""
+    moved = [
+        *([INTERVAL_WIDENED] if grid.widened else []),
+        *([INTERVAL_CUT] if grid.cut else []),
+    ]
+    return declared_frame(
+        rows,
+        output.columns,
+        kind="series",
+        entity=output.entity,
+        grain=list(grain),
+        enterprise_id=enterprise_id,
+        vantage=vantage,
+        interval_start=grid.start,
+        interval_end=grid.end,
+        bucket_s=int(grid.bucket.total_seconds()),
+        source=source,
+        filters=filters,
+        others=others,
+        warnings=list(dict.fromkeys([*moved, *warnings])),
+    )
 
 
 def _zero_row(
@@ -191,8 +231,6 @@ def series_frame(  # noqa: PLR0913 (the ranking, the buckets and the request)
         filled = filled or found.zero_filled
         folded = folded or found.folded
     warnings = [
-        *([INTERVAL_WIDENED] if grid.widened else []),
-        *([INTERVAL_CUT] if grid.cut else []),
         *ranking.warnings,
         *chosen.warnings,
         *bucket_warnings,
@@ -201,19 +239,14 @@ def series_frame(  # noqa: PLR0913 (the ranking, the buckets and the request)
         *([FOLDED] if folded else []),
         *([ZERO_FILLED] if filled else []),
     ]
-    output = bucket_series(ranking.output)
-    return declared_frame(
+    return bucket_series_frame(
         rows,
-        output.columns,
-        kind="series",
-        entity=output.entity,
-        grain=["ts", *ranking.grain],
+        bucket_series(ranking.output),
+        grid=grid,
+        grain=[BUCKET_START.name, *ranking.grain],
         enterprise_id=ctx.enterprise_id,
-        interval_start=grid.start,
-        interval_end=grid.end,
-        bucket_s=int(grid.bucket.total_seconds()),
         source=ctx.source,
         filters=ctx.filters,
         others=ranking.others,
-        warnings=list(dict.fromkeys(warnings)),
+        warnings=warnings,
     )

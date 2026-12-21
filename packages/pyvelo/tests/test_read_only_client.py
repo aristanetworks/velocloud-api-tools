@@ -174,6 +174,7 @@ def _reader_calls() -> dict[str, list[tuple[tuple[Any, ...], dict[str, Any]]]]:
         "collect_link_degradation_details": [((_CLOSED,), {})],
         "collect_links": [((), {})],
         "get_aggregate_link_metrics": [((_INTERVAL,), {})],
+        "get_aggregate_link_series": [((_CLOSED,), {"bucket": timedelta(days=1)})],
         "get_edge_firewall_metrics": [
             ((1, _INTERVAL, type_, view_by), {})
             for type_, view_by in _FIREWALL_VIEW_BY.items()
