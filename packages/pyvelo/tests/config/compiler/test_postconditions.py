@@ -9,9 +9,10 @@ from pyvelo.client.schemas.configuration import UpdateConfigurationModule
 from pyvelo.client.schemas.enterprise import InsertObjectGroup, UpdateObjectGroup
 from pyvelo.config.bindings.helpers import as_object, module_refs, rows_at
 from pyvelo.config.bindings.rules_get import ADDRESS_GROUP_REF
-from pyvelo.config.compiler.claims import ExactMembers
+from pyvelo.config.compiler.claims import Equals, ExactMembers
 from pyvelo.config.compiler.decode import decode
 from pyvelo.config.compiler.envelopes import Reading
+from pyvelo.config.compiler.keys import Facet, Field
 from pyvelo.config.compiler.publish import Hold, NoChange, Output, VerifiedBindings
 from pyvelo.config.compiler.publish.materialize import (
     Contract,
@@ -50,10 +51,12 @@ async def _replay(number: int) -> dict[str, Json]:
     ambiguous = verify(create.expected, Answer("lost"), graph, current)
     assert isinstance(ambiguous, Uncertain)
     wrong = verify(
-        create.expected, Answer("confirmed", 1, made.id_ + 1), graph, current
+        create.expected, Answer("confirmed", created_id=made.id_ + 1), graph, current
     )
     assert not isinstance(wrong, Verified)
-    result = verify(create.expected, Answer("confirmed", 1, made.id_), graph, current)
+    result = verify(
+        create.expected, Answer("confirmed", created_id=made.id_), graph, current
+    )
     assert isinstance(result, Verified)
     assert result.output is not None
     bound = VerifiedBindings(current.identities, pins.existing, (result.output,))
@@ -112,6 +115,15 @@ def _check_module(expected: Expected, after: Reading) -> None:
             ),
         )
 
+    foreign = copy_json(row.row)
+    module_refs(foreign, ADDRESS_GROUP_REF)[0]["enterpriseId"] = (
+        row.unit.tenant.enterprise_id + 1
+    )
+    contradicted = changed(foreign)
+    assert not isinstance(
+        verify(expected, success, decode(contradicted, after.identities), contradicted),
+        Verified,
+    )
     dropped = copy_json(row.row)
     del as_object(dropped["refs"])[ADDRESS_GROUP_REF]
     broken = changed(dropped)
@@ -158,7 +170,7 @@ async def test_a_verified_group_frees_only_its_own_reservation() -> None:
         assert reading.identities
         result = verify(
             prepared.expected,
-            Answer("confirmed", 1, made.id_),
+            Answer("confirmed", created_id=made.id_),
             decode(reading, reading.identities),
             reading,
         )
@@ -197,7 +209,7 @@ async def test_external_group_added_during_create_is_not_an_approved_predecessor
     assert moved.identities
     result = verify(
         prepared.expected,
-        Answer("confirmed", 1, made.id_),
+        Answer("confirmed", created_id=made.id_),
         decode(moved, moved.identities),
         moved,
     )
@@ -208,7 +220,7 @@ async def test_external_group_added_during_create_is_not_an_approved_predecessor
     assert after.identities
     result = verify(
         prepared.expected,
-        Answer("confirmed", 1, made.id_),
+        Answer("confirmed", created_id=made.id_),
         decode(after, after.identities),
         after,
     )
@@ -260,3 +272,42 @@ async def test_verified_update_compares_only_permitted_network_normalization() -
         ),
         Verified,
     )
+
+    case.reader.fake.store.objects[request.id_]["description"] = "outside"
+    changed = await case.read()
+    assert changed.identities
+    skipped = materialize(
+        step,
+        changed,
+        VerifiedBindings(changed.identities, case.baseline.bindings),
+        contract,
+    )
+    assert isinstance(skipped, Hold)
+
+
+async def test_renaming_a_referenced_group_preserves_its_uses() -> None:
+    example = await load_reading()
+    name = replace(ADDRESSES, path=(Field("name"),), facet=Facet.VALUE)
+    case = publication(
+        example, replace(EMPTY, claims=(claim_for(name, Equals("Replacement")),))
+    )
+    reading = await case.read()
+    assert reading.identities
+    prepared = materialize(
+        case.dag.nodes[1],
+        reading,
+        VerifiedBindings(reading.identities, case.baseline.bindings),
+        Contract(case.plan),
+    )
+    assert isinstance(prepared, Prepared)
+    assert isinstance(prepared.request, UpdateObjectGroup)
+    response = await case.reader.fake.client().update_object_group(prepared.request)
+    after = await case.read()
+    assert after.identities
+    result = verify(
+        prepared.expected,
+        Answer("confirmed", response.rows),
+        decode(after, after.identities),
+        after,
+    )
+    assert isinstance(result, Verified)

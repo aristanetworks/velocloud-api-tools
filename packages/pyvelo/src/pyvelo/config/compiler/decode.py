@@ -105,6 +105,7 @@ def decode(reading: Reading, identities: ResolverView) -> Graph:
         obs.evidence,
         sources,
         reading.witnesses,
+        group_witnesses=reading.group_witnesses,
         proof_identities=tuple(
             reader.identity
             for feature in features

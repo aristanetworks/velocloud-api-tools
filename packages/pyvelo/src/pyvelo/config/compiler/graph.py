@@ -9,7 +9,7 @@ from typing import Literal
 from uuid import UUID
 
 from pyvelo.config.compiler.coverage import Coverage, Membership, Need, Unit, covers
-from pyvelo.config.compiler.envelopes import Witness
+from pyvelo.config.compiler.envelopes import GroupWitness, Witness
 from pyvelo.config.compiler.issues import EvidenceId, Issue, IssueCode, ProofId
 from pyvelo.config.compiler.keys import External, Facet, Layer, Slot, Subject, Tenant
 from pyvelo.config.compiler.resolver_view import Identity
@@ -87,6 +87,7 @@ class Graph:
     evidence: Mapping[EvidenceId, Evidence]
     sources: tuple[Need, ...]
     witnesses: tuple[Witness, ...]
+    group_witnesses: frozenset[GroupWitness] = field(default=frozenset(), kw_only=True)
     proof_identities: tuple[type[Identity], ...] = field(default=(), kw_only=True)
     _coverage: Mapping[Membership, tuple[Coverage, ...]] = field(init=False, repr=False)
     _slots: Mapping[Subject, tuple[Slot, ...]] = field(

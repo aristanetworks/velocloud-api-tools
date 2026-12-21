@@ -12,8 +12,8 @@ from pyvelo.config.compiler.issues import Issue, IssueCode
 from pyvelo.config.compiler.keys import Subject
 from pyvelo.config.compiler.operations import Publication
 from pyvelo.config.compiler.resolver_view import Inventory, ResolverView
-from pyvelo.core.identity import EdgeId, ProfileId
-from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.core.identity import AddressGroupId, EdgeId, ProfileId
+from pyvelo.core.json import Json, is_dict, is_list, whole
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,6 +61,15 @@ class Witness:
 
 
 @dataclass(frozen=True, slots=True)
+class GroupWitness:
+    """The entire row and the part a membership or name edit must retain."""
+
+    key: AddressGroupId
+    revision: str
+    protected: str
+
+
+@dataclass(frozen=True, slots=True)
 class Reading:
     """One bounded interval of observation, including unmet requirements."""
 
@@ -75,6 +84,20 @@ class Reading:
     attempts: int
     identities: ResolverView | None = field(default=None, repr=False, compare=False)
     group_limits: tuple[tuple[Subject, int], ...] = ()
+
+    @property
+    def group_witnesses(self) -> frozenset[GroupWitness]:
+        """Separate protected object fields from membership and save markers."""
+        editable = {"name", "data", "version", "modified"}
+        return frozenset(
+            GroupWitness(
+                AddressGroupId(number),
+                fingerprint(row),
+                fingerprint({k: v for k, v in row.items() if k not in editable}),
+            )
+            for row in self.inventory.rows("address_groups")
+            if (number := whole(row.get("id"))) is not None
+        )
 
     @property
     def witnesses_match(self) -> bool:

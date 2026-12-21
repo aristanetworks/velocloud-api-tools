@@ -26,7 +26,7 @@ from pyvelo.config.compiler.claims import Equals, Missing
 from pyvelo.config.compiler.compare import satisfies
 from pyvelo.config.compiler.coverage import Unit
 from pyvelo.config.compiler.decode import decode
-from pyvelo.config.compiler.envelopes import Reading, fingerprint
+from pyvelo.config.compiler.envelopes import Reading
 from pyvelo.config.compiler.features.firewall import (
     outbound,
     outbound_path,
@@ -56,7 +56,7 @@ from pyvelo.config.compiler.publish.groups import GroupBase, GroupEdit, edit_gro
 from pyvelo.config.compiler.reconcile import reconcile
 from pyvelo.config.compiler.review import EvidenceSet, Progress, Review, check_inputs
 from pyvelo.config.compiler.values import Absent, Known, Value
-from pyvelo.core.identity import AddressGroupIdentity, ResolutionError
+from pyvelo.core.identity import AddressGroupId, AddressGroupIdentity, ResolutionError
 from pyvelo.core.json import Json, copy_json, is_list, same_json, whole
 
 type Request = InsertObjectGroup | UpdateObjectGroup | UpdateConfigurationModule
@@ -82,19 +82,6 @@ class GroupImage:
     name: str
     data: list[Json]
     identity: AddressGroupIdentity | None
-    neighbors: str
-    description: Json
-
-    @staticmethod
-    def outside(reading: Reading, number: int | None) -> str:
-        """Protect the other records sharing this mutation's population witness."""
-        return fingerprint(
-            *(
-                row
-                for row in reading.inventory.rows("address_groups")
-                if whole(row.get("id")) != number
-            )
-        )
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -212,15 +199,7 @@ def _object(
         or name != edit.name
     ):
         raise PutError("Unexpected group postimage")
-    image = GroupImage(
-        name,
-        copy_json(entries),
-        identity,
-        GroupImage.outside(reading, identity.id if identity else None),
-        None
-        if isinstance(base.row, Absent)
-        else copy_json(base.row.get("description")),
-    )
+    image = GroupImage(name, copy_json(entries), identity)
     return image, None if isinstance(result, NoChange) else result
 
 
@@ -526,6 +505,22 @@ def _admitted(
     )
 
 
+def _skippable(expected: Expected, graph: Graph) -> bool:
+    contract = expected.contract
+    old = contract.current
+    if check_inputs(contract.plan, old, contract.verified):
+        return False
+    fresh = old.refresh(graph)
+    image = expected.image
+    if old != fresh and not (
+        isinstance(image, GroupImage)
+        and image.identity is not None
+        and old.permits_group(fresh, AddressGroupId(image.identity.id), create=False)
+    ):
+        return False
+    return settled(expected, graph, expected.pins)
+
+
 def materialize(
     step: Occurrence, reading: Reading, bindings: VerifiedBindings, contract: Contract
 ) -> Prepared | NoChange[Expected] | Hold:
@@ -543,11 +538,7 @@ def materialize(
         if isinstance(result, Hold) or not reading.witnesses_match:
             return result if isinstance(result, Hold) else Hold("stale")
         if isinstance(result, NoChange):
-            return (
-                result
-                if settled(result.expected, graph, bindings.bindings)
-                else Hold("stale")
-            )
+            return result if _skippable(result.expected, graph) else Hold("stale")
         return (
             result if _admitted(result.expected, changes, bindings) else Hold("stale")
         )

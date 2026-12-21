@@ -43,7 +43,7 @@ async def test_only_verified_outputs_and_a_complete_versioned_module_can_publish
     assert current.identities
     result = verify(
         create.expected,
-        Answer("confirmed", 1, made.id_),
+        Answer("confirmed", created_id=made.id_),
         decode(current, current.identities),
         current,
     )

@@ -17,13 +17,14 @@ from pyvelo.config.compiler.changes import ChangeSet
 from pyvelo.config.compiler.compose import Intent
 from pyvelo.config.compiler.coverage import Need, Unit, covers
 from pyvelo.config.compiler.dag import Dag, check_dag
-from pyvelo.config.compiler.envelopes import Capabilities, limitation
+from pyvelo.config.compiler.envelopes import Capabilities, GroupWitness, limitation
 from pyvelo.config.compiler.graph import Graph
 from pyvelo.config.compiler.ground import ground
 from pyvelo.config.compiler.issues import EvidenceId, Issue, ProofId
-from pyvelo.config.compiler.keys import Tenant
+from pyvelo.config.compiler.keys import Field, Slot, Tenant
 from pyvelo.config.compiler.reconcile import reconcile
 from pyvelo.config.compiler.registry import Selector
+from pyvelo.core.identity import AddressGroupId
 from pyvelo.core.json import Json
 
 
@@ -91,11 +92,33 @@ class EvidenceSet:
 
     tenant: Tenant
     contracts: Capabilities
-    witnesses: Mapping[Need | Unit, str]
+    witnesses: Mapping[Need | Unit | Slot, str]
     permissions: str
     limits: Limits
     policy: str
     guard_digest: str
+    groups: frozenset[GroupWitness]
+
+    def permits_group(
+        self, after: "EvidenceSet", key: AddressGroupId, *, create: bool
+    ) -> bool:
+        """Limit a change in the group listing to one approved object."""
+        old = self.witnesses
+        new = after.witnesses
+        if old.keys() != new.keys() or any(
+            old[k] != new[k]
+            and not (isinstance(k, Need) and k.population == "address_groups")
+            for k in old
+        ):
+            return False
+        before = [w.protected for w in self.groups if w.key == key]
+        current = [w.protected for w in after.groups if w.key == key]
+        return (
+            len(current) == 1
+            and (not before if create else before == current)
+            and {w for w in self.groups if w.key != key}
+            == {w for w in after.groups if w.key != key}
+        )
 
     def __post_init__(self) -> None:
         """Detach caller-owned indexes."""
@@ -122,10 +145,15 @@ class EvidenceSet:
         policy: str,
     ) -> "EvidenceSet":
         """Pin complete populations and content witnesses without timestamps."""
-        witnesses: dict[Need | Unit, str] = {
+        witnesses: dict[Need | Unit | Slot, str] = {
             r.need: r.revision for r in graph.coverage if covers(r, r.need)
         }
         witnesses.update((w.unit, w.revision) for w in graph.witnesses)
+        witnesses.update(
+            (slot, _digest(value))
+            for slot, value in graph.facts.items()
+            if slot.path == (Field("group_limit"),)
+        )
         return cls(
             graph.tenant,
             contracts,
@@ -134,6 +162,7 @@ class EvidenceSet:
             limits,
             policy,
             _digest(graph),
+            graph.group_witnesses,
         )
 
 

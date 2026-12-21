@@ -77,7 +77,8 @@ def _scope(item: dict[str, Json], bindings: VerifiedBindings) -> None:
         raise PutError("Invalid segment identity")
 
 
-def _validate_refs(base: ModuleBase, bindings: VerifiedBindings) -> None:
+def validate_refs(base: ModuleBase, bindings: VerifiedBindings) -> None:
+    """Require consistent owners and segment keys on submit and readback."""
     unit = base.module.unit
     row = base.module.row
     check_tenant(unit.tenant, row)
@@ -145,7 +146,7 @@ def associations(
     if not base.complete or base.inventory.revision != bindings.view.inventory_revision:
         return Hold("coverage")
     try:
-        _validate_refs(base, bindings)
+        validate_refs(base, bindings)
         module = copy_json(base.module.row)
         for family, targets in _uses(base, proposed, bindings).items():
             existing = module_refs(module, family)

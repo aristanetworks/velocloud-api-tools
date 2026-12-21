@@ -8,13 +8,16 @@ from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.bindings.helpers import rows_at
 from pyvelo.config.compiler.actions import Footprint
 from pyvelo.config.compiler.baseline import Binding
-from pyvelo.config.compiler.coverage import Need
 from pyvelo.config.compiler.decode import decode
 from pyvelo.config.compiler.envelopes import Reading, association_ids
 from pyvelo.config.compiler.graph import Graph
 from pyvelo.config.compiler.keys import External, Slot
-from pyvelo.config.compiler.publish import Output
-from pyvelo.config.compiler.publish.associations import Postimage
+from pyvelo.config.compiler.publish import Output, VerifiedBindings
+from pyvelo.config.compiler.publish.associations import (
+    ModuleBase,
+    Postimage,
+    validate_refs,
+)
 from pyvelo.config.compiler.publish.materialize import (
     Contract,
     Expected,
@@ -22,9 +25,10 @@ from pyvelo.config.compiler.publish.materialize import (
     settled,
 )
 from pyvelo.config.compiler.review import Progress
-from pyvelo.config.compiler.values import Fact
+from pyvelo.config.compiler.values import Fact, Known
 from pyvelo.core.identity import AddressGroupId, AddressGroupIdentity, ResolutionError
 from pyvelo.core.json import Json, copy_json, is_dict, is_list, same_json, whole
+from pyvelo.resolvers.inventory import continuity
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,7 +77,10 @@ def _outcome(expected: Expected, answer: Answer) -> Divergent | Uncertain | None
         return Divergent("conflict", scope)
     if expected.skipped:
         return None if answer == Answer("skipped") else Uncertain("unverified", scope)
-    if answer.status != "confirmed" or whole(answer.rows) != 1:
+    create = isinstance(expected.image, GroupImage) and expected.image.identity is None
+    if answer.status != "confirmed" or (
+        not (create and answer.rows is None) and whole(answer.rows) != 1
+    ):
         return Uncertain("unverified", scope)
     return None
 
@@ -112,11 +119,7 @@ def _group(
     wanted = image.data
     if "network" in reading.capabilities.transforms:
         data, wanted = _networks(data), _networks(wanted)
-    if (
-        not same_json(data, wanted)
-        or image.neighbors != GroupImage.outside(reading, number)
-        or (image.identity and not same_json(image.description, row.get("description")))
-    ):
+    if not same_json(data, wanted):
         return Divergent("outside_edit", scope)
     owner = expected.step.candidate.operation.entity
     if image.identity is not None:
@@ -149,8 +152,12 @@ def _firewall(
     (module,) = (m for m in reading.modules if m.unit == expected.step.unit)
     data = module.row.get("data")
     refs = module.row.get("refs")
-    if not is_dict(data) or not is_dict(refs):
+    if not is_dict(data) or not is_dict(refs) or not reading.identities:
         return Uncertain("unverified", scope)
+    validate_refs(
+        ModuleBase(module, reading.inventory, reading.capabilities.ordinary),
+        VerifiedBindings(reading.identities, expected.pins),
+    )
     churn = "ref_id" in reading.capabilities.transforms
     if association_ids(image.refs, churn=churn) != association_ids(refs, churn=churn):
         return Divergent("association_lost", scope)
@@ -216,30 +223,39 @@ def _preserved(expected: Expected, after: Graph, output: Output | None) -> bool:
     before = expected.before
     unit = expected.step.unit
     group = expected.image if isinstance(expected.image, GroupImage) else None
-    old = expected.contract.current.witnesses
-    new = expected.contract.current.refresh(after).witnesses
-    if old.keys() != new.keys() or any(
-        old[k] != new[k]
-        and k != unit
-        and not (group and isinstance(k, Need) and k.population == "address_groups")
-        for k in old
+    old = expected.contract.current
+    new = old.refresh(after)
+    target = (
+        output.binding.external.resolver_identity
+        if output
+        else group.identity
+        if group
+        else None
+    )
+    if group:
+        if not isinstance(target, AddressGroupIdentity) or not old.permits_group(
+            new, AddressGroupId(target.id), create=output is not None
+        ):
+            return False
+    elif old.witnesses.keys() != new.witnesses.keys() or any(
+        old.witnesses[k] != new.witnesses[k] and k != unit for k in old.witnesses
     ):
         return False
 
     def protected(graph: Graph) -> dict[Slot, Fact]:
         facts = dict(graph.facts)
-        for slot in graph.facts:
-            if group and isinstance(slot.owner, External):
-                identity = slot.owner.resolver_identity
-                target = group.identity or (
-                    output.binding.external.resolver_identity if output else None
-                )
-                if (
-                    isinstance(identity, AddressGroupIdentity)
-                    and isinstance(target, AddressGroupIdentity)
-                    and identity.id == target.id
-                ):
+        for slot, fact in graph.facts.items():
+            if isinstance(target, AddressGroupIdentity) and isinstance(
+                slot.owner, External
+            ):
+                if continuity(target, slot.owner.resolver_identity) == "same":
                     del facts[slot]
+                elif (
+                    isinstance(fact, Known)
+                    and isinstance(fact.value, External)
+                    and continuity(target, fact.value.resolver_identity) == "same"
+                ):
+                    facts[slot] = Known(External(graph.tenant, target))
             elif (
                 not group
                 and slot in graph.derivations

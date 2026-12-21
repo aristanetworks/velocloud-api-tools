@@ -7,6 +7,7 @@ from pyvelo.config.compiler.baseline import Binding
 from pyvelo.config.compiler.keys import Entity
 from pyvelo.config.compiler.resolver_view import ResolverView
 from pyvelo.core.identity import AddressGroupId, AddressGroupIdentity, ResolutionError
+from pyvelo.resolvers.inventory import continuity
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,4 +70,4 @@ class VerifiedBindings:
             found = self.view.address_groups.lookup_key(AddressGroupId(identity.id))
         except ResolutionError:
             return None
-        return found if found == identity else None
+        return found if continuity(identity, found) == "same" else None
