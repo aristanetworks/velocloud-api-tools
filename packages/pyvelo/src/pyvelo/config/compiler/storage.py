@@ -226,10 +226,12 @@ def transaction(db: sqlite3.Connection, *, write: bool = True) -> Generator[None
         yield
 
 
-def connect(path: Path) -> sqlite3.Connection:
+def connect(path: Path, *, read_only: bool = False) -> sqlite3.Connection:
     """Open only a private, user-owned local database."""
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    if not read_only:
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    flags = os.O_RDONLY | os.O_NONBLOCK if read_only else os.O_CREAT | os.O_RDWR
+    fd = os.open(path, flags | os.O_NOFOLLOW, 0o600)
     try:
         info = os.fstat(fd)
         if (
@@ -241,16 +243,21 @@ def connect(path: Path) -> sqlite3.Connection:
             raise PermissionError("Ledger requires a private file")
     finally:
         os.close(fd)
-    db = sqlite3.connect(path.absolute(), isolation_level=None)
+    location = path.absolute().as_uri() + "?mode=ro" if read_only else path.absolute()
+    db = sqlite3.connect(location, uri=read_only, isolation_level=None)
     try:
-        _initialize(db)
+        _initialize(db, read_only=read_only)
     except BaseException:
         db.close()
         raise
     return db
 
 
-def _initialize(db: sqlite3.Connection) -> None:
+def _initialize(db: sqlite3.Connection, *, read_only: bool) -> None:
+    if read_only:
+        if db.execute("PRAGMA user_version").fetchone()[0] != _VERSION:
+            raise ValueError("Unsupported ledger schema")
+        return
     db.execute("PRAGMA foreign_keys=ON")
     with transaction(db):
         if db.execute("PRAGMA user_version").fetchone()[0] not in (0, _VERSION):

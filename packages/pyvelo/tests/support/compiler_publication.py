@@ -10,7 +10,7 @@ from pyvelo.config.compiler.compose import Intent
 from pyvelo.config.compiler.dag import Dag, to_dag
 from pyvelo.config.compiler.envelopes import Reading
 from pyvelo.config.compiler.ground import ground
-from pyvelo.config.compiler.keys import Subject
+from pyvelo.config.compiler.keys import External, Subject
 from pyvelo.config.compiler.observe import observe
 from pyvelo.config.compiler.queries import inventory_needs
 from pyvelo.config.compiler.reconcile import reconcile
@@ -22,6 +22,8 @@ from pyvelo.config.compiler.review import (
     review,
 )
 from pyvelo.config.compiler.solve import solve
+from pyvelo.config.publication import GroupLimit
+from pyvelo.core.identity import EdgeIdentity
 
 WINDOW: Final = ExclusiveWindow(UUID(int=348), 1, 4_102_444_800)
 
@@ -70,3 +72,16 @@ def publication(example: Example, intent: Intent) -> Scenario:
     )
     plan = review(intent, example.base, changes, dag, evidence)
     return Scenario(reader, example.base, dag, plan, example.edges)
+
+
+def group_limits(case: Scenario) -> tuple[GroupLimit, ...]:
+    return tuple(
+        GroupLimit(
+            edge_id=edge.resolver_identity.id,
+            logical_id=edge.resolver_identity.logical_id,
+            limit=3,
+        )
+        for edge in case.edges
+        if isinstance(edge, External)
+        and isinstance(edge.resolver_identity, EdgeIdentity)
+    )

@@ -1,8 +1,9 @@
-"""Command line: `plan`, `observe`, `apply`, `drift`, `rollback`, `adopt`; `schema`."""
+"""Inspect and manage configuration workspaces."""
 
 import argparse
 import asyncio
 import json
+import sqlite3
 import sys
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
@@ -13,6 +14,15 @@ from pyvelo.client.credentials import get_vco_credentials
 from pyvelo.client.exceptions import VcoCredentialsError
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.config.adopt import adopt
+from pyvelo.config.compiler.baseline import Baseline
+from pyvelo.config.compiler.ledger import Busy, open_ledger
+from pyvelo.config.compiler.observe import ClientReader
+from pyvelo.config.compiler.preview import (
+    Preview,
+    load_preview,
+    preview,
+    render_preview,
+)
 from pyvelo.config.compliance import observed_compliance, render_compliance
 from pyvelo.config.drift_report import drift_lines
 from pyvelo.config.flatten import render_path
@@ -22,6 +32,7 @@ from pyvelo.config.observe import ObserveError, observe
 from pyvelo.config.plan import holds_refusals, plan_offline, render_plan
 from pyvelo.config.plan_run import Planned, plan_unwritten
 from pyvelo.config.problems import DocumentError
+from pyvelo.config.publication import Settings
 from pyvelo.config.read import read_snapshot, render_observations
 from pyvelo.config.run import apply, roll_back
 from pyvelo.config.run_report import RunReport, render_report
@@ -64,6 +75,19 @@ def _named(args: argparse.Namespace) -> _Named:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m pyvelo.config")
     commands = parser.add_subparsers(dest="command", required=True)
+    inspect = commands.add_parser(
+        "preview",
+        help="inspect a version 2 workspace without writing",
+        allow_abbrev=False,
+    )
+    inspect.add_argument("directory", type=Path)
+    inspect.add_argument("--manifest", required=True, type=Path)
+    inspect.add_argument(
+        "--contract", type=Path, help="trusted tenant and visibility evidence"
+    )
+    inspect.add_argument(
+        "--ledger", type=Path, help="existing ledger to read without initialization"
+    )
     plan = commands.add_parser("plan", help="print the changes the files call for")
     plan.add_argument("directory", type=Path)
     observed = commands.add_parser(
@@ -98,11 +122,17 @@ async def _with_client[T](
     act: Callable[[VcoClientProtocol], Awaitable[T]],
     *,
     read_only: bool,
+    max_requests_per_window: int | None = None,
 ) -> T:
     if client is not None:
         return await act(client)
     host, token = get_vco_credentials()
-    async with VcoClient(host, token, read_only=read_only) as live:
+    async with VcoClient(
+        host,
+        token,
+        read_only=read_only,
+        max_requests_per_window=max_requests_per_window,
+    ) as live:
         return await act(live)
 
 
@@ -252,11 +282,74 @@ def _drift(documents: Documents, state: Path, client: VcoClientProtocol | None) 
     return status
 
 
+def _history(path: Path | None, settings: Settings, workspace: str) -> Baseline:
+    if path is None:
+        return Baseline(settings.tenant, 0)
+    with open_ledger(path, workspace=workspace, read_only=True) as ledger:
+        if ledger.pending(settings.tenant):
+            raise Busy
+        return ledger.snapshot(settings.tenant)
+
+
+def _preview(
+    directory: Path,
+    manifest: Path,
+    contract: Path | None,
+    ledger: Path | None,
+    client: VcoClientProtocol | None,
+) -> int:
+    try:
+        intent = load_preview(directory, manifest)
+        settings = Settings.load(contract) if contract else None
+    except (OSError, DocumentError, ValueError, TypeError, RecursionError):
+        sys.stderr.write("Invalid workspace, manifest or contract\n")
+        return 1
+    if not intent.target or intent.issues:
+        sys.stderr.write(" ".join(i.code for i in intent.issues) + "\n")
+        return 1
+    if settings is None:
+        sys.stderr.write("Missing trusted evidence. Supply --contract.\n")
+        return _HELD
+    tenant = settings.tenant
+    try:
+        base = _history(ledger, settings, intent.target.key)
+    except (
+        OSError,
+        Busy,
+        sqlite3.Error,
+        ValueError,
+        TypeError,
+        KeyError,
+        RecursionError,
+    ):
+        sys.stderr.write("Cannot read settled history from the requested ledger\n")
+        return _HELD
+    enterprise = intent.target.enterprise
+
+    async def inspect(vco: VcoClientProtocol) -> Preview:
+        source = ClientReader(vco, tenant, enterprise, settings.capabilities)
+        return await preview(intent, base, source, settings=settings)
+
+    try:
+        result = asyncio.run(
+            _with_client(client, inspect, read_only=True, max_requests_per_window=45)
+        )
+    except VcoCredentialsError:
+        sys.stderr.write("Credentials unavailable\n")
+        return _HELD
+    sys.stdout.write(render_preview(result))
+    return result.exit_code
+
+
 def main(
     argv: Sequence[str] | None = None, client: VcoClientProtocol | None = None
 ) -> int:
     """Run the command, reading the VCO through *client* if given; the exit status."""
     args = _parser().parse_args(argv)
+    if args.command == "preview":
+        return _preview(
+            args.directory, args.manifest, args.contract, args.ledger, client
+        )
     if args.command == "schema":
         schema = json_schemas()[args.kind]
         sys.stdout.write(json.dumps(schema, indent=2, sort_keys=True) + "\n")

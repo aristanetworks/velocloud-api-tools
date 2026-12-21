@@ -1,9 +1,9 @@
 """Opt-in review, execution and recovery with metered Orchestrator clients."""
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import ClassVar, Literal
 from uuid import UUID
 
@@ -49,7 +49,7 @@ from pyvelo.config.compiler.review import (
     Review,
     plan_review,
 )
-from pyvelo.config.compiler.source import read_workspace
+from pyvelo.config.compiler.source import read_manifest, read_metadata, read_workspace
 from pyvelo.config.compiler.transport import send_once
 from pyvelo.core.identity import EdgeId, ProfileId, ProfileIdentity
 
@@ -88,10 +88,39 @@ class Settings(BaseModel):
             raise ValueError("Duplicate capacity record")
         return limits
 
+    @classmethod
+    def load(cls, path: Path) -> "Settings":
+        """Load a bounded installation contract from a regular file."""
+        return cls.model_validate_json(read_metadata(path), extra="forbid")
 
-def load_intent(directory: Path) -> Intent:
+    def with_limits(self, reading: Reading) -> Reading:
+        """Attach only capacity evidence matching the observed edge identities."""
+        scope = reading.scope
+        if not reading.identities or (scope and not scope.profiles):
+            return reading
+        edges = reading.identities.edges
+        selected = assigned(reading.inventory.rows("edges"), scope) if scope else None
+        limits: list[tuple[External, int]] = []
+        for item in self.group_limits:
+            key = EdgeId(item.edge_id)
+            if selected is not None and key not in selected:
+                continue
+            edge = edges.lookup_key(key)
+            if edge.logical_id != item.logical_id:
+                raise RefusalError("replaced")
+            limits.append((External(self.tenant, edge), item.limit))
+        return replace(reading, group_limits=tuple(limits))
+
+
+def load_intent(
+    directory: Path, *, expected: Mapping[PurePosixPath, str] | None = None
+) -> Intent:
     """Bind the full local YAML revision to the intent used for review."""
-    manifest = read_workspace(directory)
+    manifest = (
+        read_workspace(directory)
+        if expected is None
+        else read_manifest(directory, expected)
+    )
     return compose(tuple(parse_part(doc) for doc in manifest.documents), manifest)
 
 
@@ -112,20 +141,7 @@ class _ClientPort:
         self, needs: tuple[Need, ...], *, scope: ReadScope | None = None
     ) -> Reading:
         reading = await observe(self.reader, needs, scope=scope)
-        if not reading.identities or (scope and not scope.profiles):
-            return reading
-        edges = reading.identities.edges
-        selected = assigned(reading.inventory.rows("edges"), scope) if scope else None
-        limits: list[tuple[External, int]] = []
-        for item in self.settings.group_limits:
-            key = EdgeId(item.edge_id)
-            if selected is not None and key not in selected:
-                continue
-            edge = edges.lookup_key(key)
-            if edge.logical_id != item.logical_id:
-                raise RefusalError("replaced")
-            limits.append((External(self.settings.tenant, edge), item.limit))
-        return replace(reading, group_limits=tuple(limits))
+        return self.settings.with_limits(reading)
 
     def contract(self, graph: Graph) -> EvidenceSet:
         return EvidenceSet.capture(

@@ -973,9 +973,13 @@ class Ledger:
 
 
 def open_ledger(
-    path: Path, *, workspace: str = "default", clock: Callable[[], float] = time
+    path: Path,
+    *,
+    workspace: str = "default",
+    clock: Callable[[], float] = time,
+    read_only: bool = False,
 ) -> Ledger:
     """Open one workspace's view of the shared installation."""
     if not workspace.strip():
         raise ValueError("Missing workspace")
-    return Ledger(connect(path), workspace, clock)
+    return Ledger(connect(path, read_only=read_only), workspace, clock)

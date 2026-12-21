@@ -115,22 +115,11 @@ def _show(result: Review | Blocked) -> int:
     return 0
 
 
-def _contract(path: Path) -> Settings:
-    if not path.is_file():
-        raise ValueError("Missing contract")
-    maximum = 4 * 1024 * 1024
-    with path.open("rb") as stream:
-        data = stream.read(maximum + 1)
-    if len(data) > maximum:
-        raise ValueError("Oversized contract")
-    return Settings.model_validate_json(data, extra="forbid")
-
-
 async def _run(args: _Arguments) -> int:
     intent = load_intent(args.directory)
     if not intent.target:
         raise RefusalError("tenant_mismatch")
-    settings = _contract(args.contract)
+    settings = Settings.load(args.contract)
     if args.command != "plan" and not args.ledger.is_file():
         raise RefusalError("storage")
     with open_ledger(args.ledger, workspace=intent.target.key) as ledger:

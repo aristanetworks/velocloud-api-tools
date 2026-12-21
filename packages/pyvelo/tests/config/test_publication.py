@@ -8,7 +8,7 @@ from api_tokens import TOKEN
 from compiler_examples import ADDRESSES, PREFIX, claim_for, create_group
 from compiler_execution import approve
 from compiler_graphs import EMPTY, ORIGIN
-from compiler_publication import CAPS, WINDOW, Scenario, scenario
+from compiler_publication import CAPS, WINDOW, group_limits, scenario
 from compiler_readings import TENANT, RecordedReader, consistent_reader
 from fake_vco_groups import INSERT_GROUP
 from fake_vco_renames import UPDATE_GROUP
@@ -19,15 +19,13 @@ from pyvelo.config.compiler.claims import ExactMembers
 from pyvelo.config.compiler.compose import Selection
 from pyvelo.config.compiler.execute import RefusalError
 from pyvelo.config.compiler.journal import BindCreated, RecoveryEvidence
-from pyvelo.config.compiler.keys import External
 from pyvelo.config.compiler.ledger import open_ledger
 from pyvelo.config.compiler.observe import observe
 from pyvelo.config.compiler.queries import inventory_needs
 from pyvelo.config.compiler.registry import Selector
 from pyvelo.config.compiler.review import Review
-from pyvelo.config.publication import GroupLimit, Settings, connect
+from pyvelo.config.publication import Settings, connect
 from pyvelo.config.publication.__main__ import main
-from pyvelo.core.identity import EdgeIdentity
 from pyvelo.testing import make_transport
 
 
@@ -162,19 +160,6 @@ async def test_client_recovery_binds_only_an_authenticated_identity(
             assert reader.fake.count(INSERT_GROUP) == 1
 
 
-def _limits(case: Scenario) -> tuple[GroupLimit, ...]:
-    return tuple(
-        GroupLimit(
-            edge_id=edge.resolver_identity.id,
-            logical_id=edge.resolver_identity.logical_id,
-            limit=3,
-        )
-        for edge in case.edges
-        if isinstance(edge, External)
-        and isinstance(edge.resolver_identity, EdgeIdentity)
-    )
-
-
 async def test_session_publishes_and_verifies_a_dependent_firewall(
     tmp_path: Path, reader: RecordedReader
 ) -> None:
@@ -182,7 +167,7 @@ async def test_session_publishes_and_verifies_a_dependent_firewall(
     intent = case.plan.intent
     assert intent.target
     intent = replace(intent, target=replace(intent.target, enterprise=ENTERPRISE))
-    limits = _limits(case)
+    limits = group_limits(case)
     settings = _settings().model_copy(update={"group_limits": limits})
     stale = limits[0].model_copy(update={"logical_id": UUID(int=825)})
     unverified = settings.model_copy(update={"group_limits": (stale, *limits[1:])})
@@ -341,7 +326,7 @@ async def test_existing_membership_needs_reviewed_exclusive_coordination(
     tmp_path: Path, reader: RecordedReader
 ) -> None:
     case = await scenario()
-    settings = _settings().model_copy(update={"group_limits": _limits(case)})
+    settings = _settings().model_copy(update={"group_limits": group_limits(case)})
     assert EMPTY.target
     intent = replace(
         EMPTY,

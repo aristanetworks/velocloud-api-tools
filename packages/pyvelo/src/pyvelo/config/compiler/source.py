@@ -84,6 +84,18 @@ class Manifest:
         return digest.hexdigest()
 
 
+def read_metadata(path: Path) -> bytes:
+    """Bound the size of manifest and installation contract inputs."""
+    if not path.is_file():
+        raise ValueError("Expected a regular file")
+    maximum = 4 * 1024 * 1024
+    with path.open("rb") as stream:
+        data = stream.read(maximum + 1)
+    if len(data) > maximum:
+        raise ValueError("Oversized input")
+    return data
+
+
 def _unreadable(error: OSError) -> None:
     raise error
 
