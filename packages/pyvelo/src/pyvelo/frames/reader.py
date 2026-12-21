@@ -658,8 +658,9 @@ class FrameReader:
         tz: str = "UTC",
         metrics: list[AggregateEdgeLinkMetric] | None = None,
     ) -> Frame:
-        """The enterprise's link metrics per *bucket*, one row per bucket and link.
+        """Link metrics per *bucket*, one row per bucket and link, across enterprises.
 
+        Without an enterprise the read covers every enterprise the VCO returns.
         *interval* is widened and cut to whole hours as in
         ``get_link_degradation_series``; buckets are whole days or hours dividing 24
         in *tz*, at most 200, one call each. Every link seen in any bucket gets a

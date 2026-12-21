@@ -519,7 +519,7 @@ AGGREGATE_LINK_METRICS: Final = ReadDecl(
 AGGREGATE_LINK_SERIES: Final = ReadDecl(
     kind="series",
     output=aggregate_link_series(_AGGREGATE_MEASURES),
-    picked_by={"metrics": _AGGREGATE_MEASURES},
+    picked_by=AGGREGATE_LINK_METRICS.picked_by,
     calls=Calls(AGGREGATE_LINK_METRICS.calls.methods, "per_bucket"),
 )
 

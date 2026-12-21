@@ -15,7 +15,6 @@ from pyvelo.client.schemas.metrics import (
 )
 from pyvelo.core import value_or
 from pyvelo.core.identity import link_name
-from pyvelo.frames._buckets import INTERVAL_CUT, INTERVAL_WIDENED
 from pyvelo.frames._edge import (
     edge_cells,
     edge_series_frame,
@@ -34,15 +33,14 @@ from pyvelo.frames._helpers import (
 )
 from pyvelo.frames._inventory import attr, plain
 from pyvelo.frames._link_insights import LINK_IDENTITY_COLUMNS, LINK_IP_ADDRESS
-from pyvelo.frames._link_insights_series import BUCKET_END, BUCKET_START, bucket_series
-from pyvelo.frames._metric_series import series_output
-from pyvelo.frames.columns import (
-    UTC_TIMESTAMP,
-    Col,
-    Output,
-    declared_frame,
-    totals_frame,
+from pyvelo.frames._link_insights_series import (
+    BUCKET_END,
+    BUCKET_START,
+    bucket_series,
+    bucket_series_frame,
 )
+from pyvelo.frames._metric_series import series_output
+from pyvelo.frames.columns import UTC_TIMESTAMP, Col, Output, totals_frame
 from pyvelo.frames.id_columns import (
     EDGE_ID,
     EDGE_LOGICAL_ID,
@@ -472,26 +470,17 @@ def aggregate_link_series_frame(
         times = {BUCKET_START.name: span.start, BUCKET_END.name: span.end}
         for key, last in latest.items():
             row = keyed.get(key)
-            filled = filled or row is None
-            identity = {c.name: last[c.name] for c in AGGREGATE_IDENTITY}
-            rows.append(times | (identity if row is None else row))
-    output = aggregate_link_series(measures)
-    warnings = [
-        *([INTERVAL_WIDENED] if grid.widened else []),
-        *([INTERVAL_CUT] if grid.cut else []),
-        *([NULL_FILLED] if filled else []),
-    ]
-    return declared_frame(
+            if row is None:
+                filled = True
+                row = {c.name: last[c.name] for c in AGGREGATE_IDENTITY}
+            rows.append(times | row)
+    return bucket_series_frame(
         rows,
-        output.columns,
-        kind="series",
-        entity=output.entity,
+        aggregate_link_series(measures),
+        grid=grid,
         grain=[BUCKET_START.name, *_LINK_GRAIN],
         enterprise_id=enterprise_id,
         vantage=_AGGREGATE_VANTAGE,
-        interval_start=grid.start,
-        interval_end=grid.end,
-        bucket_s=int(grid.bucket.total_seconds()),
         source=source,
-        warnings=warnings,
+        warnings=[NULL_FILLED] if filled else [],
     )

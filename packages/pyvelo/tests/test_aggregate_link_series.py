@@ -1,5 +1,4 @@
 from datetime import UTC, datetime, timedelta
-from typing import Any, cast
 
 import httpx2
 import pytest
@@ -14,7 +13,13 @@ from pyvelo.frames.reader import READS
 from pyvelo.testing import MockVcoClientFactory
 
 from ._replay import recording_document
-from ._type_support import JsonObject, parse_json_object
+from ._type_support import (
+    JsonObject,
+    JsonValue,
+    json_list,
+    json_object,
+    parse_json_object,
+)
 
 FOLDER = "aggregate_link_series"
 HOUR = timedelta(hours=1)
@@ -35,12 +40,12 @@ def _bounds(params: JsonObject) -> tuple[datetime, datetime]:
 
 
 def _params(request: httpx2.Request) -> JsonObject:
-    return cast("JsonObject", parse_json_object(request.content)["params"])
+    return json_object(parse_json_object(request.content)["params"])
 
 
-def _recorded_hour(params: JsonObject) -> list[Any]:
+def _recorded_hour(params: JsonObject) -> list[JsonValue]:
     hour = _bounds(params)[0].astimezone(UTC).hour
-    return cast("list[Any]", recording_document(f"hour_{hour:02d}", FOLDER)["result"])
+    return json_list(recording_document(f"hour_{hour:02d}", FOLDER)["result"])
 
 
 async def _series(
