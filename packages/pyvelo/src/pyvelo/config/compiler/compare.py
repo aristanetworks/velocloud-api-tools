@@ -157,12 +157,15 @@ def _assess(
         )
     if isinstance(predicate, ExactMembers):
         decision = _widen(decision, old, predicate)
-    if any(_covers(owner, slot) or _covers(slot, owner) for owner in base.owners):
+    if any(
+        covers_slot(owner, slot) or covers_slot(slot, owner) for owner in base.owners
+    ):
         decision = replace(decision, outcome="hold")
     return Assessment(slot, decision)
 
 
-def _covers(parent: Slot, child: Slot) -> bool:
+def covers_slot(parent: Slot, child: Slot) -> bool:
+    """Whether authority on the parent includes the child slot."""
     return (
         parent.owner == child.owner
         and parent.layer == child.layer
@@ -211,7 +214,7 @@ def compare(
     return tuple(
         Assessment(r.slot, replace(r.decision, outcome="hold"))
         if r.decision.wanted
-        and any(s != r.slot and _covers(s, r.slot) for s in blocked)
+        and any(s != r.slot and covers_slot(s, r.slot) for s in blocked)
         else r
         for r in results
     )
