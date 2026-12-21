@@ -4,44 +4,33 @@ from dataclasses import dataclass, replace
 from typing import Literal
 
 from pyvelo.config.bindings.desired import PutError
-from pyvelo.config.bindings.helpers import rows_at
-from pyvelo.config.compiler.actions import Footprint
-from pyvelo.config.compiler.baseline import Binding
+from pyvelo.config.compiler import registry
 from pyvelo.config.compiler.decode import decode
 from pyvelo.config.compiler.envelopes import (
     Reading,
-    association_ids,
-    entry_witnesses,
-    same_entries,
 )
 from pyvelo.config.compiler.graph import Graph
 from pyvelo.config.compiler.keys import External, Slot
-from pyvelo.config.compiler.publish import Output, VerifiedBindings
-from pyvelo.config.compiler.publish.associations import (
-    ModuleBase,
+from pyvelo.config.compiler.publish import Output
+from pyvelo.config.compiler.publish.contract import (
+    Answer,
+    Divergent,
+    GroupImage,
     Postimage,
-    validate_refs,
+    Uncertain,
 )
 from pyvelo.config.compiler.publish.materialize import (
     Contract,
     Expected,
-    GroupImage,
     settled,
 )
 from pyvelo.config.compiler.review import Progress
 from pyvelo.config.compiler.values import Fact, Known
 from pyvelo.core.identity import AddressGroupId, AddressGroupIdentity, ResolutionError
-from pyvelo.core.json import Json, copy_json, is_dict, is_list, same_json, whole
+from pyvelo.core.json import whole
 from pyvelo.resolvers.inventory import continuity
 
-
-@dataclass(frozen=True, slots=True)
-class Answer:
-    """The transport outcome, separate from the evidence of storage."""
-
-    status: Literal["confirmed", "conflict", "refused", "lost", "skipped"]
-    rows: int | None = None
-    created_id: int | None = None
+__all__ = ["Answer", "Divergent", "Uncertain", "Verified", "verify"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,24 +40,6 @@ class Verified:
     contract: Contract
     output: Output | None
     verified: Literal[True] = True
-
-
-@dataclass(frozen=True, slots=True)
-class Divergent:
-    """A conflict or an observed mismatch requires reconciliation."""
-
-    reason: Literal[
-        "conflict", "refused", "association_lost", "outside_edit", "postcondition"
-    ]
-    refresh: Footprint
-
-
-@dataclass(frozen=True, slots=True)
-class Uncertain:
-    """A potentially dispatched operation without sufficient independent evidence."""
-
-    reason: Literal["unverified", "lost"]
-    refresh: Footprint
 
 
 def _outcome(expected: Expected, answer: Answer) -> Divergent | Uncertain | None:
@@ -81,84 +52,15 @@ def _outcome(expected: Expected, answer: Answer) -> Divergent | Uncertain | None
         return Divergent("conflict", scope)
     if expected.skipped:
         return None if answer == Answer("skipped") else Uncertain("unverified", scope)
+    updated = isinstance(expected.image, Postimage) and answer == Answer(
+        "module_updated"
+    )
     create = isinstance(expected.image, GroupImage) and expected.image.identity is None
-    if answer.status != "confirmed" or (
-        not (create and answer.rows is None) and whole(answer.rows) != 1
+    if not updated and (
+        answer.status != "confirmed"
+        or (not (create and answer.rows is None) and whole(answer.rows) != 1)
     ):
         return Uncertain("unverified", scope)
-    return None
-
-
-def _group(
-    expected: Expected, image: GroupImage, answer: Answer, reading: Reading
-) -> Output | Divergent | Uncertain | None:
-    scope = expected.footprint
-    number = whole(answer.created_id) if image.identity is None else image.identity.id
-    if not number or number < 1 or not reading.identities:
-        return Uncertain("unverified", scope)
-    identity = reading.identities.address_groups.lookup_key(AddressGroupId(number))
-    (row,) = (
-        r
-        for r in reading.inventory.rows("address_groups")
-        if whole(r.get("id")) == number
-    )
-    data = row.get("data")
-    if (
-        identity.name != image.name
-        or not is_list(data)
-        or (image.identity and image.identity.logical_id != identity.logical_id)
-    ):
-        return Divergent("postcondition", scope)
-    network = "network" in reading.capabilities.transforms
-    actual, wanted = entry_witnesses(data), entry_witnesses(image.data)
-    if not same_entries(actual, wanted, network=network):
-        return Divergent("outside_edit", scope)
-    owner = expected.step.candidate.operation.entity
-    if image.identity is not None:
-        return None
-    if any(
-        isinstance(s.owner, External) and s.owner.resolver_identity == identity
-        for s in expected.before.facts
-    ):
-        return Divergent("outside_edit", scope)
-    return Output(
-        expected.step.ordinal,
-        Binding(owner, External(owner.tenant, identity), custody=True),
-    )
-
-
-def _stored(data: dict[str, Json], *, churn: bool) -> dict[str, Json]:
-    if not churn:
-        return data
-    result = copy_json(data)
-    for segment in rows_at(result, "segments"):
-        for rule in rows_at(segment, "outbound"):
-            rule.pop("ruleLogicalId", None)
-    return result
-
-
-def _firewall(
-    expected: Expected, image: Postimage, reading: Reading
-) -> Divergent | Uncertain | None:
-    scope = expected.footprint
-    (module,) = (m for m in reading.modules if m.unit == expected.step.unit)
-    data = module.row.get("data")
-    refs = module.row.get("refs")
-    if not is_dict(refs) and reading.capabilities.refs_known(module.row):
-        refs = {}
-        module = replace(module, row={**module.row, "refs": refs})
-    if not is_dict(data) or not is_dict(refs) or not reading.identities:
-        return Uncertain("unverified", scope)
-    validate_refs(
-        ModuleBase(module, reading.inventory, reading.capabilities.ordinary),
-        VerifiedBindings(reading.identities, expected.pins),
-    )
-    churn = "ref_id" in reading.capabilities.transforms
-    if association_ids(image.refs, churn=churn) != association_ids(refs, churn=churn):
-        return Divergent("association_lost", scope)
-    churn = "rule_id" in reading.capabilities.transforms
-    if not same_json(_stored(data, churn=churn), _stored(image.data, churn=churn)):
-        return Divergent("outside_edit", scope)
     return None
 
 
@@ -180,12 +82,8 @@ def _readback(
         fresh.covers(n) for n in (*before.sources, *fresh.sources)
     ):
         return Uncertain("unverified", scope)
-    image = expected.image
-    result = (
-        _firewall(expected, image, reading)
-        if isinstance(image, Postimage)
-        else _group(expected, image, answer, reading)
-    )
+    publisher = registry.FEATURES.publisher(expected.step.candidate.operation)
+    result = publisher.readback(expected, answer, reading)
     if isinstance(result, (Divergent, Uncertain)):
         return result
     if not reading.witnesses_match:
@@ -211,6 +109,7 @@ def _settle(
         contract.current.refresh(fresh),
         result.binding if result else None,
     )
+    object.__setattr__(progress, "_review", contract.plan)
     return Verified(replace(contract, verified=(*contract.verified, progress)), result)
 
 

@@ -1,6 +1,6 @@
 """Reconcile complete association families against all surviving rule uses."""
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 
 from pyvelo.config.bindings.desired import PutError
 from pyvelo.config.bindings.helpers import module_refs
@@ -10,13 +10,13 @@ from pyvelo.config.bindings.rules_get import (
     GROUP_REFS,
     SERVICE_GROUP_REF,
 )
-from pyvelo.config.compiler.coverage import covers
-from pyvelo.config.compiler.envelopes import Module
+from pyvelo.config.compiler.coverage import Need, covers
+from pyvelo.config.compiler.envelopes import Module, Reading
 from pyvelo.config.compiler.features.firewall import PolicyReader
 from pyvelo.config.compiler.graph import Observations
 from pyvelo.config.compiler.keys import External, Layer
 from pyvelo.config.compiler.publish import Hold, VerifiedBindings
-from pyvelo.config.compiler.queries import module_need
+from pyvelo.config.compiler.publish.contract import Postimage
 from pyvelo.config.compiler.resolver_view import Inventory, check_tenant
 from pyvelo.core.identity import (
     AddressGroupIdentity,
@@ -38,6 +38,18 @@ class ModuleBase:
     inventory: Inventory
     ordinary: frozenset[tuple[str, str]] = frozenset()
 
+    @classmethod
+    def for_write(cls, module: Module, reading: Reading) -> "ModuleBase":
+        """Only an explicitly expanded, certified null may stand for an empty set."""
+        row = module.row
+        if (
+            "refs" in row
+            and row["refs"] is None
+            and reading.capabilities.refs_known(row)
+        ):
+            module = replace(module, row={**row, "refs": {}})
+        return cls(module, reading.inventory, reading.capabilities.ordinary)
+
     @property
     def complete(self) -> bool:
         """Require actual replacement inputs even on reads permitting omitted refs."""
@@ -53,16 +65,18 @@ class ModuleBase:
             and row.get("name") == "firewall"
             and is_dict(row.get("data"))
             and is_dict(row.get("refs"))
-            and covers(m.coverage, module_need(self.inventory.tenant, m.owner))
+            and covers(
+                m.coverage,
+                Need(
+                    self.inventory.tenant,
+                    "modules",
+                    m.owner,
+                    fields=frozenset({"modules", "refs"}),
+                    families=frozenset({"firewall"}),
+                    purpose="uses",
+                ),
+            )
         )
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class Postimage:
-    """The proposed data and association expansion."""
-
-    data: dict[str, Json]
-    refs: Rows = field(default_factory=dict)
 
 
 def _scope(item: dict[str, Json], bindings: VerifiedBindings) -> None:

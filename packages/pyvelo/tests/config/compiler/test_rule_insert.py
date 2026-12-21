@@ -1,6 +1,6 @@
 from dataclasses import replace
 
-from compiler_examples import NEW, PREFIX
+from compiler_examples import GROUP, NEW, PREFIX
 from compiler_publication import scenario
 from compiler_readings import TENANT
 from pyvelo.client.schemas.enterprise import InsertObjectGroup
@@ -126,3 +126,34 @@ def _check_ordinary(
     preserved = edit_firewall(certified, edit, bindings)
     assert not isinstance(preserved, Hold)
     assert preserved.refs["ordinary"] == ordinary
+
+
+async def test_first_group_rule_requires_certified_empty_references() -> None:
+    case = await scenario()
+    reading = await case.read()
+    view = resolver_view(TENANT, reading.inventory, case.reader.client)
+    bindings = VerifiedBindings(view, case.baseline.bindings)
+    group = view.address_groups.identities()[0]
+    module = next(m for m in reading.modules if m.unit == case.dag.nodes[2].unit)
+    member = Member("added")
+    edit = OutboundEdit(
+        Member(str(view.segments.identities()[0].logical_id)),
+        (member,),
+        (RuleEdit(member, "First", "drop", "ipv4", GROUP),),
+    )
+    empty = copy_json(module.row)
+    rows_at(empty, "data", "segments")[0]["outbound"] = []
+    empty["refs"] = None
+    clean = replace(module, row=empty)
+    assert not ModuleBase.for_write(clean, reading).complete
+    certified = replace(
+        reading,
+        capabilities=replace(reading.capabilities, null_firewall_refs_empty=True),
+    )
+    inserted = edit_firewall(ModuleBase.for_write(clean, certified), edit, bindings)
+    assert not isinstance(inserted, Hold)
+    (new_ref,) = module_refs({"refs": inserted.refs}, ADDRESS_GROUP_REF)
+    assert new_ref["enterpriseObjectId"] == group.id
+    assert clean.row["refs"] is None
+    del empty["refs"]
+    assert not ModuleBase.for_write(clean, certified).complete

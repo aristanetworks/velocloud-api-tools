@@ -74,37 +74,57 @@ async def _replay(number: int) -> dict[str, Json]:
         datetime.now(UTC) + timedelta(hours=1),
     )
     progress = result.contract.verified
+    (verified,) = progress
+    for invalid in (
+        replace(verified, output=None),
+        replace(verified, after=replace(verified.after, guard_digest="changed")),
+    ):
+        assert check_review(case.plan, invalid.after, grant, verified=(invalid,))
     assert not check_review(
         case.plan, result.contract.current, grant, verified=progress
     )
     assert check_review(case.plan, case.plan.evidence, grant, verified=progress)
-    await client.update_configuration_module(request)
+    response = await client.update_configuration_module(request)
     if number == 102:
-        saved = case.reader.fake.store.rows[request.configuration_module_id]
-        for index, rule in enumerate(
-            rows_at(rows_at(saved, "data", "segments")[0], "outbound"), 1
-        ):
-            rule["ruleLogicalId"] = str(UUID(int=1000 + index))
+        rules = rows_at(
+            rows_at(
+                case.reader.fake.store.rows[request.configuration_module_id],
+                "data",
+                "segments",
+            )[0],
+            "outbound",
+        )
+        rules[0]["ruleLogicalId"] = str(UUID(int=1001))
+        original = rules[1]["ruleLogicalId"]
+        rules[1]["ruleLogicalId"] = str(UUID(int=1002))
+        changed = await case.read()
+        assert changed.identities
+        replaced = verify(
+            expected,
+            Answer.module(response),
+            decode(changed, changed.identities),
+            changed,
+        )
+        assert isinstance(replaced, Divergent)
+        assert replaced.reason == "outside_edit"
+        rules[1]["ruleLogicalId"] = original
     after = await case.read()
-    _check_module(expected, after)
+    _check_module(expected, after, Answer.module(response))
     return _unbound(request, assigned)
 
 
-def _check_module(expected: Expected, after: Reading) -> None:
+def _check_module(expected: Expected, after: Reading, success: Answer) -> None:
     assert after.identities
     observed = decode(after, after.identities)
     limited = replace(after, group_limits=())
     assert not isinstance(
-        verify(
-            expected, Answer("confirmed", 1), decode(limited, after.identities), limited
-        ),
+        verify(expected, success, decode(limited, after.identities), limited),
         Verified,
     )
     stale = verify(expected, Answer("confirmed", 0), observed, after)
     assert isinstance(stale, Divergent)
     assert stale.reason == "conflict"
     assert stale.refresh == expected.footprint
-    success = Answer("confirmed", 1)
     effect = verify(expected, success, observed, after)
     assert isinstance(effect, Verified)
     assert effect.verified
@@ -252,13 +272,15 @@ async def test_verified_update_compares_only_permitted_network_normalization() -
     assert isinstance(prepared, Prepared)
     request = prepared.request
     assert isinstance(request, UpdateObjectGroup)
-    await case.reader.fake.client().update_object_group(request)
+    updated = await case.reader.fake.client().update_object_group(request)
     entry = case.reader.fake.store.objects[request.id_]["data"][0]
     entry["ip"] = "203.0.113.4"
     after = await case.read()
     assert after.identities
     observed = decode(after, after.identities)
-    confirmed = verify(prepared.expected, Answer("confirmed", 1), observed, after)
+    confirmed = verify(
+        prepared.expected, Answer("confirmed", updated.rows), observed, after
+    )
     assert isinstance(confirmed, Verified)
     noop = materialize(
         step,

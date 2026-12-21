@@ -47,6 +47,17 @@ def test_only_composition_imports_concrete_features() -> None:
         and node.module.startswith("pyvelo.config.compiler.features")
     }
     assert not imports
+    for file in (root / "publish").rglob("*.py"):
+        if file.stem in {"groups", "firewall", "associations"}:
+            continue
+        tree = ast.parse(file.read_text())
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                assert not (node.module or "").startswith(
+                    "pyvelo.config.compiler.features"
+                )
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                assert node.value not in FEATURES.producers
 
 
 async def test_an_added_setting_flows_from_input_to_verified_save(

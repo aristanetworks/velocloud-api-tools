@@ -33,6 +33,9 @@ from pyvelo.config.compiler.graph import Graph
 from pyvelo.config.compiler.issues import Origin, origins
 from pyvelo.config.compiler.keys import Entity, Facet, Layer, Slot, slot_order
 from pyvelo.config.compiler.operations import Publication
+from pyvelo.config.compiler.publish.contract import Publisher
+from pyvelo.config.compiler.publish.firewall import FIREWALL_PUBLISHER
+from pyvelo.config.compiler.publish.groups import GROUP_PUBLISHER
 from pyvelo.config.compiler.values import Absent, Known
 
 
@@ -204,6 +207,7 @@ class Producer:
     accepts: Callable[[Slot, bool], bool]
     build: Callable[[ChangeSet, Operation], Candidate | None]
     verify: Callable[[ChangeSet, Candidate], tuple[Condition, ...]] | None
+    publisher: Publisher
 
     def candidate(self, changes: ChangeSet, operation: Operation) -> Candidate | None:
         """A supported save needs an independent description of its postimage."""
@@ -240,12 +244,14 @@ GROUP_SAVES: Final = (
         lambda s, new: new and s.layer == Layer.ENTERPRISE,
         _group,
         _group_result,
+        GROUP_PUBLISHER,
     ),
     Producer(
         "edit_group",
         lambda s, new: not new and s.layer == Layer.ENTERPRISE,
         _group,
         _group_result,
+        GROUP_PUBLISHER,
     ),
 )
 
@@ -255,5 +261,6 @@ FIREWALL_SAVES: Final = (
         lambda s, new: not new and outbound(s),
         _firewall,
         _policy_result,
+        FIREWALL_PUBLISHER,
     ),
 )

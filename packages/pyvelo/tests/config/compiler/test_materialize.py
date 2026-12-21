@@ -14,11 +14,11 @@ from pyvelo.config.compiler.decode import decode
 from pyvelo.config.compiler.features.firewall import outbound
 from pyvelo.config.compiler.keys import Facet, Field, Member, Slot
 from pyvelo.config.compiler.publish import Hold, VerifiedBindings
+from pyvelo.config.compiler.publish.firewall import outbound_edits
 from pyvelo.config.compiler.publish.materialize import (
     Contract,
     Prepared,
     materialize,
-    outbound_edits,
 )
 from pyvelo.config.compiler.publish.verify import Answer, Verified, verify
 from pyvelo.config.compiler.registry import Selector
@@ -140,7 +140,7 @@ async def test_removing_all_rules_proves_absence_on_effective_consumers() -> Non
     assert isinstance(result.request, UpdateConfigurationModule)
     assert result.request.update.refs == {}
     request = result.request
-    await case.reader.fake.client().update_configuration_module(request)
+    response = await case.reader.fake.client().update_configuration_module(request)
     module = case.reader.fake.store.rows[request.configuration_module_id]
     module.pop("refs", None)
     after = await case.read()
@@ -149,7 +149,7 @@ async def test_removing_all_rules_proves_absence_on_effective_consumers() -> Non
     assert isinstance(
         verify(
             result.expected,
-            Answer("confirmed", 1),
+            Answer.module(response),
             decode(after, after.identities),
             after,
         ),

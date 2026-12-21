@@ -20,7 +20,13 @@ from pyvelo.config.compiler.observe import observe
 from pyvelo.config.compiler.queries import inventory_needs
 from pyvelo.config.compiler.reconcile import reconcile
 from pyvelo.config.compiler.registry import Selector
-from pyvelo.config.compiler.review import EvidenceSet, Grant, check_review, review
+from pyvelo.config.compiler.review import (
+    EvidenceSet,
+    Grant,
+    Progress,
+    check_review,
+    review,
+)
 from pyvelo.config.compiler.solve import solve
 
 
@@ -78,6 +84,8 @@ async def test_review_pins_the_population_and_effects_without_a_grant() -> None:
     )
     assert check_review(original, lowered, grant)
     assert check_review(original, moved, grant)[0].code == "stale"
+    invented = Progress(dag.nodes[1], evidence, moved, None)
+    assert check_review(original, moved, grant, verified=(invented,))[0].code == "stale"
     for altered in (
         replace(evidence, permissions="read"),
         replace(evidence, policy="other"),

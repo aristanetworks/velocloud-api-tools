@@ -11,7 +11,7 @@ from pathlib import PurePath
 from types import MappingProxyType
 from uuid import UUID
 
-from pyvelo.config.compiler.actions import Limits, Occurrence, Operation
+from pyvelo.config.compiler.actions import Bind, Limits, Occurrence, Operation
 from pyvelo.config.compiler.baseline import Baseline, Binding
 from pyvelo.config.compiler.changes import ChangeSet
 from pyvelo.config.compiler.compose import Intent
@@ -174,6 +174,22 @@ class Progress:
     before: EvidenceSet
     after: EvidenceSet
     output: Binding | None
+    _review: "Review | None" = field(init=False, default=None, compare=False)
+
+    def checked(self, plan: "Review") -> bool:
+        """Only the verifier may attest a transition for this particular plan."""
+        produced = {
+            e.entity for e in self.step.candidate.effects if isinstance(e, Bind)
+        }
+        if self._review is not plan:
+            return False
+        if not self.output:
+            return not produced
+        return (
+            produced == {self.output.entity} == {self.step.candidate.operation.entity}
+            and self.output.external.tenant == self.before.tenant
+            and self.output.custody
+        )
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -197,10 +213,12 @@ class Review:
     dag: Dag
     evidence: EvidenceSet
     digest: str = field(init=False)
+    admission: tuple[Issue, ...] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         """Bind all semantic inputs to this approval."""
         object.__setattr__(self, "digest", _digest(self))
+        object.__setattr__(self, "admission", _validate_plan(self))
 
     @property
     def approvals_required(self) -> frozenset[Operation]:
@@ -261,7 +279,8 @@ def check_inputs(
     for receipt in verified:
         step = receipt.step
         if (
-            receipt.before != expected
+            not receipt.checked(plan)
+            or receipt.before != expected
             or step.ordinal in seen
             or plan.dag.nodes.get(step.ordinal) != step
             or not seen.issuperset(step.deps)
@@ -279,6 +298,11 @@ def check_inputs(
         or plan.dag.admission_limits != current.limits
     ):
         return (limitation("stale"),)
+    return plan.admission
+
+
+def _validate_plan(plan: Review) -> tuple[Issue, ...]:
+    current = plan.evidence
     if plan.changes.blocked or any(i.blocking for i in plan.intent.issues):
         return (limitation("blocked_by_policy"),)
     graph = plan.changes.observed

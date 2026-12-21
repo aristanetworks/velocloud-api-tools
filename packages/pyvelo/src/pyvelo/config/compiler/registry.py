@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Final, get_args
 
-from pyvelo.config.compiler.actions import Bind
+from pyvelo.config.compiler.actions import AuxiliaryOperation, Bind, Operation
 from pyvelo.config.compiler.claims import Claim, Contains, Equals, negative
 from pyvelo.config.compiler.features import firewall, groups, inputs, lan, readers
 from pyvelo.config.compiler.features.expansion import Input
@@ -39,6 +39,7 @@ from pyvelo.config.compiler.keys import (
 )
 from pyvelo.config.compiler.loss_contract import LossFeature
 from pyvelo.config.compiler.operations import Publication
+from pyvelo.config.compiler.publish.contract import Publisher
 from pyvelo.config.compiler.read_contract import ReadFeature
 from pyvelo.config.compiler.source import SourceDoc
 from pyvelo.config.compiler.values import Absent, Fact
@@ -173,6 +174,17 @@ class Registry:
         _check_losses(self.entries)
         object.__setattr__(self, "by_kind", MappingProxyType(features))
         object.__setattr__(self, "producers", MappingProxyType(producers))
+
+    def publisher(self, operation: Operation) -> Publisher:
+        """Use only the owning feature's physical editor and verifier."""
+        if operation.variant == "wait" or isinstance(
+            operation.variant, AuxiliaryOperation
+        ):
+            raise ValueError("Unsupported operation")
+        registered = self.producers.get(operation.variant)
+        if registered is None or registered[0] != operation.entity.key.kind:
+            raise ValueError("Unknown publication")
+        return registered[1].publisher
 
     def __iter__(self) -> Iterator[Feature]:
         """Preserve the declared reader and projection order."""

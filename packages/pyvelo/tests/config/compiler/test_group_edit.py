@@ -36,7 +36,15 @@ def test_prefix_change_retains_network_metadata_and_domain_without_a_later_edit(
     assert isinstance(request.data, list)
     assert request.data[0] == old
     assert request.data[-1] == original_domain
-    assert {"domain": "later.example.org"} not in request.data
+    later = {"domain": "later.example.org"}
+    next_base = GroupBase(TENANT, {**row, "data": [*request.data]})
+    second = edit_group(
+        GroupEdit(domains=frozenset({"example.org", later["domain"]})), next_base
+    )
+    assert isinstance(second, UpdateObjectGroup)
+    assert isinstance(second.data, list)
+    assert second.data == [*request.data, later]
+    assert later not in request.data
     assert request.id_ == 3
     assert request.enterprise_id == TENANT.enterprise_id
     assert isinstance(
