@@ -394,14 +394,14 @@ def _independent_saves(region: Region, initial: World) -> bool:
     return True
 
 
-def forced(region: Region, initial: World) -> Witness | Coupled:
+def direct(region: Region, initial: World) -> tuple[Witness, World] | Coupled:
     """Try one stable order of necessary saves, restarting at entry on failure."""
     goals = region.required
     if region.coupled or len(region.candidates) != 1:
         if not _independent_saves(region, initial):
             return Coupled(initial)
     elif region.satisfied(initial) and region.candidates[0].operation.variant != "wait":
-        return Witness((), Cost(), goals)
+        return Witness((), Cost(), goals), initial
     state = initial
     cost = Cost()
     visits = []
@@ -414,4 +414,10 @@ def forced(region: Region, initial: World) -> Witness | Coupled:
         cost += action.cost
     if not region.satisfied(state):
         return Coupled(initial)
-    return Witness(tuple(visits), cost, goals)
+    return Witness(tuple(visits), cost, goals), state
+
+
+def forced(region: Region, initial: World) -> Witness | Coupled:
+    """Report the direct proof without retaining its working state."""
+    result = direct(region, initial)
+    return result if isinstance(result, Coupled) else result[0]

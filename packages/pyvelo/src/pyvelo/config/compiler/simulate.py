@@ -105,8 +105,9 @@ def _propose(state: World, candidate: Candidate) -> World:
     )
     pending = state.obligations | candidate.cleanup
     proposed = World(
-        {**facts, **changes},
+        facts,
         frozenset(outputs),
+        updates=changes,
         waits=state.waits - {candidate} if state.waits else state.waits,
         stale=stale,
         renewed=renewed,

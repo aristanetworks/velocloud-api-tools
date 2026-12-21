@@ -25,7 +25,7 @@ from pyvelo.config.compiler.regions import (
     Coupled,
     Region,
     close,
-    forced,
+    direct,
     occurrence,
     partition,
 )
@@ -162,14 +162,17 @@ class _Plan:
     path: list[Candidate] = field(default_factory=list)
 
     def step(self, region: Region, state: World) -> World | Blocked:
-        decision = forced(region, state)
-        if isinstance(decision, Coupled):
-            decision = search(region, decision.entrance, self.limits)
-            self.counts = replace(
-                self.counts,
-                searched_regions=self.counts.searched_regions + 1,
-                expansions=self.counts.expansions + decision.counts.expansions,
-            )
+        result = direct(region, state)
+        if not isinstance(result, Coupled):
+            proof, after = result
+            self.path.extend(visit.candidate for visit in proof.occurrences)
+            return after
+        decision = search(region, result.entrance, self.limits)
+        self.counts = replace(
+            self.counts,
+            searched_regions=self.counts.searched_regions + 1,
+            expansions=self.counts.expansions + decision.counts.expansions,
+        )
         if isinstance(decision, Blocked):
             return replace(decision, counts=self.counts)
         for visit in decision.occurrences:
@@ -238,6 +241,7 @@ def prepare(problem: Problem, limits: Limits) -> Problem | Blocked:
             issues=problem.issues,
             missing=problem.missing,
         )
+    problem = problem.restricted()
     domain = replace(
         problem,
         goals=_terminal(problem),

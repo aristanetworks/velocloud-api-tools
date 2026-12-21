@@ -1,7 +1,7 @@
 """Finite semantic transitions and their conditional publication records."""
 
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import InitVar, dataclass, field, replace
 from enum import Enum, auto
 from math import isfinite
 from time import monotonic
@@ -282,9 +282,19 @@ class World:
     stale: frozenset[Membership | Range] = frozenset()
     renewed: frozenset[tuple[Scope, Membership | Range]] = frozenset()
 
-    def __post_init__(self) -> None:
-        """Take ownership of the supplied facts."""
-        object.__setattr__(self, "facts", MappingProxyType(dict(self.facts)))
+    updates: InitVar[Mapping[Scope, Known | Missing] | None] = None
+    _hash: int | None = field(default=None, init=False, repr=False, compare=False)
+
+    def __post_init__(self, updates: Mapping[Scope, Known | Missing] | None) -> None:
+        """Apply a delta to a single private copy of the working facts."""
+        facts = (
+            self.facts.copy()
+            if isinstance(self.facts, MappingProxyType)
+            else dict(self.facts)
+        )
+        if updates:
+            facts.update(updates)
+        object.__setattr__(self, "facts", MappingProxyType(facts))
 
     def capture(self, scopes: Iterable[Scope]) -> tuple[Condition, ...]:
         """Pin the requested facts without traversing unrelated units."""
@@ -297,7 +307,9 @@ class World:
     @override
     def __hash__(self) -> int:
         """Compare states independently of edit order."""
-        return hash(
+        if self._hash is not None:
+            return self._hash
+        value = hash(
             (
                 frozenset(self.facts.items()),
                 self.outputs,
@@ -307,6 +319,8 @@ class World:
                 self.renewed,
             )
         )
+        object.__setattr__(self, "_hash", value)
+        return value
 
 
 def with_waits(initial: World, candidates: tuple[Candidate, ...]) -> World:
@@ -327,6 +341,38 @@ class Problem:
     issues: tuple[Issue, ...] = ()
     missing: tuple[Need, ...] = ()
     authorized: frozenset[Operation] = frozenset()
+
+    def working_scopes(self) -> set[Scope]:
+        """Include every predicate, even for alternatives and protected siblings."""
+        scopes: set[Scope] = set()
+        for action in (*self.candidates, *self.initial.waits):
+            scopes.update(action.reads)
+            scopes.update(action.writes)
+            scopes.update(action.footprint.capacity_claims)
+            if action.footprint.opaque:
+                scopes.update(self.protected)
+        for goal in (*self.goals, *self.initial.obligations):
+            if isinstance(goal, Condition):
+                scopes.add(goal.slot)
+                scopes.update(goal.certificates)
+            else:
+                scopes.add(goal.entity)
+        for check in self.invariants:
+            scopes.update(check.inputs)
+        scopes.update(slot for slot in self.protected if slot.owner in scopes)
+        return scopes
+
+    def restricted(self) -> "Problem":
+        """Unreachable protected values are preserved by construction."""
+        active = self.working_scopes()
+        protected = self.protected.intersection(active)
+        facts = {s: v for s in active if (v := self.initial.facts.get(s)) is not None}
+        initial = (
+            self.initial
+            if len(facts) == len(self.initial.facts)
+            else replace(self.initial, facts=facts)
+        )
+        return replace(self, initial=initial, protected=protected)
 
 
 @dataclass(frozen=True, slots=True)

@@ -17,16 +17,23 @@ from pyvelo.config.compiler.features.groups import identity_outputs
 from pyvelo.config.compiler.features.producers import PRODUCERS, conditions
 from pyvelo.config.compiler.graph import Graph
 from pyvelo.config.compiler.issues import Issue
-from pyvelo.config.compiler.keys import Entity, Facet, Layer
+from pyvelo.config.compiler.keys import Entity, Facet, Layer, Slot
 from pyvelo.config.compiler.queries import inventory_needs
 from pyvelo.config.compiler.regions import close
 from pyvelo.config.compiler.values import Absent, Known
 
 
-def _initial(graph: Graph) -> World:
+def _initial(graph: Graph, active: set[Scope]) -> World:
     facts: dict[Scope, Known | Missing] = {}
     outputs: set[Bind] = set()
-    for slot, value in graph.facts.items():
+    for scope in active:
+        if isinstance(scope, Slot):
+            slot = scope
+        elif isinstance(scope, Entity):
+            slot = Slot(scope, Layer.ENTERPRISE, (), Facet.EXISTS)
+        else:
+            continue
+        value = graph.facts.get(slot)
         if isinstance(value, Known):
             facts[slot] = value
             if (
@@ -116,7 +123,7 @@ def ground(changes: ChangeSet, graph: Graph, capabilities: Capabilities) -> Prob
     )
     goals = conditions(changes.target, claimed)
     problem = Problem(
-        _initial(changes.before),
+        World({}),
         goals,
         changes.protected,
         (),
@@ -129,4 +136,12 @@ def ground(changes: ChangeSet, graph: Graph, capabilities: Capabilities) -> Prob
     actions = _build(changes, capabilities)
     if isinstance(actions, Issue):
         return replace(problem, issues=(*issues, actions))
-    return close(replace(problem, candidates=actions))
+    domain = replace(problem, candidates=actions)
+    active = domain.working_scopes()
+    return close(
+        replace(
+            domain,
+            initial=_initial(changes.before, active),
+            protected=changes.protected.intersection(active),
+        )
+    )
