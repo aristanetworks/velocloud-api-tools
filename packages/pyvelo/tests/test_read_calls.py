@@ -41,6 +41,10 @@ ARGUMENTS: dict[str, dict[str, object]] = {
     "get_edge_link_metrics": {"edge_id": 1, "interval": INTERVAL},
     "get_edge_link_series": {"edge_id": 1, "interval": INTERVAL},
     "get_aggregate_link_metrics": {"interval": INTERVAL},
+    "get_aggregate_link_series": {
+        "interval": INTERVAL,
+        "bucket": timedelta(hours=6),
+    },
     "get_edge_interface_metrics": {"edge_id": 1, "interval": INTERVAL},
     "get_edge_interface_series": {"edge_id": 1, "interval": INTERVAL},
     "get_edge_path_metrics": {

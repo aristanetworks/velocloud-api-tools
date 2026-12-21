@@ -3,7 +3,8 @@
 - variant: the output one argument picks, by its value (``group_by``) or by
   whether it is given (``edge_id`` of the NSD read).
 - call shape: one (one VCO call), per_page (one per page of a paged list),
-  per_bucket (one ranking call over the interval, then one per bucket).
+  per_bucket (one per bucket, after one ranking call over the interval when
+  the read ranks items first).
 - lookup: a name lookup (``pyvelo.frames._names``) and when it loads: always,
   with_rows (only when the VCO returned rows) or id_filter (only when the
   filters name an ID field).
@@ -94,6 +95,7 @@ from pyvelo.frames._interface import (
 from pyvelo.frames._inventory import EDGES, LINKS, PROFILE_COLUMNS
 from pyvelo.frames._link import (
     aggregate_link,
+    aggregate_link_series,
     edge_link_series,
     edge_link_totals,
     link_measures,
@@ -156,7 +158,7 @@ class Calls:
     methods: tuple[str, ...]
     """Every VCO method the read may call."""
     shape: Shape
-    """How many calls: one, one per page, or one ranking call and one per bucket."""
+    """How many calls: one, one per page, or one per bucket (after any ranking call)."""
     by_arguments: bool = False
     """Which of ``methods`` the read calls depends on its arguments."""
 
@@ -512,6 +514,13 @@ AGGREGATE_LINK_METRICS: Final = ReadDecl(
     output=aggregate_link(_AGGREGATE_MEASURES),
     picked_by={"metrics": _AGGREGATE_MEASURES},
     calls=Calls((MonitoringGroup.get_aggregate_edge_link_metrics.method,), "one"),
+)
+
+AGGREGATE_LINK_SERIES: Final = ReadDecl(
+    kind="series",
+    output=aggregate_link_series(_AGGREGATE_MEASURES),
+    picked_by={"metrics": _AGGREGATE_MEASURES},
+    calls=Calls(AGGREGATE_LINK_METRICS.calls.methods, "per_bucket"),
 )
 
 EDGE_INTERFACE_METRICS: Final = ReadDecl(

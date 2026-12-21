@@ -46,6 +46,7 @@ from pyvelo.client.schemas.event import EventTypeInput, event_type_set
 from pyvelo.client.schemas.firewall_log import GetFirewallLogs
 from pyvelo.client.schemas.link_quality import GetLinkQualityEvents
 from pyvelo.client.schemas.metrics import (
+    AggregateEdgeLinkMetricsItem,
     GetAggregateEdgeLinkMetrics,
     GetEdgeLinkMetrics,
     GetEdgeLinkSeries,
@@ -77,7 +78,7 @@ from pyvelo.core import ApiInterval, utc_now, value_or
 from pyvelo.core.base import ApiFilterTree, missing_if_none
 from pyvelo.core.filters import FieldRef, Filter, Scalar, Sort, iter_conditions
 from pyvelo.core.identity import ProfileIdentity
-from pyvelo.frames._buckets import Bucket, bucket_grid
+from pyvelo.frames._buckets import Bucket, BucketGrid, bucket_grid
 from pyvelo.frames._collect import applied_filter, collected_filter, cut_warnings
 from pyvelo.frames._edge import EdgeReadContext, edge_cells
 from pyvelo.frames._events import event_read_filter, event_read_warnings, events_frame
@@ -126,6 +127,7 @@ from pyvelo.frames._inventory import (
 )
 from pyvelo.frames._link import (
     aggregate_link_frame,
+    aggregate_link_series_frame,
     edge_link_series_frame,
     edge_link_totals_frame,
 )
@@ -169,6 +171,7 @@ from pyvelo.frames._qoe import QoeContext, qoe_frame
 from pyvelo.frames._time import align_interval, five_minute_grid
 from pyvelo.frames.declarations import (
     AGGREGATE_LINK_METRICS,
+    AGGREGATE_LINK_SERIES,
     COLLECT_EDGES,
     COLLECT_EVENTS,
     COLLECT_FIREWALL_LOGS,
@@ -251,6 +254,19 @@ type _RowsRead = Callable[
 def _stages(with_: list[DegradationWith] | None) -> list[Stage]:
     chosen = {str(w) for w in with_ or ()} or {"before"}
     return [stage for stage in STAGES if stage in chosen]
+
+
+async def _read_buckets[T](
+    grid: BucketGrid, read: Callable[[Bucket], Awaitable[T]]
+) -> list[tuple[Bucket, T]]:
+    """Each bucket of *grid* with what *read* returned for it, in bucket order."""
+    gate = Semaphore(SERIES_IN_FLIGHT)
+
+    async def one(span: Bucket) -> tuple[Bucket, T]:
+        async with gate:
+            return span, await read(span)
+
+    return await unwrap_task_errors(amap(one, grid.buckets))
 
 
 def _check_series_limit(limit: int) -> None:
@@ -622,16 +638,7 @@ class FrameReader:
         link that belongs to another enterprise, or whose two link IDs differ,
         raises ``VcoOperationError``.
         """
-        request = GetAggregateEdgeLinkMetrics(
-            enterprises=(
-                [self._enterprise_id] if self._enterprise_id is not None else MISSING
-            ),
-            interval=interval,
-            metrics=metrics or MISSING,
-        )
-        items = await self._client.monitoring.get_aggregate_edge_link_metrics.send(
-            request
-        )
+        items = await self._aggregate_link_items(interval, metrics)
         return aggregate_link_frame(
             items,
             metrics,
@@ -640,6 +647,59 @@ class FrameReader:
             source=_source(
                 "get_aggregate_link_metrics", interval=interval, metrics=metrics
             ),
+        )
+
+    @declared(AGGREGATE_LINK_SERIES)
+    async def get_aggregate_link_series(
+        self,
+        interval: ApiInterval,
+        *,
+        bucket: timedelta,
+        tz: str = "UTC",
+        metrics: list[AggregateEdgeLinkMetric] | None = None,
+    ) -> Frame:
+        """The enterprise's link metrics per *bucket*, one row per bucket and link.
+
+        *interval* is widened and cut to whole hours as in
+        ``get_link_degradation_series``; buckets are whole days or hours dividing 24
+        in *tz*, at most 200, one call each. Every link seen in any bucket gets a
+        row in every bucket. The VCO sends no row for a link whose edge reported
+        no samples, and that row's measures are null; a link its edge reports
+        down keeps a row of zeros, with ``state`` DISCONNECTED. Any failed call
+        fails the whole read.
+        """
+        grid = bucket_grid(interval, bucket, tz)
+
+        async def one(span: Bucket) -> Sequence[AggregateEdgeLinkMetricsItem]:
+            window = ApiInterval(start=span.start, end=span.end)
+            return await self._aggregate_link_items(window, metrics)
+
+        return aggregate_link_series_frame(
+            await _read_buckets(grid, one),
+            metrics,
+            enterprise_id=self._enterprise_id,
+            grid=grid,
+            source=_source(
+                "get_aggregate_link_series",
+                interval=interval,
+                bucket=bucket,
+                tz=tz,
+                metrics=metrics,
+            ),
+        )
+
+    async def _aggregate_link_items(
+        self, interval: ApiInterval, metrics: list[AggregateEdgeLinkMetric] | None
+    ) -> Sequence[AggregateEdgeLinkMetricsItem]:
+        request = GetAggregateEdgeLinkMetrics(
+            enterprises=(
+                [self._enterprise_id] if self._enterprise_id is not None else MISSING
+            ),
+            interval=interval,
+            metrics=metrics or MISSING,
+        )
+        return await self._client.monitoring.get_aggregate_edge_link_metrics.send(
+            request
         )
 
     # -----------------------------------------------------------------------
@@ -1688,15 +1748,13 @@ class FrameReader:
             values: list[Scalar] = [*keys]
             condition = FieldRef(VIEWS[view_by].key_column).in_(values)
             narrowed = condition if filters is None else filters & condition
-            gate = Semaphore(SERIES_IN_FLIGHT)
 
-            async def one(span: Bucket) -> tuple[Bucket, SummaryRows]:
-                async with gate:
-                    window = LinkInsightsInterval(start=span.start, end=span.end)
-                    rows, _ = await read(window, BUCKET_ROW_LIMIT, narrowed)
-                return span, rows
+            async def one(span: Bucket) -> SummaryRows:
+                window = LinkInsightsInterval(start=span.start, end=span.end)
+                rows, _ = await read(window, BUCKET_ROW_LIMIT, narrowed)
+                return rows
 
-            found = await unwrap_task_errors(amap(one, grid.buckets))
+            found = await _read_buckets(grid, one)
         return series_frame(
             ranking,
             found,
