@@ -9,7 +9,7 @@ from uuid import UUID
 import pytest
 from compiler_graphs import EMPTY, ORIGIN, covered
 from compiler_readings import TENANT
-from pyvelo.config.compiler import losses
+from pyvelo.config.compiler import registry
 from pyvelo.config.compiler.baseline import Baseline, Binding
 from pyvelo.config.compiler.changes import LossReport
 from pyvelo.config.compiler.claims import Claim, ExactMembers, Missing, expand
@@ -29,6 +29,7 @@ from pyvelo.config.compiler.keys import (
     Slot,
     Subject,
 )
+from pyvelo.config.compiler.loss_contract import LossFeature
 from pyvelo.config.compiler.losses import Clear, authorize_losses, removal_fragments
 from pyvelo.config.compiler.queries import module_need
 from pyvelo.config.compiler.reconcile import reconcile
@@ -239,18 +240,30 @@ def test_shared_mirrors_disappear_with_the_parent_without_a_local_clear() -> Non
     assert isinstance(result.target.facts[address], Absent)
 
 
+def _register_losses(
+    monkeypatch: pytest.MonkeyPatch, first: LossFeature, second: LossFeature
+) -> None:
+    features = registry.FEATURES.by_kind
+    configured = registry.Registry(
+        (
+            features["AddressGroup"],
+            replace(features["Profile"], loss=first),
+            replace(features["Edge"], loss=second),
+        )
+    )
+    monkeypatch.setattr(registry, "FEATURES", configured)
+
+
 def _split_fields(
     monkeypatch: pytest.MonkeyPatch, unreviewed: Slot | None = None
 ) -> None:
-    addresses = replace(
-        LOSSES, local_value=lambda slot: slot.path[-1:] == (Field("address"),)
-    )
+    addresses = replace(LOSSES, fields=frozenset({Field("address")}))
     pools = replace(
         LOSSES,
-        local_value=lambda slot: slot == _POOL,
+        fields=frozenset({Field("pool")}),
         valid_row=lambda candidate: candidate != unreviewed,
     )
-    monkeypatch.setattr(losses, "loss_features", lambda: (addresses, pools))
+    _register_losses(monkeypatch, addresses, pools)
 
 
 def test_a_clear_requires_a_reviewed_row_for_every_local_field(
@@ -293,6 +306,8 @@ def test_shared_renderer_combines_fields_in_one_retirement_part_per_owner(
     assert not intent.issues
     assert len(fragments) == 2
     assert len(intent.claims) == len(parent_report.missing) == 3
+    clears = tuple(Clear.bind(claim, parent_report) for claim in intent.claims)
+    assert authorize_losses(before, _after(before), clears).allowed
 
 
 def test_distinct_renderers_keep_global_selector_numbers_and_only_their_losses(
@@ -301,22 +316,26 @@ def test_distinct_renderers_keep_global_selector_numbers_and_only_their_losses(
     left = External(TENANT, EdgeIdentity(_LEFT.key.alias, 1, UUID(int=10)))
     right = External(TENANT, EdgeIdentity(_RIGHT.key.alias, 2, UUID(int=20)))
     before = _before(right, left=left)
+    pool = replace(_POOL, owner=left)
+    other = replace(pool, path=(Field("vlans"), Member("guest"), Field("pool")))
+    row = replace(other, path=other.path[:-1], facet=Facet.MEMBER)
+    before = replace(
+        before,
+        facts={**before.facts, row: Known(20), other: before.facts[pool]},
+    )
+    address = replace(_POOL, owner=right, path=(*_ROW, Field("address")))
+    clears = dict.fromkeys((pool, other, address), Absent(ProofId(1, 1)))
+    after = replace(before, facts={**before.facts, **clears})
 
     def render_right(report: LossReport) -> tuple[SourceDoc, ...]:
         assert report.required == report.missing
         assert [loss.subject for loss in report.missing] == [right]
         return LOSSES.render(report)
 
-    first = replace(
-        LOSSES, local_value=lambda s: s.owner == left and LOSSES.local_value(s)
-    )
-    second = replace(
-        LOSSES,
-        local_value=lambda s: s.owner == right and LOSSES.local_value(s),
-        render=render_right,
-    )
-    monkeypatch.setattr(losses, "loss_features", lambda: (first, second))
-    report = authorize_losses(before, _after(before), ())
+    first = replace(LOSSES, fields=frozenset({Field("pool")}))
+    second = replace(LOSSES, fields=frozenset({Field("address")}), render=render_right)
+    _register_losses(monkeypatch, first, second)
+    report = authorize_losses(before, after, ())
     parts = removal_fragments(report)
     assert [part.header.key for part in parts] == ["external-1", "external-2"]
     assert [len(expand(part)) for part in parts] == [2, 1]

@@ -130,6 +130,17 @@ def _check_inventory(entries: tuple[Feature, ...]) -> None:
         raise ValueError("Duplicate inventory kind")
 
 
+def _check_losses(entries: tuple[Feature, ...]) -> None:
+    selectors = [
+        (feature.loss.collection, name)
+        for feature in entries
+        if feature.loss is not None
+        for name in feature.loss.fields
+    ]
+    if len(set(selectors)) != len(selectors):
+        raise ValueError("Duplicate loss ownership")
+
+
 @dataclass(frozen=True, slots=True)
 class Registry:
     """Indexed declarations, immutable after checking each ownership boundary."""
@@ -159,6 +170,7 @@ class Registry:
                     raise ValueError("Duplicate publication ownership")
                 producers[producer.variant] = feature.kind, producer
         _check_inventory(self.entries)
+        _check_losses(self.entries)
         object.__setattr__(self, "by_kind", MappingProxyType(features))
         object.__setattr__(self, "producers", MappingProxyType(producers))
 

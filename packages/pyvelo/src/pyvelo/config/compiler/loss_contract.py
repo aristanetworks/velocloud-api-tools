@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from pyvelo.config.compiler.changes import LossReport
 from pyvelo.config.compiler.graph import Graph
-from pyvelo.config.compiler.keys import Slot
+from pyvelo.config.compiler.keys import Facet, Field, Layer, Slot
 from pyvelo.config.compiler.source import SourceDoc
 
 type Renderer = Callable[[LossReport], tuple[SourceDoc, ...]]
@@ -25,7 +25,17 @@ class Cascades:
 class LossFeature:
     """Identify independent settings and propose reviewable clear documents."""
 
+    collection: Field
+    fields: frozenset[Field]
     analyze: Callable[[Graph, Graph], Cascades]
-    local_value: Callable[[Slot], bool]
     valid_row: Callable[[Slot], bool]
     render: Renderer
+
+    def local_value(self, slot: Slot) -> bool:
+        """Match the declared fields on stored local rows only."""
+        return (
+            slot.layer == Layer.LOCAL
+            and slot.facet == Facet.VALUE
+            and slot.path[:1] == (self.collection,)
+            and slot.path[-1] in self.fields
+        )

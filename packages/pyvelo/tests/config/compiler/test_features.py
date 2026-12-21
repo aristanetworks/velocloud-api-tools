@@ -154,3 +154,12 @@ def test_inventory_population_and_kind_have_one_reader() -> None:
         read = replace(edge.read, inventory=(duplicate,))
         with pytest.raises(ValueError, match="Duplicate inventory"):
             Registry(tuple(replace(f, read=read) if f is edge else f for f in FEATURES))
+
+
+def test_two_resource_declarations_cannot_own_the_same_local_loss() -> None:
+    profile = FEATURES.by_kind["Profile"]
+    edge = FEATURES.by_kind["Edge"]
+    assert edge.loss is not None
+    for duplicate in (edge.loss, replace(edge.loss, fields=frozenset({Field("pool")}))):
+        with pytest.raises(ValueError, match="loss ownership"):
+            Registry((replace(profile, loss=duplicate), edge))

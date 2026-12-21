@@ -399,16 +399,6 @@ def project_lan(ctx: Composition) -> None:
         )
 
 
-def local_value(slot: Slot) -> bool:
-    """Identify independently authored bindings, excluding effective mirrors."""
-    return (
-        slot.layer == Layer.LOCAL
-        and slot.facet == Facet.VALUE
-        and slot.path[:1] == (Field("vlans"),)
-        and slot.path[-1] in (Field("address"), Field("pool"))
-    )
-
-
 def _valid_row(row: Slot) -> bool:
     return not row.path[2:]
 
@@ -481,7 +471,7 @@ def _check_loss(
     unread: set[Slot],
     mirrors: set[Slot],
 ) -> bool:
-    if not local_value(slot):
+    if not LOSSES.local_value(slot):
         return False
     selector = replace(slot, path=row.path, facet=Facet.SELECTOR)
     if before.facts.get(selector, Known(value=False)) != Known(value=False):
@@ -540,4 +530,10 @@ def _render(report: LossReport) -> tuple[SourceDoc, ...]:
     return tuple(sources)
 
 
-LOSSES: Final = LossFeature(_analyze, local_value, _valid_row, _render)
+LOSSES: Final = LossFeature(
+    collection=Field("vlans"),
+    fields=frozenset({Field("address"), Field("pool")}),
+    analyze=_analyze,
+    valid_row=_valid_row,
+    render=_render,
+)
