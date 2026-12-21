@@ -12,10 +12,19 @@ from uuid import UUID
 
 from pyvelo.config.compiler.baseline import Baseline, Binding, Previous
 from pyvelo.config.compiler.compare import claim_unit, covers_slot, satisfies
-from pyvelo.config.compiler.keys import Entity, Slot, Tenant
+from pyvelo.config.compiler.keys import Entity, External, Slot, Tenant
 from pyvelo.config.compiler.read_registry import inventory_reader
 from pyvelo.config.compiler.storage import connect, decode, encode, transaction
+from pyvelo.config.compiler.values import Known, Value
 from pyvelo.core.identity import SegmentIdentity
+
+
+def _local(value: Value, tenant: Tenant) -> bool:
+    if isinstance(value, (External, Entity)):
+        return value.tenant == tenant
+    if isinstance(value, (tuple, frozenset)):
+        return all(_local(x, tenant) for x in value)
+    return True
 
 
 class Busy(Exception):  # noqa: N818 (a lease contention outcome)
@@ -186,28 +195,38 @@ class Ledger:
         )
         logical = str(identity.logical_id) if identity.logical_id is not None else None
         self._db.execute(
-            """INSERT INTO bindings(tenant,entity,kind,native,logical,witness,custodian)
-            VALUES(?,?,?,?,?,?,?)""",
+            """INSERT INTO bindings(tenant,entity,kind,native,logical,
+            segment,witness,custodian)
+            VALUES(?,?,?,?,?,?,?,?)""",
             (
                 key,
                 encode(entity),
                 entity.key.kind,
                 native,
                 logical,
+                identity.segment_id if isinstance(identity, SegmentIdentity) else None,
                 encode(binding),
                 self.workspace if binding.custody else None,
             ),
         )
 
-    def _claim(self, key: str, record: Previous, revision: int) -> None:
+    def _claim(
+        self, key: str, record: Previous, revision: int, owners: tuple[Slot, ...]
+    ) -> None:
         slot = record.slot
         if (
             encode(slot.owner.tenant) != key
             or not isinstance(slot.owner, Entity)
-            or not satisfies(record.predicate, record.verified)
-            or any(
-                covers_slot(s, slot) or covers_slot(slot, s) for s in self._owners(key)
+            or not self._db.execute(
+                "SELECT 1 FROM bindings WHERE tenant=? AND entity=? AND state='live'",
+                (key, encode(slot.owner)),
+            ).fetchone()
+            or (
+                isinstance(record.verified, Known)
+                and not _local(record.verified.value, slot.owner.tenant)
             )
+            or not satisfies(record.predicate, record.verified)
+            or any(covers_slot(s, slot) or covers_slot(slot, s) for s in owners)
         ):
             raise Busy
         claim = encode(record)
@@ -236,8 +255,9 @@ class Ledger:
                 if pin.custody:
                     raise Busy
                 self._pin(key, pin)
+            owners = self._owners(key)
             for record in previous:
-                self._claim(key, record, lease.revision + 1)
+                self._claim(key, record, lease.revision + 1, owners)
             self._advance(lease)
         return lease.revision + 1
 

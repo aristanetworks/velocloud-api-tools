@@ -10,10 +10,10 @@ from compiler_graphs import ORIGIN
 from compiler_readings import TENANT
 from pyvelo.config.compiler.baseline import Binding, Previous
 from pyvelo.config.compiler.claims import Contains, Equals
-from pyvelo.config.compiler.keys import External, Facet
+from pyvelo.config.compiler.keys import Entity, External, Facet, Key
 from pyvelo.config.compiler.ledger import Busy, open_ledger
 from pyvelo.config.compiler.values import Known
-from pyvelo.core.identity import AddressGroupIdentity
+from pyvelo.core.identity import AddressGroupIdentity, SegmentIdentity
 
 _PIN = Binding(
     GROUP, External(TENANT, AddressGroupIdentity("g", 7, UUID(int=17))), custody=True
@@ -120,7 +120,7 @@ def test_conflicting_scalar_claims_cannot_share_a_slot(tmp_path: Path) -> None:
             _PARENT, predicate=Equals(value=False), verified=Known(value=False)
         )
         with pytest.raises(Busy):
-            store.adopt(lease, (), (_PARENT, opposite))
+            store.adopt(lease, (replace(_PIN, custody=False),), (_PARENT, opposite))
 
 
 def test_sqlite_special_names_still_open_durable_files(
@@ -134,3 +134,28 @@ def test_sqlite_special_names_still_open_durable_files(
         first.acquire(TENANT, 0, "first", 4)
         with pytest.raises(Busy):
             second.acquire(TENANT, 0, "second", 4)
+
+
+def test_segment_number_must_identify_a_single_live_binding(tmp_path: Path) -> None:
+    with open_ledger(tmp_path / "ledger", clock=lambda: 1) as store:
+        lease = store.acquire(TENANT, 0, "writer", 5)
+        pins = tuple(
+            Binding(
+                Entity(TENANT, Key("Segment", str(n)), 1),
+                External(TENANT, SegmentIdentity(str(n), 0, n, UUID(int=n))),
+            )
+            for n in (1, 2)
+        )
+        with pytest.raises(Busy):
+            store.adopt(lease, pins, ())
+
+
+def test_ownership_needs_a_live_pin_and_local_targets(tmp_path: Path) -> None:
+    with open_ledger(tmp_path / "ledger", clock=lambda: 1) as store:
+        lease = store.acquire(TENANT, 0, "writer", 5)
+        with pytest.raises(Busy):
+            store.adopt(lease, (), (_CHILD,))
+        foreign = replace(NEW, tenant=replace(TENANT, enterprise_id=72))
+        record = Previous(ADDRESSES, Equals(foreign), Known(foreign))
+        with pytest.raises(Busy):
+            store.adopt(lease, (replace(_PIN, custody=False),), (record,))

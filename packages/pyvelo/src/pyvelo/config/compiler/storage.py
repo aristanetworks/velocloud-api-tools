@@ -142,7 +142,8 @@ CREATE TABLE IF NOT EXISTS tenants (
 );
 CREATE TABLE IF NOT EXISTS bindings (
  tenant TEXT REFERENCES tenants, entity TEXT, kind TEXT, native INTEGER,
- logical TEXT, parent TEXT NOT NULL DEFAULT '', witness TEXT NOT NULL,
+ logical TEXT, segment INTEGER, parent TEXT NOT NULL DEFAULT '',
+ witness TEXT NOT NULL,
  state TEXT NOT NULL DEFAULT 'live', custodian TEXT, grant_id TEXT,
  PRIMARY KEY(tenant,entity)
 );
@@ -150,6 +151,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS native_id
  ON bindings(tenant,kind,parent,native) WHERE state='live';
 CREATE UNIQUE INDEX IF NOT EXISTS logical_id
  ON bindings(tenant,kind,parent,logical) WHERE state='live';
+CREATE UNIQUE INDEX IF NOT EXISTS segment_id
+ ON bindings(tenant,segment) WHERE state='live';
 CREATE TABLE IF NOT EXISTS ownership (
  tenant TEXT REFERENCES tenants, workspace TEXT, contribution TEXT, address TEXT,
  claim TEXT NOT NULL, proof_revision INTEGER NOT NULL,
