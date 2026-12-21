@@ -6,8 +6,8 @@ import pytest
 from pyvelo.config.compiler.authority import expand_authority
 from pyvelo.config.compiler.claims import Equals, ExactMembers, Precedes
 from pyvelo.config.compiler.compose import Intent, compose
-from pyvelo.config.compiler.features.inputs import parse_part
 from pyvelo.config.compiler.keys import Facet, Field, Member
+from pyvelo.config.compiler.registry import parse_part
 from pyvelo.config.compiler.source import Manifest, SourceFile, parse_source
 
 

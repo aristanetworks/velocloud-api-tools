@@ -24,7 +24,7 @@ from pyvelo.config.compiler.graph import (
     Relation,
     Unresolved,
 )
-from pyvelo.config.compiler.issues import EvidenceId
+from pyvelo.config.compiler.issues import EvidenceId, Issue
 from pyvelo.config.compiler.keys import (
     Entity,
     External,
@@ -34,12 +34,13 @@ from pyvelo.config.compiler.keys import (
     Member,
     Path,
     Slot,
+    Subject,
     Variant,
 )
 from pyvelo.config.compiler.resolver_view import ResolverView
 from pyvelo.config.compiler.values import Absent, Fact, Known, Unknown
 from pyvelo.config.snapshot import OBJECT_GROUP_TYPES
-from pyvelo.core.identity import ResolutionError, SegmentId
+from pyvelo.core.identity import ResolutionError, SegmentId, SegmentIdentity
 from pyvelo.core.json import Json, dig, is_dict, is_list, whole
 
 type Section = Literal["rules", "defaults", "outbound"]
@@ -193,16 +194,16 @@ class PolicyReader:
         logical = dig(segment, "segment", "segmentLogicalId")
         if logical is not None and logical_id(logical) != resolved.logical_id:
             self.observations.hold("unresolved_reference", self._witness(at))
-        path: Path = (
-            Field("segments"),
-            Member(str(resolved.logical_id)),
-            Field(self.policy),
-        )
+        member = Member(str(resolved.logical_id))
         sections: tuple[Section, ...] = (
             ("outbound",) if self.policy == "firewall" else ("rules", "defaults")
         )
         for section in sections:
-            order = (*path, Field(section))
+            order = (
+                outbound_path(member)
+                if section == "outbound"
+                else (Field("segments"), member, Field(self.policy), Field(section))
+            )
             if self._slot(order, Facet.ORDER) in self.observations.facts:
                 self.observations.hold("unsupported_relation", self._witness(at))
             self._rules(segment, section, order, (*at, section))
@@ -441,10 +442,26 @@ def project_policy(ctx: Composition) -> None:
             )
 
 
+def outbound(slot: Slot) -> bool:
+    """Recognize a stored outbound collection or one of its descendants."""
+    match slot.path:
+        case (_, Member() as segment, *_):
+            prefix = outbound_path(segment)
+            return slot.layer == Layer.PROFILE and slot.path[: len(prefix)] == prefix
+        case _:
+            return False
+
+
+def firewall_setting(slot: Slot) -> bool:
+    """Select both stored and derived firewall settings."""
+    return Field("firewall") in slot.path
+
+
 def rule_collection(slot: Slot) -> bool:
     """Identify stored outbound edits independently of each rule's fields."""
     return (
         slot.layer == Layer.PROFILE
+        and outbound(slot)
         and slot.path[-1:] == (Field("outbound"),)
         and slot.facet in (Facet.MEMBER, Facet.ORDER)
     )
@@ -469,9 +486,7 @@ def rule_relations(
     before: Graph, facts: dict[Slot, Fact], changed: frozenset[Slot], absence: Absent
 ) -> tuple[Relation, ...]:
     """Rebuild affected group associations from every surviving rule use."""
-    endpoints = {
-        s for s in changed if s.facet == Facet.REFERENCE and Field("outbound") in s.path
-    }
+    endpoints = {s for s in changed if s.facet == Facet.REFERENCE and outbound(s)}
     if not endpoints:
         return before.relations
     owners = {s.owner for s in endpoints}
@@ -550,11 +565,85 @@ def firewall_unit(graph: Graph, owner: Entity) -> Unit | None:
     """Require one witnessed publication unit for the owner's outbound lists."""
     units = {
         graph.evidence[e].unit
-        for slot, derivation in graph.derivations.items()
-        if slot.owner == owner and rule_collection(slot)
-        for e in derivation.evidence
+        for slot in graph.slots(owner)
+        if rule_collection(slot) and slot in graph.derivations
+        for e in graph.derivations[slot].evidence
     }
     if len(units) != 1:
         return None
     unit = units.pop()
     return unit if any(w.unit == unit for w in graph.witnesses) else None
+
+
+def policy_evidence(
+    graph: Graph,
+    facts: dict[Slot, Fact],
+    claims: tuple[Slot, ...],
+    aliases: Mapping[External, Entity],
+    absence: Absent,
+) -> None:
+    """Resolve stored segment keys and prove absence in complete rule lists."""
+    for slot in graph.collections:
+        if rule_collection(slot) and isinstance(graph.facts.get(slot), Known):
+            facts[replace(slot, facet=Facet.MEMBER)] = graph.facts[slot]
+    for slot in claims:
+        if _new_field(graph, slot):
+            facts.setdefault(slot, absence)
+        if slot.path == (Field("segments"),) and slot.facet == Facet.MEMBER:
+            segments = frozenset(
+                entity.key
+                for ext, entity in aliases.items()
+                if isinstance(ext.resolver_identity, SegmentIdentity)
+                and Slot(
+                    slot.owner,
+                    slot.layer,
+                    outbound_path(Member(str(ext.resolver_identity.logical_id))),
+                    Facet.ORDER,
+                )
+                in graph.collections
+            )
+            if segments:
+                facts[slot] = Known(segments)
+
+
+def outbound_path(segment: Member) -> Path:
+    """The collection address shared by stored and authored rules."""
+    return (Field("segments"), segment, Field("firewall"), Field("outbound"))
+
+
+def _new_field(graph: Graph, slot: Slot) -> bool:
+    match slot.path:
+        case (_, Member() as segment, _, _, Member() as key, *_):
+            parent = replace(slot, path=outbound_path(segment), facet=Facet.ORDER)
+            value = graph.facts.get(parent)
+            return (
+                slot.path[: len(parent.path)] == parent.path
+                and parent in graph.collections
+                and isinstance(value, Known)
+                and isinstance(value.value, tuple)
+                and key not in value.value
+            )
+        case _:
+            return False
+
+
+def validate_policy(graph: Graph, consumers: frozenset[Subject]) -> tuple[Issue, ...]:
+    """Reject unresolved targets and incomplete effective policy inputs."""
+    issues: list[Issue] = []
+    for relation in graph.relations:
+        target = relation.target
+        if isinstance(target, Unresolved) or (
+            relation.role in ("rule", "association", "effective")
+            and graph.facts.get(Slot(target, Layer.ENTERPRISE, (), Facet.EXISTS))
+            != Known(value=True)
+        ):
+            issues.append(Issue("unresolved_reference", (), (), ()))
+    for slot, value in graph.facts.items():
+        if (
+            slot.owner in consumers
+            and slot.layer == Layer.EFFECTIVE
+            and (not slot.path or Field("firewall") in slot.path)
+            and not isinstance(value, (Known, Absent))
+        ):
+            issues.append(Issue("missing_projection", (), (), ()))
+    return tuple(issues)

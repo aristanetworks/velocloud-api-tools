@@ -19,10 +19,9 @@ from pyvelo.config.compiler.features.inputs import (
     Group,
     GroupPart,
     Part,
-    editor_schema,
-    parse_part,
 )
 from pyvelo.config.compiler.keys import Address, Facet, Field, Key, Member
+from pyvelo.config.compiler.registry import editor_schema, parse_part
 from pyvelo.config.compiler.source import parse_source
 from pyvelo.config.problems import DocumentError
 

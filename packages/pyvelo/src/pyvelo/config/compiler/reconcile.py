@@ -3,6 +3,7 @@
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 
+from pyvelo.config.compiler import registry
 from pyvelo.config.compiler.authority import expand_authority
 from pyvelo.config.compiler.baseline import Baseline, BoundClaim
 from pyvelo.config.compiler.binding import Alignment, align, bound_graph
@@ -17,19 +18,7 @@ from pyvelo.config.compiler.claims import (
 )
 from pyvelo.config.compiler.compare import compare
 from pyvelo.config.compiler.compose import Intent, conflicts, merge_claims
-from pyvelo.config.compiler.features.firewall import (
-    new_rule_valid,
-    rule_collection,
-    rule_names_valid,
-    rule_relations,
-)
-from pyvelo.config.compiler.features.groups import (
-    canonical_domains,
-    check_capacity,
-    group_valid,
-)
-from pyvelo.config.compiler.features.lan import removed_vlans, vlan_cascades
-from pyvelo.config.compiler.graph import Graph, Unresolved
+from pyvelo.config.compiler.graph import Graph
 from pyvelo.config.compiler.impact import impact
 from pyvelo.config.compiler.issues import Issue, IssueCode, ProofId
 from pyvelo.config.compiler.keys import (
@@ -41,72 +30,30 @@ from pyvelo.config.compiler.keys import (
     Slot,
     Subject,
 )
-from pyvelo.config.compiler.losses import authorize_losses
+from pyvelo.config.compiler.losses import authorize_losses, loss_features
 from pyvelo.config.compiler.order import OrderConflict, order
 from pyvelo.config.compiler.projection import project
 from pyvelo.config.compiler.queries import inventory_needs
+from pyvelo.config.compiler.registry import SCHEMA_REVISION, OrderedCollection
 from pyvelo.config.compiler.values import Absent, Fact, Known
-from pyvelo.core.identity import SegmentIdentity
 
 
 def _evidence(graph: Graph, alignment: Alignment, absence: Absent) -> Graph:
-    facts = {s: canonical_domains(s, v) for s, v in graph.facts.items()}
-    for entity in alignment.allocations:
-        if entity.key.kind == "AddressGroup":
-            for symbol in (Field("addresses"), Field("domains")):
-                facts[Slot(entity, Layer.ENTERPRISE, (symbol,), Facet.MEMBER)] = Known(
-                    frozenset()
-                )
-    for slot in graph.collections:
-        if rule_collection(slot) and isinstance(graph.facts.get(slot), Known):
-            facts[replace(slot, facet=Facet.MEMBER)] = graph.facts[slot]
-    for bound in alignment.claims:
-        slot = bound.slot
-        if slot.owner in alignment.allocations or _new_field(graph, slot):
+    facts = dict(graph.facts)
+    allocated = frozenset(alignment.allocations)
+    claimed = tuple(bound.slot for bound in alignment.claims)
+    for feature in registry.FEATURES:
+        if feature.initialize:
+            feature.initialize(
+                facts,
+                tuple(e for e in alignment.allocations if e.key.kind == feature.kind),
+            )
+        if feature.normalize:
+            feature.normalize(graph, facts, claimed, alignment.aliases, absence)
+    for slot in claimed:
+        if slot.owner in allocated:
             facts.setdefault(slot, absence)
-        if slot.path == (Field("segments"),) and slot.facet == Facet.MEMBER:
-            segments = frozenset(
-                entity.key
-                for ext, entity in alignment.aliases.items()
-                if isinstance(ext.resolver_identity, SegmentIdentity)
-                and Slot(
-                    slot.owner,
-                    slot.layer,
-                    (
-                        *slot.path,
-                        Member(str(ext.resolver_identity.logical_id)),
-                        Field("firewall"),
-                        Field("outbound"),
-                    ),
-                    Facet.ORDER,
-                )
-                in graph.collections
-            )
-            if segments:
-                facts[slot] = Known(segments)
     return replace(graph, facts=facts)
-
-
-def _new_field(graph: Graph, slot: Slot) -> bool:
-    match slot.path:
-        case (
-            Field("segments"),
-            Member(),
-            Field("firewall"),
-            Field("outbound"),
-            Member() as key,
-            *_,
-        ):
-            parent = replace(slot, path=slot.path[:4], facet=Facet.ORDER)
-            value = graph.facts.get(parent)
-            return (
-                parent in graph.collections
-                and isinstance(value, Known)
-                and isinstance(value.value, tuple)
-                and key not in value.value
-            )
-        case _:
-            return False
 
 
 def _issue(code: IssueCode, claims: tuple[Claim, ...] = ()) -> Issue:
@@ -138,18 +85,21 @@ class _Overlay:
             slot, d = decision.slot, decision.decision
             if not d.wanted:
                 continue
-            if rule_collection(slot):
+            ordered = registry.FEATURES.ordered(slot)
+            if ordered:
                 collection = replace(slot, facet=Facet.ORDER)
                 lists[collection].append(d.wanted)
                 if d.blocked:
                     blocked.add(collection)
             if d.outcome in ("apply", "acquire"):
                 self.goals.append(BoundClaim(slot, d.wanted))
-                if not rule_collection(slot):
+                if not ordered:
                     self._set(slot, d.wanted)
         for collection, constraints in lists.items():
-            if collection not in blocked:
-                self._order(collection, tuple(constraints))
+            if collection not in blocked and (
+                contract := registry.FEATURES.ordered(collection)
+            ):
+                self._order(collection, tuple(constraints), contract)
 
     def _set(self, slot: Slot, claim: Claim) -> None:
         old = self.facts[slot]
@@ -173,7 +123,9 @@ class _Overlay:
             case _:
                 self.issues.append(_issue("unsupported_change", (claim,)))
 
-    def _order(self, slot: Slot, claims: tuple[Claim, ...]) -> None:
+    def _order(
+        self, slot: Slot, claims: tuple[Claim, ...], contract: OrderedCollection
+    ) -> None:
         old = self.before.facts.get(slot)
         if (
             slot not in self.collections
@@ -198,10 +150,12 @@ class _Overlay:
             and g.slot.path[-1:] == (Field("name"),)
             for g in self.goals
         )
-        if (renamed or set(rows) - original) and not rule_names_valid(self.facts, rows):
+        if (renamed or set(rows) - original) and not contract.valid_names(
+            self.facts, rows
+        ):
             self.issues.append(_issue("name_collision", claims))
         for row in set(rows) - original:
-            if not new_rule_valid(self.facts, row):
+            if not contract.valid_new(self.facts, row):
                 self.issues.append(_issue("invalid_constructor", claims))
             self.facts[row] = Known(value=True)
         removed = {row.path for row in original - set(rows)}
@@ -220,9 +174,11 @@ class _Overlay:
 
     def finish(self) -> Graph:
         after = replace(self.before, facts=self.facts, collections=self.collections)
-        removed, _ = removed_vlans(self.before, after)
-        if removed:
-            causes, _, mirrors = vlan_cascades(self.before, removed)
+        for feature in loss_features():
+            cascade = feature.analyze(self.before, after)
+            if not cascade.removed:
+                continue
+            causes, mirrors, removed = cascade.causes, cascade.mirrors, cascade.removed
             rows = {(s.owner, s.layer, s.path) for s in removed}
             rows.update(
                 (s.owner, s.layer, s.path[:-1]) for s in causes.keys() | mirrors
@@ -238,47 +194,41 @@ class _Overlay:
         changed = frozenset(
             s for s, v in self.facts.items() if v != self.before.facts.get(s)
         )
-        relations = rule_relations(self.before, self.facts, changed, self.absence)
-        target = replace(after, facts=self.facts, relations=relations)
+        target = after
+        for declaration in registry.FEATURES:
+            if declaration.relations:
+                relations = declaration.relations(
+                    target, self.facts, changed, self.absence
+                )
+                target = replace(target, relations=relations)
+        target = replace(target, facts=self.facts)
         return (
             project(target, frozenset(s.owner for s in changed)) if changed else target
         )
 
 
 def _validate(
-    graph: Graph, changed: frozenset[Slot], consumers: frozenset[Subject]
+    before: Graph, graph: Graph, changed: frozenset[Slot], consumers: frozenset[Subject]
 ) -> tuple[Issue, ...]:
     issues = [
         _issue("invalid_constructor")
         for owner in {s.owner for s in changed}
-        if (
-            isinstance(owner, Entity)
-            and owner.key.kind == "AddressGroup"
-            and not group_valid(graph, owner)
-        )
+        if isinstance(owner, Entity)
+        and (feature := registry.FEATURES.by_kind.get(owner.key.kind))
+        and feature.constructor
+        and not feature.constructor(graph, owner)
     ]
-    for relation in graph.relations:
-        target = relation.target
-        if isinstance(target, Unresolved) or (
-            relation.role in ("rule", "association", "effective")
-            and graph.facts.get(Slot(target, Layer.ENTERPRISE, (), Facet.EXISTS))
-            != Known(value=True)
-        ):
-            issues.append(_issue("unresolved_reference"))
-    for slot, value in graph.facts.items():
-        if (
-            slot.owner in consumers
-            and slot.layer == Layer.EFFECTIVE
-            and (not slot.path or Field("firewall") in slot.path)
-            and not isinstance(value, (Known, Absent))
-        ):
-            issues.append(_issue("missing_projection"))
+    for declaration in registry.FEATURES:
+        if declaration.validate:
+            issues.extend(declaration.validate(graph, consumers))
+        if declaration.capacity:
+            issues.extend(declaration.capacity(before, graph, consumers))
     return tuple(issues)
 
 
 def reconcile(intent: Intent, observed: Graph, baseline: Baseline) -> ChangeSet:
     """Explain goals, protected facts, downstream impact and missing permissions."""
-    expanded = expand_authority(intent, 2)
+    expanded = expand_authority(intent, SCHEMA_REVISION)
     alignment = align(expanded, observed, baseline)
     absence = Absent(ProofId(observed.revision, len(observed.evidence)))
     requests = (*alignment.claims, *baseline.obligations)
@@ -304,8 +254,7 @@ def reconcile(intent: Intent, observed: Graph, baseline: Baseline) -> ChangeSet:
         missing = tuple(n for n in needs if not before.covers(n))
         if not before.sources or missing:
             issues.append(_issue("incomplete_coverage"))
-        issues.extend(_validate(target, changed, effects.consumers))
-        issues.extend(check_capacity(before, target, effects.consumers))
+        issues.extend(_validate(before, target, changed, effects.consumers))
     ledger_edits = LedgerEdits(
         tuple(edit for r in decisions if (edit := r.owner_edit)),
         alignment.proposals,

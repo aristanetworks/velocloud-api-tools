@@ -4,14 +4,14 @@ from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from typing import Self
 
+from pyvelo.config.compiler import registry
 from pyvelo.config.compiler.changes import Loss, LossReport
 from pyvelo.config.compiler.claims import Claim
 from pyvelo.config.compiler.coverage import Need
-from pyvelo.config.compiler.features.inputs import Part, parse_part
-from pyvelo.config.compiler.features.lan import LOSSES
 from pyvelo.config.compiler.graph import Graph
 from pyvelo.config.compiler.keys import External, Facet, Slot
 from pyvelo.config.compiler.loss_contract import Cascades, LossFeature
+from pyvelo.config.compiler.registry import Part, parse_part
 from pyvelo.config.compiler.values import Absent, Known
 
 
@@ -43,7 +43,7 @@ def _complete(graph: Graph) -> bool:
 
 def loss_features() -> tuple[LossFeature, ...]:
     """Select the features that review independent losses."""
-    return (LOSSES,)
+    return tuple(f.loss for f in registry.FEATURES if f.loss is not None)
 
 
 def _collect(

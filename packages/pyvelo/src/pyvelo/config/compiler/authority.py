@@ -11,11 +11,10 @@ from pyvelo.config.compiler.compose import (
     Scope,
     by_address,
     merge_claims,
-    origins,
 )
-from pyvelo.config.compiler.features.inputs import complete_contract
-from pyvelo.config.compiler.issues import Issue
+from pyvelo.config.compiler.issues import Issue, origins
 from pyvelo.config.compiler.keys import Address, Facet, Field, Key, Member
+from pyvelo.config.compiler.registry import complete_contract
 
 
 def _ordering(claim: Claim) -> Iterator[Claim]:

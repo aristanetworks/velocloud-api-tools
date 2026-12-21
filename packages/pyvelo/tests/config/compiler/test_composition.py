@@ -4,8 +4,8 @@ from pathlib import Path, PurePosixPath
 import pytest
 from pyvelo.config.compiler.claims import Equals, Excludes, Missing
 from pyvelo.config.compiler.compose import Intent, compose
-from pyvelo.config.compiler.features.inputs import Part, parse_part
 from pyvelo.config.compiler.keys import Key, Member
+from pyvelo.config.compiler.registry import Part, parse_part
 from pyvelo.config.compiler.source import Manifest, read_manifest
 
 _TARGET = """version: 2

@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 
+from pyvelo.config.compiler import registry
 from pyvelo.config.compiler.baseline import Baseline, Binding, BoundClaim
 from pyvelo.config.compiler.claims import (
     Claim,
@@ -16,11 +17,9 @@ from pyvelo.config.compiler.claims import (
     Missing,
     Precedes,
     Predicate,
-    referenced_key,
 )
 from pyvelo.config.compiler.compose import Intent, Selection
-from pyvelo.config.compiler.coverage import Need, Population
-from pyvelo.config.compiler.features.inputs import Ensure
+from pyvelo.config.compiler.coverage import Need
 from pyvelo.config.compiler.graph import Graph
 from pyvelo.config.compiler.issues import Issue, IssueCode
 from pyvelo.config.compiler.keys import (
@@ -38,13 +37,15 @@ from pyvelo.config.compiler.keys import (
     Subject,
     bind,
 )
-from pyvelo.config.compiler.values import Known
-from pyvelo.core.identity import (
-    AddressGroupIdentity,
-    EdgeIdentity,
-    ProfileIdentity,
-    SegmentIdentity,
+from pyvelo.config.compiler.read_registry import inventory_reader
+from pyvelo.config.compiler.registry import (
+    Ensure,
+    lacks_identity,
+    path_key,
+    referenced_key,
+    stored_member,
 )
+from pyvelo.config.compiler.values import Known
 from pyvelo.resolvers.inventory import continuity, name_matches
 
 
@@ -62,30 +63,7 @@ class Alignment:
 
 def layer(kind: Kind) -> Layer:
     """The authored storage layer of a resource."""
-    match kind:
-        case "Profile":
-            return Layer.PROFILE
-        case "Edge":
-            return Layer.LOCAL
-        case _:
-            return Layer.ENTERPRISE
-
-
-def _population(
-    kind: Kind,
-) -> tuple[
-    Population,
-    type[ProfileIdentity | EdgeIdentity | AddressGroupIdentity | SegmentIdentity],
-]:
-    match kind:
-        case "Profile":
-            return "profiles", ProfileIdentity
-        case "Edge":
-            return "edges", EdgeIdentity
-        case "AddressGroup":
-            return "address_groups", AddressGroupIdentity
-        case "Segment":
-            return "segments", SegmentIdentity
+    return inventory_reader(kind).layer
 
 
 @dataclass(slots=True)
@@ -99,7 +77,7 @@ class _Resolution:
     proposals: list[Binding] = field(default_factory=list)
     issues: list[Issue] = field(default_factory=list)
     entities: dict[Key, Entity] = field(default_factory=dict)
-    segments: dict[Key, Member] = field(default_factory=dict)
+    members: dict[Key, Member] = field(default_factory=dict)
 
     def hold(self, key: Key, code: IssueCode) -> None:
         claims = [c for c in self.intent.claims if c.address.owner == key]
@@ -183,7 +161,12 @@ class _Resolution:
                 self.hold(key, "retired")
             return None
         entity = pins[0].entity if pins else Entity(self.graph.tenant, key, 1)
-        if key.kind == "Profile" and self._requires_identity(key, pins, ensure):
+        feature = registry.FEATURES.by_kind.get(key.kind)
+        if (
+            feature
+            and feature.needs_continuity
+            and self._requires_identity(key, pins, ensure)
+        ):
             return self.hold(key, "review_required")
         if any(isinstance(s, Entity) and s.key == key for s in self.subjects):
             return self._bound(entity, pins, ensure)
@@ -199,8 +182,7 @@ class _Resolution:
         ):
             return False
         return any(
-            isinstance(b.external.resolver_identity, ProfileIdentity)
-            and b.external.resolver_identity.logical_id is None
+            lacks_identity(b.external)
             for b in (*pins, *self.baseline.reviewed)
             if b.entity.key == key
         )
@@ -222,13 +204,14 @@ class _Resolution:
         selection: Selection | None,
     ) -> None:
         key = entity.key
-        population, identity = _population(key.kind)
+        reader = inventory_reader(key.kind)
         rows = tuple(
             s
             for s in self.subjects
-            if isinstance(s, External) and isinstance(s.resolver_identity, identity)
+            if isinstance(s, External)
+            and isinstance(s.resolver_identity, reader.identity)
         )
-        if not self.graph.covers(Need(self.graph.tenant, population)) or any(
+        if not self.graph.covers(Need(self.graph.tenant, reader.population)) or any(
             self.graph.facts.get(Slot(row, layer(key.kind), (), Facet.EXISTS))
             != Known(value=True)
             for row in rows
@@ -247,8 +230,8 @@ class _Resolution:
             if result in self.aliases:
                 return self.hold(key, "ambiguous_binding")
             self.aliases[result] = entity
-            if isinstance(result.resolver_identity, SegmentIdentity):
-                self.segments[key] = Member(str(result.resolver_identity.logical_id))
+            if member := stored_member(result):
+                self.members[key] = member
         self.entities[key] = entity
         return None
 
@@ -256,13 +239,10 @@ class _Resolution:
         for child in self.baseline.children:
             if child.entity == entity and path[: len(child.authored)] == child.authored:
                 return (*child.stored, *path[len(child.authored) :])
-        match path:
-            case (Field("segments"), Member(alias), *_):
-                segment = self.segments.get(Key("Segment", alias))
-                if segment:
-                    return (path[0], segment, *path[2:])
-            case _:
-                pass
+        if (reference := path_key(entity.key.kind, path)) and (
+            member := self.members.get(reference)
+        ):
+            return (path[0], member, *path[2:])
         return path
 
     def _members(self, entity: Entity, path: Path, predicate: Predicate) -> Predicate:
@@ -283,7 +263,7 @@ class _Resolution:
                 return predicate
 
     def _occupied(self, entity: Entity, name: str) -> bool:
-        _, kind = _population(entity.key.kind)
+        kind = inventory_reader(entity.key.kind).identity
         for subject in self.subjects:
             if isinstance(subject, External):
                 if (

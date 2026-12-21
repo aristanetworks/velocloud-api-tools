@@ -149,6 +149,15 @@ def identity_outputs(entity: Entity) -> tuple[Bind, Bind]:
 
 def group_settings(graph: Graph, owner: Entity) -> tuple[Slot, ...]:
     """Every stored component participates in a whole group edit."""
-    return tuple(
-        s for s in graph.facts if s.owner == owner and s.layer == Layer.ENTERPRISE
-    )
+    return tuple(s for s in graph.slots(owner) if s.layer == Layer.ENTERPRISE)
+
+
+def group_evidence(facts: dict[Slot, Fact], allocations: tuple[Entity, ...]) -> None:
+    """Supply the empty membership of newly allocated groups only."""
+    for slot, value in facts.items():
+        facts[slot] = canonical_domains(slot, value)
+    for entity in allocations:
+        for symbol in (Field("addresses"), Field("domains")):
+            facts[Slot(entity, Layer.ENTERPRISE, (symbol,), Facet.MEMBER)] = Known(
+                frozenset()
+            )

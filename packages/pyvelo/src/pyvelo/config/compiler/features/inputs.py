@@ -4,7 +4,7 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from ipaddress import IPv4Network
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Annotated, ClassVar, Final, Literal, Self, override
+from typing import TYPE_CHECKING, Annotated, ClassVar, Literal, Self, override
 
 from pydantic import (
     MISSING,
@@ -35,7 +35,7 @@ from pyvelo.config.compiler.features.expansion import (
     Reference,
     Scope,
 )
-from pyvelo.config.compiler.keys import DocumentKind, Facet, Key, Kind, Member, Symbol
+from pyvelo.config.compiler.keys import Facet, Key, Kind, Member, Symbol
 from pyvelo.config.compiler.source import SourceDoc
 from pyvelo.config.model.address_group import Domain
 from pyvelo.config.model.common import Name, RuleName
@@ -331,29 +331,6 @@ class ProfilePart(_Resource):
 
 type Resource = GroupPart | ProfilePart | EdgePart
 type Header = TargetPart | Resource
-_HEADERS: Final[Mapping[DocumentKind, type[Header]]] = {
-    "Target": TargetPart,
-    "Profile": ProfilePart,
-    "Edge": EdgePart,
-    "AddressGroup": GroupPart,
-}
-
-
-def complete_contract(kind: Kind, revision: int) -> Complete | None:
-    """Find a declaration only when the entire managed surface is still covered."""
-    if kind == "Segment":
-        return None
-    model = _HEADERS[kind]
-    if not issubclass(model, _Resource):
-        return None
-    contract = model.complete
-    if contract is None or revision != contract.revision:
-        return None
-    body = model.model_fields["spec"].annotation
-    if not isinstance(body, type) or not issubclass(body, Input):
-        return None
-    paths = {*contract.required, *contract.empty_sets}
-    return contract if paths == set(body.model_fields) else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -378,11 +355,9 @@ class Part:
         return tuple(claims)
 
 
-def parse_part(doc: SourceDoc) -> Part:
+def validate_part(doc: SourceDoc, model: type[Header] | None) -> Part:
     """Validate a contribution without inferring membership from defaults."""
     data = doc.data
-    kind = data.get("kind")
-    model = next((model for tag, model in _HEADERS.items() if tag == kind), None)
     if model is None:
         raise DocumentError(
             (Problem(doc.file, f"document {doc.document}", "unsupported kind"),)
@@ -404,8 +379,3 @@ def parse_part(doc: SourceDoc) -> Part:
             )
             problems.append(Problem(doc.file, location, detail["type"]))
     raise DocumentError(tuple(problems))
-
-
-def editor_schema(kind: DocumentKind) -> Json:
-    """Generate the editor contract from the authoring model."""
-    return _HEADERS[kind].model_json_schema()

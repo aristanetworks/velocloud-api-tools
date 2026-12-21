@@ -1,0 +1,118 @@
+import ast
+from dataclasses import replace
+from pathlib import Path, PurePosixPath
+
+import pytest
+from compiler_examples import GROUP, load_reading
+from compiler_graphs import EMPTY
+from compiler_readings import CONTRACT
+from pydantic import create_model
+from pyvelo.config.compiler import registry
+from pyvelo.config.compiler.actions import Condition, Limits, Witness
+from pyvelo.config.compiler.claims import Equals, expand
+from pyvelo.config.compiler.features.inputs import Group, GroupPart
+from pyvelo.config.compiler.graph import Composition, Observations
+from pyvelo.config.compiler.ground import ground
+from pyvelo.config.compiler.keys import Facet, Field, Layer, Slot
+from pyvelo.config.compiler.read_contract import InventoryRow
+from pyvelo.config.compiler.reconcile import reconcile
+from pyvelo.config.compiler.registry import FEATURES, Registry
+from pyvelo.config.compiler.solve import solve
+from pyvelo.config.compiler.source import parse_source
+from pyvelo.config.compiler.values import Known
+
+
+def test_each_semantic_slot_has_one_interpreter() -> None:
+    features = tuple(FEATURES)
+    with pytest.raises(ValueError, match="ownership"):
+        Registry((*features, features[0]))
+
+
+def test_a_publication_without_a_verifier_cannot_be_registered() -> None:
+    group = next(f for f in FEATURES if f.kind == "AddressGroup")
+    broken = replace(group.producers[0], verify=None)
+    with pytest.raises(ValueError, match="verifier"):
+        Registry((replace(group, producers=(broken,)),))
+
+
+def test_only_composition_imports_concrete_features() -> None:
+    root = Path(registry.__file__).parent
+    imports = {
+        (p.name, node.module)
+        for p in root.glob("*.py")
+        if p.name != "registry.py"
+        for node in ast.walk(ast.parse(p.read_text()))
+        if isinstance(node, ast.ImportFrom)
+        and node.module
+        and node.module.startswith("pyvelo.config.compiler.features")
+    }
+    assert not imports
+
+
+async def test_an_added_setting_flows_from_input_to_verified_save(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original = FEATURES.by_kind["AddressGroup"]
+    groups, *others = original.read.inventory
+
+    class TaggedGroup(Group):
+        tag: str = ""
+
+    header = create_model("TaggedPart", __base__=GroupPart, spec=(TaggedGroup, ...))
+    stored = Slot(GROUP, Layer.ENTERPRISE, (Field("tag"),), Facet.VALUE)
+
+    def read(obs: Observations, row: InventoryRow) -> None:
+        assert groups.read is not None
+        groups.read(obs, row)
+        obs.record(
+            replace(stored, owner=row.owner),
+            Known("old"),
+            obs.witness(row.coverage, row.number, ("tag",)),
+        )
+
+    def project(ctx: Composition) -> None:
+        if stored in ctx.graph.facts:
+            ctx.derive(
+                replace(stored, owner=ctx.edge, layer=Layer.EFFECTIVE),
+                ctx.graph.facts[stored],
+                "local",
+                (stored,),
+            )
+
+    extension = replace(
+        original,
+        model=header,
+        read=replace(
+            original.read,
+            inventory=(replace(groups, read=read), *others),
+            project=project,
+        ),
+    )
+    configured = Registry(tuple(extension if f is original else f for f in FEATURES))
+    monkeypatch.setattr(registry, "FEATURES", configured)
+    (doc,) = parse_source(
+        PurePosixPath("setting.yaml"),
+        f"""version: 2
+kind: AddressGroup
+key: {GROUP.key.alias}
+spec: {{tag: changed}}
+""",
+    )
+    claims = expand(registry.parse_part(doc))
+    assert len(claims) == 1
+    reading = await load_reading()
+    changes = reconcile(replace(EMPTY, claims=claims), reading.graph, reading.base)
+    assert changes.before.facts[stored] == Known("old")
+    assert changes.target.facts[stored] == Known("changed")
+    assert all(
+        changes.target.facts[replace(stored, owner=edge, layer=Layer.EFFECTIVE)]
+        == Known("changed")
+        for edge in reading.edges
+    )
+    caps = replace(CONTRACT, variants=frozenset({"edit_group"}))
+    problem = ground(changes, reading.graph, caps)
+    (edit,) = problem.candidates
+    assert Condition(stored, Equals("changed")) in edit.verification
+    result = solve(problem, Limits())
+    assert isinstance(result, Witness)
+    assert result.publications == 1

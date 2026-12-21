@@ -89,6 +89,9 @@ class Graph:
     witnesses: tuple[Witness, ...]
     proof_identities: tuple[type[Identity], ...] = field(default=(), kw_only=True)
     _coverage: Mapping[Membership, tuple[Coverage, ...]] = field(init=False, repr=False)
+    _slots: Mapping[Subject, tuple[Slot, ...]] = field(
+        init=False, repr=False, compare=False
+    )
     _incoming: _Index = field(init=False, repr=False)
     _outgoing: _Index = field(init=False, repr=False)
     unresolved: tuple[Relation, ...] = field(init=False)
@@ -111,6 +114,14 @@ class Graph:
             self,
             "_coverage",
             MappingProxyType({key: tuple(value) for key, value in populations.items()}),
+        )
+        slots: dict[Subject, list[Slot]] = defaultdict(list)
+        for slot in self.facts:
+            slots[slot.owner].append(slot)
+        object.__setattr__(
+            self,
+            "_slots",
+            MappingProxyType({owner: tuple(items) for owner, items in slots.items()}),
         )
         incoming: dict[Subject, list[Relation]] = defaultdict(list)
         outgoing: dict[Subject, list[Relation]] = defaultdict(list)
@@ -143,6 +154,10 @@ class Graph:
             "dependents",
             MappingProxyType({k: frozenset(v) for k, v in dependents.items()}),
         )
+
+    def slots(self, owner: Subject) -> tuple[Slot, ...]:
+        """Return the settings of one subject in observation order."""
+        return self._slots.get(owner, ())
 
     def incoming(self, target: Subject) -> tuple[Relation, ...]:
         """All occurrences that resolve to this subject."""

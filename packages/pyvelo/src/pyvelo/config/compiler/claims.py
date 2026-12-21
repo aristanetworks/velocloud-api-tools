@@ -5,7 +5,7 @@ from ipaddress import IPv4Network
 from typing import Protocol
 
 from pyvelo.config.compiler.issues import Origin
-from pyvelo.config.compiler.keys import Address, Field, Key, Member
+from pyvelo.config.compiler.keys import Address, Key, Member
 from pyvelo.config.compiler.values import TypedValue
 
 
@@ -82,21 +82,6 @@ class Claim:
 def negative(predicate: Predicate) -> bool:
     """Whether a contribution only requires removals."""
     return isinstance(predicate, Excludes) or predicate == ExactMembers(())
-
-
-def referenced_key(claim: Claim) -> Key | None:
-    """Include the segment needed to locate a purely negative contribution."""
-    match claim.predicate:
-        case Equals(Key() as key) | Contains(Key() as key):
-            return key
-        case _:
-            if negative(claim.predicate):
-                match claim.address.path:
-                    case (Field("segments"), Member(segment), *_):
-                        return Key("Segment", segment)
-                    case _:
-                        return None
-            return None
 
 
 class Part(Protocol):

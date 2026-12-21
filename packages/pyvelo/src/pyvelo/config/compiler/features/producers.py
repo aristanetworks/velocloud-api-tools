@@ -13,14 +13,16 @@ from pyvelo.config.compiler.actions import (
     Remove,
     Requirement,
     Set,
-    Variant,
     postconditions,
 )
 from pyvelo.config.compiler.changes import ChangeSet
 from pyvelo.config.compiler.claims import Missing
-from pyvelo.config.compiler.compose import origins
 from pyvelo.config.compiler.coverage import Membership, Need, Range
-from pyvelo.config.compiler.features.firewall import firewall_unit
+from pyvelo.config.compiler.features.firewall import (
+    firewall_setting,
+    firewall_unit,
+    outbound,
+)
 from pyvelo.config.compiler.features.groups import (
     capacity_increases,
     group_settings,
@@ -28,8 +30,9 @@ from pyvelo.config.compiler.features.groups import (
     identity_outputs,
 )
 from pyvelo.config.compiler.graph import Graph
-from pyvelo.config.compiler.issues import Origin
-from pyvelo.config.compiler.keys import Entity, Facet, Field, Layer, Slot, slot_order
+from pyvelo.config.compiler.issues import Origin, origins
+from pyvelo.config.compiler.keys import Entity, Facet, Layer, Slot, slot_order
+from pyvelo.config.compiler.operations import Publication
 from pyvelo.config.compiler.values import Absent, Known
 
 
@@ -77,7 +80,7 @@ def _group(changes: ChangeSet, operation: Operation) -> Candidate | None:
         frozenset(
             Slot(a, Layer.ENTERPRISE, (), Facet.EXISTS)
             for a in changes.ledger_edits.allocations
-            if a.key.kind == "AddressGroup" and a != owner
+            if a.key.kind == owner.key.kind and a != owner
         )
         if allocating
         else frozenset()
@@ -110,7 +113,6 @@ def _group(changes: ChangeSet, operation: Operation) -> Candidate | None:
             units=frozenset({owner}),
             derived_inputs=frozenset(s for s in inputs if s.layer == Layer.EFFECTIVE),
         ),
-        verification=conditions(changes.target, fields),
         origins=_origins(changes, owner),
     )
 
@@ -118,8 +120,8 @@ def _group(changes: ChangeSet, operation: Operation) -> Candidate | None:
 def _policy_slots(graph: Graph, owner: Entity) -> tuple[Slot, ...]:
     return tuple(
         s
-        for s in graph.facts
-        if s.owner == owner and s.layer == Layer.PROFILE and Field("firewall") in s.path
+        for s in graph.slots(owner)
+        if s.layer == Layer.PROFILE and firewall_setting(s)
     )
 
 
@@ -128,11 +130,13 @@ def _affected(changes: ChangeSet, owner: Entity) -> tuple[Slot, ...]:
         r.source.owner for r in changes.before.incoming(owner) if r.role == "assignment"
     }
     return tuple(
-        s
-        for s in dict.fromkeys((*changes.before.facts, *changes.target.facts))
-        if s.owner in children
-        and s.layer == Layer.EFFECTIVE
-        and Field("firewall") in s.path
+        dict.fromkeys(
+            s
+            for child in children
+            for graph in (changes.before, changes.target)
+            for s in graph.slots(child)
+            if s.layer == Layer.EFFECTIVE and firewall_setting(s)
+        )
     )
 
 
@@ -188,10 +192,6 @@ def _firewall(changes: ChangeSet, operation: Operation) -> Candidate | None:
             derived_inputs=dependencies,
             capacity_claims=capacity,
         ),
-        verification=(
-            *conditions(after, slots),
-            *(Condition(s, Missing()) for s in vanished),
-        ),
         origins=_origins(changes, owner),
     )
 
@@ -200,27 +200,58 @@ def _firewall(changes: ChangeSet, operation: Operation) -> Candidate | None:
 class Producer:
     """One supported feature variant with its whole-save verifier."""
 
-    variant: Variant
+    variant: Publication
     accepts: Callable[[Slot, bool], bool]
     build: Callable[[ChangeSet, Operation], Candidate | None]
+    verify: Callable[[ChangeSet, Candidate], tuple[Condition, ...]] | None
+
+    def candidate(self, changes: ChangeSet, operation: Operation) -> Candidate | None:
+        """A supported save needs an independent description of its postimage."""
+        result = self.build(changes, operation)
+        if result is None or self.verify is None:
+            return None
+        expected = self.verify(changes, result)
+        return replace(result, verification=expected) if expected else None
 
 
-def _is_group(slot: Slot) -> bool:
-    return (
-        isinstance(slot.owner, Entity)
-        and slot.owner.key.kind == "AddressGroup"
-        and slot.layer == Layer.ENTERPRISE
+def _group_result(changes: ChangeSet, candidate: Candidate) -> tuple[Condition, ...]:
+    return conditions(
+        changes.target, (s for s in candidate.writes if isinstance(s, Slot))
     )
 
 
-PRODUCERS: Final = (
-    Producer("allocate_group", lambda s, new: new and _is_group(s), _group),
-    Producer("edit_group", lambda s, new: not new and _is_group(s), _group),
+def _policy_result(changes: ChangeSet, candidate: Candidate) -> tuple[Condition, ...]:
+    slots = (s for s in candidate.footprint.verify_scopes if isinstance(s, Slot))
+    return (
+        *conditions(changes.target, slots),
+        *(
+            Condition(e.slot, Missing())
+            for e in candidate.effects
+            if isinstance(e, Remove) and e.slot not in changes.target.facts
+        ),
+    )
+
+
+GROUP_SAVES: Final = (
+    Producer(
+        "allocate_group",
+        lambda s, new: new and s.layer == Layer.ENTERPRISE,
+        _group,
+        _group_result,
+    ),
+    Producer(
+        "edit_group",
+        lambda s, new: not new and s.layer == Layer.ENTERPRISE,
+        _group,
+        _group_result,
+    ),
+)
+
+FIREWALL_SAVES: Final = (
     Producer(
         "publish_firewall",
-        lambda s, new: (
-            not new and s.layer == Layer.PROFILE and Field("outbound") in s.path
-        ),
+        lambda s, new: not new and outbound(s),
         _firewall,
+        _policy_result,
     ),
 )

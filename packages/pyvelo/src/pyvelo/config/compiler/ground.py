@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 
+from pyvelo.config.compiler import registry
 from pyvelo.config.compiler.actions import (
     Bind,
     Candidate,
@@ -13,13 +14,13 @@ from pyvelo.config.compiler.changes import ChangeSet
 from pyvelo.config.compiler.claims import Missing
 from pyvelo.config.compiler.coverage import Need, Scope
 from pyvelo.config.compiler.envelopes import Capabilities, limitation
-from pyvelo.config.compiler.features.groups import identity_outputs
-from pyvelo.config.compiler.features.producers import PRODUCERS, conditions
 from pyvelo.config.compiler.graph import Graph
 from pyvelo.config.compiler.issues import Issue
-from pyvelo.config.compiler.keys import Entity, Facet, Layer, Slot
+from pyvelo.config.compiler.keys import Entity, Facet, Slot
 from pyvelo.config.compiler.queries import inventory_needs
+from pyvelo.config.compiler.read_registry import inventory_reader
 from pyvelo.config.compiler.regions import close
+from pyvelo.config.compiler.registry import conditions
 from pyvelo.config.compiler.values import Absent, Known
 
 
@@ -30,7 +31,7 @@ def _initial(graph: Graph, active: set[Scope]) -> World:
         if isinstance(scope, Slot):
             slot = scope
         elif isinstance(scope, Entity):
-            slot = Slot(scope, Layer.ENTERPRISE, (), Facet.EXISTS)
+            slot = Slot(scope, inventory_reader(scope.key.kind).layer, (), Facet.EXISTS)
         else:
             continue
         value = graph.facts.get(slot)
@@ -38,12 +39,13 @@ def _initial(graph: Graph, active: set[Scope]) -> World:
             facts[slot] = value
             if (
                 slot.facet == Facet.EXISTS
-                and slot.layer == Layer.ENTERPRISE
                 and isinstance(slot.owner, Entity)
-                and slot.owner.key.kind == "AddressGroup"
+                and (feature := registry.FEATURES.by_kind.get(slot.owner.key.kind))
+                and feature.outputs is not None
+                and slot.layer == inventory_reader(slot.owner.key.kind).layer
                 and value == Known(value=True)
             ):
-                outputs.update(identity_outputs(slot.owner))
+                outputs.update(feature.outputs(slot.owner))
         elif isinstance(value, Absent):
             facts[slot] = Missing()
     return World(facts, frozenset(outputs))
@@ -98,8 +100,10 @@ def _build(changes: ChangeSet, caps: Capabilities) -> tuple[Candidate, ...] | Is
         new = owner in changes.ledger_edits.allocations
         producers = [
             p
-            for p in PRODUCERS
-            if p.variant in caps.variants and p.accepts(goal.slot, new)
+            for kind, p in registry.FEATURES.producers.values()
+            if kind == owner.key.kind
+            and p.variant in caps.variants
+            and p.accepts(goal.slot, new)
         ]
         if not producers:
             return limitation("unsupported_transition")
@@ -107,7 +111,7 @@ def _build(changes: ChangeSet, caps: Capabilities) -> tuple[Candidate, ...] | Is
             op = Operation(producer.variant, owner)
             if op in actions:
                 continue
-            built = producer.build(changes, op)
+            built = producer.candidate(changes, op)
             if built is None:
                 return limitation("need_observation")
             actions[op] = built

@@ -1,5 +1,6 @@
 """Source coordinates and structured diagnostics without input bodies."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Literal
@@ -59,6 +60,13 @@ class Origin:
     column: int
     source_path: YamlPath
     part: str
+
+
+def origins(values: Iterable[Origin]) -> tuple[Origin, ...]:
+    """Deduplicate and order witnesses by their original positions."""
+    return tuple(
+        sorted(set(values), key=lambda o: (o.file, o.document, o.line, o.column))
+    )
 
 
 @dataclass(frozen=True, slots=True)

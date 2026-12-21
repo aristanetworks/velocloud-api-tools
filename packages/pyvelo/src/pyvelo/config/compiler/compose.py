@@ -18,18 +18,18 @@ from pyvelo.config.compiler.claims import (
     Precedes,
     Predicate,
     expand,
-    referenced_key,
 )
-from pyvelo.config.compiler.features.inputs import (
+from pyvelo.config.compiler.issues import Issue, IssueCode, Origin, origins
+from pyvelo.config.compiler.keys import Address, Facet, Key, Member
+from pyvelo.config.compiler.registry import (
     Authority,
     Ensure,
     Part,
     Selector,
     TargetPart,
     parse_part,
+    referenced_key,
 )
-from pyvelo.config.compiler.issues import Issue, IssueCode, Origin
-from pyvelo.config.compiler.keys import Address, Facet, Key, Member
 from pyvelo.config.compiler.source import Manifest, SourceDoc
 
 
@@ -81,13 +81,6 @@ class Intent:
     authorities: tuple[Scope, ...]
     lifecycle: tuple[Lifecycle, ...]
     issues: tuple[Issue, ...]
-
-
-def origins(values: Iterable[Origin]) -> tuple[Origin, ...]:
-    """Deduplicate and order witnesses by their original positions."""
-    return tuple(
-        sorted(set(values), key=lambda o: (o.file, o.document, o.line, o.column))
-    )
 
 
 def _workspace(header: TargetPart, source: SourceDoc) -> Workspace:
