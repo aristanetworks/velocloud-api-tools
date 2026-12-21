@@ -71,7 +71,7 @@ def test_details_request_requires_interval() -> None:
 
 
 def test_details_request_refuses_both_page_links() -> None:
-    with pytest.raises(ValidationError, match="prev_page_link"):
+    with pytest.raises(ValidationError, match="prevPageLink"):
         _ = GetLinkDegradationDetails.model_validate(
             {"interval": _INTERVAL, "nextPageLink": "n", "prevPageLink": "p"}
         )

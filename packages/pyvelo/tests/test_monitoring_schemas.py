@@ -1303,7 +1303,7 @@ class TestDegradationDetailsValidation:
 
     @pytest.mark.parametrize("key", ["prev_page_link", "prevPageLink"])
     def test_previous_page_token_is_refused(self, key: str) -> None:
-        with pytest.raises(ValidationError, match="prev_page_link"):
+        with pytest.raises(ValidationError, match=key):
             _ = GetLinkDegradationDetails.model_validate(
                 {"interval": _INTERVAL, key: "token"}
             )
@@ -1317,7 +1317,7 @@ class TestDegradationDetailsValidation:
             _ = GetLinkDegradationDetails.model_validate(params)
 
     def test_both_pagination_tokens_rejected(self) -> None:
-        with pytest.raises(ValidationError, match="prev_page_link"):
+        with pytest.raises(ValidationError, match="prevPageLink"):
             _ = GetLinkDegradationDetails.model_validate(
                 {
                     "interval": _INTERVAL,

@@ -7,7 +7,6 @@ from collections.abc import (
     Callable,
     Generator,
     Iterable,
-    Mapping,
     Sequence,
 )
 from contextlib import aclosing
@@ -30,17 +29,11 @@ type TruncationReason = Literal[
 
 FILTERED_SCAN_BUDGET = 20_000
 COLLECT_SCAN_FACTOR = 10
-_NOT_READ_WHEN_PAGED: Final[Mapping[str, str]] = {
-    "count": (
-        "count asks the VCO for a total instead of rows, which a paged read does "
-        "not read; use the read's count operation where it has one, such as "
-        "get_link_degradation_details.count"
-    ),
-    "prev_page_link": (
-        "prev_page_link is not read by a paged read, which pages forward, so the "
-        "read would not start where it asks"
-    ),
-}
+_COUNT_NOT_READ: Final = (
+    "count asks the VCO for a total instead of rows, which a paged read does not "
+    "read; use the read's count operation where it has one, such as "
+    "get_link_degradation_details.count"
+)
 
 
 @final
@@ -89,10 +82,13 @@ class Paged[T]:
         """Read *request* through *fetch*; nothing is sent until consumed."""
         if scan_budget is not None and scan_budget < 0:
             raise ValueError("scan_budget must not be negative")
-        for name in request.model_dump(
-            by_alias=False, include=set(_NOT_READ_WHEN_PAGED)
-        ):
-            raise ValueError(_NOT_READ_WHEN_PAGED[name])
+        if request.model_dump(include={"count"}):
+            raise ValueError(_COUNT_NOT_READ)
+        self._start(fetch, request, scan_budget)
+
+    def _start(
+        self, fetch: Fetch, request: PaginatedVcoModel, scan_budget: int | None
+    ) -> None:
         self._fetch = fetch
         self._request = request
         self._scan_budget = scan_budget
@@ -286,10 +282,14 @@ class Paged[T]:
 
         return cls(fetch, PaginatedVcoModel())
 
+    def _sibling[U](self, fetch: Fetch, request: PaginatedVcoModel) -> Paged[U]:
+        """A read of *request* with this read's budget, its request already checked."""
+        read: Paged[U] = object.__new__(Paged)
+        read._start(fetch, request, self._scan_budget)
+        return read
+
     def _derive[U](self) -> Paged[U]:
-        derived: Paged[U] = Paged(
-            self._fetch, self._request, scan_budget=self._scan_budget
-        )
+        derived: Paged[U] = self._sibling(self._fetch, self._request)
         derived._filtered = self._filtered
         derived._record = self._record
         derived._sort = self._sort
@@ -321,7 +321,7 @@ class Paged[T]:
         else:
             fetch = self._fetch
             request = self._sent.model_copy(update={"next_page_link": link})
-        rest: Paged[T] = Paged(fetch, request, scan_budget=self._scan_budget)
+        rest: Paged[T] = self._sibling(fetch, request)
         rest._filtered = self._filtered
         rest._record = self._record
         rest._transform = self._transform
@@ -478,19 +478,12 @@ class Paged[T]:
         return items
 
 
-_NO_PAGES: Final[tuple[PaginatedResult[Any], ...]] = ()
-
-
-async def _no_pages(
-    _request: PaginatedVcoModel,
-) -> AsyncGenerator[_Page]:
-    for page in _NO_PAGES:
+async def _no_pages(_request: PaginatedVcoModel) -> AsyncGenerator[_Page]:
+    for page in ():
         yield page
 
 
-async def _no_link(_request: PaginatedVcoModel) -> AsyncGenerator[_Page]:
-    for page in _NO_PAGES:
-        yield page
+def _no_link(_request: PaginatedVcoModel) -> AsyncGenerator[_Page]:
     raise ValueError(
         "this read gives no page link to continue from; read it with async for "
         "or pages() instead of continuing a collect"

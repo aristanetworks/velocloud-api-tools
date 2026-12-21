@@ -243,17 +243,12 @@ async def test_paged_passes_scan_budget(mock_vco_client: MockVcoClientFactory) -
     assert paged.truncated_reason == "scan_budget"
 
 
-@pytest.mark.parametrize(
-    ("field", "value"), [("count", True), ("prev_page_link", "back")]
-)
-async def test_edge_reads_refuse_what_a_paged_read_does_not_read(
-    mock_vco_client: MockVcoClientFactory, field: str, value: object
+async def test_the_edge_list_read_refuses_a_count_request(
+    mock_vco_client: MockVcoClientFactory,
 ) -> None:
     client = await mock_vco_client(lambda _r: page_response([]))
-    edge_list = GetEnterpriseEdgeList(enterprise_id=1).model_copy(update={field: value})
-    if field == "prev_page_link":
-        edges = GetEnterpriseEdges(enterprise_id=1).model_copy(update={field: value})
-        with pytest.raises(ValueError, match=field):
-            _ = client.enterprise.get_enterprise_edges.send(edges)
-    with pytest.raises(ValueError, match=field):
+    edge_list = GetEnterpriseEdgeList(enterprise_id=1).model_copy(
+        update={"count": True}
+    )
+    with pytest.raises(ValueError, match="count"):
         _ = client.enterprise.get_enterprise_edge_list.send(edge_list)
