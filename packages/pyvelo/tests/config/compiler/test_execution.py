@@ -1,9 +1,11 @@
 import asyncio
 import sqlite3
+import time
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
+import anyio
 import pytest
 from api_tokens import TOKEN
 from compiler_examples import (
@@ -11,6 +13,7 @@ from compiler_examples import (
     PREFIX,
     PROFILE,
     claim_for,
+    create_group,
     load_reading,
     positioned,
 )
@@ -20,13 +23,13 @@ from compiler_publication import CAPS, publication
 from compiler_readings import TENANT, consistent_reader
 from fake_vco_groups import INSERT_GROUP
 from pyvelo.client import VcoClient
-from pyvelo.config.compiler.baseline import Binding
+from pyvelo.config.compiler.baseline import Baseline, Binding
 from pyvelo.config.compiler.budget import Dispatch
 from pyvelo.config.compiler.claims import ExactMembers
 from pyvelo.config.compiler.compose import Selection
-from pyvelo.config.compiler.coverage import Need
+from pyvelo.config.compiler.coverage import Need, ReadScope, Unit
 from pyvelo.config.compiler.decode import decode
-from pyvelo.config.compiler.envelopes import PageBatch
+from pyvelo.config.compiler.envelopes import PageBatch, Reading
 from pyvelo.config.compiler.execute import execute
 from pyvelo.config.compiler.journal import AttemptKey
 from pyvelo.config.compiler.keys import Entity, External, Key
@@ -232,7 +235,7 @@ async def test_a_budget_wait_invalidates_the_prepared_mutation(tmp_path: Path) -
         def fill() -> None:
             for _ in range(44):
                 store.reserve_call(
-                    TENANT.connection_key, lambda: port.now, None, verification=False
+                    TENANT.connection_key, lambda: port.now, None, purpose="probe"
                 )
 
         async def change(seconds: float) -> None:
@@ -353,3 +356,115 @@ async def test_approved_existing_binding_can_settle_without_a_remote_edit(
         after = store.snapshot(TENANT)
         assert pin in after.bindings
         assert after.previous == (prior,)
+
+
+async def test_execution_reads_only_the_affected_profile_and_its_consumers(
+    tmp_path: Path,
+) -> None:
+    with open_ledger(tmp_path / "db", workspace="test") as store:
+        plan, port = await installed(store)
+        unit = plan.dag.nodes[2].unit
+        assert isinstance(unit, Unit)
+        outside = next(
+            stack.edge
+            for stack in port.fake.store.stacks.values()
+            if stack.profile != unit.configuration_id
+        )
+
+        def change() -> None:
+            port.fake.store.module_row(outside, "deviceSettings")["data"]["note"] = (
+                "changed"
+            )
+
+        port.after_send = change
+        result = await execute(plan, approve(plan), store, port)
+        assert result.stored
+        profiles = port.fake.count("configuration/getConfiguration")
+        assert 0 < profiles <= 4
+        assert port.fake.count("edge/getEdgeConfigurationStack") == profiles * len(
+            port.case.edges
+        )
+
+
+async def test_group_only_execution_never_hydrates_a_profile(tmp_path: Path) -> None:
+    example = await load_reading()
+    case = publication(replace(example, base=Baseline(TENANT, 1)), create_group())
+    with open_ledger(tmp_path / "db", workspace="test") as store:
+        plan, port = await installed(store, case)
+        result = await execute(plan, approve(plan), store, port)
+        assert result.stored
+        assert port.fake.count(INSERT_GROUP) == 1
+        assert port.fake.count("configuration/getConfiguration") == 0
+        assert port.fake.count("edge/getEdgeConfigurationStack") == 0
+
+
+async def test_a_wait_rebuilds_the_request_and_sends_once(tmp_path: Path) -> None:
+    with open_ledger(tmp_path / "db", workspace="test") as store:
+        plan, port = await installed(store)
+        seen: list[int] = []
+
+        def delay_first() -> None:
+            seen.append(len(port.fake.calls))
+            if len(seen) == 1:
+                for _ in range(44):
+                    store.reserve_call(
+                        TENANT.connection_key,
+                        lambda: port.now,
+                        None,
+                        purpose="probe",
+                    )
+
+        port.before_send = delay_first
+        result = await execute(plan, approve(plan), store, port)
+        assert result.stored
+        assert result.sent == 2
+        assert len(seen) == 3
+        assert seen[1] > seen[0]
+        assert port.fake.count(INSERT_GROUP) == 1
+
+
+async def test_journal_latency_does_not_consume_the_dispatch_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sending = Ledger.sending
+
+    def slow(store: Ledger, lease: Lease, key: AttemptKey) -> None:
+        sending(store, lease, key)
+        time.sleep(0.15)
+
+    case = publication(
+        replace(await load_reading(), base=Baseline(TENANT, 1)), create_group()
+    )
+    with open_ledger(tmp_path / "db", workspace="test") as store:
+        plan, port = await installed(store, case)
+        port.budget.clock = time.time
+        port.budget.sleep = anyio.sleep
+        monkeypatch.setattr(Ledger, "sending", slow)
+        result = await execute(plan, approve(plan), store, port)
+        assert result.stored
+        assert result.sent == 1
+
+
+@pytest.mark.parametrize("calls", [121, 221, 321, 621])
+async def test_a_long_read_renews_its_writer_lease(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, calls: int
+) -> None:
+    read = Port.read
+
+    async def long_read(
+        port: Port, needs: tuple[Need, ...], *, scope: ReadScope | None = None
+    ) -> Reading:
+        result = await read(port, needs, scope=scope)
+        for _ in range(calls - port.case.reader.budget.admitted):
+            await port.budget.reserve(TENANT.connection_key, "read")
+        return result
+
+    with open_ledger(tmp_path / "db", workspace="test") as store:
+        plan, port = await installed(store)
+        store.clock = lambda: port.now
+        monkeypatch.setattr(Port, "read", long_read)
+        result = await execute(plan, approve(plan), store, port)
+        assert result.stored
+        assert result.recorded == (1, 2)
+        assert result.sent == 2
+        assert not store.pending(TENANT)

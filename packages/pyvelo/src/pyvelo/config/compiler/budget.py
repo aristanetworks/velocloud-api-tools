@@ -6,15 +6,15 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from time import time
-from typing import Literal, override
+from typing import override
 
 import anyio
 import httpx2
 
-from pyvelo.config.compiler.ledger import Ledger
+from pyvelo.config.compiler.journal import AttemptKey
+from pyvelo.config.compiler.ledger import Lease, Ledger, Purpose
 
 type ConnectionKey = str
-type Purpose = Literal["read", "verify", "probe", "write"]
 
 
 @dataclass(slots=True)
@@ -23,20 +23,33 @@ class Dispatch:
 
     purpose: Purpose
     guard: Callable[[], None] | None = None
-    commit: Callable[[], None] | None = None
+    journal: tuple[Lease, AttemptKey] | None = None
+    renew: Callable[[], None] | None = None
     started: bool = False
 
     def check(self) -> None:
         """Check authorization after all client and transport waits."""
-        if self.purpose == "write" and (self.started or self.guard is None):
-            raise ValueError("Unapproved or repeated dispatch")
+        if self.purpose == "write" and (
+            self.started or self.guard is None or self.journal is None
+        ):
+            raise ValueError("A single write requires a guard and journal attempt")
         if self.guard:
             self.guard()
 
+    def refresh(self) -> None:
+        """Keep the original fence current during a long observation."""
+        if self.renew:
+            self.renew()
 
-def _after_wait(dispatch: Dispatch | None) -> None:
-    if dispatch and dispatch.commit:
-        raise TimeoutError("Mutation requires fresh input after a budget wait")
+    def waited(self) -> None:
+        """Require a new observation before attempting a delayed mutation."""
+        self.refresh()
+        if self.purpose == "write":
+            raise RecheckRequiredError
+
+
+class RecheckRequiredError(Exception):
+    """The prepared write never crossed the dispatch boundary."""
 
 
 @dataclass(eq=False, slots=True)
@@ -70,7 +83,8 @@ class Budget:
         if self.pending >= self.max_pending + int(purpose == "verify"):
             raise ValueError("Call queue full")
         dispatch = self._current.get()
-        guard = dispatch.check if dispatch else None
+        if purpose == "write" and (not dispatch or dispatch.purpose != purpose):
+            raise ValueError("Missing journal for write")
         queue = self._queues[connection]
         ticket = _Ticket(verify=purpose == "verify")
         index = (
@@ -84,29 +98,53 @@ class Budget:
                 await anyio.lowlevel.checkpoint_if_cancelled()
                 if queue[0] is not ticket:
                     await ticket.wake.wait()
-                    _after_wait(dispatch)
+                    if dispatch:
+                        dispatch.waited()
                     ticket.wake = anyio.Event()
                     continue
-                delay, deadline = self.ledger.reserve_call(
-                    connection, self.clock, guard, verification=ticket.verify
-                )
-                if delay > 0:
-                    await self.sleep(delay)
-                    _after_wait(dispatch)
-                    continue
-                if dispatch and dispatch.commit:
-                    dispatch.commit()
-                if guard:
-                    guard()
-                if self.clock() > deadline:
-                    raise TimeoutError("Dispatch reservation expired")
-                return
+                delay = self._charge(connection, purpose, dispatch)
+                if delay <= 0:
+                    return
+                await self.sleep(delay)
+                if dispatch:
+                    dispatch.waited()
         finally:
             queue.remove(ticket)
             if queue:
                 queue[0].wake.set()
             else:
                 del self._queues[connection]
+
+    def _charge(
+        self, connection: str, purpose: Purpose, dispatch: Dispatch | None
+    ) -> float:
+        guard = dispatch.check if dispatch else None
+        if dispatch and purpose == "write":
+            dispatch.check()
+            if (
+                dispatch.journal is None
+                or dispatch.journal[0].tenant.connection_key != connection
+            ):
+                raise ValueError("Wrong journal for connection")
+            delay, _ = self.ledger.reserve_call(
+                connection, self.clock, None, purpose=purpose, check_only=True
+            )
+            if delay:
+                return delay
+            self.ledger.sending(*dispatch.journal)
+        delay, deadline = self.ledger.reserve_call(
+            connection,
+            self.clock,
+            guard,
+            purpose=purpose,
+        )
+        if delay:
+            return delay
+        if guard:
+            guard()
+        if self.clock() > deadline:
+            raise TimeoutError("Dispatch reservation expired")
+        return 0
 
     @contextmanager
     def dispatch(self, dispatch: Dispatch) -> Generator[None]:
@@ -128,7 +166,7 @@ class Budget:
             and transport.connection == connection
             and dispatch is not None
             and dispatch.purpose == "write"
-            and dispatch.commit is not None
+            and dispatch.journal is not None
         )
 
     def wrap(
@@ -152,7 +190,9 @@ class _Transport(httpx2.AsyncBaseTransport):
             raise ValueError("Missing dispatch context")
         await self.budget.reserve(self.connection, dispatch.purpose)
         dispatch.started = True
-        return await self.inner.handle_async_request(request)
+        response = await self.inner.handle_async_request(request)
+        dispatch.refresh()
+        return response
 
     @override
     async def aclose(self) -> None:

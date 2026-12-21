@@ -153,7 +153,7 @@ class Reading:
 
     def restrict(self, scope: ReadScope | None) -> "Reading":
         """Retain exactly the selected layers without issuing new certificates."""
-        if self.scope is not None and self.scope != scope:
+        if self.scope is not None and scope not in (self.scope, ReadScope()):
             raise ValueError("Incompatible reading")
         if scope is None:
             return self

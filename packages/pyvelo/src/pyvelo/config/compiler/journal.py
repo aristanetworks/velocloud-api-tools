@@ -7,7 +7,7 @@ from uuid import UUID
 from pyvelo.config.compiler.actions import Bind, Operation
 from pyvelo.config.compiler.baseline import Binding, BoundClaim, ChildBinding, Previous
 from pyvelo.config.compiler.binding import with_children
-from pyvelo.config.compiler.coverage import Unit
+from pyvelo.config.compiler.coverage import ReadScope, Unit
 from pyvelo.config.compiler.keys import Entity, Slot, Tenant
 from pyvelo.config.compiler.publish.contract import Answer
 from pyvelo.core.identity import AddressGroupIdentity
@@ -67,6 +67,7 @@ class Expectation:
     source: str = ""
     unkeyed: tuple[tuple[bool, ...], ...] = ()
     operation: Operation | None = None
+    scope: ReadScope | None = None
 
 
 @dataclass(frozen=True, slots=True)

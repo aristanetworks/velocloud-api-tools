@@ -20,7 +20,7 @@ from pyvelo.config.compiler.baseline import BoundClaim
 from pyvelo.config.compiler.binding import align
 from pyvelo.config.compiler.claims import ExactMembers
 from pyvelo.config.compiler.compare import compare, satisfies
-from pyvelo.config.compiler.coverage import Need
+from pyvelo.config.compiler.coverage import Need, Unit
 from pyvelo.config.compiler.decode import decode
 from pyvelo.config.compiler.envelopes import Reading
 from pyvelo.config.compiler.execute import execute, fresh
@@ -104,14 +104,16 @@ async def test_reopen_at_each_boundary_never_blindly_replays_an_insert(
         path.with_suffix(".restart"), workspace="test", clock=lambda: 100
     ) as reopened:
         restarted = Port(reopened, port.case)
+        before_resume = port.fake.count(INSERT_GROUP)
         result = await resume(interrupted.run, reopened, restarted, plan.intent)
+        assert port.fake.count(INSERT_GROUP) == before_resume
         if stage == "sending" or (ordinal == 1 and stage == "sent"):
             assert isinstance(result, Blocked)
             assert result.issues[0].code == (
                 "uncertain_create" if ordinal == 1 else "pending_effect"
             )
             assert reopened.pending(TENANT)
-            assert port.fake.count(INSERT_GROUP) <= 1
+            assert before_resume == int(ordinal == 2 or stage == "sent")
             return
         assert isinstance(result, Review)
         assert not result.admission
@@ -385,4 +387,31 @@ async def test_resume_stops_and_preserves_pending_work_on_read_timeout(
         result = await resume(receipt.run, store, port, plan.intent)
         assert isinstance(result, Blocked)
         assert store.pending(TENANT) == pending
+        assert port.fake.count(INSERT_GROUP) == 1
+
+
+@pytest.mark.parametrize("ordinal", [1, 2])
+async def test_unrelated_module_edits_do_not_quarantine_a_confirmed_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ordinal: int
+) -> None:
+    path = tmp_path / "db"
+    with open_ledger(path, workspace="test") as store:
+        plan, port = await installed(store)
+        with monkeypatch.context() as patch:
+            _interrupt(patch, ordinal, "answered", path)
+            receipt = await execute(plan, approve(plan), store, port)
+        unit = plan.dag.nodes[2].unit
+        assert isinstance(unit, Unit)
+        outside = next(
+            stack.edge
+            for stack in port.fake.store.stacks.values()
+            if stack.profile != unit.configuration_id
+        )
+        port.fake.store.module_row(outside, "deviceSettings")["data"]["note"] = (
+            "changed"
+        )
+        restored = await resume(receipt.run, store, port, plan.intent)
+        assert isinstance(restored, Review)
+        assert len(restored.dag.nodes) == 2 - ordinal
+        assert not store.pending(TENANT)
         assert port.fake.count(INSERT_GROUP) == 1

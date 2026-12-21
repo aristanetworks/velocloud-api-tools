@@ -16,7 +16,7 @@ from uuid import UUID
 from pyvelo.config.compiler import claims, keys
 from pyvelo.config.compiler.actions import Bind, Operation
 from pyvelo.config.compiler.baseline import Binding, BoundClaim, ChildBinding, Previous
-from pyvelo.config.compiler.coverage import Unit
+from pyvelo.config.compiler.coverage import ReadScope, Unit
 from pyvelo.config.compiler.issues import Origin, ProofId
 from pyvelo.config.compiler.journal import Expectation, Obligation, Verified
 from pyvelo.config.compiler.publish.contract import Answer
@@ -25,6 +25,7 @@ from pyvelo.core.enums import ModelNumber, NetworkSegmentType
 from pyvelo.core.identity import (
     AddressGroupIdentity,
     EdgeIdentity,
+    ProfileId,
     ProfileIdentity,
     SegmentIdentity,
     ServiceGroupIdentity,
@@ -42,6 +43,8 @@ _TYPES: Final[Mapping[str, type]] = {
         Bind,
         Operation,
         Unit,
+        ReadScope,
+        ProfileId,
         keys.Entity,
         keys.External,
         keys.Tenant,

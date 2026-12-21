@@ -347,6 +347,20 @@ def review(
     return Review(intent, baseline, changes, dag, evidence)
 
 
+def check_grant(plan: Review, grant: Grant) -> tuple[Issue, ...]:
+    """Recheck authorization without decoding any remote evidence."""
+    if (
+        not grant.reviewer.strip()
+        or grant.tenant != plan.baseline.tenant
+        or grant.digest != plan.digest
+        or not plan.approvals_required <= grant.effects
+        or grant.expires.utcoffset() is None
+        or grant.expires <= datetime.now(UTC)
+    ):
+        return (limitation("review_required"),)
+    return ()
+
+
 def check_review(
     plan: Review,
     current: EvidenceSet,
@@ -356,15 +370,8 @@ def check_review(
     step: Occurrence | None = None,
 ) -> tuple[Issue, ...]:
     """Validate authorization and reject changed evidence before dispatch."""
-    if (
-        not grant.reviewer.strip()
-        or grant.tenant != current.tenant
-        or grant.digest != plan.digest
-        or not plan.approvals_required <= grant.effects
-        or grant.expires.utcoffset() is None
-        or grant.expires <= datetime.now(UTC)
-    ):
-        return (limitation("review_required"),)
+    if failure := check_grant(plan, grant):
+        return failure
     return check_inputs(plan, current, verified, pending=step)
 
 

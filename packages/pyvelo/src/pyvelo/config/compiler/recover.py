@@ -128,12 +128,21 @@ def recover(attempt: Attempt, fresh: Reading, graph: Graph) -> Recovery:
         or not fresh.identities
         or not fresh.coverage_complete
         or not fresh.witnesses_match
-        or not all(graph.covers(n) for n in inventory_needs(tenant))
+        or not all(
+            graph.covers(n)
+            for n in (*inventory_needs(tenant, fresh.scope), *graph.sources)
+        )
         or graph != decode(fresh, fresh.identities)
         or any(i.blocking for i in graph.issues)
     ):
         return Recovery("pending")
-    return _observed(attempt, fresh, graph)
+    try:
+        scoped = fresh.restrict(attempt.expected.scope)
+        if scoped != fresh:
+            graph = decode(scoped, fresh.identities)
+        return _observed(attempt, scoped, graph)
+    except (ValueError, ResolutionError):
+        return Recovery("pending")
 
 
 def _observed(attempt: Attempt, fresh: Reading, graph: Graph) -> Recovery:
@@ -207,7 +216,12 @@ async def resume(
             int(ledger.clock()) + 60,
             recovery=run,
         )
-        observation = await fresh(port, run.tenant, verification=True)
+        active = lease
+
+        def renew() -> None:
+            ledger.renew(active, int(ledger.clock()) + 60)
+
+        observation = await fresh(port, run.tenant, verification=True, renew=renew)
         _, graph = observation
         ledger.check(lease)
         current = port.contract(graph)

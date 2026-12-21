@@ -1,6 +1,7 @@
 import asyncio
 from dataclasses import replace
 from pathlib import Path
+from uuid import uuid4
 
 import anyio
 import anyio.lowlevel
@@ -17,7 +18,8 @@ from pyvelo.config.compiler.actions import (
 from pyvelo.config.compiler.admission import Admission, Job, Outcome, ready
 from pyvelo.config.compiler.budget import Budget, Dispatch
 from pyvelo.config.compiler.dag import Dag
-from pyvelo.config.compiler.ledger import open_ledger
+from pyvelo.config.compiler.journal import Attempt, AttemptKey, Expectation, RunId
+from pyvelo.config.compiler.ledger import Lease, Ledger, open_ledger
 
 _SLOT = setting("vlans")
 
@@ -118,6 +120,15 @@ async def test_shared_window_counts_dispatches_and_prioritizes_verification(
         assert len([t for t in calls if t < 15]) == 44
 
 
+def _journal(store: Ledger) -> tuple[Lease, AttemptKey]:
+    lease = store.acquire(OWNER.tenant, 0, "writer", int(store.clock()) + 60)
+    run = RunId(OWNER.tenant, uuid4())
+    key = AttemptKey(run, 1, 1)
+    store.begin(lease, run, "source", "digest", "scope")
+    store.prepare(lease, Attempt(key, Expectation(OWNER, "pre", "post", (), ())))
+    return lease, key
+
+
 async def test_cancellation_before_and_after_dispatch(tmp_path: Path) -> None:
     async def stall(_: float) -> None:
         await anyio.sleep_forever()
@@ -128,11 +139,12 @@ async def test_cancellation_before_and_after_dispatch(tmp_path: Path) -> None:
 
     with open_ledger(tmp_path / "db") as store:
         budget = Budget(store, clock=lambda: 1, sleep=stall, max_pending=1)
-        transport = budget.wrap("connection", httpx2.MockTransport(send))
+        transport = budget.wrap(OWNER.tenant.connection_key, httpx2.MockTransport(send))
         for _ in range(43):
-            await budget.reserve("connection", "read")
+            await budget.reserve(OWNER.tenant.connection_key, "read")
+        journal = _journal(store)
         for expected in (True, False):
-            dispatch = Dispatch("write", lambda: None)
+            dispatch = Dispatch("write", lambda: None, journal)
             with anyio.move_on_after(0.02), budget.dispatch(dispatch):
                 await transport.handle_async_request(httpx2.Request("POST", "/"))
             assert dispatch.started == expected
@@ -153,12 +165,13 @@ async def test_guard_time_does_not_shorten_the_window(tmp_path: Path) -> None:
     with open_ledger(tmp_path / "db") as store:
         budget = Budget(store, clock=lambda: now, sleep=delay)
         transport = budget.wrap(
-            "connection", httpx2.MockTransport(lambda _: httpx2.Response(200))
+            OWNER.tenant.connection_key,
+            httpx2.MockTransport(lambda _: httpx2.Response(200)),
         )
-        with budget.dispatch(Dispatch("write", guard)):
+        with budget.dispatch(Dispatch("write", guard, _journal(store))):
             await transport.handle_async_request(httpx2.Request("POST", "/"))
         for _ in range(44):
-            await budget.reserve("connection", "read")
+            await budget.reserve(OWNER.tenant.connection_key, "read")
         assert now == 16.1
 
 
@@ -179,10 +192,30 @@ async def test_expired_dispatch_reservation_never_reaches_the_transport(
 
     with open_ledger(tmp_path / "db") as store:
         budget = Budget(store, clock=clock)
+        transport = budget.wrap(OWNER.tenant.connection_key, httpx2.MockTransport(send))
+        with (
+            budget.dispatch(Dispatch("write", lambda: None, _journal(store))),
+            pytest.raises(TimeoutError),
+        ):
+            await transport.handle_async_request(httpx2.Request("POST", "/"))
+        assert not calls
+
+
+async def test_write_needs_a_committed_journal_marker_even_with_a_guard(
+    tmp_path: Path,
+) -> None:
+    calls: list[int] = []
+
+    def send(_: httpx2.Request) -> httpx2.Response:
+        calls.append(1)
+        return httpx2.Response(200)
+
+    with open_ledger(tmp_path / "db") as store:
+        budget = Budget(store)
         transport = budget.wrap("connection", httpx2.MockTransport(send))
         with (
             budget.dispatch(Dispatch("write", lambda: None)),
-            pytest.raises(TimeoutError),
+            pytest.raises(ValueError, match="journal"),
         ):
             await transport.handle_async_request(httpx2.Request("POST", "/"))
         assert not calls

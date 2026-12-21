@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from time import time
 from types import TracebackType
-from typing import Final, Self
+from typing import Final, Literal, Self
 from uuid import UUID
 
 from pyvelo.config.compiler.baseline import (
@@ -33,6 +33,8 @@ from pyvelo.config.compiler.read_registry import inventory_reader
 from pyvelo.config.compiler.storage import connect, decode, encode, transaction
 from pyvelo.config.compiler.values import Known, Value
 from pyvelo.core.identity import SegmentIdentity
+
+type Purpose = Literal["read", "verify", "probe", "write"]
 
 _CALL_LIMIT: Final = 45
 
@@ -261,7 +263,8 @@ class Ledger:
         clock: Callable[[], float],
         guard: Callable[[], None] | None,
         *,
-        verification: bool,
+        purpose: Purpose,
+        check_only: bool = False,
     ) -> tuple[float, float]:
         """Charge the installation window atomically or return the remaining delay."""
         with transaction(self._db):
@@ -273,10 +276,12 @@ class Ledger:
             count, first = self._db.execute(
                 "SELECT count(*),min(sent) FROM calls WHERE connection=?", (connection,)
             ).fetchone()
-            if count >= _CALL_LIMIT - int(not verification):
+            if count >= _CALL_LIMIT - int(purpose != "verify") - int(purpose == "read"):
                 return float(first) + 5 - now, 0
             if guard:
                 guard()
+            if check_only:
+                return 0, 0
             deadline = clock() + 0.1
             self._db.execute("INSERT INTO calls VALUES(?,?)", (connection, deadline))
             return 0, deadline

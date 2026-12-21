@@ -10,7 +10,7 @@ from compiler_publication import Scenario, scenario
 from compiler_readings import TENANT
 from pyvelo.client import VcoClient
 from pyvelo.config.compiler.budget import Budget
-from pyvelo.config.compiler.coverage import Need
+from pyvelo.config.compiler.coverage import Need, ReadScope
 from pyvelo.config.compiler.envelopes import Reading
 from pyvelo.config.compiler.graph import Graph
 from pyvelo.config.compiler.ledger import Ledger
@@ -54,9 +54,11 @@ class Port:
         self.now += seconds
         await anyio.lowlevel.checkpoint()
 
-    async def read(self, needs: tuple[Need, ...]) -> Reading:
+    async def read(
+        self, needs: tuple[Need, ...], *, scope: ReadScope | None = None
+    ) -> Reading:
         return replace(
-            await observe(self.case.reader, needs),
+            await observe(self.case.reader, needs, scope=scope),
             group_limits=tuple((e, self.limit) for e in self.case.edges),
         )
 

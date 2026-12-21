@@ -1,6 +1,7 @@
 """Execute a reviewed publication path and expose only verified effects."""
 
 import sqlite3
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from typing import Final, Literal
@@ -10,15 +11,16 @@ import anyio
 import httpx2
 
 from pyvelo.client.exceptions import VcoError
+from pyvelo.config.compiler import registry
 from pyvelo.config.compiler.actions import Bind, Occurrence
 from pyvelo.config.compiler.admission import Admission, Job, Outcome
 from pyvelo.config.compiler.baseline import Baseline, Binding, BoundClaim, Previous
 from pyvelo.config.compiler.binding import with_children
-from pyvelo.config.compiler.budget import Dispatch
+from pyvelo.config.compiler.budget import Dispatch, RecheckRequiredError
 from pyvelo.config.compiler.changes import ChangeSet
 from pyvelo.config.compiler.claims import Predicate
 from pyvelo.config.compiler.compose import Intent
-from pyvelo.config.compiler.coverage import Scope, Unit
+from pyvelo.config.compiler.coverage import ReadScope, Scope, Unit
 from pyvelo.config.compiler.decode import decode
 from pyvelo.config.compiler.envelopes import Reading
 from pyvelo.config.compiler.graph import Graph
@@ -45,7 +47,13 @@ from pyvelo.config.compiler.publish.verify import Verified as Publication
 from pyvelo.config.compiler.publish.verify import verify
 from pyvelo.config.compiler.queries import inventory_needs
 from pyvelo.config.compiler.reconcile import reconcile
-from pyvelo.config.compiler.review import Grant, Review, check_review, digest_of
+from pyvelo.config.compiler.review import (
+    Grant,
+    Review,
+    check_grant,
+    check_review,
+    digest_of,
+)
 from pyvelo.config.compiler.transport import (
     ExecutionPort,
     image_digest,
@@ -99,12 +107,21 @@ class Receipt:
 
 
 async def fresh(
-    port: ExecutionPort, tenant: Tenant, *, verification: bool
+    port: ExecutionPort,
+    tenant: Tenant,
+    *,
+    verification: bool,
+    scope: ReadScope | None = None,
+    renew: Callable[[], None] | None = None,
 ) -> tuple[Reading, Graph]:
     """Require fresh identity and coverage for the complete affected closure."""
-    needs = inventory_needs(tenant)
-    with port.budget.dispatch(Dispatch("verify" if verification else "read")):
-        reading = await port.read(needs)
+    needs = inventory_needs(tenant, scope)
+    dispatch = Dispatch("verify" if verification else "read", renew=renew)
+    with port.budget.dispatch(dispatch):
+        reading = (
+            await port.read(needs, scope=scope) if scope else await port.read(needs)
+        )
+    dispatch.refresh()
     if (
         not reading.identities
         or not reading.coverage_complete
@@ -112,7 +129,9 @@ async def fresh(
         or reading.inventory.tenant != tenant
     ):
         raise Busy
-    graph = decode(reading, reading.identities)
+    identities = reading.identities
+    reading = reading.restrict(scope)
+    graph = decode(reading, identities)
     if any(i.blocking for i in graph.issues) or not all(
         graph.covers(n) for n in (*needs, *graph.sources)
     ):
@@ -124,6 +143,7 @@ def _expect(expected: Expected, reading: Reading, *, last: bool) -> Expectation:
     step = expected.step
     entity = step.candidate.operation.entity
     unit = step.unit if isinstance(step.unit, Unit) else None
+    reading = reading.restrict(expected.before.scope)
     image = expected.image
     group = (
         AddressGroupId(image.identity.id)
@@ -133,12 +153,12 @@ def _expect(expected: Expected, reading: Reading, *, last: bool) -> Expectation:
     changes = expected.contract.plan.changes
     return Expectation(
         entity,
-        expected.contract.current.guard_digest,
+        digest_of(expected.before),
         image_digest(image, reading.capabilities),
         tuple(e for e in step.candidate.effects if isinstance(e, Bind)),
         tuple(
             with_children(c, expected.contract.baseline.children)
-            for c in changes.claims_for(None if last else entity)
+            for c in changes.claims_for(entity)
         ),
         unit,
         protected_digest(reading, unit, group),
@@ -156,6 +176,7 @@ def _expect(expected: Expected, reading: Reading, *, last: bool) -> Expectation:
         and "rule_id" in reading.capabilities.transforms
         else (),
         step.candidate.operation,
+        expected.before.scope,
     )
 
 
@@ -205,14 +226,38 @@ def evidence(
             expected.operation, expected.claims, graph, intent, pinned
         )
         pinned = replace(pinned, children=(*children, *pinned.children))
+    if graph.scope and expected.operation:
+        key = expected.entity.key
+        intent = replace(
+            intent,
+            claims=tuple(c for c in intent.claims if c.address.owner == key),
+            lifecycle=tuple(c for c in intent.lifecycle if c.key == key),
+            authorities=tuple(c for c in intent.authorities if c.key == key),
+        )
+        pinned = replace(
+            pinned,
+            previous=tuple(
+                p for p in pinned.previous if p.slot.owner == expected.entity
+            ),
+            obligations=tuple(
+                c for c in pinned.obligations if c.slot.owner == expected.entity
+            ),
+        )
+        if graph.scope.profile is None:
+            intent = replace(
+                intent,
+                target=replace(intent.target, inventory=()) if intent.target else None,
+            )
+            pinned = replace(
+                pinned,
+                bindings=tuple(
+                    b for b in pinned.bindings if b.entity == expected.entity
+                ),
+            )
     changes = reconcile(intent, graph, pinned)
     if changes.blocked:
         raise Busy
-    owner = (
-        None
-        if any(c.slot.owner != expected.entity for c in expected.claims)
-        else expected.entity
-    )
+    owner = expected.entity if expected.operation else None
     return Verified(
         digest_of(graph),
         bindings,
@@ -221,6 +266,27 @@ def evidence(
         children=children,
         restored=settled_claims(changes, owner, restoration=True),
     )
+
+
+def _scope(step: Occurrence) -> ReadScope | None:
+    return registry.FEATURES.publisher(step.candidate.operation).scope(step.candidate)
+
+
+def _closure(plan: Review) -> ReadScope | None:
+    """Use a single complete assignment region when it covers the entire review."""
+    scopes = {_scope(s) for s in plan.dag.nodes.values()}
+    if not scopes:
+        return plan.changes.observed.scope
+    if None in scopes:
+        return None
+    profiles = {s for s in scopes if s and s.profile}
+    if len(profiles) > 1:
+        return None
+    if profiles:
+        return next(iter(profiles))
+    if any(b.entity.key.kind != "AddressGroup" for b in plan.baseline.bindings):
+        return None
+    return ReadScope()
 
 
 @dataclass(slots=True)
@@ -243,14 +309,18 @@ class RunContext:
         return self.contract.plan
 
     def guard(self) -> None:
-        """Check the grant, lease and last fresh witnesses at dispatch."""
+        """Check the grant and lease at the final transport boundary."""
         self.ledger.check(self.lease)
-        if self.latest is None or check_review(
-            self.plan,
-            self.port.contract(self.latest),
-            self.grant,
-            verified=self.contract.verified,
-        ):
+        if check_grant(self.plan, self.grant):
+            raise Busy
+
+    def validate(self, graph: Graph) -> None:
+        """Compare exactly the witnesses read for this admission."""
+        self.guard()
+        current = self.port.contract(graph)
+        if not current.complete or current.select(
+            graph.scope
+        ) != self.contract.current.select(graph.scope):
             raise Busy
 
     def renew(self) -> None:
@@ -270,9 +340,7 @@ async def _dispatch(
     if isinstance(prepared, NoChange):
         answer = Answer("skipped")
     else:
-        dispatch = Dispatch(
-            "write", context.guard, lambda: store.sending(context.lease, key)
-        )
+        dispatch = Dispatch("write", context.guard, (context.lease, key), context.renew)
         try:
             with (
                 store.dispatching(context.lease, key, lambda: dispatch.started),
@@ -292,12 +360,16 @@ async def _dispatch(
     return answer
 
 
-async def _visit(step: Occurrence, context: RunContext) -> Outcome:
+async def _visit(step: Occurrence, context: RunContext, number: int) -> Outcome:
     context.renew()
     plan = context.plan
     tenant = context.lease.tenant
-    reading, context.latest = await fresh(context.port, tenant, verification=False)
-    context.guard()
+    scope = _scope(step)
+    guard_scope = _closure(plan) if not context.contract.verified else scope
+    reading, context.latest = await fresh(
+        context.port, tenant, verification=False, scope=guard_scope, renew=context.renew
+    )
+    context.validate(context.latest)
     if not reading.identities:
         raise Busy
     pins = VerifiedBindings(
@@ -308,7 +380,7 @@ async def _visit(step: Occurrence, context: RunContext) -> Outcome:
     prepared = materialize(step, reading, pins, context.contract)
     if isinstance(prepared, Hold):
         return Outcome("refused")
-    key = AttemptKey(context.run, step.ordinal, 1)
+    key = AttemptKey(context.run, step.ordinal, number)
     expected = _expect(
         prepared.expected,
         reading,
@@ -316,7 +388,9 @@ async def _visit(step: Occurrence, context: RunContext) -> Outcome:
     )
     context.ledger.prepare(context.lease, Attempt(key, expected))
     answer = await _dispatch(prepared, key, context)
-    after, graph = await fresh(context.port, tenant, verification=True)
+    after, graph = await fresh(
+        context.port, tenant, verification=True, scope=scope, renew=context.renew
+    )
     checked = verify(prepared.expected, answer, graph, after)
     if not isinstance(checked, Publication):
         divergent = isinstance(checked, Divergent)
@@ -341,7 +415,12 @@ async def run_one(step: Occurrence, context: RunContext) -> Outcome:
     """Contain expected failures without erasing a possible dispatch."""
     before = context.sent
     try:
-        return await _visit(step, context)
+        for number in range(1, 4):
+            try:
+                return await _visit(step, context, number)
+            except RecheckRequiredError:
+                continue
+        return Outcome("refused")
     except EXECUTION_FAILURES:
         return Outcome("uncertain" if context.sent > before else "refused")
 
@@ -350,9 +429,13 @@ async def _finish(context: RunContext) -> bool:
     plan = context.plan
     context.renew()
     reading, context.latest = await fresh(
-        context.port, context.lease.tenant, verification=True
+        context.port,
+        context.lease.tenant,
+        verification=True,
+        scope=_closure(plan),
+        renew=context.renew,
     )
-    context.guard()
+    context.validate(context.latest)
     if reading.capabilities != plan.evidence.contracts:
         raise Busy
     base = context.ledger.snapshot(context.lease.tenant)
@@ -361,7 +444,7 @@ async def _finish(context: RunContext) -> bool:
     residual = reconcile(plan.intent, context.latest, base)
     if residual.blocked or residual.goals or base.pending:
         return False
-    if not plan.dag.nodes and (
+    if (
         residual.ledger_edits.owners
         or residual.ledger_edits.bindings
         or base.obligations
@@ -387,7 +470,7 @@ def _changed(changes: ChangeSet, base: Baseline) -> bool:
 
 
 def _local(context: RunContext, changes: ChangeSet) -> None:
-    key = AttemptKey(context.run, 1, 1)
+    key = AttemptKey(context.run, len(context.plan.dag.nodes) + 1, 1)
     edits = changes.ledger_edits
     owner = (
         changes.decisions[0].slot.owner
@@ -411,6 +494,7 @@ def _local(context: RunContext, changes: ChangeSet) -> None:
         releases=releases,
         acquired=edits.bindings,
         source=digest_of(context.plan.intent),
+        scope=changes.observed.scope,
     )
     context.ledger.prepare(context.lease, Attempt(key, expected))
     context.ledger.answer(context.lease, key, Answer("skipped"))

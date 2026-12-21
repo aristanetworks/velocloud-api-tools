@@ -293,7 +293,8 @@ def _modules(
     return result
 
 
-def _membership(batch: PageBatch, scope: ReadScope | None = None) -> str:
+def membership(batch: PageBatch, scope: ReadScope | None = None) -> str:
+    """Fingerprint the listing or assignment set that can affect this publication."""
     if scope and scope.profile:
         if batch.coverage.need.population == "profiles":
             return fingerprint(
@@ -443,7 +444,7 @@ class _Round:
         return tuple(
             replace(
                 b.coverage,
-                revision=_membership(b)
+                revision=membership(b)
                 if b.coverage.need.population in ("edges", "modules", "stacks")
                 else b.coverage.revision,
                 invalidators=b.coverage.invalidators | units[b.coverage.need],
@@ -477,7 +478,7 @@ class _Round:
             if (
                 covers(first.coverage, need)
                 and covers(last.coverage, need)
-                and _membership(first, self.scope) != _membership(last, self.scope)
+                and membership(first, self.scope) != membership(last, self.scope)
             ):
                 raise _MovedError
         if not self.issues:

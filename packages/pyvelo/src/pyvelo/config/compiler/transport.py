@@ -13,7 +13,7 @@ from pyvelo.client.exceptions import (
 )
 from pyvelo.client.schemas.enterprise import InsertObjectGroup, UpdateObjectGroup
 from pyvelo.config.compiler.budget import Budget
-from pyvelo.config.compiler.coverage import Need, Unit
+from pyvelo.config.compiler.coverage import Need, ReadScope, Unit
 from pyvelo.config.compiler.envelopes import (
     Capabilities,
     Reading,
@@ -22,6 +22,7 @@ from pyvelo.config.compiler.envelopes import (
     fingerprint,
 )
 from pyvelo.config.compiler.graph import Graph
+from pyvelo.config.compiler.observe import membership
 from pyvelo.config.compiler.publish.contract import Answer, GroupImage, Postimage
 from pyvelo.config.compiler.publish.materialize import Prepared
 from pyvelo.config.compiler.review import EvidenceSet, digest_of
@@ -36,7 +37,9 @@ class ExecutionPort(Protocol):
         """The same dispatch owner for every client on this connection."""
         ...
 
-    async def read(self, needs: tuple[Need, ...]) -> Reading:
+    async def read(
+        self, needs: tuple[Need, ...], *, scope: ReadScope | None = None
+    ) -> Reading:
         """Collect a new, independently decoded closure."""
         ...
 
@@ -116,9 +119,11 @@ def protected_digest(
                 if w.key == group and not created
             ),
             frozenset(
-                (c.need, c.revision)
-                for c in reading.coverage
-                if c.need.population not in ("modules", "stacks", "address_groups")
+                (batch.coverage.need, membership(batch, reading.scope))
+                for batch in reading.envelopes
+                if batch.coverage.need.population
+                not in ("modules", "stacks", "address_groups")
+                and (reading.scope is None or reading.scope.needs(batch.coverage.need))
             ),
             frozenset(reading.group_limits),
         )
