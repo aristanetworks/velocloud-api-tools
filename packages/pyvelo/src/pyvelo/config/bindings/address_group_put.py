@@ -11,7 +11,7 @@ from pyvelo.config.bindings.resources_get import (
     address_group_prefixes,
     split_entries,
 )
-from pyvelo.core.json import Json, copy_json
+from pyvelo.core.json import Json, copy_json, is_dict
 
 
 def _stored(row: dict[str, Json]) -> tuple[dict[str, Json], GroupEntries]:
@@ -29,22 +29,63 @@ def _with_data(
     return written
 
 
+def entry_key(entry: Json) -> IPv4Network | str:
+    """Identify a retained entry independently of its extra fields."""
+    if not is_dict(entry):
+        raise PutError("Unreadable entry")
+    if "domain" in entry:
+        if "ip" in entry or not isinstance(entry["domain"], str):
+            raise PutError("Ambiguous domain")
+        return entry["domain"].lower()
+    known = {k: entry[k] for k in ("ip", "mask", "rule_type") if k in entry}
+    parsed = address_group_prefixes({"data": [known]})
+    if isinstance(parsed, Unrepresentable):
+        raise PutError("Unreadable address")
+    return parsed[0]
+
+
+def _retained(rows: list[Json], wanted: frozenset[IPv4Network | str]) -> list[Json]:
+    kept: list[Json] = []
+    for entry in rows:
+        key = entry_key(entry)
+        if key in wanted:
+            kept.append(entry)
+        elif is_dict(entry) and entry.keys() - (
+            {"domain"} if isinstance(key, str) else {"ip", "mask", "rule_type"}
+        ):
+            raise PutError("Cannot remove an opaque entry")
+    return kept
+
+
 def put_address_group_prefixes(
     row: dict[str, Json], value: tuple[IPv4Network, ...], ctx: Desired
 ) -> dict[str, Json]:
     """A copy of group *row* holding the prefixes *value*, its domain rows kept."""
     del ctx
+    return edit_prefixes(row, value, retain=False)
+
+
+def edit_prefixes(
+    row: dict[str, Json], value: tuple[IPv4Network, ...], *, retain: bool
+) -> dict[str, Json]:
+    """Replace prefix membership, optionally keeping the original wire forms."""
     if address_group_prefixes(row) == tuple(sorted(value)):
         return copy_json(row)
     written, stored = _stored(row)
+    kept = _retained(stored.addresses, frozenset(value)) if retain else []
+    held = {entry_key(entry) for entry in kept}
     addresses: list[Json] = [
-        stamped(
-            "address_group_entry",
-            ip=str(prefix.network_address),
-            mask=str(prefix.netmask),
-            rule_type="prefix",
-        )
-        for prefix in sorted(value)
+        *kept,
+        *(
+            stamped(
+                "address_group_entry",
+                ip=str(prefix.network_address),
+                mask=str(prefix.netmask),
+                rule_type="prefix",
+            )
+            for prefix in sorted(value)
+            if prefix not in held
+        ),
     ]
     return _with_data(written, addresses, stored.domains)
 
@@ -54,8 +95,22 @@ def put_address_group_domains(
 ) -> dict[str, Json]:
     """A copy of group *row* holding the domains *value*, its address rows kept."""
     del ctx
+    return edit_domains(row, value, retain=False)
+
+
+def edit_domains(
+    row: dict[str, Json], value: tuple[str, ...], *, retain: bool
+) -> dict[str, Json]:
+    """Replace domain membership, retaining original spelling for partial edits."""
     if address_group_domains(row) == tuple(sorted(value)):
         return copy_json(row)
     written, stored = _stored(row)
-    domains: list[dict[str, Json]] = [{"domain": name} for name in sorted(value)]
+    domains: list[dict[str, Json]] = []
+    if retain:
+        kept = _retained(list(stored.domains), frozenset(v.lower() for v in value))
+        domains.extend(d for d in kept if is_dict(d))
+    held = {entry_key(d) for d in domains}
+    domains.extend(
+        {"domain": name} for name in sorted(value) if name.lower() not in held
+    )
     return _with_data(written, stored.addresses, domains)
