@@ -73,7 +73,12 @@ from pyvelo.config.compiler.transport import (
     protected_digest,
 )
 from pyvelo.config.compiler.values import Absent, Known
-from pyvelo.core.identity import AddressGroupId, ResolutionError
+from pyvelo.core.identity import (
+    AddressGroupId,
+    ProfileId,
+    ProfileIdentity,
+    ResolutionError,
+)
 
 
 class RefusalError(Exception):
@@ -241,7 +246,7 @@ def _expect(expected: Expected, reading: Reading, *, last: bool) -> Expectation:
         tuple(e.slot for e in changes.ledger_edits.owners if not e.after)
         if last
         else (),
-        changes.ledger_edits.bindings if not expected.contract.verified else (),
+        tuple(b for b in changes.ledger_edits.bindings if b.entity == entity),
         digest_of(reading.capabilities),
         digest_of(expected.contract.plan.intent),
         unkeyed_rules(image.data)
@@ -251,6 +256,11 @@ def _expect(expected: Expected, reading: Reading, *, last: bool) -> Expectation:
         else (),
         step.candidate.operation,
         expected.before.scope,
+        tuple(
+            with_children(c, expected.contract.baseline.children)
+            for c in changes.goals
+            if c.slot.owner == entity
+        ),
     )
 
 
@@ -290,10 +300,12 @@ def evidence(
     output: Binding | None,
 ) -> Verified:
     """Rebind verified children and project only settled claims into storage."""
-    bindings = expected.acquired + ((output,) if output else ())
-    pinned = replace(
-        base, bindings=(*base.bindings, *bindings), pending=(), reviewed=()
-    )
+    acquired = tuple(b for b in expected.acquired if b not in base.bindings)
+    bindings = acquired + ((output,) if output else ())
+    # Other reviewed pins can resolve references. Their own settlement requires
+    # a read that covers them, even when the current step only reads groups.
+    pins = tuple(dict.fromkeys((*base.bindings, *expected.pins, *bindings)))
+    pinned = replace(base, bindings=pins, pending=(), reviewed=())
     children = ()
     if expected.operation:
         children = child_bindings(
@@ -354,13 +366,22 @@ def _closure(plan: Review) -> ReadScope | None:
     if None in scopes:
         return None
     profiles = {s for s in scopes if s and s.profile}
+    acquired = plan.changes.ledger_edits.bindings
+    pins = (*plan.baseline.bindings, *acquired)
+    owners = {a.slot.owner for a in plan.changes.decisions}
+    for pin in pins:
+        identity = pin.external.resolver_identity
+        if isinstance(identity, ProfileIdentity) and (
+            pin in acquired or pin.entity in owners
+        ):
+            profiles.add(ReadScope(ProfileId(identity.id)))
     if len(profiles) > 1:
         return None
     if profiles:
         return next(iter(profiles))
-    if any(b.entity.key.kind != "AddressGroup" for b in plan.baseline.bindings):
-        return None
-    return ReadScope()
+    return (
+        ReadScope() if all(b.entity.key.kind == "AddressGroup" for b in pins) else None
+    )
 
 
 @dataclass(slots=True)
@@ -535,8 +556,7 @@ async def _finish(context: RunContext) -> bool:
     if reading.capabilities != plan.evidence.contracts:
         raise RefusalError("stale")
     base = context.ledger.snapshot(context.lease.tenant)
-    if not plan.dag.nodes:
-        base = replace(base, reviewed=plan.baseline.reviewed)
+    base = replace(base, reviewed=plan.baseline.reviewed)
     residual = reconcile(plan.intent, context.latest, base)
     if residual.blocked or residual.goals or base.pending:
         return False
@@ -584,7 +604,7 @@ def _local(context: RunContext, changes: ChangeSet) -> None:
         witness,
         (),
         claims,
-        protected=digest_of(context.contract.current),
+        protected=digest_of(context.contract.current.select(changes.observed.scope)),
         capabilities=digest_of(context.contract.current.contracts),
         skipped=True,
         releases=releases,

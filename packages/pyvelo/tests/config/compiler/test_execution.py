@@ -604,3 +604,39 @@ async def test_lease_loss_during_concurrent_reads_is_reported(tmp_path: Path) ->
         assert receipt.reason == "lease_expired"
         assert not receipt.sent
         assert not store.pending(TENANT)
+
+
+@pytest.mark.parametrize("change", ["before", "after", "none"])
+async def test_group_creation_checks_an_accompanying_profile_acquisition(
+    tmp_path: Path, change: str
+) -> None:
+    example = await load_reading()
+    pin = example.base.bindings[1]
+    identity = pin.external.resolver_identity
+    assert isinstance(identity, ProfileIdentity)
+    create = create_group()
+    assert create.target
+    selected = Selection(pin.entity.key, Selector(name=identity.name), ORIGIN)
+    intent = replace(create, target=replace(create.target, inventory=(selected,)))
+    base = Baseline(TENANT, 1, reviewed=(pin,))
+    case = publication(replace(example, base=base), intent)
+    with open_ledger(tmp_path / "db", workspace="test") as store:
+        lease = store.acquire(TENANT, 0, "setup", int(store.clock()) + 60)
+        store.adopt(lease, (), ())
+        store.release(lease)
+        assert case.plan.changes.ledger_edits.bindings == (pin,)
+        port = Port(store, case)
+
+        def change_identity() -> None:
+            port.fake.store.configurations[identity.id]["logicalId"] = str(
+                UUID(int=67891)
+            )
+
+        if change == "before":
+            change_identity()
+        elif change == "after":
+            port.after_send = change_identity
+        receipt = await execute(case.plan, approve(case.plan), store, port)
+        assert receipt.sent == int(change != "before")
+        assert receipt.stored == (change == "none")
+        assert (pin in store.snapshot(TENANT).bindings) == (change == "none")

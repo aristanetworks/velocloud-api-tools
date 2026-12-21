@@ -7,7 +7,15 @@ from typing import Literal
 from uuid import UUID
 
 import pytest
-from compiler_examples import ADDRESSES, GROUP, NEW, PREFIX, claim_for, load_reading
+from compiler_examples import (
+    ADDRESSES,
+    GROUP,
+    NEW,
+    PREFIX,
+    claim_for,
+    create_group,
+    load_reading,
+)
 from compiler_execution import Port, approve, installed
 from compiler_graphs import EMPTY
 from compiler_publication import publication
@@ -18,7 +26,7 @@ from pyvelo.config.bindings.helpers import rows_at
 from pyvelo.config.compiler.actions import Blocked
 from pyvelo.config.compiler.baseline import BoundClaim
 from pyvelo.config.compiler.binding import align
-from pyvelo.config.compiler.claims import ExactMembers
+from pyvelo.config.compiler.claims import Equals, ExactMembers
 from pyvelo.config.compiler.compare import compare, satisfies
 from pyvelo.config.compiler.coverage import Need, ReadScope, Unit
 from pyvelo.config.compiler.decode import decode
@@ -34,6 +42,7 @@ from pyvelo.config.compiler.journal import (
     RunId,
     Verified,
 )
+from pyvelo.config.compiler.keys import Facet, Field
 from pyvelo.config.compiler.ledger import Lease, Ledger, open_ledger
 from pyvelo.config.compiler.publish.contract import Answer
 from pyvelo.config.compiler.recover import recover, resume
@@ -444,6 +453,12 @@ async def test_approved_identity_resolves_a_lost_create_without_granting_custody
             lost.run, reopened, restarted, plan.intent, approval=approval
         )
         assert isinstance(rejected, Blocked)
+        absent = ConfirmAbsent(attempt.key, lost.revision, 200, UUID(int=42))
+        restarted.approvals.add(absent)
+        assert isinstance(
+            await resume(lost.run, reopened, restarted, plan.intent, approval=absent),
+            Blocked,
+        )
         for invalid in (
             replace(approval, identity=replace(created, logical_id=UUID(int=1234567))),
             replace(approval, expires_at=100),
@@ -515,3 +530,95 @@ async def test_only_terminal_absence_and_new_review_can_release_a_dispatch(
             await execute(remaining, approve(remaining), reopened, restarted)
         ).stored
         assert port.fake.count(INSERT_GROUP) == port.fake.count(UPDATE) == 1
+
+
+@pytest.mark.parametrize("ordinal", [1, 2])
+async def test_refusal_requires_independent_absence_before_a_fresh_review(
+    tmp_path: Path, ordinal: int
+) -> None:
+    with open_ledger(tmp_path / "db", workspace="test", clock=lambda: 1) as store:
+        plan, port = await installed(store)
+        method = INSERT_GROUP if ordinal == 1 else UPDATE
+        port.fake.fail_next(method)
+        stopped = await execute(plan, approve(plan), store, port)
+        (attempt,) = store.pending(TENANT)
+        assert attempt.answer == Answer("refused")
+        assert isinstance(await resume(stopped.run, store, port, plan.intent), Blocked)
+        approval = ConfirmAbsent(attempt.key, stopped.revision, 60, UUID(int=94))
+        port.approvals.add(approval)
+        reviewed = await resume(
+            stopped.run, store, port, plan.intent, approval=approval
+        )
+        assert isinstance(reviewed, Review)
+        assert not store.pending(TENANT)
+        assert port.fake.count(method) == 1
+        assert (await execute(reviewed, approve(reviewed), store, port)).stored
+        assert port.fake.count(method) == 2
+
+
+async def test_interrupted_local_settlement_recovers_with_the_same_group_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    example = await load_reading()
+    (prior,) = example.base.previous
+    base = replace(example.base, bindings=example.base.bindings[:1], previous=())
+    create = create_group()
+    intent = replace(
+        create, claims=(*create.claims, claim_for(ADDRESSES, prior.predicate))
+    )
+    case = publication(replace(example, base=base), intent)
+    path = tmp_path / "db"
+    with open_ledger(path, workspace="test") as store:
+        plan, port = await installed(store, case)
+        with monkeypatch.context() as patch:
+            _interrupt(patch, 2, "answered", path)
+            with pytest.raises(asyncio.CancelledError):
+                await execute(plan, approve(plan), store, port)
+        (attempt,) = store.pending(TENANT)
+        assert attempt.expected.skipped
+        renewed = await resume(attempt.key.run, store, port, intent)
+        assert isinstance(renewed, Review)
+        assert not renewed.dag.nodes
+        assert not store.pending(TENANT)
+        assert prior in store.snapshot(TENANT).previous
+        assert port.fake.count(INSERT_GROUP) == 1
+
+
+async def test_overdue_repair_can_preserve_an_already_converged_name(
+    tmp_path: Path,
+) -> None:
+    example = await load_reading()
+    (effect,) = example.base.previous
+    restore = BoundClaim(ADDRESSES, claim_for(ADDRESSES, ExactMembers((PREFIX,))))
+    slot = replace(ADDRESSES, path=(Field("name"),), facet=Facet.VALUE)
+    name = example.base.bindings[0].external.resolver_identity.name
+    intent = replace(EMPTY, claims=(claim_for(slot, Equals(name)), restore.claim))
+    now = 1
+    with open_ledger(tmp_path / "db", workspace="test", clock=lambda: now) as store:
+        _, port = await installed(store, publication(example, EMPTY))
+        run = RunId(TENANT, UUID(int=22))
+        key = AttemptKey(run, 1, 1)
+        lease = store.acquire(TENANT, 1, "worker", 60)
+        store.begin(lease, run, "old", "digest", "scope")
+        store.prepare(lease, Attempt(key, Expectation(GROUP, "pre", "post", (), ())))
+        store.sending(lease, key)
+        store.answer(lease, key, Answer("confirmed", 1))
+        store.record(
+            lease,
+            key,
+            Verified(
+                "witness",
+                progress=(effect,),
+                obligations=(Obligation("repair", effect, 17, restore),),
+            ),
+        )
+        store.release(lease)
+        now = 17
+        plan = await resume(run, store, port, intent)
+        assert isinstance(plan, Review)
+        assert plan.changes.goals == (restore,)
+        assert len(plan.changes.claims_for(GROUP)) == 2
+        receipt = await execute(plan, approve(plan), store, port)
+        assert receipt.stored
+        assert receipt.sent == 1
+        assert not receipt.overdue

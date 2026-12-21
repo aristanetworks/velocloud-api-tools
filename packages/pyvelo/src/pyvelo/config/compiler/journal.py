@@ -94,6 +94,7 @@ class Expectation:
     unkeyed: tuple[tuple[bool, ...], ...] = ()
     operation: Operation | None = None
     scope: ReadScope | None = None
+    goals: tuple[BoundClaim, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,6 +105,17 @@ class Attempt:
     expected: Expectation
     stage: Stage = Stage.PREPARED
     answer: Answer | None = None
+
+    def can_resolve(self, approval: Resolution) -> bool:
+        """Only terminal absence evidence can clear an explicit negative answer."""
+        if self.stage == Stage.PREPARED or self.expected.skipped:
+            return False
+        if not self.answer or self.answer.status == "lost":
+            return True
+        return isinstance(approval, ConfirmAbsent) and (
+            self.answer.status in ("refused", "conflict")
+            or (self.answer.status == "confirmed" and self.answer.rows == 0)
+        )
 
     def permits(self, stage: Stage, *, answer: Answer | None, recovery: bool) -> bool:
         """Forbid replay, including any dispatch by a recovery lease."""

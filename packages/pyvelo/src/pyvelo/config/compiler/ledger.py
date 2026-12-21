@@ -188,11 +188,11 @@ class Ledger:
         repairs = {(c.slot, c.claim.predicate) for c in due}
         if (
             expected.outputs
-            or not expected.claims
+            or not expected.goals
             or any(
                 (c.slot, c.claim.predicate) not in repairs
                 or c.slot.owner != expected.entity
-                for c in expected.claims
+                for c in expected.goals
             )
         ):
             raise OverdueError
@@ -787,9 +787,7 @@ class Ledger:
             or approval.revision != lease.revision
             or approval.expires_at <= self.clock()
             or not approval.proof.int
-            or attempt.stage == Stage.PREPARED
-            or attempt.expected.skipped
-            or (attempt.answer and attempt.answer.status != "lost")
+            or not attempt.can_resolve(approval)
         ):
             raise Busy
         self._db.execute(

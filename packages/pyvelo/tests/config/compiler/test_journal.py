@@ -256,7 +256,10 @@ def test_overdue_restoration_stops_new_writes_but_allows_the_repair(
         retry = replace(next_key, number=2)
         with pytest.raises(Busy):
             store.prepare(lease, Attempt(retry, _EXPECTED))
-        store.prepare(lease, Attempt(retry, replace(_EXPECTED, claims=(_RESTORE,))))
+        store.prepare(
+            lease,
+            Attempt(retry, replace(_EXPECTED, claims=(_RESTORE,), goals=(_RESTORE,))),
+        )
         store.sending(lease, retry)
         store.answer(lease, retry, Answer("confirmed", 1))
         store.record(lease, retry, Verified("restored", restored=(_RECORD,)))

@@ -235,7 +235,7 @@ class _Reconciliation:
     ) -> None:
         expected = attempt.expected
         if expected.operation is None and expected.protected != digest_of(
-            self.port.contract(graph)
+            self.port.contract(graph).select(expected.scope)
         ):
             raise Busy
         if expected.source and expected.source != digest_of(self.intent):
