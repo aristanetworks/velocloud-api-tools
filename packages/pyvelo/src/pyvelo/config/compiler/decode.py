@@ -42,7 +42,7 @@ def _inventory(
             if scope and (
                 (
                     read.need.population == "profiles"
-                    and ProfileId(number) != scope.profile
+                    and ProfileId(number) not in scope.profiles
                 )
                 or (
                     read.need.population == "edges"
@@ -113,7 +113,7 @@ def decode(reading: Reading, identities: ResolverView) -> Graph:
         *(
             module_need(tenant, ProfileId(p.id))
             for p in identities.profiles.identities()
-            if not scope or ProfileId(p.id) == scope.profile
+            if not scope or ProfileId(p.id) in scope.profiles
         ),
         *(
             module_need(tenant, EdgeId(e.id))

@@ -198,9 +198,10 @@ class EvidenceSet:
             if n.population not in ("profiles", "edges")
         }
         regions: dict[ProfileId, _Region] = {}
-        if scope.profile and (region := self.regions.get(scope.profile)):
-            regions[scope.profile] = region
-            keys.update(region.inputs)
+        for profile in scope.profiles:
+            if region := self.regions.get(profile):
+                regions[profile] = region
+                keys.update(region.inputs)
         return replace(
             self,
             witnesses={k: self.witnesses[k] for k in keys if k in self.witnesses},

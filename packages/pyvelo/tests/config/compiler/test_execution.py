@@ -306,6 +306,23 @@ async def test_a_second_publication_retains_verified_rule_identities(
     case = replace(case, reader=reader)
     with open_ledger(tmp_path / "db", workspace="test") as store:
         plan, port = await installed(store, case)
+        data = port.fake.store
+        other = 777777
+        data.add_configuration(
+            {
+                "id": other,
+                "name": "Unrelated",
+                "logicalId": str(UUID(int=other)),
+                "modules": [],
+            }
+        )
+        data.add_edge(
+            other,
+            logical_id=str(UUID(int=other + 1)),
+            name="unrelated",
+            model_number="EDGE510",
+        )
+        data.add_stack(other + 2, other, edge_id=other)
         receipt = await execute(plan, approve(plan), store, port)
         assert receipt.recorded == (1, 2, 3)
         assert receipt.stored
@@ -404,9 +421,9 @@ async def test_execution_reads_only_the_affected_profile_and_its_consumers(
         port.after_send = change
         result = await execute(plan, approve(plan), store, port)
         assert result.stored
-        assert len(port.fake.calls) <= 82
+        assert len(port.fake.calls) <= 63
         profiles = port.fake.count("configuration/getConfiguration")
-        assert 0 < profiles <= 4
+        assert profiles == 3
         assert port.fake.count("edge/getEdgeConfigurationStack") == profiles * len(
             port.case.edges
         )

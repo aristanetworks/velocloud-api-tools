@@ -153,12 +153,14 @@ class Reading:
 
     def restrict(self, scope: ReadScope | None) -> "Reading":
         """Retain exactly the selected layers without issuing new certificates."""
-        if self.scope is not None and scope not in (self.scope, ReadScope()):
+        if self.scope is not None and (
+            scope is None or not scope.profiles <= self.scope.profiles
+        ):
             raise ValueError("Incompatible reading")
         if scope is None:
             return self
         edges = assigned(self.inventory.rows("edges"), scope)
-        owners = {*edges, scope.profile}
+        owners = {*edges, *scope.profiles}
         modules = tuple(m for m in self.modules if m.owner in owners)
         units = {m.unit for m in modules}
         return replace(
@@ -215,7 +217,7 @@ class Reading:
 
 def assigned(rows: tuple[dict[str, Json], ...], scope: ReadScope) -> frozenset[EdgeId]:
     """An unreadable parent could conceal a consumer of the selected policy."""
-    if scope.profile is None:
+    if not scope.profiles:
         return frozenset()
     edges: set[EdgeId] = set()
     for row in rows:
@@ -223,7 +225,7 @@ def assigned(rows: tuple[dict[str, Json], ...], scope: ReadScope) -> frozenset[E
         number = whole(row.get("id"))
         if not owner or owner < 0 or not number or number < 0:
             raise ValueError("Unresolved assignment")
-        if owner == scope.profile.value:
+        if ProfileId(owner) in scope.profiles:
             edges.add(EdgeId(number))
     return frozenset(edges)
 

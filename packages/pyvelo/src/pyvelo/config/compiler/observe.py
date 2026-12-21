@@ -295,10 +295,10 @@ def _modules(
 
 def membership(batch: PageBatch, scope: ReadScope | None = None) -> str:
     """Fingerprint the listing or assignment set that can affect this publication."""
-    if scope and scope.profile:
+    if scope and scope.profiles:
         if batch.coverage.need.population == "profiles":
             return fingerprint(
-                *(row for row in batch.rows if _id(row) == scope.profile.value)
+                *(row for row in batch.rows if ProfileId(_id(row)) in scope.profiles)
             )
         if batch.coverage.need.population == "edges":
             selected = assigned(batch.rows, scope)
@@ -453,7 +453,7 @@ class _Round:
         )
 
     def validate_assignments(self, batches: tuple[PageBatch, ...]) -> None:
-        if not self.scope or not self.scope.profile:
+        if not self.scope or not self.scope.profiles:
             return
         profiles = {
             _id(row)
@@ -505,7 +505,7 @@ class _Round:
             count = (
                 len(inventory.rows("profiles")) + len(inventory.rows("edges"))
                 if self.scope is None or edges is None
-                else int(self.scope.profile is not None) + len(edges)
+                else len(self.scope.profiles) + len(edges)
             )
             self.reader.budget.hydrate(count, len(queue))
         await self.hydrate(inventory, edges)
@@ -521,7 +521,7 @@ class _Round:
         tenant = inventory.tenant
         for row in inventory.rows("profiles"):
             profile = ProfileId(_id(row))
-            if self.scope and profile != self.scope.profile:
+            if self.scope and profile not in self.scope.profiles:
                 continue
             batch = await self.fetch(module_need(tenant, profile))
             if not batch.issues:
@@ -534,7 +534,7 @@ class _Round:
                     logical if isinstance(logical, str) else None,
                     frozenset(map(module_witness, stored)),
                 )
-        if self.scope and self.scope.profile and self.scope.profile not in profiles:
+        if self.scope and not self.scope.profiles <= profiles.keys():
             raise ValueError("Missing profile")
         configs = {_id(row) for row in inventory.rows("profiles")}
         for row in inventory.rows("edges"):

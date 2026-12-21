@@ -331,7 +331,7 @@ def evidence(
                 c for c in pinned.obligations if c.slot.owner == expected.entity
             ),
         )
-        if graph.scope.profile is None:
+        if not graph.scope.profiles:
             intent = replace(
                 intent,
                 target=replace(intent.target, inventory=()) if intent.target else None,
@@ -361,13 +361,13 @@ def _scope(step: Occurrence) -> ReadScope | None:
 
 
 def _closure(plan: Review) -> ReadScope | None:
-    """Use a single complete assignment region when it covers the entire review."""
+    """Include every reviewed profile and its entire assignment region."""
     scopes = {_scope(s) for s in plan.dag.nodes.values()}
     if not scopes:
         return plan.changes.observed.scope
     if None in scopes:
         return None
-    profiles = {s for s in scopes if s and s.profile}
+    profiles = {p for s in scopes if s for p in s.profiles}
     acquired = plan.changes.ledger_edits.bindings
     pins = (*plan.baseline.bindings, *acquired)
     owners = {a.slot.owner for a in plan.changes.decisions}
@@ -376,11 +376,9 @@ def _closure(plan: Review) -> ReadScope | None:
         if isinstance(identity, ProfileIdentity) and (
             pin in acquired or pin.entity in owners
         ):
-            profiles.add(ReadScope(ProfileId(identity.id)))
-    if len(profiles) > 1:
-        return None
+            profiles.add(ProfileId(identity.id))
     if profiles:
-        return next(iter(profiles))
+        return ReadScope(frozenset(profiles))
     return (
         ReadScope() if all(b.entity.key.kind == "AddressGroup" for b in pins) else None
     )
@@ -522,6 +520,7 @@ async def _visit(step: Occurrence, context: RunContext, number: int) -> Outcome:
         checked.output.binding if checked.output else None,
     )
     context.advance(key, result)
+    context.latest = graph
     context.contract = checked.contract
     if checked.output:
         context.outputs = (*context.outputs, checked.output)
@@ -547,16 +546,20 @@ async def run_one(step: Occurrence, context: RunContext) -> Outcome:
 async def _finish(context: RunContext) -> bool:
     plan = context.plan
     context.renew()
-    reading, context.latest = await fresh(
-        context.port,
-        context.lease.tenant,
-        verification=True,
-        scope=_closure(plan),
-        renew=context.renew,
-    )
+    closure = _closure(plan)
+    # A complete last readback already follows the last write. A narrower
+    # verification or a local-only run still needs the complete final reading.
+    if context.latest is None or context.latest.scope != closure:
+        reading, context.latest = await fresh(
+            context.port,
+            context.lease.tenant,
+            verification=True,
+            scope=closure,
+            renew=context.renew,
+        )
+        if reading.capabilities != plan.evidence.contracts:
+            raise RefusalError("stale")
     context.validate(context.latest)
-    if reading.capabilities != plan.evidence.contracts:
-        raise RefusalError("stale")
     base = context.ledger.snapshot(context.lease.tenant)
     base = replace(base, reviewed=plan.baseline.reviewed)
     residual = reconcile(plan.intent, context.latest, base)

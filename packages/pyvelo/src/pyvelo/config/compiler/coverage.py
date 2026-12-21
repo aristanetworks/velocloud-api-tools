@@ -28,13 +28,13 @@ type Purpose = Literal["inventory", "uses", "projection"]
 
 @dataclass(frozen=True, slots=True)
 class ReadScope:
-    """A complete address-group listing, optionally with one assignment closure."""
+    """A complete address-group listing, with the selected assignment closures."""
 
-    profile: ProfileId | None = None
+    profiles: frozenset[ProfileId] = frozenset()
 
     def needs(self, need: "Need") -> bool:
         """Include the shared inventory for policy and association checks."""
-        return self.profile is not None or need.population == "address_groups"
+        return bool(self.profiles) or need.population == "address_groups"
 
 
 @dataclass(frozen=True, slots=True)

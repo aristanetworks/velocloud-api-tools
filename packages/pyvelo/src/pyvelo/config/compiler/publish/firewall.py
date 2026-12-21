@@ -514,7 +514,7 @@ def _scope(step: Candidate) -> ReadScope | None:
     if isinstance(step.unit, Unit) and not any(
         isinstance(e, Remove) for e in step.effects
     ):
-        return ReadScope(ProfileId(step.unit.configuration_id))
+        return ReadScope(frozenset({ProfileId(step.unit.configuration_id)}))
     return None
 
 
