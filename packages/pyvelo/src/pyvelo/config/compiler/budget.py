@@ -23,6 +23,7 @@ class Dispatch:
 
     purpose: Purpose
     guard: Callable[[], None] | None = None
+    commit: Callable[[], None] | None = None
     started: bool = False
 
     def check(self) -> None:
@@ -79,14 +80,20 @@ class Budget:
                 if queue[0] is not ticket:
                     await ticket.wake.wait()
                     ticket.wake = anyio.Event()
-                elif (
-                    delay := self.ledger.reserve_call(
-                        connection, self.clock, guard, verification=ticket.verify
-                    )
-                ) > 0:
+                    continue
+                delay, deadline = self.ledger.reserve_call(
+                    connection, self.clock, guard, verification=ticket.verify
+                )
+                if delay > 0:
                     await self.sleep(delay)
-                else:
-                    return
+                    continue
+                if dispatch and dispatch.commit:
+                    dispatch.commit()
+                if guard:
+                    guard()
+                if self.clock() > deadline:
+                    raise TimeoutError("Dispatch reservation expired")
+                return
         finally:
             queue.remove(ticket)
             if queue:

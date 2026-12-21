@@ -114,7 +114,7 @@ async def test_shared_window_counts_dispatches_and_prioritizes_verification(
             tasks.start_soon(visit, Dispatch("read"))
             tasks.start_soon(visit, Dispatch("verify"))
         assert order == ["verify", "read"]
-        assert calls[-2:] == [10.0, 15.0]
+        assert calls[-2:] == [10.0, 15.1]
         assert len([t for t in calls if t < 15]) == 44
 
 
@@ -159,4 +159,30 @@ async def test_guard_time_does_not_shorten_the_window(tmp_path: Path) -> None:
             await transport.handle_async_request(httpx2.Request("POST", "/"))
         for _ in range(44):
             await budget.reserve("connection", "read")
-        assert now == 16
+        assert now == 16.1
+
+
+async def test_expired_dispatch_reservation_never_reaches_the_transport(
+    tmp_path: Path,
+) -> None:
+    now = 1.0
+    calls: list[int] = []
+
+    def clock() -> float:
+        nonlocal now
+        now += 1
+        return now
+
+    def send(_: httpx2.Request) -> httpx2.Response:
+        calls.append(1)
+        return httpx2.Response(200)
+
+    with open_ledger(tmp_path / "db") as store:
+        budget = Budget(store, clock=clock)
+        transport = budget.wrap("connection", httpx2.MockTransport(send))
+        with (
+            budget.dispatch(Dispatch("write", lambda: None)),
+            pytest.raises(TimeoutError),
+        ):
+            await transport.handle_async_request(httpx2.Request("POST", "/"))
+        assert not calls

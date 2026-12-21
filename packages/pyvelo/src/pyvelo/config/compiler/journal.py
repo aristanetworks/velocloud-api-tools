@@ -6,6 +6,7 @@ from uuid import UUID
 
 from pyvelo.config.compiler.actions import Bind
 from pyvelo.config.compiler.baseline import Binding, BoundClaim, ChildBinding, Previous
+from pyvelo.config.compiler.binding import with_children
 from pyvelo.config.compiler.coverage import Unit
 from pyvelo.config.compiler.keys import Entity, Slot, Tenant
 from pyvelo.config.compiler.publish.contract import Answer
@@ -60,6 +61,9 @@ class Expectation:
     protected: str = ""
     pins: tuple[Binding, ...] = ()
     skipped: bool = False
+    releases: tuple[Slot, ...] = ()
+    acquired: tuple[Binding, ...] = ()
+    capabilities: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,7 +106,8 @@ class Attempt:
         ):
             return False
         facts = {(p.slot, p.predicate) for p in (*result.previous, *result.progress)}
-        if any((c.slot, c.claim.predicate) not in facts for c in self.expected.claims):
+        wanted = (with_children(c, result.children) for c in self.expected.claims)
+        if any((c.slot, c.claim.predicate) not in facts for c in wanted):
             return False
         created = tuple(p for p in result.bindings if p.custody)
         if not self.expected.outputs:

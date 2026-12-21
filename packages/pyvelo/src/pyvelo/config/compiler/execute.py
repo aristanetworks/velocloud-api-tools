@@ -1,0 +1,457 @@
+"""Execute a reviewed publication path and expose only verified effects."""
+
+import sqlite3
+from contextlib import suppress
+from dataclasses import dataclass, replace
+from typing import Final, Literal
+from uuid import uuid4
+
+import httpx2
+
+from pyvelo.client.exceptions import VcoError
+from pyvelo.config.compiler.actions import Bind, Occurrence
+from pyvelo.config.compiler.admission import Admission, Job, Outcome
+from pyvelo.config.compiler.baseline import Baseline, Binding, BoundClaim, Previous
+from pyvelo.config.compiler.binding import align, bound_graph
+from pyvelo.config.compiler.budget import Dispatch
+from pyvelo.config.compiler.changes import ChangeSet
+from pyvelo.config.compiler.compose import Intent
+from pyvelo.config.compiler.coverage import Scope, Unit
+from pyvelo.config.compiler.decode import decode
+from pyvelo.config.compiler.envelopes import Reading
+from pyvelo.config.compiler.graph import Graph
+from pyvelo.config.compiler.journal import (
+    Attempt,
+    AttemptKey,
+    Expectation,
+    RunId,
+    Verified,
+)
+from pyvelo.config.compiler.keys import Entity, Tenant
+from pyvelo.config.compiler.ledger import Busy, Lease, Ledger
+from pyvelo.config.compiler.publish import Hold, NoChange, Output, VerifiedBindings
+from pyvelo.config.compiler.publish.contract import Answer, Divergent, GroupImage
+from pyvelo.config.compiler.publish.firewall import verified_children
+from pyvelo.config.compiler.publish.materialize import (
+    Contract,
+    Expected,
+    Prepared,
+    materialize,
+)
+from pyvelo.config.compiler.publish.verify import Verified as Publication
+from pyvelo.config.compiler.publish.verify import verify
+from pyvelo.config.compiler.queries import inventory_needs
+from pyvelo.config.compiler.reconcile import reconcile
+from pyvelo.config.compiler.review import Grant, Review, check_review, digest_of
+from pyvelo.config.compiler.transport import (
+    ExecutionPort,
+    image_digest,
+    protected_digest,
+)
+from pyvelo.config.compiler.values import Absent, Known
+from pyvelo.core.identity import AddressGroupId, ResolutionError
+
+_FAILURES: Final = (
+    Busy,
+    ValueError,
+    ResolutionError,
+    VcoError,
+    httpx2.HTTPError,
+    TimeoutError,
+    sqlite3.Error,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Receipt:
+    """Durable progress is separate from dispatch and delivery."""
+
+    run: RunId
+    outcomes: tuple[Outcome, ...]
+    sent: int
+    obligations: tuple[BoundClaim, ...]
+    revision: int
+    stored: bool
+    delivery: Literal["unverified"] = "unverified"
+
+    @property
+    def recorded(self) -> tuple[int, ...]:
+        """Verified occurrences committed to the ledger."""
+        return tuple(
+            n for n, o in enumerate(self.outcomes, 1) if o.status == "verified"
+        )
+
+    @property
+    def uncertain(self) -> tuple[int, ...]:
+        """Occurrences which may have reached the remote system."""
+        return tuple(
+            n for n, o in enumerate(self.outcomes, 1) if o.status == "uncertain"
+        )
+
+    def started(self, ordinal: int) -> bool:
+        """Whether an occurrence passed admission and reached execution."""
+        return 0 < ordinal <= len(self.outcomes) and self.outcomes[
+            ordinal - 1
+        ].status not in ("refused", "blocked")
+
+
+async def fresh(
+    port: ExecutionPort, tenant: Tenant, *, verification: bool
+) -> tuple[Reading, Graph]:
+    """Require fresh identity and coverage for the complete affected closure."""
+    needs = inventory_needs(tenant)
+    with port.budget.dispatch(Dispatch("verify" if verification else "read")):
+        reading = await port.read(needs)
+    if (
+        not reading.identities
+        or not reading.coverage_complete
+        or not reading.witnesses_match
+        or reading.inventory.tenant != tenant
+    ):
+        raise Busy
+    graph = decode(reading, reading.identities)
+    if any(i.blocking for i in graph.issues) or not all(
+        graph.covers(n) for n in (*needs, *graph.sources)
+    ):
+        raise Busy
+    return reading, graph
+
+
+def _claims(changes: ChangeSet, entity: Entity | None) -> tuple[BoundClaim, ...]:
+    return tuple(
+        BoundClaim(a.slot, a.decision.wanted)
+        for a in changes.decisions
+        if a.decision.wanted and (entity is None or a.slot.owner == entity)
+    )
+
+
+def _expect(expected: Expected, reading: Reading, *, last: bool) -> Expectation:
+    step = expected.step
+    entity = step.candidate.operation.entity
+    unit = step.unit if isinstance(step.unit, Unit) else None
+    image = expected.image
+    group = (
+        AddressGroupId(image.identity.id)
+        if isinstance(image, GroupImage) and image.identity
+        else None
+    )
+    changes = expected.contract.plan.changes
+    return Expectation(
+        entity,
+        expected.contract.current.guard_digest,
+        image_digest(image),
+        tuple(e for e in step.candidate.effects if isinstance(e, Bind)),
+        _claims(changes, None if last else entity),
+        unit,
+        protected_digest(reading, unit, group),
+        expected.pins,
+        expected.skipped,
+        tuple(e.slot for e in changes.ledger_edits.owners if not e.after)
+        if last
+        else (),
+        changes.ledger_edits.bindings if not expected.contract.verified else (),
+        digest_of(reading.capabilities),
+    )
+
+
+def settled_claims(changes: ChangeSet, owner: Entity | None) -> tuple[Previous, ...]:
+    """Accept only desired predicates proved by the post-publication observation."""
+    result: list[Previous] = []
+    for item in changes.decisions:
+        decision = item.decision
+        if not decision.wanted or (owner is not None and item.slot.owner != owner):
+            continue
+        if decision.outcome != "converged" or not isinstance(
+            decision.observed, (Known, Absent)
+        ):
+            raise Busy
+        result.append(
+            Previous(
+                item.slot,
+                decision.wanted.predicate,
+                decision.observed,
+                origins=decision.wanted.origins,
+            )
+        )
+    return tuple(result)
+
+
+def evidence(
+    expected: Expectation,
+    graph: Graph,
+    intent: Intent,
+    base: Baseline,
+    output: Binding | None,
+) -> Verified:
+    """Rebind verified children and project only settled claims into storage."""
+    bindings = expected.acquired + ((output,) if output else ())
+    pinned = replace(
+        base, bindings=(*base.bindings, *bindings), pending=(), reviewed=()
+    )
+    children = ()
+    if expected.unit:
+        current = bound_graph(graph, align(intent, graph, pinned))
+        children = verified_children(expected.claims, current, expected.entity)
+        pinned = replace(pinned, children=(*children, *pinned.children))
+    changes = reconcile(intent, graph, pinned)
+    if changes.blocked:
+        raise Busy
+    owner = (
+        None
+        if any(c.slot.owner != expected.entity for c in expected.claims)
+        else expected.entity
+    )
+    return Verified(
+        digest_of(graph),
+        bindings,
+        settled_claims(changes, owner),
+        expected.releases,
+        children=children,
+    )
+
+
+@dataclass(slots=True)
+class RunContext:
+    """One serialized writer and its continuous chain of postconditions."""
+
+    lease: Lease
+    run: RunId
+    grant: Grant
+    ledger: Ledger
+    port: ExecutionPort
+    contract: Contract
+    outputs: tuple[Output, ...] = ()
+    sent: int = 0
+    latest: Graph | None = None
+
+    @property
+    def plan(self) -> Review:
+        """The approval cannot be replaced between publications."""
+        return self.contract.plan
+
+    def guard(self) -> None:
+        """Check the grant, lease and last fresh witnesses at dispatch."""
+        self.ledger.check(self.lease)
+        if self.latest is None or check_review(
+            self.plan,
+            self.port.contract(self.latest),
+            self.grant,
+            verified=self.contract.verified,
+        ):
+            raise Busy
+
+    def renew(self) -> None:
+        """Renew while the current fence still holds."""
+        self.ledger.renew(self.lease, int(self.ledger.clock()) + 60)
+
+    def advance(self, key: AttemptKey, result: Verified) -> None:
+        """Release a new revision only after durable settlement."""
+        revision = self.ledger.record(self.lease, key, result)
+        self.lease = replace(self.lease, revision=revision)
+
+
+def _withdraw(context: RunContext, key: AttemptKey) -> None:
+    store = context.ledger
+    try:
+        store.unsent(context.lease, key)
+    except Busy:
+        lease = store.acquire(
+            context.lease.tenant,
+            context.lease.revision,
+            str(context.run.value),
+            int(store.clock()) + 60,
+            recovery=context.run,
+        )
+        try:
+            store.unsent(lease, key)
+        finally:
+            store.release(lease)
+
+
+async def _dispatch(
+    prepared: Prepared | NoChange[Expected], key: AttemptKey, context: RunContext
+) -> Answer:
+    store = context.ledger
+    if isinstance(prepared, NoChange):
+        answer = Answer("skipped")
+    else:
+        dispatch = Dispatch(
+            "write", context.guard, lambda: store.sending(context.lease, key)
+        )
+        try:
+            with context.port.budget.dispatch(dispatch):
+                answer = await context.port.send(prepared)
+            if not dispatch.started:
+                raise Busy
+        finally:
+            if dispatch.started:
+                context.sent += 1
+            else:
+                _withdraw(context, key)
+    store.answer(context.lease, key, answer)
+    return answer
+
+
+async def _visit(step: Occurrence, context: RunContext) -> Outcome:
+    context.renew()
+    plan = context.plan
+    tenant = context.lease.tenant
+    reading, context.latest = await fresh(context.port, tenant, verification=False)
+    context.guard()
+    if not reading.identities:
+        raise Busy
+    pins = VerifiedBindings(
+        reading.identities,
+        (*plan.baseline.bindings, *plan.changes.ledger_edits.bindings),
+        context.outputs,
+    )
+    prepared = materialize(step, reading, pins, context.contract)
+    if isinstance(prepared, Hold):
+        return Outcome("refused")
+    key = AttemptKey(context.run, step.ordinal, 1)
+    expected = _expect(
+        prepared.expected,
+        reading,
+        last=len(context.contract.verified) + 1 == len(plan.dag.nodes),
+    )
+    context.ledger.prepare(context.lease, Attempt(key, expected))
+    answer = await _dispatch(prepared, key, context)
+    after, graph = await fresh(context.port, tenant, verification=True)
+    checked = verify(prepared.expected, answer, graph, after)
+    if not isinstance(checked, Publication):
+        divergent = isinstance(checked, Divergent)
+        context.ledger.stop(context.lease, key, divergent=divergent)
+        return Outcome("divergent" if divergent else "uncertain")
+    base = context.ledger.snapshot(tenant)
+    result = evidence(
+        expected,
+        graph,
+        plan.intent,
+        base,
+        checked.output.binding if checked.output else None,
+    )
+    context.advance(key, result)
+    context.contract = checked.contract
+    if checked.output:
+        context.outputs = (*context.outputs, checked.output)
+    return Outcome("verified", output=checked.output)
+
+
+async def run_one(step: Occurrence, context: RunContext) -> Outcome:
+    """Contain expected failures without erasing a possible dispatch."""
+    before = context.sent
+    try:
+        return await _visit(step, context)
+    except _FAILURES:
+        return Outcome("uncertain" if context.sent > before else "refused")
+
+
+async def _finish(context: RunContext) -> bool:
+    plan = context.plan
+    context.renew()
+    _, context.latest = await fresh(
+        context.port, context.lease.tenant, verification=True
+    )
+    context.guard()
+    base = context.ledger.snapshot(context.lease.tenant)
+    residual = reconcile(plan.intent, context.latest, base)
+    if residual.blocked or residual.goals or base.pending or base.obligations:
+        return False
+    if not plan.dag.nodes and (
+        residual.ledger_edits.owners or residual.ledger_edits.bindings
+    ):
+        context.guard()
+        _local(context, residual)
+    return not context.ledger.pending(context.lease.tenant)
+
+
+def _local(context: RunContext, changes: ChangeSet) -> None:
+    key = AttemptKey(context.run, 1, 1)
+    edits = changes.ledger_edits
+    owner = edits.owners[0].slot.owner if edits.owners else edits.bindings[0].entity
+    if not isinstance(owner, Entity):
+        raise Busy
+    claims = _claims(changes, None)
+    releases = tuple(e.slot for e in edits.owners if not e.after)
+    witness = digest_of(changes.observed)
+    expected = Expectation(
+        owner,
+        witness,
+        witness,
+        (),
+        claims,
+        skipped=True,
+        releases=releases,
+        acquired=edits.bindings,
+    )
+    context.ledger.prepare(context.lease, Attempt(key, expected))
+    context.ledger.answer(context.lease, key, Answer("skipped"))
+    context.advance(
+        key, Verified(witness, edits.bindings, settled_claims(changes, None), releases)
+    )
+
+
+def _start(
+    plan: Review, grant: Grant, ledger: Ledger, port: ExecutionPort, run: RunId
+) -> RunContext:
+    base = plan.baseline
+    target = plan.intent.target
+    if (
+        not target
+        or ledger.workspace != target.key
+        or ledger is not port.budget.ledger
+        or check_review(plan, plan.evidence, grant)
+        or replace(ledger.snapshot(run.tenant), reviewed=base.reviewed) != base
+    ):
+        raise Busy
+    lease = ledger.acquire(
+        run.tenant, base.revision, str(run.value), int(ledger.clock()) + 60
+    )
+    return RunContext(lease, run, grant, ledger, port, Contract(plan))
+
+
+async def execute(
+    plan: Review, grant: Grant, ledger: Ledger, port: ExecutionPort
+) -> Receipt:
+    """Run this approval once and stop before any unsafe successor."""
+    run = RunId(plan.baseline.tenant, uuid4())
+    outcomes = tuple(Outcome("refused") for _ in plan.dag.nodes)
+    context = None
+    stored = False
+    try:
+        context = _start(plan, grant, ledger, port, run)
+        ledger.begin(
+            context.lease,
+            run,
+            plan.intent.manifest_digest,
+            plan.digest,
+            digest_of(grant.effects),
+        )
+        capacities: dict[Scope, int] = {
+            s: 1
+            for n in plan.dag.nodes.values()
+            for s in n.candidate.footprint.capacity_claims
+        }
+        admission = Admission(plan.dag, capacities, limit=1)
+
+        async def visit(job: Job) -> Outcome:
+            return await run_one(job.step, context)
+
+        outcomes = tuple((await admission.run(visit)).values())
+        if all(o.status == "verified" for o in outcomes):
+            stored = await _finish(context)
+    except _FAILURES:
+        stored = False
+    finally:
+        if context:
+            with suppress(Busy):
+                ledger.release(context.lease)
+    base = ledger.snapshot(run.tenant)
+    return Receipt(
+        run,
+        outcomes,
+        context.sent if context else 0,
+        base.obligations,
+        base.revision,
+        stored,
+    )

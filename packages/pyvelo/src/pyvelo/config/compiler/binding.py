@@ -5,7 +5,7 @@ from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 
 from pyvelo.config.compiler import registry
-from pyvelo.config.compiler.baseline import Baseline, Binding, BoundClaim
+from pyvelo.config.compiler.baseline import Baseline, Binding, BoundClaim, ChildBinding
 from pyvelo.config.compiler.claims import (
     Claim,
     Contains,
@@ -237,31 +237,11 @@ class _Resolution:
         return None
 
     def _path(self, entity: Entity, path: Path) -> Path:
-        for child in self.baseline.children:
-            if child.entity == entity and path[: len(child.authored)] == child.authored:
-                return (*child.stored, *path[len(child.authored) :])
         if (reference := path_key(entity.key.kind, path)) and (
             member := self.members.get(reference)
         ):
             return (path[0], member, *path[2:])
         return path
-
-    def _members(self, entity: Entity, path: Path, predicate: Predicate) -> Predicate:
-        def resolve(member: Member) -> Member:
-            stored = self._path(entity, (*path, member))[-1]
-            return stored if isinstance(stored, Member) else member
-
-        match predicate:
-            case Contains(Member() as m) | Excludes(Member() as m) | First(m) | Last(m):
-                return replace(predicate, member=resolve(m))
-            case ExactMembers(items):
-                return ExactMembers(
-                    tuple(resolve(m) if isinstance(m, Member) else m for m in items)
-                )
-            case Precedes(left, right):
-                return replace(predicate, before=resolve(left), after=resolve(right))
-            case _:
-                return predicate
 
     def _occupied(self, entity: Entity, name: str) -> bool:
         kind = inventory_reader(entity.key.kind).identity
@@ -322,13 +302,48 @@ class _Resolution:
             return None
         if target and isinstance(claim.predicate, Equals):
             claim = replace(claim, predicate=Equals(self.entities[target]))
-        elif self.baseline.children:
-            claim = replace(
-                claim,
-                predicate=self._members(entity, claim.address.path, claim.predicate),
-            )
         slot = bind(claim.address, entity, layer(key.kind))
-        return BoundClaim(replace(slot, path=self._path(entity, slot.path)), claim)
+        bound = BoundClaim(replace(slot, path=self._path(entity, slot.path)), claim)
+        return with_children(bound, self.baseline.children)
+
+
+def with_children(bound: BoundClaim, children: tuple[ChildBinding, ...]) -> BoundClaim:
+    """Remap only the authored paths covered by verified child identities."""
+    if not children:
+        return bound
+    slot, claim = bound.slot, bound.claim
+    path = claim.address.path
+
+    def resolved(authored: Path, fallback: Path) -> Path:
+        for child in children:
+            if (
+                child.entity == slot.owner
+                and authored[: len(child.authored)] == child.authored
+            ):
+                return (*child.stored, *authored[len(child.authored) :])
+        return fallback
+
+    def resolve(member: Member) -> Member:
+        stored = resolved((*path, member), (member,))[-1]
+        return stored if isinstance(stored, Member) else member
+
+    def remap(predicate: Predicate) -> Predicate:
+        match predicate:
+            case Contains(Member() as m) | Excludes(Member() as m) | First(m) | Last(m):
+                return replace(predicate, member=resolve(m))
+            case ExactMembers(items):
+                return ExactMembers(
+                    tuple(resolve(m) if isinstance(m, Member) else m for m in items)
+                )
+            case Precedes(left, right):
+                return replace(predicate, before=resolve(left), after=resolve(right))
+            case _:
+                return predicate
+
+    return BoundClaim(
+        replace(slot, path=resolved(path, slot.path)),
+        replace(claim, predicate=remap(claim.predicate)),
+    )
 
 
 def align(intent: Intent, observed: Graph, baseline: Baseline) -> Alignment:

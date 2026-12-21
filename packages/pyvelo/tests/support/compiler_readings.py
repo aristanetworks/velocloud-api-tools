@@ -43,13 +43,13 @@ class RecordedReader(ClientReader):
         client = VcoClient(
             TENANT.connection_key,
             TOKEN,
-            transport=make_transport(self._answer),
+            transport=make_transport(self.answer),
             read_only=True,
             max_retries=0,
         )
         super().__init__(client, TENANT, ENTERPRISE, contract)
 
-    def _answer(self, request: httpx2.Request) -> httpx2.Response:
+    def answer(self, request: httpx2.Request) -> httpx2.Response:
         answer = self.fake(request)
         body: Json = answer.json()
         if (

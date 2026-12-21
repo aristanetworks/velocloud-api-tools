@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from typing import Final
 from uuid import uuid4
 
+import anyio
 import httpx2
 
 from pyvelo.client.enums.edge import GetEnterpriseEdgeListWith
@@ -412,7 +413,21 @@ class _Round:
     modules: list[Module] = field(default_factory=list)
 
     async def fetch(self, need: Need) -> PageBatch:
-        batch = await self.reader.fetch(need)
+        return self._accept(need, await self.reader.fetch(need))
+
+    async def inventory(self, needs: tuple[Need, ...]) -> tuple[PageBatch, ...]:
+        results: dict[Need, PageBatch] = {}
+
+        async def fetch(need: Need) -> None:
+            results[need] = await self.reader.fetch(need)
+
+        for start in range(0, len(needs), 4):
+            async with anyio.create_task_group() as group:
+                for need in needs[start : start + 4]:
+                    group.start_soon(fetch, need)
+        return tuple(self._accept(n, results[n]) for n in needs)
+
+    def _accept(self, need: Need, batch: PageBatch) -> PageBatch:
         self.batches.append(batch)
         self.issues.extend(batch.issues)
         if not batch.issues and not covers(batch.coverage, need):
@@ -567,7 +582,7 @@ async def _read(
             scope=scope,
         )
     current = _Round(reader, capabilities, scope)
-    listings = tuple([await current.fetch(n) for n in queue])
+    listings = await current.inventory(queue)
     inventory = Inventory(tenant, tuple(Listing(b.coverage, b.rows) for b in listings))
     view = None
     try:

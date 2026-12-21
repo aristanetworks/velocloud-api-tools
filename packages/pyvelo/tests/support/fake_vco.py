@@ -70,12 +70,14 @@ class FakeVco:
     def count(self, method: str) -> int:
         return Counter(m for m, _ in self.calls)[method]
 
-    def client(self) -> VcoClient:
+    def client(
+        self, *, transport: httpx2.AsyncBaseTransport | None = None
+    ) -> VcoClient:
         return VcoClient(
             "vco.example.invalid",
             TOKEN,
             max_retries=0,
-            transport=make_transport(self),
+            transport=transport or make_transport(self),
             read_only=False,
         )
 

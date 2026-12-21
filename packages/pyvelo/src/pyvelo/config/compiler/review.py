@@ -40,7 +40,8 @@ def _json(value: Json) -> str:
     return dumps(value, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
 
 
-def _digest(value: object) -> str:
+def digest_of(value: object) -> str:
+    """Fingerprint semantic values using the canonical review encoding."""
     return sha256(_json(_canonical(value)).encode()).hexdigest()
 
 
@@ -77,7 +78,7 @@ def _structure(value: object) -> Json:
             (
                 value.tenant,
                 value.facts,
-                tuple(sorted(_digest(r) for r in value.relations)),
+                tuple(sorted(digest_of(r) for r in value.relations)),
                 value.collections,
                 value.issues,
             )
@@ -242,7 +243,7 @@ class EvidenceSet:
         }
         witnesses.update((w.unit, w.revision) for w in graph.witnesses)
         witnesses.update(
-            (slot, _digest(value))
+            (slot, digest_of(value))
             for slot, value in graph.facts.items()
             if slot.path == (Field("group_limit"),)
         )
@@ -312,7 +313,7 @@ class Review:
 
     def __post_init__(self) -> None:
         """Bind all semantic inputs to this approval."""
-        object.__setattr__(self, "digest", _digest(self))
+        object.__setattr__(self, "digest", digest_of(self))
         object.__setattr__(self, "admission", _validate_plan(self))
 
     @property

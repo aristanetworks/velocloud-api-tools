@@ -19,6 +19,7 @@ from pyvelo.config.bindings.rules_get import (
     GroupKind,
 )
 from pyvelo.config.compiler.actions import Candidate, Condition, Occurrence, Remove, Set
+from pyvelo.config.compiler.baseline import BoundClaim, ChildBinding
 from pyvelo.config.compiler.changes import ChangeSet
 from pyvelo.config.compiler.claims import Equals, Missing
 from pyvelo.config.compiler.coverage import ReadScope, Unit
@@ -507,3 +508,42 @@ def _scope(step: Candidate) -> ReadScope | None:
 
 
 FIREWALL_PUBLISHER = Publisher(_render, _readback, _settled, _scope)
+
+
+def verified_children(
+    claims: tuple[BoundClaim, ...], graph: Graph, owner: Entity
+) -> tuple[ChildBinding, ...]:
+    """Retain verified rule keys after matching a complete publication."""
+    names = tuple(
+        c
+        for c in claims
+        if c.slot.owner == owner
+        and outbound(c.slot)
+        and c.slot.path[-1:] == (Field("name"),)
+        and isinstance(c.claim.predicate, Equals)
+    )
+    matches = _rule_matches(
+        frozenset(
+            Condition(c.slot, c.claim.predicate)
+            for c in names
+            if isinstance(c.claim.predicate, Equals)
+        ),
+        graph,
+        owner,
+    )
+    children: list[ChildBinding] = []
+    for c in names:
+        match c.slot.path:
+            case (_, Member() as segment, _, _, Member() as key, Field("name")):
+                stored = matches.get(segment, {}).get(key)
+                if stored is not None:
+                    children.append(
+                        ChildBinding(
+                            owner,
+                            c.claim.address.path[:-1],
+                            (*outbound_path(segment), stored),
+                        )
+                    )
+            case _:
+                continue
+    return tuple(children)
