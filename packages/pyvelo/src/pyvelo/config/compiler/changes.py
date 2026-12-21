@@ -4,14 +4,21 @@ from dataclasses import dataclass
 from typing import Literal
 
 from pyvelo.config.compiler.baseline import Binding, BoundClaim, Previous
-from pyvelo.config.compiler.claims import Claim, Predicate
+from pyvelo.config.compiler.claims import Claim, Missing, Predicate
 from pyvelo.config.compiler.coverage import Need
 from pyvelo.config.compiler.graph import Graph
 from pyvelo.config.compiler.impact import Impact
 from pyvelo.config.compiler.issues import Issue, Origin
-from pyvelo.config.compiler.keys import Entity, Slot
-from pyvelo.config.compiler.losses import LossReport
-from pyvelo.config.compiler.values import Fact
+from pyvelo.config.compiler.keys import (
+    Address,
+    Entity,
+    External,
+    Facet,
+    Path,
+    Slot,
+    Subject,
+)
+from pyvelo.config.compiler.values import Fact, Known
 
 type Outcome = Literal[
     "preserve", "release", "hold", "converged", "acquire", "apply", "drift", "conflict"
@@ -76,6 +83,41 @@ class LedgerEdits:
     owners: tuple[OwnerEdit, ...]
     bindings: tuple[Binding, ...]
     allocations: tuple[Entity, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Loss:
+    """An old value whose disappearance requires independent permission."""
+
+    subject: Subject
+    path: Path
+    cause: Slot
+    previous_witness: Known
+    row_witness: Known
+
+    def matches(self, claim: Claim) -> bool:
+        """Only the precise field on a bound owner may be cleared."""
+        return (
+            isinstance(self.subject, Entity)
+            and claim.address == Address(self.subject.key, self.path, Facet.VALUE)
+            and isinstance(claim.predicate, Missing)
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class LossReport:
+    """Incomplete evidence and missing authorizations independently block loss."""
+
+    required: tuple[Loss, ...]
+    missing: tuple[Loss, ...]
+    unread: frozenset[Slot]
+    selectors: tuple[External, ...]
+    incomplete: bool
+
+    @property
+    def allowed(self) -> bool:
+        """Whether all discovered losses have valid explicit permission."""
+        return not (self.missing or self.unread or self.selectors or self.incomplete)
 
 
 @dataclass(frozen=True, slots=True)

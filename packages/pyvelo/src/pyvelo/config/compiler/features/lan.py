@@ -3,12 +3,16 @@
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from ipaddress import IPv4Address
+from json import dumps
+from pathlib import PurePosixPath
+from types import MappingProxyType
 from typing import Final, Literal
 
 from pyvelo.config.bindings.base import Unrepresentable
 from pyvelo.config.bindings.helpers import as_object, cidr
 from pyvelo.config.bindings.interfaces_put import ROUTED, SWITCHED
 from pyvelo.config.bindings.vlan_override_rows import fixed_ips, read_own
+from pyvelo.config.compiler.changes import LossReport
 from pyvelo.config.compiler.envelopes import Module
 from pyvelo.config.compiler.graph import Composition, Graph, Locator, Observations
 from pyvelo.config.compiler.keys import (
@@ -20,8 +24,11 @@ from pyvelo.config.compiler.keys import (
     Member,
     Path,
     Slot,
+    Subject,
 )
+from pyvelo.config.compiler.loss_contract import Cascades, LossFeature
 from pyvelo.config.compiler.resolver_view import ResolverView
+from pyvelo.config.compiler.source import SourceDoc, parse_source
 from pyvelo.config.compiler.values import Absent, Fact, Inconsistent, Known, Unknown
 from pyvelo.core.identity import EdgeIdentity, ResolutionError, SegmentId
 from pyvelo.core.json import Json, dig, is_dict, is_list, whole
@@ -402,6 +409,10 @@ def local_value(slot: Slot) -> bool:
     )
 
 
+def _valid_row(row: Slot) -> bool:
+    return not row.path[2:]
+
+
 def removed_vlans(before: Graph, after: Graph) -> tuple[set[Slot], set[Slot]]:
     """Profile rows projected to disappear in the candidate graph."""
     removed: set[Slot] = set()
@@ -424,7 +435,7 @@ def removed_vlans(before: Graph, after: Graph) -> tuple[set[Slot], set[Slot]]:
             removed.add(s)
             if (
                 not isinstance(s.owner, Entity)
-                or s.path[2:]
+                or not _valid_row(s)
                 or not isinstance(s.path[-1], Member)
             ):
                 unknown.add(s)
@@ -489,3 +500,44 @@ def _check_loss(
     if mode in before.facts and before.facts[mode] != Known("per_edge"):
         unread.add(mode)
     return True
+
+
+def _analyze(before: Graph, after: Graph) -> Cascades:
+    removed, uncertain = removed_vlans(before, after)
+    causes, unread, mirrors = vlan_cascades(before, removed)
+    return Cascades(
+        frozenset(removed),
+        MappingProxyType(causes),
+        frozenset(mirrors),
+        frozenset(unread | uncertain),
+    )
+
+
+def _render(report: LossReport) -> tuple[SourceDoc, ...]:
+    groups: dict[Subject, dict[str, dict[str, dict[str, str]]]] = defaultdict(dict)
+    for loss in report.missing:
+        match loss.path:
+            case (Field("vlans"), Member(key), Field(symbol)):
+                groups[loss.subject].setdefault(key, {})[symbol] = {"state": "clear"}
+            case _:
+                continue
+    sources: list[SourceDoc] = []
+    for owner, vlans in groups.items():
+        key = (
+            owner.key.alias
+            if isinstance(owner, Entity)
+            else f"external-{report.selectors.index(owner) + 1}"
+        )
+        document = {
+            "version": 2,
+            "kind": "Edge",
+            "key": key,
+            "part": "retirement",
+            "spec": {"vlans": vlans},
+        }
+        (source,) = parse_source(PurePosixPath(f"{key}.yaml"), dumps(document))
+        sources.append(source)
+    return tuple(sources)
+
+
+LOSSES: Final = LossFeature(_analyze, local_value, _valid_row, _render)

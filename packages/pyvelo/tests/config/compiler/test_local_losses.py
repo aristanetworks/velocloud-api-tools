@@ -3,10 +3,13 @@ from ipaddress import IPv4Interface
 from typing import Final
 from uuid import UUID
 
+import pytest
 from compiler_graphs import EMPTY, ORIGIN, covered
 from compiler_readings import TENANT
+from pyvelo.config.compiler import losses
 from pyvelo.config.compiler.baseline import Baseline, Binding
 from pyvelo.config.compiler.claims import Claim, ExactMembers, Missing, expand
+from pyvelo.config.compiler.features.lan import LOSSES
 from pyvelo.config.compiler.graph import Graph, Relation
 from pyvelo.config.compiler.issues import ProofId
 from pyvelo.config.compiler.keys import (
@@ -227,3 +230,24 @@ def test_shared_mirrors_disappear_with_the_parent_without_a_local_clear() -> Non
     assert result.losses.allowed
     assert not result.losses.required
     assert isinstance(result.target.facts[address], Absent)
+
+
+def test_a_clear_requires_a_reviewed_row_for_every_local_field(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    before = _before()
+    after = replace(before, facts={**before.facts, _POOL: Absent(ProofId(1, 1))})
+    row = replace(_POOL, path=_ROW, facet=Facet.MEMBER)
+    assert not authorize_losses(before, after, ()).unread
+    addresses = replace(
+        LOSSES, local_value=lambda slot: slot.path[-1:] == (Field("address"),)
+    )
+    pools = replace(
+        LOSSES,
+        local_value=lambda slot: slot == _POOL,
+        valid_row=lambda candidate: candidate != row,
+    )
+    monkeypatch.setattr(losses, "loss_features", lambda: (addresses, pools))
+    report = authorize_losses(before, after, ())
+    assert row in report.unread
+    assert [loss.path for loss in report.missing] == [_POOL.path]
