@@ -1,6 +1,6 @@
 """Writes shared by the firewall and business policy rules."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from ipaddress import IPv4Network
 from typing import Final
 
@@ -26,6 +26,8 @@ from pyvelo.config.model.rule_match import (
 )
 from pyvelo.core.json import Json, copy_json, is_dict
 
+type GroupLookup = Callable[[GroupKind, str], str]
+
 _PREFIX_RULE_TYPE: Final = "prefix"
 
 
@@ -39,7 +41,7 @@ def write_side(
     match: dict[str, Json],
     side: Side,
     end: Endpoint | None,
-    ctx: Desired,
+    ctx: Desired | GroupLookup,
     *,
     null_unset_group: bool,
 ) -> None:
@@ -62,6 +64,9 @@ def write_side(
     for group in GROUP_KINDS:
         name = group.named(end)
         if name is not None:
+            if not isinstance(ctx, Desired):
+                match[group.key(keys)] = ctx(group, name)
+                continue
             noun = kind_noun(group.kind)
             row = named_or_refused(noun, group.desired(ctx), name)
             match[group.key(keys)] = required(row, "logicalId", f"{noun} {name}")
@@ -90,7 +95,7 @@ def write_traffic(
     label: str,
     match: dict[str, Json],
     wanted: RuleMatch,
-    ctx: Desired,
+    ctx: Desired | GroupLookup,
     *,
     null_unset_group: bool,
 ) -> None:
@@ -99,7 +104,10 @@ def write_traffic(
     A side that already reads as wanted is left as stored.
     """
     for side, end in wanted.sides.items():
-        if read_endpoint(label, match, ctx.names, side) != end:
+        if (
+            not isinstance(ctx, Desired)
+            or read_endpoint(label, match, ctx.names, side) != end
+        ):
             write_side(match, side, end, ctx, null_unset_group=null_unset_group)
     protocol = wanted.protocol
     match[PROTOCOL_KEY] = ANY_NUMBER if protocol is None else PROTOCOL_NUMBERS[protocol]

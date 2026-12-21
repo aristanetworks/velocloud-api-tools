@@ -47,6 +47,15 @@ type Section = Literal["rules", "defaults", "outbound"]
 type Policy = Literal["qos", "firewall"]
 
 
+def rule_member(rule: dict[str, Json]) -> Member | None:
+    """Prefer a native rule identity, falling back to a scoped label."""
+    logical = logical_id(rule.get("ruleLogicalId"))
+    name = rule.get("name")
+    if logical is None and not isinstance(name, str):
+        return None
+    return Member(str(logical or name))
+
+
 def _domain(ref: str) -> Domain:
     return "address_groups" if ref == ADDRESS_GROUP_REF else "service_groups"
 
@@ -158,12 +167,11 @@ class PolicyReader:
             if not is_dict(rule):
                 obs.hold("unsupported_relation", here)
                 continue
-            logical = logical_id(rule.get("ruleLogicalId"))
+            member = rule_member(rule)
             name = rule.get("name")
-            if logical is None and not isinstance(name, str):
+            if member is None:
                 obs.hold("unsupported_relation", here)
                 continue
-            member = Member(str(logical or name))
             occurrence = self._slot((*path, member), Facet.MEMBER)
             if occurrence in obs.facts:
                 obs.hold("unsupported_relation", here)
@@ -341,13 +349,17 @@ class PolicyReader:
             location,
         )
 
+    def read_data(self) -> None:
+        """Collect all rule uses before reconciling association rows."""
+        if self.policy is not None:
+            self._lists()
+        self._unmodeled(self.module.row.get("data"), ("data",))
+
     def read(self) -> None:
         """Compare the sets per module, preserving every individual occurrence."""
         obs = self.observations
         first = len(obs.relations)
-        if self.policy is not None:
-            self._lists()
-        self._unmodeled(self.module.row.get("data"), ("data",))
+        self.read_data()
         for ref, value in as_object(self.module.row.get("refs")).items():
             self._associations(ref, value)
         uses = obs.relations[first:]

@@ -17,6 +17,7 @@ from pyvelo.config.bindings.put_helpers import (
     with_module,
 )
 from pyvelo.config.bindings.rules_put import (
+    GroupLookup,
     group_refs,
     rule_name,
     write_ip_version,
@@ -48,26 +49,38 @@ def _comments(
 
 
 def _patch(row: dict[str, Json], rule: FirewallRule, ctx: Desired) -> None:
+    _traffic(row, rule, ctx, ipv4=rule.match.needs_ipv4)
+
+
+def _traffic(
+    row: dict[str, Json], rule: FirewallRule, ctx: Desired | GroupLookup, *, ipv4: bool
+) -> None:
     row["name"] = rule.name
     action = as_object(row.get("action")) | {"allow_or_deny": rule.action}
     match = as_object(row.get("match"))
     wanted = rule.match
     label = f"firewall rule {rule.name!r}"
-    _comments(label, row, rule, ctx)
+    if isinstance(ctx, Desired):
+        _comments(label, row, rule, ctx)
     write_traffic(label, match, wanted, ctx, null_unset_group=True)
     application = wanted.application
-    match |= {
-        "appid": ANY_NUMBER if application is None else ctx.application(application),
-        "classid": ANY_NUMBER,
-    }
-    write_ip_version(match, action, FIREWALL_IPV6, ipv4=wanted.needs_ipv4)
+    appid = ANY_NUMBER
+    if application is not None:
+        if not isinstance(ctx, Desired):
+            raise PutError("Unverified application")
+        appid = ctx.application(application)
+    match |= {"appid": appid, "classid": ANY_NUMBER}
+    write_ip_version(match, action, FIREWALL_IPV6, ipv4=ipv4)
     row |= {"match": match, "action": action}
 
 
-def _stamp(rule: FirewallRule, ctx: Desired) -> dict[str, Json]:
+def stamp_rule(
+    rule: FirewallRule, ctx: Desired | GroupLookup, *, ipv4: bool
+) -> dict[str, Json]:
+    """Create an outbound rule with no invented logical ID."""
     row = stamped("firewall_rule")
     row.pop("ruleLogicalId", None)
-    _patch(row, rule, ctx)
+    _traffic(row, rule, ctx, ipv4=ipv4)
     return row
 
 
@@ -87,7 +100,7 @@ def put_firewall(
                     rule_name,
                     lambda row, rule: read_rule(row, ctx.names) == rule,
                     lambda row, rule: _patch(row, rule, ctx),
-                    lambda _, rule: _stamp(rule, ctx),
+                    lambda _, rule: stamp_rule(rule, ctx, ipv4=rule.match.needs_ipv4),
                     ordered=True,
                 )
             )

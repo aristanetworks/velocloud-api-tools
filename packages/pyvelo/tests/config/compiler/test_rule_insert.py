@@ -1,0 +1,78 @@
+from dataclasses import replace
+
+from compiler_examples import NEW, PREFIX
+from compiler_publication import scenario
+from compiler_readings import TENANT
+from pyvelo.client.schemas.enterprise import InsertObjectGroup
+from pyvelo.config.bindings.helpers import as_object, module_refs, rows_at
+from pyvelo.config.bindings.rules_get import ADDRESS_GROUP_REF
+from pyvelo.config.compiler.baseline import Binding
+from pyvelo.config.compiler.features.groups import logical_id
+from pyvelo.config.compiler.issues import ProofId
+from pyvelo.config.compiler.keys import External, Member
+from pyvelo.config.compiler.publish import Hold, Output, VerifiedBindings
+from pyvelo.config.compiler.publish.associations import ModuleBase
+from pyvelo.config.compiler.publish.firewall import (
+    OutboundEdit,
+    RuleEdit,
+    edit_firewall,
+)
+from pyvelo.config.compiler.publish.groups import GroupBase, GroupEdit, edit_group
+from pyvelo.config.compiler.resolver_view import resolver_view
+from pyvelo.config.compiler.values import Absent
+from pyvelo.core.identity import AddressGroupId
+from pyvelo.core.json import copy_json, dig
+
+
+async def test_insertion_keeps_unclaimed_rules_and_all_surviving_targets() -> None:
+    case = await scenario()
+    create = edit_group(
+        GroupEdit("Additional", frozenset({PREFIX})),
+        GroupBase(TENANT, Absent(ProofId(1, 1))),
+    )
+    assert isinstance(create, InsertObjectGroup)
+    answer = await case.reader.fake.client().insert_object_group(create)
+    reading = await case.read()
+    view = resolver_view(TENANT, reading.inventory, case.reader.client)
+    group = view.address_groups.lookup_key(AddressGroupId(answer.id_))
+    output = Output(1, Binding(NEW, External(TENANT, group)))
+    bindings = VerifiedBindings(view, case.baseline.bindings, (output,))
+    module = next(m for m in reading.modules if m.unit == case.dag.nodes[2].unit)
+    base = ModuleBase(module, reading.inventory)
+    original = copy_json(module.row)
+    (segment,) = rows_at(module.row, "data", "segments")
+    before = rows_at(segment, "outbound")
+    member = Member("added")
+    existing = tuple(
+        Member(str(logical_id(r.get("ruleLogicalId")) or r["name"])) for r in before
+    )
+    edit = OutboundEdit(
+        Member(str(view.segments.identities()[0].logical_id)),
+        (member, *existing),
+        (RuleEdit(member, "Additional rule", "drop", "ipv4", NEW),),
+    )
+    after = edit_firewall(base, edit, bindings)
+    assert not isinstance(after, Hold)
+    (new_segment,) = rows_at(after.data, "segments")
+    outbound = rows_at(new_segment, "outbound")
+    assert outbound[1:] == before
+    assert dig(outbound[0], "match", "dAddressGroup") == str(group.logical_id)
+    assert dig(outbound[0], "match", "ipVersion") == "IPv4"
+    assert dig(outbound[0], "action", "allow_or_deny") == "deny"
+    old = module_refs(module.row, ADDRESS_GROUP_REF)
+    actual = module_refs({"refs": after.refs}, ADDRESS_GROUP_REF)
+    assert actual[:-1] == old
+    assert actual[-1]["enterpriseObjectId"] == group.id
+    assert actual[-1]["moduleId"] == module.unit.module_id
+    assert actual[-1]["configurationId"] == module.unit.configuration_id
+    assert module.row == original
+    assert isinstance(edit_firewall(base, edit, replace(bindings, outputs=())), Hold)
+    for key, value in (
+        ("moduleId", -1),
+        ("configurationId", -1),
+        ("type", "port_group"),
+    ):
+        broken = copy_json(module.row)
+        as_object(dig(broken, "refs", ADDRESS_GROUP_REF))[key] = value
+        invalid = replace(base, module=replace(module, row=broken))
+        assert isinstance(edit_firewall(invalid, edit, bindings), Hold)
