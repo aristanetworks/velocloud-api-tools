@@ -22,6 +22,8 @@ from pyvelo.config.compiler.graph import Graph
 from pyvelo.config.compiler.ground import ground
 from pyvelo.config.compiler.issues import EvidenceId, Issue, ProofId
 from pyvelo.config.compiler.keys import Tenant
+from pyvelo.config.compiler.reconcile import reconcile
+from pyvelo.config.compiler.registry import Selector
 from pyvelo.core.json import Json
 
 
@@ -29,8 +31,14 @@ def _json(value: Json) -> str:
     return dumps(value, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
 
 
+def _digest(value: object) -> str:
+    return sha256(_json(_canonical(value)).encode()).hexdigest()
+
+
 def _canonical(value: object) -> Json:
     tag = type(value).__qualname__
+    if isinstance(value, Selector):
+        return [tag, value.name]
     if isinstance(value, Enum):
         return [tag, value.name]
     if value is None or isinstance(value, (str, bool, int, float)):
@@ -87,6 +95,7 @@ class EvidenceSet:
     permissions: str
     limits: Limits
     policy: str
+    guard_digest: str
 
     def __post_init__(self) -> None:
         """Detach caller-owned indexes."""
@@ -107,7 +116,15 @@ class EvidenceSet:
             r.need: r.revision for r in graph.coverage if covers(r, r.need)
         }
         witnesses.update((w.unit, w.revision) for w in graph.witnesses)
-        return cls(graph.tenant, contracts, witnesses, permissions, limits, policy)
+        return cls(
+            graph.tenant,
+            contracts,
+            witnesses,
+            permissions,
+            limits,
+            policy,
+            _digest(graph),
+        )
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -134,9 +151,7 @@ class Review:
 
     def __post_init__(self) -> None:
         """Bind all semantic inputs to this approval."""
-        object.__setattr__(
-            self, "digest", sha256(_json(_canonical(self)).encode()).hexdigest()
-        )
+        object.__setattr__(self, "digest", _digest(self))
 
     @property
     def approvals_required(self) -> frozenset[Operation]:
@@ -197,4 +212,6 @@ def check_review(plan: Review, current: EvidenceSet, grant: Grant) -> tuple[Issu
         policy=current.policy,
     ):
         return (limitation("stale"),)
+    if reconcile(plan.intent, graph, plan.baseline) != plan.changes:
+        return (limitation("invalid_claim"),)
     return check_dag(ground(plan.changes, graph, current.contracts), plan.dag)

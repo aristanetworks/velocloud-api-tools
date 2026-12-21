@@ -364,6 +364,9 @@ class _Round:
         return tuple(
             replace(
                 b.coverage,
+                revision=_membership(b)
+                if b.coverage.need.population == "edges"
+                else b.coverage.revision,
                 invalidators=b.coverage.invalidators | units[b.coverage.need],
             )
             for b in self.batches
