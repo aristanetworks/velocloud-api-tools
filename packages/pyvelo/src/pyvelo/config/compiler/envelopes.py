@@ -1,5 +1,6 @@
 """In-memory wire evidence and its scope."""
 
+from collections import Counter
 from dataclasses import dataclass, field
 from hashlib import sha256
 from json import dumps
@@ -12,7 +13,7 @@ from pyvelo.config.compiler.keys import Subject
 from pyvelo.config.compiler.operations import Publication
 from pyvelo.config.compiler.resolver_view import Inventory, ResolverView
 from pyvelo.core.identity import EdgeId, ProfileId
-from pyvelo.core.json import Json
+from pyvelo.core.json import Json, is_dict, is_list
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,6 +77,14 @@ class Reading:
     group_limits: tuple[tuple[Subject, int], ...] = ()
 
     @property
+    def witnesses_match(self) -> bool:
+        """Reject an envelope changed since the immutable evidence was collected."""
+        return self.witnesses == tuple(module_witness(m) for m in self.modules) and all(
+            listing.coverage.revision == fingerprint(*listing.rows)
+            for listing in self.inventory.listings
+        )
+
+    @property
     def coverage_complete(self) -> bool:
         """Whether every requested population was established."""
         return bool(self.coverage) and not any(issue.blocking for issue in self.issues)
@@ -90,3 +99,53 @@ def fingerprint(*rows: dict[str, Json]) -> str:
 def limitation(code: IssueCode) -> Issue:
     """A read limitation independent of any authored address."""
     return Issue(code, (), (), ())
+
+
+def association_ids(refs: dict[str, Json], *, churn: bool) -> Counter[str]:
+    """Keep multiplicity and typed owner keys without copying target data."""
+    result: Counter[str] = Counter()
+    for family, value in refs.items():
+        for row in value if is_list(value) else [value]:
+            if not is_dict(row) or row.get("ref") != family:
+                raise ValueError("Invalid association")
+            keys = (
+                "configurationId",
+                "moduleId",
+                "ref",
+                "segmentObjectId",
+                "segmentLogicalId",
+                "enterpriseObjectId",
+                "type",
+                "logicalId",
+            )
+            if not churn:
+                keys = (*keys, "id")
+            result[fingerprint({key: row[key] for key in keys if key in row})] += 1
+    return result
+
+
+def module_witness(module: Module) -> Witness:
+    """Pin the stored unit separately from related object copies and receipt IDs."""
+    row = module.row
+    selected = {
+        key: row[key]
+        for key in (
+            "id",
+            "configurationId",
+            "name",
+            "type",
+            "schemaVersion",
+            "version",
+            "data",
+        )
+        if key in row
+    }
+    refs = row.get("refs")
+    if is_dict(refs):
+        try:
+            selected["refs"] = [*sorted(association_ids(refs, churn=True).elements())]
+        except ValueError:
+            selected["refs"] = "invalid"
+    elif "refs" in row:
+        selected["refs"] = None
+    return Witness(module.unit, fingerprint(selected))

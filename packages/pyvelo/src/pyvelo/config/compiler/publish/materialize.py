@@ -1,5 +1,6 @@
 """Lower one reviewed occurrence against a fresh stored reading."""
 
+from collections import defaultdict
 from dataclasses import dataclass, replace
 from ipaddress import IPv4Network
 
@@ -25,7 +26,7 @@ from pyvelo.config.compiler.claims import Equals, Missing
 from pyvelo.config.compiler.compare import satisfies
 from pyvelo.config.compiler.coverage import Unit
 from pyvelo.config.compiler.decode import decode
-from pyvelo.config.compiler.envelopes import Reading
+from pyvelo.config.compiler.envelopes import Reading, fingerprint
 from pyvelo.config.compiler.features.firewall import (
     outbound,
     outbound_path,
@@ -44,7 +45,7 @@ from pyvelo.config.compiler.keys import (
     Variant,
 )
 from pyvelo.config.compiler.projection import project
-from pyvelo.config.compiler.publish import Hold, NoChange, VerifiedBindings
+from pyvelo.config.compiler.publish import Hold, NoChange, Output, VerifiedBindings
 from pyvelo.config.compiler.publish.associations import ModuleBase, Postimage
 from pyvelo.config.compiler.publish.firewall import (
     OutboundEdit,
@@ -53,7 +54,7 @@ from pyvelo.config.compiler.publish.firewall import (
 )
 from pyvelo.config.compiler.publish.groups import GroupBase, GroupEdit, edit_group
 from pyvelo.config.compiler.reconcile import reconcile
-from pyvelo.config.compiler.review import Review
+from pyvelo.config.compiler.review import EvidenceSet, Progress, Review, check_inputs
 from pyvelo.config.compiler.values import Absent, Known, Value
 from pyvelo.core.identity import AddressGroupIdentity, ResolutionError
 from pyvelo.core.json import Json, copy_json, is_list, same_json, whole
@@ -66,6 +67,12 @@ class Contract:
     """Release and verification requirements pinned by the symbolic review."""
 
     plan: Review
+    verified: tuple[Progress, ...] = ()
+
+    @property
+    def current(self) -> EvidenceSet:
+        """Require the latest independently verified witnesses."""
+        return self.verified[-1].after if self.verified else self.plan.evidence
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -75,6 +82,19 @@ class GroupImage:
     name: str
     data: list[Json]
     identity: AddressGroupIdentity | None
+    neighbors: str
+    description: Json
+
+    @staticmethod
+    def outside(reading: Reading, number: int | None) -> str:
+        """Protect the other records sharing this mutation's population witness."""
+        return fingerprint(
+            *(
+                row
+                for row in reading.inventory.rows("address_groups")
+                if whole(row.get("id")) != number
+            )
+        )
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -192,7 +212,15 @@ def _object(
         or name != edit.name
     ):
         raise PutError("Unexpected group postimage")
-    image = GroupImage(name, copy_json(entries), identity)
+    image = GroupImage(
+        name,
+        copy_json(entries),
+        identity,
+        GroupImage.outside(reading, identity.id if identity else None),
+        None
+        if isinstance(base.row, Absent)
+        else copy_json(base.row.get("description")),
+    )
     return image, None if isinstance(result, NoChange) else result
 
 
@@ -216,22 +244,27 @@ def _change(rule: RuleEdit, slot: Slot, value: Value) -> RuleEdit:
             raise PutError("Unsupported rule change")
 
 
-def _outbound(step: Occurrence) -> OutboundEdit:
-    rules: dict[Member, RuleEdit] = {}
-    removed: set[Member] = set()
-    segments: set[Member] = set()
-    order = None
+def outbound_edits(step: Occurrence) -> tuple[OutboundEdit, ...]:
+    """Keep matched keys and placements local to each segment of one module."""
+    groups: dict[Member, list[tuple[Slot, Set | Remove]]] = defaultdict(list)
     for effect in step.candidate.effects:
         if (
-            not isinstance(effect, (Set, Remove))
-            or not isinstance(slot := effect.slot, Slot)
-            or not outbound(slot)
+            isinstance(effect, (Set, Remove))
+            and isinstance(slot := effect.slot, Slot)
+            and outbound(slot)
+            and isinstance(segment := slot.path[1], Member)
         ):
-            continue
-        segment = slot.path[1]
-        if not isinstance(segment, Member):
-            raise PutError("Missing segment")
-        segments.add(segment)
+            groups[segment].append((slot, effect))
+    return tuple(_outbound(segment, entries) for segment, entries in groups.items())
+
+
+def _outbound(
+    segment: Member, entries: list[tuple[Slot, Set | Remove]]
+) -> OutboundEdit:
+    rules: dict[Member, RuleEdit] = {}
+    removed: set[Member] = set()
+    order = None
+    for slot, effect in entries:
         if rule_collection(slot):
             if (
                 slot.facet == Facet.ORDER
@@ -247,11 +280,29 @@ def _outbound(step: Occurrence) -> OutboundEdit:
                 rules[key] = _change(
                     rules.get(key, RuleEdit(key)), slot, effect.value.value
                 )
-    (segment,) = segments
     return OutboundEdit(segment, order, tuple(rules.values()), frozenset(removed))
 
 
-def _matches(graph: Graph, condition: Condition, labels: dict[Member, Member]) -> bool:
+def _removed(graph: Graph, slot: Slot) -> bool:
+    if Field("associations") in slot.path:
+        return True
+    path = slot.path
+    if slot.layer == Layer.EFFECTIVE and path[:1] == (Variant(Layer.PROFILE),):
+        path = path[1:]
+    match path:
+        case (_, Member() as segment, _, _, Member() as key, *_):
+            order = Slot(slot.owner, slot.layer, outbound_path(segment), Facet.ORDER)
+            return order in graph.collections and all(
+                row.path[-1] != key for row in graph.collections[order]
+            )
+        case _:
+            return False
+
+
+type Matches = dict[Member, dict[Member, Member]]
+
+
+def _matches(graph: Graph, condition: Condition, matched: Matches) -> bool:
     slot = condition.slot
     if not isinstance(slot, Slot):
         return False
@@ -267,21 +318,24 @@ def _matches(graph: Graph, condition: Condition, labels: dict[Member, Member]) -
         )
     if rule_collection(slot):
         slot = replace(slot, facet=Facet.ORDER)
-    if labels:
-        offset = int(isinstance(path[0], Variant)) if path else 0
-        if (
-            len(path) > offset + 4
-            and isinstance(key := path[offset + 4], Member)
-            and key in labels
-        ):
-            slot = replace(
-                slot, path=(*path[: offset + 4], labels[key], *path[offset + 5 :])
-            )
+    offset = int(isinstance(path[0], Variant)) if path else 0
+    labels = (
+        matched.get(segment, {})
+        if len(path) > offset + 1 and isinstance(segment := path[offset + 1], Member)
+        else {}
+    )
+    if (
+        labels
+        and len(path) > offset + 4
+        and isinstance(key := path[offset + 4], Member)
+        and key in labels
+    ):
+        slot = replace(
+            slot, path=(*path[: offset + 4], labels[key], *path[offset + 5 :])
+        )
     fact = graph.facts.get(slot)
     if fact is None:
-        return isinstance(condition.predicate, Missing) and (
-            outbound(slot) or Field("associations") in path
-        )
+        return isinstance(condition.predicate, Missing) and _removed(graph, slot)
     if (
         slot.facet == Facet.ORDER
         and isinstance(fact, Known)
@@ -303,9 +357,13 @@ def settled(expected: Expected, graph: Graph, pins: tuple[Binding, ...]) -> bool
         return False
     owner = expected.step.candidate.operation.entity
     current = project(bound_graph(graph, resolved), frozenset({owner}))
-    labels: dict[Member, Member] = {}
-    if isinstance(expected.image, Postimage):
-        edit = _outbound(expected.step)
+    matched: Matches = {}
+    edits = (
+        outbound_edits(expected.step) if isinstance(expected.image, Postimage) else ()
+    )
+    for edit in edits:
+        labels: dict[Member, Member] = {}
+        matched[edit.segment] = labels
         order = Slot(owner, Layer.PROFILE, outbound_path(edit.segment), Facet.ORDER)
         for rule in edit.rules:
             if rule.name is not None:
@@ -320,7 +378,7 @@ def settled(expected: Expected, graph: Graph, pins: tuple[Binding, ...]) -> bool
                 if len(matches) != 1 or not isinstance(matches[0], Member):
                     return False
                 labels[rule.key] = matches[0]
-    return all(_matches(current, c, labels) for c in expected.claims)
+    return all(_matches(current, c, matched) for c in expected.claims)
 
 
 def _base(step: Occurrence, reading: Reading) -> ModuleBase | Hold:
@@ -348,7 +406,7 @@ def _module(
     version = module.row.get("version")
     if not isinstance(version, str) or not version:
         return Hold("version")
-    image = edit_firewall(base, _outbound(step), bindings)
+    image = edit_firewall(base, outbound_edits(step), bindings)
     if isinstance(image, Hold):
         return image
     skipped = same_json(image.data, module.row.get("data")) and same_json(
@@ -404,19 +462,21 @@ def _guard(
         or bindings.view.inventory_revision != reading.inventory.revision
     ):
         return Hold("coverage")
-    if bindings.existing != plan.baseline.bindings or any(
-        bindings.address(b.entity) is None for b in step.conditional_inputs
+    if bindings.existing != (
+        *plan.baseline.bindings,
+        *plan.changes.ledger_edits.bindings,
+    ) or any(bindings.address(b.entity) is None for b in step.conditional_inputs):
+        return Hold("unbound")
+    completed = {item.step.ordinal for item in contract.verified}
+    if (
+        step.ordinal in completed
+        or not completed.issuperset(step.deps)
+        or bindings.outputs
+        != tuple(
+            Output(r.step.ordinal, r.output) for r in contract.verified if r.output
+        )
     ):
         return Hold("unbound")
-    for output in bindings.outputs:
-        producer = plan.dag.nodes.get(output.ordinal)
-        if (
-            producer is None
-            or output.ordinal >= step.ordinal
-            or Bind(output.binding.entity, "numeric_id")
-            not in producer.candidate.produces
-        ):
-            return Hold("unbound")
     return None
 
 
@@ -443,6 +503,29 @@ def _prepare(
     return result
 
 
+def _admitted(
+    expected: Expected, changes: ChangeSet, bindings: VerifiedBindings
+) -> bool:
+    contract = expected.contract
+    graph = changes.observed
+    if check_inputs(contract.plan, contract.current.refresh(graph), contract.verified):
+        return False
+    candidate = expected.step.candidate
+    if candidate.operation.variant == "allocate_group":
+        discharged = {
+            Slot(o.binding.entity, Layer.ENTERPRISE, (), Facet.EXISTS)
+            for o in bindings.outputs
+        }
+        fp = candidate.footprint
+        candidate = replace(
+            candidate,
+            footprint=replace(fp, verify_scopes=fp.verify_scopes - discharged),
+        )
+    return (
+        candidate in ground(changes, graph, contract.plan.evidence.contracts).candidates
+    )
+
+
 def materialize(
     step: Occurrence, reading: Reading, bindings: VerifiedBindings, contract: Contract
 ) -> Prepared | NoChange[Expected] | Hold:
@@ -454,18 +537,19 @@ def materialize(
         graph = decode(reading, bindings.view)
         baseline = replace(plan.baseline, bindings=bindings.bindings)
         changes = reconcile(plan.intent, graph, baseline)
-        result = _prepare(step, reading, bindings, contract, changes)
-        if isinstance(result, Hold):
-            return result
         if changes.blocked or not all(graph.covers(n) for n in graph.sources):
             return Hold("coverage")
+        result = _prepare(step, reading, bindings, contract, changes)
+        if isinstance(result, Hold) or not reading.witnesses_match:
+            return result if isinstance(result, Hold) else Hold("stale")
         if isinstance(result, NoChange):
             return (
                 result
                 if settled(result.expected, graph, bindings.bindings)
                 else Hold("stale")
             )
-        candidates = ground(changes, graph, reading.capabilities).candidates
-        return result if step.candidate in candidates else Hold("stale")
+        return (
+            result if _admitted(result.expected, changes, bindings) else Hold("stale")
+        )
     except (PutError, ResolutionError, ValueError):
         return Hold("invalid")

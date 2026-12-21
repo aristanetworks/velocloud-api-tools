@@ -4,12 +4,15 @@ from typing import override
 
 from compiler_examples import limited, load_reading, positioned
 from compiler_graphs import EMPTY, ORIGIN, covered
-from compiler_readings import CONTRACT, TENANT, RecordedReader
+from compiler_readings import CONTRACT, TENANT, RecordedReader, consistent_reader
+from pyvelo.config.bindings.helpers import module_refs
+from pyvelo.config.bindings.rules_get import ADDRESS_GROUP_REF
 from pyvelo.config.compiler.actions import Limits, Witness
 from pyvelo.config.compiler.baseline import Baseline
 from pyvelo.config.compiler.compose import Selection
 from pyvelo.config.compiler.coverage import Need
 from pyvelo.config.compiler.dag import Dag, to_dag
+from pyvelo.config.compiler.decode import decode
 from pyvelo.config.compiler.envelopes import PageBatch, fingerprint
 from pyvelo.config.compiler.ground import ground
 from pyvelo.config.compiler.keys import Key
@@ -163,3 +166,29 @@ async def test_contact_time_is_not_part_of_edge_membership() -> None:
     first = await certificate()
     reader.contact = 10
     assert await certificate() == first
+
+
+async def test_association_receipt_ids_and_copies_do_not_change_approval() -> None:
+    reader = consistent_reader()
+
+    async def capture() -> EvidenceSet:
+        reading = await observe(reader, inventory_needs(TENANT))
+        assert reading.identities
+        return EvidenceSet.capture(
+            decode(reading, reading.identities),
+            CONTRACT,
+            Limits(),
+            permissions="writer",
+            policy="restricted",
+        )
+
+    before = await capture()
+    (row,) = (
+        r
+        for m in reader.fake.store.rows.values()
+        if m["name"] == "firewall"
+        for r in module_refs(m, ADDRESS_GROUP_REF)
+    )
+    row["id"] = 4321
+    row["data"] = [{"ciphertext": "marker"}]
+    assert await capture() == before

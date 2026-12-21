@@ -11,8 +11,8 @@ from pathlib import PurePath
 from types import MappingProxyType
 from uuid import UUID
 
-from pyvelo.config.compiler.actions import Limits, Operation
-from pyvelo.config.compiler.baseline import Baseline
+from pyvelo.config.compiler.actions import Limits, Occurrence, Operation
+from pyvelo.config.compiler.baseline import Baseline, Binding
 from pyvelo.config.compiler.changes import ChangeSet
 from pyvelo.config.compiler.compose import Intent
 from pyvelo.config.compiler.coverage import Need, Unit, covers
@@ -101,6 +101,16 @@ class EvidenceSet:
         """Detach caller-owned indexes."""
         object.__setattr__(self, "witnesses", MappingProxyType(dict(self.witnesses)))
 
+    def refresh(self, graph: Graph) -> "EvidenceSet":
+        """Recapture the input witnesses under the same admission policy."""
+        return self.capture(
+            graph,
+            self.contracts,
+            self.limits,
+            permissions=self.permissions,
+            policy=self.policy,
+        )
+
     @classmethod
     def capture(
         cls,
@@ -125,6 +135,16 @@ class EvidenceSet:
             policy,
             _digest(graph),
         )
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Progress:
+    """A verified transition between two input witness sets."""
+
+    step: Occurrence
+    before: EvidenceSet
+    after: EvidenceSet
+    output: Binding | None
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -183,15 +203,14 @@ def review(
     return Review(intent, baseline, changes, dag, evidence)
 
 
-def check_review(plan: Review, current: EvidenceSet, grant: Grant) -> tuple[Issue, ...]:
+def check_review(
+    plan: Review,
+    current: EvidenceSet,
+    grant: Grant,
+    *,
+    verified: tuple[Progress, ...] = (),
+) -> tuple[Issue, ...]:
     """Validate authorization and reject changed evidence before dispatch."""
-    if (
-        current != plan.evidence
-        or plan.baseline.tenant != current.tenant
-        or plan.changes.observed.tenant != current.tenant
-        or plan.dag.admission_limits != current.limits
-    ):
-        return (limitation("stale"),)
     if (
         not grant.reviewer.strip()
         or grant.tenant != current.tenant
@@ -201,10 +220,40 @@ def check_review(plan: Review, current: EvidenceSet, grant: Grant) -> tuple[Issu
         or grant.expires <= datetime.now(UTC)
     ):
         return (limitation("review_required"),)
+    return check_inputs(plan, current, verified)
+
+
+def check_inputs(
+    plan: Review, current: EvidenceSet, verified: tuple[Progress, ...]
+) -> tuple[Issue, ...]:
+    """Match fresh witnesses to a continuous chain of verified predecessors."""
+    expected = plan.evidence
+    seen: set[int] = set()
+    for receipt in verified:
+        step = receipt.step
+        if (
+            receipt.before != expected
+            or step.ordinal in seen
+            or plan.dag.nodes.get(step.ordinal) != step
+            or not seen.issuperset(step.deps)
+        ):
+            return (limitation("stale"),)
+        seen.add(step.ordinal)
+        expected = receipt.after
+    if (
+        current != expected
+        or current.contracts != plan.evidence.contracts
+        or current.permissions != plan.evidence.permissions
+        or current.policy != plan.evidence.policy
+        or plan.baseline.tenant != current.tenant
+        or plan.changes.observed.tenant != current.tenant
+        or plan.dag.admission_limits != current.limits
+    ):
+        return (limitation("stale"),)
     if plan.changes.blocked or any(i.blocking for i in plan.intent.issues):
         return (limitation("blocked_by_policy"),)
     graph = plan.changes.observed
-    if current != EvidenceSet.capture(
+    if plan.evidence != EvidenceSet.capture(
         graph,
         current.contracts,
         current.limits,

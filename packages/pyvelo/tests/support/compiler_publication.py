@@ -1,10 +1,11 @@
 from dataclasses import dataclass, replace
 from typing import Final
 
-from compiler_examples import limited, load_reading, positioned
+from compiler_examples import Example, limited, load_reading, positioned
 from compiler_readings import CONTRACT, TENANT, RecordedReader, consistent_reader
 from pyvelo.config.compiler.actions import Limits, Witness
 from pyvelo.config.compiler.baseline import Baseline
+from pyvelo.config.compiler.compose import Intent
 from pyvelo.config.compiler.dag import Dag, to_dag
 from pyvelo.config.compiler.envelopes import Reading
 from pyvelo.config.compiler.ground import ground
@@ -40,8 +41,12 @@ class Scenario:
 
 async def scenario() -> Scenario:
     example = await load_reading()
+    return publication(example, positioned())
+
+
+def publication(example: Example, intent: Intent) -> Scenario:
     graph = limited(example, 3)
-    changes = reconcile(positioned(), graph, example.base)
+    changes = reconcile(intent, graph, example.base)
     solution = solve(ground(changes, graph, CAPS), Limits())
     assert isinstance(solution, Witness)
     reader = consistent_reader()
@@ -50,5 +55,5 @@ async def scenario() -> Scenario:
     evidence = EvidenceSet.capture(
         graph, CAPS, solution.limits, permissions="writer", policy="restricted"
     )
-    plan = review(positioned(), example.base, changes, dag, evidence)
+    plan = review(intent, example.base, changes, dag, evidence)
     return Scenario(reader, example.base, dag, plan, example.edges)

@@ -34,9 +34,9 @@ from pyvelo.config.compiler.envelopes import (
     Module,
     PageBatch,
     Reading,
-    Witness,
     fingerprint,
     limitation,
+    module_witness,
 )
 from pyvelo.config.compiler.issues import Issue
 from pyvelo.config.compiler.keys import Tenant
@@ -262,6 +262,13 @@ def _modules(
 
 
 def _membership(batch: PageBatch) -> str:
+    if batch.coverage.need.population in ("modules", "stacks"):
+        return fingerprint(
+            *(
+                {k: r[k] for k in ("id", "logicalId", "configurationId") if k in r}
+                for r in batch.rows
+            )
+        )
     if batch.coverage.need.population != "edges":
         return fingerprint(*batch.rows)
     keys = (
@@ -365,7 +372,7 @@ class _Round:
             replace(
                 b.coverage,
                 revision=_membership(b)
-                if b.coverage.need.population == "edges"
+                if b.coverage.need.population in ("edges", "modules", "stacks")
                 else b.coverage.revision,
                 invalidators=b.coverage.invalidators | units[b.coverage.need],
             )
@@ -443,7 +450,7 @@ async def _read(reader: Reader, needs: tuple[Need, ...], attempt: int) -> Readin
         current.issues.insert(0, limitation("unstable_population"))
     except (ValueError, TypeError, ResolutionError):
         current.issues.append(limitation("invalid_observation"))
-    witnesses = tuple(Witness(m.unit, fingerprint(m.row)) for m in current.modules)
+    witnesses = tuple(module_witness(m) for m in current.modules)
     coverage = current.certificates()
     if not current.issues and not all(
         any(covers(c, need) for c in coverage) for need in needs

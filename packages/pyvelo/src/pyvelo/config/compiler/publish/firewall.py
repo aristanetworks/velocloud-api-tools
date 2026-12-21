@@ -152,7 +152,9 @@ def _apply(
 
 
 def edit_firewall(
-    base: ModuleBase, edit: OutboundEdit, bindings: VerifiedBindings
+    base: ModuleBase,
+    edit: OutboundEdit | tuple[OutboundEdit, ...],
+    bindings: VerifiedBindings,
 ) -> Postimage | Hold:
     """Edit a deep copy and reconcile all surviving uses exactly once."""
     data = base.module.row.get("data")
@@ -160,7 +162,11 @@ def edit_firewall(
         return Hold("coverage")
     proposed = Postimage(copy_json(data))
     try:
-        _apply(proposed.data, edit, bindings)
+        edits = (edit,) if isinstance(edit, OutboundEdit) else edit
+        if not edits or len({e.segment for e in edits}) != len(edits):
+            return Hold("invalid")
+        for segment in edits:
+            _apply(proposed.data, segment, bindings)
     except (PutError, ValueError, ResolutionError):
         return Hold("invalid")
     refs = associations(base, proposed, bindings)
