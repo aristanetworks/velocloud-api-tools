@@ -95,6 +95,9 @@ class Graph:
     sources: tuple[Need, ...]
     witnesses: tuple[Witness, ...]
     scope: ReadScope | None = field(default=None, kw_only=True)
+    listed_only: frozenset[External] = field(
+        default=frozenset(), kw_only=True, repr=False
+    )
     group_witnesses: frozenset[GroupWitness] = field(default=frozenset(), kw_only=True)
     proof_identities: tuple[type[Identity], ...] = field(default=(), kw_only=True)
     _coverage: Mapping[Membership, tuple[Coverage, ...]] = field(init=False, repr=False)

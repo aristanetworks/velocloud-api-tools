@@ -17,14 +17,15 @@ def _inventory(
     view: ResolverView,
     obs: Observations,
     features: tuple[ReadFeature, ...],
-) -> None:
+    selected: frozenset[EdgeId] | None,
+) -> frozenset[External]:
+    listed: set[External] = set()
     readers = {
         reader.population: reader
         for feature in features
         for reader in feature.inventory
     }
     scope = reading.scope
-    selected = assigned(reading.inventory.rows("edges"), scope) if scope else None
     for listing in reading.inventory.listings:
         read = listing.coverage
         if scope and not scope.needs(read.need):
@@ -35,6 +36,9 @@ def _inventory(
             if number is None:
                 obs.hold("invalid_observation")
                 continue
+            if reader is None:
+                continue
+            owner = External(view.tenant, reader.lookup(view, number))
             if scope and (
                 (
                     read.need.population == "profiles"
@@ -46,11 +50,9 @@ def _inventory(
                     and EdgeId(number) not in selected
                 )
             ):
+                listed.add(owner)
                 continue
             evidence = obs.witness(read, number, ())
-            if reader is None:
-                continue
-            owner = External(view.tenant, reader.lookup(view, number))
             if reader.read:
                 reader.read(obs, InventoryRow(view, owner, read, number, row))
             layer = reader.layer
@@ -62,6 +64,8 @@ def _inventory(
                 Known(owner.resolver_identity.name),
                 evidence,
             )
+
+    return frozenset(listed)
 
 
 def decode(reading: Reading, identities: ResolverView) -> Graph:
@@ -76,7 +80,9 @@ def decode(reading: Reading, identities: ResolverView) -> Graph:
     obs = Observations(reading.revision, reading.capabilities.release)
     obs.issues.extend(reading.issues)
     features = read_registry.read_features()
-    _inventory(reading, identities, obs, features)
+    scope = reading.scope
+    edges = assigned(reading.inventory.rows("edges"), scope) if scope else None
+    listed = _inventory(reading, identities, obs, features, edges)
     for edge, limit in reading.group_limits:
         slot = Slot(edge, Layer.LOCAL, (Field("group_limit"),), Facet.VALUE)
         if (
@@ -102,8 +108,6 @@ def decode(reading: Reading, identities: ResolverView) -> Graph:
             layer = Layer.LOCAL
         for read in readers:
             read(obs, identities, owner, layer, module)
-    scope = reading.scope
-    edges = assigned(reading.inventory.rows("edges"), scope) if scope else None
     sources = (
         *(n for n in inventory_needs(tenant) if not scope or scope.needs(n)),
         *(
@@ -130,6 +134,7 @@ def decode(reading: Reading, identities: ResolverView) -> Graph:
         sources,
         reading.witnesses,
         scope=scope,
+        listed_only=listed,
         group_witnesses=reading.group_witnesses,
         proof_identities=tuple(
             reader.identity

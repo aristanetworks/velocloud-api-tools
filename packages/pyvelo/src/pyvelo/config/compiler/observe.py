@@ -434,17 +434,37 @@ class _Round:
             for b in self.batches
         )
 
+    def validate_assignments(self, batches: tuple[PageBatch, ...]) -> None:
+        if not self.scope or not self.scope.profile:
+            return
+        profiles = {
+            _id(row)
+            for b in batches
+            if b.coverage.need.population == "profiles"
+            for row in b.rows
+        }
+        for batch in batches:
+            if batch.coverage.need.population == "edges" and any(
+                whole(dig(row, "configuration", "enterprise", "id")) not in profiles
+                for row in batch.rows
+            ):
+                raise _MovedError
+
     async def recheck(
         self, needs: tuple[Need, ...], listings: tuple[PageBatch, ...]
     ) -> None:
+        checked: list[PageBatch] = []
         for need, first in zip(needs, listings, strict=True):
             last = await self.fetch(need)
+            checked.append(last)
             if (
                 covers(first.coverage, need)
                 and covers(last.coverage, need)
                 and _membership(first, self.scope) != _membership(last, self.scope)
             ):
                 raise _MovedError
+        if not self.issues:
+            self.validate_assignments(tuple(checked))
 
     async def complete(
         self,
@@ -453,6 +473,8 @@ class _Round:
         queue: tuple[Need, ...],
         listings: tuple[PageBatch, ...],
     ) -> None:
+        if not self.issues:
+            self.validate_assignments(listings)
         for entry in entries(inventory.rows("services")):
             _ = entry.logical_id()
         for row in (
@@ -460,21 +482,23 @@ class _Round:
             *inventory.rows("service_groups"),
         ):
             _ = _objects(row.get("data"))
+        edges = assigned(inventory.rows("edges"), self.scope) if self.scope else None
         if isinstance(self.reader, ClientReader):
             count = (
                 len(inventory.rows("profiles")) + len(inventory.rows("edges"))
-                if self.scope is None
-                else int(self.scope.profile is not None)
-                + len(assigned(inventory.rows("edges"), self.scope))
+                if self.scope is None or edges is None
+                else int(self.scope.profile is not None) + len(edges)
             )
             self.reader.budget.hydrate(count, len(queue))
-        await self.hydrate(inventory)
+        await self.hydrate(inventory, edges)
         for batch in listings:
             if batch.coverage.need.population == "services":
                 _validate_services(batch, self.modules, view, self.scope)
         await self.recheck(queue, listings)
 
-    async def hydrate(self, inventory: Inventory) -> None:
+    async def hydrate(
+        self, inventory: Inventory, edges: frozenset[EdgeId] | None
+    ) -> None:
         profiles: dict[ProfileId, _ProfileWitness] = {}
         tenant = inventory.tenant
         for row in inventory.rows("profiles"):
@@ -495,7 +519,6 @@ class _Round:
         if self.scope and self.scope.profile and self.scope.profile not in profiles:
             raise ValueError("Missing profile")
         configs = {_id(row) for row in inventory.rows("profiles")}
-        edges = assigned(inventory.rows("edges"), self.scope) if self.scope else None
         for row in inventory.rows("edges"):
             edge = EdgeId(_id(row))
             if edges is not None and edge not in edges:

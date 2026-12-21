@@ -3,27 +3,38 @@ from datetime import UTC, datetime, timedelta
 from typing import override
 
 import pytest
-from compiler_examples import ADDRESSES, PREFIX, claim_for, load_reading
-from compiler_graphs import EMPTY
+from compiler_examples import (
+    ADDRESSES,
+    PREFIX,
+    PROFILE,
+    claim_for,
+    load_reading,
+    positioned,
+)
+from compiler_graphs import EMPTY, ORIGIN
 from compiler_publication import Scenario, publication, scenario
 from compiler_readings import RecordedReader
 from pyvelo.client.schemas.configuration import UpdateConfigurationModule
 from pyvelo.client.schemas.enterprise import InsertObjectGroup
 from pyvelo.config.bindings.helpers import as_object
 from pyvelo.config.compiler import review
+from pyvelo.config.compiler.baseline import Binding
+from pyvelo.config.compiler.binding import align
 from pyvelo.config.compiler.claims import ExactMembers
+from pyvelo.config.compiler.compose import Selection
 from pyvelo.config.compiler.coverage import Need, Unit
 from pyvelo.config.compiler.decode import decode
 from pyvelo.config.compiler.envelopes import PageBatch, Reading
 from pyvelo.config.compiler.graph import Blockers, prove_unused
 from pyvelo.config.compiler.ground import ground
-from pyvelo.config.compiler.keys import External
+from pyvelo.config.compiler.keys import Entity, External, Key
 from pyvelo.config.compiler.observe import observe_step
 from pyvelo.config.compiler.publish import Hold, Output, VerifiedBindings
 from pyvelo.config.compiler.publish.materialize import Contract, Prepared, materialize
 from pyvelo.config.compiler.publish.verify import Answer, Verified, verify
 from pyvelo.config.compiler.reconcile import reconcile
-from pyvelo.core.identity import EdgeIdentity
+from pyvelo.config.compiler.registry import Selector
+from pyvelo.core.identity import EdgeIdentity, ProfileIdentity
 
 _STACK = "edge/getEdgeConfigurationStack"
 _PROFILE = "configuration/getConfiguration"
@@ -73,7 +84,24 @@ def _prepare(
 async def test_create_then_profile_ignores_an_unrelated_edit_only(
     *, scoped: bool
 ) -> None:
-    case = await scenario()
+    example = await load_reading()
+    bindings = tuple(
+        replace(
+            pin,
+            external=replace(
+                pin.external,
+                resolver_identity=replace(
+                    pin.external.resolver_identity, name="Earlier"
+                ),
+            ),
+        )
+        if pin.entity == PROFILE
+        else pin
+        for pin in example.base.bindings
+    )
+    case = publication(
+        replace(example, base=replace(example.base, bindings=bindings)), positioned()
+    )
     first = case.dag.nodes[1]
     reader = case.reader
     client = reader.fake.client()
@@ -155,14 +183,19 @@ async def test_group_replacement_still_reads_all_possible_users() -> None:
 
 class _Moved(RecordedReader):
     checks: int = 0
+    dangling: int | None = None
 
     @override
     async def fetch(self, need: Need) -> PageBatch:
         batch = await super().fetch(need)
         if need.population == "edges":
             self.checks += 1
-            if self.checks % 2 == 0:
-                for row in batch.rows:
+            for row in batch.rows:
+                if (
+                    row["id"] == self.dangling
+                    if self.dangling is not None
+                    else self.checks % 2 == 0
+                ):
                     as_object(as_object(row["configuration"])["enterprise"])["id"] = 999
         return batch
 
@@ -175,6 +208,11 @@ async def test_membership_must_remain_complete_and_stable() -> None:
     assert not result.coverage_complete
     assert result.attempts == 2
     assert result.issues[0].code == "unstable_population"
+    dangling = _Moved()
+    dangling.dangling = _outside(case)
+    hidden = await observe_step(dangling, step)
+    assert not hidden.coverage_complete
+    assert hidden.issues[0].code == "unstable_population"
     reader = case.reader
     reader.capabilities = replace(
         reader.capabilities, visible=reader.capabilities.visible - {"edges"}
@@ -272,3 +310,40 @@ async def test_materialization_reuses_the_reviewed_plan(
     monkeypatch.setattr(review, "ground", unexpected)
     reading = await observe_step(case.reader, case.dag.nodes[1])
     assert isinstance(_prepare(case, reading, Contract(case.plan), ()), Prepared)
+
+
+async def test_selection_checks_every_listed_identity_without_reading_its_modules() -> (
+    None
+):
+    case = await scenario()
+    unit = case.dag.nodes[2].unit
+    assert isinstance(unit, Unit)
+    observed = await _read(case)
+    assert observed.identities
+    other = next(
+        p
+        for p in observed.identities.profiles.identities()
+        if p.id != unit.configuration_id
+    )
+    tenant = case.baseline.tenant
+    extra = Binding(Entity(tenant, Key("Profile", "other"), 1), External(tenant, other))
+    base = replace(case.baseline, bindings=(*case.baseline.bindings, extra))
+    graph = decode(observed, observed.identities)
+    assert not align(case.plan.intent, graph, base).issues
+    pin = next(b for b in base.bindings if b.entity == PROFILE)
+    native = pin.external.resolver_identity
+    assert isinstance(native, ProfileIdentity)
+    case.reader.fake.store.configurations[other.id]["name"] = native.name
+    duplicate = await _read(case)
+    assert duplicate.identities
+    assert case.plan.intent.target
+    selection = Selection(PROFILE.key, Selector(name=native.name), ORIGIN)
+    intent = replace(
+        case.plan.intent,
+        target=replace(case.plan.intent.target, inventory=(selection,)),
+    )
+    unpinned = replace(
+        base, bindings=tuple(b for b in base.bindings if b != pin), reviewed=(pin,)
+    )
+    result = align(intent, decode(duplicate, duplicate.identities), unpinned)
+    assert any(i.code == "ambiguous_binding" for i in result.issues)

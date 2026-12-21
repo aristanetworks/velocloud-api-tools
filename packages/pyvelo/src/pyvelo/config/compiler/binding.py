@@ -212,7 +212,8 @@ class _Resolution:
             and isinstance(s.resolver_identity, reader.identity)
         )
         if not self.graph.covers(Need(self.graph.tenant, reader.population)) or any(
-            self.graph.facts.get(Slot(row, layer(key.kind), (), Facet.EXISTS))
+            row not in self.graph.listed_only
+            and self.graph.facts.get(Slot(row, layer(key.kind), (), Facet.EXISTS))
             != Known(value=True)
             for row in rows
         ):
@@ -334,7 +335,7 @@ def align(intent: Intent, observed: Graph, baseline: Baseline) -> Alignment:
     """Pin every claimed generation before comparing any of its fields."""
     subjects = frozenset(
         s.owner for s in observed.facts if s.facet == Facet.EXISTS and not s.path
-    )
+    ).union(observed.listed_only)
     result = _Resolution(intent, observed, baseline, subjects)
     tenant = observed.tenant
     issues = (*intent.issues, *observed.issues)
