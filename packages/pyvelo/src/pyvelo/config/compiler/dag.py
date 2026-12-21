@@ -85,7 +85,8 @@ def to_dag(path: Witness) -> Dag:
     return Dag(nodes, path.terminal_goals, path.limits)
 
 
-def _structure(dag: Dag) -> IssueCode | None:
+def structure_issue(dag: Dag) -> IssueCode | None:
+    """Check occurrence numbering and the forward dependency graph."""
     if set(dag.nodes) != set(range(1, len(dag.nodes) + 1)):
         return "invalid_dag"
     graph = TopologicalSorter[int]()
@@ -124,5 +125,5 @@ def _claims(problem: Problem, dag: Dag) -> IssueCode | None:
 
 def check_dag(problem: Problem, dag: Dag) -> tuple[Issue, ...]:
     """Check the serial proof, claims and every required hazard before admission."""
-    code = _structure(dag) or _claims(problem, dag)
+    code = structure_issue(dag) or _claims(problem, dag)
     return (Issue(code, (), (), ()),) if code else ()

@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from time import time
 from types import TracebackType
-from typing import Self
+from typing import Final, Self
 from uuid import UUID
 
 from pyvelo.config.compiler.baseline import (
@@ -33,6 +33,8 @@ from pyvelo.config.compiler.read_registry import inventory_reader
 from pyvelo.config.compiler.storage import connect, decode, encode, transaction
 from pyvelo.config.compiler.values import Known, Value
 from pyvelo.core.identity import SegmentIdentity
+
+_CALL_LIMIT: Final = 45
 
 
 def _local(value: Value, tenant: Tenant) -> bool:
@@ -247,6 +249,22 @@ class Ledger:
         ):
             raise Busy
         return key
+
+    def reserve_call(self, connection: str, clock: Callable[[], float]) -> float:
+        """Charge the installation window atomically or return the remaining delay."""
+        with transaction(self._db):
+            now = clock()
+            self._db.execute(
+                "DELETE FROM calls WHERE connection=? AND sent<=?",
+                (connection, now - 5),
+            )
+            count, first = self._db.execute(
+                "SELECT count(*),min(sent) FROM calls WHERE connection=?", (connection,)
+            ).fetchone()
+            if count >= _CALL_LIMIT:
+                return float(first) + 5 - now
+            self._db.execute("INSERT INTO calls VALUES(?,?)", (connection, now))
+            return 0
 
     def renew(self, lease: Lease, expires_at: int) -> None:
         """Extend only the unexpired holder's deadline."""
@@ -546,9 +564,13 @@ class Ledger:
         run = str(key.run.value)
         tenant = encode(lease.tenant)
         for fact in result.progress:
-            if fact.slot.owner.tenant != lease.tenant or (
-                isinstance(fact.verified, Known)
-                and not _local(fact.verified.value, lease.tenant)
+            if (
+                fact.slot.owner.tenant != lease.tenant
+                or not satisfies(fact.predicate, fact.verified)
+                or (
+                    isinstance(fact.verified, Known)
+                    and not _local(fact.verified.value, lease.tenant)
+                )
             ):
                 raise Busy
             self._db.execute(

@@ -151,6 +151,9 @@ def test_restoration_is_scoped_and_rejects_foreign_references(tmp_path: Path) ->
         store.prepare(lease, Attempt(_KEY, _EXPECTED))
         store.sending(lease, _KEY)
         store.answer(lease, _KEY, Answer("confirmed", 1))
+        contradicted = replace(_RECORD, verified=Known(frozenset()))
+        with pytest.raises(Busy):
+            store.record(lease, _KEY, Verified("proof", progress=(contradicted,)))
         foreign = replace(GROUP, tenant=replace(TENANT, enterprise_id=91))
         fact = Previous(ADDRESSES, Equals(foreign), Known(foreign))
         with pytest.raises(Busy):

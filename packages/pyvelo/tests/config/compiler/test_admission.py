@@ -1,0 +1,139 @@
+import asyncio
+from dataclasses import replace
+from pathlib import Path
+
+import anyio
+import anyio.lowlevel
+import httpx2
+import pytest
+from compiler_planning import OWNER, Step, put, setting
+from pyvelo.config.compiler.actions import (
+    Candidate,
+    Footprint,
+    Limits,
+    Occurrence,
+    Operation,
+)
+from pyvelo.config.compiler.admission import Admission, Job, Outcome, ready
+from pyvelo.config.compiler.budget import Budget, Dispatch
+from pyvelo.config.compiler.dag import Dag
+from pyvelo.config.compiler.ledger import open_ledger
+
+_SLOT = setting("vlans")
+
+
+def _dag() -> Dag:
+    candidate = Candidate(
+        Operation(Step.PUBLISH, OWNER),
+        (),
+        (put(_SLOT, 1),),
+        Footprint(capacity_claims=frozenset({_SLOT})),
+    )
+    one = Occurrence(1, candidate, frozenset(), frozenset())
+    return Dag(
+        {1: one, 2: replace(one, ordinal=2, deps=(1,)), 3: replace(one, ordinal=3)},
+        (),
+        Limits(),
+    )
+
+
+def test_admission_validates_edges_and_reserves_active_capacity() -> None:
+    dag = _dag()
+    assert ready(dag, {}, {_SLOT: 2}) == (1,)
+    for bad in (0, True, -1):
+        with pytest.raises(ValueError, match="Invalid"):
+            Admission(dag, {_SLOT: bad})
+    for deps in ((9,), (1, 1), (2,)):
+        invalid = replace(dag, nodes={**dag.nodes, 2: replace(dag.nodes[2], deps=deps)})
+        with pytest.raises(ValueError, match="Invalid"):
+            Admission(invalid, {_SLOT: 1})
+
+
+async def test_unsafe_outcome_blocks_children_and_stops_other_writers() -> None:
+    started: list[int] = []
+
+    async def handler(job: Job) -> Outcome:
+        started.append(job.step.ordinal)
+        return Outcome("uncertain")
+
+    pool = Admission(_dag(), {_SLOT: 1})
+    outcomes = await pool.run(handler)
+    assert started == [1]
+    assert outcomes[2].by == (1,)
+    assert outcomes[3].status == "refused"
+    assert pool.free == {_SLOT: 1}
+
+
+async def test_worker_cancellation_releases_claims_without_stranding_the_driver() -> (
+    None
+):
+    async def handler(job: Job) -> Outcome:
+        assert job.step.ordinal == 1
+        raise asyncio.CancelledError
+
+    pool = Admission(_dag(), {_SLOT: 1})
+    with anyio.fail_after(2):
+        outcomes = await pool.run(handler)
+    assert outcomes[1].status == "uncertain"
+    assert pool.free == {_SLOT: 1}
+
+
+async def test_shared_window_counts_dispatches_and_prioritizes_verification(
+    tmp_path: Path,
+) -> None:
+    now = 10.0
+    calls: list[float] = []
+    order: list[str] = []
+
+    async def delay(seconds: float) -> None:
+        nonlocal now
+        until = now + seconds
+        await anyio.lowlevel.checkpoint()
+        now = max(now, until)
+
+    def send(_: httpx2.Request) -> httpx2.Response:
+        calls.append(now)
+        return httpx2.Response(200)
+
+    with open_ledger(tmp_path / "db") as first, open_ledger(tmp_path / "db") as other:
+        budget = Budget(first, clock=lambda: now, sleep=delay)
+        peer = Budget(other, clock=lambda: now, sleep=delay)
+        transport = budget.wrap("connection", httpx2.MockTransport(send))
+        for _ in range(44):
+            with budget.dispatch(Dispatch("read")):
+                await transport.handle_async_request(httpx2.Request("GET", "/"))
+        await peer.reserve("connection", "probe")
+        await peer.reserve("other", "read")
+
+        async def visit(dispatch: Dispatch) -> None:
+            with budget.dispatch(dispatch):
+                await transport.handle_async_request(httpx2.Request("GET", "/"))
+            order.append(dispatch.purpose)
+
+        async with anyio.create_task_group() as tasks:
+            tasks.start_soon(visit, Dispatch("read"))
+            tasks.start_soon(visit, Dispatch("verify"))
+        assert order == ["verify", "read"]
+        assert calls[-2:] == [15.0, 15.0]
+        assert len([t for t in calls if t < 15]) == 44
+
+
+async def test_cancellation_before_and_after_dispatch(tmp_path: Path) -> None:
+    async def stall(_: float) -> None:
+        await anyio.sleep_forever()
+
+    async def send(_: httpx2.Request) -> httpx2.Response:
+        await anyio.sleep_forever()
+        raise AssertionError
+
+    with open_ledger(tmp_path / "db") as store:
+        budget = Budget(store, clock=lambda: 1, sleep=stall, max_pending=1)
+        transport = budget.wrap("connection", httpx2.MockTransport(send))
+        for _ in range(44):
+            await budget.reserve("connection", "read")
+        for expected in (True, False):
+            dispatch = Dispatch("write", lambda: None)
+            with anyio.move_on_after(0.02), budget.dispatch(dispatch):
+                await transport.handle_async_request(httpx2.Request("POST", "/"))
+            assert dispatch.started == expected
+            assert budget.pending == 0

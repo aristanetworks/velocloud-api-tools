@@ -145,6 +145,8 @@ def decode[T](data: str, expected: type[T]) -> T:
 
 
 _SCHEMA: Final = """
+CREATE TABLE IF NOT EXISTS calls(connection TEXT, sent REAL);
+CREATE INDEX IF NOT EXISTS dispatches ON calls(connection,sent);
 CREATE TABLE IF NOT EXISTS tenants (
  tenant TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 0,
  token INTEGER NOT NULL DEFAULT 0, holder TEXT, workspace TEXT, recovery TEXT,
