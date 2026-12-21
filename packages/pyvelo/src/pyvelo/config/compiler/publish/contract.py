@@ -126,3 +126,4 @@ class Publisher:
         Callable[[tuple[BoundClaim, ...], Graph, Entity], tuple[ChildBinding, ...]]
         | None
     ) = None
+    requires_exclusive: bool = False

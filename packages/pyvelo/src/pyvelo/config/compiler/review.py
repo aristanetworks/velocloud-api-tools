@@ -14,6 +14,7 @@ from uuid import UUID
 from pyvelo.config.compiler import registry
 from pyvelo.config.compiler.actions import Bind, Blocked, Limits, Occurrence, Operation
 from pyvelo.config.compiler.baseline import Baseline, Binding, ChildBinding
+from pyvelo.config.compiler.binding import align
 from pyvelo.config.compiler.changes import ChangeSet
 from pyvelo.config.compiler.compose import Intent
 from pyvelo.config.compiler.coverage import Need, ReadScope, Unit, covers
@@ -149,6 +150,33 @@ def _regions(graph: Graph) -> Mapping[ProfileId, _Region]:
     }
 
 
+@dataclass(frozen=True, slots=True)
+class ExclusiveWindow:
+    """Trusted coordination covering outside writers for the whole tenant."""
+
+    proof: UUID
+    starts_at: int
+    expires_at: int
+
+    def __post_init__(self) -> None:
+        """Require an independently identified, bounded interval in UTC seconds."""
+        if (
+            not self.proof.int
+            or type(self.starts_at) is not int
+            or type(self.expires_at) is not int
+            or not 0 <= self.starts_at < self.expires_at
+        ):
+            raise ValueError("Invalid exclusive window")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class PublicationPolicy:
+    """A policy revision and any coordination the trusted caller has verified."""
+
+    revision: str
+    exclusive_window: ExclusiveWindow | None = None
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class EvidenceSet:
     """Immutable certificates and caller-verified admission context."""
@@ -158,7 +186,7 @@ class EvidenceSet:
     witnesses: Mapping[Need | Unit | Slot, str]
     permissions: str
     limits: Limits
-    policy: str
+    policy: PublicationPolicy
     regions: Mapping[ProfileId, _Region]
     groups: frozenset[GroupWitness]
     complete: bool
@@ -238,7 +266,7 @@ class EvidenceSet:
         limits: Limits,
         *,
         permissions: str,
-        policy: str,
+        policy: PublicationPolicy,
     ) -> "EvidenceSet":
         """Pin complete populations and content witnesses without timestamps."""
         witnesses: dict[Need | Unit | Slot, str] = {
@@ -326,8 +354,34 @@ class Review:
         """Scope the grant to the operations bound by this digest."""
         return frozenset(n.candidate.operation for n in self.dag.nodes.values())
 
+    @property
+    def requires_exclusive(self) -> bool:
+        """Whether any publication can overwrite an unguarded outside edit."""
+        return any(
+            registry.FEATURES.publisher(node.candidate.operation).requires_exclusive
+            for node in self.dag.nodes.values()
+        )
+
+    def _target(self, step: Occurrence) -> str:
+        unit = step.unit
+        if isinstance(unit, Unit):
+            return f"module {unit.module_id} of configuration {unit.configuration_id}"
+        entity = step.candidate.operation.entity
+        kind = entity.key.kind
+        for pin in (*self.baseline.bindings, *self.changes.ledger_edits.bindings):
+            if pin.entity == entity:
+                return f"{kind} {pin.external.native_id}"
+        for item in self.intent.lifecycle:
+            if item.key == entity.key and item.origins:
+                origin = item.origins[0]
+                return (
+                    f"new {kind} from source {digest_of(origin.file)[:12]} "
+                    f"document {origin.document} line {origin.line}"
+                )
+        return kind
+
     def render(self) -> str:
-        """Expose only known operations, dependencies and counts."""
+        """Identify targets and coordination without disclosing contents."""
         lines = [self.digest, f"{len(self.changes.impact.consumers)} consumers"]
         edits = self.changes.ledger_edits
         lines.append(
@@ -350,13 +404,17 @@ class Review:
                 if variant in self.evidence.contracts.variants
                 else "unsupported"
             )
-            unit = step.unit
-            target = (
-                f"module {unit.module_id} of configuration {unit.configuration_id}"
-                if isinstance(unit, Unit)
-                else step.candidate.operation.entity.key.kind
+            lines.append(f"{index} {name} {self._target(step)} after {step.deps}")
+        if self.requires_exclusive:
+            lines.append(
+                "An outside edit after the last read can be overwritten. "
+                "Keep exclusive access through verification or recovery."
             )
-            lines.append(f"{index} {name} {target} after {step.deps}")
+            if window := self.evidence.policy.exclusive_window:
+                lines.append(
+                    f"Exclusive window {window.starts_at} to "
+                    f"{window.expires_at} UTC seconds"
+                )
         return "\n".join(lines)
 
 
@@ -369,6 +427,8 @@ def plan_review(
     outside_edits: tuple[OutsideEdit, ...] = (),
 ) -> Review | Blocked:
     """Compile a review against one observed revision of the workspace."""
+    if intent.target and intent.target.inventory:
+        base = replace(base, reviewed=align(intent, graph, base).proposals)
     changes = reconcile(intent, graph, base)
     solution = solve(ground(changes, graph, current.contracts), current.limits)
     if isinstance(solution, Blocked):
@@ -389,15 +449,24 @@ def review(
 
 def check_grant(plan: Review, grant: Grant) -> tuple[Issue, ...]:
     """Recheck authorization without decoding any remote evidence."""
+    now = datetime.now(UTC)
     if (
         not grant.reviewer.strip()
         or grant.tenant != plan.baseline.tenant
         or grant.digest != plan.digest
         or not plan.approvals_required <= grant.effects
         or grant.expires.utcoffset() is None
-        or grant.expires <= datetime.now(UTC)
+        or grant.expires <= now
     ):
         return (limitation("review_required"),)
+    if not plan.admission and plan.requires_exclusive:
+        window = plan.evidence.policy.exclusive_window
+        if (
+            not window
+            or now.timestamp() < window.starts_at
+            or grant.expires.timestamp() > window.expires_at
+        ):
+            return (limitation("blocked_by_policy"),)
     return ()
 
 
@@ -468,14 +537,11 @@ def _validate_plan(plan: Review) -> tuple[Issue, ...]:
     if plan.changes.blocked or any(i.blocking for i in plan.intent.issues):
         return (limitation("blocked_by_policy"),)
     graph = plan.changes.observed
-    if plan.evidence != EvidenceSet.capture(
-        graph,
-        current.contracts,
-        current.limits,
-        permissions=current.permissions,
-        policy=current.policy,
-    ):
+    if plan.evidence != current.refresh(graph):
         return (limitation("stale"),)
     if reconcile(plan.intent, graph, plan.baseline) != plan.changes:
         return (limitation("invalid_claim"),)
-    return check_dag(ground(plan.changes, graph, current.contracts), plan.dag)
+    issues = check_dag(ground(plan.changes, graph, current.contracts), plan.dag)
+    if not issues and plan.requires_exclusive and not current.policy.exclusive_window:
+        return (limitation("blocked_by_policy"),)
+    return issues

@@ -290,7 +290,7 @@ def _matches(claims: frozenset[Condition], graph: Graph, owner: Entity) -> bool:
     return True
 
 
-GROUP_PUBLISHER = Publisher(_render, _readback, _matches)
+GROUP_PUBLISHER = Publisher(_render, _readback, _matches, requires_exclusive=True)
 ALLOCATION_PUBLISHER = Publisher(
     _render, _readback, _matches, lambda _candidate: ReadScope()
 )

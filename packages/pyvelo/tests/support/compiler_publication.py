@@ -1,5 +1,6 @@
 from dataclasses import dataclass, replace
 from typing import Final
+from uuid import UUID
 
 from compiler_examples import Example, limited, load_reading, positioned
 from compiler_readings import CONTRACT, TENANT, RecordedReader, consistent_reader
@@ -13,8 +14,16 @@ from pyvelo.config.compiler.keys import Subject
 from pyvelo.config.compiler.observe import observe
 from pyvelo.config.compiler.queries import inventory_needs
 from pyvelo.config.compiler.reconcile import reconcile
-from pyvelo.config.compiler.review import EvidenceSet, Review, review
+from pyvelo.config.compiler.review import (
+    EvidenceSet,
+    ExclusiveWindow,
+    PublicationPolicy,
+    Review,
+    review,
+)
 from pyvelo.config.compiler.solve import solve
+
+WINDOW: Final = ExclusiveWindow(UUID(int=348), 1, 4_102_444_800)
 
 CAPS: Final = replace(
     CONTRACT,
@@ -53,7 +62,11 @@ def publication(example: Example, intent: Intent) -> Scenario:
     reader.capabilities = CAPS
     dag = to_dag(solution)
     evidence = EvidenceSet.capture(
-        graph, CAPS, solution.limits, permissions="writer", policy="restricted"
+        graph,
+        CAPS,
+        solution.limits,
+        permissions="writer",
+        policy=PublicationPolicy("restricted", WINDOW),
     )
     plan = review(intent, example.base, changes, dag, evidence)
     return Scenario(reader, example.base, dag, plan, example.edges)

@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import ClassVar, Literal
+from uuid import UUID
 
 import httpx2
 from pydantic import (
@@ -20,11 +21,10 @@ from pyvelo.client import VcoClient
 from pyvelo.client.credentials import get_vco_credentials
 from pyvelo.config.compiler.actions import Blocked, Limits
 from pyvelo.config.compiler.baseline import Baseline
-from pyvelo.config.compiler.binding import align
 from pyvelo.config.compiler.budget import Budget
 from pyvelo.config.compiler.compose import Intent, compose
 from pyvelo.config.compiler.coverage import Need, ReadScope
-from pyvelo.config.compiler.envelopes import Capabilities, Reading, limitation
+from pyvelo.config.compiler.envelopes import Capabilities, Reading, assigned, limitation
 from pyvelo.config.compiler.execute import (
     Receipt,
     RefusalError,
@@ -41,7 +41,14 @@ from pyvelo.config.compiler.publish.contract import Answer
 from pyvelo.config.compiler.publish.materialize import Prepared
 from pyvelo.config.compiler.recover import resume
 from pyvelo.config.compiler.registry import parse_part
-from pyvelo.config.compiler.review import EvidenceSet, Grant, Review, plan_review
+from pyvelo.config.compiler.review import (
+    EvidenceSet,
+    ExclusiveWindow,
+    Grant,
+    PublicationPolicy,
+    Review,
+    plan_review,
+)
 from pyvelo.config.compiler.source import read_workspace
 from pyvelo.config.compiler.transport import send_once
 from pyvelo.core.identity import EdgeId, ProfileId, ProfileIdentity
@@ -54,6 +61,7 @@ class GroupLimit(BaseModel):
         frozen=True, strict=True, extra="forbid"
     )
     edge_id: PositiveInt
+    logical_id: UUID
     limit: NonNegativeInt
 
 
@@ -68,12 +76,15 @@ class Settings(BaseModel):
     permissions: Literal["writer", "read"]
     policy: str = Field(pattern=r"\S")
     group_limits: tuple[GroupLimit, ...] = ()
+    exclusive_window: ExclusiveWindow | None = None
 
     @field_validator("group_limits")
     @classmethod
     def distinct_edges(cls, limits: tuple[GroupLimit, ...]) -> tuple[GroupLimit, ...]:
         """Reject conflicting or repeated capacity records."""
-        if len({item.edge_id for item in limits}) != len(limits):
+        if len({item.edge_id for item in limits}) != len(limits) or len(
+            {item.logical_id for item in limits}
+        ) != len(limits):
             raise ValueError("Duplicate capacity record")
         return limits
 
@@ -84,7 +95,7 @@ def load_intent(directory: Path) -> Intent:
     return compose(tuple(parse_part(doc) for doc in manifest.documents), manifest)
 
 
-def new_transport() -> httpx2.AsyncBaseTransport:
+def _new_transport() -> httpx2.AsyncBaseTransport:
     """Disable transport retries so each request has a single admission."""
     return httpx2.AsyncHTTPTransport(retries=0)
 
@@ -104,18 +115,17 @@ class _ClientPort:
         if not reading.identities or (scope and not scope.profiles):
             return reading
         edges = reading.identities.edges
-        return replace(
-            reading,
-            group_limits=tuple(
-                (
-                    External(
-                        self.settings.tenant, edges.lookup_key(EdgeId(item.edge_id))
-                    ),
-                    item.limit,
-                )
-                for item in self.settings.group_limits
-            ),
-        )
+        selected = assigned(reading.inventory.rows("edges"), scope) if scope else None
+        limits: list[tuple[External, int]] = []
+        for item in self.settings.group_limits:
+            key = EdgeId(item.edge_id)
+            if selected is not None and key not in selected:
+                continue
+            edge = edges.lookup_key(key)
+            if edge.logical_id != item.logical_id:
+                raise RefusalError("replaced")
+            limits.append((External(self.settings.tenant, edge), item.limit))
+        return replace(reading, group_limits=tuple(limits))
 
     def contract(self, graph: Graph) -> EvidenceSet:
         return EvidenceSet.capture(
@@ -123,7 +133,9 @@ class _ClientPort:
             self.settings.capabilities,
             Limits(),
             permissions=self.settings.permissions,
-            policy=self.settings.policy,
+            policy=PublicationPolicy(
+                self.settings.policy, self.settings.exclusive_window
+            ),
         )
 
     async def send(self, prepared: Prepared) -> Answer:
@@ -168,17 +180,7 @@ class Session:
         self, base: Baseline, scope: ReadScope | None
     ) -> Review | Blocked:
         _, graph = await fresh(self._port, base.tenant, verification=False, scope=scope)
-        proposed = (
-            align(self.intent, graph, base).proposals
-            if self.intent.target and self.intent.target.inventory
-            else ()
-        )
-        return plan_review(
-            self.intent,
-            replace(base, reviewed=proposed),
-            graph,
-            self._port.contract(graph),
-        )
+        return plan_review(self.intent, base, graph, self._port.contract(graph))
 
     async def plan(self) -> Review | Blocked:
         """Propose bindings and effects without modifying the tenant."""
@@ -191,6 +193,12 @@ class Session:
         base = ledger.snapshot(tenant)
         if scope := _scope(self.intent, base):
             preview = await self._preview(base, scope)
+            if (
+                isinstance(preview, Blocked)
+                and preview.reason != "need_observation"
+                and not preview.missing
+            ):
+                return preview
             if (
                 isinstance(preview, Review)
                 and (required := review_scope(preview))
@@ -244,7 +252,7 @@ async def connect(
             token,
             read_only=read_only,
             max_retries=0,
-            transport=budget.wrap(connection, new_transport()),
+            transport=budget.wrap(connection, _new_transport()),
         )
 
     async with (

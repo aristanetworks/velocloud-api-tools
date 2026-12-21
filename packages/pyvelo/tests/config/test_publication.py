@@ -5,19 +5,25 @@ from uuid import UUID
 
 import pytest
 from api_tokens import TOKEN
-from compiler_examples import create_group
+from compiler_examples import ADDRESSES, PREFIX, claim_for, create_group
 from compiler_execution import approve
-from compiler_publication import CAPS, scenario
+from compiler_graphs import EMPTY, ORIGIN
+from compiler_publication import CAPS, WINDOW, Scenario, scenario
 from compiler_readings import TENANT, RecordedReader, consistent_reader
 from fake_vco_groups import INSERT_GROUP
+from fake_vco_renames import UPDATE_GROUP
 from lab_vco import ENTERPRISE
 from pyvelo.config import publication
 from pyvelo.config.compiler.actions import Blocked
+from pyvelo.config.compiler.claims import ExactMembers
+from pyvelo.config.compiler.compose import Selection
+from pyvelo.config.compiler.execute import RefusalError
 from pyvelo.config.compiler.journal import BindCreated, RecoveryEvidence
 from pyvelo.config.compiler.keys import External
 from pyvelo.config.compiler.ledger import open_ledger
 from pyvelo.config.compiler.observe import observe
 from pyvelo.config.compiler.queries import inventory_needs
+from pyvelo.config.compiler.registry import Selector
 from pyvelo.config.compiler.review import Review
 from pyvelo.config.publication import GroupLimit, Settings, connect
 from pyvelo.config.publication.__main__ import main
@@ -32,7 +38,7 @@ def reader(monkeypatch: pytest.MonkeyPatch) -> RecordedReader:
         publication, "get_vco_credentials", lambda _: (TENANT.connection_key, TOKEN)
     )
     monkeypatch.setattr(
-        publication, "new_transport", lambda: make_transport(result.answer)
+        publication, "_new_transport", lambda: make_transport(result.answer)
     )
     return result
 
@@ -82,6 +88,7 @@ def test_command_requires_the_exact_review_and_replans_without_replaying(
     assert main(["plan", *args]) == 0
     plan = capsys.readouterr().out
     assert "allocate_group" in plan
+    assert "document 2" in plan
     digest = plan.splitlines()[0]
     assert not reader.fake.count(INSERT_GROUP)
     assert main(["apply", *args, *_approve("0" * 64)]) != 0
@@ -155,6 +162,19 @@ async def test_client_recovery_binds_only_an_authenticated_identity(
             assert reader.fake.count(INSERT_GROUP) == 1
 
 
+def _limits(case: Scenario) -> tuple[GroupLimit, ...]:
+    return tuple(
+        GroupLimit(
+            edge_id=edge.resolver_identity.id,
+            logical_id=edge.resolver_identity.logical_id,
+            limit=3,
+        )
+        for edge in case.edges
+        if isinstance(edge, External)
+        and isinstance(edge.resolver_identity, EdgeIdentity)
+    )
+
+
 async def test_session_publishes_and_verifies_a_dependent_firewall(
     tmp_path: Path, reader: RecordedReader
 ) -> None:
@@ -162,21 +182,22 @@ async def test_session_publishes_and_verifies_a_dependent_firewall(
     intent = case.plan.intent
     assert intent.target
     intent = replace(intent, target=replace(intent.target, enterprise=ENTERPRISE))
-    limits = tuple(
-        GroupLimit(edge_id=edge.resolver_identity.id, limit=3)
-        for edge in case.edges
-        if isinstance(edge, External)
-        and isinstance(edge.resolver_identity, EdgeIdentity)
-    )
+    limits = _limits(case)
     settings = _settings().model_copy(update={"group_limits": limits})
+    stale = limits[0].model_copy(update={"logical_id": UUID(int=825)})
+    unverified = settings.model_copy(update={"group_limits": (stale, *limits[1:])})
     with open_ledger(tmp_path / "db", workspace="test") as store:
         lease = store.acquire(TENANT, 0, "setup", store.writer_deadline())
         store.adopt(lease, case.baseline.bindings, case.baseline.previous)
         store.release(lease)
+        async with connect(intent, store, unverified) as session:
+            with pytest.raises(RefusalError, match="replaced"):
+                await session.plan()
+        before = reader.fake.count("edge/getEdgeConfigurationStack")
         async with connect(intent, store, settings) as session:
             plan = await session.plan()
             assert isinstance(plan, Review)
-            assert reader.fake.count("edge/getEdgeConfigurationStack") == len(
+            assert reader.fake.count("edge/getEdgeConfigurationStack") - before == len(
                 case.edges
             )
             receipt = await session.execute(plan, approve(plan))
@@ -285,3 +306,78 @@ def test_expired_approval_never_reaches_the_writer(
     assert main(["apply", *args, *approval]) != 0
     assert "review_required" in capsys.readouterr().err
     assert not reader.fake.count(INSERT_GROUP)
+
+
+async def test_recovery_reproposes_unsettled_inventory_bindings_for_approval(
+    tmp_path: Path, reader: RecordedReader
+) -> None:
+    case = await scenario()
+    pin = case.baseline.bindings[1]
+    selected = Selection(
+        pin.entity.key, Selector(name=pin.external.resolver_identity.name), ORIGIN
+    )
+    intent = create_group()
+    assert intent.target
+    intent = replace(
+        intent,
+        target=replace(intent.target, enterprise=ENTERPRISE, inventory=(selected,)),
+    )
+    with open_ledger(tmp_path / "db", workspace="test") as store:
+        async with connect(intent, store, _settings()) as session:
+            plan = await session.plan()
+            assert isinstance(plan, Review)
+            reader.fake.fail_next(INSERT_GROUP)
+            stopped = await session.execute(plan, approve(plan))
+            assert not stopped.stored
+            resumed = await session.resume(stopped.run)
+            assert isinstance(resumed, Review)
+            assert pin in resumed.baseline.reviewed
+            assert not store.snapshot(TENANT).bindings
+            assert resumed.digest != plan.digest
+            assert reader.fake.count(INSERT_GROUP) == 1
+
+
+async def test_existing_membership_needs_reviewed_exclusive_coordination(
+    tmp_path: Path, reader: RecordedReader
+) -> None:
+    case = await scenario()
+    settings = _settings().model_copy(update={"group_limits": _limits(case)})
+    assert EMPTY.target
+    intent = replace(
+        EMPTY,
+        target=replace(EMPTY.target, enterprise=ENTERPRISE),
+        claims=(claim_for(ADDRESSES, ExactMembers((PREFIX,))),),
+    )
+    with open_ledger(tmp_path / "db", workspace="test") as store:
+        lease = store.acquire(TENANT, 0, "setup", store.writer_deadline())
+        store.adopt(lease, case.baseline.bindings, case.baseline.previous)
+        store.release(lease)
+        async with connect(intent, store, settings) as session:
+            plan = await session.plan()
+            assert isinstance(plan, Review)
+            assert (
+                f"AddressGroup {case.baseline.bindings[0].external.native_id}"
+                in plan.render()
+            )
+            assert "exclusive" in plan.render()
+            stopped = await session.execute(plan, approve(plan))
+            assert not stopped.sent
+            assert not reader.fake.count(UPDATE_GROUP)
+
+        guarded = settings.model_copy(update={"exclusive_window": WINDOW})
+        contract = Settings.model_validate_json(
+            guarded.model_dump_json(), extra="forbid"
+        )
+        async with connect(intent, store, contract) as session:
+            approved = await session.plan()
+            assert isinstance(approved, Review)
+            assert plan.digest != approved.digest
+            assert not approved.admission
+            late = replace(
+                approve(approved),
+                expires=datetime.fromtimestamp(WINDOW.expires_at + 1, UTC),
+            )
+            assert not (await session.execute(approved, late)).sent
+            stored = await session.execute(approved, approve(approved))
+            assert stored.stored, stored.reason
+            assert reader.fake.count(UPDATE_GROUP) == 1

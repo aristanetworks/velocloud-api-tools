@@ -19,7 +19,7 @@ from pyvelo.config.compiler.publish.materialize import Contract, Prepared, mater
 from pyvelo.config.compiler.publish.verify import Answer, Verified, verify
 from pyvelo.config.compiler.queries import inventory_needs
 from pyvelo.config.compiler.reconcile import reconcile
-from pyvelo.config.compiler.review import EvidenceSet, review
+from pyvelo.config.compiler.review import EvidenceSet, PublicationPolicy, review
 from pyvelo.config.compiler.solve import solve
 
 
@@ -53,7 +53,11 @@ async def test_group_allocation_needs_a_complete_name_and_reservation_check() ->
     assert isinstance(solution, Witness)
     dag = to_dag(solution)
     evidence = EvidenceSet.capture(
-        graph, CAPS, solution.limits, permissions="writer", policy="restricted"
+        graph,
+        CAPS,
+        solution.limits,
+        permissions="writer",
+        policy=PublicationPolicy("restricted"),
     )
     plan = review(intent, base, changes, dag, evidence)
     assert not plan.admission

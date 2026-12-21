@@ -116,8 +116,17 @@ to the target's `connection_key`, numeric `enterprise_id` and UUID
 `logical_id`. Set `permissions` to `read` or `writer` and `policy` to
 the policy revision. Supply verified `capabilities` for the exact release,
 including the visible populations and authorized publication variants.
-When required, supply `group_limits` as records with `edge_id` and `limit`.
-Do not infer capabilities from a successful read.
+When required, supply `group_limits` as records with `edge_id`, the edge's
+`logical_id` UUID and `limit`. Do not infer capabilities from a successful read.
+
+An edit to an existing address group replaces membership without a version
+guard. An outside change after the last read could be lost. Coordinate
+exclusive access for the tenant and include the verified `exclusive_window`
+in the contract. Supply its approval reference as a `proof` UUID and
+`starts_at` and `expires_at` as integer UTC seconds since the Unix epoch.
+The grant must expire within that window. The ledger only coordinates
+writers that share it. Keep outside writers paused through verification
+and any recovery, including when an answer is lost.
 
 Python callers can open the same ledger with
 `pyvelo.config.compiler.ledger.open_ledger(path, workspace=intent.target.key)`

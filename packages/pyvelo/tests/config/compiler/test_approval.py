@@ -24,6 +24,7 @@ from pyvelo.config.compiler.review import (
     EvidenceSet,
     Grant,
     Progress,
+    PublicationPolicy,
     check_review,
     review,
 )
@@ -40,7 +41,11 @@ async def test_review_pins_the_population_and_effects_without_a_grant() -> None:
     assert isinstance(path, Witness)
     dag = to_dag(path)
     evidence = EvidenceSet.capture(
-        graph, caps, dag.admission_limits, permissions="writer", policy="restricted"
+        graph,
+        caps,
+        dag.admission_limits,
+        permissions="writer",
+        policy=PublicationPolicy("restricted"),
     )
     original = review(intent, example.base, changes, dag, evidence)
     assert evidence.refresh(replace(graph, relations=graph.relations[::-1])) == evidence
@@ -80,7 +85,7 @@ async def test_review_pins_the_population_and_effects_without_a_grant() -> None:
         caps,
         path.limits,
         permissions="writer",
-        policy="restricted",
+        policy=PublicationPolicy("restricted"),
     )
     assert check_review(original, lowered, grant)
     assert check_review(original, moved, grant)[0].code == "stale"
@@ -88,7 +93,7 @@ async def test_review_pins_the_population_and_effects_without_a_grant() -> None:
     assert check_review(original, moved, grant, verified=(invented,))[0].code == "stale"
     for altered in (
         replace(evidence, permissions="read"),
-        replace(evidence, policy="other"),
+        replace(evidence, policy=PublicationPolicy("other")),
         replace(evidence, contracts=replace(caps, release="other")),
     ):
         assert check_review(original, altered, grant)[0].code == "stale"
@@ -119,7 +124,11 @@ async def test_pending_create_cannot_reuse_an_earlier_dag() -> None:
     path = solve(ground(changes, graph, caps), Limits())
     assert isinstance(path, Witness)
     evidence = EvidenceSet.capture(
-        graph, caps, path.limits, permissions="writer", policy="restricted"
+        graph,
+        caps,
+        path.limits,
+        permissions="writer",
+        policy=PublicationPolicy("restricted"),
     )
     base = replace(example.base, pending=changes.ledger_edits.allocations)
     plan = review(intent, base, changes, to_dag(path), evidence)
@@ -139,7 +148,11 @@ def test_inventory_selectors_are_reviewable_without_rendering_native_names() -> 
     changes = reconcile(EMPTY, graph, base)
     dag = Dag({}, (), Limits())
     evidence = EvidenceSet.capture(
-        graph, CONTRACT, dag.admission_limits, permissions="read", policy="restricted"
+        graph,
+        CONTRACT,
+        dag.admission_limits,
+        permissions="read",
+        policy=PublicationPolicy("restricted"),
     )
     assert EMPTY.target
     selection = Selection(Key("Segment", "global"), Selector(name="marker"), ORIGIN)
@@ -188,7 +201,7 @@ async def test_association_receipt_ids_and_copies_do_not_change_approval() -> No
             CONTRACT,
             Limits(),
             permissions="writer",
-            policy="restricted",
+            policy=PublicationPolicy("restricted"),
         )
 
     before = await capture()
