@@ -29,6 +29,7 @@ type IssueCode = Literal[
     "missing_bound",
     "uncertain_create",
     "review_required",
+    "stale",
     "no_custody",
     "name_collision",
     "tenant_mismatch",

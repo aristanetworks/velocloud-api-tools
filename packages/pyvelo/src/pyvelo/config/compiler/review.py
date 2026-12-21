@@ -1,0 +1,200 @@
+"""Approval of symbolic effects and their input evidence."""
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field, fields, is_dataclass
+from datetime import UTC, datetime
+from enum import Enum
+from hashlib import sha256
+from ipaddress import IPv4Interface, IPv4Network
+from json import dumps
+from pathlib import PurePath
+from types import MappingProxyType
+from uuid import UUID
+
+from pyvelo.config.compiler.actions import Limits, Operation
+from pyvelo.config.compiler.baseline import Baseline
+from pyvelo.config.compiler.changes import ChangeSet
+from pyvelo.config.compiler.compose import Intent
+from pyvelo.config.compiler.coverage import Need, Unit, covers
+from pyvelo.config.compiler.dag import Dag, check_dag
+from pyvelo.config.compiler.envelopes import Capabilities, limitation
+from pyvelo.config.compiler.graph import Graph
+from pyvelo.config.compiler.ground import ground
+from pyvelo.config.compiler.issues import EvidenceId, Issue, ProofId
+from pyvelo.config.compiler.keys import Tenant
+from pyvelo.core.json import Json
+
+
+def _json(value: Json) -> str:
+    return dumps(value, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
+
+
+def _canonical(value: object) -> Json:
+    tag = type(value).__qualname__
+    if isinstance(value, Enum):
+        return [tag, value.name]
+    if value is None or isinstance(value, (str, bool, int, float)):
+        return [tag, value]
+    if isinstance(value, (UUID, PurePath, IPv4Interface, IPv4Network)):
+        return [tag, str(value)]
+    return _structure(value)
+
+
+def _structure(value: object) -> Json:
+    tag = type(value).__qualname__
+    if isinstance(value, Mapping):
+        return [
+            "map",
+            sorted(
+                [[_canonical(k), _canonical(v)] for k, v in value.items()], key=_json
+            ),
+        ]
+    if isinstance(value, tuple):
+        return ["sequence", [_canonical(v) for v in value]]
+    if isinstance(value, frozenset):
+        return ["set", sorted((_canonical(v) for v in value), key=_json)]
+    if isinstance(value, (EvidenceId, ProofId)):
+        return tag
+    if isinstance(value, Graph):
+        return _canonical(
+            (
+                value.tenant,
+                value.facts,
+                value.relations,
+                value.collections,
+                value.issues,
+            )
+        )
+    if is_dataclass(value) and not isinstance(value, type):
+        return [
+            tag,
+            {
+                f.name: _canonical(getattr(value, f.name))
+                for f in fields(value)
+                if f.init and f.name != "clock"
+            },
+        ]
+    raise TypeError("Unsupported review input")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class EvidenceSet:
+    """Immutable certificates and caller-verified admission context."""
+
+    tenant: Tenant
+    contracts: Capabilities
+    witnesses: Mapping[Need | Unit, str]
+    permissions: str
+    limits: Limits
+    policy: str
+
+    def __post_init__(self) -> None:
+        """Detach caller-owned indexes."""
+        object.__setattr__(self, "witnesses", MappingProxyType(dict(self.witnesses)))
+
+    @classmethod
+    def capture(
+        cls,
+        graph: Graph,
+        contracts: Capabilities,
+        limits: Limits,
+        *,
+        permissions: str,
+        policy: str,
+    ) -> "EvidenceSet":
+        """Pin complete populations and content witnesses without timestamps."""
+        witnesses: dict[Need | Unit, str] = {
+            r.need: r.revision for r in graph.coverage if covers(r, r.need)
+        }
+        witnesses.update((w.unit, w.revision) for w in graph.witnesses)
+        return cls(graph.tenant, contracts, witnesses, permissions, limits, policy)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Grant:
+    """A reviewer identity and authorization authenticated by the trusted caller."""
+
+    reviewer: str
+    tenant: Tenant
+    digest: str
+    effects: frozenset[Operation]
+    expires: datetime
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Review:
+    """A preview with symbolic outputs, independent of authorization."""
+
+    intent: Intent
+    baseline: Baseline
+    changes: ChangeSet
+    dag: Dag
+    evidence: EvidenceSet
+    digest: str = field(init=False)
+
+    def __post_init__(self) -> None:
+        """Bind all semantic inputs to this approval."""
+        object.__setattr__(
+            self, "digest", sha256(_json(_canonical(self)).encode()).hexdigest()
+        )
+
+    @property
+    def approvals_required(self) -> frozenset[Operation]:
+        """Scope the grant to the operations bound by this digest."""
+        return frozenset(n.candidate.operation for n in self.dag.nodes.values())
+
+    def render(self) -> str:
+        """Expose only known operations, dependencies and counts."""
+        lines = [self.digest, f"{len(self.changes.impact.consumers)} consumers"]
+        for index, step in sorted(self.dag.nodes.items()):
+            variant = step.candidate.operation.variant
+            name = (
+                variant
+                if variant in self.evidence.contracts.variants
+                else "unsupported"
+            )
+            lines.append(f"{index} {name} after {step.deps}")
+        return "\n".join(lines)
+
+
+def review(
+    intent: Intent,
+    baseline: Baseline,
+    changes: ChangeSet,
+    dag: Dag,
+    evidence: EvidenceSet,
+) -> Review:
+    """Construct an immutable preview even when execution is held."""
+    return Review(intent, baseline, changes, dag, evidence)
+
+
+def check_review(plan: Review, current: EvidenceSet, grant: Grant) -> tuple[Issue, ...]:
+    """Validate authorization and reject changed evidence before dispatch."""
+    if (
+        current != plan.evidence
+        or plan.baseline.tenant != current.tenant
+        or plan.changes.observed.tenant != current.tenant
+        or plan.dag.admission_limits != current.limits
+    ):
+        return (limitation("stale"),)
+    if (
+        not grant.reviewer.strip()
+        or grant.tenant != current.tenant
+        or grant.digest != plan.digest
+        or not plan.approvals_required <= grant.effects
+        or grant.expires.utcoffset() is None
+        or grant.expires <= datetime.now(UTC)
+    ):
+        return (limitation("review_required"),)
+    if plan.changes.blocked or any(i.blocking for i in plan.intent.issues):
+        return (limitation("blocked_by_policy"),)
+    graph = plan.changes.observed
+    if current != EvidenceSet.capture(
+        graph,
+        current.contracts,
+        current.limits,
+        permissions=current.permissions,
+        policy=current.policy,
+    ):
+        return (limitation("stale"),)
+    return check_dag(ground(plan.changes, graph, current.contracts), plan.dag)
