@@ -288,6 +288,20 @@ class DeleteEdge(VcoModel):
     enterprise_id: Annotated[int | MISSING, NoneIsMissing] = MISSING
 
 
+class EdgeAttributesUpdate(VcoModel):
+    """The ``_update`` payload of an edge's own attributes."""
+
+    name: str | MISSING = MISSING
+
+
+class UpdateEdgeAttributes(VcoModel):
+    """Request to change an edge's own attributes, such as its name."""
+
+    id_: Annotated[int, Alias("id"), Resolvable(EdgeIdentity, lambda i: i.id)]
+    enterprise_id: int | MISSING = MISSING
+    update: Annotated[EdgeAttributesUpdate, Alias("_update")]
+
+
 class RequestEdgeHaFailover(VcoModel):
     """Request to trigger HA failover on an edge."""
 
@@ -689,6 +703,22 @@ class GetSecureDeviceSecretsOption(VcoModel):
 
 
 class SecureDeviceSecretsOptionResult(VcoModel):
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="allow")
+
+
+class SetSecureDeviceSecretsOption(VcoModel):
+    edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)]
+    value: bool
+    enterprise_id: int | MISSING = MISSING
+
+
+class SetEdgeEnterpriseConfiguration(VcoModel):
+    edge_id: Annotated[int, Resolvable(EdgeIdentity, lambda i: i.id)]
+    configuration_id: Annotated[int, Resolvable(ProfileIdentity, lambda i: i.id)]
+    enterprise_id: int | MISSING = MISSING
+
+
+class EdgeConfigurationSet(VcoModel):
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="allow")
 
 

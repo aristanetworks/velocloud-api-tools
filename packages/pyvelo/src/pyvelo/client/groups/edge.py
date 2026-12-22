@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, final
+from typing import TYPE_CHECKING, Any, final
 
 from pydantic import RootModel
 
@@ -28,6 +28,7 @@ from pyvelo.client.schemas.edge import (
     DisableEdgeToEdgeBridge,
     EdgeCertificate,
     EdgeConfigurationModulesResult,
+    EdgeConfigurationSet,
     EdgeGatewayAssignmentResult,
     EdgeSdwanPeerEntry,
     EnableEdgeBackHaul,
@@ -48,6 +49,9 @@ from pyvelo.client.schemas.edge import (
     InterconnectGatewayItem,
     RequestEdgeHaFailover,
     SecureDeviceSecretsOptionResult,
+    SetEdgeEnterpriseConfiguration,
+    SetSecureDeviceSecretsOption,
+    UpdateEdgeAttributes,
 )
 from pyvelo.client.schemas.enterprise import EnterpriseServiceBase
 from pyvelo.core import RowsModifiedConfirmation
@@ -60,6 +64,10 @@ GetEdgeConfigurationStackResult = tuple[
 ]
 
 GetEdgeConfigurationStackResultModel = RootModel[GetEdgeConfigurationStackResult]
+
+
+class _RawStack(RootModel[list[dict[str, Any]]]):
+    """A configuration stack as the JSON it came as."""
 
 
 def stack_with_levels(
@@ -125,6 +133,40 @@ class EdgeGroup(Group):
         """
         result = await self._get_edge_configuration_stack.send(request)
         return stack_with_levels(result.root)
+
+    _edge_configuration_stack_rows = Call(
+        method="edge/getEdgeConfigurationStack",
+        request=GetEdgeConfigurationStack,
+        attributes=read("configuration"),
+        result=_RawStack,
+    )
+
+    @helper(_edge_configuration_stack_rows.attributes)
+    async def get_edge_configuration_stack_rows(
+        self, request: GetEdgeConfigurationStack
+    ) -> list[dict[str, Any]]:
+        """The edge's configuration stack, each configuration as the JSON it came as.
+
+        The edge's own configuration comes first, then its profile's, each with
+        its module rows.
+        """
+        return (await self._edge_configuration_stack_rows.send(request)).root
+
+    update_edge_attributes = Call(
+        method="edge/updateEdgeAttributes",
+        request=UpdateEdgeAttributes,
+        attributes=OperationAttributes(kind="inventory", effect="update"),
+        result=RowsModifiedConfirmation,
+    )
+    """Change an edge's own attributes, such as its name."""
+
+    set_edge_enterprise_configuration = Call(
+        method="edge/setEdgeEnterpriseConfiguration",
+        request=SetEdgeEnterpriseConfiguration,
+        attributes=OperationAttributes(kind="configuration", effect="update"),
+        result=EdgeConfigurationSet,
+    )
+    """Move an edge to another profile."""
 
     get_edge_sdwan_peers = ListCall(
         method="edge/getEdgeSDWANPeers",
@@ -212,6 +254,14 @@ class EdgeGroup(Group):
         item=SecureDeviceSecretsOptionResult,
     )
     """Check whether the Edge protects local credentials with secure device secrets."""
+
+    set_secure_device_secrets_option = Call(
+        method="edge/setSecureDeviceSecretsOption",
+        request=SetSecureDeviceSecretsOption,
+        attributes=OperationAttributes(kind="configuration", effect="update"),
+        result=SecureDeviceSecretsOptionResult,
+    )
+    """Turn the secure device secrets option on or off for an edge."""
 
     get_edge_certificates = ListCall(
         method="edge/getEdgeCertificates",

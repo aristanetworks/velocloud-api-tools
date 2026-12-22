@@ -6,6 +6,7 @@ from typing import final
 
 from pyvelo.client.attributes import read
 from pyvelo.client.endpoints import Call, Group, ListCall
+from pyvelo.client.schemas.api_token import ApiTokenRow
 from pyvelo.client.schemas.enterprise_proxy import (
     EnterpriseProxyCapabilitiesResult,
     EnterpriseProxyCloneableEnterpriseItem,
@@ -26,6 +27,7 @@ from pyvelo.client.schemas.enterprise_proxy import (
     EnterpriseProxyUserResult,
     GetEnterpriseProxies,
     GetEnterpriseProxy,
+    GetEnterpriseProxyApiTokens,
     GetEnterpriseProxyCapabilities,
     GetEnterpriseProxyCloneableEnterprises,
     GetEnterpriseProxyConfigurations,
@@ -122,6 +124,14 @@ class EnterpriseProxyGroup(Group):
         result=EnterpriseProxyPropertyResult,
     )
     """Read a partner property's value, data type and metadata."""
+
+    get_enterprise_proxy_api_tokens = ListCall(
+        method="enterpriseProxy/getApiTokens",
+        request=GetEnterpriseProxyApiTokens,
+        attributes=read("access"),
+        item=ApiTokenRow,
+    )
+    """List the partner's API tokens: names, lifetimes and the users they are for."""
 
     get_enterprise_proxy_user = Call(
         method="enterpriseProxy/getEnterpriseProxyUser",

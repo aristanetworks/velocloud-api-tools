@@ -38,6 +38,7 @@ from pyvelo.client.exceptions import (
     VcoRateLimitError,
     VcoReadOnlyError,
     VcoScanBudgetError,
+    VcoTokenOwnerError,
     VcoUserTypeUnknownError,
     VcoWebSocketConnectionError,
     VcoWebSocketDisconnectedError,
@@ -314,6 +315,7 @@ def test_every_error_of_the_module_round_trips() -> None:
         VcoWebSocketValidationError("rejected"),
         VcoUserTypeUnknownError(),
         VcoCredentialsError("VCO_HOST is not set"),
+        VcoTokenOwnerError("The API token's row has no network."),
         LossyFieldError("firewall", [path], [path]),
         ConfigConflictError(1, "v1", "stale", module_name="firewall", plan=plan),
         ConfigConflictError(

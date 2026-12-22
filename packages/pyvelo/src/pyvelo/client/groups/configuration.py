@@ -76,6 +76,7 @@ from pyvelo.client.schemas.configuration import (
     InsertConfigurationModuleBase,
     InsertConfigurationModuleResult,
     InsertedConfigurationModule,
+    UpdateConfiguration,
     UpdateConfigurationModule,
     UpdateConfigurationModuleResult,
 )
@@ -924,6 +925,14 @@ class ConfigurationGroup(Group):
         attributes=OperationAttributes(kind="configuration", effect="delete"),
     )
     """Delete a configuration/profile from the enterprise."""
+
+    update_configuration = Call(
+        method="configuration/updateConfiguration",
+        request=UpdateConfiguration,
+        result=RowsModifiedConfirmation,
+        attributes=OperationAttributes(kind="configuration", effect="update"),
+    )
+    """Change a configuration's own attributes, such as a profile's name."""
 
     @helper(OperationAttributes(kind="configuration", effect="create"))
     async def insert_configuration_module(

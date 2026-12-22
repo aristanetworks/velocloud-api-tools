@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast, final
+from typing import TYPE_CHECKING, Any, cast, final
 
-from pydantic import MISSING
+from pydantic import MISSING, RootModel
 
 from pyvelo.client.attributes import OperationAttributes, helper, read
 from pyvelo.client.endpoints import (
@@ -108,6 +108,7 @@ from pyvelo.core import InsertionConfirmation, RowsModifiedConfirmation
 
 if TYPE_CHECKING:
     from pyvelo.client.filters.spec import FilterSpec
+    from pyvelo.client.paged import Paged
     from pyvelo.core.base import ApiFilterTree
     from pyvelo.core.filters import Filter
 
@@ -139,6 +140,14 @@ def _with_links(request: GetEnterpriseEdges) -> GetEnterpriseEdges:
 
 def _link_filters(_request: GetEnterpriseEdges) -> FilterSpec[ApiFilterTree]:
     return EDGE_LINK_FILTERS
+
+
+class _Row(RootModel[dict[str, Any]]):
+    """One object as the JSON object it came as."""
+
+
+def _row_json(row: _Row) -> dict[str, Any]:
+    return row.root
 
 
 @final
@@ -195,6 +204,20 @@ class EnterpriseGroup(Group):
     *sort*, ``id`` breaking ties; pyvelo applies the rest and records the split as
     the read's ``filter_report``, with *quick_search*, which is matched literally."""
 
+    _edge_list_rows = PagedRead(
+        attributes=read("inventory"),
+        method="enterprise/getEnterpriseEdgeList",
+        request=GetEnterpriseEdgeList,
+        item=_Row,
+    )
+
+    @helper(_edge_list_rows.attributes)
+    def get_enterprise_edge_list_rows(
+        self, request: GetEnterpriseEdgeList
+    ) -> Paged[dict[str, Any]]:
+        """The edge-list read, each edge as the JSON object it came as."""
+        return self._edge_list_rows.send(request).map(_row_json)
+
     get_enterprise_configurations = ListCall(
         method="enterprise/getEnterpriseConfigurations",
         request=GetEnterpriseConfigurations,
@@ -202,6 +225,20 @@ class EnterpriseGroup(Group):
         item=EnterpriseConfigurationProfile,
     )
     """List all configuration profiles in an enterprise."""
+
+    _configuration_rows = ListCall(
+        method="enterprise/getEnterpriseConfigurations",
+        request=GetEnterpriseConfigurations,
+        attributes=read("configuration"),
+        item=_Row,
+    )
+
+    @helper(_configuration_rows.attributes)
+    async def get_enterprise_configuration_rows(
+        self, request: GetEnterpriseConfigurations
+    ) -> list[dict[str, Any]]:
+        """List the configuration profiles, each as the JSON object it came as."""
+        return [row.root for row in await self._configuration_rows.send(request)]
 
     get_enterprise_services = ListCall(
         method="enterprise/getEnterpriseServices",
@@ -223,6 +260,20 @@ class EnterpriseGroup(Group):
 
     ``get_enterprise_services`` parses each service by its type and refuses
     one of a type the models do not list. This lists them all."""
+
+    _service_rows = ListCall(
+        method="enterprise/getEnterpriseServices",
+        request=GetEnterpriseServices,
+        attributes=read("configuration"),
+        item=_Row,
+    )
+
+    @helper(_service_rows.attributes)
+    async def get_enterprise_service_rows(
+        self, request: GetEnterpriseServices
+    ) -> list[dict[str, Any]]:
+        """List enterprise network services, each as the JSON object it came as."""
+        return [row.root for row in await self._service_rows.send(request)]
 
     insert_enterprise_service = Call(
         method="enterprise/insertEnterpriseService",
@@ -269,6 +320,20 @@ class EnterpriseGroup(Group):
     """List object groups used in firewall and business policies.
 
     Object groups are address groups and port groups."""
+
+    _object_group_rows = ListCall(
+        method="enterprise/getObjectGroups",
+        request=GetObjectGroups,
+        attributes=read("configuration"),
+        item=_Row,
+    )
+
+    @helper(_object_group_rows.attributes)
+    async def get_object_group_rows(
+        self, request: GetObjectGroups
+    ) -> list[dict[str, Any]]:
+        """List object groups of one type, each as the JSON object it came as."""
+        return [row.root for row in await self._object_group_rows.send(request)]
 
     insert_object_group = Call(
         method="enterprise/insertObjectGroup",
