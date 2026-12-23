@@ -1,0 +1,134 @@
+[
+ {
+  "label": "rules",
+  "limit": null,
+  "hand": false,
+  "files": {
+   "objects/address-groups/ut1-servers.yaml": "kind: AddressGroup\nname: ut1-servers\nprefixes: [10.99.0.0/16]\n",
+   "objects/service-groups/ut1-svc.yaml": "kind: ServiceGroup\nname: ut1-svc\ntcp: [443, {low: 8000, high: 8100}]\nudp: [53]\n",
+   "profiles/ut1-bp.yaml": "kind: Profile\nname: ut1-bp\nsegments:\n  Global Segment:\n    business_policy:\n      - name: src-group\n        match: {source: {address_group: ut1-servers}}\n        action: {priority: normal}\n      - name: dst-svc\n        match: {destination: {service_group: ut1-svc}}\n        action: {priority: normal}\n      - name: dst-both\n        match: {destination: {address_group: ut1-servers, service_group: ut1-svc}}\n        action: {priority: normal}\n      - name: src-prefix\n        match: {source: 10.20.0.0/16, protocol: udp, ip_version: ipv4}\n        action: {priority: normal}\n      - name: tcp-ports\n        match: {protocol: tcp, source_ports: 1024, destination_ports: {low: 8000, high: 8100}}\n        action: {priority: normal}\n      - name: ports-only\n        match: {destination_ports: 8080}\n        action: {priority: normal}\n      - name: gre\n        match: {protocol: gre}\n        action: {priority: normal}\n      - name: icmp\n        match: {protocol: icmp, ip_version: ipv4}\n        action: {priority: normal}\n      - name: app\n        match: {application: Salesforce}\n        action: {priority: normal}\nmodels:\n  edge6X0:\n    interfaces:\n      GE1: {mode: routed, role: wan, addressing: dhcp}\n      GE2: {mode: routed, role: wan, addressing: dhcp}\n      GE3: {mode: routed, role: wan, addressing: dhcp}\n      GE4: {mode: routed, role: wan, addressing: dhcp}\n      GE5: {mode: routed, role: wan, addressing: dhcp}\n      GE6: {mode: routed, role: wan, addressing: dhcp}\n      LAG1: {mode: routed, role: wan, addressing: dhcp}\n      LAG2: {mode: routed, role: wan, addressing: dhcp}\n      SFP1: {mode: routed, role: wan, addressing: dhcp}\n      SFP2: {mode: routed, role: wan, addressing: dhcp}\n"
+  }
+ },
+ {
+  "label": "rules-c",
+  "limit": null,
+  "hand": false,
+  "files": {
+   "objects/address-groups/ut1-servers.yaml": "kind: AddressGroup\nname: ut1-servers\nprefixes: [10.99.0.0/16]\n",
+   "objects/service-groups/ut1-svc.yaml": "kind: ServiceGroup\nname: ut1-svc\ntcp: [443, {low: 8000, high: 8100}]\nudp: [53]\n",
+   "profiles/ut1-bp.yaml": "kind: Profile\nname: ut1-bp\nsegments:\n  Global Segment:\n    business_policy:\n      - name: src-group\n        match: {source: {address_group: ut1-servers}}\n        action: {priority: normal}\n      - name: dst-svc\n        match: {destination: {service_group: ut1-svc}}\n        action: {priority: normal}\n      - name: dst-both\n        match: {destination: {address_group: ut1-servers, service_group: ut1-svc}}\n        action: {priority: normal}\n      - name: src-prefix\n        match: {source: 10.20.0.0/16, protocol: udp, ip_version: ipv4}\n        action: {priority: normal}\n      - name: tcp-ports\n        match: {protocol: tcp, source_ports: 1024, destination_ports: {low: 8000, high: 8100}}\n        action: {priority: normal}\n      - name: ports-only\n        match: {destination_ports: 8080}\n        action: {priority: normal}\n      - name: gre\n        match: {protocol: gre}\n        action: {priority: normal}\n      - name: icmp\n        match: {protocol: icmp, ip_version: ipv4}\n        action: {priority: normal}\n      - name: app\n        match: {application: Salesforce}\n        action: {priority: normal}\nmodels:\n  edge6X0:\n    interfaces:\n      GE1: {mode: routed, role: wan, addressing: dhcp}\n      GE2: {mode: routed, role: wan, addressing: dhcp}\n      GE3: {mode: routed, role: wan, addressing: dhcp}\n      GE4: {mode: routed, role: wan, addressing: dhcp}\n      GE5: {mode: routed, role: wan, addressing: dhcp}\n      GE6: {mode: routed, role: wan, addressing: dhcp}\n      LAG1: {mode: routed, role: wan, addressing: dhcp}\n      LAG2: {mode: routed, role: wan, addressing: dhcp}\n      SFP1: {mode: routed, role: wan, addressing: dhcp}\n      SFP2: {mode: routed, role: wan, addressing: dhcp}\n"
+  }
+ },
+ {
+  "label": "drift-1",
+  "limit": null,
+  "hand": false,
+  "files": {
+   "objects/address-groups/ut1-servers.yaml": "kind: AddressGroup\nname: ut1-servers\nprefixes: [10.99.0.0/16]\n",
+   "objects/service-groups/ut1-svc.yaml": "kind: ServiceGroup\nname: ut1-svc\ntcp: [443, {low: 8000, high: 8100}]\nudp: [53]\n",
+   "profiles/ut1-bp.yaml": "kind: Profile\nname: ut1-bp\nsegments:\n  Global Segment:\n    business_policy:\n      - name: src-group\n        match: {source: {address_group: ut1-servers}}\n        action: {priority: normal}\n      - name: dst-svc\n        match: {destination: {service_group: ut1-svc}}\n        action: {priority: normal}\n      - name: dst-both\n        match: {destination: {address_group: ut1-servers, service_group: ut1-svc}}\n        action: {priority: normal}\n      - name: src-prefix\n        match: {source: 10.20.0.0/16, protocol: udp, ip_version: ipv4}\n        action: {priority: normal}\n      - name: tcp-ports\n        match: {protocol: tcp, source_ports: 1024, destination_ports: {low: 8000, high: 8100}}\n        action: {priority: normal}\n      - name: ports-only\n        match: {destination_ports: 8080}\n        action: {priority: normal}\n      - name: gre\n        match: {protocol: gre}\n        action: {priority: normal}\n      - name: icmp\n        match: {protocol: icmp, ip_version: ipv4}\n        action: {priority: normal}\n      - name: app\n        match: {application: Salesforce}\n        action: {priority: normal}\nmodels:\n  edge6X0:\n    interfaces:\n      GE1: {mode: routed, role: wan, addressing: dhcp}\n      GE2: {mode: routed, role: wan, addressing: dhcp}\n      GE3: {mode: routed, role: wan, addressing: dhcp}\n      GE4: {mode: routed, role: wan, addressing: dhcp}\n      GE5: {mode: routed, role: wan, addressing: dhcp}\n      GE6: {mode: routed, role: wan, addressing: dhcp}\n      LAG1: {mode: routed, role: wan, addressing: dhcp}\n      LAG2: {mode: routed, role: wan, addressing: dhcp}\n      SFP1: {mode: routed, role: wan, addressing: dhcp}\n      SFP2: {mode: routed, role: wan, addressing: dhcp}\n"
+  }
+ },
+ {
+  "label": "group-and-rule",
+  "limit": null,
+  "hand": false,
+  "files": {
+   "objects/address-groups/ut1-servers.yaml": "kind: AddressGroup\nname: ut1-servers\nprefixes: [10.99.0.0/16]\n",
+   "objects/service-groups/ut1-svc.yaml": "kind: ServiceGroup\nname: ut1-svc\ntcp: [443, 8443]\nudp: [53, 123]\n",
+   "profiles/ut1-bp.yaml": "kind: Profile\nname: ut1-bp\nsegments:\n  Global Segment:\n    business_policy:\n      - name: src-group\n        match: {source: {address_group: ut1-servers}}\n        action: {priority: normal}\n      - name: dst-svc\n        match: {destination: {service_group: ut1-svc}}\n        action: {priority: high}\n      - name: dst-both\n        match: {destination: {address_group: ut1-servers, service_group: ut1-svc}}\n        action: {priority: normal}\n      - name: src-prefix\n        match: {source: 10.20.0.0/16, protocol: udp, ip_version: ipv4}\n        action: {priority: normal}\n      - name: tcp-ports\n        match: {protocol: tcp, source_ports: 1024, destination_ports: {low: 8000, high: 8100}}\n        action: {priority: normal}\n      - name: ports-only\n        match: {destination_ports: 8080}\n        action: {priority: normal}\n      - name: gre\n        match: {protocol: gre}\n        action: {priority: normal}\n      - name: icmp\n        match: {protocol: icmp, ip_version: ipv4}\n        action: {priority: normal}\n      - name: app\n        match: {application: Salesforce}\n        action: {priority: normal}\nmodels:\n  edge6X0:\n    interfaces:\n      GE1: {mode: routed, role: wan, addressing: dhcp}\n      GE2: {mode: routed, role: wan, addressing: dhcp}\n      GE3: {mode: routed, role: wan, addressing: dhcp}\n      GE4: {mode: routed, role: wan, addressing: dhcp}\n      GE5: {mode: routed, role: wan, addressing: dhcp}\n      GE6: {mode: routed, role: wan, addressing: dhcp}\n      LAG1: {mode: routed, role: wan, addressing: dhcp}\n      LAG2: {mode: routed, role: wan, addressing: dhcp}\n      SFP1: {mode: routed, role: wan, addressing: dhcp}\n      SFP2: {mode: routed, role: wan, addressing: dhcp}\n"
+  }
+ },
+ {
+  "label": "group-and-rule-c",
+  "limit": null,
+  "hand": false,
+  "files": {
+   "objects/address-groups/ut1-servers.yaml": "kind: AddressGroup\nname: ut1-servers\nprefixes: [10.99.0.0/16]\n",
+   "objects/service-groups/ut1-svc.yaml": "kind: ServiceGroup\nname: ut1-svc\ntcp: [443, 8443]\nudp: [53, 123]\n",
+   "profiles/ut1-bp.yaml": "kind: Profile\nname: ut1-bp\nsegments:\n  Global Segment:\n    business_policy:\n      - name: src-group\n        match: {source: {address_group: ut1-servers}}\n        action: {priority: normal}\n      - name: dst-svc\n        match: {destination: {service_group: ut1-svc}}\n        action: {priority: high}\n      - name: dst-both\n        match: {destination: {address_group: ut1-servers, service_group: ut1-svc}}\n        action: {priority: normal}\n      - name: src-prefix\n        match: {source: 10.20.0.0/16, protocol: udp, ip_version: ipv4}\n        action: {priority: normal}\n      - name: tcp-ports\n        match: {protocol: tcp, source_ports: 1024, destination_ports: {low: 8000, high: 8100}}\n        action: {priority: normal}\n      - name: ports-only\n        match: {destination_ports: 8080}\n        action: {priority: normal}\n      - name: gre\n        match: {protocol: gre}\n        action: {priority: normal}\n      - name: icmp\n        match: {protocol: icmp, ip_version: ipv4}\n        action: {priority: normal}\n      - name: app\n        match: {application: Salesforce}\n        action: {priority: normal}\nmodels:\n  edge6X0:\n    interfaces:\n      GE1: {mode: routed, role: wan, addressing: dhcp}\n      GE2: {mode: routed, role: wan, addressing: dhcp}\n      GE3: {mode: routed, role: wan, addressing: dhcp}\n      GE4: {mode: routed, role: wan, addressing: dhcp}\n      GE5: {mode: routed, role: wan, addressing: dhcp}\n      GE6: {mode: routed, role: wan, addressing: dhcp}\n      LAG1: {mode: routed, role: wan, addressing: dhcp}\n      LAG2: {mode: routed, role: wan, addressing: dhcp}\n      SFP1: {mode: routed, role: wan, addressing: dhcp}\n      SFP2: {mode: routed, role: wan, addressing: dhcp}\n"
+  }
+ },
+ {
+  "label": "drift-2",
+  "limit": null,
+  "hand": false,
+  "files": {
+   "objects/address-groups/ut1-servers.yaml": "kind: AddressGroup\nname: ut1-servers\nprefixes: [10.99.0.0/16]\n",
+   "objects/service-groups/ut1-svc.yaml": "kind: ServiceGroup\nname: ut1-svc\ntcp: [443, 8443]\nudp: [53, 123]\n",
+   "profiles/ut1-bp.yaml": "kind: Profile\nname: ut1-bp\nsegments:\n  Global Segment:\n    business_policy:\n      - name: src-group\n        match: {source: {address_group: ut1-servers}}\n        action: {priority: normal}\n      - name: dst-svc\n        match: {destination: {service_group: ut1-svc}}\n        action: {priority: high}\n      - name: dst-both\n        match: {destination: {address_group: ut1-servers, service_group: ut1-svc}}\n        action: {priority: normal}\n      - name: src-prefix\n        match: {source: 10.20.0.0/16, protocol: udp, ip_version: ipv4}\n        action: {priority: normal}\n      - name: tcp-ports\n        match: {protocol: tcp, source_ports: 1024, destination_ports: {low: 8000, high: 8100}}\n        action: {priority: normal}\n      - name: ports-only\n        match: {destination_ports: 8080}\n        action: {priority: normal}\n      - name: gre\n        match: {protocol: gre}\n        action: {priority: normal}\n      - name: icmp\n        match: {protocol: icmp, ip_version: ipv4}\n        action: {priority: normal}\n      - name: app\n        match: {application: Salesforce}\n        action: {priority: normal}\nmodels:\n  edge6X0:\n    interfaces:\n      GE1: {mode: routed, role: wan, addressing: dhcp}\n      GE2: {mode: routed, role: wan, addressing: dhcp}\n      GE3: {mode: routed, role: wan, addressing: dhcp}\n      GE4: {mode: routed, role: wan, addressing: dhcp}\n      GE5: {mode: routed, role: wan, addressing: dhcp}\n      GE6: {mode: routed, role: wan, addressing: dhcp}\n      LAG1: {mode: routed, role: wan, addressing: dhcp}\n      LAG2: {mode: routed, role: wan, addressing: dhcp}\n      SFP1: {mode: routed, role: wan, addressing: dhcp}\n      SFP2: {mode: routed, role: wan, addressing: dhcp}\n"
+  }
+ },
+ {
+  "label": "sides",
+  "limit": null,
+  "hand": false,
+  "files": {
+   "objects/address-groups/ut1-servers.yaml": "kind: AddressGroup\nname: ut1-servers\nprefixes: [10.99.0.0/16]\n",
+   "objects/service-groups/ut1-svc.yaml": "kind: ServiceGroup\nname: ut1-svc\ntcp: [443, 8443]\nudp: [53, 123]\n",
+   "profiles/ut1-bp.yaml": "kind: Profile\nname: ut1-bp\nsegments:\n  Global Segment:\n    business_policy:\n      - name: src-group\n        match: {source: 10.30.0.0/16, ip_version: ipv4}\n        action: {priority: normal}\n      - name: dst-svc\n        match: {destination: {service_group: ut1-svc}}\n        action: {priority: high}\n      - name: dst-both\n        match: {destination: {address_group: ut1-servers, service_group: ut1-svc}}\n        action: {priority: normal}\n      - name: src-prefix\n        match: {protocol: udp}\n        action: {priority: normal}\n      - name: tcp-ports\n        match: {protocol: tcp}\n        action: {priority: normal}\n      - name: ports-only\n        match: {destination_ports: 8080}\n        action: {priority: normal}\n      - name: gre\n        match: {protocol: gre}\n        action: {priority: normal}\n      - name: icmp\n        match: {protocol: icmp, ip_version: ipv4}\n        action: {priority: normal}\n      - name: app\n        match: {application: Salesforce}\n        action: {priority: normal}\nmodels:\n  edge6X0:\n    interfaces:\n      GE1: {mode: routed, role: wan, addressing: dhcp}\n      GE2: {mode: routed, role: wan, addressing: dhcp}\n      GE3: {mode: routed, role: wan, addressing: dhcp}\n      GE4: {mode: routed, role: wan, addressing: dhcp}\n      GE5: {mode: routed, role: wan, addressing: dhcp}\n      GE6: {mode: routed, role: wan, addressing: dhcp}\n      LAG1: {mode: routed, role: wan, addressing: dhcp}\n      LAG2: {mode: routed, role: wan, addressing: dhcp}\n      SFP1: {mode: routed, role: wan, addressing: dhcp}\n      SFP2: {mode: routed, role: wan, addressing: dhcp}\n"
+  }
+ },
+ {
+  "label": "sides-c",
+  "limit": null,
+  "hand": false,
+  "files": {
+   "objects/address-groups/ut1-servers.yaml": "kind: AddressGroup\nname: ut1-servers\nprefixes: [10.99.0.0/16]\n",
+   "objects/service-groups/ut1-svc.yaml": "kind: ServiceGroup\nname: ut1-svc\ntcp: [443, 8443]\nudp: [53, 123]\n",
+   "profiles/ut1-bp.yaml": "kind: Profile\nname: ut1-bp\nsegments:\n  Global Segment:\n    business_policy:\n      - name: src-group\n        match: {source: 10.30.0.0/16, ip_version: ipv4}\n        action: {priority: normal}\n      - name: dst-svc\n        match: {destination: {service_group: ut1-svc}}\n        action: {priority: high}\n      - name: dst-both\n        match: {destination: {address_group: ut1-servers, service_group: ut1-svc}}\n        action: {priority: normal}\n      - name: src-prefix\n        match: {protocol: udp}\n        action: {priority: normal}\n      - name: tcp-ports\n        match: {protocol: tcp}\n        action: {priority: normal}\n      - name: ports-only\n        match: {destination_ports: 8080}\n        action: {priority: normal}\n      - name: gre\n        match: {protocol: gre}\n        action: {priority: normal}\n      - name: icmp\n        match: {protocol: icmp, ip_version: ipv4}\n        action: {priority: normal}\n      - name: app\n        match: {application: Salesforce}\n        action: {priority: normal}\nmodels:\n  edge6X0:\n    interfaces:\n      GE1: {mode: routed, role: wan, addressing: dhcp}\n      GE2: {mode: routed, role: wan, addressing: dhcp}\n      GE3: {mode: routed, role: wan, addressing: dhcp}\n      GE4: {mode: routed, role: wan, addressing: dhcp}\n      GE5: {mode: routed, role: wan, addressing: dhcp}\n      GE6: {mode: routed, role: wan, addressing: dhcp}\n      LAG1: {mode: routed, role: wan, addressing: dhcp}\n      LAG2: {mode: routed, role: wan, addressing: dhcp}\n      SFP1: {mode: routed, role: wan, addressing: dhcp}\n      SFP2: {mode: routed, role: wan, addressing: dhcp}\n"
+  }
+ },
+ {
+  "label": "drift-3",
+  "limit": null,
+  "hand": false,
+  "files": {
+   "objects/address-groups/ut1-servers.yaml": "kind: AddressGroup\nname: ut1-servers\nprefixes: [10.99.0.0/16]\n",
+   "objects/service-groups/ut1-svc.yaml": "kind: ServiceGroup\nname: ut1-svc\ntcp: [443, 8443]\nudp: [53, 123]\n",
+   "profiles/ut1-bp.yaml": "kind: Profile\nname: ut1-bp\nsegments:\n  Global Segment:\n    business_policy:\n      - name: src-group\n        match: {source: 10.30.0.0/16, ip_version: ipv4}\n        action: {priority: normal}\n      - name: dst-svc\n        match: {destination: {service_group: ut1-svc}}\n        action: {priority: high}\n      - name: dst-both\n        match: {destination: {address_group: ut1-servers, service_group: ut1-svc}}\n        action: {priority: normal}\n      - name: src-prefix\n        match: {protocol: udp}\n        action: {priority: normal}\n      - name: tcp-ports\n        match: {protocol: tcp}\n        action: {priority: normal}\n      - name: ports-only\n        match: {destination_ports: 8080}\n        action: {priority: normal}\n      - name: gre\n        match: {protocol: gre}\n        action: {priority: normal}\n      - name: icmp\n        match: {protocol: icmp, ip_version: ipv4}\n        action: {priority: normal}\n      - name: app\n        match: {application: Salesforce}\n        action: {priority: normal}\nmodels:\n  edge6X0:\n    interfaces:\n      GE1: {mode: routed, role: wan, addressing: dhcp}\n      GE2: {mode: routed, role: wan, addressing: dhcp}\n      GE3: {mode: routed, role: wan, addressing: dhcp}\n      GE4: {mode: routed, role: wan, addressing: dhcp}\n      GE5: {mode: routed, role: wan, addressing: dhcp}\n      GE6: {mode: routed, role: wan, addressing: dhcp}\n      LAG1: {mode: routed, role: wan, addressing: dhcp}\n      LAG2: {mode: routed, role: wan, addressing: dhcp}\n      SFP1: {mode: routed, role: wan, addressing: dhcp}\n      SFP2: {mode: routed, role: wan, addressing: dhcp}\n"
+  }
+ },
+ {
+  "label": "remove",
+  "limit": null,
+  "hand": false,
+  "files": {
+   "profiles/ut1-bp.yaml": "kind: Profile\nname: ut1-bp\nsegments:\n  Global Segment:\n    business_policy: []\nmodels:\n  edge6X0:\n    interfaces:\n      GE1: {mode: routed, role: wan, addressing: dhcp}\n      GE2: {mode: routed, role: wan, addressing: dhcp}\n      GE3: {mode: routed, role: wan, addressing: dhcp}\n      GE4: {mode: routed, role: wan, addressing: dhcp}\n      GE5: {mode: routed, role: wan, addressing: dhcp}\n      GE6: {mode: routed, role: wan, addressing: dhcp}\n      LAG1: {mode: routed, role: wan, addressing: dhcp}\n      LAG2: {mode: routed, role: wan, addressing: dhcp}\n      SFP1: {mode: routed, role: wan, addressing: dhcp}\n      SFP2: {mode: routed, role: wan, addressing: dhcp}\n"
+  }
+ },
+ {
+  "label": "remove-c",
+  "limit": null,
+  "hand": false,
+  "files": {
+   "profiles/ut1-bp.yaml": "kind: Profile\nname: ut1-bp\nsegments:\n  Global Segment:\n    business_policy: []\nmodels:\n  edge6X0:\n    interfaces:\n      GE1: {mode: routed, role: wan, addressing: dhcp}\n      GE2: {mode: routed, role: wan, addressing: dhcp}\n      GE3: {mode: routed, role: wan, addressing: dhcp}\n      GE4: {mode: routed, role: wan, addressing: dhcp}\n      GE5: {mode: routed, role: wan, addressing: dhcp}\n      GE6: {mode: routed, role: wan, addressing: dhcp}\n      LAG1: {mode: routed, role: wan, addressing: dhcp}\n      LAG2: {mode: routed, role: wan, addressing: dhcp}\n      SFP1: {mode: routed, role: wan, addressing: dhcp}\n      SFP2: {mode: routed, role: wan, addressing: dhcp}\n"
+  }
+ },
+ {
+  "label": "drift-4",
+  "limit": null,
+  "hand": false,
+  "files": {
+   "profiles/ut1-bp.yaml": "kind: Profile\nname: ut1-bp\nsegments:\n  Global Segment:\n    business_policy: []\nmodels:\n  edge6X0:\n    interfaces:\n      GE1: {mode: routed, role: wan, addressing: dhcp}\n      GE2: {mode: routed, role: wan, addressing: dhcp}\n      GE3: {mode: routed, role: wan, addressing: dhcp}\n      GE4: {mode: routed, role: wan, addressing: dhcp}\n      GE5: {mode: routed, role: wan, addressing: dhcp}\n      GE6: {mode: routed, role: wan, addressing: dhcp}\n      LAG1: {mode: routed, role: wan, addressing: dhcp}\n      LAG2: {mode: routed, role: wan, addressing: dhcp}\n      SFP1: {mode: routed, role: wan, addressing: dhcp}\n      SFP2: {mode: routed, role: wan, addressing: dhcp}\n"
+  }
+ },
+ {
+  "label": "retire",
+  "limit": null,
+  "hand": false,
+  "files": {}
+ },
+ {
+  "label": "retire-c",
+  "limit": null,
+  "hand": false,
+  "files": {}
+ },
+ {
+  "label": "drift-5",
+  "limit": null,
+  "hand": false,
+  "files": {}
+ }
+]

@@ -1,0 +1,92 @@
+[
+ {
+  "label": "create",
+  "limit": null,
+  "hand": false,
+  "files": {
+   "objects/service-groups/ut1-svc.yaml": "kind: ServiceGroup\nname: ut1-svc\ntcp: [443, {low: 8000, high: 8100}]\nudp: [53]\nicmp: [{type: 3, code: {low: 0, high: 5}}]\nicmpv6: [{type: 128}]\n"
+  }
+ },
+ {
+  "label": "create-c",
+  "limit": null,
+  "hand": false,
+  "files": {
+   "objects/service-groups/ut1-svc.yaml": "kind: ServiceGroup\nname: ut1-svc\ntcp: [443, {low: 8000, high: 8100}]\nudp: [53]\nicmp: [{type: 3, code: {low: 0, high: 5}}]\nicmpv6: [{type: 128}]\n"
+  }
+ },
+ {
+  "label": "drift-1",
+  "limit": null,
+  "hand": false,
+  "files": {
+   "objects/service-groups/ut1-svc.yaml": "kind: ServiceGroup\nname: ut1-svc\ntcp: [443, {low: 8000, high: 8100}]\nudp: [53]\nicmp: [{type: 3, code: {low: 0, high: 5}}]\nicmpv6: [{type: 128}]\n"
+  }
+ },
+ {
+  "label": "change",
+  "limit": null,
+  "hand": false,
+  "files": {
+   "objects/service-groups/ut1-svc.yaml": "kind: ServiceGroup\nname: ut1-svc\ntcp: [443, 8443, {low: 8000, high: 8200}]\nudp: [53, 123]\nicmp: [{type: 3, code: {low: 0, high: 5}}]\nicmpv6: [{type: 128}]\n"
+  }
+ },
+ {
+  "label": "change-c",
+  "limit": null,
+  "hand": false,
+  "files": {
+   "objects/service-groups/ut1-svc.yaml": "kind: ServiceGroup\nname: ut1-svc\ntcp: [443, 8443, {low: 8000, high: 8200}]\nudp: [53, 123]\nicmp: [{type: 3, code: {low: 0, high: 5}}]\nicmpv6: [{type: 128}]\n"
+  }
+ },
+ {
+  "label": "drift-2",
+  "limit": null,
+  "hand": false,
+  "files": {
+   "objects/service-groups/ut1-svc.yaml": "kind: ServiceGroup\nname: ut1-svc\ntcp: [443, 8443, {low: 8000, high: 8200}]\nudp: [53, 123]\nicmp: [{type: 3, code: {low: 0, high: 5}}]\nicmpv6: [{type: 128}]\n"
+  }
+ },
+ {
+  "label": "rename",
+  "limit": null,
+  "hand": false,
+  "files": {
+   "objects/service-groups/ut1-web.yaml": "kind: ServiceGroup\nname: ut1-web\nrenamed_from: ut1-svc\ntcp: [443, 8443, {low: 8000, high: 8200}]\nudp: [53, 123]\nicmp: [{type: 3, code: {low: 0, high: 5}}]\nicmpv6: [{type: 128}]\n"
+  }
+ },
+ {
+  "label": "rename-c",
+  "limit": null,
+  "hand": false,
+  "files": {
+   "objects/service-groups/ut1-web.yaml": "kind: ServiceGroup\nname: ut1-web\nrenamed_from: ut1-svc\ntcp: [443, 8443, {low: 8000, high: 8200}]\nudp: [53, 123]\nicmp: [{type: 3, code: {low: 0, high: 5}}]\nicmpv6: [{type: 128}]\n"
+  }
+ },
+ {
+  "label": "drift-3",
+  "limit": null,
+  "hand": false,
+  "files": {
+   "objects/service-groups/ut1-web.yaml": "kind: ServiceGroup\nname: ut1-web\nrenamed_from: ut1-svc\ntcp: [443, 8443, {low: 8000, high: 8200}]\nudp: [53, 123]\nicmp: [{type: 3, code: {low: 0, high: 5}}]\nicmpv6: [{type: 128}]\n"
+  }
+ },
+ {
+  "label": "delete",
+  "limit": null,
+  "hand": false,
+  "files": {}
+ },
+ {
+  "label": "delete-c",
+  "limit": null,
+  "hand": false,
+  "files": {}
+ },
+ {
+  "label": "drift-4",
+  "limit": null,
+  "hand": false,
+  "files": {}
+ }
+]

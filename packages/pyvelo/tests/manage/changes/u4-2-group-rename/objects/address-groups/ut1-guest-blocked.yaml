@@ -1,0 +1,3 @@
+kind: AddressGroup
+name: ut1-guest-blocked
+prefixes: [203.0.113.0/24]

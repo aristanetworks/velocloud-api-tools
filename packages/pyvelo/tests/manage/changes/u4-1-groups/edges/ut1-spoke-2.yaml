@@ -1,0 +1,19 @@
+kind: Edge
+name: ut1-spoke-2
+profile: ut1-spoke
+model: edge6X0
+vlans:
+  corp: {address: 10.2.10.1/24}
+  guest: {address: 10.2.20.1/24}
+  lab: {address: 10.2.40.1/24}
+interfaces:
+  GE1: {}
+  GE2: {}
+  GE3: {}
+  GE4: {}
+  GE5: {}
+  GE6: {}
+  LAG1: {}
+  LAG2: {}
+  SFP1: {}
+  SFP2: {}

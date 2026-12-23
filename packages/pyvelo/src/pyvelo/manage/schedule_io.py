@@ -1,0 +1,60 @@
+"""A plan from observations, and a schedule as text."""
+
+from collections.abc import Collection, Iterator, Mapping
+
+from pyvelo.config.compliance import render_compliance
+from pyvelo.config.flatten import Flat, render_path
+from pyvelo.config.life import Life
+from pyvelo.config.load import Documents
+from pyvelo.config.model import ResourceKey
+from pyvelo.config.plan import Plan, plan
+from pyvelo.config.read import Seen, holds_of, observed_flats
+from pyvelo.config.schedule import Schedule
+from pyvelo.config.steps import Hold, HoldCause, render_step
+
+
+def plan_from(
+    desired: Documents,
+    previous: Mapping[ResourceKey, Flat],
+    observations: Seen,
+    engine_created: Collection[ResourceKey],
+    lives: Mapping[ResourceKey, Life],
+) -> Plan:
+    """The plan for *desired* against what *observations* read and hold."""
+    observed = observed_flats(observations)
+    held = holds_of(observations)
+    return plan(desired, previous, observed, engine_created, held, lives=lives)
+
+
+def _why(hold: Hold) -> str:
+    field, reason = render_path(hold.field), hold.change.reason
+    match hold.cause, hold.after:
+        case HoldCause.NOT_REWRITTEN, ResourceKey() as after:
+            return (
+                f"not rewritten after {after.label} changed: {field} is held: {reason}"
+            )
+        case HoldCause.SAME_MODULE, _:
+            return f"held with {field}: {reason}"
+        case _:
+            return f"{reason}"
+
+
+def _lines(schedule: Schedule) -> Iterator[str]:
+    for phase in ("build", "remove"):
+        numbered = [
+            (n, step) for n, step in enumerate(schedule.steps, 1) if step.phase == phase
+        ]
+        if numbered:
+            yield phase
+        for n, step in numbered:
+            yield f"  {n}. {render_step(step)}"
+    for hold in schedule.held:
+        yield f"? {hold.resource.label} {render_path(hold.change.path)}: {_why(hold)}"
+    for problem in schedule.reported:
+        yield f"reported: {problem}"
+
+
+def render_schedule(schedule: Schedule) -> str:
+    """*schedule* as text: steps per phase, what is held and reported, compliance."""
+    steps = "".join(f"{line}\n" for line in _lines(schedule))
+    return steps + render_compliance(schedule.compliance)

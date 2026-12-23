@@ -1,0 +1,111 @@
+{
+  "release": "7.0.1.2",
+  "captured": "2026-12-18",
+  "modules": {
+    "deviceSettings": {
+      "top": {
+        "analyticsSettings": {},
+        "analyticsSettingsOverride": false,
+        "clientConnector": {},
+        "clientConnectorOverride": false,
+        "ha": {},
+        "ntp": {},
+        "ntpServer": {},
+        "routedInterfaces": null,
+        "snmp": {},
+        "tacacs": {},
+        "vnfs": {},
+        "wan": {"links": [], "linksAttributes": {}},
+        "wirelessLinkManagement": {"limitControlTrafficFrequency": false},
+        "zscaler": {"config": {"enabled": false}}
+      },
+      "lan": {
+        "interfaces": [],
+        "managementTraffic": {}
+      },
+      "segment": {
+        "authOverride": false,
+        "bfd": {"enabled": false, "rules": [], "rulesV6": []},
+        "css": {"enabled": false, "provider": {"logicalId": "", "ref": "deviceSettings:css:provider"}, "sites": []}
+      },
+      "segment.vpn": {
+        "backHaulEdges": []
+      },
+      "segment.dns": {
+        "localDNS": []
+      }
+    },
+    "QOS": {
+      "top": {
+        "qoe": {
+          "trans": {"latency": {"red": 80, "yellow": 50}},
+          "video": {"latency": {"red": 65, "yellow": 25}},
+          "voice": {"latency": {"red": 65, "yellow": 25}}
+        }
+      }
+    },
+    "firewall": {
+      "top": {
+        "atp_enabled": false,
+        "etm": {"description": "", "enabled": false, "etmSecurityProfile": "", "etmSecurityProfileName": "", "securityFeatures": {"idpsEnabled": false, "maliciousIpFilteringEnabled": false, "urlFilteringEnabled": false}},
+        "firewall_enabled": true,
+        "firewall_logging_enabled": false,
+        "networkProtectionSettings": {"denylist": false, "denylistDuration": 10, "detectionTime": 10, "icmpBasedAttacks": {"enableFragment": false, "enablePingOfDeath": true}, "icmpBasedAttacksEnabled": false, "ipBasedAttacks": {"enableInsecureOptions": false, "enableUnknownProtocol": false}, "ipBasedAttacksEnabled": false, "newConnectionThreshold": 25, "tcpBasedAttacks": {"enableLand": false, "enableSynFragment": false, "invalidFlags": false}, "tcpBasedAttacksEnabled": false, "tcpHalfOpenThresholdEnabled": false},
+        "networkProtectionSettingsV6": {"denylist": false, "denylistDuration": 10, "detectionTime": 10, "icmpBasedAttacks": {"enableFragment": false, "enablePingOfDeath": true}, "icmpBasedAttacksEnabled": false, "ipBasedAttacks": {"enableInsecureOptions": false, "enableUnknownProtocol": false}, "ipBasedAttacksEnabled": false, "newConnectionThreshold": 25, "tcpBasedAttacks": {"enableLand": false, "enableSynFragment": false, "invalidFlags": false}, "tcpBasedAttacksEnabled": false, "tcpHalfOpenThresholdEnabled": false},
+        "securityFeatures": {"idpsEnabled": false, "maliciousIpFilteringEnabled": false, "urlFilteringEnabled": false},
+        "statefulFirewallSettings": {"establishedTcpFlowTimeout": 7440, "nonEstablishedTcpFlowTimeout": 240, "otherFlowTimeout": 60, "udpFlowTimeout": 300},
+        "statefulFirewallSettingsV6": {"establishedTcpFlowTimeout": 7440, "nonEstablishedTcpFlowTimeout": 240, "otherFlowTimeout": 60, "udpFlowTimeout": 300},
+        "stateful_firewall_enabled": false,
+        "syslog_forwarding": false
+      },
+      "services": {"icmp": {"allowSelectedIp": [], "allowSelectedIpV6": [], "enabled": false}},
+      "services.ssh": {"allowSelectedIpV6": []},
+      "services.snmp": {"allowSelectedIpV6": []},
+      "services.localUi": {"allowSelectedIpV6": []},
+      "outbound": {"comments": null, "loggingEnabled": false, "securityServiceGroup": null}
+    }
+  },
+  "routed_rows": {
+    "routed": {},
+    "routed.l2": {
+      "losDetection": false,
+      "probeInterval": "3"
+    },
+    "routed.ospf": {
+      "enableBfd": false,
+      "exclusionRoutes": []
+    },
+    "routed.v6Detail": {
+      "clientPrefixDelegation": {"enabled": false, "tag": null, "tagLogicalId": null}
+    },
+    "routed.v6Detail.addressing": {
+      "interfaceAddress": null,
+      "tag": null,
+      "tagLogicalId": null
+    },
+    "routed.v6Detail.ospf": {
+      "authentication": false,
+      "authId": 0,
+      "authPassphrase": "",
+      "md5Authentication": false,
+      "exclusionRoutes": [],
+      "enableBfd": false
+    }
+  },
+  "edge_modules": {
+    "deviceSettings": {
+      "vlan": {
+        "override": false,
+        "fixedIp": [],
+        "ospf": {"enabled": false}
+      },
+      "vlan.dhcp": {
+        "override": false
+      },
+      "vlan.ospf": {
+        "override": false
+      },
+      "from_profile_row": ["ospf"]
+    }
+  }
+}

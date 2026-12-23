@@ -1,0 +1,55 @@
+{
+ "address_groups": [],
+ "edges": {
+  "chk-10-e": {
+   "modules": {
+    "deviceSettings": "d53479669edc64f0",
+    "firewall": "293cb69dbbbe9cae"
+   },
+   "profile": "chk-10-p",
+   "record": {
+    "activationState": "PENDING",
+    "deviceFamily": "EDGE6X0",
+    "edgeState": "NEVER_ACTIVATED",
+    "id": 7773,
+    "licenses": [
+     {
+      "id": 325,
+      "name": "VMware SD-WAN by VeloCloud POC edition, applicable to Any region, has a bandwidth up to 10 Gbps and is valid for 60 Months"
+     }
+    ],
+    "logicalId": "d9c1b65d-3a3d-5d3c-b582-a487318ee014",
+    "modelNumber": "edge6X0",
+    "name": "chk-10-e"
+   }
+  }
+ },
+ "profiles": {
+  "chk-10-p": {
+   "modules": {
+    "QOS": "720281b887fe54a2",
+    "deviceSettings": "c5668ee6e7fdc74d",
+    "firewall": "a0e7762371c46c17"
+   },
+   "record": {
+    "configurationType": "SEGMENT_BASED",
+    "id": 12247,
+    "logicalId": "b413f2f5-e245-5600-bea0-1f4367179b33",
+    "name": "chk-10-p",
+    "schemaVersion": "3.0.0"
+   }
+  }
+ },
+ "services": [
+  {
+   "data": {},
+   "edgeId": 7773,
+   "id": 33833,
+   "logicalId": "ec059fde-0c78-549d-9475-44bbac78c879",
+   "name": "Edge VNF-7773-1797652980220",
+   "object": "NETWORK_SERVICE",
+   "parentGroupId": null,
+   "type": "securityVnf"
+  }
+ ]
+}

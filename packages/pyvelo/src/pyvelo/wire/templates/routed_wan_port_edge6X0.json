@@ -1,0 +1,123 @@
+{
+  "template": {
+    "addressing": {
+      "cidrIp": null,
+      "cidrPrefix": null,
+      "gateway": null,
+      "netmask": null,
+      "type": "DHCP"
+    },
+    "advertise": false,
+    "disableV4": false,
+    "disableV6": true,
+    "disabled": false,
+    "dnsProxy": false,
+    "edgeToEdgeEncryption": true,
+    "encryptOverlay": true,
+    "evdslModemAttached": false,
+    "l2": {
+      "MTU": 1500,
+      "autonegotiation": true,
+      "duplex": "FULL",
+      "lldp": {
+        "enabled": false
+      },
+      "losDetection": false,
+      "probeInterval": "3",
+      "speed": "100M"
+    },
+    "multicast": {
+      "igmp": {
+        "enabled": false,
+        "type": "IGMP_V2"
+      },
+      "igmpHostQueryIntervalSeconds": null,
+      "igmpMaxQueryResponse": null,
+      "pim": {
+        "enabled": false,
+        "type": "PIM_SM"
+      },
+      "pimHelloTimerSeconds": null,
+      "pimKeepAliveTimerSeconds": null,
+      "pimPruneIntervalSeconds": null
+    },
+    "name": "GE1",
+    "natDirect": true,
+    "ospf": {
+      "MTU": 1380,
+      "area": "",
+      "authId": 0,
+      "authPassphrase": "",
+      "authentication": false,
+      "cost": 1,
+      "deadTimer": 40,
+      "enableBfd": false,
+      "enabled": false,
+      "helloTimer": 10,
+      "inboundRouteLearning": {
+        "defaultAction": "LEARN",
+        "filters": []
+      },
+      "md5Authentication": false,
+      "mode": "BCAST",
+      "outboundRouteAdvertisement": {
+        "defaultAction": "IGNORE",
+        "filters": []
+      },
+      "passive": false
+    },
+    "overlayPreference": "IPv4",
+    "pingResponse": true,
+    "radiusAuthentication": {
+      "aclCheck": false,
+      "enabled": false,
+      "macBypass": []
+    },
+    "rpf": "SPECIFIC",
+    "segmentId": -1,
+    "trusted": false,
+    "underlayAccounting": true,
+    "v6Detail": {
+      "addressing": {
+        "cidrIp": null,
+        "cidrPrefix": null,
+        "gateway": null,
+        "interfaceAddress": null,
+        "netmask": null,
+        "tag": null,
+        "tagLogicalId": null,
+        "type": "DHCP_STATELESS"
+      },
+      "clientPrefixDelegation": {
+        "enabled": false,
+        "tag": null,
+        "tagLogicalId": null
+      },
+      "natDirect": true,
+      "ospf": {
+        "MTU": 1380,
+        "area": "",
+        "cost": 1,
+        "deadTimer": 40,
+        "enableBfd": false,
+        "enabled": false,
+        "helloTimer": 10,
+        "inboundRouteLearning": {
+          "defaultAction": "LEARN",
+          "filters": []
+        },
+        "mode": "BCAST",
+        "outboundRouteAdvertisement": {
+          "defaultAction": "IGNORE",
+          "filters": []
+        },
+        "passive": false
+      },
+      "rpf": "SPECIFIC",
+      "trusted": false,
+      "wanOverlay": "AUTO_DISCOVERED"
+    },
+    "vlanId": null,
+    "wanOverlay": "AUTO_DISCOVERED"
+  }
+}

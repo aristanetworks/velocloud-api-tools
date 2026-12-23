@@ -1,0 +1,206 @@
+"""A module write built from the fetched reading, and whether it changes the module."""
+
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
+from typing import NamedTuple
+
+from pydantic import ValidationError
+
+from pyvelo.config.bindings.base import Names, Source
+from pyvelo.config.bindings.desired import Desired, PutError
+from pyvelo.config.bindings.edge_lan import EdgeLan
+from pyvelo.config.bindings.helpers import edge_profile_data, module_data
+from pyvelo.config.bindings.module_writes import (
+    module_payload,
+    put_creation,
+    put_source,
+)
+from pyvelo.config.bindings.put_helpers import with_module
+from pyvelo.config.compliance import PutModule
+from pyvelo.config.execute_context import Context, new_resources
+from pyvelo.config.flatten import FieldPath, flatten, starts_with, under
+from pyvelo.config.identity import wire_of
+from pyvelo.config.model import Edge, Profile, ResourceKey
+from pyvelo.config.overlay import binding_fields, written
+from pyvelo.config.read import observed_flat, read_edge_view, read_profile
+from pyvelo.config.snapshot import EdgeWire, Module, ProfileWire, Snapshot
+from pyvelo.config.state import ModuleKey, Sending
+from pyvelo.config.steps import Write
+from pyvelo.core.json import Json, same_json
+from pyvelo.wire.fills import (
+    completed,
+    completed_after_put,
+    completed_edge,
+    is_edge_module,
+    is_filled_module,
+)
+
+
+@dataclass(frozen=True)
+class ModuleWrite:
+    """The update to send, whether it changes the module, its value and its marker."""
+
+    module_id: int
+    data: dict[str, Json]
+    refs: dict[str, Json]
+    changes: bool
+    value: Profile | Edge | None
+    """The user value written; None for a creation write."""
+    sending: Sending
+    preserved: frozenset[FieldPath]
+    """The keys the reading held before the write and the write left as they were."""
+
+
+def module_of(source: Source) -> Module:
+    """*source* as a module; PutError for a record or object."""
+    if source in ("record", "object"):
+        raise PutError(f"{source} is not a module")
+    return source
+
+
+def _wire(snapshot: Snapshot, key: ResourceKey) -> ProfileWire | EdgeWire:
+    try:
+        wire = wire_of(snapshot, key)
+    except KeyError as error:
+        raise PutError(f"{key.label} is not read") from error
+    if not isinstance(wire, ProfileWire | EdgeWire):
+        raise PutError(f"{key.label} has no modules")
+    return wire
+
+
+class _Put(NamedTuple):
+    read: ProfileWire | EdgeWire
+    """The wire as fetched."""
+    after: ProfileWire | EdgeWire
+    """The wire after the put, before any fill."""
+    preserved: frozenset[FieldPath]
+    value: Profile | Edge
+    """The user value written."""
+
+
+class _Creation(NamedTuple):
+    read: ProfileWire
+    """The new profile's wire as fetched."""
+    after: ProfileWire
+    """The wire after the creation write, before any fill."""
+    names: Names
+    """The names the creation write resolved, to read the written profile back."""
+
+
+def _released(held: Iterable[FieldPath], step: Write) -> frozenset[FieldPath]:
+    """The held paths *step* writes: only a held unit rolled back is planned so."""
+    return frozenset(
+        h for h in held if any(starts_with(c.path, h) for c in step.changes)
+    )
+
+
+def _put(step: Write, fetched: Snapshot, context: Context) -> _Put | _Creation:
+    key, source = step.resource, module_of(step.source)
+    read = _wire(fetched, key)
+    ctx = Desired.of(fetched, context.version(), comment_stamp=context.comment_stamp)
+    if step.creation:
+        if not isinstance(read, ProfileWire):
+            raise PutError(f"{key.label} has no creation writes")
+        return _Creation(read, put_creation(read, source, ctx), ctx.names)
+    if isinstance(read, EdgeWire):
+        lan = EdgeLan(read, ctx.names)
+        reading = read_edge_view(lan)
+    else:
+        lan = None
+        reading = read_profile(read, ctx.names, filed_as=key.name)
+    ctx = replace(ctx, released=_released(reading.held, step))
+    new = key in new_resources(context)
+    built = written(
+        reading.value, context.desired[key], step, new=new, held=reading.held
+    )
+    if not isinstance(built, Profile | Edge):
+        raise PutError(f"{key.label} has no module writes")
+    return _Put(
+        read,
+        put_source(read, source, built, ctx, lan=lan),
+        frozenset(reading.held) - ctx.released,
+        built,
+    )
+
+
+def _filled_data(
+    read: ProfileWire | EdgeWire,
+    after: ProfileWire | EdgeWire,
+    key: ResourceKey,
+    source: Module,
+    context: Context,
+) -> dict[str, Json] | None:
+    """The data *after* holds with the fill its write carries.
+
+    None when the write carries no fill.
+    """
+    fill = context.fill
+    if fill is None:
+        return None
+    if isinstance(after, EdgeWire):
+        if not is_edge_module(source):
+            return None
+        profile = edge_profile_data(after, source)
+        return completed_edge(source, module_data(after, source), profile, fill)
+    if not is_filled_module(source) or ModuleKey(key, source) not in context.decisions:
+        return None
+    data = module_data(after, source)
+    if context.filling(key, source) is not None:
+        return completed(source, data, fill)
+    return completed_after_put(source, data, module_data(read, source), fill)
+
+
+def _completed[W: ProfileWire | EdgeWire](
+    read: ProfileWire | EdgeWire,
+    after: W,
+    key: ResourceKey,
+    source: Module,
+    context: Context,
+) -> W:
+    """*after* with the fill its write carries."""
+    data = _filled_data(read, after, key, source, context)
+    if data is None:
+        return after
+    return with_module(after, source, lambda found: found.update(data=data))
+
+
+def put_data(step: Write, fetched: Snapshot, context: Context) -> PutModule | None:
+    """The data and refs *step*'s put leaves in its module before any fill.
+
+    None when the put cannot be built.
+    """
+    try:
+        put = _put(step, fetched, context)
+    except (PutError, ValidationError):
+        return None
+    _, data, refs = module_payload(put.after, module_of(step.source))
+    return PutModule(data, refs)
+
+
+def build_write(step: Write, fetched: Snapshot, context: Context) -> ModuleWrite:
+    """*step*'s update over the *fetched* wire, with the fill it carries."""
+    key, source = step.resource, module_of(step.source)
+    put = _put(step, fetched, context)
+    # The fill goes after the put: bindings rebuild rows from templates lacking it.
+    if isinstance(put, _Creation):
+        after: ProfileWire | EdgeWire = _completed(
+            put.read, put.after, key, source, context
+        )
+        reading = read_profile(after, put.names)
+        fields = binding_fields(reading.value, source)
+        leaves = observed_flat(reading).leaves
+        value = None
+    else:
+        after = _completed(put.read, put.after, key, source, context)
+        fields = binding_fields(put.value, source)
+        leaves = flatten(put.value).leaves
+        value = put.value
+    module_id, before_data, before_refs = module_payload(put.read, source)
+    _, data, refs = module_payload(after, source)
+    # An edge's fill rides on a write its put changes; it never makes one alone.
+    changing = put.after if isinstance(after, EdgeWire) else after
+    _, changed_data, changed_refs = module_payload(changing, source)
+    same = same_json(changed_data, before_data) and same_json(changed_refs, before_refs)
+    sending = Sending(frozenset(fields), under(leaves, fields))
+    preserved = put.preserved if isinstance(put, _Put) else frozenset[FieldPath]()
+    return ModuleWrite(module_id, data, refs, not same, value, sending, preserved)

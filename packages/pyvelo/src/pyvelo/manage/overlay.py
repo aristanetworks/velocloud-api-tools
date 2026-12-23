@@ -1,0 +1,222 @@
+"""The user value a module write sends, rebuilt per binding field from leaves."""
+
+from collections.abc import Collection, Mapping
+from dataclasses import replace
+from typing import Final, TypeAliasType, get_args
+
+from pydantic import BaseModel
+
+from pyvelo.config.bindings import BY_KIND
+from pyvelo.config.bindings.base import Source
+from pyvelo.config.bindings.desired import PutError
+from pyvelo.config.flatten import (
+    FieldPath,
+    flatten,
+    is_model,
+    item_type,
+    render_path,
+    shape_of,
+    tagged_member,
+    under,
+)
+from pyvelo.config.location import Location
+from pyvelo.config.model import RESOURCES, Resource, segments_of
+from pyvelo.config.model.common import RENAMED_FROM
+from pyvelo.config.owned import kept
+from pyvelo.config.ownership import Granular, KeyedMap, Kind, Ordered, Set, Tagged
+from pyvelo.config.read import field_adapter
+from pyvelo.config.state import with_changes
+from pyvelo.config.steps import Write, is_held_key
+from pyvelo.core.json import ABSENT, Absent, Json, Value, is_list
+
+_RENAMED: Final = RENAMED_FROM[0]
+
+
+def binding_fields(resource: Resource, source: Source) -> tuple[FieldPath, ...]:
+    """The paths of *resource*'s binding fields whose binding writes to *source*."""
+    return tuple(at.path for at in _locations(resource, source))
+
+
+def _locations(resource: Resource, source: Source) -> tuple[Location, ...]:
+    registries = BY_KIND[resource.kind]
+    fields = [Location(b.field) for b in registries.resource if b.source == source]
+    fields += [
+        Location(b.field, s)
+        for s in segments_of(resource)
+        for b in registries.segment
+        if b.source == source
+    ]
+    return tuple(fields)
+
+
+def field_value(
+    model: type[BaseModel], field: str, leaves: Mapping[FieldPath, Json]
+) -> object:
+    """*model*'s field *field* rebuilt from its *leaves*, the inverse of flatten."""
+    info = model.model_fields[field]
+    _, shape = shape_of(info.annotation, info.metadata)
+    own = under(leaves, ((field,),))
+    built = _built(info.annotation, tuple(info.metadata), (field,), own)
+    if isinstance(built, Absent):
+        if _optional(info.annotation):
+            return None
+        if isinstance(shape, KeyedMap):
+            built = {}
+        elif isinstance(shape, Set | Ordered):
+            built = []
+        else:
+            return info.get_default(call_default_factory=True)
+    return field_adapter(model, field).validate_python(built)
+
+
+def resource_of(kind: Kind, leaves: Mapping[FieldPath, Json]) -> Resource:
+    """The resource of *kind* rebuilt from its *leaves*, the inverse of flatten."""
+    model = RESOURCES[kind]
+    return model.model_validate(_model(model, (), leaves))
+
+
+def written(
+    observed: Resource,
+    desired: Resource,
+    write: Write,
+    *,
+    new: bool,
+    held: Collection[FieldPath],
+) -> Resource:
+    """*observed* with *write*'s binding fields as the write sends them.
+
+    Under each key *held* names, which the reading lacks, the files' value stands
+    in; the put leaves a held key as the VCO has it.
+    """
+    fields = set(_locations(desired, write.source))
+    leaves: dict[FieldPath, Json] = {}
+    if not new:
+        fields |= set(_locations(observed, write.source))
+        read = flatten(observed)
+        keys = [p for p in held if is_held_key(p)]
+        stand_in = under(flatten(desired).leaves, keys)
+        base = replace(read, leaves={**read.leaves, **stand_in, **write.resent})
+        leaves = dict(with_changes(base, write.changes).leaves)
+    model = type(observed)
+    parts: dict[str, object] = dict(observed)
+    segments = {s: dict(v) for s, v in segments_of(observed).items()}
+    for at in sorted(fields, key=lambda f: f.path):
+        value = _desired(desired, at) if new else _rebuilt(model, at, leaves)
+        if not new and at.segment is None:
+            value = _renames_kept(value, _desired(desired, at))
+        if new and kept(_owner(model, at), at.name, value):
+            continue
+        if at.segment is None:
+            parts[at.name] = value
+        else:
+            segments.setdefault(at.segment, {})[at.name] = value
+    if "segments" in parts:
+        segment_model = _segment_model(model)
+        parts["segments"] = {
+            s: segment_model.model_validate(own) for s, own in segments.items()
+        }
+    return model.model_validate(parts)
+
+
+def _renamed(item: object, stated: object) -> object:
+    if not isinstance(item, BaseModel) or not isinstance(stated, BaseModel):
+        return item
+    old = getattr(stated, _RENAMED, None)  # nested items are not one model type
+    return item if old is None else item.model_copy(update={_RENAMED: old})
+
+
+def _renames_kept(value: object, stated: object) -> object:
+    """*value*'s items with `renamed_from` as *stated* gives it; leaves drop it."""
+    if not isinstance(value, dict) or not isinstance(stated, Mapping):
+        return value
+    return {key: _renamed(item, stated.get(key)) for key, item in value.items()}
+
+
+def _rebuilt(
+    model: type[BaseModel], at: Location, leaves: Mapping[FieldPath, Json]
+) -> object:
+    depth = len(at.path) - 1
+    own = {p[depth:]: v for p, v in under(leaves, (at.path,)).items()}
+    return field_value(_owner(model, at), at.name, own)
+
+
+def _desired(desired: Resource, at: Location) -> object:
+    holder = desired if at.segment is None else segments_of(desired)[at.segment]
+    return getattr(holder, at.name)
+
+
+def _owner(model: type[BaseModel], at: Location) -> type[BaseModel]:
+    return model if at.segment is None else _segment_model(model)
+
+
+def _segment_model(model: type[BaseModel]) -> type[BaseModel]:
+    core, _ = shape_of(model.model_fields["segments"].annotation)
+    found = item_type(core)
+    if not is_model(found):
+        raise TypeError(f"{model.__name__}'s segments are not models")
+    return found
+
+
+def _optional(annotation: object) -> bool:
+    while isinstance(annotation, TypeAliasType):
+        annotation = annotation.__value__
+    return type(None) in get_args(annotation)
+
+
+def _model(
+    model: type[BaseModel], path: FieldPath, leaves: Mapping[FieldPath, Json]
+) -> dict[str, Json]:
+    if leaves.get(path) == {}:
+        return {}
+    found: dict[str, Json] = {}
+    for name, info in model.model_fields.items():
+        at = (*path, name)
+        value = _built(info.annotation, tuple(info.metadata), at, under(leaves, (at,)))
+        if not isinstance(value, Absent):
+            found[name] = value
+    return found
+
+
+def _built(
+    annotation: object,
+    metadata: tuple[object, ...],
+    path: FieldPath,
+    leaves: Mapping[FieldPath, Json],
+) -> Value:
+    if not leaves:
+        return ABSENT
+    core, shape = shape_of(annotation, metadata)
+    depth = len(path)
+    match shape:
+        case Granular() if is_model(core):
+            built: Json = _model(core, path, leaves)
+        case Tagged(key=key):
+            member = tagged_member(core, key, leaves.get((*path, key)))
+            if member is None:
+                raise PutError(f"{render_path(path)} holds no {key} to tell its kind")
+            built = _model(member, path, leaves)
+        case KeyedMap():
+            keys = dict.fromkeys(p[depth] for p in leaves if len(p) > depth)
+            built = {
+                key: item
+                for key in keys
+                if not isinstance(
+                    item := _built(
+                        item_type(core),
+                        (),
+                        (*path, key),
+                        under(leaves, ((*path, key),)),
+                    ),
+                    Absent,
+                )
+            }
+        case Set():
+            built = [p[depth] for p in leaves if len(p) == depth + 1]
+        case Ordered():
+            order = leaves[path]
+            if not is_list(order):
+                raise PutError(f"{render_path(path)} holds no order")
+            built = [leaves[(*path, str(key))] for key in order]
+        case _:
+            built = leaves[path]
+    return built

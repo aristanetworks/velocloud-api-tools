@@ -1,0 +1,722 @@
+from dataclasses import replace
+from pathlib import Path, PurePosixPath
+from typing import Final
+
+import pytest
+from config_strategies import Drawn, documents, targets
+from drawn_documents import as_documents
+from hypothesis import given
+from pyvelo.config.load import load_documents
+from pyvelo.config.markers import references
+from pyvelo.config.model import ResourceKey, Target
+from pyvelo.config.problems import DocumentError, Problem
+from pyvelo.config.validate import check, dangling, validate
+from schedule_helpers import copy_hub_and_spokes, drop, edit
+
+SPOKE_1 = PurePosixPath("edges/ut1-spoke-1.yaml")
+SPOKE_2 = PurePosixPath("edges/ut1-spoke-2.yaml")
+SPOKE = PurePosixPath("profiles/ut1-spoke.yaml")
+HUB = PurePosixPath("profiles/ut1-hub.yaml")
+HUB_1 = PurePosixPath("edges/ut1-hub-1.yaml")
+TARGET = PurePosixPath("target.yaml")
+
+
+@pytest.fixture
+def root(tmp_path: Path) -> Path:
+    return copy_hub_and_spokes(tmp_path)
+
+
+def found(root: Path) -> tuple[Problem, ...]:
+    return validate(load_documents(root))
+
+
+def test_hub_and_spokes_is_valid(root: Path) -> None:
+    docs = load_documents(root)
+    assert validate(docs) == ()
+    assert check(docs) is docs
+
+
+def test_references_of_a_profile(root: Path) -> None:
+    docs = load_documents(root)
+    assert references(docs.profiles["ut1-spoke"]) == {
+        ResourceKey("AddressGroup", "ut1-dc-servers"),
+        ResourceKey("Edge", "ut1-hub-1"),
+    }
+    assert references(docs.profiles["ut1-hub"]) == frozenset()
+
+
+def test_references_of_an_edge(root: Path) -> None:
+    docs = load_documents(root)
+    assert references(docs.edges["ut1-spoke-1"]) == {
+        ResourceKey("Profile", "ut1-spoke")
+    }
+
+
+def test_dangling_ignores_completeness(root: Path) -> None:
+    edit(root, SPOKE_2, "  guest: {address: 10.2.20.1/24}\n", "")
+    docs = load_documents(root)
+    assert dangling(docs) == ()
+    assert len(validate(docs)) == 1
+
+
+def test_unknown_hub_is_reported_where_it_is_named(root: Path) -> None:
+    edit(root, SPOKE, "hubs: [ut1-hub-1]", "hubs: [ut1-hub-9]")
+    [problem] = dangling(load_documents(root))
+    assert problem.file == SPOKE
+    assert problem.location == 'segments["Global Segment"].vpn.hubs'
+    assert problem.message == (
+        "no Edge named ut1-hub-9; name one of: ut1-hub-1, ut1-spoke-1, ut1-spoke-2"
+    )
+
+
+def test_a_rule_may_name_a_domain_only_group(root: Path) -> None:
+    edit(
+        root,
+        "objects/address-groups/ut1-dc-servers.yaml",
+        "prefixes: [10.99.0.0/16]",
+        "domains: [login.example.com]",
+    )
+    docs = load_documents(root)
+    assert docs.address_groups["ut1-dc-servers"].prefixes == ()
+    assert validate(docs) == ()
+
+
+def test_unknown_address_group_in_a_rule(root: Path) -> None:
+    edit(root, SPOKE, "address_group: ut1-dc-servers", "address_group: nope")
+    [problem] = dangling(load_documents(root))
+    assert problem.file == SPOKE
+    assert (
+        problem.location
+        == 'segments["Global Segment"].firewall.block-x.match.destination.address_group'
+    )
+    assert problem.message == "no AddressGroup named nope; name one of: ut1-dc-servers"
+
+
+def test_unknown_profile(root: Path) -> None:
+    edit(root, SPOKE_2, "profile: ut1-spoke", "profile: nope")
+    [problem] = found(root)
+    assert problem.file == SPOKE_2
+    assert problem.location == "profile"
+    assert problem.message.startswith("no Profile named nope; name one of: ")
+
+
+def test_edge_vlan_unknown_to_its_profile(root: Path) -> None:
+    edit(root, SPOKE_2, "  guest:", "  lobby:")
+    problems = found(root)
+    assert (
+        Problem(
+            SPOKE_2,
+            "vlans",
+            "lobby is not one of profile ut1-spoke's vlans;"
+            " name one of: corp, guest, voice",
+        )
+        in problems
+    )
+
+
+def test_dangling_profile_reports_only_the_reference(root: Path) -> None:
+    edit(root, SPOKE_2, "profile: ut1-spoke", "profile: nope")
+    edit(root, SPOKE_2, "  guest:", "  lobby:")
+    [problem] = found(root)
+    assert problem.location == "profile"
+
+
+def test_per_edge_vlan_without_an_address(root: Path) -> None:
+    edit(root, SPOKE_2, "  guest: {address: 10.2.20.1/24}\n", "")
+    assert found(root) == (
+        Problem(
+            SPOKE_2,
+            "vlans.guest",
+            "VLAN guest is per-edge on profile ut1-spoke, and GE2 carries it;"
+            " state its address (the VCO refuses the edge's settings without one)",
+        ),
+    )
+
+
+def test_per_edge_vlan_on_no_port_without_an_address(root: Path) -> None:
+    edit(root, SPOKE, "vlans: [corp, guest, voice]", "vlans: [corp, voice]")
+    edit(root, SPOKE_2, "  guest: {address: 10.2.20.1/24}\n", "")
+    assert found(root) == (
+        Problem(
+            SPOKE_2,
+            "vlans.guest",
+            "VLAN guest is per-edge on profile ut1-spoke; state its address",
+        ),
+    )
+
+
+def test_an_edge_address_may_have_its_own_prefix_length(root: Path) -> None:
+    edit(root, SPOKE_1, "10.1.10.1/24", "10.1.10.1/25")
+    assert found(root) == ()
+
+
+@pytest.mark.parametrize(
+    ("dhcp", "refused"),
+    [
+        ("{mode: server, lease: 24h}", ()),
+        ("{mode: relay, servers: [10.0.0.67]}", ("relay",)),
+        ("{mode: off}", ("off",)),
+    ],
+)
+def test_fixed_ips_need_the_profile_vlans_dhcp_server(
+    root: Path, dhcp: str, refused: tuple[str, ...]
+) -> None:
+    per_edge = "    addressing: {mode: per_edge}\n    dhcp: "
+    edit(root, SPOKE, per_edge + "{mode: server, lease: 24h}", per_edge + dhcp)
+    edit(
+        root,
+        SPOKE_1,
+        "corp: {address: 10.1.10.1/24}",
+        "corp: {address: 10.1.10.1/24, fixed: [{mac: 00:00:5e:00:53:01,"
+        " address: 10.1.10.20}]}",
+    )
+    assert found(root) == tuple(
+        Problem(
+            SPOKE_1,
+            "vlans.corp.fixed",
+            f"VLAN corp's DHCP is {mode} on profile ut1-spoke;"
+            " fixed IPs need the DHCP server, so remove them",
+        )
+        for mode in refused
+    )
+
+
+def test_shared_vlan_with_an_address(root: Path) -> None:
+    edit(
+        root,
+        SPOKE_2,
+        "guest: {address: 10.2.20.1/24}",
+        "voice: {address: 1.1.1.1/24}\n  guest: {address: 10.2.20.1/24}",
+    )
+    assert found(root) == (
+        Problem(
+            SPOKE_2,
+            "vlans.voice",
+            "VLAN voice is shared on profile ut1-spoke; remove its address",
+        ),
+    )
+
+
+def test_profile_without_a_section_for_the_model(root: Path) -> None:
+    docs = load_documents(root)
+    spoke = docs.profiles["ut1-spoke"].model_copy(update={"models": {}})
+    docs = replace(docs, profiles={**docs.profiles, "ut1-spoke": spoke})
+    assert Problem(
+        SPOKE_2,
+        "model",
+        "profile ut1-spoke has no settings for edge6X0; add models.edge6X0 to it",
+    ) in validate(docs)
+
+
+def test_static_port_without_an_address(root: Path) -> None:
+    edit(root, HUB_1, "GE4: {address: 192.0.2.2/30}", "GE4: {}")
+    assert found(root) == (
+        Problem(
+            HUB_1,
+            "interfaces.GE4",
+            "GE4 is static on profile ut1-hub; state its address",
+        ),
+    )
+
+
+def test_address_on_a_port_that_is_not_static(root: Path) -> None:
+    edit(root, HUB_1, "GE1: {}", "GE1: {address: 192.0.2.6/30}")
+    assert found(root) == (
+        Problem(
+            HUB_1,
+            "interfaces.GE1.address",
+            "GE1 is not static on profile ut1-hub; remove its address",
+        ),
+    )
+
+
+def test_no_licence_anywhere(root: Path) -> None:
+    edit(root, TARGET, "licence: lab-licence", "")
+    problems = found(root)
+    assert len(problems) == 3
+    assert (
+        Problem(
+            SPOKE_2,
+            "licence",
+            "no licence: state one on the edge or in target.yaml",
+        )
+        in problems
+    )
+
+
+def test_edge_licence_satisfies_a_target_without_one(root: Path) -> None:
+    edit(root, TARGET, "licence: lab-licence", "")
+    for name in ("ut1-hub-1", "ut1-spoke-1", "ut1-spoke-2"):
+        edit(
+            root, PurePosixPath(f"edges/{name}.yaml"), "model:", "licence: std\nmodel:"
+        )
+    assert found(root) == ()
+
+
+def test_hub_whose_profile_has_vpn_off(root: Path) -> None:
+    edit(root, HUB, "    vpn: {}\n", "    firewall: []\n")
+    assert found(root) == (
+        Problem(
+            SPOKE,
+            'segments["Global Segment"].vpn.hubs',
+            "Edge ut1-hub-1 is a hub but its profile ut1-hub has VPN off;"
+            ' add segments["Global Segment"].vpn to ut1-hub',
+        ),
+        Problem(
+            SPOKE,
+            'segments["Global Segment"].vpn.backhaul',
+            "Edge ut1-hub-1 is a backhaul hub but its profile ut1-hub has VPN off;"
+            ' add segments["Global Segment"].vpn to ut1-hub',
+        ),
+    )
+
+
+def test_a_backhaul_hub_must_be_a_hub(root: Path) -> None:
+    edit(root, SPOKE, "hubs: [ut1-hub-1]", "hubs: []")
+    assert found(root) == (
+        Problem(
+            SPOKE,
+            'segments["Global Segment"].vpn.backhaul',
+            "Edge ut1-hub-1 is a backhaul hub but not a hub;"
+            ' add it to segments["Global Segment"].vpn.hubs',
+        ),
+    )
+
+
+def test_check_raises_every_problem(root: Path) -> None:
+    edit(root, SPOKE_2, "  guest: {address: 10.2.20.1/24}\n", "")
+    docs = load_documents(root)
+    with pytest.raises(DocumentError) as caught:
+        check(docs)
+    assert caught.value.problems == validate(docs)
+
+
+@given(targets(), documents())
+def test_generated_documents_are_valid(target: Target, drawn: Drawn) -> None:
+    docs = as_documents(target, drawn)
+    assert validate(docs) == ()
+
+
+def test_profile_segment_other_than_global(root: Path) -> None:
+    edit(root, HUB, "  Global Segment:\n    vpn: {}", "  Branch:\n    vpn: {}")
+    assert Problem(
+        HUB,
+        "segments.Branch",
+        "segment Branch: only Global Segment is supported in this version",
+    ) in found(root)
+
+
+def test_a_profile_without_the_global_segment_is_refused(root: Path) -> None:
+    edit(root, HUB, "segments:\n  Global Segment:\n    vpn: {}\n", "")
+    assert Problem(
+        HUB,
+        "segments",
+        'a profile needs the Global Segment; add segments["Global Segment"]',
+    ) in found(root)
+
+
+def test_edge_segment_other_than_global(root: Path) -> None:
+    edit(root, HUB_1, "  Global Segment:", "  Branch:")
+    assert found(root) == (
+        Problem(
+            HUB_1,
+            "segments.Branch",
+            "segment Branch: only Global Segment is supported in this version",
+        ),
+    )
+
+
+def test_vlan_segment_other_than_global(root: Path) -> None:
+    edit(
+        root,
+        SPOKE,
+        "    vlan_id: 20\n    segment: Global Segment",
+        "    vlan_id: 20\n    segment: Branch",
+    )
+    assert found(root) == (
+        Problem(
+            SPOKE,
+            "vlans.guest.segment",
+            "segment Branch: only Global Segment is supported in this version",
+        ),
+    )
+
+
+def test_lan_port_segment_other_than_global(root: Path) -> None:
+    edit(root, HUB, "static, segment: Global Segment", "static, segment: Branch")
+    assert found(root) == (
+        Problem(
+            HUB,
+            "models.edge6X0.interfaces.GE4.segment",
+            "segment Branch: only Global Segment is supported in this version",
+        ),
+    )
+
+
+def test_hub_vpn_only_in_another_segment(root: Path) -> None:
+    edit(root, HUB, "  Global Segment:\n    vpn: {}", "  Branch:\n    vpn: {}")
+    assert found(root) == (
+        Problem(
+            SPOKE,
+            'segments["Global Segment"].vpn.hubs',
+            "Edge ut1-hub-1 is a hub but its profile ut1-hub has VPN off;"
+            ' add segments["Global Segment"].vpn to ut1-hub',
+        ),
+        Problem(
+            SPOKE,
+            'segments["Global Segment"].vpn.backhaul',
+            "Edge ut1-hub-1 is a backhaul hub but its profile ut1-hub has VPN off;"
+            ' add segments["Global Segment"].vpn to ut1-hub',
+        ),
+        Problem(
+            HUB,
+            "segments",
+            'a profile needs the Global Segment; add segments["Global Segment"]',
+        ),
+        Problem(
+            HUB,
+            "segments.Branch",
+            "segment Branch: only Global Segment is supported in this version",
+        ),
+    )
+
+
+def test_an_edge_file_on_an_abandoned_profile_is_invalid(root: Path) -> None:
+    drop(root, SPOKE)
+    drop(root, SPOKE_2)
+    assert Problem(
+        SPOKE_1,
+        "profile",
+        "no Profile named ut1-spoke; name one of: ut1-hub",
+    ) in validate(load_documents(root))
+
+
+def test_a_retired_profile_still_in_the_files_is_a_problem(root: Path) -> None:
+    edit(
+        root,
+        TARGET,
+        "licence: lab-licence",
+        "licence: lab-licence\nretire:\n  profiles: [ut1-spoke]",
+    )
+    assert found(root) == (
+        Problem(
+            TARGET,
+            "retire.profiles",
+            "retired and still in profiles/ut1-spoke.yaml; remove one",
+        ),
+    )
+
+
+def test_a_retired_name_that_matches_nothing_is_accepted(root: Path) -> None:
+    edit(
+        root,
+        TARGET,
+        "licence: lab-licence",
+        "licence: lab-licence\nretire:\n  edges: [gone-1]",
+    )
+    assert found(root) == ()
+
+
+GROUP_FILE = PurePosixPath("objects/address-groups/ut1-dc-servers.yaml")
+
+
+def rename(root: Path, file: PurePosixPath, name: str, old: str) -> None:
+    edit(root, file, f"name: {name}\n", f"name: {name}\nrenamed_from: {old}\n")
+
+
+def rename_problem(file: PurePosixPath, message: str) -> Problem:
+    return Problem(file, "renamed_from", message)
+
+
+def retire_edges(root: Path, names: str) -> None:
+    edit(
+        root,
+        TARGET,
+        "licence: lab-licence",
+        f"licence: lab-licence\nretire:\n  edges: [{names}]",
+    )
+
+
+def test_a_valid_rename_has_no_problem(root: Path) -> None:
+    rename(root, SPOKE_1, "ut1-spoke-1", "ut1-spoke-old")
+    rename(root, SPOKE, "ut1-spoke", "ut1-spoke-older")
+    rename(root, GROUP_FILE, "ut1-dc-servers", "ut1-dc")
+    assert found(root) == ()
+
+
+def test_a_valid_rename_beside_an_unrelated_retire_list_has_no_problem(
+    root: Path,
+) -> None:
+    rename(root, SPOKE_1, "ut1-spoke-1", "ut1-spoke-old")
+    retire_edges(root, "gone-1")
+    assert found(root) == ()
+
+
+def test_a_rename_from_its_own_name_is_a_problem(root: Path) -> None:
+    rename(root, SPOKE_1, "ut1-spoke-1", "ut1-spoke-1")
+    assert found(root) == (
+        rename_problem(
+            SPOKE_1, "renamed_from is the resource's own name; drop renamed_from"
+        ),
+    )
+
+
+def test_a_rename_from_a_self_renamed_resource_is_not_a_chain(root: Path) -> None:
+    rename(root, SPOKE_1, "ut1-spoke-1", "ut1-spoke-1")
+    rename(root, SPOKE_2, "ut1-spoke-2", "ut1-spoke-1")
+    assert found(root) == (
+        rename_problem(
+            SPOKE_1, "renamed_from is the resource's own name; drop renamed_from"
+        ),
+        rename_problem(
+            SPOKE_2,
+            "edges/ut1-spoke-1.yaml still states ut1-spoke-1;"
+            " remove it or drop renamed_from",
+        ),
+    )
+
+
+def test_a_rename_from_a_name_the_files_still_state_is_a_problem(root: Path) -> None:
+    rename(root, SPOKE_1, "ut1-spoke-1", "ut1-spoke-2")
+    assert found(root) == (
+        rename_problem(
+            SPOKE_1,
+            "edges/ut1-spoke-2.yaml still states ut1-spoke-2;"
+            " remove it or drop renamed_from",
+        ),
+    )
+
+
+def test_two_resources_renamed_from_one_name_are_a_problem(root: Path) -> None:
+    rename(root, SPOKE_1, "ut1-spoke-1", "ut1-old")
+    rename(root, SPOKE_2, "ut1-spoke-2", "ut1-old")
+    message = "ut1-old is renamed to both ut1-spoke-1 and ut1-spoke-2"
+    assert found(root) == (
+        rename_problem(SPOKE_1, message),
+        rename_problem(SPOKE_2, message),
+    )
+
+
+def test_three_resources_renamed_from_one_name_are_listed(root: Path) -> None:
+    rename(root, SPOKE_1, "ut1-spoke-1", "ut1-old")
+    rename(root, SPOKE_2, "ut1-spoke-2", "ut1-old")
+    rename(root, HUB_1, "ut1-hub-1", "ut1-old")
+    message = "ut1-old is renamed to ut1-hub-1, ut1-spoke-1 and ut1-spoke-2"
+    assert found(root) == (
+        rename_problem(HUB_1, message),
+        rename_problem(SPOKE_1, message),
+        rename_problem(SPOKE_2, message),
+    )
+
+
+def test_a_chain_of_renames_is_a_problem(root: Path) -> None:
+    rename(root, SPOKE_2, "ut1-spoke-2", "ut1-older")
+    rename(root, SPOKE_1, "ut1-spoke-1", "ut1-spoke-2")
+    assert found(root) == (
+        rename_problem(
+            SPOKE_1,
+            "ut1-spoke-2 is itself renamed from ut1-older; rename one step per change",
+        ),
+    )
+
+
+def test_a_rename_from_a_retired_name_is_a_problem(root: Path) -> None:
+    rename(root, SPOKE_1, "ut1-spoke-1", "ut1-old")
+    retire_edges(root, "ut1-old")
+    assert found(root) == (
+        rename_problem(SPOKE_1, "ut1-old is on the retire list; remove one"),
+    )
+
+
+def test_wan_link_on_a_port_that_is_not_a_routed_wan_port(root: Path) -> None:
+    with (root / SPOKE_2).open("a") as file:
+        file.write(
+            "wan_links:\n"
+            "  isp-a: {mode: public, interfaces: [GE3]}\n"
+            "  isp-b: {mode: public, interfaces: [GE1, GE4], source: 192.0.2.10,"
+            " next_hop: 192.0.2.1}\n"
+        )
+    assert found(root) == (
+        Problem(
+            SPOKE_2,
+            "wan_links.isp-b.interfaces",
+            "GE1 is not a routed wan port on profile ut1-spoke; name one of:"
+            " GE3, GE4, GE5, GE6, LAG1, LAG2, SFP1, SFP2",
+        ),
+    )
+
+
+def override(root: Path, file: PurePosixPath, line: str, port: str) -> None:
+    edit(root, file, line, "")
+    with (root / file).open("a") as stream:
+        stream.write(f"overrides:\n  interfaces:\n    {port}\n")
+
+
+def test_a_wan_link_follows_the_role_an_override_gives_its_port(root: Path) -> None:
+    edit(root, HUB_1, "  GE3: {}\n", "")
+    override(
+        root,
+        HUB_1,
+        "  GE4: {address: 192.0.2.2/30}\n",
+        "GE4: {mode: routed, role: wan, addressing: dhcp}\n"
+        "    GE3: {mode: routed, role: lan, addressing: dhcp}",
+    )
+    with (root / HUB_1).open("a") as file:
+        file.write(
+            "wan_links:\n"
+            "  isp-a: {mode: public, interfaces: [GE4]}\n"
+            "  isp-b: {mode: public, interfaces: [GE3]}\n"
+        )
+    assert found(root) == (
+        Problem(
+            HUB_1,
+            "wan_links.isp-b.interfaces",
+            "GE3 is not a routed wan port on this edge; name one of:"
+            " GE1, GE2, GE4, GE5, GE6, LAG1, LAG2, SFP1, SFP2",
+        ),
+    )
+
+
+def test_a_profile_static_port_overridden_needs_no_inherited_address(
+    root: Path,
+) -> None:
+    line = "  GE4: {address: 192.0.2.2/30}\n"
+    override(root, HUB_1, line, "GE4: {mode: routed, role: wan, addressing: dhcp}")
+    assert found(root) == ()
+
+
+def test_an_override_of_a_switched_profile_port_is_refused(root: Path) -> None:
+    port = "GE1: {mode: routed, role: lan, addressing: static, address: 10.0.0.1/24}"
+    override(root, SPOKE_2, "  GE1: {}\n", port)
+    assert found(root) == (
+        Problem(
+            SPOKE_2,
+            "overrides.interfaces.GE1",
+            "GE1 is access on profile ut1-spoke; overriding it as routed is not"
+            " supported yet",
+        ),
+    )
+
+
+def test_override_segment_other_than_global(root: Path) -> None:
+    port = "GE3: {mode: routed, role: lan, addressing: dhcp, segment: Branch}"
+    override(root, HUB_1, "  GE3: {}\n", port)
+    assert found(root) == (
+        Problem(
+            HUB_1,
+            "overrides.interfaces.GE3.segment",
+            "segment Branch: only Global Segment is supported in this version",
+        ),
+    )
+
+
+USER_DEFINED_GE3: Final = (
+    "GE3: {mode: routed, role: wan, addressing: dhcp, overlay: user_defined}"
+)
+GE3_LINK: Final = "wan_links:\n  isp-a: {mode: public, interfaces: [GE3]}\n"
+
+
+def link_ge3(root: Path, file: PurePosixPath) -> None:
+    with (root / file).open("a") as stream:
+        stream.write(GE3_LINK)
+
+
+def test_a_profile_user_defined_port_needs_a_link_on_each_of_its_edges(
+    root: Path,
+) -> None:
+    edit(
+        root,
+        SPOKE,
+        "      GE3: {mode: routed, role: wan, addressing: dhcp}\n",
+        f"      {USER_DEFINED_GE3}\n",
+    )
+    link_ge3(root, SPOKE_2)
+    message = (
+        "GE3's overlay is user_defined on profile ut1-spoke;"
+        " state a WAN link on GE3 in wan_links"
+    )
+    assert found(root) == (Problem(SPOKE_1, "wan_links", message),)
+
+
+def test_an_override_with_a_user_defined_overlay_needs_a_link(root: Path) -> None:
+    override(root, SPOKE_2, "  GE3: {}\n", USER_DEFINED_GE3)
+    assert found(root) == (
+        Problem(
+            SPOKE_2,
+            "overrides.interfaces.GE3.overlay",
+            "GE3's overlay is user_defined on this edge;"
+            " state a WAN link on GE3 in wan_links",
+        ),
+    )
+    link_ge3(root, SPOKE_2)
+    assert found(root) == ()
+
+
+GUEST_OVERRIDE: Final = "overrides:\n  vlans:\n    guest: {address: 10.2.20.1/25}\n"
+GUEST_ADDRESS: Final = "  guest: {address: 10.2.20.1/24}\n"
+
+
+def test_a_vlan_taken_over_needs_no_address_in_vlans(root: Path) -> None:
+    edit(root, SPOKE_2, GUEST_ADDRESS, "")
+    (root / SPOKE_2).write_text((root / SPOKE_2).read_text() + GUEST_OVERRIDE)
+    assert found(root) == ()
+
+
+def test_a_vlan_both_inherited_and_taken_over_is_refused(root: Path) -> None:
+    (root / SPOKE_2).write_text((root / SPOKE_2).read_text() + GUEST_OVERRIDE)
+    with pytest.raises(DocumentError, match=r"overrides\.vlans\.guest: guest is also"):
+        load_documents(root)
+
+
+LOCAL_GUEST: Final = "guest: {vlan_id: 40, address: 10.2.40.1/24}"
+LOCAL_20: Final = "cams: {vlan_id: 20, address: 10.2.40.1/24}"
+
+
+@pytest.mark.parametrize(
+    ("local", "where", "problem"),
+    [
+        (LOCAL_GUEST, "local_vlans.guest", "profile ut1-spoke has a VLAN named guest;"),
+        (
+            LOCAL_20,
+            "local_vlans.cams.vlan_id",
+            "profile ut1-spoke's VLAN guest has VLAN ID 20;",
+        ),
+    ],
+)
+def test_a_local_vlan_the_profile_has_is_refused(
+    root: Path, local: str, where: str, problem: str
+) -> None:
+    (root / SPOKE_2).write_text(
+        (root / SPOKE_2).read_text() + f"local_vlans:\n  {local}\n"
+    )
+    [refused] = found(root)
+    assert (refused.file, refused.location) == (SPOKE_2, where)
+    assert refused.message.startswith(problem)
+
+
+def test_a_local_vlan_on_no_profile_vlan_is_valid(root: Path) -> None:
+    (root / SPOKE_2).write_text(
+        (root / SPOKE_2).read_text()
+        + "local_vlans:\n  cams: {vlan_id: 40, address: 10.2.40.1/26,"
+        " pool: {start: 10, size: 20}, dhcp: {mode: server, lease: 4h}}\n"
+    )
+    assert found(root) == ()
+
+
+def test_a_switched_override_names_profile_and_local_vlans(root: Path) -> None:
+    override(root, SPOKE_2, "  GE2: {}\n", "GE2: {mode: trunk, vlans: [cams, voice]}")
+    with (root / SPOKE_2).open("a") as file:
+        file.write("local_vlans:\n  cams: {vlan_id: 40, address: 10.2.40.1/26}\n")
+    assert found(root) == ()
+
+
+def test_a_switched_override_naming_an_unknown_vlan_is_refused(root: Path) -> None:
+    override(root, SPOKE_2, "  GE1: {}\n", "GE1: {mode: access, vlan: cams}")
+    assert found(root) == (
+        Problem(
+            SPOKE_2,
+            "overrides.interfaces.GE1.vlan",
+            "unknown VLAN cams; name one of profile ut1-spoke's vlans or local_vlans:"
+            " corp, guest, voice",
+        ),
+    )

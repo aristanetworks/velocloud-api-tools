@@ -1,0 +1,331 @@
+import copy
+from datetime import timedelta
+from ipaddress import IPv4Interface
+from typing import Any, Final
+
+import pytest
+from fill_helpers import row_named, rows_by_name
+from lab_stages import edited, profile_at, readable
+from put_context import desired_at
+from pyvelo.config.bindings.desired import PutError
+from pyvelo.config.bindings.interfaces_get import INTERFACES
+from pyvelo.config.bindings.interfaces_put import put_models
+from pyvelo.config.bindings.puts import INTERFACES_PUT, VLANS_PUT
+from pyvelo.config.bindings.vlan_dhcp_get import DhcpPool, dhcp_pool
+from pyvelo.config.bindings.vlans_get import VLANS, networks
+from pyvelo.config.bindings.vlans_put import put_vlans
+from pyvelo.config.model.common import GLOBAL_SEGMENT, lan_ports
+from pyvelo.config.model.profile import (
+    Access,
+    Disabled,
+    Interface,
+    ModelSettings,
+    Routed,
+    Trunk,
+)
+from pyvelo.config.model.vlan import DhcpServer, PerEdge, Shared, Vlan
+from pyvelo.config.snapshot import ProfileWire
+from pyvelo.core.json import Json
+from pyvelo.wire.routed_rows import WanOverlay
+from wire_approx import differences
+
+POOL_KEYS: Final = ("netmask", "baseDhcpAddr", "numDhcpAddr")
+DAY: Final = DhcpServer(mode="server", lease=timedelta(days=1))
+
+
+def spoke(stage: str, name: str = "ut1-spoke") -> ProfileWire:
+    return profile_at(stage, name)[0]
+
+
+def vlans_at(stage: str, name: str = "ut1-spoke") -> dict[str, Vlan]:
+    return readable(VLANS.get(*profile_at(stage, name)))
+
+
+def models_at(stage: str, name: str = "ut1-spoke") -> dict[str, ModelSettings]:
+    return readable(INTERFACES.get(*profile_at(stage, name)))
+
+
+def data(wire: ProfileWire) -> Any:
+    return wire.modules["deviceSettings"]["data"]
+
+
+def network(wire: ProfileWire, name: str) -> dict[str, Json]:
+    return row_named(networks(wire), name)
+
+
+def ports(wire: ProfileWire, path: str, family: str = "edge6X0") -> dict[str, Any]:
+    block = data(wire)["models"][family]
+    rows = block["lan"]["interfaces"] if path == "switched" else block[path]
+    return rows_by_name(rows)
+
+
+def with_port(
+    stage: str, port: str, mode: Interface, name: str = "ut1-spoke"
+) -> dict[str, ModelSettings]:
+    found = models_at(stage, name)
+    interfaces = {**found["edge6X0"].interfaces, port: mode}
+    return {**found, "edge6X0": ModelSettings(interfaces=interfaces)}
+
+
+def test_models_put_skips_a_vlan_row_without_a_name() -> None:
+    wire = spoke("17-spoke-edges")
+    nameless = edited(
+        wire, lambda m: m["deviceSettings"]["data"]["lan"]["networks"][0].pop("name")
+    )
+    with pytest.raises(PutError, match="VLAN corp has no row"):
+        put_models(nameless, models_at("17-spoke-edges"), desired_at("17-spoke-edges"))
+
+
+def test_models_put_ignores_a_true_vlan_id() -> None:
+    wire = spoke("17-spoke-edges")
+    one = edited(
+        wire,
+        lambda m: m["deviceSettings"]["data"]["lan"]["networks"][0].update(vlanId=True),
+    )
+    with pytest.raises(PutError, match="VLAN corp has no row"):
+        put_models(one, models_at("17-spoke-edges"), desired_at("17-spoke-edges"))
+
+
+def test_changing_a_lease_patches_only_the_lease() -> None:
+    wire = spoke("10-vlans")
+    value = vlans_at("10-vlans")
+    hour = DhcpServer(mode="server", lease=timedelta(hours=1))
+    value["corp"] = value["corp"].model_copy(update={"dhcp": hour})
+    written = put_vlans(wire, value, desired_at("10-vlans"))
+    assert differences(data(wire), data(written)) == [
+        "lan.networks.1.dhcp.leaseTimeSeconds"
+    ]
+
+
+def test_renaming_a_vlan_keeps_its_row() -> None:
+    wire = spoke("10-vlans")
+    value = {
+        ("office" if name == "corp" else name): vlan
+        for name, vlan in vlans_at("10-vlans").items()
+    }
+    written = put_vlans(wire, value, desired_at("10-vlans"))
+    assert differences(data(wire), data(written)) == ["lan.networks.1.name"]
+    assert network(written, "office")["multicast"] == network(wire, "corp")["multicast"]
+
+
+@pytest.mark.parametrize(
+    ("length", "netmask", "base", "count"),
+    [
+        (24, "255.255.255.0", 13, 242),
+        (23, "255.255.254.0", 13, 498),
+        (25, "255.255.255.128", 13, 114),
+        (28, "255.255.255.240", 8, 7),
+        (30, "255.255.255.252", 2, 1),
+    ],
+)
+def test_dhcp_pool_by_prefix(length: int, netmask: str, base: int, count: int) -> None:
+    assert dhcp_pool(length) == DhcpPool(netmask, base, count, 10)
+
+
+@pytest.mark.parametrize("length", [31, 32])
+def test_a_prefix_with_no_host_range_has_no_pool(length: int) -> None:
+    with pytest.raises(ValueError, match=f"/{length}"):
+        dhcp_pool(length)
+
+
+@pytest.mark.parametrize("length", [25, 28, 30])
+def test_vlan_put_writes_the_pool_its_prefix_takes(length: int) -> None:
+    wire = spoke("10-vlans")
+    value = {
+        **vlans_at("10-vlans"),
+        "pe": Vlan(
+            vlan_id=100,
+            addressing=PerEdge(mode="per_edge", prefix_length=length),
+            dhcp=DAY,
+        ),
+        "sh": Vlan(
+            vlan_id=101,
+            addressing=Shared(
+                mode="shared", address=IPv4Interface(f"10.1.0.1/{length}")
+            ),
+            dhcp=DAY,
+        ),
+    }
+    written = put_vlans(wire, value, desired_at("10-vlans"))
+    pool = dhcp_pool(length)
+    for name in ("pe", "sh"):
+        row = network(written, name)
+        assert [row[key] for key in POOL_KEYS] == [pool.netmask, pool.base, pool.count]
+    assert VLANS.get(written, profile_at("10-vlans")[1]) == value
+
+
+def test_a_24_vlan_is_written_as_the_ui_does() -> None:
+    written = put_vlans(
+        spoke("09-backhaul"), vlans_at("10-vlans"), desired_at("10-vlans")
+    )
+    for name in ("corp", "guest", "voice"):
+        assert network(written, name) == network(spoke("10-vlans"), name)
+
+
+def test_changing_a_prefix_moves_the_pool_with_it() -> None:
+    wire = spoke("10-vlans")
+    value = vlans_at("10-vlans")
+    narrow = PerEdge(mode="per_edge", prefix_length=28)
+    value["corp"] = value["corp"].model_copy(update={"addressing": narrow})
+    written = put_vlans(wire, value, desired_at("10-vlans"))
+    before, after = network(wire, "corp"), network(written, "corp")
+    assert {
+        k for k in before.keys() | after.keys() if before.get(k) != after.get(k)
+    } == {*POOL_KEYS}
+
+
+def test_vlan_put_touches_no_port_row() -> None:
+    wire = spoke("14-delete-vlan1")
+    written = put_vlans(wire, {}, desired_at("14-delete-vlan1"))
+    assert data(written)["models"] == data(wire)["models"]
+
+
+def test_port_made_routed_leaves_no_switched_row() -> None:
+    wire = spoke("02-hub-profile-created", "ut1-hub")
+    value = models_at("03-hub-ge4-routed", "ut1-hub")
+    written = put_models(wire, value, desired_at("02-hub-profile-created"))
+    for port in ("GE1", "GE2"):
+        assert port in ports(written, "routedInterfaces")
+        assert port not in ports(written, "switched")
+
+
+def test_routed_port_changing_role_is_written_as_the_ui_does() -> None:
+    wire = spoke("02-hub-profile-created", "ut1-hub")
+    value = models_at("03-hub-ge4-routed", "ut1-hub")
+    written = put_models(wire, value, desired_at("02-hub-profile-created"))
+    after = ports(spoke("03-hub-ge4-routed", "ut1-hub"), "routedInterfaces")["GE4"]
+    row = ports(written, "routedInterfaces")["GE4"]
+    assert ports(wire, "routedInterfaces")["GE4"]["wanOverlay"] == "AUTO_DISCOVERED"
+    assert differences(row, after) == []
+
+
+HUB_STAGE: Final = "03-hub-ge4-routed"
+
+
+def wan_dhcp(overlay: WanOverlay) -> Routed:
+    return Routed(mode="routed", role="wan", addressing="dhcp", overlay=overlay)
+
+
+def overlay_written(wire: ProfileWire, overlay: WanOverlay) -> ProfileWire:
+    value = with_port(HUB_STAGE, "GE1", wan_dhcp(overlay), "ut1-hub")
+    return put_models(wire, value, desired_at(HUB_STAGE))
+
+
+def test_a_user_defined_overlay_changes_only_the_overlay_and_reads_back() -> None:
+    wire = spoke(HUB_STAGE, "ut1-hub")
+    written = overlay_written(wire, "user_defined")
+    before = ports(wire, "routedInterfaces")["GE1"]
+    after = ports(written, "routedInterfaces")["GE1"]
+    assert after == before | {"wanOverlay": "USER_DEFINED"}
+    assert after["v6Detail"]["wanOverlay"] == "AUTO_DISCOVERED"
+    found = readable(INTERFACES.get(written, desired_at(HUB_STAGE).names))
+    assert found["edge6X0"].interfaces["GE1"] == wan_dhcp("user_defined")
+
+
+def test_an_overlay_set_back_to_auto_detected_restores_the_row() -> None:
+    wire = spoke(HUB_STAGE, "ut1-hub")
+    back = overlay_written(overlay_written(wire, "user_defined"), "auto_detected")
+    assert ports(back, "routedInterfaces") == ports(wire, "routedInterfaces")
+
+
+def with_edge510_port(
+    wire: ProfileWire, port: str, mode: Interface
+) -> dict[str, ModelSettings]:
+    found = readable(INTERFACES.get(wire, desired_at("10-vlans").names))
+    interfaces = {**found["edge510"].interfaces, port: mode}
+    return {**found, "edge510": ModelSettings(interfaces=interfaces)}
+
+
+def test_enabling_a_disabled_port_as_the_other_kind_needs_a_template() -> None:
+    wire = edited(
+        spoke("10-vlans"),
+        lambda m: row_named(
+            m["deviceSettings"]["data"]["models"]["edge510"]["routedInterfaces"], "GE3"
+        ).update(disabled=True),
+    )
+    value = with_edge510_port(wire, "GE3", Access(mode="access", vlan="corp"))
+    message = "models.edge510 GE3: changing a port between switched and routed"
+    with pytest.raises(PutError, match=f"^{message} is not supported yet$"):
+        INTERFACES_PUT.put(wire, value, desired_at("10-vlans"))
+
+
+def test_a_routed_role_change_without_a_template_is_refused() -> None:
+    wire = spoke("10-vlans")
+    before = copy.deepcopy(wire)
+    lan = Routed(mode="routed", role="lan", addressing="dhcp", segment=GLOBAL_SEGMENT)
+    value = with_edge510_port(wire, "GE3", lan)
+    message = "models.edge510 GE3: changing a routed port between LAN and WAN"
+    with pytest.raises(PutError, match=f"^{message} is not supported yet$"):
+        INTERFACES_PUT.put(wire, value, desired_at("10-vlans"))
+    assert wire == before
+    assert ports(wire, "routedInterfaces", "edge510")["GE3"]["wanOverlay"] == (
+        "AUTO_DISCOVERED"
+    )
+
+
+def test_port_made_switched_leaves_no_routed_row() -> None:
+    value = with_port("12-ge2-trunk", "GE3", Access(mode="access", vlan="corp"))
+    written = put_models(spoke("12-ge2-trunk"), value, desired_at("12-ge2-trunk"))
+    assert "GE3" not in ports(written, "routedInterfaces")
+    assert ports(written, "switched")["GE3"]["vlanIds"] == [10]
+
+
+def test_trunk_native_vlan_writes_its_vlan_id() -> None:
+    trunk = Trunk(mode="trunk", vlans=("corp", "guest", "voice"), untagged="voice")
+    value = with_port("32-baseline-s3a", "GE2", trunk)
+    written = put_models(spoke("32-baseline-s3a"), value, desired_at("32-baseline-s3a"))
+    row = ports(written, "switched")["GE2"]
+    assert (row["untaggedVlan"], row["vlanIds"]) == (30, [10, 20, 30])
+
+
+def test_access_port_has_no_untagged_key() -> None:
+    value = with_port("33-trunk-native-vlan", "GE2", Access(mode="access", vlan="corp"))
+    stage = "33-trunk-native-vlan"
+    row = ports(put_models(spoke(stage), value, desired_at(stage)), "switched")["GE2"]
+    assert "untaggedVlan" not in row
+    assert row["vlanIds"] == [10]
+
+
+def test_new_vlan_on_trunk_in_one_write() -> None:
+    stage = "33-trunk-native-vlan"
+    ctx = desired_at(stage)
+    vlans = {
+        **vlans_at(stage),
+        "data": Vlan(
+            vlan_id=50, addressing=PerEdge(mode="per_edge", prefix_length=24), dhcp=DAY
+        ),
+    }
+    trunk = Trunk(
+        mode="trunk", vlans=("corp", "data", "guest", "voice"), untagged="voice"
+    )
+    models = with_port(stage, "GE2", trunk)
+    written = INTERFACES_PUT.put(VLANS_PUT.put(spoke(stage), vlans, ctx), models, ctx)
+    assert network(written, "data")["vlanId"] == 50
+    assert ports(written, "switched")["GE2"]["vlanIds"] == [10, 20, 30, 50]
+    with pytest.raises(PutError, match="data"):
+        INTERFACES_PUT.put(spoke(stage), models, ctx)
+
+
+def test_a_family_the_profile_lacks_is_refused() -> None:
+    disabled = Disabled(mode="disabled")
+    edge840 = ModelSettings(interfaces=dict.fromkeys(lan_ports("edge840"), disabled))
+    value = {**models_at("11-spoke-prune-models"), "edge840": edge840}
+    stage = "11-spoke-prune-models"
+    with pytest.raises(PutError, match="edge840"):
+        put_models(spoke(stage), value, desired_at(stage))
+
+
+@pytest.mark.parametrize("which", ["vlans", "models"])
+def test_unmodelled_rows_are_kept(which: str) -> None:
+    stage = "14-delete-vlan1"
+    wire, ctx = spoke(stage), desired_at(stage)
+    off = ModelSettings(
+        interfaces=dict.fromkeys(lan_ports("edge6X0"), Disabled(mode="disabled"))
+    )
+    written = (
+        put_vlans(wire, {}, ctx)
+        if which == "vlans"
+        else put_models(wire, {"edge6X0": off}, ctx)
+    )
+    for port in ("WLAN1", "WLAN2"):
+        assert ports(written, "switched")[port] == ports(wire, "switched")[port]

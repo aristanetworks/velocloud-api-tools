@@ -1,0 +1,4 @@
+update Edge ut1-hub-1
+  - segments["Global Segment"].bgp.neighbors["192.0.2.1"].inbound (was ["allow-dc"])
+  - segments["Global Segment"].bgp.neighbors["192.0.2.1"].outbound (was [])
+  - segments["Global Segment"].bgp.neighbors["192.0.2.1"].remote_as (was 65100)
