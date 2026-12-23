@@ -52,6 +52,10 @@ class Item:
 
     heading: str
     text: str = ""
+    groups: frozenset[str] = frozenset()
+    """The address and service groups a rule matches by, by name."""
+    also: str = ""
+    """What a search looks through besides the text, such as a comment in full."""
 
 
 def shown_name(name: str) -> str:

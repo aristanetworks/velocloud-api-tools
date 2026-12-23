@@ -1,5 +1,6 @@
 """A tenant opened for reading: its lists, and each edge or profile once asked for."""
 
+import asyncio
 import dataclasses
 import difflib
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -34,6 +35,14 @@ from pyvelo.view.layers import Subject
 from pyvelo.view.masking import masked_modules
 from pyvelo.view.not_covered import Section
 from pyvelo.view.outline import outline_items
+from pyvelo.view.search import (
+    NEVER_SEARCHED,
+    Found,
+    Wanted,
+    joined,
+    search_lists,
+    search_subject,
+)
 from pyvelo.view.sections import (
     checked_section,
     section_answer,
@@ -46,6 +55,8 @@ _EDGES_WITH: Final = (
 )
 _MOST_LISTED: Final = 30
 _MOST_CLOSE: Final = 5
+_MOST_SEARCHED: Final = 50
+_READ_AT_ONCE: Final = 8
 
 
 type Kind = Literal["edge", "profile"]
@@ -182,11 +193,7 @@ class TenantView:
             source = f"release {self.listing.release}"
             return compose([f"{head}  {source}"], unseen=[found])
         wire = found.wire
-        subject = (
-            Subject(wire, wire.profile, self.names)
-            if isinstance(wire, EdgeWire)
-            else Subject(None, wire, self.names)
-        )
+        subject = self._subject(wire)
         if isinstance(wire, EdgeWire):
             profile = "none" if wire.profile is None else wire.profile.record["name"]
             head += (
@@ -197,6 +204,11 @@ class TenantView:
         if section is None:
             return summary_answer(head, subject)
         return section_answer(head, subject, checked_section(section), offset)
+
+    def _subject(self, wire: EdgeWire | ProfileWire) -> Subject:
+        if isinstance(wire, EdgeWire):
+            return Subject(wire, wire.profile, self.names)
+        return Subject(None, wire, self.names)
 
     async def edge(
         self, name: str, section: Section | None = None, offset: int = 0
@@ -220,6 +232,66 @@ class TenantView:
             return self._unknown("profile", name, listing.profiles, listing.edges)
         found = await self._profile(name)
         return self._about(f"profile {shown_name(name)}", found, section, offset)
+
+    async def find(
+        self, text: str, *, all_edges: bool = False, offset: int = 0
+    ) -> Answer:
+        """Where *text* is: in names, groups, applications, rules and other settings.
+
+        An address or prefix is found in every prefix it overlaps, and a group in the
+        rules that use it. With many edges not read yet, only those read are searched
+        unless *all_edges* is given.
+        """
+        if not text.strip():
+            raise ValueError("give the text, address or prefix to find")
+        wanted = Wanted(text.strip())
+        edges = list(dict.fromkeys(map(vco_name, self.listing.edges)))
+        unread = [name for name in edges if name not in self._edges]
+        skipped: list[Unseen] = []
+        if len(unread) > _MOST_SEARCHED and not all_edges:
+            edges = [name for name in edges if name in self._edges]
+            skipped = [
+                Unseen(
+                    f"{len(unread)} edges",
+                    "not read, so not searched; all_edges=True reads and searches them",
+                    "not_covered",
+                )
+            ]
+        lists = search_lists(self.listing, self.names, wanted)
+        profiles = dict.fromkeys(map(vco_name, self.listing.profiles))
+        gate = asyncio.Semaphore(_READ_AT_ONCE)
+
+        async def look(kind: Kind, name: str) -> Found:
+            async with gate:
+                found = await (self._edge if kind == "edge" else self._profile)(name)
+            if isinstance(found, Unseen):
+                return Found(unseen=(found,))
+            where = f"{kind} {shown_name(name)}"
+            subject = self._subject(found.wire)
+            return search_subject(where, subject, wanted, lists.groups)
+
+        looked = await asyncio.gather(
+            *(look("profile", name) for name in profiles),
+            *(look("edge", name) for name in edges),
+        )
+        found = joined([lists, *looked])
+        head = [f"tenant {shown_name(self.tenant)}  {self._source(self.listed_at)}"]
+        if not found.items:
+            read = (
+                sum(name in self._profiles for name in profiles),
+                sum(name in self._edges for name in edges),
+            )
+            head.append(f"nothing found in {read[0]} profiles and {read[1]} edges")
+        if wanted.network is not None:
+            head.append("rules that match any address are not listed")
+        return compose(
+            head,
+            found.items,
+            unseen=[*skipped, *found.unseen, NEVER_SEARCHED],
+            offset=offset,
+            noun="matches",
+            call=f"text={shown_name(wanted.text)}{' all_edges=True' * all_edges}",
+        )
 
     async def outline(self, match: str | None = None, offset: int = 0) -> Answer:
         """The profiles and the edges on each; counts only for a large tenant.

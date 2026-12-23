@@ -14,7 +14,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 ENTERPRISE: Final = "example"
-CALL_CAP: Final = 40
+CALL_CAP: Final = 80
 VERSION_READ: Final = "system/getVersionInfo"
 RELEASE: Final = str(as_object(READS[VERSION_READ].answer)["version"])
 

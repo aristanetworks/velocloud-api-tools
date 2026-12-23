@@ -10,7 +10,7 @@ from pyvelo.client.models.configuration.firewall import FirewallData
 from pyvelo.core import Edge, Effective, Origin, Profile, Resolved, effective_view
 from pyvelo.core.json import Json
 from pyvelo.manage.bindings import business_policy_get, firewall_get
-from pyvelo.manage.bindings.base import Unrepresentable
+from pyvelo.manage.bindings.base import Names, Unrepresentable
 from pyvelo.manage.bindings.helpers import (
     as_list,
     as_object,
@@ -20,7 +20,7 @@ from pyvelo.manage.bindings.helpers import (
 from pyvelo.manage.bindings.policy_action_get import Place
 from pyvelo.manage.bindings.vpn_get import HUB_REF
 from pyvelo.manage.model.policy import DEFAULT_RULES, DefaultRuleName
-from pyvelo.view.answer import Item, Unseen, shown_name
+from pyvelo.view.answer import Item, Unseen, clipped, shown_name
 from pyvelo.view.layers import LayeredSegment, Subject, label
 from pyvelo.view.lines import NO_PROFILE
 from pyvelo.view.rule_text import (
@@ -32,6 +32,7 @@ from pyvelo.view.rule_text import (
 )
 from pyvelo.view.section import Shown
 
+_LONGEST_COMMENT: Final = 160
 _NO_RULES: Final = "  no rules"
 
 
@@ -54,6 +55,7 @@ class PlacedRule:
     name: str
     origin: Origin
     words: RuleWords
+    groups: frozenset[str]
 
     @property
     def place(self) -> str:
@@ -66,7 +68,7 @@ class PlacedRule:
         words = self.words
         return (
             f"{self.number} {self.name}: {words.matched} -> {words.action}"
-            f" {label(self.origin)}{words.comment}"
+            f" {label(self.origin)}{clipped(words.comment, _LONGEST_COMMENT)}"
         )
 
 
@@ -139,20 +141,48 @@ def _policy_words(
     return RuleWords(policy_match_text(rule), action_text(rule.action))
 
 
+_ADDRESS_GROUP_KEYS: Final = ("sAddressGroup", "dAddressGroup")
+_SERVICE_GROUP_KEYS: Final = ("sPortGroup", "dPortGroup")
+
+
+def _groups(names: Names, row: Mapping[str, Json]) -> frozenset[str]:
+    """The groups a rule matches by, which its row holds even when it cannot be read."""
+    match = as_object(row.get("match"))
+    return frozenset(
+        known[logical_id]
+        for keys, known in (
+            (_ADDRESS_GROUP_KEYS, names.address_groups),
+            (_SERVICE_GROUP_KEYS, names.service_groups),
+        )
+        for key in keys
+        if isinstance(logical_id := match.get(key), str) and logical_id in known
+    )
+
+
 def _placed(
+    subject: Subject,
     segment: LayeredSegment,
     key: str,
     words: Callable[[Origin, dict[str, Json]], RuleWords],
 ) -> Iterator[PlacedRule]:
     for number, (origin, row) in enumerate(segment.rows(key), start=1):
         name = shown_name(_stored_name(row))
-        yield PlacedRule(segment.name, number, name, origin, words(origin, row))
+        yield PlacedRule(
+            segment.name,
+            number,
+            name,
+            origin,
+            words(origin, row),
+            _groups(subject.names, row),
+        )
 
 
 def firewall_rules(subject: Subject, segment: LayeredSegment) -> list[PlacedRule]:
     """The outbound firewall rules of *segment*, in the order they apply."""
     return list(
-        _placed(segment, "outbound", lambda _, row: _firewall_words(subject, row))
+        _placed(
+            subject, segment, "outbound", lambda _, row: _firewall_words(subject, row)
+        )
     )
 
 
@@ -164,6 +194,7 @@ def policy_rules(subject: Subject, segment: LayeredSegment) -> list[PlacedRule]:
     }
     return list(
         _placed(
+            subject,
             segment,
             "rules",
             lambda origin, row: _policy_words(subject, places[origin], row),
@@ -206,9 +237,10 @@ def _default_items(
 
 
 def _rule_items(heading: str, rules: list[PlacedRule]) -> list[Item]:
-    return [Item(heading, f"  {rule.text}") for rule in rules] or [
-        Item(heading, _NO_RULES)
-    ]
+    return [
+        Item(heading, f"  {rule.text}", rule.groups, rule.words.comment)
+        for rule in rules
+    ] or [Item(heading, _NO_RULES)]
 
 
 def _held(rules: list[PlacedRule]) -> list[Unseen]:

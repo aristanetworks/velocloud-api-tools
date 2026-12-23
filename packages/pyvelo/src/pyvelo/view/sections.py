@@ -60,9 +60,14 @@ def section_answer(
     )
 
 
+def shown_sections(subject: Subject) -> dict[Section, Shown]:
+    """Every section of *subject*."""
+    return {section: _SHOW[section](subject) for section in SECTIONS}
+
+
 def summary_answer(head: str, subject: Subject) -> Answer:
     """The size and the switches of every section of *subject*."""
-    shown = {section: _SHOW[section](subject) for section in SECTIONS}
+    shown = shown_sections(subject)
     lines = (
         " | ".join(
             one.summary
