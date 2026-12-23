@@ -7,6 +7,7 @@ import pytest
 from firewall_search import ENTERPRISE_LOGICAL_ID, ROW_REPLY_PAGE
 from pyvelo.client import FilterError, Paged, VcoOperationError
 from pyvelo.client.exceptions import VcoHttpError
+from pyvelo.client.groups.firewall import FirewallGroup
 from pyvelo.client.schemas.firewall_log import FirewallLogEntry, GetFirewallLogs
 from pyvelo.client.schemas.search import ReplyForm
 from pyvelo.core import ApiInterval
@@ -62,11 +63,13 @@ class FakeSearch:
         self.max_limit = max_limit
         self.unstable = unstable
         self.calls: list[dict[str, str]] = []
+        self.enterprises_asked: list[int | None] = []
 
     def __call__(self, request: httpx2.Request) -> httpx2.Response:
         if request.method == "POST":
             body = json.loads(request.content)
             assert body["method"] == "enterprise/getEnterprise"
+            self.enterprises_asked.append(body["params"].get("enterpriseId"))
             enterprise = {
                 "id": 7,
                 "created": "2020-01-01T00:00:00.000Z",
@@ -123,6 +126,39 @@ async def test_a_read_without_filters_pages_by_offset_and_reports_late(
     assert report is not None
     assert report.sent == report.local == ()
     assert report.notes == HIT_NOTES
+
+
+async def test_the_read_looks_up_the_enterprise_its_request_names(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    server = FakeSearch(_hit_rows(1, timedelta(minutes=1)))
+    client = await mock_vco_client(server)
+
+    _ = await client.firewall.get_firewall_logs(_request())
+
+    assert server.enterprises_asked == [7]
+
+
+async def test_a_read_that_names_no_enterprise_looks_up_the_session_s_own(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    server = FakeSearch(_hit_rows(1, timedelta(minutes=1)))
+    client = await mock_vco_client(server)
+
+    _ = await client.firewall.get_firewall_logs(GetFirewallLogs(interval=HOUR))
+
+    assert server.enterprises_asked == [None]
+
+
+async def test_a_read_that_names_no_enterprise_looks_up_its_group_s_default(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    server = FakeSearch(_hit_rows(1, timedelta(minutes=1)))
+    group = FirewallGroup(await mock_vco_client(server), enterprise_id=42)
+
+    _ = await group.get_firewall_logs(GetFirewallLogs(interval=HOUR))
+
+    assert server.enterprises_asked == [42]
 
 
 async def test_a_filtered_read_asks_for_one_row_first_then_sends_the_filter(
