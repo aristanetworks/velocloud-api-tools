@@ -19,6 +19,7 @@ from pyvelo.client.endpoints import (
 from pyvelo.client.enums.edge import EdgeField, GetEdgesWith
 from pyvelo.client.exceptions import (
     VcoEmptyResultError,
+    VcoOperationError,
 )
 from pyvelo.client.filters.report import Reported, report_or_none
 from pyvelo.client.filters.translate import Split, item_keys, local_names, split
@@ -105,6 +106,7 @@ from pyvelo.client.schemas.enterprise import (
 from pyvelo.client.schemas.event import EnterpriseAlertItem, GetEnterpriseAlertsList
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 from pyvelo.core import InsertionConfirmation, RowsModifiedConfirmation
+from pyvelo.core.identity import EnterpriseIdentity
 
 if TYPE_CHECKING:
     from pyvelo.client.filters.spec import FilterSpec
@@ -685,3 +687,20 @@ class EnterpriseGroup(Group):
         result=EnterpriseServiceBase,
     )
     """Remove backhaul designation from a cluster on a profile segment."""
+
+
+async def enterprise_identity(
+    group: EnterpriseGroup, enterprise_id: int | None
+) -> EnterpriseIdentity:
+    """The identity of the enterprise *enterprise_id*, or of the session's own."""
+    request = GetEnterprise()
+    if enterprise_id is not None:
+        request.enterprise_id = enterprise_id
+    enterprise = await group.get_enterprise.send(request)
+    logical_id = enterprise.logical_id
+    if logical_id is None or logical_id is MISSING:
+        raise VcoOperationError(
+            "enterprise/getEnterprise",
+            f"enterprise {enterprise.name!r} has no logical ID",
+        )
+    return EnterpriseIdentity(enterprise.id_, logical_id, enterprise.name)

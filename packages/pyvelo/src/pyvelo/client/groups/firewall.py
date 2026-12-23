@@ -1,18 +1,16 @@
-# The firewall log read resolves its enterprise through ``pyvelo.resolvers``, which
-# import the client protocol that owns this group.
-# pyright: reportImportCycles=false
 """The client's ``firewall/`` methods: the firewall rules, categories and logs."""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Final, cast, final
+from typing import TYPE_CHECKING, Final, final
 
 from pyvelo.client.attributes import helper, read
 from pyvelo.client.endpoints import Call, Group, SearchCall
 from pyvelo.client.exceptions import VcoHttpError, VcoOperationError
 from pyvelo.client.filters.translate import split
+from pyvelo.client.groups.enterprise import EnterpriseGroup, enterprise_identity
 from pyvelo.client.paged import Paged, ReadRecord
 from pyvelo.client.schemas.firewall import (
     GetEnterpriseFirewallRules,
@@ -46,7 +44,6 @@ from pyvelo.core import (
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 
-    from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.client.schemas.search import ReplyForm, SearchReply
     from pyvelo.core.filters import Filter
 
@@ -223,15 +220,13 @@ class FirewallGroup(Group):
         async def fetch(
             paged_request: PaginatedVcoModel,
         ) -> AsyncGenerator[PaginatedResult[FirewallLogEntry]]:
-            from pyvelo.resolvers.enterprise import enterprise_logical_id  # noqa: PLC0415 (the resolvers import the composed client)
-
             nonlocal keep
             record.missing = 0
-            logical_id = await enterprise_logical_id(
-                # Resolution needs enterprise reads beyond the transport.
-                cast("VcoClientProtocol", self.client),
+            identity = await enterprise_identity(
+                EnterpriseGroup(self.client, enterprise_id=self.enterprise_id),
                 missing_or(request.enterprise_id, None),
             )
+            logical_id = identity.logical_id
             limit = _page_limit(request, paged_request, tested_here=False)
             span = _span(request.interval)
             reply = await _privilege_named(
