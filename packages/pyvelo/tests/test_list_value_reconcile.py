@@ -46,7 +46,7 @@ from pyvelo.core import (
     merge,
 )
 from pyvelo.core.errors import UnboundError
-from pyvelo.core.layers import L
+from pyvelo.core.field_kind import L
 from pyvelo.core.path import KeyValue
 from pyvelo.core.rebase import item_key
 from pyvelo.testing import make_module_json

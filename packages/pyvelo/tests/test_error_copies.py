@@ -54,6 +54,7 @@ from pyvelo.core.errors import (
     UnboundError,
     VcoError,
 )
+from pyvelo.core.field_kind import Edge
 from pyvelo.core.identity import (
     HubService,
     HubServiceNotFoundError,
@@ -63,7 +64,6 @@ from pyvelo.core.identity import (
     SegmentIdentity,
     resolution_error,
 )
-from pyvelo.core.layers import Edge
 from pyvelo.core.mending import backhaul_hub_mending
 from pyvelo.core.patch import PatchError
 from pyvelo.core.path import Key, Path

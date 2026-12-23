@@ -33,7 +33,7 @@ from pyvelo.client.models.configuration.qos.root import QosData
 from pyvelo.client.models.configuration.qos.rule import QosRule
 from pyvelo.client.models.configuration.qos.segment import QosSegment
 from pyvelo.core import add, delete
-from pyvelo.core.layers import Edge
+from pyvelo.core.field_kind import Edge
 
 from ._type_support import require_present
 

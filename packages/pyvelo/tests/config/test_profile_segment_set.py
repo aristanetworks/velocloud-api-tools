@@ -26,7 +26,7 @@ from pyvelo.client.models.configuration.profile_segments import (
 from pyvelo.client.schemas.configuration import AnyConfigurationModule
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.config.state import ConfigPlan, ConfigState
-from pyvelo.core.layers import Profile
+from pyvelo.core.field_kind import Profile
 from pyvelo.core.names import named_value
 from pyvelo.core.path import Path
 from pyvelo.testing import make_module_json

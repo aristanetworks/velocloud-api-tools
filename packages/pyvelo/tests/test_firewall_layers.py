@@ -26,7 +26,7 @@ from pyvelo.core import (
     field_kind,
 )
 from pyvelo.core.effective import Authority
-from pyvelo.core.owned import groups_of
+from pyvelo.core.layers import groups_of
 
 # name -> (kind, member of, wire key)
 INHERITABLE = Kind.INHERITABLE

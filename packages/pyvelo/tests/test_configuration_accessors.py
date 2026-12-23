@@ -31,7 +31,7 @@ from pyvelo.client.schemas.configuration import (
     QosConfigurationModule,
     WanConfigurationModule,
 )
-from pyvelo.core.layers import Edge
+from pyvelo.core.field_kind import Edge
 
 _NOW = dt.datetime.now(tz=dt.UTC)
 

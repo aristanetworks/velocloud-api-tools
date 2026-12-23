@@ -32,7 +32,7 @@ from pyvelo.client.schemas.configuration import (
     WanConfigurationModule,
 )
 from pyvelo.core import ConfigContext
-from pyvelo.core.layers import Edge, Profile
+from pyvelo.core.field_kind import Edge, Profile
 from pyvelo.core.path import Path
 from pyvelo.testing import MockVcoClientFactory, make_module_json, store_of
 from refs_helpers import SEG1_OBJECT, SEGMENT

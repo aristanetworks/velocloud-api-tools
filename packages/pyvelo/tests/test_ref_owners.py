@@ -54,9 +54,9 @@ from pyvelo.client.schemas.configuration import (
     UpdateConfigurationModule,
 )
 from pyvelo.core import ConfigContext, OwnsRef, RefOnly
+from pyvelo.core.field_kind import Profile
 from pyvelo.core.fields import get_owns_ref, get_ref_only, get_resolvable
 from pyvelo.core.identity import NetworkServiceIdentity, SegmentIdentity
-from pyvelo.core.layers import Profile
 from pyvelo.testing import MockVcoClientFactory, make_module_json
 from refs_helpers import (
     AUTH,

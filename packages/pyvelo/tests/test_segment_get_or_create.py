@@ -13,7 +13,7 @@ from pyvelo.client.models.configuration.common import (
 )
 from pyvelo.core import ConfigContext, bind_layers
 from pyvelo.core.errors import UnboundError
-from pyvelo.core.layers import Edge, Profile
+from pyvelo.core.field_kind import Edge, Profile
 
 from ._type_support import require_present
 

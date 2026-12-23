@@ -27,7 +27,7 @@ from pyvelo.config.validation import (
     ValidatorRegistry,
     validator,
 )
-from pyvelo.core.layers import Profile
+from pyvelo.core.field_kind import Profile
 from pyvelo.core.path import Path
 from pyvelo.resolvers.base import ResolverContext
 from pyvelo.resolvers.edge import EdgeResolver

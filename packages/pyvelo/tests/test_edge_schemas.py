@@ -30,7 +30,7 @@ from pyvelo.client.schemas.edge import (
     GetHaInterfaces,
 )
 from pyvelo.core import PaginatedVcoModel, VcoModel
-from pyvelo.core.layers import Composed
+from pyvelo.core.field_kind import Composed
 
 from ._type_support import JsonObject, require_present
 

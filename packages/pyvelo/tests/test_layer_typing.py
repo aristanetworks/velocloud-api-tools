@@ -32,7 +32,7 @@ from pyvelo.core import (
     Profile,
     effective_view,
 )
-from pyvelo.core.owned import GroupHandle
+from pyvelo.core.layers import GroupHandle
 from pyvelo.core.resolved import Resolved
 
 

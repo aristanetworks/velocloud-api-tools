@@ -9,7 +9,6 @@ from __future__ import annotations
 import copy
 import difflib
 import enum
-import functools
 import json
 from collections import deque
 from dataclasses import dataclass
@@ -17,19 +16,15 @@ from typing import (
     TYPE_CHECKING,
     Final,
     Literal,
-    LiteralString,
     cast,
-    get_args,
     get_origin,
 )
 
 from pydantic import (
     MISSING,
-    ConfigDict,
-    TypeAdapter,
     ValidationError,
 )
-from pydantic_core import InitErrorDetails, PydanticCustomError, PydanticUndefined
+from pydantic_core import PydanticUndefined
 
 from pyvelo.core.errors import UnboundError
 
@@ -37,7 +32,6 @@ from .base import (
     IdentityResolver,
     JsonObject,
     ListItemType,
-    ListKind,
     VcoModel,
     _DefaultSource,  # pyright: ignore[reportPrivateUsage]
     _effective_default,  # pyright: ignore[reportPrivateUsage]
@@ -47,14 +41,10 @@ from .base import (
     _field_model_types,  # pyright: ignore[reportPrivateUsage]
     _field_names_by_key,  # pyright: ignore[reportPrivateUsage]
     _field_value,  # pyright: ignore[reportPrivateUsage]
-    _held_type,  # pyright: ignore[reportPrivateUsage]
     _holds_empty_text,  # pyright: ignore[reportPrivateUsage]  # the core engines share it
     _id_adapter,  # pyright: ignore[reportPrivateUsage]
     _id_type,  # pyright: ignore[reportPrivateUsage]
-    _is_vco_model_type,  # pyright: ignore[reportPrivateUsage]
     _merged_fields,  # pyright: ignore[reportPrivateUsage]
-    _union_members,  # pyright: ignore[reportPrivateUsage]
-    _unwrap_annotated,  # pyright: ignore[reportPrivateUsage]
     _variant_names,  # pyright: ignore[reportPrivateUsage]
     field_model_union,
     field_models,
@@ -64,12 +54,11 @@ from .base import (
     same_held,
     same_json,
 )
+from .field_kind import Edge, Kind, field_kind
 from .fields import (
     ConfigContext,
     FixedList,
     _service_type,  # pyright: ignore[reportPrivateUsage]  # the core engines share it
-    get_fixed_list,
-    get_key_spec,
     get_name_of,
     get_ref_only,
     get_resolvable,
@@ -79,9 +68,9 @@ from .fields import (
 )
 from .identity import ResolutionError, ResolverNotLoadedError, resolution_error
 from .kinds import carried_fields, changed_kind, shared_fields
-from .layers import Edge, Kind, Layered, field_kind, inner_adapter
+from .layers import Layered, clear_server_owned, group_of, groups_of, inner_adapter
 from .narrowing import is_dict, is_list
-from .owned import ByFlag, Owned, clear_server_owned, group_of, groups_of, unwrap
+from .owned import ByFlag, Owned, unwrap
 from .patch import (
     ItemOp,
     PatchError,
@@ -112,6 +101,15 @@ from .rebase import (
     key_part,
 )
 from .secrets import HIDDEN
+from .validation import (
+    ListSpec,
+    list_spec,
+    patch_validated,
+    refuse_bool_as_number,
+    validate_patched_value,
+    validation_lines,
+    without_input,
+)
 from .walk import fill_new_item_ids
 
 if TYPE_CHECKING:
@@ -1112,7 +1110,7 @@ def _merge_field(  # noqa: PLR0913, PLR0917 (existing: split it when it next cha
     # A list, or a map of models: a list value, or item operations. An object
     # on a field that also takes one sub-model is that sub-model, unless the
     # field holds a list.
-    spec = _list_spec(field_info)
+    spec = list_spec(field_info)
     if spec is not None and not (
         is_dict(value)
         and _field_model_types(field_info)
@@ -1246,7 +1244,7 @@ def _merge_owned(  # noqa: PLR0913, PLR0917 (existing: split it when it next cha
         group.handle(model).localize()  # pyright: ignore[reportArgumentType]
 
     model_cls = type(model)
-    spec = _list_spec(field_info)
+    spec = list_spec(field_info)
     model_types = _field_model_types(field_info)
     if spec is not None and not is_dict(value):
         _merge_list(model, name, field_info, spec, value, resolvers, path)
@@ -1397,188 +1395,6 @@ def _validate_field(
     )
 
 
-def validate_patched_value(
-    adapter: TypeAdapter[object],
-    value: object,
-    models: Sequence[type[VcoModel]],
-    path: Path,
-) -> object:
-    """*value* validated by *adapter* the way a patched value is.
-
-    This is the one place that does it.
-
-    The patch context (``{"patch": True}``) stops ``DefaultingScalar`` and
-    ``DefaultingModel`` from turning a bad value into the default. A value that
-    fails raises ``PatchError`` at *path* (a path in python names), from the
-    ``ValidationError``, which is its cause without the input; the places in its
-    message are in python names of the classes in *models*, the ones the value
-    is made of. A boolean given for a value that is not one raises as well
-    (``_refuse_bool_as_number``). ``Owned.set_local`` validates through this.
-    """
-    validated = _validated(adapter.validate_python, value, models, path)
-    _refuse_bool_as_number(value, validated, path)
-    return validated
-
-
-def _refuse_bool_as_number(given: object, stored: object, path: Path) -> None:
-    """Raise ``PatchError`` at *path* for a boolean *given* where *stored* is none.
-
-    *stored* is what validation made of *given*. Pydantic reads ``True`` as
-    the integer 1, so ``{"vlan_id": true}`` would otherwise be VLAN 1. A
-    boolean is taken only where the field holds one.
-    """
-    # Only *given* itself is compared: a boolean nested in a ``dict[str, int]``
-    # value or a list of lists is not (no configuration model has such a field).
-    if isinstance(given, bool) and not isinstance(stored, bool):
-        word = "true" if given else "false"
-        raise PatchError(
-            f"{word} is a boolean, which this value does not take: "
-            f"it would be read as {stored!r}; send a number",
-            path,
-            "invalid_value",
-        )
-
-
-def python_place(loc: Sequence[int | str], models: Sequence[type[VcoModel]]) -> Path:
-    """Where in the value an error is, in python names.
-
-    *loc* is the ``loc`` of one error of a ``ValidationError``, and *models*
-    are the classes the validated value is made of.
-
-    A part that names a field of the model classes in hand, by any name
-    ``merge_patch`` accepts, becomes its python name, and the walk goes on
-    in the classes that field's value is made of. Any other part is kept
-    as it is: a list position, a map key, the tag or the name of a union
-    member. The part after a map field is the key, and the part after a
-    union (or after the position in a list of a union) is its tag, even
-    when that text is also the name of a field below: it is kept, and the
-    walk goes on in the value's classes.
-    """
-    parts: list[PathPart] = []
-    current = tuple(models)
-    keep = 0  # the parts that follow a field and are not fields
-    for part in loc:
-        if keep:
-            keep -= 1
-            parts.append(part)
-            continue
-        if isinstance(part, str) and current:
-            found = _field_named(current, part)
-            if found is not None:
-                owner, name = found
-                parts.append(name)
-                current = field_models(owner.model_fields[name])
-                keep = _parts_before_fields(owner.model_fields[name])
-                continue
-        parts.append(part)
-    return Path(parts)
-
-
-def _field_named(
-    models: Sequence[type[VcoModel]], key: str
-) -> tuple[type[VcoModel], str] | None:
-    """The first of *models* with a field *key* names, and that field's python name."""
-    for model in models:
-        if (name := python_name(model, key)) is not None:
-            return model, name
-    return None
-
-
-def _parts_before_fields(field_info: FieldInfo) -> int:
-    """How many parts of an error's location follow *field_info*'s name.
-
-    They come before the fields of its models.
-
-    A map gives its key; a list gives the position of the item (and, for a
-    union of models, the tag of the member); a union of models gives the tag.
-    """
-    spec = _list_spec(field_info)
-    if spec is not None:
-        if spec.kind == "map":
-            return 1
-        if spec.item_type is not None:
-            return 1 + (len(spec.item_type.variants) > 1)
-        return 0
-    return int(len(_field_model_types(field_info)) > 1)
-
-
-def validation_lines(exc: ValidationError, models: Sequence[type[VcoModel]]) -> str:
-    """What a ``ValidationError`` says, one ``place: message`` per error.
-
-    The errors are joined by ``"; "``.
-
-    The place is in python names (``python_place``), where *models* are the
-    classes the validated value is made of; it is left out for an error of
-    the value itself.
-    """
-    return placed_lines(
-        (python_place(error["loc"], models), error["msg"])
-        for error in exc.errors(include_url=False)
-    )
-
-
-def placed_lines(errors: Iterable[tuple[Path, str]]) -> str:
-    """One ``place: message`` for each of *errors*, a place with what is wrong there.
-
-    The lines are joined by ``"; "``. An empty place, that of the value
-    itself, is left out of its line.
-    """
-    return "; ".join(f"{place}: {text}" if place else text for place, text in errors)
-
-
-def _without_input(exc: ValidationError) -> ValidationError:
-    """*exc* as an error whose text quotes no input value.
-
-    ``errors()`` still holds them.
-
-    Pydantic reads ``hide_input_in_errors`` from the outermost validator, which
-    for a field typed as one model is a validator without the model's config. An
-    error chained under a ``PatchError`` is rebuilt here, so no place that
-    validates a patch value has to get that right.
-    """
-    details: list[InitErrorDetails] = []
-    for error in exc.errors(include_url=False):
-        detail = InitErrorDetails(
-            type=error["type"], loc=error["loc"], input=error["input"]
-        )
-        if "ctx" in error:
-            detail["ctx"] = error["ctx"]
-        try:
-            _ = ValidationError.from_exception_data("", [detail])
-        except KeyError:  # an error type of a validator of ours, not pydantic's
-            detail["type"] = PydanticCustomError(
-                cast("LiteralString", error["type"]),
-                cast("LiteralString", error["msg"]),
-            )
-        details.append(detail)
-    return ValidationError.from_exception_data(exc.title, details, hide_input=True)
-
-
-def _validated[T](
-    validate: Callable[..., T],
-    value: object,
-    models: Sequence[type[VcoModel]],
-    path: Path,
-) -> T:
-    """*value* as ``validate(value, context={"patch": True})`` gives it.
-
-    ``PatchError`` at *path* if it is refused.
-
-    The error's cause is the ``ValidationError`` without its input, and the
-    error is raised outside the ``except`` block: raised inside, it would
-    also hold the original as its ``__context__``, and that text quotes the
-    patch value.
-    """
-    try:
-        return validate(value, context={"patch": True})
-    except ValidationError as exc:
-        refusal = PatchError(
-            "invalid value: " + validation_lines(exc, models), path, "invalid_value"
-        )
-        refusal.__cause__ = _without_input(exc)
-    raise refusal
-
-
 def _check_merged(model: VcoModel, validate: Callable[..., object], path: Path) -> None:
     """Check *model*, merged into and complete, as the parser would.
 
@@ -1606,7 +1422,7 @@ def _check_merged(model: VcoModel, validate: Callable[..., object], path: Path) 
             path,
             "invalid_value",
         )
-        refusal.__cause__ = _without_input(exc)
+        refusal.__cause__ = without_input(exc)
     except Exception as exc:
         raise PatchError(
             f"a validator of {name} failed on the changed model with "
@@ -1640,7 +1456,7 @@ def _new_model_from_patch(
         data = _build_input(
             model_type.model_fields, patch, resolvers, path, owner=model_type.__name__
         )
-        built = _validated(model_type.model_validate, data, (model_type,), path)
+        built = patch_validated(model_type.model_validate, data, (model_type,), path)
         _refuse_unread_keys(built, data, path)
         return built
     _merge_model(instance, patch, resolvers, path, built=True)
@@ -1692,13 +1508,13 @@ def _refuse_unread_keys(
         name = _field_name(names, model_cls.__name__, key, path)
         child = path.child(name)
         current = unwrap(_field_value(model, name))
-        _refuse_bool_as_number(value, current, child)
+        refuse_bool_as_number(value, current, child)
         if is_dict(value) and isinstance(current, VcoModel):
             _refuse_unread_keys(current, value, child)
         elif (
             is_list(value)
             and is_list(current)
-            and (spec := _list_spec(model_cls.model_fields[name])) is not None
+            and (spec := list_spec(model_cls.model_fields[name])) is not None
         ):
             _check_list_value(spec, value, current, child)
 
@@ -1814,28 +1630,6 @@ def _is_known_id[T](
     return True
 
 
-def _key_name_of(item_type: ListItemType | None, key_path: str) -> type[object] | None:
-    """The identity type the field at *key_path* of the list's items names, or None.
-
-    The field names it with ``NameOf``.
-    """
-    if item_type is None:
-        return None
-    fields: Mapping[str, FieldInfo] = item_type.fields
-    *parents, leaf = key_path.split(".")
-    for part in parents:
-        parent_info = fields.get(part)
-        sub_type = None if parent_info is None else _field_model_type(parent_info)
-        if sub_type is None:
-            return None
-        fields = sub_type.model_fields
-    leaf_info = fields.get(leaf)
-    identity_type: type[object] | None = (
-        None if leaf_info is None else get_name_of(leaf_info)
-    )
-    return identity_type
-
-
 def _canonical_name(
     identity_type: type[object], name: str, resolvers: IdentityResolver
 ) -> str:
@@ -1917,7 +1711,7 @@ def _new_item(
     item_input = _build_input(
         item_type.fields, body, resolvers, path, owner=item_type.name
     )
-    item = _validated(item_type.validate, item_input, item_type.variants, path)
+    item = patch_validated(item_type.validate, item_input, item_type.variants, path)
     _refuse_unread_keys(item, item_input, path)
     fill_new_item_ids(item)
     if context is not None:
@@ -1927,7 +1721,7 @@ def _new_item(
 
 
 def _new_keyed_item(  # noqa: PLR0913, PLR0917 (existing: split it when it next changes)
-    spec: _ListSpec,
+    spec: ListSpec,
     item_type: ListItemType,
     body: Mapping[object, object],
     key: KeyValue,
@@ -2085,9 +1879,7 @@ def _build_input(
                 child,
                 owner=_variant_names(sub_types),
             )
-        elif (is_list(value) or is_dict(value)) and (
-            spec := _list_spec(fi)
-        ) is not None:
+        elif (is_list(value) or is_dict(value)) and (spec := list_spec(fi)) is not None:
             value = _new_list_input(spec, value, resolvers, child)
         input_key = key if key in _input_keys(fi, field_name) else field_name
         built[str(input_key)] = value  # a str: _field_name refuses other keys
@@ -2227,92 +2019,6 @@ def _is_value_set(tp: object) -> bool:
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True, eq=False)
-class _ListSpec:
-    """How a list field's items, or a map field's values, are named and built."""
-
-    kind: ListKind
-    key_paths: tuple[str, ...]
-    """The ``KeyField`` paths of a keyed list, one per part of its key.
-
-    Empty for any other list.
-    """
-    alt_path: str | None
-    """The ``KeyField`` alt key path of a keyed list that has one."""
-    label_path: str | None
-    """The ``KeyField`` label path of a keyed list that has one."""
-    item_type: ListItemType | None
-    """The model type of the items of a list of models."""
-    element: TypeAdapter[object] | None
-    """Validates one entry of a list that is not of models."""
-    map_type: type[VcoModel] | None
-    """The model type of the values of a map, when it has one."""
-    map_key: TypeAdapter[object] | None
-    """Validates the key of a new entry of a map."""
-    name_identity: type[object] | None
-    """What the one-part key of a keyed list is the ``NameOf``, if it is one."""
-    fixed: FixedList | None
-    """The ``FixedList`` of a keyed list of models whose entries are fixed."""
-    fold_case: bool
-    """Whether the keys of a keyed list are compared ignoring letter case."""
-
-
-@functools.cache
-def _list_spec(field_info: FieldInfo) -> _ListSpec | None:
-    """The ``_ListSpec`` of a list or map field (``list_kind``); None for any other."""
-    kind = list_kind(field_info)
-    if kind is None:
-        return None
-    key_spec = get_key_spec(field_info) if kind == "keyed" else None
-    key_paths = () if key_spec is None else key_spec.paths
-    item_type = list_item_type(field_info)
-    element: TypeAdapter[object] | None = None
-    map_type: type[VcoModel] | None = None
-    map_key: TypeAdapter[object] | None = None
-    if kind == "map":
-        key_type, value_type = _type_args(field_info, dict)
-        value_types = [m for m in _members_of(value_type) if _is_vco_model_type(m)]
-        map_type = value_types[0] if len(value_types) == 1 else None
-        map_key = TypeAdapter[object](
-            key_type,  # pyright: ignore[reportArgumentType]
-            config=ConfigDict(hide_input_in_errors=True),
-        )
-    elif item_type is None:
-        element = TypeAdapter[object](
-            _type_args(field_info, list)[0],  # pyright: ignore[reportArgumentType]
-            config=ConfigDict(hide_input_in_errors=True),
-        )
-    return _ListSpec(
-        kind,
-        key_paths,
-        None if key_spec is None else key_spec.alt,
-        None if key_spec is None else key_spec.label,
-        item_type,
-        element,
-        map_type,
-        map_key,
-        _key_name_of(item_type, key_paths[0]) if len(key_paths) == 1 else None,
-        get_fixed_list(field_info) if kind == "keyed" and item_type else None,
-        key_spec is not None and key_spec.fold_case,
-    )
-
-
-def _type_args(field_info: FieldInfo, origin: type) -> tuple[object, ...]:
-    """The arguments of the ``origin[...]`` member of the field's annotation.
-
-    *origin* is ``list`` or ``dict``.
-    """
-    for member in _members_of(_held_type(field_info)):
-        if get_origin(member) is origin and (args := get_args(member)):
-            return args
-    return (object, object)
-
-
-def _members_of(annotation: object) -> list[object]:
-    """The members of a union annotation, each without ``Annotated``."""
-    return [_unwrap_annotated(m) for m in _union_members(_unwrap_annotated(annotation))]
-
-
 def _item_key(item: object, paths: tuple[str, ...]) -> KeyForm | None:
     """The key of a keyed-list item at *paths* (``item_key``), in string form.
 
@@ -2321,7 +2027,7 @@ def _item_key(item: object, paths: tuple[str, ...]) -> KeyForm | None:
     return key_form(item_key(item, paths))
 
 
-def _alt_key(spec: _ListSpec, item: object) -> KeyForm | None:
+def _alt_key(spec: ListSpec, item: object) -> KeyForm | None:
     """The alt key of *item* in a keyed list, in string form.
 
     None if the list has no alt key or the item none.
@@ -2336,7 +2042,7 @@ def _show_key(key: KeyValue) -> str:
     return repr(key_text(key) if isinstance(key, tuple) else str(key))
 
 
-def _show_item(spec: _ListSpec, item: object, index: int) -> str:
+def _show_item(spec: ListSpec, item: object, index: int) -> str:
     """The item at position *index* of a keyed list, for a message.
 
     It is named by its key, or by its position when it has none.
@@ -2445,7 +2151,7 @@ class _Selection:
     """
 
 
-def _selector_keys(spec: _ListSpec, selector: object) -> list[KeyValue]:
+def _selector_keys(spec: ListSpec, selector: object) -> list[KeyValue]:
     """The keys *selector* may stand for in a keyed list, in the order tried.
 
     For a one-part key, the selector in string form: it is never parsed for
@@ -2480,7 +2186,7 @@ def _selector_keys(spec: _ListSpec, selector: object) -> list[KeyValue]:
 
 def _refuse_two_readings(
     selection: _Selection,
-    spec: _ListSpec,
+    spec: ListSpec,
     items: Sequence[object],
     selector: object,
     where: Path,
@@ -2517,7 +2223,7 @@ def _refuse_two_readings(
 
 def _select(  # noqa: PLR0911 (existing: split it when it next changes)
     items: Sequence[object],
-    spec: _ListSpec,
+    spec: ListSpec,
     selector: object,
     resolvers: IdentityResolver | None,
 ) -> _Selection:
@@ -2569,7 +2275,7 @@ def _select(  # noqa: PLR0911 (existing: split it when it next changes)
     return _Selection([], key, None)
 
 
-def _compared_key(spec: _ListSpec, form: KeyForm | None) -> KeyForm | None:
+def _compared_key(spec: ListSpec, form: KeyForm | None) -> KeyForm | None:
     """A key in string form as the keyed list of *spec* compares it.
 
     Case-folded when its ``KeyField`` has *fold_case* (``_folded``), else as
@@ -2578,7 +2284,7 @@ def _compared_key(spec: _ListSpec, form: KeyForm | None) -> KeyForm | None:
     return _folded(form) if spec.fold_case else form
 
 
-def _with_key(items: Sequence[object], spec: _ListSpec, key: KeyValue) -> list[int]:
+def _with_key(items: Sequence[object], spec: ListSpec, key: KeyValue) -> list[int]:
     """The positions of the items of a keyed list whose key is *key*, in string form.
 
     Ignoring letter case when the list's ``KeyField`` has *fold_case*.
@@ -2622,7 +2328,7 @@ def select_items(
     nothing there. Raises ``TypeError`` if the field is neither.
     """
     model_cls = type(model)
-    spec = _list_spec(model_cls.model_fields[field_name])
+    spec = list_spec(model_cls.model_fields[field_name])
     if spec is None:
         raise TypeError(
             f"{model_cls.__name__}.{field_name} is not a list or a map of models"
@@ -2658,7 +2364,7 @@ def item_selector(model: VcoModel, field_name: str, position: int) -> str | None
     if the field is neither a list nor a map of models.
     """
     model_cls = type(model)
-    spec = _list_spec(model_cls.model_fields[field_name])
+    spec = list_spec(model_cls.model_fields[field_name])
     if spec is None:
         raise TypeError(
             f"{model_cls.__name__}.{field_name} is not a list or a map of models"
@@ -2695,7 +2401,7 @@ def item_selectors(model: VcoModel, field_name: str) -> list[str | None]:
     Raises ``TypeError`` if the field is neither a list nor a map of models.
     """
     model_cls = type(model)
-    spec = _list_spec(model_cls.model_fields[field_name])
+    spec = list_spec(model_cls.model_fields[field_name])
     if spec is None:
         raise TypeError(
             f"{model_cls.__name__}.{field_name} is not a list or a map of models"
@@ -2716,7 +2422,7 @@ class _ItemIndex:
     the positions of the items that have it.
     """
 
-    spec: _ListSpec
+    spec: ListSpec
     items: Sequence[object]
     keys: dict[KeyForm, list[int]]
     """By key, as ``_with_key`` compares it (case-folded where the list folds case)."""
@@ -2726,7 +2432,7 @@ class _ItemIndex:
     """By label, as ``_with_part`` compares it."""
 
     @classmethod
-    def of(cls, spec: _ListSpec, items: Sequence[object]) -> _ItemIndex:
+    def of(cls, spec: ListSpec, items: Sequence[object]) -> _ItemIndex:
         """The index of *items*, a keyed list of *spec*."""
         keys: dict[KeyForm, list[int]] = {}
         alts: dict[KeyForm, list[int]] = {}
@@ -2779,7 +2485,7 @@ class _ItemIndex:
 
 
 def _selector_candidates(  # noqa: C901 (existing: split it when it next changes)
-    spec: _ListSpec, entries: Sequence[object], position: int
+    spec: ListSpec, entries: Sequence[object], position: int
 ) -> list[str]:
     """The texts ``item_selector`` tries for the entry at *position*, best first.
 
@@ -2815,7 +2521,7 @@ def _merge_list(  # noqa: C901, PLR0912, PLR0913, PLR0917 (existing: split it wh
     model: VcoModel,
     name: str,
     field_info: FieldInfo,
-    spec: _ListSpec,
+    spec: ListSpec,
     value: object,
     resolvers: IdentityResolver | None,
     path: Path,
@@ -2927,7 +2633,7 @@ def _localized(owned: Owned[object], value: object) -> object:
         return MISSING
 
 
-def _paired_list(spec: _ListSpec, current: object, path: Path) -> list[object]:
+def _paired_list(spec: ListSpec, current: object, path: Path) -> list[object]:
     """The list that a list value for a field that holds *current* pairs with.
 
     *current* itself when it is a list. A new empty list where the field is
@@ -2951,7 +2657,7 @@ def _paired_list(spec: _ListSpec, current: object, path: Path) -> list[object]:
 
 
 def _new_list_input(
-    spec: _ListSpec,
+    spec: ListSpec,
     value: list[object] | dict[object, object],
     resolvers: IdentityResolver | None,
     path: Path,
@@ -2982,7 +2688,7 @@ def _new_list_input(
 
 
 def _list_value_input(
-    spec: _ListSpec,
+    spec: ListSpec,
     value: object,
     resolvers: IdentityResolver | None,
     path: Path,
@@ -3020,7 +2726,7 @@ def _list_value_input(
 
 
 def _named_item_input(
-    spec: _ListSpec,
+    spec: ListSpec,
     item: Mapping[object, object],
     resolvers: IdentityResolver | None,
 ) -> tuple[dict[object, object], KeyValue | None]:
@@ -3047,7 +2753,7 @@ def _value_item_path(path: Path, index: int, key: KeyValue | None) -> Path:
 
 
 def _check_list_value(
-    spec: _ListSpec,
+    spec: ListSpec,
     data: Sequence[object],
     built: Sequence[object],
     path: Path,
@@ -3066,7 +2772,7 @@ def _check_list_value(
     """
     if len(data) == len(built):
         for index, (item_data, item) in enumerate(zip(data, built, strict=True)):
-            _refuse_bool_as_number(item_data, item, path.child(index))
+            refuse_bool_as_number(item_data, item, path.child(index))
             if is_dict(item_data) and isinstance(item, VcoModel):
                 _refuse_unread_keys(
                     item, item_data, path.child(_item_part(spec, item, index))
@@ -3113,7 +2819,7 @@ def _repeated_key(first: int, second: int, key: KeyValue, path: Path) -> PatchEr
 
 
 def _added_held_key(
-    spec: _ListSpec, other: int, extra: int, key: KeyValue, path: Path
+    spec: ListSpec, other: int, extra: int, key: KeyValue, path: Path
 ) -> PatchError:
     """The refusal of items *other* and *extra* of a list value, which give one *key*.
 
@@ -3153,7 +2859,7 @@ def _repeated_alt(
     )
 
 
-def _fixed_dump(spec: _ListSpec, item: object) -> JsonObject | None:
+def _fixed_dump(spec: ListSpec, item: object) -> JsonObject | None:
     """The JSON dump of model *item* without the editable fields of a ``FixedList``.
 
     None for any other list.
@@ -3163,21 +2869,21 @@ def _fixed_dump(spec: _ListSpec, item: object) -> JsonObject | None:
     return item.model_dump(mode="json", exclude=set(spec.fixed.editable))
 
 
-def _fixed_of(spec: _ListSpec) -> FixedList:
+def _fixed_of(spec: ListSpec) -> FixedList:
     """The ``FixedList`` of *spec*, which its caller found to be one."""
     if spec.fixed is None:
         raise AssertionError("the list is not a FixedList")
     return spec.fixed
 
 
-def _item_type_of(spec: _ListSpec) -> ListItemType:
+def _item_type_of(spec: ListSpec) -> ListItemType:
     """The item type of *spec*, a list of models (a ``FixedList`` is one)."""
     if spec.item_type is None:
         raise AssertionError("the list is not a list of models")
     return spec.item_type
 
 
-def _fixed_model_dump(spec: _ListSpec, item: object) -> JsonObject:
+def _fixed_model_dump(spec: ListSpec, item: object) -> JsonObject:
     """``_fixed_dump`` of *item*, a model of a ``FixedList``."""
     dumped = _fixed_dump(spec, item)
     if dumped is None:
@@ -3213,7 +2919,7 @@ def _fixed_field(path: Path) -> str:
     return last if isinstance(last, str) else "the list"
 
 
-def _fixed_form(spec: _ListSpec, key: object, path: Path) -> str:
+def _fixed_form(spec: ListSpec, key: object, path: Path) -> str:
     """The JSON form of an edit a ``FixedList`` takes, for a message.
 
     The edit is of the entry *key*, one editable field.
@@ -3230,7 +2936,7 @@ def _fixed_form(spec: _ListSpec, key: object, path: Path) -> str:
     )
 
 
-def _fixed_rule(spec: _ListSpec, path: Path) -> str:
+def _fixed_rule(spec: ListSpec, path: Path) -> str:
     """The sentence that says what a ``FixedList`` takes, for a message."""
     return (
         f"{_fixed_field(path)} is a fixed list: its entries, their keys and "
@@ -3240,7 +2946,7 @@ def _fixed_rule(spec: _ListSpec, path: Path) -> str:
 
 
 def _check_fixed_op(  # noqa: PLR0913 (existing: split it when it next changes)
-    spec: _ListSpec,
+    spec: ListSpec,
     items: Sequence[object],
     op: ItemOp,
     where: Path,
@@ -3279,7 +2985,7 @@ def _check_fixed_op(  # noqa: PLR0913 (existing: split it when it next changes)
 
 
 def _check_fixed_change(
-    spec: _ListSpec,
+    spec: ListSpec,
     item: object,
     before: JsonObject | None,
     where: Path,
@@ -3311,7 +3017,7 @@ def _check_fixed_change(
     )
 
 
-def _item_part(spec: _ListSpec, item: object, index: int) -> PathPart:
+def _item_part(spec: ListSpec, item: object, index: int) -> PathPart:
     """The path part of a list item: its key in a keyed list, else its position."""
     key = item_key(item, spec.key_paths)
     return index if key is None else _key_path_part(key)
@@ -3345,7 +3051,7 @@ class _ItemEntry:
 
 def _merge_items(  # noqa: PLR0913, PLR0917 (existing: split it when it next changes)
     items: list[object],
-    spec: _ListSpec,
+    spec: ListSpec,
     ops: Mapping[object, object],
     resolvers: IdentityResolver | None,
     path: Path,
@@ -3410,7 +3116,7 @@ def _merge_items(  # noqa: PLR0913, PLR0917 (existing: split it when it next cha
 
 
 def _change_item(  # noqa: PLR0913, PLR0917 (the change of an item, as its callers have it)
-    spec: _ListSpec,
+    spec: ListSpec,
     item: VcoModel,
     body: Mapping[object, object],
     resolvers: IdentityResolver | None,
@@ -3455,7 +3161,7 @@ def _change_item(  # noqa: PLR0913, PLR0917 (the change of an item, as its calle
 
 
 def _refuse_key_clashes(
-    spec: _ListSpec,
+    spec: ListSpec,
     slots: Sequence[_Slot],
     renamed: Sequence[tuple[Path, _Slot]],
     alt_changed: Sequence[tuple[Path, _Slot]],
@@ -3491,7 +3197,7 @@ def _refuse_key_clashes(
                 )
 
 
-def _pairs_items(spec: _ListSpec, value: object) -> bool:
+def _pairs_items(spec: ListSpec, value: object) -> bool:
     """Whether the list value *value* is paired with the list (``_reconcile_list``).
 
     It is when the list is a keyed, positional or undeclared list of models
@@ -3525,7 +3231,7 @@ class _ValueItem:
 
 def _reconcile_list(  # noqa: PLR0913, PLR0917 (the place of a list, as _merge_items has it)
     items: list[object],
-    spec: _ListSpec,
+    spec: ListSpec,
     value: list[object],
     resolvers: IdentityResolver | None,
     path: Path,
@@ -3596,7 +3302,7 @@ def _reconcile_list(  # noqa: PLR0913, PLR0917 (the place of a list, as _merge_i
 
 
 def _read_value_items(
-    spec: _ListSpec,
+    spec: ListSpec,
     value: Sequence[object],
     resolvers: IdentityResolver | None,
     path: Path,
@@ -3632,7 +3338,7 @@ def _read_value_items(
     return read
 
 
-def _alt_form(spec: _ListSpec, given: object) -> KeyForm | None:
+def _alt_form(spec: ListSpec, given: object) -> KeyForm | None:
     """The alt key *given* in a patch, in string form as the list compares it.
 
     *given* is read as the alt key's field reads it, so a UUID in capitals or
@@ -3667,7 +3373,7 @@ def _shown_value_item(item: _ValueItem, index: int) -> str:
 
 def _pair_value_items(
     items: Sequence[object],
-    spec: _ListSpec,
+    spec: ListSpec,
     given: Sequence[_ValueItem],
     path: Path,
 ) -> list[int | None]:
@@ -3923,7 +3629,7 @@ def _change_kind(  # noqa: PLR0913 (the change of an item, as its callers have i
         given = _build_input(
             required, to_build, resolvers, path, owner=new_cls.__name__
         )
-        new = _validated(build, given, (new_cls,), path)
+        new = patch_validated(build, given, (new_cls,), path)
         _refuse_unread_keys(new, given, path)
         _merge_model(new, rest, resolvers, path, built=built)
     except PatchError as error:
@@ -3963,7 +3669,7 @@ def _given_as_held(model: VcoModel, name: str, value: object) -> bool:
 
 
 def _check_fixed_keys(
-    spec: _ListSpec,
+    spec: ListSpec,
     items: Sequence[object],
     given: Sequence[_ValueItem],
     path: Path,
@@ -3986,7 +3692,7 @@ def _check_fixed_keys(
 
 
 def _refuse_repeated_value_keys(
-    spec: _ListSpec,
+    spec: ListSpec,
     given: Sequence[_ValueItem],
     partners: Sequence[int | None],
     path: Path,
@@ -4020,7 +3726,7 @@ def _refuse_repeated_value_keys(
 
 
 def _new_value_item(
-    spec: _ListSpec,
+    spec: ListSpec,
     item: _ValueItem,
     resolvers: IdentityResolver | None,
     context: ConfigContext | None,
@@ -4040,7 +3746,7 @@ def _new_value_item(
 
 def _resolve_items(  # noqa: C901, PLR0912, PLR0913, PLR0917 (existing: split it when it next changes)
     slots: Sequence[_Slot],
-    spec: _ListSpec,
+    spec: ListSpec,
     ops: Mapping[object, object],
     resolvers: IdentityResolver | None,
     path: Path,
@@ -4145,7 +3851,7 @@ def _selector_part(selector: object, selection: _Selection) -> PathPart:
     return Key(str(selector))
 
 
-def _added_form(spec: _ListSpec, new: object) -> KeyForm | None:
+def _added_form(spec: ListSpec, new: object) -> KeyForm | None:
     """The key or value, in string form, of what an add adds; or None.
 
     The key in a keyed list, as the list compares keys (``_compared_key``);
@@ -4159,7 +3865,7 @@ def _added_form(spec: _ListSpec, new: object) -> KeyForm | None:
 
 
 def _check_add(  # noqa: C901, PLR0913, PLR0917 (existing: split it when it next changes)
-    spec: _ListSpec,
+    spec: ListSpec,
     selector: object,
     selection: _Selection,
     op: ItemOp,
@@ -4231,7 +3937,7 @@ def _check_add(  # noqa: C901, PLR0913, PLR0917 (existing: split it when it next
         )
     if spec.element is None:
         raise AssertionError("a list of values has no element adapter")
-    new = _validated(spec.element.validate_python, selector, (), where)
+    new = patch_validated(spec.element.validate_python, selector, (), where)
     if any(str(item) == str(new) for item in items):
         raise PatchError(
             f"{new!r} is already in the list{_CHANGE_IT_IN_LIST}", where, "exists"
@@ -4239,7 +3945,7 @@ def _check_add(  # noqa: C901, PLR0913, PLR0917 (existing: split it when it next
     return new
 
 
-def _key_form_hint(spec: _ListSpec, items: Sequence[object]) -> str:
+def _key_form_hint(spec: ListSpec, items: Sequence[object]) -> str:
     """How a composite key is written, with an example.
 
     The example is the key of the first keyed item of *items*.
@@ -4254,7 +3960,7 @@ def _key_form_hint(spec: _ListSpec, items: Sequence[object]) -> str:
 
 
 def _check_keyed_add(  # noqa: PLR0913, PLR0917 (existing: split it when it next changes)
-    spec: _ListSpec,
+    spec: ListSpec,
     selector: object,
     selection: _Selection,
     op: ItemOp,
@@ -4329,7 +4035,7 @@ def _check_keyed_add(  # noqa: PLR0913, PLR0917 (existing: split it when it next
     return _new_keyed_item(spec, item_type, _body(op), key, resolvers, where, context)
 
 
-def _check_change(spec: _ListSpec, where: Path) -> None:
+def _check_change(spec: ListSpec, where: Path) -> None:
     """Refuse a change (a plain object) where the items have no fields."""
     if spec.item_type is None:
         raise PatchError(
@@ -4342,7 +4048,7 @@ def _check_change(spec: _ListSpec, where: Path) -> None:
 
 
 def _named_item(  # noqa: C901, PLR0912, PLR0913, PLR0917 (existing: split it when it next changes)
-    spec: _ListSpec,
+    spec: ListSpec,
     selector: object,
     selection: _Selection,
     op: ItemOp,
@@ -4423,7 +4129,7 @@ def _named_item(  # noqa: C901, PLR0912, PLR0913, PLR0917 (existing: split it wh
 
 
 def _names_several(
-    subject: str, spec: _ListSpec, items: Sequence[object], positions: Sequence[int]
+    subject: str, spec: ListSpec, items: Sequence[object], positions: Sequence[int]
 ) -> str:
     """The message for *subject*, which names the items at *positions*.
 
@@ -4455,7 +4161,7 @@ def _names_several(
 
 def _anchor_position(  # noqa: PLR0913, PLR0917 (existing: split it when it next changes)
     items: Sequence[object],
-    spec: _ListSpec,
+    spec: ListSpec,
     anchor: object,
     slot: _Slot | None,
     slots: Sequence[_Slot],
@@ -4494,8 +4200,8 @@ class _SlotIndex:
     is found by the key and alt key it had when it was added.
     """
 
-    def __init__(self, spec: _ListSpec, slots: list[_Slot]) -> None:
-        self.spec: _ListSpec = spec
+    def __init__(self, spec: ListSpec, slots: list[_Slot]) -> None:
+        self.spec: ListSpec = spec
         self.slots: list[_Slot] = slots
         self._by_form: dict[KeyForm, list[_Slot]] = {}
         self._by_alt: dict[KeyForm, list[_Slot]] = {}
@@ -4524,7 +4230,7 @@ class _SlotIndex:
 
 
 def _new_list_item(
-    spec: _ListSpec, entry: _ItemEntry, index: _SlotIndex, own: _Slot | None = None
+    spec: ListSpec, entry: _ItemEntry, index: _SlotIndex, own: _Slot | None = None
 ) -> object:
     """What an ``add`` entry adds, checked against the list in *index*.
 
@@ -4572,7 +4278,7 @@ def _place_index(
 
 def _merge_map(  # noqa: C901, PLR0912, PLR0913 (existing: split it when it next changes)
     entries: dict[object, object],
-    spec: _ListSpec,
+    spec: ListSpec,
     ops: Mapping[object, object],
     resolvers: IdentityResolver | None,
     path: Path,
@@ -4683,7 +4389,7 @@ def _merge_map(  # noqa: C901, PLR0912, PLR0913 (existing: split it when it next
             )
 
 
-def _new_map_key(spec: _ListSpec, text: str, where: Path) -> object:
+def _new_map_key(spec: ListSpec, text: str, where: Path) -> object:
     """The key an ``add`` in a map writes: *text* validated as the map's key type.
 
     Raises ``PatchError`` if it is not one, or if the map's values are not of
@@ -4695,7 +4401,7 @@ def _new_map_key(spec: _ListSpec, text: str, where: Path) -> object:
         )
     if spec.map_key is None:
         raise AssertionError("a map has no key adapter")
-    return _validated(spec.map_key.validate_python, text, (), where)
+    return patch_validated(spec.map_key.validate_python, text, (), where)
 
 
 def _body(op: ItemOp) -> dict[object, object]:

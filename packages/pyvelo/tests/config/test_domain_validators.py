@@ -35,7 +35,7 @@ from pyvelo.config.validators.firewall import (
     validate_interface_firewall_consistency,
     validate_rule_names_unique,
 )
-from pyvelo.core.layers import Profile
+from pyvelo.core.field_kind import Profile
 from pyvelo.core.path import Key
 from pyvelo.resolvers.base import ResolverContext
 from segment_helpers import GLOBAL, GUEST, ds_entry, firewall_entry, qos_entry

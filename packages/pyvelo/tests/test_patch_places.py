@@ -15,8 +15,9 @@ from pydantic import (
 )
 from pyvelo.core import Alias, PatchError, VcoModel
 from pyvelo.core.fields import KeyField
-from pyvelo.core.merge import _check_merged, python_place  # pyright: ignore[reportPrivateUsage]
+from pyvelo.core.merge import _check_merged  # pyright: ignore[reportPrivateUsage]
 from pyvelo.core.path import Path
+from pyvelo.core.validation import python_place
 
 
 class Entry(VcoModel):

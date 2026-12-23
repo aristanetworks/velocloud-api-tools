@@ -47,8 +47,8 @@ from pyvelo.config.pipeline import (
     _prepare_segments,  # pyright: ignore[reportPrivateUsage]
 )
 from pyvelo.config.state import ConfigState
+from pyvelo.core.field_kind import Edge, Profile
 from pyvelo.core.identity import ResolutionError
-from pyvelo.core.layers import Edge, Profile
 from pyvelo.core.path import Key, Path
 from pyvelo.resolvers.base import ResolverContext, ResolverRegistry
 from pyvelo.resolvers.segment import SegmentResolver

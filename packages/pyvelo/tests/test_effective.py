@@ -27,7 +27,7 @@ from pyvelo.core import (
     effective_view,
     kind_default,
 )
-from pyvelo.core.layers import L
+from pyvelo.core.field_kind import L
 
 
 def _seg(segment_id: int, name: str = "S", **keys: object) -> dict[str, object]:

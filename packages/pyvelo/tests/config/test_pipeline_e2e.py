@@ -19,7 +19,7 @@ from pyvelo.config.firewall import (
     OutboundRuleAction,
     OutboundRuleMatch,
 )
-from pyvelo.core.layers import Profile
+from pyvelo.core.field_kind import Profile
 from pyvelo.resolvers.base import ResolverRegistry
 from pyvelo.resolvers.edge import EdgeResolver
 from pyvelo.testing import (

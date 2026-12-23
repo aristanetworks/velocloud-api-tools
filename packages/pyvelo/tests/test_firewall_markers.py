@@ -9,8 +9,8 @@ from pyvelo.client.models.configuration.firewall.rule_match import OutboundRuleM
 from pyvelo.client.models.configuration.firewall.rules import FirewallOutboundRule
 from pyvelo.client.models.configuration.firewall.segment import FirewallSegment
 from pyvelo.core import ConfigContext, KeySpec, add, delete
+from pyvelo.core.field_kind import Edge
 from pyvelo.core.fields import get_key_spec, has_override_flag
-from pyvelo.core.layers import Edge
 
 
 def _make_segment(

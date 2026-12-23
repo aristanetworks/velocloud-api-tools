@@ -24,7 +24,7 @@ from pyvelo.config import add
 from pyvelo.core import ConfigContext, Edge, Profile
 from pyvelo.core.effective import effective_view
 from pyvelo.core.errors import GroupOwnershipError
-from pyvelo.core.layers import Effective
+from pyvelo.core.field_kind import Effective
 from pyvelo.core.resolved import Origin
 from pyvelo.testing import MockVcoClientFactory, store_of
 

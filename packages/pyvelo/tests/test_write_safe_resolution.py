@@ -8,6 +8,7 @@ import pytest
 from pydantic import MISSING, Field
 from pyvelo.client.models.configuration import FirewallData
 from pyvelo.core import VcoModel, add, delete
+from pyvelo.core.field_kind import Edge
 from pyvelo.core.fields import KeyField, NameOf, Resolvable
 from pyvelo.core.identity import (
     AddressGroupIdentity,
@@ -17,7 +18,6 @@ from pyvelo.core.identity import (
     ServiceGroupIdentity,
 )
 from pyvelo.core.identity import ResolutionError as CoreError
-from pyvelo.core.layers import Edge
 from pyvelo.resolvers.base import ResolutionError, ResolverRegistry, resolve_name
 from pyvelo.testing import make_segment_resolver
 

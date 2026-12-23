@@ -29,10 +29,11 @@ from pyvelo.core import (
     kind_default,
 )
 from pyvelo.core.errors import DetachedObjectError, GroupOwnershipError, UnboundError
-from pyvelo.core.layers import L, inner_adapter
-from pyvelo.core.owned import (
+from pyvelo.core.field_kind import L
+from pyvelo.core.layers import (
     UnflaggedInUse,
     clear_server_owned,
+    inner_adapter,
     unflagged_in_use_at,
 )
 

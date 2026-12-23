@@ -43,11 +43,11 @@ from pyvelo.core.fields import (
     Lenient,
     NoneIsTrue,
     OverrideFlag,
-    ProfileOnly,
     Provides,
     Resolvable,
 )
 from pyvelo.core.identity import HubIdentity, NetworkServiceIdentity, SegmentIdentity
+from pyvelo.core.layers import ProfileOnly
 from pyvelo.core.narrowing import is_int
 
 from .common import (

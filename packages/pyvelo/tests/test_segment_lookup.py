@@ -18,7 +18,7 @@ from pyvelo.client.models.configuration.qos.root import QosData
 from pyvelo.client.models.configuration.qos.segment import (
     QosSegment,
 )
-from pyvelo.core.layers import Edge
+from pyvelo.core.field_kind import Edge
 
 
 def _make_device_segments() -> list[DeviceSegment]:

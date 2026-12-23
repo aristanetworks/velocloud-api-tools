@@ -1,6 +1,6 @@
 """No source file of the package writes ``from m import _name``.
 
-The exceptions are the three engines of ``pyvelo.core``.
+The exceptions are the engines of ``pyvelo.core``.
 
 It reads each file's imports and so does not see an attribute access such as
 ``module._x``, an ``import module`` followed by a use of its private name, or an
@@ -12,7 +12,7 @@ import pathlib
 
 import pyvelo
 
-ENGINES = ("merge.py", "rebase.py", "changes.py")
+ENGINES = ("merge.py", "validation.py", "rebase.py", "changes.py")
 """The modules of ``pyvelo.core`` that share helpers with ``base.py`` and each other."""
 
 

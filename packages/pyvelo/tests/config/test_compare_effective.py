@@ -64,8 +64,8 @@ from pyvelo.core import (
     kind_default,
 )
 from pyvelo.core.errors import VcoError
+from pyvelo.core.field_kind import L
 from pyvelo.core.identity import NetworkServiceIdentity, ResolverNotLoadedError
-from pyvelo.core.layers import L
 from pyvelo.core.names import named_value
 from pyvelo.resolvers.base import ResolverContext
 from pyvelo.testing import MockVcoClient, make_module_json

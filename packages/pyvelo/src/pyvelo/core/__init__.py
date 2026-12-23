@@ -70,6 +70,16 @@ from .base import (
 )
 from .documents import NamedDocumentError, NamedDocumentKind
 from .effective import effective_dump, effective_view
+from .field_kind import (
+    Composed,
+    Edge,
+    Effective,
+    FieldKind,
+    Kind,
+    L,
+    Profile,
+    field_kind,
+)
 from .fields import (
     Alias,
     CoerceInt,
@@ -79,7 +89,6 @@ from .fields import (
     DefaultingModel,
     DefaultingScalar,
     EdgeLocal,
-    EdgeOnly,
     FixedList,
     HubRole,
     KeyField,
@@ -94,7 +103,6 @@ from .fields import (
     OverrideFlag,
     OwnsRef,
     Positional,
-    ProfileOnly,
     Provides,
     RefersTo,
     RefOnly,
@@ -190,19 +198,16 @@ from .kinds import changed_kind, common_base, shared_fields
 from .layers import (
     Additive,
     Authority,
-    Composed,
     Default,
-    Edge,
-    Effective,
-    FieldKind,
+    EdgeOnly,
+    GroupHandle,
     Inheritable,
-    Kind,
-    L,
     Layer,
     Layered,
-    Profile,
+    OwnedGroup,
+    ProfileOnly,
     Unconverted,
-    field_kind,
+    bind_layers,
     kind_default,
     layer_for,
     unwrap,
@@ -210,16 +215,7 @@ from .layers import (
 from .mending import MendingKind, MendingPatch, backhaul_hub_mending
 from .merge import address_path, item_selector, nest_patch, select_items
 from .names import item_part, named_path, named_value, shown_value, vco_keys
-from .owned import (
-    ByFlag,
-    ByPresence,
-    Encoding,
-    GroupHandle,
-    MemberOf,
-    Owned,
-    OwnedGroup,
-    bind_layers,
-)
+from .owned import ByFlag, ByPresence, Encoding, MemberOf, Owned
 from .patch import (
     PatchError,
     PatchErrorKind,

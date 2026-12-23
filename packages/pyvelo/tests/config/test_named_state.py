@@ -50,7 +50,7 @@ from pyvelo.client.schemas.configuration import (
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.config.state import ConfigState
 from pyvelo.core import HIDDEN, ConfigContext, NamedDocumentError
-from pyvelo.core.layers import Edge, Profile
+from pyvelo.core.field_kind import Edge, Profile
 from pyvelo.testing import MockVcoClient, ModuleStore
 from test_named_rows import (  # pyright: ignore[reportImplicitRelativeImport]
     named_of,

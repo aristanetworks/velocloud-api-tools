@@ -16,8 +16,8 @@ from pyvelo.client.models.configuration.qos.root import QosData
 from pyvelo.client.models.configuration.wan.root import WanData
 from pyvelo.core import KeySpec, VcoModel
 from pyvelo.core.base import ListKind, list_kind
+from pyvelo.core.field_kind import Edge
 from pyvelo.core.fields import get_key_spec
-from pyvelo.core.layers import Edge
 
 from .patch_models import Root
 

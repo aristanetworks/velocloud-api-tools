@@ -24,8 +24,8 @@ from pyvelo.core import (
     select_items,
     selector_of,
 )
+from pyvelo.core.field_kind import Edge
 from pyvelo.core.fields import KeyField
-from pyvelo.core.layers import Edge
 from pyvelo.core.merge import (
     _merge_model,  # pyright: ignore[reportPrivateUsage]
 )

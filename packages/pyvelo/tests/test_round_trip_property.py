@@ -11,7 +11,7 @@ from pyvelo.client.models.configuration.profile_segments import module_template_
 from pyvelo.client.module_write import plan_module
 from pyvelo.client.schemas.configuration import ConfigurationModuleList
 from pyvelo.core import ConfigContext
-from pyvelo.core.layers import Edge, Profile
+from pyvelo.core.field_kind import Edge, Profile
 from pyvelo.testing import make_module_json
 
 SCALARS = [None, True, False, 0, 1, -3, 2.5, 1e3, "", "x", "0", "REGULAR"]

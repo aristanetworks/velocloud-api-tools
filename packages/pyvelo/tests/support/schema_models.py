@@ -17,7 +17,7 @@ from pyvelo.client.schemas.configuration import (
 )
 from pyvelo.client.schemas.enterprise import AnyEnterpriseService
 from pyvelo.core import VcoModel
-from pyvelo.core.layers import Composed, Edge, Effective, Profile
+from pyvelo.core.field_kind import Composed, Edge, Effective, Profile
 from pyvelo.core.walk import models_below
 
 
