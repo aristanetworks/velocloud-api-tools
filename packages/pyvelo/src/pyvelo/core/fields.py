@@ -6,13 +6,10 @@ Provides:
 - Normalizer helpers for compact serialization equivalence
 - Annotated validators (NoneIsFalse, NoneIsTrue, NoneIsZero, NoneIsMissing, CoerceInt)
 - DefaultingModel for fallback-to-default validation
-- Composable Annotated markers (Alias, EdgeOnly, ProfileOnly, Normalizer,
-  ContextDefault, OwnsRef, RefOnly, Provides, RefersTo, HubRole)
+- Composable Annotated markers (Alias, Normalizer, ContextDefault, OwnsRef,
+  RefOnly, Provides, RefersTo, HubRole); ``EdgeOnly`` and ``ProfileOnly`` are in
+  ``layers``, as ``LevelMarker``s
 """
-
-# EdgeOnly and ProfileOnly are the kinds of the layer models: their static
-# types and their runtime carriers are in layers.py, which imports this module.
-# pyright: reportImportCycles=false
 
 from __future__ import annotations
 
@@ -32,14 +29,12 @@ from typing import (
     Final,
     Literal,
     NewType,
-    Self,
     TypeAliasType,
     Union,  # pyright: ignore[reportDeprecated]  # get_origin(Optional[X]) is typing.Union
     cast,
     get_args,
     get_origin,
     get_type_hints,
-    overload,
 )
 
 from pydantic import (
@@ -53,6 +48,7 @@ from pydantic import (
 )
 from pydantic_core import CoreSchema, core_schema
 
+from .field_kind import Kind, field_kind
 from .identity import SERVICE_TYPES
 
 if TYPE_CHECKING:
@@ -134,8 +130,6 @@ class _ProcessedCtxDefaults:
 
 def _markers(field_info: FieldInfo) -> tuple[object, ...]:
     """The markers of a field: its own, and those inside its kind (``field_kind``)."""
-    from .field_kind import field_kind  # noqa: PLC0415 (layers imports this module)
-
     return field_kind(field_info).metadata
 
 
@@ -456,90 +450,10 @@ class Alias:
         self.key: str = key
 
 
-if TYPE_CHECKING:
-    from .field_kind import Composed, Edge, Effective, Profile
-    from .layers import Layered
-    from .resolved import Resolved
+class LevelMarker:
+    """Base of the bare markers ``EdgeOnly`` and ``ProfileOnly`` of ``layers``."""
 
-    class EdgeOnly[T]:
-        """Annotated marker: field absent at profile level.
-
-        Subscripted, ``EdgeOnly[T]`` is the field kind of a ``Layered`` model:
-        the field exists only in the edge layer (``T``), and the effective
-        view gives it with its origin (``Resolved[T]``).
-        """
-
-        @overload
-        def __get__(self, obj: None, owner: type) -> Self: ...
-        @overload
-        def __get__(self, obj: Layered[Edge], owner: type | None = None) -> T: ...
-        @overload
-        def __get__(
-            self, obj: Layered[Effective], owner: type | None = None
-        ) -> Resolved[T]: ...
-        @overload
-        def __get__(self, obj: Layered[Composed], owner: type | None = None) -> T: ...
-        def __get__(self, obj: object, owner: type | None = None) -> object:
-            """The field's value, typed per layer by the overloads above."""
-
-        def __set__(self, obj: object, value: T) -> None:
-            """Assign the field a ``T``."""
-
-    class ProfileOnly[T]:
-        """Annotated marker: field absent at edge level.
-
-        Subscripted, ``ProfileOnly[T]`` is the field kind of a ``Layered``
-        model: the field exists only in the profile layer (``T``), and the
-        effective view gives it with its origin (``Resolved[T]``).
-        """
-
-        @overload
-        def __get__(self, obj: None, owner: type) -> Self: ...
-        @overload
-        def __get__(self, obj: Layered[Profile], owner: type | None = None) -> T: ...
-        @overload
-        def __get__(
-            self, obj: Layered[Effective], owner: type | None = None
-        ) -> Resolved[T]: ...
-        @overload
-        def __get__(self, obj: Layered[Composed], owner: type | None = None) -> T: ...
-        def __get__(self, obj: object, owner: type | None = None) -> object:
-            """The field's value, typed per layer by the overloads above."""
-
-        def __set__(self, obj: object, value: T) -> None:
-            """Assign the field a ``T``."""
-
-else:
-
-    class EdgeOnly:
-        """Annotated marker: field absent at profile level.
-
-        Subscripted, ``EdgeOnly[T]`` is the field kind of a ``Layered`` model:
-        the field exists only in the edge layer (``T``), and the effective
-        view gives it with its origin (``Resolved[T]``).
-        """
-
-        def __class_getitem__(cls, item: object) -> object:
-            """``EdgeOnly[item]``: the ``Kind.EDGE_ONLY`` carrier of *item*."""
-            from .field_kind import Kind  # noqa: PLC0415 (layers imports this module)
-            from .layers import carrier  # noqa: PLC0415 (layers imports this module)
-
-            return carrier(Kind.EDGE_ONLY, item)
-
-    class ProfileOnly:
-        """Annotated marker: field absent at edge level.
-
-        Subscripted, ``ProfileOnly[T]`` is the field kind of a ``Layered``
-        model: the field exists only in the profile layer (``T``), and the
-        effective view gives it with its origin (``Resolved[T]``).
-        """
-
-        def __class_getitem__(cls, item: object) -> object:
-            """``ProfileOnly[item]``: the ``Kind.PROFILE_ONLY`` carrier of *item*."""
-            from .field_kind import Kind  # noqa: PLC0415 (layers imports this module)
-            from .layers import carrier  # noqa: PLC0415 (layers imports this module)
-
-            return carrier(Kind.PROFILE_ONLY, item)
+    kind: ClassVar[Kind]
 
 
 class Normalizer:
@@ -1099,9 +1013,11 @@ def _absent_at_other_level(field_info: FieldInfo) -> ContextDefaults | None:
     A field of one layer is of the kind ``EdgeOnly`` or ``ProfileOnly``, and this makes
     it absent as the bare markers do; None for any other field.
     """
-    from .field_kind import Kind, field_kind  # noqa: PLC0415 (layers imports this module)
+    return _absent_for(field_kind(field_info).kind)
 
-    kind = field_kind(field_info).kind
+
+def _absent_for(kind: Kind) -> ContextDefaults | None:
+    """What makes a field of *kind* absent at the other level; None for other kinds."""
     if kind is Kind.EDGE_ONLY:
         return ContextDefaults(profile=MISSING)
     if kind is Kind.PROFILE_ONLY:
@@ -1187,8 +1103,6 @@ def _check_resolvable(
     says what it must allow. A field that cannot hold the attribute is refused here
     because it would otherwise fail only when a name resolved to a value it refuses.
     """
-    from .field_kind import field_kind  # noqa: PLC0415 (layers imports this module)
-
     _check_holds(
         f"{cls.__name__}.{field_name}",
         field_kind(fi).inner_type,
@@ -1267,8 +1181,6 @@ def _check_owns_ref(
     follow, raises ``TypeError``. The field found is then checked as
     ``_check_holds`` says, and the refusal names it by the path.
     """
-    from .field_kind import field_kind  # noqa: PLC0415 (layers imports this module)
-
     owner = f"{cls.__name__}.{field_name}"
     held_type = field_kind(fi).inner_type
     for part in [] if marker.value is None else marker.value.split("."):
@@ -1298,15 +1210,12 @@ def _process_level_marker(fi: FieldInfo, m: object, already: set[type]) -> bool:
     processed before it (the first marker of a kind wins).
     """
     if (
-        m is EdgeOnly or (isinstance(m, type) and issubclass(m, EdgeOnly))
-    ) and _ProcessedCtxDefaults not in already:
-        fi.metadata.append(_ProcessedCtxDefaults(ContextDefaults(profile=MISSING)))
-        already.add(_ProcessedCtxDefaults)
-        return True
-    if (
-        m is ProfileOnly or (isinstance(m, type) and issubclass(m, ProfileOnly))
-    ) and _ProcessedCtxDefaults not in already:
-        fi.metadata.append(_ProcessedCtxDefaults(ContextDefaults(edge=MISSING)))
+        isinstance(m, type)
+        and issubclass(m, LevelMarker)
+        and _ProcessedCtxDefaults not in already
+        and (absent := _absent_for(m.kind)) is not None
+    ):
+        fi.metadata.append(_ProcessedCtxDefaults(absent))
         already.add(_ProcessedCtxDefaults)
         return True
     if isinstance(m, Normalizer) and _ProcessedNorm not in already:

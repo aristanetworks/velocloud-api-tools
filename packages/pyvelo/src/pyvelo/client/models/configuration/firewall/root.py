@@ -29,7 +29,7 @@ from pyvelo.core import (
 )
 from pyvelo.core.field_kind import L, Profile
 from pyvelo.core.fields import DefaultingScalar, KeyField
-from pyvelo.core.owned import OwnedGroup
+from pyvelo.core.layers import OwnedGroup
 
 from .rules import FirewallInboundRule, FirewallInboundRuleV6
 from .security_features import NetworkProtectionSettings, SecurityFeatureSettings
@@ -213,7 +213,7 @@ class FirewallData(Layered[L]):
         segment's descriptor from. On the edge layer the data, and the segments
         in it, are also bound to the profile layer read from it (a
         ``FirewallData[Profile]``), which is where ``localize`` copies from: see
-        ``pyvelo.core.owned.bind_layers``. A segment :meth:`segment` adds
+        ``pyvelo.core.layers.bind_layers``. A segment :meth:`segment` adds
         afterwards is bound as well. Raises ``ValidationError`` for a profile
         module that does not parse.
         """

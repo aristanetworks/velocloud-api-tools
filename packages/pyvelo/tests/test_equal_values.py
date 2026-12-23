@@ -22,7 +22,7 @@ from pyvelo.client.schemas.configuration import (
 )
 from pyvelo.core import HIDDEN, ConfigContext, PatchError
 from pyvelo.core.field_kind import Edge, Profile
-from pyvelo.core.owned import bind_layers
+from pyvelo.core.layers import bind_layers
 from pyvelo.core.rebase import find_lossy_assignments
 from pyvelo.testing import make_module_json
 

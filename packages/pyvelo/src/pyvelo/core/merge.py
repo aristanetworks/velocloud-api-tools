@@ -68,9 +68,9 @@ from .fields import (
 )
 from .identity import ResolutionError, ResolverNotLoadedError, resolution_error
 from .kinds import carried_fields, changed_kind, shared_fields
-from .layers import Layered, inner_adapter
+from .layers import Layered, clear_server_owned, group_of, groups_of, inner_adapter
 from .narrowing import is_dict, is_list
-from .owned import ByFlag, Owned, clear_server_owned, group_of, groups_of, unwrap
+from .owned import ByFlag, Owned, unwrap
 from .patch import (
     ItemOp,
     PatchError,

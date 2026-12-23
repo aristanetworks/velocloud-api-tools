@@ -89,7 +89,6 @@ from .fields import (
     DefaultingModel,
     DefaultingScalar,
     EdgeLocal,
-    EdgeOnly,
     FixedList,
     HubRole,
     KeyField,
@@ -104,7 +103,6 @@ from .fields import (
     OverrideFlag,
     OwnsRef,
     Positional,
-    ProfileOnly,
     Provides,
     RefersTo,
     RefOnly,
@@ -201,10 +199,15 @@ from .layers import (
     Additive,
     Authority,
     Default,
+    EdgeOnly,
+    GroupHandle,
     Inheritable,
     Layer,
     Layered,
+    OwnedGroup,
+    ProfileOnly,
     Unconverted,
+    bind_layers,
     kind_default,
     layer_for,
     unwrap,
@@ -212,16 +215,7 @@ from .layers import (
 from .mending import MendingKind, MendingPatch, backhaul_hub_mending
 from .merge import address_path, item_selector, nest_patch, select_items
 from .names import item_part, named_path, named_value, shown_value, vco_keys
-from .owned import (
-    ByFlag,
-    ByPresence,
-    Encoding,
-    GroupHandle,
-    MemberOf,
-    Owned,
-    OwnedGroup,
-    bind_layers,
-)
+from .owned import ByFlag, ByPresence, Encoding, MemberOf, Owned
 from .patch import (
     PatchError,
     PatchErrorKind,

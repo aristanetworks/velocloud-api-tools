@@ -24,9 +24,8 @@ from pyvelo.core.identity import (
     SegmentIdentity,
     ServiceGroupIdentity,
 )
-from pyvelo.core.layers import Layered
+from pyvelo.core.layers import Layered, bind_layers, bind_new_item
 from pyvelo.core.narrowing import is_dict, is_list
-from pyvelo.core.owned import bind_layers, bind_new_item
 
 # Firewall rule VLAN scope. "local" restricts the rule to traffic whose
 # source/destination VLAN is local to this edge; "end-to-end" matches
@@ -285,7 +284,7 @@ def get_or_create_segment[S: _HasSegment](  # noqa: PLR0913, PLR0917 (existing: 
     (see :func:`profile_placeholder`) is validated by *validate* at config level
     *level* and appended. When *owner*, the module data that holds *segments*,
     is an edge layer, the placeholder is bound to the segment of the profile
-    *owner* is bound to (see :func:`pyvelo.core.owned.bind_new_item`), so its
+    *owner* is bound to (see :func:`pyvelo.core.layers.bind_new_item`), so its
     keys can be localized; an unbound *owner* leaves it unbound.
     """
     for seg in segments:
@@ -321,7 +320,7 @@ def bind_profile_layers(
     missing segment's descriptor from. On an edge layer, *data* and what is in
     it are also bound to the profile layer read from the data
     (*profile_class*), which is where ``localize`` copies from: see
-    ``pyvelo.core.owned.bind_layers``. Raises ``ValidationError`` for a
+    ``pyvelo.core.layers.bind_layers``. Raises ``ValidationError`` for a
     profile module that does not parse.
     """
     segments = copy_profile_segments(profile_data)
