@@ -5,7 +5,7 @@ is not understood, so no field can go missing without a word.
 """
 
 from collections.abc import Callable, Iterator, Mapping
-from typing import Final, final
+from typing import Final, NamedTuple, final
 
 from pyvelo.core.json import ABSENT, Absent, Json, is_dict, is_list, same_json
 from pyvelo.core.narrowing import is_int
@@ -13,6 +13,25 @@ from pyvelo.manage.state_text import json_text
 from pyvelo.view.answer import clipped, shown_name
 
 type _RulePath = tuple[str | int, ...]
+
+
+class Problem(NamedTuple):
+    """A field that is not understood, in full and as a line gives it."""
+
+    field: str
+    said: str
+
+    @property
+    def full(self) -> str:
+        """The field and all of its value."""
+        return f"{self.field} is {self.said}"
+
+    @property
+    def short(self) -> str:
+        """The field and as much of its value as a line has room for."""
+        return f"{self.field} is {clipped(self.said, _LONGEST_VALUE)}"
+
+
 type Say = Callable[[Json], str | None]
 """The words for a value: none ("") for a usual one, None for one not understood."""
 
@@ -81,11 +100,17 @@ class StoredRule:
         self.done(*path)
         return words
 
-    def problems(self, *under: str) -> list[str]:
+    def is_left(self, *path: str | int) -> bool:
+        """Whether something at or under *path* has not been put into words."""
+        return any(at[: len(path)] == path for at in self._left)
+
+    def problems(self, *under: str) -> list[Problem]:
         """Each field in one of the parts *under* that is missing or still left."""
-        missing = [f"{_path_text(at)} is not stated" for at in self._missing_in(under)]
+        missing = [
+            Problem(_path_text(at), "not stated") for at in self._missing_in(under)
+        ]
         return missing + [
-            f"{_path_text(at)} is {clipped(json_text(value), _LONGEST_VALUE)}"
+            Problem(_path_text(at), json_text(value))
             for at, value in self._left.items()
             if at[0] in under
         ]

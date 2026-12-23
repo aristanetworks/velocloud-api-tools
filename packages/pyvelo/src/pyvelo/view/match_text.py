@@ -29,10 +29,18 @@ from pyvelo.view.stored_rule import Say, StoredRule, number, one_of, text
 MATCH: Final = "match"
 _NSD_PREFIX: Final = "dc:"
 _ANY: Final = "any"
-_ANY_MASKS: Final = (_ANY, ANY_HOST, str(IPv6Address(2**128 - 1)), None, ABSENT)
+_ANY_MASKS: Final = (_ANY, ANY_HOST, str(IPv6Address(2**128 - 1)))
+_NO_MASKS: Final = (*_ANY_MASKS, None, ABSENT)
 _USUAL_MASK_TYPE: Final[RuleMatchType] = "prefix"
 _WILDCARD: Final[RuleMatchType] = "wildcard"
 _PROTOCOLS: Final = protocols_by_number(IP_PROTOCOL_NUMBERS)
+_VLAN_TYPES: Final = {"end-to-end": "", "local": "local VLAN only"}
+_VERSIONS: Final[Mapping[str, tuple[int, ...]]] = {
+    "IPv4": (4,),
+    "IPv6": (6,),
+    "IPv4v6": (4, 6),
+}
+_ONE_VERSION: Final[Mapping[str, int]] = {"icmp": 4, "icmpv6": 6}
 _FROM_AND_TO: Final[Mapping[Side, str]] = {"source": "from", "destination": "to"}
 _PORTS: Final[Mapping[Side, str]] = {"source": "source ports", "destination": "ports"}
 _GROUPS: Final[Mapping[Kind, str]] = {
@@ -100,8 +108,7 @@ def _masked(ip: str, mask: Json | Absent, kind: Json | Absent) -> _End | None:
     network = str(ip_network(f"{address}/{length}", strict=False))
     if kind == _WILDCARD:
         return _End(f"{address} wildcard mask {mask}", network, address.version)
-    known = kind is ABSENT or kind in get_args(RuleMatchType)
-    if hosts & (hosts + 1) or not known:
+    if hosts & (hosts + 1) or not (kind is ABSENT or kind == _USUAL_MASK_TYPE):
         return _End(f"{address} mask {mask}", network, address.version)
     return _End(network, version=address.version)
 
@@ -116,11 +123,11 @@ def _address(rule: StoredRule, key: str, keys: SideKeys, names: Names) -> _End |
     if ip.startswith(_NSD_PREFIX):
         rule.done(MATCH, key)
         return _End(service_text("NSD", ip.removeprefix(_NSD_PREFIX), names))
+    rule.need(MATCH, keys.mask)
     end = _masked(ip, rule.value(MATCH, keys.mask), rule.value(MATCH, keys.rule_type))
     if end is not None:
         rule.done(MATCH, key)
         rule.done(MATCH, keys.mask)
-        rule.need(MATCH, keys.mask)
     return end
 
 
@@ -133,18 +140,31 @@ def service_text(noun: str, logical_id: str, names: Names) -> str:
 
 
 def _addresses(rule: StoredRule, side: Side, names: Names) -> list[_End]:
+    """The addresses of one side; a mask without an address to go with is done."""
     keys = SIDE_KEYS[side]
-    both = (_address(rule, key, keys, names) for key in (keys.ip, f"{keys.ip}V6"))
-    found = [end for end in both if end is not None]
-    if rule.value(MATCH, keys.mask) in _ANY_MASKS:
+    ips = (keys.ip, f"{keys.ip}V6")
+    found = [_address(rule, key, keys, names) for key in ips]
+    left = any(rule.is_left(MATCH, key) for key in ips)
+    if not left and rule.value(MATCH, keys.mask) in _NO_MASKS:
         rule.done(MATCH, keys.mask)
-    kinds = {kind: f"(mask type {kind})" for kind in get_args(RuleMatchType)}
-    kinds |= {_USUAL_MASK_TYPE: ""}
-    if any(end.network for end in found):
-        kinds |= {_WILDCARD: ""}
-    if note := rule.take(MATCH, keys.rule_type, say=one_of(kinds)):
-        found.append(_End(note if found else f"any address {note}"))
-    return found
+    return [end for end in found if end is not None]
+
+
+def _mask_type(rule: StoredRule, side: Side, addresses: list[_End]) -> str:
+    """How the mask is read, where that is not the usual or said with the address."""
+    words = {kind: f"(mask type {kind})" for kind in get_args(RuleMatchType)}
+    words[_USUAL_MASK_TYPE] = ""
+    if any(end.network for end in addresses):
+        words[_WILDCARD] = ""
+    return rule.take(MATCH, SIDE_KEYS[side].rule_type, say=one_of(words))
+
+
+def _is_any(rule: StoredRule, side: Side) -> bool:
+    """Whether nothing one side stores restricts it to an address or a group."""
+    keys = SIDE_KEYS[side]
+    ips = (rule.value(MATCH, key) for key in (keys.ip, f"{keys.ip}V6"))
+    groups = (rule.value(MATCH, group.key(keys)) for group in GROUP_KINDS)
+    return all(ip == _ANY or ip is ABSENT for ip in ips) and not any(groups)
 
 
 def _named(known: Mapping[str, str], noun: str) -> Say:
@@ -200,9 +220,11 @@ def _side(rule: StoredRule, side: Side, names: Names) -> tuple[str, list[_End]]:
         for group in GROUP_KINDS
     ]
     named = " and ".join(filter(None, ends))
-    notes = _before_nat(rule, side)
+    mask_type = _mask_type(rule, side, addresses)
+    notes = [*filter(None, [mask_type]), *_before_nat(rule, side)]
     if named or notes:
-        named = " ".join([_FROM_AND_TO[side], named or "any address", *notes])
+        otherwise = "any address" if _is_any(rule, side) else "some address"
+        named = " ".join([_FROM_AND_TO[side], named or otherwise, *notes])
     return " ".join(filter(None, (named, _ports_text(rule, side)))), addresses
 
 
@@ -234,15 +256,6 @@ def _what(rule: StoredRule, names: Names) -> list[str]:
         rule.take(MATCH, "os_version", say=number("client OS number {}")),
         rule.take(MATCH, "vlan_type", say=one_of(_VLAN_TYPES)),
     ]
-
-
-_VLAN_TYPES: Final = {"end-to-end": "", "local": "local VLAN only"}
-_VERSIONS: Final[Mapping[str, tuple[int, ...]]] = {
-    "IPv4": (4,),
-    "IPv6": (6,),
-    "IPv4v6": (4, 6),
-}
-_ONE_VERSION: Final[Mapping[str, int]] = {"icmp": 4, "icmpv6": 6}
 
 
 def _version(rule: StoredRule, shown: set[int]) -> str:

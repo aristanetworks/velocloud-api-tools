@@ -256,6 +256,10 @@ POLICY_CASES: Final[dict[str, tuple[Change, str]]] = {
             " edges links auto, NSDs links auto outer DSCP CS0"
         ),
     ),
+    "a port whose companion key names none": (
+        in_every_route(interface="GE3", wanlink="auto"),
+        "IPv4 only -> normal transactional, links auto port GE3 wanlink auto",
+    ),
     "NAT for IPv6 that is off": (
         at("action", "natV6", value={"destIp": "no", "sourceIp": "no"}),
         "IPv4 only -> normal transactional",
@@ -441,11 +445,43 @@ def values(value: Any) -> tuple[Any, ...]:
     return (changed(value), 7, "odd", True, {"deep": 7}, ["odd"])
 
 
-@pytest.mark.parametrize("section", BASE)
-def test_no_changed_field_leaves_the_words_as_they_were(section: str) -> None:
+RICHER: Final[dict[str, tuple[str, Change]]] = {
+    "plain firewall": ("firewall", lambda _: None),
+    "plain policy": ("business_policy", lambda _: None),
+    "address with a mask": (
+        "firewall",
+        both(
+            at("match", "dip", value="10.7.0.9"),
+            at("match", "dsm", value="255.255.255.0"),
+            at("match", "d_rule_type", value="prefix"),
+        ),
+    ),
+    "port": ("business_policy", in_every_route(interface="GE3", wanlink="GE3")),
+    "error correction": (
+        "business_policy",
+        both(
+            in_every_route(linkPolicy="preferredCorrect"),
+            at("action", "sla", "lossPct", value="4.00"),
+        ),
+    ),
+    "service": (
+        "business_policy",
+        at(
+            "action",
+            CLOUD,
+            "routeCfg",
+            value={"type": "dataCenter", "logicalId": "made-up-1"},
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize("case", RICHER)
+def test_no_changed_field_leaves_the_words_as_they_were(case: str) -> None:
+    section, enrich = RICHER[case]
     found = first_snapshot()
     names, wire = Names.of(found), found.profiles["ut1-spoke"]
-    base = separate(BASE[section])
+    base = rule(section, enrich)
     before = texts(section, names, wire, base)
     assert "not understood" not in before
     paths = dict.fromkeys(leaves(base)) | MORE_KEYS[section]
@@ -645,3 +681,99 @@ async def test_a_default_rule_says_what_it_does_not_understand() -> None:
     assert "from VLAN 20" in line
     assert "not understood: action.tag is 4" in line
     assert "1 rule above is only partly understood" in answer.text
+
+
+def to(address: Any, mask: Any, kind: str = "prefix") -> Change:
+    return both(
+        at("match", "dip", value=address),
+        at("match", "dsm", value=mask),
+        at("match", "d_rule_type", value=kind),
+    )
+
+
+SIDES: Final[dict[str, tuple[Change, str]]] = {
+    "one host of a mask that is not a prefix": (
+        to("10.7.0.9", "255.255.255.0", "exact"),
+        "to 10.7.0.9 mask 255.255.255.0 (mask type exact)",
+    ),
+    "a group beside a mask type": (
+        both(with_groups, at("match", "d_rule_type", value="exact")),
+        "IPv4 only to group ut1-dc-servers (mask type exact)",
+    ),
+    "an address nobody can read": (
+        to("junk", "any", "exact"),
+        (
+            "IPv4 only to some address (mask type exact), not understood:"
+            ' match.dip is "junk", match.dsm is "any"'
+        ),
+    ),
+    "a group nobody knows, before NAT": (
+        both(
+            at("match", "dAddressGroup", value="zz"),
+            at("match", "dip_prenat_enabled", value=1),
+        ),
+        (
+            "IPv4 only to some address as before NAT, not understood:"
+            ' match.dAddressGroup is "zz"'
+        ),
+    ),
+    "any address, before NAT": (
+        at("match", "dip_prenat_enabled", value=1),
+        "IPv4 only to any address as before NAT",
+    ),
+    "an address with no mask": (
+        to("10.7.0.0", None),
+        'IPv4 only, not understood: match.dip is "10.7.0.0", match.dsm is null',
+    ),
+}
+
+
+@pytest.mark.parametrize("case", SIDES)
+async def test_a_side_never_reads_broader_than_it_is(case: str) -> None:
+    change, text = SIDES[case]
+    assert await described("firewall", change) == ANSWER.format(f"{text} -> allow")
+
+
+def test_a_service_without_a_name_or_an_id_is_passed_over() -> None:
+    found = first_snapshot()
+    rows: tuple[dict[str, Json], ...] = (
+        {"type": "dataCenter", "name": "x"},
+        {"type": "dataCenter", "logicalId": "made-up-1"},
+    )
+    more = dataclasses.replace(found, services=(*found.services, *rows))
+    assert Names.of(more) == Names.of(found)
+
+
+async def test_the_summary_counts_a_partly_understood_default_rule() -> None:
+    def odd(modules: Any) -> None:
+        row = modules["QOS"]["data"]["segments"][0]["defaults"][0]
+        row["action"]["tag"] = 4
+
+    view = await opened(lab(profile=odd))
+    text = (await view.profile("ut1-spoke")).text
+    assert "rules (1 default rule partly understood)" in text
+
+
+async def test_every_field_is_named_on_a_line_with_many() -> None:
+    change = both(*(at("match", f"odd{n}", value="v" * 31) for n in range(20)))
+    answer = await answered("firewall", change)
+    assert all(f"match.odd{n}" in answer.text for n in range(20))
+    assert "left out" not in answer.text
+    assert " -> allow [profile]" in answer.text
+
+
+async def test_an_address_deep_in_a_long_unknown_value_is_found() -> None:
+    long = "x" * 200 + " 10.9.9.9 " + "x" * 200
+    odd = rule("firewall", at("match", "zone", value=long))
+    answer = await (await opened(vco_with("firewall", odd))).find("10.9.9.9")
+    assert "  1 example: " in answer.text
+
+
+async def test_a_default_rule_is_found_by_an_address_its_mask_covers() -> None:
+    def odd(modules: Any) -> None:
+        row = modules["QOS"]["data"]["segments"][0]["defaults"][0]
+        row["match"] |= {"dip": "10.7.0.1", "dsm": "0.0.255.0"}
+        row["match"]["d_rule_type"] = "wildcard"
+
+    answer = await (await opened(lab(profile=odd))).find("10.7.9.1")
+    assert "wildcard mask 0.0.255.0" in answer.text

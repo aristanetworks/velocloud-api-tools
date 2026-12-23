@@ -1,6 +1,6 @@
 """The firewall and business policy sections: switches, and the rules in order."""
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, get_args
 
@@ -42,9 +42,10 @@ from pyvelo.view.lines import NO_PROFILE
 from pyvelo.view.match_text import MATCH, Matched, match_text
 from pyvelo.view.policy_text import ACTION, USUAL_ACTION, policy_text, scope_text
 from pyvelo.view.section import Shown
-from pyvelo.view.stored_rule import Say, StoredRule, flag, one_of, text
+from pyvelo.view.stored_rule import Problem, Say, StoredRule, flag, one_of, text
 
 _LONGEST_COMMENT: Final = 160
+_ROOM_FOR_PROBLEMS: Final = 200
 _NO_RULES: Final = "  no rules"
 
 
@@ -94,9 +95,19 @@ def _stored_name(row: Mapping[str, Json]) -> str:
     return name if isinstance(name, str) else ""
 
 
-def _with_problems(words: str, problems: list[str], *, otherwise: str) -> str:
+def _listed(problems: list[Problem]) -> str:
+    """*problems* for one line; past its room, the fields without their values."""
+    room, said = _ROOM_FOR_PROBLEMS, list[str]()
+    for problem in problems:
+        text = problem.short if len(problem.short) <= room else problem.field
+        room -= len(text)
+        said.append(text)
+    return ", ".join(said)
+
+
+def _with_problems(words: str, problems: list[Problem], *, otherwise: str) -> str:
     """*words* and what is not understood; *otherwise* where there is neither."""
-    unknown = [f"not understood: {', '.join(problems)}"] if problems else []
+    unknown = [f"not understood: {_listed(problems)}"] if problems else []
     return ", ".join([*filter(None, [words]), *unknown]) or otherwise
 
 
@@ -107,11 +118,12 @@ def _words(
     unknown = rule.problems(MATCH)
     others = rule.problems(*(part for part in _parts(rule) if part != MATCH))
     text = ", ".join(filter(None, (matched.text, scope)))
+    problems = tuple(problem.full for problem in (*unknown, *others))
     return _RuleWords(
         _with_problems(text, unknown, otherwise="any"),
         _with_problems(action, others, otherwise="unknown action"),
-        (*unknown, *others),
-        " ".join((*matched.networks, comment)),
+        problems,
+        " ".join((*matched.networks, *problems, comment)),
         comment,
     )
 
@@ -191,6 +203,7 @@ def _policy_words(subject: Subject, place: Place, row: dict[str, Json]) -> _Rule
     rule = _started(row)
     rule.need(MATCH, "ipVersion")
     matched = match_text(rule, subject.names)
+    rule.need(ACTION, "edgeToEdgeEncryption")
     scope = scope_text(rule)
     return _words(rule, matched, scope, policy_text(rule, subject.names, place))
 
@@ -250,32 +263,20 @@ def _policy_rules(subject: Subject, segment: LayeredSegment) -> list[_PlacedRule
     )
 
 
-def _default_words(
-    subject: Subject, place: Place, row: dict[str, Json]
-) -> tuple[str, tuple[str, ...]]:
-    """A default rule's action, with what it matches only where that is not as made."""
-    rule = _started(row)
-    words = _words(
-        rule,
-        match_text(rule, subject.names),
-        scope_text(rule),
-        policy_text(rule, subject.names, place),
+def _made_match(name: str, names: Names) -> str | None:
+    """What the default rule *name* matches as the VCO makes it."""
+    scope = {str(known): scope for known, scope in DEFAULT_SCOPES.items()}.get(name)
+    if scope is None:
+        return None
+    protocol = {str(k): proto for k, proto in DEFAULT_PROTOCOLS.items()}[name]
+    rule = StoredRule(
+        {
+            MATCH: {**DEFAULT_MATCH, "proto": protocol},
+            ACTION: {"routeType": DEFAULT_ROUTE_TYPES[scope]},
+        }
     )
-    made = {
-        name: StoredRule(
-            {
-                MATCH: {**DEFAULT_MATCH, "proto": DEFAULT_PROTOCOLS[name]},
-                ACTION: {"routeType": DEFAULT_ROUTE_TYPES[scope]},
-            }
-        )
-        for name, scope in DEFAULT_SCOPES.items()
-        if name == _stored_name(row)
-    }
-    for usual_rule in made.values():
-        usual = (match_text(usual_rule, subject.names).text, scope_text(usual_rule))
-        if words.matched == (", ".join(filter(None, usual)) or "any"):
-            return words.action, words.problems
-    return words.text, words.problems
+    words = (match_text(rule, names).text, scope_text(rule))
+    return ", ".join(filter(None, words)) or "any"
 
 
 def _default_items(subject: Subject, segment: LayeredSegment) -> Iterator[Item]:
@@ -283,14 +284,21 @@ def _default_items(subject: Subject, segment: LayeredSegment) -> Iterator[Item]:
     heading = f"{bracketed(segment.name)} default rules, after the rules above"
     for origin, row in segment.rows("defaults"):
         name = shown_name(_stored_name(row))
-        text, problems = _default_words(
-            subject, _place(subject, segment.name, origin), row
+        rule = _started(row)
+        words = _words(
+            rule,
+            match_text(rule, subject.names),
+            scope_text(rule),
+            policy_text(rule, subject.names, _place(subject, segment.name, origin)),
         )
+        is_made = words.matched == _made_match(_stored_name(row), subject.names)
+        text = words.action if is_made else words.text
         where = f"{bracketed(segment.name)} default rule {name}"
         yield Item(
             heading,
             f"  {name}: {text} {label(origin)}",
-            unseen=_unseen(where, problems),
+            also=words.also,
+            unseen=_unseen(where, words.problems),
         )
 
 
@@ -311,10 +319,15 @@ def _rule_items(heading: str, rules: list[_PlacedRule]) -> list[Item]:
     ] or [Item(heading, _NO_RULES)]
 
 
-def _size(rules: list[_PlacedRule]) -> str:
+def _size(rules: list[_PlacedRule], defaults: Sequence[Item] = ()) -> str:
     partly = sum(bool(rule.words.problems) for rule in rules)
+    partly_defaults = sum(bool(item.unseen) for item in defaults)
+    found = [
+        *([str(partly)] if partly else []),
+        *([counted(partly_defaults, "default rule")] if partly_defaults else []),
+    ]
     count = counted(len(rules), "rule")
-    return f"{count} ({partly} partly understood)" if partly else count
+    return f"{count} ({' and '.join(found)} partly understood)" if found else count
 
 
 def _switch(name: str, value: Resolved[bool]) -> str:
@@ -390,16 +403,19 @@ def firewall(subject: Subject) -> Shown:
 def business_policy(subject: Subject) -> Shown:
     """The business policy section."""
     items: list[Item] = []
+    defaults: list[Item] = []
     rules: list[_PlacedRule] = []
     for segment in subject.segments("QOS"):
         found = _policy_rules(subject, segment)
         rules += found
         heading = f"{bracketed(segment.name)} business policy, first match wins"
         items += _rule_items(heading, found)
-        items += _default_items(subject, segment)
+        of_segment = list(_default_items(subject, segment))
+        items += of_segment
+        defaults += of_segment
     return Shown(
         head=(USUAL_ACTION,),
         items=tuple(items),
-        summary=f"business_policy {_size(rules)}",
+        summary=f"business_policy {_size(rules, defaults)}",
         noun="rules and default rules",
     )

@@ -152,14 +152,16 @@ def _through(rule: StoredRule, key: str, names: Names, place: Place) -> str:
 def _port(rule: StoredRule, key: str) -> list[str]:
     """The port steered to; its companion key is given only where it differs."""
     port = rule.value(ACTION, key, "interface")
-    given = [port] if isinstance(port, str) else []
+    usual_companion = port if isinstance(port, str) else "auto"
+    if usual_companion != "auto":
+        rule.need(ACTION, key, "wanlink")
     return [
         rule.take(ACTION, key, "interface", say=text("port {}", "auto")),
         rule.take(
             ACTION,
             key,
             "wanlink",
-            say=text("wanlink {}", "auto", *given),
+            say=text("wanlink {}", usual_companion),
         ),
     ]
 

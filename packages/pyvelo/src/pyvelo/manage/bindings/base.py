@@ -119,7 +119,12 @@ class Names:
                 and is_dict(roles := data.get("roles"))
             },
             edge_families=snapshot.edge_families,
-            services=names_by_logical_id(snapshot.services),
+            services=names_by_logical_id(
+                row
+                for row in snapshot.services
+                if isinstance(row.get("logicalId"), str)
+                and isinstance(row.get("name"), str)
+            ),
         )
 
     @cached_property
