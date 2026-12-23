@@ -93,3 +93,9 @@ def test_a_change_to_a_long_filter_lists_only_the_entries_that_differ() -> None:
     ]
     (line,) = entry_lines("corp", before, before[::-1], str)
     assert "too many to list" in line
+
+
+def test_a_moved_rule_whose_number_stays_the_same_shows_no_numbers() -> None:
+    assert move_lines("firewall", ["a", "b", "c"], ["new", "b", "a", "c"]) == [
+        '> firewall["b"] moved, now after "new"'
+    ]

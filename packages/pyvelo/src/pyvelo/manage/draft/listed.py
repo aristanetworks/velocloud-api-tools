@@ -72,16 +72,13 @@ def move_lines(setting: str, before: Sequence[str], after: Sequence[str]) -> lis
     lines: list[str] = []
     for block in blocks:
         first, last = block[0], block[-1]
-        at = f"now {place(after, now[first])}"
         if first == last:
-            lines.append(
-                f'> {setting}["{first}"] moved from {was[first]} to {now[first]}, {at}'
-            )
+            what, old, new = f'{setting}["{first}"]', f"{was[first]}", f"{now[first]}"
         else:
-            lines.append(
-                f'> {setting}: {len(block)} rules, "{first}" to "{last}", moved from'
-                f" {was[first]}-{was[last]} to {now[first]}-{now[last]}, {at}"
-            )
+            what = f'{setting}: {len(block)} rules, "{first}" to "{last}",'
+            old, new = f"{was[first]}-{was[last]}", f"{now[first]}-{now[last]}"
+        numbers = "" if old == new else f" from {old} to {new}"
+        lines.append(f"> {what} moved{numbers}, now {place(after, now[first])}")
     return lines
 
 
