@@ -1,14 +1,15 @@
-"""VcoModel base class, serialization helpers, and API types.
+"""``VcoModelBase``, the helpers that read a model's fields, and utility types.
 
 Provides:
-- VcoModel base class with compact and context-aware serialization
-- ``VcoModel.merge_patch``: recursive merge of a partial dict into a model
-- ``VcoModel.mark_detached``: a model a write replaced refuses edits
-- ``VcoModel.named_dump`` and ``VcoModel.named_validate``: the document a
-  caller sees (attribute names, secrets masked) and the way back from it
+- ``VcoModelBase`` with compact and context-aware serialization; ``model.VcoModel``
+  adds ``merge_patch`` and the named documents
+- ``VcoModelBase.mark_detached``: a model a write replaced refuses edits
+- ``walk_fields``: the one walk over the fields of a model and the models below it.
+  It goes through sub-models, lists of models (an item of a keyed list is named by
+  its ``Key``, any other by its position) and maps of models (by key). The fields
+  below an item of the root's ``segments`` come with that item as their ``segment``
 - ContextView / ContextFieldInfo for field metadata introspection
-- JsonRpc request/response/error models
-- Pagination, API filters, and utility types
+- Utility types
 
 Terminology:
 
@@ -28,10 +29,6 @@ patch
     Keys that start with ``_`` are merge directives (e.g. ``_position``).
 """
 
-# merge_patch imports merge.py inside the method; merge.py imports this module.
-# So do the methods of the named pair with names.py, secrets.py and validation.py.
-# pyright: reportImportCycles=false
-
 from __future__ import annotations
 
 import datetime as dt
@@ -39,6 +36,7 @@ import functools
 import re
 import sys
 import types
+import uuid
 from collections.abc import (
     Callable,
     Collection,
@@ -52,6 +50,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import Enum, IntEnum, auto
 from typing import (
+    TYPE_CHECKING,
     Annotated,
     Any,
     ClassVar,
@@ -68,7 +67,6 @@ from typing import (
     override,
 )
 
-import annotated_types
 from pydantic import (
     MISSING,
     AwareDatetime,
@@ -76,32 +74,23 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Discriminator,
-    Field,
     PrivateAttr,
     SerializationInfo,
     SerializerFunctionWrapHandler,
-    StrictFloat,
-    StrictInt,
-    StrictStr,
     Tag,
     TypeAdapter,
     ValidationError,
-    field_validator,
     model_serializer,
-    model_validator,
 )
 from pydantic.alias_generators import to_camel
 from pydantic.fields import FieldInfo
-from pydantic.json_schema import SkipJsonSchema
 from pydantic_core import PydanticUndefined
 
 from pyvelo.core.errors import DetachedObjectError
 
-from .documents import NamedDocumentError
 from .field_kind import field_kind
 from .fields import (
     CONTEXT_NOT_SET,
-    Alias,
     ConfigContext,
     NormalizerFn,
     apply_vco_markers,
@@ -115,8 +104,18 @@ from .fields import (
 )
 from .narrowing import is_dict, is_list
 from .owned import Owned, unwrap
-from .patch import PatchError
-from .path import Path
+from .path import (
+    Key,
+    KeyScalar,
+    KeyValue,
+    Path,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import (
+        Sequence,
+    )
+
 
 _HEX_OCTET: Final = "[0-9A-Fa-f]{2}"
 MAC_ADDRESS: Final = re.compile(rf"^{_HEX_OCTET}(:{_HEX_OCTET}){{5}}$")
@@ -219,14 +218,6 @@ _NOT_JSON: Final = (
 )
 """What refuses a named document that holds what JSON does not have."""
 
-_INVALID_DOCUMENT: Final = (
-    "this document is not a valid {model}: {lines}. No model is made of it: a "
-    "value the model does not take would be kept as given, and a save would send "
-    "it to the VCO. Each place is named by its attribute names, as the document "
-    "has them; correct the value there and read the document again."
-)
-"""What refuses a named document that does not validate."""
-
 
 def _not_json(what: str, value: object, parts: tuple[str | int, ...]) -> TypeError:
     """The refusal of *value*, a *what* (key or value) at *parts* of a document.
@@ -279,8 +270,8 @@ def plain_json(
     raise _not_json("value", value, parts) if loaded is None else loaded(value)
 
 
-def _is_vco_model_type(tp: object) -> TypeIs[type[VcoModel]]:
-    return isinstance(tp, type) and issubclass(tp, VcoModel)
+def _is_vco_model_type(tp: object) -> TypeIs[type[VcoModelBase]]:
+    return isinstance(tp, type) and issubclass(tp, VcoModelBase)
 
 
 def _field_value(obj: object, name: str) -> object:
@@ -410,7 +401,7 @@ def _matches_field_default(value: object, field_info: FieldInfo) -> bool:
         return True
     # VcoModels that store the same state in different forms can compare
     # unequal. Their compact dumps remove those differences.
-    if isinstance(value, VcoModel) and isinstance(default, VcoModel):
+    if isinstance(value, VcoModelBase) and isinstance(default, VcoModelBase):
         return _compact_dump(
             value, by_alias=False, inherited_level=None
         ) == _compact_dump(default, by_alias=False, inherited_level=None)
@@ -447,7 +438,7 @@ def _should_omit_field(
 
 
 def _compact_dump(
-    model: VcoModel, *, by_alias: bool, inherited_level: ConfigContext | None
+    model: VcoModelBase, *, by_alias: bool, inherited_level: ConfigContext | None
 ) -> JsonObject:
     """Dump *model* in compact form.
 
@@ -484,7 +475,7 @@ def _compact_value(
     value: object, *, by_alias: bool, level: ConfigContext | None
 ) -> object:
     """Compact a field value, recursing into VcoModels, lists and dicts."""
-    if isinstance(value, VcoModel):
+    if isinstance(value, VcoModelBase):
         return _compact_dump(value, by_alias=by_alias, inherited_level=level)
     if isinstance(value, BaseModel):
         return value.model_dump(by_alias=by_alias)
@@ -522,7 +513,7 @@ def same_held(a: object, b: object) -> bool:
     a, b = unwrap(a), unwrap(b)
     if a is b:
         return True
-    if isinstance(a, VcoModel) and isinstance(b, VcoModel):
+    if isinstance(a, VcoModelBase) and isinstance(b, VcoModelBase):
         return (
             type(a) is type(b)
             and same_held(a.model_extra or {}, b.model_extra or {})
@@ -544,7 +535,7 @@ def same_held(a: object, b: object) -> bool:
 
 def _propagate_context(value: object, level: ConfigContext) -> None:
     """Set the config level on every VcoModel inside *value*, at any depth."""
-    if isinstance(value, VcoModel):
+    if isinstance(value, VcoModelBase):
         _ = value.for_context(level)
     elif isinstance(value, Owned):
         _propagate_context(value.stored, level)  # pyright: ignore[reportUnknownMemberType]
@@ -560,7 +551,7 @@ type _Place = tuple[str | int, ...]
 """Where a model is from another: dump keys (``str``) and list positions (``int``)."""
 
 
-def _models_inside(value: object, place: _Place) -> Iterator[tuple[_Place, BaseModel]]:
+def models_inside(value: object, place: _Place) -> Iterator[tuple[_Place, BaseModel]]:
     """Every pydantic model in *value*, at any depth, with its place.
 
     *value* is at *place*.
@@ -570,25 +561,25 @@ def _models_inside(value: object, place: _Place) -> Iterator[tuple[_Place, BaseM
     dump key (its alias), a dict entry by its key as text, as in a JSON dump.
     A pydantic model that is not a ``VcoModel`` is yielded and not entered.
     """
-    if isinstance(value, BaseModel) and not isinstance(value, VcoModel):
+    if isinstance(value, BaseModel) and not isinstance(value, VcoModelBase):
         yield place, value
-    elif isinstance(value, VcoModel):
+    elif isinstance(value, VcoModelBase):
         yield place, value
         for name, field_info in type(value).model_fields.items():
             key = _field_alias(field_info, name)
-            yield from _models_inside(_field_value(value, name), (*place, key))
+            yield from models_inside(_field_value(value, name), (*place, key))
         extra: Mapping[str, object] = value.model_extra or {}
         for key, item in extra.items():
-            yield from _models_inside(item, (*place, key))
+            yield from models_inside(item, (*place, key))
     elif isinstance(value, Owned):
-        yield from _models_inside(value.stored, place)  # pyright: ignore[reportUnknownMemberType]
+        yield from models_inside(value.stored, place)  # pyright: ignore[reportUnknownMemberType]
     elif is_list(value):
         for index, item in enumerate(value):
-            yield from _models_inside(item, (*place, index))
+            yield from models_inside(item, (*place, index))
     elif is_dict(value):
         for key, item in value.items():
             text = key if isinstance(key, str) else str(key)
-            yield from _models_inside(item, (*place, text))
+            yield from models_inside(item, (*place, text))
 
 
 _ADDED = "__pyvelo_added__"
@@ -598,7 +589,7 @@ No field or alias is named so.
 """
 
 
-def _raise_detached(model: VcoModel, name: str) -> Never:
+def raise_detached(model: VcoModelBase, name: str) -> Never:
     """Raise ``DetachedObjectError`` for an edit of *name* through *model*."""
     raise DetachedObjectError(
         f"{type(model).__name__}.{name}: this object was replaced by a write "
@@ -621,7 +612,7 @@ They are kept to tell them from a class's own.
 """
 
 
-def ref_only_fields(model_cls: type[VcoModel]) -> Mapping[str, str | None]:
+def ref_only_fields(model_cls: type[VcoModelBase]) -> Mapping[str, str | None]:
     """The ``RefOnly`` fields of *model_cls*.
 
     Each comes with the default ref name of its marker.
@@ -631,7 +622,7 @@ def ref_only_fields(model_cls: type[VcoModel]) -> Mapping[str, str | None]:
     return model_cls._ref_only_fields  # pyright: ignore[reportPrivateUsage]
 
 
-def _fill_ref(model: VcoModel, name: str) -> None:
+def _fill_ref(model: VcoModelBase, name: str) -> None:
     """Give *model* the default ref name of its ``RefOnly`` field *name*.
 
     It does so if the field holds a value and *model* has no ``ref``.
@@ -649,7 +640,7 @@ def _fill_ref(model: VcoModel, name: str) -> None:
     model.ref = default
 
 
-def _install_ref_filling(cls: type[VcoModel]) -> None:  # noqa: C901 (existing: split it when it next changes)
+def _install_ref_filling(cls: type[VcoModelBase]) -> None:  # noqa: C901 (existing: split it when it next changes)
     """Make the ways to set a ``RefOnly`` field fill the ``ref``.
 
     Assignment, a constructor keyword and a patch each set the field and fill the
@@ -665,7 +656,7 @@ def _install_ref_filling(cls: type[VcoModel]) -> None:  # noqa: C901 (existing: 
     previous_setattr = cls.__setattr__
     if previous_setattr not in _REF_FILLING_HOOKS:
 
-        def setattr_filling_ref(self: VcoModel, name: str, value: object) -> None:
+        def setattr_filling_ref(self: VcoModelBase, name: str, value: object) -> None:
             previous_setattr(self, name, value)
             if name in type(self)._ref_only_fields:  # pyright: ignore[reportPrivateUsage]
                 _fill_ref(self, name)
@@ -677,7 +668,7 @@ def _install_ref_filling(cls: type[VcoModel]) -> None:  # noqa: C901 (existing: 
     if previous_post_init not in _REF_FILLING_HOOKS:
 
         def post_init_filling_ref(
-            self: VcoModel, validation_context: object, /
+            self: VcoModelBase, validation_context: object, /
         ) -> None:
             previous_post_init(self, validation_context)
             in_patch = _is_mapping(validation_context) and bool(
@@ -696,7 +687,7 @@ def _install_ref_filling(cls: type[VcoModel]) -> None:  # noqa: C901 (existing: 
     previous_init = cls.__init__
     if previous_init not in _REF_FILLING_HOOKS:
 
-        def init_taking_ref_only(self: VcoModel, /, **data: object) -> None:
+        def init_taking_ref_only(self: VcoModelBase, /, **data: object) -> None:
             ref_only = type(self)._ref_only_fields  # pyright: ignore[reportPrivateUsage]
             keys = type(self)._ref_only_keys  # pyright: ignore[reportPrivateUsage]
             given = {name: data.pop(key) for key, name in keys.items() if key in data}
@@ -717,7 +708,7 @@ def _install_ref_filling(cls: type[VcoModel]) -> None:  # noqa: C901 (existing: 
 
 
 # ---------------------------------------------------------------------------
-# VcoModel
+# VcoModelBase
 # ---------------------------------------------------------------------------
 
 
@@ -737,18 +728,10 @@ def _register_parametrization(cls: type[BaseModel]) -> None:
         _ = module.__dict__.setdefault(cls.__qualname__, cls)
 
 
-@functools.cache
-def _holds_new_item_id(model_cls: type[VcoModel]) -> bool:
-    """Whether a model of *model_cls*, or one below it, has a ``NewItemId`` field."""
-    from .walk import can_hold_field  # noqa: PLC0415 (walk imports this module)
-
-    return can_hold_field(model_cls, is_new_item_id)
-
-
-def _models_in(values: Iterable[object]) -> Iterator[VcoModel]:
+def _models_in(values: Iterable[object]) -> Iterator[VcoModelBase]:
     """Each model in *values*, through lists and dict values."""
     for value in values:
-        if isinstance(value, VcoModel):
+        if isinstance(value, VcoModelBase):
             yield value
         elif isinstance(value, list):
             yield from _models_in(cast("Iterable[object]", value))
@@ -756,7 +739,7 @@ def _models_in(values: Iterable[object]) -> Iterator[VcoModel]:
             yield from _models_in(cast("Iterable[object]", value.values()))
 
 
-_READ_COPIES: ContextVar[list[VcoModel] | None] = ContextVar(
+_READ_COPIES: ContextVar[list[VcoModelBase] | None] = ContextVar(
     "_READ_COPIES", default=None
 )
 """The copies a constructor's validation made of models its data holds."""
@@ -775,15 +758,17 @@ def note_read_copy(value: object) -> None:
         noted.extend(_models_in((value,)))
 
 
-class VcoModel(BaseModel):
+class VcoModelBase(BaseModel):
     """The base of every VCO model: python field names, camelCase on the wire.
 
     A model validates by either name and dumps by alias. A dump leaves out the
     fields absent at the config level (the pydantic context's ``config_level``, or
     the model's own from ``for_context``), and a compact dump
     (``context={"compact": True}``) leaves out MISSING and default values too.
-    ``merge_patch`` merges a patch into the model in place, and a model a write
-    replaced (``mark_detached``) refuses edits.
+    A model a write replaced (``mark_detached``) refuses edits. ``model.VcoModel``
+    is this class with the operations built on it (``merge_patch``, the named
+    documents): models derive from that one, and the modules those operations
+    are made of work on this one.
     """
 
     model_config: ClassVar[ConfigDict] = ConfigDict(
@@ -814,12 +799,8 @@ class VcoModel(BaseModel):
         if not _holds_new_item_id(type(self)):
             super().__init__(**data)
             return
-        from .walk import (  # noqa: PLC0415 (walk imports this module)
-            fill_new_item_ids,
-            new_item_id_models,
-        )
 
-        copies: list[VcoModel] = []
+        copies: list[VcoModelBase] = []
         token = _READ_COPIES.set(copies)
         try:
             super().__init__(**data)
@@ -843,7 +824,7 @@ class VcoModel(BaseModel):
         # Every assignment to every model runs through here, also while it is
         # built: one read of the private attributes, which may not be set yet.
         if not name.startswith("_") and self.is_detached:
-            _raise_detached(self, name)
+            raise_detached(self, name)
         super().__setattr__(name, value)
 
     @override
@@ -878,39 +859,7 @@ class VcoModel(BaseModel):
         as an ``Owned`` intent, which has to refuse as an assignment does.
         """
         if self.is_detached:
-            _raise_detached(self, name)
-
-    def check_nothing_detached(self, name: str) -> None:
-        """Raise ``DetachedObjectError`` naming *name* if this holds a detached model.
-
-        This object itself is refused as ``check_not_detached`` refuses it. A
-        ``VcoModel`` inside it that a write replaced (one put back as it is,
-        not as a deep copy) is refused too, at the first place it sits, in
-        ``mark_detached`` order: the error's ``paths`` are that place. An
-        edit that reached such an object would stop half-way, with the
-        changes before it applied, so an edit checks this before it changes
-        anything, also when it would not reach the object.
-        """
-        from .names import named_path  # noqa: PLC0415 (names imports this module)
-
-        for place, model in _models_inside(self, ()):
-            if not isinstance(model, VcoModel) or not model.is_detached:
-                continue
-            if not place:
-                _raise_detached(self, name)
-            # Shown as every path is: fields by attribute, the item by its name.
-            where = named_path(Path(place), self)
-            raise DetachedObjectError(
-                f"{type(self).__name__}.{name}: the {type(model).__name__} at "
-                f"{where} is a detached object (it belongs to a module the state "
-                "no longer holds) that was put back here as it is, so an edit "
-                "that reached it would stop half-way, with the changes before "
-                "it applied. Nothing was changed. Put a deep copy of it there "
-                "instead (copy.deepcopy), take the object again from the "
-                "module the state holds, or take the module's edits back with "
-                'revert (pipeline.revert(state, module="<module>"))',
-                [where],
-            )
+            raise_detached(self, name)
 
     def mark_detached(self) -> list[tuple[tuple[str | int, ...], BaseModel]]:
         """Mark this model and every VcoModel inside it as replaced by a write.
@@ -932,9 +881,9 @@ class VcoModel(BaseModel):
         marked makes that model refuse ``merge_patch`` the same way, whole,
         before anything changes (``check_nothing_detached``).
         """
-        marked = list(_models_inside(self, ()))
+        marked = list(models_inside(self, ()))
         for _, model in marked:
-            if isinstance(model, VcoModel):
+            if isinstance(model, VcoModelBase):
                 model._detached = True
         return marked
 
@@ -1055,123 +1004,6 @@ class VcoModel(BaseModel):
         del by_alias, compact_value
         return dumped
 
-    def named_dump(self) -> JsonObject:
-        """What a caller sees: each declared key by attribute name, every secret masked.
-
-        ``model_dump`` is the VCO's form: its keys, with complete values. This
-        is the same document as pyvelo shows it (``shown_value``): it has the
-        fields ``model_dump(mode="json")`` writes at the model's level, each
-        key a class declares is the attribute name, and the mask ``"***"``
-        stands in place of the value of every field marked ``Secret``. The
-        keys of a map, a key no class declares and all below a field that
-        ``named_value`` does not read are kept as the VCO has them.
-
-        ``named_validate`` reads the document back, edited or not, with this
-        model as its ``stored``.
-        """
-        from .names import shown_value  # noqa: PLC0415 (names imports this module)
-
-        wire = self.model_dump(mode="json", by_alias=True)
-        return cast("JsonObject", shown_value(wire, type(self)))
-
-    @classmethod
-    def vco_document(
-        cls, data: Mapping[str, object], *, stored: Self | None = None
-    ) -> JsonObject:
-        """*data*, a document in attribute names, in the VCO's keys, its masks restored.
-
-        The document ``named_validate`` validates: what ``model_dump`` of the
-        model would be. Each attribute name is the key the VCO has for it
-        (``vco_keys``, which refuses a key of the VCO's form), and each mask
-        is replaced by the value *stored* holds at the same place
-        (``restore_secrets``, with the wire dump of *stored*; it says what the
-        same place is). A secret given in full is taken as given. A key of
-        the VCO's form and a mask with no stored value at its place raise
-        ``NamedDocumentError``. Nothing is validated.
-
-        *data* is JSON: a mapping is read as an object and a tuple as a list,
-        and anything else JSON does not have raises ``TypeError``, which names
-        the place and quotes no value. The result is made of ``dict`` and
-        ``list`` alone, shares none with *data* or with *stored*, and neither
-        is changed.
-        """
-        from .names import vco_keys  # noqa: PLC0415 (names imports this module)
-        from .secrets import restore_secrets  # noqa: PLC0415 (secrets imports this module)
-
-        kept: object = MISSING
-        if stored is not None:
-            kept = stored.model_dump(mode="json", by_alias=True)
-        document = vco_keys(plain_json(data), cls)
-        return cast("JsonObject", restore_secrets(cls, document, kept))
-
-    @classmethod
-    def named_validate(
-        cls,
-        data: Mapping[str, object],
-        *,
-        stored: Self | None = None,
-        context: Mapping[str, object] | None = None,
-    ) -> Self:
-        """The model of *data*, a document in attribute names (``named_dump``'s form).
-
-        ``model_validate`` of ``vco_document(data, stored=stored)``, with
-        *context* as its validation context. The keys are converted and the
-        masks restored before anything is validated, so what a model keeps of
-        its input (the ``raw_data`` and ``raw_refs`` of a module row, which a
-        save sends) is in the VCO's keys with the complete secrets, as when
-        the row is validated from the VCO's own JSON.
-
-        A row rebuilt this way, as one rebuilt from its ``model_dump``, holds
-        only the keys the models declare: a save from it does not send a
-        stored key the models do not know, which a save from the state as
-        read does send.
-
-        *stored* is the model *data* was dumped from: each mask in *data*
-        keeps the value *stored* has at the same place. Without it a document
-        that holds a mask is refused. Raises ``NamedDocumentError``: of kind
-        ``vco_key`` or ``masked_secret`` as ``vco_document`` does, and of kind
-        ``invalid_value`` for a document that does not validate, each place as
-        *data* has it (``named_place``). No pydantic error is chained to that
-        one: its ``errors()`` hold the input, which after the restore holds
-        the stored secrets.
-        """
-        from .validation import placed_lines  # noqa: PLC0415 (validation imports this module)
-
-        document = cls.vco_document(data, stored=stored)
-        try:
-            return cls.model_validate(document, context=context)
-        except ValidationError as exc:
-            # Where each error is and what it says; its input is left behind.
-            errors = [
-                (error["loc"], error["msg"]) for error in exc.errors(include_url=False)
-            ]
-        # The places are named and the refusal raised outside the ``except``
-        # block, so the pydantic error is neither the cause nor the context of
-        # this one, nor of anything ``named_place`` raises.
-        lines = placed_lines((cls.named_place(loc), text) for loc, text in errors)
-        message = _INVALID_DOCUMENT.format(model=cls.__name__, lines=lines)
-        raise NamedDocumentError(message, Path(()), "invalid_value")
-
-    @classmethod
-    def named_place(cls, loc: Sequence[int | str]) -> Path:
-        """Where a named document of this class has what validation places at *loc*.
-
-        *loc* is the ``loc`` of one error of the ``ValidationError`` that
-        ``model_validate`` raises for a document of this class: a place in the
-        VCO's form. The result is the same place as ``named_dump`` writes it
-        and ``named_validate`` reads it, which is how ``named_validate`` names
-        each value it refuses: every field by its attribute name, an item by
-        its position (``python_place``).
-
-        A class whose named document is not its ``model_dump`` renamed field
-        by field overrides this beside ``named_dump`` and ``vco_document``, so
-        that the three agree: a configuration does, for the rows of its
-        ``modules``.
-        """
-        from .validation import python_place  # noqa: PLC0415 (validation imports this module)
-
-        return python_place(loc, (cls,))
-
     @classmethod
     def compact_load(cls, data: Mapping[str, object]) -> Self:
         """Hydrate a model from compact form, filling defaults."""
@@ -1190,277 +1022,6 @@ class VcoModel(BaseModel):
         Accepted keys: the python name, its aliases, and its camelCase form.
         """
         return _field_names_by_key(cls.model_fields)
-
-    def merge_patch(
-        self,
-        patch: Mapping[str, object],
-        *,
-        resolvers: IdentityResolver | None = None,
-    ) -> Self:
-        """Merge *patch*, a JSON object, into this model in place; return self.
-
-        **JSON.** *patch* is a ``dict`` (``TypeError`` otherwise) that holds what
-        ``json.loads`` returns: dicts, lists, strings, finite numbers, booleans and
-        ``None``, nested at most 64 levels deep (``patch.MAX_PATCH_DEPTH``). A
-        selector may also be an ``int``, a ``UUID`` or the tuple of a composite
-        key's parts. Anything else raises ``PatchError`` where it sits: a tuple, a
-        set or a generator for a list, another mapping type for a dict, an object
-        for its text, ``NaN`` or an infinity. This holds from Python too:
-        ``None`` unsets a field, not ``MISSING``, and a model is given as its
-        JSON-mode dump (``model_dump(mode="json")``). The patch is copied before
-        it is merged (``patch.checked_patch``): the model shares no object with
-        it, and a member of an ``IntEnum`` or ``StrEnum`` is copied as its plain
-        ``int`` or ``str``.
-
-        **Fields.** A key names a field by its python name, an alias or its
-        camelCase form. Absent keys leave their fields as they are. For a key
-        that names a field:
-
-        - an object, on a field that holds a sub-model: merged into it, or
-          built from the patch when the field is unset;
-        - an object or a list, on a list field: see *Lists*;
-        - an object, on a field that takes one sub-model or a list of them
-          (``Model | list[Model]``): the sub-model, merged or built as
-          above, unless the field holds a list, when it is item operations.
-          A list value makes the field a list;
-        - an object, on a map of models (``dict[K, Model]``): item
-          operations by map key;
-        - ``null``: unsets the field if its type includes ``MISSING``, sets
-          ``None`` if it includes ``None`` and not ``MISSING``, and raises
-          otherwise. The same holds in an item or sub-model the patch builds,
-          except that a field whose type includes both is ``None`` there:
-          leaving the key out leaves it unset, and the item's own JSON dump
-          writes ``null`` for ``None``;
-        - the mask ``"***"`` (``HIDDEN``), on a field marked ``Secret``: keeps
-          the stored value, as it does in a named document. The field is left
-          as it is and nothing is planned for it. Where nothing is stored to
-          keep (the field is unset, or the patch builds the model: an
-          ``add``, an item of a list value that pairs with no stored item, a
-          sub-model that was unset) it
-          raises ``PatchError`` of kind ``masked_secret``, since the mask
-          would be written to the VCO as the secret: give the secret in
-          full, or leave the key out;
-        - anything else: replaces the value.
-
-        **Equal values.** A value equal to what the field holds is no change,
-        in a model the patch does not build: the field is left as it was, not
-        marked set, and turns on no override flag. Equal is as a save
-        compares values (``same_held``), once the value is merged, so a part
-        of an object given equal to what it holds is no change either. So a
-        document this model gave (``model_dump(mode="json")``,
-        ``named_dump()``) given back plans nothing, though it holds the
-        model's default for each key the data as read lacks. A value that
-        differs is merged as below and above.
-
-        **Inheritable fields.** On an edge layer (``Data[Edge]``) an
-        ``Inheritable`` field holds an ``Owned``, and a patch changes who owns
-        the value:
-
-        - ``null``: inherits (``Owned.inherit``), whatever the inner type
-          takes; the edge stores nothing, or the reset object of a ``ByFlag``
-          field that declares one. It is no change where the edge stores
-          ``null`` (as a dump gives it back) or what inheriting stores;
-        - a value that is not an object: sets the value local
-          (``Owned.set_local``), validated as above;
-        - an object, on a field that is local: merged into the local value;
-        - a value equal to the one a field that is not local runs with: no
-          change, and the field stays inherited (see *Equal values*; the
-          ``ServerOwned`` fields, which the edge's copy does not hold, are
-          not compared). An empty object gives no value and is not one;
-        - an object, on a field that is not local: ``Owned.localize`` makes
-          the value the edge's own first, and the object is merged into it.
-          That is a copy of the profile's value, or of the field's display
-          default where the profile stores none, with no ``ServerOwned``
-          field once merged, whatever the object gives; or, on a ``presence_wins``
-          field where the edge stores an object with its flag off, that
-          object, kept (nothing is copied). ``UnboundError`` on a model
-          that was not read from a loaded state, which does not know its
-          profile, when a copy is needed;
-        - a member of a coupled group: ``null`` inherits the whole group,
-          and any other value first makes the group local (``localize``:
-          each member that is not local, copied from the profile), then
-          applies as above to that member. A member that gets ``null`` from
-          the profile and from its default raises ``GroupOwnershipError``
-          unless the same patch gives it a value, and the anchor raises all
-          the same;
-        - the flag of a ``ByFlag`` field (``override``) is not patchable: it
-          follows the value, set when an object is given, and ``null``
-          inherits. A flag key equal to the stored object's flag is no change.
-
-        The profile layer (``Data[Profile]``) holds a plain value: the rows
-        above this one apply, with ``null`` as its inner type takes it. A
-        patch that gives it a value, in place or not, marks it stored, so a
-        value equal to the display default is written all the same where the
-        profile stores none.
-
-        Every value assigned is first validated as pydantic validates the
-        field when it parses a response: the same coercions and constraints,
-        the field's validators and the model's config. The one difference: a
-        field that tolerates a bad value from the VCO (``DefaultingScalar``,
-        ``DefaultingModel``, ``Lenient``, ``NoneIsFalse`` and its siblings)
-        does not in a patch, so the bad value raises. A boolean is taken only
-        where the field holds one: ``true`` for a number raises. After the
-        merge, every model the patch changed is checked as the parser would
-        check it: its ``after`` and ``wrap`` model validators
-        (``@model_validator``; a ``before`` one takes raw input, not a model)
-        run, and where it sits in a union of several models (a field, or the
-        items of a list) it must still be the member its fields select. A
-        change that fails raises ``PatchError`` at the model's path: a patch
-        that deletes every netflow collector while ``enabled`` stays true
-        raises at the netflow block, so set ``enabled`` in the same patch. The
-        check runs on a copy: a validator that rewrites values does not change
-        what the patch wrote. An item or sub-model built whole from the patch is
-        validated whole, its model validators included. A key that names no
-        field raises, at every depth, items and sub-models built from the
-        patch included, and so do two keys that name one field (``rule_id``
-        and ``ruleId``). Keys that start with ``_`` are directives: only
-        ``_op`` and ``_position``, and only on a list item's value.
-        ``OverrideFlag`` fields are set to True when a sibling that is not
-        ``EdgeLocal`` changes. On an edge layer the layer's own section then
-        applies in place of the profile's, with nothing copied from the
-        profile. A ``Resolvable`` field given a name resolves it to an ID with
-        *resolvers*.
-
-        **Lists.** Each list field has a kind (``list_kind``):
-
-        - keyed (``KeyField``): items are named by key, alt key, label or
-          position;
-        - value (``list[str]`` or ``list[int]`` without ``Positional()``): by
-          the value or a position;
-        - positional (``Positional()``, or a list of models that declares
-          nothing, which ``list_kind`` reports as ``"undeclared"``): by
-          position;
-        - untyped (``list[Any]``, ``list[dict]``): not at all; it takes a
-          list value only;
-        - map (``dict[K, Model]``): by map key. It takes an object only and
-          has no order: no positions, no ``move`` and no ``_position``. An
-          ``add`` validates its key as the map's key type and keeps that type
-          (``"2"`` adds the key ``2`` of a ``dict[int, ...]``). A ``dict`` of
-          anything else is a plain value.
-
-        A list value for a keyed or positional list of models, its items
-        objects, is paired with the list item by item. In a keyed list an
-        item that gives an alt key pairs with the item that has it, and any
-        other item with an item of its key (the n-th of a key with the n-th);
-        in a positional list item *i* pairs with item *i*. A paired item is a
-        change of that item, so a field it leaves out keeps its value. An
-        item that pairs with none is built as an ``add`` builds one, and an
-        item that none pairs with is deleted; the list is then in the order
-        of the value. An item the value adds must not repeat the key of
-        another of its items, and no two items may give one alt key. In a
-        list keyed by a ``NameOf`` field an item takes the resolver's name,
-        and an added one takes its IDs: one that gets them from neither a
-        resolver nor its own fields raises ``LookupError``. Any other list
-        value replaces the list, its items validated. An object is item
-        operations, keyed by selector.
-
-        **Selectors.** In a keyed list, tried in this order:
-
-        1. the key, compared in string form (``"10"`` names VLAN 10). For a
-           composite key (``KeyField`` with several fields): its parts joined by
-           commas (``10.0.0.0,24,192.168.1.1,GE3``), the parts compared in
-           string form; a part that holds a comma or a quote needs the form
-           ``key_text`` writes (``"a,b",24,...``), which is tried first;
-           in Python also a tuple of the parts;
-        2. ``at(n)``, which is ``"#n"``: the item at position ``n``, counted
-           from 0 in the list as it was before the patch (any kind of list);
-        3. ``"+"`` or ``"+tag"``: a new item, for ``add`` only; the tag only
-           keeps two such selectors apart;
-        4. the alt key (``KeyField(alt=...)``), in string form;
-        5. the label (``KeyField(label=...)``);
-        6. where the key is a ``NameOf`` field and *resolvers* are given, the
-           name the resolver has for the selector (matched ignoring case),
-           as the key again. A name it does not know raises
-           ``ResolutionError``.
-
-        In a value list: the value, then ``"#n"``. In a positional list only
-        ``"#n"`` names an item, and ``"+"`` adds one. A selector that names no
-        item, or several, raises; for several, the message lists each match
-        with its position and key. Two selectors that name one item raise. An
-        item whose key, or a part of it, is null or absent has no key.
-
-        **Item operations.** The value under a selector:
-
-        - a plain object: a change, merged into the item. It may change the
-          key (a rename) to one no other item has. It may change the alt key
-          to one no other item has. A list of values takes none. An empty
-          object changes nothing; it must still name one item.
-        - ``add(body, **place)``, which is ``{"_op": "add", ...}``: a new
-          item built from *body*, validated whole. In a keyed list the
-          selector is the key and is written into the item; a body that gives
-          another key raises, and so does a key that is already in the list,
-          as a key or as another item's alt key. A body that gives an alt
-          key another item has raises too. Under ``"+"`` the key is whatever
-          the body gives; in a list keyed by a ``NameOf`` field a name in the
-          body is an ``add`` under that name. In a value list the selector
-          is the value and ``add`` takes no body; in a map it is the new key.
-          Neither takes ``"+"``, and a map takes no ``"#n"``. A positional
-          list of models takes ``add`` under ``"+"`` only, one of values none
-          (give a list value), and ``at(n)`` never takes one. An item an
-          ``add`` builds is a new item: deleting a rule and then adding one
-          under the same name plans a removal and an addition, and nothing of
-          the old rule is kept, neither its logical ID (the VCO issues a new
-          one for a firewall rule) nor keys of it that pyvelo does not model.
-          To change a rule and keep it the same rule, change it:
-          ``{"a": {...}}``. One patch cannot delete an item and add one under
-          its key; send the delete, then the add.
-        - ``delete()``, which is ``{"_op": "delete"}``: the item is removed.
-          It carries nothing else.
-        - ``move(**place)``, which is ``{"_position": P}``: the item moves.
-
-        ``null`` (write ``delete()``), a scalar or a list raises. ``P`` is
-        ``"first"``, ``"last"``, ``{"before": S}`` or ``{"after": S}``, ``S`` a
-        selector of another item of the list (a composite key also as a JSON
-        array of its parts); *place* is one of ``first=True``, ``last=True``,
-        ``before=S``, ``after=S``. A ``_position`` may go with a change or an
-        ``add``; an ``add`` without one goes last. An anchor that names no
-        item, several, the item itself or an item the patch deletes raises.
-        Every selector and anchor is resolved against the list as it was;
-        then come changes, then deletes, then adds and moves in the order
-        written (in a map: changes, deletes, adds). In an item or sub-model
-        the patch builds, a field that takes only a list takes a list value
-        or an object of ``add`` entries only.
-
-        **Errors.** A patch that cannot be applied raises ``PatchError`` (a
-        ``ValueError``) whose ``path`` is where in the patch it failed, with
-        each item self has named as pyvelo shows it whatever selector the
-        patch used (``names.named_error``: ``rules[#0].bogus`` is
-        ``rules[Web].bogus`` where the first rule is ``Web``; an item of a
-        list value keeps its part, and so does the selector a ``duplicate``
-        gives a second time), and whose ``kind`` says which sort of refusal
-        it is (``patch.PatchErrorKind``); a pydantic
-        ``ValidationError`` behind it is its ``__cause__``. Resolver errors
-        keep their types. A name on a field whose resolver is not registered
-        raises ``PatchError`` at the field, unless the text can be the ID.
-        All or nothing: a patch that raises, ``PatchError``,
-        ``ResolutionError`` or ``LookupError``, leaves self as it was, the
-        same dump and the same ``model_fields_set``. On an object a write
-        replaced (``is_detached``: a save or ``update_module`` did it) it
-        raises ``DetachedObjectError`` before anything else, and so it does on
-        a model that holds such an object anywhere inside (one put back as it
-        is, not as a deep copy), naming where it sits, also for a patch that
-        would not reach it (``check_nothing_detached``).
-        """
-        self.check_nothing_detached("merge_patch")
-        from .merge import apply_patch  # noqa: PLC0415 (merge imports this module)
-        from .names import named_error  # noqa: PLC0415 (names imports this module)
-
-        try:
-            _ = apply_patch(self, patch, resolvers)
-        except PatchError as error:
-            # Self is as it was, so the selectors the patch wrote name its items.
-            named = named_error(error, self, resolvers, patch=patch)
-            # The frames below this one: the raise adds this one again.
-            below = None if error.__traceback__ is None else error.__traceback__.tb_next
-        else:
-            return self
-        # Raised outside the handler: the error is one, with the cause and the
-        # frames of the error it names, and nothing else as its context. The
-        # locals go, so this frame, which the traceback holds, holds no error.
-        try:
-            raise named.with_traceback(below)
-        finally:
-            del named, below
 
 
 # ---------------------------------------------------------------------------
@@ -1561,7 +1122,7 @@ def _id_adapter(id_type: object) -> TypeAdapter[object]:
     return TypeAdapter[object](id_type)  # pyright: ignore[reportArgumentType]
 
 
-def _field_model_type(fi: FieldInfo) -> type[VcoModel] | None:  # pyright: ignore[reportUnusedFunction]  # imported by core.merge and core.rebase
+def _field_model_type(fi: FieldInfo) -> type[VcoModelBase] | None:  # pyright: ignore[reportUnusedFunction]  # imported by core.merge and core.rebase
     """Get the VcoModel class from an annotation.
 
     The annotation is like ``T`` or ``T | MISSING | None``.
@@ -1571,13 +1132,13 @@ def _field_model_type(fi: FieldInfo) -> type[VcoModel] | None:  # pyright: ignor
     )
 
 
-def _field_model_types(fi: FieldInfo) -> tuple[type[VcoModel], ...]:  # pyright: ignore[reportUnusedFunction]  # imported by core.changes and core.merge
+def _field_model_types(fi: FieldInfo) -> tuple[type[VcoModelBase], ...]:  # pyright: ignore[reportUnusedFunction]  # imported by core.changes and core.merge
     """Every VcoModel class a field's value can be, in the order written.
 
     Handles ``T | MISSING | None`` and (discriminated) unions of models, also
     inside ``Annotated``: ``Annotated[A | B, Discriminator(...)] | None``.
     """
-    found: list[type[VcoModel]] = []
+    found: list[type[VcoModelBase]] = []
     for member in _union_members(_held_type(fi)):
         for inner in _union_members(_unwrap_annotated(member)):
             model = _unwrap_annotated(inner)
@@ -1586,7 +1147,7 @@ def _field_model_types(fi: FieldInfo) -> tuple[type[VcoModel], ...]:  # pyright:
     return tuple(found)
 
 
-def _merged_fields(variants: Iterable[type[VcoModel]]) -> dict[str, FieldInfo]:
+def _merged_fields(variants: Iterable[type[VcoModelBase]]) -> dict[str, FieldInfo]:
     """The fields of every one of *variants*; for a name two have, the first's."""
     fields: dict[str, FieldInfo] = {}
     for variant in variants:
@@ -1595,7 +1156,7 @@ def _merged_fields(variants: Iterable[type[VcoModel]]) -> dict[str, FieldInfo]:
     return fields
 
 
-def _variant_names(variants: Iterable[type[VcoModel]]) -> str:
+def _variant_names(variants: Iterable[type[VcoModelBase]]) -> str:
     """The class names of *variants*, joined with `` | ``."""
     return " | ".join(variant.__name__ for variant in variants)
 
@@ -1633,11 +1194,11 @@ def _literal_values(annotation: object) -> tuple[object, ...]:
     )
 
 
-type _KindReader = Callable[[object], type[VcoModel] | None]
+type _KindReader = Callable[[object], type[VcoModelBase] | None]
 
 
 def _kind_reader(
-    annotation: object, variants: Sequence[type[VcoModel]]
+    annotation: object, variants: Sequence[type[VcoModelBase]]
 ) -> _KindReader | None:
     """What gives the variant of a value of the union *annotation*, or None.
 
@@ -1652,7 +1213,7 @@ def _kind_reader(
         return _field_kind_reader(discriminator, variants)
     if not callable(discriminator):
         return None
-    by_tag: dict[Hashable, type[VcoModel]] = {}
+    by_tag: dict[Hashable, type[VcoModelBase]] = {}
     for member in _union_members(_unwrap_annotated(annotation)):
         variant = _unwrap_annotated(member)
         if get_origin(member) is not Annotated or not _is_vco_model_type(variant):
@@ -1664,13 +1225,15 @@ def _kind_reader(
     return lambda value: by_tag.get(tagged(value))
 
 
-def _field_kind_reader(name: str, variants: Sequence[type[VcoModel]]) -> _KindReader:
+def _field_kind_reader(
+    name: str, variants: Sequence[type[VcoModelBase]]
+) -> _KindReader:
     """The variant whose ``Literal`` field *name* holds a value's, else None.
 
     The value of the field is read from an object under the field's key or
     its python name, and from a model as its attribute.
     """
-    by_value: dict[object, type[VcoModel]] = {}
+    by_value: dict[object, type[VcoModelBase]] = {}
     keys: list[str] = []
     for variant in variants:
         field_info = variant.model_fields.get(name)
@@ -1681,7 +1244,7 @@ def _field_kind_reader(name: str, variants: Sequence[type[VcoModel]]) -> _KindRe
             _ = by_value.setdefault(value, variant)
     keys.append(name)
 
-    def read(value: object) -> type[VcoModel] | None:
+    def read(value: object) -> type[VcoModelBase] | None:
         if is_dict(value):
             tag = next((value[k] for k in keys if k in value), None)
         else:
@@ -1710,11 +1273,11 @@ class ListItemType:
 
     annotation: object
     """The element annotation as written, kept so the discriminator applies."""
-    variants: tuple[type[VcoModel], ...]
+    variants: tuple[type[VcoModelBase], ...]
 
     @functools.cached_property
-    def _union_adapter(self) -> TypeAdapter[VcoModel]:
-        return TypeAdapter[VcoModel](
+    def _union_adapter(self) -> TypeAdapter[VcoModelBase]:
+        return TypeAdapter[VcoModelBase](
             self.annotation,  # pyright: ignore[reportArgumentType]
             config=ConfigDict(hide_input_in_errors=True),
         )
@@ -1732,7 +1295,7 @@ class ListItemType:
         """Whether a union whose discriminator picks the variant (``kind_of``)."""
         return self._reader is not None
 
-    def kind_of(self, value: object) -> type[VcoModel] | None:
+    def kind_of(self, value: object) -> type[VcoModelBase] | None:
         """The variant the union's discriminator gives for *value*, JSON or a model.
 
         It reads only what the discriminator reads, so the rest of *value*
@@ -1744,7 +1307,7 @@ class ListItemType:
         reader = self._reader
         return None if reader is None else reader(value)
 
-    def read_kind(self, value: object) -> type[VcoModel] | None:
+    def read_kind(self, value: object) -> type[VcoModelBase] | None:
         """The variant *value*, a JSON item, is read as; None if none reads it.
 
         The discriminator's (``kind_of``), or for a union without one the
@@ -1758,7 +1321,7 @@ class ListItemType:
             return None
         return type(read)
 
-    def variant_of(self, value: object) -> type[VcoModel]:
+    def variant_of(self, value: object) -> type[VcoModelBase]:
         """The variant *value*, a JSON item or a model, is.
 
         The variant the discriminator gives (``kind_of``); the first variant
@@ -1767,7 +1330,9 @@ class ListItemType:
         """
         return self.kind_of(value) or self.variants[0]
 
-    def validate(self, value: object, *, context: JsonObject | None = None) -> VcoModel:
+    def validate(
+        self, value: object, *, context: JsonObject | None = None
+    ) -> VcoModelBase:
         """*value* as the element type; for a union, the discriminator picks one."""
         if len(self.variants) == 1:
             return self.variants[0].model_validate(value, context=context)
@@ -1868,7 +1433,7 @@ def _members_without_missing_and_none(annotation: object) -> list[object]:
     ]
 
 
-def wire_name(model: type[VcoModel], name: str) -> str:
+def wire_name(model: type[VcoModelBase], name: str) -> str:
     """The JSON key field *name* of *model* is written under.
 
     Raises ``ValueError`` if *model* has no field of that name.
@@ -1879,7 +1444,7 @@ def wire_name(model: type[VcoModel], name: str) -> str:
     return _field_alias(field_info, name)
 
 
-def python_name(model: type[VcoModel], key: str) -> str | None:
+def python_name(model: type[VcoModelBase], key: str) -> str | None:
     """The python name of the field of *model* that *key* names, or None.
 
     *key* is any key a patch accepts for a field: its python name, an alias,
@@ -1888,7 +1453,7 @@ def python_name(model: type[VcoModel], key: str) -> str | None:
     return model._alias_map().get(key)  # pyright: ignore[reportPrivateUsage]
 
 
-def field_models(field_info: FieldInfo) -> tuple[type[VcoModel], ...]:
+def field_models(field_info: FieldInfo) -> tuple[type[VcoModelBase], ...]:
     """Every ``VcoModel`` class the value of a field can hold, in the order written.
 
     The field's own class, the classes of the items of a list, the classes of
@@ -1896,12 +1461,12 @@ def field_models(field_info: FieldInfo) -> tuple[type[VcoModel], ...]:
     ``None`` and plain types add nothing, so a field of plain values gives an
     empty tuple.
     """
-    found: dict[type[VcoModel], None] = {}
+    found: dict[type[VcoModelBase], None] = {}
     _collect_models(_held_type(field_info), found)
     return tuple(found)
 
 
-def _collect_models(annotation: object, found: dict[type[VcoModel], None]) -> None:
+def _collect_models(annotation: object, found: dict[type[VcoModelBase], None]) -> None:
     """Add to *found* the ``VcoModel`` classes *annotation* is made of, in order."""
     annotation = _unwrap_annotated(annotation)
     if _is_vco_model_type(annotation):
@@ -1970,10 +1535,10 @@ class ContextView:
     """Attribute-access proxy for context-specific field metadata."""
 
     def __init__(
-        self, model_cls: type[VcoModel], config_context: ConfigContext
+        self, model_cls: type[VcoModelBase], config_context: ConfigContext
     ) -> None:
         """A view of the fields of *model_cls* at *config_context*, read as asked."""
-        self._model_cls: type[VcoModel] = model_cls
+        self._model_cls: type[VcoModelBase] = model_cls
         self._context: ConfigContext = config_context
         self._cache: dict[str, ContextFieldInfo] = {}
 
@@ -2004,256 +1569,6 @@ class ContextView:
         """Each field's name and its metadata at this level, in field order."""
         for name in self._model_cls.model_fields:
             yield name, self._resolve(name)
-
-
-# ---------------------------------------------------------------------------
-# Paginated model
-# ---------------------------------------------------------------------------
-
-
-class PaginatedVcoModel(VcoModel):
-    """A request of a paginated VCO method; ``next_page_link`` is the page to read."""
-
-    next_page_link: SkipJsonSchema[str | MISSING] = Field(default=MISSING, init=False)
-    max_page_size: ClassVar[int] = 2000
-    """The largest page the VCO serves for this method."""
-
-    @model_validator(mode="before")
-    @classmethod
-    def _refuse_previous_page(cls, data: object) -> object:
-        if isinstance(data, Mapping) and any(
-            data[key] is not MISSING
-            for key in ("prev_page_link", "prevPageLink")
-            if key in data
-        ):
-            raise ValueError("prev_page_link is unsupported because reads page forward")
-        return data
-
-    @field_validator("next_page_link", mode="before")
-    @classmethod
-    def _refuse_page_link(cls, value: object) -> object:
-        if value is not MISSING:
-            raise ValueError(
-                "Pass the page link to the operation as .resume(next_page_link)"
-            )
-        return value
-
-    @classmethod
-    def page_size_for(cls, max_items: int | None) -> int:
-        """The page size for a read of at most *max_items* items; None for no cap."""
-        if max_items is None:
-            return cls.max_page_size
-        return max(1, min(max_items, cls.max_page_size))
-
-
-# ---------------------------------------------------------------------------
-# JSON-RPC types
-# ---------------------------------------------------------------------------
-
-
-class JsonRpcRequest[ParamsT](VcoModel):
-    """A JSON-RPC 2.0 request of *method* with *params*; its ``id`` is a time in ms."""
-
-    jsonrpc: Literal["2.0"] = Field(default="2.0")
-    id_: Annotated[int | str | None, Alias("id")] = Field(
-        default_factory=lambda: int(1000 * dt.datetime.now(dt.UTC).timestamp())
-    )
-    method: str
-    params: ParamsT | None = Field(default=None)
-
-
-class JsonRpcError(VcoModel):
-    """The error of a JSON-RPC response: its code, its message and the VCO's data."""
-
-    code: int
-    message: str
-    data: dict[str, object] | str | list[object] | None = Field(default=None)
-
-
-class JsonRpcResponse[ResultT](VcoModel):
-    """A JSON-RPC 2.0 response, with its ``result`` or its ``error``."""
-
-    jsonrpc: Literal["2.0"] = Field(default="2.0")
-    id_: Annotated[int | str | None, Alias("id")] = None
-    result: ResultT | None = Field(default=None)
-    error: JsonRpcError | None = Field(default=None)
-
-
-# ---------------------------------------------------------------------------
-# Pagination
-# ---------------------------------------------------------------------------
-
-
-class PaginationMetadata(VcoModel):
-    """The ``metaData`` of a page: whether ``more`` pages follow, and their cursors."""
-
-    limit: int | None = None
-    more: bool
-    next_page_link: str | None = Field(default=None)
-    prev_page_link: str | None = Field(default=None)
-
-
-class PaginatedResult[ItemT: BaseModel](VcoModel):
-    """One page of a paginated VCO method: its ``data`` and its ``metaData``."""
-
-    metadata: Annotated[PaginationMetadata, Alias("metaData")]
-    data: list[ItemT]
-
-
-class CountResult(VcoModel):
-    """A paged read's answer when sent with ``_count``: the rows it would give."""
-
-    count: int
-
-
-class RowsModifiedConfirmation(VcoModel):
-    """The answer of a VCO write: the count of rows it changed, or an error."""
-
-    error: str | None = None
-    rows: int | None = None
-
-
-class InsertionConfirmation(VcoModel):
-    """The answer of a VCO insert: the new row's ``id``."""
-
-    id_: Annotated[int, Alias("id")]
-
-
-# ---------------------------------------------------------------------------
-# API filters
-# ---------------------------------------------------------------------------
-
-
-TREE_MAX_DEPTH: Final = 20
-
-type TreeOperator = Literal[
-    "is",
-    "isNot",
-    "in",
-    "notIn",
-    "contains",
-    "notContains",
-    "greaterThan",
-    "greaterOrEquals",
-    "lesserThan",
-    "lesserOrEquals",
-    "startsWith",
-    "notStartsWith",
-    "endsWith",
-    "notEndsWith",
-    "isNull",
-    "isNotNull",
-]
-"""The operators a tree filter leaf takes."""
-
-NULL_TREE_OPERATORS: Final[frozenset[TreeOperator]] = frozenset({"isNull", "isNotNull"})
-
-
-class ApiTreeFilter(VcoModel):
-    """A leaf of a tree filter; a null test carries no ``value``."""
-
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
-
-    field: str
-    operator: TreeOperator
-    value: (
-        StrictStr
-        | StrictInt
-        | StrictFloat
-        | list[StrictStr | StrictInt | StrictFloat]
-        | MISSING  # ty: ignore[invalid-type-form]
-    ) = MISSING
-
-    @model_validator(mode="after")
-    def _check_value(self) -> Self:
-        if self.operator in NULL_TREE_OPERATORS:
-            if self.value is not MISSING:
-                raise ValueError(
-                    f"{self.operator} takes no value: the VCO refuses a leaf that "
-                    f"tests for null and also carries one, so leave the value out"
-                )
-        elif self.value is MISSING:
-            raise ValueError(
-                f"{self.operator} needs a value: a leaf without one is refused by "
-                f"the VCO, so give the value to compare or use isNull or isNotNull"
-            )
-        return self
-
-
-def tree_depth(node: ApiFilterTree) -> int:
-    """The levels of *node*: 1 for a leaf, one more per enclosing group."""
-    if isinstance(node, ApiTreeAnd):
-        children = node.and_
-    elif isinstance(node, ApiTreeOr):
-        children = node.or_
-    else:
-        return 1
-    return 1 + max(tree_depth(child) for child in children)
-
-
-def _check_tree_depth(node: ApiTreeAnd | ApiTreeOr) -> None:
-    if tree_depth(node) > TREE_MAX_DEPTH:
-        raise ValueError(
-            f"a tree filter nests at most {TREE_MAX_DEPTH} levels: the VCO refuses "
-            f"a deeper one, so split the conditions into fewer nested groups"
-        )
-
-
-class ApiTreeAnd(VcoModel):
-    """A tree filter group that holds when all of its children do."""
-
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
-
-    and_: Annotated[
-        list[ApiFilterTree], annotated_types.Len(min_length=1), Alias("and")
-    ]
-
-    @model_validator(mode="after")
-    def _check_depth(self) -> Self:
-        _check_tree_depth(self)
-        return self
-
-
-class ApiTreeOr(VcoModel):
-    """A tree filter group that holds when any one of its children does."""
-
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
-
-    or_: Annotated[list[ApiFilterTree], annotated_types.Len(min_length=1), Alias("or")]
-
-    @model_validator(mode="after")
-    def _check_depth(self) -> Self:
-        _check_tree_depth(self)
-        return self
-
-
-def _tree_discriminator(v: object) -> str | None:
-    if is_dict(v):
-        if "and" in v or "and_" in v:
-            return "and"
-        return "or" if "or" in v or "or_" in v else "leaf"
-    if isinstance(v, ApiTreeAnd):
-        return "and"
-    if isinstance(v, ApiTreeOr):
-        return "or"
-    return "leaf" if isinstance(v, ApiTreeFilter) else None
-
-
-type ApiFilterTree = Annotated[
-    (
-        Annotated[ApiTreeFilter, Tag("leaf")]
-        | Annotated[ApiTreeAnd, Tag("and")]
-        | Annotated[ApiTreeOr, Tag("or")]
-    ),
-    Discriminator(_tree_discriminator),
-]
-"""A link insights filter: one leaf or an ``and``/``or`` group, nested to 20 levels."""
-
-ApiTreeAnd.model_rebuild()
-ApiTreeOr.model_rebuild()
-# Each group embeds the other's schema; a second pass carries the aliases set late.
-ApiTreeAnd.model_rebuild(force=True)
-ApiTreeOr.model_rebuild(force=True)
 
 
 # ---------------------------------------------------------------------------
@@ -2294,13 +1609,6 @@ def check_time_is_never(timestamp: object) -> object:
 type VcoTimestamp = Annotated[AwareDatetime, BeforeValidator(check_time_is_never)]
 
 
-class ApiInterval(VcoModel):
-    """The time interval of a VCO request: its ``start``, and its ``end`` when given."""
-
-    start: VcoTimestamp
-    end: VcoTimestamp | MISSING = MISSING  # ty: ignore[invalid-type-form]
-
-
 def missing_or[T, D](value: T | MISSING, default: D) -> T | D:  # ty: ignore[invalid-type-form]
     """Return *value* unless it is MISSING, in which case return *default*."""
     return default if value is MISSING else value
@@ -2313,3 +1621,216 @@ value_or = missing_or
 def missing_if_none[T](value: T | None) -> T | MISSING:  # ty: ignore[invalid-type-form]
     """Return *value* unless it is None, in which case return MISSING."""
     return MISSING if value is None else value
+
+
+def key_part(value: object) -> KeyScalar:
+    """One part of a key: a scalar as it is.
+
+    Anything else (a ``UUID``) is in string form.
+    """
+    return value if isinstance(value, (str, int, float)) else str(value)
+
+
+def item_key(item: object, paths: tuple[str, ...]) -> KeyValue | None:
+    """The key of *item*, a model item of a keyed list, at the ``KeyField`` *paths*.
+
+    The value at the one dotted path, or the tuple of the values at several (a
+    composite key), each part as ``key_part`` gives it. ``""`` is a part. None
+    when there are no paths, or a part, or a step to it, is absent, null or
+    ``MISSING``: the item has no key.
+    """
+    parts: list[KeyScalar] = []
+    for path in paths:
+        value: object = item
+        for name in path.split("."):
+            if value is None or value is MISSING:
+                return None
+            value = unwrap(getattr(value, name, None))
+        if value is None or value is MISSING:
+            return None
+        parts.append(key_part(value))
+    if not parts:
+        return None
+    return parts[0] if len(parts) == 1 else tuple(parts)
+
+
+@functools.cache
+def models_below(model_cls: type[VcoModelBase]) -> tuple[type[VcoModelBase], ...]:
+    """*model_cls* and every model class a model of it can hold, at any depth.
+
+    *model_cls* comes first, and each class once. The classes are read from
+    the declared field types (``field_models``: through ``Annotated``, unions,
+    ``list``, ``dict`` and ``tuple``), so a subclass that adds a field below a
+    field declared with a class that has none is not found. Computed once per
+    class.
+    """
+    found: dict[type[VcoModelBase], None] = {}
+    pending = [model_cls]
+    while pending:
+        current = pending.pop()
+        if current in found:
+            continue
+        found[current] = None
+        for field_info in current.model_fields.values():
+            pending.extend(field_models(field_info))
+    return tuple(found)
+
+
+def can_hold(model_cls: type[VcoModelBase], target: type[VcoModelBase]) -> bool:
+    """Whether a model of *model_cls* is a *target* or can hold one, at any depth."""
+    return target in models_below(model_cls)
+
+
+def can_hold_field(
+    model_cls: type[VcoModelBase], marked: Callable[[FieldInfo], bool]
+) -> bool:
+    """Whether a model of *model_cls*, or one below it, has a field *marked* accepts.
+
+    The model below may be at any depth.
+    """
+    return any(
+        marked(field_info)
+        for below in models_below(model_cls)
+        for field_info in below.model_fields.values()
+    )
+
+
+@dataclass(frozen=True)
+class FieldSite:
+    """A field of a model, where ``walk_fields`` found it."""
+
+    model: VcoModelBase
+    """The model that holds the field."""
+    name: str
+    """The field's python name."""
+    field_info: FieldInfo
+    path: Path
+    """The field's path in python names.
+
+    For example, ``segments["Global Segment"].dns.primary_provider``.
+    """
+    segment: VcoModelBase | None
+    """The item of the root's ``segments`` list that holds the field, else ``None``."""
+
+
+def walk_fields(  # noqa: C901 (existing: split it when it next changes)
+    data: VcoModelBase,
+    *,
+    holds: Callable[[type[VcoModelBase]], bool],
+    fields: Callable[[FieldInfo], bool] | None = None,
+) -> Iterator[FieldSite]:
+    """Every field of *data* and of the models below it, in field order.
+
+    *holds* says whether a class is worth walking: a model of a class it
+    rejects gives no field and is not looked into. It is asked once per class.
+
+    *fields* says which fields are wanted as sites, and is asked once per
+    field of a class; without it every field is. A field that is not wanted
+    gives no site and no path: only the models, lists and maps below it are
+    looked into, so a walk for a few marked fields among thousands of scalars
+    builds a path for the marked ones and for the containers that lead to them.
+    """
+    answers: dict[type[VcoModelBase], bool] = {}
+    layouts: dict[type[VcoModelBase], tuple[tuple[str, FieldInfo, bool], ...]] = {}
+
+    def wanted(model: VcoModelBase) -> bool:
+        model_cls = type(model)
+        if model_cls not in answers:
+            answers[model_cls] = holds(model_cls)
+        return answers[model_cls]
+
+    def layout(model: VcoModelBase) -> tuple[tuple[str, FieldInfo, bool], ...]:
+        model_cls = type(model)
+        if model_cls not in layouts:
+            layouts[model_cls] = tuple(
+                (name, field_info, fields is None or fields(field_info))
+                for name, field_info in model_cls.model_fields.items()
+            )
+        return layouts[model_cls]
+
+    def walk(  # noqa: C901 (existing: split it when it next changes)
+        model: VcoModelBase, path: Path, segment: VcoModelBase | None, *, root: bool
+    ) -> Iterator[FieldSite]:
+        if not wanted(model):
+            return
+        for name, field_info, asked in layout(model):
+            held: object = getattr(model, name)
+            value = unwrap(held)
+            below_model = isinstance(value, VcoModelBase)
+            listed = not below_model and is_list(value)
+            mapped = not below_model and not listed and is_dict(value)
+            if not (asked or below_model or listed or mapped):
+                continue
+            here = path.child(name)
+            if asked:
+                yield FieldSite(model, name, field_info, here, segment)
+            if below_model:
+                yield from walk(value, here, segment, root=False)
+            elif listed:
+                spec = get_key_spec(field_info)
+                for position, item in enumerate(cast("list[object]", value)):
+                    if not isinstance(item, VcoModelBase) or not wanted(item):
+                        continue
+                    key = item_key(item, spec.paths) if spec is not None else None
+                    part = Key(key) if key is not None else position
+                    inside = item if root and name == "segments" else segment
+                    yield from walk(item, here.child(part), inside, root=False)
+            elif mapped:
+                for key, item in cast("dict[object, object]", value).items():
+                    if isinstance(item, VcoModelBase) and wanted(item):
+                        yield from walk(item, here.child(str(key)), segment, root=False)
+
+    yield from walk(data, Path(()), None, root=True)
+
+
+def new_item_id_models(models: Iterable[VcoModelBase]) -> frozenset[int]:
+    """The ``id()`` of each of *models* and of each model below them with an ID field.
+
+    It is what ``fill_new_item_ids`` takes as *keep* for models that are to be
+    left as they are with everything below them.
+    """
+    found: set[int] = set()
+    for model in models:
+        if id(model) in found:
+            continue
+        found.add(id(model))
+        found.update(
+            id(site.model)
+            for site in walk_fields(
+                model,
+                holds=lambda cls: can_hold_field(cls, is_new_item_id),
+                fields=is_new_item_id,
+            )
+        )
+    return frozenset(found)
+
+
+def fill_new_item_ids(
+    model: VcoModelBase,
+    *,
+    keep: frozenset[int] = frozenset(),  # pyright: ignore[reportCallInDefaultInitializer]
+) -> None:
+    """Give *model* and every model below it the ID of each ``NewItemId`` field.
+
+    A marked field that is ``MISSING`` is set to a new ``uuid.uuid4()``, with
+    ``setattr``, so it joins ``model_fields_set``; a field that holds a value is
+    left alone, so a second call changes nothing. A model whose ``id()`` is in
+    *keep* is left as it is: it was read, and a read model has no ID the library
+    made. *keep* names each such model, the ones below a read model too
+    (``new_item_id_models`` gives them). Models are found through fields, lists and
+    dict values, not tuples.
+    """
+    sites = walk_fields(
+        model,
+        holds=lambda cls: can_hold_field(cls, is_new_item_id),
+        fields=is_new_item_id,
+    )
+    for site in sites:
+        if id(site.model) not in keep and getattr(site.model, site.name) is MISSING:
+            setattr(site.model, site.name, uuid.uuid4())
+
+
+@functools.cache
+def _holds_new_item_id(model_cls: type[VcoModelBase]) -> bool:
+    """Whether a model of *model_cls*, or one below it, has a ``NewItemId`` field."""
+    return can_hold_field(model_cls, is_new_item_id)

@@ -7,7 +7,7 @@ from pydantic import AliasChoices, ConfigDict, model_validator
 from pydantic.fields import FieldInfo
 
 from pyvelo.client.filters.spec import FilterSpec
-from pyvelo.core.base import VcoModel
+from pyvelo.core.model import VcoModel
 
 _RAW_FILTERS = (
     "a filter set on the request skips pyvelo's field, operator and ID checks and "

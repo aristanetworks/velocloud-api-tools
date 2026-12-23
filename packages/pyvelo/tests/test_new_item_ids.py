@@ -34,10 +34,10 @@ from pyvelo.core import (
     add,
     fill_new_item_ids,
 )
-from pyvelo.core import walk as walk_module
+from pyvelo.core import base as base_module
+from pyvelo.core.base import new_item_id_models
 from pyvelo.core.field_kind import L
 from pyvelo.core.fields import is_new_item_id
-from pyvelo.core.walk import new_item_id_models
 from pyvelo.testing import make_module_json
 
 READ_ID = "11111111-2222-4333-8444-555555555555"
@@ -243,7 +243,7 @@ def test_classes_without_a_marked_field_skip_the_walk(
     def refuse(*_args: object, **_kwargs: object) -> object:
         raise AssertionError("walk_fields ran")
 
-    monkeypatch.setattr(walk_module, "walk_fields", refuse)
+    monkeypatch.setattr(base_module, "walk_fields", refuse)
     assert Unmarked(name="x").name == "x"
     with pytest.raises(AssertionError):
         _ = Leaf(name="a")

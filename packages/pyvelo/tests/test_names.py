@@ -48,6 +48,7 @@ from pyvelo.core import (
     select_items,
     selector_of,
 )
+from pyvelo.core.base import item_key
 from pyvelo.core.field_kind import L
 from pyvelo.core.merge import item_selectors, nest_patch, nested_under
 from pyvelo.core.names import (
@@ -58,7 +59,6 @@ from pyvelo.core.names import (
 from pyvelo.core.rebase import (
     KeyedList,
     PairedList,
-    item_key,
     mark_added_items,
     node_child,
     pair_items,

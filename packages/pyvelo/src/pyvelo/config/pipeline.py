@@ -124,13 +124,7 @@ from pyvelo.config.validation import ValidationError as ValidatorError
 from pyvelo.config.validation import ValidationResult, ValidatorRegistry
 from pyvelo.config.validation_warning import ValidationWarning
 from pyvelo.core import PatchError, RowsModifiedConfirmation, effective_dump, item_part
-from pyvelo.core.base import (
-    IdentityLookup,
-    IdentityResolver,
-    VcoModel,
-    list_kind,
-    python_name,
-)
+from pyvelo.core.base import IdentityLookup, IdentityResolver, list_kind, python_name
 from pyvelo.core.errors import DetachedObjectError, UnboundError
 from pyvelo.core.field_kind import Edge, Effective, Profile
 from pyvelo.core.fields import get_resolvable
@@ -151,6 +145,7 @@ from pyvelo.core.merge import (
     read_given_id,
     select_items,
 )
+from pyvelo.core.model import VcoModel
 from pyvelo.core.names import named_error, named_path
 from pyvelo.core.narrowing import is_dict, is_list
 from pyvelo.core.owned import unwrap
@@ -166,7 +161,7 @@ from pyvelo.resolvers.profile import ProfileResolver
 from pyvelo.resolvers.segment import SegmentResolver
 
 if TYPE_CHECKING:
-    from pyvelo.core.layers import Layered
+    from pyvelo.core.model import Layered
 
 
 @dataclass

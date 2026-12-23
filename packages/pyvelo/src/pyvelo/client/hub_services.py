@@ -25,7 +25,15 @@ from pyvelo.client.models.configuration.device_settings.segment import DeviceSeg
 from pyvelo.client.models.configuration.qos.rule import BackhaulEdge
 from pyvelo.client.models.configuration.ref_owners import can_hold_owner, rows_named
 from pyvelo.core import VcoModel
-from pyvelo.core.base import IdentityLookup, field_models, list_kind, wire_name
+from pyvelo.core.base import (
+    IdentityLookup,
+    VcoModelBase,
+    can_hold_field,
+    field_models,
+    list_kind,
+    walk_fields,
+    wire_name,
+)
 from pyvelo.core.fields import get_hub_role, get_owns_ref
 from pyvelo.core.identity import (
     HubService,
@@ -38,7 +46,6 @@ from pyvelo.core.names import named_path
 from pyvelo.core.narrowing import is_dict
 from pyvelo.core.path import Path
 from pyvelo.core.show import patch_text
-from pyvelo.core.walk import can_hold_field, walk_fields
 
 BACKHAUL_REF: Final = "deviceSettings:backHaulEdge"
 """The ref name of a QoS rule's backhaul hub row."""
@@ -49,7 +56,7 @@ CLUSTER_HUB_REF: Final = "deviceSettings:vpn:edgeHubCluster"
 
 
 @functools.cache
-def can_hold_hub_role(model_cls: type[VcoModel]) -> bool:
+def can_hold_hub_role(model_cls: type[VcoModelBase]) -> bool:
     """Whether a model of *model_cls* can hold a field marked ``HubRole``, at any depth.
 
     True when one of its fields carries the marker, or the type of a field
@@ -88,7 +95,7 @@ def hub_list_fields() -> tuple[HubListField, ...]:
     found: list[HubListField] = []
 
     def visit(
-        model_cls: type[VcoModel], prefix: tuple[str, ...], names: tuple[str, ...]
+        model_cls: type[VcoModelBase], prefix: tuple[str, ...], names: tuple[str, ...]
     ) -> None:
         for name, field_info in model_cls.model_fields.items():
             here = (*prefix, wire_name(model_cls, name))
@@ -252,7 +259,9 @@ def _is_backhaul_service(field_info: FieldInfo) -> bool:
     return owns is not None and owns.name == BACKHAUL_REF
 
 
-def _unserved(data: VcoModel) -> Iterator[tuple[Path, BackhaulEdge, VcoModel | None]]:
+def _unserved(
+    data: VcoModelBase,
+) -> Iterator[tuple[Path, BackhaulEdge, VcoModelBase | None]]:
     """Each entry of *data* that names a hub and no service.
 
     Each comes with its path and its segment entry.
@@ -277,14 +286,14 @@ def missing_services(data: VcoModel) -> tuple[Path, ...]:
     return tuple(path for path, _, _ in _unserved(data))
 
 
-def _segment_name(segment: VcoModel | None) -> str:
+def _segment_name(segment: VcoModelBase | None) -> str:
     metadata: object = getattr(segment, "segment", None)
     name: object = getattr(metadata, "name", None)
     return name if isinstance(name, str) else ""
 
 
 def _segment_object_id(
-    segment: VcoModel | None,
+    segment: VcoModelBase | None,
     segment_object_ids: Mapping[int, int],
     resolvers: IdentityLookup | None,
 ) -> int | None:

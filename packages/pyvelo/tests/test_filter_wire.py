@@ -2,7 +2,7 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 from pyvelo.client import FilterError
 from pyvelo.client.filters.wire import LINK_INSIGHTS_WIRE, TreeWire, filter_depth
-from pyvelo.core.base import (
+from pyvelo.core.envelopes import (
     TREE_MAX_DEPTH,
     ApiFilterTree,
     ApiTreeAnd,

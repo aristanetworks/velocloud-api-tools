@@ -31,7 +31,7 @@ from pyvelo.client.schemas.event import (
     GetEnterpriseEventsItem,
 )
 from pyvelo.core import DAY, SECOND, ApiInterval, PaginatedResult, missing_or
-from pyvelo.core.base import PaginationMetadata
+from pyvelo.core.envelopes import PaginationMetadata
 from pyvelo.core.filters import All, Condition, F, Filter, S
 
 _SLICES_LOGGER = "pyvelo.client._event_slices"

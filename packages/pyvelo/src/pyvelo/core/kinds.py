@@ -13,21 +13,21 @@ from collections.abc import Mapping
 from pydantic import ValidationError
 from pydantic.fields import FieldInfo
 
-from .base import VcoModel
+from .base import VcoModelBase
 from .fields import is_new_item_id
 from .layers import inner_adapter
 
 
-def common_base(a: type[VcoModel], b: type[VcoModel]) -> type[VcoModel]:
-    """The nearest ``VcoModel`` class in the MROs of both *a* and *b*.
+def common_base(a: type[VcoModelBase], b: type[VcoModelBase]) -> type[VcoModelBase]:
+    """The nearest model class in the MROs of both *a* and *b*.
 
     It is the first class of *a*'s MRO that is in *b*'s too: *a* itself when
-    *b* is a subclass of it. It is ``VcoModel`` when they share nothing closer.
+    *b* is a subclass of it. It is ``VcoModelBase`` when they share nothing closer.
     """
     for cls in a.__mro__:
-        if issubclass(cls, VcoModel) and cls in b.__mro__:
+        if issubclass(cls, VcoModelBase) and cls in b.__mro__:
             return cls
-    return VcoModel
+    return VcoModelBase
 
 
 def _aliases(field_info: FieldInfo) -> tuple[object, object, object]:
@@ -39,7 +39,7 @@ def _aliases(field_info: FieldInfo) -> tuple[object, object, object]:
     )
 
 
-def shared_fields(a: type[VcoModel], b: type[VcoModel]) -> tuple[str, ...]:
+def shared_fields(a: type[VcoModelBase], b: type[VcoModelBase]) -> tuple[str, ...]:
     """The python names of the fields ``common_base(a, b)`` declares, in field order.
 
     A field the base declares and *a* or *b* declares again counts only if its
@@ -56,7 +56,9 @@ def shared_fields(a: type[VcoModel], b: type[VcoModel]) -> tuple[str, ...]:
     )
 
 
-def carried_fields(item: VcoModel, new_cls: type[VcoModel]) -> dict[str, object]:
+def carried_fields(
+    item: VcoModelBase, new_cls: type[VcoModelBase]
+) -> dict[str, object]:
     """What *item* holds that a *new_cls* made from it keeps, by python name.
 
     The fields the two kinds share (``shared_fields``) that the item had set
@@ -91,8 +93,8 @@ def carried_fields(item: VcoModel, new_cls: type[VcoModel]) -> dict[str, object]
     return carried
 
 
-def changed_kind[M: VcoModel](
-    item: VcoModel,
+def changed_kind[M: VcoModelBase](
+    item: VcoModelBase,
     new_cls: type[M],
     given: Mapping[str, object] | None = None,
 ) -> M:

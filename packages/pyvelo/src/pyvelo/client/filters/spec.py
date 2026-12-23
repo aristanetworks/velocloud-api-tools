@@ -65,7 +65,7 @@ from typing import (
 
 from pydantic import BaseModel
 
-from pyvelo.core.base import JsonObject, VcoModel, aware_time
+from pyvelo.core.base import JsonObject, aware_time
 from pyvelo.core.filters import (
     EQUALITY_OPS,
     LIST_OPS,
@@ -77,6 +77,7 @@ from pyvelo.core.filters import (
     SortKey,
     iter_conditions,
 )
+from pyvelo.core.model import VcoModel
 from pyvelo.core.narrowing import is_int, is_number
 
 type ItemType = type[BaseModel | tuple[Any, ...]]

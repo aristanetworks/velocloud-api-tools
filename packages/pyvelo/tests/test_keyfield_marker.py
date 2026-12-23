@@ -21,8 +21,8 @@ from pyvelo.core import (
     select_items,
     selector_of,
 )
+from pyvelo.core.base import item_key
 from pyvelo.core.fields import KeyField, get_key_spec
-from pyvelo.core.rebase import item_key
 
 
 class SegmentMeta(VcoModel):

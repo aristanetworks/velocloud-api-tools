@@ -10,7 +10,7 @@ import httpx2
 from pydantic import MISSING
 from pyvelo.client.schemas.event import GetEnterpriseEventsItem
 from pyvelo.core import PaginatedResult, missing_or
-from pyvelo.core.base import PaginationMetadata
+from pyvelo.core.envelopes import PaginationMetadata
 
 EVENT_TIME = datetime(2026, 1, 1, tzinfo=UTC)
 

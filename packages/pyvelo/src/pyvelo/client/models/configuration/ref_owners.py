@@ -8,7 +8,7 @@ data for those fields. It does not know modules: ``pyvelo.client.schemas``
 imports it to fill a module's ``RefOnly`` fields as the module is validated,
 and the derivation of the rows to send imports it to compare owners.
 
-The walk is ``pyvelo.core.walk.walk_fields``: it takes the fields of models,
+The walk is ``pyvelo.core.base.walk_fields``: it takes the fields of models,
 and the items of lists and maps of models, as the references check does. A
 model whose class cannot hold an owner (``can_hold_owner``) is not walked, so
 the rules of a firewall module, which hold none, cost nothing to look through,
@@ -25,10 +25,10 @@ from pydantic import MISSING
 from pydantic.fields import FieldInfo
 
 from pyvelo.core import ConfigContext, OwnsRef, RefOnly, VcoModel, unwrap
+from pyvelo.core.base import VcoModelBase, can_hold_field, models_below, walk_fields
 from pyvelo.core.fields import get_owns_ref, get_ref_only, get_resolvable
 from pyvelo.core.narrowing import is_dict, is_list
 from pyvelo.core.path import Path
-from pyvelo.core.walk import can_hold_field, models_below, walk_fields
 
 SEGMENT_REF: Final = "deviceSettings:segment"
 """The ref name of a profile device settings segment's row."""
@@ -54,7 +54,7 @@ class RefOwner:
     path: Path
     """The field's path in python names:
     ``segments["Global Segment"].dns.primary_provider.service``."""
-    holder: VcoModel | None = field(default=None, compare=False, repr=False)
+    holder: VcoModelBase | None = field(default=None, compare=False, repr=False)
     """The model that holds the field, for a message that names more than the identity
     (the hub of a backhaul entry)."""
 
@@ -72,7 +72,7 @@ class SegmentRef:
 class _Site:
     """A field marked ``OwnsRef`` or ``RefOnly``, where the walk found it."""
 
-    model: VcoModel
+    model: VcoModelBase
     field: str
     field_info: FieldInfo
     path: Path
@@ -106,7 +106,7 @@ def _segment_of(item: object) -> SegmentRef | None:
 
 
 @functools.cache
-def can_hold_owner(model_cls: type[VcoModel]) -> bool:
+def can_hold_owner(model_cls: type[VcoModelBase]) -> bool:
     """Whether a model of *model_cls* can hold a declared owner, at any depth.
 
     True when one of its fields carries ``OwnsRef`` or ``RefOnly``, or the type

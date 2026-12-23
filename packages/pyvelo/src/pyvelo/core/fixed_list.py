@@ -16,8 +16,9 @@ for owners: that is computed once per class (``holds_fixed_list``).
 import functools
 from collections.abc import Iterator
 
-from pyvelo.core.base import VcoModel, same_json
+from pyvelo.core.base import VcoModelBase, can_hold_field, same_json
 from pyvelo.core.fields import FixedList, get_fixed_list
+from pyvelo.core.model import VcoModel
 from pyvelo.core.narrowing import is_dict, is_list
 from pyvelo.core.path import Path
 from pyvelo.core.rebase import (
@@ -31,7 +32,6 @@ from pyvelo.core.rebase import (
     pair_items,
     wire_keys,
 )
-from pyvelo.core.walk import can_hold_field
 
 LIST_GONE = "the list is gone"
 LIST_BUILT = "a list built where there was none"
@@ -40,7 +40,7 @@ _ABSENT = object()
 
 
 @functools.cache
-def holds_fixed_list(model_cls: type[VcoModel]) -> bool:
+def holds_fixed_list(model_cls: type[VcoModelBase]) -> bool:
     """Whether a model of *model_cls* can hold a ``FixedList`` field, at any depth.
 
     True when one of its fields carries a ``FixedList``, or can hold a model
@@ -50,7 +50,7 @@ def holds_fixed_list(model_cls: type[VcoModel]) -> bool:
     return can_hold_field(model_cls, lambda info: get_fixed_list(info) is not None)
 
 
-def _node_model(node: Node) -> type[VcoModel] | None:
+def _node_model(node: Node) -> type[VcoModelBase] | None:
     """The model class that a node's values are of, or None for no node."""
     if isinstance(node, KeyedList):
         return node.item
@@ -59,7 +59,9 @@ def _node_model(node: Node) -> type[VcoModel] | None:
     return node
 
 
-def _by_field(model: type[VcoModel], value: object) -> dict[str, tuple[str, object]]:
+def _by_field(
+    model: type[VcoModelBase], value: object
+) -> dict[str, tuple[str, object]]:
     """The fields of the JSON object *value* by python name.
 
     Each is ``(key it is read from, its value)``.
@@ -94,7 +96,7 @@ def _walk(
 
 
 def _walk_model(
-    model: type[VcoModel], baseline: object, payload: object, path: Path
+    model: type[VcoModelBase], baseline: object, payload: object, path: Path
 ) -> Iterator[tuple[Path, str]]:
     base_fields = _by_field(model, baseline)
     pay_fields = _by_field(model, payload)

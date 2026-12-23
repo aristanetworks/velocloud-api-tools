@@ -66,12 +66,7 @@ from pyvelo.client.filters.spec import (
     listed,
     walk_item_path,
 )
-from pyvelo.core.base import (
-    IdentityLookup,
-    VcoModel,
-    aware_time,
-    wire_name,
-)
+from pyvelo.core.base import IdentityLookup, aware_time, wire_name
 from pyvelo.core.filters import (
     EQUALITY_OPS,
     LIST_OPS,
@@ -90,6 +85,7 @@ from pyvelo.core.filters import (
     scalars,
 )
 from pyvelo.core.identity import ResolutionError
+from pyvelo.core.model import VcoModel
 
 if TYPE_CHECKING:
     from pyvelo.client.paged import Paged

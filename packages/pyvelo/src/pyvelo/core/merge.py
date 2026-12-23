@@ -1,7 +1,7 @@
 """The merge engine behind ``VcoModel.merge_patch``.
 
 ``apply_patch`` merges a partial dict into a model; everything private here
-supports it. ``VcoModel.merge_patch`` in ``base.py`` is a thin call into it.
+supports it. ``VcoModel.merge_patch`` in ``model.py`` is a thin call into it.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ from .base import (
     IdentityResolver,
     JsonObject,
     ListItemType,
-    VcoModel,
+    VcoModelBase,
     _DefaultSource,  # pyright: ignore[reportPrivateUsage]
     _effective_default,  # pyright: ignore[reportPrivateUsage]
     _field_accepts_missing,  # pyright: ignore[reportPrivateUsage]
@@ -48,6 +48,9 @@ from .base import (
     _variant_names,  # pyright: ignore[reportPrivateUsage]
     field_model_union,
     field_models,
+    fill_new_item_ids,
+    item_key,
+    key_part,
     list_item_type,
     list_kind,
     python_name,
@@ -68,7 +71,7 @@ from .fields import (
 )
 from .identity import ResolutionError, ResolverNotLoadedError, resolution_error
 from .kinds import carried_fields, changed_kind, shared_fields
-from .layers import Layered, clear_server_owned, group_of, groups_of, inner_adapter
+from .layers import LayeredBase, clear_server_owned, group_of, groups_of, inner_adapter
 from .narrowing import is_dict, is_list
 from .owned import ByFlag, Owned, unwrap
 from .patch import (
@@ -97,8 +100,6 @@ from .path import (
 )
 from .rebase import (
     _folded,  # pyright: ignore[reportPrivateUsage]  # one fold for every key compare
-    item_key,
-    key_part,
 )
 from .secrets import HIDDEN
 from .validation import (
@@ -110,7 +111,6 @@ from .validation import (
     validation_lines,
     without_input,
 )
-from .walk import fill_new_item_ids
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -120,8 +120,8 @@ if TYPE_CHECKING:
 
 
 def apply_patch(
-    model: VcoModel, patch: Mapping[str, object], resolvers: IdentityResolver | None
-) -> VcoModel:
+    model: VcoModelBase, patch: Mapping[str, object], resolvers: IdentityResolver | None
+) -> VcoModelBase:
     """Recursively merge a partial dict into *model*, in place.
 
     See ``VcoModel.merge_patch``.
@@ -157,7 +157,7 @@ _PATH_FORM = (
 
 
 def nest_patch(
-    model: type[VcoModel],
+    model: type[VcoModelBase],
     patch: object,
     *,
     segment: str | None = None,
@@ -345,8 +345,8 @@ def _read_path(path: str | Path) -> Path:
 
 
 def _segment_item_classes(
-    model: type[VcoModel], walked: Path
-) -> tuple[type[VcoModel], ...]:
+    model: type[VcoModelBase], walked: Path
+) -> tuple[type[VcoModelBase], ...]:
     """Every variant of the item type of *model*'s ``segments`` field.
 
     A class with no ``segments`` field, or one whose ``segments`` is not a list
@@ -377,9 +377,9 @@ class _AddressPlace:
     ``"untyped"`` is a list of untyped items and ``"value"`` a plain value: no
     part can follow either.
     """
-    classes: tuple[type[VcoModel], ...]
+    classes: tuple[type[VcoModelBase], ...]
     """The classes the model there can be; empty where no model is."""
-    items: tuple[type[VcoModel], ...]
+    items: tuple[type[VcoModelBase], ...]
     """The classes an item of the list or map there can be.
 
     Empty where no list or map is, and where its items are not models.
@@ -488,8 +488,8 @@ def _names_nothing(place: _AddressPlace, part: PathPart) -> str:
 
 
 def _fields_named(
-    classes: tuple[type[VcoModel], ...], part: str
-) -> list[tuple[type[VcoModel], str]]:
+    classes: tuple[type[VcoModelBase], ...], part: str
+) -> list[tuple[type[VcoModelBase], str]]:
     """Each of *classes* that has a field for *part*, with the field's python name.
 
     *part* is any key a patch accepts for the field (``python_name``).
@@ -499,7 +499,7 @@ def _fields_named(
     ]
 
 
-def _part_name(classes: tuple[type[VcoModel], ...], part: str, walked: Path) -> str:
+def _part_name(classes: tuple[type[VcoModelBase], ...], part: str, walked: Path) -> str:
     """The patch key of the field that *part* names in *classes*.
 
     Its python name, where every one of *classes* that has a field for *part*
@@ -529,7 +529,7 @@ def _part_name(classes: tuple[type[VcoModel], ...], part: str, walked: Path) -> 
         ) from exc
 
 
-def _field_place(classes: tuple[type[VcoModel], ...], part: str) -> _AddressPlace:
+def _field_place(classes: tuple[type[VcoModelBase], ...], part: str) -> _AddressPlace:
     """What the field that *part* names in *classes* holds.
 
     The classes without a field for *part* drop out; at least one has it. The
@@ -554,8 +554,8 @@ def _field_place(classes: tuple[type[VcoModel], ...], part: str) -> _AddressPlac
 
 
 def _sub_model_classes(
-    having: Sequence[tuple[type[VcoModel], str]], *, items: bool
-) -> tuple[type[VcoModel], ...]:
+    having: Sequence[tuple[type[VcoModelBase], str]], *, items: bool
+) -> tuple[type[VcoModelBase], ...]:
     """Every model the fields *having* can hold, in order, each once.
 
     *having* is each class with the name of its field. With *items* the
@@ -572,7 +572,9 @@ def _sub_model_classes(
     )
 
 
-def _held_models(field_info: FieldInfo, *, items: bool) -> tuple[type[VcoModel], ...]:
+def _held_models(
+    field_info: FieldInfo, *, items: bool
+) -> tuple[type[VcoModelBase], ...]:
     """The models *field_info* holds as it is, or with *items* in its list or map."""
     if not items:
         return _field_model_types(field_info)
@@ -588,7 +590,7 @@ def _held_models(field_info: FieldInfo, *, items: bool) -> tuple[type[VcoModel],
 
 
 def _merge_model(
-    model: VcoModel,
+    model: VcoModelBase,
     patch: Mapping[object, object],
     resolvers: IdentityResolver | None,
     path: Path,
@@ -653,7 +655,7 @@ def _merge_model(
 
 
 def _patch_updates(
-    model: VcoModel,
+    model: VcoModelBase,
     patch: Mapping[object, object],
     resolvers: IdentityResolver | None,
     path: Path,
@@ -678,7 +680,10 @@ def _patch_updates(
 
 
 def _held_unchanged(
-    model: VcoModel, name: str, before: Mapping[str, object], was_set: AbstractSet[str]
+    model: VcoModelBase,
+    name: str,
+    before: Mapping[str, object],
+    was_set: AbstractSet[str],
 ) -> bool:
     """Whether field *name* of *model* holds what it held before the merge.
 
@@ -701,7 +706,7 @@ def _held_unchanged(
 
 
 def _inherited_unchanged(
-    model: VcoModel,
+    model: VcoModelBase,
     updates: Sequence[tuple[str, object]],
     resolvers: IdentityResolver | None,
     path: Path,
@@ -719,7 +724,7 @@ def _inherited_unchanged(
     it runs, as ``localize()`` does, so a value the edge stores with its flag
     off gets its flag on (the ``flag_off_in_use`` warning's patch to keep it).
     """
-    if not isinstance(model, Layered):
+    if not isinstance(model, LayeredBase):
         return set()
     given = dict(updates)
     unchanged: set[str] = set()
@@ -728,7 +733,7 @@ def _inherited_unchanged(
         held = _field_value(model, name)
         if name in judged or not isinstance(held, Owned):
             continue
-        group = group_of(cast("Layered[Edge]", model), name)
+        group = group_of(cast("LayeredBase[Edge]", model), name)
         members = (
             (name,)
             if group is None
@@ -744,7 +749,7 @@ def _inherited_unchanged(
 
 
 def _equal_when_local(
-    model: VcoModel,
+    model: VcoModelBase,
     members: Sequence[str],
     given: Mapping[str, object],
     resolvers: IdentityResolver | None,
@@ -764,7 +769,7 @@ def _equal_when_local(
     them local needs a profile the object does not know (``UnboundError``):
     the merge then decides what the value means.
     """
-    trial = cast("Layered[Edge]", model.model_copy())
+    trial = cast("LayeredBase[Edge]", model.model_copy())
     group = group_of(trial, members[0])
     copied = group.members(type(trial)) if group is not None else members
     for name in copied:
@@ -797,7 +802,7 @@ _NO_CHANGE: Final = object()
 
 
 def _without_held_flag(
-    model: VcoModel,
+    model: VcoModelBase,
     name: str,
     value: object,
     resolvers: IdentityResolver | None,
@@ -823,7 +828,7 @@ def _without_held_flag(
         return value
     encoding = field_kind(type(model).model_fields[name]).encoding
     stored: object = held.stored  # pyright: ignore[reportUnknownMemberType]
-    if not (isinstance(encoding, ByFlag) and isinstance(stored, VcoModel)):
+    if not (isinstance(encoding, ByFlag) and isinstance(stored, VcoModelBase)):
         return value
     names = type(stored)._alias_map()  # pyright: ignore[reportPrivateUsage]
     keys = [k for k in value if isinstance(k, str) and names.get(k) == encoding.flag]
@@ -836,7 +841,7 @@ def _without_held_flag(
 
 
 def _leaves_as_stored(
-    stored: VcoModel,
+    stored: VcoModelBase,
     patch: Mapping[object, object],
     resolvers: IdentityResolver | None,
     path: Path,
@@ -853,7 +858,9 @@ def _leaves_as_stored(
     return same_held(trial, stored)
 
 
-def _null_unchanged(model: VcoModel, updates: Sequence[tuple[str, object]]) -> set[str]:
+def _null_unchanged(
+    model: VcoModelBase, updates: Sequence[tuple[str, object]]
+) -> set[str]:
     """The fields *updates* gives ``null`` where it leaves the edge as it is stored.
 
     *model* is an edge layer. ``null`` on an ``Owned`` inherits it, and a
@@ -866,7 +873,7 @@ def _null_unchanged(model: VcoModel, updates: Sequence[tuple[str, object]]) -> s
     it would store inherited (``Owned.stored_when_inherited``: nothing, or a
     reset object).
     """
-    if not isinstance(model, Layered):
+    if not isinstance(model, LayeredBase):
         return set()
     unchanged: set[str] = set()
     for name, value in updates:
@@ -877,7 +884,7 @@ def _null_unchanged(model: VcoModel, updates: Sequence[tuple[str, object]]) -> s
         if owned.stored is None and owned.stored_when_inherited is MISSING:
             unchanged.add(name)
             continue
-        group = group_of(cast("Layered[Edge]", model), name)
+        group = group_of(cast("LayeredBase[Edge]", model), name)
         members = (name,) if group is None else group.members(type(model))
         if all(
             _inherits_as_stored(cast("Owned[object]", _field_value(model, member)))
@@ -893,7 +900,7 @@ def _inherits_as_stored(owned: Owned[object]) -> bool:
 
 
 def _copied_from_profile(
-    model: VcoModel, updates: Sequence[tuple[str, object]]
+    model: VcoModelBase, updates: Sequence[tuple[str, object]]
 ) -> list[Owned[object]]:
     """The ``Owned`` of *model* that *updates* gives a value and that copy the profile.
 
@@ -964,7 +971,7 @@ def _masked_secret(
 
 
 def _keeps_secret(
-    model: VcoModel, name: str, value: object, path: Path, *, built: bool
+    model: VcoModelBase, name: str, value: object, path: Path, *, built: bool
 ) -> bool:
     """Whether *value*, given for field *name* of *model*, is a mask that is kept.
 
@@ -988,7 +995,9 @@ def _keeps_secret(
     return True
 
 
-def _localize_groups(model: VcoModel, updates: Sequence[tuple[str, object]]) -> None:
+def _localize_groups(
+    model: VcoModelBase, updates: Sequence[tuple[str, object]]
+) -> None:
     """Make local each coupled group the patch gives values, before any is merged.
 
     A group of *model*, an edge layer, that is not local, and of which *updates* (python
@@ -998,7 +1007,7 @@ def _localize_groups(model: VcoModel, updates: Sequence[tuple[str, object]]) -> 
     every member a value makes such a group local. A ``null`` for a member inherits the
     whole group (``_merge_owned``), so a group given one is left to that.
     """
-    if not isinstance(model, Layered):
+    if not isinstance(model, LayeredBase):
         return
     for group in groups_of(type(model)).values():
         members = group.members(type(model))
@@ -1008,7 +1017,7 @@ def _localize_groups(model: VcoModel, updates: Sequence[tuple[str, object]]) -> 
         if not isinstance(_field_value(model, group.anchor), Owned):
             continue
         # The anchor holds an ``Owned`` on the edge layer only.
-        handle = group.handle(cast("Layered[Edge]", model))
+        handle = group.handle(cast("LayeredBase[Edge]", model))
         if not handle.is_local:
             handle.localize(given=given)
 
@@ -1075,7 +1084,7 @@ def _patch_fields(
 
 
 def _merge_field(  # noqa: PLR0913, PLR0917 (existing: split it when it next changes)
-    model: VcoModel,
+    model: VcoModelBase,
     name: str,
     field_info: FieldInfo,
     value: object,
@@ -1123,7 +1132,7 @@ def _merge_field(  # noqa: PLR0913, PLR0917 (existing: split it when it next cha
         current = _field_value(model, name)
 
         # Sub-model that already exists: merge into it.
-        if isinstance(current, VcoModel):
+        if isinstance(current, VcoModelBase):
             _merge_sub_model(model, name, current, value, resolvers, path, built=built)
             if field_kind(field_info).kind is Kind.INHERITABLE:
                 # The profile stores what a patch gave, a value equal to the
@@ -1149,9 +1158,9 @@ def _merge_field(  # noqa: PLR0913, PLR0917 (existing: split it when it next cha
 
 
 def _merge_sub_model(  # noqa: PLR0913, PLR0917 (the place of a sub-model, as _merge_field has it)
-    model: VcoModel,
+    model: VcoModelBase,
     name: str,
-    current: VcoModel,
+    current: VcoModelBase,
     value: Mapping[object, object],
     resolvers: IdentityResolver | None,
     path: Path,
@@ -1181,7 +1190,7 @@ def _merge_sub_model(  # noqa: PLR0913, PLR0917 (the place of a sub-model, as _m
 
 
 def _refuse_profile_only(
-    model: VcoModel, name: str, field_info: FieldInfo, path: Path
+    model: VcoModelBase, name: str, field_info: FieldInfo, path: Path
 ) -> None:
     """``PatchError`` if the patch names a ``ProfileOnly`` field of an edge-layer model.
 
@@ -1190,7 +1199,7 @@ def _refuse_profile_only(
     replacing it: a patch of the field belongs to the profile's state.
     """
     if (
-        isinstance(model, Layered)
+        isinstance(model, LayeredBase)
         and model.layer() is Edge
         and field_kind(field_info).kind is Kind.PROFILE_ONLY
     ):
@@ -1205,7 +1214,7 @@ def _refuse_profile_only(
 
 
 def _merge_owned(  # noqa: PLR0913, PLR0917 (existing: split it when it next changes)
-    model: VcoModel,
+    model: VcoModelBase,
     name: str,
     field_info: FieldInfo,
     owned: Owned[object],
@@ -1255,7 +1264,7 @@ def _merge_owned(  # noqa: PLR0913, PLR0917 (existing: split it when it next cha
         if spec is not None and not (model_types and not isinstance(local, list)):
             _merge_list(model, name, field_info, spec, value, resolvers, path)
             return
-        if isinstance(local, VcoModel):
+        if isinstance(local, VcoModelBase):
             _merge_model(local, value, resolvers, path, built=built)
             _check_merged(
                 local,
@@ -1279,7 +1288,7 @@ def _merge_owned(  # noqa: PLR0913, PLR0917 (existing: split it when it next cha
 
 
 def _refuse_flag_key(
-    _model: VcoModel,
+    _model: VcoModelBase,
     name: str,
     field_info: FieldInfo,
     patch: Mapping[object, object],
@@ -1381,7 +1390,7 @@ def _null_value(field_info: FieldInfo, name: str, path: Path, *, built: bool) ->
 
 
 def _validate_field(
-    model_cls: type[VcoModel], name: str, value: object, path: Path
+    model_cls: type[VcoModelBase], name: str, value: object, path: Path
 ) -> object:
     """*value* validated for field *name* of *model_cls*, with the patch context.
 
@@ -1395,7 +1404,9 @@ def _validate_field(
     )
 
 
-def _check_merged(model: VcoModel, validate: Callable[..., object], path: Path) -> None:
+def _check_merged(
+    model: VcoModelBase, validate: Callable[..., object], path: Path
+) -> None:
     """Check *model*, merged into and complete, as the parser would.
 
     ``PatchError`` at *path* if it does not pass.
@@ -1438,11 +1449,11 @@ def _check_merged(model: VcoModel, validate: Callable[..., object], path: Path) 
 
 
 def _new_model_from_patch(
-    model_type: type[VcoModel],
+    model_type: type[VcoModelBase],
     patch: Mapping[object, object],
     resolvers: IdentityResolver | None,
     path: Path,
-) -> VcoModel:
+) -> VcoModelBase:
     """Build a sub-model from a patch.
 
     Prefers default-construct-then-merge, so KeyField and Resolvable handling
@@ -1465,7 +1476,7 @@ def _new_model_from_patch(
 
 
 def _new_variant_from_patch(
-    model_cls: type[VcoModel],
+    model_cls: type[VcoModelBase],
     name: str,
     patch: Mapping[object, object],
     resolvers: IdentityResolver | None,
@@ -1481,13 +1492,13 @@ def _new_variant_from_patch(
         _merged_fields(variants), patch, resolvers, path, owner=_variant_names(variants)
     )
     built = _validate_field(model_cls, name, data, path)
-    if isinstance(built, VcoModel):
+    if isinstance(built, VcoModelBase):
         _refuse_unread_keys(built, data, path)
     return built
 
 
 def _refuse_unread_keys(
-    model: VcoModel,
+    model: VcoModelBase,
     data: Mapping[str, object] | Mapping[object, object],
     path: Path,
 ) -> None:
@@ -1509,7 +1520,7 @@ def _refuse_unread_keys(
         child = path.child(name)
         current = unwrap(_field_value(model, name))
         refuse_bool_as_number(value, current, child)
-        if is_dict(value) and isinstance(current, VcoModel):
+        if is_dict(value) and isinstance(current, VcoModelBase):
             _refuse_unread_keys(current, value, child)
         elif (
             is_list(value)
@@ -1655,7 +1666,7 @@ _CHANGE_IT_IN_LIST = (
 
 
 def _require_ids_for_name(
-    item: VcoModel,
+    item: VcoModelBase,
     identity_type: type[object] | None,
     key_path: str,
     key: str,
@@ -1674,7 +1685,7 @@ def _require_ids_for_name(
     owner: object = item
     for part in key_path.split(".")[:-1]:
         owner = unwrap(_field_value(owner, part))
-    if not isinstance(owner, VcoModel):
+    if not isinstance(owner, VcoModelBase):
         return
     unset = [
         name
@@ -1700,7 +1711,7 @@ def _new_item(
     resolvers: IdentityResolver | None,
     path: Path,
     context: ConfigContext | None,
-) -> VcoModel:
+) -> VcoModelBase:
     """Build a new list item from the body of an ``add``, validated whole.
 
     *path* is where the item is in the patch; a body that does not build a
@@ -1728,7 +1739,7 @@ def _new_keyed_item(  # noqa: PLR0913, PLR0917 (existing: split it when it next 
     resolvers: IdentityResolver | None,
     path: Path,
     context: ConfigContext | None,
-) -> VcoModel:
+) -> VcoModelBase:
     """Build a new keyed-list item from the body of an ``add``, with *key* written in.
 
     Each part of *key* (one, or the tuple of a composite key) is written at
@@ -1754,7 +1765,7 @@ def _new_keyed_item(  # noqa: PLR0913, PLR0917 (existing: split it when it next 
     return item
 
 
-def _fill_context_defaults(item: VcoModel) -> None:
+def _fill_context_defaults(item: VcoModelBase) -> None:
     """Fill MISSING fields that have a ContextDefault at the item's config level.
 
     A freshly validated item leaves ``SomeModel | MISSING`` fields as MISSING.
@@ -2306,7 +2317,7 @@ def _with_part(items: Sequence[object], path: str, text: str) -> list[int]:
 
 
 def select_items(
-    model: VcoModel,
+    model: VcoModelBase,
     field_name: str,
     selector: object,
     resolvers: IdentityResolver | None = None,
@@ -2343,7 +2354,7 @@ def select_items(
     return selection.positions
 
 
-def item_selector(model: VcoModel, field_name: str, position: int) -> str | None:
+def item_selector(model: VcoModelBase, field_name: str, position: int) -> str | None:
     """The selector that names the item at *position* of *field_name*, and no other.
 
     *field_name* is a list or map field.
@@ -2386,7 +2397,7 @@ def item_selector(model: VcoModel, field_name: str, position: int) -> str | None
     return None
 
 
-def item_selectors(model: VcoModel, field_name: str) -> list[str | None]:
+def item_selectors(model: VcoModelBase, field_name: str) -> list[str | None]:
     """``item_selector`` of each item of *field_name*, in the list's order.
 
     The texts are the same as ``item_selector`` gives one position at a time,
@@ -2518,7 +2529,7 @@ def _selector_candidates(  # noqa: C901 (existing: split it when it next changes
 
 
 def _merge_list(  # noqa: C901, PLR0912, PLR0913, PLR0917 (existing: split it when it next changes)
-    model: VcoModel,
+    model: VcoModelBase,
     name: str,
     field_info: FieldInfo,
     spec: ListSpec,
@@ -2773,7 +2784,7 @@ def _check_list_value(
     if len(data) == len(built):
         for index, (item_data, item) in enumerate(zip(data, built, strict=True)):
             refuse_bool_as_number(item_data, item, path.child(index))
-            if is_dict(item_data) and isinstance(item, VcoModel):
+            if is_dict(item_data) and isinstance(item, VcoModelBase):
                 _refuse_unread_keys(
                     item, item_data, path.child(_item_part(spec, item, index))
                 )
@@ -2864,7 +2875,7 @@ def _fixed_dump(spec: ListSpec, item: object) -> JsonObject | None:
 
     None for any other list.
     """
-    if spec.fixed is None or not isinstance(item, VcoModel):
+    if spec.fixed is None or not isinstance(item, VcoModelBase):
         return None
     return item.model_dump(mode="json", exclude=set(spec.fixed.editable))
 
@@ -2891,15 +2902,15 @@ def _fixed_model_dump(spec: ListSpec, item: object) -> JsonObject:
     return dumped
 
 
-def _model_class(item: object) -> type[VcoModel]:
+def _model_class(item: object) -> type[VcoModelBase]:
     """The class of *item*, a model of a ``FixedList``."""
-    if not isinstance(item, VcoModel):
+    if not isinstance(item, VcoModelBase):
         raise TypeError("the item is not a model of a FixedList")
     return type(item)
 
 
 def _fixed_differences(
-    before: JsonObject, after: JsonObject, model: type[VcoModel]
+    before: JsonObject, after: JsonObject, model: type[VcoModelBase]
 ) -> str:
     """The names of the fields in which two ``_fixed_dump`` s differ, for a message.
 
@@ -3086,7 +3097,7 @@ def _merge_items(  # noqa: PLR0913, PLR0917 (existing: split it when it next cha
         if entry.kind != "change" or slot is None:
             continue
         item = slot.value
-        if not isinstance(item, VcoModel):
+        if not isinstance(item, VcoModelBase):
             raise TypeError("_resolve_items let a change of a non-model through")
         slot.value, new_key, new_alt = _change_item(
             spec, item, entry.body, resolvers, entry.path, path
@@ -3117,12 +3128,12 @@ def _merge_items(  # noqa: PLR0913, PLR0917 (existing: split it when it next cha
 
 def _change_item(  # noqa: PLR0913, PLR0917 (the change of an item, as its callers have it)
     spec: ListSpec,
-    item: VcoModel,
+    item: VcoModelBase,
     body: Mapping[object, object],
     resolvers: IdentityResolver | None,
     where: Path,
     path: Path,
-) -> tuple[VcoModel, bool, bool]:
+) -> tuple[VcoModelBase, bool, bool]:
     """Merge *body* into *item*, an item of the list at *path*, as a change at *where*.
 
     In a list of several model types, a body that makes the item another of
@@ -3283,7 +3294,7 @@ def _reconcile_list(  # noqa: PLR0913, PLR0917 (the place of a list, as _merge_i
         if partner is None:
             continue
         current = items[partner]
-        if not isinstance(current, VcoModel):
+        if not isinstance(current, VcoModelBase):
             raise TypeError("_pairs_items let a list value pair with a non-model")
         slot.value, new_key, new_alt = _change_item(
             spec, current, item.body, resolvers, item.path, path
@@ -3347,7 +3358,7 @@ def _alt_form(spec: ListSpec, given: object) -> KeyForm | None:
     """
     text = key_form(key_part(given))
     *parents, last = (spec.alt_path or "").split(".")
-    classes: tuple[type[VcoModel], ...] = _item_type_of(spec).variants
+    classes: tuple[type[VcoModelBase], ...] = _item_type_of(spec).variants
     for name in parents:
         owner = next((c for c in classes if name in c.model_fields), None)
         sub = None if owner is None else _field_model_type(owner.model_fields[name])
@@ -3424,8 +3435,8 @@ def _positions_by(forms: Iterable[KeyForm | None]) -> dict[KeyForm, deque[int]]:
 class _KindChange:
     """The kind a change makes an item, and the keys of the change that decide it."""
 
-    new: type[VcoModel]
-    old: type[VcoModel]
+    new: type[VcoModelBase]
+    old: type[VcoModelBase]
     by: tuple[tuple[str, str | None], ...]
     """Each key that decides the kind, as a python name, with the value given.
 
@@ -3458,7 +3469,7 @@ class _KindChange:
 def _kind_of_change(
     place: ListItemType,
     validate: Callable[..., object],
-    current: VcoModel,
+    current: VcoModelBase,
     body: Mapping[object, object],
 ) -> _KindChange | None:
     """The other kind of *place* that *body*, a change of *current*, makes it, or None.
@@ -3509,9 +3520,9 @@ def _shown_tag(field_info: FieldInfo | None, value: object) -> str | None:
 def _new_kind(
     place: ListItemType,
     validate: Callable[..., object],
-    current: VcoModel,
+    current: VcoModelBase,
     body: Mapping[object, object],
-) -> type[VcoModel] | None:
+) -> type[VcoModelBase] | None:
     """The other variant *body* makes *current*, or None (``_kind_of_change``)."""
     held = type(current)
     dump = current.model_dump(by_alias=False)
@@ -3545,7 +3556,7 @@ def _new_kind(
 
 
 def _named_by(
-    model_cls: type[VcoModel], body: Mapping[object, object]
+    model_cls: type[VcoModelBase], body: Mapping[object, object]
 ) -> dict[str, object]:
     """The text keys of *body*, each a field of *model_cls* reads as its python name."""
     names = model_cls._alias_map()  # pyright: ignore[reportPrivateUsage]
@@ -3554,7 +3565,7 @@ def _named_by(
 
 def _kind_read(
     place: ListItemType, validate: Callable[..., object], data: Mapping[str, object]
-) -> type[VcoModel] | None:
+) -> type[VcoModelBase] | None:
     """The variant of *place* that *data* is, or None.
 
     Where the union has a discriminator, the one it gives (``kind_of``): it
@@ -3568,18 +3579,18 @@ def _kind_read(
         read = validate(data, context={"patch": True})
     except (ValidationError, TypeError, ValueError, KeyError, AttributeError):
         return None
-    return type(read) if isinstance(read, VcoModel) else None
+    return type(read) if isinstance(read, VcoModelBase) else None
 
 
 def _change_kind(  # noqa: PLR0913 (the change of an item, as its callers have it)
-    current: VcoModel,
+    current: VcoModelBase,
     change: _KindChange,
     body: Mapping[object, object],
     resolvers: IdentityResolver | None,
     path: Path,
     *,
     built: bool = False,
-) -> VcoModel:
+) -> VcoModelBase:
     """*current* made the new kind of *change*, with *body* merged into it, at *path*.
 
     The new model keeps what *current* holds that the new kind keeps
@@ -3621,7 +3632,7 @@ def _change_kind(  # noqa: PLR0913 (the change of an item, as its callers have i
         else:
             rest[key] = value
 
-    def build(data: object, *, context: object) -> VcoModel:
+    def build(data: object, *, context: object) -> VcoModelBase:
         del context
         return changed_kind(current, new_cls, cast("Mapping[str, object]", data))
 
@@ -3651,7 +3662,7 @@ def _old_kind_field(change: _KindChange, name: str, path: Path) -> PatchError:
     )
 
 
-def _given_as_held(model: VcoModel, name: str, value: object) -> bool:
+def _given_as_held(model: VcoModelBase, name: str, value: object) -> bool:
     """Whether *value*, read as field *name* of *model* reads it, is what it holds.
 
     The mask of a secret (``_is_mask``) counts as what it holds: a dump shows
@@ -3730,7 +3741,7 @@ def _new_value_item(
     item: _ValueItem,
     resolvers: IdentityResolver | None,
     context: ConfigContext | None,
-) -> VcoModel:
+) -> VcoModelBase:
     """The item an item of a list value that pairs with none adds, built.
 
     It is built as an ``add`` under its key builds one (``_new_keyed_item``),
@@ -3810,7 +3821,7 @@ def _resolve_items(  # noqa: C901, PLR0912, PLR0913, PLR0917 (existing: split it
                 )
             named[index] = where
             slot = slots[index]
-            if op.kind == "change" and not isinstance(slot.value, VcoModel):
+            if op.kind == "change" and not isinstance(slot.value, VcoModelBase):
                 raise PatchError(
                     f"the item is {type(slot.value).__name__}, not a model",
                     where,
@@ -3968,7 +3979,7 @@ def _check_keyed_add(  # noqa: PLR0913, PLR0917 (existing: split it when it next
     resolvers: IdentityResolver | None,
     where: Path,
     context: ConfigContext | None,
-) -> VcoModel:
+) -> VcoModelBase:
     """The item an ``add`` in a keyed list adds, built.
 
     ``PatchError`` if the list does not take it (``_check_add``).
@@ -4259,7 +4270,7 @@ def _new_list_item(
             entry.path,
             "exists",
         )
-    if spec.kind == "keyed" and isinstance(new, VcoModel):
+    if spec.kind == "keyed" and isinstance(new, VcoModelBase):
         new.mark_added()
     return new
 
@@ -4357,7 +4368,7 @@ def _merge_map(  # noqa: C901, PLR0912, PLR0913 (existing: split it when it next
         else:
             key = keys[text]
             current = entries[key]
-            if op.kind == "change" and not isinstance(current, VcoModel):
+            if op.kind == "change" and not isinstance(current, VcoModelBase):
                 raise PatchError(
                     f"the entry is {type(current).__name__}, not a model",
                     where,
@@ -4373,7 +4384,7 @@ def _merge_map(  # noqa: C901, PLR0912, PLR0913 (existing: split it when it next
     for op, key, where in resolved:
         if op.kind == "change":
             current = entries[key]
-            if not isinstance(current, VcoModel):
+            if not isinstance(current, VcoModelBase):
                 raise TypeError("a change of a map entry that is not a model")
             _merge_model(current, _body(op), resolvers, where)
             _check_merged(current, type(current).model_validate, where)
@@ -4413,7 +4424,7 @@ def _body(op: ItemOp) -> dict[object, object]:
     return cast("dict[object, object]", op.body)
 
 
-def _auto_set_override_flags(model: VcoModel, before: Mapping[str, object]) -> None:
+def _auto_set_override_flags(model: VcoModelBase, before: Mapping[str, object]) -> None:
     """Set OverrideFlag fields to True if a non-EdgeLocal field changed.
 
     On an edge layer this makes the layer's own section apply in place of the
@@ -4427,14 +4438,16 @@ def _auto_set_override_flags(model: VcoModel, before: Mapping[str, object]) -> N
         _turn_on_override_flags(model)
 
 
-def _turn_on_override_flags(model: VcoModel) -> None:
+def _turn_on_override_flags(model: VcoModelBase) -> None:
     """Set each ``OverrideFlag`` field of *model* to True."""
     for name, field_info in type(model).model_fields.items():
         if has_override_flag(field_info):
             setattr(model, name, True)
 
 
-def _has_non_edge_local_changes(model: VcoModel, before: Mapping[str, object]) -> bool:
+def _has_non_edge_local_changes(
+    model: VcoModelBase, before: Mapping[str, object]
+) -> bool:
     """Check whether a field in *before* (field name -> old value) now differs.
 
     OverrideFlag and EdgeLocal fields don't count, and neither does an
@@ -4456,7 +4469,7 @@ def _has_non_edge_local_changes(model: VcoModel, before: Mapping[str, object]) -
             continue
         new = unwrap(_field_value(model, name))
         old = unwrap(held)
-        if isinstance(new, VcoModel) and type(new) is type(old):
+        if isinstance(new, VcoModelBase) and type(new) is type(old):
             if _has_non_edge_local_changes(new, _all_field_values(new, old)):
                 return True
         elif new != old:
@@ -4464,7 +4477,7 @@ def _has_non_edge_local_changes(model: VcoModel, before: Mapping[str, object]) -
     return False
 
 
-def _all_field_values(model: VcoModel, source: object) -> JsonObject:
+def _all_field_values(model: VcoModelBase, source: object) -> JsonObject:
     """Read each of *model*'s fields from *source*, an instance of the same class."""
     return {
         name: unwrap(_field_value(source, name)) for name in type(model).model_fields

@@ -47,7 +47,7 @@ from typing import Annotated, Final, Literal, Self
 from pyvelo.client.enums.edge import SortDirection
 from pyvelo.client.filters.spec import FilterError, SortDir
 from pyvelo.core import Alias, VcoModel
-from pyvelo.core.base import (
+from pyvelo.core.envelopes import (
     NULL_TREE_OPERATORS,
     TREE_MAX_DEPTH,
     ApiFilterTree,

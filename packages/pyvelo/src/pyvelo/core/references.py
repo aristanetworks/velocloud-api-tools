@@ -24,14 +24,13 @@ from typing import cast
 
 from pydantic import MISSING
 
-from .base import VcoModel
+from .base import VcoModelBase, can_hold_field, item_key, walk_fields
 from .fields import get_key_spec, get_provides, get_refers_to
 from .merge import item_selector
+from .model import VcoModel
 from .narrowing import is_dict, is_list
 from .owned import unwrap
 from .path import Key, Path, PathPart
-from .rebase import item_key
-from .walk import can_hold_field, walk_fields
 
 type SetKey = tuple[str, int | None]
 """A set: its name, and the ID of the segment it belongs to.
@@ -70,7 +69,7 @@ class Reference:
     """
     segment_name: str | None = field(default=None, compare=False)
     """The name of that segment, when the segment has one."""
-    holder: VcoModel | None = field(default=None, compare=False, repr=False)
+    holder: VcoModelBase | None = field(default=None, compare=False, repr=False)
     """The model that holds the field, as the walk found it.
 
     For a hub, it is a backhaul entry.
@@ -88,7 +87,7 @@ class ReferenceFindings:
 
 
 @functools.cache
-def can_refer(model_cls: type[VcoModel]) -> bool:
+def can_refer(model_cls: type[VcoModelBase]) -> bool:
     """Whether a model of *model_cls* can hold a ``RefersTo`` value, at any depth.
 
     Computed once per class.
@@ -97,7 +96,7 @@ def can_refer(model_cls: type[VcoModel]) -> bool:
 
 
 @functools.cache
-def can_provide(model_cls: type[VcoModel]) -> bool:
+def can_provide(model_cls: type[VcoModelBase]) -> bool:
     """Whether a model of *model_cls* can hold a ``Provides`` list, at any depth.
 
     Computed once per class.
@@ -108,14 +107,14 @@ def can_provide(model_cls: type[VcoModel]) -> bool:
     return can_hold_field(model_cls, lambda info: get_provides(info) is not None)
 
 
-def _segment_id(segment: VcoModel | None) -> int | None:
+def _segment_id(segment: VcoModelBase | None) -> int | None:
     """The ``segmentId`` of a segment entry, or ``None`` when it has none."""
     metadata: object = getattr(segment, "segment", None)
     segment_id: object = getattr(metadata, "segment_id", None)
     return segment_id if isinstance(segment_id, int) else None
 
 
-def _segment_name(segment: VcoModel | None) -> str | None:
+def _segment_name(segment: VcoModelBase | None) -> str | None:
     """The ``name`` of a segment entry, or ``None`` when it has none."""
     metadata: object = getattr(segment, "segment", None)
     name: object = getattr(metadata, "name", None)
@@ -391,7 +390,7 @@ def patch_keys(data: VcoModel, path: Path) -> tuple[str, ...] | None:
     return None if found is None else tuple(found[0])
 
 
-def segment_name(segment: VcoModel | None) -> str | None:
+def segment_name(segment: VcoModelBase | None) -> str | None:
     """The ``name`` of a segment entry, or ``None`` when it has none.
 
     ``references`` gives a ``per_segment`` reference this name.

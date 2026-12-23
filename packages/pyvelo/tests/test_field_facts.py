@@ -24,12 +24,12 @@ from pyvelo.client.models.configuration.firewall.root import FirewallData
 from pyvelo.core import (
     ConfigContext,
     Path,
-    VcoModel,
     field_models,
     named_path,
     python_name,
     wire_name,
 )
+from pyvelo.core.base import VcoModelBase
 
 from .patch_models import Hop, Root, Rule, Sub
 
@@ -60,7 +60,7 @@ def test_named_path_and_python_name_give_one_answer() -> None:
         assert named_path(Path((key,)), FirewallData).parts == (expected,)
 
 
-def models(model: type[VcoModel], name: str) -> tuple[type[VcoModel], ...]:
+def models(model: type[VcoModelBase], name: str) -> tuple[type[VcoModelBase], ...]:
     return field_models(model.model_fields[name])
 
 

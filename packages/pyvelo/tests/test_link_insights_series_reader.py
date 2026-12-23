@@ -16,7 +16,7 @@ from pyvelo.client.schemas.monitoring import (
     GetLinkDegradationSummary,
     GetLinkDegradationSummaryResult,
 )
-from pyvelo.core.base import ApiInterval
+from pyvelo.core.envelopes import ApiInterval
 from pyvelo.core.errors import VcoError
 from pyvelo.core.filters import F, Filter
 from pyvelo.frames._buckets import SERIES_IN_FLIGHT

@@ -47,7 +47,6 @@ from pyvelo.core import (
     Provides,
     RefersTo,
     SegmentIdentity,
-    VcoModel,
     add,
     delete,
     field_models,
@@ -57,6 +56,7 @@ from pyvelo.core import (
     get_refers_to,
     get_resolvable,
 )
+from pyvelo.core.base import VcoModelBase
 from pyvelo.core.fields import KeySpec, get_key_spec
 
 # The routed interfaces are reached through their subclasses, so the base class is a
@@ -65,7 +65,7 @@ ROOTS = (DeviceSettingsData, QosData, RoutedInterfaceBase)
 GLOBAL = segment_helpers.GLOBAL
 
 
-def _inherited(cls: type[VcoModel], name: str, field_info: FieldInfo) -> bool:
+def _inherited(cls: type[VcoModelBase], name: str, field_info: FieldInfo) -> bool:
     """Whether a base class of *cls* declares the field *name* the same way.
 
     A subclass does not count again.
@@ -78,10 +78,10 @@ def _inherited(cls: type[VcoModel], name: str, field_info: FieldInfo) -> bool:
 
 
 def _fields(
-    roots: tuple[type[VcoModel], ...] = ROOTS,
-) -> Iterator[tuple[type[VcoModel], str, FieldInfo]]:
+    roots: tuple[type[VcoModelBase], ...] = ROOTS,
+) -> Iterator[tuple[type[VcoModelBase], str, FieldInfo]]:
     """Each field of each model class reachable from *roots*, once per class."""
-    seen: set[type[VcoModel]] = set()
+    seen: set[type[VcoModelBase]] = set()
     todo = list(roots)
     while todo:
         cls = todo.pop()

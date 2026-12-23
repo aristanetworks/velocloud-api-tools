@@ -1,7 +1,14 @@
 """VcoModel base class, field declaration toolkit, and API types.
 
 This package is split into these submodules:
-- base: VcoModel base class, serialization, and API types
+- base: VcoModelBase, the class the modules below work on, with serialization;
+  walk_fields, the walk over the fields of a model and the models below it;
+  models_below, can_hold and can_hold_field, what a model class can hold; and
+  fill_new_item_ids, which gives a new item the IDs its ``NewItemId`` fields call for
+- model: VcoModel and Layered, the classes every model derives from: the base
+  classes with merge_patch and the named documents
+- envelopes: the models API calls share: the JSON-RPC envelope, pages,
+  confirmations and filter trees
 - fields: Field declaration markers, validators, and helpers
 - identity: NewType ID aliases and identity dataclasses
 - patch: the patch helpers (add, delete, move, at) and PatchError
@@ -12,16 +19,13 @@ This package is split into these submodules:
 - rebase: the path and key types that locate a change
 - owned: Owned, the value an inheritable field holds on the edge layer, its encodings,
   the ownership intents, coupled groups and the binding of an edge layer to its profile
-- layers: the layers (Edge, Profile, Effective, Composed), Layered models, the field
+- layers: the layers (Edge, Profile, Effective, Composed), LayeredBase, the field
   kinds, Default and field_kind
 - effective: Origin and Resolved, a value of the effective view, and effective_view and
   effective_dump, which compute and write the view
 - kinds: common_base and shared_fields, what two kinds of an item (members of a union
   of models) share through their class hierarchy, and changed_kind, an item made
   another kind with what the two share
-- walk: walk_fields, the walk over the fields of a model and the models below it;
-  models_below, can_hold and can_hold_field, what a model class can hold; and
-  fill_new_item_ids, which gives a new item the IDs its ``NewItemId`` fields call for
 - references: the values that name a member of a set the configuration provides, the
   check of them, and the patch that takes one out of its list
 - secrets: hide_secrets, which shows a value without its secrets, and restore_secrets,
@@ -39,37 +43,44 @@ This package exports the public names of those submodules; ``__all__`` lists the
 
 from .base import (
     EPOCH,
+    ContextFieldInfo,
+    ContextView,
+    FieldSite,
+    IdentityLookup,
+    ListKind,
+    Tinyint,
+    VcoTimestamp,
+    can_hold,
+    can_hold_field,
+    check_time_is_never,
+    field_models,
+    fill_new_item_ids,
+    list_kind,
+    missing_if_none,
+    missing_or,
+    models_below,
+    python_name,
+    value_or,
+    walk_fields,
+    wire_name,
+)
+from .documents import NamedDocumentError, NamedDocumentKind
+from .effective import effective_dump, effective_view
+from .envelopes import (
     ApiFilterTree,
     ApiInterval,
     ApiTreeAnd,
     ApiTreeFilter,
     ApiTreeOr,
-    ContextFieldInfo,
-    ContextView,
-    IdentityLookup,
     InsertionConfirmation,
     JsonRpcError,
     JsonRpcRequest,
     JsonRpcResponse,
-    ListKind,
     PaginatedResult,
     PaginatedVcoModel,
     PaginationMetadata,
     RowsModifiedConfirmation,
-    Tinyint,
-    VcoModel,
-    VcoTimestamp,
-    check_time_is_never,
-    field_models,
-    list_kind,
-    missing_if_none,
-    missing_or,
-    python_name,
-    value_or,
-    wire_name,
 )
-from .documents import NamedDocumentError, NamedDocumentKind
-from .effective import effective_dump, effective_view
 from .field_kind import (
     Composed,
     Edge,
@@ -203,7 +214,6 @@ from .layers import (
     GroupHandle,
     Inheritable,
     Layer,
-    Layered,
     OwnedGroup,
     ProfileOnly,
     Unconverted,
@@ -214,6 +224,7 @@ from .layers import (
 )
 from .mending import MendingKind, MendingPatch, backhaul_hub_mending
 from .merge import address_path, item_selector, nest_patch, select_items
+from .model import Layered, VcoModel
 from .names import item_part, named_path, named_value, shown_value, vco_keys
 from .owned import ByFlag, ByPresence, Encoding, MemberOf, Owned
 from .patch import (
@@ -251,14 +262,6 @@ from .versions import (
     FeatureRelease,
     VcoVersion,
     VcoVersionError,
-)
-from .walk import (
-    FieldSite,
-    can_hold,
-    can_hold_field,
-    fill_new_item_ids,
-    models_below,
-    walk_fields,
 )
 
 __all__ = [

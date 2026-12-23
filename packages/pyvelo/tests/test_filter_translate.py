@@ -54,9 +54,10 @@ from pyvelo.client.schemas.enterprise import (
 )
 from pyvelo.client.schemas.event import GetEnterpriseAlertsList, GetEnterpriseEvents
 from pyvelo.client.schemas.route_table_filter_spec import ROUTE_TABLE_WIRE
-from pyvelo.core.base import ApiFilterTree, PaginatedVcoModel, VcoModel
+from pyvelo.core.envelopes import ApiFilterTree, PaginatedVcoModel
 from pyvelo.core.filters import EQUALITY_OPS, Condition, F, Filter, S, SortKey
 from pyvelo.core.identity import ResolutionError
+from pyvelo.core.model import VcoModel
 
 
 class Color(StrEnum):

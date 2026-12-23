@@ -39,19 +39,26 @@ from typing import Final, TypeIs
 from pydantic import MISSING
 from pydantic.fields import FieldInfo
 
-from .base import VcoModel, field_models, list_kind, plain_json, python_name, same_json
+from .base import (
+    VcoModelBase,
+    can_hold_field,
+    field_models,
+    list_kind,
+    plain_json,
+    python_name,
+    same_json,
+)
 from .documents import NamedDocumentError
 from .fields import is_secret
 from .layers import field_shape
 from .narrowing import is_dict, is_list
 from .path import Path, PathPart
 from .rebase import KeyedList, node_child, pair_items
-from .walk import can_hold_field
 
 HIDDEN: Final = "***"
 """The mask: what stands in place of a secret in everything pyvelo shows."""
 
-type _Classes = tuple[type[VcoModel], ...]
+type _Classes = tuple[type[VcoModelBase], ...]
 
 
 def _is_tuple(value: object) -> TypeIs[tuple[object, ...]]:
@@ -105,7 +112,7 @@ def _under(classes: _Classes, key: object) -> tuple[bool, _Classes, _Holds] | No
         return None
     known = secret = is_map = False
     only_lists = True
-    below: list[type[VcoModel]] = []
+    below: list[type[VcoModelBase]] = []
     for cls in classes:
         name = python_name(cls, key)
         if name is None:
@@ -200,7 +207,7 @@ def _below(
     return None if found[0] else [*readings, (found[1], found[2])]
 
 
-def hide_secrets(model: type[VcoModel] | None, path: Path, value: object) -> object:
+def hide_secrets(model: type[VcoModelBase] | None, path: Path, value: object) -> object:
     """*value*, the JSON at *path* of a document of *model*, with the secrets hidden.
 
     The string ``"***"`` stands in place of the value of every field marked
@@ -237,7 +244,7 @@ def hide_secrets(model: type[VcoModel] | None, path: Path, value: object) -> obj
 
 
 @functools.cache
-def declares_secret(model: type[VcoModel]) -> bool:
+def declares_secret(model: type[VcoModelBase]) -> bool:
     """Whether *model*, or a class a field of it can hold at any depth, has a secret.
 
     The classes are those ``hide_secrets`` walks (``field_models`` of each
@@ -520,7 +527,7 @@ def _restore(value: object, stored: object, place: _Place) -> object:
 
 
 def restore_secrets(
-    model: type[VcoModel], value: object, stored: object = MISSING
+    model: type[VcoModelBase], value: object, stored: object = MISSING
 ) -> object:
     """*value*, a document of *model* in the VCO's keys, with each mask replaced.
 

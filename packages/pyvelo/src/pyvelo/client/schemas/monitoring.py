@@ -72,7 +72,7 @@ from pyvelo.core import (
     VcoModel,
     VcoTimestamp,
 )
-from pyvelo.core.base import ApiFilterTree
+from pyvelo.core.envelopes import ApiFilterTree
 from pyvelo.core.fields import Resolvable
 from pyvelo.core.filters import EQUALITY_OPS, Op
 from pyvelo.core.identity import (

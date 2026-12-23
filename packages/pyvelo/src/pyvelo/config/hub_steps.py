@@ -46,6 +46,7 @@ from pyvelo.client.models.configuration.ref_owners import (
 )
 from pyvelo.config.validation_warning import ValidationWarning
 from pyvelo.core import unwrap
+from pyvelo.core.base import walk_fields
 from pyvelo.core.fields import get_hub_role
 from pyvelo.core.identity import (
     HubIdentity,
@@ -55,7 +56,6 @@ from pyvelo.core.identity import (
 )
 from pyvelo.core.narrowing import is_dict, is_list
 from pyvelo.core.path import Key, Path
-from pyvelo.core.walk import walk_fields
 from pyvelo.resolvers.hub import HubResolver
 
 type Role = Literal["hub", "bridge", "backhaul"]

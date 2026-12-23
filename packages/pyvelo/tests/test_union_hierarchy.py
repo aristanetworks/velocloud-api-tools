@@ -8,8 +8,8 @@ common base does not, is listed here with the reason it stays where it is.
 """
 
 from pydantic.fields import FieldInfo
-from pyvelo.core import VcoModel
 from pyvelo.core.base import (
+    VcoModelBase,
     _field_model_types,  # pyright: ignore[reportPrivateUsage]
     list_item_type,
 )
@@ -60,7 +60,7 @@ ALLOWED: dict[tuple[str, str, str], str] = {
 }
 
 
-def union_members(field_info: FieldInfo) -> tuple[type[VcoModel], ...]:
+def union_members(field_info: FieldInfo) -> tuple[type[VcoModelBase], ...]:
     """The members of the union of models a field or its list's items are, else ()."""
     item_type = list_item_type(field_info)
     if item_type is not None:
@@ -71,7 +71,7 @@ def union_members(field_info: FieldInfo) -> tuple[type[VcoModel], ...]:
 
 def duplicated_fields() -> dict[tuple[str, str, str], None]:
     """Each field two members of a union declare and their common base does not."""
-    unions: dict[tuple[type[VcoModel], ...], None] = {}
+    unions: dict[tuple[type[VcoModelBase], ...], None] = {}
     for model_cls in module_models():
         for field_info in model_cls.model_fields.values():
             if members := union_members(field_info):
