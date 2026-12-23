@@ -12,14 +12,19 @@ from pyvelo.core.narrowing import is_int
 from pyvelo.manage.state_text import json_text
 from pyvelo.view.answer import clipped, shown_name
 
-type _RulePath = tuple[str | int, ...]
+type RulePath = tuple[str | int, ...]
 
 
 class Problem(NamedTuple):
     """A field that is not understood, in full and as a line gives it."""
 
-    field: str
+    path: RulePath
     said: str
+
+    @property
+    def field(self) -> str:
+        """The field's path as text."""
+        return _path_text(self.path)
 
     @property
     def full(self) -> str:
@@ -38,7 +43,7 @@ type Say = Callable[[Json], str | None]
 _LONGEST_VALUE: Final = 160
 
 
-def _leaves(value: Json, at: _RulePath) -> Iterator[tuple[_RulePath, Json]]:
+def _leaves(value: Json, at: RulePath) -> Iterator[tuple[RulePath, Json]]:
     if is_dict(value) and value:
         for key, item in value.items():
             yield from _leaves(item, (*at, key))
@@ -55,7 +60,7 @@ def _inside(value: Json, step: str | int) -> Json | Absent:
     return value[step] if is_list(value) and step < len(value) else ABSENT
 
 
-def _path_text(path: _RulePath) -> str:
+def _path_text(path: RulePath) -> str:
     steps = [f"[{s}]" if isinstance(s, int) else f".{shown_name(s)}" for s in path]
     return "".join(steps).removeprefix(".")
 
@@ -68,7 +73,7 @@ class StoredRule:
         """Start with every field of *row* left to put into words."""
         self._row = dict(row)
         self._left = dict(_leaves(self._row, ()))
-        self._missing: dict[_RulePath, None] = {}
+        self._missing: dict[RulePath, None] = {}
 
     def value(self, *path: str | int) -> Json | Absent:
         """What the row holds at *path*."""
@@ -106,16 +111,14 @@ class StoredRule:
 
     def problems(self, *under: str) -> list[Problem]:
         """Each field in one of the parts *under* that is missing or still left."""
-        missing = [
-            Problem(_path_text(at), "not stated") for at in self._missing_in(under)
-        ]
+        missing = [Problem(at, "not stated") for at in self._missing_in(under)]
         return missing + [
-            Problem(_path_text(at), json_text(value))
+            Problem(at, json_text(value))
             for at, value in self._left.items()
             if at[0] in under
         ]
 
-    def _missing_in(self, under: tuple[str, ...]) -> list[_RulePath]:
+    def _missing_in(self, under: tuple[str, ...]) -> list[RulePath]:
         return [at for at in self._missing if at[0] in under]
 
     @property

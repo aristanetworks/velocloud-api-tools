@@ -20,9 +20,11 @@ HEAD = (
 FIREWALL = f"""\
 {HEAD}
 firewall ON [profile]   stateful OFF [profile]   inbound rules 0
+all [profile]; blank: any; IPv4 and IPv6 unless service says
+#|name|from|to|service|action
 [Global Segment] outbound, first match wins
-  1 block-x: to group ut1-dc-servers -> deny [profile]
-  2 AllowAny: any -> allow [profile]"""
+1|block-x||group ut1-dc-servers||deny
+2|AllowAny||||allow"""
 
 
 def outbound(modules: Any) -> list[Any]:
@@ -52,7 +54,7 @@ def renamed_rule(vco: LabVco, module: str, key: str, name: str) -> dict[str, Any
     return row | {"name": name, "ruleLogicalId": f"made-up-{name}"}
 
 
-async def asked(vco: LabVco, section: Any = "firewall", **given: int) -> Answer:
+async def asked(vco: LabVco, section: Any = "firewall", **given: Any) -> Answer:
     return await (await opened(vco)).edge("ut1-spoke-2", section, **given)
 
 
@@ -66,7 +68,7 @@ async def test_a_profile_shows_its_own_firewall() -> None:
     answer = await (await opened(lab())).profile("ut1-spoke", "firewall")
     lines = answer.text.splitlines()
     assert lines[0] == "profile ut1-spoke  release 7.0.1.2  read 22:57:10 UTC"
-    assert lines[1:5] == FIREWALL.splitlines()[1:]
+    assert lines[1:7] == FIREWALL.splitlines()[1:]
 
 
 @pytest.mark.parametrize("layer", ["edge", "profile"])
@@ -91,32 +93,33 @@ async def test_an_edges_own_firewall_rules_come_first_with_their_label() -> None
     own = renamed_rule(vco, "firewall", "outbound", "local")
     own_segment(vco, "firewall", outbound=[own])
     lines = (await asked(vco)).text.splitlines()
-    assert lines[3:6] == [
-        "  1 local: to group ut1-dc-servers -> deny [edge]",
-        "  2 block-x: to group ut1-dc-servers -> deny [profile]",
-        "  3 AllowAny: any -> allow [profile]",
+    assert lines[3:8] == [
+        "#|name|origin|from|to|service|action",
+        "[Global Segment] outbound, first match wins",
+        "1|local|edge||group ut1-dc-servers",
+        "2|block-x|profile||group ut1-dc-servers",
+        "3|AllowAny|profile||||allow",
     ]
+    assert "blank action: deny" in lines[2]
 
 
 async def test_an_edges_own_policy_rules_come_first_with_their_label() -> None:
     vco = lab()
     own_segment(vco, "QOS", rules=[renamed_rule(vco, "QOS", "rules", "local")])
     lines = (await asked(vco, "business_policy")).text.splitlines()
-    assert lines[3].startswith("  1 local: ")
-    assert lines[3].endswith(" [edge]")
-    assert lines[4].startswith("  2 ")
-    assert lines[4].endswith(" [profile]")
+    [first, second] = lines[4:6]
+    assert first.startswith("1|local|edge|")
+    assert second.startswith("2|critical-app|profile|")
 
 
 async def test_a_partly_understood_rule_keeps_its_place_and_says_why() -> None:
     answer = await asked(lab(profile=match_zone))
     lines = answer.text.splitlines()
-    assert lines[3:5] == [
-        (
-            "  1 block-x: to group ut1-dc-servers, not understood: match.zone is 46"
-            " -> deny [profile]"
-        ),
-        "  2 AllowAny: any -> allow [profile]",
+    assert lines[5:9] == [
+        "1|block-x !1||group ut1-dc-servers||deny",
+        "2|AllowAny||||allow",
+        "not understood:",
+        "!1: match.zone is 46: 1",
     ]
     [held] = [one for one in answer.unseen if one.kind == "not_understood"]
     assert held.where == "[Global Segment] rule 1 block-x"
@@ -129,9 +132,9 @@ async def test_a_policy_rule_that_matches_a_vlan_keeps_its_place() -> None:
         rules[1]["match"]["svlan"] = 7
 
     lines = (await asked(lab(profile=match_vlan), "business_policy")).text.splitlines()
-    assert lines[4].startswith("  2 ")
-    assert " from VLAN 7 -> " in lines[4]
-    assert "VLAN" not in lines[3] + lines[5]
+    [before, found, after] = lines[4:7]
+    assert found.startswith("2|Box|VLAN 7|")
+    assert "VLAN" not in before + after
 
 
 async def test_a_legacy_edge_in_the_tenant_hides_no_rule_and_no_reason() -> None:
@@ -145,7 +148,7 @@ async def test_a_legacy_edge_in_the_tenant_hides_no_rule_and_no_reason() -> None
         text = (await asked(vco, section)).text
         assert "0 rules" not in text
         assert said in text
-        assert "2 rules" in text or "  2 AllowAny" in text
+        assert "2 rules" in text or "\n2|AllowAny" in text
 
 
 async def test_a_firewall_whose_switches_cannot_be_read_is_unknown() -> None:
@@ -155,7 +158,7 @@ async def test_a_firewall_whose_switches_cannot_be_read_is_unknown() -> None:
     answer = await asked(lab(profile=broken))
     lines = answer.text.splitlines()
     assert lines[1].startswith("firewall UNKNOWN")
-    assert "  2 AllowAny: any -> allow [profile]" in lines
+    assert "2|AllowAny||||allow" in lines
     assert [one.where for one in answer.unseen if one.kind == "held"] == [
         "firewall switches"
     ]
@@ -192,14 +195,15 @@ async def test_a_segment_without_rules_says_so() -> None:
 async def test_a_business_policy_lists_its_rules_then_the_default_rules() -> None:
     answer = await asked(lab(), "business_policy")
     lines = answer.text.splitlines()
-    assert lines[1] == (
-        "left out where usual: internet multi-path, edges multi-path, NSDs direct,"
+    assert lines[1].endswith(
+        "usual route, left out: internet multi-path, edges multi-path, NSDs direct,"
         " links auto"
     )
-    assert lines[2] == "[Global Segment] business policy, first match wins"
-    assert [line.split()[0] for line in lines[3:26]] == [str(n) for n in range(1, 24)]
-    assert lines[26] == "[Global Segment] default rules, after the rules above"
-    assert [line.split(":")[0].strip() for line in lines[27:31]] == [
+    assert lines[3] == "[Global Segment] business policy, first match wins"
+    numbers = [line.split("|")[0] for line in lines[4:27]]
+    assert numbers == [str(n) for n in range(1, 24)]
+    assert lines[27] == "[Global Segment] default rules, after the rules above"
+    assert [line.split("|")[1] for line in lines[28:32]] == [
         "Default-Internet-UDP",
         "Default-Internet-Other",
         "Default-Any-UDP",
@@ -221,16 +225,16 @@ async def test_a_long_rule_list_is_cut_and_continues_where_it_stopped() -> None:
     found: list[str] = []
     offset, answers = 0, 0
     while True:
-        answer = await view.edge("ut1-spoke-2", "firewall", offset)
+        answer = await view.edge("ut1-spoke-2", "firewall", offset, full=True)
         assert len(answer.text) <= LONGEST
         lines = answer.text.splitlines()
         assert lines[1].startswith("firewall ON")
-        assert lines[2].startswith("[Global Segment]")
-        found += [line.split()[0] for line in lines if line.startswith("  ")]
+        assert lines[4].startswith("[Global Segment]")
+        found += [n for line in lines if (n := line.split("|")[0]).isdecimal()]
         answers += 1
         if not answer.truncated:
             break
-        assert "of 212 rules. Next: section=firewall offset=" in lines[-1]
+        assert "of 212 rules. Next: section=firewall full=True offset=" in lines[-1]
         offset = int(lines[-1].rpartition("=")[2])
     assert found == [str(n) for n in range(1, 213)]
     assert 1 < answers < 6
@@ -276,7 +280,7 @@ async def test_the_rules_are_in_the_order_the_effective_view_gives(
         ).segments
         expected = [rule.value.name for rule in policies[0].rules]
     lines = (await asked(vco, section)).text.splitlines()
-    shown = [line for line in lines if line.startswith("  ")][: len(expected)]
+    shown = [line for line in lines if line.split("|")[0].isdecimal()]
     assert len(expected) > 3
     for line, name in zip(shown, expected, strict=True):
         assert name in line
@@ -357,19 +361,19 @@ def ipv4(**match: Any) -> Callable[[Any], None]:
     [
         (
             ipv4(dip="10.9.1.1", proto=6, dport_low=443, dport_high=445),
-            "tcp to 10.9.1.1/32 ports 443-445",
+            "||10.9.1.1/32|tcp 443-445",
         ),
         (
             ipv4(sip="10.1.0.0", ssm="255.255.0.0", dip="10.9.1.1"),
-            "from 10.1.0.0/16 to 10.9.1.1/32",
+            "|10.1.0.0/16|10.9.1.1/32|",
         ),
     ],
 )
-async def test_a_match_is_written_in_the_words_of_the_rule(
+async def test_a_match_is_written_in_the_cells_of_its_row(
     change: Callable[[Any], None], text: str
 ) -> None:
     lines = (await asked(lab(profile=change))).text.splitlines()
-    assert lines[3] == f"  1 block-x: {text} -> deny [profile]"
+    assert lines[5].startswith(f"1|block-x{text}")
 
 
 async def test_a_comment_is_quoted_on_the_rules_own_line() -> None:
@@ -377,7 +381,7 @@ async def test_a_comment_is_quoted_on_the_rules_own_line() -> None:
         rule["comments"] = [{"message": "asked for by\nthe DC team"}]
 
     lines = (await asked(lab(profile=change_rule(comment)))).text.splitlines()
-    assert lines[3].endswith('[profile]  comment "asked for by\\nthe DC team"')
+    assert lines[5].endswith('|deny|"asked for by\\nthe DC team"')
 
 
 async def test_the_time_shown_is_when_the_edge_was_read() -> None:
@@ -393,5 +397,5 @@ async def test_an_edge_rule_finds_its_backhaul_hub_in_the_profiles_vpn() -> None
     ]
     own_segment(vco, "QOS", rules=[as_object(backhaul) | {"name": "own"}])
     lines = (await asked(vco, "business_policy")).text.splitlines()
-    assert "internet backhaul through ut1-hub-1" in lines[3]
-    assert lines[3].endswith(" [edge]")
+    assert lines[4].startswith("1|own|edge|")
+    assert "internet backhaul through ut1-hub-1" in lines[4]

@@ -137,6 +137,15 @@ class ListedGroup:
             text = f"{CANNOT_SHOW}: {text.reason}"
         return f"  {shown_name(self.name)}: {text}"
 
+    def has(self, wanted: Wanted) -> bool:
+        """Whether the group's name or what it holds has what is *wanted*."""
+        return wanted.is_in(self.line) or wanted.is_in(self.name)
+
+    def may_hold(self, wanted: Wanted) -> bool:
+        """As `has`, and for an address any group that cannot be shown."""
+        is_unread = isinstance(self.words, Unrepresentable)
+        return self.has(wanted) or (wanted.network is not None and is_unread)
+
 
 def listed_groups(listing: Listing, names: Names) -> tuple[ListedGroup, ...]:
     """The groups of *listing*, address groups first."""
@@ -152,7 +161,7 @@ def search_lists(
 ) -> Found:
     """The listed names, groups and applications that hold what is *wanted*."""
     items = list(_name_items(listing, wanted))
-    found = [g for g in listed if wanted.is_in(g.line) or wanted.is_in(g.name)]
+    found = [g for g in listed if g.has(wanted)]
     items += [Item(group.heading, group.line) for group in found]
     unread = sum(isinstance(group.words, Unrepresentable) for group in listed)
     for number, name in names.applications.items():

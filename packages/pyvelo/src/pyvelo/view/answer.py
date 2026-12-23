@@ -7,7 +7,8 @@ item = one line of an answer's body, under its heading; cut = items left for lat
 """
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from bisect import bisect_left
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, Literal
 
@@ -121,6 +122,19 @@ def _partly_understood(count: int) -> str:
     return f"{counted(count, 'rule')} above {are} only partly understood"
 
 
+def item_lines(items: Sequence[Item]) -> list[str]:
+    """*items* under their headings, then how many are only partly understood."""
+    lines: list[str] = []
+    heading = ""
+    for item in items:
+        lines += [item.heading] if item.heading != heading else []
+        lines += [item.text] if item.text else []
+        heading = item.heading
+    partly = sum(bool(item.unseen) for item in items)
+    counts = [_partly_understood(partly)] if partly else []
+    return [*map(clipped, lines), *counts]
+
+
 def compose(  # noqa: PLR0913 (what an answer is made of, each by keyword)
     head: Sequence[str],
     items: Sequence[Item] = (),
@@ -130,14 +144,14 @@ def compose(  # noqa: PLR0913 (what an answer is made of, each by keyword)
     noun: str = "entries",
     call: str = "",
     longest_unseen: int = _LONGEST_UNSEEN,
+    render: Callable[[Sequence[Item]], list[str]] = item_lines,
 ) -> Answer:
     """The answer with *head*, the *items* from *offset* that fit, and *unseen*.
 
-    The fields of *items* that are not understood are only counted at the end.
-
-    *head* and the unseen lines are never cut. A cut answer ends with how much is left
-    and *call*, the arguments that ask for this answer, with the next offset. Reasons
-    past *longest_unseen* characters are counted instead of given.
+    *render* makes the lines of the items on one page. *head* and the unseen lines are
+    never cut. A cut answer ends with how much is left and *call*, the arguments that
+    ask for this answer, with the next offset. Reasons past *longest_unseen*
+    characters are counted instead of given.
     """
     if offset < 0:
         raise ValueError(f"offset is {offset}; give 0 or more")
@@ -150,27 +164,17 @@ def compose(  # noqa: PLR0913 (what an answer is made of, each by keyword)
         arguments = f"{call} offset={shown}".strip()
         return f"{shown} of {len(items)} {noun}. Next: {arguments}"
 
-    partly = sum(bool(item.unseen) for item in items)
-    counts = [_partly_understood(partly)] if partly else []
-    fixed = sum(len(line) + 1 for line in (*top, *bottom, *counts))
+    fixed = sum(len(line) + 1 for line in (*top, *bottom))
     room = _LONGEST_ANSWER - fixed - len(left(len(items))) - 1
-    body: list[str] = []
-    heading = ""
-    shown = offset
-    for item in items[offset:]:
-        lines = [item.heading] if item.heading != heading else []
-        lines += [item.text] if item.text else []
-        lines = [clipped(line) for line in lines]
-        room -= sum(len(line) + 1 for line in lines)
-        if room < 0:
-            break
-        body += lines
-        heading = item.heading
-        shown += 1
-    truncated = shown < len(items) and offset < len(items)
+
+    def is_too_long(end: int) -> bool:
+        return sum(len(line) + 1 for line in render(items[offset:end])) > room
+
+    ends = range(offset + 1, len(items) + 1)
+    fitting = bisect_left(ends, x=True, key=is_too_long)
+    shown = min(offset + max(fitting, 1), max(offset, len(items)))
+    truncated = shown < len(items)
     cut = [left(shown)] if truncated else []
-    partly = sum(bool(item.unseen) for item in items[offset:shown])
-    counts = [_partly_understood(partly)] if partly else []
-    text = "\n".join([*top, *body, *counts, *bottom, *cut])
+    text = "\n".join([*top, *render(items[offset:shown]), *bottom, *cut])
     fields = (one for item in items for one in item.unseen)
     return Answer(text, truncated, tuple(dict.fromkeys((*unseen, *fields))))

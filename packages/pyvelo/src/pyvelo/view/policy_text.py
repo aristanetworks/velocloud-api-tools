@@ -33,7 +33,7 @@ from pyvelo.manage.bindings.vpn_get import hub_services
 from pyvelo.manage.model.policy import PolicyRoutes, Scope, Steering
 from pyvelo.view.answer import shown_name
 from pyvelo.view.layers import Subject
-from pyvelo.view.match_text import service_text
+from pyvelo.view.match_text import Cell, service_text
 from pyvelo.view.stored_rule import (
     Say,
     StoredRule,
@@ -48,8 +48,8 @@ ACTION: Final = "action"
 _INTERNET: Final = ROUTE_ACTIONS[0]
 _USUAL_ROUTES: Final = PolicyRoutes()
 _USUAL_LINKS: Final = f"links {Steering().mode}"
-USUAL_ACTION: Final = (
-    f"left out where usual: internet {_USUAL_ROUTES.internet},"
+USUAL_ROUTE: Final = (
+    f"usual route, left out: internet {_USUAL_ROUTES.internet},"
     f" edges {_USUAL_ROUTES.edges}, NSDs {_USUAL_ROUTES.nsds}, {_USUAL_LINKS}"
 )
 _SCOPES: Final[Mapping[Scope, str]] = {
@@ -309,8 +309,28 @@ def _conditional_backhaul(rule: StoredRule, place: Place) -> list[str]:
     ]
 
 
-def policy_text(rule: StoredRule, subject: Subject, place: Place) -> str:
-    """What *rule* gives its traffic; routes and links only where not the usual."""
+@dataclass(frozen=True)
+class Given:
+    """What a rule does with its traffic, in words."""
+
+    action: str
+    routes: str = ""
+    """The routes and links, only where not the usual."""
+    extras: str = ""
+
+    @property
+    def text(self) -> str:
+        """All of it on one line."""
+        return ", ".join(filter(None, (self.action, self.routes, self.extras)))
+
+    @property
+    def cell(self) -> str:
+        """All of it but the routes."""
+        return ", ".join(filter(None, (self.action, self.extras)))
+
+
+def policy_words(rule: StoredRule, subject: Subject, place: Place) -> Given:
+    """What *rule* gives its traffic."""
     rule.need(ACTION, "QoS", "type")
     service_class = rule.take(ACTION, "QoS", "type", say=one_of(SERVICE_CLASSES))
     above, is_set = _limits(rule, service_class)
@@ -318,14 +338,22 @@ def policy_text(rule: StoredRule, subject: Subject, place: Place) -> str:
     if is_set and not any(above in part for part in routes):
         routes.append(f"thresholds {above.removeprefix('above ')} that no link uses")
     rule.take(ACTION, "routePolicy", say=usual("auto"))
-    parts = [
-        " ".join(filter(None, (_priority(rule), service_class))),
-        *routes,
+    encryption = flag(off="no edge to edge encryption")
+    extras = [
         *_rate_limits(rule),
         *_nat(rule),
         *_conditional_backhaul(rule, place),
-        rule.take(
-            ACTION, "edgeToEdgeEncryption", say=flag(off="no edge to edge encryption")
-        ),
+        rule.take(ACTION, "edgeToEdgeEncryption", say=encryption),
     ]
-    return ", ".join(filter(None, parts))
+    return Given(
+        " ".join(filter(None, (_priority(rule), service_class))),
+        ", ".join(filter(None, routes)),
+        ", ".join(filter(None, extras)),
+    )
+
+
+def action_cell(key: str) -> Cell:
+    """The cell that action field *key* belongs in."""
+    if key == "routeType":
+        return "to"
+    return "route" if key in {*ROUTE_ACTIONS, "sla", "routePolicy"} else "action"

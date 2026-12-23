@@ -57,7 +57,7 @@ def checked_section(section: str) -> Section:
     raise ValueError(f"no section {section!r}; give one of {', '.join(SECTIONS)}")
 
 
-def _not_covered(section: Section | None = None) -> list[Unseen]:
+def not_covered(section: Section | None = None) -> list[Unseen]:
     """What is not covered in *section*, or anywhere."""
     return [
         Unseen(gap.what, "", "not_covered")
@@ -74,7 +74,7 @@ def section_answer(
     return compose(
         [head, *shown.head],
         shown.items,
-        unseen=[*shown.unseen, *_not_covered(section)],
+        unseen=[*shown.unseen, *not_covered(section)],
         offset=offset,
         noun=shown.noun,
         call=f"section={section}",
@@ -98,6 +98,6 @@ def summary_answer(head: str, sections: Sections) -> Answer:
     ]
     return compose(
         [head, *lines],
-        unseen=[*held, *_not_covered()],
+        unseen=[*held, *not_covered()],
         longest_unseen=_LONGEST_SUMMARY_UNSEEN,
     )

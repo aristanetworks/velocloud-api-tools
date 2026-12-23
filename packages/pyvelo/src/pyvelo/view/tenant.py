@@ -31,6 +31,7 @@ from pyvelo.view.masking import masked_edge, masked_profile
 from pyvelo.view.not_covered import Section
 from pyvelo.view.outline import outline_items
 from pyvelo.view.reads import Reads
+from pyvelo.view.rule_answer import RULE_SECTIONS, RuleMatch, rule_answer
 from pyvelo.view.search import (
     NEVER_SEARCHED,
     Found,
@@ -113,15 +114,24 @@ class TenantView:
         head.append(f"no {asked.kind} is named {shown_name(name)}; closest: {near}")
         return compose(head)
 
-    async def _about(
+    async def _about(  # noqa: PLR0913 (what was asked, each by keyword)
         self,
         name: str,
         asked: Reads,
         other: Reads,
         section: Section | None,
+        *,
         offset: int,
+        match: str | None,
+        full: bool,
     ) -> Answer:
         """The answer about the one of *asked* named *name*, or why there is none."""
+        rules = None if section is None else RULE_SECTIONS.get(section)
+        if rules is None and (match is not None or full):
+            raise ValueError(
+                f"match and full are for a section of rules: {', '.join(RULE_SECTIONS)}"
+            )
+        wanted = None if match is None else RuleMatch(match, self._groups)
         if name not in asked.names:
             return self._unknown(name, asked, other)
         found = await asked.get(name)
@@ -137,22 +147,60 @@ class TenantView:
         head += f"  {self._source(found.read_at)}"
         if section is None:
             return summary_answer(head, found.sections)
+        if rules is not None:
+            return rule_answer(
+                head, found.sections, rules, offset=offset, match=wanted, full=full
+            )
         return section_answer(head, found.sections, checked_section(section), offset)
 
     async def edge(
-        self, name: str, section: Section | None = None, offset: int = 0
+        self,
+        name: str,
+        section: Section | None = None,
+        offset: int = 0,
+        *,
+        match: str | None = None,
+        full: bool = False,
     ) -> Answer:
         """What edge *name* does with its profile's settings and its own.
 
-        With no *section*, only sizes and switches, to choose a section by.
+        With no *section*, only sizes and switches, to choose a section by. Of a
+        section of rules, *match* lists those with a text, group, `VLAN 20`, address or
+        prefix; `from` or `to` before a VLAN or address asks for one side. A firewall
+        with many rules lists only the unusual ones unless *full* is given.
         """
-        return await self._about(name, self._edges, self._profiles, section, offset)
+        return await self._about(
+            name,
+            self._edges,
+            self._profiles,
+            section,
+            offset=offset,
+            match=match,
+            full=full,
+        )
 
     async def profile(
-        self, name: str, section: Section | None = None, offset: int = 0
+        self,
+        name: str,
+        section: Section | None = None,
+        offset: int = 0,
+        *,
+        match: str | None = None,
+        full: bool = False,
     ) -> Answer:
-        """What profile *name* sets; an edge on it may override that."""
-        return await self._about(name, self._profiles, self._edges, section, offset)
+        """What profile *name* sets; an edge on it may override that.
+
+        *match* and *full* are as for `edge`.
+        """
+        return await self._about(
+            name,
+            self._profiles,
+            self._edges,
+            section,
+            offset=offset,
+            match=match,
+            full=full,
+        )
 
     async def find(
         self, text: str, *, all_edges: bool = False, offset: int = 0

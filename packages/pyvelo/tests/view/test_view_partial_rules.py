@@ -14,7 +14,7 @@ from pyvelo.manage.bindings.base import Names, Unrepresentable
 from pyvelo.manage.bindings.helpers import rows_at
 from pyvelo.manage.bindings.policy_action_get import ROUTE_ACTIONS, Place
 from pyvelo.manage.snapshot import Module, Snapshot
-from pyvelo.view import Answer
+from pyvelo.view import Unseen
 from pyvelo.view.layers import Subject, service_names
 from pyvelo.view.rules import business_policy, firewall
 from pyvelo.view.section import Shown
@@ -118,14 +118,9 @@ def rule(section: str, change: Change) -> dict[str, Any]:
     return row
 
 
-async def answered(section: Any, *changes: Change) -> Answer:
-    rows = [rule(section, change) for change in changes]
-    view = await opened(vco_with(section, *rows))
-    return await view.profile("ut1-spoke", section)
-
-
 async def described(section: str, change: Change) -> str:
-    lines = (await answered(section, change)).text.splitlines()
+    view = await opened(vco_with(section, rule(section, change)))
+    lines = (await view.find("example")).text.splitlines()
     [line] = [line for line in lines if line.startswith("  1 ")]
     return line
 
@@ -595,34 +590,37 @@ def conditional_in(subject: Subject, name: str) -> bool:
     )
 
 
-async def test_the_problems_are_on_their_line_and_only_counted_below() -> None:
-    odd = at("match", "zone", value=5)
-    answer = await answered("firewall", odd, lambda _: None, odd)
-    assert answer.text.count("match.zone is 5") == 2
-    assert "2 rules above are only partly understood" in answer.text
-    held = [one for one in answer.unseen if one.kind == "not_understood"]
-    assert [one.reason for one in held] == ["match.zone is 5"] * 2
-    assert held[0].where == "[Global Segment] rule 1 example"
-
-
-async def test_each_page_counts_its_own_rules_and_the_answer_holds_every_problem() -> (
+async def test_a_search_names_the_problems_on_their_line_and_counts_them_below() -> (
     None
 ):
     odd = rule("firewall", at("match", "zone", value=5))
-    view = await opened(vco_with("firewall", *[odd] * 150))
-    counted = offset = 0
+    view = await opened(vco_with("firewall", odd, BASE["firewall"], odd))
+    answer = await view.find("example")
+    assert answer.text.count("match.zone is 5") == 2
+    assert "2 rules above are only partly understood" in answer.text
+    held = [one for one in answer.unseen if one.kind == "not_understood"]
+    assert (
+        Unseen("[Global Segment] rule 1 example", "match.zone is 5", "not_understood")
+        in held
+    )
+    assert len(held) == 2
+
+
+async def test_each_page_explains_its_own_rules_and_the_answer_holds_all() -> None:
+    odd = rule("firewall", at("match", "zone", value=5))
+    view = await opened(vco_with("firewall", *[odd] * 250))
+    start = 1
     while True:
-        answer = await view.profile("ut1-spoke", "firewall", offset)
-        lines = answer.text.splitlines()
+        answer = await view.profile("ut1-spoke", "firewall", start - 1, full=True)
         assert len(answer.text) <= LONGEST
-        shown = sum(line.startswith("  ") for line in lines)
-        assert f"{shown} rules above are only partly understood" in answer.text
-        assert sum(one.kind == "not_understood" for one in answer.unseen) == 150
-        counted += shown
+        assert sum(one.kind == "not_understood" for one in answer.unseen) == 250
+        numbers = [line.split("|")[0] for line in answer.text.splitlines()]
+        last = max(int(number) for number in numbers if number.isdecimal())
+        assert f"!1: match.zone is 5: {start}-{last}" in answer.text
         if not answer.truncated:
             break
-        offset = int(lines[-1].rpartition("=")[2])
-    assert counted == 150
+        start = last + 1
+    assert last == 250
 
 
 @pytest.mark.parametrize("wanted", ["ut1-dc-servers", "10.7.3.4", "VLAN 20", "zone"])
@@ -680,10 +678,11 @@ async def test_a_default_rule_says_what_it_does_not_understand() -> None:
     answer = await (await opened(lab(profile=odd))).profile(
         "ut1-spoke", "business_policy"
     )
-    [line] = [one for one in answer.text.splitlines() if "-Internet-UDP" in one]
-    assert "from VLAN 20" in line
-    assert "not understood: action.tag is 4" in line
-    assert "1 rule above is only partly understood" in answer.text
+    lines = answer.text.splitlines()
+    [line] = [one for one in lines if one.startswith("d1|")]
+    assert "|VLAN 20|" in line
+    assert "|high realtime ?" in line
+    assert "? action: action.tag is 4: d1" in lines
 
 
 def to(address: Any, mask: Any, kind: str = "prefix") -> Change:
@@ -758,10 +757,10 @@ async def test_the_summary_counts_a_partly_understood_default_rule() -> None:
 
 async def test_every_field_is_named_on_a_line_with_many() -> None:
     change = both(*(at("match", f"odd{n}", value="v" * 31) for n in range(20)))
-    answer = await answered("firewall", change)
-    assert all(f"match.odd{n}" in answer.text for n in range(20))
-    assert "left out" not in answer.text
-    assert " -> allow [profile]" in answer.text
+    line = await described("firewall", change)
+    assert all(f"match.odd{n}" in line for n in range(20))
+    assert "left out" not in line
+    assert " -> allow [profile]" in line
 
 
 async def test_an_address_deep_in_a_long_unknown_value_is_found() -> None:

@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 from ipaddress import IPv4Address, IPv6Address, ip_address, ip_network
-from typing import Final, get_args
+from typing import Final, Literal, get_args
 
 from pyvelo.client.models.configuration.common import RuleMatchType
 from pyvelo.core.json import ABSENT, Absent, Json
@@ -26,6 +26,9 @@ from pyvelo.manage.ownership import Kind
 from pyvelo.view.answer import shown_name
 from pyvelo.view.layers import Subject
 from pyvelo.view.stored_rule import Say, StoredRule, number, one_of, text
+
+type Cell = Literal["from", "to", "service", "app", "action", "route", "comment"]
+"""A column of a rule table that a field of a rule can be in."""
 
 MATCH: Final = "match"
 _NSD_PREFIX: Final = "dc:"
@@ -62,21 +65,95 @@ _ENDS: Final[Mapping[Side, Mapping[str, Say]]] = {
 }
 
 
+_VLAN_KEYS: Final[Mapping[Side, str]] = {"source": "svlan", "destination": "dvlan"}
+
+
+@dataclass(frozen=True)
+class MatchedSide:
+    """What one side of a rule matches, in words and as a search needs it."""
+
+    side: Side
+    ends: str
+    service_group: str
+    notes: str
+    ports: str
+    vlan: Json | Absent
+    networks: tuple[str, ...]
+    group: str | None
+    is_any: bool
+    """Whether no address or group restricts this side."""
+    is_understood: bool
+    """Whether nothing that restricts the side's addresses is left without words."""
+
+    @property
+    def addresses(self) -> str:
+        """The addresses, ports of the edge and VLANs; nothing for any."""
+        if not self.notes:
+            return self.ends
+        otherwise = "any address" if self.is_any else "some address"
+        return f"{self.ends or otherwise} {self.notes}"
+
+    @property
+    def text(self) -> str:
+        """The side as a sentence has it."""
+        ends = " and ".join(filter(None, (self.ends, self.service_group)))
+        otherwise = "any address" if self.is_any else "some address"
+        if ends or self.notes:
+            named = f"{_FROM_AND_TO[self.side]} {ends or otherwise}"
+            return " ".join(filter(None, (named, self.notes, self.ports)))
+        return self.ports
+
+
 @dataclass(frozen=True)
 class Matched:
-    """What a rule matches in words, and the networks a search finds it by besides."""
+    """What a rule matches, in words."""
 
-    text: str
-    networks: tuple[str, ...] = ()
+    application: str
+    category: str
+    dscp: str
+    client: str
+    version: str
+    is_version_shown: bool
+    """Whether the addresses or the protocol already say the IP version."""
+    protocol: str
+    sides: Mapping[Side, MatchedSide]
+
+    @property
+    def text(self) -> str:
+        """All of it on one line; no text where the rule states no condition."""
+        application = f"application {self.application}" if self.application else ""
+        version = "" if self.is_version_shown else self.version
+        parts = [application, self.category, self.dscp, self.client, version]
+        parts += [self.protocol, *(side.text for side in self.sides.values())]
+        return " ".join(filter(None, parts))
+
+    @property
+    def networks(self) -> str:
+        """The networks a search finds the rule by."""
+        return " ".join(net for side in self.sides.values() for net in side.networks)
+
+    @property
+    def service(self) -> str:
+        """The protocol, ports and marks, the IP version aside."""
+        source, destination = self.sides["source"], self.sides["destination"]
+        ports = destination.ports
+        parts = [
+            self.protocol,
+            ports.removeprefix("ports ") if self.protocol else ports,
+            source.ports,
+            destination.service_group,
+            f"source {source.service_group}" if source.service_group else "",
+            self.dscp,
+        ]
+        return " ".join(filter(None, parts))
 
 
 @dataclass(frozen=True)
 class _End:
-    """An address of one side, the network that covers it, and its IP version."""
+    """An address of one side, and the network that covers it."""
 
     text: str
     network: str = ""
-    version: int | None = None
 
 
 def _mask_bits(mask: Json | Absent, address: IPv4Address | IPv6Address) -> int | None:
@@ -108,10 +185,10 @@ def _masked(ip: str, mask: Json | Absent, kind: Json | Absent) -> _End | None:
     length = longest - hosts.bit_length()
     network = str(ip_network(f"{address}/{length}", strict=False))
     if kind == _WILDCARD:
-        return _End(f"{address} wildcard mask {mask}", network, address.version)
+        return _End(f"{address} wildcard mask {mask}", network)
     if hosts & (hosts + 1) or not (kind is ABSENT or kind == _USUAL_MASK_TYPE):
-        return _End(f"{address} mask {mask}", network, address.version)
-    return _End(network, version=address.version)
+        return _End(f"{address} mask {mask}", network)
+    return _End(network, network)
 
 
 def _address(
@@ -209,30 +286,39 @@ def _before_nat(rule: StoredRule, side: Side) -> list[str]:
     return [note for note in found if note]
 
 
-def _side(rule: StoredRule, side: Side, subject: Subject) -> tuple[str, list[_End]]:
-    """One side of a rule, with its ports, and the addresses in it."""
+def _side(rule: StoredRule, side: Side, subject: Subject) -> MatchedSide:
+    """One side of a rule, with its ports."""
+    keys = SIDE_KEYS[side]
     ends = [rule.take(MATCH, key, say=say) for key, say in _ENDS[side].items()]
     addresses = _addresses(rule, side, subject.services)
-    ends += [end.text for end in addresses]
-    ends += [
-        rule.take(
+    groups = {
+        group.kind: rule.take(
             MATCH,
-            group.key(SIDE_KEYS[side]),
+            group.key(keys),
             say=_named(group.names(subject.names), _GROUPS[group.kind]),
         )
         for group in GROUP_KINDS
-    ]
-    named = " and ".join(filter(None, ends))
+    }
+    group = rule.value(MATCH, keys.address_group)
     mask_type = _mask_type(rule, side, addresses)
-    notes = [*filter(None, [mask_type]), *_before_nat(rule, side)]
-    if named or notes:
-        otherwise = "any address" if _is_any(rule, side) else "some address"
-        named = " ".join([_FROM_AND_TO[side], named or otherwise, *notes])
-    return " ".join(filter(None, (named, _ports_text(rule, side)))), addresses
+    restricting = (keys.ip, f"{keys.ip}V6", keys.mask, keys.address_group)
+    words = [*ends, *(end.text for end in addresses), groups["AddressGroup"]]
+    return MatchedSide(
+        side=side,
+        ends=" and ".join(filter(None, words)),
+        service_group=groups["ServiceGroup"],
+        notes=" ".join(filter(None, [mask_type, *_before_nat(rule, side)])),
+        ports=_ports_text(rule, side),
+        vlan=rule.value(MATCH, _VLAN_KEYS[side]),
+        networks=tuple(end.network for end in addresses if end.network),
+        group=subject.names.address_groups.get(str(group)),
+        is_any=_is_any(rule, side),
+        is_understood=not any(rule.is_left(MATCH, key) for key in restricting),
+    )
 
 
-def _what(rule: StoredRule, names: Names) -> list[str]:
-    """The application, its category, and the marks a packet has."""
+def _applications(rule: StoredRule, names: Names) -> tuple[str, str]:
+    """The application, and its category where that is not the application's own."""
     app_id = rule.value(MATCH, "appid")
     own = names.application_categories.get(app_id) if is_int(app_id) else None
 
@@ -242,7 +328,7 @@ def _what(rule: StoredRule, names: Names) -> list[str]:
         if value == ANY_NUMBER:
             return ""
         name = names.applications.get(value)
-        return None if name is None else f"application {shown_name(name)}"
+        return None if name is None else shown_name(name)
 
     def category(value: Json) -> str | None:
         if not is_int(value):
@@ -252,33 +338,27 @@ def _what(rule: StoredRule, names: Names) -> list[str]:
         name = names.categories.get(value)
         return None if name is None else f"category {shown_name(name)}"
 
-    return [
+    return (
         rule.take(MATCH, "appid", say=application),
         rule.take(MATCH, "classid", say=category),
-        rule.take(MATCH, "dscp", say=number("DSCP {}")),
-        rule.take(MATCH, "os_version", say=number("client OS number {}")),
-        rule.take(MATCH, "vlan_type", say=one_of(_VLAN_TYPES)),
-    ]
+    )
 
 
-def _version(rule: StoredRule, shown: set[int]) -> str:
-    """The IP versions matched, unless what is *shown* already says so."""
+def _version(rule: StoredRule) -> str:
+    """The IP versions matched, whose addresses the rule then has to state."""
+    stated = rule.value(MATCH, "ipVersion")
+    for side in SIDE_KEYS.values():
+        rule.need(MATCH, f"{side.ip}V6" if stated == "IPv6" else side.ip)
     words = {
-        stored: ""
-        if shown == set(versions) or (len(versions) > 1 and not shown)
-        else " and ".join(f"IPv{v}" for v in versions)
+        stored: " and ".join(f"IPv{v}" for v in versions)
         + (" only" if len(versions) == 1 else "")
         for stored, versions in _VERSIONS.items()
     }
-    stated = rule.value(MATCH, "ipVersion")
-    for side in SIDE_KEYS.values():
-        key = f"{side.ip}V6" if stated == "IPv6" else side.ip
-        rule.need(MATCH, key)
     return rule.take(MATCH, "ipVersion", say=one_of(words))
 
 
-def match_text(rule: StoredRule, subject: Subject) -> Matched:
-    """The traffic *rule* matches; no text where it states no condition."""
+def match_words(rule: StoredRule, subject: Subject) -> Matched:
+    """The traffic *rule* matches."""
     protocol = rule.take(
         MATCH,
         PROTOCOL_KEY,
@@ -288,13 +368,52 @@ def match_text(rule: StoredRule, subject: Subject) -> Matched:
             else None
         ),
     )
-    sides = [_side(rule, side, subject) for side in SIDE_KEYS]
-    ends = [end for _, found in sides for end in found]
-    shown = {end.version for end in ends if end.version is not None}
+    sides: dict[Side, MatchedSide] = {
+        side: _side(rule, side, subject) for side in SIDE_KEYS
+    }
+    shown = {
+        ip_network(net).version for side in sides.values() for net in side.networks
+    }
     if protocol in _ONE_VERSION:
         shown.add(_ONE_VERSION[protocol])
-    what = _what(rule, subject.names)
-    parts = [*what, _version(rule, shown), protocol, *(words for words, _ in sides)]
+    versions = _VERSIONS.get(str(rule.value(MATCH, "ipVersion")), ())
+    application, category = _applications(rule, subject.names)
+    client = [
+        rule.take(MATCH, "os_version", say=number("client OS number {}")),
+        rule.take(MATCH, "vlan_type", say=one_of(_VLAN_TYPES)),
+    ]
     return Matched(
-        " ".join(filter(None, parts)), tuple(end.network for end in ends if end.network)
+        application=application,
+        category=category,
+        dscp=rule.take(MATCH, "dscp", say=number("DSCP {}")),
+        client=" ".join(filter(None, client)),
+        version=_version(rule),
+        is_version_shown=shown == set(versions) or (len(versions) > 1 and not shown),
+        protocol=protocol,
+        sides=sides,
     )
+
+
+def match_cell(key: str) -> Cell | None:
+    """The cell that match field *key* belongs in; none for one not known here."""
+    return _CELLS.get(key)
+
+
+def _side_cells(side: Side, cell: Cell) -> dict[str, Cell]:
+    keys = SIDE_KEYS[side]
+    before_nat = f"{keys.ip}_prenat_enabled"
+    own = (keys.ip, f"{keys.ip}V6", keys.mask, keys.rule_type, keys.address_group)
+    service = (keys.port_low, keys.port_high, keys.service_group)
+    return {
+        **dict.fromkeys((*own, before_nat, f"{before_nat}V6", *_ENDS[side]), cell),
+        **dict.fromkeys(service, "service"),
+    }
+
+
+_CELLS: Final[Mapping[str, Cell]] = {
+    **_side_cells("source", "from"),
+    **_side_cells("destination", "to"),
+    **dict.fromkeys((PROTOCOL_KEY, "dscp", "ipVersion"), "service"),
+    **dict.fromkeys(("appid", "classid"), "app"),
+    **dict.fromkeys(("os_version", "vlan_type"), "from"),
+}
