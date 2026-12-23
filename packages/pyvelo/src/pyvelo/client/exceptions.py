@@ -1,6 +1,3 @@
-# ModuleWriteError names ModulePlan, ConfigurationModuleBase and ModuleWrite in
-# annotations only; their modules import this one.
-# pyright: reportImportCycles=false
 """The errors pyvelo raises, each a ``VcoError``.
 
 First the client's: an HTTP status, a JSON-RPC error, an empty result, a scan
@@ -43,8 +40,7 @@ from pyvelo.core.secrets import HIDDEN
 from pyvelo.core.show import moves_text, patch_text, shown_together
 
 if TYPE_CHECKING:
-    from pyvelo.client.module_check import ModuleWrite
-    from pyvelo.client.module_write import ModulePlan
+    from pyvelo.client.module_plan import ModulePlan, ModuleWrite
     from pyvelo.client.schemas.configuration import ConfigurationModuleBase
     from pyvelo.core.mending import MendingKind, MendingPatch
     from pyvelo.core.response_check import PlannedChange, ServerChange

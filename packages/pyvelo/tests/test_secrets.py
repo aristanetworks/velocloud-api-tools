@@ -24,7 +24,8 @@ from pyvelo.client.models.configuration.firewall.root import FirewallData
 from pyvelo.client.models.configuration.qos.root import QosData
 from pyvelo.client.models.configuration.wan.root import WanData
 from pyvelo.client.models.enterprise import service_data
-from pyvelo.client.module_check import ModuleWrite, check_module_write
+from pyvelo.client.module_check import check_module_write
+from pyvelo.client.module_plan import ModuleWrite
 from pyvelo.client.module_write import plan_module
 from pyvelo.client.schemas.configuration import (
     DeviceSettingsConfigurationModule,

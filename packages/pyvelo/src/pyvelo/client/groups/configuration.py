@@ -41,14 +41,10 @@ from pyvelo.client.models.configuration.device_settings.root import DeviceSettin
 from pyvelo.client.models.configuration.firewall.root import FirewallData
 from pyvelo.client.models.configuration.qos.root import QosData
 from pyvelo.client.models.configuration.wan.root import WanData
-from pyvelo.client.module_check import (
-    ModuleWrite,
-    check_module_write,
-    has_checkable_change,
-)
+from pyvelo.client.module_check import check_module_write, has_checkable_change
+from pyvelo.client.module_plan import ModulePlan, ModuleWrite
 from pyvelo.client.module_reads import ModuleReads
 from pyvelo.client.module_write import (
-    ModulePlan,
     insert_request,
     plan_module,
     rebase_onto,

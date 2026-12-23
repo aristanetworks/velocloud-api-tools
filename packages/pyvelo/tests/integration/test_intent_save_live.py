@@ -205,7 +205,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 
     from pyvelo.client.models.configuration.device_settings.segment import StaticRoute
-    from pyvelo.client.module_write import ModulePlan
+    from pyvelo.client.module_plan import ModulePlan
     from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
     from pyvelo.core.identity import SegmentIdentity
 

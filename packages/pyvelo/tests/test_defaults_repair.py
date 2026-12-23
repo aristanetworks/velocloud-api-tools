@@ -21,7 +21,8 @@ from pyvelo.client.models.configuration.profile_segments import (
     pair_defaults,
     repaired_entry,
 )
-from pyvelo.client.module_write import MissingDefaults, plan_module
+from pyvelo.client.module_plan import MissingDefaults
+from pyvelo.client.module_write import plan_module
 from pyvelo.client.schemas.configuration import QosConfigurationModule
 from pyvelo.core import ConfigContext, Edge, Profile
 from pyvelo.core.path import Key, Path

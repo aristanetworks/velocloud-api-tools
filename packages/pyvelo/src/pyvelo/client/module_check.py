@@ -34,8 +34,7 @@ that is still as read is a lost edit instead: the write did not reach it.
 """
 
 import copy
-from dataclasses import dataclass
-from typing import Any, Final, Literal, cast, override
+from typing import Any, cast
 
 from pydantic import MISSING
 
@@ -52,9 +51,9 @@ from pyvelo.client.exceptions import (
     WriteAnswer,
     WriteNotAppliedError,
 )
-from pyvelo.client.module_write import ModulePlan
+from pyvelo.client.module_plan import ModulePlan, ModuleWrite
+from pyvelo.client.module_write import MODULE_REWRITES, data_model
 from pyvelo.client.schemas.configuration import ConfigurationModuleBase
-from pyvelo.core import VcoModel
 from pyvelo.core.narrowing import is_dict, is_list
 from pyvelo.core.path import Key, Path
 from pyvelo.core.rebase import key_part
@@ -67,52 +66,6 @@ from pyvelo.core.response_check import (
     is_owned_path,
     matches,
 )
-
-
-@dataclass(frozen=True)
-class ModuleWrite[M: ConfigurationModuleBase]:
-    """A module write that is stored as planned."""
-
-    name: str
-    operation: Literal["none", "update", "insert"]
-    module: M
-    """The module as stored; the module given when nothing was sent."""
-    plan: ModulePlan
-    applied: tuple[PlannedChange, ...] = ()
-    left_out: tuple[PlannedChange, ...] = ()
-    """Planned changes the VCO stores otherwise than as sent
-    (``ResponseCheck.left_out``)."""
-    server_changes: tuple[ServerChange, ...] = ()
-
-    @override
-    def __repr__(self) -> str:
-        return (
-            f"ModuleWrite(name={self.name!r}, operation={self.operation!r}, "
-            f"applied={len(self.applied)}, left_out={len(self.left_out)}, "
-            f"server_changes={len(self.server_changes)})"
-        )
-
-
-MODULE_REWRITES: Final[dict[str, Rewrites]] = {
-    "deviceSettings": Rewrites(
-        # The edge client connector's name is derived; the models do not have it.
-        server_owned=(("**", "clientConnector", "name"),),
-        readded=(
-            ("segments", "*", "ecmp"),
-            ("segments", "*", "ospf", "v6Detail"),
-            ("segments", "*", "bgp", "v6Detail", "ospf"),
-            # No path is known for fips, so it is matched anywhere.
-            ("**", "fips"),
-        ),
-        ipv6=True,
-    ),
-}
-"""Per module name, the rewrites of the VCO that no model field is marked for.
-
-Seeded from what is known of the VCO's rewrites; a rewrite a live test finds
-is added here. A firewall or QoS rule's ``ruleLogicalId`` and a WAN link's
-``internalId`` are ``ServerOwned`` fields instead.
-"""
 
 type RowId = tuple[str, object, object]
 """A ref row's identity: its name, ``logicalId`` and ``segmentLogicalId``; a field a row
@@ -311,12 +264,6 @@ def check_refs(  # noqa: C901, PLR0912 (existing: split it when it next changes)
         not_applied=tuple(not_applied),
         server_changes=tuple(server_changes),
     )
-
-
-def data_model(module: ConfigurationModuleBase) -> type[VcoModel] | None:
-    """The class of the module's data, when it is a model."""
-    data: object = getattr(module, "data", None)
-    return type(data) if isinstance(data, VcoModel) else None
 
 
 def is_vco_assigned(

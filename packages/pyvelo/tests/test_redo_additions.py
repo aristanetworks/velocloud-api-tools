@@ -17,7 +17,8 @@ from pyvelo.client.models.configuration.profile_segments import (
     with_additions,
 )
 from pyvelo.client.module_check import check_module_write
-from pyvelo.client.module_write import ModulePlan, plan_module
+from pyvelo.client.module_plan import ModulePlan
+from pyvelo.client.module_write import plan_module
 from pyvelo.client.schemas.configuration import QosConfigurationModule
 from pyvelo.core import Profile
 from segment_helpers import GLOBAL, GUEST, ds_entry, identity, profile_rows, qos_entry

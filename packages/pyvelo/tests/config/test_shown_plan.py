@@ -26,7 +26,8 @@ from hub_state import (
 from profile_state import profile_state
 from pydantic import MISSING
 from pyvelo.client.models.configuration.device_settings.root import DeviceSettingsData
-from pyvelo.client.module_write import ModulePlan, plan_module
+from pyvelo.client.module_plan import ModulePlan
+from pyvelo.client.module_write import plan_module
 from pyvelo.client.schemas.configuration import DeviceSettingsConfigurationModule
 from pyvelo.config import ConfigPipeline, add, move
 from pyvelo.config.state import ConfigState

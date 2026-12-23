@@ -40,7 +40,8 @@ from pyvelo.client.models.configuration.qos.rule import (
     QosRuleMatch,
 )
 from pyvelo.client.models.configuration.ref_owners import ref_owners
-from pyvelo.client.module_write import ModulePlan, plan_module
+from pyvelo.client.module_plan import ModulePlan
+from pyvelo.client.module_write import plan_module
 from pyvelo.client.schemas.configuration import (
     DeviceSettingsConfigurationModule,
     QosConfigurationModule,

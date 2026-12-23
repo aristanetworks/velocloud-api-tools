@@ -27,8 +27,7 @@ from pyvelo.client.exceptions import (
     WriteNotAppliedError,
     WriteOutcomeUnknownError,
 )
-from pyvelo.client.module_check import ModuleWrite
-from pyvelo.client.module_write import ModulePlan
+from pyvelo.client.module_plan import ModulePlan, ModuleWrite
 from pyvelo.core import MendingPatch, PatchError, PatchErrorKind, add, at, delete, move
 from pyvelo.core.errors import DetachedObjectError, GroupOwnershipError
 from pyvelo.core.identity import (

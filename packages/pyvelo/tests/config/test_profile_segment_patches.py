@@ -26,7 +26,7 @@ from pyvelo.client.models.configuration.profile_segments import (
     default_rules,
     new_segment_entry,
 )
-from pyvelo.client.module_write import ModulePlan
+from pyvelo.client.module_plan import ModulePlan
 from pyvelo.client.schemas.configuration import QosConfigurationModule
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.config.state import ConfigState

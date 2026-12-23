@@ -21,8 +21,8 @@ from pyvelo.client.models.configuration.device_settings.segment import (
     DnsPrimaryProvider,
     SegmentDns,
 )
-from pyvelo.client.module_check import ModuleWrite
-from pyvelo.client.module_write import ModulePlan, plan_module
+from pyvelo.client.module_plan import ModulePlan, ModuleWrite
+from pyvelo.client.module_write import plan_module
 from pyvelo.client.schemas.configuration import (
     ConfigurationModuleBase,
     EdgeConfiguration,

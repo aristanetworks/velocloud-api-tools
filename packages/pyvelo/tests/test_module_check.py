@@ -30,13 +30,12 @@ from pyvelo.client.models.configuration.firewall.rules import FirewallInboundRul
 from pyvelo.client.models.configuration.qos.segment import QosSegment
 from pyvelo.client.models.configuration.wan.link import WanLink
 from pyvelo.client.module_check import (
-    MODULE_REWRITES,
-    ModuleWrite,
     check_module_write,
     check_refs,
     has_checkable_change,
 )
-from pyvelo.client.module_write import ModulePlan, plan_module
+from pyvelo.client.module_plan import ModulePlan, ModuleWrite
+from pyvelo.client.module_write import MODULE_REWRITES, plan_module
 from pyvelo.client.schemas.configuration import (
     ConfigurationModuleBase,
     DeviceSettingsConfigurationModule,

@@ -18,8 +18,7 @@ from pyvelo.client.exceptions import (
     WriteNotAppliedError,
     WriteOutcomeUnknownError,
 )
-from pyvelo.client.module_check import ModuleWrite
-from pyvelo.client.module_write import ModulePlan
+from pyvelo.client.module_plan import ModulePlan, ModuleWrite
 from pyvelo.client.schemas.configuration import (
     EdgeConfiguration,
     EnterpriseConfigurationProfile,

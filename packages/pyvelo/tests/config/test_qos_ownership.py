@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from pydantic import MISSING
-from pyvelo.client.module_write import ModulePlan
+from pyvelo.client.module_plan import ModulePlan
 from pyvelo.client.schemas.configuration import (
     EdgeConfiguration,
     EnterpriseConfigurationProfile,
