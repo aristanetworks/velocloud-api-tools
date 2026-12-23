@@ -1,16 +1,15 @@
 """The traffic a stored firewall or business policy rule matches, in words."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from ipaddress import IPv4Address, IPv6Address, ip_address, ip_network
-from typing import Final, Literal, get_args
+from ipaddress import ip_network
+from typing import Final, Literal
 
 from pyvelo.client.models.configuration.common import RuleMatchType
 from pyvelo.core.json import ABSENT, Absent, Json
 from pyvelo.core.narrowing import is_int
 from pyvelo.manage.bindings.base import Names
 from pyvelo.manage.bindings.rules_get import (
-    ANY_HOST,
     GROUP_KINDS,
     PROTOCOL_KEY,
     SIDE_KEYS,
@@ -25,6 +24,16 @@ from pyvelo.manage.model.rule_match import Side
 from pyvelo.manage.ownership import Kind
 from pyvelo.view.answer import shown_name
 from pyvelo.view.layers import Subject
+from pyvelo.view.reach import (
+    ANY_MASKS,
+    MASK_TYPES,
+    NOT_UNDERSTOOD,
+    WILDCARD,
+    Reach,
+    Span,
+    is_certain,
+    span_of,
+)
 from pyvelo.view.stored_rule import Say, StoredRule, number, one_of, text
 
 type Cell = Literal["from", "to", "service", "app", "action", "route", "comment"]
@@ -33,12 +42,12 @@ type Cell = Literal["from", "to", "service", "app", "action", "route", "comment"
 MATCH: Final = "match"
 _NSD_PREFIX: Final = "dc:"
 _ANY: Final = "any"
-_ANY_MASKS: Final = (_ANY, ANY_HOST, str(IPv6Address(2**128 - 1)))
-_NO_MASKS: Final = (*_ANY_MASKS, None, ABSENT)
+_NO_MASKS: Final = (*ANY_MASKS, None, ABSENT)
 _USUAL_MASK_TYPE: Final[RuleMatchType] = "prefix"
-_WILDCARD: Final[RuleMatchType] = "wildcard"
 _PROTOCOLS: Final = protocols_by_number(IP_PROTOCOL_NUMBERS)
-_VLAN_TYPES: Final = {"end-to-end": "", "local": "local VLAN only"}
+VLAN_TYPE_KEY: Final = "vlan_type"
+_LOCAL: Final = "local"
+_VLAN_TYPES: Final = {"end-to-end": "", _LOCAL: "local VLAN only"}
 _VERSIONS: Final[Mapping[str, tuple[int, ...]]] = {
     "IPv4": (4,),
     "IPv6": (6,),
@@ -75,15 +84,17 @@ class MatchedSide:
     service_group: str
     notes: str
     ports: str
-    vlan: Json | Absent
+    vlan: int | None
     networks: tuple[str, ...]
-    group: str | None
+    group_id: str | None
+    reaches: Mapping[int, Reach]
+    """The addresses of each IP version that is limited, and only of those."""
+    is_limited: bool
+    """Whether something no VLAN or address can be compared with limits this side."""
+    is_before_nat: bool
+    """Whether its addresses are those before NAT, which others may become."""
     is_any: bool
     """Whether no address or group restricts this side."""
-    any_in: frozenset[int]
-    """The IP versions in which this side is any address."""
-    is_comparable: bool
-    """Whether an address can be compared with all that restricts this side."""
 
     @property
     def addresses(self) -> str:
@@ -113,6 +124,8 @@ class Matched:
     dscp: str
     client: str
     version: str
+    versions: frozenset[int]
+    """The IP versions it is for; none where that is not stated or not understood."""
     is_version_shown: bool
     """Whether the addresses or the protocol already say the IP version."""
     protocol: str
@@ -150,45 +163,23 @@ class Matched:
 
 @dataclass(frozen=True)
 class _End:
-    """An address of one side, and the network that covers it."""
+    """An address of one side; no span for a site, whose addresses are not known."""
 
     text: str
-    network: str = ""
-
-
-def _mask_bits(mask: Json | Absent, address: IPv4Address | IPv6Address) -> int | None:
-    """*mask*, a prefix length or an address, as a number; None for anything else."""
-    ones, longest = 2**address.max_prefixlen - 1, address.max_prefixlen
-    if mask in _ANY_MASKS:
-        return ones
-    if is_int(mask) or (isinstance(mask, str) and mask.isdecimal()):
-        length = int(mask)
-        return ones ^ (ones >> length) if 0 <= length <= longest else None
-    try:
-        found = ip_address(str(mask))
-    except ValueError:
-        return None
-    return int(found) if found.version == address.version else None
+    span: Span | None = None
 
 
 def _masked(ip: str, mask: Json | Absent, kind: Json | Absent) -> _End | None:
-    """The address *ip* with its mask, which a wildcard gives inverted."""
-    try:
-        address = ip_address(ip)
-    except ValueError:
+    """The address *ip* with its mask."""
+    span = span_of(ip, mask)
+    if span is None:
         return None
-    bits = _mask_bits(mask, address)
-    if bits is None:
-        return None
-    longest = address.max_prefixlen
-    hosts = bits if kind == _WILDCARD else bits ^ (2**longest - 1)
-    length = longest - hosts.bit_length()
-    network = str(ip_network(f"{address}/{length}", strict=False))
-    if kind == _WILDCARD:
-        return _End(f"{address} wildcard mask {mask}", network)
-    if hosts & (hosts + 1) or not (kind is ABSENT or kind == _USUAL_MASK_TYPE):
-        return _End(f"{address} mask {mask}", network)
-    return _End(network, network)
+    network = str(span.cover)
+    if kind == WILDCARD:
+        return _End(f"{span.address} wildcard mask {span.wildcard}", span)
+    if not span.is_network or not (kind is ABSENT or kind == _USUAL_MASK_TYPE):
+        return _End(f"{span.address} mask {mask}", span)
+    return _End(network, span)
 
 
 def _address(
@@ -219,40 +210,53 @@ def service_text(noun: str, logical_id: str, services: Mapping[str, str]) -> str
     return f"{noun} {shown_name(name)}"
 
 
-def _addresses(rule: StoredRule, side: Side, services: Mapping[str, str]) -> list[_End]:
-    """The addresses of one side; a mask without an address to go with is done."""
+def _addresses(
+    rule: StoredRule, side: Side, services: Mapping[str, str]
+) -> dict[int, _End]:
+    """One side's address in each IP version; a mask that goes with none is done."""
     keys = SIDE_KEYS[side]
-    ips = (keys.ip, f"{keys.ip}V6")
-    found = [_address(rule, key, keys, services) for key in ips]
-    left = any(rule.is_left(MATCH, key) for key in ips)
+    ips = _ip_keys(side)
+    found = {v: _address(rule, key, keys, services) for v, key in ips.items()}
+    left = any(rule.is_left(MATCH, key) for key in ips.values())
     if not left and rule.value(MATCH, keys.mask) in _NO_MASKS:
         rule.done(MATCH, keys.mask)
-    return [end for end in found if end is not None]
+    return {version: end for version, end in found.items() if end is not None}
 
 
-def _mask_type(rule: StoredRule, side: Side, addresses: list[_End]) -> str:
+def _reaches(
+    rule: StoredRule, side: Side, addresses: Mapping[int, _End]
+) -> dict[int, Reach]:
+    """What each IP version is limited to; a version open to any has no entry."""
+    kind = rule.value(MATCH, SIDE_KEYS[side].rule_type)
+    stored = {version: rule.value(MATCH, k) for version, k in _ip_keys(side).items()}
+    is_open = all(ip == _ANY or ip is ABSENT for ip in stored.values())
+    found: dict[int, Reach] = {}
+    for version, ip in stored.items():
+        end = addresses.get(version)
+        if ip == _ANY or is_open or (end is not None and end.span is None):
+            continue
+        span = None if end is None else end.span
+        found[version] = (
+            Reach((span,), is_closed=True, is_understood=True)
+            if span and span.address.version == version and is_certain(span, kind)
+            else NOT_UNDERSTOOD
+        )
+    return found
+
+
+def _mask_type(rule: StoredRule, side: Side, addresses: Iterable[_End]) -> str:
     """How the mask is read, where that is not the usual or said with the address."""
-    words = {kind: f"(mask type {kind})" for kind in get_args(RuleMatchType)}
+    words = {kind: f"(mask type {kind})" for kind in MASK_TYPES}
     words[_USUAL_MASK_TYPE] = ""
-    if any(end.network for end in addresses):
-        words[_WILDCARD] = ""
+    if any(end.span for end in addresses):
+        words[WILDCARD] = ""
     return rule.take(MATCH, SIDE_KEYS[side].rule_type, say=one_of(words))
-
-
-def _any_in(rule: StoredRule, side: Side) -> frozenset[int]:
-    """The IP versions in which one side is stored as any address, in no group."""
-    keys = SIDE_KEYS[side]
-    if rule.value(MATCH, keys.address_group):
-        return frozenset()
-    ips = {4: keys.ip, 6: f"{keys.ip}V6"}
-    return frozenset(v for v, key in ips.items() if rule.value(MATCH, key) == _ANY)
 
 
 def _is_any(rule: StoredRule, side: Side) -> bool:
     """Whether nothing one side stores restricts it to an address or a group."""
-    keys = SIDE_KEYS[side]
-    ips = [rule.value(MATCH, key) for key in (keys.ip, f"{keys.ip}V6")]
-    group = rule.value(MATCH, keys.address_group)
+    ips = [rule.value(MATCH, key) for key in _ip_keys(side).values()]
+    group = rule.value(MATCH, SIDE_KEYS[side].address_group)
     return not group and all(ip == _ANY or ip is ABSENT for ip in ips)
 
 
@@ -285,9 +289,19 @@ def _ports_text(rule: StoredRule, side: Side) -> str:
     return words
 
 
+def _ip_keys(side: Side) -> dict[int, str]:
+    """The key of one side's address in each IP version."""
+    ip = SIDE_KEYS[side].ip
+    return {4: ip, 6: f"{ip}V6"}
+
+
+def _before_nat_key(ip_key: str) -> str:
+    return f"{ip_key.removesuffix('V6')}_prenat_enabled{ip_key[3:]}"
+
+
 def _before_nat(rule: StoredRule, side: Side) -> list[str]:
-    key = f"{SIDE_KEYS[side].ip}_prenat_enabled"
-    words = {key: "as before NAT", f"{key}V6": "as before NAT for IPv6"}
+    v4, v6 = map(_before_nat_key, _ip_keys(side).values())
+    words = {v4: "as before NAT", v6: "as before NAT for IPv6"}
     found = (
         rule.take(MATCH, at, say=number(note, none=0, most=1))
         for at, note in words.items()
@@ -298,7 +312,7 @@ def _before_nat(rule: StoredRule, side: Side) -> list[str]:
 def _side(rule: StoredRule, side: Side, subject: Subject) -> MatchedSide:
     """One side of a rule, with its ports."""
     keys = SIDE_KEYS[side]
-    ends = [rule.take(MATCH, key, say=say) for key, say in _ENDS[side].items()]
+    ends = {k: rule.take(MATCH, k, say=say) for k, say in _ENDS[side].items()}
     addresses = _addresses(rule, side, subject.services)
     groups = {
         group.kind: rule.take(
@@ -308,23 +322,35 @@ def _side(rule: StoredRule, side: Side, subject: Subject) -> MatchedSide:
         )
         for group in GROUP_KINDS
     }
+    vlan, *others = ends.values()
+    vlan_number = rule.value(MATCH, _VLAN_KEYS[side])
     group = rule.value(MATCH, keys.address_group)
-    mask_type = _mask_type(rule, side, addresses)
-    restricting = (keys.ip, f"{keys.ip}V6", keys.mask, keys.address_group)
-    words = [*ends, *(end.text for end in addresses), groups["AddressGroup"]]
+    mask_type = _mask_type(rule, side, addresses.values())
+    before_nat = _before_nat(rule, side)
+    is_before_nat = any(
+        rule.value(MATCH, _before_nat_key(key)) not in (0, ABSENT)
+        for key in _ip_keys(side).values()
+    )
+    is_a_site = any(end.span is None for end in addresses.values())
+    is_local = rule.value(MATCH, VLAN_TYPE_KEY) == _LOCAL
+    words = [
+        *ends.values(),
+        *(end.text for end in addresses.values()),
+        groups["AddressGroup"],
+    ]
     return MatchedSide(
         side=side,
         ends=" and ".join(filter(None, words)),
         service_group=groups["ServiceGroup"],
-        notes=" ".join(filter(None, [mask_type, *_before_nat(rule, side)])),
+        notes=" ".join(filter(None, [mask_type, *before_nat])),
         ports=_ports_text(rule, side),
-        vlan=rule.value(MATCH, _VLAN_KEYS[side]),
-        networks=tuple(end.network for end in addresses if end.network),
-        group=subject.names.address_groups.get(str(group)),
+        vlan=vlan_number if vlan and is_int(vlan_number) else None,
+        networks=tuple(str(end.span.cover) for end in addresses.values() if end.span),
+        group_id=None if group is None or group is ABSENT else str(group),
+        reaches=_reaches(rule, side, addresses),
+        is_limited=any(others) or is_before_nat or is_a_site or is_local,
+        is_before_nat=is_before_nat,
         is_any=_is_any(rule, side),
-        any_in=_any_in(rule, side),
-        is_comparable=not any(rule.is_left(MATCH, key) for key in restricting)
-        and not str(rule.value(MATCH, keys.ip)).startswith(_NSD_PREFIX),
     )
 
 
@@ -391,7 +417,7 @@ def match_words(rule: StoredRule, subject: Subject) -> Matched:
     application, category = _applications(rule, subject.names)
     client = [
         rule.take(MATCH, "os_version", say=number("client OS number {}")),
-        rule.take(MATCH, "vlan_type", say=one_of(_VLAN_TYPES)),
+        rule.take(MATCH, VLAN_TYPE_KEY, say=one_of(_VLAN_TYPES)),
     ]
     return Matched(
         application=application,
@@ -399,6 +425,7 @@ def match_words(rule: StoredRule, subject: Subject) -> Matched:
         dscp=rule.take(MATCH, "dscp", say=number("DSCP {}")),
         client=" ".join(filter(None, client)),
         version=_version(rule),
+        versions=frozenset(versions),
         is_version_shown=shown == set(versions) or (len(versions) > 1 and not shown),
         protocol=protocol,
         sides=sides,
@@ -407,11 +434,12 @@ def match_words(rule: StoredRule, subject: Subject) -> Matched:
 
 def _side_cells(side: Side, cell: Cell) -> dict[str, Cell]:
     keys = SIDE_KEYS[side]
-    before_nat = f"{keys.ip}_prenat_enabled"
-    own = (keys.ip, f"{keys.ip}V6", keys.mask, keys.rule_type, keys.address_group)
+    ips = _ip_keys(side).values()
+    own = (*ips, *map(_before_nat_key, ips))
+    others = (keys.mask, keys.rule_type, keys.address_group, *_ENDS[side])
     service = (keys.port_low, keys.port_high, keys.service_group)
     return {
-        **dict.fromkeys((*own, before_nat, f"{before_nat}V6", *_ENDS[side]), cell),
+        **dict.fromkeys((*own, *others), cell),
         **dict.fromkeys(service, "service"),
     }
 
@@ -421,5 +449,5 @@ MATCH_CELLS: Final[Mapping[str, Cell]] = {
     **_side_cells("destination", "to"),
     **dict.fromkeys((PROTOCOL_KEY, "dscp", "ipVersion"), "service"),
     **dict.fromkeys(("appid", "classid"), "app"),
-    **dict.fromkeys(("os_version", "vlan_type"), "from"),
+    **dict.fromkeys(("os_version", VLAN_TYPE_KEY), "from"),
 }

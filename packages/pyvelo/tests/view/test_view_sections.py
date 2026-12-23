@@ -3,7 +3,7 @@ import functools
 import itertools
 import json
 from collections.abc import Callable, Iterator
-from typing import Any, Final
+from typing import Any, Final, get_args
 
 import pytest
 from lab_stages import LAB, ROOTS, snapshot
@@ -11,7 +11,12 @@ from lab_vco import LabVco
 from pyvelo.manage.bindings.override_rows import override_row
 from pyvelo.manage.model.edge_overrides import RoutedOverride
 from pyvelo.view import Answer, TenantView
-from pyvelo.view.not_covered import NOT_COVERED, NOT_SETTINGS
+from pyvelo.view.not_covered import (
+    NOT_COVERED,
+    NOT_SETTINGS,
+    ConfigSection,
+    RuleSection,
+)
 from pyvelo.view.sections import SECTIONS
 from view_helpers import LONGEST, changed, lab, opened
 
@@ -45,13 +50,16 @@ def body(answer: Answer) -> list[str]:
 
 async def every_answer(view: TenantView) -> str:
     texts = [(await view.outline()).text]
-    for section in (None, *SECTIONS):
-        for answer in (
-            await view.edge("ut1-spoke-2", section),
-            await view.profile("ut1-spoke", section),
-        ):
-            assert len(answer.text) <= LONGEST
-            texts.append(answer.text)
+    answers = [await view.edge("ut1-spoke-2"), await view.profile("ut1-spoke")]
+    for config in get_args(ConfigSection.__value__):
+        answers.append(await view.edge("ut1-spoke-2", config))
+        answers.append(await view.profile("ut1-spoke", config))
+    for section in get_args(RuleSection.__value__):
+        answers.append(await view.rules("edge", "ut1-spoke-2", section))
+        answers.append(await view.rules("profile", "ut1-spoke", section))
+    for answer in answers:
+        assert len(answer.text) <= LONGEST
+        texts.append(answer.text)
     return "\n".join(texts)
 
 

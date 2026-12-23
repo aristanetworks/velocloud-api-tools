@@ -56,7 +56,7 @@ async def view_of(section: Any, *changes: Change) -> TenantView:
 
 async def shown(section: Any, *changes: Change, **asked: Any) -> Answer:
     view = await view_of(section, *changes)
-    return await view.profile("ut1-spoke", section, **asked)
+    return await view.rules("profile", "ut1-spoke", section, **asked)
 
 
 def denied(row: Any) -> None:
@@ -111,7 +111,9 @@ async def test_a_policy_says_its_most_common_action_and_route_once() -> None:
 
 
 async def test_the_default_rules_follow_in_the_same_table() -> None:
-    answer = await (await opened(lab())).profile("ut1-spoke", "business_policy")
+    answer = await (await opened(lab())).rules(
+        "profile", "ut1-spoke", "business_policy"
+    )
     rows = table(answer)
     assert [row["#"] for row in rows] == [
         *(str(n) for n in range(1, 24)),
@@ -126,7 +128,7 @@ async def test_rules_of_two_layers_have_an_origin_column() -> None:
     vco = lab()
     own = renamed_rule(vco, "firewall", "outbound", "local")
     own_segment(vco, "firewall", outbound=[own])
-    answer = await (await opened(vco)).edge("ut1-spoke-2", "firewall")
+    answer = await (await opened(vco)).rules("edge", "ut1-spoke-2", "firewall")
     assert [row["origin"] for row in table(answer)] == ["edge", "profile", "profile"]
     assert "all [" not in answer.text
 
@@ -209,7 +211,7 @@ async def test_a_row_and_its_stored_rule_agree_for_every_field(case: str) -> Non
     found: list[Row] = []
     offset, said = 0, ""
     while True:
-        answer = await view.profile("ut1-spoke", section, offset, full=True)
+        answer = await view.rules("profile", "ut1-spoke", section, offset, full=True)
         said += answer.text
         found += [row for row in table(answer) if row["#"][0] != "d"]
         if not answer.truncated:
@@ -247,6 +249,20 @@ async def test_a_long_firewall_lists_only_the_unusual_with_their_places() -> Non
     assert "full=True" in answer.text
 
 
+async def test_a_long_firewall_counts_the_rules_of_each_segment() -> None:
+    vco = vco_with("firewall", *(rule("firewall", c) for c in long_firewall()))
+    modules: Any = vco.profiles["ut1-spoke"]["modules"]
+    segments = modules["firewall"]["data"]["segments"]
+    guest = {"name": "guest", "segmentId": 77, "type": "REGULAR"}
+    few = [rule("firewall", c) for c in (plain, plain, denied)]
+    segments.append({"segment": guest, "outbound": few})
+    answer = await (await opened(vco)).rules("profile", "ut1-spoke", "firewall")
+    assert (
+        "333 rules; [Global Segment] 330: allow 324, deny 6;"
+        " [guest] 3: allow 2, deny 1. Listed:"
+    ) in answer.text
+
+
 async def test_sixty_rules_are_listed_in_full() -> None:
     assert len(table(await shown("firewall", *long_firewall(60)))) == 60
     assert len(table(await shown("firewall", *long_firewall(61)))) == 1
@@ -274,7 +290,7 @@ async def test_the_full_table_repeats_its_header_on_every_page() -> None:
     view = await view_of("firewall", *long_firewall())
     offset, pages, found = 0, 0, list[str]()
     while True:
-        answer = await view.profile("ut1-spoke", "firewall", offset, full=True)
+        answer = await view.rules("profile", "ut1-spoke", "firewall", offset, full=True)
         assert len(answer.text) <= LONGEST
         assert f"\n{FIREWALL_COLUMNS}\n" in answer.text
         assert "blank action: allow" in answer.text
@@ -283,88 +299,10 @@ async def test_the_full_table_repeats_its_header_on_every_page() -> None:
         pages += 1
         if not answer.truncated:
             break
-        assert "Next: section=firewall full=True offset=" in answer.text
+        assert "Next: the same arguments with offset=" in answer.text
         offset = int(answer.text.rpartition("=")[2])
     assert found == [str(n) for n in range(1, 331)]
     assert pages > 1
-
-
-MIXED: Final = (
-    named("any-any"),
-    named("vlan", at("match", "svlan", value=20)),
-    named("vlan-200", at("match", "svlan", value=200)),
-    named(
-        "from-net",
-        at("match", "sip", value="10.7.0.0"),
-        at("match", "ssm", value="255.255.0.0"),
-        at("match", "dip", value="192.0.2.1"),
-    ),
-    named(
-        "other-net",
-        at("match", "sip", value="10.8.0.0"),
-        at("match", "ssm", value="255.255.0.0"),
-        at("match", "dip", value="192.0.2.1"),
-    ),
-    named(
-        "group",
-        with_groups,
-        at("match", "sip", value="10.8.0.0"),
-        at("match", "ssm", value="255.255.0.0"),
-    ),
-    named(
-        "unclear",
-        at("match", "sip", value="junk"),
-        at("match", "dip", value="192.0.2.1"),
-    ),
-)
-
-
-@pytest.mark.parametrize(
-    ("match", "expected"),
-    [
-        ("VLAN 20", ["2"]),
-        ("from vlan 20", ["2"]),
-        ("to VLAN 20", []),
-        ("OTHER", ["5"]),
-        ("ut1-dc-servers", ["6"]),
-        ("10.7.3.4", ["1", "2", "3", "4", "7"]),
-        ("from 10.7.3.4", ["1", "2", "3", "4", "7"]),
-        ("from 10.8.0.0/16", ["1", "2", "3", "5", "6", "7"]),
-        ("to 10.99.1.1", ["1", "2", "3", "6"]),
-        ("to 192.0.2.0/24", ["1", "2", "3", "4", "5", "7"]),
-    ],
-)
-async def test_match_keeps_the_rules_that_could_apply_and_their_numbers(
-    match: str, expected: list[str]
-) -> None:
-    view = await view_of("firewall", *MIXED)
-    answer = await view.profile("ut1-spoke", "firewall", match=match)
-    assert f"{len(expected)} of 7 match" in answer.text
-    found = [line.split("|")[0] for line in answer.text.splitlines()]
-    assert [one for one in found if one.isdecimal()] == expected
-
-
-async def test_a_long_match_continues_with_the_same_match() -> None:
-    answer = await shown("firewall", *long_firewall(), match="rule-")
-    assert "330 of 330 match" in answer.text
-    assert "Next: section=firewall match=rule- offset=" in answer.text
-
-
-@pytest.mark.parametrize(
-    ("section", "asked"),
-    [
-        ("vlans", {"match": "x"}),
-        (None, {"match": "x"}),
-        ("firewall", {"match": " "}),
-        ("vlans", {"full": True}),
-    ],
-)
-async def test_match_and_full_are_refused_where_they_mean_nothing(
-    section: Any, asked: Any
-) -> None:
-    view = await opened(lab())
-    with pytest.raises(ValueError, match=r"match|full"):
-        await view.profile("ut1-spoke", section, **asked)
 
 
 async def test_many_problems_in_one_rule_still_fit_a_page_and_are_named() -> None:
@@ -390,61 +328,6 @@ def group_row(name: str, logical_id: str, kind: str, data: Any) -> dict[str, Any
     return {**pattern, **own, "data": data}
 
 
-async def matching(section: Any, match: str, *changes: Change, groups: Any = ()) -> Any:
-    vco = vco_with(section, *(rule(section, change) for change in changes))
-    vco.groups += groups
-    answer = await (await opened(vco)).profile("ut1-spoke", section, match=match)
-    return [row["name"] for row in table(answer) if row["#"][0] != "d"]
-
-
-SPECIFIC: Final = both(
-    at("match", "sip", value="192.0.2.1"), at("match", "dip", value="192.0.2.2")
-)
-FROM_ONE: Final = at("match", "sip", value="192.0.2.1")
-
-
-async def test_a_service_group_does_not_restrict_the_addresses_of_a_side() -> None:
-    services = group_row("web", "made-up-s", "port_group", [])
-    found = await matching(
-        "firewall",
-        "to 10.99.1.1",
-        named("by-service", at("match", "dPortGroup", value="made-up-s"), FROM_ONE),
-        named("elsewhere", SPECIFIC),
-        groups=[services],
-    )
-    assert found == ["by-service"]
-
-
-async def test_an_address_keeps_what_it_cannot_be_compared_with() -> None:
-    domains = group_row(
-        "names",
-        "made-up-d",
-        "address_group",
-        [{"domain": "login.example.com"}],
-    )
-    found = await matching(
-        "business_policy",
-        "to 10.99.1.1",
-        named("to-names", at("match", "dAddressGroup", value="made-up-d")),
-        named("to-nsd", at("match", "dip", value="dc:made-up-1")),
-        named("elsewhere", SPECIFIC),
-        groups=[domains],
-    )
-    assert found == ["to-names", "to-nsd"]
-
-
-async def test_an_address_of_one_version_finds_a_side_that_is_any_in_it() -> None:
-    dual = both(at("match", "ipVersion", value="IPv4v6"), SPECIFIC)
-    half = both(dual, at("match", "sipV6", value="any"))
-    found = await matching(
-        "firewall",
-        "from 2001:db8::1",
-        named("half", half),
-        named("ipv4", SPECIFIC, at("match", "sipV6", value="any")),
-    )
-    assert found == ["half"]
-
-
 async def test_a_default_rule_without_an_ip_version_says_so() -> None:
     def drop(modules: Any) -> None:
         segment = modules["QOS"]["data"]["segments"][0]
@@ -452,8 +335,8 @@ async def test_a_default_rule_without_an_ip_version_says_so() -> None:
         for row in segment["defaults"]:
             row["match"].pop("ipVersion", None)
 
-    answer = await (await opened(lab(profile=drop))).profile(
-        "ut1-spoke", "business_policy"
+    answer = await (await opened(lab(profile=drop))).rules(
+        "profile", "ut1-spoke", "business_policy"
     )
     assert "IPv4 only unless service says" in answer.text
     services = [row["service"] for row in table(answer) if row["#"][0] == "d"]
@@ -481,30 +364,25 @@ async def test_an_unknown_list_is_one_field() -> None:
     assert '!1: match.zones is [1, {"a": 2}]: 1' in answer.text.splitlines()
 
 
-@pytest.mark.parametrize("match", ["tcp 443", "IPv4 and IPv6", "deny, logged"])
-async def test_text_as_the_table_shows_it_is_matched(match: str) -> None:
+@pytest.mark.parametrize("text", ["tcp 443", "IPv4 and IPv6 tcp", "deny, logged"])
+async def test_text_as_the_table_shows_it_is_found(text: str) -> None:
     both_versions = at("match", "ipVersion", value="IPv4v6")
     logged = at("loggingEnabled", value=True)
-    found = await matching(
-        "firewall", match, named("it", TCP_443, both_versions, denied, logged), plain
+    answer = await shown(
+        "firewall",
+        named("it", TCP_443, both_versions, denied, logged),
+        *[plain] * 3,
+        text=text,
     )
-    assert found == ["it"]
+    assert [row["name"] for row in table(answer)] == ["it"]
 
 
 async def test_the_text_of_a_default_rules_row_is_matched() -> None:
     view = await opened(lab())
-    answer = await view.profile(
-        "ut1-spoke", "business_policy", match="internet traffic only"
+    answer = await view.rules(
+        "profile", "ut1-spoke", "business_policy", text="internet traffic only"
     )
     assert [row["#"] for row in table(answer)] == ["d1", "d2"]
-
-
-@pytest.mark.parametrize("match", ["VLAN 20", "10.7.3.4"])
-async def test_a_vlan_or_address_in_a_name_is_matched(match: str) -> None:
-    found = await matching(
-        "firewall", match, named(f"for {match} only", SPECIFIC), named("no", SPECIFIC)
-    )
-    assert found == [f"for {match} only"]
 
 
 async def test_a_very_long_common_route_is_never_a_stated_default_cut_short() -> None:

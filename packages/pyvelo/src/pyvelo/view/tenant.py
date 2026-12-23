@@ -5,7 +5,7 @@ import difflib
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from functools import cached_property
-from typing import Final, final
+from typing import Final, NamedTuple, final
 
 from pydantic import MISSING
 
@@ -28,10 +28,12 @@ from pyvelo.manage.snapshot import (
 from pyvelo.view.answer import Answer, Unseen, compose, counted, shown_name
 from pyvelo.view.layers import Subject, service_names
 from pyvelo.view.masking import masked_edge, masked_profile
-from pyvelo.view.not_covered import Section
+from pyvelo.view.not_covered import ConfigSection, RuleSection
 from pyvelo.view.outline import outline_items
-from pyvelo.view.reads import Reads
-from pyvelo.view.rule_answer import RULE_SECTIONS, RuleMatch, rule_answer, rule_section
+from pyvelo.view.reach import Reach, group_reach
+from pyvelo.view.reads import ReadKind, Reads
+from pyvelo.view.rule_answer import RuleFilter, rule_answer
+from pyvelo.view.rule_ends import Ends, Known, RuleEnd
 from pyvelo.view.search import (
     NEVER_SEARCHED,
     Found,
@@ -43,10 +45,13 @@ from pyvelo.view.search import (
     search_sections,
 )
 from pyvelo.view.sections import (
-    checked_section,
+    Sections,
+    config_section,
+    rule_section,
     section_answer,
     summary_answer,
 )
+from pyvelo.view.vlans import edge_vlans
 
 _EDGES_WITH: Final = (
     GetEnterpriseEdgeListWith.LICENSES,
@@ -60,6 +65,13 @@ _READ_AT_ONCE: Final = 8
 
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+class _Opened(NamedTuple):
+    """An edge or a profile that was read, and the line its answers begin with."""
+
+    head: str
+    sections: Sections
 
 
 @final
@@ -83,12 +95,25 @@ class TenantView:
         self._profiles = Reads("profile", listing.profiles, self._read_profile, clock)
         self._head = f"tenant {shown_name(tenant)}  {self._source(clock())}"
 
+    @property
+    def edge_count(self) -> int:
+        """How many edges the tenant has, read or not."""
+        return len(self._listing.edges)
+
     def _source(self, read_at: datetime) -> str:
         return f"release {self._listing.release}  read {read_at:%H:%M:%S} UTC"
 
     @cached_property
     def _groups(self) -> tuple[ListedGroup, ...]:
         return listed_groups(self._listing, self._names)
+
+    @cached_property
+    def _reaches(self) -> dict[str, Reach]:
+        """The addresses of each address group, by its logical ID."""
+        return {
+            str(row.get("logicalId")): group_reach(row)
+            for row in self._listing.groups["AddressGroup"]
+        }
 
     async def _read_edge(self, row: Mapping[str, Json]) -> Subject:
         enterprise_id = self._listing.enterprise_id
@@ -114,24 +139,8 @@ class TenantView:
         head.append(f"no {asked.kind} is named {shown_name(name)}; closest: {near}")
         return compose(head)
 
-    async def _about(  # noqa: PLR0913 (what was asked, each by keyword)
-        self,
-        name: str,
-        asked: Reads,
-        other: Reads,
-        section: Section | None,
-        *,
-        offset: int,
-        match: str | None,
-        full: bool,
-    ) -> Answer:
-        """The answer about the one of *asked* named *name*, or why there is none."""
-        rules = rule_section(section)
-        if rules is None and (match is not None or full):
-            raise ValueError(
-                f"match and full are for a section of rules: {', '.join(RULE_SECTIONS)}"
-            )
-        wanted = None if match is None else RuleMatch.of(match, self._groups)
+    async def _opened(self, name: str, asked: Reads, other: Reads) -> Answer | _Opened:
+        """The one of *asked* named *name* and its headline, or why there is none."""
         if name not in asked.names:
             return self._unknown(name, asked, other)
         found = await asked.get(name)
@@ -144,61 +153,77 @@ class TenantView:
                 f"  profile={shown_name(str(profile))}"
                 f"  model={edge_record_family(edge.record)}"
             )
-        head += f"  {self._source(found.read_at)}"
-        if section is None:
-            return summary_answer(head, found.sections)
-        if rules is not None:
-            return rule_answer(
-                head, found.sections, rules, offset=offset, match=wanted, full=full
-            )
-        return section_answer(head, found.sections, checked_section(section), offset)
+        return _Opened(f"{head}  {self._source(found.read_at)}", found.sections)
 
-    async def edge(
+    async def _about(
         self,
         name: str,
-        section: Section | None = None,
-        offset: int = 0,
-        *,
-        match: str | None = None,
-        full: bool = False,
+        asked: Reads,
+        other: Reads,
+        section: ConfigSection | None,
+        offset: int,
+    ) -> Answer:
+        wanted = None if section is None else config_section(section)
+        opened = await self._opened(name, asked, other)
+        if isinstance(opened, Answer):
+            return opened
+        if wanted is None:
+            return summary_answer(opened.head, opened.sections)
+        return section_answer(opened.head, opened.sections, wanted, offset)
+
+    async def edge(
+        self, name: str, section: ConfigSection | None = None, offset: int = 0
     ) -> Answer:
         """What edge *name* does with its profile's settings and its own.
 
-        With no *section*, only sizes and switches, to choose a section by. Of a
-        section of rules, *match* lists those with a text, group, `VLAN 20`, address or
-        prefix; `from` or `to` before a VLAN or address asks for one side. A firewall
-        with many rules lists only the unusual ones unless *full* is given.
+        With no *section*, only sizes and switches, to choose a section by; `rules`
+        lists the firewall and business policy rules.
         """
-        return await self._about(
-            name,
-            self._edges,
-            self._profiles,
-            section,
-            offset=offset,
-            match=match,
-            full=full,
-        )
+        return await self._about(name, self._edges, self._profiles, section, offset)
 
     async def profile(
+        self, name: str, section: ConfigSection | None = None, offset: int = 0
+    ) -> Answer:
+        """What profile *name* sets; an edge on it may override that."""
+        return await self._about(name, self._profiles, self._edges, section, offset)
+
+    async def rules(  # noqa: PLR0913 (each filter by keyword)
         self,
+        kind: ReadKind,
         name: str,
-        section: Section | None = None,
+        section: RuleSection,
         offset: int = 0,
         *,
-        match: str | None = None,
+        source: RuleEnd | None = None,
+        destination: RuleEnd | None = None,
+        either_side: RuleEnd | None = None,
+        text: str | None = None,
+        strict: bool = False,
         full: bool = False,
     ) -> Answer:
-        """What profile *name* sets; an edge on it may override that.
+        """The rules of an edge or a profile that pass every filter given.
 
-        *match* and *full* are as for `edge`.
+        By *source*, *destination* or *either_side*: each rule that could apply, those
+        open to any included, or with *strict* only those that name it. *text* is what
+        a row shows, in any case. With no filter a long firewall lists only its unusual
+        rules, unless *full* is given.
         """
-        return await self._about(
-            name,
-            self._profiles,
-            self._edges,
-            section,
+        wanted = rule_section(section)
+        asked = RuleFilter(Ends(source, destination, either_side), text, strict)
+        reads = {one.kind: one for one in (self._edges, self._profiles)}
+        if kind not in reads:
+            raise ValueError(f"no kind {kind!r}; give one of {', '.join(reads)}")
+        found = reads.pop(kind)
+        opened = await self._opened(name, found, *reads.values())
+        if isinstance(opened, Answer):
+            return opened
+        return rule_answer(
+            opened.head,
+            opened.sections,
+            wanted,
             offset=offset,
-            match=match,
+            asked=asked,
+            known=Known(self._reaches, edge_vlans(opened.sections.subject)),
             full=full,
         )
 

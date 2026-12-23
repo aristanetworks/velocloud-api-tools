@@ -10,25 +10,31 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cached_property
 from itertools import groupby
-from typing import Final, Literal, get_args
+from typing import Final, get_args
 
 from pyvelo.core import Origin
+from pyvelo.core.json import Json
 from pyvelo.manage.model.rule_match import Side
 from pyvelo.view.answer import Item, bracketed, clipped
 from pyvelo.view.layers import label
 from pyvelo.view.match_text import Cell, MatchedSide
+from pyvelo.view.not_covered import RuleSection
 from pyvelo.view.policy_text import USUAL_ROUTE
 
 DEFAULT_MARK: Final = "d"
 """What the number of a default rule begins with."""
 _UNKNOWN: Final = "?"
+_UNSURE: Final = "~"
+_UNSURE_MEANS: Final = (
+    f"{_UNSURE}: only might match what was asked; it covers part of it, or has a"
+    " condition that cannot be compared with it"
+)
 _USUAL: Final = "usual"
 _LONGEST_CELL: Final = 240
 _LONGEST_NOTES: Final = 2000
 _LONGEST_USUAL: Final = 160
 IP_NOT_STATED: Final = "IP version not stated"
 
-type RuleSection = Literal["firewall", "business_policy"]
 _ALWAYS: Final[Mapping[RuleSection, frozenset[Cell]]] = {
     "firewall": frozenset({"from", "to", "service", "action"}),
     "business_policy": frozenset({"from", "to", "service", "app", "action", "route"}),
@@ -41,6 +47,7 @@ class RuleItem(Item):
     """A rule, as a sentence for a search and as the cells of a table."""
 
     segment: str
+    segment_id: Json
     number: str
     name: str
     origin: Origin
@@ -48,13 +55,24 @@ class RuleItem(Item):
     version: str
     sides: Mapping[Side, MatchedSide]
     cells: Mapping[Cell, str]
+    versions: frozenset[int]
+    """The IP versions it is for; none where that is not stated or not understood."""
+    unclear: frozenset[Side]
+    """The sides that a field which is not understood may limit."""
+    limited: frozenset[Side]
+    """The sides limited by something no VLAN or address can be compared with."""
     problems: tuple[tuple[Cell | None, str], ...]
     """Each field that is not understood, and the cell it belongs in, if any."""
+    is_unsure: bool = False
+    """Whether it only might match what was asked."""
 
     @property
-    def ip_versions(self) -> frozenset[int]:
-        """The IP versions the rule matches."""
-        return frozenset(v for v in (4, 6) if f"IPv{v}" in self.version)
+    def shown(self) -> str:
+        """All its row shows, blank cells and comment in full, and its groups."""
+        service = f"{self.version} {self.cells['service']}"
+        return "\n".join(
+            (self.name, service, *self.cells.values(), *self.groups, self.also)
+        )
 
     @property
     def unknown_cells(self) -> frozenset[Cell | None]:
@@ -165,7 +183,8 @@ class RuleTable:
         own = [marks[text] for cell, text in rule.problems if self._is_apart(cell)]
         origin = [str(rule.origin)] if self.has_origins else []
         name = " ".join((clipped(rule.name, _LONGEST_CELL), *dict.fromkeys(own)))
-        cells = [rule.number, name, *origin]
+        number = f"{rule.number}{_UNSURE * rule.is_unsure}"
+        cells = [number, name, *origin]
         cells += [self._cell(rule, cell) for cell in self.columns]
         while not cells[-1]:
             cells.pop()
@@ -218,4 +237,6 @@ class RuleTable:
             lines.append(
                 self._row(item, marks) if isinstance(item, RuleItem) else item.text
             )
+        if any(rule.is_unsure for rule in rules):
+            lines.append(_UNSURE_MEANS)
         return [*lines, *(["not understood:", *notes] if notes else [])]

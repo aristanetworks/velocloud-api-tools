@@ -306,3 +306,9 @@ async def test_a_segment_is_found_by_its_name_in_each_section_that_has_it() -> N
     found = groups_of(await asked(lab(), "global segment"))
     assert "profile ut1-spoke  section=vpn  [Global Segment]" in found
     assert any("section=firewall  [Global Segment]" in where for where in found)
+
+
+async def test_a_view_says_how_many_edges_the_tenant_has() -> None:
+    vco = lab()
+    listed = len(vco.edges)
+    assert (await opened(with_edges(vco, 3))).edge_count == listed + 3

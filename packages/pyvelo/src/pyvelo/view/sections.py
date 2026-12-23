@@ -7,14 +7,18 @@ from typing import Final, get_args
 from pyvelo.view.answer import Answer, Unseen, compose
 from pyvelo.view.fact_sections import routing, services
 from pyvelo.view.layers import Subject
-from pyvelo.view.not_covered import NOT_COVERED, Section
+from pyvelo.view.not_covered import (
+    NOT_COVERED,
+    ConfigSection,
+    RuleSection,
+    Section,
+)
 from pyvelo.view.overlay import vpn, wan_links
 from pyvelo.view.ports import interfaces
 from pyvelo.view.rules import business_policy, firewall
 from pyvelo.view.section import Shown
 from pyvelo.view.vlans import vlans
 
-SECTIONS: Final[tuple[Section, ...]] = get_args(Section.__value__)
 _SHOW: Final[Mapping[Section, Callable[[Subject], Shown]]] = {
     "interfaces": interfaces,
     "vlans": vlans,
@@ -26,6 +30,9 @@ _SHOW: Final[Mapping[Section, Callable[[Subject], Shown]]] = {
     "services": services,
 }
 _LONGEST_SUMMARY_UNSEEN: Final = 700
+SECTIONS: Final = tuple(_SHOW)
+_CONFIG_SECTIONS: Final[tuple[ConfigSection, ...]] = get_args(ConfigSection.__value__)
+_RULE_SECTIONS: Final[tuple[RuleSection, ...]] = get_args(RuleSection.__value__)
 _FACT_SECTIONS: Final[frozenset[Section]] = frozenset({"routing", "services"})
 
 
@@ -49,12 +56,24 @@ class Sections:
         return {section: self.shown(section) for section in SECTIONS}
 
 
-def checked_section(section: str) -> Section:
-    """*section* as one there is; ValueError naming them all if there is none."""
-    for one in SECTIONS:
+def config_section(section: str) -> ConfigSection:
+    """*section* as one that is not of rules; ValueError saying what to give."""
+    for one in _CONFIG_SECTIONS:
         if one == section:
             return one
-    raise ValueError(f"no section {section!r}; give one of {', '.join(SECTIONS)}")
+    if section in _RULE_SECTIONS:
+        raise ValueError(f"section {section!r} is of rules; ask rules() for it")
+    known = ", ".join(_CONFIG_SECTIONS)
+    raise ValueError(f"no section {section!r}; give one of {known}")
+
+
+def rule_section(section: str) -> RuleSection:
+    """*section* as one of rules; ValueError naming them for any other."""
+    for one in _RULE_SECTIONS:
+        if one == section:
+            return one
+    known = ", ".join(_RULE_SECTIONS)
+    raise ValueError(f"section {section!r} is not of rules; give one of {known}")
 
 
 def not_covered(section: Section | None = None) -> list[Unseen]:
@@ -67,7 +86,7 @@ def not_covered(section: Section | None = None) -> list[Unseen]:
 
 
 def section_answer(
-    head: str, sections: Sections, section: Section, offset: int
+    head: str, sections: Sections, section: ConfigSection, offset: int
 ) -> Answer:
     """The answer for one *section*, from its item *offset*."""
     shown = sections.shown(section)
@@ -97,7 +116,7 @@ def summary_answer(head: str, sections: Sections) -> Answer:
         unseen for one in shown.values() for item in one.items for unseen in item.unseen
     ]
     return compose(
-        [head, *lines],
+        [head, *lines, f"rules() lists the rules of {' and '.join(_RULE_SECTIONS)}"],
         unseen=[*held, *not_covered()],
         longest_unseen=_LONGEST_SUMMARY_UNSEEN,
     )

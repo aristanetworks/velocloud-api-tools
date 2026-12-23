@@ -44,6 +44,12 @@ def _network(text: str) -> _Network | None:
         return None
 
 
+def has_text(text: str, wanted: str) -> bool:
+    """Whether *text* holds *wanted*, in any case, as it is or as a line quotes it."""
+    folded = text.casefold()
+    return any(form.casefold() in folded for form in (wanted, json_text(wanted)[1:-1]))
+
+
 @dataclass(frozen=True)
 class Wanted:
     """What a search looks for: text in any case, or an address and what overlaps it."""
@@ -58,9 +64,7 @@ class Wanted:
     def is_in(self, text: str) -> bool:
         """Whether *text* holds the text, or an address that overlaps the address."""
         if self.network is None:
-            folded = _LABELS.sub("", text).casefold()
-            quoted = json_text(self.text)[1:-1]
-            return any(form.casefold() in folded for form in (self.text, quoted))
+            return has_text(_LABELS.sub("", text), self.text)
         return any(self._overlaps(found) for found in _ADDRESS.findall(text))
 
     def is_segment_of(self, heading: str) -> bool:
@@ -117,7 +121,6 @@ class ListedGroup:
     heading: str
     name: str
     words: Read[str]
-    has_domains: bool = False
 
     @property
     def line(self) -> str:
@@ -131,11 +134,6 @@ class ListedGroup:
         """Whether the group's name or what it holds has what is *wanted*."""
         return wanted.is_in(self.line) or wanted.is_in(self.name)
 
-    def may_hold(self, wanted: Wanted) -> bool:
-        """As `has`, and for an address any group of domains or one not shown."""
-        is_unclear = self.has_domains or isinstance(self.words, Unrepresentable)
-        return self.has(wanted) or (wanted.network is not None and is_unclear)
-
 
 def _listed_group(
     heading: str, kind: ObjectGroupKind, row: dict[str, Json], names: Names
@@ -144,8 +142,7 @@ def _listed_group(
     match seen.value:
         case AddressGroup() | ServiceGroup() as group if not seen.held:
             text = words(group, without=_KIND_AND_NAME)
-            has_domains = isinstance(group, AddressGroup) and bool(group.domains)
-            return ListedGroup(heading, vco_name(row), text, has_domains)
+            return ListedGroup(heading, vco_name(row), text)
         case _:
             why = Unrepresentable("; ".join(seen.held.values()))
             return ListedGroup(heading, vco_name(row), why)
