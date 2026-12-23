@@ -2,12 +2,16 @@
 
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
+from functools import cached_property
 
 from pyvelo.core import Origin
 from pyvelo.core.json import Json
 from pyvelo.manage.bindings.base import Names
 from pyvelo.manage.bindings.helpers import as_object, rows_at
+from pyvelo.manage.flatten import FieldPath, overlaps
 from pyvelo.manage.identity import ConfiguredWire
+from pyvelo.manage.model import Edge, Profile
+from pyvelo.manage.read import Observation, read_edge, read_profile
 from pyvelo.manage.snapshot import EdgeWire, Module, ProfileWire
 
 
@@ -28,6 +32,32 @@ class LayeredSegment:
 
 
 @dataclass(frozen=True)
+class Reading[R: (Edge, Profile)]:
+    """A document as far as it could be read, and why the rest could not.
+
+    A reason given for the whole document is left out: it says the document cannot be
+    managed, while everything read is still in *value*.
+    """
+
+    value: R
+    reasons: Mapping[FieldPath, str]
+
+    @classmethod
+    def of(cls, value: R, seen: Observation) -> "Reading[R]":
+        """The reading of *seen*, whose value is *value*."""
+        reasons = {**seen.details, **seen.held}
+        return cls(value, {path: why for path, why in reasons.items() if path})
+
+    def under(self, *paths: FieldPath) -> dict[FieldPath, str]:
+        """The reasons for anything in, or holding, any of *paths*."""
+        return {
+            at: why
+            for at, why in self.reasons.items()
+            if any(overlaps(at, path) for path in paths)
+        }
+
+
+@dataclass(frozen=True)
 class Subject:
     """An edge and the profile under it, or a profile alone, with all names."""
 
@@ -40,6 +70,23 @@ class Subject:
         """The wires there are, the edge's first."""
         wires = {Origin.EDGE: self.edge, Origin.PROFILE: self.profile}
         return {origin: wire for origin, wire in wires.items() if wire is not None}
+
+    @cached_property
+    def edge_reading(self) -> Reading[Edge] | None:
+        """The edge's own document."""
+        if self.edge is None:
+            return None
+        seen = read_edge(self.edge, self.names)
+        return Reading.of(seen.value, seen) if isinstance(seen.value, Edge) else None
+
+    @cached_property
+    def profile_reading(self) -> Reading[Profile] | None:
+        """The profile's document."""
+        if self.profile is None:
+            return None
+        seen = read_profile(self.profile, self.names)
+        found = seen.value
+        return Reading.of(found, seen) if isinstance(found, Profile) else None
 
     def data(self, origin: Origin, module: Module) -> dict[str, Json]:
         """The data of *module* in layer *origin*; empty where it has none."""

@@ -1,6 +1,6 @@
 """Reads of a profile's per-family port settings: switched, routed and disabled."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from typing import Final
 
 from pyvelo.core.json import Json, is_dict
@@ -26,24 +26,35 @@ def _unmodelled(family: str, row: dict[str, Json]) -> bool:
     return row.get("type") in UNMODELLED_TYPES or row.get("name") in known
 
 
-def _family(family: str, block: dict[str, Json], at: RowContext) -> Read[ModelSettings]:
+def read_ports(
+    family: str, block: dict[str, Json], at: RowContext
+) -> Iterator[tuple[str, Read[Interface]]]:
+    """Each wired and SFP port row of *family*'s settings *block*, or why not."""
     lan = lan_ports(family)
     rows: list[tuple[dict[str, Json], _Reader]] = [
         *((row, read_switched) for row in rows_at(block, "lan", "interfaces")),
         *((row, read_routed) for row in rows_at(block, "routedInterfaces")),
     ]
-    found: dict[str, Interface] = {}
+    seen: set[str] = set()
     for row, read in rows:
         port = row.get("name")
         label = f"models.{family} port {port}"
         if not isinstance(port, str) or port not in lan:
-            if _unmodelled(family, row):
-                continue
-            return Unrepresentable(f"{label}: no {family} port has this name")
-        if port in found:
-            return Unrepresentable(f"{label}: listed twice")
-        disabled = row.get("disabled") is True
-        interface = Disabled(mode="disabled") if disabled else read(label, row, at)
+            if not _unmodelled(family, row):
+                reason = f"{label}: no {family} port has this name"
+                yield str(port), Unrepresentable(reason)
+        elif port in seen:
+            yield port, Unrepresentable(f"{label}: listed twice")
+        else:
+            seen.add(port)
+            disabled = row.get("disabled") is True
+            yield port, Disabled(mode="disabled") if disabled else read(label, row, at)
+
+
+def _family(family: str, block: dict[str, Json], at: RowContext) -> Read[ModelSettings]:
+    lan = lan_ports(family)
+    found: dict[str, Interface] = {}
+    for port, interface in read_ports(family, block, at):
         if isinstance(interface, Unrepresentable):
             return interface
         found[port] = interface
@@ -55,6 +66,11 @@ def _family(family: str, block: dict[str, Json], at: RowContext) -> Read[ModelSe
     )
 
 
+def row_context(wire: ProfileWire) -> RowContext:
+    """The names the port rows of *wire* refer to by ID."""
+    return RowContext(vlan_names(wire), segment_ids(wire))
+
+
 def _models(wire: ProfileWire, names: Names) -> Read[dict[str, ModelSettings]]:
     """The profile's port settings by family; one unreadable family holds them all."""
     del names
@@ -62,7 +78,7 @@ def _models(wire: ProfileWire, names: Names) -> Read[dict[str, ModelSettings]]:
     blocks = models if is_dict(models) else {}
     if unknown := sorted(set(blocks) - FAMILIES):
         return Unrepresentable(f"models: no known device family {', '.join(unknown)}")
-    at = RowContext(vlan_names(wire), segment_ids(wire))
+    at = row_context(wire)
     found: dict[str, ModelSettings] = {}
     for family, block in sorted(blocks.items()):
         if ignored(family) is not None:
