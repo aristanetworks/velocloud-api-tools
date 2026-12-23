@@ -15,7 +15,7 @@ from ipaddress import (
     ip_address,
     ip_network,
 )
-from typing import Final, NamedTuple, Self
+from typing import Final, NamedTuple, Self, get_args
 
 from pyvelo.client.models.configuration.common import RuleMatchType
 from pyvelo.core.json import ABSENT, Absent, Json, is_dict, is_list
@@ -25,6 +25,7 @@ from pyvelo.manage.bindings.rules_get import ANY_HOST
 type Network = IPv4Network | IPv6Network
 
 WILDCARD: Final[RuleMatchType] = "wildcard"
+MASK_TYPES: Final[tuple[RuleMatchType, ...]] = get_args(RuleMatchType)
 ANY_MASKS: Final = ("any", ANY_HOST, str(IPv6Address(2**128 - 1)))
 
 
@@ -132,7 +133,8 @@ def _merged(spans: Sequence[Span]) -> tuple[Span, ...]:
 def group_reach(row: Mapping[str, Json]) -> Reach:
     """The addresses of the address group in *row*.
 
-    How the mask of a wildcard entry is stored is not known, so it is not understood.
+    The VCO stores the mask of a wildcard entry as a netmask; one that is no plain
+    netmask may have been sent as a wildcard, so it is not understood.
     """
     rows = row.get("data")
     entries = rows if is_list(rows) else []
@@ -140,15 +142,15 @@ def group_reach(row: Mapping[str, Json]) -> Reach:
     has_domains, is_understood = False, bool(entries)
     for entry in entries:
         held = entry if is_dict(entry) else {}
-        ip, kind = held.get("ip"), held.get("rule_type")
+        ip, domain, kind = held.get("ip"), held.get("domain"), held.get("rule_type")
         span = (
             span_of(ip, held.get("mask", ABSENT))
-            if isinstance(ip, str) and kind != WILDCARD
+            if isinstance(ip, str) and domain is None and kind in MASK_TYPES
             else None
         )
-        if span is not None:
+        if span is not None and (kind != WILDCARD or span.is_network):
             spans.append(span)
-        elif ip is None and isinstance(held.get("domain"), str):
+        elif ip is None and isinstance(domain, str):
             has_domains = True
         else:
             is_understood = False

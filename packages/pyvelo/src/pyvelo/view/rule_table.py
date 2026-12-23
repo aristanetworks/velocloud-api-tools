@@ -13,6 +13,7 @@ from itertools import groupby
 from typing import Final, get_args
 
 from pyvelo.core import Origin
+from pyvelo.core.json import Json
 from pyvelo.manage.model.rule_match import Side
 from pyvelo.view.answer import Item, bracketed, clipped
 from pyvelo.view.layers import label
@@ -46,6 +47,7 @@ class RuleItem(Item):
     """A rule, as a sentence for a search and as the cells of a table."""
 
     segment: str
+    segment_id: Json
     number: str
     name: str
     origin: Origin

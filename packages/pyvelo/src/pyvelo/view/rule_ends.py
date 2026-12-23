@@ -12,6 +12,7 @@ from typing import Final, NamedTuple
 from pyvelo.manage.model.rule_match import Side
 from pyvelo.view.reach import NOT_UNDERSTOOD, Network, Reach, Span
 from pyvelo.view.rule_table import RuleItem
+from pyvelo.view.vlans import EdgeVlan
 
 _LAST_VLAN: Final = 4094
 _V4: Final = 4
@@ -100,11 +101,13 @@ class Known:
     """What decides whether an end is in a rule: groups by logical ID, and VLANs."""
 
     groups: Mapping[str, Reach]
-    subnets: Mapping[int, tuple[IPv4Network, ...]]
-    """The IPv4 subnets of each VLAN that are certain; its IPv6 ones never are."""
+    vlans: Mapping[int, EdgeVlan]
+    """The edge's VLANs by number; what IPv6 subnets they have is never known."""
 
     def judged(self, rule: RuleItem, side: Side, end: RuleEnd) -> Judged:
         """How *side* of *rule* stands to *end*."""
+        if isinstance(end, VlanEnd) and self._is_elsewhere(rule, end.number):
+            return Judged(Could.NO, Names.NO)
         could = min(self._vlan_fit(rule, side, end), self._address_fit(rule, side, end))
         if could is Could.NO:
             return Judged(could, Names.NO)
@@ -116,6 +119,16 @@ class Known:
             names = Names.UNDECIDED
         return Judged(could, names)
 
+    def _is_elsewhere(self, rule: RuleItem, vlan: int) -> bool:
+        """Whether VLAN *vlan* is in another segment than *rule*."""
+        found = self.vlans.get(vlan)
+        ids = (rule.segment_id, None if found is None else found.segment_id)
+        return None not in ids and ids[0] != ids[1]
+
+    def _subnets(self, vlan: int) -> Sequence[Network] | None:
+        found = self.vlans.get(vlan)
+        return None if found is None else found.subnets
+
     def _group(self, rule: RuleItem, side: Side) -> Reach | None:
         group = rule.sides[side].group_id
         return None if group is None else self.groups.get(group, NOT_UNDERSTOOD)
@@ -126,12 +139,23 @@ class Known:
             return Could.YES
         if isinstance(end, VlanEnd):
             found = Could.YES if vlan == end.number else Could.NO
-        elif end.version == _V4 and vlan in self.subnets:
-            spans = tuple(map(Span.of, self.subnets[vlan]))
-            found = _fit(Reach(spans, is_closed=True), _V4, [end])
-        else:
+        elif (
+            end.version != _V4
+            or (subnets := self._subnets(vlan)) is None
+            or self._is_elsewhere(rule, vlan)
+        ):
             found = Could.MIGHT
+        else:
+            spans = tuple(map(Span.of, subnets))
+            found = self._before_nat(
+                rule, side, _fit(Reach(spans, is_closed=True), _V4, [end])
+            )
         return self._beside_group(rule, side, found)
+
+    @staticmethod
+    def _before_nat(rule: RuleItem, side: Side, found: Could) -> Could:
+        """*found*, but never a certain no where another address can be meant."""
+        return max(found, Could.MIGHT) if rule.sides[side].is_before_nat else found
 
     def _beside_group(self, rule: RuleItem, side: Side, found: Could) -> Could:
         """*found*, but never a certain no: a group can win over the rest of a side."""
@@ -145,7 +169,7 @@ class Known:
             return self._version_fit(rule, side, end.version, [end])
         fits = {
             self._version_fit(
-                rule, side, v, self.subnets.get(end.number) if v == _V4 else None
+                rule, side, v, self._subnets(end.number) if v == _V4 else None
             )
             for v in versions
         }
@@ -161,9 +185,11 @@ class Known:
         own = rule.sides[side].reaches.get(version)
         found = Could.YES if own is None else _fit(own, version, asked)
         group = self._group(rule, side)
-        if group is None:
-            return found
-        return min(self._beside_group(rule, side, found), _fit(group, version, asked))
+        if group is not None:
+            found = min(
+                self._beside_group(rule, side, found), _fit(group, version, asked)
+            )
+        return self._before_nat(rule, side, found)
 
     def _names(self, rule: RuleItem, side: Side, end: RuleEnd) -> Names:
         held = rule.sides[side]
@@ -185,7 +211,7 @@ class Ends:
     either_side: RuleEnd | None = None
 
     def __post_init__(self) -> None:
-        """Refuse an end for either side together with one for a certain side."""
+        """Refuse ends that cannot be asked about together."""
         others = {"source": self.source, "destination": self.destination}
         for name, end in others.items():
             if self.either_side is not None and end is not None:
@@ -193,6 +219,16 @@ class Ends:
                     f"either_side cannot be given with {name}; give either_side alone,"
                     " or source and destination"
                 )
+        versions = {
+            end.version
+            for end in others.values()
+            if end is not None and not isinstance(end, VlanEnd)
+        }
+        if len(versions) > 1:
+            raise ValueError(
+                "source and destination are of different IP versions; give both as"
+                " IPv4 or both as IPv6"
+            )
 
     def __bool__(self) -> bool:
         """Whether any end is asked about."""

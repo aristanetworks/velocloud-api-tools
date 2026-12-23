@@ -44,6 +44,7 @@ from pyvelo.view.match_text import (
     FROM_AND_TO,
     MATCH,
     MATCH_CELLS,
+    VLAN_TYPE_KEY,
     Cell,
     Matched,
     match_words,
@@ -99,9 +100,13 @@ def _cell(problem: Problem) -> Cell | None:
 
 
 def _sides(problem: Problem) -> tuple[Side, ...]:
-    """The sides of a rule that *problem*, a field of its match, may limit."""
+    """The sides of a rule that *problem* may limit."""
+    if problem.path == (ACTION, "routeType"):
+        return ("destination",)
+    if problem.path[0] != MATCH:
+        return ()
     cell = _cell(problem)
-    if cell is None or problem.path == (MATCH, "ipVersion"):
+    if cell is None or problem.path[1:] in (("ipVersion",), (VLAN_TYPE_KEY,)):
         return tuple(FROM_AND_TO)
     return tuple(side for side, word in FROM_AND_TO.items() if word == cell)
 
@@ -111,6 +116,7 @@ class _At:
     """Where a rule stands: its table heading, its number there, and its layer."""
 
     segment: str
+    segment_id: Json
     heading: str
     number: str
     origin: Origin
@@ -150,6 +156,7 @@ def _rule_item(  # noqa: PLR0913 (a rule's parts, each by keyword)
         " ".join((matched.networks, *(problem.full for problem in problems), comment)),
         tuple(Unseen(where, problem.full, "not_understood") for problem in problems),
         segment=at.segment,
+        segment_id=at.segment_id,
         number=at.number,
         name=shown_name(_stored_name(row)),
         origin=at.origin,
@@ -159,7 +166,7 @@ def _rule_item(  # noqa: PLR0913 (a rule's parts, each by keyword)
         else matched.version,
         versions=matched.versions,
         sides=matched.sides,
-        unclear=frozenset(side for one in unknown for side in _sides(one)),
+        unclear=frozenset(side for one in (*unknown, *others) for side in _sides(one)),
         limited=frozenset(
             side
             for side, held in matched.sides.items()
@@ -294,7 +301,17 @@ def _placed(
     for count, (origin, row) in enumerate(segment.rows(key), start=1):
         name = shown_name(_stored_name(row))
         named = name if mark else f"{count} {name}"
-        yield _At(segment.name, heading, f"{mark}{count}", origin, named), row
+        yield (
+            _At(
+                segment.name,
+                segment.segment_id,
+                heading,
+                f"{mark}{count}",
+                origin,
+                named,
+            ),
+            row,
+        )
 
 
 def _made_match(name: str, subject: Subject) -> str | None:

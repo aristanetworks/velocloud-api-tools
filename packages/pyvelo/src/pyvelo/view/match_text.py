@@ -3,7 +3,7 @@
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from ipaddress import ip_network
-from typing import Final, Literal, get_args
+from typing import Final, Literal
 
 from pyvelo.client.models.configuration.common import RuleMatchType
 from pyvelo.core.json import ABSENT, Absent, Json
@@ -26,6 +26,7 @@ from pyvelo.view.answer import shown_name
 from pyvelo.view.layers import Subject
 from pyvelo.view.reach import (
     ANY_MASKS,
+    MASK_TYPES,
     NOT_UNDERSTOOD,
     WILDCARD,
     Reach,
@@ -43,7 +44,7 @@ _ANY: Final = "any"
 _NO_MASKS: Final = (*ANY_MASKS, None, ABSENT)
 _USUAL_MASK_TYPE: Final[RuleMatchType] = "prefix"
 _PROTOCOLS: Final = protocols_by_number(IP_PROTOCOL_NUMBERS)
-_VLAN_TYPE_KEY: Final = "vlan_type"
+VLAN_TYPE_KEY: Final = "vlan_type"
 _LOCAL: Final = "local"
 _VLAN_TYPES: Final = {"end-to-end": "", _LOCAL: "local VLAN only"}
 _VERSIONS: Final[Mapping[str, tuple[int, ...]]] = {
@@ -89,6 +90,8 @@ class MatchedSide:
     """The addresses of each IP version that is limited, and only of those."""
     is_limited: bool
     """Whether something no VLAN or address can be compared with limits this side."""
+    is_before_nat: bool
+    """Whether its addresses are those before NAT, which others may become."""
     is_any: bool
     """Whether no address or group restricts this side."""
 
@@ -222,26 +225,31 @@ def _addresses(
 def _reaches(
     rule: StoredRule, side: Side, addresses: Mapping[int, _End]
 ) -> dict[int, Reach]:
-    """What each IP version is limited to; a version open to any has no entry."""
-    ips = _ip_keys(side)
-    stored = {version: rule.value(MATCH, key) for version, key in ips.items()}
+    """What each IP version is limited to; a version open to any has no entry.
+
+    How a rule stores a wildcard mask is not known, so what it holds is not either.
+    """
+    kind = rule.value(MATCH, SIDE_KEYS[side].rule_type)
+    is_certain = kind is ABSENT or (kind in MASK_TYPES and kind != WILDCARD)
+    stored = {version: rule.value(MATCH, k) for version, k in _ip_keys(side).items()}
     is_open = all(ip == _ANY or ip is ABSENT for ip in stored.values())
     found: dict[int, Reach] = {}
     for version, ip in stored.items():
         end = addresses.get(version)
         if ip == _ANY or is_open or (end is not None and end.span is None):
             continue
-        if end is None or end.span is None or end.span.address.version != version:
-            found[version] = NOT_UNDERSTOOD
-            continue
-        before_nat = _is_before_nat(rule, ips[version])
-        found[version] = Reach((end.span,), not before_nat, is_understood=True)
+        span = None if end is None else end.span
+        found[version] = (
+            Reach((span,), is_closed=True, is_understood=True)
+            if span and span.address.version == version and is_certain
+            else NOT_UNDERSTOOD
+        )
     return found
 
 
 def _mask_type(rule: StoredRule, side: Side, addresses: Iterable[_End]) -> str:
     """How the mask is read, where that is not the usual or said with the address."""
-    words = {kind: f"(mask type {kind})" for kind in get_args(RuleMatchType)}
+    words = {kind: f"(mask type {kind})" for kind in MASK_TYPES}
     words[_USUAL_MASK_TYPE] = ""
     if any(end.span for end in addresses):
         words[WILDCARD] = ""
@@ -294,10 +302,6 @@ def _before_nat_key(ip_key: str) -> str:
     return f"{ip_key.removesuffix('V6')}_prenat_enabled{ip_key[3:]}"
 
 
-def _is_before_nat(rule: StoredRule, ip_key: str) -> bool:
-    return rule.value(MATCH, _before_nat_key(ip_key)) not in (0, ABSENT)
-
-
 def _before_nat(rule: StoredRule, side: Side) -> list[str]:
     v4, v6 = map(_before_nat_key, _ip_keys(side).values())
     words = {v4: "as before NAT", v6: "as before NAT for IPv6"}
@@ -322,12 +326,16 @@ def _side(rule: StoredRule, side: Side, subject: Subject) -> MatchedSide:
         for group in GROUP_KINDS
     }
     vlan, *others = ends.values()
-    number = rule.value(MATCH, _VLAN_KEYS[side])
+    vlan_number = rule.value(MATCH, _VLAN_KEYS[side])
     group = rule.value(MATCH, keys.address_group)
     mask_type = _mask_type(rule, side, addresses.values())
     before_nat = _before_nat(rule, side)
+    is_before_nat = any(
+        rule.value(MATCH, _before_nat_key(key)) not in (0, ABSENT)
+        for key in _ip_keys(side).values()
+    )
     is_a_site = any(end.span is None for end in addresses.values())
-    is_local = rule.value(MATCH, _VLAN_TYPE_KEY) == _LOCAL
+    is_local = rule.value(MATCH, VLAN_TYPE_KEY) == _LOCAL
     words = [
         *ends.values(),
         *(end.text for end in addresses.values()),
@@ -339,11 +347,12 @@ def _side(rule: StoredRule, side: Side, subject: Subject) -> MatchedSide:
         service_group=groups["ServiceGroup"],
         notes=" ".join(filter(None, [mask_type, *before_nat])),
         ports=_ports_text(rule, side),
-        vlan=number if vlan and is_int(number) else None,
+        vlan=vlan_number if vlan and is_int(vlan_number) else None,
         networks=tuple(str(end.span.cover) for end in addresses.values() if end.span),
-        group_id=group if isinstance(group, str) else None,
+        group_id=None if group is None or group is ABSENT else str(group),
         reaches=_reaches(rule, side, addresses),
-        is_limited=any(others) or bool(before_nat) or is_a_site or is_local,
+        is_limited=any(others) or is_before_nat or is_a_site or is_local,
+        is_before_nat=is_before_nat,
         is_any=_is_any(rule, side),
     )
 
@@ -411,7 +420,7 @@ def match_words(rule: StoredRule, subject: Subject) -> Matched:
     application, category = _applications(rule, subject.names)
     client = [
         rule.take(MATCH, "os_version", say=number("client OS number {}")),
-        rule.take(MATCH, _VLAN_TYPE_KEY, say=one_of(_VLAN_TYPES)),
+        rule.take(MATCH, VLAN_TYPE_KEY, say=one_of(_VLAN_TYPES)),
     ]
     return Matched(
         application=application,
@@ -443,5 +452,5 @@ MATCH_CELLS: Final[Mapping[str, Cell]] = {
     **_side_cells("destination", "to"),
     **dict.fromkeys((PROTOCOL_KEY, "dscp", "ipVersion"), "service"),
     **dict.fromkeys(("appid", "classid"), "app"),
-    **dict.fromkeys(("os_version", _VLAN_TYPE_KEY), "from"),
+    **dict.fromkeys(("os_version", VLAN_TYPE_KEY), "from"),
 }

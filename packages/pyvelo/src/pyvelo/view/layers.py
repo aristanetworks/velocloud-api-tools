@@ -20,6 +20,7 @@ class LayeredSegment:
     """A segment's entry in one module, from each layer that has one."""
 
     name: str
+    segment_id: Json
     entries: dict[Origin, dict[str, Json]] = field(
         default_factory=dict[Origin, dict[str, Json]]
     )
@@ -118,7 +119,7 @@ class Subject:
                 key = str(embedded.get("segmentId", name))
                 segment = by_id.get(key)
                 if segment is None or origin in segment.entries:
-                    segment = LayeredSegment(name)
+                    segment = LayeredSegment(name, embedded.get("segmentId"))
                     found.append(segment)
                     by_id.setdefault(key, segment)
                 segment.entries[origin] = entry

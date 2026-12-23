@@ -96,16 +96,12 @@ async def ask(vco: LabVco, *, edge: bool = False, **asked: Any) -> Answer:
 def found(answer: Answer) -> dict[str, bool]:
     if "\n#|" not in answer.text:
         return {}
-    lines = answer.text.splitlines()
-    marked = {n for line in lines if (n := line.split("|")[0]).endswith("~")}
-    rows = [
-        line.replace("~|", "|", 1) if line.split("|")[0] in marked else line
-        for line in lines
-    ]
-    plain = Answer("\n".join(rows), truncated=False, unseen=())
+    unsure = re.findall(r"^d?\d+(~?)\|", answer.text, re.MULTILINE)
+    unmarked = re.sub(r"^(d?\d+)~\|", r"\1|", answer.text, flags=re.MULTILINE)
+    rows = table(Answer(unmarked, truncated=False, unseen=()))
     return {
-        re.sub(r" !\d*$", "", row["name"]): f"{row['#']}~" in marked
-        for row in table(plain)
+        re.sub(r" !\d*$", "", row["name"]): bool(mark)
+        for row, mark in zip(rows, unsure, strict=True)
         if row["#"][0] != "d"
     }
 
@@ -324,6 +320,108 @@ async def test_what_has_no_address_to_compare_is_kept_but_never_named() -> None:
     assert "3 more have a condition not understood" in strict.text
 
 
+FAR_24: Final = source("198.51.100.0", "255.255.255.0")
+NEAR_16: Final = source("10.7.0.0", MASK_16)
+UNSETTLED: Final[dict[str, Change]] = {
+    "wildcard mask": both(FAR_24, at("match", "s_rule_type", value="wildcard")),
+    "wildcard mask that holds it": both(
+        source("10.7.3.4", "0.0.255.255"),
+        at("match", "s_rule_type", value="wildcard"),
+    ),
+    "odd mask type": both(FAR_24, at("match", "s_rule_type", value="odd")),
+    "odd mask type that holds it": both(
+        NEAR_16, at("match", "s_rule_type", value="odd")
+    ),
+    "odd group entry": source_group("odd-type"),
+    "group entry with a domain too": source_group("both-kinds"),
+    "group that is a number": both(FAR_24, at("match", "sAddressGroup", value=5)),
+    "group before NAT": both(
+        source_group("far"), at("match", "sip_prenat_enabled", value=1)
+    ),
+}
+
+
+@pytest.mark.parametrize("case", UNSETTLED)
+async def test_what_cannot_be_read_for_certain_settles_nothing(case: str) -> None:
+    vco = with_rules(named("it", UNSETTLED[case]))
+    odd = entry("198.51.100.0", "255.255.255.0")
+    vco.groups += [
+        group_row("t", "id-odd-type", "address_group", [odd | {"rule_type": "odd"}]),
+        group_row("b", "id-both-kinds", "address_group", [odd | {"domain": "a.b"}]),
+    ]
+    assert found(await ask(vco, source=ONE)) == {"it": True}
+    assert found(await ask(vco, source=ONE, strict=True)) == {}
+
+
+async def test_a_group_entry_typed_as_a_wildcard_is_stored_as_a_netmask() -> None:
+    typed = {"ip": "10.7.0.0", "mask": MASK_16, "rule_type": "wildcard"}
+    vco = with_rules(named("it", source_group("typed")))
+    vco.groups.append(group_row("typed", "id-typed", "address_group", [typed]))
+    assert found(await ask(vco, source=ONE, strict=True)) == {"it": False}
+    assert found(await ask(vco, source=ip_network("10.8.0.1/32"))) == {}
+
+
+async def test_a_vlan_before_nat_is_not_settled_by_its_subnet() -> None:
+    before = both(vlan(20), at("match", "sip_prenat_enabled", value=1))
+    vco = with_vlan_20(with_rules(named("it", before)), "10.7.3.1/24")
+    end = ip_network("192.0.2.1/32")
+    assert found(await ask(vco, edge=True, source=end)) == {"it": True}
+    assert found(await ask(vco, edge=True, source=VlanEnd(30))) == {}
+
+
+async def test_rules_of_a_segment_an_edges_vlan_is_not_in_cannot_apply() -> None:
+    vco = with_vlan_20(with_rules(named("own-any"), named("own", vlan(20))), None)
+    modules: Any = vco.profiles["ut1-spoke"]["modules"]
+    guest = {"name": "guest", "segmentId": 77, "type": "REGULAR"}
+    others = [rule("firewall", named("guest-any")), rule("firewall", vlan(20))]
+    modules["firewall"]["data"]["segments"].append(
+        {"segment": guest, "outbound": others}
+    )
+    assert list(found(await ask(vco, edge=True, source=VLAN_20))) == ["own-any", "own"]
+    assert list(found(await ask(vco, edge=True, source=VLAN_20, strict=True))) == [
+        "own"
+    ]
+    everywhere = await ask(vco, source=VLAN_20)
+    assert list(found(everywhere)) == ["own-any", "own", "guest-any", "example"]
+
+
+async def test_an_address_is_unsure_for_a_vlan_the_segment_does_not_have() -> None:
+    vco = with_vlan_20(with_rules(named("own")), "10.7.3.1/24")
+    modules: Any = vco.profiles["ut1-spoke"]["modules"]
+    guest = {"name": "guest", "segmentId": 77, "type": "REGULAR"}
+    modules["firewall"]["data"]["segments"].append(
+        {"segment": guest, "outbound": [rule("firewall", named("it", vlan(20)))]}
+    )
+    assert found(await ask(vco, edge=True, source=ONE)) == {"own": False, "it": True}
+
+
+@pytest.mark.parametrize(
+    "more", [{"secondaryIp": ["198.51.100.1/24"]}, {"secondaryIp": 5}, {"disableV4": 1}]
+)
+async def test_a_vlan_whose_subnets_are_not_certain_settles_nothing(more: Any) -> None:
+    vco = with_vlan_20(with_rules(*LIMITED), "10.7.3.1/24", **more)
+    kept = found(await ask(vco, edge=True, source=VLAN_20))
+    assert kept["in-group"]
+    assert kept["out-group"]
+
+
+async def test_an_odd_field_that_may_limit_a_side_makes_it_unsure() -> None:
+    policy = with_rules(
+        named("it", at("action", "routeType", value="odd")), section="business_policy"
+    )
+    answer = await ask(policy, section="business_policy", destination=ONE)
+    assert found(answer) == {"it": True}
+    typed = both(at("match", "dvlan", value=20), at("match", "vlan_type", value="odd"))
+    kept = found(await ask(with_rules(named("it", typed)), destination=VLAN_20))
+    assert kept == {"it": True}
+
+
+async def test_text_with_an_end_says_what_unclear_rules_it_leaves_out() -> None:
+    odd = named("b", at("match", "zone", value=5))
+    answer = await ask(with_rules(named("alpha"), odd), text="alpha", source=ONE)
+    assert "1 rule not listed is only partly understood" in answer.text
+
+
 async def test_a_second_subnet_of_a_vlan_counts() -> None:
     second = [{"addressing": {"cidrIp": "198.51.100.1", "cidrPrefix": 24}}]
     vco = with_vlan_20(with_rules(*LIMITED), "10.7.3.1/24", secondaryIp=second)
@@ -407,6 +505,7 @@ async def test_what_cannot_be_asked_is_refused_by_name() -> None:
     view = await opened(lab())
     await refused(view, r"either_side.*source", either_side=ONE, source=ONE)
     await refused(view, r"either_side.*destination", either_side=ONE, destination=ONE)
+    await refused(view, r"source and destination.*IP", source=ONE, destination=V6)
     await refused(view, "strict needs source", strict=True)
     await refused(view, "strict needs source", strict=True, text="x")
     await refused(view, "text is empty", text=" ")

@@ -64,12 +64,15 @@ def _more(count: int, one: str, many: str) -> list[str]:
 def _matching(rules: Sequence[RuleItem], asked: RuleFilter, known: Known) -> _Chosen:
     """The rules that pass *asked*, those that may not match marked as unsure."""
     text = asked.text
-    holding = [rule for rule in rules if text is None or has_text(rule.shown, text)]
+    holding: list[RuleItem] = []
+    others: list[RuleItem] = []
+    for rule in rules:
+        passes = text is None or has_text(rule.shown, text)
+        (holding if passes else others).append(rule)
     held = "" if text is None else f"hold {shown_name(text)}"
     of_all = f"of {len(rules)}"
     if not asked.ends:
-        left_out = [rule for rule in rules if not has_text(rule.shown, text or "")]
-        return _Chosen(holding, f"{len(holding)} {of_all} {held}", left_out)
+        return _Chosen(holding, f"{len(holding)} {of_all} {held}", others)
     judged = [(rule, asked.ends.judged(rule, known)) for rule in holding]
     also = f" and {held}" if held else ""
     if not asked.strict:
@@ -82,6 +85,7 @@ def _matching(rules: Sequence[RuleItem], asked: RuleFilter, known: Known) -> _Ch
             kept,
             f"{len(kept)} {of_all} could apply {asked.ends.path}{also};"
             " rules open to any are included",
+            others,
         )
     names = Counter(one.names for _, one in judged)
     naming = [rule for rule, one in judged if one.names is Names.YES]
@@ -98,7 +102,7 @@ def _matching(rules: Sequence[RuleItem], asked: RuleFilter, known: Known) -> _Ch
             ),
         ]
     )
-    return _Chosen(naming, note)
+    return _Chosen(naming, note, others)
 
 
 def _counts(rules: Sequence[RuleItem]) -> str:

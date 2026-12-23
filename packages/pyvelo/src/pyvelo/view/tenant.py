@@ -51,7 +51,7 @@ from pyvelo.view.sections import (
     section_answer,
     summary_answer,
 )
-from pyvelo.view.vlans import vlan_subnets
+from pyvelo.view.vlans import edge_vlans
 
 _EDGES_WITH: Final = (
     GetEnterpriseEdgeListWith.LICENSES,
@@ -223,7 +223,7 @@ class TenantView:
             wanted,
             offset=offset,
             asked=asked,
-            known=Known(self._reaches, vlan_subnets(opened.sections.subject)),
+            known=Known(self._reaches, edge_vlans(opened.sections.subject)),
             full=full,
         )
 

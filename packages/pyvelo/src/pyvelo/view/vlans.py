@@ -6,13 +6,14 @@ profile's rows are read one by one here with the engine's own row reader.
 
 from collections import Counter
 from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
 from ipaddress import IPv4Network
 from typing import Final
 
 from pyvelo.core import Origin
-from pyvelo.core.json import Json
+from pyvelo.core.json import Json, is_list
 from pyvelo.manage.bindings.base import Read, Unrepresentable
-from pyvelo.manage.bindings.helpers import as_object, rows_at, segment_ids
+from pyvelo.manage.bindings.helpers import as_object, segment_ids
 from pyvelo.manage.bindings.vlans_get import networks, read_vlan, vlan_id_of
 from pyvelo.manage.model.vlan import Shared, Vlan, VlanSettings
 from pyvelo.view.answer import CANNOT_SHOW, Unseen, shown_name
@@ -103,29 +104,37 @@ def _lines(
         yield Line(name, f"only on this edge, {text} {EDGE}", whole=whole)
 
 
-def _subnets(row: dict[str, Json]) -> tuple[IPv4Network, ...] | None:
-    """All IPv4 subnets of a VLAN's *row*; None unless each of them can be read."""
-    seconds = [as_object(one.get("addressing")) for one in rows_at(row, "secondaryIp")]
+@dataclass(frozen=True)
+class EdgeVlan:
+    """Where a VLAN of an edge is."""
+
+    segment_id: Json
+    subnets: tuple[IPv4Network, ...] | None
+    """All of its IPv4 subnets; None unless they are certain."""
+
+
+def _subnets(row: Mapping[str, Json]) -> tuple[IPv4Network, ...] | None:
+    seconds = row.get("secondaryIp") or []
+    if not is_list(seconds) or row.get("disableV4"):
+        return None
+    addressing = [as_object(as_object(one).get("addressing")) for one in seconds]
     try:
         return tuple(
             IPv4Network(stored_address(one) or "", strict=False)
-            for one in (row, *seconds)
+            for one in (row, *addressing)
         )
     except ValueError:
         return None
 
 
-def vlan_subnets(subject: Subject) -> dict[int, tuple[IPv4Network, ...]]:
-    """The subnets of each VLAN an edge has; none for a profile, whose edges differ."""
-    if subject.edge is None:
-        return {}
-    rows = networks(subject.edge)
+def edge_vlans(subject: Subject) -> dict[int, EdgeVlan]:
+    """The VLANs of an edge by number; none for a profile, whose edges differ."""
+    rows = [] if subject.edge is None else networks(subject.edge)
     counts = Counter(map(vlan_id_of, rows))
-    found = {vlan_id_of(row): _subnets(row) for row in rows}
     return {
-        vlan: subnets
-        for vlan, subnets in found.items()
-        if vlan is not None and subnets is not None and counts[vlan] == 1
+        vlan: EdgeVlan(row.get("segmentId"), _subnets(row))
+        for row in rows
+        if (vlan := vlan_id_of(row)) is not None and counts[vlan] == 1
     }
 
 
