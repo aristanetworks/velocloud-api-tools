@@ -5,7 +5,7 @@ import pyvelo.client
 import pyvelo.config
 import pyvelo.core
 from pyvelo.client import exceptions
-from pyvelo.core import base, fields, mending, merge, patch, rebase
+from pyvelo.core import base, errors, fields, mending, merge, patch, rebase
 
 
 class TestValidationReexports:
@@ -23,28 +23,33 @@ class TestValidationReexports:
 
 class TestSaveErrorReexports:
     def test_save_errors_are_importable_from_client_and_top_level(self) -> None:
-        for name in (
-            "ComposedModuleError",
-            "ConfigConflictError",
-            "DanglingReferenceError",
-            "FixedListError",
-            "GroupOwnershipError",
-            "HubListError",
-            "LayerUnknownError",
-            "LossyFieldError",
-            "ModuleWriteError",
-            "RefsDroppedError",
-            "RefsNotLoadedError",
-            "SegmentSetError",
-            "UnboundError",
-            "WriteNotAppliedError",
-            "WriteOutcomeUnknownError",
+        for module, names in (
+            (
+                exceptions,
+                (
+                    "ComposedModuleError",
+                    "ConfigConflictError",
+                    "DanglingReferenceError",
+                    "FixedListError",
+                    "HubListError",
+                    "LayerUnknownError",
+                    "LossyFieldError",
+                    "ModuleWriteError",
+                    "RefsDroppedError",
+                    "RefsNotLoadedError",
+                    "SegmentSetError",
+                    "WriteNotAppliedError",
+                    "WriteOutcomeUnknownError",
+                ),
+            ),
+            (errors, ("GroupOwnershipError", "UnboundError")),
         ):
-            error = getattr(exceptions, name)
-            assert getattr(pyvelo.client, name) is error
-            assert getattr(pyvelo, name) is error
-            assert name in pyvelo.client.__all__
-            assert name in pyvelo.__all__
+            for name in names:
+                error = getattr(module, name)
+                assert getattr(pyvelo.client, name) is error
+                assert getattr(pyvelo, name) is error
+                assert name in pyvelo.client.__all__
+                assert name in pyvelo.__all__
 
 
 class TestPatchToolReexports:
