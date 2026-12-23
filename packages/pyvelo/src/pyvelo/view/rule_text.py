@@ -17,7 +17,7 @@ from pyvelo.manage.model.policy import (
 from pyvelo.manage.model.profile import FirewallRule
 from pyvelo.manage.model.rule_match import Endpoint, RuleMatch, Side
 from pyvelo.manage.state_text import json_text
-from pyvelo.view.answer import clipped, shown_name
+from pyvelo.view.answer import shown_name
 
 _SIDES: Final[Mapping[Side, str]] = {"source": "from", "destination": "to"}
 _PORTS: Final[Mapping[Side, str]] = {"source": "source ports", "destination": "ports"}
@@ -34,7 +34,6 @@ USUAL_ACTION: Final = (
     f" links {_USUAL_STEERING.mode}"
 )
 _BACKHAUL: Final[InternetRoute] = "backhaul"
-_LONGEST_COMMENT: Final = 160
 
 
 def _end_text(end: Endpoint) -> str:
@@ -107,7 +106,7 @@ def comment_text(rule: FirewallRule) -> str:
     if not rule.comments:
         return ""
     quoted = ", ".join(map(json_text, rule.comments))
-    return f"  comment {clipped(quoted, _LONGEST_COMMENT)}"
+    return f"  comment {quoted}"
 
 
 def policy_match_text(rule: BusinessPolicyRule) -> str:
