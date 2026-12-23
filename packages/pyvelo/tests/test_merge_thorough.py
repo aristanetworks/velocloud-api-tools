@@ -15,7 +15,7 @@ from pyvelo.core.fields import EdgeLocal, KeyField, OverrideFlag, Resolvable
 from pyvelo.core.identity import (
     SegmentIdentity,
 )
-from pyvelo.core.rebase import Key, Path
+from pyvelo.core.path import Key, Path
 from pyvelo.resolvers.base import ResolverRegistry
 from pyvelo.testing import make_segment_resolver
 

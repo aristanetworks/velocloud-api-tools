@@ -10,7 +10,6 @@ from typing import Any, cast, final
 import pytest
 from profile_state import profile_state
 from pydantic import MISSING
-from pyvelo.client.exceptions import DetachedObjectError
 from pyvelo.client.models.configuration import FirewallData
 from pyvelo.client.models.configuration.profile_segments import module_template_value
 from pyvelo.client.module_write import ModulePlan
@@ -24,6 +23,7 @@ from pyvelo.config import PatchError, add
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.config.state import ConfigState
 from pyvelo.core import Effective, Origin, Resolved, effective_dump
+from pyvelo.core.errors import DetachedObjectError
 from pyvelo.resolvers.address_group import AddressGroupResolver
 from pyvelo.resolvers.base import ResolverContext, ResolverRegistry
 from pyvelo.resolvers.service_group import ServiceGroupResolver

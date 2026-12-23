@@ -13,7 +13,6 @@ import pytest
 from profile_state import profile_state
 from pyvelo.client.exceptions import (
     ConfigConflictError,
-    DetachedObjectError,
     LossyFieldError,
     SegmentSetError,
     VcoOperationError,
@@ -24,6 +23,7 @@ from pyvelo.config import add, delete
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.config.state import ConfigState
 from pyvelo.core import RowsModifiedConfirmation
+from pyvelo.core.errors import DetachedObjectError
 from pyvelo.testing import MockVcoClient
 from segment_helpers import GLOBAL, ds_entry, firewall_entry, qos_entry
 from test_state_plan import make_state  # pyright: ignore[reportImplicitRelativeImport]

@@ -8,7 +8,6 @@ from pyvelo.client.exceptions import (
     ComposedModuleError,
     ConfigConflictError,
     DanglingReferenceError,
-    DetachedObjectError,
     FixedListError,
     HubListError,
     LossyFieldError,
@@ -30,8 +29,9 @@ from pyvelo.config import add, delete
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.config.state import ConfigFieldChange, ConfigPlan, ConfigState
 from pyvelo.core import PatchError
+from pyvelo.core.errors import DetachedObjectError
 from pyvelo.core.patch import PatchErrorKind
-from pyvelo.core.rebase import Key, Path
+from pyvelo.core.path import Key, Path
 from pyvelo.core.response_check import PlannedChange, ServerChange
 from pyvelo.resolvers.base import ResolutionError, ResolverContext
 from pyvelo.testing import MockVcoClient, make_module_json

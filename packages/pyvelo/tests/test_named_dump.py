@@ -22,7 +22,7 @@ import pytest
 from pydantic import MISSING
 from pyvelo.client.schemas.configuration import DeviceSettingsConfigurationModule
 from pyvelo.core import NamedDocumentError, VcoModel
-from pyvelo.core.base import is_dict, is_list
+from pyvelo.core.narrowing import is_dict, is_list
 
 from .test_named_keys import model_classes
 from .test_secrets import OLD, STORED, Login, Vault, ds, login, neighbor, settings

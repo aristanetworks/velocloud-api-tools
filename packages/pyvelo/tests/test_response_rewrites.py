@@ -9,7 +9,7 @@ from typing import Annotated
 import pytest
 from pydantic import MISSING, Field
 from pyvelo.core import KeyField, ServerOwned, VcoModel
-from pyvelo.core.rebase import Path
+from pyvelo.core.path import Path
 from pyvelo.core.response_check import (
     PathPattern,
     PlannedChange,

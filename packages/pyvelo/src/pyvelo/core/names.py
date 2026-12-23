@@ -22,36 +22,17 @@ from typing import Final
 
 from pydantic.fields import FieldInfo
 
-from .base import (
-    IdentityResolver,
-    VcoModel,
-    is_dict,
-    is_list,
-    list_kind,
-    python_name,
-    wire_name,
-)
+from .base import IdentityResolver, VcoModel, list_kind, python_name, wire_name
 from .documents import NamedDocumentError
 from .fields import KeySpec, get_key_spec
 from .identity import ResolverNotLoadedError
 from .layers import field_shape
 from .merge import item_selector, item_selectors, select_items
+from .narrowing import is_dict, is_list
 from .owned import unwrap
 from .patch import PatchError, patch_key, selector_of
-from .rebase import (
-    ItemPart,
-    Key,
-    KeyForm,
-    KeyValue,
-    PairedList,
-    Path,
-    PathPart,
-    compared_form,
-    item_key,
-    key_text,
-    node_field,
-    same_key,
-)
+from .path import ItemPart, Key, KeyForm, KeyValue, Path, PathPart, key_text
+from .rebase import PairedList, compared_form, item_key, node_field, same_key
 from .secrets import hide_secrets
 
 

@@ -7,11 +7,7 @@ writes in that order; ``edit_all`` makes one edit in each.
 import asyncio
 
 import pytest
-from pyvelo.client.exceptions import (
-    ConfigConflictError,
-    DetachedObjectError,
-    VcoOperationError,
-)
+from pyvelo.client.exceptions import ConfigConflictError, VcoOperationError
 from pyvelo.config import SaveProgress, SaveValidationError, save_progress
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.config.validation import (
@@ -22,7 +18,8 @@ from pyvelo.config.validation import (
     validator,
 )
 from pyvelo.config.validation_warning import ValidationWarning
-from pyvelo.core.rebase import Path
+from pyvelo.core.errors import DetachedObjectError
+from pyvelo.core.path import Path
 from pyvelo.testing import MockVcoClient
 from test_concurrent_use import (  # pyright: ignore[reportImplicitRelativeImport]
     Gated,

@@ -10,7 +10,7 @@ from typing import Any, Final, Literal
 import polars as pl
 
 from pyvelo.client.enums.metrics import BasicMetricViewBy
-from pyvelo.core.base import is_int
+from pyvelo.core.narrowing import is_int
 from pyvelo.frames._edge import link_cells, resolved_edge_cells
 from pyvelo.frames._helpers import cells, field
 from pyvelo.frames._inventory import attr, plain

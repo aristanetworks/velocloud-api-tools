@@ -27,10 +27,8 @@ from pyvelo.client.endpoints import Call, Group, ListCall, RootCall
 from pyvelo.client.enums.configuration import python_module_name
 from pyvelo.client.exceptions import (
     ConfigConflictError,
-    DetachedObjectError,
     LayerUnknownError,
     ModuleWriteError,
-    VcoError,
     VcoHttpError,
     VcoOperationError,
     WriteAnswer,
@@ -88,6 +86,7 @@ from pyvelo.client.schemas.profiles import (
     CreateProfileResult,
 )
 from pyvelo.core import ConfigContext, RowsModifiedConfirmation, VcoModel
+from pyvelo.core.errors import DetachedObjectError, VcoError
 from pyvelo.core.layers import Edge, Profile, layer_for
 
 if TYPE_CHECKING:

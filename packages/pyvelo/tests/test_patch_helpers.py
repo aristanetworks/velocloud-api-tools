@@ -19,7 +19,7 @@ from pyvelo.core.patch import (
     parse_item_op,
     position_of,
 )
-from pyvelo.core.rebase import Path
+from pyvelo.core.path import Path
 
 PATH = Path.parse("rules[a]")
 

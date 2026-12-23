@@ -47,7 +47,8 @@ from pydantic import (
     model_validator,
 )
 
-from .base import aware_time, is_number
+from .base import aware_time
+from .narrowing import is_number
 
 type Op = Literal[
     "==",

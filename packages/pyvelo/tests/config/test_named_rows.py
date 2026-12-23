@@ -24,7 +24,7 @@ from pyvelo.client.schemas.configuration import (
     DeviceSettingsConfigurationModule,
 )
 from pyvelo.core import HIDDEN, ConfigContext, VcoModel
-from pyvelo.core.base import is_dict, is_list
+from pyvelo.core.narrowing import is_dict, is_list
 from test_state_plan import make_state  # pyright: ignore[reportImplicitRelativeImport]
 
 

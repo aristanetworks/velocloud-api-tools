@@ -29,7 +29,8 @@ from pyvelo.config import PatchError, add, delete, move
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.config.state import ConfigState
 from pyvelo.core.identity import ResolutionError
-from pyvelo.core.rebase import ItemMove, ItemPlace, Key, key_text
+from pyvelo.core.path import Key, key_text
+from pyvelo.core.rebase import ItemMove, ItemPlace
 from pyvelo.resolvers.base import ResolverContext
 from pyvelo.testing import MockVcoClient, make_module_json, make_segment_resolver
 

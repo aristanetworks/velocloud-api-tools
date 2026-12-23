@@ -192,7 +192,8 @@ from pyvelo.config import (
     delete,
 )
 from pyvelo.core import ConfigContext, VcoModel
-from pyvelo.core.rebase import Key, Path, RawChange, raw_changes
+from pyvelo.core.path import Key, Path
+from pyvelo.core.rebase import RawChange, raw_changes
 from pyvelo.core.response_check import (
     PathPattern,
     ServerChange,

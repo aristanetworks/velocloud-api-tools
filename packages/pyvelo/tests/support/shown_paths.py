@@ -10,9 +10,10 @@ parses back to the same parts.
 """
 
 from pyvelo.core import Path, VcoModel, patch_key, select_items
-from pyvelo.core.base import IdentityResolver, is_dict, is_list
+from pyvelo.core.base import IdentityResolver
+from pyvelo.core.narrowing import is_dict, is_list
 from pyvelo.core.owned import unwrap
-from pyvelo.core.rebase import PathPart
+from pyvelo.core.path import PathPart
 
 
 def reached(

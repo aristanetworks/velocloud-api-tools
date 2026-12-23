@@ -15,7 +15,6 @@ from pydantic import MISSING
 from pyvelo.client.enums.configuration import ConfigurationModuleName
 from pyvelo.client.exceptions import (
     ConfigConflictError,
-    DetachedObjectError,
     WriteNotAppliedError,
     WriteOutcomeUnknownError,
 )
@@ -34,6 +33,7 @@ from pyvelo.client.schemas.configuration import (
 from pyvelo.config import LayerNotSavedError, PatchError
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.config.state import ConfigState
+from pyvelo.core.errors import DetachedObjectError
 from pyvelo.core.identity import (
     NetworkServiceIdentity,
     ResolutionError,
@@ -41,7 +41,7 @@ from pyvelo.core.identity import (
 )
 from pyvelo.core.layers import Edge, Profile
 from pyvelo.core.owned import Owned
-from pyvelo.core.rebase import Path
+from pyvelo.core.path import Path
 from pyvelo.resolvers.base import ResolverContext
 from pyvelo.resolvers.network_service import NetworkServiceResolver
 from pyvelo.testing import MockVcoClient, ModuleStore, make_module_json

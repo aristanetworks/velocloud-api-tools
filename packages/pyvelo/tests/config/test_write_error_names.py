@@ -32,7 +32,8 @@ from pyvelo.config.pipeline import (
     _how_it_differs,  # pyright: ignore[reportPrivateUsage]  # the refusal's text is built here
 )
 from pyvelo.core.changes import patch_of
-from pyvelo.core.rebase import Key, Path, RawChange
+from pyvelo.core.path import Key, Path
+from pyvelo.core.rebase import RawChange
 from pyvelo.core.response_check import PlannedChange, ServerChange
 from pyvelo.testing import MockVcoClient, as_stored
 from refs_helpers import DNS_A, DS_ID

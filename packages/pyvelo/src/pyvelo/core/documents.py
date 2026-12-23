@@ -10,7 +10,7 @@ that reads such a document can raise the one error.
 
 from typing import Literal, override
 
-from .rebase import Path
+from .path import Path
 
 type NamedDocumentKind = Literal["vco_key", "masked_secret", "invalid_value"]
 """Which sort of refusal a ``NamedDocumentError`` is."""

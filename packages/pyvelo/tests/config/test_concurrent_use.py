@@ -9,7 +9,6 @@ from typing import Self, override
 
 import pytest
 from pydantic import MISSING
-from pyvelo.client.exceptions import DetachedObjectError
 from pyvelo.client.schemas.configuration import (
     AnyStoredModule,
     InsertConfigurationModule,
@@ -20,7 +19,8 @@ from pyvelo.config import add
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.config.state import ConfigState
 from pyvelo.core import ConfigContext
-from pyvelo.core.rebase import Key, Path
+from pyvelo.core.errors import DetachedObjectError
+from pyvelo.core.path import Key, Path
 from pyvelo.testing import MockVcoClient
 from test_state_plan import (  # pyright: ignore[reportImplicitRelativeImport]
     make_state,

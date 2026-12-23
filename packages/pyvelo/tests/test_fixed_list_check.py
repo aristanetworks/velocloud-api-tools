@@ -18,7 +18,7 @@ from pyvelo.client.schemas.configuration import QosConfigurationModule
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.core import ConfigContext, Edge, Profile
 from pyvelo.core.fixed_list import fixed_list_violations
-from pyvelo.core.rebase import Path
+from pyvelo.core.path import Path
 from pyvelo.testing import make_module_json
 from segment_helpers import GLOBAL, GUEST, ds_entry, firewall_entry, qos_entry
 

@@ -49,7 +49,7 @@ from pyvelo.config.pipeline import (
 from pyvelo.config.state import ConfigState
 from pyvelo.core.identity import ResolutionError
 from pyvelo.core.layers import Edge, Profile
-from pyvelo.core.rebase import Key, Path
+from pyvelo.core.path import Key, Path
 from pyvelo.resolvers.base import ResolverContext, ResolverRegistry
 from pyvelo.resolvers.segment import SegmentResolver
 from pyvelo.testing import (

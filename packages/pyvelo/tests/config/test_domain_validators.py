@@ -36,7 +36,7 @@ from pyvelo.config.validators.firewall import (
     validate_rule_names_unique,
 )
 from pyvelo.core.layers import Profile
-from pyvelo.core.rebase import Key
+from pyvelo.core.path import Key
 from pyvelo.resolvers.base import ResolverContext
 from segment_helpers import GLOBAL, GUEST, ds_entry, firewall_entry, qos_entry
 from shown_paths import reached, round_trips

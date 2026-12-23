@@ -54,7 +54,7 @@ from pyvelo.client._stream_cursor import (
     SeenEvent,
     StreamCursor,
 )
-from pyvelo.client.exceptions import StreamCursorError, VcoError
+from pyvelo.client.exceptions import StreamCursorError
 from pyvelo.client.filters.translate import Predicate
 from pyvelo.client.schemas.event import (
     CreatedOperator,
@@ -73,6 +73,7 @@ from pyvelo.core import (
     floor_to,
     missing_if_none,
 )
+from pyvelo.core.errors import VcoError
 
 _SETTLE: Final = timedelta(seconds=15)
 _OVERLAP: Final = timedelta(minutes=2)

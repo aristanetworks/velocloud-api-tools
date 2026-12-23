@@ -37,8 +37,8 @@ from pyvelo.client.schemas.configuration import EdgeConfiguration
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.config.state import ConfigState
 from pyvelo.core import delete
-from pyvelo.core.base import is_dict, is_list
 from pyvelo.core.identity import HubIdentity
+from pyvelo.core.narrowing import is_dict, is_list
 from pyvelo.resolvers.base import ResolverContext
 from pyvelo.testing import ModuleStore, make_module_json
 from pyvelo.testing.fixtures import make_hub_resolver

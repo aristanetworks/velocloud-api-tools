@@ -63,7 +63,8 @@ from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.core import PatchError, RowsModifiedConfirmation
 from pyvelo.core.layers import Edge
-from pyvelo.core.rebase import Key, Path, RawChange
+from pyvelo.core.path import Key, Path
+from pyvelo.core.rebase import RawChange
 from pyvelo.core.response_check import PlannedChange, ServerChange
 from pyvelo.testing import (
     ModuleStore,

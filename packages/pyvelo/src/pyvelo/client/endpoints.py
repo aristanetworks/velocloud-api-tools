@@ -19,7 +19,7 @@ from pydantic import MISSING, BaseModel, RootModel
 
 from pyvelo.client._client_protocol import VcoClientBaseProtocol
 from pyvelo.client.attributes import OperationAttributes
-from pyvelo.client.exceptions import VcoEmptyResultError, VcoError, VcoOperationError
+from pyvelo.client.exceptions import VcoEmptyResultError, VcoOperationError
 from pyvelo.client.filters.report import (
     FilterReport,
     Reported,
@@ -33,6 +33,7 @@ from pyvelo.client.paged import Paged
 from pyvelo.client.schemas.search import SearchReply
 from pyvelo.core import PaginatedVcoModel, VcoModel
 from pyvelo.core.base import CountResult, IdentityLookup
+from pyvelo.core.errors import VcoError
 from pyvelo.core.filters import Filter, Sort
 from pyvelo.core.versions import EVERY_VERSION, Availability
 

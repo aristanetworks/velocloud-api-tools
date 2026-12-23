@@ -15,7 +15,6 @@ from pydantic import MISSING, ValidationError
 from pyvelo.client.enums.configuration import ConfigurationModuleName
 from pyvelo.client.exceptions import (
     ConfigConflictError,
-    DetachedObjectError,
     VcoOperationError,
     WriteNotAppliedError,
     WriteOutcomeUnknownError,
@@ -29,8 +28,9 @@ from pyvelo.config import add
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.config.state import ConfigState, save_progress
 from pyvelo.core import VcoModel
+from pyvelo.core.errors import DetachedObjectError
 from pyvelo.core.layers import Edge
-from pyvelo.core.rebase import Key, Path, key_text
+from pyvelo.core.path import Key, Path, key_text
 from pyvelo.core.response_check import PlannedChange, ServerChange
 from pyvelo.testing import MockVcoClient, ModuleStore, make_module_json
 from test_state_plan import (  # pyright: ignore[reportImplicitRelativeImport]

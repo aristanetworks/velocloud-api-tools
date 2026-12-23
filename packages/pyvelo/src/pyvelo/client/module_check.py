@@ -55,11 +55,9 @@ from pyvelo.client.exceptions import (
 from pyvelo.client.module_write import ModulePlan
 from pyvelo.client.schemas.configuration import ConfigurationModuleBase
 from pyvelo.core import VcoModel
-from pyvelo.core.base import (
-    is_dict,
-    is_list,
-)
-from pyvelo.core.rebase import Key, Path, key_part
+from pyvelo.core.narrowing import is_dict, is_list
+from pyvelo.core.path import Key, Path
+from pyvelo.core.rebase import key_part
 from pyvelo.core.response_check import (
     PlannedChange,
     ResponseCheck,

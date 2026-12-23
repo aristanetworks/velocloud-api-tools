@@ -14,7 +14,7 @@ from pyvelo.core.identity import (
     SegmentIdentity,
     resolution_error,
 )
-from pyvelo.core.rebase import Key, Path
+from pyvelo.core.path import Key, Path
 from pyvelo.resolvers.base import resolve_name
 
 

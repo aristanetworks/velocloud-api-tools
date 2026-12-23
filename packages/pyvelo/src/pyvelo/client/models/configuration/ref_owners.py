@@ -25,9 +25,9 @@ from pydantic import MISSING
 from pydantic.fields import FieldInfo
 
 from pyvelo.core import ConfigContext, OwnsRef, RefOnly, VcoModel, unwrap
-from pyvelo.core.base import is_dict, is_list
 from pyvelo.core.fields import get_owns_ref, get_ref_only, get_resolvable
-from pyvelo.core.rebase import Path
+from pyvelo.core.narrowing import is_dict, is_list
+from pyvelo.core.path import Path
 from pyvelo.core.walk import can_hold_field, models_below, walk_fields
 
 SEGMENT_REF: Final = "deviceSettings:segment"

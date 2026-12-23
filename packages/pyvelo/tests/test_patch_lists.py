@@ -29,7 +29,7 @@ from pyvelo.core.layers import Edge
 from pyvelo.core.merge import (
     _merge_model,  # pyright: ignore[reportPrivateUsage]
 )
-from pyvelo.core.rebase import Path
+from pyvelo.core.path import Path
 from pyvelo.resolvers.base import ResolutionError
 
 from .patch_models import Hop, Link, Root, Route, Rule, Sub

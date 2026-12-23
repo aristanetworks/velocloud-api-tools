@@ -27,7 +27,6 @@ from pydantic import (
     field_validator,
 )
 from pydantic.fields import FieldInfo
-from pyvelo.client.exceptions import DetachedObjectError
 from pyvelo.client.groups.edge import (
     GetEdgeConfigurationStackResultModel,
     stack_with_levels,
@@ -70,6 +69,7 @@ from pyvelo.core import (
     named_path,
 )
 from pyvelo.core.base import list_item_type
+from pyvelo.core.errors import DetachedObjectError
 from pyvelo.core.fields import (
     get_context_defaults,
     get_fixed_list,

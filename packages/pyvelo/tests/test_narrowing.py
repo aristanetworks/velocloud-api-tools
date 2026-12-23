@@ -1,6 +1,7 @@
 from datetime import UTC, datetime
 
-from pyvelo.core.base import aware_time, is_int, is_number
+from pyvelo.core.base import aware_time
+from pyvelo.core.narrowing import is_int, is_number
 
 
 def test_is_int_refuses_bool_and_float() -> None:

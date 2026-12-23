@@ -23,11 +23,7 @@ from pyvelo.client.enums.configuration import (
     ConfigurationModuleName,
     python_module_name,
 )
-from pyvelo.client.exceptions import (
-    DanglingReferenceError,
-    DetachedObjectError,
-    SegmentSetError,
-)
+from pyvelo.client.exceptions import DanglingReferenceError, SegmentSetError
 from pyvelo.client.hub_services import (
     HubServiceTable,
     fill_services,
@@ -75,8 +71,9 @@ from pyvelo.config.reference_mending import hub_list_members, hub_reference_mend
 from pyvelo.config.validation import ValidationError
 from pyvelo.config.validation_warning import ValidationWarning
 from pyvelo.core import ConfigContext, Layered, VcoModel
-from pyvelo.core.base import is_dict, is_list, same_json
+from pyvelo.core.base import same_json
 from pyvelo.core.effective import effective_view
+from pyvelo.core.errors import DetachedObjectError
 from pyvelo.core.identity import (
     HubIdentity,
     ResolutionError,
@@ -85,14 +82,9 @@ from pyvelo.core.identity import (
 )
 from pyvelo.core.layers import Edge, Effective, Profile
 from pyvelo.core.names import ChangeNames, named_path, shown_value
-from pyvelo.core.rebase import (
-    ItemMove,
-    ItemPlace,
-    Key,
-    PairedList,
-    Path,
-    raw_changes,
-)
+from pyvelo.core.narrowing import is_dict, is_list
+from pyvelo.core.path import Key, Path
+from pyvelo.core.rebase import ItemMove, ItemPlace, PairedList, raw_changes
 from pyvelo.core.references import (
     Reference,
     can_provide,

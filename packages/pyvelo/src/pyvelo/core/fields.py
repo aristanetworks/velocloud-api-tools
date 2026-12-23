@@ -457,8 +457,8 @@ class Alias:
 
 
 if TYPE_CHECKING:
-    from .effective import Resolved
     from .layers import Composed, Edge, Effective, Layered, Profile
+    from .resolved import Resolved
 
     class EdgeOnly[T]:
         """Annotated marker: field absent at profile level.

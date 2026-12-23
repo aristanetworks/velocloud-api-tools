@@ -13,7 +13,6 @@ from uuid import UUID
 import pytest
 from pydantic import MISSING, ConfigDict, Field
 from pyvelo.client.enums.enterprise import EnterpriseServiceType
-from pyvelo.client.exceptions import DetachedObjectError
 from pyvelo.client.models.configuration.device_settings.segment import (
     CssProviderRef,
     DeviceSegment,
@@ -35,6 +34,7 @@ from pyvelo.core.base import (
     _REF_FILLING_HOOKS,  # pyright: ignore[reportPrivateUsage]
     ref_only_fields,
 )
+from pyvelo.core.errors import DetachedObjectError
 from pyvelo.core.fields import service_type_of
 from pyvelo.core.identity import SERVICE_TYPES
 from pyvelo.core.rebase import find_lossy_assignments

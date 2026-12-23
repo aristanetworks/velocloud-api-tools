@@ -31,6 +31,8 @@ from pydantic import (
 )
 from pydantic_core import InitErrorDetails, PydanticCustomError, PydanticUndefined
 
+from pyvelo.core.errors import UnboundError
+
 from .base import (
     IdentityResolver,
     JsonObject,
@@ -56,8 +58,6 @@ from .base import (
     _variant_names,  # pyright: ignore[reportPrivateUsage]
     field_model_union,
     field_models,
-    is_dict,
-    is_list,
     list_item_type,
     list_kind,
     python_name,
@@ -80,6 +80,7 @@ from .fields import (
 from .identity import ResolutionError, ResolverNotLoadedError, resolution_error
 from .kinds import carried_fields, changed_kind, shared_fields
 from .layers import Edge, Kind, Layered, field_kind, inner_adapter
+from .narrowing import is_dict, is_list
 from .owned import ByFlag, Owned, clear_server_owned, group_of, groups_of, unwrap
 from .patch import (
     ItemOp,
@@ -94,19 +95,21 @@ from .patch import (
     position_of,
     selector_of,
 )
-from .rebase import (
+from .path import (
     Key,
     KeyForm,
     KeyScalar,
     KeyValue,
     Path,
     PathPart,
-    _folded,  # pyright: ignore[reportPrivateUsage]  # one fold for every key compare
-    item_key,
     key_form,
-    key_part,
     key_text,
     parse_key_text,
+)
+from .rebase import (
+    _folded,  # pyright: ignore[reportPrivateUsage]  # one fold for every key compare
+    item_key,
+    key_part,
 )
 from .secrets import HIDDEN
 from .walk import fill_new_item_ids
@@ -763,8 +766,6 @@ def _equal_when_local(
     them local needs a profile the object does not know (``UnboundError``):
     the merge then decides what the value means.
     """
-    from pyvelo.client.exceptions import UnboundError  # noqa: PLC0415 (it imports pyvelo.core)
-
     trial = cast("Layered[Edge]", model.model_copy())
     group = group_of(trial, members[0])
     copied = group.members(type(trial)) if group is not None else members
@@ -2918,8 +2919,6 @@ def _localized(owned: Owned[object], value: object) -> object:
     local, as the ``UnboundError`` of ``localize`` says a patch value does.
     Item operations need the profile's list, so they raise it.
     """
-    from pyvelo.client.exceptions import UnboundError  # noqa: PLC0415 (it imports pyvelo.core)
-
     try:
         return owned.localize()
     except UnboundError:

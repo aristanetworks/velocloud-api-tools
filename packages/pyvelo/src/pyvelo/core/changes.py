@@ -28,14 +28,16 @@ from .merge import (
     _ListSpec,  # pyright: ignore[reportPrivateUsage]
 )
 from .patch import position_of, selector_of
+from .path import (
+    ItemPart,
+    Path,
+    key_form,
+)
 from .rebase import (
     ItemMove,
-    ItemPart,
     ItemPlace,
-    Path,
     RawChange,
     _json_item_key,  # pyright: ignore[reportPrivateUsage]
-    key_form,
 )
 
 type _Node = dict[str, object]

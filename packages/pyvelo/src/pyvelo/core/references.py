@@ -24,11 +24,13 @@ from typing import cast
 
 from pydantic import MISSING
 
-from .base import VcoModel, is_dict, is_list
+from .base import VcoModel
 from .fields import get_key_spec, get_provides, get_refers_to
 from .merge import item_selector
+from .narrowing import is_dict, is_list
 from .owned import unwrap
-from .rebase import Key, Path, PathPart, item_key
+from .path import Key, Path, PathPart
+from .rebase import item_key
 from .walk import can_hold_field, walk_fields
 
 type SetKey = tuple[str, int | None]

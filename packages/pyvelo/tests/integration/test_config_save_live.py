@@ -126,7 +126,8 @@ from pyvelo.client.schemas.configuration import (
 )
 from pyvelo.core import ConfigContext, VcoModel
 from pyvelo.core.layers import Edge, Profile
-from pyvelo.core.rebase import Key, Path, RawChange, raw_changes
+from pyvelo.core.path import Key, Path
+from pyvelo.core.rebase import RawChange, raw_changes
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence

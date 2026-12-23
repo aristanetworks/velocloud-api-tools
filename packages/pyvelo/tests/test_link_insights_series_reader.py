@@ -9,7 +9,7 @@ import anyio
 import httpx2
 import pytest
 from pyvelo.client.enums.monitoring import DegradationViewBy, DegradationWith
-from pyvelo.client.exceptions import VcoError, VcoOperationError
+from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.filters.report import Reported
 from pyvelo.client.groups.monitoring import MonitoringGroup
 from pyvelo.client.schemas.monitoring import (
@@ -17,6 +17,7 @@ from pyvelo.client.schemas.monitoring import (
     GetLinkDegradationSummaryResult,
 )
 from pyvelo.core.base import ApiInterval
+from pyvelo.core.errors import VcoError
 from pyvelo.core.filters import F, Filter
 from pyvelo.frames._buckets import SERIES_IN_FLIGHT
 from pyvelo.frames._link_insights_series import NARROWED, ZERO_FILLED

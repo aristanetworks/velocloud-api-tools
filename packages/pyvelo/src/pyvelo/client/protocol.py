@@ -35,7 +35,6 @@ from pyvelo.client.exceptions import (
     VcoApiError,
     VcoClientNotInitializedError,
     VcoEmptyResultError,
-    VcoError,
     VcoHttpError,
     VcoOperationError,
     VcoReadOnlyError,
@@ -86,6 +85,7 @@ from pyvelo.core import (
     PaginatedVcoModel,
     VcoModel,
 )
+from pyvelo.core.errors import VcoError
 
 
 @dataclass(frozen=True, slots=True)

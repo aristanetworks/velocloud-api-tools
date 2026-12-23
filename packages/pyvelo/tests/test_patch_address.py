@@ -9,7 +9,7 @@ from pyvelo.client.models.configuration import DeviceSettingsData
 from pyvelo.core import Alias, KeyField, PatchError, VcoModel
 from pyvelo.core.merge import address_path, nest_patch, nested_under
 from pyvelo.core.patch import patch_key
-from pyvelo.core.rebase import Key, Path
+from pyvelo.core.path import Key, Path
 
 
 class Leaf(VcoModel):

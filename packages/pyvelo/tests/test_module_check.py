@@ -47,7 +47,7 @@ from pyvelo.client.schemas.configuration import (
 )
 from pyvelo.core.identity import NetworkServiceIdentity, SegmentIdentity
 from pyvelo.core.layers import Edge
-from pyvelo.core.rebase import Key, Path
+from pyvelo.core.path import Key, Path
 from pyvelo.core.response_check import (
     PathPattern,
     PlannedChange,

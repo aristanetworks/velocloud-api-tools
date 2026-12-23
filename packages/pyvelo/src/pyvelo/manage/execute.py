@@ -11,7 +11,8 @@ from typing import Final
 import httpx2
 from pydantic import ValidationError
 
-from pyvelo.client.exceptions import VcoError, VcoOperationError
+from pyvelo.client.exceptions import VcoOperationError
+from pyvelo.core.errors import VcoError
 from pyvelo.core.json import Json
 from pyvelo.manage import operations as ops
 from pyvelo.manage.bindings.calls import send, write_module

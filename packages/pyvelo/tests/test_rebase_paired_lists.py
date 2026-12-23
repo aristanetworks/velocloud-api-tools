@@ -5,7 +5,8 @@ from typing import Annotated
 from pydantic import Field
 from pyvelo.core import VcoModel
 from pyvelo.core.fields import KeyField
-from pyvelo.core.rebase import Key, PairedList, Path, raw_changes
+from pyvelo.core.path import Key, Path
+from pyvelo.core.rebase import PairedList, raw_changes
 
 
 class Rule(VcoModel):

@@ -29,8 +29,7 @@ patch
 """
 
 # merge_patch imports merge.py inside the method; merge.py imports this module.
-# So do the methods of the named pair with names.py, secrets.py and documents.py.
-# _raise_detached imports pyvelo.client.exceptions, which imports pyvelo.core.
+# So do the methods of the named pair with names.py and secrets.py.
 # pyright: reportImportCycles=false
 
 from __future__ import annotations
@@ -53,7 +52,6 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import Enum, IntEnum, auto
 from typing import (
-    TYPE_CHECKING,
     Annotated,
     Any,
     ClassVar,
@@ -97,6 +95,9 @@ from pydantic.fields import FieldInfo
 from pydantic.json_schema import SkipJsonSchema
 from pydantic_core import PydanticUndefined
 
+from pyvelo.core.errors import DetachedObjectError
+
+from .documents import NamedDocumentError
 from .fields import (
     CONTEXT_NOT_SET,
     Alias,
@@ -111,10 +112,10 @@ from .fields import (
     ref_only_defaults,
     resolve_ctx_default,
 )
+from .narrowing import is_dict, is_list
 from .owned import Owned, unwrap
-
-if TYPE_CHECKING:
-    from .rebase import Path
+from .patch import PatchError
+from .path import Path
 
 _HEX_OCTET: Final = "[0-9A-Fa-f]{2}"
 MAC_ADDRESS: Final = re.compile(rf"^{_HEX_OCTET}(:{_HEX_OCTET}){{5}}$")
@@ -166,35 +167,6 @@ class IdentityLookup(Protocol):
     def identities[T](self, identity_type: type[T], /) -> Collection[T]:
         """The loaded identities of *identity_type*; empty when none are loaded."""
         ...
-
-
-# ---------------------------------------------------------------------------
-# Runtime narrowing helpers
-# ---------------------------------------------------------------------------
-# Patches, pydantic contexts and field values reach this module untyped. A
-# bare ``isinstance(x, dict)`` narrows to ``dict[Unknown, Unknown]``; these
-# helpers narrow to ``object`` elements instead, so code that uses the
-# elements still has to check their types.
-
-
-def is_list(value: object) -> TypeIs[list[object]]:
-    """Whether *value* is a list, narrowed to a list of ``object``."""
-    return isinstance(value, list)
-
-
-def is_dict(value: object) -> TypeIs[dict[object, object]]:
-    """Whether *value* is a dict, narrowed to a dict of ``object`` keys and values."""
-    return isinstance(value, dict)
-
-
-def is_int(value: object) -> TypeIs[int]:
-    """Whether *value* is an int and not a bool."""
-    return isinstance(value, int) and not isinstance(value, bool)
-
-
-def is_number(value: object) -> TypeIs[int | float]:
-    """Whether *value* is an int or float and not a bool."""
-    return isinstance(value, int | float) and not isinstance(value, bool)
 
 
 def aware_time(value: object) -> dt.datetime | None:
@@ -260,8 +232,6 @@ def _not_json(what: str, value: object, parts: tuple[str | int, ...]) -> TypeErr
 
     It names the place and the type, and quotes no value.
     """
-    from .rebase import Path  # noqa: PLC0415 (rebase imports this module)
-
     message = _NOT_JSON.format(what=what, type=type(value).__name__)
     return TypeError(f"{Path(parts)}: {message}" if parts else message)
 
@@ -629,8 +599,6 @@ No field or alias is named so.
 
 def _raise_detached(model: VcoModel, name: str) -> Never:
     """Raise ``DetachedObjectError`` for an edit of *name* through *model*."""
-    from pyvelo.client.exceptions import DetachedObjectError  # noqa: PLC0415 (it imports pyvelo.core)
-
     raise DetachedObjectError(
         f"{type(model).__name__}.{name}: this object was replaced by a write "
         "or a revert; take it again from the module the state holds now "
@@ -922,10 +890,7 @@ class VcoModel(BaseModel):
         changes before it applied, so an edit checks this before it changes
         anything, also when it would not reach the object.
         """
-        from pyvelo.client.exceptions import DetachedObjectError  # noqa: PLC0415 (it imports pyvelo.core)
-
         from .names import named_path  # noqa: PLC0415 (names imports this module)
-        from .rebase import Path  # noqa: PLC0415 (rebase imports this module)
 
         for place, model in _models_inside(self, ()):
             if not isinstance(model, VcoModel) or not model.is_detached:
@@ -1169,9 +1134,7 @@ class VcoModel(BaseModel):
         one: its ``errors()`` hold the input, which after the restore holds
         the stored secrets.
         """
-        from .documents import NamedDocumentError  # noqa: PLC0415 (documents imports this module, through rebase)
         from .merge import placed_lines  # noqa: PLC0415 (merge imports this module)
-        from .rebase import Path  # noqa: PLC0415 (rebase imports this module)
 
         document = cls.vco_document(data, stored=stored)
         try:
@@ -1396,7 +1359,7 @@ class VcoModel(BaseModel):
            composite key (``KeyField`` with several fields): its parts joined by
            commas (``10.0.0.0,24,192.168.1.1,GE3``), the parts compared in
            string form; a part that holds a comma or a quote needs the form
-           ``rebase.key_text`` writes (``"a,b",24,...``), which is tried first;
+           ``key_text`` writes (``"a,b",24,...``), which is tried first;
            in Python also a tuple of the parts;
         2. ``at(n)``, which is ``"#n"``: the item at position ``n``, counted
            from 0 in the list as it was before the patch (any kind of list);
@@ -1480,7 +1443,6 @@ class VcoModel(BaseModel):
         self.check_nothing_detached("merge_patch")
         from .merge import apply_patch  # noqa: PLC0415 (merge imports this module)
         from .names import named_error  # noqa: PLC0415 (names imports this module)
-        from .patch import PatchError  # noqa: PLC0415 (patch imports this module, through rebase)
 
         try:
             _ = apply_patch(self, patch, resolvers)

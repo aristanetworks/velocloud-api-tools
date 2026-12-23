@@ -9,13 +9,13 @@ from typing import Any
 
 import pytest
 from pydantic import MISSING
-from pyvelo.client.exceptions import UnboundError
 from pyvelo.client.models.configuration.profile_segments import module_template_value
 from pyvelo.client.models.configuration.qos import CosMapping, QosRule, SlaSettings
 from pyvelo.client.module_write import plan_module
 from pyvelo.client.schemas.configuration import QosConfigurationModule
 from pyvelo.core import ConfigContext, Edge, Profile
-from pyvelo.core.rebase import Key, Path
+from pyvelo.core.errors import UnboundError
+from pyvelo.core.path import Key, Path
 from segment_helpers import GLOBAL, GUEST, descriptor, qos_entry
 
 from .write_helpers import qos_mod

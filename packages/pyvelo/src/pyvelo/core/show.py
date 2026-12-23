@@ -16,7 +16,8 @@ from pydantic import MISSING
 
 from pyvelo.core.base import VcoModel
 from pyvelo.core.patch import patch_key
-from pyvelo.core.rebase import ItemMove, Path
+from pyvelo.core.path import Path
+from pyvelo.core.rebase import ItemMove
 from pyvelo.core.secrets import hide_secrets
 
 VALUE_WIDTH: Final = 80

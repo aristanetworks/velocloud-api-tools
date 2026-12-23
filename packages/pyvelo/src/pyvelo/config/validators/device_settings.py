@@ -16,7 +16,7 @@ from pyvelo.config.validation import (
     validator,
 )
 from pyvelo.core import named_path
-from pyvelo.core.rebase import Path
+from pyvelo.core.path import Path
 
 if TYPE_CHECKING:
     from pyvelo.client.models.configuration.device_settings.root import (

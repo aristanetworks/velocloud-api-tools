@@ -8,14 +8,8 @@ import pytest
 from pydantic import MISSING, Field
 from pyvelo.core import VcoModel
 from pyvelo.core.fields import KeyField
-from pyvelo.core.rebase import (
-    ItemMove,
-    ItemPlace,
-    Key,
-    RawChange,
-    raw_changes,
-    rebase,
-)
+from pyvelo.core.path import Key
+from pyvelo.core.rebase import ItemMove, ItemPlace, RawChange, raw_changes, rebase
 
 from .patch_models import Route
 

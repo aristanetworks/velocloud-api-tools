@@ -18,8 +18,8 @@ from uuid import UUID
 
 from pydantic import MISSING, BaseModel
 
-from .base import is_int
-from .rebase import (
+from .narrowing import is_int
+from .path import (
     ItemPart,
     Key,
     KeyValue,

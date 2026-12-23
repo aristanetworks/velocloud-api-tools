@@ -25,13 +25,7 @@ from pyvelo.client.models.configuration.device_settings.segment import DeviceSeg
 from pyvelo.client.models.configuration.qos.rule import BackhaulEdge
 from pyvelo.client.models.configuration.ref_owners import can_hold_owner, rows_named
 from pyvelo.core import VcoModel
-from pyvelo.core.base import (
-    IdentityLookup,
-    field_models,
-    is_dict,
-    list_kind,
-    wire_name,
-)
+from pyvelo.core.base import IdentityLookup, field_models, list_kind, wire_name
 from pyvelo.core.fields import get_hub_role, get_owns_ref
 from pyvelo.core.identity import (
     HubService,
@@ -41,7 +35,8 @@ from pyvelo.core.identity import (
     SegmentIdentity,
 )
 from pyvelo.core.names import named_path
-from pyvelo.core.rebase import Path
+from pyvelo.core.narrowing import is_dict
+from pyvelo.core.path import Path
 from pyvelo.core.show import patch_text
 from pyvelo.core.walk import can_hold_field, walk_fields
 

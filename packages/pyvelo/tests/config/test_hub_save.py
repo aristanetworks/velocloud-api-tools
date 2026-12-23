@@ -31,12 +31,7 @@ from hub_state import (
     hub_profile_state,
     profile_hub_rows,
 )
-from pyvelo.client.exceptions import (
-    ConfigConflictError,
-    HubListError,
-    RefsDroppedError,
-    VcoError,
-)
+from pyvelo.client.exceptions import ConfigConflictError, HubListError, RefsDroppedError
 from pyvelo.client.groups.edge import EdgeGroup
 from pyvelo.client.groups.enterprise import EnterpriseGroup
 from pyvelo.client.hub_services import BACKHAUL_REF, CLUSTER_HUB_REF, EDGE_HUB_REF
@@ -59,6 +54,7 @@ from pyvelo.config.hub_steps import HubRef
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.config.state import ConfigState
 from pyvelo.core import ConfigContext, delete
+from pyvelo.core.errors import VcoError
 from pyvelo.core.identity import HubServiceNotFoundError
 from pyvelo.testing import ModuleStore
 from pyvelo.testing.operations import stub

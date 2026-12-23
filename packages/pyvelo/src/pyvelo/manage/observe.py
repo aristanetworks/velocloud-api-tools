@@ -10,7 +10,6 @@ import httpx2
 from pyvelo.client.enums.edge import GetEnterpriseEdgeListWith
 from pyvelo.client.enums.enterprise import EnterpriseServiceType
 from pyvelo.client.enums.profiles import GetConfigurationWith
-from pyvelo.client.exceptions import VcoError
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import (
     GetApplicationsResult,
@@ -26,6 +25,7 @@ from pyvelo.client.schemas.enterprise import (
 )
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 from pyvelo.client.schemas.system import GetVersionInfo
+from pyvelo.core.errors import VcoError
 from pyvelo.core.json import Json
 from pyvelo.manage.model import KIND_NOUNS, ResourceKey
 from pyvelo.manage.ownership import Kind, ObjectGroupKind

@@ -60,8 +60,9 @@ from pyvelo.config.hub_steps import (
     vpn_path,
 )
 from pyvelo.config.validation_warning import ValidationWarning
-from pyvelo.core.base import is_dict, missing_if_none
+from pyvelo.core.base import missing_if_none
 from pyvelo.core.identity import HubServiceNotFoundError
+from pyvelo.core.narrowing import is_dict
 
 _ROLE_FIELDS: Final[dict[Role, str]] = {
     "hub": "edge_hub",

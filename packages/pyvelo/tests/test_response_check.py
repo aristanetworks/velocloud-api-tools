@@ -6,7 +6,8 @@ from typing import Annotated
 import pytest
 from pydantic import MISSING, Field
 from pyvelo.core import KeyField, Positional, VcoModel, named_path
-from pyvelo.core.rebase import ItemMove, ItemPlace, Key
+from pyvelo.core.path import Key
+from pyvelo.core.rebase import ItemMove, ItemPlace
 from pyvelo.core.response_check import (
     PlannedChange,
     ResponseCheck,

@@ -20,12 +20,10 @@ from pyvelo.client.enums.profiles import GetConfigurationWith
 from pyvelo.client.exceptions import (
     ComposedModuleError,
     ConfigConflictError,
-    DetachedObjectError,
     FixedListError,
     LossyFieldError,
     ModuleWriteError,
     RefsNotLoadedError,
-    UnboundError,
     VcoOperationError,
     VersionRequiredError,
     WriteOutcomeUnknownError,
@@ -120,11 +118,10 @@ from pyvelo.core.base import (
     IdentityLookup,
     IdentityResolver,
     VcoModel,
-    is_dict,
-    is_list,
     list_kind,
     python_name,
 )
+from pyvelo.core.errors import DetachedObjectError, UnboundError
 from pyvelo.core.fields import get_resolvable
 from pyvelo.core.identity import (
     EdgeName,
@@ -145,9 +142,11 @@ from pyvelo.core.merge import (
     select_items,
 )
 from pyvelo.core.names import named_error, named_path
+from pyvelo.core.narrowing import is_dict, is_list
 from pyvelo.core.owned import unwrap
 from pyvelo.core.patch import ItemOp, at, is_new, parse_item_op, patch_key
-from pyvelo.core.rebase import Key, Path, PathPart, raw_changes
+from pyvelo.core.path import Key, Path, PathPart
+from pyvelo.core.rebase import raw_changes
 from pyvelo.resolvers.application import ApplicationResolver
 from pyvelo.resolvers.base import Resolver, ResolverContext, ResolverRegistry
 from pyvelo.resolvers.edge import EdgeResolver

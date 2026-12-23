@@ -18,7 +18,7 @@ from pyvelo.config.errors import (
 )
 from pyvelo.config.hub_steps import HubRef, HubStep
 from pyvelo.config.validation import ValidationError
-from pyvelo.core.rebase import Path
+from pyvelo.core.path import Path
 from subclasses import subclasses
 
 

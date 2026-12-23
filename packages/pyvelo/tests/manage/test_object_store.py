@@ -10,7 +10,6 @@ from pyvelo.client.enums.enterprise import (
     NetworkSegmentType,
     ObjectGroupType,
 )
-from pyvelo.client.exceptions import VcoError
 from pyvelo.client.schemas.configuration import DeleteConfiguration
 from pyvelo.client.schemas.edge import (
     CreateEdge,
@@ -37,6 +36,7 @@ from pyvelo.client.schemas.profiles import (
 )
 from pyvelo.core import RowsModifiedConfirmation
 from pyvelo.core.enums import ModelNumber
+from pyvelo.core.errors import VcoError
 
 DNS: Final = "dns"
 EDGE_LOGICAL_ID: Final = "00000000-0000-4000-8000-000000000007"

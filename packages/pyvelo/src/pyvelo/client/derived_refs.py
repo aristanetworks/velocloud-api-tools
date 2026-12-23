@@ -1,6 +1,3 @@
-# The cycle is through ``pyvelo.client.exceptions``, whose annotation-only imports name
-# ``module_check``, which imports this module for ``APPEND_ONLY_REF_NAMES``.
-# pyright: reportImportCycles=false
 """The ref rows an edit adds and removes, and the complete refs to send.
 
 Both follow by difference of the declared owners.
@@ -38,7 +35,6 @@ from pyvelo.client.models.configuration.ref_owners import (
 )
 from pyvelo.client.schemas.configuration import module_name
 from pyvelo.core import ConfigContext, OwnsRef, RefOnly, VcoModel
-from pyvelo.core.base import IdentityLookup, is_dict, is_int, is_list
 from pyvelo.core.identity import (
     SERVICE_TYPES,
     HubService,
@@ -50,13 +46,16 @@ from pyvelo.core.identity import (
     entity_label,
 )
 from pyvelo.core.names import named_path
-from pyvelo.core.rebase import Path, path_segment
+from pyvelo.core.narrowing import is_dict, is_int, is_list
+from pyvelo.core.path import Path
+from pyvelo.core.rebase import path_segment
 from pyvelo.core.show import patch_text
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
     from pyvelo.client.schemas.configuration import ConfigurationModuleBase
+    from pyvelo.core.base import IdentityLookup
 
 APPEND_ONLY_REF_NAMES: Final = frozenset(
     {"deviceSettings:vnfs:edge", "objectGroup:addressGroup", "objectGroup:portGroup"}
