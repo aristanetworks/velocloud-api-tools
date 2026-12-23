@@ -17,7 +17,8 @@ from pyvelo.client.enums.configuration import ConfigurationModuleName
 from pyvelo.client.exceptions import RefsDroppedError
 from pyvelo.client.models.configuration.qos.root import QosData
 from pyvelo.client.models.configuration.qos.segment import QosSegment
-from pyvelo.client.module_write import ModulePlan, plan_module
+from pyvelo.client.module_plan import ModulePlan
+from pyvelo.client.module_write import plan_module
 from pyvelo.client.schemas.configuration import (
     QosConfigurationModule,
     new_edge_module,

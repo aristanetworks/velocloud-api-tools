@@ -23,8 +23,9 @@ from pyvelo.client.exceptions import (
     WriteNotAppliedError,
     WriteOutcomeUnknownError,
 )
-from pyvelo.client.module_check import ModuleWrite, check_module_write
-from pyvelo.client.module_write import ModulePlan, plan_module
+from pyvelo.client.module_check import check_module_write
+from pyvelo.client.module_plan import ModulePlan, ModuleWrite
+from pyvelo.client.module_write import plan_module
 from pyvelo.config import add, at, move
 from pyvelo.config.errors import SaveStepError
 from pyvelo.config.pipeline import (

@@ -22,8 +22,8 @@ from pyvelo.client.models.configuration import DeviceSettingsData, FirewallData
 from pyvelo.client.models.configuration.firewall.rules import FirewallOutboundRule
 from pyvelo.client.models.configuration.firewall.segment import FirewallSegment
 from pyvelo.client.models.configuration.qos.root import ServiceRateLimit
+from pyvelo.client.module_plan import ModulePlan
 from pyvelo.client.module_write import (
-    ModulePlan,
     missing_segments,
     plan_module,
     rebase_onto,

@@ -12,8 +12,9 @@ import pytest
 from pydantic import MISSING
 from pyvelo.client.models.configuration.profile_segments import new_segment_entry
 from pyvelo.client.models.configuration.qos.rule import QosRule
-from pyvelo.client.module_check import ModuleWrite, check_module_write
-from pyvelo.client.module_write import ModulePlan, plan_module
+from pyvelo.client.module_check import check_module_write
+from pyvelo.client.module_plan import ModulePlan, ModuleWrite
+from pyvelo.client.module_write import plan_module
 from pyvelo.client.schemas.configuration import QosConfigurationModule
 from pyvelo.config.pipeline import (
     _qos_rules_json,  # pyright: ignore[reportPrivateUsage]

@@ -20,7 +20,7 @@ from typing import Any
 import pytest
 from hub_state import edit
 from pydantic import MISSING
-from pyvelo.client.module_write import ModulePlan
+from pyvelo.client.module_plan import ModulePlan
 from pyvelo.config import ConfigFieldChange, ConfigPipeline, add, move
 from pyvelo.config.state import ConfigPlan, ConfigState
 from pyvelo.core import VcoModel, delete, item_part

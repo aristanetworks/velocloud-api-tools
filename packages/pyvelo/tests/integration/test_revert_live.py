@@ -92,7 +92,7 @@ from pyvelo.client.enums.profiles import GetConfigurationWith
 from pyvelo.client.groups.configuration import ConfigurationGroup, find_named_module
 from pyvelo.client.models.configuration.qos.root import ServiceRateLimit
 from pyvelo.client.models.configuration.ref_owners import ref_owners
-from pyvelo.client.module_check import data_model
+from pyvelo.client.module_write import data_model
 from pyvelo.client.schemas.configuration import (
     AnyStoredModule,
     DeleteConfigurationModule,
@@ -111,7 +111,7 @@ from pyvelo.testing.operations import stub
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable
 
-    from pyvelo.client.module_write import ModulePlan
+    from pyvelo.client.module_plan import ModulePlan
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 

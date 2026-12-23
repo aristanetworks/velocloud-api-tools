@@ -26,7 +26,8 @@ from pyvelo.client.models.configuration import QosData
 from pyvelo.client.models.configuration.profile_segments import default_rules
 from pyvelo.client.models.configuration.qos.root import ServiceRateLimit
 from pyvelo.client.models.configuration.qos.segment import WebProxy
-from pyvelo.client.module_write import ModulePlan, plan_module, rebase_onto
+from pyvelo.client.module_plan import ModulePlan
+from pyvelo.client.module_write import plan_module, rebase_onto
 from pyvelo.client.schemas.configuration import (
     DeviceSettingsConfigurationModule,
     QosConfigurationModule,
@@ -43,7 +44,7 @@ from refs_helpers import (
 )
 
 if TYPE_CHECKING:
-    from pyvelo.client.module_check import ModuleWrite
+    from pyvelo.client.module_plan import ModuleWrite
 
 VERSION = "configuration/getConfigurationModules"
 UPDATE = "configuration/updateConfigurationModule"

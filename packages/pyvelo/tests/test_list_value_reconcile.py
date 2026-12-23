@@ -22,7 +22,8 @@ from pyvelo.client.models.configuration.device_settings.segment import (
 )
 from pyvelo.client.models.configuration.profile_segments import new_segment_entry
 from pyvelo.client.models.configuration.qos.rule import QosRule
-from pyvelo.client.module_write import ModulePlan, plan_module
+from pyvelo.client.module_plan import ModulePlan
+from pyvelo.client.module_write import plan_module
 from pyvelo.client.schemas.configuration import (
     DeviceSettingsConfigurationModule,
     QosConfigurationModule,

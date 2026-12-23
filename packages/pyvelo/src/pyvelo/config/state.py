@@ -39,13 +39,8 @@ from pyvelo.client.models.configuration.ref_owners import (
     segment_object_ids,
 )
 from pyvelo.client.models.configuration.wan.root import WanData
-from pyvelo.client.module_check import ModuleWrite
-from pyvelo.client.module_write import (
-    ModulePlan,
-    missing_segments,
-    plan_module,
-    read_data,
-)
+from pyvelo.client.module_plan import ModulePlan, ModuleWrite
+from pyvelo.client.module_write import missing_segments, plan_module, read_data
 from pyvelo.client.schemas.configuration import (
     AnyStoredModule,
     ConfigurationBase,

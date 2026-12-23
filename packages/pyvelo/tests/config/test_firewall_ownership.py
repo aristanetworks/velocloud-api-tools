@@ -12,7 +12,7 @@ from profile_state import profile_state
 from pydantic import MISSING
 from pyvelo.client.models.configuration import FirewallData
 from pyvelo.client.models.configuration.profile_segments import module_template_value
-from pyvelo.client.module_write import ModulePlan
+from pyvelo.client.module_plan import ModulePlan
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import (
     EdgeConfiguration,

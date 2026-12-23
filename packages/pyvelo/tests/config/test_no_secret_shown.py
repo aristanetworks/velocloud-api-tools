@@ -39,7 +39,8 @@ from profile_state import module_store_pipeline, profile_state
 from pydantic import MISSING
 from pyvelo.client.exceptions import ModuleWriteError, WriteNotAppliedError
 from pyvelo.client.module_check import check_module_write
-from pyvelo.client.module_write import ModulePlan, plan_module
+from pyvelo.client.module_plan import ModulePlan
+from pyvelo.client.module_write import plan_module
 from pyvelo.client.schemas.configuration import (
     AnyStoredModule,
     ConfigurationBase,

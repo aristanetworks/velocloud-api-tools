@@ -208,7 +208,7 @@ from pyvelo.client.exceptions import (
     ModuleWriteError,
     is_precondition_answer,
 )
-from pyvelo.client.module_check import data_model
+from pyvelo.client.module_write import data_model
 from pyvelo.client.protocol import group_for
 from pyvelo.client.schemas.configuration import (
     AnyStoredModule,

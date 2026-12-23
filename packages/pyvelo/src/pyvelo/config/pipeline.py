@@ -37,9 +37,10 @@ from pyvelo.client.hub_services import missing_services
 from pyvelo.client.models.configuration.common import SegmentMetadata
 from pyvelo.client.models.configuration.qos.rule import QosRule
 from pyvelo.client.models.configuration.ref_owners import ref_only_values
-from pyvelo.client.module_check import ModuleWrite, is_vco_assigned
+from pyvelo.client.module_check import is_vco_assigned
+from pyvelo.client.module_plan import ModulePlan, ModuleWrite
 from pyvelo.client.module_reads import ModuleReads
-from pyvelo.client.module_write import ModulePlan, has_version, with_hub_rows
+from pyvelo.client.module_write import has_version, with_hub_rows
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import (
     AnyStoredModule,

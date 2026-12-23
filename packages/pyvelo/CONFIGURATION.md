@@ -2319,7 +2319,7 @@ an item you added, the item looks absent instead, and what the VCO stored looks
 like another writer's item: with nothing else changed, that reads as a
 conflict, `ConfigConflictError`, and redoing the `add` stores the item twice.
 The fix is an entry in the table of rewrites, `MODULE_REWRITES` in
-`pyvelo.client.module_check`, or a `ServerOwned` marker on the model's field.
+`pyvelo.client.module_write`, or a `ServerOwned` marker on the model's field.
 Until then every save of that value raises.
 
 Objects taken from the state before a save or a `revert`
