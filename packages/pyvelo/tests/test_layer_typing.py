@@ -32,8 +32,8 @@ from pyvelo.core import (
     Profile,
     effective_view,
 )
-from pyvelo.core.effective import Resolved
 from pyvelo.core.owned import GroupHandle
+from pyvelo.core.resolved import Resolved
 
 
 def _cases(e: Mod[Edge], p: Mod[Profile], v: Mod[Effective], c: Mod[Composed]) -> None:  # noqa: PLR0915 (existing: split it when it next changes)

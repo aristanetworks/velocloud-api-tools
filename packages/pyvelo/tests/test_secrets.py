@@ -50,13 +50,13 @@ from pyvelo.core import (
     restore_secrets,
     shown_value,
 )
-from pyvelo.core.base import is_dict
 from pyvelo.core.layers import Edge, field_kind
 from pyvelo.core.merge import (
     _list_spec,  # pyright: ignore[reportPrivateUsage]
     _validate_field,  # pyright: ignore[reportPrivateUsage]
 )
 from pyvelo.core.names import named_value
+from pyvelo.core.narrowing import is_dict
 from pyvelo.core.response_check import PlannedChange, ServerChange
 from pyvelo.core.secrets import declares_secret
 from pyvelo.core.show import shown, shown_together

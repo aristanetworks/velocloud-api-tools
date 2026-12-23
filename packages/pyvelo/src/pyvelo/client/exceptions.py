@@ -20,9 +20,10 @@ from typing import TYPE_CHECKING, Any, Final, Literal, cast, override
 from pydantic import MISSING
 
 from pyvelo.client.enums.configuration import python_module_name
-from pyvelo.core.base import VcoModel, field_models, is_list, wire_name
+from pyvelo.core.base import VcoModel, field_models, wire_name
 from pyvelo.core.changes import patch_of
 from pyvelo.core.names import named_path, named_value, shown_value
+from pyvelo.core.narrowing import is_list
 from pyvelo.core.patch import selector_of
 from pyvelo.core.path import Key, Path, PathPart
 from pyvelo.core.rebase import (

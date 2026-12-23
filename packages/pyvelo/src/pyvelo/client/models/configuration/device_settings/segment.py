@@ -35,7 +35,6 @@ from pyvelo.core import (
     Secret,
     VcoModel,
 )
-from pyvelo.core.base import is_int
 from pyvelo.core.fields import (
     DefaultingModel,
     DefaultingScalar,
@@ -49,6 +48,7 @@ from pyvelo.core.fields import (
     Resolvable,
 )
 from pyvelo.core.identity import HubIdentity, NetworkServiceIdentity, SegmentIdentity
+from pyvelo.core.narrowing import is_int
 
 from .common import (
     AdvertiseDefaultRoutes,

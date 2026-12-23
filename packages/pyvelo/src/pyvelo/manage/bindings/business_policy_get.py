@@ -3,8 +3,8 @@
 from collections.abc import Callable
 from typing import Final, Literal
 
-from pyvelo.core.base import is_int
 from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.core.narrowing import is_int
 from pyvelo.manage.bindings.base import (
     KeyedBinding,
     Names,

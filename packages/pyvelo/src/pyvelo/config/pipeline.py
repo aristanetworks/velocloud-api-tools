@@ -118,8 +118,6 @@ from pyvelo.core.base import (
     IdentityLookup,
     IdentityResolver,
     VcoModel,
-    is_dict,
-    is_list,
     list_kind,
     python_name,
 )
@@ -144,6 +142,7 @@ from pyvelo.core.merge import (
     select_items,
 )
 from pyvelo.core.names import named_error, named_path
+from pyvelo.core.narrowing import is_dict, is_list
 from pyvelo.core.owned import unwrap
 from pyvelo.core.patch import ItemOp, at, is_new, parse_item_op, patch_key
 from pyvelo.core.path import Key, Path, PathPart

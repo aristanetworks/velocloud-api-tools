@@ -27,7 +27,8 @@ from dataclasses import dataclass
 from typing import cast
 
 from pyvelo.client.enums.enterprise import SecurityObjectType
-from pyvelo.core.base import JsonObject, is_dict, is_list
+from pyvelo.core.base import JsonObject
+from pyvelo.core.narrowing import is_dict, is_list
 
 __all__ = [
     "SECURITY_OBJECT_TYPES",

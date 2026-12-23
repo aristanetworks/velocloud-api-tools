@@ -69,7 +69,7 @@ from .base import (
     wire_name,
 )
 from .documents import NamedDocumentError, NamedDocumentKind
-from .effective import Origin, Resolved, effective_dump, effective_view
+from .effective import effective_dump, effective_view
 from .fields import (
     Alias,
     CoerceInt,
@@ -245,6 +245,7 @@ from .references import (
     removal_patch,
     union,
 )
+from .resolved import Origin, Resolved
 from .secrets import HIDDEN, hide_secrets, restore_secrets
 from .times import DAY, HOUR, SECOND, as_utc, ceil_to, floor_to, utc_now
 from .versions import (

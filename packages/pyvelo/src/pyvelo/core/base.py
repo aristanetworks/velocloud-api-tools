@@ -115,6 +115,7 @@ from .owned import Owned, unwrap
 
 if TYPE_CHECKING:
     from .path import Path
+from .narrowing import is_dict, is_list
 
 _HEX_OCTET: Final = "[0-9A-Fa-f]{2}"
 MAC_ADDRESS: Final = re.compile(rf"^{_HEX_OCTET}(:{_HEX_OCTET}){{5}}$")
@@ -175,26 +176,6 @@ class IdentityLookup(Protocol):
 # bare ``isinstance(x, dict)`` narrows to ``dict[Unknown, Unknown]``; these
 # helpers narrow to ``object`` elements instead, so code that uses the
 # elements still has to check their types.
-
-
-def is_list(value: object) -> TypeIs[list[object]]:
-    """Whether *value* is a list, narrowed to a list of ``object``."""
-    return isinstance(value, list)
-
-
-def is_dict(value: object) -> TypeIs[dict[object, object]]:
-    """Whether *value* is a dict, narrowed to a dict of ``object`` keys and values."""
-    return isinstance(value, dict)
-
-
-def is_int(value: object) -> TypeIs[int]:
-    """Whether *value* is an int and not a bool."""
-    return isinstance(value, int) and not isinstance(value, bool)
-
-
-def is_number(value: object) -> TypeIs[int | float]:
-    """Whether *value* is an int or float and not a bool."""
-    return isinstance(value, int | float) and not isinstance(value, bool)
 
 
 def aware_time(value: object) -> dt.datetime | None:

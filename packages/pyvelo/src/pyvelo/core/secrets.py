@@ -39,19 +39,11 @@ from typing import Final, TypeIs
 from pydantic import MISSING
 from pydantic.fields import FieldInfo
 
-from .base import (
-    VcoModel,
-    field_models,
-    is_dict,
-    is_list,
-    list_kind,
-    plain_json,
-    python_name,
-    same_json,
-)
+from .base import VcoModel, field_models, list_kind, plain_json, python_name, same_json
 from .documents import NamedDocumentError
 from .fields import is_secret
 from .layers import field_shape
+from .narrowing import is_dict, is_list
 from .path import Path, PathPart
 from .rebase import KeyedList, node_child, pair_items
 from .walk import can_hold_field

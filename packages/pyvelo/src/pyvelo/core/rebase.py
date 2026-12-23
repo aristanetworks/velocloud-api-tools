@@ -38,17 +38,15 @@ from pydantic.fields import FieldInfo
 from .base import (
     ListItemType,
     VcoModel,
-    _context_default_entry,  # pyright: ignore[reportPrivateUsage]
-    _field_alias,  # pyright: ignore[reportPrivateUsage]
-    _field_model_type,  # pyright: ignore[reportPrivateUsage]
-    _field_value,  # pyright: ignore[reportPrivateUsage]
-    _held_type,  # pyright: ignore[reportPrivateUsage]
-    _is_mapping,  # pyright: ignore[reportPrivateUsage]
-    _is_vco_model_type,  # pyright: ignore[reportPrivateUsage]
-    _members_without_missing_and_none,  # pyright: ignore[reportPrivateUsage]
+    _context_default_entry,
+    _field_alias,
+    _field_model_type,
+    _field_value,
+    _held_type,
+    _is_mapping,
+    _is_vco_model_type,
+    _members_without_missing_and_none,
     field_model_union,
-    is_dict,
-    is_list,
     list_item_type,
     python_name,
     ref_only_fields,
@@ -57,6 +55,7 @@ from .base import (
 )
 from .fields import ConfigContext, KeySpec, get_key_spec, has_override_flag
 from .layers import Kind, field_kind
+from .narrowing import is_dict, is_list
 from .owned import unwrap
 from .path import (
     Key,

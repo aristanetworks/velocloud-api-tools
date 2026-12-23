@@ -83,7 +83,7 @@ from .owned import (
 from .owned import unwrap as unwrap  # noqa: PLC0414 (re-exported: it is defined beside Owned, which base imports)
 
 if TYPE_CHECKING:
-    from .effective import Resolved
+    from .resolved import Resolved
 
 
 class Edge:

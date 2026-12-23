@@ -1015,7 +1015,8 @@ def _wire_value(model: type[VcoModel], item: object, path: str) -> object:
 
     *item* is a raw dict of *model*, read under wire keys.
     """
-    from .base import field_models, is_dict, wire_name  # noqa: PLC0415 (base imports this module)
+    from .base import field_models, wire_name  # noqa: PLC0415 (base imports this module)
+    from .narrowing import is_dict  # noqa: PLC0415 (base imports this module)
 
     value: object = item
     current: type[VcoModel] | None = model
@@ -1042,8 +1043,9 @@ def unflagged_in_use_at(  # noqa: C901 (existing: split it when it next changes)
     key; an item with neither is not walked. The plan names each place found
     in its ``flag_off_in_use`` warning.
     """
-    from .base import field_models, is_dict, is_list, wire_name  # noqa: PLC0415 (base imports this module)
+    from .base import field_models, wire_name  # noqa: PLC0415 (base imports this module)
     from .layers import Kind, Layered, field_kind  # noqa: PLC0415 (layers imports this module)
+    from .narrowing import is_dict, is_list  # noqa: PLC0415 (base imports this module)
 
     found: list[UnflaggedInUse] = []
 

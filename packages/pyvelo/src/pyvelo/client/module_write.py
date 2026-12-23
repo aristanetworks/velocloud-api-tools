@@ -133,17 +133,12 @@ from pyvelo.client.schemas.configuration import (
     UpdateConfigurationModule,
 )
 from pyvelo.core import ConfigContext, VcoModel
-from pyvelo.core.base import (
-    IdentityLookup,
-    is_dict,
-    is_list,
-    missing_if_none,
-    same_json,
-)
+from pyvelo.core.base import IdentityLookup, missing_if_none, same_json
 from pyvelo.core.fixed_list import fixed_list_violations
 from pyvelo.core.layers import Edge, Layered, Profile
 from pyvelo.core.merge import nested_under
 from pyvelo.core.names import ChangeNames, named_path, shown_value
+from pyvelo.core.narrowing import is_dict, is_list
 from pyvelo.core.owned import UnflaggedInUse, unflagged_in_use_at
 from pyvelo.core.path import Key, Path, PathPart
 from pyvelo.core.rebase import (

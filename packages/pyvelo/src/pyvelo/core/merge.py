@@ -37,27 +37,25 @@ from .base import (
     ListItemType,
     ListKind,
     VcoModel,
-    _DefaultSource,  # pyright: ignore[reportPrivateUsage]
-    _effective_default,  # pyright: ignore[reportPrivateUsage]
-    _field_accepts_missing,  # pyright: ignore[reportPrivateUsage]
-    _field_accepts_none,  # pyright: ignore[reportPrivateUsage]
-    _field_model_type,  # pyright: ignore[reportPrivateUsage]
-    _field_model_types,  # pyright: ignore[reportPrivateUsage]
-    _field_names_by_key,  # pyright: ignore[reportPrivateUsage]
-    _field_value,  # pyright: ignore[reportPrivateUsage]
-    _held_type,  # pyright: ignore[reportPrivateUsage]
-    _holds_empty_text,  # pyright: ignore[reportPrivateUsage]  # the core engines share it
-    _id_adapter,  # pyright: ignore[reportPrivateUsage]
-    _id_type,  # pyright: ignore[reportPrivateUsage]
-    _is_vco_model_type,  # pyright: ignore[reportPrivateUsage]
-    _merged_fields,  # pyright: ignore[reportPrivateUsage]
-    _union_members,  # pyright: ignore[reportPrivateUsage]
-    _unwrap_annotated,  # pyright: ignore[reportPrivateUsage]
-    _variant_names,  # pyright: ignore[reportPrivateUsage]
+    _DefaultSource,
+    _effective_default,
+    _field_accepts_missing,
+    _field_accepts_none,
+    _field_model_type,
+    _field_model_types,
+    _field_names_by_key,
+    _field_value,
+    _held_type,
+    _holds_empty_text,
+    _id_adapter,
+    _id_type,
+    _is_vco_model_type,
+    _merged_fields,
+    _union_members,
+    _unwrap_annotated,
+    _variant_names,
     field_model_union,
     field_models,
-    is_dict,
-    is_list,
     list_item_type,
     list_kind,
     python_name,
@@ -80,6 +78,7 @@ from .fields import (
 from .identity import ResolutionError, ResolverNotLoadedError, resolution_error
 from .kinds import carried_fields, changed_kind, shared_fields
 from .layers import Edge, Kind, Layered, field_kind, inner_adapter
+from .narrowing import is_dict, is_list
 from .owned import ByFlag, Owned, clear_server_owned, group_of, groups_of, unwrap
 from .patch import (
     ItemOp,

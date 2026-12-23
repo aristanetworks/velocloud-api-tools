@@ -30,8 +30,9 @@ from pyvelo.core import (
     wire_name,
 )
 from pyvelo.core.base import VcoModel
-from pyvelo.core.effective import Origin, effective_dump, effective_view
+from pyvelo.core.effective import effective_dump, effective_view
 from pyvelo.core.layers import Effective
+from pyvelo.core.resolved import Origin
 from pyvelo.testing import MockVcoClientFactory, store_of
 from segment_helpers import GLOBAL, GUEST, descriptor, qos_entry
 

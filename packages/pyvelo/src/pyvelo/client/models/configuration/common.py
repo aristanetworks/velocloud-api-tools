@@ -16,10 +16,6 @@ from pydantic import MISSING
 
 from pyvelo.client.enums.enterprise import NetworkSegmentType
 from pyvelo.core import Alias, ConfigContext, VcoModel
-from pyvelo.core.base import (
-    is_dict,
-    is_list,
-)
 from pyvelo.core.errors import UnboundError
 from pyvelo.core.fields import NameOf, Resolvable
 from pyvelo.core.identity import (
@@ -28,6 +24,7 @@ from pyvelo.core.identity import (
     ServiceGroupIdentity,
 )
 from pyvelo.core.layers import Edge, Layered, Profile
+from pyvelo.core.narrowing import is_dict, is_list
 from pyvelo.core.owned import bind_layers, bind_new_item
 
 # Firewall rule VLAN scope. "local" restricts the rule to traffic whose

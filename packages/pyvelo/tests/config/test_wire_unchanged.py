@@ -30,7 +30,8 @@ from hub_state import (
 from pyvelo.config import add, delete
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.config.state import ConfigState
-from pyvelo.core.base import VcoModel, is_dict, is_list
+from pyvelo.core.base import VcoModel
+from pyvelo.core.narrowing import is_dict, is_list
 from pyvelo.testing import MockVcoClient, ModuleStore, make_module_json
 from test_state_plan import (  # pyright: ignore[reportImplicitRelativeImport]
     desc,

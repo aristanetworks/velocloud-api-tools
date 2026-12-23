@@ -25,8 +25,9 @@ from typing import cast
 from pydantic import MISSING
 from pydantic.fields import FieldInfo
 
-from .base import VcoModel, field_models, is_dict, is_list
+from .base import VcoModel, field_models
 from .fields import get_key_spec, is_new_item_id
+from .narrowing import is_dict, is_list
 from .owned import unwrap
 from .path import Key, Path
 from .rebase import item_key
