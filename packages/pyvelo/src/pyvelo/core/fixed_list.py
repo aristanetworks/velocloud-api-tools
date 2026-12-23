@@ -16,8 +16,9 @@ for owners: that is computed once per class (``holds_fixed_list``).
 import functools
 from collections.abc import Iterator
 
-from pyvelo.core.base import VcoModelBase, can_hold_field, same_json
+from pyvelo.core.base import VcoModelBase, can_hold_field
 from pyvelo.core.fields import FixedList, get_fixed_list
+from pyvelo.core.json import same_json
 from pyvelo.core.model import VcoModel
 from pyvelo.core.narrowing import is_dict, is_list
 from pyvelo.core.path import Path

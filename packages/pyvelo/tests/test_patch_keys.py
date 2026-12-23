@@ -32,12 +32,9 @@ from pyvelo.core import (
     named_path,
 )
 from pyvelo.core import rebase as rebase_module
-from pyvelo.core.base import (
-    item_key,
-    list_item_type,
-    same_json,
-)
+from pyvelo.core.base import item_key, list_item_type
 from pyvelo.core.fields import get_key_spec
+from pyvelo.core.json import same_json
 from pyvelo.core.merge import select_items
 from pyvelo.core.path import Key, Path, key_text
 from pyvelo.core.rebase import (

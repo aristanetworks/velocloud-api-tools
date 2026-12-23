@@ -46,10 +46,10 @@ from .base import (
     list_kind,
     plain_json,
     python_name,
-    same_json,
 )
 from .documents import NamedDocumentError
 from .fields import is_secret
+from .json import same_json
 from .layers import field_shape
 from .narrowing import is_dict, is_list
 from .path import Path, PathPart

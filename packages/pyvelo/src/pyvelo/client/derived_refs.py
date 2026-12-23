@@ -9,9 +9,6 @@ went removes the row it showed, and every other row is sent as read. What
 already disagrees as read (a row with no owner, an owner with no row, several
 rows for one provider) is reported as a ``PlanWarning`` and left as it is, so a
 module nobody edited never has its refs rewritten.
-
-The module class is imported for type checking only: ``pyvelo.client.schemas``
-imports ``ref_owners``, and this module is imported by ``module_check``.
 """
 
 from __future__ import annotations

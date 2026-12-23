@@ -69,8 +69,9 @@ from typing import Final, Literal, cast
 
 from pydantic import MISSING
 
-from .base import VcoModelBase, list_item_type, same_json
+from .base import VcoModelBase, list_item_type
 from .fields import is_server_owned
+from .json import same_json
 from .model import VcoModel
 from .narrowing import is_dict, is_list
 from .path import ItemPart, KeyForm, Path, PathPart, key_form

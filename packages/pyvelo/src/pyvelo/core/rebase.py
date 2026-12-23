@@ -43,7 +43,6 @@ from .base import (
     _field_model_type,  # pyright: ignore[reportPrivateUsage]
     _field_value,  # pyright: ignore[reportPrivateUsage]
     _held_type,  # pyright: ignore[reportPrivateUsage]
-    _is_mapping,  # pyright: ignore[reportPrivateUsage]
     _is_vco_model_type,  # pyright: ignore[reportPrivateUsage]
     _members_without_missing_and_none,  # pyright: ignore[reportPrivateUsage]
     field_model_union,
@@ -52,11 +51,11 @@ from .base import (
     python_name,
     ref_only_fields,
     same_held,
-    same_json,
 )
 from .field_kind import Kind, field_kind
 from .fields import ConfigContext, KeySpec, get_key_spec, has_override_flag
-from .narrowing import is_dict, is_list
+from .json import same_json
+from .narrowing import is_dict, is_list, is_mapping
 from .owned import unwrap
 from .path import (
     ItemPart,
@@ -1165,7 +1164,7 @@ def is_override_flag(model: type[VcoModelBase], path: Path) -> bool:
 
 def _dump_get(dump: object, key: str) -> object:
     """``dump[key]``, or ``MISSING`` when *dump* is not an object or has no *key*."""
-    return dump[key] if _is_mapping(dump) and key in dump else MISSING
+    return dump[key] if is_mapping(dump) and key in dump else MISSING
 
 
 @dataclass(frozen=True, slots=True)
