@@ -9,20 +9,30 @@ This package is split into these submodules:
   classes with merge_patch and the named documents
 - envelopes: the models API calls share: the JSON-RPC envelope, pages,
   confirmations and filter trees
+- errors: VcoError, the root error, and the errors the core modules raise
+- path: Path and Key, the parts of a path into a configuration document, and its
+  text form
+- narrowing: the checks that narrow an untyped value to a list, a dict, a mapping,
+  an int or a number
 - fields: Field declaration markers, validators, and helpers
+- field_kind: the layers (Edge, Profile, Effective, Composed), Kind, FieldKind and
+  field_kind, the kind of a field of a layered model
 - identity: NewType ID aliases and identity dataclasses
 - patch: the patch helpers (add, delete, move, at) and PatchError
 - merge: applying a patch to a model, and selecting items of a list
+- validation: how a patched value is validated, and where a validation error is in
+  python names
 - names: a path and a value as pyvelo shows them: fields by attribute name, each item
   by the text that names it alone
 - documents: NamedDocumentError, the refusal of a document in attribute names
-- rebase: the path and key types that locate a change
+- rebase: the three-way JSON engine, which applies the change between two dumps of
+  a model to the document as it was read
 - owned: Owned, the value an inheritable field holds on the edge layer, its encodings,
-  the ownership intents, coupled groups and the binding of an edge layer to its profile
-- layers: the layers (Edge, Profile, Effective, Composed), LayeredBase, the field
-  kinds, Default and field_kind
-- effective: Origin and Resolved, a value of the effective view, and effective_view and
-  effective_dump, which compute and write the view
+  the ownership intents, and Owner, what an Owned asks of the model that holds it
+- layers: LayeredBase, the carriers of the field kinds, Default, the coupled groups of
+  Owned fields and the binding of an edge layer to its profile layer
+- resolved: Origin and Resolved, a value of the effective view with where it comes from
+- effective: effective_view and effective_dump, which compute and write the view
 - kinds: common_base and shared_fields, what two kinds of an item (members of a union
   of models) share through their class hierarchy, and changed_kind, an item made
   another kind with what the two share
