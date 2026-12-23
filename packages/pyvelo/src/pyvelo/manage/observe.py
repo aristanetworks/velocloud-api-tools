@@ -3,6 +3,7 @@
 import asyncio
 from collections import Counter
 from collections.abc import Awaitable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Final
 
 import httpx2
@@ -112,11 +113,14 @@ async def _enterprise(client: VcoClientProtocol, enterprise: str) -> int:
     return found.id_
 
 
-async def _catalogue(client: VcoClientProtocol, own: int) -> GetApplicationsResult:
+async def catalogue_of(
+    client: VcoClientProtocol, enterprise_id: int
+) -> GetApplicationsResult:
+    """The application catalogue of enterprise *enterprise_id*."""
     return await checked_read(
         "the application catalogue",
         client.configuration.get_identifiable_applications.send(
-            GetIdentifiableApplications(enterprise_id=own)
+            GetIdentifiableApplications(enterprise_id=enterprise_id)
         ),
     )
 
@@ -125,7 +129,7 @@ async def read_catalogue(
     client: VcoClientProtocol, *, enterprise: str
 ) -> GetApplicationsResult:
     """The enterprise's application catalogue, read once for a run's observes."""
-    return await _catalogue(client, await _enterprise(client, enterprise))
+    return await catalogue_of(client, await _enterprise(client, enterprise))
 
 
 async def read_release(client: VcoClientProtocol) -> str:
@@ -136,6 +140,116 @@ async def read_release(client: VcoClientProtocol) -> str:
     if not isinstance(found.version, str) or not found.version:
         raise ObserveError("cannot read the VCO's release: its answer holds none")
     return found.version
+
+
+@dataclass(frozen=True)
+class Listing:
+    """An enterprise's objects as the lists show them, with no configuration read."""
+
+    enterprise_id: int
+    release: str
+    profiles: Sequence[dict[str, Json]]
+    edges: Sequence[dict[str, Json]]
+    groups: Mapping[ObjectGroupKind, Sequence[dict[str, Json]]]
+    services: Sequence[dict[str, Json]]
+
+    def snapshot(
+        self,
+        catalogue: GetApplicationsResult,
+        profiles: Mapping[str, ProfileWire],
+        edges: Mapping[str, EdgeWire],
+        groups: Mapping[ObjectGroupKind, Sequence[dict[str, Json]]],
+    ) -> Snapshot:
+        """The snapshot of the listed objects read: *profiles*, *edges*, *groups*."""
+        return Snapshot(
+            profiles=profiles,
+            edges=edges,
+            address_groups=by_name(object_rows(groups["AddressGroup"])),
+            service_groups=by_name(object_rows(groups["ServiceGroup"])),
+            services=tuple(object_rows(self.services)),
+            applications={a.id_: a.display_name for a in catalogue.applications},
+            categories=category_names(catalogue.application_classes),
+            application_categories={a.id_: a.class_ for a in catalogue.applications},
+            edge_names=names_by_logical_id(self.edges),
+            address_group_names=names_by_logical_id(self.groups["AddressGroup"]),
+            service_group_names=names_by_logical_id(self.groups["ServiceGroup"]),
+            edge_families=families_by_name(self.edges),
+            enterprise_id=self.enterprise_id,
+            release=self.release,
+        )
+
+
+async def list_objects(
+    client: VcoClientProtocol,
+    enterprise_id: int,
+    *,
+    release: str | None = None,
+    edges_with: Sequence[GetEnterpriseEdgeListWith] = (
+        GetEnterpriseEdgeListWith.LICENSES,
+    ),
+) -> Listing:
+    """What enterprise *enterprise_id* holds; ObserveError if a list fails."""
+    if release is None:
+        release = await read_release(client)
+    profiles = await checked_read(
+        "the profile list",
+        client.enterprise.get_enterprise_configuration_rows(
+            GetEnterpriseConfigurations(enterprise_id=enterprise_id)
+        ),
+    )
+    edges = await checked_read(
+        "the edge list",
+        client.enterprise.get_enterprise_edge_list_rows(
+            GetEnterpriseEdgeList(enterprise_id=enterprise_id, with_=[*edges_with])
+        ),
+    )
+    group_rows = await asyncio.gather(
+        *(
+            checked_read(
+                f"the {KIND_NOUNS[kind][1]}",
+                client.enterprise.get_object_group_rows(
+                    GetObjectGroups(enterprise_id=enterprise_id, type_=group_type)
+                ),
+            )
+            for kind, group_type in OBJECT_GROUP_TYPES.items()
+        )
+    )
+    services = [
+        row
+        for service_type, label in _SERVICES
+        for row in await checked_read(
+            f"the {label} services",
+            client.enterprise.get_enterprise_service_rows(
+                GetEnterpriseServices(enterprise_id=enterprise_id, type_=service_type)
+            ),
+        )
+    ]
+    return Listing(
+        enterprise_id,
+        release,
+        profiles,
+        edges,
+        dict(zip(OBJECT_GROUP_TYPES, group_rows, strict=True)),
+        services,
+    )
+
+
+async def read_profile(
+    client: VcoClientProtocol, record: Mapping[str, Json], enterprise_id: int
+) -> ProfileWire:
+    """The profile *record* names, with its modules."""
+    request = GetConfiguration(
+        id_=vco_id(record),
+        enterprise_id=enterprise_id,
+        with_=[GetConfigurationWith.MODULES],
+    )
+    try:
+        modules = await client.configuration.get_configuration_rows(request)
+        return profile_wire(record, modules_by_name(modules))
+    except _FAILED as error:
+        raise ObserveError(
+            f"cannot read profile {vco_name(record)!r}: {error}"
+        ) from error
 
 
 async def observe(  # noqa: PLR0913 (the reads' inputs and the two read once per run)
@@ -149,65 +263,21 @@ async def observe(  # noqa: PLR0913 (the reads' inputs and the two read once per
 ) -> Snapshot:
     """The named and recorded objects, read; ObserveError if any read fails."""
     own = await _enterprise(client, enterprise)
-    if release is None:
-        release = await read_release(client)
-    listed_profiles = await checked_read(
-        "the profile list",
-        client.enterprise.get_enterprise_configuration_rows(
-            GetEnterpriseConfigurations(enterprise_id=own)
-        ),
-    )
-    listed_edges = await checked_read(
-        "the edge list",
-        client.enterprise.get_enterprise_edge_list_rows(
-            GetEnterpriseEdgeList(
-                enterprise_id=own, with_=[GetEnterpriseEdgeListWith.LICENSES]
-            )
-        ),
-    )
-    group_rows = await asyncio.gather(
-        *(
-            checked_read(
-                f"the {KIND_NOUNS[kind][1]}",
-                client.enterprise.get_object_group_rows(
-                    GetObjectGroups(enterprise_id=own, type_=group_type)
-                ),
-            )
-            for kind, group_type in OBJECT_GROUP_TYPES.items()
-        )
-    )
-    groups: dict[ObjectGroupKind, list[dict[str, Json]]] = dict(
-        zip(OBJECT_GROUP_TYPES, group_rows, strict=True)
-    )
-    services = [
-        row
-        for service_type, label in _SERVICES
-        for row in await checked_read(
-            f"the {label} services",
-            client.enterprise.get_enterprise_service_rows(
-                GetEnterpriseServices(enterprise_id=own, type_=service_type)
-            ),
-        )
-    ]
-    chosen_profiles = _chosen("Profile", listed_profiles, names, ids)
-    chosen_edges = _chosen("Edge", listed_edges, names, ids)
-    chosen_groups = {
-        kind: by_name(object_rows(_chosen(kind, rows, names, ids)))
-        for kind, rows in groups.items()
+    listing = await list_objects(client, own, release=release)
+    chosen_profiles = _chosen("Profile", listing.profiles, names, ids)
+    chosen_edges = _chosen("Edge", listing.edges, names, ids)
+    chosen_groups: dict[ObjectGroupKind, list[dict[str, Json]]] = {
+        kind: _chosen(kind, rows, names, ids) for kind, rows in listing.groups.items()
     }
     if catalogue is None:
-        catalogue = await _catalogue(client, own)
+        catalogue = await catalogue_of(client, own)
     failures: list[str] = []
     profiles: dict[str, ProfileWire] = {}
     for row in chosen_profiles:
-        request = GetConfiguration(
-            id_=vco_id(row), enterprise_id=own, with_=[GetConfigurationWith.MODULES]
-        )
         try:
-            modules = await client.configuration.get_configuration_rows(request)
-            profiles[vco_name(row)] = profile_wire(row, modules_by_name(modules))
-        except _FAILED as error:
-            failures.append(f"cannot read profile {vco_name(row)!r}: {error}")
+            profiles[vco_name(row)] = await read_profile(client, row, own)
+        except ObserveError as error:
+            failures.append(str(error))
     edges: dict[str, EdgeWire] = {}
     for row in chosen_edges:
         try:
@@ -216,19 +286,4 @@ async def observe(  # noqa: PLR0913 (the reads' inputs and the two read once per
             failures.append(str(error))
     if failures:
         raise ObserveError("\n".join(failures))
-    return Snapshot(
-        profiles=profiles,
-        edges=edges,
-        address_groups=chosen_groups["AddressGroup"],
-        service_groups=chosen_groups["ServiceGroup"],
-        services=tuple(object_rows(services)),
-        applications={a.id_: a.display_name for a in catalogue.applications},
-        categories=category_names(catalogue.application_classes),
-        application_categories={a.id_: a.class_ for a in catalogue.applications},
-        edge_names=names_by_logical_id(listed_edges),
-        address_group_names=names_by_logical_id(groups["AddressGroup"]),
-        service_group_names=names_by_logical_id(groups["ServiceGroup"]),
-        edge_families=families_by_name(listed_edges),
-        enterprise_id=own,
-        release=release,
-    )
+    return listing.snapshot(catalogue, profiles, edges, chosen_groups)
