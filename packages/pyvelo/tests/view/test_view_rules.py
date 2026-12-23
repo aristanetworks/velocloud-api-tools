@@ -29,8 +29,8 @@ def outbound(modules: Any) -> list[Any]:
     return modules["firewall"]["data"]["segments"][0]["outbound"]
 
 
-def match_dscp(modules: Any) -> None:
-    outbound(modules)[0]["match"]["dscp"] = 46
+def match_zone(modules: Any) -> None:
+    outbound(modules)[0]["match"]["zone"] = 46
 
 
 def firewall_off(modules: Any) -> None:
@@ -108,40 +108,43 @@ async def test_an_edges_own_policy_rules_come_first_with_their_label() -> None:
     assert lines[4].endswith(" [profile]")
 
 
-async def test_a_rule_that_cannot_be_read_keeps_its_place_and_says_why() -> None:
-    answer = await asked(lab(profile=match_dscp))
+async def test_a_partly_understood_rule_keeps_its_place_and_says_why() -> None:
+    answer = await asked(lab(profile=match_zone))
     lines = answer.text.splitlines()
     assert lines[3:5] == [
-        "  1 block-x: cannot be shown: match: dscp is 46, not -1 -> deny [profile]",
+        (
+            "  1 block-x: to group ut1-dc-servers, not understood: match.zone is 46"
+            " -> deny [profile]"
+        ),
         "  2 AllowAny: any -> allow [profile]",
     ]
-    [held] = [one for one in answer.unseen if one.kind == "held"]
+    [held] = [one for one in answer.unseen if one.kind == "not_understood"]
     assert held.where == "[Global Segment] rule 1 block-x"
-    assert held.reason == "match: dscp is 46, not -1"
+    assert held.reason == "match.zone is 46"
 
 
-async def test_a_policy_rule_that_cannot_be_read_keeps_its_place() -> None:
+async def test_a_policy_rule_that_matches_a_vlan_keeps_its_place() -> None:
     def match_vlan(modules: Any) -> None:
         rules = modules["QOS"]["data"]["segments"][0]["rules"]
         rules[1]["match"]["svlan"] = 7
 
     lines = (await asked(lab(profile=match_vlan), "business_policy")).text.splitlines()
     assert lines[4].startswith("  2 ")
-    assert ": cannot be shown: match: svlan is 7, not -1 -> " in lines[4]
-    assert "cannot be shown" not in lines[3] + lines[5]
+    assert " from VLAN 7 -> " in lines[4]
+    assert "VLAN" not in lines[3] + lines[5]
 
 
 async def test_a_legacy_edge_in_the_tenant_hides_no_rule_and_no_reason() -> None:
-    vco = lab(profile=match_dscp)
+    vco = lab(profile=match_zone)
     legacy = copy.deepcopy(vco.edges["ut1-spoke-1"])
     record: Any = legacy["record"]
     record.update(id=9, name="store-9", logicalId="made-up-9")
     record.update(modelNumber="edge1000", deviceFamily="EDGE1000")
     vco.edges["store-9"] = legacy
-    for section in ("firewall", None):
+    for section, said in (("firewall", "match.zone is 46"), (None, "1 partly")):
         text = (await asked(vco, section)).text
         assert "0 rules" not in text
-        assert "dscp is 46, not -1" in text
+        assert said in text
         assert "2 rules" in text or "  2 AllowAny" in text
 
 
@@ -288,9 +291,9 @@ async def test_the_summary_gives_sizes_and_the_firewall_switch() -> None:
     assert "block-x" not in answer.text
 
 
-async def test_the_summary_counts_the_rules_that_cannot_be_read() -> None:
-    answer = await asked(lab(profile=match_dscp), None)
-    assert "firewall ON [profile], 2 rules (1 cannot be shown)" in answer.text
+async def test_the_summary_counts_the_partly_understood_rules() -> None:
+    answer = await asked(lab(profile=match_zone), None)
+    assert "firewall ON [profile], 2 rules (1 partly understood)" in answer.text
 
 
 @pytest.mark.parametrize(

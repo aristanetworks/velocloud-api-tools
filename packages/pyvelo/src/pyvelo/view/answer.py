@@ -1,7 +1,8 @@
 """An answer: text small enough to read whole that says what it leaves out.
 
 unseen = what an answer does not show: held (stored, but not expressible here), failed
-(the read failed) or not covered (this package never reads it).
+(the read failed), not covered (this package never reads it) or not understood (a field
+of a rule, which the rule's own line names).
 item = one line of an answer's body, under its heading; cut = items left for later.
 """
 
@@ -12,7 +13,7 @@ from typing import Final, Literal
 
 from pyvelo.manage.state_text import json_text
 
-type UnseenKind = Literal["held", "failed", "not_covered"]
+type UnseenKind = Literal["held", "failed", "not_covered", "not_understood"]
 
 _LONGEST_ANSWER: Final = 5400
 CANNOT_SHOW: Final = "cannot be shown"
@@ -26,6 +27,7 @@ _LABELS: Final[Mapping[UnseenKind, str]] = {
     "held": CANNOT_SHOW,
     "failed": "read failed",
     "not_covered": "not covered",
+    "not_understood": "not understood",
 }
 
 
@@ -57,6 +59,8 @@ class Item:
     """The address and service groups a rule matches by, by name."""
     also: str = ""
     """What a search looks through besides the text, such as a comment in full."""
+    unseen: tuple[Unseen, ...] = ()
+    """The fields of a rule that are not understood; the text names each of them."""
 
 
 def shown_name(name: str) -> str:
@@ -87,6 +91,8 @@ def clipped(text: str, longest: int = _LONGEST_LINE) -> str:
 def _unseen_lines(unseen: Iterable[Unseen], room: int) -> list[str]:
     places: dict[tuple[UnseenKind, str], list[str]] = {}
     for one in unseen:
+        if one.kind == "not_understood":
+            continue
         places.setdefault((one.kind, one.reason), []).append(one.where)
     lines: list[str] = []
     covered: list[str] = []
@@ -110,6 +116,11 @@ def _unseen_lines(unseen: Iterable[Unseen], room: int) -> list[str]:
     return kept + covered
 
 
+def _partly_understood(count: int) -> str:
+    are = "is" if count == 1 else "are"
+    return f"{counted(count, 'rule')} above {are} only partly understood"
+
+
 def compose(  # noqa: PLR0913 (what an answer is made of, each by keyword)
     head: Sequence[str],
     items: Sequence[Item] = (),
@@ -121,6 +132,8 @@ def compose(  # noqa: PLR0913 (what an answer is made of, each by keyword)
     longest_unseen: int = _LONGEST_UNSEEN,
 ) -> Answer:
     """The answer with *head*, the *items* from *offset* that fit, and *unseen*.
+
+    The fields of *items* that are not understood are only counted at the end.
 
     *head* and the unseen lines are never cut. A cut answer ends with how much is left
     and *call*, the arguments that ask for this answer, with the next offset. Reasons
@@ -137,7 +150,9 @@ def compose(  # noqa: PLR0913 (what an answer is made of, each by keyword)
         arguments = f"{call} offset={shown}".strip()
         return f"{shown} of {len(items)} {noun}. Next: {arguments}"
 
-    fixed = sum(len(line) + 1 for line in (*top, *bottom))
+    partly = sum(bool(item.unseen) for item in items)
+    counts = [_partly_understood(partly)] if partly else []
+    fixed = sum(len(line) + 1 for line in (*top, *bottom, *counts))
     room = _LONGEST_ANSWER - fixed - len(left(len(items))) - 1
     body: list[str] = []
     heading = ""
@@ -154,4 +169,8 @@ def compose(  # noqa: PLR0913 (what an answer is made of, each by keyword)
         shown += 1
     truncated = shown < len(items) and offset < len(items)
     cut = [left(shown)] if truncated else []
-    return Answer("\n".join([*top, *body, *bottom, *cut]), truncated, tuple(unseen))
+    partly = sum(bool(item.unseen) for item in items[offset:shown])
+    counts = [_partly_understood(partly)] if partly else []
+    text = "\n".join([*top, *body, *counts, *bottom, *cut])
+    fields = (one for item in items for one in item.unseen)
+    return Answer(text, truncated, tuple(dict.fromkeys((*unseen, *fields))))

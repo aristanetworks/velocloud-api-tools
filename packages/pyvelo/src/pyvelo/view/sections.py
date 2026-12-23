@@ -93,6 +93,9 @@ def summary_answer(head: str, sections: Sections) -> Answer:
         for of_facts in (False, True)
     )
     held = [unseen for one in shown.values() for unseen in one.unseen]
+    held += [
+        unseen for one in shown.values() for item in one.items for unseen in item.unseen
+    ]
     return compose(
         [head, *lines],
         unseen=[*held, *_not_covered()],

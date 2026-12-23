@@ -1,5 +1,6 @@
 """Searching what the answers show: lists of names, and each line of every section."""
 
+import dataclasses
 import re
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -186,7 +187,7 @@ def search_sections(
                 or wanted.is_in(item.also)
                 or item.groups & groups
             ):
-                items.append(Item(heading, item.text))
+                items.append(dataclasses.replace(item, heading=heading))
     return Found(tuple(items), _not_searched(held, where))
 
 
