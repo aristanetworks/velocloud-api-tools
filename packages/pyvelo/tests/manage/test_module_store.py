@@ -172,8 +172,30 @@ def test_stale_version_with_the_check_off() -> None:
     store.other_writer(1, change_elsewhere)
     current = copy.deepcopy(store.rows[1])
     assert store.handle(UPDATE, update(EDITED)) == {"rows": 0}
-    assert store.handle(UPDATE, update(EDITED, return_data=True)) == current
-    assert store.rows[1] == current
+    skipped = copy.deepcopy(store.rows[1])
+    assert skipped.pop("version") != current.pop("version")
+    assert skipped == current
+    answer = store.handle(UPDATE, update(EDITED, return_data=True))
+    assert answer == store.rows[1]
+    assert store.rows[1]["data"] == current["data"]
+
+
+def test_a_stale_write_stores_the_refs_it_sends() -> None:
+    store = make_store()
+    store.other_writer(1, change_elsewhere)
+    data = copy.deepcopy(store.rows[1]["data"])
+    assert store.handle(UPDATE, update(EDITED, refs={})) == {"rows": 0}
+    assert not store.rows[1].get("refs")
+    assert store.rows[1]["data"] == data
+
+
+def test_a_stale_write_runs_the_hooks_with_the_data_sent() -> None:
+    store = make_store()
+    store.other_writer(1, change_elsewhere)
+    seen: list[object] = []
+    store.on_store.append(lambda new, _: seen.append(new["data"]))
+    assert store.handle(UPDATE, update(EDITED)) == {"rows": 0}
+    assert seen == [EDITED]
 
 
 def test_stale_version_with_the_check_on() -> None:
@@ -494,6 +516,21 @@ async def test_lose_answers_leaves_an_error_answered(
     with pytest.raises(ConfigConflictError):  # the refusal is the answer
         _ = await client.configuration.update_configuration_module(request)
     assert store.rows[1]["data"] == RAW
+
+
+@pytest.mark.parametrize("conditional_check", [True, False])
+async def test_the_client_tells_a_skipped_write_from_a_refused_one(
+    mock_vco_client: MockVcoClientFactory, *, conditional_check: bool
+) -> None:
+    client = await mock_vco_client(make_store(conditional_check=conditional_check))
+    request = UpdateConfigurationModule(
+        configuration_module_id=1,
+        update=ConfigurationModuleUpdate(data=EDITED),
+        version="stale",
+    )
+    with pytest.raises(ConfigConflictError) as conflict:
+        _ = await client.configuration.update_configuration_module(request)
+    assert conflict.value.skipped is not conditional_check
 
 
 STACK = "edge/getEdgeConfigurationStack"

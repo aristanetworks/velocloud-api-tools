@@ -5,11 +5,13 @@ from typing import Any, Final
 
 from pydantic import BaseModel
 
-from pyvelo.core.json import Json, is_dict, same_json
+from pyvelo.client.ref_names import REBUILDING_MODULES, REBUILT_REF_NAMES
+from pyvelo.core.json import Json, dig, is_dict, is_list, same_json
 from pyvelo.manage.bindings.desired import Desired, PutError
 from pyvelo.manage.bindings.edge_lan import EdgeLan
 from pyvelo.manage.bindings.edge_lan_put import list_vlan_ports, put_lan
 from pyvelo.manage.bindings.firewall_put import put_creation_settings
+from pyvelo.manage.bindings.helpers import rows_at
 from pyvelo.manage.bindings.puts import (
     EDGE_PUTS,
     EDGE_SEGMENT_PUTS,
@@ -27,6 +29,20 @@ from pyvelo.manage.snapshot import EdgeWire, Module, ProfileWire, Snapshot, vco_
 CREATION_PUTS: Final[Mapping[Module, Callable[[ProfileWire, Desired], ProfileWire]]] = {
     "firewall": put_creation_settings
 }
+
+
+_REBUILT_FROM: Final[tuple[tuple[str, ...], ...]] = (
+    ("segments", "handOffGateways", "gatewayList"),
+    ("segments", "handOffControllers", "gatewayList"),
+    ("segments", "css", "sites"),
+    ("segments", "edgeDirect", "providers"),
+    ("vnfs", "securityVnf"),
+    ("zscaler", "config", "enabled"),
+    ("zscaler", "deployment", "location"),
+    ("zscaler", "deployment", "mtgreSite"),
+    ("zscaler", "deployment", "subLocations"),
+)
+"""The ``deviceSettings`` settings the VCO makes ref rows from, when they are set."""
 
 
 def _puts(
@@ -93,6 +109,59 @@ def module_payload(
     if not is_dict(data) or not is_dict(refs):
         raise PutError(f"module {source} holds no data or refs object")
     return vco_id(module), data, refs
+
+
+def module_version(wire: ConfiguredWire, source: Module) -> str:
+    """The version module *source* was read at."""
+    version = wire.modules[source].get("version")
+    if not isinstance(version, str):
+        raise PutError(f"module {source} was read with no version")
+    return version
+
+
+def _is_set(value: Json, path: tuple[str, ...]) -> bool:
+    if is_list(value):
+        return any(_is_set(item, path) for item in value)
+    if not path:
+        return bool(value)
+    return is_dict(value) and _is_set(value.get(path[0]), path[1:])
+
+
+def _routes_to_wss(data: dict[str, Json]) -> bool:
+    return any(
+        dig(rule, "action", "edge2CloudRouteAction", "routeCfg", "type")
+        == "wssIntegration"
+        for segment in rows_at(data, "segments")
+        for rule in rows_at(segment, "rules")
+    )
+
+
+def _rebuilds_refs(
+    source: Module, data: dict[str, Json], refs: dict[str, Json]
+) -> bool:
+    if source not in REBUILDING_MODULES:
+        return False
+    return (
+        not REBUILT_REF_NAMES.isdisjoint(refs)
+        or any(_is_set(data, path) for path in _REBUILT_FROM)
+        or _routes_to_wss(data)
+    )
+
+
+def refs_to_send(
+    source: Module,
+    data: dict[str, Json],
+    before: dict[str, Json],
+    after: dict[str, Json],
+) -> dict[str, Json] | None:
+    """The refs to send with *data*; None when leaving them out keeps them.
+
+    They are left out when *after* equals *before* and the VCO makes no rows of
+    its own on the write, since making any drops every row not sent.
+    """
+    if same_json(before, after) and not _rebuilds_refs(source, data, before):
+        return None
+    return after
 
 
 def _module(snapshot: Snapshot, key: ResourceKey, source: Module) -> Json:

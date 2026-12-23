@@ -16,9 +16,9 @@ from typing import TYPE_CHECKING, Any, Final, Literal, cast, override
 
 from pydantic import MISSING
 
-from pyvelo.client.derived_refs import APPEND_ONLY_REF_NAMES
 from pyvelo.client.enums.configuration import python_module_name
 from pyvelo.client.models.configuration.ref_owners import SEGMENT_REF
+from pyvelo.client.ref_names import APPEND_ONLY_REF_NAMES
 from pyvelo.core.base import VcoModelBase, field_models, wire_name
 from pyvelo.core.changes import patch_of
 from pyvelo.core.errors import VcoError
@@ -1948,6 +1948,11 @@ class ConfigConflictError(ModuleWriteError):
     detail: str
     stated: bool
     sent: bool
+    skipped: bool
+    """The VCO answered zero rows: it kept its data, but stored the refs sent.
+
+    The version moves too, and a profile's edges get the change all the same.
+    """
 
     def __init__(  # noqa: PLR0913 (an error's constructor: each argument is a field the error reports)
         self,
@@ -1957,6 +1962,7 @@ class ConfigConflictError(ModuleWriteError):
         *,
         stated: bool = True,
         sent: bool = True,
+        skipped: bool = False,
         module_name: str = "",
         plan: ModulePlan | None = None,
         module: ConfigurationModuleBase | None = None,
@@ -1966,13 +1972,14 @@ class ConfigConflictError(ModuleWriteError):
         server_changes: Sequence[ServerChange] = (),
         stored_parts: Mapping[Path, ItemPart] | None = None,
     ) -> None:
-        """The conflict, with *detail* and how the refusal is known (*stated*, *sent*).
+        """The conflict: *detail*, and how it is known (*stated*, *sent*, *skipped*).
 
         The other arguments are those of ``ModuleWriteError``.
         """
         self.detail = detail
         self.stated = stated
         self.sent = sent
+        self.skipped = skipped
         super().__init__(
             module_id,
             version,
@@ -2228,12 +2235,12 @@ class WriteOutcomeUnknownError(ModuleWriteError):
     known of what is stored, so no change is listed as lost or stored:
     ``plan`` holds what was sent, or what was about to be sent, and ``module``
     is None. ``answer`` is what the
-    VCO said of the write itself: ``"refused"`` (it refused the version, so it
-    stored nothing of this write), ``"counted"`` (it counted the write, so the
-    changes are most likely stored) or ``"row"`` (it answered with a row that
-    could not be used). ``module_id`` is the module's ID; for an insert the VCO
-    counted or answered with a row, the ID it gave. When the read request
-    itself fails, its own error is raised instead, and the write may be stored.
+    VCO said of the write itself: ``"refused"`` (it kept its data; the refs sent are
+    stored if it answered zero rows), ``"counted"`` (it counted the write, so the
+    changes are most likely stored) or ``"row"`` (it answered with a row that could
+    not be used). ``module_id`` is the module's ID; for an insert the VCO counted or
+    answered with a row, the ID it gave. When the read request itself fails, its own
+    error is raised instead, and the write may be stored.
 
     ``write_module(if_absent=True)`` raises it too, before it sends anything,
     when the read it makes before an insert whose earlier answer was lost
@@ -2271,8 +2278,8 @@ class WriteOutcomeUnknownError(ModuleWriteError):
     def _notes(self, limit: int | None) -> list[str]:
         if self.answer == "refused":
             said = (
-                "The VCO refused this write, so it stored nothing of it. Whether "
-                "the changes below are stored already is not known."
+                "The VCO refused this write and kept its data; refs sent may be "
+                "stored. Whether the changes below are stored already is not known."
             )
         elif self.answer == "counted":
             said = (
@@ -2409,7 +2416,8 @@ def is_version_conflict(*, error: str | None, rows: int | None) -> bool:
     Observed against a live Orchestrator: an update that carries a version other
     than the module's current one (an older one, one never issued, one that is
     not a number) is answered with an ordinary result, ``{"rows": 0}``, with no
-    error text, and nothing is written. The current version answers
+    error text: the data is kept, but the refs sent are stored, the version
+    moves, and a profile's edges get the change. The current version answers
     ``{"rows": 1}``, also when the data is unchanged, so zero rows never means
     "nothing to change". A request without a version is never checked and writes
     unconditionally. That is a VCO with its conditional check off. With it on,

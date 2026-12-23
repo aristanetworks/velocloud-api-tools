@@ -6,6 +6,8 @@ operation. write_module is the module write, which is not an operation.
 
 from collections.abc import Mapping, Sequence
 
+from pydantic import MISSING
+
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import (
     ConfigurationModuleUpdate,
@@ -24,19 +26,27 @@ from pyvelo.manage.operations.change import GroupUpdate
 from pyvelo.manage.snapshot import Snapshot
 
 
-async def write_module(
+async def write_module(  # noqa: PLR0913 (the update's parts)
     client: VcoClientProtocol,
     module_id: int,
     data: dict[str, Json],
-    refs: dict[str, Json],
+    *,
+    refs: dict[str, Json] | None,
+    version: str,
     enterprise_id: int,
 ) -> None:
-    """Replace a module's data and refs, with no version check."""
+    """Replace the data of a module still at *version*; None keeps its refs.
+
+    ConfigConflictError when the module is at another version.
+    """
     _ = await client.configuration.update_configuration_module(
         UpdateConfigurationModule(
             configuration_module_id=module_id,
             enterprise_id=enterprise_id,
-            update=ConfigurationModuleUpdate(data=data, refs=refs),
+            version=version,
+            update=ConfigurationModuleUpdate(
+                data=data, refs=MISSING if refs is None else refs
+            ),
         )
     )
 

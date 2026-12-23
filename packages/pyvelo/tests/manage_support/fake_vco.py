@@ -1,8 +1,9 @@
 import copy
 import json
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, cast, final
+from typing import Any, Final, cast, final
 
 import httpx2
 from api_tokens import TOKEN, refused, token_answer
@@ -26,9 +27,6 @@ from pyvelo.manage.load import Documents
 from pyvelo.manage.observe import observe
 from pyvelo.manage.snapshot import Snapshot
 from pyvelo.wire.families import family_of
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 CALL_CAP: Final = 2000
 CREATED: Final = "2026-12-13T00:00:00.000Z"
@@ -61,6 +59,7 @@ class FakeVco:
         self._lose: dict[str, set[int]] = {}
         self._fail: dict[str, set[int]] = {}
         self._unchanged: set[str] = set()
+        self._before: dict[str, Callable[[], None]] = {}
         self.after: dict[str, Callable[[dict[str, Json], Json], None]] = {}
         seed(self.store, stage, root)
         install(self)
@@ -85,6 +84,9 @@ class FakeVco:
     def fail_next(self, method: str, *, nth: int = 1) -> None:
         self._fail.setdefault(method, set()).add(self.count(method) + nth)
 
+    def edit_before_next(self, method: str, edit: Callable[[], None]) -> None:
+        self._before[method] = edit
+
     def leave_unchanged(self, method: str) -> None:
         self._unchanged.add(method)
 
@@ -95,6 +97,8 @@ class FakeVco:
         self.calls.append((method, params))
         if len(self.calls) > CALL_CAP:
             raise AssertionError(f"more than {CALL_CAP} calls")
+        if (edit := self._before.pop(method, None)) is not None:
+            edit()
         number = self.count(method)
         if number in self._fail.get(method, ()):
             return refused("simulated failure")

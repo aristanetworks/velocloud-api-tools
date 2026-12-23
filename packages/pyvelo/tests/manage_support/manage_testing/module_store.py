@@ -9,7 +9,8 @@ security objects it was given (``security_objects``),
 given (``composed``) and, for an edge whose two configurations it was told
 (``add_stack``), ``edge/getEdgeConfigurationStack``, and answers
 them the way a VCO does: a stale ``version`` is refused with the precondition
-error when the conditional check is on and updates nothing when it is off,
+error when the conditional check is on; when it is off the data stays, while the
+refs sent, a new ``version`` and the hooks go through as for a stored write;
 ``returnData`` makes the answer the module row as stored, a request with a
 required key missing is refused with the ``validationError`` and changes
 nothing, and with ``issue_rule_ids`` on a stored write gets the rule IDs a VCO
@@ -46,11 +47,12 @@ import itertools
 import json
 import uuid
 from collections.abc import Callable, Mapping
-from typing import Any, Final, cast
+from typing import Any, cast
 
 import httpx2
 from pydantic import MISSING
 from pyvelo.client.exceptions import PRECONDITION_FAILED
+from pyvelo.client.ref_names import APPEND_ONLY_REF_NAMES, REBUILDING_MODULES
 from pyvelo.client.schemas.configuration import (
     ConfigurationModuleBase,
     EdgeConfiguration,
@@ -61,10 +63,6 @@ from pyvelo.wire.families import block_key
 from manage_testing.answers import ERRORS, RpcError, stored_as, validation_error
 from manage_testing.jsonrpc import make_error_response, make_jsonrpc_response
 from manage_testing.object_store import ConfigurationStack, ObjectStore
-
-APPEND_ONLY_REF_NAMES: Final = frozenset(
-    {"deviceSettings:vnfs:edge", "objectGroup:addressGroup", "objectGroup:portGroup"}
-)
 
 type StoreHook = Callable[[dict[str, Any], dict[str, Any] | None], None]
 """Called with the row about to be stored and the row it replaces (None for an insert);
@@ -79,7 +77,6 @@ _DELETE_PATH = "configuration.deleteConfigurationModule"
 _STACK_PATH = "edge.getEdgeConfigurationStack"
 _MODULES_PATH = "configuration.getConfigurationModules"
 _COMPOSED_PATH = "edge.getEdgeConfigurationModules"
-_PROCESSOR_MODULES = ("deviceSettings", "QOS")
 _SERVICE_OBJECT = "NETWORK_SERVICE"
 _REQUIRED_ROW_IDS = ("configurationId", "moduleId", "enterpriseObjectId")
 _RULE_ID = "ruleLogicalId"
@@ -490,15 +487,7 @@ class ModuleStore:
                 f"module not found with ID: {module_id}",
                 code="UPDATE_CONFIGURATION_MODULE_0002",
             )
-        version = params.get("version")
-        if version is not None and version != row["version"]:
-            if self.conditional_check:
-                raise validation_error(
-                    _UPDATE_PATH,
-                    f"module {module_id} has changed since version {version}",
-                    code=PRECONDITION_FAILED,
-                )
-            return copy.deepcopy(row) if self._returns_data(params) else {"rows": 0}
+        stale = self._is_stale(row, params.get("version"))
         new = copy.deepcopy(row)
         new["data"] = stored_as(row["name"], self._layer(row["configurationId"]), data)
         if self.vpn_check and self._is_profile_device_settings(new):
@@ -512,10 +501,24 @@ class ModuleStore:
         if self._is_profile_device_settings(new):
             self._check_models(new)
         self._prepare(new, row)
+        if stale:
+            new["data"] = row["data"]
         new["version"] = self._new_version()
         self.rows[module_id] = new
         self._delete_dropped_edge_hubs(row, new)
-        return copy.deepcopy(new) if self._returns_data(params) else {"rows": 1}
+        if self._returns_data(params):
+            return copy.deepcopy(new)
+        return {"rows": 0 if stale else 1}
+
+    def _is_stale(self, row: dict[str, Any], version: object) -> bool:
+        stale = version is not None and version != row["version"]
+        if stale and self.conditional_check:
+            raise validation_error(
+                _UPDATE_PATH,
+                f"module {row['id']} has changed since version {version}",
+                code=PRECONDITION_FAILED,
+            )
+        return stale
 
     def _insert(self, params: dict[str, Any]) -> object:
         configuration_id = _required(params, "configurationId", _INSERT_PATH)
@@ -1147,7 +1150,7 @@ class ModuleStore:
 
         The update sends no refs.
         """
-        if row.get("name") not in _PROCESSOR_MODULES:
+        if row.get("name") not in REBUILDING_MODULES:
             return False
         if row["id"] not in self.processor_refs or not isinstance(data, dict):
             return False

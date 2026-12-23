@@ -156,7 +156,6 @@ from pyvelo.client import (
     VcoOperationError,
     WriteNotAppliedError,
 )
-from pyvelo.client.derived_refs import APPEND_ONLY_REF_NAMES, PROCESSOR_REF_NAMES
 from pyvelo.client.enums.configuration import ConfigurationModuleName as Name
 from pyvelo.client.hub_services import BACKHAUL_REF, CLUSTER_HUB_REF, EDGE_HUB_REF
 from pyvelo.client.models.configuration import (
@@ -168,6 +167,7 @@ from pyvelo.client.models.configuration import (
 from pyvelo.client.models.configuration.qos.qoe import QoeSettings
 from pyvelo.client.models.configuration.qos.root import ServiceRateLimit
 from pyvelo.client.models.configuration.ref_owners import declared_ref_names
+from pyvelo.client.ref_names import APPEND_ONLY_REF_NAMES, REBUILT_REF_NAMES
 from pyvelo.client.schemas.configuration import (
     AnyStoredModule,
     DeviceSettingsConfigurationModule,
@@ -1875,15 +1875,6 @@ def _rows_named(refs: object, name: str) -> list[dict[str, Any]]:
     held = cast("dict[str, Any]", refs).get(name)
     rows = cast("list[Any]", held) if isinstance(held, list) else [held]
     return [cast("dict[str, Any]", row) for row in rows if isinstance(row, dict)]
-
-
-REBUILT_REF_NAMES = PROCESSOR_REF_NAMES - APPEND_ONLY_REF_NAMES
-"""Names whose rows the VCO's processors delete and rebuild on a write: not compared
-after one.
-
-``deviceSettings:vnfs:edge`` is a processor name too, but it is append-only, so
-its rows stay and are compared.
-"""
 
 
 def _row_keys(refs: object) -> Counter[tuple[str, str, str]]:

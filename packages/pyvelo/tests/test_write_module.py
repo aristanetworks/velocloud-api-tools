@@ -261,6 +261,7 @@ async def test_stale_version_with_the_check_on_reads_and_raises_the_same(
     with pytest.raises(ConfigConflictError) as exc:
         _ = await client.configuration.write_module(module, plan_module(module))
     assert methods(store) == ["updateConfigurationModule", "getConfiguration"]
+    assert not exc.value.skipped
     assert_stale(exc.value, store)
     assert exc.value.detail == "the VCO refused the version"
     refusal = exc.value.__cause__
@@ -356,6 +357,7 @@ async def test_rows_zero_from_such_a_vco_is_a_conflict(
     with pytest.raises(ConfigConflictError) as exc:
         _ = await client.configuration.write_module(module, plan_module(module))
     assert methods(store) == ["updateConfigurationModule", "getConfiguration"]
+    assert exc.value.skipped
     assert_stale(exc.value, store)
 
 
@@ -789,8 +791,8 @@ async def test_refused_update_that_cannot_be_read_back_is_an_unknown_outcome(
     assert error.lost_edits == ()
     assert isinstance(error.__context__, ConfigConflictError)
     assert str(error).splitlines()[1] == (
-        "The VCO refused this write, so it stored nothing of it. Whether the "
-        "changes below are stored already is not known."
+        "The VCO refused this write and kept its data; refs sent may be stored. "
+        "Whether the changes below are stored already is not known."
     )
 
 

@@ -418,19 +418,30 @@ async def test_an_unknown_licence_is_named() -> None:
         )
 
 
-async def test_write_module_sends_data_and_refs() -> None:
+@pytest.mark.parametrize("sends_refs", [True, False])
+async def test_write_module_sends_the_version_and_the_refs_given(
+    *, sends_refs: bool
+) -> None:
     fake = FakeVco("17-spoke-edges")
     found = await snapshot_of(fake, DOCS)
     module_id, data, refs = module_payload(
         found.profiles["ut1-spoke"], "deviceSettings"
     )
-    await write_module(fake.client(), module_id, data, refs, 1)
+    version = fake.store.rows[module_id]["version"]
+    await write_module(
+        fake.client(),
+        module_id,
+        data,
+        refs=refs if sends_refs else None,
+        version=version,
+        enterprise_id=1,
+    )
     method, params = fake.calls[-1]
     assert method == UPDATE
     assert params["id"] == module_id
     assert params["enterpriseId"] == 1
-    assert params["_update"] == {"data": data, "refs": refs}
-    assert "version" not in params
+    assert params["_update"] == {"data": data} | ({"refs": refs} if sends_refs else {})
+    assert params["version"] == version
 
 
 def new_key(old: ResourceKey) -> ResourceKey:
