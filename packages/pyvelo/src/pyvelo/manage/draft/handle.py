@@ -67,6 +67,24 @@ class SwitchedHandle(Handle):
         section_at(self.__node__, ()).turn_off()
 
 
+class RuleHandle(Handle):
+    """A view onto a rule in an ordered list."""
+
+    __slots__: tuple[str, ...] = ()
+
+    @property
+    def position(self) -> int:
+        """Where the rule is in the list, from 1; set it to move the rule.
+
+        The rules between its old and new position shift to make room.
+        """
+        return _list_with(self).position(self.__node__)
+
+    @position.setter
+    def position(self, value: int) -> None:
+        _list_with(self).move(self.__node__, value)
+
+
 class _ItemsHandle[H: Handle](Handle):
     __slots__: tuple[str, ...] = ("__view__",)
 
@@ -158,6 +176,11 @@ class ListHandle[H: Handle](_ItemsHandle[H]):
         """Remove the one at *position*, from 0."""
         items = _items(self)
         items.remove(items.at(position))
+
+
+def _list_with(rule: Handle) -> Items:
+    rule.__node__.check_held()
+    return as_items(rule.__node__.parent)
 
 
 def _items(handle: Handle) -> Items:

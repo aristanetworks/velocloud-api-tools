@@ -16,6 +16,7 @@ from pyvelo.manage.draft.handle import (
     Handle,
     ListHandle,
     MapHandle,
+    RuleHandle,
     RulesHandle,
     SwitchedHandle,
     add,
@@ -47,7 +48,7 @@ class PortRangeSettings(TypedDict):
     """The highest port, 0-65535; above low."""
 
 
-class FirewallRuleHandle(Handle):
+class FirewallRuleHandle(RuleHandle):
     """A firewall rule."""
 
     __slots__: tuple[str, ...] = ()

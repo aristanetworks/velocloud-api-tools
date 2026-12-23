@@ -388,6 +388,22 @@ class Items(_Node):
         self.held[position] = node
         self.started = order if any(n not in self.held for n in order) else None
 
+    def position(self, node: Node) -> int:
+        """The position of *node*, an item, from 1."""
+        self.check_settled()
+        return self.held.index(node) + 1
+
+    def move(self, node: Node, position: int) -> None:
+        """Put *node*, an item, at *position*, from 1; those between make room."""
+        self.check_settled()
+        if type(position) is not int or not 1 <= position <= len(self.held):
+            raise DraftError(
+                f"{node.where}: position {position!r} must be a whole number from 1 to"
+                f" {len(self.held)}"
+            )
+        self.held.remove(node)
+        self.held.insert(position - 1, node)
+
     def check_settled(self) -> None:
         """Refuse a use of the list while a swap leaves an item without a place."""
         self.check_held()
@@ -586,11 +602,11 @@ def as_section(node: Node) -> Section:
     raise TypeError(f"{node.where} holds items")
 
 
-def as_items(node: Node) -> Items:
+def as_items(node: Node | None) -> Items:
     """*node*, which holds items."""
     if isinstance(node, Items):
         return node
-    raise TypeError(f"{node.where} is a section")
+    raise TypeError(f"{node!r} holds no items")
 
 
 def section_at(node: Node, path: FieldPath) -> Section:

@@ -152,11 +152,10 @@ class _Writer:
             self.classes[name] = "\n".join(lines)
         return name
 
-    def section(self, model: type[BaseModel], *, can_be_off: bool = False) -> str:
+    def section(self, model: type[BaseModel], base: str = "Handle") -> str:
         """The handle class of *model*."""
         name = f"{model.__name__}Handle"
         if name not in self.classes:
-            base = "SwitchedHandle" if can_be_off else "Handle"
             self._class(name, base, _first(model), self._properties(model))
         return name
 
@@ -191,7 +190,8 @@ class _Writer:
         info = setting.info
         core, shape = shape_of(info.annotation, info.metadata)
         if is_model(core):
-            return self.section(core, can_be_off=info.default is None)
+            base = "SwitchedHandle" if info.default is None else "Handle"
+            return self.section(core, base)
         if isinstance(shape, Ordered) and is_model(item := item_type(core)):
             return self._rules(item)
         if isinstance(shape, KeyedMap):
@@ -199,7 +199,7 @@ class _Writer:
         return None
 
     def _rules(self, item: type[BaseModel]) -> str:
-        view, name = self.section(item), f"{item.__name__}sHandle"
+        view, name = self.section(item, "RuleHandle"), f"{item.__name__}sHandle"
         noun = _noun(item)
         adds = [
             self._add(
@@ -359,7 +359,8 @@ def source() -> str:
         "from ipaddress import IPv4Address, IPv4Network",
         "from typing import Literal, NotRequired, TypedDict",
         "from pyvelo.manage.draft.handle import Handle, ListHandle, MapHandle",
-        "from pyvelo.manage.draft.handle import RulesHandle, SwitchedHandle, add",
+        "from pyvelo.manage.draft.handle import RuleHandle, RulesHandle",
+        "from pyvelo.manage.draft.handle import SwitchedHandle, add",
         "from pyvelo.manage.draft.handle import node_under, read, segment_of, write",
         "from pyvelo.manage.draft.nodes import Node",
         *(f"from {m.__module__} import {m.__name__}" for m in writer.models),

@@ -6,6 +6,7 @@ import pytest
 from config_strategies import Drawn, documents
 from hypothesis import given
 from pyvelo.manage.draft import DraftError, EdgeHandle, ProfileHandle
+from pyvelo.manage.draft.handles import FirewallRulesHandle
 from pyvelo.manage.draft.nodes import Section, edited, object_node
 from pyvelo.manage.model import Edge, Profile
 from pyvelo.manage.model.common import lan_ports
@@ -278,3 +279,59 @@ def test_entries_of_a_filter_swap_by_position(edge: EdgeHandle) -> None:
     assert [str(rule.prefix) for rule in rules] == ["10.9.0.0/16", "10.0.0.0/8"]
     rules[0], rules[-1] = rules[-1], rules[0]
     assert [str(rule.prefix) for rule in rules] == ["10.0.0.0/8", "10.9.0.0/16"]
+
+
+@pytest.fixture
+def lettered(branch: ProfileHandle) -> FirewallRulesHandle:
+    rules = branch.firewall
+    for name in "abcde":
+        _ = rules.add_last(name, action="deny")
+    rules.remove("block-a")
+    rules.remove("allow-b")
+    return rules
+
+
+@pytest.mark.parametrize(
+    ("name", "position", "order"),
+    [
+        ("d", 2, "adbce"),
+        ("b", 4, "acdbe"),
+        ("e", 1, "eabcd"),
+        ("a", 5, "bcdea"),
+        ("c", 3, "abcde"),
+    ],
+)
+def test_a_rule_moves_to_the_position_it_is_given(
+    lettered: FirewallRulesHandle, name: str, position: int, order: str
+) -> None:
+    rule = lettered[name]
+    rule.position = position
+    assert "".join(lettered.names()) == order
+    assert (rule.name, rule.position) == (name, position)
+
+
+@pytest.mark.parametrize(("name", "other"), [("b", "e"), ("e", "b")])
+def test_positions_of_two_rules_can_be_swapped(
+    lettered: FirewallRulesHandle, name: str, other: str
+) -> None:
+    one, two = lettered[name], lettered[other]
+    one.position, two.position = two.position, one.position
+    assert "".join(lettered.names()) == "aecdb"
+
+
+@pytest.mark.parametrize("position", [0, -1, 6, True, "2"])
+def test_a_position_outside_the_list_is_refused(
+    lettered: FirewallRulesHandle, position: int
+) -> None:
+    with pytest.raises(DraftError, match=r"position .* a whole number from 1 to 5"):
+        lettered["b"].position = position
+    assert "".join(lettered.names()) == "abcde"
+
+
+def test_a_removed_rule_has_no_position(lettered: FirewallRulesHandle) -> None:
+    rule = lettered["b"]
+    lettered.remove("b")
+    with pytest.raises(DraftError, match="was removed"):
+        _ = rule.position
+    with pytest.raises(DraftError, match="was removed"):
+        rule.position = 1

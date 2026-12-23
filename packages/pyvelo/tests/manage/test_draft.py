@@ -382,6 +382,20 @@ async def test_a_swap_is_planned_as_one_move_and_applied(fake: FakeVco) -> None:
     assert writes(fake) == [UPDATE]
 
 
+async def test_a_rule_given_a_position_is_planned_as_one_move(fake: FakeVco) -> None:
+    async with edit(fake.client()) as draft:
+        rules = (await draft.profile(PROFILE)).firewall
+        names = rules.names()
+        rules[names[-1]].position = 1
+        (change,) = (await draft.plan()).changes
+        assert str(change) == (
+            f'> firewall["{names[-1]}"] moved from {len(names)} to 1, now first'
+        )
+        _ = await draft.apply()
+        assert rules.names() == (names[-1], *names[:-1])
+    assert writes(fake) == [UPDATE]
+
+
 async def test_an_added_rule_says_where_it_goes(fake: FakeVco) -> None:
     async with edit(fake.client()) as draft:
         rules = (await draft.profile(PROFILE)).firewall

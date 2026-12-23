@@ -40,7 +40,12 @@ class _Place(NamedTuple):
 
 
 _PLACES: Final = (
-    _Place(_RULE, (FirewallRule, FirewallMatch), left_out=frozenset({"match"})),
+    _Place(
+        _RULE,
+        (FirewallRule, FirewallMatch),
+        methods=frozenset({"position"}),
+        left_out=frozenset({"match"}),
+    ),
     _Place("edge.bgp", (Bgp,), methods=frozenset({"is_on", "turn_off"})),
     _Place(_NEIGHBOR, (Neighbor,)),
     _Place(_FILTER_RULE, (FilterRule,)),
