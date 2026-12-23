@@ -109,8 +109,17 @@ def literals(source: str) -> Iterator[tuple[int, str]]:
 
 
 def modules() -> list[pathlib.Path]:
-    """The source modules whose literals are read."""
-    return sorted(SOURCE.rglob("*.py"))
+    """The source modules whose literals are read.
+
+    ``pyvelo.manage`` and ``pyvelo.wire`` are left out: they write their messages
+    for the engine's files, under rules of their own.
+    """
+    engine = (SOURCE / "manage", SOURCE / "wire")
+    return sorted(
+        path
+        for path in SOURCE.rglob("*.py")
+        if not any(path.is_relative_to(folder) for folder in engine)
+    )
 
 
 def test_the_literals_read_are_the_prose_of_a_module() -> None:
