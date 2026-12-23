@@ -20,12 +20,12 @@ from typing import Any
 import pytest
 from hub_state import edit
 from pydantic import MISSING
-from pyvelo.client.exceptions import VcoError
 from pyvelo.client.module_write import ModulePlan
 from pyvelo.config import ConfigFieldChange, ConfigPipeline, add, move
 from pyvelo.config.state import ConfigPlan, ConfigState
 from pyvelo.core import VcoModel, delete, item_part
 from pyvelo.core.base import is_dict
+from pyvelo.core.errors import VcoError
 from pyvelo.core.path import Key, Path
 from pyvelo.core.rebase import (
     ItemMove,

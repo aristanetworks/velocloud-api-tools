@@ -15,12 +15,12 @@ from typing import Annotated, Any, Final, Literal, Protocol, cast
 from pydantic import MISSING
 
 from pyvelo.client.enums.enterprise import NetworkSegmentType
-from pyvelo.client.exceptions import UnboundError
 from pyvelo.core import Alias, ConfigContext, VcoModel
 from pyvelo.core.base import (
     is_dict,
     is_list,
 )
+from pyvelo.core.errors import UnboundError
 from pyvelo.core.fields import NameOf, Resolvable
 from pyvelo.core.identity import (
     AddressGroupIdentity,

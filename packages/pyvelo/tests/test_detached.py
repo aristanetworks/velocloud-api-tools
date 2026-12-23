@@ -8,13 +8,13 @@ import pytest
 import pyvelo
 import pyvelo.client
 from pydantic import ConfigDict, Field, RootModel, model_validator
-from pyvelo.client.exceptions import DetachedObjectError, VcoError
 from pyvelo.client.models.configuration import FirewallData
 from pyvelo.client.models.configuration.device_settings.refs import DeviceSettingsRefs
 from pyvelo.client.models.configuration.firewall.rules import FirewallOutboundRule
 from pyvelo.client.models.configuration.firewall.segment import FirewallSegment
 from pyvelo.client.schemas.configuration import DeviceSettingsConfigurationModule
 from pyvelo.core import ConfigContext, PatchError, VcoModel, add
+from pyvelo.core.errors import DetachedObjectError, VcoError
 from pyvelo.core.layers import Edge
 from pyvelo.core.path import Key, Path
 from pyvelo.testing import make_module_json

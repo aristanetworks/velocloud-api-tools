@@ -20,7 +20,6 @@ from pyvelo.client.enums.configuration import ConfigurationModuleName
 from pyvelo.client.exceptions import (
     PRECONDITION_FAILED,
     ConfigConflictError,
-    DetachedObjectError,
     ModuleWriteError,
     VcoHttpError,
     VcoOperationError,
@@ -38,6 +37,7 @@ from pyvelo.client.schemas.configuration import (
     new_edge_module,
 )
 from pyvelo.core import ConfigContext
+from pyvelo.core.errors import DetachedObjectError
 from pyvelo.core.layers import Edge
 from pyvelo.core.response_check import PlannedChange, ServerChange
 from pyvelo.testing import (

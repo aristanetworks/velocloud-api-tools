@@ -751,7 +751,7 @@ def _equal_when_local(
     them local needs a profile the object does not know (``UnboundError``):
     the merge then decides what the value means.
     """
-    from pyvelo.client.exceptions import UnboundError  # noqa: PLC0415 (it imports pyvelo.core)
+    from pyvelo.core.errors import UnboundError  # noqa: PLC0415 (it imports pyvelo.core)
 
     trial = cast("Layered[Edge]", model.model_copy())
     group = group_of(trial, members[0])
@@ -2906,7 +2906,7 @@ def _localized(owned: Owned[object], value: object) -> object:
     local, as the ``UnboundError`` of ``localize`` says a patch value does.
     Item operations need the profile's list, so they raise it.
     """
-    from pyvelo.client.exceptions import UnboundError  # noqa: PLC0415 (it imports pyvelo.core)
+    from pyvelo.core.errors import UnboundError  # noqa: PLC0415 (it imports pyvelo.core)
 
     try:
         return owned.localize()

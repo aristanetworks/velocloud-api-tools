@@ -38,7 +38,7 @@ from hub_state import (
     removal_and_its_rule,
     rule_uses_hub,
 )
-from pyvelo.client.exceptions import VcoError, WriteNotAppliedError
+from pyvelo.client.exceptions import WriteNotAppliedError
 from pyvelo.client.groups.enterprise import EnterpriseGroup
 from pyvelo.client.hub_services import BACKHAUL_REF
 from pyvelo.config import (
@@ -50,6 +50,7 @@ from pyvelo.config import (
     save_progress,
 )
 from pyvelo.core import add, backhaul_hub_mending, delete
+from pyvelo.core.errors import VcoError
 from pyvelo.testing import ModuleStore
 from pyvelo.testing.operations import stub
 from refs_helpers import CONFIG, DS_ID, QOS_ID, segment_row

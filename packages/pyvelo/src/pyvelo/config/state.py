@@ -23,11 +23,7 @@ from pyvelo.client.enums.configuration import (
     ConfigurationModuleName,
     python_module_name,
 )
-from pyvelo.client.exceptions import (
-    DanglingReferenceError,
-    DetachedObjectError,
-    SegmentSetError,
-)
+from pyvelo.client.exceptions import DanglingReferenceError, SegmentSetError
 from pyvelo.client.hub_services import (
     HubServiceTable,
     fill_services,
@@ -77,6 +73,7 @@ from pyvelo.config.validation_warning import ValidationWarning
 from pyvelo.core import ConfigContext, Layered, VcoModel
 from pyvelo.core.base import is_dict, is_list, same_json
 from pyvelo.core.effective import effective_view
+from pyvelo.core.errors import DetachedObjectError
 from pyvelo.core.identity import (
     HubIdentity,
     ResolutionError,

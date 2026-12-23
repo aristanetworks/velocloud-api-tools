@@ -9,11 +9,6 @@ from typing import Annotated, Any, ClassVar
 import pytest
 from layered_models import Flagged, Mod, PairLocal, Reset, Settings, mod_json
 from pydantic import MISSING, Field, ValidationError
-from pyvelo.client.exceptions import (
-    DetachedObjectError,
-    GroupOwnershipError,
-    UnboundError,
-)
 from pyvelo.core import (
     ByPresence,
     ConfigContext,
@@ -33,6 +28,7 @@ from pyvelo.core import (
     bind_layers,
     kind_default,
 )
+from pyvelo.core.errors import DetachedObjectError, GroupOwnershipError, UnboundError
 from pyvelo.core.layers import L, inner_adapter
 from pyvelo.core.owned import (
     UnflaggedInUse,

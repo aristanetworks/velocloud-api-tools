@@ -14,7 +14,6 @@ from typing import Annotated, Any, Literal
 import pytest
 from profile_state import profile_state
 from pydantic import MISSING, Field
-from pyvelo.client.exceptions import UnboundError
 from pyvelo.client.models.configuration.device_settings.root import DeviceSettingsData
 from pyvelo.client.models.configuration.device_settings.segment import (
     NsdEdgeRoute,
@@ -45,6 +44,7 @@ from pyvelo.core import (
     bind_layers,
     merge,
 )
+from pyvelo.core.errors import UnboundError
 from pyvelo.core.layers import L
 from pyvelo.core.path import KeyValue
 from pyvelo.core.rebase import item_key

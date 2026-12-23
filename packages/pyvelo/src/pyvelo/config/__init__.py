@@ -16,9 +16,7 @@ from pyvelo.client.exceptions import (
     ComposedModuleError,
     ConfigConflictError,
     DanglingReferenceError,
-    DetachedObjectError,
     FixedListError,
-    GroupOwnershipError,
     HubListError,
     LossyFieldError,
     ModuleWriteError,
@@ -32,6 +30,7 @@ from pyvelo.client.exceptions import (
 from pyvelo.client.module_check import ModuleWrite
 from pyvelo.client.module_write import ModulePlan
 from pyvelo.core import MendingPatch, PatchError, PatchErrorKind, add, at, delete, move
+from pyvelo.core.errors import DetachedObjectError, GroupOwnershipError
 from pyvelo.core.identity import (
     HubIdentity,
     HubServiceNotFoundError,

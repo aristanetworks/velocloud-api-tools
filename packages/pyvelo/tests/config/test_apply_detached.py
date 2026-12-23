@@ -10,9 +10,9 @@ from typing import Any
 import pytest
 from profile_state import profile_state
 from pydantic import MISSING
-from pyvelo.client.exceptions import DetachedObjectError
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.config.state import ConfigState
+from pyvelo.core.errors import DetachedObjectError
 from segment_helpers import GLOBAL, GUEST, ds_entry, firewall_entry, qos_entry
 
 

@@ -20,12 +20,10 @@ from pyvelo.client.enums.profiles import GetConfigurationWith
 from pyvelo.client.exceptions import (
     ComposedModuleError,
     ConfigConflictError,
-    DetachedObjectError,
     FixedListError,
     LossyFieldError,
     ModuleWriteError,
     RefsNotLoadedError,
-    UnboundError,
     VcoOperationError,
     VersionRequiredError,
     WriteOutcomeUnknownError,
@@ -125,6 +123,7 @@ from pyvelo.core.base import (
     list_kind,
     python_name,
 )
+from pyvelo.core.errors import DetachedObjectError, UnboundError
 from pyvelo.core.fields import get_resolvable
 from pyvelo.core.identity import (
     EdgeName,

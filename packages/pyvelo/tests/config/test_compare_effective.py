@@ -9,7 +9,7 @@ from typing import Annotated, Any, Never
 
 import pytest
 from pydantic import MISSING, Field
-from pyvelo.client.exceptions import ComposedModuleError, VcoError
+from pyvelo.client.exceptions import ComposedModuleError
 from pyvelo.client.groups.edge import EdgeGroup
 from pyvelo.client.models.configuration.common import SegmentMetadata
 from pyvelo.client.schemas.configuration import (
@@ -63,6 +63,7 @@ from pyvelo.core import (
     effective_view,
     kind_default,
 )
+from pyvelo.core.errors import VcoError
 from pyvelo.core.identity import NetworkServiceIdentity, ResolverNotLoadedError
 from pyvelo.core.layers import L
 from pyvelo.core.names import named_value

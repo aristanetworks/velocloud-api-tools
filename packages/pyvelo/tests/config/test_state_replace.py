@@ -10,7 +10,6 @@ from typing import Any, cast
 
 import pytest
 from pydantic import MISSING
-from pyvelo.client.exceptions import DetachedObjectError
 from pyvelo.client.models.configuration.firewall.rules import FirewallOutboundRule
 from pyvelo.client.models.configuration.firewall.segment import FirewallSegment
 from pyvelo.client.models.configuration.qos.root import ServiceRateLimit
@@ -22,6 +21,7 @@ from pyvelo.client.schemas.configuration import (
 )
 from pyvelo.config.state import ConfigPlan, ConfigState
 from pyvelo.core import VcoModel
+from pyvelo.core.errors import DetachedObjectError
 from pyvelo.core.layers import Edge
 from pyvelo.core.path import Key, Path
 from pyvelo.resolvers.base import ResolverContext

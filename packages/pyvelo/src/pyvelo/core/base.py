@@ -629,7 +629,7 @@ No field or alias is named so.
 
 def _raise_detached(model: VcoModel, name: str) -> Never:
     """Raise ``DetachedObjectError`` for an edit of *name* through *model*."""
-    from pyvelo.client.exceptions import DetachedObjectError  # noqa: PLC0415 (it imports pyvelo.core)
+    from pyvelo.core.errors import DetachedObjectError  # noqa: PLC0415 (it imports pyvelo.core)
 
     raise DetachedObjectError(
         f"{type(model).__name__}.{name}: this object was replaced by a write "
@@ -922,7 +922,7 @@ class VcoModel(BaseModel):
         changes before it applied, so an edit checks this before it changes
         anything, also when it would not reach the object.
         """
-        from pyvelo.client.exceptions import DetachedObjectError  # noqa: PLC0415 (it imports pyvelo.core)
+        from pyvelo.core.errors import DetachedObjectError  # noqa: PLC0415 (it imports pyvelo.core)
 
         from .names import named_path  # noqa: PLC0415 (names imports this module)
         from .path import Path  # noqa: PLC0415 (rebase imports this module)

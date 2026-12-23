@@ -1,6 +1,5 @@
 import pytest
 from layered_models import Mod, Seg
-from pyvelo.client.exceptions import UnboundError
 from pyvelo.client.models.configuration import (
     DeviceSettingsData,
     FirewallData,
@@ -13,6 +12,7 @@ from pyvelo.client.models.configuration.common import (
     profile_segment_name,
 )
 from pyvelo.core import ConfigContext, bind_layers
+from pyvelo.core.errors import UnboundError
 from pyvelo.core.layers import Edge, Profile
 
 from ._type_support import require_present

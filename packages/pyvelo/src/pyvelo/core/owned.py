@@ -518,7 +518,7 @@ def _validate_inner(owner: Layered[Edge], field: str, value: object) -> object:
 
 
 def _unbound(owner: Layered[Edge] | None, field: str) -> Exception:
-    from pyvelo.client.exceptions import UnboundError  # noqa: PLC0415 (it imports pyvelo.core)
+    from pyvelo.core.errors import UnboundError  # noqa: PLC0415 (it imports pyvelo.core)
 
     where = f"{type(owner).__name__}.{field}" if owner is not None else "this Owned"
     key = _key(owner, field) if owner is not None else "<key>"
@@ -553,7 +553,7 @@ def group_of(owner: Layered[Edge], field: str) -> OwnedGroup | None:
 def _refuse_member(
     owner: Layered[Edge], field: str, group: OwnedGroup, intent: str
 ) -> None:
-    from pyvelo.client.exceptions import GroupOwnershipError  # noqa: PLC0415 (it imports pyvelo.core)
+    from pyvelo.core.errors import GroupOwnershipError  # noqa: PLC0415 (it imports pyvelo.core)
 
     cls = type(owner)
     handle = f"{group.attribute}"
@@ -594,7 +594,7 @@ def _refuse_member(
 
 
 def _refuse_null_member(owner: Layered[Edge], field: str, group: OwnedGroup) -> Never:
-    from pyvelo.client.exceptions import GroupOwnershipError  # noqa: PLC0415 (it imports pyvelo.core)
+    from pyvelo.core.errors import GroupOwnershipError  # noqa: PLC0415 (it imports pyvelo.core)
 
     where = f"{type(owner).__name__}.{field}"
     message = (

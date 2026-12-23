@@ -16,9 +16,7 @@ from pyvelo.client.exceptions import (
     ComposedModuleError,
     ConfigConflictError,
     DanglingReferenceError,
-    DetachedObjectError,
     FixedListError,
-    GroupOwnershipError,
     HubListError,
     LayerUnknownError,
     LossyFieldError,
@@ -27,12 +25,10 @@ from pyvelo.client.exceptions import (
     RefsNotLoadedError,
     SegmentSetError,
     StreamCursorError,
-    UnboundError,
     VcoApiError,
     VcoClientNotInitializedError,
     VcoCredentialsError,
     VcoEmptyResultError,
-    VcoError,
     VcoHttpError,
     VcoOperationError,
     VcoRateLimitError,
@@ -58,6 +54,12 @@ from pyvelo.client.protocol import (
 from pyvelo.client.request_observation import RequestObservation, RequestObserver
 from pyvelo.client.vco_client import VcoClient
 from pyvelo.client.websocket import PendingDiagnostic, VcoWebSocket
+from pyvelo.core.errors import (
+    DetachedObjectError,
+    GroupOwnershipError,
+    UnboundError,
+    VcoError,
+)
 
 __all__ = [
     "BackhaulWithoutHubError",

@@ -11,7 +11,6 @@ from typing import Annotated, Any
 import pytest
 from layered_models import Mod, mod_json
 from pydantic import MISSING, Field
-from pyvelo.client.exceptions import UnboundError
 from pyvelo.core import (
     ByPresence,
     Default,
@@ -27,6 +26,7 @@ from pyvelo.core import (
     bind_layers,
     kind_default,
 )
+from pyvelo.core.errors import UnboundError
 from pyvelo.core.layers import L
 
 _PLAIN = {"legacy", "edge_note", "profile_note"}

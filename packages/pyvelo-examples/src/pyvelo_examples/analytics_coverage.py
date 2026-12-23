@@ -43,7 +43,7 @@ try:
     from pyvelo.client.enums import EdgeState
     from pyvelo.client.enums.edge import GetEdgeWith, SdwanPeerType
     from pyvelo.client.enums.metrics import BasicMetricViewBy
-    from pyvelo.client.exceptions import VcoError, VcoOperationError
+    from pyvelo.client.exceptions import VcoOperationError
     from pyvelo.client.schemas.edge import (
         GetEdge,
         GetEdgeGatewayAssignmentsView,
@@ -56,6 +56,7 @@ try:
     )
     from pyvelo.client.schemas.metrics import LinkPair
     from pyvelo.core import ApiInterval
+    from pyvelo.core.errors import VcoError
     from pyvelo.frames import FlowGroupBy, FrameReader
     from pyvelo.frames.enums import EnterpriseFirewallType, FirewallType
     from pyvelo.frames.frame import Frame

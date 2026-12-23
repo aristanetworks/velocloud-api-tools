@@ -49,7 +49,6 @@ from pyvelo.client.exceptions import (
     BackhaulWithoutHubError,
     ComposedModuleError,
     ConfigConflictError,
-    DetachedObjectError,
     FixedListError,
     HubListError,
     LossyFieldError,
@@ -95,6 +94,7 @@ from pyvelo.config.validators.firewall import (
 )
 from pyvelo.core import VcoModel, add, named_path
 from pyvelo.core.base import field_models, wire_name
+from pyvelo.core.errors import DetachedObjectError
 from pyvelo.core.identity import HubServiceNotFoundError
 from pyvelo.core.layers import Profile
 from pyvelo.core.path import Key, Path

@@ -15,9 +15,7 @@ from pyvelo.client.exceptions import (
     ComposedModuleError,
     ConfigConflictError,
     DanglingReferenceError,
-    DetachedObjectError,
     FixedListError,
-    GroupOwnershipError,
     HublessBackhaul,
     HubListError,
     LayerUnknownError,
@@ -27,12 +25,10 @@ from pyvelo.client.exceptions import (
     RefsNotLoadedError,
     SegmentSetError,
     StreamCursorError,
-    UnboundError,
     VcoApiError,
     VcoClientNotInitializedError,
     VcoCredentialsError,
     VcoEmptyResultError,
-    VcoError,
     VcoHttpError,
     VcoOperationError,
     VcoRateLimitError,
@@ -51,6 +47,12 @@ from pyvelo.client.exceptions import (
 )
 from pyvelo.client.module_check import ModuleWrite, check_module_write
 from pyvelo.client.module_write import plan_module
+from pyvelo.core.errors import (
+    DetachedObjectError,
+    GroupOwnershipError,
+    UnboundError,
+    VcoError,
+)
 from pyvelo.core.identity import (
     HubService,
     HubServiceNotFoundError,
