@@ -33,7 +33,7 @@ from pyvelo.view.outline import outline_items
 from pyvelo.view.reach import Reach, group_reach
 from pyvelo.view.reads import ReadKind, Reads
 from pyvelo.view.rule_answer import RuleFilter, rule_answer
-from pyvelo.view.rule_ends import Ends, Known, RuleEnd
+from pyvelo.view.rule_side import AskedSides, Known, RuleSide
 from pyvelo.view.search import (
     NEVER_SEARCHED,
     Found,
@@ -194,9 +194,9 @@ class TenantView:
         section: RuleSection,
         offset: int = 0,
         *,
-        source: RuleEnd | None = None,
-        destination: RuleEnd | None = None,
-        either_side: RuleEnd | None = None,
+        source: RuleSide | None = None,
+        destination: RuleSide | None = None,
+        either_side: RuleSide | None = None,
         text: str | None = None,
         strict: bool = False,
         full: bool = False,
@@ -209,7 +209,7 @@ class TenantView:
         rules, unless *full* is given.
         """
         wanted = rule_section(section)
-        asked = RuleFilter(Ends(source, destination, either_side), text, strict)
+        asked = RuleFilter(AskedSides(source, destination, either_side), text, strict)
         reads = {one.kind: one for one in (self._edges, self._profiles)}
         if kind not in reads:
             raise ValueError(f"no kind {kind!r}; give one of {', '.join(reads)}")

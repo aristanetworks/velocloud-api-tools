@@ -16,7 +16,7 @@ from pyvelo.view.answer import (
     shown_name,
 )
 from pyvelo.view.not_covered import RuleSection
-from pyvelo.view.rule_ends import Could, Ends, Known, Names
+from pyvelo.view.rule_side import AskedSides, Could, Known, Names
 from pyvelo.view.rule_table import RuleItem, RuleTable, most_common
 from pyvelo.view.search import has_text
 from pyvelo.view.sections import Sections, not_covered
@@ -29,13 +29,13 @@ _SAME_CALL: Final = "the same arguments with"
 class RuleFilter:
     """Which rules are asked for; a rule has to pass all of it."""
 
-    ends: Ends
+    sides: AskedSides
     text: str | None
     strict: bool
 
     def __post_init__(self) -> None:
         """Refuse a filter that asks for nothing."""
-        if self.strict and not self.ends:
+        if self.strict and not self.sides:
             raise ValueError(
                 "strict needs source, destination or either_side; give one of them,"
                 " or leave strict out"
@@ -45,7 +45,7 @@ class RuleFilter:
 
     def __bool__(self) -> bool:
         """Whether anything is asked for."""
-        return bool(self.ends) or self.text is not None
+        return bool(self.sides) or self.text is not None
 
 
 @dataclass(frozen=True)
@@ -71,9 +71,9 @@ def _matching(rules: Sequence[RuleItem], asked: RuleFilter, known: Known) -> _Ch
         (holding if passes else others).append(rule)
     held = "" if text is None else f"hold {shown_name(text)}"
     of_all = f"of {len(rules)}"
-    if not asked.ends:
+    if not asked.sides:
         return _Chosen(holding, f"{len(holding)} {of_all} {held}", others)
-    judged = [(rule, asked.ends.judged(rule, known)) for rule in holding]
+    judged = [(rule, asked.sides.judged(rule, known)) for rule in holding]
     also = f" and {held}" if held else ""
     if not asked.strict:
         kept = [
@@ -83,7 +83,7 @@ def _matching(rules: Sequence[RuleItem], asked: RuleFilter, known: Known) -> _Ch
         ]
         return _Chosen(
             kept,
-            f"{len(kept)} {of_all} could apply {asked.ends.path}{also};"
+            f"{len(kept)} {of_all} could apply {asked.sides.path}{also};"
             " rules open to any are included",
             others,
         )
@@ -92,7 +92,7 @@ def _matching(rules: Sequence[RuleItem], asked: RuleFilter, known: Known) -> _Ch
     verb = "names" if len(naming) == 1 else "name"
     note = "; ".join(
         [
-            f"{len(naming)} {of_all} {verb} {asked.ends.roles}{also}",
+            f"{len(naming)} {of_all} {verb} {asked.sides.roles}{also}",
             "rules open to any are left out",
             *_more(names[Names.PART], "covers part of it", "cover part of it"),
             *_more(
