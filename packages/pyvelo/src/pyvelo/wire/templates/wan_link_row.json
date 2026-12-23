@@ -1,0 +1,48 @@
+{
+  "template": {
+    "MTU": 1500,
+    "addressingVersion": "IPv4",
+    "backupOnly": false,
+    "bwMeasurement": "SLOW_START",
+    "classesOfService": {
+      "classId": null,
+      "classesOfService": []
+    },
+    "classesofServiceEnabled": false,
+    "customVlanId": false,
+    "description": "",
+    "discovery": "USER_DEFINED",
+    "downstreamMbps": "",
+    "dscpTag": "",
+    "dynamicBwAdjustmentEnabled": false,
+    "enable8021P": false,
+    "encryptOverlay": true,
+    "enhancedDBA": false,
+    "hotStandby": false,
+    "isp": "",
+    "lastActive": "",
+    "minActiveLinks": 1,
+    "mode": "PUBLIC",
+    "nextHopIpAddress": "",
+    "overheadBytes": 0,
+    "pmtudDisabled": false,
+    "priority8021P": 0,
+    "privateNetwork": null,
+    "publicIpAddress": "",
+    "severelyRateLimited": false,
+    "sourceIpAddress": "",
+    "staticSLA": {
+      "jitterMs": "0",
+      "latencyMs": "0",
+      "lossPct": "0"
+    },
+    "staticSlaEnabled": false,
+    "strictIpPrecedence": false,
+    "type": "WIRED",
+    "udpHolePunching": false,
+    "upstreamMbps": "",
+    "virtualIpAddress": "",
+    "vlanId": 2,
+    "wirelessAccessType": "TERRESTRIAL"
+  }
+}

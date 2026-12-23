@@ -1,0 +1,107 @@
+{
+  "template": {
+    "ASN": "65000",
+    "aggregation": [],
+    "asn": null,
+    "connectedRoutes": true,
+    "defaultRoute": {
+      "advertise": "CONDITIONAL",
+      "defaultRouteFilterIds": [
+        "sameAsOutbound"
+      ],
+      "enabled": false
+    },
+    "disableASPathCarryOver": false,
+    "enableGracefulRestart": false,
+    "enabled": true,
+    "filters": [
+      {
+        "id": "3139a475-51b2-5e11-8532-9c113ca88063",
+        "name": "allow-dc",
+        "rules": [
+          {
+            "action": {
+              "communityAdditive": false,
+              "type": "PERMIT",
+              "values": [
+                {
+                  "type": "NONE",
+                  "value": ""
+                }
+              ]
+            },
+            "match": {
+              "exactMatch": false,
+              "type": "PREFIX",
+              "value": "10.0.0.0/8"
+            }
+          },
+          {
+            "action": {
+              "communityAdditive": false,
+              "type": "DENY",
+              "values": []
+            },
+            "match": {
+              "exactMatch": false,
+              "type": "PREFIX",
+              "value": "0.0.0.0/0"
+            }
+          }
+        ],
+        "version": "1797198871164"
+      }
+    ],
+    "holdtime": "180",
+    "isEdge": false,
+    "keepalive": "60",
+    "neighbors": [
+      {
+        "defaultRouteFilterIds": [
+          "sameAsOutbound"
+        ],
+        "id": "19a6bc39-7f5d-53aa-87b6-8ba53e63e596",
+        "inboundFilter": {
+          "ids": [
+            "3139a475-51b2-5e11-8532-9c113ca88063"
+          ]
+        },
+        "maxHop": "1",
+        "neighborAS": "65100",
+        "neighborIp": "192.0.2.1",
+        "outboundFilter": {
+          "ids": []
+        }
+      }
+    ],
+    "networks": [],
+    "ospf": {
+      "enabled": false,
+      "metric": 20
+    },
+    "overlayPrefix": true,
+    "override": true,
+    "propagateUplink": false,
+    "routerId": null,
+    "uplinkCommunity": null,
+    "v6Detail": {
+      "connectedRoutes": true,
+      "defaultRoute": {
+        "advertise": "CONDITIONAL",
+        "defaultRouteFilterIds": [
+          "sameAsOutbound"
+        ],
+        "enabled": false
+      },
+      "disableASPathCarryOver": false,
+      "neighbors": [],
+      "networks": [],
+      "ospf": {
+        "enabled": false,
+        "metric": 20
+      },
+      "overlayPrefix": true,
+      "propagateUplink": false
+    }
+  }
+}

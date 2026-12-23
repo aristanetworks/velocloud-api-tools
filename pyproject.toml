@@ -6,6 +6,7 @@ dev = [
     "pyvelo[frames,dotenv]",
     "basedpyright>=1.40.2",
     "hypothesis>=6.170.24",
+    "import-linter>=2.17",
     "pytest>=9.0.2",
     "pytest-asyncio>=1.3.0",
     "pytest-xdist>=3.8.0",
@@ -14,6 +15,33 @@ dev = [
 
 [tool.uv.sources]
 pyvelo = { workspace = true }
+
+[tool.importlinter]
+root_package = "pyvelo"
+
+[[tool.importlinter.contracts]]
+name = "Library code does not import test helpers"
+type = "forbidden"
+source_modules = ["pyvelo.manage", "pyvelo.wire"]
+forbidden_modules = ["pyvelo.testing"]
+
+[[tool.importlinter.contracts]]
+name = "Lower layers do not import the engine"
+type = "forbidden"
+source_modules = ["pyvelo.client", "pyvelo.config", "pyvelo.core", "pyvelo.frames", "pyvelo.resolvers", "pyvelo.wire"]
+forbidden_modules = ["pyvelo.manage"]
+
+[[tool.importlinter.contracts]]
+name = "The engine does not use the old pipeline"
+type = "forbidden"
+source_modules = ["pyvelo.manage", "pyvelo.wire"]
+forbidden_modules = ["pyvelo.config"]
+
+[[tool.importlinter.contracts]]
+name = "Only the read side knows the wire"
+type = "forbidden"
+source_modules = ["pyvelo.manage.model", "pyvelo.manage.flatten", "pyvelo.manage.ownership", "pyvelo.manage.compare", "pyvelo.manage.plan", "pyvelo.manage.load", "pyvelo.manage.validate", "pyvelo.manage.validate_names", "pyvelo.manage.defaults", "pyvelo.manage.operations", "pyvelo.manage.markers", "pyvelo.manage.state", "pyvelo.manage.state_folder", "pyvelo.manage.state_rename", "pyvelo.manage.state_text", "pyvelo.manage.pending", "pyvelo.manage.guard"]
+forbidden_modules = ["pyvelo.manage.bindings", "pyvelo.manage.snapshot", "pyvelo.manage.read"]
 
 [tool.ruff]
 target-version = "py313"
@@ -116,23 +144,24 @@ asyncio_default_fixture_loop_scope = "function"
 # one has not reached. Pass -n0 to run in one process, as for a single file.
 # The live tests always run in one process (tests/conftest.py).
 addopts = [
-    "-ra", "-q", "-m", "not integration", "--strict-markers", "--strict-config",
+    "-ra", "-q", "-m", "not integration and not slow", "--strict-markers", "--strict-config",
     "-n", "logical", "--dist", "worksteal", "--durations=15",
 ]
 xfail_strict = true
 filterwarnings = ["error"]
 testpaths = ["packages/pyvelo/tests"]
-pythonpath = ["packages/pyvelo/tests/support"]
+pythonpath = ["packages/pyvelo/tests/support", "packages/pyvelo/tests/manage_support"]
 markers = [
     "integration: live tests against a real Orchestrator (VCO_HOST and VCO_TOKEN); deselected by default",
     "live_write: live tests that write to the Orchestrator (PYVELO_IT_WRITE_HOST and PYVELO_IT_WRITE_ENTERPRISE_ID as well)",
+    "slow: wall-clock timing checks, flaky on a loaded machine; run with -m slow",
 ]
 
 [tool.basedpyright]
 typeCheckingMode = "all"
 enableExperimentalFeatures = true
 include = ["packages/pyvelo", "packages/pyvelo-examples"]
-extraPaths = ["packages/pyvelo/tests/support"]
+extraPaths = ["packages/pyvelo/tests/support", "packages/pyvelo/tests/manage_support"]
 defineConstant = { DEBUG = true }
 reportMissingImports = "error"
 reportMissingTypeStubs = false

@@ -1,0 +1,187 @@
+"""Adopt: write the VCO's values at the fields a selection names into the files.
+
+Adopt sends nothing to the VCO and writes no state. A rename made in the VCO moves
+the file to the new name with `renamed_from` and rewrites references to it.
+"""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from types import MappingProxyType
+from typing import Final, NamedTuple
+
+from pydantic import BaseModel
+
+from pyvelo.client.protocol import VcoClientProtocol
+from pyvelo.core.json import ABSENT, Json, Value, dig, is_dict
+from pyvelo.manage.adopt_edits import (
+    adopted_edits,
+    unlike,
+    with_references_renamed,
+)
+from pyvelo.manage.compare import OUTSIDE, ResourceComparison
+from pyvelo.manage.flatten import FieldPath, starts_with
+from pyvelo.manage.load import Documents, folder_of
+from pyvelo.manage.model import RESOURCES, ResourceKey
+from pyvelo.manage.model.common import NAME, RENAMED_FROM
+from pyvelo.manage.plan import Plan
+from pyvelo.manage.plan_run import selected, unix_ms
+from pyvelo.manage.renames import Moved, renamed_value
+from pyvelo.manage.rule_comments import unmanaged_dropped
+from pyvelo.manage.run_report import RunReport
+from pyvelo.manage.selection import Chosen, Selection
+from pyvelo.manage.units import moved_units
+from pyvelo.manage.yaml_write import (
+    Replacement,
+    WriteRefused,
+    checked_text,
+    read_written,
+    replace_files,
+)
+
+_UNLIKE: Final = "the edits would not give the files the VCO's values here"
+_TAKEN: Final = "a file with the VCO's name exists; move it away to adopt the rename"
+
+
+@dataclass(frozen=True)
+class Adopted:
+    """The files adopt rewrote, each with the field paths it wrote."""
+
+    files: MappingProxyType[PurePosixPath, tuple[FieldPath, ...]]
+    """Each file written, under the path it has now."""
+    moved: MappingProxyType[PurePosixPath, PurePosixPath]
+    """Each file moved to the name the VCO gives its resource, to its new path."""
+
+
+class _Checked(NamedTuple):
+    file: PurePosixPath
+    destination: PurePosixPath
+    text: str
+    paths: tuple[FieldPath, ...]
+
+
+async def adopt(  # noqa: PLR0913 (the run's inputs, the files' folder, a test knob)
+    documents: Documents,
+    client: VcoClientProtocol,
+    root: Path,
+    selection: Selection,
+    *,
+    directory: Path,
+    version: Callable[[], str] = unix_ms,
+) -> Adopted | RunReport:
+    """Write the VCO's values at what *selection* names into the files in *directory*.
+
+    The selection is checked against a plan of *documents* (loaded from
+    *directory*) and the state under *root* that writes nothing; a selection it
+    refuses raises `SelectionRefused`, and a run refused before planning is
+    returned. Every file is checked and its new text written beside it before
+    any is replaced or moved: `WriteRefused`, or a failure writing those texts,
+    leaves every file as it was. A failure while replacing can leave the files
+    before it replaced.
+    """
+    found = await selected(
+        documents, client, root, selection, verb="adopt", version=version
+    )
+    if isinstance(found, RunReport):
+        return found
+    plan, picked = found.plan, found.chosen
+    comparisons = {comparison.key: comparison for comparison in plan.resources}
+    moved = _renames(plan, picked)
+    checked: list[_Checked] = []
+    for key, resource in documents.resources():
+        paths = picked.fields.get(key, frozenset())
+        if not paths and renamed_value(resource, moved) is resource:
+            continue
+        model, file = RESOURCES[key.kind], documents.files[key]
+        written = read_written(directory / file)
+        stated = written.document
+        edits = (
+            _field_edits(model, stated, comparisons[key], paths, directory / file)
+            if paths
+            else {}
+        )
+        if key in moved:
+            edits[RENAMED_FROM] = key.name
+        edits = with_references_renamed(model, stated, edits, moved)
+        if edits:
+            text = checked_text(written, model, edits)
+            destination = _destination(directory, file, moved.get(key))
+            checked.append(_Checked(file, destination, text, tuple(edits)))
+    replace_files(
+        [
+            Replacement(directory / one.file, one.text, directory / one.destination)
+            for one in checked
+        ]
+    )
+    return Adopted(
+        MappingProxyType({one.destination: one.paths for one in checked}),
+        MappingProxyType(
+            {
+                one.file: one.destination
+                for one in checked
+                if one.file != one.destination
+            }
+        ),
+    )
+
+
+def _renames(plan: Plan, picked: Chosen) -> Moved:
+    """Each resource whose name is selected, to its key under the VCO's name."""
+    return {
+        comparison.key: ResourceKey(comparison.key.kind, change.observed)
+        for comparison in plan.resources
+        if NAME in picked.fields.get(comparison.key, frozenset())
+        for change in comparison.changes
+        if change.path == NAME and isinstance(change.observed, str)
+    }
+
+
+def _field_edits(
+    model: type[BaseModel],
+    stated: dict[str, Json],
+    comparison: ResourceComparison,
+    paths: frozenset[FieldPath],
+    file: Path,
+) -> dict[FieldPath, Value]:
+    """The edits that give *file* the VCO's values at *paths*.
+
+    A unit the VCO moved leaves the side it left whole, not leaf by leaf, with
+    any map that then holds nothing.
+    """
+    outside = [c for c in comparison.changes if c.outcome in OUTSIDE]
+    observed = unmanaged_dropped(
+        comparison.key, stated, {c.path: c.observed for c in outside if c.path in paths}
+    )
+    for unit, taken_over in moved_units(comparison.key.kind, outside).items():
+        lost = unit.inherited if taken_over else unit.overridden
+        if any(unit.covers(p) for p in observed):
+            observed = {p: v for p, v in observed.items() if not starts_with(p, lost)}
+            observed[_emptied(stated, lost)] = ABSENT
+    edits = adopted_edits(model, stated, observed)
+    if wrong := unlike(model, stated, edits, observed):
+        raise WriteRefused(file, wrong, _UNLIKE)
+    return edits
+
+
+def _emptied(stated: dict[str, Json], path: FieldPath) -> FieldPath:
+    """*path*, or its outermost ancestor in *stated* that holds nothing else."""
+    found = path
+    for size in range(len(path) - 1, 0, -1):
+        node = dig(stated, *path[:size])
+        if not (is_dict(node) and node.keys() == {path[size]}):
+            break
+        found = path[:size]
+    return found
+
+
+def _destination(
+    directory: Path, file: PurePosixPath, new: ResourceKey | None
+) -> PurePosixPath:
+    """*file*, or its path under *new*'s name, which must not hold another file."""
+    if new is None:
+        return file
+    moved = folder_of(new.kind) / f"{new.name}.yaml"
+    target = directory / moved
+    if target.exists() and not target.samefile(directory / file):
+        raise WriteRefused(target, (NAME,), _TAKEN)
+    return moved

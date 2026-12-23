@@ -1,0 +1,109 @@
+"""JSON values, the absent marker, and the equality and copy helpers over them."""
+
+from collections.abc import Hashable, Iterator
+from typing import Final, TypeIs, cast, final, override
+
+type Json = None | bool | int | float | str | list[Json] | dict[str, Json]
+
+
+@final
+class Absent:
+    """The marker for a value that is not there, as distinct from null."""
+
+    __slots__ = ()
+
+    @override
+    def __repr__(self) -> str:
+        return "ABSENT"
+
+    def __bool__(self) -> bool:
+        """Absent is falsy."""
+        return False
+
+
+ABSENT: Final = Absent()
+
+type Value = Json | Absent
+
+
+def is_list(value: object) -> TypeIs[list[Json]]:
+    """Whether *value* is a JSON array."""
+    return isinstance(value, list)
+
+
+def is_dict(value: object) -> TypeIs[dict[str, Json]]:
+    """Whether *value* is a JSON object."""
+    return isinstance(value, dict)
+
+
+def dig(value: Json, *path: str) -> Json:
+    """The value at *path* through nested objects; None where the path is absent."""
+    for key in path:
+        value = value.get(key) if is_dict(value) else None
+    return value
+
+
+def whole(value: object) -> int | None:
+    """*value* if it is an int and not a bool, else None."""
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def same_json(a: object, b: object) -> bool:
+    """Whether *a* and *b* are one JSON value; a bool never equals a number."""
+    if a is b:
+        return True
+    if isinstance(a, bool) or isinstance(b, bool):
+        return isinstance(a, bool) and isinstance(b, bool) and a == b
+    if is_list(a) and is_list(b):
+        return len(a) == len(b) and all(
+            same_json(x, y) for x, y in zip(a, b, strict=True)
+        )
+    if is_dict(a) and is_dict(b):
+        return a.keys() == b.keys() and all(same_json(a[k], b[k]) for k in a)
+    return a == b
+
+
+def json_token(value: Json) -> Hashable:
+    """A hashable stand-in: two values have equal tokens exactly when `same_json`."""
+    if isinstance(value, bool):
+        return ("bool", value)
+    if is_list(value):
+        return ("list", tuple(json_token(item) for item in value))
+    if is_dict(value):
+        return ("dict", frozenset((k, json_token(v)) for k, v in value.items()))
+    return value
+
+
+def json_strings(value: Json) -> Iterator[str]:
+    """Every string value inside *value*; object keys are not values."""
+    if isinstance(value, str):
+        yield value
+    elif is_dict(value):
+        for item in value.values():
+            yield from json_strings(item)
+    elif is_list(value):
+        for item in value:
+            yield from json_strings(item)
+
+
+def copy_json[V: Value](value: V, copies: dict[int, Json] | None = None) -> V:
+    """A deep copy; *copies*, if given, maps each copied container's id to its copy."""
+    if copies is None:
+        return cast("V", _copy(value)) if is_list(value) or is_dict(value) else value
+    made: Json
+    if is_list(value):
+        made = [copy_json(item, copies) for item in value]
+    elif is_dict(value):
+        made = {key: copy_json(item, copies) for key, item in value.items()}
+    else:
+        return value
+    copies[id(value)] = made
+    return cast("V", made)
+
+
+def _copy(value: Json) -> Json:
+    if isinstance(value, dict):
+        return {key: _copy(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_copy(item) for item in value]
+    return value

@@ -1,0 +1,164 @@
+{
+  "rewrites": [
+    {
+      "module": "deviceSettings",
+      "layer": "profile",
+      "path": "segments[].ecmp",
+      "stored": {
+        "enabledForNSD": false,
+        "enabledForInterface": false,
+        "maximumPaths": 2,
+        "loadSharing": {
+          "hashParams": {
+            "srcIp": true,
+            "destIp": true,
+            "srcPort": true,
+            "destPort": true,
+            "protocol": true
+          }
+        },
+        "asPathMultipathRelax": false
+      },
+      "source": "recorded 2026-12-04"
+    },
+    {
+      "module": "firewall",
+      "layer": "edge",
+      "on": "insert",
+      "path": "services.icmp.ruleLogicalId",
+      "sent": "<any>",
+      "stored": "<generated>",
+      "source": "recorded 2026-12-04"
+    }
+  ],
+  "errors": [
+    {
+      "method": "configuration/updateConfigurationModule",
+      "condition": "stale version",
+      "answer": {
+        "code": -32003,
+        "message": "validationError",
+        "data": {
+          "valid": false,
+          "error": [
+            {
+              "code": "UPDATE_CONFIGURATION_MODULE_PRECONDITION_FAILED",
+              "path": "configuration.updateConfigurationModule"
+            }
+          ],
+          "warning": []
+        }
+      },
+      "source": "store, before recording"
+    },
+    {
+      "method": "configuration/updateConfigurationModule",
+      "condition": "module not found",
+      "answer": {
+        "code": -32003,
+        "message": "validationError",
+        "data": {
+          "valid": false,
+          "error": [
+            {
+              "code": "UPDATE_CONFIGURATION_MODULE_0002",
+              "path": "configuration.updateConfigurationModule"
+            }
+          ],
+          "warning": []
+        }
+      },
+      "source": "store, before recording"
+    },
+    {
+      "method": "configuration/updateConfigurationModule",
+      "condition": "missing key",
+      "answer": {
+        "code": -32003,
+        "message": "validationError",
+        "data": {
+          "valid": false,
+          "error": [{"path": "configuration.updateConfigurationModule"}],
+          "warning": []
+        }
+      },
+      "source": "store, before recording"
+    },
+    {
+      "method": "configuration/updateConfigurationModule",
+      "condition": "edge hub row without segmentLogicalId",
+      "answer": {
+        "code": -32003,
+        "message": "validationError",
+        "data": {
+          "valid": false,
+          "error": [
+            {"code": "DS00000010", "path": "segment.1.vpn.edge2EdgeHubs"},
+            {"code": "DS00000020", "path": "segment.1.vpn.edge2EdgeHubs.vpnHubs"}
+          ],
+          "warning": []
+        }
+      },
+      "source": "recorded 2026-12-04"
+    },
+    {
+      "method": "configuration/updateConfigurationModule",
+      "condition": "Missing cidr IP address VLAN id [<id>]",
+      "answer": {
+        "code": -32003,
+        "message": "validationError",
+        "data": {
+          "valid": false,
+          "error": [{"code": "NW00000000"}],
+          "warning": []
+        }
+      },
+      "source": "code NW00000000 and message recorded 2026-12-14; the rest assumed as the DS00000010 answer"
+    },
+    {
+      "method": "configuration/updateConfigurationModule",
+      "condition": "edge routed port inherited as STATIC without an address",
+      "answer": {
+        "code": -32003,
+        "message": "validationError",
+        "data": {
+          "valid": false,
+          "error": [
+            {"code": "INADDR00005"},
+            {"code": "INADDR00007"},
+            {"code": "INADDR00014"}
+          ],
+          "warning": []
+        }
+      },
+      "source": "codes recorded 2026-12-19; paths and messages not recorded; the rest assumed as the DS00000010 answer"
+    },
+    {
+      "method": "configuration/updateConfigurationModule",
+      "condition": "VLAN ID [<id>] cannot be removed, in use by edge [<edge> (<port>)]",
+      "answer": {
+        "code": -32003,
+        "message": "validationError",
+        "data": {
+          "valid": false,
+          "error": [
+            {"path": "ospf.<id>", "message": "", "code": "VLAN0000001"}
+          ]
+        }
+      },
+      "source": "code, path and message recorded 2026-12-17 on a profile VLAN delete; the JSON-RPC message assumed as the DS00000010 answer"
+    }
+  ],
+  "reads": [
+    {
+      "method": "system/getVersionInfo",
+      "answer": {
+        "apiVersion": "7.0.1.2",
+        "build": "R7012-20261216-GA-0000000",
+        "buildType": "GA",
+        "version": "7.0.1.2"
+      },
+      "source": "keys and release recorded 2026-12-16; the build's date and hash invented"
+    }
+  ]
+}

@@ -1,0 +1,55 @@
+{
+ "address_groups": [],
+ "edges": {
+  "drift-edge": {
+   "modules": {
+    "WAN": "e3f75d4ce670e233",
+    "atpMetadata": "4a9ecba21c505d44",
+    "deviceSettings": "515409c91cb5b6af",
+    "firewall": "37e817eadfea9a36"
+   },
+   "profile": "drift-profile",
+   "record": {
+    "activationState": "PENDING",
+    "deviceFamily": "EDGE6X0",
+    "edgeState": "NEVER_ACTIVATED",
+    "id": 7641,
+    "licenses": [],
+    "logicalId": "9998f6bb-c90b-5bfd-bf96-29b036a129a7",
+    "modelNumber": "edge6X0",
+    "name": "drift-edge"
+   }
+  }
+ },
+ "profiles": {
+  "drift-profile": {
+   "modules": {
+    "QOS": "36140fb94d5ba2a9",
+    "WAN": "929b285cf143b221",
+    "analyticsSettings": "92d2948f60eb93ef",
+    "atpMetadata": "038a30b1baefc160",
+    "deviceSettings": "6161d614c64ad8cb",
+    "firewall": "ca887e59dc7659c6"
+   },
+   "record": {
+    "configurationType": "SEGMENT_BASED",
+    "id": 11999,
+    "logicalId": "c681d618-9262-5cfa-a529-5a16e42cd137",
+    "name": "drift-profile",
+    "schemaVersion": "3.0.0"
+   }
+  }
+ },
+ "services": [
+  {
+   "data": {},
+   "edgeId": 7641,
+   "id": 33572,
+   "logicalId": "3cddc67f-a702-5b11-85cb-06df1be6b417",
+   "name": "Edge VNF-7641-1797341226949",
+   "object": "NETWORK_SERVICE",
+   "parentGroupId": null,
+   "type": "securityVnf"
+  }
+ ]
+}

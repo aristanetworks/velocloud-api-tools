@@ -1,0 +1,226 @@
+## 00-setup
+Profile chk-vlan-p
+  vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.Corporate.advertise = true
+  vlans.Corporate.dhcp = {"lease":"24h","mode":"server","options":[]}
+  vlans.Corporate.dns_proxy = true
+  vlans.Corporate.ping_response = true
+  vlans.Corporate.segment = "Global Segment"
+  vlans.Corporate.vlan_id = 1
+Edge chk-vlan-e
+Edge chk-vlan-f
+## 01-ping-off
+Profile chk-vlan-p
+  vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.Corporate.advertise = true
+  vlans.Corporate.dhcp = {"lease":"24h","mode":"server","options":[]}
+  vlans.Corporate.dns_proxy = true
+  vlans.Corporate.ping_response = false
+  vlans.Corporate.segment = "Global Segment"
+  vlans.Corporate.vlan_id = 1
+Edge chk-vlan-e
+Edge chk-vlan-f
+## 02-dns-proxy-off
+Profile chk-vlan-p
+  vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.Corporate.advertise = true
+  vlans.Corporate.dhcp = {"lease":"24h","mode":"server","options":[]}
+  vlans.Corporate.dns_proxy = false
+  vlans.Corporate.ping_response = true
+  vlans.Corporate.segment = "Global Segment"
+  vlans.Corporate.vlan_id = 1
+Edge chk-vlan-e
+Edge chk-vlan-f
+## 03-dhcp-off
+Profile chk-vlan-p
+  vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.Corporate.advertise = true
+  vlans.Corporate.dhcp = {"mode":"off"}
+  vlans.Corporate.dns_proxy = true
+  vlans.Corporate.ping_response = true
+  vlans.Corporate.segment = "Global Segment"
+  vlans.Corporate.vlan_id = 1
+Edge chk-vlan-e
+Edge chk-vlan-f
+## 04-relay
+Profile chk-vlan-p
+  vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.Corporate.advertise = true
+  vlans.Corporate.dhcp = {"mode":"relay","servers":["10.0.0.67"],"source_from_secondary":false}
+  vlans.Corporate.dns_proxy = true
+  vlans.Corporate.ping_response = true
+  vlans.Corporate.segment = "Global Segment"
+  vlans.Corporate.vlan_id = 1
+Edge chk-vlan-e
+Edge chk-vlan-f
+## 05-relay-secondary
+Profile chk-vlan-p
+  vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.Corporate.advertise = true
+  vlans.Corporate.dhcp = {"mode":"relay","servers":["10.0.0.67","10.0.0.68"],"source_from_secondary":true}
+  vlans.Corporate.dns_proxy = true
+  vlans.Corporate.ping_response = true
+  vlans.Corporate.segment = "Global Segment"
+  vlans.Corporate.vlan_id = 1
+Edge chk-vlan-e
+Edge chk-vlan-f
+## 06-options
+Profile chk-vlan-p
+  vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.Corporate.advertise = true
+  vlans.Corporate.dhcp = {"lease":"24h","mode":"server","options":[{"code":6,"type":"addresses","value":["10.0.0.53","10.0.0.54"]},{"code":15,"type":"domain","value":"example.net"},{"code":42,"type":"addresses","value":["10.0.0.124"]},{"code":2,"type":"int32","value":3600},{"code":66,"type":"text","value":"tftp.example.net"},{"code":119,"type":"domains","value":["example.net"]},{"code":43,"type":"bytes","value":"0a:0b:0c"},{"code":224,"type":"number","value":5}]}
+  vlans.Corporate.dns_proxy = true
+  vlans.Corporate.ping_response = true
+  vlans.Corporate.segment = "Global Segment"
+  vlans.Corporate.vlan_id = 1
+Edge chk-vlan-e
+Edge chk-vlan-f
+## 07a-new-per-edge
+Profile chk-vlan-p
+  vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.Corporate.advertise = true
+  vlans.Corporate.dhcp = {"lease":"24h","mode":"server","options":[{"code":6,"type":"addresses","value":["10.0.0.53","10.0.0.54"]},{"code":15,"type":"domain","value":"example.net"},{"code":42,"type":"addresses","value":["10.0.0.124"]},{"code":2,"type":"int32","value":3600},{"code":66,"type":"text","value":"tftp.example.net"},{"code":119,"type":"domains","value":["example.net"]},{"code":43,"type":"bytes","value":"0a:0b:0c"},{"code":224,"type":"number","value":5}]}
+  vlans.Corporate.dns_proxy = true
+  vlans.Corporate.ping_response = true
+  vlans.Corporate.segment = "Global Segment"
+  vlans.Corporate.vlan_id = 1
+  vlans.pe.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.pe.advertise = true
+  vlans.pe.dhcp = {"lease":"24h","mode":"server","options":[]}
+  vlans.pe.dns_proxy = true
+  vlans.pe.ping_response = true
+  vlans.pe.segment = "Global Segment"
+  vlans.pe.vlan_id = 20
+Edge chk-vlan-e
+Edge chk-vlan-f
+## 07b-new-shared
+Profile chk-vlan-p
+  vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.Corporate.advertise = true
+  vlans.Corporate.dhcp = {"lease":"24h","mode":"server","options":[{"code":6,"type":"addresses","value":["10.0.0.53","10.0.0.54"]},{"code":15,"type":"domain","value":"example.net"},{"code":42,"type":"addresses","value":["10.0.0.124"]},{"code":2,"type":"int32","value":3600},{"code":66,"type":"text","value":"tftp.example.net"},{"code":119,"type":"domains","value":["example.net"]},{"code":43,"type":"bytes","value":"0a:0b:0c"},{"code":224,"type":"number","value":5}]}
+  vlans.Corporate.dns_proxy = true
+  vlans.Corporate.ping_response = true
+  vlans.Corporate.segment = "Global Segment"
+  vlans.Corporate.vlan_id = 1
+  vlans.pe.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.pe.advertise = true
+  vlans.pe.dhcp = {"lease":"24h","mode":"server","options":[]}
+  vlans.pe.dns_proxy = true
+  vlans.pe.ping_response = true
+  vlans.pe.segment = "Global Segment"
+  vlans.pe.vlan_id = 20
+  vlans.sh.addressing = {"address":"172.16.30.1/24","mode":"shared"}
+  vlans.sh.advertise = true
+  vlans.sh.dhcp = {"lease":"24h","mode":"server","options":[]}
+  vlans.sh.dns_proxy = true
+  vlans.sh.ping_response = true
+  vlans.sh.segment = "Global Segment"
+  vlans.sh.vlan_id = 30
+Edge chk-vlan-e
+Edge chk-vlan-f
+## 08-shared-advertise
+Profile chk-vlan-p
+  vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.Corporate.advertise = true
+  vlans.Corporate.dhcp = {"lease":"24h","mode":"server","options":[{"code":6,"type":"addresses","value":["10.0.0.53","10.0.0.54"]},{"code":15,"type":"domain","value":"example.net"},{"code":42,"type":"addresses","value":["10.0.0.124"]},{"code":2,"type":"int32","value":3600},{"code":66,"type":"text","value":"tftp.example.net"},{"code":119,"type":"domains","value":["example.net"]},{"code":43,"type":"bytes","value":"0a:0b:0c"},{"code":224,"type":"number","value":5}]}
+  vlans.Corporate.dns_proxy = true
+  vlans.Corporate.ping_response = true
+  vlans.Corporate.segment = "Global Segment"
+  vlans.Corporate.vlan_id = 1
+  vlans.pe.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.pe.advertise = true
+  vlans.pe.dhcp = {"lease":"24h","mode":"server","options":[]}
+  vlans.pe.dns_proxy = true
+  vlans.pe.ping_response = true
+  vlans.pe.segment = "Global Segment"
+  vlans.pe.vlan_id = 20
+  vlans.sh.addressing = {"address":"172.16.30.1/24","mode":"shared"}
+  vlans.sh.advertise = false
+  vlans.sh.dhcp = {"lease":"24h","mode":"server","options":[]}
+  vlans.sh.dns_proxy = true
+  vlans.sh.ping_response = true
+  vlans.sh.segment = "Global Segment"
+  vlans.sh.vlan_id = 30
+Edge chk-vlan-e
+Edge chk-vlan-f
+## 09-edge-address
+Profile chk-vlan-p
+  vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.Corporate.advertise = true
+  vlans.Corporate.dhcp = {"lease":"24h","mode":"server","options":[{"code":6,"type":"addresses","value":["10.0.0.53","10.0.0.54"]},{"code":15,"type":"domain","value":"example.net"},{"code":42,"type":"addresses","value":["10.0.0.124"]},{"code":2,"type":"int32","value":3600},{"code":66,"type":"text","value":"tftp.example.net"},{"code":119,"type":"domains","value":["example.net"]},{"code":43,"type":"bytes","value":"0a:0b:0c"},{"code":224,"type":"number","value":5}]}
+  vlans.Corporate.dns_proxy = true
+  vlans.Corporate.ping_response = true
+  vlans.Corporate.segment = "Global Segment"
+  vlans.Corporate.vlan_id = 1
+  vlans.pe.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.pe.advertise = true
+  vlans.pe.dhcp = {"lease":"24h","mode":"server","options":[]}
+  vlans.pe.dns_proxy = true
+  vlans.pe.ping_response = true
+  vlans.pe.segment = "Global Segment"
+  vlans.pe.vlan_id = 20
+  vlans.sh.addressing = {"address":"172.16.30.1/24","mode":"shared"}
+  vlans.sh.advertise = false
+  vlans.sh.dhcp = {"lease":"24h","mode":"server","options":[]}
+  vlans.sh.dns_proxy = true
+  vlans.sh.ping_response = true
+  vlans.sh.segment = "Global Segment"
+  vlans.sh.vlan_id = 30
+Edge chk-vlan-e
+  vlans.Corporate.address = "10.71.1.1/24"
+  vlans.Corporate.fixed = []
+Edge chk-vlan-f
+## 10-fixed-ip
+Profile chk-vlan-p
+  vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.Corporate.advertise = true
+  vlans.Corporate.dhcp = {"lease":"24h","mode":"server","options":[{"code":6,"type":"addresses","value":["10.0.0.53","10.0.0.54"]},{"code":15,"type":"domain","value":"example.net"},{"code":42,"type":"addresses","value":["10.0.0.124"]},{"code":2,"type":"int32","value":3600},{"code":66,"type":"text","value":"tftp.example.net"},{"code":119,"type":"domains","value":["example.net"]},{"code":43,"type":"bytes","value":"0a:0b:0c"},{"code":224,"type":"number","value":5}]}
+  vlans.Corporate.dns_proxy = true
+  vlans.Corporate.ping_response = true
+  vlans.Corporate.segment = "Global Segment"
+  vlans.Corporate.vlan_id = 1
+  vlans.pe.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.pe.advertise = true
+  vlans.pe.dhcp = {"lease":"24h","mode":"server","options":[]}
+  vlans.pe.dns_proxy = true
+  vlans.pe.ping_response = true
+  vlans.pe.segment = "Global Segment"
+  vlans.pe.vlan_id = 20
+  vlans.sh.addressing = {"address":"172.16.30.1/24","mode":"shared"}
+  vlans.sh.advertise = false
+  vlans.sh.dhcp = {"lease":"24h","mode":"server","options":[]}
+  vlans.sh.dns_proxy = true
+  vlans.sh.ping_response = true
+  vlans.sh.segment = "Global Segment"
+  vlans.sh.vlan_id = 30
+Edge chk-vlan-e
+  vlans.Corporate.address = "10.71.1.1/24"
+  vlans.Corporate.fixed = [{"address":"10.71.1.20","description":"printer","mac":"00:00:5e:00:53:01"}]
+Edge chk-vlan-f
+## 12-profile-lease
+Profile chk-vlan-p
+  vlans.Corporate.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.Corporate.advertise = true
+  vlans.Corporate.dhcp = {"lease":"4h","mode":"server","options":[{"code":6,"type":"addresses","value":["10.0.0.53","10.0.0.54"]},{"code":15,"type":"domain","value":"example.net"},{"code":42,"type":"addresses","value":["10.0.0.124"]},{"code":2,"type":"int32","value":3600},{"code":66,"type":"text","value":"tftp.example.net"},{"code":119,"type":"domains","value":["example.net"]},{"code":43,"type":"bytes","value":"0a:0b:0c"},{"code":224,"type":"number","value":5}]}
+  vlans.Corporate.dns_proxy = true
+  vlans.Corporate.ping_response = true
+  vlans.Corporate.segment = "Global Segment"
+  vlans.Corporate.vlan_id = 1
+  vlans.pe.addressing = {"mode":"per_edge","prefix_length":24}
+  vlans.pe.advertise = true
+  vlans.pe.dhcp = {"lease":"24h","mode":"server","options":[]}
+  vlans.pe.dns_proxy = true
+  vlans.pe.ping_response = true
+  vlans.pe.segment = "Global Segment"
+  vlans.pe.vlan_id = 20
+  vlans.sh.addressing = {"address":"172.16.30.1/24","mode":"shared"}
+  vlans.sh.advertise = false
+  vlans.sh.dhcp = {"lease":"24h","mode":"server","options":[]}
+  vlans.sh.dns_proxy = true
+  vlans.sh.ping_response = true
+  vlans.sh.segment = "Global Segment"
+  vlans.sh.vlan_id = 30
+Edge chk-vlan-e
+  vlans.Corporate.address = "10.71.1.1/24"
+  vlans.Corporate.fixed = [{"address":"10.71.1.20","description":"printer","mac":"00:00:5e:00:53:01"}]
+Edge chk-vlan-f

@@ -1,0 +1,74 @@
+{
+  "template": {
+    "QoS": {
+      "rxScheduler": {
+        "bandwidth": -1,
+        "bandwidthCapPct": -1,
+        "burst": -1,
+        "latency": -1,
+        "priority": "normal",
+        "queueLen": -1
+      },
+      "txScheduler": {
+        "bandwidth": -1,
+        "bandwidthCapPct": -1,
+        "burst": -1,
+        "latency": -1,
+        "priority": "normal",
+        "queueLen": -1
+      },
+      "type": "transactional"
+    },
+    "allowConditionalBh": true,
+    "edge2CloudRouteAction": {
+      "interface": "auto",
+      "linkCosLogicalId": null,
+      "linkInnerDscpTag": null,
+      "linkInternalLogicalId": "auto",
+      "linkOuterDscpTag": null,
+      "linkPolicy": "auto",
+      "routeCfg": {},
+      "routePolicy": "gateway",
+      "serviceGroup": "ALL",
+      "vlanId": -1,
+      "wanlink": "auto"
+    },
+    "edge2DataCenterRouteAction": {
+      "interface": "auto",
+      "linkCosLogicalId": null,
+      "linkInnerDscpTag": null,
+      "linkInternalLogicalId": "auto",
+      "linkOuterDscpTag": null,
+      "linkPolicy": "auto",
+      "routeCfg": {},
+      "routePolicy": "auto",
+      "serviceGroup": "ALL",
+      "vlanId": -1,
+      "wanlink": "auto"
+    },
+    "edge2EdgeRouteAction": {
+      "interface": "auto",
+      "linkCosLogicalId": null,
+      "linkInnerDscpTag": null,
+      "linkInternalLogicalId": "auto",
+      "linkOuterDscpTag": null,
+      "linkPolicy": "auto",
+      "routeCfg": {},
+      "routePolicy": "gateway",
+      "serviceGroup": "ALL",
+      "vlanId": -1,
+      "wanlink": "auto"
+    },
+    "edgeToEdgeEncryption": true,
+    "nat": {
+      "destIp": "no",
+      "sourceIp": "no"
+    },
+    "natV6": {
+      "destIp": "no",
+      "sourceIp": "no"
+    },
+    "routeType": "edge2Any",
+    "userDisableConditionalBh": false
+  }
+}

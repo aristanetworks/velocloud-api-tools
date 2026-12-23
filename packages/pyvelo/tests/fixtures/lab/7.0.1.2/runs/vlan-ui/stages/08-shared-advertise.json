@@ -1,0 +1,87 @@
+{
+ "address_groups": [],
+ "edges": {
+  "chk-vlan-e": {
+   "modules": {
+    "deviceSettings": "3db6dd5d6b61ab9e",
+    "firewall": "6aa813c5ef39f390"
+   },
+   "profile": "chk-vlan-p",
+   "record": {
+    "activationState": "PENDING",
+    "deviceFamily": "EDGE6X0",
+    "edgeState": "NEVER_ACTIVATED",
+    "id": 7704,
+    "licenses": [
+     {
+      "id": 325,
+      "name": "VMware SD-WAN by VeloCloud POC edition, applicable to Any region, has a bandwidth up to 10 Gbps and is valid for 60 Months"
+     }
+    ],
+    "logicalId": "885d67c4-ae99-5c92-b656-413195c27b2f",
+    "modelNumber": "edge6X0",
+    "name": "chk-vlan-e"
+   }
+  },
+  "chk-vlan-f": {
+   "modules": {
+    "deviceSettings": "ba19e5836b0b5116",
+    "firewall": "f63f381d8bbc20cd"
+   },
+   "profile": "chk-vlan-p",
+   "record": {
+    "activationState": "PENDING",
+    "deviceFamily": "EDGE6X0",
+    "edgeState": "NEVER_ACTIVATED",
+    "id": 7705,
+    "licenses": [
+     {
+      "id": 325,
+      "name": "VMware SD-WAN by VeloCloud POC edition, applicable to Any region, has a bandwidth up to 10 Gbps and is valid for 60 Months"
+     }
+    ],
+    "logicalId": "fae0c2ec-37a2-5f24-b164-b9b1879dbe72",
+    "modelNumber": "edge6X0",
+    "name": "chk-vlan-f"
+   }
+  }
+ },
+ "profiles": {
+  "chk-vlan-p": {
+   "modules": {
+    "QOS": "9e49982ce643d7a8",
+    "deviceSettings": "0130d353a9c4726e",
+    "firewall": "06cabd6fd8d5e4a2"
+   },
+   "record": {
+    "configurationType": "SEGMENT_BASED",
+    "id": 12128,
+    "logicalId": "38ebfddc-f9cf-53fc-ac8b-9d264d03c839",
+    "name": "chk-vlan-p",
+    "schemaVersion": "3.0.0"
+   }
+  }
+ },
+ "services": [
+  {
+   "data": {},
+   "edgeId": 7704,
+   "id": 33717,
+   "logicalId": "e5f2888e-9b78-5db1-8726-d966ef603dd0",
+   "name": "Edge VNF-7704-1797549152180",
+   "object": "NETWORK_SERVICE",
+   "parentGroupId": null,
+   "type": "securityVnf"
+  },
+  {
+   "data": {},
+   "edgeId": 7705,
+   "id": 33718,
+   "logicalId": "2e643e66-fa6c-5e2c-8794-739473481a3d",
+   "name": "Edge VNF-7705-1797549152593",
+   "object": "NETWORK_SERVICE",
+   "parentGroupId": null,
+   "type": "securityVnf"
+  }
+ ]
+}

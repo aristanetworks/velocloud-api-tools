@@ -1,0 +1,320 @@
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from dataclasses import replace
+from ipaddress import IPv4Network
+from pathlib import Path
+from typing import Any, Final, NamedTuple
+
+from fake_vco import FakeVco
+from fake_vco_seed import Row
+from lab_replay import is_write
+from lab_stages import SPOKE_EDGES_STAGE, snapshot
+from lab_vco import RELEASE
+from pyvelo.client.enums.enterprise import ObjectGroupType
+from pyvelo.client.schemas.enterprise import GetObjectGroups, UpdateObjectGroup
+from pyvelo.core.json import Json
+from pyvelo.manage import run as run_module
+from pyvelo.manage.execute_context import Context, PendingRename
+from pyvelo.manage.identity import ids_by_name
+from pyvelo.manage.lives import lives
+from pyvelo.manage.load import Documents
+from pyvelo.manage.model import AddressGroup, Edge, Profile, ResourceKey
+from pyvelo.manage.read import observed_flat, read_snapshot
+from pyvelo.manage.run_context import context_of, reader
+from pyvelo.manage.run_report import RunReport
+from pyvelo.manage.schedule import schedule
+from pyvelo.manage.schedule_io import plan_from
+from pyvelo.manage.snapshot import Snapshot
+from pyvelo.manage.state import StateStore
+from pyvelo.manage.state_folder import FolderStore
+from pyvelo.manage.steps import Step
+from schedule_documents import DOCS, GROUP_ONLY, with_guest_lease, with_profile
+from schedule_helpers import GROUP, SPOKE, load
+from wire_approx import comparable
+
+READ: Final = "enterprise/getEnterprise"
+
+
+def observed_documents(stage: str) -> Documents:
+    values = {k: o.value for k, o in read_snapshot(snapshot(stage)).items()}
+    return replace(
+        DOCS,
+        address_groups={
+            k.name: v for k, v in values.items() if isinstance(v, AddressGroup)
+        },
+        profiles={k.name: v for k, v in values.items() if isinstance(v, Profile)},
+        edges={k.name: v for k, v in values.items() if isinstance(v, Edge)},
+    )
+
+
+U1: Final = observed_documents(SPOKE_EDGES_STAGE)
+LEASE_8: Final = with_profile(U1, with_guest_lease(U1.profiles["ut1-spoke"], 12))
+
+
+async def record_all(fake: FakeVco, docs: Documents, store: StateStore) -> None:
+    found = await reader(fake.client(), docs, store, release=RELEASE, renaming={})()
+    for key, observation in read_snapshot(found).items():
+        store.set_id(key, ids_by_name(key.kind, found)[key.name])
+        store.write_resource(key, observed_flat(observation))
+
+
+async def context_for(fake: FakeVco, docs: Documents, store: StateStore) -> Context:
+    client = fake.client()
+    renaming: dict[ResourceKey, PendingRename] = {}
+    reread = reader(client, docs, store, release=RELEASE, renaming=renaming)
+    found = await reread()
+    seen = read_snapshot(found)
+    state = store.load()
+    planned = plan_from(
+        docs,
+        state.previous,
+        seen,
+        state.engine_created,
+        lives(state, docs, seen, found).compared,
+    )
+    steps = schedule(planned, docs, seen).steps
+    return context_of(
+        client=client,
+        reread=reread,
+        snapshot=found,
+        documents=docs,
+        state=state,
+        planned=planned,
+        steps=steps,
+        version=lambda: "v",
+        renaming=renaming,
+    ).context
+
+
+async def applied(
+    tmp_path: Path, docs: Documents
+) -> tuple[FakeVco, FolderStore, Context]:
+    fake = FakeVco(SPOKE_EDGES_STAGE)
+    store = FolderStore(tmp_path, "lab")
+    await record_all(fake, U1, store)
+    return fake, store, await context_for(fake, docs, store)
+
+
+async def applied_writes(fake: FakeVco, docs: Documents, root: Path) -> list[str]:
+    since = len(fake.calls)
+    report = await run(fake, docs, root)
+    assert report.ok, report
+    assert await converged(fake, docs, root)
+    return writes(fake, since)
+
+
+def steps_of(context: Context, docs: Documents) -> tuple[Step, ...]:
+    return schedule(context.plan, docs, read_snapshot(context.snapshot)).steps
+
+
+def store_text(root: Path) -> dict[str, str]:
+    return {
+        str(path.relative_to(root)): path.read_text()
+        for path in sorted(root.rglob("*.yaml"))
+    }
+
+
+def edit_before_call(
+    reread: Callable[[], Awaitable[Snapshot]], n: int, edit: Callable[[], None]
+) -> Callable[[], Awaitable[Snapshot]]:
+    calls = 0
+
+    async def wrapped() -> Snapshot:
+        nonlocal calls
+        calls += 1
+        if calls == n:
+            edit()
+        return await reread()
+
+    return wrapped
+
+
+async def run(
+    fake: FakeVco,
+    docs: Documents,
+    root: Path,
+    *,
+    limit: int | None = None,
+    complete: bool = False,
+) -> RunReport:
+    store = FolderStore(root, docs.target.name)
+    return await run_module.apply(
+        docs,
+        fake.client(),
+        store,
+        commit="test",
+        limit=limit,
+        version=lambda: "v",
+        complete=complete,
+    )
+
+
+def sent_since(fake: FakeVco, since: int = 0) -> list[tuple[str, dict[str, Json]]]:
+    return [(m, p) for m, p in fake.calls[since:] if is_write(m)]
+
+
+def writes(fake: FakeVco, since: int = 0) -> list[str]:
+    return [m for m, _ in sent_since(fake, since)]
+
+
+async def converged(fake: FakeVco, docs: Documents, root: Path) -> bool:
+    stored, sent = store_text(root), len(writes(fake))
+    report = await run(fake, docs, root)
+    return (
+        report.plan is not None
+        and report.plan.resources == ()
+        and len(writes(fake)) == sent
+        and store_text(root) == stored
+    )
+
+
+def others(fake: FakeVco, docs: Documents) -> dict[str, Json]:
+    store = fake.store
+    profiles = {
+        c for c, row in store.configurations.items() if row.get("name") in docs.profiles
+    }
+    edges = {e for e, row in store.edges.items() if row.get("name") in docs.edges}
+    configurations = profiles | {store.stacks[e].edge for e in edges}
+    groups = set(docs.address_groups)
+    found: dict[str, Json] = {}
+    for number, row in store.rows.items():
+        if row["configurationId"] not in configurations:
+            found[f"module {number}"] = comparable(row)
+    for number, row in store.objects.items():
+        owned = (
+            row.get("edgeId") in edges
+            or row.get("configurationId") in configurations
+            or (row["type"] == "address_group" and row["name"] in groups)
+        )
+        if not owned:
+            found[f"object {number}"] = comparable(row)
+    return found
+
+
+async def u1_applied(tmp_path: Path) -> tuple[FakeVco, Path]:
+    fake, root = FakeVco(), tmp_path / "state"
+    assert (await run(fake, DOCS, root)).ok
+    return fake, root
+
+
+class Applied(NamedTuple):
+    name: str
+    documents: Documents
+    report: RunReport
+
+
+async def chain(
+    fake: FakeVco, root: Path, sets: Iterable[tuple[str, Path]]
+) -> AsyncIterator[Applied]:
+    for name, folder in sets:
+        docs = load(folder)
+        yield Applied(name, docs, await run(fake, docs, root))
+
+
+def lower_default_rule(row: dict[str, Any]) -> None:
+    qos = row["data"]["segments"][0]["defaults"][0]["action"]["QoS"]
+    for scheduler in ("rxScheduler", "txScheduler"):
+        qos[scheduler]["priority"] = "low"
+
+
+def fail_read_after(fake: FakeVco, method: str, nth: int) -> None:
+    count = 0
+    before = fake.after.get(method)
+
+    def arm(params: dict[str, Any], result: Any) -> None:
+        nonlocal count
+        if before is not None:
+            before(params, result)
+        count += 1
+        if count == nth:
+            fake.fail_next(READ)
+
+    fake.after[method] = arm
+
+
+async def group_row(fake: FakeVco, name: str) -> tuple[int, list[dict[str, Json]]]:
+    rows = await fake.client().enterprise.get_object_group_rows(
+        GetObjectGroups(enterprise_id=1, type_=ObjectGroupType.ADDRESS_GROUP)
+    )
+    row = next(row for row in rows if row["name"] == name)
+    return row["id"], row["data"]
+
+
+async def rename_group(fake: FakeVco, new: str) -> None:
+    number, data = await group_row(fake, GROUP.name)
+    _ = await fake.client().enterprise.update_object_group.send(
+        UpdateObjectGroup(id_=number, name=new, data=data, enterprise_id=1)
+    )
+
+
+GROUP_X: Final = ResourceKey("AddressGroup", "ut1-dc-x")
+GROUP_FILE: Final = "objects/address-groups/ut1-dc-servers.yaml"
+
+
+def device_settings_row(fake: FakeVco, configuration: int) -> Row:
+    (settings,) = (
+        row
+        for row in fake.store.rows.values()
+        if row["configurationId"] == configuration and row["name"] == "deviceSettings"
+    )
+    return settings
+
+
+def shorten_guest_lease(fake: FakeVco, configuration: int) -> None:
+    settings = device_settings_row(fake, configuration)
+    for network in settings["data"]["lan"]["networks"]:
+        if network["name"] == "guest":
+            network["dhcp"]["leaseTimeSeconds"] = 3600
+
+
+def ids_of(root: Path) -> dict[ResourceKey, int]:
+    return dict(FolderStore(root, "lab").load().ids)
+
+
+def edge_configuration(fake: FakeVco, state: Path, edge: ResourceKey) -> int:
+    return fake.store.stacks[ids_of(state)[edge]].edge
+
+
+def first_network(fake: FakeVco, configuration: int) -> Row:
+    return device_settings_row(fake, configuration)["data"]["lan"]["networks"][0]
+
+
+def network_named(fake: FakeVco, configuration: int, name: str) -> Row:
+    networks = device_settings_row(fake, configuration)["data"]["lan"]["networks"]
+    (row,) = (row for row in networks if row["name"] == name)
+    return row
+
+
+def edit_corp_address(fake: FakeVco, configuration: int, value: str) -> None:
+    first_network(fake, configuration)["cidrIp"] = value
+
+
+async def stopped_while_building_spoke(root: Path) -> tuple[FakeVco, int]:
+    fake = FakeVco()
+    assert not (await run(fake, DOCS, root, limit=11)).ok
+    return fake, ids_of(root)[SPOKE]
+
+
+async def built_then_edited(root: Path) -> tuple[FakeVco, int]:
+    fake, made = await stopped_while_building_spoke(root)
+    first_network(fake, made)["dhcp"]["leaseTimeSeconds"] = 3600
+    report = await run(fake, DOCS, root)
+    assert [g.key for g in report.guarded if g.needs is None] == [SPOKE]
+    return fake, made
+
+
+async def group_applied(tmp_path: Path) -> tuple[FakeVco, int]:
+    fake = FakeVco()
+    assert (await run(fake, GROUP_ONLY, tmp_path)).ok
+    return fake, ids_of(tmp_path)[GROUP]
+
+
+def with_group(docs: Documents, name: str, renamed_from: str | None) -> Documents:
+    group = docs.address_groups[GROUP.name].model_copy(
+        update={
+            "name": name,
+            "renamed_from": renamed_from,
+            "prefixes": (IPv4Network("10.98.0.0/16"),),
+        }
+    )
+    kept = {} if renamed_from == GROUP.name else docs.address_groups
+    return replace(docs, address_groups={**kept, name: group})
