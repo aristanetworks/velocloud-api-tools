@@ -13,6 +13,7 @@ from typing import Literal
 from pydantic import BaseModel
 from pydantic.fields import FieldInfo
 
+from pyvelo.core.json import ABSENT, Value
 from pyvelo.manage.flatten import (
     FieldPath,
     Flat,
@@ -25,7 +26,6 @@ from pyvelo.manage.flatten import (
     within,
 )
 from pyvelo.manage.ownership import Granular, KeyedMap, owned_when_stated
-from pyvelo.core.json import ABSENT, Value
 
 type Verdict = Literal["compare", "nothing", "released"]
 type _PathPattern = tuple[str | None, ...]

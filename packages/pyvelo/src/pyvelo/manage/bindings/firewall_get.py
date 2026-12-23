@@ -2,6 +2,7 @@
 
 from typing import Final
 
+from pyvelo.core.json import ABSENT, Json, is_list
 from pyvelo.manage.bindings.base import (
     KeyedBinding,
     Names,
@@ -29,7 +30,6 @@ from pyvelo.manage.bindings.rules_get import (
 )
 from pyvelo.manage.model.profile import FirewallMatch, FirewallRule
 from pyvelo.manage.snapshot import ProfileWire
-from pyvelo.core.json import ABSENT, Json, is_list
 
 TYPICAL_RULE: Final[dict[str, Json]] = {
     "hostedLoggingEnabled": False,

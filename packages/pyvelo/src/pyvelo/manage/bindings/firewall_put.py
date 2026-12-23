@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 
+from pyvelo.core.json import Json
 from pyvelo.manage.bindings.desired import Desired, PutError
 from pyvelo.manage.bindings.firewall_get import (
     COMMENTS_KEY,
@@ -25,7 +26,6 @@ from pyvelo.manage.bindings.rules_put import (
 from pyvelo.manage.model.common import ANY_NUMBER
 from pyvelo.manage.model.profile import COMMENTS_ONLY_ADDED, FirewallRule, only_adds
 from pyvelo.manage.snapshot import ProfileWire
-from pyvelo.core.json import Json
 from pyvelo.wire.fills import completed, newest_fill
 
 

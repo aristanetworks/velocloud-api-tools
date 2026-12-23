@@ -3,6 +3,7 @@ from dataclasses import replace
 from typing import Final
 
 from lab_stages import renamed_in_vco, snapshot
+from pyvelo.core.json import Json
 from pyvelo.manage.compare import Action, FieldOutcome
 from pyvelo.manage.flatten import FieldPath, Flat, flatten
 from pyvelo.manage.identity import followed
@@ -24,7 +25,6 @@ from pyvelo.manage.renames import (
 from pyvelo.manage.run_renames import rekeyed_seen
 from pyvelo.manage.schedule import schedule
 from pyvelo.manage.state import Building, State
-from pyvelo.core.json import Json
 from schedule_documents import DEFAULTED, DOCS, SEEN
 from schedule_helpers import (
     GROUP,

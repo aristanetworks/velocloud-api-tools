@@ -6,6 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+from pyvelo.core.json import Absent, Json, Value, is_dict
 from pyvelo.manage.flatten import (
     FieldPath,
     is_model,
@@ -23,7 +24,6 @@ from pyvelo.manage.ownership import (
     Shape,
     Tagged,
 )
-from pyvelo.core.json import Absent, Json, Value, is_dict
 
 type Role = Literal["field", "entry", "member", "item"]
 

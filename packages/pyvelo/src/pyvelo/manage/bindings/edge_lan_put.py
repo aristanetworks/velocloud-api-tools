@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 
+from pyvelo.core.json import ABSENT, Absent, Json
 from pyvelo.manage.bindings.base import PerKey, Unrepresentable
 from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.bindings.edge_interfaces_put import inherit_port, put_override_port
@@ -19,7 +20,6 @@ from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.model.edge_overrides import EdgeInterface, EdgeOverrides
 from pyvelo.manage.model.edge_vlans import EdgeVlan, LocalVlan
 from pyvelo.manage.snapshot import EdgeWire
-from pyvelo.core.json import ABSENT, Absent, Json
 
 
 @dataclass(frozen=True)

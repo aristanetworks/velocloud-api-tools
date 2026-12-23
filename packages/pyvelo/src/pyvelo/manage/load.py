@@ -8,6 +8,7 @@ from typing import Final, NamedTuple, Self
 
 from pydantic import ValidationError
 
+from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.manage.flatten import FieldPath, render_path
 from pyvelo.manage.model import (
     RESOURCES,
@@ -23,7 +24,6 @@ from pyvelo.manage.model.common import PROBLEMS, FieldProblem, is_union_tag
 from pyvelo.manage.ownership import Kind
 from pyvelo.manage.problems import DocumentError, Problem
 from pyvelo.manage.yaml import load_yaml
-from pyvelo.core.json import Json, is_dict, is_list
 
 TARGET_FILE: Final = PurePosixPath("target.yaml")
 """The target file, under the root."""

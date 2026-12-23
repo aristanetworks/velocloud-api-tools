@@ -55,7 +55,7 @@ async def send_rename(
     name = op.resource.name
     match op:
         case RenameProfile():
-            _ = await client.update_configuration(
+            _ = await client.configuration.update_configuration.send(
                 UpdateConfiguration(
                     id_=number,
                     enterprise_id=enterprise,
@@ -63,7 +63,7 @@ async def send_rename(
                 )
             )
         case RenameEdge():
-            _ = await client.update_edge_attributes(
+            _ = await client.edge.update_edge_attributes.send(
                 UpdateEdgeAttributes(
                     id_=number,
                     enterprise_id=enterprise,
@@ -72,7 +72,7 @@ async def send_rename(
             )
         case RenameAddressGroup() | RenameServiceGroup():
             row = as_group_row(wire, op.resource)
-            _ = await client.update_object_group(
+            _ = await client.enterprise.update_object_group.send(
                 UpdateObjectGroup(
                     id_=number,
                     enterprise_id=enterprise,

@@ -3,6 +3,7 @@
 from collections.abc import Callable, Mapping
 from typing import Final
 
+from pyvelo.core.json import Json, is_dict
 from pyvelo.manage.bindings.base import Binding, Names, Read, Unrepresentable
 from pyvelo.manage.bindings.helpers import built, module_data, rows_at, segment_ids
 from pyvelo.manage.bindings.interface_rows import (
@@ -15,7 +16,6 @@ from pyvelo.manage.bindings.vlans_get import vlan_names
 from pyvelo.manage.model.common import lan_ports
 from pyvelo.manage.model.profile import Disabled, Interface, ModelSettings
 from pyvelo.manage.snapshot import EdgeWire, ProfileWire
-from pyvelo.core.json import Json, is_dict
 from pyvelo.wire.families import FAMILIES, also_stored, ignored, ports
 
 type _Reader = Callable[[str, dict[str, Json], RowContext], Read[Interface]]

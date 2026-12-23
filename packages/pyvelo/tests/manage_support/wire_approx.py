@@ -3,9 +3,9 @@ import re
 from typing import Final
 
 from lab_stages import stage_json
+from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.manage.bindings.helpers import as_list
 from pyvelo.manage.flatten import within
-from pyvelo.core.json import Json, is_dict, is_list
 
 type Path = tuple[str, ...]
 

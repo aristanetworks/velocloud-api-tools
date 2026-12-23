@@ -7,6 +7,7 @@ from typing import Final, NamedTuple
 import pytest
 from lab_stages import VLAN_UI, edge_at, edited, readable
 from put_context import desired_at
+from pyvelo.core.json import ABSENT, Json, Value
 from pyvelo.manage.bindings.base import Unrepresentable
 from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.bindings.edge_lan import EdgeLan
@@ -16,7 +17,6 @@ from pyvelo.manage.bindings.vlans_get import networks, vlan_id_of
 from pyvelo.manage.model.edge_vlans import EdgeVlan, FixedIp
 from pyvelo.manage.model.vlan import DhcpOff, DhcpRelay, DhcpServer, Shared, Vlan
 from pyvelo.manage.snapshot import EdgeWire
-from pyvelo.core.json import ABSENT, Json, Value
 from vlan_cases import (
     BASE,
     NAME,

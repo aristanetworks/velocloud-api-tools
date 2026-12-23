@@ -8,6 +8,7 @@ from collections.abc import Callable, Mapping
 from typing import Any, Final, NamedTuple, Protocol, cast
 
 from pyvelo.core.json import is_dict, is_list
+
 from manage_testing.answers import RpcError, validation_error
 
 type Handler = Callable[[dict[str, Any]], object]

@@ -11,6 +11,7 @@ Effective ports: the edge's switched rows, then the profile's rows it does not
 from collections.abc import Mapping, Sequence
 from typing import Literal
 
+from pyvelo.core.json import Json, copy_json, dig, is_dict
 from pyvelo.manage.bindings.base import Read, Unrepresentable
 from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.bindings.helpers import (
@@ -37,7 +38,6 @@ from pyvelo.manage.bindings.vlans_get import (
 from pyvelo.manage.model.edge_overrides import PortOverride, SwitchedOverride
 from pyvelo.manage.model.profile import Disabled, Routed
 from pyvelo.manage.snapshot import EdgeWire
-from pyvelo.core.json import Json, copy_json, dig, is_dict
 
 
 def _profile_switched_rows(wire: EdgeWire, family: str) -> list[dict[str, Json]]:

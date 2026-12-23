@@ -2,6 +2,7 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
 from typing import Final, Literal, TypeAliasType, get_args
 
+from pyvelo.core.json import ABSENT, Json, Value
 from pyvelo.manage import overlay
 from pyvelo.manage.compare import FieldOutcome, compare_field, compare_resource
 from pyvelo.manage.flatten import FieldPath, Flat, flatten, starts_with, under
@@ -13,7 +14,6 @@ from pyvelo.manage.model.profile import FirewallMatch, FirewallRule, Segment
 from pyvelo.manage.owned import Verdict, kept, owned
 from pyvelo.manage.state import state_after
 from pyvelo.manage.steps import Write
-from pyvelo.core.json import ABSENT, Json, Value
 
 type Kind = Literal[
     "new", "recorded", "stand-in", "abandoned", "leaving", "missing", "not ours"

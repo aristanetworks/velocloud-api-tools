@@ -14,6 +14,7 @@ from lab_stages import (
     readable_keys,
 )
 from put_context import desired_at
+from pyvelo.core.json import Json
 from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.bindings.edge_lan import EdgeLan
 from pyvelo.manage.bindings.puts import (
@@ -32,7 +33,6 @@ from pyvelo.manage.model.edge_overrides import EdgeInterface
 from pyvelo.manage.model.edge_vlans import EdgeVlan
 from pyvelo.manage.model.vlan import PerEdge
 from pyvelo.manage.snapshot import EdgeWire
-from pyvelo.core.json import Json
 from schedule_helpers import SPOKE_1
 from wire_approx import differences
 

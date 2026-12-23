@@ -36,10 +36,10 @@ from fake_vco_ui import (
 )
 from json_strings import object_at
 from lab_stages import stage_json
+from pyvelo.core.json import Json
 from pyvelo.manage.__main__ import main
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.common import NAME
-from pyvelo.core.json import Json
 from schedule_helpers import HUB_AND_SPOKES, SPOKE, SPOKE_1, load
 
 ADDRESS: Final = ("vlans", "corp", "address")

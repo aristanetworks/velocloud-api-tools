@@ -12,9 +12,9 @@ from lab_stages import (
     entries,
     stage_json,
 )
-from pyvelo.manage.bindings.helpers import as_object, rows_at
-from pyvelo.core.json import Json, is_dict, is_list
 from manage_testing import ModuleStore
+from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.manage.bindings.helpers import as_object, rows_at
 
 type Row = dict[str, Any]
 

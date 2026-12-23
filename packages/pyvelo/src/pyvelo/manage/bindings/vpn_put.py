@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 
+from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.manage.bindings.desired import Desired, PutError
 from pyvelo.manage.bindings.helpers import (
     as_list,
@@ -14,7 +15,6 @@ from pyvelo.manage.bindings.put_helpers import segment_entry, with_module
 from pyvelo.manage.bindings.vpn_get import HUB_REF, hub_services
 from pyvelo.manage.model.profile import Vpn
 from pyvelo.manage.snapshot import ProfileWire
-from pyvelo.core.json import Json, is_dict, is_list
 
 
 def _hub(

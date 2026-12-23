@@ -4,8 +4,8 @@ from collections.abc import Mapping
 from typing import Final
 
 import httpx2
-from pyvelo.core.json import Json, copy_json
 from manage_testing import make_jsonrpc_response
+from pyvelo.core.json import Json, copy_json
 
 TOKEN_UUID: Final = "00000000-0000-0000-0000-00000000aaaa"
 AUTHOR: Final = "author@example.invalid"

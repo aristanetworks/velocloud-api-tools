@@ -1,10 +1,10 @@
 from typing import Final
 
 import pytest
+from pyvelo.core.json import Json
 from pyvelo.manage.bindings.base import Unrepresentable
 from pyvelo.manage.bindings.firewall_get import read_rule
 from pyvelo.manage.model.profile import FirewallMatch, FirewallRule
-from pyvelo.core.json import Json
 from rule_match_cases import (
     AG,
     APP,

@@ -10,13 +10,13 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Final
 
+from pyvelo.core.json import ABSENT, Value, same_json
 from pyvelo.manage.flatten import FieldPath, Flat, starts_with
 from pyvelo.manage.life import Life
 from pyvelo.manage.model import RESOURCES, ResourceKey
 from pyvelo.manage.model.common import NAME
 from pyvelo.manage.model.target import LISTED_KINDS
 from pyvelo.manage.owned import Owned, owned
-from pyvelo.core.json import ABSENT, Value, same_json
 
 _FIXED = "fixed after creation; only the VCO changes it, then the files follow"
 _MISSING = "deleted in the VCO; retire it in target.yaml or restore it"

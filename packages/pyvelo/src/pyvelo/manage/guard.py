@@ -8,6 +8,7 @@ confirmed = an in-flight write whose fields read as it intended.
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
+from pyvelo.core.json import ABSENT, Json
 from pyvelo.manage.compare import same_value
 from pyvelo.manage.flatten import FieldPath, Flat, starts_with, within
 from pyvelo.manage.load import Documents
@@ -15,7 +16,6 @@ from pyvelo.manage.markers import keys_of_sites, references, via_name
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.plan import resource_order
 from pyvelo.manage.state import Building, Sending, State
-from pyvelo.core.json import ABSENT, Json
 
 
 @dataclass(frozen=True)

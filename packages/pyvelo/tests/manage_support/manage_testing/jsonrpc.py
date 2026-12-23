@@ -3,8 +3,8 @@
 from collections.abc import Callable, Mapping
 
 import httpx2
-
 from pyvelo.core.base import JsonObject
+
 from manage_testing.answers import RpcError
 
 

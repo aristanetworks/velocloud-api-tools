@@ -1,10 +1,10 @@
 from typing import Final
 
 from put_frame_rows import Rows, without
+from pyvelo.core.json import Json, copy_json, is_dict
 from pyvelo.manage.bindings.helpers import rows_at
 from pyvelo.manage.bindings.interfaces_put import PORT_TEMPLATES
 from pyvelo.manage.model.common import lan_ports
-from pyvelo.core.json import Json, copy_json, is_dict
 from pyvelo.wire.families import FAMILIES, ignored
 from pyvelo.wire.routed_rows import ROLES
 

@@ -5,6 +5,7 @@ from typing import Final, TypedDict
 
 from pydantic import ConfigDict, TypeAdapter, ValidationError, with_config
 
+from pyvelo.core.json import Json, copy_json, is_dict
 from pyvelo.manage.bindings.base import Binding, Read, Unrepresentable
 from pyvelo.manage.bindings.desired import Desired, PutError
 from pyvelo.manage.bindings.helpers import group_label, group_rows, refusal, typed
@@ -28,7 +29,6 @@ from pyvelo.manage.model.service_group import (
     PortSet,
     ServiceGroup,
 )
-from pyvelo.core.json import Json, copy_json, is_dict
 
 _PORT_KEYS: Final = frozenset({"port_low", "port_high"})
 _ICMP_KEYS: Final = frozenset({"type", "code_low", "code_high"})

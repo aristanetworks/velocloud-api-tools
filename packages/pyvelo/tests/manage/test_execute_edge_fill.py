@@ -25,6 +25,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from lab_stages import SPOKE_EDGES_STAGE
 from pydantic import BaseModel, ValidationError
+from pyvelo.core.json import Json, copy_json
 from pyvelo.manage.bindings.helpers import as_object, edge_profile_data, module_data
 from pyvelo.manage.bindings.module_writes import module_payload
 from pyvelo.manage.compliance import PutModule, completing_steps
@@ -34,7 +35,6 @@ from pyvelo.manage.load import Documents
 from pyvelo.manage.model.edge_vlans import EdgeVlan
 from pyvelo.manage.state_folder import FolderStore
 from pyvelo.manage.steps import Write, render_step
-from pyvelo.core.json import Json, copy_json
 from schedule_helpers import SPOKE_1
 
 type Edit = Callable[[Row], None]

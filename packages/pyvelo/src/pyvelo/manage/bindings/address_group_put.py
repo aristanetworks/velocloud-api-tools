@@ -2,6 +2,7 @@
 
 from ipaddress import IPv4Network
 
+from pyvelo.core.json import Json, copy_json
 from pyvelo.manage.bindings.base import Unrepresentable
 from pyvelo.manage.bindings.desired import Desired, PutError
 from pyvelo.manage.bindings.put_helpers import stamped
@@ -11,7 +12,6 @@ from pyvelo.manage.bindings.resources_get import (
     address_group_prefixes,
     split_entries,
 )
-from pyvelo.core.json import Json, copy_json
 
 
 def _stored(row: dict[str, Json]) -> tuple[dict[str, Json], GroupEntries]:

@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 
+from pyvelo.core.json import Json, copy_json, is_dict
 from pyvelo.manage.bindings.base import Unrepresentable
 from pyvelo.manage.bindings.business_policy_get import (
     POLICY_IPV6,
@@ -40,7 +41,6 @@ from pyvelo.manage.model.policy import (
     PolicyMatch,
 )
 from pyvelo.manage.snapshot import ProfileWire
-from pyvelo.core.json import Json, copy_json, is_dict
 from pyvelo.wire import template
 
 

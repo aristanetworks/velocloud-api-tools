@@ -3,13 +3,13 @@ from typing import Final
 
 import pytest
 from model_problems import problems
+from pyvelo.core.json import Json
 from pyvelo.manage.markers import references
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.common import PortRange
 from pyvelo.manage.model.policy import PolicyMatch
 from pyvelo.manage.model.profile import FirewallMatch, Profile
 from pyvelo.manage.model.rule_match import GroupRef, RuleMatch
-from pyvelo.core.json import Json
 
 MATCHES: Final = (FirewallMatch, PolicyMatch)
 BOTH_SIDES: Final = "a side matches by groups or by address and ports, not both"

@@ -21,6 +21,7 @@ from fake_vco_renames import RENAME_EDGE, RENAME_PROFILE, UPDATE_GROUP
 from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.schemas.enterprise import InsertObjectGroup, UpdateObjectGroup
+from pyvelo.core.json import Json
 from pyvelo.manage.bindings.calls import ids, send, write_module
 from pyvelo.manage.bindings.calls.ids import OperationError
 from pyvelo.manage.bindings.desired import Desired
@@ -66,7 +67,6 @@ from pyvelo.manage.operations.rename import (
 from pyvelo.manage.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
 from pyvelo.manage.snapshot import Snapshot
 from pyvelo.manage.verify import call_problems
-from pyvelo.core.json import Json
 from schedule_documents import DOCS
 from schedule_helpers import GROUP, HUB, HUB_1, SPOKE, SPOKE_1, SPOKE_2
 
@@ -231,7 +231,7 @@ WRITTEN_PREFIX: Final[dict[str, Json]] = {
 async def group_stored_as(data: list[dict[str, Json]]) -> tuple[FakeVco, Snapshot]:
     fake = FakeVco("17-spoke-edges")
     number = ids_by_name("AddressGroup", await snapshot_of(fake, DOCS))[GROUP.name]
-    _ = await fake.client().update_object_group(
+    _ = await fake.client().enterprise.update_object_group.send(
         UpdateObjectGroup(id_=number, data=data, enterprise_id=1)
     )
     found = await snapshot_of(fake, DOCS)
@@ -554,7 +554,7 @@ ECHO_V6: Final = {"proto": 58, "type": 128, "code_low": 0, "code_high": 5}
 
 async def service_group_call(op: Operation) -> tuple[FakeVco, int]:
     fake = FakeVco("17-spoke-edges")
-    made = await fake.client().insert_object_group(
+    made = await fake.client().enterprise.insert_object_group.send(
         InsertObjectGroup(
             name=WEB.name,
             type_=ObjectGroupType.PORT_GROUP,

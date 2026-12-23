@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from ipaddress import IPv4Address
 from uuid import uuid4
 
+from pyvelo.core.json import Json, is_dict
 from pyvelo.manage.bindings.base import Unrepresentable
 from pyvelo.manage.bindings.bgp_get import read_filter
 from pyvelo.manage.bindings.desired import Desired, PutError
@@ -17,7 +18,6 @@ from pyvelo.manage.bindings.put_helpers import (
 )
 from pyvelo.manage.model.edge import Bgp, FilterRule
 from pyvelo.manage.snapshot import EdgeWire
-from pyvelo.core.json import Json, is_dict
 
 
 def _rule(rule: FilterRule) -> dict[str, Json]:

@@ -3,6 +3,7 @@
 from collections.abc import Collection, Mapping
 from typing import TypedDict
 
+from pyvelo.core.json import Json
 from pyvelo.manage.bindings.base import (
     PerKey,
     Read,
@@ -41,7 +42,6 @@ from pyvelo.manage.model.common import lan_ports
 from pyvelo.manage.model.edge_overrides import EdgeInterface, PortOverride
 from pyvelo.manage.model.profile import Interface, Routed
 from pyvelo.manage.snapshot import EdgeWire
-from pyvelo.core.json import Json
 from pyvelo.wire.routed_rows import IF_PRESENT_ADDRESSING
 
 

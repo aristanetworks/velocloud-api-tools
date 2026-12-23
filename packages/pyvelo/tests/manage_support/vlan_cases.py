@@ -5,13 +5,13 @@ from typing import Final, NamedTuple
 from fill_helpers import rows_by_name
 from lab_stages import VLAN_UI, Change, edited, profile_at, readable
 from put_context import desired_at
+from pyvelo.core.json import Absent, Json, Value
 from pyvelo.manage.bindings.base import Unrepresentable
 from pyvelo.manage.bindings.helpers import rows_at, segment_ids
 from pyvelo.manage.bindings.vlan_dhcp_get import NO_RELAY
 from pyvelo.manage.bindings.vlans_get import VLANS, networks, read_vlan, vlan_id_of
 from pyvelo.manage.bindings.vlans_put import put_vlans
 from pyvelo.manage.model.vlan import Dhcp, DhcpRelay, Vlan
-from pyvelo.core.json import Absent, Json, Value
 
 STAGE: Final = "00-setup"
 PROFILE: Final = "chk-vlan-p"

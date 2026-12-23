@@ -4,6 +4,7 @@ import re
 from collections.abc import Mapping
 from typing import Final, cast
 
+from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.manage.model.address_group import AddressGroup
 from pyvelo.manage.model.common import ResourceKey
 from pyvelo.manage.model.edge import Edge, EdgeSegment
@@ -11,7 +12,6 @@ from pyvelo.manage.model.profile import Profile, Segment
 from pyvelo.manage.model.service_group import ServiceGroup
 from pyvelo.manage.model.target import Target
 from pyvelo.manage.ownership import Kind
-from pyvelo.core.json import Json, is_dict, is_list
 
 __all__ = [
     "KIND_NOUNS",

@@ -8,6 +8,7 @@ import pytest
 from lab_pair_rows import Changes
 from lab_pairs import READ_FRAMES, segment
 from lab_stages import CHECK_STAGES, STAGES, WRITE_CHECKS, snapshot
+from pyvelo.core.json import ABSENT, Absent, Json
 from pyvelo.manage.flatten import FieldPath, flatten, starts_with, within
 from pyvelo.manage.model import Profile, ResourceKey
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
@@ -18,7 +19,6 @@ from pyvelo.manage.model.policy import (
 )
 from pyvelo.manage.model.profile import FirewallMatch, Segment
 from pyvelo.manage.read import observed_flat, read_snapshot
-from pyvelo.core.json import ABSENT, Absent, Json
 from schedule_documents import DOCS
 from schedule_helpers import HUB, HUB_1, SPOKE, SPOKE_1, SPOKE_2
 

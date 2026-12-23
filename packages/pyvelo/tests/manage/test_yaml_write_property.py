@@ -8,6 +8,7 @@ from config_strategies import address_groups, edges, profiles
 from hypothesis import given, reject, settings
 from hypothesis import strategies as st
 from pydantic import BaseModel, ValidationError
+from pyvelo.core.json import ABSENT, Json, Value, is_dict, is_list, same_json
 from pyvelo.manage.flatten import FieldPath, flatten, starts_with, under
 from pyvelo.manage.model import AddressGroup, Edge, Profile
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
@@ -17,7 +18,6 @@ from pyvelo.manage.ownership import Ordered
 from pyvelo.manage.yaml import load_yaml
 from pyvelo.manage.yaml_nodes import node
 from pyvelo.manage.yaml_write import WriteRefused, edited_text
-from pyvelo.core.json import ABSENT, Json, Value, is_dict, is_list, same_json
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from yaml_files import write_yaml

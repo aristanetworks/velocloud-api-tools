@@ -7,12 +7,12 @@ from datetime import date
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple, final
 
+from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.manage.flatten import FieldPath, parse_path, render_path
 from pyvelo.manage.model import ResourceKey, kind_named
 from pyvelo.manage.problems import DocumentError
 from pyvelo.manage.state import Completion, ModuleKey, Sending, StateError
 from pyvelo.manage.yaml import load_yaml
-from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.wire.fills import is_filled_module
 
 _UNSAFE = re.compile("[\x7f-\x9f\u2028\u2029]")

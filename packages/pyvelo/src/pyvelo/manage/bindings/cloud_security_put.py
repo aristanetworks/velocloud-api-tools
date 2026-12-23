@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 
+from pyvelo.core.json import Json, is_dict
 from pyvelo.manage.bindings.cloud_security_get import PROVIDER_REF
 from pyvelo.manage.bindings.desired import Desired, PutError
 from pyvelo.manage.bindings.helpers import as_object, module_refs
@@ -16,7 +17,6 @@ from pyvelo.manage.bindings.put_helpers import (
 )
 from pyvelo.manage.model.profile import CloudSecurity
 from pyvelo.manage.snapshot import ProfileWire
-from pyvelo.core.json import Json, is_dict
 
 
 def _provider_rows(

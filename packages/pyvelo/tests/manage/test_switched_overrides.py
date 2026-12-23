@@ -17,6 +17,7 @@ from fill_helpers import row_named
 from lab_stages import LAB, edge_at, edited
 from put_context import desired_at, taking_over, written_at
 from pydantic import TypeAdapter
+from pyvelo.core.json import Json
 from pyvelo.manage.bindings.base import Unrepresentable
 from pyvelo.manage.bindings.edge_lan import EdgeLan
 from pyvelo.manage.bindings.helpers import (
@@ -41,7 +42,6 @@ from pyvelo.manage.model.edge_vlans import LocalVlan
 from pyvelo.manage.model.profile import Access, Disabled, Trunk
 from pyvelo.manage.read import read_edge
 from pyvelo.manage.snapshot import EdgeWire
-from pyvelo.core.json import Json
 from schedule_edits import (
     SPOKE_EDGE_FILES,
     SPOKE_FILE,

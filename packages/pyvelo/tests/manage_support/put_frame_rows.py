@@ -1,7 +1,7 @@
 from collections.abc import Callable
 
-from pyvelo.manage.bindings.helpers import as_list, segment_name
 from pyvelo.core.json import Json, copy_json, is_dict
+from pyvelo.manage.bindings.helpers import as_list, segment_name
 
 type Rows = dict[object, dict[str, Json]]
 

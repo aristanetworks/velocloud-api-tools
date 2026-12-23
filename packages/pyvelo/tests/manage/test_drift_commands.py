@@ -31,7 +31,7 @@ def group_folder(root: Path) -> Path:
 async def edit_group(fake: FakeVco, name: str = "elsewhere") -> None:
     number, data = await group_row(fake, "ut1-dc-servers")
     edited = [{**data[0], "ip": "10.7.0.0"}, *data[1:]]
-    _ = await fake.client().update_object_group(
+    _ = await fake.client().enterprise.update_object_group.send(
         UpdateObjectGroup(id_=number, name=name, data=edited, enterprise_id=1)
     )
 

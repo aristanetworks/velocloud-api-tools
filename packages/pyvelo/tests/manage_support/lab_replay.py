@@ -7,6 +7,7 @@ from typing import Any, Final, cast
 
 from lab_stages import LAB, application_categories, applications, categories
 from lab_vco import VERSION_READ
+from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.manage.bindings.helpers import as_object, rows_at
 from pyvelo.manage.snapshot import (
     EDGE_MODULES,
@@ -19,7 +20,6 @@ from pyvelo.manage.snapshot import (
     Snapshot,
     snapshot_from_json,
 )
-from pyvelo.core.json import Json, is_dict, is_list
 from wire_approx import comparable
 
 type Row = dict[str, Any]
@@ -315,6 +315,14 @@ def _service_group_read(exchange: Exchange) -> bool:
     return (exchange.method, exchange.params.get("type")) == SERVICE_GROUP_READ
 
 
+def _sent(exchange: Exchange) -> Json:
+    # The client sorts every edge-list read by ID; the recordings were made without.
+    unsorted = exchange.method == "enterprise/getEnterpriseEdgeList"
+    return comparable(
+        {k: v for k, v in exchange.params.items() if not (unsorted and k == "sortBy")}
+    )
+
+
 def exchange_differences(
     ids: Ids, lab: tuple[Exchange, ...], fake: list[Exchange], label: str
 ) -> list[str]:
@@ -338,9 +346,7 @@ def exchange_differences(
             resources(got.method, got.params, got.result),
             at,
         )
-        found += ids.differences(
-            comparable(want.params), comparable(got.params), f"{at} sent"
-        )
+        found += ids.differences(_sent(want), _sent(got), f"{at} sent")
         if is_write(want.method):
             found += ids.differences(
                 answer(want.method, want.result),

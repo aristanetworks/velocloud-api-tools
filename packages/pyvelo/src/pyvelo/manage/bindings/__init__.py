@@ -6,6 +6,7 @@ from typing import Final, NamedTuple, Protocol
 
 from pydantic import BaseModel
 
+from pyvelo.core.json import Json
 from pyvelo.manage.bindings.base import EdgeGuard, Names, Read, Source
 from pyvelo.manage.bindings.bgp_get import BGP
 from pyvelo.manage.bindings.business_policy_get import (
@@ -43,7 +44,6 @@ from pyvelo.manage.model.common import repeated
 from pyvelo.manage.model.edge import EdgeSegment
 from pyvelo.manage.model.profile import Segment
 from pyvelo.manage.ownership import Kind, ObjectGroupKind
-from pyvelo.core.json import Json
 
 FIXED: Final = ("kind", "name")
 

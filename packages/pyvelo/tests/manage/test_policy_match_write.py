@@ -2,6 +2,7 @@ from typing import Final
 
 import pytest
 from lab_stages import profile_at, readable
+from pyvelo.core.json import Json
 from pyvelo.manage.bindings.business_policy_get import BUSINESS_POLICY, POLICY_IPV6
 from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.bindings.helpers import as_object, module_refs, rows_at
@@ -11,7 +12,6 @@ from pyvelo.manage.model.common import GLOBAL_SEGMENT
 from pyvelo.manage.model.policy import BusinessPolicyRule, PolicyMatch
 from pyvelo.manage.model.rule_match import GroupRef
 from pyvelo.manage.snapshot import ProfileWire
-from pyvelo.core.json import Json
 from rule_match_cases import (
     DC_SERVERS,
     GROUP,

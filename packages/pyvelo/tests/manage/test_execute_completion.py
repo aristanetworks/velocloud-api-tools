@@ -24,6 +24,7 @@ from fill_helpers import fill, rows_by_name
 from json_strings import object_at
 from lab_stages import SPOKE_EDGES_STAGE
 from lab_vco import RELEASE
+from manage_segment_helpers import unreadable_default_rule
 from pyvelo.manage import compliance as compliance_module
 from pyvelo.manage.completion import (
     CompletionError,
@@ -51,7 +52,6 @@ from pyvelo.wire.fills import (
 )
 from schedule_documents import DOCS, with_guest_lease, with_profile
 from schedule_helpers import HUB, SPOKE
-from manage_segment_helpers import unreadable_default_rule
 
 SPOKE_SETTINGS: Final = ModuleKey(SPOKE, "deviceSettings")
 COMPLETED_IN_STAGE: Final[tuple[FilledModule, ...]] = ("deviceSettings", "firewall")

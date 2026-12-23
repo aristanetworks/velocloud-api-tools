@@ -3,6 +3,7 @@
 from collections.abc import Iterable, Mapping
 from typing import final
 
+from pyvelo.core.json import Absent, Json, copy_json
 from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.bindings.edge_vlans_get import (
     ProfileVlan,
@@ -26,7 +27,6 @@ from pyvelo.manage.model.edge_vlans import EdgeVlan, LocalVlan, VlanOverride
 from pyvelo.manage.model.vlan import DhcpServer, PerEdge
 from pyvelo.manage.snapshot import EdgeWire
 from pyvelo.manage.supported import SHARED_VLAN_OVERRIDE
-from pyvelo.core.json import Absent, Json, copy_json
 
 type _Row = dict[str, Json]
 

@@ -27,13 +27,13 @@ async def send_delete(
     """Make *op*'s call."""
     match op:
         case DeleteEdge():
-            await client.delete_edge(
+            await client.edge.delete_edge.send(
                 DeleteEdgeRequest(
                     id_=id_of(snapshot, op.resource), enterprise_id=enterprise
                 )
             )
         case DeleteProfile():
-            _ = await client.delete_enterprise_profile(
+            _ = await client.configuration.delete_enterprise_profile.send(
                 DeleteConfiguration(
                     id_=id_of(snapshot, op.resource), enterprise_id=enterprise
                 )
@@ -41,7 +41,7 @@ async def send_delete(
         case DeleteAddressGroup() | DeleteServiceGroup():
             group = vco_id(group_row(snapshot, op.resource))
             try:
-                _ = await client.delete_object_group(
+                _ = await client.enterprise.delete_object_group.send(
                     DeleteObjectGroup(id_=group, enterprise_id=enterprise)
                 )
             except VcoOperationError as error:

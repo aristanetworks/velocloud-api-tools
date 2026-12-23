@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Final
 
+from pyvelo.core.json import Json
 from pyvelo.manage.bindings.base import Read, Unrepresentable
 from pyvelo.manage.bindings.helpers import as_object, built, expect, unknown_key
 from pyvelo.manage.flatten import render_value
@@ -14,7 +15,6 @@ from pyvelo.manage.model.policy import (
     SteeringMode,
     TransportGroup,
 )
-from pyvelo.core.json import Json
 
 LINK_POLICIES: Final[dict[str, SteeringMode]] = {
     "auto": "auto",

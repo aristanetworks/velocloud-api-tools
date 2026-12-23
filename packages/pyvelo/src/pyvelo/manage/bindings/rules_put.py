@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from ipaddress import IPv4Network
 from typing import Final
 
+from pyvelo.core.json import Json, copy_json, is_dict
 from pyvelo.manage.bindings.desired import Desired, PutError, named_or_refused
 from pyvelo.manage.bindings.helpers import module_refs
 from pyvelo.manage.bindings.put_helpers import put_refs, ref_row, required
@@ -24,7 +25,6 @@ from pyvelo.manage.model.rule_match import (
     RuleMatch,
     Side,
 )
-from pyvelo.core.json import Json, copy_json, is_dict
 
 _PREFIX_RULE_TYPE: Final = "prefix"
 

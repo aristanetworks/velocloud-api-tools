@@ -10,12 +10,12 @@ from fake_vco import FakeVco
 from fake_vco_renames import UPDATE_GROUP
 from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.schemas.enterprise import GetObjectGroups, UpdateObjectGroup
+from pyvelo.core.json import Json
 from pyvelo.manage.__main__ import main
 from pyvelo.manage.load import Documents, load_documents
 from pyvelo.manage.model import ServiceGroup
 from pyvelo.manage.model.common import PortRange
 from pyvelo.manage.model.service_group import IcmpMatch
-from pyvelo.core.json import Json
 from rule_match_cases import WEB_SERVICES
 from schedule_documents import GROUP_ONLY
 from schedule_helpers import HUB_AND_SPOKES
@@ -39,7 +39,7 @@ def only(*groups: ServiceGroup) -> Documents:
 
 
 async def port_groups(fake: FakeVco) -> list[tuple[str, list[Json]]]:
-    rows = await fake.client().get_object_group_rows(
+    rows = await fake.client().enterprise.get_object_group_rows(
         GetObjectGroups(enterprise_id=1, type_=ObjectGroupType.PORT_GROUP)
     )
     return [(row["name"], row["data"]) for row in rows]
@@ -101,11 +101,11 @@ def web_folder(root: Path) -> Path:
 async def edit_web(fake: FakeVco, data: list[dict[str, Json]]) -> None:
     ((number, name),) = [
         (row["id"], row["name"])
-        for row in await fake.client().get_object_group_rows(
+        for row in await fake.client().enterprise.get_object_group_rows(
             GetObjectGroups(enterprise_id=1, type_=ObjectGroupType.PORT_GROUP)
         )
     ]
-    _ = await fake.client().update_object_group(
+    _ = await fake.client().enterprise.update_object_group.send(
         UpdateObjectGroup(id_=number, name=name, data=data, enterprise_id=1)
     )
 

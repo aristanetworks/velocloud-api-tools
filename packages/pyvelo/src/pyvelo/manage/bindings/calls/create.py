@@ -9,6 +9,7 @@ from pyvelo.client.schemas.edge import CreateEdge
 from pyvelo.client.schemas.enterprise import InsertObjectGroup
 from pyvelo.client.schemas.license import GetEnterpriseEdgeLicenses
 from pyvelo.client.schemas.profiles import CreateProfile as CreateProfileRequest
+from pyvelo.core.enums import ModelNumber
 from pyvelo.manage.bindings.calls.ids import (
     OperationError,
     created_data,
@@ -24,11 +25,10 @@ from pyvelo.manage.operations.create import (
     ProvisionEdge,
 )
 from pyvelo.manage.snapshot import Snapshot
-from pyvelo.core.enums import ModelNumber
 
 
 async def _licence(client: VcoClientProtocol, name: str, enterprise: int) -> int:
-    rows = await client.get_enterprise_edge_licenses(
+    rows = await client.license.get_enterprise_edge_licenses.send(
         GetEnterpriseEdgeLicenses(enterprise_id=enterprise)
     )
     for row in rows:
@@ -47,7 +47,7 @@ async def send_create(
     """Make *op*'s call; the new VCO ID."""
     match op:
         case CreateProfile():
-            made = await client.create_enterprise_profile(
+            made = await client.configuration.create_enterprise_profile.send(
                 CreateProfileRequest(name=op.resource.name, enterprise_id=enterprise)
             )
             return made.id_
@@ -56,7 +56,7 @@ async def send_create(
                 licence = await _licence(client, op.licence, enterprise)
             except httpx2.TransportError as error:
                 raise OperationError(f"cannot read the licences: {error}") from error
-            provisioned = await client.create_edge(
+            provisioned = await client.edge.create_edge.send(
                 CreateEdge(
                     enterprise_id=enterprise,
                     configuration_id=id_of(snapshot, op.profile),
@@ -67,7 +67,7 @@ async def send_create(
             )
             return provisioned.id_
         case CreateAddressGroup() | CreateServiceGroup():
-            inserted = await client.insert_object_group(
+            inserted = await client.enterprise.insert_object_group.send(
                 InsertObjectGroup(
                     name=op.resource.name,
                     type_=group_type(op.resource),

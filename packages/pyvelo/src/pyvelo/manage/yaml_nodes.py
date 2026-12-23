@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
+from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.manage.yaml_comments import (
     Container,
     Key,
@@ -25,7 +26,6 @@ from pyvelo.manage.yaml_comments import (
     take_leading,
     take_trailing,
 )
-from pyvelo.core.json import Json, is_dict, is_list
 
 
 @dataclass(frozen=True)

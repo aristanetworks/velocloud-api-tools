@@ -13,6 +13,7 @@ from typing import Final, NamedTuple
 from pydantic import BaseModel
 
 from pyvelo.client.protocol import VcoClientProtocol
+from pyvelo.core.json import ABSENT, Json, Value, dig, is_dict
 from pyvelo.manage.adopt_edits import (
     adopted_edits,
     unlike,
@@ -37,7 +38,6 @@ from pyvelo.manage.yaml_write import (
     read_written,
     replace_files,
 )
-from pyvelo.core.json import ABSENT, Json, Value, dig, is_dict
 
 _UNLIKE: Final = "the edits would not give the files the VCO's values here"
 _TAKEN: Final = "a file with the VCO's name exists; move it away to adopt the rename"

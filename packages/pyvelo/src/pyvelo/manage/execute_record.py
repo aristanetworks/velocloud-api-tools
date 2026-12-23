@@ -4,6 +4,7 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from typing import Final
 
+from pyvelo.core.json import ABSENT, Json, Value
 from pyvelo.manage.compare import (
     FieldChange,
     FieldOutcome,
@@ -41,7 +42,6 @@ from pyvelo.manage.store_writes import (
     before_send,
     unstepped,
 )
-from pyvelo.core.json import ABSENT, Json, Value
 
 _SETTLED: Final = frozenset({FieldOutcome.CONVERGED, FieldOutcome.RELEASED})
 

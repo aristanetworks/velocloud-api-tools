@@ -105,7 +105,7 @@ async def test_a_recorded_group_replaced_outside_refuses_the_run_naming_both_ids
     made = await applied_group(fake, tmp_path)
     _, data = await group_row(fake, GROUP.name)
     client = fake.client()
-    _ = await client.insert_object_group(
+    _ = await client.enterprise.insert_object_group.send(
         InsertObjectGroup(
             name="unrelated",
             type_=ObjectGroupType.ADDRESS_GROUP,
@@ -113,8 +113,10 @@ async def test_a_recorded_group_replaced_outside_refuses_the_run_naming_both_ids
             enterprise_id=1,
         )
     )
-    _ = await client.delete_object_group(DeleteObjectGroup(id_=made, enterprise_id=1))
-    other = await client.insert_object_group(
+    _ = await client.enterprise.delete_object_group.send(
+        DeleteObjectGroup(id_=made, enterprise_id=1)
+    )
+    other = await client.enterprise.insert_object_group.send(
         InsertObjectGroup(
             name=GROUP.name,
             type_=ObjectGroupType.ADDRESS_GROUP,
@@ -190,7 +192,7 @@ async def test_a_held_field_change_is_printed_with_both_values(
     _ = await applied_group(fake, tmp_path)
     number, data = await group_row(fake, GROUP.name)
     edited = [{**data[0], "ip": "10.7.0.0"}, *data[1:]]
-    _ = await fake.client().update_object_group(
+    _ = await fake.client().enterprise.update_object_group.send(
         UpdateObjectGroup(id_=number, name=GROUP.name, data=edited, enterprise_id=1)
     )
     report = await run(fake, GROUP_ONLY, tmp_path)
@@ -244,7 +246,7 @@ async def test_a_recorded_group_held_unread_with_no_step_is_stuck(
     _ = await applied_group(fake, tmp_path)
     number, data = await group_row(fake, GROUP.name)
     edited = [{**data[0], "rule_type": "range"}, *data[1:]]
-    _ = await fake.client().update_object_group(
+    _ = await fake.client().enterprise.update_object_group.send(
         UpdateObjectGroup(id_=number, name=GROUP.name, data=edited, enterprise_id=1)
     )
     report = await run(fake, with_prefix("10.9.0.0/16"), tmp_path)

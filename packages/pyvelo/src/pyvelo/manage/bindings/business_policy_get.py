@@ -3,6 +3,8 @@
 from collections.abc import Callable
 from typing import Final, Literal
 
+from pyvelo.core.base import is_int
+from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.manage.bindings.base import (
     KeyedBinding,
     Names,
@@ -49,8 +51,6 @@ from pyvelo.manage.model.policy import (
     PolicyMatch,
 )
 from pyvelo.manage.snapshot import ProfileWire
-from pyvelo.core.base import is_int
-from pyvelo.core.json import Json, is_dict, is_list
 
 IP_VERSIONS: Final[dict[str, Literal["both", "ipv4"]]] = {
     "IPv4v6": "both",

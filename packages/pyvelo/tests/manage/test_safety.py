@@ -2,6 +2,7 @@ from dataclasses import replace
 from datetime import timedelta
 from ipaddress import IPv4Interface
 
+from pyvelo.core.json import ABSENT
 from pyvelo.manage.bindings.base import Source
 from pyvelo.manage.compare import Action, FieldChange, FieldOutcome, ResourceComparison
 from pyvelo.manage.life import Life
@@ -25,7 +26,6 @@ from pyvelo.manage.steps import (
     Write,
     steps_for,
 )
-from pyvelo.core.json import ABSENT
 from schedule_documents import (
     DEFAULTED,
     DOCS,

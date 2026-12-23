@@ -23,11 +23,11 @@ from lab_replay import (
     recording,
 )
 from lab_vco import RELEASE
+from manage_testing import make_transport
 from pyvelo.client import VcoClient
+from pyvelo.core.json import Json
 from pyvelo.manage.run import apply
 from pyvelo.manage.state_folder import FolderStore
-from pyvelo.core.json import Json
-from manage_testing import make_transport
 from schedule_documents import DOCS
 from wire_approx import comparable
 

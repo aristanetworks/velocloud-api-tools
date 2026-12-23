@@ -1,8 +1,8 @@
 from typing import Final
 
 from put_frame_rows import Rows, segment_entries
-from pyvelo.manage.bindings.helpers import segment_name
 from pyvelo.core.json import Json, is_dict
+from pyvelo.manage.bindings.helpers import segment_name
 
 BGP_KEYS: Final = frozenset(
     f"bgp.{key}"

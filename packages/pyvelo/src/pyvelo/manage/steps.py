@@ -14,6 +14,7 @@ from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Final
 
+from pyvelo.core.json import ABSENT, Json
 from pyvelo.manage import operations as ops
 from pyvelo.manage.bindings import BY_KIND
 from pyvelo.manage.bindings.base import OPERATED, Source
@@ -36,7 +37,6 @@ from pyvelo.manage.ownership import Kind
 from pyvelo.manage.read import Observation
 from pyvelo.manage.snapshot import Module
 from pyvelo.manage.steps_calls import field_outcomes
-from pyvelo.core.json import ABSENT, Json
 from pyvelo.wire.fills import Block
 
 SOURCE_ORDER: Final[tuple[Module, ...]] = ("deviceSettings", "QOS", "firewall", "WAN")

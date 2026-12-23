@@ -4,11 +4,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final, TypedDict
 
+from pyvelo.core.json import ABSENT, Json, is_list, whole
 from pyvelo.manage.bindings.base import Read, Unrepresentable
 from pyvelo.manage.bindings.helpers import NOT_YET, as_object, built, expect, typed
 from pyvelo.manage.flatten import render_value
 from pyvelo.manage.model.profile import Access, Interface, Routed, Trunk
-from pyvelo.core.json import ABSENT, Json, is_list, whole
 from pyvelo.wire.routed_rows import (
     IF_PRESENT_ADDRESSING,
     IF_PRESENT_BY_ROLE,

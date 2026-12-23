@@ -3,6 +3,7 @@
 from collections.abc import Callable, Mapping
 from typing import NamedTuple
 
+from pyvelo.core.json import Json
 from pyvelo.manage.bindings.base import (
     PerKey,
     Read,
@@ -28,7 +29,6 @@ from pyvelo.manage.model.edge_vlans import LocalVlan, VlanOverride
 from pyvelo.manage.model.vlan import Shared
 from pyvelo.manage.snapshot import EdgeWire
 from pyvelo.manage.supported import SHARED_VLAN_OVERRIDE
-from pyvelo.core.json import Json
 
 
 def _whole[V: VlanOverride](

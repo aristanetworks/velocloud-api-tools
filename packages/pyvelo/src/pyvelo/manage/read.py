@@ -7,6 +7,7 @@ from typing import Final
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
+from pyvelo.core.json import Json
 from pyvelo.manage import bindings
 from pyvelo.manage.bindings.base import (
     FieldRead,
@@ -43,7 +44,6 @@ from pyvelo.manage.ownership import Kind, ObjectGroupKind, is_object_group
 from pyvelo.manage.plan import resource_order
 from pyvelo.manage.snapshot import EdgeWire, ProfileWire, Snapshot, vco_name
 from pyvelo.manage.state import Building, Sending
-from pyvelo.core.json import Json
 
 NOT_READ: Final = "not read yet"
 

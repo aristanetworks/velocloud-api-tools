@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Final, NamedTuple
 
+from pyvelo.core.json import Json, same_json
 from pyvelo.manage.bindings.base import Source
 from pyvelo.manage.bindings.helpers import edge_profile_data, module_data
 from pyvelo.manage.bindings.module_writes import module_payload
@@ -18,7 +19,6 @@ from pyvelo.manage.read import Holds
 from pyvelo.manage.snapshot import Snapshot
 from pyvelo.manage.state import EMPTY, Completion, ModuleKey, State
 from pyvelo.manage.steps import Step, Write, holding
-from pyvelo.core.json import Json, same_json
 from pyvelo.wire.fills import (
     FILLED_MODULES,
     Fill,

@@ -7,6 +7,7 @@ import pytest
 from fill_helpers import row_named, rows_by_name
 from lab_stages import edited, profile_at, readable
 from put_context import desired_at
+from pyvelo.core.json import Json
 from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.bindings.interfaces_get import INTERFACES
 from pyvelo.manage.bindings.interfaces_put import put_models
@@ -25,7 +26,6 @@ from pyvelo.manage.model.profile import (
 )
 from pyvelo.manage.model.vlan import DhcpServer, PerEdge, Shared, Vlan
 from pyvelo.manage.snapshot import ProfileWire
-from pyvelo.core.json import Json
 from pyvelo.wire.routed_rows import WanOverlay
 from wire_approx import differences
 

@@ -13,8 +13,8 @@ from lab_stages import (
     module_hashes,
     stage_json,
 )
-from pyvelo.manage.snapshot import vco_id
 from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.manage.snapshot import vco_id
 
 
 def secret_values(value: Json) -> list[Json]:

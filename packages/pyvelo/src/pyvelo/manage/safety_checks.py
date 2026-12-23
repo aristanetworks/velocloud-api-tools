@@ -7,6 +7,7 @@ from typing import get_args, get_origin
 
 from pydantic import BaseModel
 
+from pyvelo.core.fields import is_union
 from pyvelo.manage import operations as ops
 from pyvelo.manage.compare import Action, FieldOutcome
 from pyvelo.manage.flatten import (
@@ -29,7 +30,6 @@ from pyvelo.manage.referrers import (
 )
 from pyvelo.manage.safety_state import State
 from pyvelo.manage.steps import Call, binding_field, holding, render_step, source_of
-from pyvelo.core.fields import is_union
 
 
 @dataclass(frozen=True)

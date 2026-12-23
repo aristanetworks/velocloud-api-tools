@@ -2,6 +2,7 @@ from typing import Final
 
 import pytest
 from lab_stages import edited, profile_at, readable
+from pyvelo.core.json import Json
 from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.bindings.firewall_get import FIREWALL
 from pyvelo.manage.bindings.helpers import as_object, module_refs, rows_at
@@ -10,7 +11,6 @@ from pyvelo.manage.bindings.rules_get import ADDRESS_GROUP_REF, SERVICE_GROUP_RE
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
 from pyvelo.manage.model.profile import FirewallMatch, FirewallRule, GroupRef
 from pyvelo.manage.snapshot import ProfileWire
-from pyvelo.core.json import Json
 from rule_match_cases import (
     DC_SERVERS,
     GROUP,

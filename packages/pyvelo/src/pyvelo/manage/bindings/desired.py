@@ -5,11 +5,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Self
 
+from pyvelo.core.json import Json
 from pyvelo.manage.bindings.base import Names
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.model.common import repeated
 from pyvelo.manage.snapshot import Snapshot, vco_id, vco_name
-from pyvelo.core.json import Json
 
 
 class PutError(Exception):

@@ -11,6 +11,7 @@ from typing import Final, NamedTuple
 
 from pyvelo.client.exceptions import VcoError
 from pyvelo.client.protocol import VcoClientProtocol
+from pyvelo.client.token_owner import token_owner
 from pyvelo.manage.bindings.desired import CommentStamp
 from pyvelo.manage.bindings.switched_rows import override_refusal
 from pyvelo.manage.completion import CompletionError
@@ -161,7 +162,7 @@ async def _comment_stamp(
     if not adds_comments(planned.resources, scheduled):
         return None
     try:
-        owner = await client.token_owner()
+        owner = await token_owner(client)
     except VcoError as error:
         raise CommentsRefused(
             f"the author of the comments the run adds is not found: {error}"

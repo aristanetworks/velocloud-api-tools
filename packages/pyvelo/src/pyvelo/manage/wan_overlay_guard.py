@@ -18,6 +18,8 @@ from pyvelo.client.schemas.enterprise import (
     GetEnterpriseEdgeList,
     GetEnterpriseEdgeListItem,
 )
+from pyvelo.core.filters import F, Filter
+from pyvelo.core.json import Json, is_dict
 from pyvelo.manage.bindings.base import Unrepresentable
 from pyvelo.manage.bindings.edge_interfaces_get import override_ports
 from pyvelo.manage.bindings.wan_links_get import (
@@ -37,8 +39,6 @@ from pyvelo.manage.observe import ObserveError, checked_read, read_edge
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.snapshot import EdgeWire, Snapshot, vco_id, vco_name
-from pyvelo.core.filters import F, Filter
-from pyvelo.core.json import Json, is_dict
 from pyvelo.wire.families import family_of
 from pyvelo.wire.routed_rows import WanOverlay
 
@@ -210,7 +210,8 @@ class _Reads:
             enterprise_id=self.enterprise_id, with_=list(_WITH)
         )
         return await checked_read(
-            what, self.client.get_enterprise_edge_list(request, filters=where)
+            what,
+            self.client.enterprise.get_enterprise_edge_list.where(where).send(request),
         )
 
     async def wire_of(self, edge: _Reached) -> EdgeWire | None:

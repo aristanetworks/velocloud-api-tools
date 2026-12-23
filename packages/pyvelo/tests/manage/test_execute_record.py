@@ -7,6 +7,7 @@ import pytest
 from execute_helpers import LEASE_8, U1, applied, context_for, steps_of, writes
 from fake_vco import FakeVco
 from lab_stages import SPOKE_EDGES_STAGE, snapshot
+from pyvelo.core.json import Json
 from pyvelo.manage.compare import Action, FieldOutcome
 from pyvelo.manage.completion import Decision, Inputs, WriteKind, decide
 from pyvelo.manage.execute import Stop, execute
@@ -38,7 +39,6 @@ from pyvelo.manage.state import (
 )
 from pyvelo.manage.state_folder import FolderStore
 from pyvelo.manage.steps import Call, Write, steps_for
-from pyvelo.core.json import Json
 from schedule_documents import DEFAULTED, DOCS, with_guest_lease, with_profile
 from schedule_helpers import GROUP, HUB, SPOKE, planned_from
 

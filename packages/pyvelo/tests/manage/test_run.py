@@ -245,7 +245,7 @@ async def test_an_object_made_outside_after_a_create_sent_nothing_is_not_claimed
     fake.fail_next(INSERT_GROUP)
     store = FolderStore(tmp_path, "lab")
     _ = await run(fake, GROUP_ONLY, store)
-    _ = await fake.client().insert_object_group(
+    _ = await fake.client().enterprise.insert_object_group.send(
         InsertObjectGroup(
             name=GROUP.name,
             type_=ObjectGroupType.ADDRESS_GROUP,

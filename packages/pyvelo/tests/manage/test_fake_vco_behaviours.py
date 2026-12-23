@@ -13,11 +13,11 @@ from fake_vco_renames import RENAME_EDGE, RENAME_PROFILE, UPDATE_GROUP
 from fill_helpers import completed_settings, row_named, rows_by_name
 from lab_replay import lab_edge_module
 from lab_stages import FIXTURES, VLAN_UI, WRITE_CHECKS, stage_json
+from manage_testing.answers import ERRORS
 from pyvelo.client.enums.edge import ModelNumber
 from pyvelo.client.schemas.edge import CreateEdge, EnableEdgeBackHaul, EnableEdgeHub
-from pyvelo.manage.bindings.rules_get import ADDRESS_GROUP_REF
 from pyvelo.core.json import Json, is_dict, is_list
-from manage_testing.answers import ERRORS
+from pyvelo.manage.bindings.rules_get import ADDRESS_GROUP_REF
 from pyvelo.wire.fills import completed, newest_fill
 from wire_approx import comparable
 
@@ -70,7 +70,7 @@ async def test_provisioning_copies_the_profiles_routed_rows() -> None:
     fake = FakeVco("03-hub-ge4-routed")
     after = found("04-hub-edge-provisioned")
     record = after["edges"]["ut1-hub-1"]["record"]
-    made = await fake.client().create_edge(
+    made = await fake.client().edge.create_edge.send(
         CreateEdge(
             configuration_id=after["profiles"]["ut1-hub"]["record"]["id"],
             name="ut1-hub-1",
@@ -98,7 +98,7 @@ async def test_provisioning_copies_the_profiles_vlan_rows_with_the_models_ports(
     stage = "11-vpn-off.0-setup"
     fake = FakeVco(stage, root=WRITE_CHECKS)
     before = found(stage, WRITE_CHECKS)
-    made = await fake.client().create_edge(
+    made = await fake.client().edge.create_edge.send(
         CreateEdge(
             configuration_id=before["profiles"]["chk-11-hp"]["record"]["id"],
             name="chk-11-h2",
@@ -123,7 +123,7 @@ async def test_enabling_a_hub_creates_its_service_and_ref() -> None:
     after = found("08-hub-designated")
     spoke = module(after, "profiles", "ut1-spoke")
     hub_row = spoke["refs"][HUB_REF]
-    _ = await fake.client().enable_edge_hub(
+    _ = await fake.client().edge.enable_edge_hub.send(
         EnableEdgeHub(
             id_=after["edges"]["ut1-hub-1"]["record"]["id"],
             configuration_id=spoke["configurationId"],
@@ -145,7 +145,7 @@ async def test_the_backhaul_call_sets_only_the_role() -> None:
     fake = FakeVco("06-backhaul-role.3-backhaul-off-ref-copy", root=WRITE_CHECKS)
     after = found("06-backhaul-role.4-enable-backhaul-id", WRITE_CHECKS)
     spoke = module(after, "profiles", "chk-6-sp")
-    _ = await fake.client().enable_edge_backhaul(
+    _ = await fake.client().edge.enable_edge_backhaul.send(
         EnableEdgeBackHaul(
             id_=after["edges"]["chk-6-h"]["record"]["id"],
             configuration_id=spoke["configurationId"],

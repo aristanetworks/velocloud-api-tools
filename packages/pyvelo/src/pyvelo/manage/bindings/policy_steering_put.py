@@ -2,6 +2,7 @@
 
 from typing import Final
 
+from pyvelo.core.json import Json, is_dict
 from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.bindings.helpers import as_object
 from pyvelo.manage.bindings.policy_action_get import ROUTE_ACTIONS
@@ -12,7 +13,6 @@ from pyvelo.manage.bindings.policy_steering_get import (
     SERVICE_GROUPS,
 )
 from pyvelo.manage.model.policy import ServiceClass, Steering
-from pyvelo.core.json import Json, is_dict
 
 LINK_POLICY_OF: Final = {mode: stated for stated, mode in LINK_POLICIES.items()}
 SERVICE_GROUP_OF: Final = {group: stated for stated, group in SERVICE_GROUPS.items()}

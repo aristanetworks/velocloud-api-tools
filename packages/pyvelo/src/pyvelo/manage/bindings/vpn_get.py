@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from typing import Final, TypedDict
 
+from pyvelo.core.json import Json, is_dict
 from pyvelo.manage.bindings.base import (
     KeyedBinding,
     Names,
@@ -25,7 +26,6 @@ from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.profile import Vpn
 from pyvelo.manage.operations.roles import EnableBackhaul, EnableHub
 from pyvelo.manage.snapshot import ProfileWire
-from pyvelo.core.json import Json, is_dict
 
 HUB_REF: Final = "deviceSettings:vpn:edgeHub"
 TYPICAL: Final[dict[str, Json]] = {

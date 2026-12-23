@@ -6,6 +6,7 @@ from typing import Final, Literal, NamedTuple, NotRequired, TypedDict, get_args
 
 from pydantic import TypeAdapter
 
+from pyvelo.core.json import Json
 from pyvelo.manage.bindings.base import (
     FieldRead,
     Read,
@@ -36,7 +37,6 @@ from pyvelo.manage.model.wan_link import (
     wan_link_problems,
 )
 from pyvelo.manage.snapshot import EdgeWire
-from pyvelo.core.json import Json
 from pyvelo.wire.routed_rows import PORT_OVERLAYS, PortRole
 
 type LinkDiscovery = Literal["AUTO_DISCOVERED", "USER_DEFINED"]

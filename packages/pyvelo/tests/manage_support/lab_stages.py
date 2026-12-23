@@ -6,10 +6,10 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Final, cast
 
+from pyvelo.core.json import Json
 from pyvelo.manage.bindings.base import Names, PerKey, Unrepresentable
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.snapshot import EdgeWire, ProfileWire, Snapshot, snapshot_from_json
-from pyvelo.core.json import Json
 
 type Entries = dict[str, dict[str, Json]]
 type Change = Callable[[Any], None]

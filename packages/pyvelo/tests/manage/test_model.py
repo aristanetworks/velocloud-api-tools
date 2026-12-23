@@ -9,6 +9,7 @@ import yaml
 from model_problems import problems
 from pydantic import AfterValidator, BaseModel, TypeAdapter, ValidationError
 from pydantic_core import PydanticCustomError
+from pyvelo.core.json import Json, is_dict
 from pyvelo.manage.flatten import flatten
 from pyvelo.manage.load import validation_problems
 from pyvelo.manage.model import (
@@ -32,7 +33,6 @@ from pyvelo.manage.model.target import Retire
 from pyvelo.manage.model.vlan import DhcpServer, PerEdge
 from pyvelo.manage.ownership import Kind
 from pyvelo.manage.problems import Problem
-from pyvelo.core.json import Json, is_dict
 from schedule_helpers import HUB_AND_SPOKES
 
 KINDS: dict[str, type[BaseModel]] = {

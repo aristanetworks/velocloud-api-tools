@@ -5,11 +5,11 @@ from typing import Final
 import pytest
 import yaml
 from pydantic import ValidationError
+from pyvelo.core.json import Json
 from pyvelo.manage.load import validation_problems
 from pyvelo.manage.model import Edge
 from pyvelo.manage.model.edge_overrides import RoutedOverride
 from pyvelo.manage.model.edge_vlans import Pool
-from pyvelo.core.json import Json
 from schedule_helpers import HUB_AND_SPOKES
 
 LAN_STATIC: Final[dict[str, Json]] = {

@@ -4,6 +4,7 @@ from collections.abc import Mapping, Sequence
 
 from pydantic import BaseModel
 
+from pyvelo.core.json import Absent, Json, Value, is_dict, is_list
 from pyvelo.manage.flatten import FieldPath, render_path
 from pyvelo.manage.model.common import NAME, RENAMED_FROM
 from pyvelo.manage.model_path import (
@@ -24,7 +25,6 @@ from pyvelo.manage.yaml_nodes import (
     reorder,
     replace_item,
 )
-from pyvelo.core.json import Absent, Json, Value, is_dict, is_list
 
 
 def apply_edits(

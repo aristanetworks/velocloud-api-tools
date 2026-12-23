@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 
+from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.manage.bindings.base import Unrepresentable
 from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.bindings.edge_interfaces_get import read_port
@@ -31,7 +32,6 @@ from pyvelo.manage.bindings.switched_rows import (
 from pyvelo.manage.model.edge_overrides import EdgeInterface, PortOverride
 from pyvelo.manage.model.profile import Routed
 from pyvelo.manage.snapshot import EdgeWire
-from pyvelo.core.json import Json, is_dict, is_list
 
 
 def _addressed(row: dict[str, Json], port: str, interface: EdgeInterface) -> None:

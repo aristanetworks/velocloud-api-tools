@@ -4,6 +4,7 @@ from typing import Any, Final
 import pytest
 from lab_stages import profile_at, readable, snapshot
 from put_context import desired_at
+from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.manage.bindings import PROFILE
 from pyvelo.manage.bindings.business_policy_get import BUSINESS_POLICY
 from pyvelo.manage.bindings.desired import Desired, PutError
@@ -26,7 +27,6 @@ from pyvelo.manage.bindings.puts import (
 )
 from pyvelo.manage.bindings.vlans_get import VLANS
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
-from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.wire import template
 from templates_at import captured, root
 

@@ -11,6 +11,7 @@ from fill_helpers import row_named
 from lab_stages import LAB, edge_at, edited, readable
 from put_context import desired_at, taking_over, written_at
 from put_frames import data_of
+from pyvelo.core.json import Json
 from pyvelo.manage.bindings.base import Read, Unrepresentable
 from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.bindings.edge_lan import EdgeLan
@@ -31,7 +32,6 @@ from pyvelo.manage.model.edge_overrides import (
 from pyvelo.manage.model.wan_link import WanLink
 from pyvelo.manage.read import Observation, read_edge
 from pyvelo.manage.snapshot import EdgeWire, ProfileWire
-from pyvelo.core.json import Json
 from pyvelo.wire.fills import completed, completed_edge, newest_fill
 
 STAGE: Final = "05-hub-edge-ge4-bgp"

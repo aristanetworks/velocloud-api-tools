@@ -1,10 +1,10 @@
 from collections.abc import Iterable, Mapping
 
+from pyvelo.core.json import Json
 from pyvelo.manage.bindings.helpers import edge_profile_data, module_data
 from pyvelo.manage.bindings.put_helpers import with_module
 from pyvelo.manage.identity import Wire
 from pyvelo.manage.snapshot import EdgeWire
-from pyvelo.core.json import Json
 from pyvelo.wire.fills import (
     Fill,
     completed_edge,

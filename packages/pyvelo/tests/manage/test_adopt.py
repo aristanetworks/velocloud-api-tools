@@ -16,6 +16,7 @@ from execute_helpers import (
 )
 from fake_vco import FakeVco
 from fake_vco_ui import ui_rename_profile
+from pyvelo.core.json import ABSENT, Json, Value, is_dict
 from pyvelo.manage.adopt import Adopted, adopt
 from pyvelo.manage.adopt_edits import adopted_edits, with_references_renamed
 from pyvelo.manage.compare import same_value
@@ -29,7 +30,6 @@ from pyvelo.manage.model.vlan import Vlan
 from pyvelo.manage.run_report import RunReport, render_report
 from pyvelo.manage.selection import Named, SelectionRefused
 from pyvelo.manage.yaml_write import WriteRefused
-from pyvelo.core.json import ABSENT, Json, Value, is_dict
 from schedule_documents import DOCS, retiring, with_guest_lease
 from schedule_helpers import (
     GROUP,

@@ -11,6 +11,7 @@ import pytest
 from fake_vco_seed import Row
 from lab_stages import edge_at, edited, readable, readable_keys
 from put_context import desired_at
+from pyvelo.core.json import Json
 from pyvelo.manage.bindings.base import FieldRead, Names, Unrepresentable
 from pyvelo.manage.bindings.edge_lan import EDGE_OVERRIDES, EdgeLan
 from pyvelo.manage.bindings.puts import (
@@ -23,7 +24,6 @@ from pyvelo.manage.model.edge_overrides import EdgeOverrides
 from pyvelo.manage.model.edge_vlans import EdgeVlan, LocalVlan, Pool, VlanOverride
 from pyvelo.manage.model.vlan import DhcpServer
 from pyvelo.manage.snapshot import EdgeWire
-from pyvelo.core.json import Json
 
 ROWS: Final = (
     Path(__file__).parents[1] / "fixtures/lab/7.0.1.2/overrides/vlan_rows.jsonl"

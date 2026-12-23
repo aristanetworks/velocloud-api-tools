@@ -6,12 +6,12 @@ from typing import Any, Final, NamedTuple, Protocol, Self, cast
 
 from fill_helpers import completed_settings, rows_by_name
 from lab_stages import FIXTURES, entries, stage_json
-from pyvelo.manage.bindings.helpers import as_object, module_refs, rows_at
-from pyvelo.manage.bindings.rules_get import GROUP_REFS, SIDE_KEYS
-from pyvelo.core.json import Json, is_dict, is_list
 from manage_testing import ModuleStore
 from manage_testing.answers import ERRORS, RpcError
 from manage_testing.object_store import ConfigurationStack
+from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.manage.bindings.helpers import as_object, module_refs, rows_at
+from pyvelo.manage.bindings.rules_get import GROUP_REFS, SIDE_KEYS
 from pyvelo.wire.families import block_key
 from pyvelo.wire.fills import newest_fill
 

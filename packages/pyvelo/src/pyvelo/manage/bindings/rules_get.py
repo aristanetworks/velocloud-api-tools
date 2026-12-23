@@ -4,6 +4,8 @@ from collections.abc import Callable, Mapping
 from ipaddress import IPv4Network
 from typing import Final, NamedTuple, TypedDict
 
+from pyvelo.core.base import is_int
+from pyvelo.core.json import Absent, Json, is_dict
 from pyvelo.manage.bindings.base import Names, Read, Unrepresentable
 from pyvelo.manage.bindings.desired import Desired
 from pyvelo.manage.bindings.helpers import built, ipv4_prefix, read_each
@@ -19,8 +21,6 @@ from pyvelo.manage.model.common import (
 )
 from pyvelo.manage.model.rule_match import PROTOCOL_NUMBERS, Endpoint, GroupRef, Side
 from pyvelo.manage.ownership import Kind
-from pyvelo.core.base import is_int
-from pyvelo.core.json import Absent, Json, is_dict
 
 V6_KEYS: Final = frozenset({"sipV6", "dipV6"})
 ANY_IPV6: Final[Mapping[str, Json]] = dict.fromkeys(sorted(V6_KEYS), "any")

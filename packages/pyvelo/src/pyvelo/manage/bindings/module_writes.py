@@ -5,6 +5,7 @@ from typing import Any, Final
 
 from pydantic import BaseModel
 
+from pyvelo.core.json import Json, is_dict, same_json
 from pyvelo.manage.bindings.desired import Desired, PutError
 from pyvelo.manage.bindings.edge_lan import EdgeLan
 from pyvelo.manage.bindings.edge_lan_put import list_vlan_ports, put_lan
@@ -22,7 +23,6 @@ from pyvelo.manage.identity import ConfiguredWire, wire_of
 from pyvelo.manage.model import Edge, Profile, ResourceKey
 from pyvelo.manage.owned import kept
 from pyvelo.manage.snapshot import EdgeWire, Module, ProfileWire, Snapshot, vco_id
-from pyvelo.core.json import Json, is_dict, same_json
 
 CREATION_PUTS: Final[Mapping[Module, Callable[[ProfileWire, Desired], ProfileWire]]] = {
     "firewall": put_creation_settings

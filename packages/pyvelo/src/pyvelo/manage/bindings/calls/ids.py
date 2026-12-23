@@ -4,6 +4,7 @@ from collections.abc import Sequence
 from typing import assert_never
 
 from pyvelo.client.enums.enterprise import ObjectGroupType
+from pyvelo.core.json import Json, is_dict
 from pyvelo.manage.bindings.address_group_put import (
     put_address_group_domains,
     put_address_group_prefixes,
@@ -28,7 +29,6 @@ from pyvelo.manage.operations.change import (
 from pyvelo.manage.operations.create import CreateAddressGroup, CreateServiceGroup
 from pyvelo.manage.ownership import ObjectGroupKind, is_object_group
 from pyvelo.manage.snapshot import OBJECT_GROUP_TYPES, Snapshot
-from pyvelo.core.json import Json, is_dict
 
 
 class OperationError(Exception):

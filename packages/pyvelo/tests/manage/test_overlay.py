@@ -8,6 +8,7 @@ from config_strategies import address_groups, edges, profiles
 from hypothesis import given
 from hypothesis import strategies as st
 from pydantic import BaseModel, ValidationError
+from pyvelo.core.json import ABSENT, Json
 from pyvelo.manage.bindings import BY_KIND
 from pyvelo.manage.bindings.base import Source
 from pyvelo.manage.compare import FieldChange, FieldOutcome, compare_resource
@@ -32,7 +33,6 @@ from pyvelo.manage.problems import DocumentError
 from pyvelo.manage.state import state_after, with_changes
 from pyvelo.manage.steps import Write
 from pyvelo.manage.validate import check
-from pyvelo.core.json import ABSENT, Json
 from schedule_documents import DEFAULTED
 from schedule_helpers import HUB, HUB_AND_SPOKES, SPOKE, stage_read
 

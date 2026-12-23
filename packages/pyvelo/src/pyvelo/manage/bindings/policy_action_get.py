@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final, TypedDict
 
+from pyvelo.core.json import Json, is_dict
 from pyvelo.manage.bindings.base import Names, Read, Unrepresentable
 from pyvelo.manage.bindings.helpers import (
     as_list,
@@ -27,7 +28,6 @@ from pyvelo.manage.model.policy import (
     Steering,
 )
 from pyvelo.manage.snapshot import ProfileWire
-from pyvelo.core.json import Json, is_dict
 
 SCOPES: Final[dict[str, Scope]] = {
     "edge2Any": "any",

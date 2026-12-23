@@ -9,6 +9,7 @@ Keep: an item whose reading already equals the desired value stays the same obje
 import dataclasses
 from collections.abc import Callable, Mapping, Sequence
 
+from pyvelo.core.json import Json, copy_json, is_dict
 from pyvelo.manage.bindings.base import Unrepresentable
 from pyvelo.manage.bindings.desired import PutError
 from pyvelo.manage.bindings.helpers import (
@@ -24,7 +25,6 @@ from pyvelo.manage.bindings.helpers import (
 from pyvelo.manage.bindings.resources_get import edge_family
 from pyvelo.manage.identity import ConfiguredWire
 from pyvelo.manage.snapshot import EdgeWire
-from pyvelo.core.json import Json, copy_json, is_dict
 from pyvelo.wire import TemplateName, template
 
 

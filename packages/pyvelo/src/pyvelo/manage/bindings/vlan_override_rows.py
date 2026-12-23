@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from ipaddress import IPv4Interface
 from typing import Final, NotRequired, TypedDict
 
+from pyvelo.core.json import Json, copy_json, dig, is_dict, whole
 from pyvelo.manage.bindings.base import Read, Unrepresentable
 from pyvelo.manage.bindings.helpers import (
     as_object,
@@ -37,7 +38,6 @@ from pyvelo.manage.model.edge_vlans import (
     default_pool,
 )
 from pyvelo.manage.model.vlan import Dhcp, DhcpServer, Vlan, VlanSettings
-from pyvelo.core.json import Json, copy_json, dig, is_dict, whole
 
 OWN_KEYS: Final = ("cidrIp", "cidrPrefix", *DhcpPool.WIRE_KEYS)
 _EDGE_KEYS: Final = (*OWN_KEYS, "fixedIp", "interfaces")

@@ -2,6 +2,7 @@ from collections.abc import Callable
 from typing import Final
 
 from put_frame_rows import Rows, segment_entries
+from pyvelo.core.json import Json, is_dict
 from pyvelo.manage.bindings.helpers import (
     SEGMENT_REF,
     as_list,
@@ -9,7 +10,6 @@ from pyvelo.manage.bindings.helpers import (
     module_refs,
     segment_name,
 )
-from pyvelo.core.json import Json, is_dict
 
 VPN_KEYS: Final = frozenset(
     {

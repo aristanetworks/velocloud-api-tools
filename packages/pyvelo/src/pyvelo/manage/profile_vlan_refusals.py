@@ -10,6 +10,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import PurePosixPath
 from typing import NamedTuple
 
+from pyvelo.core.json import whole
 from pyvelo.manage.bindings.helpers import as_list, module_data
 from pyvelo.manage.bindings.switched_rows import edge_switched_rows
 from pyvelo.manage.bindings.vlans_get import (
@@ -23,7 +24,6 @@ from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.edge import Edge
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.snapshot import EdgeWire, Snapshot, vco_name
-from pyvelo.core.json import whole
 
 
 class ManagedEdge(NamedTuple):

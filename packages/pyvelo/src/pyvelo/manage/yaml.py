@@ -7,8 +7,8 @@ from typing import Any, cast, override
 
 import yaml
 
-from pyvelo.manage.problems import DocumentError, Problem
 from pyvelo.core.json import Json
+from pyvelo.manage.problems import DocumentError, Problem
 
 _BOOL = re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$")
 _INT = re.compile(r"^(?:[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+)$")

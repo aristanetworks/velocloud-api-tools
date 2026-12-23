@@ -4,6 +4,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, Literal, NamedTuple, override
 
+from pyvelo.core.json import ABSENT
 from pyvelo.manage import bindings
 from pyvelo.manage import operations as ops
 from pyvelo.manage.compare import FieldChange, FieldOutcome, ResourceComparison
@@ -24,7 +25,6 @@ from pyvelo.manage.steps import (
     render_step,
     source_of,
 )
-from pyvelo.core.json import ABSENT
 
 _RECORD: Final = tuple((f,) for f in sorted(bindings.RECORD_FIELDS))
 

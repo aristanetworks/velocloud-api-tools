@@ -6,6 +6,7 @@ from typing import NamedTuple
 
 from pydantic import ValidationError
 
+from pyvelo.core.json import Json, same_json
 from pyvelo.manage.bindings.base import Names, Source
 from pyvelo.manage.bindings.desired import Desired, PutError
 from pyvelo.manage.bindings.edge_lan import EdgeLan
@@ -26,7 +27,6 @@ from pyvelo.manage.read import observed_flat, read_edge_view, read_profile
 from pyvelo.manage.snapshot import EdgeWire, Module, ProfileWire, Snapshot
 from pyvelo.manage.state import ModuleKey, Sending
 from pyvelo.manage.steps import Write
-from pyvelo.core.json import Json, same_json
 from pyvelo.wire.fills import (
     completed,
     completed_after_put,

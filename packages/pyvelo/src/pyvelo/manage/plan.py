@@ -3,6 +3,7 @@
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
 
+from pyvelo.core.json import ABSENT
 from pyvelo.manage.compare import (
     OUTSIDE,
     Action,
@@ -25,7 +26,6 @@ from pyvelo.manage.life import NOT_YET_RECORDED, Life
 from pyvelo.manage.load import Documents
 from pyvelo.manage.markers import keys_of_sites, via_name
 from pyvelo.manage.model import RESOURCES, ResourceKey, Wanted
-from pyvelo.core.json import ABSENT
 
 
 @dataclass(frozen=True)

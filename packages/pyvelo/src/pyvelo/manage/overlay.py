@@ -6,6 +6,7 @@ from typing import Final, TypeAliasType, get_args
 
 from pydantic import BaseModel
 
+from pyvelo.core.json import ABSENT, Absent, Json, Value, is_list
 from pyvelo.manage.bindings import BY_KIND
 from pyvelo.manage.bindings.base import Source
 from pyvelo.manage.bindings.desired import PutError
@@ -27,7 +28,6 @@ from pyvelo.manage.ownership import Granular, KeyedMap, Kind, Ordered, Set, Tagg
 from pyvelo.manage.read import field_adapter
 from pyvelo.manage.state import with_changes
 from pyvelo.manage.steps import Write, is_held_key
-from pyvelo.core.json import ABSENT, Absent, Json, Value, is_list
 
 _RENAMED: Final = RENAMED_FROM[0]
 

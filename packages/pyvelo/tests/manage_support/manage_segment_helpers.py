@@ -3,8 +3,8 @@ from typing import Any, Final
 
 import manage_refs_helpers
 import ui_bases
-from manage_testing import make_module_json
 from manage_refs_helpers import CONFIG, DS_ID, QOS_ID
+from manage_testing import make_module_json
 
 FW_ID = 12
 

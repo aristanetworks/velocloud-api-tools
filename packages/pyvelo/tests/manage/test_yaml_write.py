@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 from pydantic import BaseModel
+from pyvelo.core.json import ABSENT, Json, Value
 from pyvelo.manage import yaml_edit, yaml_write
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.load import folder_of
@@ -16,7 +17,6 @@ from pyvelo.manage.yaml_write import (
     read_written,
     replace_files,
 )
-from pyvelo.core.json import ABSENT, Json, Value
 from ruamel.yaml.comments import CommentedMap
 from yaml_files import write_yaml
 

@@ -15,6 +15,7 @@ from lab_stages import (
     rule_step,
     snapshot,
 )
+from manage_segment_helpers import default_rule, unreadable_default_rule
 from pyvelo.manage.bindings.base import Names, Unrepresentable
 from pyvelo.manage.bindings.business_policy_get import (
     BUSINESS_POLICY,
@@ -57,7 +58,6 @@ from pyvelo.manage.model.profile import (
 )
 from pyvelo.manage.read import read_profile
 from pyvelo.manage.snapshot import ProfileWire
-from manage_segment_helpers import default_rule, unreadable_default_rule
 
 ALLOW_ANY: Final = FirewallRule(name="AllowAny", match=FirewallMatch(), action="allow")
 BLOCK_X: Final = FirewallRule(

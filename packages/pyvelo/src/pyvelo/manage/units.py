@@ -11,12 +11,12 @@ from typing import NamedTuple
 
 from pydantic import BaseModel
 
+from pyvelo.core.json import ABSENT
 from pyvelo.manage.compare import FieldChange, FieldOutcome
 from pyvelo.manage.flatten import FieldPath, starts_with
 from pyvelo.manage.markers import marked_fields
 from pyvelo.manage.model import RESOURCES
 from pyvelo.manage.ownership import Kind, TakesOver
-from pyvelo.core.json import ABSENT
 
 
 class Unit(NamedTuple):

@@ -26,6 +26,7 @@ from pyvelo.client.schemas.enterprise import (
 )
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 from pyvelo.client.schemas.system import GetVersionInfo
+from pyvelo.core.json import Json
 from pyvelo.manage.model import KIND_NOUNS, ResourceKey
 from pyvelo.manage.ownership import Kind, ObjectGroupKind
 from pyvelo.manage.snapshot import (
@@ -43,7 +44,6 @@ from pyvelo.manage.snapshot import (
     vco_id,
     vco_name,
 )
-from pyvelo.core.json import Json
 from pyvelo.resolvers.application import category_names
 
 _FAILED: Final = (VcoError, httpx2.HTTPError, ValueError, TypeError)
@@ -76,7 +76,7 @@ async def read_edge(
         edge_id=vco_id(record), enterprise_id=enterprise_id
     )
     try:
-        stack = await client.get_edge_configuration_stack_rows(request)
+        stack = await client.edge.get_edge_configuration_stack_rows(request)
         return edge_from_stack(record, stack, profiles)
     except _FAILED as error:
         raise ObserveError(f"cannot read edge {vco_name(record)!r}: {error}") from error
@@ -102,7 +102,9 @@ def _chosen(
 
 
 async def _enterprise(client: VcoClientProtocol, enterprise: str) -> int:
-    found = await checked_read("the enterprise", client.get_enterprise(GetEnterprise()))
+    found = await checked_read(
+        "the enterprise", client.enterprise.get_enterprise.send(GetEnterprise())
+    )
     if found.name != enterprise:
         raise ObserveError(
             f"the token's enterprise is {found.name!r}, not {enterprise!r}"
@@ -113,7 +115,7 @@ async def _enterprise(client: VcoClientProtocol, enterprise: str) -> int:
 async def _catalogue(client: VcoClientProtocol, own: int) -> GetApplicationsResult:
     return await checked_read(
         "the application catalogue",
-        client.get_identifiable_applications(
+        client.configuration.get_identifiable_applications.send(
             GetIdentifiableApplications(enterprise_id=own)
         ),
     )
@@ -129,7 +131,7 @@ async def read_catalogue(
 async def read_release(client: VcoClientProtocol) -> str:
     """The VCO's release, read once for a run's observes."""
     found = await checked_read(
-        "the VCO's release", client.get_version_info(GetVersionInfo())
+        "the VCO's release", client.system.get_version_info.send(GetVersionInfo())
     )
     if not isinstance(found.version, str) or not found.version:
         raise ObserveError("cannot read the VCO's release: its answer holds none")
@@ -151,13 +153,13 @@ async def observe(  # noqa: PLR0913 (the reads' inputs and the two read once per
         release = await read_release(client)
     listed_profiles = await checked_read(
         "the profile list",
-        client.get_enterprise_configuration_rows(
+        client.enterprise.get_enterprise_configuration_rows(
             GetEnterpriseConfigurations(enterprise_id=own)
         ),
     )
     listed_edges = await checked_read(
         "the edge list",
-        client.get_enterprise_edge_list_rows(
+        client.enterprise.get_enterprise_edge_list_rows(
             GetEnterpriseEdgeList(
                 enterprise_id=own, with_=[GetEnterpriseEdgeListWith.LICENSES]
             )
@@ -167,7 +169,7 @@ async def observe(  # noqa: PLR0913 (the reads' inputs and the two read once per
         *(
             checked_read(
                 f"the {KIND_NOUNS[kind][1]}",
-                client.get_object_group_rows(
+                client.enterprise.get_object_group_rows(
                     GetObjectGroups(enterprise_id=own, type_=group_type)
                 ),
             )
@@ -182,7 +184,7 @@ async def observe(  # noqa: PLR0913 (the reads' inputs and the two read once per
         for service_type, label in _SERVICES
         for row in await checked_read(
             f"the {label} services",
-            client.get_enterprise_service_rows(
+            client.enterprise.get_enterprise_service_rows(
                 GetEnterpriseServices(enterprise_id=own, type_=service_type)
             ),
         )
@@ -202,7 +204,7 @@ async def observe(  # noqa: PLR0913 (the reads' inputs and the two read once per
             id_=vco_id(row), enterprise_id=own, with_=[GetConfigurationWith.MODULES]
         )
         try:
-            modules = await client.get_configuration_rows(request)
+            modules = await client.configuration.get_configuration_rows(request)
             profiles[vco_name(row)] = profile_wire(row, modules_by_name(modules))
         except _FAILED as error:
             failures.append(f"cannot read profile {vco_name(row)!r}: {error}")

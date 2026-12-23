@@ -11,6 +11,7 @@ from lab_stages import SPOKE_EDGES_STAGE, snapshot
 from lab_vco import RELEASE
 from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.schemas.enterprise import GetObjectGroups, UpdateObjectGroup
+from pyvelo.core.json import Json
 from pyvelo.manage import run as run_module
 from pyvelo.manage.execute_context import Context, PendingRename
 from pyvelo.manage.identity import ids_by_name
@@ -26,7 +27,6 @@ from pyvelo.manage.snapshot import Snapshot
 from pyvelo.manage.state import StateStore
 from pyvelo.manage.state_folder import FolderStore
 from pyvelo.manage.steps import Step
-from pyvelo.core.json import Json
 from schedule_documents import DOCS, GROUP_ONLY, with_guest_lease, with_profile
 from schedule_helpers import GROUP, SPOKE, load
 from wire_approx import comparable
@@ -232,7 +232,7 @@ def fail_read_after(fake: FakeVco, method: str, nth: int) -> None:
 
 
 async def group_row(fake: FakeVco, name: str) -> tuple[int, list[dict[str, Json]]]:
-    rows = await fake.client().get_object_group_rows(
+    rows = await fake.client().enterprise.get_object_group_rows(
         GetObjectGroups(enterprise_id=1, type_=ObjectGroupType.ADDRESS_GROUP)
     )
     row = next(row for row in rows if row["name"] == name)
@@ -241,7 +241,7 @@ async def group_row(fake: FakeVco, name: str) -> tuple[int, list[dict[str, Json]
 
 async def rename_group(fake: FakeVco, new: str) -> None:
     number, data = await group_row(fake, GROUP.name)
-    _ = await fake.client().update_object_group(
+    _ = await fake.client().enterprise.update_object_group.send(
         UpdateObjectGroup(id_=number, name=new, data=data, enterprise_id=1)
     )
 

@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 from lab_stages import snapshot
+from pyvelo.core.json import ABSENT
 from pyvelo.manage.defaults import with_defaults
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
@@ -10,7 +11,6 @@ from pyvelo.manage.read import Observation, Seen
 from pyvelo.manage.referrers import Foreign, foreign_references
 from pyvelo.manage.schedule import Schedule, schedule
 from pyvelo.manage.steps import Write
-from pyvelo.core.json import ABSENT
 from schedule_documents import SPOKE_PROFILE_SETTINGS, retiring
 from schedule_edits import (
     SPOKE_EDGE_FILES,

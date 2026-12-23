@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from ipaddress import IPv4Address, IPv4Network
 from typing import Final, Literal, TypedDict
 
+from pyvelo.core.json import Json, is_dict
 from pyvelo.manage.bindings.base import (
     KeyedBinding,
     Names,
@@ -26,7 +27,6 @@ from pyvelo.manage.bindings.helpers import (
 from pyvelo.manage.flatten import render_value
 from pyvelo.manage.model.edge import Bgp, FilterRule, Neighbor
 from pyvelo.manage.snapshot import EdgeWire
-from pyvelo.core.json import Json, is_dict
 
 DIGITS: Final = re.compile(r"[0-9]+")
 TYPICAL: Final[dict[str, Json]] = {

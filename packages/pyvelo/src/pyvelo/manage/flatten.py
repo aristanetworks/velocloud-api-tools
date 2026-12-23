@@ -16,6 +16,8 @@ from typing import (
 from pydantic import BaseModel
 from pydantic.fields import FieldInfo
 
+from pyvelo.core.fields import is_union
+from pyvelo.core.json import ABSENT, Json, Value, is_dict, is_list
 from pyvelo.manage.ownership import (
     Atomic,
     CreateOnly,
@@ -28,8 +30,6 @@ from pyvelo.manage.ownership import (
     is_shape,
     owned_when_stated,
 )
-from pyvelo.core.fields import is_union
-from pyvelo.core.json import ABSENT, Json, Value, is_dict, is_list
 
 type FieldPath = tuple[str, ...]
 

@@ -13,6 +13,7 @@ from functools import cache
 from ipaddress import IPv4Address
 from typing import Final, NamedTuple
 
+from pyvelo.core.json import Json, copy_json, is_dict, json_strings
 from pyvelo.manage.bindings.base import Unrepresentable
 from pyvelo.manage.bindings.desired import Desired, PutError
 from pyvelo.manage.bindings.helpers import as_object, rows_at
@@ -31,7 +32,6 @@ from pyvelo.manage.model.wan_link import (
     WanLink,
 )
 from pyvelo.manage.snapshot import EdgeWire
-from pyvelo.core.json import Json, copy_json, is_dict, json_strings
 
 type _Write = Callable[[dict[str, Json], WanLink], None]
 

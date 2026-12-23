@@ -4,6 +4,7 @@ from ipaddress import IPv4Network
 from typing import Protocol, final, override
 
 from lab_stages import snapshot
+from pyvelo.core.json import Json
 from pyvelo.manage.bindings import (
     ADDRESS_GROUP,
     EDGE,
@@ -21,7 +22,6 @@ from pyvelo.manage.snapshot import (
     EdgeWire,
     ProfileWire,
 )
-from pyvelo.core.json import Json
 
 LATEST = snapshot("38-transport-groups")
 

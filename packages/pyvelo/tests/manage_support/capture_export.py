@@ -9,6 +9,7 @@ from typing import Final
 
 from json_strings import object_at, secret_key
 from lab_replay import UUID
+from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.manage.snapshot import (
     edge_wire,
     modules_by_name,
@@ -17,7 +18,6 @@ from pyvelo.manage.snapshot import (
     vco_id,
     vco_name,
 )
-from pyvelo.core.json import Json, is_dict, is_list
 from templates_at import REDACTED
 
 _NAMESPACE: Final = uuid.UUID("6f1d2c3e-0000-5000-8000-0000000000aa")

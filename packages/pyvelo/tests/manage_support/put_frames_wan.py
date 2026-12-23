@@ -1,8 +1,8 @@
 from typing import Final
 
 from put_frame_rows import Rows, without
-from pyvelo.manage.bindings.helpers import rows_at
 from pyvelo.core.json import Json
+from pyvelo.manage.bindings.helpers import rows_at
 
 WAN_LINK_KEYS: Final = frozenset(
     {

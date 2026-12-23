@@ -3,6 +3,7 @@ import dataclasses
 from ipaddress import IPv4Interface, IPv4Network
 
 from lab_stages import categories, snapshot
+from pyvelo.core.json import Json
 from pyvelo.manage.bindings.base import Names, Unrepresentable
 from pyvelo.manage.bindings.helpers import (
     cidr,
@@ -23,7 +24,6 @@ from pyvelo.manage.model.edge_overrides import EdgeInterface
 from pyvelo.manage.model.edge_vlans import EdgeVlan
 from pyvelo.manage.read import observed_flat, read_edge, read_object_group
 from pyvelo.manage.snapshot import EdgeWire
-from pyvelo.core.json import Json
 
 GROUP = "ut1-dc-servers"
 

@@ -2,9 +2,9 @@ from collections.abc import Callable
 from typing import Final
 
 from put_frame_rows import Rows, without
+from pyvelo.core.json import Json
 from pyvelo.manage.bindings.helpers import as_list
 from pyvelo.manage.bindings.resources_get import is_domain_entry
-from pyvelo.core.json import Json
 
 RULE_KEYS: Final = frozenset(
     {

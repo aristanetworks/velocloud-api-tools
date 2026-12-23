@@ -2,9 +2,9 @@ from typing import Final
 
 import pytest
 from model_problems import problems
+from pyvelo.core.json import Json
 from pyvelo.manage.model.common import PortRange
 from pyvelo.manage.model.service_group import CodeRange, IcmpMatch, ServiceGroup
-from pyvelo.core.json import Json
 
 HEAD: Final[dict[str, Json]] = {"kind": "ServiceGroup", "name": "web"}
 EMPTY: Final = "the group is empty; list tcp, udp, icmp or icmpv6 entries"

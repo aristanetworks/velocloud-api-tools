@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from typing import Final, Literal
 
+from pyvelo.core.json import Json, dig, is_dict, is_list
 from pyvelo.manage.bindings.base import Unrepresentable
 from pyvelo.manage.bindings.desired import Desired, PutError
 from pyvelo.manage.bindings.helpers import (
@@ -30,7 +31,6 @@ from pyvelo.manage.model.profile import (
     Trunk,
 )
 from pyvelo.manage.snapshot import ProfileWire
-from pyvelo.core.json import Json, dig, is_dict, is_list
 from pyvelo.wire import TemplateName
 from pyvelo.wire.routed_rows import (
     IF_PRESENT_BY_ROLE,

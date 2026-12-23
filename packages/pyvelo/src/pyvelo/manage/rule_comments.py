@@ -4,6 +4,7 @@ from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import replace
 from typing import Final
 
+from pyvelo.core.json import Json, Value, dig, is_dict, is_list
 from pyvelo.manage.compare import FieldChange, FieldOutcome, ResourceComparison
 from pyvelo.manage.flatten import FieldPath, Flat, render_path
 from pyvelo.manage.load import Documents
@@ -15,7 +16,6 @@ from pyvelo.manage.model.profile import (
     Profile,
     only_adds,
 )
-from pyvelo.core.json import Json, Value, dig, is_dict, is_list
 
 _FIREWALL: Final = "firewall"
 _COMMENTS: Final = "comments"

@@ -1,8 +1,8 @@
 from typing import Any, Final, Literal, NamedTuple
 
 import manage_segment_helpers
-from manage_testing.module_store import ModuleStore
 from manage_refs_helpers import CONFIG, DS_ID
+from manage_testing.module_store import ModuleStore
 
 
 class Hub(NamedTuple):

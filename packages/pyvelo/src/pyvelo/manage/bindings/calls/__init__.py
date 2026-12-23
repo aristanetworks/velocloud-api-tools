@@ -11,6 +11,7 @@ from pyvelo.client.schemas.configuration import (
     ConfigurationModuleUpdate,
     UpdateConfigurationModule,
 )
+from pyvelo.core.json import Json
 from pyvelo.manage.bindings.calls.change import send_change
 from pyvelo.manage.bindings.calls.create import send_create
 from pyvelo.manage.bindings.calls.delete import send_delete
@@ -21,7 +22,6 @@ from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.operations import Operation, is_create, is_delete, is_rename
 from pyvelo.manage.operations.change import GroupUpdate
 from pyvelo.manage.snapshot import Snapshot
-from pyvelo.core.json import Json
 
 
 async def write_module(
@@ -32,7 +32,7 @@ async def write_module(
     enterprise_id: int,
 ) -> None:
     """Replace a module's data and refs, with no version check."""
-    _ = await client.update_configuration_module(
+    _ = await client.configuration.update_configuration_module(
         UpdateConfigurationModule(
             configuration_module_id=module_id,
             enterprise_id=enterprise_id,

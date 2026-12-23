@@ -1,11 +1,11 @@
 from dataclasses import replace
 from typing import Final
 
+from pyvelo.core.json import Json
 from pyvelo.manage.flatten import FieldPath, Flat, flatten, starts_with
 from pyvelo.manage.guard import Guarded, blocked, guarded, refreshed
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.state import EMPTY, Building, Sending, State
-from pyvelo.core.json import Json
 from schedule_documents import DOCS
 from schedule_helpers import GROUP, HUB, HUB_1, SPOKE, SPOKE_1, SPOKE_2
 

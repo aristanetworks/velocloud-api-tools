@@ -2,6 +2,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from pydantic import BaseModel
+from pyvelo.core.json import Value
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.yaml_write import (
     Replacement,
@@ -9,7 +10,6 @@ from pyvelo.manage.yaml_write import (
     read_written,
     replace_files,
 )
-from pyvelo.core.json import Value
 
 
 def write_yaml(

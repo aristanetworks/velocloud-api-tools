@@ -4,13 +4,13 @@ import re
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
 
+from pyvelo.core.json import Json
 from pyvelo.manage.bindings.base import Names
 from pyvelo.manage.bindings.helpers import as_object
 from pyvelo.manage.markers import references
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.read import read_edge, read_profile
 from pyvelo.manage.snapshot import Snapshot, vco_id, vco_name
-from pyvelo.core.json import Json
 
 
 @dataclass(frozen=True)

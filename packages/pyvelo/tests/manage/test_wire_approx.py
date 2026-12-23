@@ -6,8 +6,8 @@ import pytest
 from lab_pairs import NORMALISATIONS
 from lab_stages import stage_json
 from put_frames import PUT_FRAMES
-from pyvelo.manage.flatten import starts_with
 from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.manage.flatten import starts_with
 from wire_approx import (
     FIRST_SAVES,
     KINDS,

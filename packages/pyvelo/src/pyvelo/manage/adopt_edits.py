@@ -4,6 +4,7 @@ from collections.abc import Mapping, Sequence
 
 from pydantic import BaseModel, ValidationError
 
+from pyvelo.core.json import ABSENT, Absent, Json, Value, is_dict, is_list
 from pyvelo.manage.compare import same_value
 from pyvelo.manage.flatten import FieldPath, flatten, starts_with
 from pyvelo.manage.model_path import (
@@ -17,7 +18,6 @@ from pyvelo.manage.model_path import (
 from pyvelo.manage.ownership import Atomic, Ordered, Shape
 from pyvelo.manage.renames import Moved, renamed_leaves
 from pyvelo.manage.yaml_check import intended, node_at
-from pyvelo.core.json import ABSENT, Absent, Json, Value, is_dict, is_list
 
 
 def adopted_edits(

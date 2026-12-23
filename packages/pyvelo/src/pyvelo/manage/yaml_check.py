@@ -4,8 +4,6 @@ from collections.abc import Mapping, Sequence
 
 from pydantic import BaseModel
 
-from pyvelo.manage.flatten import FieldPath, starts_with
-from pyvelo.manage.model_path import PathStep, is_order, item_keys, model_steps
 from pyvelo.core.json import (
     ABSENT,
     Absent,
@@ -16,6 +14,8 @@ from pyvelo.core.json import (
     is_list,
     same_json,
 )
+from pyvelo.manage.flatten import FieldPath, starts_with
+from pyvelo.manage.model_path import PathStep, is_order, item_keys, model_steps
 
 type Leaves = Mapping[FieldPath, Json]
 

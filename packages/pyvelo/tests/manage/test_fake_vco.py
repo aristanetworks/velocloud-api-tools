@@ -52,7 +52,9 @@ async def test_the_fake_reads_as_its_stage(stage: str) -> None:
 
 async def test_a_cloned_profile_reads_as_the_lab_clone() -> None:
     fake = FakeVco()
-    _ = await fake.client().create_enterprise_profile(CreateProfile(name="x"))
+    _ = await fake.client().configuration.create_enterprise_profile.send(
+        CreateProfile(name="x")
+    )
     found = await observed(fake, {"Profile": frozenset({"x"})})
     expected = render_observations(read_snapshot(lab_clone()))
     assert render_observations(read_snapshot(found)) == expected.replace("ut1-hub", "x")
@@ -61,30 +63,38 @@ async def test_a_cloned_profile_reads_as_the_lab_clone() -> None:
 async def test_the_fake_caps_its_calls() -> None:
     client = FakeVco().client()
     for _ in range(2000):
-        _ = await client.get_enterprise(GetEnterprise())
+        _ = await client.enterprise.get_enterprise.send(GetEnterprise())
     with pytest.raises(AssertionError, match="more than 2000 calls"):
-        _ = await client.get_enterprise(GetEnterprise())
+        _ = await client.enterprise.get_enterprise.send(GetEnterprise())
 
 
 async def test_lose_next_and_fail_next_hit_the_nth_request() -> None:
     fake = FakeVco()
     client = fake.client()
     fake.lose_next(CLONE, nth=2)
-    _ = await client.create_enterprise_profile(CreateProfile(name="a"))
+    _ = await client.configuration.create_enterprise_profile.send(
+        CreateProfile(name="a")
+    )
     with pytest.raises(httpx2.ReadTimeout):
-        _ = await client.create_enterprise_profile(CreateProfile(name="b"))
+        _ = await client.configuration.create_enterprise_profile.send(
+            CreateProfile(name="b")
+        )
     assert {"a", "b"} <= {c["name"] for c in fake.store.configurations.values()}
     fake.fail_next(CLONE, nth=2)
-    _ = await client.create_enterprise_profile(CreateProfile(name="c"))
+    _ = await client.configuration.create_enterprise_profile.send(
+        CreateProfile(name="c")
+    )
     with pytest.raises(Exception, match="simulated failure"):
-        _ = await client.create_enterprise_profile(CreateProfile(name="d"))
+        _ = await client.configuration.create_enterprise_profile.send(
+            CreateProfile(name="d")
+        )
     assert "d" not in {c["name"] for c in fake.store.configurations.values()}
     assert fake.count(CLONE) == 4
 
 
 async def test_moving_an_edge_puts_its_stack_on_the_new_profile() -> None:
     fake = FakeVco("17-spoke-edges")
-    _ = await fake.client().set_edge_enterprise_configuration(
+    _ = await fake.client().edge.set_edge_enterprise_configuration.send(
         SetEdgeEnterpriseConfiguration(edge_id=7591, configuration_id=11869)
     )
     assert fake.calls[-1][0] == "edge/setEdgeEnterpriseConfiguration"

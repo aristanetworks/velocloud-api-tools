@@ -13,6 +13,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Final
 
+from pyvelo.core.json import Json
 from pyvelo.manage.bindings import (
     ADDRESS_GROUP,
     EDGE,
@@ -73,7 +74,6 @@ from pyvelo.manage.bindings.wan_links_get import WAN_LINKS
 from pyvelo.manage.bindings.wan_links_put import put_wan_links
 from pyvelo.manage.model.service_group import ICMP_FIELDS, PORT_FIELDS
 from pyvelo.manage.snapshot import EdgeWire, ProfileWire
-from pyvelo.core.json import Json
 
 
 @dataclass(frozen=True)

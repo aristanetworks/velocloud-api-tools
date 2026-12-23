@@ -3,6 +3,7 @@ from ipaddress import IPv4Network
 from typing import Final, Literal
 
 from put_context import desired_at
+from pyvelo.core.json import Json
 from pyvelo.manage.bindings.base import Names
 from pyvelo.manage.bindings.desired import Desired
 from pyvelo.manage.bindings.helpers import as_object
@@ -11,7 +12,6 @@ from pyvelo.manage.model.common import PortRange
 from pyvelo.manage.model.policy import BusinessPolicyRule, PolicyAction, PolicyMatch
 from pyvelo.manage.model.rule_match import GroupRef
 from pyvelo.manage.snapshot import NOTHING_READ
-from pyvelo.core.json import Json
 
 AG: Final = "a1b2c3d4-0000-4000-8000-00000000a001"
 SG: Final = "a1b2c3d4-0000-4000-8000-00000000b001"

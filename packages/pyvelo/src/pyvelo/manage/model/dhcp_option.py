@@ -20,6 +20,8 @@ from pydantic import (
 )
 from pydantic_core import ErrorDetails
 
+from pyvelo.core.base import HEX_OCTETS
+from pyvelo.core.json import is_dict, is_list, whole
 from pyvelo.manage.flatten import render_path
 from pyvelo.manage.model.common import (
     UserModel,
@@ -27,8 +29,6 @@ from pyvelo.manage.model.common import (
     refuse,
     repeated_problem,
 )
-from pyvelo.core.base import HEX_OCTETS
-from pyvelo.core.json import is_dict, is_list, whole
 from pyvelo.wire.dhcp_options import (
     DHCP_OPTION_TYPES,
     OPTION_TAGS,

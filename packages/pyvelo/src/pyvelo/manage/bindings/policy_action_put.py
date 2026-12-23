@@ -2,6 +2,7 @@
 
 from typing import Final
 
+from pyvelo.core.json import Json, is_dict
 from pyvelo.manage.bindings.desired import Desired, PutError
 from pyvelo.manage.bindings.policy_action_get import (
     BACKHAUL_CFG,
@@ -19,7 +20,6 @@ from pyvelo.manage.bindings.policy_action_get import (
 from pyvelo.manage.bindings.policy_steering_put import route_actions, write_steering
 from pyvelo.manage.bindings.vpn_get import hub_services
 from pyvelo.manage.model.policy import Scope
-from pyvelo.core.json import Json, is_dict
 
 ROUTE_TYPE_OF: Final = {scope: stated for stated, scope in SCOPES.items()}
 SERVICE_CLASS_OF: Final = {kind: stated for stated, kind in SERVICE_CLASSES.items()}

@@ -50,17 +50,17 @@ from typing import Any, Final, cast
 
 import httpx2
 from pydantic import MISSING
-
 from pyvelo.client.exceptions import PRECONDITION_FAILED
 from pyvelo.client.schemas.configuration import (
     ConfigurationModuleBase,
     EdgeConfiguration,
     EnterpriseConfigurationProfile,
 )
+from pyvelo.wire.families import block_key
+
 from manage_testing.answers import ERRORS, RpcError, stored_as, validation_error
 from manage_testing.jsonrpc import make_error_response, make_jsonrpc_response
 from manage_testing.object_store import ConfigurationStack, ObjectStore
-from pyvelo.wire.families import block_key
 
 APPEND_ONLY_REF_NAMES: Final = frozenset(
     {"deviceSettings:vnfs:edge", "objectGroup:addressGroup", "objectGroup:portGroup"}

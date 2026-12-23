@@ -8,11 +8,11 @@ from typing import Final, NamedTuple, TypedDict, TypeIs
 from pydantic import ConfigDict, with_config
 
 from pyvelo.client.models.enterprise.object_group import AddressRuleType
+from pyvelo.core.json import Json, is_dict
 from pyvelo.manage.bindings.base import Binding, Names, Read, Unrepresentable
 from pyvelo.manage.bindings.helpers import group_label, group_rows, ipv4_prefix, typed
 from pyvelo.manage.flatten import render_value
 from pyvelo.manage.snapshot import EdgeWire, edge_record_family, vco_name
-from pyvelo.core.json import Json, is_dict
 from pyvelo.wire.families import FAMILIES, ignored
 
 

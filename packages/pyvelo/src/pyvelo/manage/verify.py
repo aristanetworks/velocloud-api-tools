@@ -3,6 +3,7 @@
 from collections.abc import Collection, Mapping
 from typing import assert_never
 
+from pyvelo.core.json import ABSENT, Json
 from pyvelo.manage.compare import same_value
 from pyvelo.manage.flatten import FieldPath, flatten, render_path, within
 from pyvelo.manage.identity import ids_by_name, names_shown
@@ -12,7 +13,6 @@ from pyvelo.manage.overlay import binding_fields
 from pyvelo.manage.read import Observation, Seen, observed_flat
 from pyvelo.manage.snapshot import Module, Snapshot
 from pyvelo.manage.steps import is_held_key
-from pyvelo.core.json import ABSENT, Json
 
 
 def _differing(

@@ -1,6 +1,7 @@
 from ipaddress import IPv4Network
 
 import pytest
+from pyvelo.core.json import ABSENT
 from pyvelo.manage import steps, steps_calls
 from pyvelo.manage.bindings import BY_KIND, Registries, field_ops
 from pyvelo.manage.bindings.base import OPERATED
@@ -30,7 +31,6 @@ from pyvelo.manage.steps import (
     steps_for,
 )
 from pyvelo.manage.steps_calls import FIELD_OPERATIONS
-from pyvelo.core.json import ABSENT
 from schedule_documents import (
     DEFAULTED,
     SEEN,

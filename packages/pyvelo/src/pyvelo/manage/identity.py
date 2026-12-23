@@ -3,6 +3,7 @@
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 
+from pyvelo.core.json import Json
 from pyvelo.manage.model import RESOURCES, ResourceKey
 from pyvelo.manage.ownership import Kind
 from pyvelo.manage.snapshot import (
@@ -13,7 +14,6 @@ from pyvelo.manage.snapshot import (
     vco_id,
     vco_name,
 )
-from pyvelo.core.json import Json
 
 
 @dataclass(frozen=True)

@@ -3,8 +3,8 @@ import re
 from typing import Final
 
 from fake_vco_behaviours import Fake
-from pyvelo.core.json import Json
 from manage_testing import ModuleStore
+from pyvelo.core.json import Json
 
 DELETE_PROFILE: Final = "configuration/deleteConfiguration"
 EDGE_HUB: Final = "edgeHub"

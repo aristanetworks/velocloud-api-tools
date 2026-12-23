@@ -3,10 +3,10 @@ from collections.abc import Callable, Mapping, MutableMapping
 from typing import Final
 
 from fake_vco_behaviours import RULE_MODULES, Fake, NotModelled
+from manage_testing import ModuleStore
+from pyvelo.core.json import Json, copy_json, is_dict
 from pyvelo.manage.bindings.helpers import module_refs
 from pyvelo.manage.bindings.rules_get import GROUP_REFS
-from pyvelo.core.json import Json, copy_json, is_dict
-from manage_testing import ModuleStore
 
 RENAME_PROFILE: Final = "configuration/updateConfiguration"
 RENAME_EDGE: Final = "edge/updateEdgeAttributes"

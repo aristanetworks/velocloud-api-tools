@@ -19,7 +19,9 @@ from fake_vco import CLONE, PROVISION, UPDATE, FakeVco
 from fake_vco_seed import LICENCE
 from lab_replay import is_write
 from lab_stages import SPOKE_EDGES_STAGE
+from manage_segment_helpers import unreadable_default_rule
 from pyvelo.client.exceptions import VcoHttpError
+from pyvelo.core.json import Json
 from pyvelo.manage import execute as execute_module
 from pyvelo.manage.compare import FieldOutcome
 from pyvelo.manage.execute import execute
@@ -33,10 +35,8 @@ from pyvelo.manage.operations.create import CreateProfile, ProvisionEdge
 from pyvelo.manage.state import state_after, with_changes
 from pyvelo.manage.state_folder import FolderStore
 from pyvelo.manage.steps import Call, Write
-from pyvelo.core.json import Json
 from schedule_documents import DOCS, with_guest_lease, with_profile
 from schedule_helpers import HUB, SPOKE, SPOKE_1
-from manage_segment_helpers import unreadable_default_rule
 
 CHANGED: Final = (
     "QOS of Profile ut1-spoke changed outside the run since it was read; nothing sent"

@@ -11,6 +11,7 @@ from datetime import timedelta
 from ipaddress import IPv4Address, IPv4Network
 from typing import ClassVar, Final, NotRequired, TypedDict
 
+from pyvelo.core.json import ABSENT, Json, copy_json, is_dict, is_list, whole
 from pyvelo.manage.bindings.base import Read, Unrepresentable
 from pyvelo.manage.bindings.helpers import built, expect, read_each
 from pyvelo.manage.flatten import render_value
@@ -27,7 +28,6 @@ from pyvelo.manage.model.dhcp_option import (
 )
 from pyvelo.manage.model.edge_vlans import default_pool
 from pyvelo.manage.model.vlan import Dhcp, DhcpOff, DhcpRelay, DhcpServer
-from pyvelo.core.json import ABSENT, Json, copy_json, is_dict, is_list, whole
 from pyvelo.wire.dhcp_options import (
     OPTION_TAGS,
     CatalogOption,

@@ -6,6 +6,7 @@ from typing import Final
 import pytest
 from lab_stages import SPOKE_EDGES_STAGE, snapshot
 from lab_vco import LabVco
+from pyvelo.core.json import ABSENT, Value
 from pyvelo.manage.__main__ import main
 from pyvelo.manage.compare import (
     Action,
@@ -19,7 +20,6 @@ from pyvelo.manage.life import Life
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.plan import Plan, holds_refusals, plan, plan_offline, render_plan
 from pyvelo.manage.read import observed_flat, read_snapshot, render_observations
-from pyvelo.core.json import ABSENT, Value
 from schedule_documents import DOCS
 from schedule_helpers import HUB_AND_SPOKES, lives_of
 

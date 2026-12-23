@@ -1,6 +1,7 @@
 from typing import Any, Final
 
 import pytest
+from manage_testing import MockVcoClient
 from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.schemas.enterprise import (
@@ -8,6 +9,7 @@ from pyvelo.client.schemas.enterprise import (
     InsertObjectGroup,
     UpdateObjectGroup,
 )
+from pyvelo.core.json import Json
 from pyvelo.manage.bindings.base import Names
 from pyvelo.manage.bindings.desired import Desired
 from pyvelo.manage.bindings.puts import SERVICE_GROUP_PUTS
@@ -16,8 +18,6 @@ from pyvelo.manage.model import ServiceGroup
 from pyvelo.manage.model.service_group import PROTOCOLS, EntryField
 from pyvelo.manage.read import read_object_group
 from pyvelo.manage.snapshot import NOTHING_READ
-from pyvelo.core.json import Json
-from manage_testing import MockVcoClient
 
 NAMES: Final = Names.of(NOTHING_READ)
 TCP: Final = 6
@@ -144,7 +144,7 @@ def test_each_put_reads_back_and_keeps_the_other_fields(
 async def insert(
     client: MockVcoClient, data: list[dict[str, Json]], name: str = "web"
 ) -> int:
-    made = await client.insert_object_group(
+    made = await client.enterprise.insert_object_group.send(
         InsertObjectGroup(name=name, type_=ObjectGroupType.PORT_GROUP, data=data)
     )
     return made.id_
@@ -168,7 +168,9 @@ async def test_the_fake_refuses_rows_the_vco_refuses(
         _ = await insert(client, data)
     number = await insert(client, [port(TCP, 80)])
     with pytest.raises(VcoOperationError, match=message):
-        _ = await client.update_object_group(UpdateObjectGroup(id_=number, data=data))
+        _ = await client.enterprise.update_object_group.send(
+            UpdateObjectGroup(id_=number, data=data)
+        )
 
 
 async def test_the_fake_refuses_a_name_that_differs_only_in_case() -> None:
@@ -185,4 +187,4 @@ async def test_the_fake_refuses_deleting_a_group_a_rule_names() -> None:
         "refs": {"objectGroup:portGroup": [{"enterpriseObjectId": number}]}
     }
     with pytest.raises(VcoOperationError, match=f"Object with id:{number} is in use"):
-        await client.delete_object_group(DeleteObjectGroup(id_=number))
+        await client.enterprise.delete_object_group.send(DeleteObjectGroup(id_=number))

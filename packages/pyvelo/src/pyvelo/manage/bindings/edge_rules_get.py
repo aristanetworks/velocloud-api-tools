@@ -1,9 +1,9 @@
 """Checks that an edge runs its profile's rules and no rules of its own."""
 
+from pyvelo.core.json import Json
 from pyvelo.manage.bindings.base import Unrepresentable
 from pyvelo.manage.bindings.helpers import UNSUPPORTED, as_list, as_object
 from pyvelo.manage.snapshot import EdgeWire
-from pyvelo.core.json import Json
 
 
 def _holds_rules(data: Json, key: str) -> bool:
