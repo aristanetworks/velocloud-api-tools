@@ -249,6 +249,20 @@ async def test_a_long_firewall_lists_only_the_unusual_with_their_places() -> Non
     assert "full=True" in answer.text
 
 
+async def test_a_long_firewall_counts_the_rules_of_each_segment() -> None:
+    vco = vco_with("firewall", *(rule("firewall", c) for c in long_firewall()))
+    modules: Any = vco.profiles["ut1-spoke"]["modules"]
+    segments = modules["firewall"]["data"]["segments"]
+    guest = {"name": "guest", "segmentId": 77, "type": "REGULAR"}
+    few = [rule("firewall", c) for c in (plain, plain, denied)]
+    segments.append({"segment": guest, "outbound": few})
+    answer = await (await opened(vco)).rules("profile", "ut1-spoke", "firewall")
+    assert (
+        "333 rules; [Global Segment] 330: allow 324, deny 6;"
+        " [guest] 3: allow 2, deny 1. Listed:"
+    ) in answer.text
+
+
 async def test_sixty_rules_are_listed_in_full() -> None:
     assert len(table(await shown("firewall", *long_firewall(60)))) == 60
     assert len(table(await shown("firewall", *long_firewall(61)))) == 1

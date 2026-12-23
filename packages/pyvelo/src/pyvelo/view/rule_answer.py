@@ -6,7 +6,15 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final
 
-from pyvelo.view.answer import Answer, Item, Unseen, compose, counted, shown_name
+from pyvelo.view.answer import (
+    Answer,
+    Item,
+    Unseen,
+    bracketed,
+    compose,
+    counted,
+    shown_name,
+)
 from pyvelo.view.not_covered import RuleSection
 from pyvelo.view.rule_ends import Could, Ends, Known, Names
 from pyvelo.view.rule_table import RuleItem, RuleTable, most_common
@@ -93,14 +101,32 @@ def _matching(rules: Sequence[RuleItem], asked: RuleFilter, known: Known) -> _Ch
     return _Chosen(naming, note)
 
 
+def _counts(rules: Sequence[RuleItem]) -> str:
+    """How many rules have each action."""
+    found = Counter(rule.verdict or "not understood" for rule in rules)
+    return ", ".join(f"{verdict} {count}" for verdict, count in found.items())
+
+
+def _counts_by_segment(rules: Sequence[RuleItem]) -> str:
+    """How many rules there are and have each action, segment by segment."""
+    segments: dict[str, list[RuleItem]] = {}
+    for rule in rules:
+        segments.setdefault(rule.segment, []).append(rule)
+    if len(segments) == 1:
+        return f"{len(rules)} rules: {_counts(rules)}"
+    each = (
+        f"{bracketed(name)} {len(own)}: {_counts(own)}"
+        for name, own in segments.items()
+    )
+    return "; ".join([f"{len(rules)} rules", *each])
+
+
 def _unusual(rules: Sequence[RuleItem]) -> _Chosen:
     """The rules not known to have the most common action, and how many have each."""
-    verdicts = Counter(rule.verdict or "not understood" for rule in rules)
-    counts = ", ".join(f"{verdict} {count}" for verdict, count in verdicts.items())
     usual = most_common(r.verdict for r in rules if "action" not in r.unknown_cells)
     chosen = [r for r in rules if r.verdict != usual or "action" in r.unknown_cells]
     note = (
-        f"{len(rules)} rules: {counts}. Listed: only those that are not"
+        f"{_counts_by_segment(rules)}. Listed: only those that are not"
         f" {usual or 'understood'} or whose action is not understood;"
         " an earlier rule wins, listed or not. full=True lists all; source,"
         " destination, either_side or text lists those that match"
