@@ -11,9 +11,8 @@ from pyvelo.core import Edge, Effective, Profile, effective_view
 from pyvelo.manage.bindings.helpers import as_list, as_object, rows_at
 from pyvelo.manage.snapshot import EdgeWire
 from pyvelo.view import Answer
-from view_helpers import LONGEST, READ_AT, lab, opened
+from view_helpers import LONGEST, READ_AT, STACK, lab, opened
 
-STACK = "edge/getEdgeConfigurationStack"
 HEAD = (
     "edge ut1-spoke-2  profile=ut1-spoke  model=edge6X0"
     "  release 7.0.1.2  read 22:57:10 UTC"

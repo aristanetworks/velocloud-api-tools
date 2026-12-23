@@ -1,6 +1,7 @@
 """The sections of an edge or a profile, and the answers made from them."""
 
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from typing import Final, get_args
 
 from pyvelo.view.answer import Answer, Unseen, compose
@@ -28,6 +29,26 @@ _LONGEST_SUMMARY_UNSEEN: Final = 700
 _FACT_SECTIONS: Final[frozenset[Section]] = frozenset({"routing", "services"})
 
 
+@dataclass(frozen=True)
+class Sections:
+    """The sections of *subject*, each made when first asked for and then kept."""
+
+    subject: Subject
+    _made: dict[Section, Shown] = field(
+        default_factory=dict[Section, Shown], init=False, repr=False
+    )
+
+    def shown(self, section: Section) -> Shown:
+        """The one *section*."""
+        if section not in self._made:
+            self._made[section] = _SHOW[section](self.subject)
+        return self._made[section]
+
+    def every(self) -> dict[Section, Shown]:
+        """All of them, in order."""
+        return {section: self.shown(section) for section in SECTIONS}
+
+
 def checked_section(section: str) -> Section:
     """*section* as one there is; ValueError naming them all if there is none."""
     for one in SECTIONS:
@@ -46,10 +67,10 @@ def _not_covered(section: Section | None = None) -> list[Unseen]:
 
 
 def section_answer(
-    head: str, subject: Subject, section: Section, offset: int
+    head: str, sections: Sections, section: Section, offset: int
 ) -> Answer:
-    """The answer for one *section* of *subject*, from its item *offset*."""
-    shown = _SHOW[section](subject)
+    """The answer for one *section*, from its item *offset*."""
+    shown = sections.shown(section)
     return compose(
         [head, *shown.head],
         shown.items,
@@ -60,14 +81,9 @@ def section_answer(
     )
 
 
-def shown_sections(subject: Subject) -> dict[Section, Shown]:
-    """Every section of *subject*."""
-    return {section: _SHOW[section](subject) for section in SECTIONS}
-
-
-def summary_answer(head: str, subject: Subject) -> Answer:
-    """The size and the switches of every section of *subject*."""
-    shown = shown_sections(subject)
+def summary_answer(head: str, sections: Sections) -> Answer:
+    """The size and the switches of every one of *sections*."""
+    shown = sections.every()
     lines = (
         " | ".join(
             one.summary

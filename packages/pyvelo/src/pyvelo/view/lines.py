@@ -8,11 +8,13 @@ from pyvelo.core import Origin
 from pyvelo.core.json import Json
 from pyvelo.manage.flatten import FieldPath, render_path
 from pyvelo.manage.model import Edge, Profile
-from pyvelo.view.answer import Item, Unseen, shown_name
+from pyvelo.view.answer import CANNOT_SHOW, Item, Unseen, shown_name
 from pyvelo.view.layers import Reading, Subject, label
 
 EDGE: Final = label(Origin.EDGE)
 PROFILE: Final = label(Origin.PROFILE)
+REST_NOT_SHOWN: Final = f"the rest {CANNOT_SHOW}"
+SOME_NOT_SHOWN: Final = f"some settings {CANNOT_SHOW}"
 NO_PROFILE: Final = "no profile came with the edge"
 _NONE: Final = "  none"
 
@@ -77,9 +79,9 @@ def lines_size(lines: Sequence[Line], held: Sequence[Unseen]) -> str:
     """How many *lines* there are, how many the edge overrides, how many have gaps."""
     overridden = sum(line.overridden for line in lines)
     partial = sum(not line.whole for line in lines)
-    gaps = f"{partial} cannot be shown whole" if partial else ""
+    gaps = f"{partial} {CANNOT_SHOW} whole" if partial else ""
     if held and not partial:
-        gaps = "some settings cannot be shown"
+        gaps = SOME_NOT_SHOWN
     return size(
         len(lines), held, f"{overridden} overridden" if overridden else "", gaps
     )

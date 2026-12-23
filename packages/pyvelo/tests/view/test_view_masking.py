@@ -5,9 +5,10 @@ from typing import Any, Final
 import pytest
 from lab_stages import ROOTS, Stage, snapshot
 from pyvelo.core.json import Json
-from pyvelo.manage.read import read_snapshot
+from pyvelo.manage.bindings.base import Names
+from pyvelo.manage.read import Observation, read_edge, read_profile, read_snapshot
 from pyvelo.manage.snapshot import EdgeWire, ProfileWire
-from pyvelo.view.masking import masked_modules
+from pyvelo.view.masking import masked_edge, masked_modules, masked_profile
 from view_helpers import lab, opened
 
 SECRETS: Final[dict[str, Json]] = {
@@ -49,27 +50,34 @@ def test_masking_changes_nothing_the_engine_reads(stage: Stage) -> None:
     root, name = stage
     found = snapshot(name, root)
 
-    def profile(wire: ProfileWire) -> ProfileWire:
-        return dataclasses.replace(wire, modules=masked_modules(wire.modules))
-
-    def edge(wire: EdgeWire) -> EdgeWire:
-        own = None if wire.profile is None else profile(wire.profile)
-        modules = masked_modules(wire.modules)
-        return dataclasses.replace(wire, modules=modules, profile=own)
-
     masked = dataclasses.replace(
         found,
-        profiles={n: profile(w) for n, w in found.profiles.items()},
-        edges={n: edge(w) for n, w in found.edges.items()},
+        profiles={n: masked_profile(w) for n, w in found.profiles.items()},
+        edges={n: masked_edge(w) for n, w in found.edges.items()},
     )
     assert read_snapshot(masked) == read_snapshot(found)
 
 
-async def test_a_view_holds_no_secret() -> None:
+async def test_a_view_reads_no_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[EdgeWire | ProfileWire] = []
+
+    def edge(wire: EdgeWire, names: Names) -> Observation:
+        seen.append(wire)
+        return read_edge(wire, names)
+
+    def profile(wire: ProfileWire, names: Names) -> Observation:
+        seen.append(wire)
+        return read_profile(wire, names)
+
+    monkeypatch.setattr("pyvelo.view.layers.read_edge", edge)
+    monkeypatch.setattr("pyvelo.view.layers.read_profile", profile)
+
     def add(modules: Any) -> None:
         modules["deviceSettings"]["data"].update(SECRETS)
 
-    vco = lab(edge=add, profile=add)
-    view = await opened(vco)
-    wires = (await view.edge_wire("ut1-spoke-2"), await view.profile_wire("ut1-spoke"))
-    assert "s3cret" not in repr(wires)
+    view = await opened(lab(edge=add, profile=add))
+    await view.edge("ut1-spoke-2")
+    await view.profile("ut1-spoke")
+    assert len(seen) == 3
+    assert "s3cret" not in repr(seen)
+    assert "***" in repr(seen)

@@ -29,6 +29,11 @@ def as_object(value: Json) -> dict[str, Json]:
     return value if is_dict(value) else {}
 
 
+def is_enabled(block: Mapping[str, Json]) -> bool:
+    """Whether *block*, settings with a switch of their own, is on."""
+    return block.get("enabled") is True
+
+
 def as_list(value: Json) -> list[Json]:
     """*value* if it is a JSON array, else an empty one."""
     if is_list(value):

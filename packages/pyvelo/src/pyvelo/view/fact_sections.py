@@ -1,43 +1,23 @@
 """The routing and services sections: BGP, and the facts by segment."""
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from typing import Final
 
 from pyvelo.core import Origin
 from pyvelo.manage.flatten import render_path
 from pyvelo.manage.model import Edge
 from pyvelo.manage.model.edge import Bgp
-from pyvelo.view.answer import Item, Unseen, shown_name
-from pyvelo.view.facts import (
-    Fact,
-    bgp,
-    high_availability,
-    netflow,
-    ntp,
-    ospf,
-    snmp,
-    static_routes,
-    syslog,
-)
+from pyvelo.view.answer import Item, Unseen, bracketed, shown_name
+from pyvelo.view.facts import BGP, ROUTING, SERVICES, Fact, static_routes
 from pyvelo.view.layers import Reading, Subject, label
 from pyvelo.view.section import Shown
 from pyvelo.view.words import words
 
-type _Read = Callable[[Subject], tuple[Fact, ...]]
-
-_ROUTING: Final[Mapping[str, _Read]] = {"BGP": bgp, "OSPF": ospf}
-_SERVICES: Final[Mapping[str, _Read]] = {
-    "HA": high_availability,
-    "SNMP": snmp,
-    "NTP": ntp,
-    "syslog": syslog,
-    "NetFlow": netflow,
-}
 _EVERYWHERE: Final = "all segments"
 
 
 def _heading(segment: str | None) -> str:
-    return f"[{_EVERYWHERE if segment is None else shown_name(segment)}]"
+    return bracketed(_EVERYWHERE if segment is None else segment)
 
 
 def _switch(name: str, found: Iterable[Fact]) -> str:
@@ -107,14 +87,14 @@ def _unread_profile_bgp(subject: Subject, found: Iterable[Fact]) -> list[Unseen]
 
 def routing(subject: Subject) -> Shown:
     """The static routes, BGP with its neighbors and filters, and OSPF."""
-    switches = {name: read(subject) for name, read in _ROUTING.items()}
+    switches = {one.name: one.read(subject) for one in ROUTING}
     routes = static_routes(subject)
     items = [
         Item(_heading(fact.segment), f"  {fact.line}")
         for found in switches.values()
         for fact in found
     ]
-    unseen = _unread_profile_bgp(subject, switches["BGP"])
+    unseen = _unread_profile_bgp(subject, switches[BGP.name])
     if (reading := subject.edge_reading) is not None:
         items += _bgp_items(reading)
         unseen += [
@@ -136,7 +116,7 @@ def routing(subject: Subject) -> Shown:
 
 def services(subject: Subject) -> Shown:
     """High availability, SNMP, NTP, syslog and NetFlow."""
-    found = {name: read(subject) for name, read in _SERVICES.items()}
+    found = {one.name: one.read(subject) for one in SERVICES}
     items = [
         Item(_heading(fact.segment), f"  {fact.line}")
         for facts_found in found.values()
