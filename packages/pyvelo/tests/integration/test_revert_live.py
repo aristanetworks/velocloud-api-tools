@@ -54,6 +54,7 @@ from __future__ import annotations
 
 import copy
 import uuid
+from collections.abc import Callable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
@@ -108,7 +109,7 @@ from pyvelo.core.rebase import RawChange, raw_changes
 from pyvelo.testing.operations import stub
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, Awaitable, Callable
+    from collections.abc import AsyncGenerator, Awaitable
 
     from pyvelo.client.module_write import ModulePlan
 

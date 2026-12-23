@@ -21,27 +21,22 @@ earlier save would hide another writer's change since.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from pydantic import MISSING
 
 from pyvelo.client.enums.configuration import ConfigurationModuleName
 from pyvelo.client.enums.profiles import GetConfigurationWith
 from pyvelo.client.schemas.configuration import (
+    ConfigurationModuleBase,
+    ConfigurationModuleVersion,
     GetConfiguration,
     GetConfigurationModules,
     module_name,
 )
 from pyvelo.core.base import missing_if_none
-
-if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Sequence
-
-    from pyvelo.client.schemas.configuration import (
-        ConfigurationModuleBase,
-        ConfigurationModuleVersion,
-    )
 
 __all__ = ["ModuleReads"]
 

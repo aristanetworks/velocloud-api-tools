@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Final, Literal
+from typing import Any, Final, Literal
 
 import polars as pl
 
@@ -14,7 +15,7 @@ from pyvelo.frames._edge import link_cells, resolved_edge_cells
 from pyvelo.frames._helpers import cells, field
 from pyvelo.frames._inventory import attr, plain
 from pyvelo.frames._link_insights import LINK_IDENTITY_COLUMNS
-from pyvelo.frames._names import segment_cells
+from pyvelo.frames._names import Names, segment_cells
 from pyvelo.frames.columns import Col
 from pyvelo.frames.enums import FlowGroupBy
 from pyvelo.frames.id_columns import (
@@ -35,13 +36,7 @@ from pyvelo.frames.id_columns import (
     SOURCE_IP,
     SOURCE_MAC,
 )
-from pyvelo.frames.meta import ColumnMeta, Facets
-
-if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
-
-    from pyvelo.frames._names import Names
-    from pyvelo.frames.meta import Direction, FrameEntity, Unit
+from pyvelo.frames.meta import ColumnMeta, Direction, Facets, FrameEntity, Unit
 
 
 def _measure(
