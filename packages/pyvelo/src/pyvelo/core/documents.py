@@ -4,7 +4,7 @@ A document in attribute names is what pyvelo shows of a model: each field by
 its python attribute, each secret as a mask. ``NamedDocumentError`` is what
 reading one back raises where it cannot be read.
 
-This module imports nothing of the package but ``rebase``, so every module
+This module imports nothing of the package but ``path``, so every module
 that reads such a document can raise the one error.
 """
 

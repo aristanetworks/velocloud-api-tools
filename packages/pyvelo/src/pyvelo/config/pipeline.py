@@ -13,7 +13,6 @@ from typing import (
     Final,
     Literal,
     Protocol,
-    TypeIs,
     cast,
     runtime_checkable,
 )
@@ -2161,10 +2160,6 @@ class _SegmentLayer(Protocol):
     def profile_segment_id(self, selector: object) -> object | None: ...
 
 
-def _is_object(value: object) -> TypeIs[dict[object, object]]:
-    return isinstance(value, dict)
-
-
 # Stands for the selector of a segment entry that is left out of the patch.
 _LEFT_OUT = object()
 
@@ -2236,14 +2231,14 @@ def _prepare_segments(
     segment resolver that is not loaded.
     """
     segments = patch.get("segments")
-    if not isinstance(data, _SegmentLayer) or not _is_object(segments):
+    if not isinstance(data, _SegmentLayer) or not is_dict(segments):
         return dict(patch)
     scope = _SegmentScope(data, resolvers, inherited)
     prepared: dict[object, object] = {}
     named: dict[str, Path] = {}
     for selector, value in segments.items():
         key: object = selector
-        if _is_object(value):
+        if is_dict(value):
             where = entry_path(SEGMENTS, selector)
             op = parse_item_op(value, where)
             key, name = _prepare_segment(scope, selector, op, where)
@@ -2757,7 +2752,7 @@ def _edit_of(
     )
     inherited = (
         state.inherited_segment_ids(mod)
-        if edge and _is_object(nested.get("segments"))
+        if edge and is_dict(nested.get("segments"))
         else frozenset[str]()
     )
     return _Edit(

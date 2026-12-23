@@ -66,7 +66,6 @@ from pyvelo.config.reference_mending import hub_list_members, hub_reference_mend
 from pyvelo.config.validation import ValidationError
 from pyvelo.config.validation_warning import ValidationWarning
 from pyvelo.core import ConfigContext, Layered, VcoModel
-from pyvelo.core.base import same_json
 from pyvelo.core.effective import effective_view
 from pyvelo.core.errors import DetachedObjectError
 from pyvelo.core.field_kind import Edge, Effective, Profile
@@ -76,6 +75,7 @@ from pyvelo.core.identity import (
     ResolverNotLoadedError,
     SegmentIdentity,
 )
+from pyvelo.core.json import same_json
 from pyvelo.core.names import ChangeNames, named_path, shown_value
 from pyvelo.core.narrowing import is_dict, is_list
 from pyvelo.core.path import Key, Path

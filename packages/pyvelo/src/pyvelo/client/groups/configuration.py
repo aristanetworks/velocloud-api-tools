@@ -9,7 +9,6 @@ a ``ModuleWriteError`` when it is not known to be stored as planned, and
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Final, cast, final, overload
 
@@ -85,8 +84,11 @@ from pyvelo.core import ConfigContext, RowsModifiedConfirmation, VcoModel
 from pyvelo.core.errors import DetachedObjectError, VcoError
 from pyvelo.core.field_kind import Edge, Profile
 from pyvelo.core.layers import layer_for
+from pyvelo.core.narrowing import is_mapping
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from pyvelo.core.base import IdentityLookup
     from pyvelo.core.response_check import ServerChange
 
@@ -124,9 +126,7 @@ def _require_level_for_a_firewall_row(
 
 def _is_firewall_row(value: object) -> str:
     return (
-        "firewall"
-        if isinstance(value, Mapping) and value.get("name") == "firewall"  # pyright: ignore[reportUnknownMemberType]
-        else "other"
+        "firewall" if is_mapping(value) and value.get("name") == "firewall" else "other"
     )
 
 

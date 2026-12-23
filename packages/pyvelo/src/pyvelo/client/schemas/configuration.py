@@ -13,8 +13,8 @@ import copy
 import datetime as dt
 import json
 import uuid
-from collections.abc import Mapping, Sequence
 from typing import (
+    TYPE_CHECKING,
     Annotated,
     Any,
     ClassVar,
@@ -23,7 +23,6 @@ from typing import (
     Literal,
     Self,
     TypeAliasType,
-    TypeIs,
     cast,
     get_args,
     get_origin,
@@ -89,12 +88,11 @@ from pyvelo.core.base import JsonObject, VcoModelBase, field_models
 from pyvelo.core.field_kind import Composed, Edge, Effective, L, Profile
 from pyvelo.core.fields import Resolvable
 from pyvelo.core.identity import EdgeIdentity, ProfileIdentity
-from pyvelo.core.narrowing import is_dict, is_int, is_list
+from pyvelo.core.narrowing import is_dict, is_int, is_list, is_mapping
 from pyvelo.core.path import Path
 
-
-def _is_mapping(value: object) -> TypeIs[Mapping[object, object]]:
-    return isinstance(value, Mapping)
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
 
 
 def capture_key(
@@ -144,7 +142,7 @@ class ConfigurationModuleBase(VcoModel):
         handler: ModelWrapValidatorHandler[Self],
         info: ValidationInfo,
     ) -> Self:
-        if not _is_mapping(value):
+        if not is_mapping(value):
             # An existing instance keeps the snapshot it already has.
             return handler(value)
         try:
@@ -162,7 +160,7 @@ class ConfigurationModuleBase(VcoModel):
         module._raw_refs = raw_refs
         module._raw_mode = info.mode
         context: object = info.context
-        loaded = context.get("refs_loaded", True) if _is_mapping(context) else True
+        loaded = context.get("refs_loaded", True) if is_mapping(context) else True
         module._refs_loaded = loaded is not False
         data: object = getattr(module, "data", None)
         if module._refs_loaded and isinstance(data, VcoModel):
@@ -981,7 +979,7 @@ def _module_or_count(value: object) -> str:
     """
     if isinstance(value, ConfigurationModuleBase):
         return "module"
-    if _is_mapping(value):
+    if is_mapping(value):
         name = value.get("name")
         if isinstance(name, str) and name in _MODULE_NAMES:
             return "module"

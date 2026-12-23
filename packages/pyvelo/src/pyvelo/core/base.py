@@ -102,7 +102,8 @@ from .fields import (
     ref_only_defaults,
     resolve_ctx_default,
 )
-from .narrowing import is_dict, is_list
+from .json import same_json
+from .narrowing import is_dict, is_list, is_mapping
 from .owned import Owned, unwrap
 from .path import (
     Key,
@@ -180,34 +181,6 @@ def aware_time(value: object) -> dt.datetime | None:
     return parsed if parsed.tzinfo is not None else None
 
 
-def same_json(a: object, b: object) -> bool:
-    """Whether *a* and *b* are the same JSON value: how a save compares two values.
-
-    A boolean is the same only as an equal boolean: ``false`` is not ``0`` and
-    ``true`` is not ``1``, as for the VCO, which converts neither into the
-    other. Two numbers are the same when their values are (``1`` and ``1.0``):
-    the VCO stores one number for both. Two lists are the same item by item,
-    two objects key by key (any ``dict`` is an object, whatever its class);
-    anything else is compared by ``==``. An object is the same as itself, as
-    in Python's own equality of containers.
-    """
-    if a is b:
-        return True
-    if isinstance(a, bool) or isinstance(b, bool):
-        return isinstance(a, bool) and isinstance(b, bool) and a == b
-    if is_list(a) and is_list(b):
-        return len(a) == len(b) and all(
-            same_json(x, y) for x, y in zip(a, b, strict=True)
-        )
-    if is_dict(a) and is_dict(b):
-        return a.keys() == b.keys() and all(same_json(a[k], b[k]) for k in a)
-    return a == b
-
-
-def _is_mapping(value: object) -> TypeIs[Mapping[object, object]]:
-    return isinstance(value, Mapping)
-
-
 _NOT_JSON: Final = (
     "a named document is JSON (an object, a list, text, a number, true, false or "
     "null), and this holds a {what} of type {type}. Only JSON is read: an "
@@ -249,7 +222,7 @@ def plain_json(
     the keys of a ``dict`` are kept as they are.
     """
     exact = loaded is not None
-    if is_dict(value) or (not exact and _is_mapping(value)):
+    if is_dict(value) or (not exact and is_mapping(value)):
         plain: dict[object, object] = {}
         for key, item in value.items():
             if isinstance(key, str):
@@ -282,7 +255,7 @@ def _field_value(obj: object, name: str) -> object:
 
 def _level_from_context(context: object) -> ConfigContext | None:
     """Read ``config_level`` from a pydantic validation or serialization context."""
-    level = context.get("config_level") if _is_mapping(context) else None
+    level = context.get("config_level") if is_mapping(context) else None
     return level if isinstance(level, ConfigContext) else None
 
 
@@ -671,7 +644,7 @@ def _install_ref_filling(cls: type[VcoModelBase]) -> None:  # noqa: C901 (existi
             self: VcoModelBase, validation_context: object, /
         ) -> None:
             previous_post_init(self, validation_context)
-            in_patch = _is_mapping(validation_context) and bool(
+            in_patch = is_mapping(validation_context) and bool(
                 validation_context.get("patch")
             )
             for name in type(self)._ref_only_fields:  # pyright: ignore[reportPrivateUsage]
@@ -956,7 +929,7 @@ class VcoModelBase(BaseModel):
         context_level = _level_from_context(context)
         # info.by_alias is typed bool, but pydantic passes None when the caller
         # didn't set by_alias. The two modes treat None differently (see below).
-        if _is_mapping(context) and "compact" in context:
+        if is_mapping(context) and "compact" in context:
             # Compact dumps use python names unless by_alias=True is passed.
             return _compact_dump(
                 self,

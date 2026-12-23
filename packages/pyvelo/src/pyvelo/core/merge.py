@@ -55,7 +55,6 @@ from .base import (
     list_kind,
     python_name,
     same_held,
-    same_json,
 )
 from .field_kind import Edge, Kind, field_kind
 from .fields import (
@@ -70,6 +69,7 @@ from .fields import (
     is_secret,
 )
 from .identity import ResolutionError, ResolverNotLoadedError, resolution_error
+from .json import same_json
 from .kinds import carried_fields, changed_kind, shared_fields
 from .layers import LayeredBase, clear_server_owned, group_of, groups_of, inner_adapter
 from .narrowing import is_dict, is_list
