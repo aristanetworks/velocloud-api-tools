@@ -1,4 +1,4 @@
-"""The errors of ``pyvelo.client.exceptions`` survive pickle and copy.
+"""The errors pyvelo raises survive pickle and copy.
 
 Each keeps its class and attributes.
 """

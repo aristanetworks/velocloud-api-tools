@@ -1,5 +1,3 @@
-# The cycle is through ``pyvelo.client.exceptions``, whose annotation-only imports name
-# ``module_check``, which imports this module for ``APPEND_ONLY_REF_NAMES``.
 """The ref rows an edit adds and removes, and the complete refs to send.
 
 Both follow by difference of the declared owners.

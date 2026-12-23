@@ -1,10 +1,12 @@
-"""Checks that narrow an object to a list, a dict, an int or a number."""
+"""Checks that narrow an object to a list, a dict, an int or a number.
 
-from __future__ import annotations
+Patches, pydantic contexts and field values arrive untyped. A bare
+``isinstance(x, dict)`` narrows to ``dict[Unknown, Unknown]``; these narrow to
+``object`` elements instead, so code that uses the elements still has to check
+their types. For a value already known to be JSON, use the checks of ``json``.
+"""
 
-from typing import (
-    TypeIs,
-)
+from typing import TypeIs
 
 
 def is_list(value: object) -> TypeIs[list[object]]:

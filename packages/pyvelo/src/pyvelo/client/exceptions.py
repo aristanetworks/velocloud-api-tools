@@ -19,9 +19,12 @@ from typing import TYPE_CHECKING, Any, Final, Literal, cast, override
 
 from pydantic import MISSING
 
+from pyvelo.client.derived_refs import APPEND_ONLY_REF_NAMES
 from pyvelo.client.enums.configuration import python_module_name
+from pyvelo.client.models.configuration.ref_owners import SEGMENT_REF
 from pyvelo.core.base import VcoModel, field_models, wire_name
 from pyvelo.core.changes import patch_of
+from pyvelo.core.errors import VcoError
 from pyvelo.core.names import named_path, named_value, shown_value
 from pyvelo.core.narrowing import is_list
 from pyvelo.core.patch import selector_of
@@ -45,8 +48,6 @@ if TYPE_CHECKING:
     from pyvelo.client.schemas.configuration import ConfigurationModuleBase
     from pyvelo.core.mending import MendingKind, MendingPatch
     from pyvelo.core.response_check import PlannedChange, ServerChange
-from pyvelo.client.derived_refs import APPEND_ONLY_REF_NAMES
-from pyvelo.core.errors import VcoError
 
 
 class VcoClientNotInitializedError(VcoError):
@@ -1749,11 +1750,6 @@ def _provider_value(edits: Sequence[PlannedChange]) -> object:
     return added
 
 
-_SEGMENT_REF: Final = "deviceSettings:segment"
-"""The ref name of a segment's row; ``ref_owners.SEGMENT_REF``, which this module cannot
-import (a cycle)."""
-
-
 def _json_objects(value: object) -> list[dict[str, object]]:
     """The objects of *value*, a list or one object; none for anything else."""
     items = value if isinstance(value, list) else [value]
@@ -1808,7 +1804,7 @@ def _stored_segment(
         return None
     rows = [
         row
-        for row in _json_objects(_json_field(redo.module.raw_refs, _SEGMENT_REF))
+        for row in _json_objects(_json_field(redo.module.raw_refs, SEGMENT_REF))
         if row.get("enterpriseObjectId") in object_ids
     ]
     by_id = {_json_field(row, "data", "segmentId") for row in rows} - {None}

@@ -5,7 +5,7 @@ import pyvelo.client
 import pyvelo.config
 import pyvelo.core
 from pyvelo.client import exceptions
-from pyvelo.core import base, errors, fields, mending, merge, patch, rebase
+from pyvelo.core import base, errors, fields, mending, merge, patch, path, rebase
 
 
 class TestValidationReexports:
@@ -62,9 +62,9 @@ class TestPatchToolReexports:
             "address_path": merge,
             "position_of": patch,
             "patch_key": patch,
-            "Path": rebase,
-            "Key": rebase,
-            "key_text": rebase,
+            "Path": path,
+            "Key": path,
+            "key_text": path,
             "item_key_text": rebase,
             "is_positional": fields,
             "get_name_of": fields,

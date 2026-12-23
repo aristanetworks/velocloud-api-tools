@@ -29,8 +29,7 @@ patch
 """
 
 # merge_patch imports merge.py inside the method; merge.py imports this module.
-# So do the methods of the named pair with names.py, secrets.py and documents.py.
-# _raise_detached imports pyvelo.client.exceptions, which imports pyvelo.core.
+# So do the methods of the named pair with names.py and secrets.py.
 # pyright: reportImportCycles=false
 
 from __future__ import annotations
@@ -53,7 +52,6 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from enum import Enum, IntEnum, auto
 from typing import (
-    TYPE_CHECKING,
     Annotated,
     Any,
     ClassVar,
@@ -97,6 +95,9 @@ from pydantic.fields import FieldInfo
 from pydantic.json_schema import SkipJsonSchema
 from pydantic_core import PydanticUndefined
 
+from pyvelo.core.errors import DetachedObjectError
+
+from .documents import NamedDocumentError
 from .fields import (
     CONTEXT_NOT_SET,
     Alias,
@@ -111,14 +112,8 @@ from .fields import (
     ref_only_defaults,
     resolve_ctx_default,
 )
-from .owned import Owned, unwrap
-
-if TYPE_CHECKING:
-    from .path import Path
-from pyvelo.core.errors import DetachedObjectError
-
-from .documents import NamedDocumentError
 from .narrowing import is_dict, is_list
+from .owned import Owned, unwrap
 from .patch import PatchError
 from .path import Path
 
@@ -172,15 +167,6 @@ class IdentityLookup(Protocol):
     def identities[T](self, identity_type: type[T], /) -> Collection[T]:
         """The loaded identities of *identity_type*; empty when none are loaded."""
         ...
-
-
-# ---------------------------------------------------------------------------
-# Runtime narrowing helpers
-# ---------------------------------------------------------------------------
-# Patches, pydantic contexts and field values reach this module untyped. A
-# bare ``isinstance(x, dict)`` narrows to ``dict[Unknown, Unknown]``; these
-# helpers narrow to ``object`` elements instead, so code that uses the
-# elements still has to check their types.
 
 
 def aware_time(value: object) -> dt.datetime | None:

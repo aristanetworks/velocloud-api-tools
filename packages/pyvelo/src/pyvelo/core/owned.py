@@ -486,7 +486,6 @@ def _key(owner: Layered[Edge], field: str) -> str:
 
 
 def _null_is_inherit(owner: Layered[Edge], field: str) -> PatchError:
-
     key = _key(owner, field)
     return PatchError(
         f"null is not a local value of {key}: a null at this key means the edge "
@@ -519,7 +518,6 @@ def _validate_inner(owner: Layered[Edge], field: str, value: object) -> object:
 
 
 def _unbound(owner: Layered[Edge] | None, field: str) -> Exception:
-
     where = f"{type(owner).__name__}.{field}" if owner is not None else "this Owned"
     key = _key(owner, field) if owner is not None else "<key>"
     return UnboundError(
@@ -553,7 +551,6 @@ def group_of(owner: Layered[Edge], field: str) -> OwnedGroup | None:
 def _refuse_member(
     owner: Layered[Edge], field: str, group: OwnedGroup, intent: str
 ) -> None:
-
     cls = type(owner)
     handle = f"{group.attribute}"
     anchor_key = _key(owner, group.anchor)
@@ -593,7 +590,6 @@ def _refuse_member(
 
 
 def _refuse_null_member(owner: Layered[Edge], field: str, group: OwnedGroup) -> Never:
-
     where = f"{type(owner).__name__}.{field}"
     message = (
         f'{where} is a member of the group "{group.name}", and neither the profile '
