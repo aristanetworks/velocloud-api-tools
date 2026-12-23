@@ -35,6 +35,7 @@ pyvelo = { git = "https://github.com/aristanetworks/velocloud-api-tools.git", su
 | `pyvelo.client.module_plan`, `pyvelo.client.module_write`, `pyvelo.client.module_check` | `ModulePlan` (what a write of a module changes) and `ModuleWrite` (a write that was stored: the module as stored, the changes `applied`, `left_out` and `server_changes`), then `plan_module` and `check_module_write`, which make them |
 | `pyvelo.config` | `ConfigPipeline` and `build_default_pipeline` (load → apply → save, and revert), `ConfigState`, `ConfigPlan`, `SaveResult`, the patch helpers and the errors of a patch and a save: see [CONFIGURATION.md](CONFIGURATION.md) |
 | `pyvelo.manage` | The engine for configuration files: it compares the files with a VCO, plans the changes and applies them (`python -m pyvelo.manage`). `pyvelo.config` is the older pipeline and gets fixes only |
+| `pyvelo.view` | Read-only answers about what a tenant's edges are configured to do, in text small enough for a model to read whole; each answer says what it could not show |
 | `pyvelo.config.validation` | `Validator` Protocol, `ValidatorRegistry`, `@validator` decorator, `ConfigStateLike` Protocol, `ValidationError`, `ValidationResult` |
 | `pyvelo.resolvers.base` | `Resolver` Protocol (one type parameter, the identity), `BaseResolver`, `ResolverRegistry` (`lookup`, `lookup_by`, `resolve`, `find`, `identities`), `ResolverContext`, `ResolutionError` |
 | `pyvelo.resolvers.*` | Concrete resolvers: edge, segment, profile, address_group, application, service_group, license, link, network_service, hub |

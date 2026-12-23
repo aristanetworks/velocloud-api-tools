@@ -36,13 +36,13 @@ class LabVco:
     def count(self, method: str) -> int:
         return Counter(m for m, _ in self.calls)[method]
 
-    def client(self) -> VcoClient:
+    def client(self, *, read_only: bool = True) -> VcoClient:
         return VcoClient(
             "vco.example.invalid",
             "test-token",
             max_retries=0,
             transport=make_transport(self.handle),
-            read_only=True,
+            read_only=read_only,
         )
 
     def handle(self, request: httpx2.Request) -> httpx2.Response:
@@ -85,11 +85,19 @@ class LabVco:
         }
         return [own, self._profile(cast("str", entry["profile"]))]
 
+    def _with_configuration(self, entry: Row) -> Json:
+        profile = cast("Row", self.profiles[cast("str", entry["profile"])]["record"])
+        listed: Row = {"id": profile["id"], "name": profile["name"]}
+        configuration: Row = {"enterprise": listed}
+        return {**cast("Row", entry["record"]), "configuration": configuration}
+
     def _enterprise(self) -> Json:
         return {"id": 1, "created": "2026-12-13T00:00:00.000Z", "name": self.enterprise}
 
-    def _edge_list(self) -> Json:
+    def _edge_list(self, params: dict[str, Json]) -> Json:
         data: list[Json] = [cast("Row", e["record"]) for e in self.edges.values()]
+        if "configuration" in cast("list[Json]", params.get("with", [])):
+            data = [self._with_configuration(e) for e in self.edges.values()]
         return {"metaData": {"more": False}, "data": data}
 
     def answer(self, method: str, params: dict[str, Json]) -> Json:
@@ -99,7 +107,7 @@ class LabVco:
                 cast("Row", e["record"]) for e in self.profiles.values()
             ],
             "configuration/getConfiguration": lambda: self._profile_by_id(params["id"]),
-            "enterprise/getEnterpriseEdgeList": self._edge_list,
+            "enterprise/getEnterpriseEdgeList": lambda: self._edge_list(params),
             "edge/getEdgeConfigurationStack": lambda: cast(
                 "Json", self._stack(params["edgeId"])
             ),

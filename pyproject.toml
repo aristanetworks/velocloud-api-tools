@@ -38,6 +38,18 @@ source_modules = ["pyvelo.manage", "pyvelo.wire"]
 forbidden_modules = ["pyvelo.config"]
 
 [[tool.importlinter.contracts]]
+name = "The view does not use the old pipeline"
+type = "forbidden"
+source_modules = ["pyvelo.view"]
+forbidden_modules = ["pyvelo.config"]
+
+[[tool.importlinter.contracts]]
+name = "Nothing below the view imports it"
+type = "forbidden"
+source_modules = ["pyvelo.client", "pyvelo.config", "pyvelo.core", "pyvelo.frames", "pyvelo.manage", "pyvelo.resolvers", "pyvelo.wire"]
+forbidden_modules = ["pyvelo.view"]
+
+[[tool.importlinter.contracts]]
 name = "Only the read side knows the wire"
 type = "forbidden"
 source_modules = ["pyvelo.manage.model", "pyvelo.manage.flatten", "pyvelo.manage.ownership", "pyvelo.manage.compare", "pyvelo.manage.plan", "pyvelo.manage.load", "pyvelo.manage.validate", "pyvelo.manage.validate_names", "pyvelo.manage.defaults", "pyvelo.manage.operations", "pyvelo.manage.markers", "pyvelo.manage.state", "pyvelo.manage.state_folder", "pyvelo.manage.state_rename", "pyvelo.manage.state_text", "pyvelo.manage.pending", "pyvelo.manage.guard"]
