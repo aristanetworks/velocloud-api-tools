@@ -102,7 +102,10 @@ class Known:
 
     groups: Mapping[str, Reach]
     vlans: Mapping[int, EdgeVlan]
-    """The edge's VLANs by number; what IPv6 subnets they have is never known."""
+    """The edge's VLANs by number; what IPv6 subnets they have is never known.
+
+    Networks can be routed behind a VLAN, so its subnets never rule a rule out.
+    """
 
     def judged(self, rule: RuleItem, side: Side, end: RuleEnd) -> Judged:
         """How *side* of *rule* stands to *end*."""
@@ -146,10 +149,7 @@ class Known:
         ):
             found = Could.MIGHT
         else:
-            spans = tuple(map(Span.of, subnets))
-            found = self._before_nat(
-                rule, side, _fit(Reach(spans, is_closed=True), _V4, [end])
-            )
+            found = _fit(Reach(tuple(map(Span.of, subnets))), _V4, [end])
         return self._beside_group(rule, side, found)
 
     @staticmethod
@@ -167,9 +167,11 @@ class Known:
             if end.version not in versions:
                 return Could.NO
             return self._version_fit(rule, side, end.version, [end])
+        subnets = {_V4: self._subnets(end.number)}
         fits = {
-            self._version_fit(
-                rule, side, v, self._subnets(end.number) if v == _V4 else None
+            max(
+                self._version_fit(rule, side, v, None),
+                self._version_fit(rule, side, v, subnets.get(v)),
             )
             for v in versions
         }

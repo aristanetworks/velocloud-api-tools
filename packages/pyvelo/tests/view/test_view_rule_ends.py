@@ -222,7 +222,7 @@ ENDS: Final[tuple[RuleEnd, ...]] = (
 async def test_a_strict_answer_is_part_of_the_one_that_is_not(
     end: RuleEnd, side: str, *, edge: bool
 ) -> None:
-    vco = with_vlan_20(with_rules(*MIXED), "10.7.3.1/24")
+    vco = with_vlan_20(with_rules(*MIXED, *LIMITED), "10.7.3.1/24")
     wide = found(await ask(vco, edge=edge, **{side: end}))
     strict = found(await ask(vco, edge=edge, **{side: end}, strict=True))
     assert set(strict) <= set(wide)
@@ -269,26 +269,29 @@ LIMITED: Final = (
 
 
 @pytest.mark.parametrize(
-    ("address", "edge", "kept"),
+    ("address", "edge", "certain"),
     [
-        (
-            "10.7.3.1/24",
-            True,
-            {"in-group": False, "in-part": True, "both-in": False},
-        ),
-        (None, True, dict.fromkeys(("in-group", "out-group", "in-part"), True)),
-        ("10.7.3.1/24", False, dict.fromkeys(("in-group", "out-group"), True)),
+        ("10.7.3.1/24", True, {"in-group", "both-in"}),
+        (None, True, set()),
+        ("10.7.3.1/24", False, set()),
     ],
 )
-async def test_only_a_vlan_subnet_that_is_known_settles_a_rule(
-    address: str | None, *, edge: bool, kept: dict[str, bool]
+async def test_a_known_vlan_subnet_makes_a_rule_certain_but_rules_none_out(
+    address: str | None, *, edge: bool, certain: set[str]
 ) -> None:
     vco = with_vlan_20(with_rules(*LIMITED), address)
-    answer = found(await ask(vco, edge=edge, source=VLAN_20))
-    if address is None or not edge:
-        kept = dict.fromkeys(("in-group", "out-group", "in-part"), True)
-        kept |= {"both-in": True, "both-out": True}
-    assert answer == kept
+    names = ("in-group", "out-group", "in-part", "both-in", "both-out")
+    kept = found(await ask(vco, edge=edge, source=VLAN_20))
+    assert kept == {name: name not in certain for name in names}
+
+
+@pytest.mark.parametrize("end", [VLAN_20, ip_network("198.51.100.1/32")], ids=str)
+async def test_strict_lists_a_rule_for_a_vlan_and_an_address_routed_behind_it(
+    end: RuleEnd,
+) -> None:
+    routed = named("it", vlan(20), source("198.51.100.1"))
+    vco = with_vlan_20(with_rules(routed), "10.7.3.1/24")
+    assert found(await ask(vco, edge=True, source=end, strict=True)) == {"it": False}
 
 
 async def test_a_group_can_win_over_the_vlan_and_address_beside_it() -> None:
@@ -374,14 +377,6 @@ async def test_a_rules_wildcard_mask_is_stored_as_a_netmask(section: str) -> Non
     assert "wildcard mask" not in (await view.find("10.8.0.1")).text
 
 
-async def test_a_vlan_before_nat_is_not_settled_by_its_subnet() -> None:
-    before = both(vlan(20), at("match", "sip_prenat_enabled", value=1))
-    vco = with_vlan_20(with_rules(named("it", before)), "10.7.3.1/24")
-    end = ip_network("192.0.2.1/32")
-    assert found(await ask(vco, edge=True, source=end)) == {"it": True}
-    assert found(await ask(vco, edge=True, source=VlanEnd(30))) == {}
-
-
 async def test_rules_of_a_segment_an_edges_vlan_is_not_in_cannot_apply() -> None:
     vco = with_vlan_20(with_rules(named("own-any"), named("own", vlan(20))), None)
     modules: Any = vco.profiles["ut1-spoke"]["modules"]
@@ -413,9 +408,7 @@ async def test_an_address_is_unsure_for_a_vlan_the_segment_does_not_have() -> No
 )
 async def test_a_vlan_whose_subnets_are_not_certain_settles_nothing(more: Any) -> None:
     vco = with_vlan_20(with_rules(*LIMITED), "10.7.3.1/24", **more)
-    kept = found(await ask(vco, edge=True, source=VLAN_20))
-    assert kept["in-group"]
-    assert kept["out-group"]
+    assert found(await ask(vco, edge=True, source=VLAN_20))["in-group"]
 
 
 async def test_an_odd_field_that_may_limit_a_side_makes_it_unsure() -> None:
@@ -437,18 +430,19 @@ async def test_text_with_an_end_says_what_unclear_rules_it_leaves_out() -> None:
 
 async def test_a_second_subnet_of_a_vlan_counts() -> None:
     second = [{"addressing": {"cidrIp": "198.51.100.1", "cidrPrefix": 24}}]
-    vco = with_vlan_20(with_rules(*LIMITED), "10.7.3.1/24", secondaryIp=second)
-    kept = found(await ask(vco, edge=True, source=VLAN_20))
-    assert kept["out-group"]
+    named_it = with_rules(named("it", vlan(20)))
+    vco = with_vlan_20(named_it, "10.7.3.1/24", secondaryIp=second)
+    end = ip_network("198.51.100.9/32")
+    assert found(await ask(vco, edge=True, source=end)) == {"it": False}
     odd = with_vlan_20(with_rules(*LIMITED), "10.7.3.1/24", secondaryIp=[{"odd": 1}])
-    assert found(await ask(odd, edge=True, source=VLAN_20))["out-group"]
+    assert found(await ask(odd, edge=True, source=VLAN_20))["in-group"]
 
 
-async def test_an_address_outside_the_vlan_of_a_rule_leaves_it_out() -> None:
+async def test_an_address_outside_a_vlans_subnets_may_be_routed_behind_it() -> None:
     vco = with_vlan_20(with_rules(named("v", vlan(20))), "10.7.3.1/24")
     assert found(await ask(vco, edge=True, source=ONE)) == {"v": False}
     elsewhere = ip_network("192.0.2.1/32")
-    assert found(await ask(vco, edge=True, source=elsewhere)) == {}
+    assert found(await ask(vco, edge=True, source=elsewhere)) == {"v": True}
     assert found(await ask(vco, edge=True, source=V6)) == {}
     assert found(await ask(vco, source=elsewhere)) == {"v": True}
 
