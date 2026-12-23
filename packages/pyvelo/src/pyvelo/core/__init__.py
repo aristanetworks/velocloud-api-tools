@@ -1,7 +1,7 @@
 """VcoModel base class, field declaration toolkit, and API types.
 
 This package is split into these submodules:
-- base: VcoModelBase, the class the modules below work on, with serialization;
+- base: VcoModelBase, the base class of every model, with serialization;
   walk_fields, the walk over the fields of a model and the models below it;
   models_below, can_hold and can_hold_field, what a model class can hold; and
   fill_new_item_ids, which gives a new item the IDs its ``NewItemId`` fields call for
@@ -9,11 +9,14 @@ This package is split into these submodules:
   classes with merge_patch and the named documents
 - envelopes: the models API calls share: the JSON-RPC envelope, pages,
   confirmations and filter trees
-- errors: VcoError, the root error, and the errors the core modules raise
+- errors: VcoError, the root error, and UnboundError, GroupOwnershipError and
+  DetachedObjectError
 - path: Path and Key, the parts of a path into a configuration document, and its
   text form
 - narrowing: the checks that narrow an untyped value to a list, a dict, a mapping,
   an int or a number
+- json: JSON values, the absent marker, and same_json and the copy helpers over them
+- enums: the enums the identity types need
 - fields: Field declaration markers, validators, and helpers
 - field_kind: the layers (Edge, Profile, Effective, Composed), Kind, FieldKind and
   field_kind, the kind of a field of a layered model
@@ -22,11 +25,16 @@ This package is split into these submodules:
 - merge: applying a patch to a model, and selecting items of a list
 - validation: how a patched value is validated, and where a validation error is in
   python names
+- changes: patch_of, the patch that makes a list of changes
 - names: a path and a value as pyvelo shows them: fields by attribute name, each item
   by the text that names it alone
 - documents: NamedDocumentError, the refusal of a document in attribute names
 - rebase: the three-way JSON engine, which applies the change between two dumps of
   a model to the document as it was read
+- fixed_list: where a payload changes the fixed part of a FixedList
+- response_check: the comparison of what the VCO stored with what a write meant to
+  change
+- show: how a plan line and a write error show a value
 - owned: Owned, the value an inheritable field holds on the edge layer, its encodings,
   the ownership intents, and Owner, what an Owned asks of the model that holds it
 - layers: LayeredBase, the carriers of the field kinds, Default, the coupled groups of

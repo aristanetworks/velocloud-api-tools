@@ -161,6 +161,17 @@ async def test_a_read_that_names_no_enterprise_looks_up_its_group_s_default(
     assert server.enterprises_asked == [42]
 
 
+async def test_the_enterprise_a_request_names_wins_over_its_group_s_default(
+    mock_vco_client: MockVcoClientFactory,
+) -> None:
+    server = FakeSearch(_hit_rows(1, timedelta(minutes=1)))
+    group = FirewallGroup(await mock_vco_client(server), enterprise_id=42)
+
+    _ = await group.get_firewall_logs(_request())
+
+    assert server.enterprises_asked == [7]
+
+
 async def test_a_filtered_read_asks_for_one_row_first_then_sends_the_filter(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:

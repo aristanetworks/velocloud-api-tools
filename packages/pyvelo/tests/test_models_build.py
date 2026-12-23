@@ -10,8 +10,9 @@ parameters, so such a model fails here.
 A ``type`` alias and the bound, constraints and default of a type parameter
 are evaluated only when they are first read, so one that names an import kept
 under ``if TYPE_CHECKING:`` fails then too. The second test reads the source of
-the package and of the tests, and finds each one that names something a module
-binds only under that guard, wherever it is declared.
+the package and of the tests, and finds each one, wherever it is declared, that
+names something its module binds only under a module-level guard. An alias
+declared inside the guard is never read at runtime and is left alone.
 """
 
 import ast
@@ -21,7 +22,7 @@ import pkgutil
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from types import ModuleType
-from typing import TypeIs
+from typing import NamedTuple
 
 import pytest
 import pyvelo
@@ -70,9 +71,7 @@ def test_the_model_builds(model: type[BaseModel]) -> None:
     assert model.__pydantic_complete__
 
 
-def _is_guard(node: ast.stmt) -> TypeIs[ast.If]:
-    if not isinstance(node, ast.If):
-        return False
+def _is_guard(node: ast.If) -> bool:
     test = node.test
     return (isinstance(test, ast.Name) and test.id == "TYPE_CHECKING") or (
         isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
@@ -88,45 +87,69 @@ def _names_bound(statements: Iterable[ast.stmt]) -> set[str]:
             names.add(node.name)
         elif isinstance(node, ast.TypeAlias):
             names.add(node.name.id)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            names.update(
+                name.id
+                for target in targets
+                for name in ast.walk(target)
+                if isinstance(name, ast.Name)
+            )
+        elif isinstance(node, ast.If) and not _is_guard(node):
+            names |= _names_bound([*node.body, *node.orelse])
+        elif isinstance(node, ast.Try):
+            handled = [s for handler in node.handlers for s in handler.body]
+            names |= _names_bound([*node.body, *handled, *node.orelse, *node.finalbody])
     return names
 
 
-def _guarded_names(tree: ast.Module) -> set[str]:
-    guards = [node for node in tree.body if _is_guard(node)]
-    at_runtime = [node for node in tree.body if not _is_guard(node)]
+class _Split(NamedTuple):
+    guarded: list[ast.stmt]
+    at_runtime: list[ast.stmt]
+
+
+def _split(tree: ast.Module) -> _Split:
+    guards = [n for n in tree.body if isinstance(n, ast.If) and _is_guard(n)]
+    at_runtime = [node for node in tree.body if node not in guards]
     at_runtime += [node for guard in guards for node in guard.orelse]
-    return _names_bound(n for guard in guards for n in guard.body) - _names_bound(
-        at_runtime
-    )
+    return _Split([node for guard in guards for node in guard.body], at_runtime)
 
 
-def _read_late(tree: ast.Module) -> Iterator[ast.expr]:
-    for node in ast.walk(tree):
-        if isinstance(node, ast.TypeAlias):
-            yield node.value
+class _ReadLate(NamedTuple):
+    expression: ast.expr
+    parameters: frozenset[str]
+
+
+def _read_late(statements: Iterable[ast.stmt]) -> Iterator[_ReadLate]:
+    for node in (n for statement in statements for n in ast.walk(statement)):
         if not isinstance(
             node, (ast.TypeAlias, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
         ):
             continue
-        for parameter in node.type_params:
+        declared = [
+            p
+            for p in node.type_params
+            if isinstance(p, (ast.TypeVar, ast.ParamSpec, ast.TypeVarTuple))
+        ]
+        parameters = frozenset(p.name for p in declared)
+        if isinstance(node, ast.TypeAlias):
+            yield _ReadLate(node.value, parameters)
+        for parameter in declared:
             if isinstance(parameter, ast.TypeVar) and parameter.bound is not None:
-                yield parameter.bound
-            if (
-                isinstance(parameter, (ast.TypeVar, ast.ParamSpec, ast.TypeVarTuple))
-                and parameter.default_value is not None
-            ):
-                yield parameter.default_value
+                yield _ReadLate(parameter.bound, parameters)
+            if parameter.default_value is not None:
+                yield _ReadLate(parameter.default_value, parameters)
 
 
 def _guarded_names_read_late(path: Path) -> list[str]:
-    tree = ast.parse(path.read_text())
-    guarded = _guarded_names(tree)
+    split = _split(ast.parse(path.read_text()))
+    guarded = _names_bound(split.guarded) - _names_bound(split.at_runtime)
     return sorted(
         {
             f"{path}:{name.lineno} {name.id}"
-            for expression in _read_late(tree)
-            for name in ast.walk(expression)
-            if isinstance(name, ast.Name) and name.id in guarded
+            for late in _read_late(split.at_runtime)
+            for name in ast.walk(late.expression)
+            if isinstance(name, ast.Name) and name.id in guarded - late.parameters
         }
     )
 
