@@ -10,7 +10,8 @@ from pydantic import MISSING, Field
 from pyvelo.client.models.configuration.device_settings.segment import SegmentDns
 from pyvelo.core import KeyField, VcoModel
 from pyvelo.core.changes import patch_of
-from pyvelo.core.rebase import ItemMove, ItemPlace, Key, Path, RawChange, raw_changes
+from pyvelo.core.path import Key, Path
+from pyvelo.core.rebase import ItemMove, ItemPlace, RawChange, raw_changes
 
 from .patch_models import Root
 

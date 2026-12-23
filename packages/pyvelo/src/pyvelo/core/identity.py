@@ -35,7 +35,7 @@ from pyvelo.core.enums import ModelNumber, NetworkSegmentType
 from pyvelo.core.mending import backhaul_hub_mending
 
 if TYPE_CHECKING:
-    from pyvelo.core.rebase import Path
+    from pyvelo.core.path import Path
 
 
 class ResolutionError(KeyError):

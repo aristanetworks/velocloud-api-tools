@@ -15,7 +15,7 @@ from pyvelo.client.models.configuration.qos import CosMapping, QosRule, SlaSetti
 from pyvelo.client.module_write import plan_module
 from pyvelo.client.schemas.configuration import QosConfigurationModule
 from pyvelo.core import ConfigContext, Edge, Profile
-from pyvelo.core.rebase import Key, Path
+from pyvelo.core.path import Key, Path
 from segment_helpers import GLOBAL, GUEST, descriptor, qos_entry
 
 from .write_helpers import qos_mod

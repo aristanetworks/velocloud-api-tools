@@ -24,14 +24,12 @@ from pyvelo.core.base import VcoModel, field_models, is_list, wire_name
 from pyvelo.core.changes import patch_of
 from pyvelo.core.names import named_path, named_value, shown_value
 from pyvelo.core.patch import selector_of
+from pyvelo.core.path import Key, Path, PathPart
 from pyvelo.core.rebase import (
     ItemMove,
     ItemPart,
     ItemPlace,
-    Key,
     KeyedList,
-    Path,
-    PathPart,
     RawChange,
     item_parts,
     item_text,

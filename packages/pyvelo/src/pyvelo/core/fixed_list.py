@@ -18,11 +18,11 @@ from collections.abc import Iterator
 
 from pyvelo.core.base import VcoModel, is_dict, is_list, same_json
 from pyvelo.core.fields import FixedList, get_fixed_list
+from pyvelo.core.path import Path
 from pyvelo.core.rebase import (
     KeyedList,
     ModelMap,
     Node,
-    Path,
     item_parts,
     key_forms,
     node_child,

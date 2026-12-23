@@ -483,7 +483,7 @@ def _key(owner: Layered[Edge], field: str) -> str:
 
 def _null_is_inherit(owner: Layered[Edge], field: str) -> PatchError:
     from .patch import PatchError  # noqa: PLC0415 (patch imports this module, through rebase)
-    from .rebase import Path  # noqa: PLC0415 (rebase imports this module)
+    from .path import Path  # noqa: PLC0415 (rebase imports this module)
 
     key = _key(owner, field)
     return PatchError(
@@ -506,7 +506,7 @@ def _validate_inner(owner: Layered[Edge], field: str, value: object) -> object:
     from .base import field_models  # noqa: PLC0415 (base imports this module)
     from .layers import inner_adapter  # noqa: PLC0415 (layers imports this module)
     from .merge import validate_patched_value  # noqa: PLC0415 (merge imports this module)
-    from .rebase import Path  # noqa: PLC0415 (rebase imports this module)
+    from .path import Path  # noqa: PLC0415 (rebase imports this module)
 
     cls = type(owner)
     return validate_patched_value(

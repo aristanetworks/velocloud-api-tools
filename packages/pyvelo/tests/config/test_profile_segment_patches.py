@@ -32,7 +32,7 @@ from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.config.state import ConfigState
 from pyvelo.core import PatchError, Profile, add, delete
 from pyvelo.core.identity import NetworkServiceIdentity, ResolutionError
-from pyvelo.core.rebase import Key, Path
+from pyvelo.core.path import Key, Path
 from pyvelo.resolvers.base import ResolverRegistry
 from pyvelo.testing import make_network_service_resolver
 from refs_helpers import DS_ID

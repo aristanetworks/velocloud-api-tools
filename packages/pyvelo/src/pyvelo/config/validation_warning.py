@@ -2,7 +2,8 @@
 
 from dataclasses import dataclass
 
-from pyvelo.core.rebase import Path, path_segment
+from pyvelo.core.path import Path
+from pyvelo.core.rebase import path_segment
 
 
 @dataclass

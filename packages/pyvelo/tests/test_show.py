@@ -4,7 +4,8 @@ import uuid
 from typing import override
 
 from pydantic import MISSING
-from pyvelo.core.rebase import ItemMove, ItemPlace, Key, Path
+from pyvelo.core.path import Key, Path
+from pyvelo.core.rebase import ItemMove, ItemPlace
 from pyvelo.core.show import (
     moves_text,
     patch_text,

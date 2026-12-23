@@ -28,7 +28,8 @@ from pydantic.fields import FieldInfo
 from .base import VcoModel, field_models, is_dict, is_list
 from .fields import get_key_spec, is_new_item_id
 from .owned import unwrap
-from .rebase import Key, Path, item_key
+from .path import Key, Path
+from .rebase import item_key
 
 
 @functools.cache

@@ -8,7 +8,8 @@ from pyvelo.client.schemas.configuration import FirewallConfigurationModule
 from pyvelo.core import ConfigContext
 from pyvelo.core.base import same_json
 from pyvelo.core.layers import Edge
-from pyvelo.core.rebase import Path, raw_changes, rebase
+from pyvelo.core.path import Path
+from pyvelo.core.rebase import raw_changes, rebase
 from pyvelo.core.response_check import PlannedChange, check_response
 from pyvelo.testing import make_module_json
 

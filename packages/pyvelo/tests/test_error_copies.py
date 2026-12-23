@@ -63,7 +63,7 @@ from pyvelo.core.identity import (
 from pyvelo.core.layers import Edge
 from pyvelo.core.mending import backhaul_hub_mending
 from pyvelo.core.patch import PatchError
-from pyvelo.core.rebase import Key, Path
+from pyvelo.core.path import Key, Path
 from pyvelo.core.references import Reference
 from pyvelo.testing import as_stored
 from subclasses import subclasses

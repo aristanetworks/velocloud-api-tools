@@ -48,7 +48,8 @@ from pyvelo.core.identity import (
     SegmentIdentity,
 )
 from pyvelo.core.layers import Edge, Profile, layer_for
-from pyvelo.core.rebase import AddedItem, Key, Path
+from pyvelo.core.path import Key, Path
+from pyvelo.core.rebase import AddedItem
 from pyvelo.testing import make_module_json
 from refs_helpers import (
     DNS_A,

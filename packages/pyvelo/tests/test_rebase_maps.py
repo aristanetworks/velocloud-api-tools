@@ -8,8 +8,8 @@ from typing import Annotated
 from pydantic import MISSING, Field
 from pyvelo.core import ConfigContext, EdgeOnly, VcoModel
 from pyvelo.core.fields import KeyField, OverrideFlag
+from pyvelo.core.path import Path
 from pyvelo.core.rebase import (
-    Path,
     RawChange,
     find_lossy_assignments,
     is_override_flag,

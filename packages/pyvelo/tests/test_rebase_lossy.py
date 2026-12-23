@@ -4,12 +4,8 @@ from typing import Annotated
 from pydantic import MISSING, Field
 from pyvelo.core import ConfigContext, EdgeOnly, VcoModel
 from pyvelo.core.fields import KeyField, OverrideFlag
-from pyvelo.core.rebase import (
-    Path,
-    find_lossy_assignments,
-    is_override_flag,
-    rebase,
-)
+from pyvelo.core.path import Path
+from pyvelo.core.rebase import find_lossy_assignments, is_override_flag, rebase
 
 from .test_rebase import Root, Rs
 

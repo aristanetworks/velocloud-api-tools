@@ -38,17 +38,13 @@ from .layers import field_shape
 from .merge import item_selector, item_selectors, select_items
 from .owned import unwrap
 from .patch import PatchError, patch_key, selector_of
+from .path import Key, KeyValue, Path, PathPart, key_text
 from .rebase import (
     ItemPart,
-    Key,
     KeyForm,
-    KeyValue,
     PairedList,
-    Path,
-    PathPart,
     compared_form,
     item_key,
-    key_text,
     node_field,
     same_key,
 )

@@ -16,7 +16,7 @@ from pyvelo.client.models.configuration.device_settings import NatRule
 from pyvelo.core import Alias, PatchError, VcoModel, add
 from pyvelo.core.fields import KeyField, Lenient, NoneIsFalse, Resolvable
 from pyvelo.core.identity import SegmentIdentity
-from pyvelo.core.rebase import Path
+from pyvelo.core.path import Path
 from pyvelo.resolvers.base import ResolutionError, ResolverRegistry
 
 from .patch_models import Hop, Root, Rule, Sub

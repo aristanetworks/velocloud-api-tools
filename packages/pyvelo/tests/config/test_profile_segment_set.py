@@ -28,7 +28,7 @@ from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.config.state import ConfigPlan, ConfigState
 from pyvelo.core.layers import Profile
 from pyvelo.core.names import named_value
-from pyvelo.core.rebase import Path
+from pyvelo.core.path import Path
 from pyvelo.testing import make_module_json
 from refs_helpers import QOS_ID
 from segment_helpers import (

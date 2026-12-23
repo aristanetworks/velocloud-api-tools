@@ -23,7 +23,7 @@ from pyvelo.client.schemas.configuration import (
 from pyvelo.config.state import ConfigPlan, ConfigState
 from pyvelo.core import VcoModel
 from pyvelo.core.layers import Edge
-from pyvelo.core.rebase import Key, Path
+from pyvelo.core.path import Key, Path
 from pyvelo.resolvers.base import ResolverContext
 from pyvelo.testing import as_stored, make_module_json
 

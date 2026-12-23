@@ -145,14 +145,12 @@ from pyvelo.core.layers import Edge, Layered, Profile
 from pyvelo.core.merge import nested_under
 from pyvelo.core.names import ChangeNames, named_path, shown_value
 from pyvelo.core.owned import UnflaggedInUse, unflagged_in_use_at
+from pyvelo.core.path import Key, Path, PathPart
 from pyvelo.core.rebase import (
     ItemMove,
     ItemPart,
     ItemPlace,
-    Key,
     PairedList,
-    Path,
-    PathPart,
     RawChange,
     find_lossy_assignments,
     is_override_flag,

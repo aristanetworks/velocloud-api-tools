@@ -41,7 +41,7 @@ from pyvelo.core.identity import (
 )
 from pyvelo.core.layers import Edge, Profile
 from pyvelo.core.owned import Owned
-from pyvelo.core.rebase import Path
+from pyvelo.core.path import Path
 from pyvelo.resolvers.base import ResolverContext
 from pyvelo.resolvers.network_service import NetworkServiceResolver
 from pyvelo.testing import MockVcoClient, ModuleStore, make_module_json

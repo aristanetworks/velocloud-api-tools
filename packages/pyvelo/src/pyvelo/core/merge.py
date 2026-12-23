@@ -94,20 +94,8 @@ from .patch import (
     position_of,
     selector_of,
 )
-from .rebase import (
-    Key,
-    KeyForm,
-    KeyScalar,
-    KeyValue,
-    Path,
-    PathPart,
-    _folded,  # pyright: ignore[reportPrivateUsage]  # one fold for every key compare
-    item_key,
-    key_form,
-    key_part,
-    key_text,
-    parse_key_text,
-)
+from .path import Key, KeyScalar, KeyValue, Path, PathPart, key_text  # pyright: ignore[reportPrivateUsage]  # one fold for every key compare
+from .rebase import KeyForm, _folded, item_key, key_form, key_part, parse_key_text  # pyright: ignore[reportPrivateUsage]  # one fold for every key compare
 from .secrets import HIDDEN
 from .walk import fill_new_item_ids
 

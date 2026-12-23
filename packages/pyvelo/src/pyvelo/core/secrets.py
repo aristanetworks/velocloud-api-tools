@@ -52,7 +52,8 @@ from .base import (
 from .documents import NamedDocumentError
 from .fields import is_secret
 from .layers import field_shape
-from .rebase import KeyedList, Path, PathPart, node_child, pair_items
+from .path import Path, PathPart
+from .rebase import KeyedList, node_child, pair_items
 from .walk import can_hold_field
 
 HIDDEN: Final = "***"

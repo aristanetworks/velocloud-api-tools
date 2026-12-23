@@ -85,14 +85,8 @@ from pyvelo.core.identity import (
 )
 from pyvelo.core.layers import Edge, Effective, Profile
 from pyvelo.core.names import ChangeNames, named_path, shown_value
-from pyvelo.core.rebase import (
-    ItemMove,
-    ItemPlace,
-    Key,
-    PairedList,
-    Path,
-    raw_changes,
-)
+from pyvelo.core.path import Key, Path
+from pyvelo.core.rebase import ItemMove, ItemPlace, PairedList, raw_changes
 from pyvelo.core.references import (
     Reference,
     can_provide,

@@ -35,7 +35,7 @@ from pyvelo.core import VcoModel, unwrap
 from pyvelo.core.base import field_models, is_list
 from pyvelo.core.fields import get_fixed_list
 from pyvelo.core.names import named_path
-from pyvelo.core.rebase import Path
+from pyvelo.core.path import Path
 from pyvelo.core.references import Reference, patch_keys, segment_name
 from pyvelo.core.walk import can_hold, walk_fields
 

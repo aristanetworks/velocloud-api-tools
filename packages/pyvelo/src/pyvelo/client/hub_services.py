@@ -41,7 +41,7 @@ from pyvelo.core.identity import (
     SegmentIdentity,
 )
 from pyvelo.core.names import named_path
-from pyvelo.core.rebase import Path
+from pyvelo.core.path import Path
 from pyvelo.core.show import patch_text
 from pyvelo.core.walk import can_hold_field, walk_fields
 

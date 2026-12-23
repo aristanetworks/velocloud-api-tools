@@ -19,16 +19,8 @@ from uuid import UUID
 from pydantic import MISSING, BaseModel
 
 from .base import is_int
-from .rebase import (
-    ItemPart,
-    Key,
-    KeyValue,
-    Path,
-    PathPart,
-    key_form,
-    key_text,
-    parse_key_text,
-)
+from .path import Key, KeyValue, Path, PathPart, key_text
+from .rebase import ItemPart, key_form, parse_key_text
 
 MAX_PATCH_DEPTH = 64
 """How many levels of dicts and lists a patch may nest.

@@ -114,7 +114,7 @@ from .fields import (
 from .owned import Owned, unwrap
 
 if TYPE_CHECKING:
-    from .rebase import Path
+    from .path import Path
 
 _HEX_OCTET: Final = "[0-9A-Fa-f]{2}"
 MAC_ADDRESS: Final = re.compile(rf"^{_HEX_OCTET}(:{_HEX_OCTET}){{5}}$")
@@ -260,7 +260,7 @@ def _not_json(what: str, value: object, parts: tuple[str | int, ...]) -> TypeErr
 
     It names the place and the type, and quotes no value.
     """
-    from .rebase import Path  # noqa: PLC0415 (rebase imports this module)
+    from .path import Path  # noqa: PLC0415 (rebase imports this module)
 
     message = _NOT_JSON.format(what=what, type=type(value).__name__)
     return TypeError(f"{Path(parts)}: {message}" if parts else message)
@@ -925,7 +925,7 @@ class VcoModel(BaseModel):
         from pyvelo.client.exceptions import DetachedObjectError  # noqa: PLC0415 (it imports pyvelo.core)
 
         from .names import named_path  # noqa: PLC0415 (names imports this module)
-        from .rebase import Path  # noqa: PLC0415 (rebase imports this module)
+        from .path import Path  # noqa: PLC0415 (rebase imports this module)
 
         for place, model in _models_inside(self, ()):
             if not isinstance(model, VcoModel) or not model.is_detached:
@@ -1171,7 +1171,7 @@ class VcoModel(BaseModel):
         """
         from .documents import NamedDocumentError  # noqa: PLC0415 (documents imports this module, through rebase)
         from .merge import placed_lines  # noqa: PLC0415 (merge imports this module)
-        from .rebase import Path  # noqa: PLC0415 (rebase imports this module)
+        from .path import Path  # noqa: PLC0415 (rebase imports this module)
 
         document = cls.vco_document(data, stored=stored)
         try:
@@ -1396,7 +1396,7 @@ class VcoModel(BaseModel):
            composite key (``KeyField`` with several fields): its parts joined by
            commas (``10.0.0.0,24,192.168.1.1,GE3``), the parts compared in
            string form; a part that holds a comma or a quote needs the form
-           ``rebase.key_text`` writes (``"a,b",24,...``), which is tried first;
+           ``key_text`` writes (``"a,b",24,...``), which is tried first;
            in Python also a tuple of the parts;
         2. ``at(n)``, which is ``"#n"``: the item at position ``n``, counted
            from 0 in the list as it was before the patch (any kind of list);

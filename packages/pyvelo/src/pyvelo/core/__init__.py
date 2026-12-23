@@ -232,7 +232,8 @@ from .patch import (
     position_of,
     selector_of,
 )
-from .rebase import Key, Path, item_key_text, key_text
+from .path import Key, Path, key_text
+from .rebase import item_key_text
 from .references import (
     Reference,
     ReferenceFindings,

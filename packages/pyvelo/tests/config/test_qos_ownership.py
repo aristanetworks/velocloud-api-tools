@@ -19,7 +19,7 @@ from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.config.state import ConfigState
 from pyvelo.config.validation_warning import ValidationWarning
 from pyvelo.core import Effective, Origin, effective_dump
-from pyvelo.core.rebase import Key, Path
+from pyvelo.core.path import Key, Path
 from pyvelo.resolvers.base import ResolverContext
 from pyvelo.testing import MockVcoClient, make_module_json
 from shown_paths import reached, round_trips

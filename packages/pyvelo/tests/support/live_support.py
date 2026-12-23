@@ -242,7 +242,8 @@ from pyvelo.core import (
     VcoModel,
 )
 from pyvelo.core.identity import HubLogicalId, ResolutionError
-from pyvelo.core.rebase import Key, Path, RawChange, raw_changes
+from pyvelo.core.path import Key, Path
+from pyvelo.core.rebase import RawChange, raw_changes
 from pyvelo.core.response_check import PlannedChange, ServerChange
 from pyvelo.resolvers.base import ResolverContext
 from pyvelo.resolvers.hub import HubResolver

@@ -16,7 +16,7 @@ from pyvelo.client.models.configuration.firewall.segment import FirewallSegment
 from pyvelo.client.schemas.configuration import DeviceSettingsConfigurationModule
 from pyvelo.core import ConfigContext, PatchError, VcoModel, add
 from pyvelo.core.layers import Edge
-from pyvelo.core.rebase import Key, Path
+from pyvelo.core.path import Key, Path
 from pyvelo.testing import make_module_json
 
 GLOBAL: dict[str, Any] = {

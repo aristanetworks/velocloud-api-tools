@@ -28,15 +28,8 @@ from .merge import (
     _ListSpec,  # pyright: ignore[reportPrivateUsage]
 )
 from .patch import position_of, selector_of
-from .rebase import (
-    ItemMove,
-    ItemPart,
-    ItemPlace,
-    Path,
-    RawChange,
-    _json_item_key,  # pyright: ignore[reportPrivateUsage]
-    key_form,
-)
+from .path import Path  # pyright: ignore[reportPrivateUsage]
+from .rebase import ItemMove, ItemPart, ItemPlace, RawChange, _json_item_key, key_form  # pyright: ignore[reportPrivateUsage]
 
 type _Node = dict[str, object]
 """An object of the patch."""

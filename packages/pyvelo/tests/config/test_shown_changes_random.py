@@ -26,13 +26,12 @@ from pyvelo.config import ConfigFieldChange, ConfigPipeline, add, move
 from pyvelo.config.state import ConfigPlan, ConfigState
 from pyvelo.core import VcoModel, delete, item_part
 from pyvelo.core.base import is_dict
+from pyvelo.core.path import Key, Path
 from pyvelo.core.rebase import (
     ItemMove,
     ItemPart,
     ItemPlace,
-    Key,
     KeyedList,
-    Path,
     RawChange,
     item_names,
     item_parts,

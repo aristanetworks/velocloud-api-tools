@@ -46,7 +46,8 @@ from pyvelo.core import (
     merge,
 )
 from pyvelo.core.layers import L
-from pyvelo.core.rebase import KeyValue, item_key
+from pyvelo.core.path import KeyValue
+from pyvelo.core.rebase import item_key
 from pyvelo.testing import make_module_json
 from segment_helpers import (
     GLOBAL,

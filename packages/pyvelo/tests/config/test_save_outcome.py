@@ -22,7 +22,7 @@ from pyvelo.config.validation import (
     validator,
 )
 from pyvelo.config.validation_warning import ValidationWarning
-from pyvelo.core.rebase import Path
+from pyvelo.core.path import Path
 from pyvelo.testing import MockVcoClient
 from test_concurrent_use import (  # pyright: ignore[reportImplicitRelativeImport]
     Gated,

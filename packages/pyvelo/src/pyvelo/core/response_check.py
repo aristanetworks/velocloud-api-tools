@@ -77,6 +77,7 @@ from .base import (
     same_json,
 )
 from .fields import is_server_owned
+from .path import Path, PathPart
 from .rebase import (
     ItemMove,
     ItemPart,
@@ -85,8 +86,6 @@ from .rebase import (
     KeyForm,
     Node,
     Pairing,
-    Path,
-    PathPart,
     RawChange,
     collect_changes,
     item_names,

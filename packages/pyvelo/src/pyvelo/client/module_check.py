@@ -59,7 +59,8 @@ from pyvelo.core.base import (
     is_dict,
     is_list,
 )
-from pyvelo.core.rebase import Key, Path, key_part
+from pyvelo.core.path import Key, Path
+from pyvelo.core.rebase import key_part
 from pyvelo.core.response_check import (
     PlannedChange,
     ResponseCheck,

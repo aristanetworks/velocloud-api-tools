@@ -50,7 +50,8 @@ from pyvelo.core.identity import (
     entity_label,
 )
 from pyvelo.core.names import named_path
-from pyvelo.core.rebase import Path, path_segment
+from pyvelo.core.path import Path
+from pyvelo.core.rebase import path_segment
 from pyvelo.core.show import patch_text
 
 if TYPE_CHECKING:

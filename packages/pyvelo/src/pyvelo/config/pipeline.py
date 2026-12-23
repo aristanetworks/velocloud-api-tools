@@ -147,7 +147,8 @@ from pyvelo.core.merge import (
 from pyvelo.core.names import named_error, named_path
 from pyvelo.core.owned import unwrap
 from pyvelo.core.patch import ItemOp, at, is_new, parse_item_op, patch_key
-from pyvelo.core.rebase import Key, Path, PathPart, raw_changes
+from pyvelo.core.path import Key, Path, PathPart
+from pyvelo.core.rebase import raw_changes
 from pyvelo.resolvers.application import ApplicationResolver
 from pyvelo.resolvers.base import Resolver, ResolverContext, ResolverRegistry
 from pyvelo.resolvers.edge import EdgeResolver

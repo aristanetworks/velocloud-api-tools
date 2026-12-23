@@ -48,7 +48,7 @@ from pyvelo.core.identity import (
 from pyvelo.core.merge import select_items
 from pyvelo.core.owned import unwrap
 from pyvelo.core.patch import ItemOp, is_new, parse_item_op, position_of
-from pyvelo.core.rebase import Key, Path
+from pyvelo.core.path import Key, Path
 
 PROFILE_SEGMENT_MODULES: Final = ("deviceSettings", "QOS", "firewall")
 """The modules of a profile that hold its segments, by wire name.

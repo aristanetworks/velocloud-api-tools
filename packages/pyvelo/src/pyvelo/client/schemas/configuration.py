@@ -89,7 +89,7 @@ from pyvelo.core.base import JsonObject, field_models, is_dict, is_int, is_list
 from pyvelo.core.fields import Resolvable
 from pyvelo.core.identity import EdgeIdentity, ProfileIdentity
 from pyvelo.core.layers import Composed, Edge, Effective, L, Profile
-from pyvelo.core.rebase import Path
+from pyvelo.core.path import Path
 
 
 def _is_mapping(value: object) -> TypeIs[Mapping[object, object]]:

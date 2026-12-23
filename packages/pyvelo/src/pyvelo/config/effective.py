@@ -68,7 +68,7 @@ from pyvelo.core.fields import get_key_spec, is_secret
 from pyvelo.core.layers import Effective, Kind, Layered, field_kind
 from pyvelo.core.names import item_part, named_path
 from pyvelo.core.patch import PatchError
-from pyvelo.core.rebase import Key, KeyValue, Path, PathPart, key_text
+from pyvelo.core.path import Key, KeyValue, Path, PathPart, key_text
 from pyvelo.core.secrets import declares_secret
 
 __all__ = [

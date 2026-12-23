@@ -48,7 +48,7 @@ from pyvelo.core import (
     VcoModel,
 )
 from pyvelo.core.layers import L
-from pyvelo.core.rebase import Path
+from pyvelo.core.path import Path
 from pyvelo.resolvers.base import ResolverContext
 from shown_paths import reached, round_trips
 

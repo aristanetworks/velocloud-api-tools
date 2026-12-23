@@ -8,13 +8,10 @@ import pytest
 from pydantic import MISSING
 from pyvelo.client.models.configuration.device_settings.root import DeviceSettingsData
 from pyvelo.core import named_path
+from pyvelo.core.path import Key, Path, PathPart, key_text
 from pyvelo.core.rebase import (
-    Key,
-    Path,
-    PathPart,
     RawChange,
     find_lossy_assignments,
-    key_text,
     parse_key_text,
     path_segment,
     raw_changes,

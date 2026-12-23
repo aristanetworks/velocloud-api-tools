@@ -54,7 +54,7 @@ from pyvelo.core.identity import (
     ResolverNotLoadedError,
     SegmentIdentity,
 )
-from pyvelo.core.rebase import Key, Path
+from pyvelo.core.path import Key, Path
 from pyvelo.core.walk import walk_fields
 from pyvelo.resolvers.hub import HubResolver
 

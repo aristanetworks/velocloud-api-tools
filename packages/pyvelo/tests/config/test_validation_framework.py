@@ -28,7 +28,7 @@ from pyvelo.config.validation import (
     validator,
 )
 from pyvelo.core.layers import Profile
-from pyvelo.core.rebase import Path
+from pyvelo.core.path import Path
 from pyvelo.resolvers.base import ResolverContext
 from pyvelo.resolvers.edge import EdgeResolver
 from pyvelo.testing import MockVcoClient
