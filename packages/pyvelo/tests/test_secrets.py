@@ -61,7 +61,7 @@ from pyvelo.core.response_check import PlannedChange, ServerChange
 from pyvelo.core.secrets import declares_secret
 from pyvelo.core.show import shown, shown_together
 from pyvelo.core.validation import (
-    list_spec,  # pyright: ignore[reportPrivateUsage]
+    list_spec,
 )
 from pyvelo.testing import (
     MockVcoClientFactory,

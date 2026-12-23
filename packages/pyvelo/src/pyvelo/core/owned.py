@@ -25,9 +25,6 @@ validate as and the profile's value. The ``Owned`` asks that model (``Owner``),
 which ``layers.Layered`` is, so this module imports none of them.
 """
 
-# ``Owned`` calls the private methods of its ``Owner``.
-# pyright: reportPrivateUsage=false
-
 from __future__ import annotations
 
 import copy
@@ -258,7 +255,7 @@ class Owned[T]:
         if owner is None:
             return
         owner.check_not_detached(f"{self._field}.{intent}()")
-        owner._refuse_intent(self._field, intent)
+        owner._refuse_intent(self._field, intent)  # pyright: ignore[reportPrivateUsage]  # the owner's part of an intent
 
     def _inherit(self) -> None:
         self.stored = self.stored_when_inherited  # pyright: ignore[reportAttributeAccessIssue]
@@ -268,7 +265,7 @@ class Owned[T]:
         owner = self._owner
         if owner is None:
             return copy.deepcopy(value)
-        checked = owner._validated_local(self._field, copy.deepcopy(value))
+        checked = owner._validated_local(self._field, copy.deepcopy(value))  # pyright: ignore[reportPrivateUsage]  # the owner's part of an intent
         return self._flagged(checked)
 
     def _flagged(self, value: object) -> object:
@@ -285,7 +282,7 @@ class Owned[T]:
         owner = self._owner
         if owner is None:
             raise unbound_error("this Owned", "<key>")
-        return owner._parent_value(self._field)
+        return owner._parent_value(self._field)  # pyright: ignore[reportPrivateUsage]  # the owner's part of an intent
 
     def _kept_object(self) -> object | None:
         """The stored object of a ``presence_wins`` field in use, else ``None``.

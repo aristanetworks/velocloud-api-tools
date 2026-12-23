@@ -29,7 +29,7 @@ patch
 """
 
 # merge_patch imports merge.py inside the method; merge.py imports this module.
-# So do the methods of the named pair with names.py and secrets.py.
+# So do the methods of the named pair with names.py, secrets.py and validation.py.
 # pyright: reportImportCycles=false
 
 from __future__ import annotations
@@ -1135,7 +1135,7 @@ class VcoModel(BaseModel):
         one: its ``errors()`` hold the input, which after the restore holds
         the stored secrets.
         """
-        from .validation import placed_lines  # noqa: PLC0415 (merge imports this module)
+        from .validation import placed_lines  # noqa: PLC0415 (validation imports this module)
 
         document = cls.vco_document(data, stored=stored)
         try:
@@ -1168,7 +1168,7 @@ class VcoModel(BaseModel):
         that the three agree: a configuration does, for the rows of its
         ``modules``.
         """
-        from .validation import python_place  # noqa: PLC0415 (merge imports this module)
+        from .validation import python_place  # noqa: PLC0415 (validation imports this module)
 
         return python_place(loc, (cls,))
 

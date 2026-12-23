@@ -1,4 +1,4 @@
-"""Layers, field kinds and their carriers, display defaults, and ``Layered`` models.
+"""The carriers of the field kinds, display defaults, and ``Layered`` models.
 
 Here too are the coupled groups of ``Owned`` fields and the binding of an edge
 layer to its profile layer.
@@ -31,15 +31,10 @@ before it becomes an ``Owned`` (``DefaultingScalar``, ``Lenient``) goes inside
 the kind's type argument: ``Inheritable[Annotated[bool, DefaultingScalar(...)]]``.
 """
 
-# The group handle and the binding work on the private state of ``Owned`` and
-# ``Layered``.
-# pyright: reportPrivateUsage=false
-
 from __future__ import annotations
 
 import copy
 import functools
-from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import UnionType
 from typing import (
@@ -557,11 +552,6 @@ else:
         def __class_getitem__(cls, item: object) -> object:
             """``ProfileOnly[item]``: the ``Kind.PROFILE_ONLY`` carrier of *item*."""
             return carrier(Kind.PROFILE_ONLY, item)
-
-
-# ---------------------------------------------------------------------------
-# field_kind: the one place that looks inside a carrier
-# ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
@@ -1085,7 +1075,7 @@ class GroupHandle:
         """Inherit every member: the edge stores none of them."""
         self._check("inherit")
         for owned in self._members():
-            owned._inherit()
+            owned._inherit()  # pyright: ignore[reportPrivateUsage]  # the group handle does each member's intent
 
     def set_local(self, bundle: VcoModel) -> None:
         """Make every member local, each from the field of *bundle* that has its name.
@@ -1145,7 +1135,7 @@ class GroupHandle:
         ]
         for member, value in zip(owned, values, strict=True):
             if value is not None:
-                member._store_copy(value)
+                member._store_copy(value)  # pyright: ignore[reportPrivateUsage]  # the group handle does each member's intent
 
     def _localize_value(self, owned: Owned[Any], *, given: Collection[str]) -> object:
         """What ``localize`` stores for the member *owned*, which is not local.
@@ -1154,10 +1144,10 @@ class GroupHandle:
         are ``null`` it is ``None`` for a member in *given* that is not the anchor, and
         raises ``GroupOwnershipError`` for any other.
         """
-        value = owned._localize_source()
+        value = owned._localize_source()  # pyright: ignore[reportPrivateUsage]  # the group handle does each member's intent
         if value is not None:
             return value
-        field = owned._field
+        field = owned._field  # pyright: ignore[reportPrivateUsage]  # the group handle does each member's intent
         value = _stored_default(display_default(type(self._owner).model_fields[field]))
         if value is None and (field not in given or field == self._group.anchor):
             _refuse_null_member(self._owner, field, self._group)
@@ -1189,7 +1179,7 @@ def bind_layers(edge: Layered[Edge], profile: Layered[Profile] | None) -> None:
             "bind_layers links an edge layer, Data[Edge], to its profile layer, "
             f"Data[Profile]; got {type(edge).__name__}"
         )
-    edge._binding = Binding(profile)
+    edge._binding = Binding(profile)  # pyright: ignore[reportPrivateUsage]  # the binding is set and read here for Layered
     for name, info in type(edge).model_fields.items():
         if field_kind(info).kind is not Kind.STRUCTURAL:
             continue
@@ -1231,7 +1221,7 @@ def bind_new_item(owner: Layered[Edge], field: str, item: Layered[Edge]) -> None
     bound, nothing is done: *item* is as unbound as *owner*, and ``localize``
     in it raises ``UnboundError``.
     """
-    binding = owner._binding
+    binding = owner._binding  # pyright: ignore[reportPrivateUsage]  # the binding is set and read here for Layered
     if binding is None:
         return
     spec = get_key_spec(type(owner).model_fields[field])

@@ -38,8 +38,8 @@ from .rebase import (
     _json_item_key,  # pyright: ignore[reportPrivateUsage]
 )
 from .validation import (
-    ListSpec,  # pyright: ignore[reportPrivateUsage]
-    list_spec,  # pyright: ignore[reportPrivateUsage]
+    ListSpec,
+    list_spec,
 )
 
 type _Node = dict[str, object]

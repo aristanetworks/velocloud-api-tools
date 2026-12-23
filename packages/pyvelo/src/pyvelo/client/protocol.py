@@ -385,7 +385,7 @@ class VcoClientProtocol(Protocol):
         if not response.is_success:
             raise VcoHttpError(response.status_code, response.text)
 
-    def patch_validated[M: BaseModel](
+    def _validated[M: BaseModel](
         self,
         model: type[M],
         content: str,
@@ -481,7 +481,7 @@ class VcoClientProtocol(Protocol):
             )
 
             self._check_http_status(response)
-            validated_response = self.patch_validated(
+            validated_response = self._validated(
                 response_type, content, response, result_type=item_type
             )
             result = self._check_rpc_result(method, validated_response)
@@ -552,7 +552,7 @@ class VcoClientProtocol(Protocol):
         )
 
         self._check_http_status(response)
-        validated_response = self.patch_validated(
+        validated_response = self._validated(
             JsonRpcResponse[result_type],
             content,
             response,
@@ -580,9 +580,7 @@ class VcoClientProtocol(Protocol):
             params=dict(params),
         )
         self._check_http_status(response)
-        return self.patch_validated(
-            SearchReply, content, response, result_type=SearchReply
-        )
+        return self._validated(SearchReply, content, response, result_type=SearchReply)
 
     async def portal_list[T: BaseModel](
         self,
@@ -627,7 +625,7 @@ class VcoClientProtocol(Protocol):
             self._notify_exchange(content, response, result_type=item_type)
             return self._check_rpc_result(method, list_response)
 
-        pag_response = self.patch_validated(
+        pag_response = self._validated(
             JsonRpcResponse[PaginatedResult[item_type]],
             content,
             response,

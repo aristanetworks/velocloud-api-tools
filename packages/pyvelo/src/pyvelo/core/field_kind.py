@@ -93,7 +93,7 @@ ANY_SCHEMA = core_schema.any_schema()
 
 
 class Carrier(Generic[L, T]):  # noqa: UP046 (one shared constrained L, as a TypeVar)
-    """What ``Kind[T]`` is at runtime: ``_Carrier[L, T]``, never instantiated.
+    """What ``Kind[T]`` is at runtime: ``Carrier[L, T]``, never instantiated.
 
     Pydantic replaces ``L`` when a ``Layered`` model is parametrized; this
     class's schema hook then builds the schema for that layer.
