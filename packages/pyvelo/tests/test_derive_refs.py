@@ -42,6 +42,7 @@ from pyvelo.client.schemas.configuration import (
 )
 from pyvelo.core import ConfigContext
 from pyvelo.core.base import IdentityLookup
+from pyvelo.core.field_kind import Edge
 from pyvelo.core.identity import (
     SERVICE_TYPES,
     NetworkServiceIdentity,
@@ -49,7 +50,6 @@ from pyvelo.core.identity import (
     ResolverNotLoadedError,
     SegmentIdentity,
 )
-from pyvelo.core.layers import Edge
 from pyvelo.core.path import Key, Path
 from pyvelo.resolvers.base import ResolverRegistry
 from pyvelo.testing import make_module_json

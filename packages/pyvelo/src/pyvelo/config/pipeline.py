@@ -7,7 +7,16 @@ import contextlib
 import json
 from collections.abc import Collection, Generator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from typing import Any, Final, Literal, Protocol, TypeIs, cast, runtime_checkable
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Final,
+    Literal,
+    Protocol,
+    TypeIs,
+    cast,
+    runtime_checkable,
+)
 
 from pydantic import MISSING
 from pydantic.fields import FieldInfo
@@ -123,6 +132,7 @@ from pyvelo.core.base import (
     python_name,
 )
 from pyvelo.core.errors import DetachedObjectError, UnboundError
+from pyvelo.core.field_kind import Edge, Effective, Profile
 from pyvelo.core.fields import get_resolvable
 from pyvelo.core.identity import (
     EdgeName,
@@ -134,7 +144,6 @@ from pyvelo.core.identity import (
     SegmentIdentity,
     SegmentName,
 )
-from pyvelo.core.layers import Edge, Effective, Layered, Profile
 from pyvelo.core.merge import (
     address_path,
     nest_patch,
@@ -155,6 +164,9 @@ from pyvelo.resolvers.hub import HubResolver
 from pyvelo.resolvers.network_service import NetworkServiceResolver
 from pyvelo.resolvers.profile import ProfileResolver
 from pyvelo.resolvers.segment import SegmentResolver
+
+if TYPE_CHECKING:
+    from pyvelo.core.layers import Layered
 
 
 @dataclass

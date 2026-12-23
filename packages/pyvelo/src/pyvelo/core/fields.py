@@ -134,7 +134,7 @@ class _ProcessedCtxDefaults:
 
 def _markers(field_info: FieldInfo) -> tuple[object, ...]:
     """The markers of a field: its own, and those inside its kind (``field_kind``)."""
-    from .layers import field_kind  # noqa: PLC0415 (layers imports this module)
+    from .field_kind import field_kind  # noqa: PLC0415 (layers imports this module)
 
     return field_kind(field_info).metadata
 
@@ -457,7 +457,8 @@ class Alias:
 
 
 if TYPE_CHECKING:
-    from .layers import Composed, Edge, Effective, Layered, Profile
+    from .field_kind import Composed, Edge, Effective, Profile
+    from .layers import Layered
     from .resolved import Resolved
 
     class EdgeOnly[T]:
@@ -520,7 +521,8 @@ else:
 
         def __class_getitem__(cls, item: object) -> object:
             """``EdgeOnly[item]``: the ``Kind.EDGE_ONLY`` carrier of *item*."""
-            from .layers import Kind, carrier  # noqa: PLC0415 (layers imports this module)
+            from .field_kind import Kind  # noqa: PLC0415 (layers imports this module)
+            from .layers import carrier  # noqa: PLC0415 (layers imports this module)
 
             return carrier(Kind.EDGE_ONLY, item)
 
@@ -534,7 +536,8 @@ else:
 
         def __class_getitem__(cls, item: object) -> object:
             """``ProfileOnly[item]``: the ``Kind.PROFILE_ONLY`` carrier of *item*."""
-            from .layers import Kind, carrier  # noqa: PLC0415 (layers imports this module)
+            from .field_kind import Kind  # noqa: PLC0415 (layers imports this module)
+            from .layers import carrier  # noqa: PLC0415 (layers imports this module)
 
             return carrier(Kind.PROFILE_ONLY, item)
 
@@ -1096,7 +1099,7 @@ def _absent_at_other_level(field_info: FieldInfo) -> ContextDefaults | None:
     A field of one layer is of the kind ``EdgeOnly`` or ``ProfileOnly``, and this makes
     it absent as the bare markers do; None for any other field.
     """
-    from .layers import Kind, field_kind  # noqa: PLC0415 (layers imports this module)
+    from .field_kind import Kind, field_kind  # noqa: PLC0415 (layers imports this module)
 
     kind = field_kind(field_info).kind
     if kind is Kind.EDGE_ONLY:
@@ -1184,7 +1187,7 @@ def _check_resolvable(
     says what it must allow. A field that cannot hold the attribute is refused here
     because it would otherwise fail only when a name resolved to a value it refuses.
     """
-    from .layers import field_kind  # noqa: PLC0415 (layers imports this module)
+    from .field_kind import field_kind  # noqa: PLC0415 (layers imports this module)
 
     _check_holds(
         f"{cls.__name__}.{field_name}",
@@ -1264,7 +1267,7 @@ def _check_owns_ref(
     follow, raises ``TypeError``. The field found is then checked as
     ``_check_holds`` says, and the refusal names it by the path.
     """
-    from .layers import field_kind  # noqa: PLC0415 (layers imports this module)
+    from .field_kind import field_kind  # noqa: PLC0415 (layers imports this module)
 
     owner = f"{cls.__name__}.{field_name}"
     held_type = field_kind(fi).inner_type

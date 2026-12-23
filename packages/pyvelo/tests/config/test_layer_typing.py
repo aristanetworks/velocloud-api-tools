@@ -13,7 +13,7 @@ from pyvelo.client.models.configuration.qos.root import QosData
 from pyvelo.client.schemas.configuration import FirewallConfigurationModule
 from pyvelo.config.state import ConfigState, LayerView
 from pyvelo.core import ConfigContext
-from pyvelo.core.layers import Edge, Profile
+from pyvelo.core.field_kind import Edge, Profile
 from pyvelo.testing import make_firewall_module, make_firewall_segment
 from test_state_plan import make_state  # pyright: ignore[reportImplicitRelativeImport]
 

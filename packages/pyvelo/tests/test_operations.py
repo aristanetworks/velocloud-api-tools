@@ -34,9 +34,9 @@ from pyvelo.client.schemas.configuration import (
     new_edge_module,
 )
 from pyvelo.core import RowsModifiedConfirmation
+from pyvelo.core.field_kind import Edge, Profile
 from pyvelo.core.fields import ConfigContext
 from pyvelo.core.identity import NetworkServiceIdentity
-from pyvelo.core.layers import Edge, Profile
 from pyvelo.testing import MockVcoClientFactory, ModuleStore, make_module_json, store_of
 from refs_helpers import (
     DNS_A,

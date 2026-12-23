@@ -16,8 +16,8 @@ from pyvelo.core import (
     VcoModel,
     kind_default,
 )
+from pyvelo.core.field_kind import L
 from pyvelo.core.fields import FixedList, KeyField
-from pyvelo.core.layers import L
 
 from .common import CosMappingInputType
 from .rule import QosRule

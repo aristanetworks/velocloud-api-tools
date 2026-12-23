@@ -16,7 +16,7 @@ from pyvelo.client.schemas.configuration import (
     WanConfigurationModule,
 )
 from pyvelo.core import ConfigContext, add
-from pyvelo.core.layers import Edge
+from pyvelo.core.field_kind import Edge
 from pyvelo.testing import make_module_json
 
 UUID_TEXT = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")

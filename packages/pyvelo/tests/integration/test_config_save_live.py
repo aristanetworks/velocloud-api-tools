@@ -125,7 +125,7 @@ from pyvelo.client.schemas.configuration import (
     WanConfigurationModule,
 )
 from pyvelo.core import ConfigContext, VcoModel
-from pyvelo.core.layers import Edge, Profile
+from pyvelo.core.field_kind import Edge, Profile
 from pyvelo.core.path import Key, Path
 from pyvelo.core.rebase import RawChange, raw_changes
 

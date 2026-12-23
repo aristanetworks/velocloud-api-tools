@@ -34,12 +34,12 @@ from pyvelo.config import LayerNotSavedError, PatchError
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.config.state import ConfigState
 from pyvelo.core.errors import DetachedObjectError
+from pyvelo.core.field_kind import Edge, Profile
 from pyvelo.core.identity import (
     NetworkServiceIdentity,
     ResolutionError,
     ResolverNotLoadedError,
 )
-from pyvelo.core.layers import Edge, Profile
 from pyvelo.core.owned import Owned
 from pyvelo.core.path import Path
 from pyvelo.resolvers.base import ResolverContext

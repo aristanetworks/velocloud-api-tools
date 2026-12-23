@@ -20,7 +20,7 @@ group's handle does the intents for every member, and a member refuses the
 ones that would leave the group half inherited. ``bind_layers`` links an edge
 layer to the profile layer it inherits from, which ``localize`` copies from.
 
-The intents read the field's declaration (``layers.field_kind``) and validate
+The intents read the field's declaration (``field_kind.field_kind``) and validate
 as a patch does (``layers.inner_adapter``); ``layers`` imports this module, so
 those imports are made when an intent runs.
 """
@@ -60,7 +60,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping
 
     from .base import VcoModel
-    from .layers import Edge, Layered, Profile
+    from .field_kind import Edge, Profile
+    from .layers import Layered
 
 
 @dataclass(frozen=True)
@@ -434,11 +435,11 @@ def clear_server_owned(value: object) -> object:
     belongs to the profile's object, not to the copy the edge makes of it, so
     the copy carries none: the field becomes ``MISSING`` where its type
     accepts that, else its default. The type is the one the field's kind holds
-    (``layers.field_kind``), not the carrier. Models, list items, dict values
+    (``field_kind.field_kind``), not the carrier. Models, list items, dict values
     and what an ``Owned`` stores are walked; *value* is changed in place and
     returned.
     """
-    from .layers import field_kind  # noqa: PLC0415 (layers imports this module)
+    from .field_kind import field_kind  # noqa: PLC0415 (layers imports this module)
 
     if isinstance(value, BaseModel):
         cls = type(value)
@@ -465,7 +466,7 @@ def unwrap(value: object) -> object:
     """What a field's value holds: an ``Owned``'s ``stored``, anything else as it is.
 
     A walk that reads field values from a model instance reads through this,
-    as one that reads field types goes through ``layers.field_kind``. What an
+    as one that reads field types goes through ``field_kind.field_kind``. What an
     ``Owned`` stores is ``MISSING`` when the edge stores nothing.
     """
     if isinstance(value, Owned):
@@ -506,7 +507,7 @@ def _validate_inner(owner: Layered[Edge], field: str, value: object) -> object:
     """
     from .base import field_models  # noqa: PLC0415 (base imports this module)
     from .layers import inner_adapter  # noqa: PLC0415 (layers imports this module)
-    from .merge import validate_patched_value  # noqa: PLC0415 (merge imports this module)
+    from .validation import validate_patched_value  # noqa: PLC0415 (merge imports this module)
 
     cls = type(owner)
     return validate_patched_value(
@@ -535,7 +536,7 @@ def _unbound(owner: Layered[Edge] | None, field: str) -> Exception:
 
 
 def _group_name(owner: Layered[Edge], field: str) -> str | None:
-    from .layers import field_kind  # noqa: PLC0415 (layers imports this module)
+    from .field_kind import field_kind  # noqa: PLC0415 (layers imports this module)
 
     info = type(owner).model_fields[field]
     return next(
@@ -660,7 +661,7 @@ class OwnedGroup:
         """
         if obj is None:
             return self
-        from .layers import Edge  # noqa: PLC0415 (layers imports this module)
+        from .field_kind import Edge  # noqa: PLC0415 (layers imports this module)
 
         layer = type(obj).layer()
         if layer is not Edge:
@@ -677,7 +678,7 @@ class OwnedGroup:
 
     def members(self, cls: type[Layered[Any]]) -> tuple[str, ...]:
         """The python names of the members in *cls*, in declaration order."""
-        from .layers import field_kind  # noqa: PLC0415 (layers imports this module)
+        from .field_kind import field_kind  # noqa: PLC0415 (layers imports this module)
 
         return tuple(
             name
@@ -705,7 +706,7 @@ def check_groups(cls: type[Layered[Any]]) -> None:
 
     ``TypeError`` for the first declaration that is wrong.
     """
-    from .layers import Kind, field_kind  # noqa: PLC0415 (layers imports this module)
+    from .field_kind import Kind, field_kind  # noqa: PLC0415 (layers imports this module)
 
     groups = groups_of(cls)
     members: dict[str, list[str]] = {name: [] for name in groups}
@@ -882,8 +883,9 @@ def bind_layers(edge: Layered[Edge], profile: Layered[Profile] | None) -> None:
     *profile* is ``None`` for an edge with no profile: every model is bound to
     nothing.
     """
-    from .layers import Edge as EdgeLayer  # noqa: PLC0415 (layers imports this module)
-    from .layers import Kind, Layered, field_kind  # noqa: PLC0415 (layers imports this module)
+    from .field_kind import Edge as EdgeLayer  # noqa: PLC0415 (layers imports this module)
+    from .field_kind import Kind, field_kind  # noqa: PLC0415 (layers imports this module)
+    from .layers import Layered  # noqa: PLC0415 (layers imports this module)
 
     if type(edge).layer() is not EdgeLayer:
         raise TypeError(
@@ -1037,7 +1039,8 @@ def unflagged_in_use_at(  # noqa: C901 (existing: split it when it next changes)
     in its ``flag_off_in_use`` warning.
     """
     from .base import field_models, wire_name  # noqa: PLC0415 (base imports this module)
-    from .layers import Kind, Layered, field_kind  # noqa: PLC0415 (layers imports this module)
+    from .field_kind import Kind, field_kind  # noqa: PLC0415 (layers imports this module)
+    from .layers import Layered  # noqa: PLC0415 (layers imports this module)
 
     found: list[UnflaggedInUse] = []
 

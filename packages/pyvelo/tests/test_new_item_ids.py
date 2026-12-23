@@ -35,8 +35,8 @@ from pyvelo.core import (
     fill_new_item_ids,
 )
 from pyvelo.core import walk as walk_module
+from pyvelo.core.field_kind import L
 from pyvelo.core.fields import is_new_item_id
-from pyvelo.core.layers import L
 from pyvelo.core.walk import new_item_id_models
 from pyvelo.testing import make_module_json
 

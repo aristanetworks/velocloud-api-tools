@@ -38,7 +38,7 @@ from pyvelo.client.schemas.configuration import (
 )
 from pyvelo.core import ConfigContext
 from pyvelo.core.errors import DetachedObjectError
-from pyvelo.core.layers import Edge
+from pyvelo.core.field_kind import Edge
 from pyvelo.core.response_check import PlannedChange, ServerChange
 from pyvelo.testing import (
     MockVcoClientFactory,

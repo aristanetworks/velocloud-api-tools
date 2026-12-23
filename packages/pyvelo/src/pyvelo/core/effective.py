@@ -26,18 +26,9 @@ from pydantic import MISSING, TypeAdapter
 from pydantic_core import PydanticUndefined
 
 from .base import JsonObject, wire_name
+from .field_kind import Edge, Effective, Kind, Profile, field_kind
 from .fields import KeySpec, get_key_spec
-from .layers import (
-    Authority,
-    Edge,
-    Effective,
-    Kind,
-    Layered,
-    Profile,
-    display_default,
-    field_kind,
-    profile_stores,
-)
+from .layers import Authority, Layered, display_default, profile_stores
 from .owned import ByFlag, Owned, item_identity
 from .rebase import item_key_text
 from .resolved import Origin, Resolved

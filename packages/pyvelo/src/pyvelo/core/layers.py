@@ -32,7 +32,6 @@ import copy
 import functools
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from enum import StrEnum
 from types import UnionType
 from typing import (
     TYPE_CHECKING,
@@ -43,7 +42,6 @@ from typing import (
     Generic,
     NamedTuple,
     Self,
-    TypeVar,
     Union,  # pyright: ignore[reportDeprecated]  # the origin of ``T | MISSING``, below
     final,
     get_args,
@@ -71,6 +69,19 @@ from pydantic.fields import FieldInfo
 from pydantic_core import CoreSchema, core_schema
 
 from .base import JsonObject, VcoModel, note_read_copy, same_state, wire_name
+from .field_kind import (
+    ANY_SCHEMA,
+    Carrier,
+    Composed,
+    Edge,
+    Effective,
+    Kind,
+    L,
+    Profile,
+    T,
+    carrier_layer,
+    field_kind,
+)
 from .fields import ConfigContext
 from .owned import (
     Binding,
@@ -85,31 +96,6 @@ from .owned import unwrap as unwrap  # noqa: PLC0414 (re-exported: it is defined
 if TYPE_CHECKING:
     from .resolved import Resolved
 
-
-class Edge:
-    """Layer marker: the stored edge-specific layer. Never instantiated."""
-
-
-class Profile:
-    """Layer marker: the stored profile layer. Never instantiated."""
-
-
-class Effective:
-    """Layer marker: computed from an edge and a profile, each value with its origin.
-
-    Never instantiated.
-    """
-
-
-class Composed:
-    """Layer marker: what the server returns for an edge, plain values.
-
-    Never instantiated.
-    """
-
-
-L = TypeVar("L", Edge, Profile, Effective, Composed)
-"""The layer a ``Layered`` model is generic over: one object, shared by every model."""
 
 type Layer = type[Edge | Profile | Effective | Composed]
 
@@ -128,34 +114,6 @@ def _is_layer(value: object) -> bool:
 # ---------------------------------------------------------------------------
 # Kinds
 # ---------------------------------------------------------------------------
-
-
-class Kind(StrEnum):
-    """How a field of a ``Layered`` model is inherited (``field_kind``)."""
-
-    STRUCTURAL = "structural"
-    INHERITABLE = "inheritable"
-    EDGE_ONLY = "edge_only"
-    PROFILE_ONLY = "profile_only"
-    ADDITIVE = "additive"
-    UNCONVERTED = "unconverted"
-
-
-class FieldKind(NamedTuple):
-    """What ``field_kind`` finds in a field.
-
-    That is its kind, the type it holds, its encoding and its markers.
-    """
-
-    kind: Kind
-    inner_type: object
-    """The kind's type argument without its ``Annotated``.
-
-    For a structural field, the annotation.
-    """
-    encoding: Encoding | None
-    metadata: tuple[object, ...]
-    """The field's own metadata, then the metadata inside the kind's type argument."""
 
 
 _UNSET: object = object()
@@ -208,7 +166,7 @@ class Default:
         ``Owned`` with nothing stored.
         """
         schema = handler(source)
-        layer = _carrier_layer(source)
+        layer = carrier_layer(source)
         if layer is Profile or layer is Composed:
             return core_schema.with_default_schema(schema, default_factory=self.make)
         return schema
@@ -273,16 +231,6 @@ def kind_default(
 # Carriers: what Kind[T] is at runtime
 # ---------------------------------------------------------------------------
 
-T = TypeVar("T")
-
-
-def _refuse_effective(_value: object) -> object:
-    raise TypeError(
-        "the effective view is computed from an edge layer and a profile layer, "
-        "not validated from data: validate the model for the Edge or Profile "
-        "layer, and read state.effective for the view"
-    )
-
 
 def _ignore_input(_value: object) -> object:
     return MISSING
@@ -292,46 +240,6 @@ def _missing_for_json(_value: object) -> None:
     return None
 
 
-_ANY_SCHEMA = core_schema.any_schema()
-
-
-class _Carrier(Generic[L, T]):  # noqa: UP046 (one shared constrained L, as a TypeVar)
-    """What ``Kind[T]`` is at runtime: ``_Carrier[L, T]``, never instantiated.
-
-    Pydantic replaces ``L`` when a ``Layered`` model is parametrized; this
-    class's schema hook then builds the schema for that layer.
-    """
-
-    kind: ClassVar[Kind]
-
-    @classmethod
-    def __get_pydantic_core_schema__(
-        cls, source: object, handler: GetCoreSchemaHandler
-    ) -> CoreSchema:
-        layer, inner = get_args(source)
-        if layer is Effective:
-            return core_schema.no_info_plain_validator_function(
-                _refuse_effective, json_schema_input_schema=_ANY_SCHEMA
-            )
-        if layer is Edge:
-            return cls._edge_schema(inner, handler)
-        if layer is Profile:
-            return cls._profile_schema(inner, handler)
-        return handler.generate_schema(
-            inner
-        )  # Composed, or a class not yet parametrized
-
-    @classmethod
-    def _edge_schema(cls, inner: object, handler: GetCoreSchemaHandler) -> CoreSchema:
-        return handler.generate_schema(inner)
-
-    @classmethod
-    def _profile_schema(
-        cls, inner: object, handler: GetCoreSchemaHandler
-    ) -> CoreSchema:
-        return handler.generate_schema(inner)
-
-
 def _holds_missing() -> CoreSchema:
     """A schema that reads no input and holds ``MISSING``.
 
@@ -339,7 +247,7 @@ def _holds_missing() -> CoreSchema:
     """
     return core_schema.no_info_plain_validator_function(
         _ignore_input,
-        json_schema_input_schema=_ANY_SCHEMA,
+        json_schema_input_schema=ANY_SCHEMA,
         serialization=core_schema.plain_serializer_function_ser_schema(
             _missing_for_json
         ),
@@ -350,7 +258,7 @@ def _empty_owned() -> Owned[Any]:
     return Owned(MISSING)
 
 
-class _InheritableCarrier(_Carrier[L, T]):
+class _InheritableCarrier(Carrier[L, T]):
     kind: ClassVar[Kind] = Kind.INHERITABLE
 
     @classmethod
@@ -385,7 +293,7 @@ class _InheritableCarrier(_Carrier[L, T]):
         )
 
 
-class _EdgeOnlyCarrier(_Carrier[L, T]):
+class _EdgeOnlyCarrier(Carrier[L, T]):
     kind: ClassVar[Kind] = Kind.EDGE_ONLY
 
     @classmethod
@@ -396,7 +304,7 @@ class _EdgeOnlyCarrier(_Carrier[L, T]):
         return _holds_missing()
 
 
-class _ProfileOnlyCarrier(_Carrier[L, T]):
+class _ProfileOnlyCarrier(Carrier[L, T]):
     kind: ClassVar[Kind] = Kind.PROFILE_ONLY
 
     @classmethod
@@ -405,15 +313,15 @@ class _ProfileOnlyCarrier(_Carrier[L, T]):
         return _holds_missing()
 
 
-class _AdditiveCarrier(_Carrier[L, T]):
+class _AdditiveCarrier(Carrier[L, T]):
     kind: ClassVar[Kind] = Kind.ADDITIVE
 
 
-class _UnconvertedCarrier(_Carrier[L, T]):
+class _UnconvertedCarrier(Carrier[L, T]):
     kind: ClassVar[Kind] = Kind.UNCONVERTED
 
 
-_CARRIERS: Mapping[Kind, type[_Carrier[Any, Any]]] = {
+_CARRIERS: Mapping[Kind, type[Carrier[Any, Any]]] = {
     Kind.INHERITABLE: _InheritableCarrier,
     Kind.EDGE_ONLY: _EdgeOnlyCarrier,
     Kind.PROFILE_ONLY: _ProfileOnlyCarrier,
@@ -429,17 +337,6 @@ def carrier(kind: Kind, inner: object) -> object:
     """
     generic: Any = _CARRIERS[kind]
     return generic[L, inner]
-
-
-def _carrier_layer(annotation: object) -> object | None:
-    """The layer a carrier annotation names; ``None`` for other types.
-
-    The layer is a layer class, or ``L`` before parametrizing.
-    """
-    origin = get_origin(annotation)
-    if isinstance(origin, type) and issubclass(origin, _Carrier):
-        return get_args(annotation)[0]
-    return None
 
 
 if TYPE_CHECKING:
@@ -564,54 +461,6 @@ else:
 # ---------------------------------------------------------------------------
 # field_kind: the one place that looks inside a carrier
 # ---------------------------------------------------------------------------
-
-_FIELD_KINDS: dict[int, tuple[FieldInfo, object, int, FieldKind]] = {}
-"""The ``FieldKind`` of each field seen, by the identity of its ``FieldInfo``.
-
-It holds on to that ``FieldInfo``.
-
-An entry is stale when the annotation changed or markers were appended to the
-metadata since (``apply_vco_markers`` does); it is then computed again.
-"""
-
-
-def _without_annotated(annotation: object) -> tuple[object, tuple[object, ...]]:
-    if get_origin(annotation) is Annotated:
-        inner, *metadata = get_args(annotation)
-        return inner, tuple(metadata)
-    return annotation, ()
-
-
-def field_kind(field_info: FieldInfo) -> FieldKind:
-    """What kind a field is, the type it holds, its encoding and its markers.
-
-    Every reader of ``FieldInfo.annotation`` and ``FieldInfo.metadata`` of a
-    ``Layered`` model goes through here: ``model_fields[name].annotation`` is
-    the carrier, not the type. A plain annotation is a structural field.
-    """
-    annotation: object = field_info.annotation
-    size = len(field_info.metadata)
-    cached = _FIELD_KINDS.get(id(field_info))
-    if (
-        cached is not None
-        and cached[0] is field_info
-        and cached[1] is annotation
-        and cached[2] == size
-    ):
-        return cached[3]
-    origin = get_origin(annotation)
-    if isinstance(origin, type) and issubclass(origin, _Carrier):
-        _, argument = get_args(annotation)
-        inner_type, inner_metadata = _without_annotated(argument)
-        kind = origin.kind
-    else:
-        inner_type, inner_metadata = annotation, ()
-        kind = Kind.STRUCTURAL
-    metadata = (*field_info.metadata, *inner_metadata)
-    encoding = next((m for m in metadata if isinstance(m, ByPresence | ByFlag)), None)
-    found = FieldKind(kind, inner_type, encoding, metadata)
-    _FIELD_KINDS[id(field_info)] = (field_info, annotation, size, found)
-    return found
 
 
 @dataclass(frozen=True, slots=True)

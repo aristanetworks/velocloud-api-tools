@@ -15,7 +15,7 @@ from pyvelo.client.models.configuration.profile_segments import segment_template
 from pyvelo.client.schemas.configuration import EnterpriseConfigurationProfile
 from pyvelo.config import ConfigPipeline, ConfigState, PatchError
 from pyvelo.core import KeyField, VcoModel, add, address_path, named_path
-from pyvelo.core.layers import Profile
+from pyvelo.core.field_kind import Profile
 from pyvelo.core.merge import nest_patch
 from pyvelo.core.narrowing import is_list
 from pyvelo.core.path import Key, Path

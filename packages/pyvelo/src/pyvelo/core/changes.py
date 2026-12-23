@@ -24,8 +24,6 @@ from .base import (
 )
 from .merge import (
     _compared_key,  # pyright: ignore[reportPrivateUsage]
-    _list_spec,  # pyright: ignore[reportPrivateUsage]
-    _ListSpec,  # pyright: ignore[reportPrivateUsage]
 )
 from .patch import position_of, selector_of
 from .path import (
@@ -38,6 +36,10 @@ from .rebase import (
     ItemPlace,
     RawChange,
     _json_item_key,  # pyright: ignore[reportPrivateUsage]
+)
+from .validation import (
+    ListSpec,  # pyright: ignore[reportPrivateUsage]
+    list_spec,  # pyright: ignore[reportPrivateUsage]
 )
 
 type _Node = dict[str, object]
@@ -182,7 +184,7 @@ def _resolve(  # noqa: C901, PLR0911, PLR0912 (existing: split it when it next c
         field_info = fields[name]
         index += 1
         ends = index == len(parts)
-        spec = _list_spec(field_info)
+        spec = list_spec(field_info)
         if ends:
             if spec is not None and spec.kind == "keyed" and change.is_order:
                 return _order_plan(change, (*steps, name), change.path, stored_parts)
@@ -334,7 +336,7 @@ def _value_plan(
     steps: tuple[str, ...],
     name: str,
     field_info: FieldInfo,
-    spec: _ListSpec | None,
+    spec: ListSpec | None,
 ) -> _Plan | None:
     """The plan of a change that ends at a field: the field's new value."""
     if change.is_order:
@@ -385,7 +387,7 @@ def _new_map_plan(
     return _Plan(change, "value", steps, key=name, value=adds)
 
 
-def _repeats_a_key(items: list[object], spec: _ListSpec) -> bool:
+def _repeats_a_key(items: list[object], spec: ListSpec) -> bool:
     """Whether two *items* of a keyed list value have one key.
 
     ``merge_patch`` refuses that. Keys are compared as ``merge_patch``

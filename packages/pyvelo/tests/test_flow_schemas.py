@@ -76,7 +76,7 @@ def _is_count_only(result: Any) -> bool:
     return isinstance(result, dict) and "count" in result and "data" not in result
 
 
-def _validated(name: str) -> tuple[Any, Any]:
+def patch_validated(name: str) -> tuple[Any, Any]:
     document = recording_document(name, _FOLDER)
     result = document["result"]
     kind, model = next(
@@ -113,7 +113,7 @@ def _checked_names() -> list[str]:
 
 @pytest.mark.parametrize("name", _checked_names(), ids=str)
 def test_every_flow_recording_parses_without_dropping_keys(name: str) -> None:
-    raw, dumped = _validated(name)
+    raw, dumped = patch_validated(name)
 
     assert missing_paths(raw, dumped) == []
 

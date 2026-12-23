@@ -53,8 +53,8 @@ from .base import (
     same_held,
     same_json,
 )
+from .field_kind import Kind, field_kind
 from .fields import ConfigContext, KeySpec, get_key_spec, has_override_flag
-from .layers import Kind, field_kind
 from .narrowing import is_dict, is_list
 from .owned import unwrap
 from .path import (

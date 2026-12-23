@@ -30,7 +30,7 @@ from pyvelo.client.schemas.configuration import (
 )
 from pyvelo.client.schemas.edge import GetEdgeConfigurationModules
 from pyvelo.core import RowsModifiedConfirmation, unwrap
-from pyvelo.core.layers import Edge
+from pyvelo.core.field_kind import Edge
 
 INSERT = "configuration/insertConfigurationModule"
 DELETE = "configuration/deleteConfigurationModule"

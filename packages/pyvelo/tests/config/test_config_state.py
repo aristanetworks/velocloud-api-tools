@@ -30,7 +30,7 @@ from pyvelo.client.schemas.configuration import (
 from pyvelo.config.state import ConfigFieldChange, ConfigState, SaveResult
 from pyvelo.config.validation_warning import ValidationWarning
 from pyvelo.core import at
-from pyvelo.core.layers import Edge, Profile
+from pyvelo.core.field_kind import Edge, Profile
 from pyvelo.core.path import Key, Path
 from pyvelo.core.rebase import ItemMove, ItemPlace
 from pyvelo.resolvers.base import ResolverContext

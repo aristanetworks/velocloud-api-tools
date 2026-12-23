@@ -55,7 +55,7 @@ from test_state_plan import (  # pyright: ignore[reportImplicitRelativeImport]
 )
 
 if TYPE_CHECKING:
-    from pyvelo.core.layers import Profile
+    from pyvelo.core.field_kind import Profile
 
 DS = "deviceSettings"
 QOS = "QOS"

@@ -29,7 +29,7 @@ from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.config.state import ConfigState, save_progress
 from pyvelo.core import VcoModel
 from pyvelo.core.errors import DetachedObjectError
-from pyvelo.core.layers import Edge
+from pyvelo.core.field_kind import Edge
 from pyvelo.core.path import Key, Path, key_text
 from pyvelo.core.response_check import PlannedChange, ServerChange
 from pyvelo.testing import MockVcoClient, ModuleStore, make_module_json

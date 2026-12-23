@@ -8,7 +8,7 @@ from pyvelo.client.schemas.configuration import (
     FirewallConfigurationModule,
     QosConfigurationModule,
 )
-from pyvelo.core.layers import Edge, Profile
+from pyvelo.core.field_kind import Edge, Profile
 from pyvelo.testing import make_module_json
 
 

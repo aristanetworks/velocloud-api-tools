@@ -41,13 +41,14 @@ from pyvelo.client.schemas.configuration import (
 )
 from pyvelo.core import ConfigContext, Owned, VcoModel, add, at, delete
 from pyvelo.core.base import list_item_type
+from pyvelo.core.field_kind import Edge, Profile
 from pyvelo.core.fields import get_key_spec
 from pyvelo.core.identity import (
     NetworkServiceIdentity,
     ResolverNotLoadedError,
     SegmentIdentity,
 )
-from pyvelo.core.layers import Edge, Profile, layer_for
+from pyvelo.core.layers import layer_for
 from pyvelo.core.path import Key, Path
 from pyvelo.core.rebase import AddedItem
 from pyvelo.testing import make_module_json

@@ -41,7 +41,7 @@ from pyvelo.client.schemas.edge import (
     GetEdgeConfigurationModules,
 )
 from pyvelo.core import ConfigContext, add
-from pyvelo.core.layers import Composed, Edge, Profile
+from pyvelo.core.field_kind import Composed, Edge, Profile
 from pyvelo.testing import MockVcoClientFactory, ModuleStore, make_module_json, store_of
 
 from ._type_support import require_present

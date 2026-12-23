@@ -70,6 +70,16 @@ from .base import (
 )
 from .documents import NamedDocumentError, NamedDocumentKind
 from .effective import effective_dump, effective_view
+from .field_kind import (
+    Composed,
+    Edge,
+    Effective,
+    FieldKind,
+    Kind,
+    L,
+    Profile,
+    field_kind,
+)
 from .fields import (
     Alias,
     CoerceInt,
@@ -190,19 +200,11 @@ from .kinds import changed_kind, common_base, shared_fields
 from .layers import (
     Additive,
     Authority,
-    Composed,
     Default,
-    Edge,
-    Effective,
-    FieldKind,
     Inheritable,
-    Kind,
-    L,
     Layer,
     Layered,
-    Profile,
     Unconverted,
-    field_kind,
     kind_default,
     layer_for,
     unwrap,

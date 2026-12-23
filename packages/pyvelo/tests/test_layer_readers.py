@@ -70,6 +70,7 @@ from pyvelo.core import (
 )
 from pyvelo.core.base import list_item_type
 from pyvelo.core.errors import DetachedObjectError
+from pyvelo.core.field_kind import L
 from pyvelo.core.fields import (
     get_context_defaults,
     get_fixed_list,
@@ -89,7 +90,7 @@ from pyvelo.core.fields import (
     ref_only_defaults,
 )
 from pyvelo.core.identity import SegmentIdentity
-from pyvelo.core.layers import L, unwrap
+from pyvelo.core.layers import unwrap
 from pyvelo.core.rebase import (
     find_lossy_assignments,
     raw_changes,

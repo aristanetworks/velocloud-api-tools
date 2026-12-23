@@ -69,13 +69,13 @@ from pyvelo.core import ConfigContext, Layered, VcoModel
 from pyvelo.core.base import same_json
 from pyvelo.core.effective import effective_view
 from pyvelo.core.errors import DetachedObjectError
+from pyvelo.core.field_kind import Edge, Effective, Profile
 from pyvelo.core.identity import (
     HubIdentity,
     ResolutionError,
     ResolverNotLoadedError,
     SegmentIdentity,
 )
-from pyvelo.core.layers import Edge, Effective, Profile
 from pyvelo.core.names import ChangeNames, named_path, shown_value
 from pyvelo.core.narrowing import is_dict, is_list
 from pyvelo.core.path import Key, Path

@@ -16,7 +16,7 @@ from pyvelo.client.schemas.configuration import (
 )
 from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.config.state import ConfigState
-from pyvelo.core.layers import Edge, Profile
+from pyvelo.core.field_kind import Edge, Profile
 from pyvelo.resolvers.base import ResolverContext
 from pyvelo.testing import MockVcoClient, make_firewall_module, make_module_json
 

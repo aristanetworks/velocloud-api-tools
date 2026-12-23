@@ -51,9 +51,8 @@ from pyvelo.core import (
     restore_secrets,
     shown_value,
 )
-from pyvelo.core.layers import Edge, field_kind
+from pyvelo.core.field_kind import Edge, field_kind
 from pyvelo.core.merge import (
-    _list_spec,  # pyright: ignore[reportPrivateUsage]
     _validate_field,  # pyright: ignore[reportPrivateUsage]
 )
 from pyvelo.core.names import named_value
@@ -61,6 +60,9 @@ from pyvelo.core.narrowing import is_dict
 from pyvelo.core.response_check import PlannedChange, ServerChange
 from pyvelo.core.secrets import declares_secret
 from pyvelo.core.show import shown, shown_together
+from pyvelo.core.validation import (
+    list_spec,  # pyright: ignore[reportPrivateUsage]
+)
 from pyvelo.testing import (
     MockVcoClientFactory,
     ModuleStore,
@@ -335,7 +337,7 @@ def test_every_list_field_still_builds_its_adapters() -> None:
         for fi in cls.model_fields.values():
             if list_kind(fi) is None:
                 continue
-            spec = _list_spec(fi)
+            spec = list_spec(fi)
             assert spec is not None
             if spec.item_type is not None:
                 # The first call builds the adapter of a union of models.

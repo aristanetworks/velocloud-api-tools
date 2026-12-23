@@ -98,6 +98,7 @@ from pydantic_core import PydanticUndefined
 from pyvelo.core.errors import DetachedObjectError
 
 from .documents import NamedDocumentError
+from .field_kind import field_kind
 from .fields import (
     CONTEXT_NOT_SET,
     Alias,
@@ -1134,7 +1135,7 @@ class VcoModel(BaseModel):
         one: its ``errors()`` hold the input, which after the restore holds
         the stored secrets.
         """
-        from .merge import placed_lines  # noqa: PLC0415 (merge imports this module)
+        from .validation import placed_lines  # noqa: PLC0415 (merge imports this module)
 
         document = cls.vco_document(data, stored=stored)
         try:
@@ -1167,7 +1168,7 @@ class VcoModel(BaseModel):
         that the three agree: a configuration does, for the rows of its
         ``modules``.
         """
-        from .merge import python_place  # noqa: PLC0415 (merge imports this module)
+        from .validation import python_place  # noqa: PLC0415 (merge imports this module)
 
         return python_place(loc, (cls,))
 
@@ -1494,8 +1495,6 @@ def _held_type(fi: FieldInfo) -> object:
     ``FieldInfo.annotation`` of a converted field is the carrier, so every
     reader of a field's type reads it here.
     """
-    from .layers import field_kind  # noqa: PLC0415 (layers imports this module)
-
     return field_kind(fi).inner_type
 
 

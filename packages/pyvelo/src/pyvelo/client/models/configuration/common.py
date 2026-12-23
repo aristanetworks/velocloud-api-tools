@@ -17,13 +17,14 @@ from pydantic import MISSING
 from pyvelo.client.enums.enterprise import NetworkSegmentType
 from pyvelo.core import Alias, ConfigContext, VcoModel
 from pyvelo.core.errors import UnboundError
+from pyvelo.core.field_kind import Edge, Profile
 from pyvelo.core.fields import NameOf, Resolvable
 from pyvelo.core.identity import (
     AddressGroupIdentity,
     SegmentIdentity,
     ServiceGroupIdentity,
 )
-from pyvelo.core.layers import Edge, Layered, Profile
+from pyvelo.core.layers import Layered
 from pyvelo.core.narrowing import is_dict, is_list
 from pyvelo.core.owned import bind_layers, bind_new_item
 

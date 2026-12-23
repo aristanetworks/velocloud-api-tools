@@ -27,8 +27,8 @@ from pyvelo.core import (
     VcoModel,
     kind_default,
 )
+from pyvelo.core.field_kind import L, Profile
 from pyvelo.core.fields import DefaultingScalar, KeyField
-from pyvelo.core.layers import L, Profile
 from pyvelo.core.owned import OwnedGroup
 
 from .rules import FirewallInboundRule, FirewallInboundRuleV6

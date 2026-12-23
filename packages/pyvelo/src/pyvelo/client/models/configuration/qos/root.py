@@ -13,8 +13,8 @@ from pyvelo.client.models.configuration.common import (
 )
 from pyvelo.client.models.configuration.profile_segments import template_default
 from pyvelo.core import ByPresence, Default, Inheritable, Layered, VcoModel
+from pyvelo.core.field_kind import L, Profile
 from pyvelo.core.fields import KeyField
-from pyvelo.core.layers import L, Profile
 
 from .common import ServiceRateLimitInputType
 from .qoe import QoeSettings

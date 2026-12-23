@@ -27,7 +27,7 @@ from pyvelo.core import (
     kind_default,
 )
 from pyvelo.core.errors import UnboundError
-from pyvelo.core.layers import L
+from pyvelo.core.field_kind import L
 
 _PLAIN = {"legacy", "edge_note", "profile_note"}
 

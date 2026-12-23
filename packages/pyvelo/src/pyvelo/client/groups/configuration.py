@@ -83,7 +83,8 @@ from pyvelo.client.schemas.profiles import (
 )
 from pyvelo.core import ConfigContext, RowsModifiedConfirmation, VcoModel
 from pyvelo.core.errors import DetachedObjectError, VcoError
-from pyvelo.core.layers import Edge, Profile, layer_for
+from pyvelo.core.field_kind import Edge, Profile
+from pyvelo.core.layers import layer_for
 
 if TYPE_CHECKING:
     from pyvelo.core.base import IdentityLookup

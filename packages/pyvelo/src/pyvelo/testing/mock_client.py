@@ -38,7 +38,7 @@ from pyvelo.client.schemas.enterprise import (
     NetworkSegment,
 )
 from pyvelo.client.vco_client import VcoClient
-from pyvelo.core.layers import Edge, Profile
+from pyvelo.core.field_kind import Edge, Profile
 from pyvelo.testing.fixtures import make_transport, network_segment_wire
 from pyvelo.testing.module_store import ModuleStore, configuration_row, module_row
 from pyvelo.testing.operations import answer, replace_method

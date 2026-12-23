@@ -29,7 +29,7 @@ from pyvelo.core import (
     VcoModel,
     kind_default,
 )
-from pyvelo.core.layers import L
+from pyvelo.core.field_kind import L
 
 
 def profile_false_wins(profile_value: object) -> bool:

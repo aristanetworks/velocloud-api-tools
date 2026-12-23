@@ -44,8 +44,8 @@ from pyvelo.client.schemas.configuration import (
     WanConfigurationModule,
     new_edge_module,
 )
+from pyvelo.core.field_kind import Edge
 from pyvelo.core.identity import NetworkServiceIdentity, SegmentIdentity
-from pyvelo.core.layers import Edge
 from pyvelo.core.path import Key, Path
 from pyvelo.core.response_check import (
     PathPattern,
