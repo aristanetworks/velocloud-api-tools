@@ -17,6 +17,7 @@ from pyvelo.manage.flatten import (
     item_type,
     render_path,
     shape_of,
+    starts_with,
     tagged_member,
     under,
 )
@@ -86,8 +87,14 @@ def written(
     """*observed* with *write*'s binding fields as the write sends them.
 
     Under each key *held* names, which the reading lacks, the files' value stands
-    in; the put leaves a held key as the VCO has it.
+    in; the put leaves a held key as the VCO has it. A field held whole stays out, so
+    only the fields read are checked, not what they name in it.
     """
+    unread = [
+        p
+        for p in held
+        if not is_held_key(p) and not any(starts_with(c.path, p) for c in write.changes)
+    ]
     fields = set(_locations(desired, write.source))
     leaves: dict[FieldPath, Json] = {}
     if not new:
@@ -113,9 +120,23 @@ def written(
     if "segments" in parts:
         segment_model = _segment_model(model)
         parts["segments"] = {
-            s: segment_model.model_validate(own) for s, own in segments.items()
+            s: _checked(
+                segment_model,
+                own,
+                whole=not any(starts_with(p, ("segments", s)) for p in unread),
+            )
+            for s, own in segments.items()
         }
-    return model.model_validate(parts)
+    return _checked(model, parts, whole=not unread)
+
+
+def _checked[M: BaseModel](
+    model: type[M], parts: Mapping[str, object], *, whole: bool
+) -> M:
+    """A *model* of *parts*, each checked already; *whole* checks them together."""
+    return (
+        model.model_validate(parts) if whole else model.model_construct(None, **parts)
+    )
 
 
 def _renamed(item: object, stated: object) -> object:
