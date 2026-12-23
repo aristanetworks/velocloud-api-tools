@@ -85,7 +85,7 @@ from pyvelo.core import (
     VcoModel,
     VcoTimestamp,
 )
-from pyvelo.core.base import JsonObject, field_models
+from pyvelo.core.base import JsonObject, VcoModelBase, field_models
 from pyvelo.core.field_kind import Composed, Edge, Effective, L, Profile
 from pyvelo.core.fields import Resolvable
 from pyvelo.core.identity import EdgeIdentity, ProfileIdentity
@@ -231,7 +231,7 @@ class ConfigurationModuleBase(VcoModel):
             "segment to add to."
         )
 
-    def _parse_as(self, model_type: type[VcoModel], raw: object) -> Any:
+    def _parse_as(self, model_type: type[VcoModelBase], raw: object) -> Any:
         """*raw* parsed as *model_type* the way this module was first parsed.
 
         It is parsed at the module's config level.

@@ -15,7 +15,6 @@ from pydantic import MISSING
 from pydantic.fields import FieldInfo
 
 from .base import (
-    VcoModel,
     _field_accepts_missing,  # pyright: ignore[reportPrivateUsage]
     _field_accepts_none,  # pyright: ignore[reportPrivateUsage]
     _field_model_types,  # pyright: ignore[reportPrivateUsage]
@@ -25,6 +24,7 @@ from .base import (
 from .merge import (
     _compared_key,  # pyright: ignore[reportPrivateUsage]
 )
+from .model import VcoModel
 from .patch import position_of, selector_of
 from .path import (
     ItemPart,

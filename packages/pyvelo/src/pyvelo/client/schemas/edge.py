@@ -64,7 +64,7 @@ from pyvelo.core import (
     VcoModel,
     VcoTimestamp,
 )
-from pyvelo.core.base import ApiInterval
+from pyvelo.core.envelopes import ApiInterval
 from pyvelo.core.field_kind import Composed
 from pyvelo.core.fields import Resolvable
 from pyvelo.core.identity import (

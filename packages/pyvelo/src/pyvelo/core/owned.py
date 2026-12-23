@@ -22,7 +22,7 @@ layer to the profile layer it inherits from, which ``localize`` copies from.
 
 An intent needs the model that holds the ``Owned``: its group, the type to
 validate as and the profile's value. The ``Owned`` asks that model (``Owner``),
-which ``layers.Layered`` is, so this module imports none of them.
+which ``layers.LayeredBase`` is, so this module imports none of them.
 """
 
 from __future__ import annotations

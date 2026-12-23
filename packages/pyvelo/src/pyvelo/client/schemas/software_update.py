@@ -17,7 +17,7 @@ from pyvelo.client.schemas.software_update_filter_spec import (
     SOFTWARE_UPDATE_FIELDS,
 )
 from pyvelo.core import Alias, ApiFilterTree, VcoModel, VcoTimestamp
-from pyvelo.core.base import PaginatedVcoModel
+from pyvelo.core.envelopes import PaginatedVcoModel
 
 
 class GenericSoftwareUpdateResult(VcoModel):

@@ -93,7 +93,7 @@ from pyvelo.config.validators.firewall import (
     validate_rule_names_unique,
 )
 from pyvelo.core import VcoModel, add, named_path
-from pyvelo.core.base import field_models, wire_name
+from pyvelo.core.base import VcoModelBase, field_models, wire_name
 from pyvelo.core.errors import DetachedObjectError
 from pyvelo.core.field_kind import Profile
 from pyvelo.core.identity import HubServiceNotFoundError
@@ -1576,9 +1576,9 @@ async def test_every_module_name_shown_is_one_apply_takes() -> None:
         assert python_module_name(resolved.value) == name
 
 
-def reachable(*roots: type[VcoModel]) -> Iterator[type[VcoModel]]:
+def reachable(*roots: type[VcoModelBase]) -> Iterator[type[VcoModelBase]]:
     """Each model class the data classes *roots* reach, once."""
-    seen: set[type[VcoModel]] = set()
+    seen: set[type[VcoModelBase]] = set()
     todo = list(roots)
     while todo:
         cls = todo.pop()

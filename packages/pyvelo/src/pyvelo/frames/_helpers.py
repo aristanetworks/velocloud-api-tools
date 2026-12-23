@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, Final, NamedTuple, Protocol
 import polars as pl
 
 from pyvelo.core import value_or
-from pyvelo.core.base import VcoModel
+from pyvelo.core.model import VcoModel
 from pyvelo.frames.columns import Col
 from pyvelo.frames.meta import ColumnMeta, Facets
 

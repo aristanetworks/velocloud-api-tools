@@ -22,7 +22,14 @@ from typing import Final
 
 from pydantic.fields import FieldInfo
 
-from .base import IdentityResolver, VcoModel, list_kind, python_name, wire_name
+from .base import (
+    IdentityResolver,
+    VcoModelBase,
+    item_key,
+    list_kind,
+    python_name,
+    wire_name,
+)
 from .documents import NamedDocumentError
 from .fields import KeySpec, get_key_spec
 from .identity import ResolverNotLoadedError
@@ -32,11 +39,11 @@ from .narrowing import is_dict, is_list
 from .owned import unwrap
 from .patch import PatchError, patch_key, selector_of
 from .path import ItemPart, Key, KeyForm, KeyValue, Path, PathPart, key_text
-from .rebase import PairedList, compared_form, item_key, node_field, same_key
+from .rebase import PairedList, compared_form, node_field, same_key
 from .secrets import hide_secrets
 
 
-def item_part(model: VcoModel, field_name: str, position: int) -> ItemPart | None:
+def item_part(model: VcoModelBase, field_name: str, position: int) -> ItemPart | None:
     """The path part that names the item at *position* of the list *field_name*.
 
     It names that item and no other: the label where the list declares one,
@@ -65,7 +72,7 @@ def item_part(model: VcoModel, field_name: str, position: int) -> ItemPart | Non
     )
 
 
-def shown_item_parts(model: VcoModel, field_name: str) -> list[ItemPart | None]:
+def shown_item_parts(model: VcoModelBase, field_name: str) -> list[ItemPart | None]:
     """``item_part`` of each item of the list *field_name*, in the list's order.
 
     The parts are the same as ``item_part`` gives one position at a time; the
@@ -82,7 +89,7 @@ def shown_item_parts(model: VcoModel, field_name: str) -> list[ItemPart | None]:
     ]
 
 
-def _refuse_a_map(model: VcoModel, field_name: str) -> None:
+def _refuse_a_map(model: VcoModelBase, field_name: str) -> None:
     """Raise ``TypeError`` where the field *field_name* of *model* is a map."""
     model_cls = type(model)
     if list_kind(model_cls.model_fields[field_name]) == "map":
@@ -94,7 +101,7 @@ def _refuse_a_map(model: VcoModel, field_name: str) -> None:
 
 
 def _part_of(
-    model: VcoModel, field_name: str, position: int, text: str | None
+    model: VcoModelBase, field_name: str, position: int, text: str | None
 ) -> ItemPart | None:
     """``item_part`` of the item at *position*, whose ``item_selector`` is *text*."""
     field_info = type(model).model_fields[field_name]
@@ -121,7 +128,7 @@ def _part_of(
 
 
 def _selector_without_label(
-    model: VcoModel,
+    model: VcoModelBase,
     field_name: str,
     position: int,
     key: KeyValue | None,
@@ -152,9 +159,9 @@ def _selector_without_label(
 class _Model:
     """A place of a path that holds a model."""
 
-    held: VcoModel | None
+    held: VcoModelBase | None
     """The model the data has there; None where the data ends above it."""
-    classes: tuple[type[VcoModel], ...]
+    classes: tuple[type[VcoModelBase], ...]
     """The classes a model there can be: the class of *held* where there is one."""
 
 
@@ -162,11 +169,11 @@ class _Model:
 class _Items:
     """A place of a path that holds a list, or a map."""
 
-    owner: VcoModel | None
+    owner: VcoModelBase | None
     """The model the list is a field of; None where the data ends above it."""
     field: str
     """The attribute name of the list on its owner."""
-    classes: tuple[type[VcoModel], ...]
+    classes: tuple[type[VcoModelBase], ...]
     """The classes an item can be; empty where the items are not models."""
     is_map: bool
     """Whether it is a map, whose entries a path names by their keys."""
@@ -176,9 +183,9 @@ class _Items:
 class _Either:
     """A place the data does not reach, declared as one model or a list of them."""
 
-    models: tuple[type[VcoModel], ...]
+    models: tuple[type[VcoModelBase], ...]
     """The classes the one model can be."""
-    items: tuple[type[VcoModel], ...]
+    items: tuple[type[VcoModelBase], ...]
     """The classes an item of the list can be."""
 
 
@@ -186,14 +193,14 @@ type _Place = _Model | _Items | _Either | None
 """Where a walk of a path stands; None where no class says what is there."""
 
 
-def _holding(value: object, classes: tuple[type[VcoModel], ...]) -> _Model:
+def _holding(value: object, classes: tuple[type[VcoModelBase], ...]) -> _Model:
     """The place of *value*: the model it is, or one of *classes* the data lacks."""
-    if isinstance(value, VcoModel):
+    if isinstance(value, VcoModelBase):
         return _Model(value, (type(value),))
     return _Model(None, classes)
 
 
-def _held(owner: VcoModel, name: str, field_info: FieldInfo) -> _Place:
+def _held(owner: VcoModelBase, name: str, field_info: FieldInfo) -> _Place:
     """The place of what the field *name* of *owner* holds; None if it holds none.
 
     The value decides, not the declared type: a field declared as one model or
@@ -202,7 +209,7 @@ def _held(owner: VcoModel, name: str, field_info: FieldInfo) -> _Place:
     wrapped value), and for a list or a map the declared type has none of.
     """
     value = unwrap(getattr(owner, name))
-    if isinstance(value, VcoModel):
+    if isinstance(value, VcoModelBase):
         return _holding(value, ())
     shape = field_shape(field_info)
     if is_list(value) and list_kind(field_info) not in (None, "map"):
@@ -274,7 +281,10 @@ def _selectors(part: PathPart) -> tuple[str, ...]:
 
 
 def _position(
-    place: _Items, owner: VcoModel, part: PathPart, resolvers: IdentityResolver | None
+    place: _Items,
+    owner: VcoModelBase,
+    part: PathPart,
+    resolvers: IdentityResolver | None,
 ) -> int | None:
     """The position, in the list at *place* of *owner*, of the one item *part* names.
 
@@ -373,7 +383,7 @@ def _step(
 
 def named_path(
     path: Path,
-    data: VcoModel | type[VcoModel] | None,
+    data: VcoModelBase | type[VcoModelBase] | None,
     *,
     resolvers: IdentityResolver | None = None,
 ) -> Path:
@@ -410,7 +420,7 @@ def named_path(
     place: _Place
     if data is None:
         place = None
-    elif isinstance(data, VcoModel):
+    elif isinstance(data, VcoModelBase):
         place = _holding(data, ())
     else:
         place = _Model(None, (data,))
@@ -425,11 +435,11 @@ def named_path(
 class _Keyed:
     """A keyed list the data has: the model it is a field of, its key, its items."""
 
-    owner: VcoModel
+    owner: VcoModelBase
     field: str
     spec: KeySpec
     items: list[object]
-    classes: tuple[type[VcoModel], ...]
+    classes: tuple[type[VcoModelBase], ...]
     """The classes an item can be."""
 
     def below(self, position: int) -> _Model:
@@ -672,9 +682,9 @@ class ChangeNames:
     so neither document may change while this is used.
     """
 
-    read: VcoModel
+    read: VcoModelBase
     """The document as read."""
-    edited: VcoModel
+    edited: VcoModelBase
     """The document as edited."""
     lists: Mapping[Path, PairedList] = dataclass_field(
         default_factory=dict[Path, PairedList]
@@ -851,7 +861,7 @@ def _found(
 
 def named_error(
     error: PatchError,
-    data: VcoModel,
+    data: VcoModelBase,
     resolvers: IdentityResolver | None = None,
     *,
     patch: object,
@@ -890,7 +900,7 @@ def named_error(
 
 def _error_path(
     error: PatchError,
-    data: VcoModel,
+    data: VcoModelBase,
     resolvers: IdentityResolver | None,
     patch: object,
 ) -> Path:
@@ -920,7 +930,7 @@ def _error_path(
 
 
 def _given_field(
-    model: VcoModel, part: PathPart, given: object
+    model: VcoModelBase, part: PathPart, given: object
 ) -> tuple[object] | None:
     """What *given*, a patch for *model*, has for the field *part*, as a one-tuple.
 
@@ -964,7 +974,7 @@ def _entry(
 
 def _selects(
     place: _Items,
-    owner: VcoModel,
+    owner: VcoModelBase,
     selector: object,
     position: int,
     resolvers: IdentityResolver | None,
@@ -977,7 +987,7 @@ def _selects(
 
 
 def named_value(
-    value: object, model: type[VcoModel] | None, path: Path | None = None
+    value: object, model: type[VcoModelBase] | None, path: Path | None = None
 ) -> object:
     """The JSON *value* with each key a model declares by its attribute name.
 
@@ -1039,7 +1049,7 @@ def _named(value: object, place: _Place) -> object:
 
 
 def shown_value(
-    value: object, model: type[VcoModel] | None, path: Path | None = None
+    value: object, model: type[VcoModelBase] | None, path: Path | None = None
 ) -> object:
     """*value* as pyvelo shows it: ``named_value`` of it, with every secret hidden.
 
@@ -1066,7 +1076,7 @@ _VCO_KEY_GIVEN: Final = (
 
 
 def vco_keys(
-    value: object, model: type[VcoModel] | None, path: Path | None = None
+    value: object, model: type[VcoModelBase] | None, path: Path | None = None
 ) -> object:
     """The JSON *value*, a document in attribute names, with the VCO's keys.
 

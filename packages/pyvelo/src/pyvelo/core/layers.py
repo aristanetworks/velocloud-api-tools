@@ -1,7 +1,8 @@
-"""The carriers of the field kinds, display defaults, and ``Layered`` models.
+"""The carriers of the field kinds, display defaults, and ``LayeredBase``.
 
 Here too are the coupled groups of ``Owned`` fields and the binding of an edge
-layer to its profile layer.
+layer to its profile layer. Models derive from ``model.Layered``, which is
+``LayeredBase`` as a ``VcoModel``.
 
 A configuration model has four faces, one per layer: ``Edge`` and ``Profile``
 (what each stores, and the only ones a caller writes), ``Effective`` (what an
@@ -78,7 +79,7 @@ from pyvelo.core.errors import GroupOwnershipError
 
 from .base import (
     JsonObject,
-    VcoModel,
+    VcoModelBase,
     field_models,
     note_read_copy,
     same_state,
@@ -369,16 +370,20 @@ if TYPE_CHECKING:
         def __get__(self, obj: None, owner: type) -> Self: ...
         @overload
         def __get__(
-            self, obj: Layered[Edge], owner: type | None = None
+            self, obj: LayeredBase[Edge], owner: type | None = None
         ) -> Owned[T]: ...
         @overload
-        def __get__(self, obj: Layered[Profile], owner: type | None = None) -> T: ...
+        def __get__(
+            self, obj: LayeredBase[Profile], owner: type | None = None
+        ) -> T: ...
         @overload
         def __get__(
-            self, obj: Layered[Effective], owner: type | None = None
+            self, obj: LayeredBase[Effective], owner: type | None = None
         ) -> Resolved[T]: ...
         @overload
-        def __get__(self, obj: Layered[Composed], owner: type | None = None) -> T: ...
+        def __get__(
+            self, obj: LayeredBase[Composed], owner: type | None = None
+        ) -> T: ...
         def __get__(self, obj: object, owner: type | None = None) -> object:
             """The field's value, typed per layer by the overloads above."""
 
@@ -397,17 +402,21 @@ if TYPE_CHECKING:
         @overload
         def __get__(self, obj: None, owner: type) -> Self: ...
         @overload
-        def __get__(self, obj: Layered[Edge], owner: type | None = None) -> T: ...
+        def __get__(self, obj: LayeredBase[Edge], owner: type | None = None) -> T: ...
         @overload
-        def __get__(self, obj: Layered[Profile], owner: type | None = None) -> T: ...
+        def __get__(
+            self, obj: LayeredBase[Profile], owner: type | None = None
+        ) -> T: ...
         @overload
         def __get__[E](
             self: Additive[list[E]],
-            obj: Layered[Effective],
+            obj: LayeredBase[Effective],
             owner: type | None = None,
         ) -> list[Resolved[E]]: ...
         @overload
-        def __get__(self, obj: Layered[Composed], owner: type | None = None) -> T: ...
+        def __get__(
+            self, obj: LayeredBase[Composed], owner: type | None = None
+        ) -> T: ...
         def __get__(self, obj: object, owner: type | None = None) -> object:
             """The field's value, typed per layer by the overloads above."""
 
@@ -424,11 +433,15 @@ if TYPE_CHECKING:
         @overload
         def __get__(self, obj: None, owner: type) -> Self: ...
         @overload
-        def __get__(self, obj: Layered[Edge], owner: type | None = None) -> T: ...
+        def __get__(self, obj: LayeredBase[Edge], owner: type | None = None) -> T: ...
         @overload
-        def __get__(self, obj: Layered[Profile], owner: type | None = None) -> T: ...
+        def __get__(
+            self, obj: LayeredBase[Profile], owner: type | None = None
+        ) -> T: ...
         @overload
-        def __get__(self, obj: Layered[Composed], owner: type | None = None) -> T: ...
+        def __get__(
+            self, obj: LayeredBase[Composed], owner: type | None = None
+        ) -> T: ...
         def __get__(self, obj: object, owner: type | None = None) -> object:
             """The field's value, typed per layer by the overloads above."""
 
@@ -448,13 +461,15 @@ if TYPE_CHECKING:
         @overload
         def __get__(self, obj: None, owner: type) -> Self: ...
         @overload
-        def __get__(self, obj: Layered[Edge], owner: type | None = None) -> T: ...
+        def __get__(self, obj: LayeredBase[Edge], owner: type | None = None) -> T: ...
         @overload
         def __get__(
-            self, obj: Layered[Effective], owner: type | None = None
+            self, obj: LayeredBase[Effective], owner: type | None = None
         ) -> Resolved[T]: ...
         @overload
-        def __get__(self, obj: Layered[Composed], owner: type | None = None) -> T: ...
+        def __get__(
+            self, obj: LayeredBase[Composed], owner: type | None = None
+        ) -> T: ...
         def __get__(self, obj: object, owner: type | None = None) -> object:
             """The field's value, typed per layer by the overloads above."""
 
@@ -474,13 +489,17 @@ if TYPE_CHECKING:
         @overload
         def __get__(self, obj: None, owner: type) -> Self: ...
         @overload
-        def __get__(self, obj: Layered[Profile], owner: type | None = None) -> T: ...
+        def __get__(
+            self, obj: LayeredBase[Profile], owner: type | None = None
+        ) -> T: ...
         @overload
         def __get__(
-            self, obj: Layered[Effective], owner: type | None = None
+            self, obj: LayeredBase[Effective], owner: type | None = None
         ) -> Resolved[T]: ...
         @overload
-        def __get__(self, obj: Layered[Composed], owner: type | None = None) -> T: ...
+        def __get__(
+            self, obj: LayeredBase[Composed], owner: type | None = None
+        ) -> T: ...
         def __get__(self, obj: object, owner: type | None = None) -> object:
             """The field's value, typed per layer by the overloads above."""
 
@@ -558,11 +577,11 @@ else:
 class FieldShape:
     """What a field is declared to hold, one level deep."""
 
-    models: tuple[type[VcoModel], ...]
+    models: tuple[type[VcoModelBase], ...]
     """The classes of a model it holds as it is."""
-    items: tuple[type[VcoModel], ...]
+    items: tuple[type[VcoModelBase], ...]
     """The classes of the items of a list it holds."""
-    entries: tuple[type[VcoModel], ...]
+    entries: tuple[type[VcoModelBase], ...]
     """The classes of the values of a map it holds."""
     is_list: bool
     """Whether it can hold a list, of models or of anything else."""
@@ -590,12 +609,12 @@ def _alternatives(annotation: object) -> list[object]:
     return [annotation]
 
 
-def _model_classes(annotation: object) -> list[type[VcoModel]]:
+def _model_classes(annotation: object) -> list[type[VcoModelBase]]:
     """The model classes among the types *annotation* allows."""
     return [
         member
         for member in _alternatives(annotation)
-        if isinstance(member, type) and issubclass(member, VcoModel)
+        if isinstance(member, type) and issubclass(member, VcoModelBase)
     ]
 
 
@@ -610,9 +629,9 @@ def field_shape(field_info: FieldInfo) -> FieldShape:
     known. A tuple of any length (``tuple[X, ...]``) is a list here: its JSON
     is one. A tuple of fixed length is not read.
     """
-    models: list[type[VcoModel]] = []
-    items: list[type[VcoModel]] = []
-    entries: list[type[VcoModel]] = []
+    models: list[type[VcoModelBase]] = []
+    items: list[type[VcoModelBase]] = []
+    entries: list[type[VcoModelBase]] = []
     holds_list = False
     for member in _alternatives(field_kind(field_info).inner_type):
         origin, args = get_origin(member), get_args(member)
@@ -649,13 +668,13 @@ def display_default(field_info: FieldInfo) -> object:
     return default.make()
 
 
-def _is_stored(model: VcoModel, name: str, default: Default) -> bool:
+def _is_stored(model: VcoModelBase, name: str, default: Default) -> bool:
     return name in model.model_fields_set or not same_state(
         getattr(model, name), default.make()
     )
 
 
-def profile_stores(model: Layered[Profile], name: str) -> bool:
+def profile_stores(model: LayeredBase[Profile], name: str) -> bool:
     """Whether the profile layer stores the ``Inheritable`` field *name* of *model*.
 
     It does when the field is in ``model_fields_set`` (read from data or
@@ -681,7 +700,7 @@ _FIELD_VALIDATOR_MARKERS = {
 
 
 @functools.cache
-def inner_adapter(model_cls: type[VcoModel], name: str) -> TypeAdapter[object]:
+def inner_adapter(model_cls: type[VcoModelBase], name: str) -> TypeAdapter[object]:
     """A validator for the value of field *name* of *model_cls*.
 
     The value is validated as pydantic validates it on parse.
@@ -736,9 +755,9 @@ class Binding:
     """
 
     __slots__: ClassVar[tuple[str, ...]] = ("parent",)
-    parent: Layered[Profile] | None
+    parent: LayeredBase[Profile] | None
 
-    def __init__(self, parent: Layered[Profile] | None) -> None:
+    def __init__(self, parent: LayeredBase[Profile] | None) -> None:
         """*parent* is the profile-layer model, or ``None`` when there is none."""
         self.parent = parent
 
@@ -806,12 +825,12 @@ def clear_server_owned(value: object) -> object:
     return value
 
 
-def _key(owner: Layered[Edge], field: str) -> str:
+def _key(owner: LayeredBase[Edge], field: str) -> str:
 
     return wire_name(type(owner), field)
 
 
-def _null_is_inherit(owner: Layered[Edge], field: str) -> PatchError:
+def _null_is_inherit(owner: LayeredBase[Edge], field: str) -> PatchError:
     key = _key(owner, field)
     return PatchError(
         f"null is not a local value of {key}: a null at this key means the edge "
@@ -822,7 +841,7 @@ def _null_is_inherit(owner: Layered[Edge], field: str) -> PatchError:
     )
 
 
-def _validate_inner(owner: Layered[Edge], field: str, value: object) -> object:
+def _validate_inner(owner: LayeredBase[Edge], field: str, value: object) -> object:
     """*value* validated as the inner type of *field* of *owner*.
 
     It is validated as ``merge_patch`` validates a patched value.
@@ -839,7 +858,7 @@ def _validate_inner(owner: Layered[Edge], field: str, value: object) -> object:
     )
 
 
-def _group_name(owner: Layered[Edge], field: str) -> str | None:
+def _group_name(owner: LayeredBase[Edge], field: str) -> str | None:
 
     info = type(owner).model_fields[field]
     return next(
@@ -847,13 +866,13 @@ def _group_name(owner: Layered[Edge], field: str) -> str | None:
     )
 
 
-def group_of(owner: Layered[Edge], field: str) -> OwnedGroup | None:
+def group_of(owner: LayeredBase[Edge], field: str) -> OwnedGroup | None:
     """The coupled group that field *field* of *owner* is a member of, or ``None``."""
     return groups_of(type(owner)).get(_group_name(owner, field) or "")
 
 
 def _refuse_member(
-    owner: Layered[Edge], field: str, group: OwnedGroup, intent: str
+    owner: LayeredBase[Edge], field: str, group: OwnedGroup, intent: str
 ) -> None:
     cls = type(owner)
     handle = f"{group.attribute}"
@@ -893,7 +912,9 @@ def _refuse_member(
     raise GroupOwnershipError(message, group=group.name, field=field)
 
 
-def _refuse_null_member(owner: Layered[Edge], field: str, group: OwnedGroup) -> Never:
+def _refuse_null_member(
+    owner: LayeredBase[Edge], field: str, group: OwnedGroup
+) -> Never:
     where = f"{type(owner).__name__}.{field}"
     message = (
         f'{where} is a member of the group "{group.name}", and neither the profile '
@@ -940,11 +961,11 @@ class OwnedGroup:
     created.
     """
 
-    def __init__(self, name: str, *, anchor: str, bundle: type[VcoModel]) -> None:
+    def __init__(self, name: str, *, anchor: str, bundle: type[VcoModelBase]) -> None:
         """The group *name*, its *anchor* member and its *bundle* model."""
         self.name: str = name
         self.anchor: str = anchor
-        self.bundle: type[VcoModel] = bundle
+        self.bundle: type[VcoModelBase] = bundle
         self.attribute: str = name
 
     def __set_name__(self, owner: type, name: str) -> None:
@@ -954,9 +975,11 @@ class OwnedGroup:
     @overload
     def __get__(self, obj: None, owner: type) -> Self: ...
     @overload
-    def __get__(self, obj: Layered[Edge], owner: type | None = None) -> GroupHandle: ...
     def __get__(
-        self, obj: Layered[Any] | None, owner: type | None = None
+        self, obj: LayeredBase[Edge], owner: type | None = None
+    ) -> GroupHandle: ...
+    def __get__(
+        self, obj: LayeredBase[Any] | None, owner: type | None = None
     ) -> Self | GroupHandle:
         """The group's handle on an edge-layer model, the declaration on the class.
 
@@ -974,11 +997,11 @@ class OwnedGroup:
             )
         return self.handle(obj)
 
-    def handle(self, owner: Layered[Edge]) -> GroupHandle:
+    def handle(self, owner: LayeredBase[Edge]) -> GroupHandle:
         """The handle of this group on the edge-layer model *owner*."""
         return GroupHandle(self, owner)
 
-    def members(self, cls: type[Layered[Any]]) -> tuple[str, ...]:
+    def members(self, cls: type[LayeredBase[Any]]) -> tuple[str, ...]:
         """The python names of the members in *cls*, in declaration order."""
         return tuple(
             name
@@ -1001,7 +1024,7 @@ def groups_of(cls: type) -> dict[str, OwnedGroup]:
     return found
 
 
-def check_groups(cls: type[Layered[Any]]) -> None:
+def check_groups(cls: type[LayeredBase[Any]]) -> None:
     """Check the groups of *cls*.
 
     ``TypeError`` for the first declaration that is wrong.
@@ -1053,10 +1076,10 @@ class GroupHandle:
     once.
     """
 
-    def __init__(self, group: OwnedGroup, owner: Layered[Edge]) -> None:
+    def __init__(self, group: OwnedGroup, owner: LayeredBase[Edge]) -> None:
         """The handle of *group* on the edge-layer model *owner*."""
         self._group: OwnedGroup = group
-        self._owner: Layered[Edge] = owner
+        self._owner: LayeredBase[Edge] = owner
 
     def _members(self) -> list[Owned[Any]]:
         names = self._group.members(type(self._owner))
@@ -1077,7 +1100,7 @@ class GroupHandle:
         for owned in self._members():
             owned._inherit()  # pyright: ignore[reportPrivateUsage]  # the group handle does each member's intent
 
-    def set_local(self, bundle: VcoModel) -> None:
+    def set_local(self, bundle: VcoModelBase) -> None:
         """Make every member local, each from the field of *bundle* that has its name.
 
         *bundle* is an instance of the group's bundle model.
@@ -1154,7 +1177,7 @@ class GroupHandle:
         return value
 
 
-def bind_layers(edge: Layered[Edge], profile: Layered[Profile] | None) -> None:
+def bind_layers(edge: LayeredBase[Edge], profile: LayeredBase[Profile] | None) -> None:
     """Link an edge-layer model to the profile-layer model it inherits from.
 
     The models below each are linked to theirs.
@@ -1185,16 +1208,16 @@ def bind_layers(edge: Layered[Edge], profile: Layered[Profile] | None) -> None:
             continue
         value: object = getattr(edge, name)
         other: object = getattr(profile, name, None) if profile is not None else None
-        if isinstance(value, Layered):
+        if isinstance(value, LayeredBase):
             bind_layers(
-                cast("Layered[Edge]", value),
+                cast("LayeredBase[Edge]", value),
                 next(iter(_profile_models(other)), None),
             )
         elif isinstance(value, list):
             items = [
-                cast("Layered[Edge]", item)
+                cast("LayeredBase[Edge]", item)
                 for item in cast("list[object]", value)
-                if isinstance(item, Layered)
+                if isinstance(item, LayeredBase)
             ]
             spec = get_key_spec(info)
             if not items or spec is None:
@@ -1209,7 +1232,9 @@ def bind_layers(edge: Layered[Edge], profile: Layered[Profile] | None) -> None:
                 )
 
 
-def bind_new_item(owner: Layered[Edge], field: str, item: Layered[Edge]) -> None:
+def bind_new_item(
+    owner: LayeredBase[Edge], field: str, item: LayeredBase[Edge]
+) -> None:
     """Bind *item* to the profile's entry with the same identity.
 
     *item* is an entry just added to *owner*'s keyed list *field*.
@@ -1225,7 +1250,7 @@ def bind_new_item(owner: Layered[Edge], field: str, item: Layered[Edge]) -> None
     if binding is None:
         return
     spec = get_key_spec(type(owner).model_fields[field])
-    counterpart: Layered[Profile] | None = None
+    counterpart: LayeredBase[Profile] | None = None
     if spec is not None and binding.parent is not None:
         identity = item_identity(item, spec.paths, spec.alt)
         counterpart = next(
@@ -1239,14 +1264,16 @@ def bind_new_item(owner: Layered[Edge], field: str, item: Layered[Edge]) -> None
     bind_layers(item, counterpart)
 
 
-def _profile_models(value: object) -> list[Layered[Profile]]:
+def _profile_models(value: object) -> list[LayeredBase[Profile]]:
     """The ``Layered`` models in *value*.
 
     That is the model itself, or those among the items of a list.
     """
     items = cast("list[object]", value) if isinstance(value, list) else [value]
     return [
-        cast("Layered[Profile]", item) for item in items if isinstance(item, Layered)
+        cast("LayeredBase[Profile]", item)
+        for item in items
+        if isinstance(item, LayeredBase)
     ]
 
 
@@ -1286,13 +1313,13 @@ class UnflaggedInUse:
     """The wire key of the flag inside the object."""
 
 
-def _wire_value(model: type[VcoModel], item: object, path: str) -> object:
+def _wire_value(model: type[VcoModelBase], item: object, path: str) -> object:
     """The value at the python-name *path* below *item*; None when a step is absent.
 
     *item* is a raw dict of *model*, read under wire keys.
     """
     value: object = item
-    current: type[VcoModel] | None = model
+    current: type[VcoModelBase] | None = model
     for name in path.split("."):
         if current is None or not is_dict(value) or name not in current.model_fields:
             return None
@@ -1303,7 +1330,7 @@ def _wire_value(model: type[VcoModel], item: object, path: str) -> object:
 
 
 def unflagged_in_use_at(  # noqa: C901 (existing: split it when it next changes)
-    model: type[Layered[Any]], data: Mapping[str, object]
+    model: type[LayeredBase[Any]], data: Mapping[str, object]
 ) -> list[UnflaggedInUse]:
     """Every object in raw *data* that the backend uses although its flag is off.
 
@@ -1319,7 +1346,7 @@ def unflagged_in_use_at(  # noqa: C901 (existing: split it when it next changes)
     found: list[UnflaggedInUse] = []
 
     def walk(  # noqa: C901, PLR0912 (existing: split it when it next changes)
-        cls: type[Layered[Any]],
+        cls: type[LayeredBase[Any]],
         raw: Mapping[object, object],
         above: tuple[tuple[str, str | None], ...],
     ) -> None:
@@ -1344,7 +1371,7 @@ def unflagged_in_use_at(  # noqa: C901 (existing: split it when it next changes)
                 if not value.get(flag):
                     found.append(UnflaggedInUse((*above, (key, None)), flag))
             elif kind.kind is Kind.STRUCTURAL:
-                nested = [m for m in field_models(info) if issubclass(m, Layered)]
+                nested = [m for m in field_models(info) if issubclass(m, LayeredBase)]
                 if not nested:
                     continue
                 if is_dict(value):
@@ -1368,7 +1395,7 @@ def unflagged_in_use_at(  # noqa: C901 (existing: split it when it next changes)
 
 
 # ---------------------------------------------------------------------------
-# Layered
+# LayeredBase
 # ---------------------------------------------------------------------------
 
 _READ_ONLY_MESSAGE = (
@@ -1387,7 +1414,7 @@ class _DumpRule(NamedTuple):
 _OUTSIDE_VALIDATOR_MARKERS = (AfterValidator, WrapValidator, PlainValidator)
 
 
-def _refuse_validators_after_the_kind(cls: type[VcoModel], name: str) -> None:
+def _refuse_validators_after_the_kind(cls: type[VcoModelBase], name: str) -> None:
     """``TypeError`` if a validator of field *name* of *cls* would see an ``Owned``.
 
     *name* is an ``Inheritable`` field of *cls*.
@@ -1424,7 +1451,7 @@ def _refuse_validators_after_the_kind(cls: type[VcoModel], name: str) -> None:
             )
 
 
-class Layered(VcoModel, Generic[L]):  # noqa: UP046 (one shared constrained L, as a TypeVar)
+class LayeredBase(VcoModelBase, Generic[L]):  # noqa: UP046 (one shared constrained L, as a TypeVar)
     """Base of the models whose fields depend on the layer.
 
     Those are ``Data[Edge]``, ``Data[Profile]``, ...
@@ -1512,7 +1539,7 @@ class Layered(VcoModel, Generic[L]):  # noqa: UP046 (one shared constrained L, a
             if isinstance(owned, Owned):
                 owned._attach(self, name, encoding)  # pyright: ignore[reportArgumentType, reportPrivateUsage]
 
-    def _refuse_intent(self: Layered[Edge], field: str, intent: str) -> None:
+    def _refuse_intent(self: LayeredBase[Edge], field: str, intent: str) -> None:
         """Raise if *intent* on *field* would leave its coupled group half inherited."""
         found = group_of(self, field)
         if found is None:
@@ -1520,13 +1547,13 @@ class Layered(VcoModel, Generic[L]):  # noqa: UP046 (one shared constrained L, a
         if intent == "inherit" or not found.handle(self).is_local:
             _refuse_member(self, field, found, intent)
 
-    def _validated_local(self: Layered[Edge], field: str, value: object) -> object:
+    def _validated_local(self: LayeredBase[Edge], field: str, value: object) -> object:
         """*value* validated as the type of *field*; ``PatchError`` for ``None``."""
         if value is None:
             raise _null_is_inherit(self, field)
         return _validate_inner(self, field, value)
 
-    def _parent_value(self: Layered[Edge], field: str) -> object:
+    def _parent_value(self: LayeredBase[Edge], field: str) -> object:
         """A deep copy of what the profile gives *field*, or the display default.
 
         ``UnboundError`` if unbound.

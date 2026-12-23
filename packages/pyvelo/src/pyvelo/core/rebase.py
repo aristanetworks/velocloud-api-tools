@@ -37,7 +37,7 @@ from pydantic.fields import FieldInfo
 
 from .base import (
     ListItemType,
-    VcoModel,
+    VcoModelBase,
     _context_default_entry,  # pyright: ignore[reportPrivateUsage]
     _field_alias,  # pyright: ignore[reportPrivateUsage]
     _field_model_type,  # pyright: ignore[reportPrivateUsage]
@@ -47,6 +47,7 @@ from .base import (
     _is_vco_model_type,  # pyright: ignore[reportPrivateUsage]
     _members_without_missing_and_none,  # pyright: ignore[reportPrivateUsage]
     field_model_union,
+    item_key,
     list_item_type,
     python_name,
     ref_only_fields,
@@ -68,37 +69,6 @@ from .path import (
     key_form,
     key_text,
 )
-
-
-def key_part(value: object) -> KeyScalar:
-    """One part of a key: a scalar as it is.
-
-    Anything else (a ``UUID``) is in string form.
-    """
-    return value if isinstance(value, (str, int, float)) else str(value)
-
-
-def item_key(item: object, paths: tuple[str, ...]) -> KeyValue | None:
-    """The key of *item*, a model item of a keyed list, at the ``KeyField`` *paths*.
-
-    The value at the one dotted path, or the tuple of the values at several (a
-    composite key), each part as ``key_part`` gives it. ``""`` is a part. None
-    when there are no paths, or a part, or a step to it, is absent, null or
-    ``MISSING``: the item has no key.
-    """
-    parts: list[KeyScalar] = []
-    for path in paths:
-        value: object = item
-        for name in path.split("."):
-            if value is None or value is MISSING:
-                return None
-            value = unwrap(getattr(value, name, None))
-        if value is None or value is MISSING:
-            return None
-        parts.append(key_part(value))
-    if not parts:
-        return None
-    return parts[0] if len(parts) == 1 else tuple(parts)
 
 
 def item_key_text(item: object, paths: tuple[str, ...]) -> str | None:
@@ -221,18 +191,18 @@ class KeyedList:
     """The element type: one model class or a discriminated union of them."""
 
     @property
-    def item(self) -> type[VcoModel]:
+    def item(self) -> type[VcoModelBase]:
         """The first variant; the keys and alt keys of every item are read through it.
 
         The variants of a union share their key fields.
         """
         return self.items.variants[0]
 
-    def item_of(self, item: object) -> type[VcoModel]:
+    def item_of(self, item: object) -> type[VcoModelBase]:
         """The variant that *item*, a JSON item of the list, is."""
         return self.items.variant_of(item)
 
-    def item_with(self, key: object) -> type[VcoModel]:
+    def item_with(self, key: object) -> type[VcoModelBase]:
         """The first variant that reads a field from JSON key *key*, else ``item``.
 
         For a path, which names the field below an item and not the item itself.
@@ -247,10 +217,10 @@ class KeyedList:
 class ModelMap:
     """An object whose every value is the model *value* (a ``dict[K, Model]`` field)."""
 
-    value: type[VcoModel]
+    value: type[VcoModelBase]
 
 
-type Node = type[VcoModel] | KeyedList | ModelMap | None
+type Node = type[VcoModelBase] | KeyedList | ModelMap | None
 """What a JSON value is known to be.
 
 It is a model, a keyed list, a map of models, or nothing (untyped).
@@ -279,7 +249,7 @@ def _dump_key(node: Node, key: object) -> object:
     return key if found is None else _field_alias(found[1], found[0])
 
 
-def _map_value_type(field_info: FieldInfo) -> type[VcoModel] | None:
+def _map_value_type(field_info: FieldInfo) -> type[VcoModelBase] | None:
     """The model class of the values of a ``dict[K, Model]`` field, or None.
 
     ``MISSING`` and ``None`` are set aside, as ``list_kind`` sets them aside.
@@ -324,7 +294,7 @@ def node_child(node: Node, key: object) -> Node:
     return _field_model_type(field_info)
 
 
-def wire_keys(model: type[VcoModel], name: str) -> list[str]:
+def wire_keys(model: type[VcoModelBase], name: str) -> list[str]:
     """Every JSON key that field *name* of *model* is read from, its dump key first."""
     field_info = model.model_fields.get(name)
     if field_info is None:
@@ -338,14 +308,14 @@ def wire_keys(model: type[VcoModel], name: str) -> list[str]:
     return [dump_key, *others]
 
 
-def read_path(item: object, model: type[VcoModel], path: str) -> KeyScalar | None:
+def read_path(item: object, model: type[VcoModelBase], path: str) -> KeyScalar | None:
     """The scalar at dotted *path* of a JSON *item* of *model*, or None if it has none.
 
     The path names python fields. Each step is read from any key the field is
     read from. A value that is absent, null or not a scalar is None.
     """
     current = item
-    step_model: type[VcoModel] | None = model
+    step_model: type[VcoModelBase] | None = model
     for part in path.split("."):
         if not is_dict(current):
             return None
@@ -360,7 +330,7 @@ def read_path(item: object, model: type[VcoModel], path: str) -> KeyScalar | Non
 
 
 def _json_item_key(
-    item: object, model: type[VcoModel], paths: tuple[str, ...]
+    item: object, model: type[VcoModelBase], paths: tuple[str, ...]
 ) -> KeyValue | None:
     """The key of a JSON *item* of *model*, or None if it has none.
 
@@ -472,7 +442,7 @@ def _holds_added(value: object) -> bool:
     return False
 
 
-def mark_added_items(model: VcoModel, dump: object) -> None:
+def mark_added_items(model: VcoModelBase, dump: object) -> None:
     """Make the dump of each item an ``add`` built an ``AddedItem``, in place.
 
     The items are those of *model*, and *dump* is its wire dump. Model and
@@ -484,7 +454,7 @@ def mark_added_items(model: VcoModel, dump: object) -> None:
 
 
 def _mark_in_value(value: object, dump: object) -> None:
-    if isinstance(value, VcoModel):
+    if isinstance(value, VcoModelBase):
         if not is_dict(dump):
             return
         for name, field_info in type(value).model_fields.items():
@@ -506,7 +476,7 @@ def _mark_in_list(items: list[object], dump: list[object]) -> None:
     for j, item in enumerate(items):
         _mark_in_value(item, dump[j])
         dumped = dump[j]
-        if isinstance(item, VcoModel) and item.is_added and is_dict(dumped):
+        if isinstance(item, VcoModelBase) and item.is_added and is_dict(dumped):
             dump[j] = AddedItem({str(key): value for key, value in dumped.items()})
 
 
@@ -704,7 +674,7 @@ def rebase(
     raw: object,
     before: object,
     after: object,
-    model: type[VcoModel] | None = None,
+    model: type[VcoModelBase] | None = None,
 ) -> object:
     """Apply the change ``before -> after`` to *raw*.
 
@@ -915,7 +885,7 @@ class _Collected(list[RawChange]):
 def raw_changes(
     old: object,
     new: object,
-    model: type[VcoModel] | None = None,
+    model: type[VcoModelBase] | None = None,
     *,
     lists: dict[Path, PairedList] | None = None,
 ) -> list[RawChange]:
@@ -1116,8 +1086,8 @@ def _collect_keyed_changes(
 
 
 def find_lossy_assignments(
-    baseline: VcoModel,
-    current: VcoModel,
+    baseline: VcoModelBase,
+    current: VcoModelBase,
     before: Mapping[str, object],
     after: Mapping[str, object],
     level: ConfigContext | None = None,
@@ -1169,7 +1139,7 @@ def find_lossy_assignments(
     return out
 
 
-def is_override_flag(model: type[VcoModel], path: Path) -> bool:
+def is_override_flag(model: type[VcoModelBase], path: Path) -> bool:
     """Whether *path* ends at an ``OverrideFlag`` of *model*.
 
     *path* is as ``find_lossy_assignments`` gives it.
@@ -1218,8 +1188,8 @@ class _Held:
 
 def _lossy_in_value(walk: _LossyWalk, path: Path, held: _Held, node: Node) -> None:
     baseline, current = held.baseline, held.current
-    if isinstance(baseline, VcoModel):
-        if isinstance(current, VcoModel) and type(current) is type(baseline):
+    if isinstance(baseline, VcoModelBase):
+        if isinstance(current, VcoModelBase) and type(current) is type(baseline):
             _lossy_in_model(walk, path, held)
     elif is_list(baseline) and is_list(current):
         _lossy_in_list(walk, path, held, node)
@@ -1242,7 +1212,7 @@ def _lossy_in_value(walk: _LossyWalk, path: Path, held: _Held, node: Node) -> No
 
 def _lossy_in_model(walk: _LossyWalk, path: Path, held: _Held) -> None:
     baseline, current = held.baseline, held.current
-    if not (isinstance(baseline, VcoModel) and isinstance(current, VcoModel)):
+    if not (isinstance(baseline, VcoModelBase) and isinstance(current, VcoModelBase)):
         return
     field_level = walk.level if walk.level is not None else current.config_context
     ref_only = ref_only_fields(type(current))

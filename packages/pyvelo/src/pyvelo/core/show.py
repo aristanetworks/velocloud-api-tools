@@ -14,7 +14,7 @@ from typing import Final
 
 from pydantic import MISSING
 
-from pyvelo.core.base import VcoModel
+from pyvelo.core.model import VcoModel
 from pyvelo.core.patch import patch_key
 from pyvelo.core.path import Path
 from pyvelo.core.rebase import ItemMove

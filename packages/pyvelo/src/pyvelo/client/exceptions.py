@@ -19,9 +19,10 @@ from pydantic import MISSING
 from pyvelo.client.derived_refs import APPEND_ONLY_REF_NAMES
 from pyvelo.client.enums.configuration import python_module_name
 from pyvelo.client.models.configuration.ref_owners import SEGMENT_REF
-from pyvelo.core.base import VcoModel, field_models, wire_name
+from pyvelo.core.base import VcoModelBase, field_models, wire_name
 from pyvelo.core.changes import patch_of
 from pyvelo.core.errors import VcoError
+from pyvelo.core.model import VcoModel
 from pyvelo.core.names import named_path, named_value, shown_value
 from pyvelo.core.narrowing import is_list
 from pyvelo.core.patch import selector_of
@@ -1832,7 +1833,7 @@ def _stored_segment(
 
 
 def _field_spellings(
-    models: Sequence[type[VcoModel]], names: Sequence[str]
+    models: Sequence[type[VcoModelBase]], names: Sequence[str]
 ) -> list[tuple[str, str]] | None:
     """The python name and wire name of each field *names* below one of *models*.
 

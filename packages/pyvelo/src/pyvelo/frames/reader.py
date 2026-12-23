@@ -75,7 +75,8 @@ from pyvelo.client.schemas.monitoring import (
 )
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 from pyvelo.core import ApiInterval, utc_now, value_or
-from pyvelo.core.base import ApiFilterTree, missing_if_none
+from pyvelo.core.base import missing_if_none
+from pyvelo.core.envelopes import ApiFilterTree
 from pyvelo.core.filters import FieldRef, Filter, Scalar, Sort, iter_conditions
 from pyvelo.core.identity import ProfileIdentity
 from pyvelo.frames._buckets import SERIES_IN_FLIGHT, Bucket, BucketGrid, bucket_grid

@@ -28,7 +28,8 @@ from pydantic_core import PydanticUndefined
 from .base import JsonObject, wire_name
 from .field_kind import Edge, Effective, Kind, Profile, field_kind
 from .fields import KeySpec, get_key_spec
-from .layers import Authority, Layered, display_default, item_identity, profile_stores
+from .layers import Authority, display_default, item_identity, profile_stores
+from .model import Layered
 from .owned import ByFlag, Owned
 from .rebase import item_key_text
 from .resolved import Origin, Resolved

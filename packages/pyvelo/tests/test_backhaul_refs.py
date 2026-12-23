@@ -47,6 +47,7 @@ from pyvelo.client.schemas.configuration import (
     QosConfigurationModule,
 )
 from pyvelo.core import ConfigContext, VcoModel, walk_fields
+from pyvelo.core.base import VcoModelBase
 from pyvelo.core.field_kind import Edge, Profile
 from pyvelo.core.identity import HubService, HubServiceNotFoundError
 from pyvelo.core.path import Path
@@ -668,8 +669,8 @@ class _Visits:
     """
 
     def __init__(self) -> None:
-        self.asked: list[type[VcoModel]] = []
-        self.walked: list[type[VcoModel]] = []
+        self.asked: list[type[VcoModelBase]] = []
+        self.walked: list[type[VcoModelBase]] = []
 
 
 @pytest.fixture
@@ -678,7 +679,7 @@ def visits(monkeypatch: pytest.MonkeyPatch) -> _Visits:
     real_holds = ref_owners_module.can_hold_owner
     real_walk = walk_fields
 
-    def holds(model_cls: type[VcoModel]) -> bool:
+    def holds(model_cls: type[VcoModelBase]) -> bool:
         seen.asked.append(model_cls)
         return real_holds(model_cls)
 

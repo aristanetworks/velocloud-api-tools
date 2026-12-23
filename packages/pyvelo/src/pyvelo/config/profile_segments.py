@@ -39,13 +39,14 @@ from pyvelo.client.models.configuration.ref_owners import ref_only_values
 from pyvelo.client.schemas.configuration import AnyStoredModule
 from pyvelo.config.state import ConfigState
 from pyvelo.core import ConfigContext, PatchError
-from pyvelo.core.base import VcoModel, field_models, wire_name
+from pyvelo.core.base import field_models, wire_name
 from pyvelo.core.identity import (
     ResolutionError,
     ResolverNotLoadedError,
     SegmentIdentity,
 )
 from pyvelo.core.merge import select_items
+from pyvelo.core.model import VcoModel
 from pyvelo.core.narrowing import is_dict, is_list
 from pyvelo.core.owned import unwrap
 from pyvelo.core.patch import ItemOp, is_new, parse_item_op, position_of
@@ -619,6 +620,8 @@ class _SegmentReader:
             copy.deepcopy(dict(template)),
             context={"config_level": self.module.config_context},
         )
+        if not isinstance(item, VcoModel):
+            raise TypeError(f"{item_type.__name__} is not a model a patch can edit")
         try:
             _ = item.merge_patch(
                 cast("dict[str, object]", dict(body)), resolvers=self.state.resolvers

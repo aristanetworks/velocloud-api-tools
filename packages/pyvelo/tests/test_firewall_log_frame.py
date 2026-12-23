@@ -11,7 +11,7 @@ from pyvelo.client.paged import Collected, Paged, ReadRecord
 from pyvelo.client.schemas.firewall_log import FirewallLogEntry, GetFirewallLogs
 from pyvelo.client.schemas.search import SearchRow
 from pyvelo.core import ApiInterval
-from pyvelo.core.base import PaginatedResult, PaginationMetadata
+from pyvelo.core.envelopes import PaginatedResult, PaginationMetadata
 from pyvelo.core.filters import F
 from pyvelo.frames._collect import collected_filter, cut_warnings, scan_budget_warning
 from pyvelo.frames._firewall_log import (

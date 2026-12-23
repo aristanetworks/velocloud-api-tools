@@ -22,7 +22,7 @@ from pydantic_core import InitErrorDetails, PydanticCustomError
 from .base import (
     ListItemType,
     ListKind,
-    VcoModel,
+    VcoModelBase,
     _field_model_type,  # pyright: ignore[reportPrivateUsage]
     _field_model_types,  # pyright: ignore[reportPrivateUsage]
     _held_type,  # pyright: ignore[reportPrivateUsage]
@@ -57,7 +57,7 @@ if TYPE_CHECKING:
 def validate_patched_value(
     adapter: TypeAdapter[object],
     value: object,
-    models: Sequence[type[VcoModel]],
+    models: Sequence[type[VcoModelBase]],
     path: Path,
 ) -> object:
     """*value* validated by *adapter* the way a patched value is.
@@ -96,7 +96,9 @@ def refuse_bool_as_number(given: object, stored: object, path: Path) -> None:
         )
 
 
-def python_place(loc: Sequence[int | str], models: Sequence[type[VcoModel]]) -> Path:
+def python_place(
+    loc: Sequence[int | str], models: Sequence[type[VcoModelBase]]
+) -> Path:
     """Where in the value an error is, in python names.
 
     *loc* is the ``loc`` of one error of a ``ValidationError``, and *models*
@@ -132,8 +134,8 @@ def python_place(loc: Sequence[int | str], models: Sequence[type[VcoModel]]) -> 
 
 
 def _field_named(
-    models: Sequence[type[VcoModel]], key: str
-) -> tuple[type[VcoModel], str] | None:
+    models: Sequence[type[VcoModelBase]], key: str
+) -> tuple[type[VcoModelBase], str] | None:
     """The first of *models* with a field *key* names, and that field's python name."""
     for model in models:
         if (name := python_name(model, key)) is not None:
@@ -159,7 +161,7 @@ def _parts_before_fields(field_info: FieldInfo) -> int:
     return int(len(_field_model_types(field_info)) > 1)
 
 
-def validation_lines(exc: ValidationError, models: Sequence[type[VcoModel]]) -> str:
+def validation_lines(exc: ValidationError, models: Sequence[type[VcoModelBase]]) -> str:
     """What a ``ValidationError`` says, one ``place: message`` per error.
 
     The errors are joined by ``"; "``.
@@ -214,7 +216,7 @@ def without_input(exc: ValidationError) -> ValidationError:
 def patch_validated[T](
     validate: Callable[..., T],
     value: object,
-    models: Sequence[type[VcoModel]],
+    models: Sequence[type[VcoModelBase]],
     path: Path,
 ) -> T:
     """*value* as ``validate(value, context={"patch": True})`` gives it.
@@ -276,7 +278,7 @@ class ListSpec:
     """The model type of the items of a list of models."""
     element: TypeAdapter[object] | None
     """Validates one entry of a list that is not of models."""
-    map_type: type[VcoModel] | None
+    map_type: type[VcoModelBase] | None
     """The model type of the values of a map, when it has one."""
     map_key: TypeAdapter[object] | None
     """Validates the key of a new entry of a map."""
@@ -298,7 +300,7 @@ def list_spec(field_info: FieldInfo) -> ListSpec | None:
     key_paths = () if key_spec is None else key_spec.paths
     item_type = list_item_type(field_info)
     element: TypeAdapter[object] | None = None
-    map_type: type[VcoModel] | None = None
+    map_type: type[VcoModelBase] | None = None
     map_key: TypeAdapter[object] | None = None
     if kind == "map":
         key_type, value_type = _type_args(field_info, dict)

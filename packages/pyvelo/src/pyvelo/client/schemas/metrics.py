@@ -116,7 +116,7 @@ from pyvelo.client.schemas.monitoring import (
     MetricSummary,
 )
 from pyvelo.core import Alias, ApiInterval, VcoModel, VcoTimestamp
-from pyvelo.core.base import PaginatedVcoModel
+from pyvelo.core.envelopes import PaginatedVcoModel
 from pyvelo.core.fields import Resolvable
 from pyvelo.core.filters import Scalar, SortKey
 from pyvelo.core.identity import EdgeIdentity, GatewayIdentity, LinkIdentity

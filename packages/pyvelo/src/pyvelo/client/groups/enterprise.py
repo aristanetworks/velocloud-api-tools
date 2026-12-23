@@ -111,7 +111,7 @@ from pyvelo.core.identity import EnterpriseIdentity
 if TYPE_CHECKING:
     from pyvelo.client.filters.spec import FilterSpec
     from pyvelo.client.paged import Paged
-    from pyvelo.core.base import ApiFilterTree
+    from pyvelo.core.envelopes import ApiFilterTree
     from pyvelo.core.filters import Filter
 
 

@@ -32,13 +32,12 @@ from pyvelo.client.models.configuration.qos.rule import (
 from pyvelo.client.schemas.configuration import AnyStoredModule
 from pyvelo.config.validation_warning import ValidationWarning
 from pyvelo.core import VcoModel, unwrap
-from pyvelo.core.base import field_models
+from pyvelo.core.base import VcoModelBase, can_hold, field_models, walk_fields
 from pyvelo.core.fields import get_fixed_list
 from pyvelo.core.names import named_path
 from pyvelo.core.narrowing import is_list
 from pyvelo.core.path import Path
 from pyvelo.core.references import Reference, patch_keys, segment_name
-from pyvelo.core.walk import can_hold, walk_fields
 
 ROUTE_ACTIONS: Final = (
     "edge_to_edge_route_action",
@@ -67,7 +66,7 @@ def names_no_hub(route_action: RouteAction) -> bool:
     return edges is MISSING or not edges
 
 
-def _deletable(segment: VcoModel | None, action_path: Path) -> bool:
+def _deletable(segment: VcoModelBase | None, action_path: Path) -> bool:
     """Whether a patch can delete the rule whose ``action`` is at *action_path*.
 
     The rule is an item of a list field of *segment* (``rules`` or

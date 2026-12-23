@@ -63,10 +63,10 @@ from pyvelo.config.composed_security import (
     rules_naming_a_group,
 )
 from pyvelo.core import HIDDEN, Origin, Resolved, effective_dump, shown_value
-from pyvelo.core.base import JsonObject, VcoModel, wire_name
+from pyvelo.core.base import JsonObject, wire_name
 from pyvelo.core.field_kind import Effective, Kind, field_kind
 from pyvelo.core.fields import get_key_spec, is_secret
-from pyvelo.core.layers import Layered
+from pyvelo.core.model import Layered, VcoModel
 from pyvelo.core.names import item_part, named_path
 from pyvelo.core.narrowing import is_dict, is_list
 from pyvelo.core.patch import PatchError

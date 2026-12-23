@@ -68,7 +68,7 @@ from pyvelo.core import (
     list_kind,
     named_path,
 )
-from pyvelo.core.base import list_item_type
+from pyvelo.core.base import list_item_type, walk_fields
 from pyvelo.core.errors import DetachedObjectError
 from pyvelo.core.field_kind import L
 from pyvelo.core.fields import (
@@ -98,7 +98,6 @@ from pyvelo.core.rebase import (
 )
 from pyvelo.core.references import references
 from pyvelo.core.secrets import hide_secrets
-from pyvelo.core.walk import walk_fields
 from pyvelo.resolvers.base import ResolverRegistry
 from pyvelo.testing import make_module_json, make_segment_resolver
 

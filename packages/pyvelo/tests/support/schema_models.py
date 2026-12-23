@@ -16,12 +16,11 @@ from pyvelo.client.schemas.configuration import (
     WanConfigurationModule,
 )
 from pyvelo.client.schemas.enterprise import AnyEnterpriseService
-from pyvelo.core import VcoModel
+from pyvelo.core.base import VcoModelBase, models_below
 from pyvelo.core.field_kind import Composed, Edge, Effective, Profile
-from pyvelo.core.walk import models_below
 
 
-def module_models() -> dict[type[VcoModel], None]:
+def module_models() -> dict[type[VcoModelBase], None]:
     """Every model class a configuration module of any layer can hold."""
     modules: list[type[ConfigurationModuleBase]] = [
         ControlPlaneConfigurationModule,
@@ -37,16 +36,16 @@ def module_models() -> dict[type[VcoModel], None]:
         FirewallConfigurationModule[Effective],
         FirewallConfigurationModule[Composed],
     ]
-    found: dict[type[VcoModel], None] = {}
+    found: dict[type[VcoModelBase], None] = {}
     for module in modules:
         found.update(dict.fromkeys(models_below(module)))
     return found
 
 
-def service_models() -> dict[type[VcoModel], None]:
+def service_models() -> dict[type[VcoModelBase], None]:
     """Every model class an enterprise service of any type can hold."""
     union = get_args(AnyEnterpriseService.__value__)[0]
-    found: dict[type[VcoModel], None] = {}
+    found: dict[type[VcoModelBase], None] = {}
     for service in get_args(union):
         found.update(dict.fromkeys(models_below(service)))
     return found

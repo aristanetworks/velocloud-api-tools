@@ -24,9 +24,9 @@ from typing import Any, Final
 
 from pydantic import MISSING
 
-from pyvelo.core.base import VcoModel
 from pyvelo.core.enums import NetworkSegmentType
 from pyvelo.core.identity import SegmentIdentity
+from pyvelo.core.model import VcoModel
 from pyvelo.core.narrowing import is_dict, is_list
 
 from .common import segment_id_of

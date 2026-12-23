@@ -7,7 +7,7 @@ from pyvelo.client.filters.wire import (
     LINK_INSIGHTS_WIRE,
     TreeWire,
 )
-from pyvelo.core.base import ApiTreeFilter
+from pyvelo.core.envelopes import ApiTreeFilter
 from pyvelo.core.filters import Condition, F
 
 

@@ -32,7 +32,8 @@ from pyvelo.client.filters.translate import Split, split
 from pyvelo.client.paged import Paged
 from pyvelo.client.schemas.search import SearchReply
 from pyvelo.core import PaginatedVcoModel, VcoModel
-from pyvelo.core.base import CountResult, IdentityLookup
+from pyvelo.core.base import IdentityLookup
+from pyvelo.core.envelopes import CountResult
 from pyvelo.core.errors import VcoError
 from pyvelo.core.filters import Filter, Sort
 from pyvelo.core.versions import EVERY_VERSION, Availability

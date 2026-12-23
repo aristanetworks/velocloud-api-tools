@@ -11,7 +11,7 @@ from pyvelo.client.schemas.monitoring import (
     GetLinkDegradationDetails,
     GetLinkInsightsOverviewResult,
 )
-from pyvelo.core.base import ApiInterval
+from pyvelo.core.envelopes import ApiInterval
 from pyvelo.core.filters import F, S
 from pyvelo.core.identity import EdgeId, LinkId
 from pyvelo.frames import reader as reader_module

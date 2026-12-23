@@ -47,7 +47,7 @@ from pyvelo.client.schemas.monitoring import (
     LinkInsightsInterval,
     LinkInsightsRequest,
 )
-from pyvelo.core.base import ApiFilterTree, ApiTreeFilter
+from pyvelo.core.envelopes import ApiFilterTree, ApiTreeFilter
 from pyvelo.core.filters import All, Any_, F, Filter, S, SortKey
 from pyvelo.core.identity import EdgeIdentity, LinkIdentity, ResolutionError
 from pyvelo.testing import MockVcoClientFactory

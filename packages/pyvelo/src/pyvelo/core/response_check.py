@@ -69,8 +69,9 @@ from typing import Final, Literal, cast
 
 from pydantic import MISSING
 
-from .base import VcoModel, list_item_type, same_json
+from .base import VcoModelBase, list_item_type, same_json
 from .fields import is_server_owned
+from .model import VcoModel
 from .narrowing import is_dict, is_list
 from .path import ItemPart, KeyForm, Path, PathPart, key_form
 from .rebase import (
@@ -307,7 +308,7 @@ class _ModelList:
     of the list. The check still reads the ``ServerOwned`` fields of its items.
     """
 
-    item: type[VcoModel]
+    item: type[VcoModelBase]
 
 
 type _CheckNode = Node | _ModelList

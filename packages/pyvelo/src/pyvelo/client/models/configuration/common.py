@@ -24,7 +24,8 @@ from pyvelo.core.identity import (
     SegmentIdentity,
     ServiceGroupIdentity,
 )
-from pyvelo.core.layers import Layered, bind_layers, bind_new_item
+from pyvelo.core.layers import bind_layers, bind_new_item
+from pyvelo.core.model import Layered
 from pyvelo.core.narrowing import is_dict, is_list
 
 # Firewall rule VLAN scope. "local" restricts the rule to traffic whose

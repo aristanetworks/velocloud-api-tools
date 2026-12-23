@@ -45,10 +45,10 @@ from pyvelo.core import (
     bind_layers,
     merge,
 )
+from pyvelo.core.base import item_key
 from pyvelo.core.errors import UnboundError
 from pyvelo.core.field_kind import L
 from pyvelo.core.path import KeyValue
-from pyvelo.core.rebase import item_key
 from pyvelo.testing import make_module_json
 from segment_helpers import (
     GLOBAL,

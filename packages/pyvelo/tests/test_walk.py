@@ -20,9 +20,9 @@ from pyvelo.core import (
     models_below,
     walk_fields,
 )
-from pyvelo.core import walk as walk_module
+from pyvelo.core import base as base_module
+from pyvelo.core.base import VcoModelBase, item_key
 from pyvelo.core.fields import get_key_spec
-from pyvelo.core.rebase import item_key
 
 
 class Meta(VcoModel):
@@ -62,7 +62,7 @@ class Root(VcoModel):
     )
 
 
-def _holds_leaf(model_cls: type[VcoModel]) -> bool:
+def _holds_leaf(model_cls: type[VcoModelBase]) -> bool:
     return model_cls is not Big
 
 
@@ -143,9 +143,9 @@ def test_the_item_of_the_segments_list_has_no_segment_for_its_own_field_in_the_r
 
 
 def test_a_class_that_holds_nothing_is_not_walked() -> None:
-    seen: list[type[VcoModel]] = []
+    seen: list[type[VcoModelBase]] = []
 
-    def holds(model_cls: type[VcoModel]) -> bool:
+    def holds(model_cls: type[VcoModelBase]) -> bool:
         seen.append(model_cls)
         return model_cls is not Segment
 
@@ -157,9 +157,9 @@ def test_a_class_that_holds_nothing_is_not_walked() -> None:
 
 
 def test_the_answer_for_a_class_is_asked_once() -> None:
-    asked: list[type[VcoModel]] = []
+    asked: list[type[VcoModelBase]] = []
 
-    def holds(model_cls: type[VcoModel]) -> bool:
+    def holds(model_cls: type[VcoModelBase]) -> bool:
         asked.append(model_cls)
         return True
 
@@ -192,7 +192,7 @@ def test_a_list_of_items_that_hold_nothing_costs_no_key_lookups(
         looked_up.append(item)
         return real(item, paths)
 
-    monkeypatch.setattr(walk_module, "item_key", spy)
+    monkeypatch.setattr(base_module, "item_key", spy)
     data = Holder.model_validate(
         {
             "leaf": {"value": 1},
