@@ -1,5 +1,6 @@
 """Read a snapshot into user-model resources, holding what the model cannot state."""
 
+import dataclasses
 import functools
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
@@ -57,6 +58,10 @@ class Observation:
     held: Mapping[FieldPath, str]
     shown: frozenset[Operation] = frozenset()
     """The operations whose effect the reading already shows."""
+    details: Mapping[FieldPath, str] = dataclasses.field(
+        default_factory=dict[FieldPath, str]
+    )
+    """The paths that could not be read, with why, where `held` gives one reason for all."""  # noqa: E501 (one-line docstring)
 
 
 type Seen = Mapping[ResourceKey, Observation]
@@ -183,7 +188,7 @@ def read_profile(
     key = ResourceKey("Profile", name if filed_as is None else filed_as)
     shown = shown_roles(key, hub_objects(wire, names))
     if refused := names.ignored_family_edges:
-        return Observation(value, {(): refused}, shown)
+        return Observation(value, {(): refused}, shown, details=held)
     return Observation(value, held, shown)
 
 
@@ -204,7 +209,7 @@ def read_edge_view(lan: EdgeLan) -> Observation:
     )
     for guard in bindings.EDGE_GUARDS:
         if problem := guard(wire):
-            return Observation(value, {(): problem.reason})
+            return Observation(value, {(): problem.reason}, details=held)
     return Observation(value, held)
 
 
