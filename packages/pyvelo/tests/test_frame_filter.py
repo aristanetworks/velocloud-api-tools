@@ -1,6 +1,6 @@
 import math
 from datetime import UTC, datetime, timedelta, timezone
-from typing import TYPE_CHECKING, Final, Literal
+from typing import Final, Literal, Never, Protocol
 
 import polars as pl
 import pytest
@@ -23,9 +23,6 @@ from pyvelo.client.filters.wire import EDGES_WIRE
 from pyvelo.core import F
 from pyvelo.core.filters import LIST_OPS, NULL_OPS, All, Any_, Condition, Filter, Scalar
 from pyvelo.frames.frame import Frame
-
-if TYPE_CHECKING:
-    from _typeshed import SupportsRichComparison
 
 T0: Final = datetime(2026, 1, 1, tzinfo=UTC)
 SCHEMA: Final = {
@@ -270,7 +267,11 @@ _CELLS: Final[dict[str, st.SearchStrategy[Scalar | datetime]]] = {
 }
 
 
-def _pair[T: SupportsRichComparison](
+class _Ordered(Protocol):
+    def __lt__(self, other: Never, /) -> bool: ...
+
+
+def _pair[T: _Ordered](
     values: st.SearchStrategy[T],
 ) -> st.SearchStrategy[list[T]]:
     return st.lists(values, min_size=2, max_size=2).map(sorted)

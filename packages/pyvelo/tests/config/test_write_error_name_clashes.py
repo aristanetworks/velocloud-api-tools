@@ -17,11 +17,13 @@ that segment.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from profile_state import module_store_pipeline, profile_state
 from pyvelo.client.exceptions import ConfigConflictError, ModuleWriteError
+from pyvelo.client.models.configuration.device_settings.lan import LanNetwork
 from pyvelo.client.models.configuration.profile_segments import new_segment_entry
 from pyvelo.client.module_write import plan_module
 from pyvelo.client.schemas.configuration import QosConfigurationModule
@@ -84,13 +86,12 @@ from test_write_error_names import (  # pyright: ignore[reportImplicitRelativeIm
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable
 
-    from pyvelo.client.models.configuration.device_settings.lan import LanNetwork
     from pyvelo.client.schemas.configuration import AnyStoredModule
     from pyvelo.config.state import ConfigState
 
-    type Edit = Callable[[list[LanNetwork]], None]
+type Edit = Callable[[list[LanNetwork]], None]
 
 NAMED_40 = (net(10, "40"), net(20, "Voice"), net(30, "Guests"))
 """VLAN 10 is named ``40``: its name reads as the key of a network with the
