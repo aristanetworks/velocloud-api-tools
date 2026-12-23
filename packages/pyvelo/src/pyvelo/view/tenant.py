@@ -26,7 +26,7 @@ from pyvelo.manage.snapshot import (
     edge_record_family,
 )
 from pyvelo.view.answer import Answer, Unseen, compose, counted, shown_name
-from pyvelo.view.layers import Subject
+from pyvelo.view.layers import Subject, service_names
 from pyvelo.view.masking import masked_edge, masked_profile
 from pyvelo.view.not_covered import Section
 from pyvelo.view.outline import outline_items
@@ -77,6 +77,7 @@ class TenantView:
         self._client = client
         self._listing = listing
         self._names = names
+        self._services = service_names(listing.services)
         self._edges = Reads("edge", listing.edges, self._read_edge, clock)
         self._profiles = Reads("profile", listing.profiles, self._read_profile, clock)
         self._head = f"tenant {shown_name(tenant)}  {self._source(clock())}"
@@ -91,11 +92,11 @@ class TenantView:
     async def _read_edge(self, row: Mapping[str, Json]) -> Subject:
         enterprise_id = self._listing.enterprise_id
         wire = masked_edge(await read_edge(self._client, row, enterprise_id, {}))
-        return Subject(wire, wire.profile, self._names)
+        return Subject(wire, wire.profile, self._names, self._services)
 
     async def _read_profile(self, row: Mapping[str, Json]) -> Subject:
         wire = await read_profile(self._client, row, self._listing.enterprise_id)
-        return Subject(None, masked_profile(wire), self._names)
+        return Subject(None, masked_profile(wire), self._names, self._services)
 
     def _unknown(self, name: str, asked: Reads, other: Reads) -> Answer:
         """The answer for a *name* none of *asked* has: the names closest to it."""

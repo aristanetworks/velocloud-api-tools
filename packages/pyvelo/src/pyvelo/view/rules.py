@@ -165,7 +165,7 @@ _FIREWALL_EXTRAS: Final[Mapping[str, Say]] = {
 def _firewall_words(subject: Subject, row: dict[str, Json]) -> _RuleWords:
     rule = _started(row)
     rule.need(MATCH, "ipVersion")
-    matched = match_text(rule, subject.names)
+    matched = match_text(rule, subject)
     rule.need(ACTION, "allow_or_deny")
     verdict = rule.take(ACTION, "allow_or_deny", say=one_of(_VERDICTS))
     extras = (rule.take(key, say=say) for key, say in _FIREWALL_EXTRAS.items())
@@ -202,10 +202,10 @@ def _place(subject: Subject, segment: str, origin: Origin) -> Place:
 def _policy_words(subject: Subject, place: Place, row: dict[str, Json]) -> _RuleWords:
     rule = _started(row)
     rule.need(MATCH, "ipVersion")
-    matched = match_text(rule, subject.names)
+    matched = match_text(rule, subject)
     rule.need(ACTION, "edgeToEdgeEncryption")
     scope = scope_text(rule)
-    return _words(rule, matched, scope, policy_text(rule, subject.names, place))
+    return _words(rule, matched, scope, policy_text(rule, subject, place))
 
 
 def _groups(names: Names, row: Mapping[str, Json]) -> frozenset[str]:
@@ -263,7 +263,7 @@ def _policy_rules(subject: Subject, segment: LayeredSegment) -> list[_PlacedRule
     )
 
 
-def _made_match(name: str, names: Names) -> str | None:
+def _made_match(name: str, subject: Subject) -> str | None:
     """What the default rule *name* matches as the VCO makes it."""
     scope = {str(known): scope for known, scope in DEFAULT_SCOPES.items()}.get(name)
     if scope is None:
@@ -275,7 +275,7 @@ def _made_match(name: str, names: Names) -> str | None:
             ACTION: {"routeType": DEFAULT_ROUTE_TYPES[scope]},
         }
     )
-    words = (match_text(rule, names).text, scope_text(rule))
+    words = (match_text(rule, subject).text, scope_text(rule))
     return ", ".join(filter(None, words)) or "any"
 
 
@@ -287,11 +287,11 @@ def _default_items(subject: Subject, segment: LayeredSegment) -> Iterator[Item]:
         rule = _started(row)
         words = _words(
             rule,
-            match_text(rule, subject.names),
+            match_text(rule, subject),
             scope_text(rule),
-            policy_text(rule, subject.names, _place(subject, segment.name, origin)),
+            policy_text(rule, subject, _place(subject, segment.name, origin)),
         )
-        is_made = words.matched == _made_match(_stored_name(row), subject.names)
+        is_made = words.matched == _made_match(_stored_name(row), subject)
         text = words.action if is_made else words.text
         where = f"{bracketed(segment.name)} default rule {name}"
         yield Item(

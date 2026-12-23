@@ -1,6 +1,6 @@
 """What an answer is about: an edge over its profile, or a profile alone."""
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
 
@@ -57,6 +57,16 @@ class Reading[R: (Edge, Profile)]:
         }
 
 
+def service_names(rows: Iterable[Mapping[str, Json]]) -> dict[str, str]:
+    """The names of network services by logical ID; a row without either is left out."""
+    return {
+        logical_id: name
+        for row in rows
+        if isinstance(logical_id := row.get("logicalId"), str)
+        and isinstance(name := row.get("name"), str)
+    }
+
+
 @dataclass(frozen=True)
 class Subject:
     """An edge and the profile under it, or a profile alone, with all names."""
@@ -64,6 +74,8 @@ class Subject:
     edge: EdgeWire | None
     profile: ProfileWire | None
     names: Names
+    services: Mapping[str, str]
+    """The name of each listed network service, by its logical ID."""
 
     @property
     def layers(self) -> Mapping[Origin, ConfiguredWire]:

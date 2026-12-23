@@ -20,8 +20,8 @@ Edge guard: a check that holds a whole edge, for what the edge runs that no fiel
 Key sets: items rebuilt whole on write (rules, filter rules, hub entries) have closed
     key sets, so an unknown key is unrepresentable; rows patched in place, open ones.
 Names: the names of the edges, address groups, applications and categories that wire
-    data refers to by logical ID or ID, each application's own category, the
-    roles of each hub service by its logical ID, and the name of each network service.
+    data refers to by logical ID or ID, each application's own category, and the
+    roles of each hub service by its logical ID.
 """
 
 from collections.abc import Callable, Mapping
@@ -30,7 +30,7 @@ from functools import cached_property
 from typing import Final, Generic, Literal, Protocol, Self, TypeVar
 
 from pyvelo.core.json import Json, is_dict
-from pyvelo.manage.snapshot import EdgeWire, Module, Snapshot, names_by_logical_id
+from pyvelo.manage.snapshot import EdgeWire, Module, Snapshot
 from pyvelo.wire.families import ignored
 
 
@@ -99,7 +99,6 @@ class Names:
     application_categories: Mapping[int, int]
     hub_roles: Mapping[str, Mapping[str, Json]]
     edge_families: Mapping[str, str]
-    services: Mapping[str, str]
 
     @classmethod
     def of(cls, snapshot: Snapshot) -> Self:
@@ -119,12 +118,6 @@ class Names:
                 and is_dict(roles := data.get("roles"))
             },
             edge_families=snapshot.edge_families,
-            services=names_by_logical_id(
-                row
-                for row in snapshot.services
-                if isinstance(row.get("logicalId"), str)
-                and isinstance(row.get("name"), str)
-            ),
         )
 
     @cached_property

@@ -30,6 +30,7 @@ def subject(edge: Any = None, profile: Any = None) -> Subject:
         EdgeWire({"name": "e"}, modules(edge), None),
         ProfileWire({"name": "p"}, modules(profile)),
         Names.of(NOTHING_READ),
+        {},
     )
 
 

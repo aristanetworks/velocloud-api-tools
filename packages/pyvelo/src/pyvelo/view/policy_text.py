@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from typing import Final
 
 from pyvelo.core.json import is_dict, is_list
-from pyvelo.manage.bindings.base import Names
 from pyvelo.manage.bindings.helpers import as_object
 from pyvelo.manage.bindings.policy_action_get import (
     BACKHAUL_CFG,
@@ -33,6 +32,7 @@ from pyvelo.manage.bindings.policy_steering_get import (
 from pyvelo.manage.bindings.vpn_get import hub_services
 from pyvelo.manage.model.policy import PolicyRoutes, Scope, Steering
 from pyvelo.view.answer import shown_name
+from pyvelo.view.layers import Subject
 from pyvelo.view.match_text import service_text
 from pyvelo.view.stored_rule import (
     Say,
@@ -76,8 +76,8 @@ _SERVICES: Final[Mapping[str, str]] = {
 _LINK_DETAILS: Final[Mapping[str, Say]] = {
     "subinterfaceId": number("subinterface {}"),
     "vlanId": number("VLAN {}"),
-    "wanLinkName": text("WAN link {}", ""),
-    "linkInternalLogicalId": text("WAN link ID {}", "auto"),
+    "wanLinkName": text("link named {}", ""),
+    "linkInternalLogicalId": text("link ID {}", "auto"),
     "linkCosLogicalId": text("link class of service ID {}", None),
     "icmpLogicalId": text("ICMP probe ID {}", None),
     "linkInnerDscpTag": text("inner DSCP {}", None),
@@ -101,7 +101,7 @@ class _Route:
     is_used: bool
 
 
-def _hubs(rule: StoredRule, at: tuple[str, ...], names: Names, place: Place) -> str:
+def _hubs(rule: StoredRule, at: tuple[str, ...], subject: Subject, place: Place) -> str:
     """The backhaul hubs by name; what is not a hub of the segment is left."""
     path = (*at, "backhaulEdges")
     found: list[str] = []
@@ -109,7 +109,7 @@ def _hubs(rule: StoredRule, at: tuple[str, ...], names: Names, place: Place) -> 
     for index, row in enumerate(rows if is_list(rows) else ()):
         hub = as_object(row)
         edge_id = str(hub.get("edgeLogicalId"))
-        name = names.edges.get(edge_id)
+        name = subject.names.edges.get(edge_id)
         rule.take(*path, index, "type", say=usual(HUB_ENTRY["type"]))
         if name is None:
             continue
@@ -123,7 +123,7 @@ def _hubs(rule: StoredRule, at: tuple[str, ...], names: Names, place: Place) -> 
     return ", ".join(found)
 
 
-def _service(rule: StoredRule, at: tuple[str, ...], names: Names) -> str:
+def _service(rule: StoredRule, at: tuple[str, ...], subject: Subject) -> str:
     """The service traffic is sent through, by the name the lists have for its ID."""
     logical_id = rule.value(*at, "logicalId")
     if not isinstance(logical_id, str) or not logical_id:
@@ -131,17 +131,17 @@ def _service(rule: StoredRule, at: tuple[str, ...], names: Names) -> str:
     noun = rule.take(*at, "type", say=one_of(_SERVICES))
     if not noun:
         noun = "NSD" if at[1] == ROUTE_ACTIONS[2] else "service"
-    found = service_text(noun, logical_id, names)
+    found = service_text(noun, logical_id, subject.services)
     rule.done(*at, "logicalId")
-    known = names.services.get(logical_id)
+    known = subject.services.get(logical_id)
     stored = rule.take(*at, "name", say=text("(stored name {})", None, known))
     return f"{found} {stored}".strip()
 
 
-def _through(rule: StoredRule, key: str, names: Names, place: Place) -> str:
+def _through(rule: StoredRule, key: str, subject: Subject, place: Place) -> str:
     at = (ACTION, key, "routeCfg")
     rule.take(*at, say=usual({}))
-    through = [_hubs(rule, at, names, place), _service(rule, at, names)]
+    through = [_hubs(rule, at, subject, place), _service(rule, at, subject)]
     for name in ("backhaulEdgesAutoSelection", "bypassGateway"):
         rule.take(*at, name, say=usual(BACKHAUL_CFG[name]))
     for name in ("type", "name", "logicalId", "cloud"):
@@ -161,7 +161,7 @@ def _port(rule: StoredRule, key: str) -> list[str]:
             ACTION,
             key,
             "wanlink",
-            say=text("wanlink {}", usual_companion),
+            say=text("(stored link {})", usual_companion),
         ),
     ]
 
@@ -197,7 +197,7 @@ def _is_used(rule: StoredRule, key: str) -> bool:
 
 
 def _route(
-    rule: StoredRule, key: str, above: str, names: Names, place: Place
+    rule: StoredRule, key: str, above: str, subject: Subject, place: Place
 ) -> _Route | None:
     is_used = _is_used(rule, key)
     if is_used:
@@ -209,7 +209,7 @@ def _route(
         return None
     words = one_of({**NSD_ROUTES, **INTERNET_ROUTES})
     policy = rule.take(ACTION, key, "routePolicy", say=words)
-    through = _through(rule, key, names, place)
+    through = _through(rule, key, subject, place)
     links = _links(rule, key, above)
     if through:
         policy = f"{policy} through {through}".strip()
@@ -236,9 +236,11 @@ def _limits(rule: StoredRule, service_class: str) -> tuple[str, bool]:
     return f"above {' or '.join(parts)}" if parts else "", is_set
 
 
-def _routes_text(rule: StoredRule, above: str, names: Names, place: Place) -> list[str]:
+def _routes_text(
+    rule: StoredRule, above: str, subject: Subject, place: Place
+) -> list[str]:
     """Each route that is not the usual, and the links: once where all are the same."""
-    found = {key: _route(rule, key, above, names, place) for key in ROUTE_ACTIONS}
+    found = {key: _route(rule, key, above, subject, place) for key in ROUTE_ACTIONS}
     routes = {key: route for key, route in found.items() if route is not None}
     parts = [
         f"{_DESTINATIONS[key]} {route.policy}"
@@ -307,12 +309,12 @@ def _conditional_backhaul(rule: StoredRule, place: Place) -> list[str]:
     ]
 
 
-def policy_text(rule: StoredRule, names: Names, place: Place) -> str:
+def policy_text(rule: StoredRule, subject: Subject, place: Place) -> str:
     """What *rule* gives its traffic; routes and links only where not the usual."""
     rule.need(ACTION, "QoS", "type")
     service_class = rule.take(ACTION, "QoS", "type", say=one_of(SERVICE_CLASSES))
     above, is_set = _limits(rule, service_class)
-    routes = _routes_text(rule, above, names, place)
+    routes = _routes_text(rule, above, subject, place)
     if is_set and not any(above in part for part in routes):
         routes.append(f"thresholds {above.removeprefix('above ')} that no link uses")
     rule.take(ACTION, "routePolicy", say=usual("auto"))

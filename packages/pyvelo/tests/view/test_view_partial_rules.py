@@ -15,7 +15,7 @@ from pyvelo.manage.bindings.helpers import rows_at
 from pyvelo.manage.bindings.policy_action_get import ROUTE_ACTIONS, Place
 from pyvelo.manage.snapshot import Module, Snapshot
 from pyvelo.view import Answer
-from pyvelo.view.layers import Subject
+from pyvelo.view.layers import Subject, service_names
 from pyvelo.view.rules import business_policy, firewall
 from pyvelo.view.section import Shown
 from view_helpers import LONGEST, changed, lab, opened
@@ -94,6 +94,9 @@ ANSWER: Final = "  1 example: {} [profile]"
 def first_snapshot() -> Snapshot:
     root, stage = next(one for one in ROOTS if one[1] == SPOKE_EDGES_STAGE)
     return snapshot(stage, root)
+
+
+SERVICES: Final = service_names(first_snapshot().services)
 
 
 def vco_with(section: str, *rules: Any) -> LabVco:
@@ -258,7 +261,7 @@ POLICY_CASES: Final[dict[str, tuple[Change, str]]] = {
     ),
     "a port whose companion key names none": (
         in_every_route(interface="GE3", wanlink="auto"),
-        "IPv4 only -> normal transactional, links auto port GE3 wanlink auto",
+        "IPv4 only -> normal transactional, links auto port GE3 (stored link auto)",
     ),
     "NAT for IPv6 that is off": (
         at("action", "natV6", value={"destIp": "no", "sourceIp": "no"}),
@@ -438,7 +441,7 @@ def texts(section: str, names: Names, wire: Any, row: Any) -> str:
     wire = copy.deepcopy(wire)
     wire.modules[module]["data"]["segments"][0][key] = [row]
     show = firewall if section == "firewall" else business_policy
-    return show(Subject(None, wire, names)).items[0].text
+    return show(Subject(None, wire, names, SERVICES)).items[0].text
 
 
 def values(value: Any) -> tuple[Any, ...]:
@@ -551,7 +554,7 @@ def test_every_rule_the_engine_reads_is_wholly_understood(stage: Stage) -> None:
     found = snapshot(name, root)
     names = Names.of(found)
     for wire in found.profiles.values():
-        subject = Subject(None, wire, names)
+        subject = Subject(None, wire, names, SERVICES)
         assert held_yet_read(subject, firewall(subject), "firewall") == []
         assert held_yet_read(subject, business_policy(subject), "business_policy") == []
 
@@ -735,13 +738,12 @@ async def test_a_side_never_reads_broader_than_it_is(case: str) -> None:
 
 
 def test_a_service_without_a_name_or_an_id_is_passed_over() -> None:
-    found = first_snapshot()
-    rows: tuple[dict[str, Json], ...] = (
-        {"type": "dataCenter", "name": "x"},
-        {"type": "dataCenter", "logicalId": "made-up-1"},
-    )
-    more = dataclasses.replace(found, services=(*found.services, *rows))
-    assert Names.of(more) == Names.of(found)
+    rows: list[dict[str, Json]] = [
+        {"name": "x"},
+        {"logicalId": "made-up-1"},
+        {"logicalId": "made-up-2", "name": "y"},
+    ]
+    assert service_names(rows) == {"made-up-2": "y"}
 
 
 async def test_the_summary_counts_a_partly_understood_default_rule() -> None:

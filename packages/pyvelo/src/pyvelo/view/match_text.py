@@ -24,6 +24,7 @@ from pyvelo.manage.model.common import (
 from pyvelo.manage.model.rule_match import Side
 from pyvelo.manage.ownership import Kind
 from pyvelo.view.answer import shown_name
+from pyvelo.view.layers import Subject
 from pyvelo.view.stored_rule import Say, StoredRule, number, one_of, text
 
 MATCH: Final = "match"
@@ -113,7 +114,9 @@ def _masked(ip: str, mask: Json | Absent, kind: Json | Absent) -> _End | None:
     return _End(network, version=address.version)
 
 
-def _address(rule: StoredRule, key: str, keys: SideKeys, names: Names) -> _End | None:
+def _address(
+    rule: StoredRule, key: str, keys: SideKeys, services: Mapping[str, str]
+) -> _End | None:
     """The address at *key*; nothing for any address or one that is not understood."""
     ip = rule.value(MATCH, key)
     if ip == _ANY:
@@ -122,7 +125,7 @@ def _address(rule: StoredRule, key: str, keys: SideKeys, names: Names) -> _End |
         return None
     if ip.startswith(_NSD_PREFIX):
         rule.done(MATCH, key)
-        return _End(service_text("NSD", ip.removeprefix(_NSD_PREFIX), names))
+        return _End(service_text("NSD", ip.removeprefix(_NSD_PREFIX), services))
     rule.need(MATCH, keys.mask)
     end = _masked(ip, rule.value(MATCH, keys.mask), rule.value(MATCH, keys.rule_type))
     if end is not None:
@@ -131,19 +134,19 @@ def _address(rule: StoredRule, key: str, keys: SideKeys, names: Names) -> _End |
     return end
 
 
-def service_text(noun: str, logical_id: str, names: Names) -> str:
+def service_text(noun: str, logical_id: str, services: Mapping[str, str]) -> str:
     """A service by its name, or by its ID when no list names it."""
-    name = names.services.get(logical_id)
+    name = services.get(logical_id)
     if name is None:
         return f"{noun} with ID {shown_name(logical_id)}"
     return f"{noun} {shown_name(name)}"
 
 
-def _addresses(rule: StoredRule, side: Side, names: Names) -> list[_End]:
+def _addresses(rule: StoredRule, side: Side, services: Mapping[str, str]) -> list[_End]:
     """The addresses of one side; a mask without an address to go with is done."""
     keys = SIDE_KEYS[side]
     ips = (keys.ip, f"{keys.ip}V6")
-    found = [_address(rule, key, keys, names) for key in ips]
+    found = [_address(rule, key, keys, services) for key in ips]
     left = any(rule.is_left(MATCH, key) for key in ips)
     if not left and rule.value(MATCH, keys.mask) in _NO_MASKS:
         rule.done(MATCH, keys.mask)
@@ -206,16 +209,16 @@ def _before_nat(rule: StoredRule, side: Side) -> list[str]:
     return [note for note in found if note]
 
 
-def _side(rule: StoredRule, side: Side, names: Names) -> tuple[str, list[_End]]:
+def _side(rule: StoredRule, side: Side, subject: Subject) -> tuple[str, list[_End]]:
     """One side of a rule, with its ports, and the addresses in it."""
     ends = [rule.take(MATCH, key, say=say) for key, say in _ENDS[side].items()]
-    addresses = _addresses(rule, side, names)
+    addresses = _addresses(rule, side, subject.services)
     ends += [end.text for end in addresses]
     ends += [
         rule.take(
             MATCH,
             group.key(SIDE_KEYS[side]),
-            say=_named(group.names(names), _GROUPS[group.kind]),
+            say=_named(group.names(subject.names), _GROUPS[group.kind]),
         )
         for group in GROUP_KINDS
     ]
@@ -274,7 +277,7 @@ def _version(rule: StoredRule, shown: set[int]) -> str:
     return rule.take(MATCH, "ipVersion", say=one_of(words))
 
 
-def match_text(rule: StoredRule, names: Names) -> Matched:
+def match_text(rule: StoredRule, subject: Subject) -> Matched:
     """The traffic *rule* matches; no text where it states no condition."""
     protocol = rule.take(
         MATCH,
@@ -285,12 +288,12 @@ def match_text(rule: StoredRule, names: Names) -> Matched:
             else None
         ),
     )
-    sides = [_side(rule, side, names) for side in SIDE_KEYS]
+    sides = [_side(rule, side, subject) for side in SIDE_KEYS]
     ends = [end for _, found in sides for end in found]
     shown = {end.version for end in ends if end.version is not None}
     if protocol in _ONE_VERSION:
         shown.add(_ONE_VERSION[protocol])
-    what = _what(rule, names)
+    what = _what(rule, subject.names)
     parts = [*what, _version(rule, shown), protocol, *(words for words, _ in sides)]
     return Matched(
         " ".join(filter(None, parts)), tuple(end.network for end in ends if end.network)
