@@ -24,6 +24,7 @@ from pyvelo.manage.observe import (
 from pyvelo.manage.ownership import Kind, is_object_group
 from pyvelo.manage.read import Observation, read_resource
 from pyvelo.manage.snapshot import EdgeWire, ProfileWire, vco_id, vco_name
+from pyvelo.manage.state import StateError
 from pyvelo.manage.state_folder import FolderStore
 
 _MOST_NAMED: Final = 30
@@ -107,10 +108,17 @@ def recorded_ids(state: Path) -> frozenset[tuple[Kind, int]]:
     """Each object the configuration files under *state*, a state folder, manage."""
     if not state.is_dir():
         raise DraftError(f"there is no state folder at {state}")
-    return frozenset(
-        (key.kind, number)
-        for folder in state.iterdir()
-        if folder.is_dir()
-        for key, number in FolderStore(state, folder.name).id_lines().items()
-        if number is not None
-    )
+    targets = [folder.parent.name for folder in state.glob("*/ids.yaml")]
+    if not targets:
+        raise DraftError(
+            f"{state} holds no state; give the folder that `apply` is given as --state"
+        )
+    try:
+        return frozenset(
+            (key.kind, number)
+            for target in targets
+            for key, number in FolderStore(state, target).id_lines().items()
+            if number is not None
+        )
+    except StateError as error:
+        raise DraftError(str(error)) from error

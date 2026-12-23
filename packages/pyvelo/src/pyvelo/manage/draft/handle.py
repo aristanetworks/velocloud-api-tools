@@ -79,7 +79,7 @@ class _ItemsHandle[H: Handle](Handle):
 
     def __len__(self) -> int:
         """How many there are."""
-        return len(_items(self).held)
+        return len(_items(self).names)
 
 
 class NamedHandle[H: Handle, K](_ItemsHandle[H]):
@@ -114,6 +114,14 @@ class RulesHandle[H: Handle](NamedHandle[H, str]):
         """Each rule, in order."""
         return map(self.__view__, items_in(self.__node__))
 
+    def __setitem__(self, name: str, rule: H) -> None:
+        """Put *rule*, one of these, in the place of the one named *name*.
+
+        Swap two in one statement: rules["a"], rules["b"] = rules["b"], rules["a"].
+        """
+        items = _items(self)
+        items.put(items.slot(name), rule.__node__)
+
 
 class MapHandle[H: Handle, K](NamedHandle[H, K]):
     """A view onto items by name, in no order that matters."""
@@ -137,6 +145,10 @@ class ListHandle[H: Handle](_ItemsHandle[H]):
     def __getitem__(self, position: int) -> H:
         """The one at *position*, from 0."""
         return self.__view__(_items(self).at(position))
+
+    def __setitem__(self, position: int, entry: H) -> None:
+        """Put *entry*, one of these, at *position*, as when swapping two."""
+        _items(self).put(position, entry.__node__)
 
     def __iter__(self) -> Iterator[H]:
         """Each one, in order."""

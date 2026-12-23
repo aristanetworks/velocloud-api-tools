@@ -1,4 +1,5 @@
 from ipaddress import IPv4Network
+from itertools import permutations
 
 import draft_handles
 import pytest
@@ -223,3 +224,57 @@ def test_another_segment_is_refused_until_it_can_be_edited(
 ) -> None:
     with pytest.raises(DraftError, match="only Global Segment can be edited"):
         _ = branch.segment("Guest")
+
+
+def test_two_rules_swap_places_and_keep_their_settings(branch: ProfileHandle) -> None:
+    rules = branch.firewall
+    kept = rules["allow-b"]
+    rules["block-a"], rules["allow-b"] = rules["allow-b"], rules["block-a"]
+    assert rules.names() == ("allow-b", "block-a")
+    assert rules["allow-b"] == kept
+    assert kept.source == IPv4Network("10.0.0.0/8")
+
+
+@pytest.mark.parametrize("order", list(permutations("abcd")))
+def test_rules_take_any_order_in_one_statement_or_one_by_one(
+    branch: ProfileHandle, order: tuple[str, ...]
+) -> None:
+    rules = branch.firewall
+    rules.remove("block-a")
+    rules.remove("allow-b")
+    held = {name: rules.add_last(name, action="deny") for name in "abcd"}
+    for name, other in zip("abcd", order, strict=True):
+        rules[name] = held[other]
+    assert rules.names() == order
+    rules["a"], rules["b"] = rules["b"], rules["a"]
+    swap = {"a": "b", "b": "a"}
+    assert rules.names() == tuple(swap.get(name, name) for name in order)
+
+
+def test_half_a_swap_is_refused_and_names_the_rule_without_a_place(
+    branch: ProfileHandle, profile: Section
+) -> None:
+    rules = branch.firewall
+    first = rules["block-a"]
+    rules["block-a"] = rules["allow-b"]
+    for use in (rules.names, lambda: edited(profile, Profile), lambda: len(rules)):
+        with pytest.raises(DraftError, match="block-a has no place"):
+            _ = use()
+    rules["allow-b"] = first
+    assert rules.names() == ("allow-b", "block-a")
+
+
+def test_only_a_rule_of_the_same_list_can_take_a_place(branch: ProfileHandle) -> None:
+    other = ProfileHandle(object_node("profile Other", _PROFILE))
+    with pytest.raises(DraftError, match="not in this list"):
+        branch.firewall["block-a"] = other.firewall["allow-b"]
+    assert branch.firewall.names() == ("block-a", "allow-b")
+
+
+def test_entries_of_a_filter_swap_by_position(edge: EdgeHandle) -> None:
+    rules = edge.bgp.filters["corp"]
+    _ = rules.add_last(prefix="10.9.0.0/16", action="deny")
+    rules[0], rules[1] = rules[1], rules[0]
+    assert [str(rule.prefix) for rule in rules] == ["10.9.0.0/16", "10.0.0.0/8"]
+    rules[0], rules[-1] = rules[-1], rules[0]
+    assert [str(rule.prefix) for rule in rules] == ["10.0.0.0/8", "10.9.0.0/16"]

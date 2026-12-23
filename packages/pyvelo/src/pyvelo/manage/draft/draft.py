@@ -20,9 +20,11 @@ from pyvelo.manage.draft.nodes import (
 from pyvelo.manage.draft.planning import (
     Change,
     DraftPlan,
+    change_lines,
     draft_plan,
     outside_changes,
 )
+from pyvelo.manage.flatten import Flat, flatten
 from pyvelo.manage.load import Documents
 from pyvelo.manage.markers import references
 from pyvelo.manage.model import (
@@ -65,8 +67,7 @@ class Applied:
         """How many settings changed, then each."""
         if not self.changes:
             return "nothing to change; nothing sent"
-        lines = [f"  {change.object}: {change}" for change in self.changes]
-        return "\n".join([f"applied {len(self.changes)} changes", *lines])
+        return "\n".join(["applied", *change_lines(self.changes)])
 
 
 class _Shown(NamedTuple):
@@ -129,7 +130,7 @@ class Draft:
             raise DraftError("the client only reads; open it with read_only=False")
         if (shown := self._shown) is None:
             raise DraftError("nothing is planned yet; call plan() and read it first")
-        if self._values() != shown.values:
+        if self._edited_since(shown):
             raise DraftError("the draft was edited since plan(); call plan() again")
         if shown.plan.refused:
             raise DraftError(str(shown.plan))
@@ -150,6 +151,12 @@ class Draft:
                 refresh(self._nodes[key], found.value, found.held)
         return Applied(plan.changes)
 
+    def _edited_since(self, shown: _Shown) -> bool:
+        """Whether an object differs from the plan or, opened later, its reading."""
+        planned = {key: found.value for key, found in self._read.items()}
+        planned |= shown.values
+        return any(planned[key] != value for key, value in self._values().items())
+
     def close(self, why: str) -> None:
         """Refuse any further use of the draft, saying *why*."""
         self._closed = self._closed or why
@@ -162,11 +169,16 @@ class Draft:
         stop = None if report.executed is None else report.executed.stop
         if report.executed is None or stop is not None:
             self.close("the draft's last apply stopped partway")
-            why = report.refused if stop is None else stop.reason
-            done = 0 if report.executed is None else report.executed.done
+            if stop is None:
+                raise ApplyStoppedError(report.refused)
+            before = (
+                "Nothing was written before it"
+                if stop.step == 1
+                else (f"The {stop.step - 1} before it were sent and checked")
+            )
             raise ApplyStoppedError(
-                f"stopped after {done} of {writes} writes; those were sent and"
-                f" checked. Then: {why}"
+                f"stopped at write {stop.step} of {writes} ({stop.rendered}):"
+                f" {stop.reason}. {before}."
             )
 
     async def _load(self, key: ResourceKey) -> Observation:
@@ -226,6 +238,9 @@ class Draft:
             files={key: PurePosixPath(label_of(key)) for key in resources},
         )
 
+    def _readings(self, values: _Values) -> dict[ResourceKey, Flat]:
+        return {key: flatten(self._read[key].value) for key in values}
+
     def _refused(
         self, values: _Values, resources: Mapping[ResourceKey, Resource]
     ) -> tuple[str, ...]:
@@ -257,10 +272,13 @@ class Draft:
             documents, self._client, store, version=unix_ms, stamps_comments=sends
         )
         if isinstance(planned, RunReport):
-            why = () if planned.plan is None else outside_changes(planned.plan, values)
+            found = planned.plan
+            why = (
+                () if found is None else outside_changes(found, self._readings(values))
+            )
             refused = why or (planned.refused or "the engine refused the plan",)
             return values, DraftPlan(refused=refused), None
-        plan = draft_plan(planned.plan, full_schedule(planned), values)
+        plan = draft_plan(planned.plan, full_schedule(planned), self._readings(values))
         return values, plan, _Run(planned, documents, store)
 
 

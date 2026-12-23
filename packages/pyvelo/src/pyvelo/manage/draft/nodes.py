@@ -73,7 +73,13 @@ def _annotated_kind(annotation: object, metadata: tuple[object, ...] = ()) -> _K
 
 def setting_text(model: type[BaseModel], path: FieldPath) -> str:
     """*path* in *model* as code writes it: bgp.neighbors["192.0.2.1"].remote_as."""
-    text, kind = "", cast("_Kind", model)
+    return _walked(model, path)[0]
+
+
+def _walked(model: type[BaseModel], path: FieldPath) -> tuple[str, _Kind]:
+    """*path* in *model* as code writes it, and what it holds."""
+    text = ""
+    kind: _Kind = model
     for name in path:
         if isinstance(kind, _ItemsKind):
             text += f"[{json.dumps(name, ensure_ascii=False)}]"
@@ -82,7 +88,13 @@ def setting_text(model: type[BaseModel], path: FieldPath) -> str:
             text += f".{name}" if text else name
             known = kind is not None and name in kind.model_fields
             kind = _kind_of(kind, name) if kind is not None and known else None
-    return text
+    return text, kind
+
+
+def is_named_list(model: type[BaseModel], path: FieldPath) -> bool:
+    """Whether *path* in *model* is a list of items with names, such as rules."""
+    kind = _walked(model, path)[1]
+    return isinstance(kind, _ItemsKind) and kind.name is not None
 
 
 def _checked(annotation: object, value: object, where: str) -> object:
@@ -123,6 +135,10 @@ class _Node:
     """Whether it is stated at all; what is off is None in the model."""
     unread: dict[str, str] = field(default_factory=dict[str, str], init=False)
     """What lies directly under it and could not be read, by name, with why."""
+    lost: str | None = field(default=None, init=False)
+    """Why the whole object can no longer be read; None while it can."""
+    attached: bool = field(default=True, init=False)
+    """Whether it is in what it lies under; not while it is being added."""
 
     def __post_init__(self) -> None:
         """Start on or off."""
@@ -135,8 +151,12 @@ class _Node:
     def turn_on(self) -> None:
         """Turn it on, and what it lies under."""
         self.on = True
-        if self.parent is not None:
+        if self.parent is not None and self.attached:
             self.parent.turn_on()
+
+    def lose(self, reason: str | None) -> None:
+        """Note why it can no longer be read, or None when it can."""
+        self.lost = reason
 
     @property
     def path(self) -> FieldPath:
@@ -161,6 +181,8 @@ class _Node:
         """Refuse an edit or a read of what was removed or could not be read."""
         if self.removed:
             raise DraftError(f"{self.where} was removed from the draft")
+        if self.lost is not None:
+            raise DraftError(f"{self.where} cannot be read: {self.lost}")
         if self.parent is not None:
             self.parent.check_read(self.name)
             self.parent.check_held()
@@ -184,6 +206,8 @@ class Section(_Node):
     nodes: dict[str, Node] = field(default_factory=dict[str, "Node"], init=False)
     implied: bool = field(default=False, init=False)
     """Whether the draft added it to edit through, so that blank it is left out."""
+    pinned: bool = field(default=False, init=False)
+    """Whether a handle to it stays good when the VCO no longer states it."""
     known: frozenset[str] = field(default=frozenset(), init=False)
     """What its model refuses only because of what could not be read."""
 
@@ -198,11 +222,14 @@ class Section(_Node):
 
     def fill(self, value: object) -> None:
         """Hold the settings of *value*, a model, in place of what it held."""
+        if not isinstance(value, BaseModel):
+            raise TypeError(f"{self.where} is a {self.model.__name__}, not {value!r}")
+        self.lose(None)
         self.unread.clear()
         self.values.clear()
         self.implied = False
         self.turn_on()
-        stated = dict(cast("BaseModel", value))
+        stated = dict[str, object](value)
         for name, node in self.nodes.items():
             if (held := stated.pop(name, None)) is None:
                 node.turn_off()
@@ -263,7 +290,8 @@ class Section(_Node):
     @property
     def partly_read(self) -> bool:
         """Whether a setting anywhere in it could not be read."""
-        return bool(self.unread) or any(n.partly_read for n in self.nodes.values())
+        unread = bool(self.unread) or self.lost is not None
+        return unread or any(n.partly_read for n in self.nodes.values())
 
 
 @dataclass(eq=False)
@@ -272,6 +300,8 @@ class Items(_Node):
 
     kind: _ItemsKind = field(kw_only=True)
     held: list[Node] = field(default_factory=list["Node"], init=False)
+    started: list[Node] | None = field(default=None, init=False)
+    """The order before a swap that is not finished: an item then has no place."""
 
     @override
     def __repr__(self) -> str:
@@ -284,6 +314,7 @@ class Items(_Node):
         An item it held already keeps its node, by name or, without one, by position.
         """
         self.unread.clear()
+        self.started = None
         self.turn_on()
         pairs: list[tuple[str, object]]
         if isinstance(value, dict):
@@ -303,16 +334,17 @@ class Items(_Node):
             self.held.append(node)
             node.fill(item)
         for node in had.values():
-            if isinstance(node, Section) and node.implied:
+            if isinstance(node, Section) and node.pinned:
                 self.held.append(node)
                 node.turn_off()
+                node.implied = True
             else:
                 node.removed = True
 
     @property
     def names(self) -> tuple[str, ...]:
         """The names of the items, in order."""
-        self.check_held()
+        self.check_settled()
         return tuple(node.name for node in self.held)
 
     def get(self, name: object) -> Node:
@@ -320,7 +352,7 @@ class Items(_Node):
         self.check_held()
         wanted = str(self._key(name))
         self.check_read(wanted)
-        for node in self.held:
+        for node in self.started or self.held:
             if node.name == wanted:
                 return node
         raise DraftError(
@@ -336,6 +368,39 @@ class Items(_Node):
             raise DraftError(
                 f"{self.where} has {len(self.held)} entries, none at {position}"
             ) from None
+
+    def slot(self, name: object) -> int:
+        """The position, from 0, of the item named *name* before any open swap."""
+        return (self.started or self.held).index(self.get(name))
+
+    def put(self, position: int, node: Node) -> None:
+        """Put *node*, an item, at *position*; the one there then needs a place.
+
+        Swapping two items is two of these, so the list is whole again after the last.
+        """
+        _ = self.at(position)
+        order = self.started or [*self.held]
+        if node not in order:
+            raise DraftError(
+                f"{node.where} is not in this list; {self.where} takes only its own"
+                " entries here, and new ones by adding them"
+            )
+        self.held[position] = node
+        self.started = order if any(n not in self.held for n in order) else None
+
+    def check_settled(self) -> None:
+        """Refuse a use of the list while a swap leaves an item without a place."""
+        self.check_held()
+        self._check_placed()
+
+    def _check_placed(self) -> None:
+        if self.started is not None:
+            items = enumerate(self.started, 1)
+            homeless = [n.name or str(at) for at, n in items if n not in self.held]
+            raise DraftError(
+                f"{self.where}: {names_of(homeless)} has no place after another took"
+                " it; swap both in one statement, or put it somewhere"
+            )
 
     def _key(self, name: object) -> object:
         if self.kind.key is None:
@@ -361,7 +426,7 @@ class Items(_Node):
         other: str | None = None,
     ) -> Node:
         """Add an item with *settings*, next to *other* when *place* names one."""
-        self.check_held()
+        self.check_settled()
         key = "" if name is None else str(self._key(name))
         node = _new_node(self, key, _annotated_kind(self.kind.item))
         if name is not None:
@@ -369,21 +434,25 @@ class Items(_Node):
         at = {"first": 0, "last": len(self.held)}.get(place)
         if at is None:
             at = self.held.index(self.get(other)) + (place == "after")
+        node.attached = False
         if isinstance(node, Section):
             if self.kind.name is not None:
                 node.write(self.kind.name, key)
             node.write_all(settings)
+        node.attached = True
         self.held.insert(at, node)
         self.turn_on()
         return node
 
     def remove(self, node: Node) -> None:
         """Take *node* out; a handle to it then refuses edits."""
+        self.check_settled()
         self.held.remove(node)
         node.removed = True
 
     def turn_off(self) -> None:
         """Remove every item, and turn it off if it can be."""
+        self.check_settled()
         self.start()
         for node in tuple(self.held):
             self.remove(node)
@@ -395,6 +464,7 @@ class Items(_Node):
 
     def plain(self) -> dict[str, object] | list[object] | None:
         """Its items, for the model that holds it to check; None when off."""
+        self._check_placed()
         if not self.on:
             return None
         kept = [n for n in self.held if not self._left_out(n)]
@@ -437,7 +507,10 @@ def refresh(
     """Hold *value* in *node*, an object, less what *unread* says was not read."""
     node.fill(value)
     for path, reason in (unread or {}).items():
-        _mark_unread(node, path, reason)
+        if path:
+            _mark_unread(node, path, reason)
+        else:
+            node.lose(reason)
     node.known = frozenset(_problems(node))
 
 
@@ -503,7 +576,7 @@ def _partly_built(node: Node) -> object:
     built = [_partly_built(item) for item in node.held]
     if node.kind.key is None:
         return tuple(built)
-    return dict(zip(node.names, built, strict=True))
+    return dict(zip((item.name for item in node.held), built, strict=True))
 
 
 def as_section(node: Node) -> Section:
@@ -535,7 +608,7 @@ def node_at(node: Node, path: FieldPath) -> Node:
 def items_in(node: Node) -> Iterator[Node]:
     """Each item of *node*, in order."""
     items = as_items(node)
-    items.check_held()
+    items.check_settled()
     return iter(tuple(items.held))
 
 
@@ -543,7 +616,9 @@ def segment_node(top: Node, name: str) -> Section:
     """The segment *name* of an object, added blank when the object states none."""
     segments = as_items(node_at(top, ("segments",)))
     if name in segments.names:
-        return section_at(segments, (name,))
-    node = as_section(segments.add(name, {}))
-    node.implied = True
+        node = section_at(segments, (name,))
+    else:
+        node = as_section(segments.add(name, {}))
+        node.implied = True
+    node.pinned = True
     return node

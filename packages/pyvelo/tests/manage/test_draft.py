@@ -264,7 +264,9 @@ async def test_an_apply_that_stops_says_what_was_sent_and_closes_the_draft(
         edge.bgp.local_as = 65001
         _ = await draft.plan()
         fake.fail_next(UPDATE, nth=2)
-        with pytest.raises(ApplyStoppedError, match="stopped after 1 of 2 writes"):
+        with pytest.raises(
+            ApplyStoppedError, match=r"stopped at write 2 of 2 \(write Profile"
+        ):
             _ = await draft.apply()
         with pytest.raises(DraftError, match="open a new draft"):
             _ = await draft.plan()
@@ -295,4 +297,173 @@ async def test_objects_that_files_manage_are_refused_when_told_of_them(
             _ = await draft.edge(EDGE)
     with pytest.raises(DraftError, match="there is no state folder"):
         async with edit(fake.client(), state=tmp_path / "none"):
+            pass
+
+
+def make_rule_unreadable(fake: FakeVco, name: str) -> None:
+    rules = module(fake, name, "firewall")["data"]["segments"][0]["outbound"]
+    rules[0]["match"]["sip"] = 5
+
+
+def give_own_rule(fake: FakeVco, name: str) -> None:
+    rule = module(fake, PROFILE, "firewall")["data"]["segments"][0]["outbound"][0]
+    module(fake, name, "firewall")["data"]["segments"] = [
+        {"segment": {"segmentId": 0, "name": "Global Segment"}, "outbound": [rule]}
+    ]
+
+
+async def test_an_edit_is_refused_when_its_setting_can_no_longer_be_read(
+    fake: FakeVco,
+) -> None:
+    async with edit(fake.client()) as draft:
+        profile = await draft.profile(PROFILE)
+        _ = profile.firewall.add_first("a", action="deny")
+        make_rule_unreadable(fake, PROFILE)
+        assert any(
+            "can no longer be read" in why for why in (await draft.plan()).refused
+        )
+
+
+async def test_no_edit_is_left_out_when_its_object_can_no_longer_be_read(
+    fake: FakeVco,
+) -> None:
+    async with edit(fake.client()) as draft:
+        _ = (await draft.profile(PROFILE)).firewall.add_first("a", action="deny")
+        (await draft.edge(EDGE)).bgp.local_as = 65001
+        give_own_rule(fake, EDGE)
+        refused = (await draft.plan()).refused
+        assert any(f"edge {EDGE}: bgp.local_as" in why for why in refused)
+        with pytest.raises(DraftError, match="refused"):
+            _ = await draft.apply()
+    assert writes(fake) == []
+
+
+async def test_an_open_object_that_becomes_unreadable_does_not_fail_an_apply(
+    fake: FakeVco,
+) -> None:
+    async with edit(fake.client()) as draft:
+        edge = await draft.edge(EDGE)
+        profile = await draft.profile(PROFILE)
+        _ = profile.firewall.add_first("a", action="deny")
+        give_own_rule(fake, EDGE)
+        _ = await draft.plan()
+        assert (await draft.apply()).changes
+        with pytest.raises(DraftError, match="cannot be read"):
+            _ = edge.bgp.local_as
+        assert (await draft.plan()).changes == ()
+
+
+async def test_a_handle_to_bgp_turned_off_can_turn_it_on_after_an_apply(
+    fake: FakeVco,
+) -> None:
+    async with edit(fake.client()) as draft:
+        bgp = (await draft.edge(EDGE)).bgp
+        bgp.turn_off()
+        plan = await draft.plan()
+        assert "segments" not in str(plan)
+        _ = await draft.apply()
+        assert not bgp.is_on
+        bgp.local_as = 65000
+        assert (await draft.plan()).changes
+        _ = await draft.apply()
+        assert bgp.local_as == 65000
+
+
+async def test_a_swap_is_planned_as_one_move_and_applied(fake: FakeVco) -> None:
+    async with edit(fake.client()) as draft:
+        rules = (await draft.profile(PROFILE)).firewall
+        first, second, *rest = rules.names()
+        rules[first], rules[second] = rules[second], rules[first]
+        plan = await draft.plan()
+        (change,) = plan.changes
+        assert str(change) == f'> firewall["{second}"] moved from 2 to 1, now first'
+        _ = await draft.apply()
+        assert rules.names() == (second, first, *rest)
+    assert writes(fake) == [UPDATE]
+
+
+async def test_an_added_rule_says_where_it_goes(fake: FakeVco) -> None:
+    async with edit(fake.client()) as draft:
+        rules = (await draft.profile(PROFILE)).firewall
+        first = rules.names()[0]
+        _ = rules.add_first("a", action="deny")
+        _ = rules.add_after(first, "b", action="deny")
+        lines = [str(change) for change in (await draft.plan()).changes]
+    assert lines == [
+        '+ firewall["a"], first: action deny',
+        f'+ firewall["b"], after "{first}": action deny',
+    ]
+
+
+async def test_opening_another_object_after_plan_is_not_an_edit(fake: FakeVco) -> None:
+    async with edit(fake.client()) as draft:
+        (await draft.edge(EDGE)).bgp.local_as = 65001
+        _ = await draft.plan()
+        profile = await draft.profile(PROFILE)
+        assert (await draft.apply()).changes
+        (await draft.edge(EDGE)).bgp.local_as = 65002
+        _ = await draft.plan()
+        _ = profile.firewall.add_first("a", action="deny")
+        with pytest.raises(DraftError, match="edited since plan"):
+            _ = await draft.apply()
+
+
+async def test_a_failed_add_changes_nothing(fake: FakeVco) -> None:
+    async with edit(fake.client()) as draft:
+        bgp = (await draft.edge("ut1-spoke-1")).bgp
+        bgp.turn_off()
+        with pytest.raises(DraftError):
+            _ = bgp.neighbors.add("192.0.2.9", remote_as=5_000_000_000)
+        with pytest.raises(DraftError):
+            _ = bgp.neighbors.add("192.0.2.9", remote_as=65200, inbound=[""])
+        assert not bgp.is_on
+
+
+async def test_a_replaced_list_of_names_reads_as_a_value_not_an_order(
+    fake: FakeVco,
+) -> None:
+    async with edit(fake.client()) as draft:
+        bgp = (await draft.edge(EDGE)).bgp
+        address = bgp.neighbors.names()[0]
+        _ = bgp.filters.add("guest").add_last(prefix="10.9.0.0/16", action="deny")
+        bgp.neighbors[address].inbound = ["guest"]
+        lines = [str(change) for change in (await draft.plan()).changes]
+    (inbound,) = (line for line in lines if ".inbound" in line)
+    assert inbound.endswith("-> guest")
+    assert f'bgp.neighbors["{address}"].inbound: ' in inbound
+
+
+async def test_an_unset_value_is_absent_in_a_change(fake: FakeVco) -> None:
+    async with edit(fake.client()) as draft:
+        firewall = (await draft.profile(PROFILE)).firewall
+        rule = firewall.add_first("a", action="deny")
+        _ = await draft.plan()
+        _ = await draft.apply()
+        rule.source = "10.20.0.0/16"
+        (change,) = (await draft.plan()).changes
+        assert change.before is ABSENT
+        assert str(change) == '+ firewall["a"].source: 10.20.0.0/16'
+
+
+async def test_a_plan_says_that_a_renamed_rules_comments_get_a_new_author(
+    fake: FakeVco,
+) -> None:
+    async with edit(fake.client()) as draft:
+        firewall = (await draft.profile(PROFILE)).firewall
+        rule = firewall.add_first("a", action="deny", comments=["ticket 1"])
+        assert (await draft.plan()).notes
+        _ = await draft.apply()
+        rule.action = "allow"
+        assert (await draft.plan()).notes == ()
+        rule.name = "b"
+        (note,) = (await draft.plan()).notes
+        assert 'firewall["b"]' in note
+
+
+async def test_the_folder_of_one_target_is_not_taken_for_the_state_folder(
+    fake: FakeVco, tmp_path: Path
+) -> None:
+    await record_all(fake, U1, FolderStore(tmp_path, U1.target.name))
+    with pytest.raises(DraftError, match="holds no state"):
+        async with edit(fake.client(), state=tmp_path / U1.target.name):
             pass

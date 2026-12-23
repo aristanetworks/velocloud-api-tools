@@ -6,6 +6,7 @@ from typing import final
 from pyvelo.manage.flatten import Flat
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.state import Building, Completion, ModuleKey, State
+from pyvelo.manage.state_rename import moved_completions
 
 
 @final
@@ -101,10 +102,8 @@ class MemoryStore:
         _move(self._ids, old, new)
         _move(self._previous, old, new)
         _move(self._building, old, new)
-        self._completed = {
-            ModuleKey(new, k.module) if k.resource == old else k: v
-            for k, v in self._completed.items()
-        }
+        self._completed |= moved_completions(self._completed, old, new)
+        self.drop_completed(old)
 
 
 def _leaves(flat: Flat) -> Flat:
