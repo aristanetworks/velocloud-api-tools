@@ -17,6 +17,7 @@ from pyvelo.manage.bindings.helpers import (
 from pyvelo.manage.bindings.policy_steering_get import STEERING_KEYS, read_steering
 from pyvelo.manage.bindings.vpn_get import edge_name, hub_services
 from pyvelo.manage.flatten import render_value
+from pyvelo.manage.identity import ConfiguredWire
 from pyvelo.manage.model.policy import (
     EdgeRoute,
     InternetRoute,
@@ -27,7 +28,6 @@ from pyvelo.manage.model.policy import (
     ServiceClass,
     Steering,
 )
-from pyvelo.manage.snapshot import ProfileWire
 
 SCOPES: Final[dict[str, Scope]] = {
     "edge2Any": "any",
@@ -116,9 +116,9 @@ class ActionParts(TypedDict):
 
 @dataclass(frozen=True)
 class Place:
-    """Where a rule sits: its profile and segment, and the segment's backhaul."""
+    """Where a rule sits: what holds its hubs, its segment, the segment's backhaul."""
 
-    wire: ProfileWire
+    wire: ConfiguredWire
     segment: str
     conditional: bool
 
