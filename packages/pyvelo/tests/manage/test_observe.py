@@ -13,8 +13,9 @@ from pyvelo.client import VcoClient
 from pyvelo.client.schemas.configuration import GetApplicationsResult
 from pyvelo.core.json import Json
 from pyvelo.manage.bindings.desired import Desired
+from pyvelo.manage.bindings.helpers import as_object, rows_at
 from pyvelo.manage.model import ResourceKey
-from pyvelo.manage.observe import ObserveError, observe
+from pyvelo.manage.observe import ObserveError, observe, read_catalogue
 from pyvelo.manage.ownership import Kind
 from pyvelo.manage.read import read_snapshot
 from pyvelo.manage.snapshot import Snapshot
@@ -185,6 +186,29 @@ async def test_observe_reads_the_catalogue_once_when_given() -> None:
     )
     assert vco.count(CATALOGUE) == 1
     assert given.enterprise_id == 1
+
+
+async def test_a_catalogue_with_a_null_application_flag_is_read() -> None:
+    answer = as_object(catalogue())
+    for application in rows_at(answer, "applications"):
+        application["mustNotPerformDpi"] = None
+
+    vco = LabVco(SPOKE_EDGES_STAGE)
+
+    def answering(request: httpx2.Request) -> httpx2.Response:
+        if json.loads(request.content)["method"] == CATALOGUE:
+            return httpx2.Response(200, json=make_jsonrpc_response(answer))
+        return vco.handle(request)
+
+    client = VcoClient(
+        "vco.example.invalid",
+        "test-token",
+        max_retries=0,
+        transport=make_transport(answering),
+        read_only=True,
+    )
+    found = await read_catalogue(client, enterprise=ENTERPRISE)
+    assert len(found.applications) == len(rows_at(answer, "applications"))
 
 
 async def test_observe_reads_the_release_once_unless_given() -> None:
