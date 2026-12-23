@@ -296,6 +296,10 @@ class VcoUserTypeUnknownError(VcoError):
         super().__init__("Unable to determine user type: all probes failed")
 
 
+class VcoTokenOwnerError(VcoError):
+    """Raised when the API token's owner cannot be found."""
+
+
 class VcoCredentialsError(VcoError):
     """Raised when VCO credentials cannot be loaded from the environment.
 

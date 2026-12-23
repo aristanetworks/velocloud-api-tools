@@ -88,6 +88,11 @@ class ContextDefaults:
         return self.edge if level is ConfigContext.EDGE else self.profile
 
 
+def is_union(tp: object) -> bool:
+    """Whether *tp* is a ``Union[...]`` or ``X | Y`` type."""
+    return get_origin(tp) in (Union, UnionType)  # pyright: ignore[reportDeprecated]
+
+
 def resolve_ctx_default(ctx_default: object) -> object:
     """Invoke callable context defaults (factories like list, dict) to make values."""
     if ctx_default is CONTEXT_NOT_SET or ctx_default is MISSING:

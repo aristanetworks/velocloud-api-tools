@@ -42,7 +42,7 @@ class GetNetworkEnterprisesResultItem(VcoModel):
 
 
 class GetNetworkApiTokens(VcoModel):
-    network_id: int
+    network_id: int | MISSING = MISSING
 
 
 class GetNetworkApiTokensResultItem(VcoModel):

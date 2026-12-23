@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import datetime as dt
 import functools
+import re
 import sys
 import types
 from collections.abc import (
@@ -114,6 +115,12 @@ from .owned import Owned, unwrap
 
 if TYPE_CHECKING:
     from .rebase import Path
+
+_HEX_OCTET: Final = "[0-9A-Fa-f]{2}"
+MAC_ADDRESS: Final = re.compile(rf"^{_HEX_OCTET}(:{_HEX_OCTET}){{5}}$")
+"""A MAC address: six colon-separated hex octets, such as 00:00:5e:00:53:01."""
+HEX_OCTETS: Final = re.compile(rf"{_HEX_OCTET}(:{_HEX_OCTET})*")
+"""One or more colon-separated hex octets, such as 0a:0b:0c."""
 
 type JsonObject = dict[str, object]
 """A JSON object: a merge patch, a compact dump, a pydantic context, ..."""

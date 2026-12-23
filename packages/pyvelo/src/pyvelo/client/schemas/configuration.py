@@ -1150,6 +1150,21 @@ class DeleteConfiguration(VcoModel):
     enterprise_id: int | MISSING = MISSING
 
 
+class ConfigurationUpdate(VcoModel):
+    """The ``_update`` payload of a configuration's own attributes."""
+
+    name: str | MISSING = MISSING
+    description: str | None | MISSING = MISSING
+
+
+class UpdateConfiguration(VcoModel):
+    """Request to change a configuration's own attributes, such as its name."""
+
+    id_: Annotated[int, Alias("id"), Resolvable(ProfileIdentity, lambda i: i.id)]
+    enterprise_id: int | MISSING = MISSING
+    update: Annotated[ConfigurationUpdate, Alias("_update")]
+
+
 class DeleteConfigurationModule(VcoModel):
     """Request to delete one module of a configuration, by the module's ID."""
 
@@ -1166,6 +1181,7 @@ __all__ = [
     "ConfigurationModuleBase",
     "ConfigurationModuleUpdate",
     "ConfigurationModuleVersion",
+    "ConfigurationUpdate",
     "ControlPlaneConfigurationModule",
     "DeleteConfiguration",
     "DeleteConfigurationModule",
@@ -1187,6 +1203,7 @@ __all__ = [
     "OperatorConfiguration",
     "OperatorConfigurationModule",
     "QosConfigurationModule",
+    "UpdateConfiguration",
     "UpdateConfigurationModule",
     "UpdateConfigurationModuleResult",
     "WanConfigurationModule",

@@ -3,6 +3,7 @@
 Resolution is via the VCO API.
 """
 
+from collections.abc import Sequence
 from typing import ClassVar, Self, override
 
 from pydantic import MISSING
@@ -16,6 +17,11 @@ from pyvelo.core.identity import (
     IdentityKey,
 )
 from pyvelo.resolvers.base import BaseResolver, ResolverContext
+
+
+def category_names(classes: Sequence[str]) -> dict[int, str]:
+    """Each application class's name in a catalogue, by the class ID that indexes it."""
+    return dict(enumerate(classes))
 
 
 class ApplicationResolver(BaseResolver[ApplicationIdentity]):
