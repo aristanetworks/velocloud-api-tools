@@ -1,115 +1,96 @@
 """The answer for a rule section: all of its rules, those asked for, or the unusual."""
 
-import re
+import dataclasses
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Final, Self, get_args
+from typing import Final
 
-from pyvelo.manage.bindings.rules_get import SIDE_KEYS
-from pyvelo.manage.model.rule_match import Side
 from pyvelo.view.answer import Answer, Item, Unseen, compose, counted, shown_name
-from pyvelo.view.match_text import FROM_AND_TO, MatchedSide
-from pyvelo.view.rule_table import RuleItem, RuleSection, RuleTable, most_common
-from pyvelo.view.search import ListedGroup, Wanted
+from pyvelo.view.not_covered import RuleSection
+from pyvelo.view.rule_ends import Could, Ends, Known, Names
+from pyvelo.view.rule_table import RuleItem, RuleTable, most_common
+from pyvelo.view.search import has_text
 from pyvelo.view.sections import Sections, not_covered
 
-RULE_SECTIONS: Final[tuple[RuleSection, ...]] = get_args(RuleSection.__value__)
 _MOST_IN_FULL: Final = 60
-_SIDES: Final[Mapping[str, Side]] = {word: side for side, word in FROM_AND_TO.items()}
-_ONE_SIDE: Final = re.compile(r"(?:(from|to)\s+)?(.+)", re.IGNORECASE)
-_VLAN: Final = re.compile(r"vlan\s+(\d+)", re.IGNORECASE)
-
-
-def rule_section(section: str | None) -> RuleSection | None:
-    """*section* as a section of rules; none for any other."""
-    return next((one for one in RULE_SECTIONS if one == section), None)
+_SAME_CALL: Final = "the same arguments with"
 
 
 @dataclass(frozen=True)
-class RuleMatch:
-    """Which rules are asked for: by a VLAN, an address or prefix, or any text.
+class RuleFilter:
+    """Which rules are asked for; a rule has to pass all of it."""
 
-    A VLAN or an address can begin with `from` or `to`, for one side only; without,
-    it is looked for in names too.
-    """
+    ends: Ends
+    text: str | None
+    strict: bool
 
-    text: str
-    sides: tuple[Side, ...]
-    vlan: int | None
-    wanted: Wanted
-    named: re.Pattern[str] | None
-    groups: frozenset[str]
-
-    @classmethod
-    def of(cls, text: str, listed: Sequence[ListedGroup]) -> Self:
-        """What *text* asks for; ValueError when it is empty."""
-        text = text.strip()
-        one_side = _ONE_SIDE.fullmatch(text)
-        if one_side is None:
-            raise ValueError("match is empty; give a text, group, VLAN or address")
-        side, rest = one_side.groups()
-        vlan, address = _VLAN.fullmatch(rest), Wanted(rest)
-        is_placed = vlan is not None or address.network is not None
-        wanted = address if is_placed else Wanted(text)
-        whole = re.compile(rf"(?<![\w.]){re.escape(rest)}(?![\w.])", re.IGNORECASE)
-        return cls(
-            text=text,
-            sides=(_SIDES[side.lower()],) if side and is_placed else tuple(SIDE_KEYS),
-            vlan=None if vlan is None else int(vlan[1]),
-            wanted=wanted,
-            named=whole if is_placed and not side else None,
-            groups=frozenset(g.name for g in listed if g.may_hold(wanted)),
-        )
-
-    @property
-    def is_address(self) -> bool:
-        """Whether an address or prefix is asked for."""
-        return self.wanted.network is not None
-
-    def keeps(self, rule: RuleItem) -> bool:
-        """Whether *rule* has what is asked for, or could match the address."""
-        names = (rule.name, *rule.groups)
-        if self.named is not None and any(map(self.named.search, names)):
-            return True
-        sides = [rule.sides[side] for side in self.sides]
-        if self.vlan is not None:
-            return any(
-                side.vlan == self.vlan or isinstance(side.vlan, str) for side in sides
+    def __post_init__(self) -> None:
+        """Refuse a filter that asks for nothing."""
+        if self.strict and not self.ends:
+            raise ValueError(
+                "strict needs source, destination or either_side; give one of them,"
+                " or leave strict out"
             )
-        if self.is_address:
-            return any(self._could_match(rule, side) for side in sides)
-        shown = "\n".join((rule.text, rule.also, rule.version, *rule.cells.values()))
-        return self.wanted.is_in(shown) or bool(rule.groups & self.groups)
+        if self.text is not None and not self.text.strip():
+            raise ValueError("text is empty; give the text to find, or leave it out")
 
-    def _could_match(self, rule: RuleItem, side: MatchedSide) -> bool:
-        network = self.wanted.network
-        is_any = side.is_any or (
-            network is not None and network.version in side.any_in & rule.ip_versions
-        )
-        return (
-            is_any
-            or not side.is_comparable
-            or side.group in self.groups
-            or self.wanted.is_in(" ".join(side.networks))
-        )
+    def __bool__(self) -> bool:
+        """Whether anything is asked for."""
+        return bool(self.ends) or self.text is not None
 
 
 @dataclass(frozen=True)
 class _Chosen:
-    """The rules an answer lists, what it says of the others, and the call for it."""
+    """The rules an answer lists, and what it says of the others."""
 
     items: Sequence[Item]
-    notes: tuple[str, ...] = ()
-    call: str = ""
+    note: str = ""
+    left_out: Sequence[RuleItem] = ()
 
 
-def _matching(rules: Sequence[RuleItem], match: RuleMatch) -> _Chosen:
-    kept = [rule for rule in rules if match.keeps(rule)]
-    asked = shown_name(match.text)
-    with_any = ", those that could match it included" if match.is_address else ""
-    note = f"{len(kept)} of {len(rules)} match {asked}{with_any}"
-    return _Chosen(kept, (note,), f" match={asked}")
+def _more(count: int, one: str, many: str) -> list[str]:
+    return [f"{count} more {one if count == 1 else many}"] if count else []
+
+
+def _matching(rules: Sequence[RuleItem], asked: RuleFilter, known: Known) -> _Chosen:
+    """The rules that pass *asked*, those that may not match marked as unsure."""
+    text = asked.text
+    holding = [rule for rule in rules if text is None or has_text(rule.shown, text)]
+    held = "" if text is None else f"hold {shown_name(text)}"
+    of_all = f"of {len(rules)}"
+    if not asked.ends:
+        left_out = [rule for rule in rules if not has_text(rule.shown, text or "")]
+        return _Chosen(holding, f"{len(holding)} {of_all} {held}", left_out)
+    judged = [(rule, asked.ends.judged(rule, known)) for rule in holding]
+    also = f" and {held}" if held else ""
+    if not asked.strict:
+        kept = [
+            dataclasses.replace(rule, is_unsure=one.could is Could.MIGHT)
+            for rule, one in judged
+            if one.could
+        ]
+        return _Chosen(
+            kept,
+            f"{len(kept)} {of_all} could apply {asked.ends.path}{also};"
+            " rules open to any are included",
+        )
+    names = Counter(one.names for _, one in judged)
+    naming = [rule for rule, one in judged if one.names is Names.YES]
+    verb = "names" if len(naming) == 1 else "name"
+    note = "; ".join(
+        [
+            f"{len(naming)} {of_all} {verb} {asked.ends.roles}{also}",
+            "rules open to any are left out",
+            *_more(names[Names.PART], "covers part of it", "cover part of it"),
+            *_more(
+                names[Names.UNDECIDED],
+                "has a condition not understood",
+                "have a condition not understood",
+            ),
+        ]
+    )
+    return _Chosen(naming, note)
 
 
 def _unusual(rules: Sequence[RuleItem]) -> _Chosen:
@@ -121,10 +102,11 @@ def _unusual(rules: Sequence[RuleItem]) -> _Chosen:
     note = (
         f"{len(rules)} rules: {counts}. Listed: only those that are not"
         f" {usual or 'understood'} or whose action is not understood;"
-        " an earlier rule wins, listed or not. full=True lists all,"
-        " match=... those with a text, group, VLAN or address"
+        " an earlier rule wins, listed or not. full=True lists all; source,"
+        " destination, either_side or text lists those that match"
     )
-    return _Chosen(chosen, (note,))
+    listed = {id(rule) for rule in chosen}
+    return _Chosen(chosen, note, [rule for rule in rules if id(rule) not in listed])
 
 
 def rule_answer(  # noqa: PLR0913 (what was asked, each by keyword)
@@ -133,20 +115,20 @@ def rule_answer(  # noqa: PLR0913 (what was asked, each by keyword)
     section: RuleSection,
     *,
     offset: int,
-    match: RuleMatch | None,
+    asked: RuleFilter,
+    known: Known,
     full: bool,
 ) -> Answer:
     """The answer for a rule *section*, from its rule *offset*."""
     shown = sections.shown(section)
     rules = [item for item in shown.items if isinstance(item, RuleItem)]
-    if match is not None:
-        chosen = _matching(rules, match)
+    if asked:
+        chosen = _matching(rules, asked, known)
     elif section == "firewall" and len(rules) > _MOST_IN_FULL and not full:
         chosen = _unusual(rules)
     else:
-        chosen = _Chosen(shown.items, call=" full=True" if full else "")
-    listed = {id(item) for item in chosen.items}
-    unclear = sum(bool(rule.unseen) and id(rule) not in listed for rule in rules)
+        chosen = _Chosen(shown.items)
+    unclear = sum(bool(rule.unseen) for rule in chosen.left_out)
     are = "is" if unclear == 1 else "are"
     left_out = f"{counted(unclear, 'rule')} not listed {are} only partly understood"
     table = RuleTable(section, rules)
@@ -155,7 +137,7 @@ def rule_answer(  # noqa: PLR0913 (what was asked, each by keyword)
         [
             head,
             *shown.head,
-            *chosen.notes,
+            *filter(None, [chosen.note]),
             *([left_out] if unclear else []),
             *(table.head if chosen.items else []),
         ],
@@ -163,6 +145,6 @@ def rule_answer(  # noqa: PLR0913 (what was asked, each by keyword)
         unseen=[*unseen, *(one for rule in rules for one in rule.unseen)],
         offset=offset,
         noun=shown.noun,
-        call=f"section={section}{chosen.call}",
+        call=_SAME_CALL,
         render=table.lines,
     )

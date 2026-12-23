@@ -28,6 +28,7 @@ from pyvelo.manage.bindings.policy_action_get import Place
 from pyvelo.manage.bindings.rules_get import GROUP_KINDS, SIDE_KEYS
 from pyvelo.manage.bindings.vpn_get import HUB_REF
 from pyvelo.manage.model.policy import DEFAULT_SCOPES
+from pyvelo.manage.model.rule_match import Side
 from pyvelo.manage.state_text import json_text
 from pyvelo.view.answer import (
     Item,
@@ -39,7 +40,14 @@ from pyvelo.view.answer import (
 )
 from pyvelo.view.layers import LayeredSegment, Subject, label
 from pyvelo.view.lines import NO_PROFILE
-from pyvelo.view.match_text import MATCH, MATCH_CELLS, Cell, Matched, match_words
+from pyvelo.view.match_text import (
+    FROM_AND_TO,
+    MATCH,
+    MATCH_CELLS,
+    Cell,
+    Matched,
+    match_words,
+)
 from pyvelo.view.policy_text import (
     ACTION,
     Given,
@@ -88,6 +96,14 @@ def _cell(problem: Problem) -> Cell | None:
     if part == COMMENTS_KEY:
         return "comment"
     return "action" if part in _FIREWALL_EXTRAS else None
+
+
+def _sides(problem: Problem) -> tuple[Side, ...]:
+    """The sides of a rule that *problem*, a field of its match, may limit."""
+    cell = _cell(problem)
+    if cell is None or problem.path == (MATCH, "ipVersion"):
+        return tuple(FROM_AND_TO)
+    return tuple(side for side, word in FROM_AND_TO.items() if word == cell)
 
 
 @dataclass(frozen=True)
@@ -141,7 +157,14 @@ def _rule_item(  # noqa: PLR0913 (a rule's parts, each by keyword)
         version=IP_NOT_STATED
         if rule.value(MATCH, "ipVersion") is ABSENT
         else matched.version,
+        versions=matched.versions,
         sides=matched.sides,
+        unclear=frozenset(side for one in unknown for side in _sides(one)),
+        limited=frozenset(
+            side
+            for side, held in matched.sides.items()
+            if held.is_limited or (scope and side == "destination")
+        ),
         cells={
             "from": ", ".join(filter(None, (source.addresses, matched.client))),
             "to": ", ".join(filter(None, (destination.addresses, scope))),

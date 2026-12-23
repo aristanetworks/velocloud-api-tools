@@ -55,7 +55,10 @@ def renamed_rule(vco: LabVco, module: str, key: str, name: str) -> dict[str, Any
 
 
 async def asked(vco: LabVco, section: Any = "firewall", **given: Any) -> Answer:
-    return await (await opened(vco)).edge("ut1-spoke-2", section, **given)
+    view = await opened(vco)
+    if section is None:
+        return await view.edge("ut1-spoke-2")
+    return await view.rules("edge", "ut1-spoke-2", section, **given)
 
 
 async def test_the_firewall_of_an_edge_lists_its_switches_and_rules_in_order() -> None:
@@ -65,7 +68,7 @@ async def test_the_firewall_of_an_edge_lists_its_switches_and_rules_in_order() -
 
 
 async def test_a_profile_shows_its_own_firewall() -> None:
-    answer = await (await opened(lab())).profile("ut1-spoke", "firewall")
+    answer = await (await opened(lab())).rules("profile", "ut1-spoke", "firewall")
     lines = answer.text.splitlines()
     assert lines[0] == "profile ut1-spoke  release 7.0.1.2  read 22:57:10 UTC"
     assert lines[1:7] == FIREWALL.splitlines()[1:]
@@ -225,7 +228,7 @@ async def test_a_long_rule_list_is_cut_and_continues_where_it_stopped() -> None:
     found: list[str] = []
     offset, answers = 0, 0
     while True:
-        answer = await view.edge("ut1-spoke-2", "firewall", offset, full=True)
+        answer = await view.rules("edge", "ut1-spoke-2", "firewall", offset, full=True)
         assert len(answer.text) <= LONGEST
         lines = answer.text.splitlines()
         assert lines[1].startswith("firewall ON")
@@ -234,7 +237,7 @@ async def test_a_long_rule_list_is_cut_and_continues_where_it_stopped() -> None:
         answers += 1
         if not answer.truncated:
             break
-        assert "of 212 rules. Next: section=firewall full=True offset=" in lines[-1]
+        assert "of 212 rules. Next: the same arguments with offset=" in lines[-1]
         offset = int(lines[-1].rpartition("=")[2])
     assert found == [str(n) for n in range(1, 213)]
     assert 1 < answers < 6
@@ -247,7 +250,7 @@ async def test_a_policy_that_is_cut_counts_its_default_rules_too() -> None:
         rows += [copy.deepcopy(rows[0]) | {"name": f"more-{n}"} for n in range(200)]
 
     answer = await asked(lab(profile=many), "business_policy")
-    assert "of 227 rules and default rules. Next: section=business_policy" in (
+    assert "of 227 rules and default rules. Next: the same arguments with" in (
         answer.text
     )
 
@@ -332,7 +335,7 @@ async def test_an_unknown_profile_gives_the_closest_names() -> None:
 async def test_an_edge_that_cannot_be_read_gives_the_reason_and_no_section() -> None:
     vco = lab()
     vco.failing.add((STACK, 7591))
-    answer = await (await opened(vco)).edge("ut1-spoke-1", "firewall")
+    answer = await (await opened(vco)).rules("edge", "ut1-spoke-1", "firewall")
     assert "read failed: edge ut1-spoke-1: " in answer.text
     assert "rules" not in answer.text
     assert answer.unseen[0].kind == "failed"

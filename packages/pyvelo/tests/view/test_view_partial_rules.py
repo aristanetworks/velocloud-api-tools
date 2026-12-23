@@ -611,7 +611,9 @@ async def test_each_page_explains_its_own_rules_and_the_answer_holds_all() -> No
     view = await opened(vco_with("firewall", *[odd] * 250))
     start = 1
     while True:
-        answer = await view.profile("ut1-spoke", "firewall", start - 1, full=True)
+        answer = await view.rules(
+            "profile", "ut1-spoke", "firewall", start - 1, full=True
+        )
         assert len(answer.text) <= LONGEST
         assert sum(one.kind == "not_understood" for one in answer.unseen) == 250
         numbers = [line.split("|")[0] for line in answer.text.splitlines()]
@@ -662,8 +664,8 @@ async def test_a_secret_in_a_field_nobody_knows_is_not_printed() -> None:
             at("match", "nested", value={"sharedSecret": ["s3cret-b"]}),
         ),
     )
-    answer = await (await opened(vco_with("firewall", odd))).profile(
-        "ut1-spoke", "firewall"
+    answer = await (await opened(vco_with("firewall", odd))).rules(
+        "profile", "ut1-spoke", "firewall"
     )
     assert "s3cret" not in json.dumps([answer.text, repr(answer.unseen)])
     assert 'action.apiToken is "***"' in answer.text
@@ -675,8 +677,8 @@ async def test_a_default_rule_says_what_it_does_not_understand() -> None:
         row["action"]["tag"] = 4
         row["match"]["svlan"] = 20
 
-    answer = await (await opened(lab(profile=odd))).profile(
-        "ut1-spoke", "business_policy"
+    answer = await (await opened(lab(profile=odd))).rules(
+        "profile", "ut1-spoke", "business_policy"
     )
     lines = answer.text.splitlines()
     [line] = [one for one in lines if one.startswith("d1|")]

@@ -6,16 +6,11 @@ from typing import Final, Literal
 from pyvelo.manage.snapshot import Module
 from pyvelo.view.facts import NSD_ROUTE_LEFT_OUT
 
-type Section = Literal[
-    "interfaces",
-    "vlans",
-    "wan_links",
-    "vpn",
-    "firewall",
-    "business_policy",
-    "routing",
-    "services",
+type ConfigSection = Literal[
+    "interfaces", "vlans", "wan_links", "vpn", "routing", "services"
 ]
+type RuleSection = Literal["firewall", "business_policy"]
+type Section = ConfigSection | RuleSection
 
 
 @dataclass(frozen=True)

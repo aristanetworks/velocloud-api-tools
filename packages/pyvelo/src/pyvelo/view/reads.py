@@ -14,7 +14,7 @@ from pyvelo.view.answer import Unseen, shown_name
 from pyvelo.view.layers import Subject
 from pyvelo.view.sections import Sections
 
-type _Kind = Literal["edge", "profile"]
+type ReadKind = Literal["edge", "profile"]
 
 
 @dataclass(frozen=True)
@@ -31,13 +31,13 @@ class Reads:
 
     def __init__(
         self,
-        kind: _Kind,
+        kind: ReadKind,
         rows: Sequence[Mapping[str, Json]],
         read: Callable[[Mapping[str, Json]], Awaitable[Subject]],
         clock: Callable[[], datetime],
     ) -> None:
         """Read one of *rows* with *read* when its name is asked for."""
-        self.kind: _Kind = kind
+        self.kind: ReadKind = kind
         self.names = list(dict.fromkeys(map(vco_name, rows)))
         self._rows = rows
         self._read = read
