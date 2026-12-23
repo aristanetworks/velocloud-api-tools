@@ -8,9 +8,9 @@ from pydantic import Field, model_validator
 from pyvelo.manage.model.common import (
     ANY_NUMBER,
     IP_PROTOCOL_NUMBERS,
-    Name,
     NumberOrRange,
     NumberRange,
+    ObjectName,
     Ports,
     RenamedFrom,
     UserModel,
@@ -76,7 +76,7 @@ class ServiceGroup(UserModel):
     """Always ServiceGroup."""
     version: Literal[1] = 1
     """The file format version; always 1."""
-    name: Name
+    name: ObjectName
     """The group's name, which rules use to refer to it; unique ignoring case."""
     renamed_from: RenamedFrom = None
     tcp: PortSet = ()

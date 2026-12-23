@@ -28,8 +28,9 @@ from pyvelo.manage.flatten import FieldPath, render_path
 from pyvelo.manage.ownership import Kind, Set
 from pyvelo.wire.families import SUPPORTED_FAMILIES, Port, ignored, ports
 
-_NAME: Final = r"^[A-Za-z0-9][A-Za-z0-9 ._-]*$"
-_RULE_NAME: Final = r"^[A-Za-z0-9][A-Za-z0-9 ._/-]*$"
+_NAME: Final = r"^[^<>\x00-\x1f\x7f-\x9f]+$"
+_LONGEST_EDGE_NAME: Final = 50
+_LONGEST_OBJECT_NAME: Final = 255
 _SHOWN: Final = {"h": 3600, "m": 60, "s": 1}
 _UNITS: Final = {"d": 86400, **_SHOWN}
 _DURATION: Final = re.compile(r"([1-9][0-9]*)([smhd])")
@@ -144,6 +145,10 @@ def sorted_entries[T, K: (str, IPv4Network, tuple[int, ...])](
 
 
 type Name = Annotated[str, StringConstraints(pattern=_NAME)]
+"""A name as the VCO shows it, outer spaces kept; assumed to have no longest length."""
+type EdgeName = Annotated[Name, StringConstraints(max_length=_LONGEST_EDGE_NAME)]
+type ObjectName = Annotated[Name, StringConstraints(max_length=_LONGEST_OBJECT_NAME)]
+"""The name of a profile, an address group or a service group."""
 RenamedFrom = Annotated[
     Name | None,
     Field(
@@ -154,7 +159,6 @@ RenamedFrom = Annotated[
     ),
 ]
 """A resource's `renamed_from` field, kept out of what it dumps."""
-type RuleName = Annotated[str, StringConstraints(pattern=_RULE_NAME)]
 type SegmentName = Name
 type Family = Annotated[
     str,

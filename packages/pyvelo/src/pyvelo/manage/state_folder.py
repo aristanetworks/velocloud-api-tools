@@ -11,11 +11,21 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Final, Literal, final, get_args
 
+from pyvelo.manage.file_names import file_stem, name_of_stem
 from pyvelo.manage.flatten import Flat
-from pyvelo.manage.load import folder_of
-from pyvelo.manage.model import RESOURCES, ResourceKey
+from pyvelo.manage.load import document_file, folder_of
+from pyvelo.manage.model import RESOURCES, ResourceKey, kind_noun
+from pyvelo.manage.model.common import NAME
+from pyvelo.manage.ownership import Kind
 from pyvelo.manage.plan import resource_order
-from pyvelo.manage.state import EMPTY, Building, Completion, ModuleKey, State
+from pyvelo.manage.state import (
+    EMPTY,
+    Building,
+    Completion,
+    ModuleKey,
+    State,
+    StateError,
+)
 from pyvelo.manage.state_rename import (
     JOURNAL,
     moved_completions,
@@ -100,7 +110,7 @@ class FolderStore:
                 self._changes += 1
 
     def _file(self, part: _Part, key: ResourceKey) -> Path:
-        return self._home / part / folder_of(key.kind) / f"{key.name}.yaml"
+        return self._home / part / document_file(key)
 
     def _read_ids(self) -> dict[ResourceKey, int | None]:
         path = self._home / "ids.yaml"
@@ -176,10 +186,27 @@ class FolderStore:
 
     def _files(self, part: _Part) -> dict[ResourceKey, Path]:
         return {
-            ResourceKey(kind, path.name.removesuffix(".yaml")): path
+            self._key_of(kind, path): path
             for kind in RESOURCES
             for path in sorted((self._home / part / folder_of(kind)).glob("*.yaml"))
         }
+
+    def _key_of(self, kind: Kind, path: Path) -> ResourceKey:
+        name = name_of_stem(path.stem)
+        if name is not None:
+            return ResourceKey(kind, name)
+        named = [key.name for key in self._id_lines() if key.kind == kind]
+        stated = read_state_file(path, self._root, dict).get(NAME[-1])
+        if isinstance(stated, str):
+            named.append(stated)
+        for candidate in named:
+            if file_stem(candidate) == path.stem:
+                return ResourceKey(kind, candidate)
+        shown = path.relative_to(self._root)
+        raise StateError(
+            f"{shown}: no line names the {kind_noun(kind)} this shortened file"
+            " name stands for"
+        )
 
     def _read_resources(self) -> dict[ResourceKey, Flat]:
         return {

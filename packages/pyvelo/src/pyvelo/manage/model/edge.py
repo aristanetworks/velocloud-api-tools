@@ -9,9 +9,11 @@ from pydantic import AfterValidator, Field, model_validator
 from pyvelo.manage.flatten import FieldPath, render_path
 from pyvelo.manage.model.common import (
     Asn,
+    EdgeName,
     Family,
     FieldProblem,
     Name,
+    ObjectName,
     RenamedFrom,
     SegmentName,
     UserModel,
@@ -95,10 +97,10 @@ class Edge(UserModel):
     """Always Edge."""
     version: Literal[1] = 1
     """The file format version; always 1."""
-    name: Name
+    name: EdgeName
     """The Edge's name."""
     renamed_from: RenamedFrom = None
-    profile: Annotated[Name, Ref("Profile")]
+    profile: Annotated[ObjectName, Ref("Profile")]
     """The profile the Edge uses, by name."""
     model: Annotated[Family, CreateOnly()]
     """The Edge's device family, such as edge6X0; changed only in the VCO, by an RMA."""

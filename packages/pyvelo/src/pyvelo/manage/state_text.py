@@ -15,8 +15,8 @@ from pyvelo.manage.state import Completion, ModuleKey, Sending, StateError
 from pyvelo.manage.yaml import load_yaml
 from pyvelo.wire.fills import is_filled_module
 
-_UNSAFE = re.compile("[\x7f-\x9f\u2028\u2029]")
-_PLAIN = re.compile("[A-Za-z_][^:#\x00-\x1f\x7f-\x9f\u2028\u2029]*")
+_UNSAFE = re.compile("[\x7f-\x9f\u2028\u2029\ufffe\uffff]")
+_PLAIN = re.compile("[A-Za-z_][^:#\x00-\x1f\x7f-\x9f\u2028\u2029\ufffe\uffff]*")
 _DAY = r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
 _PLAIN_COMPLETION = re.compile(rf"[0-9][0-9A-Za-z.]* {_DAY}(?: fill {_DAY})?")
 _FILL_SUFFIX = re.compile(rf" fill ({_DAY})\Z")

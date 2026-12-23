@@ -8,11 +8,12 @@ from pydantic import Field, StringConstraints, model_validator
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.model.common import (
     GLOBAL_SEGMENT,
+    EdgeName,
     Family,
     FieldProblem,
     Name,
+    ObjectName,
     RenamedFrom,
-    RuleName,
     SegmentName,
     SortedSet,
     UserModel,
@@ -67,9 +68,9 @@ __all__ = [
 class Vpn(UserModel):
     """VPN for a segment."""
 
-    hubs: tuple[Annotated[Name, Ref("Edge")], ...] = ()
+    hubs: tuple[Annotated[EdgeName, Ref("Edge")], ...] = ()
     """The hub Edges this profile's Edges build VPN tunnels to, by name."""
-    backhaul: tuple[Annotated[Name, Ref("Edge")], ...] = ()
+    backhaul: tuple[Annotated[EdgeName, Ref("Edge")], ...] = ()
     """The hub Edges that internet traffic is backhauled through, by name."""
     conditional_backhaul: bool = False
     """Whether internet traffic falls back to the hubs when direct links fail."""
@@ -199,7 +200,7 @@ def only_adds(stored: tuple[str, ...], stated: tuple[str, ...]) -> bool:
 class FirewallRule(UserModel):
     """A firewall rule."""
 
-    name: RuleName
+    name: Name
     """The rule's name; unique within the firewall rules."""
     match: FirewallMatch
     """The traffic the rule applies to."""
@@ -236,7 +237,7 @@ class Profile(UserModel):
     """Always Profile."""
     version: Literal[1] = 1
     """The file format version; always 1."""
-    name: Name
+    name: ObjectName
     """The profile's name, which Edges use to refer to it."""
     renamed_from: RenamedFrom = None
     segments: dict[SegmentName, Segment] = Field(

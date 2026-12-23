@@ -281,10 +281,10 @@ CASE_TABLE: Final = (
     ),
     Case(
         "held: a name the Name type refuses",
-        changed("chk-31-e.01-add-user-link", name="isp/backup"),
+        changed("chk-31-e.01-add-user-link", name="isp<backup"),
         Unrepresentable(
-            "WAN link 'isp/backup' name: String should match pattern"
-            " '^[A-Za-z0-9][A-Za-z0-9 ._-]*$'"
+            "WAN link 'isp<backup' name: String should match pattern"
+            r" '^[^<>\x00-\x1f\x7f-\x9f]+$'"
         ),
     ),
 )
