@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, Final, NamedTuple, Protocol
 import polars as pl
 
 from pyvelo.core import value_or
+from pyvelo.core.base import VcoModel
 from pyvelo.frames.columns import Col
 from pyvelo.frames.meta import ColumnMeta, Facets
 
@@ -16,7 +17,6 @@ if TYPE_CHECKING:
 
     from pydantic import MISSING
 
-    from pyvelo.core.base import VcoModel
     from pyvelo.frames.meta import Direction, Unit
 
 

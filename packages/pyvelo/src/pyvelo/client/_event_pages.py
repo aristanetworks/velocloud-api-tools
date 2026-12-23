@@ -2,11 +2,11 @@
 
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass, field, replace
+from dataclasses import Field, dataclass, field, replace
 from datetime import datetime
 from enum import StrEnum
 from itertools import pairwise, takewhile
-from typing import TYPE_CHECKING, Final, Protocol, Self, TypeGuard
+from typing import ClassVar, Final, Protocol, Self, TypeGuard
 
 from pydantic import MISSING
 
@@ -37,15 +37,15 @@ from pyvelo.core.filters import (
     iter_conditions,
 )
 
-if TYPE_CHECKING:
-    from _typeshed import DataclassInstance
 
-    class _Scoped(DataclassInstance, Protocol):
-        @property
-        def types(self) -> EventTypes: ...
+class _Scoped(Protocol):
+    __dataclass_fields__: ClassVar[dict[str, Field[object]]]
 
-        @property
-        def edge_ids(self) -> tuple[int, ...] | None: ...
+    @property
+    def types(self) -> EventTypes: ...
+
+    @property
+    def edge_ids(self) -> tuple[int, ...] | None: ...
 
 
 _EDGE_FIELD: Final = "edge_id"

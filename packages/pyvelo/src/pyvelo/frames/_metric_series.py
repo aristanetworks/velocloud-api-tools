@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Protocol
 
 from pyvelo.frames._helpers import camel_to_snake, cell_converter
@@ -10,7 +11,7 @@ from pyvelo.frames.columns import TS, Output, declared_frame
 from pyvelo.frames.meta import ENTITY_KEYS
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Mapping, Sequence
     from datetime import datetime
 
     from pyvelo.core import ApiInterval

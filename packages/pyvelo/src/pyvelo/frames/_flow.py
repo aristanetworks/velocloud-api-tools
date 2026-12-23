@@ -17,8 +17,22 @@ from pyvelo.client.enums.metrics import (
     DeviceMetric,
     SegmentMetric,
 )
+from pyvelo.client.filters.report import Reported
 from pyvelo.client.groups.metrics import MetricsGroup
 from pyvelo.client.schemas.metrics import (
+    EdgeAppLinkMetricsItem,
+    EdgeAppLinkSeriesItem,
+    EdgeAppMetricsItem,
+    EdgeAppSeriesItem,
+    EdgeCategoryMetricsItem,
+    EdgeCategorySeriesItem,
+    EdgeDestMetricsItem,
+    EdgeDestSeriesItem,
+    EdgeDeviceMetricsItem,
+    EdgeDeviceSeriesItem,
+    EdgeFlowFilter,
+    EdgeSegmentMetricsItem,
+    EdgeSegmentSeriesItem,
     GetEnterpriseFlowMetrics,
     dest_filterable,
 )
@@ -51,23 +65,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from enum import StrEnum
 
-    from pyvelo.client.filters.report import Reported
     from pyvelo.client.protocol import VcoClientProtocol
-    from pyvelo.client.schemas.metrics import (
-        EdgeAppLinkMetricsItem,
-        EdgeAppLinkSeriesItem,
-        EdgeAppMetricsItem,
-        EdgeAppSeriesItem,
-        EdgeCategoryMetricsItem,
-        EdgeCategorySeriesItem,
-        EdgeDestMetricsItem,
-        EdgeDestSeriesItem,
-        EdgeDeviceMetricsItem,
-        EdgeDeviceSeriesItem,
-        EdgeFlowFilter,
-        EdgeSegmentMetricsItem,
-        EdgeSegmentSeriesItem,
-    )
     from pyvelo.core.base import IdentityLookup
     from pyvelo.core.filters import Filter, Sort
     from pyvelo.frames._flow_columns import FlowGroup

@@ -5,16 +5,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
+from pydantic import BaseModel
+
 from pyvelo.client.endpoints import FilteredList, SortedList
+from pyvelo.client.filters.request import FilterableRequest
 from pyvelo.client.protocol import group_for
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable
 
-    from pydantic import BaseModel
-
     from pyvelo.client.filters.report import Reported
-    from pyvelo.client.filters.request import FilterableRequest
     from pyvelo.client.filters.spec import FilterSpec
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.core.base import IdentityLookup

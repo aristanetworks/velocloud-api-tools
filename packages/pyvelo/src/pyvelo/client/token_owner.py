@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final, NamedTuple, final
 from weakref import WeakKeyDictionary
@@ -28,8 +29,6 @@ from pyvelo.client.schemas.enterprise_proxy import GetEnterpriseProxyApiTokens
 from pyvelo.client.schemas.network import GetNetworkApiTokens
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
-
     from pyvelo.client.protocol import VcoClientProtocol
 
 _JWT_SEGMENTS: Final = 3

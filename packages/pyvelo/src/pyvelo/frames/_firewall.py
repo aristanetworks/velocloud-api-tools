@@ -25,6 +25,7 @@ from pyvelo.client.enums.metrics import (
     FirewallUrlReputationMetric,
     FirewallUrlReputationViewBy,
 )
+from pyvelo.client.filters.report import Reported
 from pyvelo.client.groups.metrics import MetricsGroup
 from pyvelo.client.schemas.metrics import (
     FirewallEdgeSummaryMetricsItem,
@@ -71,7 +72,6 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from datetime import datetime
 
-    from pyvelo.client.filters.report import Reported
     from pyvelo.client.protocol import VcoClientProtocol
     from pyvelo.core import ApiInterval
     from pyvelo.core.base import IdentityLookup
