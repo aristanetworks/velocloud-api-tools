@@ -66,15 +66,15 @@ class RuleMatch(UserModel):
     application: str | None = None
     """An application by the name the VCO shows, such as Salesforce; absent: any."""
     source: Endpoint | None = None
-    """An IPv4 prefix or groups; absent matches any source."""
+    """A prefix, such as 10.20.0.0/16, or {address_group: NAME}; absent: any."""
     destination: Endpoint | None = None
-    """An IPv4 prefix or groups; absent matches any destination."""
+    """A prefix, such as 10.20.0.0/16, or {address_group: NAME}; absent: any."""
     protocol: IpProtocol | None = None
     """tcp, udp, gre or icmp; absent matches any protocol."""
     source_ports: Ports | None = None
-    """One source port or a range; absent matches any source port."""
+    """A port, such as 443, or {low: 8000, high: 8100}; absent: any."""
     destination_ports: Ports | None = None
-    """One destination port or a range; absent matches any destination port."""
+    """A port, such as 443, or {low: 8000, high: 8100}; absent: any."""
 
     @property
     def sides(self) -> Mapping[Side, Endpoint | None]:

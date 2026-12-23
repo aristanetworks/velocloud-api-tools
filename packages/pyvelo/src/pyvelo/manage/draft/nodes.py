@@ -1,0 +1,415 @@
+"""The one copy of the data a draft's handles edit.
+
+Section: one model's settings; a section that can be off holds nothing while off.
+Items: a list or map of sections, or of further items, in order.
+Node: a section or items; a handle holds one, so it follows a rename.
+"""
+
+import functools
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, field
+from typing import Annotated, Literal, cast, get_args, get_origin, override
+
+from pydantic import BaseModel, TypeAdapter, ValidationError
+
+from pyvelo.manage.flatten import (
+    FieldPath,
+    is_model,
+    item_type,
+    render_path,
+    shape_of,
+)
+from pyvelo.manage.load import validation_problems
+from pyvelo.manage.model.common import names_of
+from pyvelo.manage.ownership import Granular, KeyedMap, Ordered
+
+type Node = Section | Items
+type Settings = Mapping[str, object | Settings]
+"""A new item's values by setting; None where the caller gave none."""
+type Place = Literal["first", "last", "before", "after"]
+
+
+class DraftError(ValueError):
+    """An edit the draft refuses, on the line that wrote it."""
+
+
+@dataclass(frozen=True)
+class _ItemsKind:
+    item: object
+    """What each item is annotated as."""
+    key: object = None
+    """What a map's keys are annotated as."""
+    name: str | None = None
+    """The field that names an item of a named list."""
+
+
+type _Kind = type[BaseModel] | _ItemsKind | None
+"""What an annotation holds: a section's model, items, or a plain value."""
+
+
+@functools.cache
+def _kind_of(model: type[BaseModel], name: str) -> _Kind:
+    info = model.model_fields[name]
+    return _annotated_kind(info.annotation, tuple(info.metadata))
+
+
+def _annotated_kind(annotation: object, metadata: tuple[object, ...] = ()) -> _Kind:
+    core, shape = shape_of(annotation, metadata)
+    match shape:
+        case Granular() if is_model(core):
+            return core
+        case KeyedMap():
+            kind = _ItemsKind(item_type(core), key=get_args(core)[0])
+        case Ordered(key=key):
+            kind = _ItemsKind(item_type(core), name=key)
+        case _ if get_origin(core) is tuple:
+            kind = _ItemsKind(item_type(core))
+        case _:
+            return None
+    return None if _annotated_kind(kind.item) is None else kind
+
+
+def _checked(annotation: object, value: object, where: str) -> object:
+    try:
+        return _adapter(annotation).validate_python(value)
+    except ValidationError as error:
+        raise _refusal(where, error) from None
+
+
+def _refusal(where: str, error: ValidationError) -> DraftError:
+    problems = validation_problems(error, None)
+    return DraftError(f"{where}: {'; '.join(str(problem) for problem in problems)}")
+
+
+@functools.cache
+def _adapter(annotation: object) -> TypeAdapter[object]:
+    # An annotation read from a model at run time has no static type.
+    return TypeAdapter(cast("type[object]", annotation))
+
+
+@functools.cache
+def _field_type(model: type[BaseModel], name: str) -> object:
+    info = model.model_fields[name]
+    if not info.metadata:
+        return info.annotation
+    return Annotated[info.annotation, *info.metadata]
+
+
+@dataclass(eq=False)
+class _Node:
+    parent: Node | None
+    name: str
+    """The field, key or item name it lies under; an object's own name at the top."""
+    starts_on: bool = True
+    """Whether it is on until told otherwise: not where the model has None."""
+    removed: bool = field(default=False, init=False)
+    on: bool = field(default=False, init=False)
+    """Whether it is stated at all; what is off is None in the model."""
+
+    def __post_init__(self) -> None:
+        """Start on or off."""
+        self.start()
+
+    def start(self) -> None:
+        """Be on or off as it is until told otherwise."""
+        self.on = self.starts_on
+
+    def turn_on(self) -> None:
+        """Turn it on, and what it lies under."""
+        self.on = True
+        if self.parent is not None:
+            self.parent.turn_on()
+
+    @property
+    def path(self) -> FieldPath:
+        """Where it lies in its object."""
+        return () if self.parent is None else (*self.parent.path, self.name)
+
+    @property
+    def where(self) -> str:
+        """Where it lies, as an error names it: the object, then the path."""
+        if self.parent is None:
+            return self.name
+        top = self.parent
+        while top.parent is not None:
+            top = top.parent
+        return f"{top.name}: {render_path(self.path)}"
+
+    def check_held(self) -> None:
+        """Refuse an edit or a read of what was removed from the draft."""
+        if self.removed:
+            raise DraftError(f"{self.where} was removed from the draft")
+        if self.parent is not None:
+            self.parent.check_held()
+
+
+@dataclass(eq=False)
+class Section(_Node):
+    """One model's settings."""
+
+    model: type[BaseModel] = field(kw_only=True)
+    values: dict[str, object] = field(default_factory=dict[str, object], init=False)
+    """The plain values stated; a setting without one has its default."""
+    nodes: dict[str, Node] = field(default_factory=dict[str, "Node"], init=False)
+    implied: bool = field(default=False, init=False)
+    """Whether the draft added it to edit through, so that blank it is left out."""
+
+    def __post_init__(self) -> None:
+        """Give every nested section and list a node, so that it can be edited."""
+        super().__post_init__()
+        for name, info in self.model.model_fields.items():
+            kind = _kind_of(self.model, name)
+            if kind is not None:
+                on = info.default is not None
+                self.nodes[name] = _new_node(self, name, kind, starts_on=on)
+
+    def fill(self, value: object) -> None:
+        """Take every setting of *value*, a model."""
+        self.turn_on()
+        for name, held in cast("BaseModel", value):
+            if (node := self.nodes.get(name)) is None:
+                self.values[name] = held
+            elif held is not None:
+                node.fill(held)
+
+    def read(self, name: str) -> object:
+        """The value of the plain setting *name*, or its default."""
+        self.check_held()
+        if not self.on:
+            raise DraftError(f"{self.where} is off, so {name} has no value")
+        if name in self.values:
+            return self.values[name]
+        info = self.model.model_fields[name]
+        if info.is_required():
+            raise DraftError(f"{self.where}: {name} has no value yet")
+        return cast("object", info.get_default(call_default_factory=True))
+
+    def write(self, name: str, value: object) -> None:
+        """Set the plain setting *name*, turning its section on."""
+        self.check_held()
+        where = f"{self.where}.{name}" if self.parent else f"{self.name}: {name}"
+        checked = _checked(_field_type(self.model, name), value, where)
+        if isinstance(self.parent, Items) and self.parent.kind.name == name:
+            self.parent.rename(self, str(checked))
+        self.values[name] = checked
+        self.turn_on()
+
+    def write_all(self, settings: Settings) -> None:
+        """Set each of *settings* that has a value, nested ones in their section."""
+        for name, value in settings.items():
+            if isinstance(node := self.nodes.get(name), Section):
+                node.write_all(cast("Settings", value))
+            elif value is not None:
+                self.write(name, value)
+
+    def turn_off(self) -> None:
+        """Turn it off, dropping its settings."""
+        self.check_held()
+        self.start()
+        self.values.clear()
+        for node in self.nodes.values():
+            node.turn_off()
+
+    @property
+    def blank(self) -> bool:
+        """Whether nothing is stated in it."""
+        return not self.values and all(node.blank for node in self.nodes.values())
+
+    def plain(self) -> dict[str, object] | None:
+        """Its settings, for its model to check; None when off."""
+        if not self.on:
+            return None
+        return {**self.values, **{name: n.plain() for name, n in self.nodes.items()}}
+
+
+@dataclass(eq=False)
+class Items(_Node):
+    """A list or a map of sections, or of further items."""
+
+    kind: _ItemsKind = field(kw_only=True)
+    held: list[Node] = field(default_factory=list["Node"], init=False)
+
+    @override
+    def __repr__(self) -> str:
+        """Its place and how many it holds."""
+        return f"<{self.where}: {len(self.held)}>"
+
+    def fill(self, value: object) -> None:
+        """Take every item of *value*, a map or a list of models."""
+        self.turn_on()
+        pairs: list[tuple[str, object]]
+        if isinstance(value, dict):
+            items = cast("dict[object, object]", value)
+            pairs = [(str(key), item) for key, item in items.items()]
+        else:
+            listed = cast("tuple[BaseModel, ...]", value)
+            named = self.kind.name
+            pairs = [("" if named is None else str(dict(i)[named]), i) for i in listed]
+        for name, item in pairs:
+            node = _new_node(self, name, _annotated_kind(self.kind.item))
+            node.fill(item)
+            self.held.append(node)
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        """The names of the items, in order."""
+        self.check_held()
+        return tuple(node.name for node in self.held)
+
+    def get(self, name: object) -> Node:
+        """The item named *name*."""
+        self.check_held()
+        wanted = str(self._key(name))
+        for node in self.held:
+            if node.name == wanted:
+                return node
+        raise DraftError(
+            f"{self.where} has no {wanted!r}; there is: {names_of(self.names)}"
+        )
+
+    def at(self, position: int) -> Node:
+        """The item at *position*, from 0; negative counts from the end."""
+        self.check_held()
+        try:
+            return self.held[position]
+        except IndexError:
+            raise DraftError(
+                f"{self.where} has {len(self.held)} entries, none at {position}"
+            ) from None
+
+    def _key(self, name: object) -> object:
+        if self.kind.key is None:
+            return name
+        return _checked(self.kind.key, name, self.where)
+
+    def _free(self, name: str) -> None:
+        if name in self.names:
+            raise DraftError(f"{self.where} already has {name!r}")
+
+    def rename(self, node: Node, name: str) -> None:
+        """Give *node* the name *name*, unless another item has it."""
+        if node.name != name:
+            if node in self.held:
+                self._free(name)
+            node.name = name
+
+    def add(
+        self,
+        name: object,
+        settings: Settings,
+        place: Place = "last",
+        other: str | None = None,
+    ) -> Node:
+        """Add an item with *settings*, next to *other* when *place* names one."""
+        self.check_held()
+        key = "" if name is None else str(self._key(name))
+        node = _new_node(self, key, _annotated_kind(self.kind.item))
+        if name is not None:
+            self._free(key)
+        at = {"first": 0, "last": len(self.held)}.get(place)
+        if at is None:
+            at = self.held.index(self.get(other)) + (place == "after")
+        if isinstance(node, Section):
+            if self.kind.name is not None:
+                node.write(self.kind.name, key)
+            node.write_all(settings)
+        self.held.insert(at, node)
+        self.turn_on()
+        return node
+
+    def remove(self, node: Node) -> None:
+        """Take *node* out; a handle to it then refuses edits."""
+        self.held.remove(node)
+        node.removed = True
+
+    def turn_off(self) -> None:
+        """Remove every item, and turn it off if it can be."""
+        self.start()
+        for node in tuple(self.held):
+            self.remove(node)
+
+    @property
+    def blank(self) -> bool:
+        """Whether it holds no items."""
+        return not self.held
+
+    def plain(self) -> dict[str, object] | list[object] | None:
+        """Its items, for the model that holds it to check; None when off."""
+        if not self.on:
+            return None
+        kept = [n for n in self.held if not self._left_out(n)]
+        if self.kind.key is not None:
+            return {node.name: node.plain() for node in kept}
+        return [node.plain() for node in kept]
+
+    @staticmethod
+    def _left_out(node: Node) -> bool:
+        return isinstance(node, Section) and node.implied and node.blank
+
+
+def _new_node(parent: Node, name: str, kind: _Kind, *, starts_on: bool = True) -> Node:
+    match kind:
+        case None:
+            raise TypeError(f"{parent.where}: {name} is a plain value")
+        case _ItemsKind():
+            return Items(parent, name, starts_on, kind=kind)
+        case _:
+            return Section(parent, name, starts_on, model=kind)
+
+
+def object_node(label: str, value: BaseModel) -> Section:
+    """The settings of *value*, an object that errors name as *label*."""
+    node = Section(None, label, model=type(value))
+    node.fill(value)
+    return node
+
+
+def edited[M: BaseModel](node: Section, model: type[M]) -> M:
+    """The settings of *node* as a *model*, which checks those that span several."""
+    try:
+        return model.model_validate(node.plain())
+    except ValidationError as error:
+        raise _refusal(node.name, error) from None
+
+
+def as_section(node: Node) -> Section:
+    """*node*, which is a section."""
+    if isinstance(node, Section):
+        return node
+    raise TypeError(f"{node.where} holds items")
+
+
+def as_items(node: Node) -> Items:
+    """*node*, which holds items."""
+    if isinstance(node, Items):
+        return node
+    raise TypeError(f"{node.where} is a section")
+
+
+def section_at(node: Node, path: FieldPath) -> Section:
+    """The section at *path* under *node*."""
+    return as_section(node_at(node, path))
+
+
+def node_at(node: Node, path: FieldPath) -> Node:
+    """The section or items at *path* under *node*."""
+    for name in path:
+        node = node.nodes[name] if isinstance(node, Section) else node.get(name)
+    return node
+
+
+def items_in(node: Node) -> Iterator[Node]:
+    """Each item of *node*, in order."""
+    items = as_items(node)
+    items.check_held()
+    return iter(tuple(items.held))
+
+
+def segment_node(top: Node, name: str) -> Section:
+    """The segment *name* of an object, added blank when the object states none."""
+    segments = as_items(node_at(top, ("segments",)))
+    if name in segments.names:
+        return section_at(segments, (name,))
+    node = as_section(segments.add(name, {}))
+    node.implied = True
+    return node

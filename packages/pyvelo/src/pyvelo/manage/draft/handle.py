@@ -1,0 +1,189 @@
+"""What a caller edits a draft through: views onto the draft's one copy of the data.
+
+An editor lists every name a class has after the dot. So a handle keeps its node
+under a name with double underscores on both sides, which sorts with those every
+object has, and the reading and writing are functions here rather than methods.
+"""
+
+from collections.abc import Callable, Iterator
+from typing import Any, override
+
+from pyvelo.manage.draft.nodes import (
+    DraftError,
+    Items,
+    Node,
+    Place,
+    Section,
+    Settings,
+    as_items,
+    items_in,
+    node_at,
+    section_at,
+    segment_node,
+)
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
+
+
+class Handle:
+    """A view onto part of a draft; two views of one part see each other's edits."""
+
+    __slots__: tuple[str, ...] = ("__node__",)
+
+    __node__: Node
+
+    def __init__(self, node: Node, /) -> None:
+        """View *node*."""
+        self.__node__ = node
+
+    @override
+    def __repr__(self) -> str:
+        """Where it lies."""
+        return f"<{self.__node__.where}>"
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        """Whether *other* views the same part."""
+        return isinstance(other, Handle) and other.__node__ is self.__node__
+
+    @override
+    def __hash__(self) -> int:
+        """The part viewed."""
+        return id(self.__node__)
+
+
+class SwitchedHandle(Handle):
+    """A view onto settings that can be off as a whole."""
+
+    __slots__: tuple[str, ...] = ()
+
+    @property
+    def is_on(self) -> bool:
+        """Whether it is on; setting any of its values turns it on."""
+        return section_at(self.__node__, ()).on
+
+    def turn_off(self) -> None:
+        """Turn it off and drop its settings."""
+        section_at(self.__node__, ()).turn_off()
+
+
+class _ItemsHandle[H: Handle](Handle):
+    __slots__: tuple[str, ...] = ("__view__",)
+
+    __view__: Callable[[Node], H]
+
+    def __init__(self, node: Node, view: Callable[[Node], H], /) -> None:
+        """View *node*, and each of its items with *view*."""
+        super().__init__(node)
+        self.__view__ = view
+
+    def __len__(self) -> int:
+        """How many there are."""
+        return len(_items(self).held)
+
+
+class NamedHandle[H: Handle, K](_ItemsHandle[H]):
+    """A view onto items by name."""
+
+    __slots__: tuple[str, ...] = ()
+
+    def __getitem__(self, name: K) -> H:
+        """The one named *name*."""
+        return self.__view__(_items(self).get(name))
+
+    def __contains__(self, name: K) -> bool:
+        """Whether there is one named *name*."""
+        return str(name) in _items(self).names
+
+    def names(self) -> tuple[str, ...]:
+        """The name of each, in order."""
+        return _items(self).names
+
+    def remove(self, name: K) -> None:
+        """Remove the one named *name*."""
+        items = _items(self)
+        items.remove(items.get(name))
+
+
+class RulesHandle[H: Handle](NamedHandle[H, str]):
+    """A view onto rules, applied in order."""
+
+    __slots__: tuple[str, ...] = ()
+
+    def __iter__(self) -> Iterator[H]:
+        """Each rule, in order."""
+        return map(self.__view__, items_in(self.__node__))
+
+
+class MapHandle[H: Handle, K](NamedHandle[H, K]):
+    """A view onto items by name, in no order that matters."""
+
+    __slots__: tuple[str, ...] = ()
+
+    def __iter__(self) -> Iterator[str]:
+        """The name of each."""
+        return iter(self.names())
+
+    def items(self) -> list[tuple[str, H]]:
+        """Each name with its item."""
+        return [(n.name, self.__view__(n)) for n in items_in(self.__node__)]
+
+
+class ListHandle[H: Handle](_ItemsHandle[H]):
+    """A view onto entries without names, in order."""
+
+    __slots__: tuple[str, ...] = ()
+
+    def __getitem__(self, position: int) -> H:
+        """The one at *position*, from 0."""
+        return self.__view__(_items(self).at(position))
+
+    def __iter__(self) -> Iterator[H]:
+        """Each one, in order."""
+        return map(self.__view__, items_in(self.__node__))
+
+    def remove(self, position: int) -> None:
+        """Remove the one at *position*, from 0."""
+        items = _items(self)
+        items.remove(items.at(position))
+
+
+def _items(handle: Handle) -> Items:
+    items = as_items(handle.__node__)
+    items.check_held()
+    return items
+
+
+# The setting's own model checked what is stored, so its property types it.
+def read(handle: Handle, *path: str) -> Any:
+    """The value of the setting at *path* under *handle*."""
+    return section_at(handle.__node__, path[:-1]).read(path[-1])
+
+
+def write(handle: Handle, value: object, *path: str) -> None:
+    """Set the setting at *path* under *handle*."""
+    section_at(handle.__node__, path[:-1]).write(path[-1], value)
+
+
+def node_under(handle: Handle, *path: str) -> Node:
+    """The node of what lies at *path* under *handle*."""
+    return node_at(handle.__node__, path)
+
+
+def add(
+    handle: Handle,
+    name: object,
+    settings: Settings,
+    place: Place = "last",
+    other: str | None = None,
+) -> Node:
+    """Add an item to what *handle* views."""
+    return _items(handle).add(name, settings, place, other)
+
+
+def segment_of(handle: Handle, name: str = GLOBAL_SEGMENT) -> Section:
+    """The segment *name* of the object *handle* views."""
+    if name != GLOBAL_SEGMENT:
+        raise DraftError(
+            f"segment {name!r}: only {GLOBAL_SEGMENT} can be edited in this version"
+        )
+    return segment_node(handle.__node__, name)
