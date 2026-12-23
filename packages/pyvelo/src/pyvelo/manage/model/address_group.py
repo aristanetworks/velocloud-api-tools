@@ -6,7 +6,7 @@ from typing import Annotated, Literal, Self
 from pydantic import AfterValidator, model_validator
 
 from pyvelo.manage.model.common import (
-    Name,
+    ObjectName,
     RenamedFrom,
     SortedSet,
     UserModel,
@@ -37,7 +37,7 @@ class AddressGroup(UserModel):
     """Always AddressGroup."""
     version: Literal[1] = 1
     """The file format version; always 1."""
-    name: Name
+    name: ObjectName
     """The group's name, which rules use to refer to it."""
     renamed_from: RenamedFrom = None
     prefixes: SortedSet[IPv4Network] = ()

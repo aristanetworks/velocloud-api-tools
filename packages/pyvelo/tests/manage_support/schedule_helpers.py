@@ -13,7 +13,7 @@ from pyvelo.manage.defaults import with_defaults
 from pyvelo.manage.flatten import Flat
 from pyvelo.manage.life import Life
 from pyvelo.manage.lifecycle import Facts, Guard, Line, Read, life_of, possible
-from pyvelo.manage.load import Documents, folder_of, load_documents
+from pyvelo.manage.load import Documents, document_file, load_documents
 from pyvelo.manage.model import Edge, Profile, Resource, ResourceKey, Target
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
 from pyvelo.manage.model.edge import EdgeSegment
@@ -119,13 +119,11 @@ def drop(root: Path, file: str | PurePosixPath) -> None:
 
 
 def renamed(files: Path, old: ResourceKey, new: ResourceKey) -> None:
-    folder = folder_of(old.kind)
-    text = (files / folder / f"{old.name}.yaml").read_text()
+    source, destination = document_file(old), document_file(new)
+    text = (files / source).read_text()
     named = f"name: {new.name}\nrenamed_from: {old.name}\n"
-    write(
-        files, f"{folder}/{new.name}.yaml", text.replace(f"name: {old.name}\n", named)
-    )
-    drop(files, f"{folder}/{old.name}.yaml")
+    write(files, str(destination), text.replace(f"name: {old.name}\n", named))
+    drop(files, source)
 
 
 def spoke_renamed(files: Path) -> Documents:

@@ -17,9 +17,9 @@ from pydantic import Field, model_validator
 
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.model.common import (
+    EdgeName,
     FieldProblem,
     Name,
-    RuleName,
     UserModel,
     names_of,
     refuse,
@@ -139,7 +139,7 @@ class DefaultRuleAction(UserModel):
     """The kind of traffic: transactional, bulk or realtime."""
     routes: PolicyRoutes = PolicyRoutes()
     """How the traffic is forwarded to each kind of destination."""
-    backhaul_hubs: tuple[Annotated[Name, Ref("Edge")], ...] = ()
+    backhaul_hubs: tuple[Annotated[EdgeName, Ref("Edge")], ...] = ()
     """With internet backhaul: the segment's VPN hubs to backhaul through, by name."""
     steering: Steering = Steering()
     """Which links carry the traffic."""
@@ -217,7 +217,7 @@ class PolicyAction(DefaultRuleAction):
 class BusinessPolicyRule(UserModel):
     """A business policy rule."""
 
-    name: RuleName
+    name: Name
     """The rule's name, such as Email bulk/DATA; unique within the business policy."""
     match: PolicyMatch
     """The traffic the rule applies to."""

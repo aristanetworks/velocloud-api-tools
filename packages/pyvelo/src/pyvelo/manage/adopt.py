@@ -21,7 +21,7 @@ from pyvelo.manage.adopt_edits import (
 )
 from pyvelo.manage.compare import OUTSIDE, ResourceComparison
 from pyvelo.manage.flatten import FieldPath, starts_with
-from pyvelo.manage.load import Documents, folder_of
+from pyvelo.manage.load import Documents, document_file
 from pyvelo.manage.model import RESOURCES, ResourceKey
 from pyvelo.manage.model.common import NAME, RENAMED_FROM
 from pyvelo.manage.plan import Plan
@@ -180,7 +180,7 @@ def _destination(
     """*file*, or its path under *new*'s name, which must not hold another file."""
     if new is None:
         return file
-    moved = folder_of(new.kind) / f"{new.name}.yaml"
+    moved = document_file(new)
     target = directory / moved
     if target.exists() and not target.samefile(directory / file):
         raise WriteRefused(target, (NAME,), _TAKEN)

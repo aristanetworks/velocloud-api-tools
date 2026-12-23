@@ -21,7 +21,7 @@ from pyvelo.manage.adopt import Adopted, adopt
 from pyvelo.manage.adopt_edits import adopted_edits, with_references_renamed
 from pyvelo.manage.compare import same_value
 from pyvelo.manage.flatten import FieldPath, flatten, starts_with
-from pyvelo.manage.load import Documents, folder_of
+from pyvelo.manage.load import Documents, document_file, folder_of
 from pyvelo.manage.model import Profile, ResourceKey
 from pyvelo.manage.model.common import GLOBAL_SEGMENT, NAME, RENAMED_FROM
 from pyvelo.manage.model.policy import BusinessPolicyRule
@@ -211,6 +211,7 @@ RENAMES: Final = (
         ((SPOKE_FILE, "hubs: [ut1-hub-1]"), (SPOKE_FILE, "backhaul: [ut1-hub-1]")),
     ),
     (GROUP, "group-elsewhere", ((SPOKE_FILE, "{address_group: ut1-dc-servers}"),)),
+    (GROUP, "../DC & Co", ((SPOKE_FILE, "{address_group: ut1-dc-servers}"),)),
 )
 
 
@@ -243,7 +244,7 @@ async def test_adopting_a_rename_made_in_the_vco_moves_the_file_and_its_referenc
     await rename_outside(fake, state, key, name)
     result = await adopted(fake, DOCS, folder, state, Named(key))
     assert store_text(folder) == store_text(expected)
-    moved = folder_of(key.kind) / f"{name}.yaml"
+    moved = document_file(new)
     assert result.files.keys() == {moved, *(file for file, _ in references)}
     assert result.files[moved] == (NAME, RENAMED_FROM)
     assert result.moved == {folder_of(key.kind) / f"{key.name}.yaml": moved}

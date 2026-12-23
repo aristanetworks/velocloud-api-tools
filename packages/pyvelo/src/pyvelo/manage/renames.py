@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from pyvelo.core.json import ABSENT, Absent, Value
 from pyvelo.manage.compare import same_value
+from pyvelo.manage.file_names import file_stem
 from pyvelo.manage.flatten import FieldPath, Flat, flatten
 from pyvelo.manage.identity import Located, Missing, Renamed, Replaced, locate_all
 from pyvelo.manage.load import Documents
@@ -65,8 +66,8 @@ def _located_problem(
         return (
             f"{old.label}: renamed to {found.new!r} in the VCO and to {new.name!r}"
             f" in the files; to keep {found.new!r}, rename the file to"
-            f" {found.new}.yaml with name: {found.new} (keep renamed_from); to keep"
-            f" {new.name!r}, rename it back to {old.name!r} in the VCO"
+            f" {file_stem(found.new)}.yaml with name: {found.new} (keep renamed_from);"
+            f" to keep {new.name!r}, rename it back to {old.name!r} in the VCO"
         )
     if at_new is not None and found != Renamed(old.name, new.name):
         return f"{new.label} already exists in the VCO under another ID"

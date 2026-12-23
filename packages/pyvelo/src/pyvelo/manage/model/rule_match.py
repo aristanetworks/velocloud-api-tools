@@ -13,7 +13,7 @@ from pyvelo.manage.model.common import (
     IP_PROTOCOL_NUMBERS,
     FieldProblem,
     IpProtocol,
-    Name,
+    ObjectName,
     Ports,
     UserModel,
     refuse,
@@ -41,9 +41,9 @@ _GROUP_EXCLUDES: Final[Mapping[Side, tuple[_Excluded, ...]]] = {
 class GroupRef(UserModel):
     """Groups, by name: an address group, a service group or both."""
 
-    address_group: Annotated[Name, Ref("AddressGroup")] | None = None
+    address_group: Annotated[ObjectName, Ref("AddressGroup")] | None = None
     """An address group, by name; absent matches any address."""
-    service_group: Annotated[Name, Ref("ServiceGroup")] | None = None
+    service_group: Annotated[ObjectName, Ref("ServiceGroup")] | None = None
     """A service group, by name; absent matches any protocol and port."""
 
     @model_validator(mode="after")

@@ -68,8 +68,8 @@ from pyvelo.wire.dhcp_options import (
 from pyvelo.wire.families import SUPPORTED_FAMILIES
 from pyvelo.wire.routed_rows import WanOverlay
 
-VLAN_NAMES = ("a.b", "x y", "lan")
-RULE_NAMES = ("r1", "r.2", "r 3", "r/4")
+VLAN_NAMES = ("a.b", "x y", "Voice & Data: [1]")
+RULE_NAMES = ("r1", "r.2", " #r 3 ", "r/4 (é): '&'")
 GROUP_NAMES = ("g1", "g.2", "g 3")
 SERVICE_GROUP_NAMES = ("s1", "s.2")
 EDGE_NAMES = ("e1", "e.2", "e 3")

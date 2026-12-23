@@ -9,6 +9,7 @@ from typing import Final, NamedTuple, Self
 from pydantic import ValidationError
 
 from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.manage.file_names import file_stem
 from pyvelo.manage.flatten import FieldPath, render_path
 from pyvelo.manage.model import (
     RESOURCES,
@@ -41,6 +42,11 @@ _KINDS: dict[tuple[str, ...], Kind] = {
 def folder_of(kind: Kind) -> PurePosixPath:
     """The folder of the documents of *kind*, under the root."""
     return _FOLDERS[kind]
+
+
+def document_file(key: ResourceKey) -> PurePosixPath:
+    """The file of the document of *key*, under the root."""
+    return folder_of(key.kind) / f"{file_stem(key.name)}.yaml"
 
 
 _MISPLACED = (
@@ -210,8 +216,11 @@ def _read(
         )
         return None
     name = data.get("name")
-    if isinstance(name, str) and file != TARGET_FILE and name != file.stem:
-        message = f"must equal the file name {file.stem!r}, found {name!r}"
+    if isinstance(name, str) and folder_kind and file_stem(name) != file.stem:
+        message = (
+            f"{name!r} belongs in {file_stem(name)}.yaml, found in {file.name};"
+            " rename the file or change the name"
+        )
         problems.append(Problem(file, "name", message))
     model = Target if folder_kind is None else RESOURCES[folder_kind]
     try:
