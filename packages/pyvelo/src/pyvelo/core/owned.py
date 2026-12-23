@@ -28,7 +28,7 @@ those imports are made when an intent runs.
 # layers imports this module; the intents import layers when they run.
 # The group handle and the binding work on the private state of ``Owned`` and
 # ``Layered``, which they share this module (and ``layers``) with.
-# pyright: reportImportCycles=false, reportPrivateUsage=false
+# pyright: reportPrivateUsage=false
 
 from __future__ import annotations
 
@@ -49,14 +49,18 @@ from typing import (
 
 from pydantic import MISSING, BaseModel, TypeAdapter
 
+from pyvelo.core.errors import GroupOwnershipError, UnboundError
+
 from .fields import get_key_spec, is_server_owned
+from .narrowing import is_dict, is_list
+from .patch import PatchError
+from .path import Path
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Mapping
 
     from .base import VcoModel
     from .layers import Edge, Layered, Profile
-    from .patch import PatchError
 
 
 @dataclass(frozen=True)
@@ -482,8 +486,6 @@ def _key(owner: Layered[Edge], field: str) -> str:
 
 
 def _null_is_inherit(owner: Layered[Edge], field: str) -> PatchError:
-    from .patch import PatchError  # noqa: PLC0415 (patch imports this module, through rebase)
-    from .path import Path  # noqa: PLC0415 (rebase imports this module)
 
     key = _key(owner, field)
     return PatchError(
@@ -506,7 +508,6 @@ def _validate_inner(owner: Layered[Edge], field: str, value: object) -> object:
     from .base import field_models  # noqa: PLC0415 (base imports this module)
     from .layers import inner_adapter  # noqa: PLC0415 (layers imports this module)
     from .merge import validate_patched_value  # noqa: PLC0415 (merge imports this module)
-    from .path import Path  # noqa: PLC0415 (rebase imports this module)
 
     cls = type(owner)
     return validate_patched_value(
@@ -518,7 +519,6 @@ def _validate_inner(owner: Layered[Edge], field: str, value: object) -> object:
 
 
 def _unbound(owner: Layered[Edge] | None, field: str) -> Exception:
-    from pyvelo.core.errors import UnboundError  # noqa: PLC0415 (it imports pyvelo.core)
 
     where = f"{type(owner).__name__}.{field}" if owner is not None else "this Owned"
     key = _key(owner, field) if owner is not None else "<key>"
@@ -553,7 +553,6 @@ def group_of(owner: Layered[Edge], field: str) -> OwnedGroup | None:
 def _refuse_member(
     owner: Layered[Edge], field: str, group: OwnedGroup, intent: str
 ) -> None:
-    from pyvelo.core.errors import GroupOwnershipError  # noqa: PLC0415 (it imports pyvelo.core)
 
     cls = type(owner)
     handle = f"{group.attribute}"
@@ -594,7 +593,6 @@ def _refuse_member(
 
 
 def _refuse_null_member(owner: Layered[Edge], field: str, group: OwnedGroup) -> Never:
-    from pyvelo.core.errors import GroupOwnershipError  # noqa: PLC0415 (it imports pyvelo.core)
 
     where = f"{type(owner).__name__}.{field}"
     message = (
@@ -1016,7 +1014,6 @@ def _wire_value(model: type[VcoModel], item: object, path: str) -> object:
     *item* is a raw dict of *model*, read under wire keys.
     """
     from .base import field_models, wire_name  # noqa: PLC0415 (base imports this module)
-    from .narrowing import is_dict  # noqa: PLC0415 (base imports this module)
 
     value: object = item
     current: type[VcoModel] | None = model
@@ -1045,7 +1042,6 @@ def unflagged_in_use_at(  # noqa: C901 (existing: split it when it next changes)
     """
     from .base import field_models, wire_name  # noqa: PLC0415 (base imports this module)
     from .layers import Kind, Layered, field_kind  # noqa: PLC0415 (layers imports this module)
-    from .narrowing import is_dict, is_list  # noqa: PLC0415 (base imports this module)
 
     found: list[UnflaggedInUse] = []
 

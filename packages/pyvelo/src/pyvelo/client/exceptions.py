@@ -25,10 +25,9 @@ from pyvelo.core.changes import patch_of
 from pyvelo.core.names import named_path, named_value, shown_value
 from pyvelo.core.narrowing import is_list
 from pyvelo.core.patch import selector_of
-from pyvelo.core.path import Key, Path, PathPart
+from pyvelo.core.path import ItemPart, Key, Path, PathPart
 from pyvelo.core.rebase import (
     ItemMove,
-    ItemPart,
     ItemPlace,
     KeyedList,
     RawChange,
@@ -46,6 +45,7 @@ if TYPE_CHECKING:
     from pyvelo.client.schemas.configuration import ConfigurationModuleBase
     from pyvelo.core.mending import MendingKind, MendingPatch
     from pyvelo.core.response_check import PlannedChange, ServerChange
+from pyvelo.client.derived_refs import APPEND_ONLY_REF_NAMES
 from pyvelo.core.errors import VcoError
 
 
@@ -2165,7 +2165,6 @@ class RefsDroppedError(WriteNotAppliedError):
             if self.module is None or self.module.configuration_id is None
             else self.module.configuration_id
         )
-        from pyvelo.client.derived_refs import APPEND_ONLY_REF_NAMES  # noqa: PLC0415 (derived_refs reaches this module through the models)
 
         names = ", ".join(sorted(APPEND_ONLY_REF_NAMES))
         return (

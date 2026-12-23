@@ -31,16 +31,8 @@ from .merge import item_selector, item_selectors, select_items
 from .narrowing import is_dict, is_list
 from .owned import unwrap
 from .patch import PatchError, patch_key, selector_of
-from .path import Key, KeyValue, Path, PathPart, key_text
-from .rebase import (
-    ItemPart,
-    KeyForm,
-    PairedList,
-    compared_form,
-    item_key,
-    node_field,
-    same_key,
-)
+from .path import ItemPart, Key, KeyForm, KeyValue, Path, PathPart, key_text
+from .rebase import PairedList, compared_form, item_key, node_field, same_key
 from .secrets import hide_secrets
 
 

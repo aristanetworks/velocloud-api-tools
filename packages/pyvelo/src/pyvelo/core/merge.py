@@ -31,29 +31,31 @@ from pydantic import (
 )
 from pydantic_core import InitErrorDetails, PydanticCustomError, PydanticUndefined
 
+from pyvelo.core.errors import UnboundError
+
 from .base import (
     IdentityResolver,
     JsonObject,
     ListItemType,
     ListKind,
     VcoModel,
-    _DefaultSource,
-    _effective_default,
-    _field_accepts_missing,
-    _field_accepts_none,
-    _field_model_type,
-    _field_model_types,
-    _field_names_by_key,
-    _field_value,
-    _held_type,
-    _holds_empty_text,
-    _id_adapter,
-    _id_type,
-    _is_vco_model_type,
-    _merged_fields,
-    _union_members,
-    _unwrap_annotated,
-    _variant_names,
+    _DefaultSource,  # pyright: ignore[reportPrivateUsage]
+    _effective_default,  # pyright: ignore[reportPrivateUsage]
+    _field_accepts_missing,  # pyright: ignore[reportPrivateUsage]
+    _field_accepts_none,  # pyright: ignore[reportPrivateUsage]
+    _field_model_type,  # pyright: ignore[reportPrivateUsage]
+    _field_model_types,  # pyright: ignore[reportPrivateUsage]
+    _field_names_by_key,  # pyright: ignore[reportPrivateUsage]
+    _field_value,  # pyright: ignore[reportPrivateUsage]
+    _held_type,  # pyright: ignore[reportPrivateUsage]
+    _holds_empty_text,  # pyright: ignore[reportPrivateUsage]  # the core engines share it
+    _id_adapter,  # pyright: ignore[reportPrivateUsage]
+    _id_type,  # pyright: ignore[reportPrivateUsage]
+    _is_vco_model_type,  # pyright: ignore[reportPrivateUsage]
+    _merged_fields,  # pyright: ignore[reportPrivateUsage]
+    _union_members,  # pyright: ignore[reportPrivateUsage]
+    _unwrap_annotated,  # pyright: ignore[reportPrivateUsage]
+    _variant_names,  # pyright: ignore[reportPrivateUsage]
     field_model_union,
     field_models,
     list_item_type,
@@ -93,8 +95,22 @@ from .patch import (
     position_of,
     selector_of,
 )
-from .path import Key, KeyScalar, KeyValue, Path, PathPart, key_text  # pyright: ignore[reportPrivateUsage]  # one fold for every key compare
-from .rebase import KeyForm, _folded, item_key, key_form, key_part, parse_key_text  # pyright: ignore[reportPrivateUsage]  # one fold for every key compare
+from .path import (
+    Key,
+    KeyForm,
+    KeyScalar,
+    KeyValue,
+    Path,
+    PathPart,
+    key_form,
+    key_text,
+    parse_key_text,
+)
+from .rebase import (
+    _folded,  # pyright: ignore[reportPrivateUsage]  # one fold for every key compare
+    item_key,
+    key_part,
+)
 from .secrets import HIDDEN
 from .walk import fill_new_item_ids
 
@@ -750,8 +766,6 @@ def _equal_when_local(
     them local needs a profile the object does not know (``UnboundError``):
     the merge then decides what the value means.
     """
-    from pyvelo.core.errors import UnboundError  # noqa: PLC0415 (it imports pyvelo.core)
-
     trial = cast("Layered[Edge]", model.model_copy())
     group = group_of(trial, members[0])
     copied = group.members(type(trial)) if group is not None else members
@@ -2905,8 +2919,6 @@ def _localized(owned: Owned[object], value: object) -> object:
     local, as the ``UnboundError`` of ``localize`` says a patch value does.
     Item operations need the profile's list, so they raise it.
     """
-    from pyvelo.core.errors import UnboundError  # noqa: PLC0415 (it imports pyvelo.core)
-
     try:
         return owned.localize()
     except UnboundError:

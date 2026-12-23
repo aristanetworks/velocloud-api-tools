@@ -22,8 +22,8 @@ from pyvelo.config.validation import (
 )
 from pyvelo.core import Kind, VcoModel, field_kind, named_path, unwrap
 from pyvelo.core.fields import KeySpec, get_key_spec
-from pyvelo.core.path import Path, PathPart
-from pyvelo.core.rebase import KeyForm, item_key, item_key_text, key_form
+from pyvelo.core.path import KeyForm, Path, PathPart, key_form
+from pyvelo.core.rebase import item_key, item_key_text
 
 
 def _get_target_config(

@@ -26,10 +26,9 @@ from pyvelo.config.state import ConfigPlan, ConfigState
 from pyvelo.core import VcoModel, delete, item_part
 from pyvelo.core.errors import VcoError
 from pyvelo.core.narrowing import is_dict
-from pyvelo.core.path import Key, Path
+from pyvelo.core.path import ItemPart, Key, Path
 from pyvelo.core.rebase import (
     ItemMove,
-    ItemPart,
     ItemPlace,
     KeyedList,
     RawChange,

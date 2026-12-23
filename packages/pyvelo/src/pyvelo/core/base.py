@@ -115,7 +115,12 @@ from .owned import Owned, unwrap
 
 if TYPE_CHECKING:
     from .path import Path
+from pyvelo.core.errors import DetachedObjectError
+
+from .documents import NamedDocumentError
 from .narrowing import is_dict, is_list
+from .patch import PatchError
+from .path import Path
 
 _HEX_OCTET: Final = "[0-9A-Fa-f]{2}"
 MAC_ADDRESS: Final = re.compile(rf"^{_HEX_OCTET}(:{_HEX_OCTET}){{5}}$")
@@ -241,8 +246,6 @@ def _not_json(what: str, value: object, parts: tuple[str | int, ...]) -> TypeErr
 
     It names the place and the type, and quotes no value.
     """
-    from .path import Path  # noqa: PLC0415 (rebase imports this module)
-
     message = _NOT_JSON.format(what=what, type=type(value).__name__)
     return TypeError(f"{Path(parts)}: {message}" if parts else message)
 
@@ -610,8 +613,6 @@ No field or alias is named so.
 
 def _raise_detached(model: VcoModel, name: str) -> Never:
     """Raise ``DetachedObjectError`` for an edit of *name* through *model*."""
-    from pyvelo.core.errors import DetachedObjectError  # noqa: PLC0415 (it imports pyvelo.core)
-
     raise DetachedObjectError(
         f"{type(model).__name__}.{name}: this object was replaced by a write "
         "or a revert; take it again from the module the state holds now "
@@ -903,10 +904,7 @@ class VcoModel(BaseModel):
         changes before it applied, so an edit checks this before it changes
         anything, also when it would not reach the object.
         """
-        from pyvelo.core.errors import DetachedObjectError  # noqa: PLC0415 (it imports pyvelo.core)
-
         from .names import named_path  # noqa: PLC0415 (names imports this module)
-        from .path import Path  # noqa: PLC0415 (rebase imports this module)
 
         for place, model in _models_inside(self, ()):
             if not isinstance(model, VcoModel) or not model.is_detached:
@@ -1150,9 +1148,7 @@ class VcoModel(BaseModel):
         one: its ``errors()`` hold the input, which after the restore holds
         the stored secrets.
         """
-        from .documents import NamedDocumentError  # noqa: PLC0415 (documents imports this module, through rebase)
         from .merge import placed_lines  # noqa: PLC0415 (merge imports this module)
-        from .path import Path  # noqa: PLC0415 (rebase imports this module)
 
         document = cls.vco_document(data, stored=stored)
         try:
@@ -1461,7 +1457,6 @@ class VcoModel(BaseModel):
         self.check_nothing_detached("merge_patch")
         from .merge import apply_patch  # noqa: PLC0415 (merge imports this module)
         from .names import named_error  # noqa: PLC0415 (names imports this module)
-        from .patch import PatchError  # noqa: PLC0415 (patch imports this module, through rebase)
 
         try:
             _ = apply_patch(self, patch, resolvers)

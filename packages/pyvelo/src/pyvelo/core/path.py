@@ -210,3 +210,36 @@ class Path(str):
     def child(self, part: PathPart) -> Self:
         """This path with *part* appended."""
         return type(self)((*self.parts, part))
+
+
+type KeyForm = str | tuple[str, ...]
+"""A key in string form: how keys are compared (``"10"`` is the key ``10``)."""
+
+
+def key_form(key: KeyValue | None) -> KeyForm | None:
+    """*key* in string form, part by part for a composite key; None for no key."""
+    if key is None:
+        return None
+    if isinstance(key, tuple):
+        return tuple(str(part) for part in key)
+    return str(key)
+
+
+def parse_key_text(text: str) -> tuple[KeyScalar, ...]:
+    """The parts of the key that ``key_text`` writes as *text*.
+
+    There is one part for a single key.
+
+    Raises ``ValueError`` if *text* is not what ``key_text`` writes.
+    """
+    parts, end = _parse_key_parts(text, 0, "key")
+    if end != len(text):
+        raise _malformed(text, end, "expected ',' or the end", "key")
+    return parts
+
+
+type ItemPart = Key | int
+"""How a keyed-list item is named.
+
+It is named by its key, or by its position where the key repeats or is absent.
+"""

@@ -38,14 +38,14 @@ from pydantic.fields import FieldInfo
 from .base import (
     ListItemType,
     VcoModel,
-    _context_default_entry,
-    _field_alias,
-    _field_model_type,
-    _field_value,
-    _held_type,
-    _is_mapping,
-    _is_vco_model_type,
-    _members_without_missing_and_none,
+    _context_default_entry,  # pyright: ignore[reportPrivateUsage]
+    _field_alias,  # pyright: ignore[reportPrivateUsage]
+    _field_model_type,  # pyright: ignore[reportPrivateUsage]
+    _field_value,  # pyright: ignore[reportPrivateUsage]
+    _held_type,  # pyright: ignore[reportPrivateUsage]
+    _is_mapping,  # pyright: ignore[reportPrivateUsage]
+    _is_vco_model_type,  # pyright: ignore[reportPrivateUsage]
+    _members_without_missing_and_none,  # pyright: ignore[reportPrivateUsage]
     field_model_union,
     list_item_type,
     python_name,
@@ -58,27 +58,16 @@ from .layers import Kind, field_kind
 from .narrowing import is_dict, is_list
 from .owned import unwrap
 from .path import (
+    ItemPart,
     Key,
+    KeyForm,
     KeyScalar,
     KeyValue,
     Path,
     PathPart,
-    _malformed,
-    _parse_key_parts,
+    key_form,
     key_text,
 )
-
-type KeyForm = str | tuple[str, ...]
-"""A key in string form: how keys are compared (``"10"`` is the key ``10``)."""
-
-
-def key_form(key: KeyValue | None) -> KeyForm | None:
-    """*key* in string form, part by part for a composite key; None for no key."""
-    if key is None:
-        return None
-    if isinstance(key, tuple):
-        return tuple(str(part) for part in key)
-    return str(key)
 
 
 def key_part(value: object) -> KeyScalar:
@@ -126,19 +115,6 @@ def item_key_text(item: object, paths: tuple[str, ...]) -> str | None:
     return key_text(key) if isinstance(key, tuple) else str(key)
 
 
-def parse_key_text(text: str) -> tuple[KeyScalar, ...]:
-    """The parts of the key that ``key_text`` writes as *text*.
-
-    There is one part for a single key.
-
-    Raises ``ValueError`` if *text* is not what ``key_text`` writes.
-    """
-    parts, end = _parse_key_parts(text, 0, "key")
-    if end != len(text):
-        raise _malformed(text, end, "expected ',' or the end", "key")
-    return parts
-
-
 def path_segment(path: Path) -> str | None:
     """The name of the segment *path* is in, where the path names it.
 
@@ -156,13 +132,6 @@ def path_segment(path: Path) -> str | None:
 def _name(key: object) -> str:
     """An object key as a path name. JSON object keys are strings already."""
     return key if isinstance(key, str) else str(key)
-
-
-type ItemPart = Key | int
-"""How a keyed-list item is named.
-
-It is named by its key, or by its position where the key repeats or is absent.
-"""
 
 
 def item_text(part: ItemPart) -> str:

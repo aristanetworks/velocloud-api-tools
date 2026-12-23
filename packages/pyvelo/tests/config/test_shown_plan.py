@@ -32,10 +32,9 @@ from pyvelo.config import ConfigPipeline, add, move
 from pyvelo.config.state import ConfigState
 from pyvelo.core import delete
 from pyvelo.core.names import ChangeNames
-from pyvelo.core.path import Key, Path
+from pyvelo.core.path import ItemPart, Key, Path
 from pyvelo.core.rebase import (
     ItemMove,
-    ItemPart,
     ItemPlace,
     KeyedList,
     item_text,

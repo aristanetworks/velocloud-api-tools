@@ -35,11 +35,11 @@ from pyvelo.core import rebase as rebase_module
 from pyvelo.core.base import list_item_type, same_json
 from pyvelo.core.fields import get_key_spec
 from pyvelo.core.merge import select_items
-from pyvelo.core.path import Key, Path, key_text  # pyright: ignore[reportPrivateUsage]
-from pyvelo.core.rebase import (  # pyright: ignore[reportPrivateUsage]
+from pyvelo.core.path import Key, Path, key_text
+from pyvelo.core.rebase import (
     AddedItem,
     KeyedList,
-    _json_bucket,
+    _json_bucket,  # pyright: ignore[reportPrivateUsage]
     item_key,
     node_child,
     pair_items,
