@@ -95,6 +95,11 @@ class TenantView:
         self._profiles = Reads("profile", listing.profiles, self._read_profile, clock)
         self._head = f"tenant {shown_name(tenant)}  {self._source(clock())}"
 
+    @property
+    def edge_count(self) -> int:
+        """How many edges the tenant has, read or not."""
+        return len(self._listing.edges)
+
     def _source(self, read_at: datetime) -> str:
         return f"release {self._listing.release}  read {read_at:%H:%M:%S} UTC"
 
