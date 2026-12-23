@@ -1,4 +1,4 @@
-"""The plan of one module write: its changes, and how they are shown."""
+"""The plan of one module write and the result of a stored one, as each is shown."""
 
 import functools
 from collections.abc import Callable, Mapping, Sequence
@@ -33,7 +33,7 @@ from pyvelo.core.response_check import (
 )
 from pyvelo.core.show import MOVES_SHOWN, moves_text, shown, shown_together
 
-type Operation = Literal["none", "update", "insert"]
+type WriteOperation = Literal["none", "update", "insert"]
 
 
 @dataclass(frozen=True)
@@ -54,7 +54,7 @@ class ModulePlan:
     """What a save of one module writes."""
 
     name: str
-    operation: Operation
+    operation: WriteOperation
     data: dict[str, Any]
     """The payload; the raw data as read when *operation* is ``none``."""
     refs: dict[str, Any] | None
@@ -489,7 +489,7 @@ class ModuleWrite[M: ConfigurationModuleBase]:
     """A module write that is stored as planned."""
 
     name: str
-    operation: Literal["none", "update", "insert"]
+    operation: WriteOperation
     module: M
     """The module as stored; the module given when nothing was sent."""
     plan: ModulePlan

@@ -120,7 +120,7 @@ from pyvelo.client.models.configuration.ref_owners import (
     fill_ref_only,
     segment_object_ids,
 )
-from pyvelo.client.module_plan import MissingDefaults, ModulePlan, Operation
+from pyvelo.client.module_plan import MissingDefaults, ModulePlan, WriteOperation
 from pyvelo.client.schemas.configuration import (
     ConfigurationModuleBase,
     ConfigurationModuleUpdate,
@@ -1396,7 +1396,7 @@ def plan_module(  # noqa: PLR0913 (a public call: each option is a keyword its c
     changed = _is_changed(payload, reconciled, ref_changes)
     if changed and not module.refs_loaded and sends_refs_always(module, payload):
         raise RefsNotLoadedError(name)
-    operation: Operation = (
+    operation: WriteOperation = (
         "none" if not changed else "insert" if module.is_new else "update"
     )
     legacy = legacy_key_paths(reconciled, name, level)
