@@ -3,9 +3,11 @@
 Section: one model's settings; a section that can be off holds nothing while off.
 Items: a list or map of sections, or of further items, in order.
 Node: a section or items; a handle holds one, so it follows a rename.
+Unread: a setting the engine cannot read; it is neither shown nor edited.
 """
 
 import functools
+import json
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Annotated, Literal, cast, get_args, get_origin, override
@@ -69,6 +71,20 @@ def _annotated_kind(annotation: object, metadata: tuple[object, ...] = ()) -> _K
     return None if _annotated_kind(kind.item) is None else kind
 
 
+def setting_text(model: type[BaseModel], path: FieldPath) -> str:
+    """*path* in *model* as code writes it: bgp.neighbors["192.0.2.1"].remote_as."""
+    text, kind = "", cast("_Kind", model)
+    for name in path:
+        if isinstance(kind, _ItemsKind):
+            text += f"[{json.dumps(name, ensure_ascii=False)}]"
+            kind = _annotated_kind(kind.item)
+        else:
+            text += f".{name}" if text else name
+            known = kind is not None and name in kind.model_fields
+            kind = _kind_of(kind, name) if kind is not None and known else None
+    return text
+
+
 def _checked(annotation: object, value: object, where: str) -> object:
     try:
         return _adapter(annotation).validate_python(value)
@@ -105,6 +121,8 @@ class _Node:
     removed: bool = field(default=False, init=False)
     on: bool = field(default=False, init=False)
     """Whether it is stated at all; what is off is None in the model."""
+    unread: dict[str, str] = field(default_factory=dict[str, str], init=False)
+    """What lies directly under it and could not be read, by name, with why."""
 
     def __post_init__(self) -> None:
         """Start on or off."""
@@ -135,12 +153,25 @@ class _Node:
             top = top.parent
         return f"{top.name}: {render_path(self.path)}"
 
+    def where_of(self, name: str) -> str:
+        """Where the setting or item *name* of it lies."""
+        return f"{self.where}.{name}" if self.parent else f"{self.where}: {name}"
+
     def check_held(self) -> None:
-        """Refuse an edit or a read of what was removed from the draft."""
+        """Refuse an edit or a read of what was removed or could not be read."""
         if self.removed:
             raise DraftError(f"{self.where} was removed from the draft")
         if self.parent is not None:
+            self.parent.check_read(self.name)
             self.parent.check_held()
+
+    def check_read(self, name: str) -> None:
+        """Refuse an edit or a read of *name* under it when it could not be read."""
+        if (reason := self.unread.get(name)) is not None:
+            raise DraftError(
+                f"{self.where_of(name)} cannot be read, so it cannot be edited:"
+                f" {reason}"
+            )
 
 
 @dataclass(eq=False)
@@ -153,6 +184,8 @@ class Section(_Node):
     nodes: dict[str, Node] = field(default_factory=dict[str, "Node"], init=False)
     implied: bool = field(default=False, init=False)
     """Whether the draft added it to edit through, so that blank it is left out."""
+    known: frozenset[str] = field(default=frozenset(), init=False)
+    """What its model refuses only because of what could not be read."""
 
     def __post_init__(self) -> None:
         """Give every nested section and list a node, so that it can be edited."""
@@ -164,17 +197,23 @@ class Section(_Node):
                 self.nodes[name] = _new_node(self, name, kind, starts_on=on)
 
     def fill(self, value: object) -> None:
-        """Take every setting of *value*, a model."""
+        """Hold the settings of *value*, a model, in place of what it held."""
+        self.unread.clear()
+        self.values.clear()
+        self.implied = False
         self.turn_on()
-        for name, held in cast("BaseModel", value):
-            if (node := self.nodes.get(name)) is None:
-                self.values[name] = held
-            elif held is not None:
+        stated = dict(cast("BaseModel", value))
+        for name, node in self.nodes.items():
+            if (held := stated.pop(name, None)) is None:
+                node.turn_off()
+            else:
                 node.fill(held)
+        self.values.update(stated)
 
     def read(self, name: str) -> object:
         """The value of the plain setting *name*, or its default."""
         self.check_held()
+        self.check_read(name)
         if not self.on:
             raise DraftError(f"{self.where} is off, so {name} has no value")
         if name in self.values:
@@ -187,8 +226,8 @@ class Section(_Node):
     def write(self, name: str, value: object) -> None:
         """Set the plain setting *name*, turning its section on."""
         self.check_held()
-        where = f"{self.where}.{name}" if self.parent else f"{self.name}: {name}"
-        checked = _checked(_field_type(self.model, name), value, where)
+        self.check_read(name)
+        checked = _checked(_field_type(self.model, name), value, self.where_of(name))
         if isinstance(self.parent, Items) and self.parent.kind.name == name:
             self.parent.rename(self, str(checked))
         self.values[name] = checked
@@ -221,6 +260,11 @@ class Section(_Node):
             return None
         return {**self.values, **{name: n.plain() for name, n in self.nodes.items()}}
 
+    @property
+    def partly_read(self) -> bool:
+        """Whether a setting anywhere in it could not be read."""
+        return bool(self.unread) or any(n.partly_read for n in self.nodes.values())
+
 
 @dataclass(eq=False)
 class Items(_Node):
@@ -235,7 +279,11 @@ class Items(_Node):
         return f"<{self.where}: {len(self.held)}>"
 
     def fill(self, value: object) -> None:
-        """Take every item of *value*, a map or a list of models."""
+        """Hold the items of *value*, a map or a list, in place of what it held.
+
+        An item it held already keeps its node, by name or, without one, by position.
+        """
+        self.unread.clear()
         self.turn_on()
         pairs: list[tuple[str, object]]
         if isinstance(value, dict):
@@ -245,10 +293,21 @@ class Items(_Node):
             listed = cast("tuple[BaseModel, ...]", value)
             named = self.kind.name
             pairs = [("" if named is None else str(dict(i)[named]), i) for i in listed]
-        for name, item in pairs:
-            node = _new_node(self, name, _annotated_kind(self.kind.item))
-            node.fill(item)
+        nameless = self.kind.key is None and self.kind.name is None
+        had = {str(at) if nameless else n.name: n for at, n in enumerate(self.held)}
+        self.held.clear()
+        for at, (name, item) in enumerate(pairs):
+            node = had.pop(str(at) if nameless else name, None)
+            if node is None:
+                node = _new_node(self, name, _annotated_kind(self.kind.item))
             self.held.append(node)
+            node.fill(item)
+        for node in had.values():
+            if isinstance(node, Section) and node.implied:
+                self.held.append(node)
+                node.turn_off()
+            else:
+                node.removed = True
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -260,6 +319,7 @@ class Items(_Node):
         """The item named *name*."""
         self.check_held()
         wanted = str(self._key(name))
+        self.check_read(wanted)
         for node in self.held:
             if node.name == wanted:
                 return node
@@ -342,6 +402,11 @@ class Items(_Node):
             return {node.name: node.plain() for node in kept}
         return [node.plain() for node in kept]
 
+    @property
+    def partly_read(self) -> bool:
+        """Whether an item, or a setting in one, could not be read."""
+        return bool(self.unread) or any(node.partly_read for node in self.held)
+
     @staticmethod
     def _left_out(node: Node) -> bool:
         return isinstance(node, Section) and node.implied and node.blank
@@ -357,19 +422,88 @@ def _new_node(parent: Node, name: str, kind: _Kind, *, starts_on: bool = True) -
             return Section(parent, name, starts_on, model=kind)
 
 
-def object_node(label: str, value: BaseModel) -> Section:
+def object_node(
+    label: str, value: BaseModel, unread: Mapping[FieldPath, str] | None = None
+) -> Section:
     """The settings of *value*, an object that errors name as *label*."""
     node = Section(None, label, model=type(value))
-    node.fill(value)
+    refresh(node, value, unread)
     return node
 
 
-def edited[M: BaseModel](node: Section, model: type[M]) -> M:
-    """The settings of *node* as a *model*, which checks those that span several."""
+def refresh(
+    node: Section, value: BaseModel, unread: Mapping[FieldPath, str] | None = None
+) -> None:
+    """Hold *value* in *node*, an object, less what *unread* says was not read."""
+    node.fill(value)
+    for path, reason in (unread or {}).items():
+        _mark_unread(node, path, reason)
+    node.known = frozenset(_problems(node))
+
+
+def _mark_unread(node: Node, path: FieldPath, reason: str) -> None:
+    """Note *reason* on the last node *path* reaches, by the next name in it."""
+    name, *rest = path
+    below = (
+        node.nodes.get(name)
+        if isinstance(node, Section)
+        else next((item for item in node.held if item.name == name), None)
+    )
+    if below is None or not rest:
+        node.unread[name] = reason
+    else:
+        _mark_unread(below, tuple(rest), reason)
+
+
+def _problems(node: Section) -> list[str]:
     try:
-        return model.model_validate(node.plain())
+        _ = node.model.model_validate(node.plain())
     except ValidationError as error:
-        raise _refusal(node.name, error) from None
+        return [str(problem) for problem in validation_problems(error, None)]
+    return []
+
+
+def edited[M: BaseModel](node: Section, model: type[M]) -> M:
+    """The settings of *node* as a *model*, which checks those that span several.
+
+    What the model refuses only for want of a setting not read is let through.
+    """
+    if not node.partly_read:
+        try:
+            return model.model_validate(node.plain())
+        except ValidationError as error:
+            raise _refusal(node.name, error) from None
+    if new := [p for p in _problems(node) if p not in node.known]:
+        raise DraftError(f"{node.name}: {'; '.join(new)}")
+    return model.model_construct(None, **_parts(node))
+
+
+def unread_settings(value: BaseModel) -> tuple[str, ...]:
+    """The settings of *value* it cannot do without that could not be read."""
+    stated = dict(value)
+    fields = type(value).model_fields.items()
+    return tuple(n for n, info in fields if info.is_required() and n not in stated)
+
+
+def _parts(section: Section) -> dict[str, object]:
+    """The fields of *section*'s model, as built when some could not be read."""
+    parts = dict(section.values)
+    for name, node in section.nodes.items():
+        parts[name] = (
+            _partly_built(node)
+            if node.on and node.partly_read
+            else _checked(_field_type(section.model, name), node.plain(), node.where)
+        )
+    return parts
+
+
+def _partly_built(node: Node) -> object:
+    if isinstance(node, Section):
+        return node.model.model_construct(None, **_parts(node))
+    built = [_partly_built(item) for item in node.held]
+    if node.kind.key is None:
+        return tuple(built)
+    return dict(zip(node.names, built, strict=True))
 
 
 def as_section(node: Node) -> Section:

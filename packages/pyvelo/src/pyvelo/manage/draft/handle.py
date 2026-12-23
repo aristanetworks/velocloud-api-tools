@@ -59,7 +59,8 @@ class SwitchedHandle(Handle):
     @property
     def is_on(self) -> bool:
         """Whether it is on; setting any of its values turns it on."""
-        return section_at(self.__node__, ()).on
+        self.__node__.check_held()
+        return self.__node__.on
 
     def turn_off(self) -> None:
         """Turn it off and drop its settings."""

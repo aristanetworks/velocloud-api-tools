@@ -1,0 +1,116 @@
+"""Reading the objects a draft edits, and those they refer to, from one enterprise."""
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Final, Self
+
+from pyvelo.client.protocol import VcoClientProtocol
+from pyvelo.client.schemas.configuration import GetApplicationsResult
+from pyvelo.client.schemas.enterprise import GetEnterprise
+from pyvelo.core.json import Json
+from pyvelo.manage.bindings.base import Names
+from pyvelo.manage.draft.nodes import DraftError
+from pyvelo.manage.model import KIND_NOUNS, ResourceKey, kind_noun
+from pyvelo.manage.model.common import names_of
+from pyvelo.manage.observe import (
+    Listing,
+    catalogue_of,
+    checked_read,
+    list_objects,
+    read_edge,
+    read_profile,
+)
+from pyvelo.manage.ownership import Kind, is_object_group
+from pyvelo.manage.read import Observation, read_resource
+from pyvelo.manage.snapshot import EdgeWire, ProfileWire, vco_id, vco_name
+from pyvelo.manage.state_folder import FolderStore
+
+_MOST_NAMED: Final = 30
+
+
+def label_of(key: ResourceKey) -> str:
+    """*key* as a draft's errors and plans name it: profile Branch."""
+    return f"{kind_noun(key.kind)} {key.name}"
+
+
+@dataclass
+class Enterprise:
+    """The enterprise a token belongs to: its lists, and the objects read so far."""
+
+    client: VcoClientProtocol
+    name: str
+    listing: Listing
+    catalogue: GetApplicationsResult
+    ids: dict[ResourceKey, int] = field(default_factory=dict[ResourceKey, int])
+    """The VCO ID of each object read."""
+    _profiles: dict[str, ProfileWire] = field(default_factory=dict[str, ProfileWire])
+    _edges: dict[str, EdgeWire] = field(default_factory=dict[str, EdgeWire])
+
+    @classmethod
+    async def opened(cls, client: VcoClientProtocol) -> Self:
+        """List what the token's enterprise holds; no configuration is read yet."""
+        found = await checked_read(
+            "the enterprise", client.enterprise.get_enterprise.send(GetEnterprise())
+        )
+        listing = await list_objects(client, found.id_)
+        return cls(client, found.name, listing, await catalogue_of(client, found.id_))
+
+    def _rows(self, kind: Kind) -> Sequence[Mapping[str, Json]]:
+        if is_object_group(kind):
+            return self.listing.groups[kind]
+        return self.listing.profiles if kind == "Profile" else self.listing.edges
+
+    def lists(self, key: ResourceKey) -> bool:
+        """Whether the enterprise has an object of *key*'s kind and name."""
+        return any(vco_name(row) == key.name for row in self._rows(key.kind))
+
+    def missing(self, key: ResourceKey) -> str:
+        """That there is no *key*, and which names there are."""
+        names = sorted(vco_name(row) for row in self._rows(key.kind))
+        more = len(names) - _MOST_NAMED
+        shown = names_of(names[:_MOST_NAMED]) + (f" and {more} more" * (more > 0))
+        return f"no {kind_noun(key.kind)} is named {key.name!r}; there is: {shown}"
+
+    async def read(self, key: ResourceKey) -> Observation:
+        """*key*'s object, read once; refused when no one object has its name."""
+        if key not in self.ids:
+            rows = [row for row in self._rows(key.kind) if vco_name(row) == key.name]
+            if not rows:
+                raise DraftError(self.missing(key))
+            if len(rows) > 1:
+                many = KIND_NOUNS[key.kind][1]
+                raise DraftError(
+                    f"{len(rows)} {many} are named {key.name!r}; rename one first"
+                )
+            await self._read_modules(key, rows[0])
+            self.ids[key] = vco_id(rows[0])
+        snapshot = self.listing.snapshot(
+            self.catalogue, self._profiles, self._edges, self.listing.groups
+        )
+        found = read_resource(snapshot, key, Names.of(snapshot))
+        if found is None:
+            raise DraftError(self.missing(key))
+        return found
+
+    async def _read_modules(self, key: ResourceKey, row: Mapping[str, Json]) -> None:
+        own = self.listing.enterprise_id
+        if key.kind == "Profile":
+            self._profiles[key.name] = await read_profile(self.client, row, own)
+        elif key.kind == "Edge":
+            self._edges[key.name] = await read_edge(
+                self.client, row, own, self._profiles
+            )
+
+
+def recorded_ids(state: Path) -> frozenset[tuple[Kind, int]]:
+    """Each object the configuration files under *state*, a state folder, manage."""
+    if not state.is_dir():
+        raise DraftError(f"there is no state folder at {state}")
+    return frozenset(
+        (key.kind, number)
+        for folder in state.iterdir()
+        if folder.is_dir()
+        for key, number in FolderStore(state, folder.name).id_lines().items()
+        if number is not None
+    )

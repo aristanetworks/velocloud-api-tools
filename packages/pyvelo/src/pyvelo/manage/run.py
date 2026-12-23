@@ -11,8 +11,9 @@ from pyvelo.manage.execute_write import put_data
 from pyvelo.manage.life import Life
 from pyvelo.manage.load import Documents
 from pyvelo.manage.plan import resource_order
-from pyvelo.manage.plan_run import plan_run, selected, unix_ms
+from pyvelo.manage.plan_run import Planned, plan_run, selected, unix_ms
 from pyvelo.manage.run_report import RunReport, stuck_of
+from pyvelo.manage.schedule import Schedule
 from pyvelo.manage.selection import (
     NOTHING_CHOSEN,
     Chosen,
@@ -20,6 +21,52 @@ from pyvelo.manage.selection import (
 )
 from pyvelo.manage.state import StateStore
 from pyvelo.manage.state_folder import FolderStore
+
+
+def full_schedule(planned: Planned) -> Schedule:
+    """What *planned* schedules, each write with the defaults it also adds."""
+    context = planned.context
+    return replace(
+        planned.scheduled,
+        steps=completing_steps(
+            planned.scheduled.steps,
+            context.decisions,
+            context.fill,
+            context.snapshot,
+            put=lambda write: put_data(write, context.snapshot, context),
+        ),
+        compliance=planned.prepared.compliance,
+    )
+
+
+async def carry_out(
+    planned: Planned,
+    documents: Documents,
+    store: StateStore,
+    *,
+    limit: int | None = None,
+) -> RunReport:
+    """Send what *planned* schedules, checking each step by reading it back."""
+    context = planned.context
+    unverified = (
+        *sorted(planned.claims.claimed, key=resource_order),
+        *sorted(planned.lives.keys(Life.UNMARKED), key=resource_order),
+    )
+    stuck = stuck_of(planned.scheduled, planned.lives.by_key)
+    scheduled = full_schedule(planned)
+    executed = await execute(scheduled.steps, context, store, limit=limit)
+    return RunReport(
+        planned.plan,
+        scheduled,
+        None,
+        planned.claims,
+        executed,
+        planned.guarded,
+        unverified,
+        stuck,
+        planned.renames,
+        documents.files,
+    )
 
 
 async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
@@ -51,36 +98,7 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
     )
     if isinstance(planned, RunReport):
         return planned
-    context = planned.context
-    unverified = (
-        *sorted(planned.claims.claimed, key=resource_order),
-        *sorted(planned.lives.keys(Life.UNMARKED), key=resource_order),
-    )
-    stuck = stuck_of(planned.scheduled, planned.lives.by_key)
-    scheduled = replace(
-        planned.scheduled,
-        steps=completing_steps(
-            planned.scheduled.steps,
-            context.decisions,
-            context.fill,
-            context.snapshot,
-            put=lambda write: put_data(write, context.snapshot, context),
-        ),
-        compliance=planned.prepared.compliance,
-    )
-    executed = await execute(scheduled.steps, context, store, limit=limit)
-    report = RunReport(
-        planned.plan,
-        scheduled,
-        None,
-        planned.claims,
-        executed,
-        planned.guarded,
-        unverified,
-        stuck,
-        planned.renames,
-        documents.files,
-    )
+    report = await carry_out(planned, documents, store, limit=limit)
     if report.ok and store.changes > changes:
         store.set_applied(commit)
     return report
