@@ -22,6 +22,7 @@ from pyvelo.manage.bindings.helpers import (
     typed,
     unknown_key,
 )
+from pyvelo.manage.identity import ConfiguredWire
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.profile import Vpn
 from pyvelo.manage.operations.roles import EnableBackhaul, EnableHub
@@ -70,7 +71,9 @@ def edge_name(label: str, logical_id: str, names: Names) -> Read[str]:
     return name
 
 
-def hub_services(wire: ProfileWire, segment: str, edge_logical_id: str) -> list[Json]:
+def hub_services(
+    wire: ConfiguredWire, segment: str, edge_logical_id: str
+) -> list[Json]:
     """The logicalId of each of the segment's hub service rows for the edge."""
     return [
         row.get("logicalId")

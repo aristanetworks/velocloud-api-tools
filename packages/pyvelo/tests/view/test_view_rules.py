@@ -1,0 +1,395 @@
+import copy
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+from lab_stages import rule_step
+from lab_vco import LabVco
+from pyvelo.client.models.configuration.firewall import FirewallData
+from pyvelo.client.models.configuration.qos import QosData
+from pyvelo.core import Edge, Effective, Profile, effective_view
+from pyvelo.manage.bindings.helpers import as_list, as_object, rows_at
+from pyvelo.manage.snapshot import EdgeWire
+from pyvelo.view import Answer
+from view_helpers import LONGEST, READ_AT, lab, opened
+
+STACK = "edge/getEdgeConfigurationStack"
+HEAD = (
+    "edge ut1-spoke-2  profile=ut1-spoke  model=edge6X0"
+    "  release 7.0.1.2  read 22:57:10 UTC"
+)
+FIREWALL = f"""\
+{HEAD}
+firewall ON [profile]   stateful OFF [profile]   inbound rules 0
+[Global Segment] outbound, first match wins
+  1 block-x: to group ut1-dc-servers -> deny [profile]
+  2 AllowAny: any -> allow [profile]"""
+
+
+def outbound(modules: Any) -> list[Any]:
+    return modules["firewall"]["data"]["segments"][0]["outbound"]
+
+
+def match_dscp(modules: Any) -> None:
+    outbound(modules)[0]["match"]["dscp"] = 46
+
+
+def firewall_off(modules: Any) -> None:
+    modules["firewall"]["data"]["firewall_enabled"] = False
+
+
+def own_segment(vco: LabVco, module: str, **held: Any) -> None:
+    profile: Any = vco.profiles["ut1-spoke"]["modules"]
+    edge: Any = vco.edges["ut1-spoke-2"]["modules"]
+    segment = profile[module]["data"]["segments"][0]["segment"]
+    held_by_edge = edge.setdefault(module, copy.deepcopy(profile[module]))
+    held_by_edge["metadata"] = {"override": True}
+    held_by_edge["data"] = {"segments": [{"segment": segment, **held}]}
+
+
+def renamed_rule(vco: LabVco, module: str, key: str, name: str) -> dict[str, Any]:
+    profile: Any = vco.profiles["ut1-spoke"]["modules"]
+    row = copy.deepcopy(profile[module]["data"]["segments"][0][key][0])
+    return row | {"name": name, "ruleLogicalId": f"made-up-{name}"}
+
+
+async def asked(vco: LabVco, section: Any = "firewall", **given: int) -> Answer:
+    return await (await opened(vco)).edge("ut1-spoke-2", section, **given)
+
+
+async def test_the_firewall_of_an_edge_lists_its_switches_and_rules_in_order() -> None:
+    answer = await asked(lab())
+    shown = answer.text.split("\nnot covered: ")[0]
+    assert shown == FIREWALL
+
+
+async def test_a_profile_shows_its_own_firewall() -> None:
+    answer = await (await opened(lab())).profile("ut1-spoke", "firewall")
+    lines = answer.text.splitlines()
+    assert lines[0] == "profile ut1-spoke  release 7.0.1.2  read 22:57:10 UTC"
+    assert lines[1:5] == FIREWALL.splitlines()[1:]
+
+
+@pytest.mark.parametrize("layer", ["edge", "profile"])
+@pytest.mark.parametrize("section", ["firewall", None])
+async def test_a_firewall_that_is_off_is_said_in_the_first_lines(
+    layer: str, section: Any
+) -> None:
+    answer = await asked(lab(**{layer: firewall_off}), section)
+    assert f"firewall OFF [{layer}]" in "\n".join(answer.text.splitlines()[:2])
+
+
+async def test_a_profile_that_is_off_wins_over_an_edge_that_is_on() -> None:
+    def edge_on(modules: Any) -> None:
+        modules["firewall"]["data"]["firewall_enabled"] = True
+
+    answer = await asked(lab(edge=edge_on, profile=firewall_off))
+    assert "firewall OFF [profile]" in answer.text
+
+
+async def test_an_edges_own_firewall_rules_come_first_with_their_label() -> None:
+    vco = lab()
+    own = renamed_rule(vco, "firewall", "outbound", "local")
+    own_segment(vco, "firewall", outbound=[own])
+    lines = (await asked(vco)).text.splitlines()
+    assert lines[3:6] == [
+        "  1 local: to group ut1-dc-servers -> deny [edge]",
+        "  2 block-x: to group ut1-dc-servers -> deny [profile]",
+        "  3 AllowAny: any -> allow [profile]",
+    ]
+
+
+async def test_an_edges_own_policy_rules_come_first_with_their_label() -> None:
+    vco = lab()
+    own_segment(vco, "QOS", rules=[renamed_rule(vco, "QOS", "rules", "local")])
+    lines = (await asked(vco, "business_policy")).text.splitlines()
+    assert lines[3].startswith("  1 local: ")
+    assert lines[3].endswith(" [edge]")
+    assert lines[4].startswith("  2 ")
+    assert lines[4].endswith(" [profile]")
+
+
+async def test_a_rule_that_cannot_be_read_keeps_its_place_and_says_why() -> None:
+    answer = await asked(lab(profile=match_dscp))
+    lines = answer.text.splitlines()
+    assert lines[3:5] == [
+        "  1 block-x: cannot be shown: match: dscp is 46, not -1 -> deny [profile]",
+        "  2 AllowAny: any -> allow [profile]",
+    ]
+    [held] = [one for one in answer.unseen if one.kind == "held"]
+    assert held.where == "[Global Segment] rule 1 block-x"
+    assert held.reason == "match: dscp is 46, not -1"
+
+
+async def test_a_policy_rule_that_cannot_be_read_keeps_its_place() -> None:
+    def match_vlan(modules: Any) -> None:
+        rules = modules["QOS"]["data"]["segments"][0]["rules"]
+        rules[1]["match"]["svlan"] = 7
+
+    lines = (await asked(lab(profile=match_vlan), "business_policy")).text.splitlines()
+    assert lines[4].startswith("  2 ")
+    assert ": cannot be shown: match: svlan is 7, not -1 -> " in lines[4]
+    assert "cannot be shown" not in lines[3] + lines[5]
+
+
+async def test_a_legacy_edge_in_the_tenant_hides_no_rule_and_no_reason() -> None:
+    vco = lab(profile=match_dscp)
+    legacy = copy.deepcopy(vco.edges["ut1-spoke-1"])
+    record: Any = legacy["record"]
+    record.update(id=9, name="store-9", logicalId="made-up-9")
+    record.update(modelNumber="edge1000", deviceFamily="EDGE1000")
+    vco.edges["store-9"] = legacy
+    for section in ("firewall", None):
+        text = (await asked(vco, section)).text
+        assert "0 rules" not in text
+        assert "dscp is 46, not -1" in text
+        assert "2 rules" in text or "  2 AllowAny" in text
+
+
+async def test_a_firewall_whose_switches_cannot_be_read_is_unknown() -> None:
+    def broken(modules: Any) -> None:
+        modules["firewall"]["data"]["statefulFirewallSettings"] = 5
+
+    answer = await asked(lab(profile=broken))
+    lines = answer.text.splitlines()
+    assert lines[1].startswith("firewall UNKNOWN")
+    assert "  2 AllowAny: any -> allow [profile]" in lines
+    assert [one.where for one in answer.unseen if one.kind == "held"] == [
+        "firewall switches"
+    ]
+
+
+async def test_an_edge_read_without_its_profile_says_so(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        "pyvelo.view.tenant.masked_edge", lambda w: EdgeWire(w.record, w.modules, None)
+    )
+    answer = await asked(lab())
+    assert "firewall UNKNOWN" in answer.text
+    assert "no profile came with the edge" in answer.text
+
+
+async def test_inbound_rules_are_counted_but_not_shown() -> None:
+    def forward(modules: Any) -> None:
+        modules["firewall"]["data"]["inbound"] = [{"name": "web"}, {"name": "mail"}]
+
+    answer = await asked(lab(edge=forward))
+    assert "inbound rules 2 [edge]" in answer.text
+    assert "the inbound rules themselves" in answer.text
+
+
+async def test_a_segment_without_rules_says_so() -> None:
+    def empty(modules: Any) -> None:
+        outbound(modules).clear()
+
+    answer = await asked(lab(profile=empty))
+    assert "[Global Segment] outbound, first match wins\n  no rules" in answer.text
+
+
+async def test_a_business_policy_lists_its_rules_then_the_default_rules() -> None:
+    answer = await asked(lab(), "business_policy")
+    lines = answer.text.splitlines()
+    assert lines[1] == (
+        "left out where usual: internet multi-path, edges multi-path, NSDs direct,"
+        " links auto"
+    )
+    assert lines[2] == "[Global Segment] business policy, first match wins"
+    assert [line.split()[0] for line in lines[3:26]] == [str(n) for n in range(1, 24)]
+    assert lines[26] == "[Global Segment] default rules, after the rules above"
+    assert [line.split(":")[0].strip() for line in lines[27:31]] == [
+        "Default-Internet-UDP",
+        "Default-Internet-Other",
+        "Default-Any-UDP",
+        "Default-Any-Other",
+    ]
+
+
+def many_rules(modules: Any) -> None:
+    rows = outbound(modules)
+    rows[:0] = [
+        copy.deepcopy(rows[0]) | {"name": f"block-{n:03}", "ruleLogicalId": f"m-{n}"}
+        for n in range(210)
+    ]
+
+
+async def test_a_long_rule_list_is_cut_and_continues_where_it_stopped() -> None:
+    vco = lab(profile=many_rules)
+    view = await opened(vco)
+    found: list[str] = []
+    offset, answers = 0, 0
+    while True:
+        answer = await view.edge("ut1-spoke-2", "firewall", offset)
+        assert len(answer.text) <= LONGEST
+        lines = answer.text.splitlines()
+        assert lines[1].startswith("firewall ON")
+        assert lines[2].startswith("[Global Segment]")
+        found += [line.split()[0] for line in lines if line.startswith("  ")]
+        answers += 1
+        if not answer.truncated:
+            break
+        assert "of 212 rules. Next: section=firewall offset=" in lines[-1]
+        offset = int(lines[-1].rpartition("=")[2])
+    assert found == [str(n) for n in range(1, 213)]
+    assert 1 < answers < 6
+    assert vco.count(STACK) == 1
+
+
+async def test_a_policy_that_is_cut_counts_its_default_rules_too() -> None:
+    def many(modules: Any) -> None:
+        rows = modules["QOS"]["data"]["segments"][0]["rules"]
+        rows += [copy.deepcopy(rows[0]) | {"name": f"more-{n}"} for n in range(200)]
+
+    answer = await asked(lab(profile=many), "business_policy")
+    assert "of 227 rules and default rules. Next: section=business_policy" in (
+        answer.text
+    )
+
+
+@pytest.mark.parametrize("module", ["firewall", "QOS"])
+async def test_the_rules_are_in_the_order_the_effective_view_gives(
+    module: str,
+) -> None:
+    vco = lab()
+    key, section = {
+        "firewall": ("outbound", "firewall"),
+        "QOS": ("rules", "business_policy"),
+    }[module]
+    own = [renamed_rule(vco, module, key, name) for name in ("own-1", "own-2")]
+    own_segment(vco, module, **{key: own})
+    edge: Any = vco.edges["ut1-spoke-2"]["modules"]
+    profile: Any = vco.profiles["ut1-spoke"]["modules"]
+    if module == "firewall":
+        segments = effective_view(
+            FirewallData[Edge].model_validate(edge[module]["data"]),
+            FirewallData[Profile].model_validate(profile[module]["data"]),
+            FirewallData[Effective],
+        ).segments
+        expected = [rule.value.name for rule in segments[0].outbound]
+    else:
+        policies = effective_view(
+            QosData[Edge].model_validate(edge[module]["data"]),
+            QosData[Profile].model_validate(profile[module]["data"]),
+            QosData[Effective],
+        ).segments
+        expected = [rule.value.name for rule in policies[0].rules]
+    lines = (await asked(vco, section)).text.splitlines()
+    shown = [line for line in lines if line.startswith("  ")][: len(expected)]
+    assert len(expected) > 3
+    for line, name in zip(shown, expected, strict=True):
+        assert name in line
+
+
+async def test_the_summary_gives_sizes_and_the_firewall_switch() -> None:
+    answer = await asked(lab(), None)
+    lines = answer.text.splitlines()
+    assert lines[0] == HEAD
+    assert "firewall ON [profile], 2 rules" in answer.text
+    assert "business_policy 23 rules" in answer.text
+    assert "block-x" not in answer.text
+
+
+async def test_the_summary_counts_the_rules_that_cannot_be_read() -> None:
+    answer = await asked(lab(profile=match_dscp), None)
+    assert "firewall ON [profile], 2 rules (1 cannot be shown)" in answer.text
+
+
+@pytest.mark.parametrize(
+    ("asked_name", "expected"),
+    [
+        ("ut1-spoke-3", ["ut1-spoke-1", "ut1-spoke-2"]),
+        ("UT1-SPOKE-2", ["ut1-spoke-2"]),
+        ("spoke-2", ["ut1-spoke-2"]),
+    ],
+)
+async def test_an_unknown_edge_gives_the_closest_names(
+    asked_name: str, expected: list[str]
+) -> None:
+    vco = lab()
+    answer = await (await opened(vco)).edge(asked_name)
+    assert f"no edge is named {asked_name}" in answer.text
+    for name in expected:
+        assert name in answer.text
+    assert vco.count(STACK) == 0
+
+
+async def test_a_name_of_the_other_kind_is_pointed_out() -> None:
+    answer = await (await opened(lab())).edge("ut1-spoke")
+    assert "ut1-spoke is a profile" in answer.text
+
+
+async def test_an_unknown_profile_gives_the_closest_names() -> None:
+    answer = await (await opened(lab())).profile("ut1-spok")
+    assert "no profile is named ut1-spok; closest: ut1-spoke" in answer.text
+
+
+async def test_an_edge_that_cannot_be_read_gives_the_reason_and_no_section() -> None:
+    vco = lab()
+    vco.failing.add((STACK, 7591))
+    answer = await (await opened(vco)).edge("ut1-spoke-1", "firewall")
+    assert "read failed: edge ut1-spoke-1: " in answer.text
+    assert "rules" not in answer.text
+    assert answer.unseen[0].kind == "failed"
+
+
+async def test_an_unknown_section_is_refused() -> None:
+    with pytest.raises(ValueError, match="firewall, business_policy"):
+        await asked(lab(), "nat")
+
+
+def change_rule(change: Callable[[Any], None]) -> Callable[[Any], None]:
+    return lambda modules: change(outbound(modules)[0])
+
+
+def ipv4(**match: Any) -> Callable[[Any], None]:
+    def change(rule: Any) -> None:
+        for key in ("dAddressGroup", "dipV6", "sipV6"):
+            rule["match"].pop(key)
+        rule["match"] |= {"ipVersion": "IPv4", **match}
+
+    return change_rule(change)
+
+
+@pytest.mark.parametrize(
+    ("change", "text"),
+    [
+        (
+            ipv4(dip="10.9.1.1", proto=6, dport_low=443, dport_high=445),
+            "tcp to 10.9.1.1/32 ports 443-445",
+        ),
+        (
+            ipv4(sip="10.1.0.0", ssm="255.255.0.0", dip="10.9.1.1"),
+            "from 10.1.0.0/16 to 10.9.1.1/32",
+        ),
+    ],
+)
+async def test_a_match_is_written_in_the_words_of_the_rule(
+    change: Callable[[Any], None], text: str
+) -> None:
+    lines = (await asked(lab(profile=change))).text.splitlines()
+    assert lines[3] == f"  1 block-x: {text} -> deny [profile]"
+
+
+async def test_a_comment_is_quoted_on_the_rules_own_line() -> None:
+    def comment(rule: Any) -> None:
+        rule["comments"] = [{"message": "asked for by\nthe DC team"}]
+
+    lines = (await asked(lab(profile=change_rule(comment)))).text.splitlines()
+    assert lines[3].endswith('[profile]  comment "asked for by\\nthe DC team"')
+
+
+async def test_the_time_shown_is_when_the_edge_was_read() -> None:
+    assert f"{READ_AT:%H:%M:%S}" in (await asked(lab())).text
+
+
+async def test_an_edge_rule_finds_its_backhaul_hub_in_the_profiles_vpn() -> None:
+    vco = LabVco("30-default-rules-saved")
+    [backhaul] = [
+        row
+        for row in as_list(rows_at(rule_step("02-backhaul"), "segments")[0]["rules"])
+        if as_object(row)["name"] == "critical-app"
+    ]
+    own_segment(vco, "QOS", rules=[as_object(backhaul) | {"name": "own"}])
+    lines = (await asked(vco, "business_policy")).text.splitlines()
+    assert "internet backhaul through ut1-hub-1" in lines[3]
+    assert lines[3].endswith(" [edge]")
