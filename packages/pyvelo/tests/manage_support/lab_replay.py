@@ -1,7 +1,7 @@
 import functools
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Final, cast
 
@@ -70,6 +70,7 @@ ANSWERED_TABLES: Final = {
     "edge/edgeProvision": "edge",
 }
 CONFIGURATION: Final = "configuration/getConfiguration"
+UPDATE: Final = "configuration/updateConfigurationModule"
 SCRUBBED_ANSWER: Final = frozenset({"activationKey"})
 ROWS: Final = {
     "enterprise/getObjectGroups": OBJECT_ROW,
@@ -323,6 +324,37 @@ def _sent(exchange: Exchange) -> Json:
     )
 
 
+def _modules_read(exchange: Exchange) -> dict[int, Row]:
+    records = {
+        CONFIGURATION: [as_object(exchange.result)],
+        "edge/getEdgeConfigurationStack": _rows(exchange.result),
+    }.get(exchange.method, [])
+    return {m["id"]: m for r in records for m in _rows(r, "modules")}
+
+
+def _conditional_write_differences(
+    want: Exchange, got: Exchange, lab: dict[int, Row], fake: dict[int, Row], at: str
+) -> tuple[Exchange, list[str]]:
+    """*got* as the recordings send it: with no version, and with unchanged refs.
+
+    The version must be the one last read, and refs left out must be ones the lab
+    run sent just as it had read them.
+    """
+    if got.method != UPDATE or "version" in want.params or "version" not in got.params:
+        return got, []
+    found: list[str] = []
+    params = {k: v for k, v in got.params.items() if k != "version"}
+    if got.params["version"] != fake[params["id"]]["version"]:
+        found.append(f"{at}: the version is not the one read")
+    if "refs" not in params["_update"]:
+        sent, read = want.params["_update"]["refs"], lab[want.params["id"]].get("refs")
+        if comparable(sent or None) != comparable(read or None):
+            found.append(f"{at}: changed refs were left out")
+        refs = fake[params["id"]].get("refs") or {}
+        params["_update"] = {**params["_update"], "refs": refs}
+    return replace(got, params=params), found
+
+
 def exchange_differences(
     ids: Ids, lab: tuple[Exchange, ...], fake: list[Exchange], label: str
 ) -> list[str]:
@@ -337,10 +369,17 @@ def exchange_differences(
     fake = [e for e in fake if compared(e)]
     methods = [e.method for e in lab], [e.method for e in fake]
     found = [] if methods[0] == methods[1] else [f"{label}: methods {methods}"]
+    lab_modules, fake_modules = dict[int, Row](), dict[int, Row]()
     for n, (want, got) in enumerate(zip(lab, fake, strict=False), start=1):
         if want.method != got.method:
             break
         at = f"{label} {n} {want.method}"
+        lab_modules |= _modules_read(want)
+        fake_modules |= _modules_read(got)
+        got, unlike = _conditional_write_differences(  # noqa: PLW2901
+            want, got, lab_modules, fake_modules, at
+        )
+        found += unlike
         found += ids.differences(
             resources(want.method, want.params, want.result),
             resources(got.method, got.params, got.result),

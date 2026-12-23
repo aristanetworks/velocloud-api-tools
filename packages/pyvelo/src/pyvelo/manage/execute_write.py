@@ -13,8 +13,10 @@ from pyvelo.manage.bindings.edge_lan import EdgeLan
 from pyvelo.manage.bindings.helpers import edge_profile_data, module_data
 from pyvelo.manage.bindings.module_writes import (
     module_payload,
+    module_version,
     put_creation,
     put_source,
+    refs_to_send,
 )
 from pyvelo.manage.bindings.put_helpers import with_module
 from pyvelo.manage.compliance import PutModule
@@ -41,8 +43,11 @@ class ModuleWrite:
     """The update to send, whether it changes the module, its value and its marker."""
 
     module_id: int
+    version: str
+    """The version of the module the write was built from."""
     data: dict[str, Json]
-    refs: dict[str, Json]
+    refs: dict[str, Json] | None
+    """The refs to send; None leaves them out, and the VCO keeps its own."""
     changes: bool
     value: Profile | Edge | None
     """The user value written; None for a creation write."""
@@ -203,4 +208,13 @@ def build_write(step: Write, fetched: Snapshot, context: Context) -> ModuleWrite
     same = same_json(changed_data, before_data) and same_json(changed_refs, before_refs)
     sending = Sending(frozenset(fields), under(leaves, fields))
     preserved = put.preserved if isinstance(put, _Put) else frozenset[FieldPath]()
-    return ModuleWrite(module_id, data, refs, not same, value, sending, preserved)
+    return ModuleWrite(
+        module_id,
+        module_version(put.read, source),
+        data,
+        refs_to_send(source, data, before_refs, refs),
+        not same,
+        value,
+        sending,
+        preserved,
+    )

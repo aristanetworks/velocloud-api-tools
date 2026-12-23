@@ -52,8 +52,8 @@ from typing import Any, cast
 import httpx2
 from pydantic import MISSING
 
-from pyvelo.client.derived_refs import APPEND_ONLY_REF_NAMES
 from pyvelo.client.exceptions import PRECONDITION_FAILED
+from pyvelo.client.ref_names import APPEND_ONLY_REF_NAMES, REBUILDING_MODULES
 from pyvelo.client.schemas.configuration import (
     ConfigurationModuleBase,
     EdgeConfiguration,
@@ -74,7 +74,6 @@ _DELETE_PATH = "configuration.deleteConfigurationModule"
 _STACK_PATH = "edge.getEdgeConfigurationStack"
 _MODULES_PATH = "configuration.getConfigurationModules"
 _COMPOSED_PATH = "edge.getEdgeConfigurationModules"
-_PROCESSOR_MODULES = ("deviceSettings", "QOS")
 _SERVICE_OBJECT = "NETWORK_SERVICE"
 _REQUIRED_ROW_IDS = ("configurationId", "moduleId", "enterpriseObjectId")
 _RULE_ID = "ruleLogicalId"
@@ -1073,7 +1072,7 @@ class ModuleStore:
 
         The update sends no refs.
         """
-        if row.get("name") not in _PROCESSOR_MODULES:
+        if row.get("name") not in REBUILDING_MODULES:
             return False
         if row["id"] not in self.processor_refs or not isinstance(data, dict):
             return False

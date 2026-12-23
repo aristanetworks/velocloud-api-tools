@@ -15,9 +15,6 @@ from uuid import UUID
 import pytest
 from pydantic import MISSING
 from pyvelo.client.derived_refs import (
-    ALWAYS_SEND_REFS,
-    APPEND_ONLY_REF_NAMES,
-    PROCESSOR_REF_NAMES,
     DerivedRefs,
     PlanWarning,
     RefChange,
@@ -35,6 +32,11 @@ from pyvelo.client.models.configuration.device_settings.segment import (
 )
 from pyvelo.client.models.configuration.ref_owners import fill_ref_only
 from pyvelo.client.module_write import wire_dump
+from pyvelo.client.ref_names import (
+    APPEND_ONLY_REF_NAMES,
+    PROCESSOR_REF_NAMES,
+    REBUILDING_MODULES,
+)
 from pyvelo.client.schemas.configuration import (
     ConfigurationModuleBase,
     DeviceSettingsConfigurationModule,
@@ -193,7 +195,7 @@ def test_the_name_sets_are_the_ones_of_the_plan() -> None:
     assert len(PROCESSOR_REF_NAMES) == 13
     assert "deviceSettings:vnfs:edge" in PROCESSOR_REF_NAMES
     assert "deviceSettings:wssIntegration" in PROCESSOR_REF_NAMES
-    assert {"deviceSettings", "QOS"} == ALWAYS_SEND_REFS
+    assert {"deviceSettings", "QOS"} == REBUILDING_MODULES
 
 
 async def test_setting_a_provider_adds_exactly_one_five_field_row() -> None:

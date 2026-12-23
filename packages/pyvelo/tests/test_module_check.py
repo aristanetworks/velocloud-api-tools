@@ -13,11 +13,7 @@ from typing import Any, cast, override
 import pytest
 from pydantic import MISSING
 from pyvelo.client import VcoClient
-from pyvelo.client.derived_refs import (
-    APPEND_ONLY_REF_NAMES,
-    PROCESSOR_REF_NAMES,
-    RefChange,
-)
+from pyvelo.client.derived_refs import RefChange
 from pyvelo.client.enums.configuration import ConfigurationModuleName
 from pyvelo.client.exceptions import (
     ConfigConflictError,
@@ -36,6 +32,7 @@ from pyvelo.client.module_check import (
 )
 from pyvelo.client.module_plan import ModulePlan, ModuleWrite
 from pyvelo.client.module_write import MODULE_REWRITES, plan_module
+from pyvelo.client.ref_names import APPEND_ONLY_REF_NAMES, PROCESSOR_REF_NAMES
 from pyvelo.client.schemas.configuration import (
     ConfigurationModuleBase,
     DeviceSettingsConfigurationModule,

@@ -611,7 +611,13 @@ def _check_stored[M: ConfigurationModuleBase](
 ) -> ModuleWrite[M]:
     """Verify the stored changes and chain any refusal to the write error."""
     try:
-        write = check_module_write(sending.module, sending.plan, stored, answer=answer)
+        write = check_module_write(
+            sending.module,
+            sending.plan,
+            stored,
+            answer=answer,
+            skipped=refusal is not None and refusal.skipped,
+        )
         return replace(write, server_changes=(*merged, *write.server_changes))
     except ModuleWriteError as outcome:
         if refusal is None:
@@ -657,7 +663,10 @@ def _written(
         error=answer.error, rows=answer.rows
     ):
         raise ConfigConflictError(
-            request.configuration_module_id, version, "no rows were modified"
+            request.configuration_module_id,
+            version,
+            "no rows were modified",
+            skipped=True,
         )
     if answer.error:
         raise VcoOperationError("update configuration module", answer.error)

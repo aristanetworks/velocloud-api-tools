@@ -197,7 +197,7 @@ from pyvelo.client import (
     WriteNotAppliedError,
     WriteOutcomeUnknownError,
 )
-from pyvelo.client.derived_refs import APPEND_ONLY_REF_NAMES, sends_refs_always
+from pyvelo.client.derived_refs import sends_refs_always
 from pyvelo.client.enums.configuration import ConfigurationModuleName
 from pyvelo.client.enums.profiles import (
     GetConfigurationWith,
@@ -210,6 +210,7 @@ from pyvelo.client.exceptions import (
 )
 from pyvelo.client.module_write import data_model
 from pyvelo.client.protocol import group_for
+from pyvelo.client.ref_names import APPEND_ONLY_REF_NAMES
 from pyvelo.client.schemas.configuration import (
     AnyStoredModule,
     ConfigurationModuleBase,

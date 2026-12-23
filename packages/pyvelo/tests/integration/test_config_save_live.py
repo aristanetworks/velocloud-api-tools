@@ -104,7 +104,6 @@ from pyvelo.client import (
     VcoError,
     WriteNotAppliedError,
 )
-from pyvelo.client.derived_refs import APPEND_ONLY_REF_NAMES
 from pyvelo.client.enums.configuration import ConfigurationModuleName as Name
 from pyvelo.client.models.configuration import (
     DeviceSettingsData,
@@ -115,6 +114,7 @@ from pyvelo.client.models.configuration import (
 from pyvelo.client.models.configuration.qos.qoe import QoeSettings
 from pyvelo.client.module_check import has_checkable_change
 from pyvelo.client.module_write import plan_module, update_request, wire_dump
+from pyvelo.client.ref_names import APPEND_ONLY_REF_NAMES
 from pyvelo.client.schemas.configuration import (
     AnyStoredModule,
     ConfigurationModuleBase,

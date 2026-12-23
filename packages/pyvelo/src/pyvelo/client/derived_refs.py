@@ -17,7 +17,7 @@ import copy
 import operator
 import uuid
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Final, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from pyvelo.client.hub_services import HubServiceTable, hub_name
 from pyvelo.client.models.configuration.ref_owners import (
@@ -30,6 +30,7 @@ from pyvelo.client.models.configuration.ref_owners import (
     rows_named,
     segment_object_ids,
 )
+from pyvelo.client.ref_names import APPEND_ONLY_REF_NAMES, REBUILDING_MODULES
 from pyvelo.client.schemas.configuration import module_name
 from pyvelo.core import ConfigContext, OwnsRef, RefOnly, VcoModel
 from pyvelo.core.identity import (
@@ -53,46 +54,6 @@ if TYPE_CHECKING:
 
     from pyvelo.client.schemas.configuration import ConfigurationModuleBase
     from pyvelo.core.base import IdentityLookup
-
-APPEND_ONLY_REF_NAMES: Final = frozenset(
-    {"deviceSettings:vnfs:edge", "objectGroup:addressGroup", "objectGroup:portGroup"}
-)
-"""Ref names whose rows the VCO keeps itself: a write sends none of their rows.
-
-A row of one of these names is never planned as removed and never ``left_out``;
-it is left out of the refs sent, and the VCO stores the ones it holds again.
-"""
-
-PROCESSOR_REF_NAMES: Final = frozenset(
-    {
-        "deviceSettings:handOffGateways:gateways",
-        "deviceSettings:handOffControllers:gateways",
-        "deviceSettings:css:site",
-        "deviceSettings:vnfs:edge",
-        "deviceSettings:securityVnf:service",
-        "deviceSettings:securityVnf:license",
-        "deviceSettings:vnfs:vnfImage",
-        "deviceSettings:edgeDirectNvs:site",
-        "deviceSettings:zscaler:iaasSubscription",
-        "deviceSettings:zscaler:mtgreSite",
-        "deviceSettings:zscaler:location",
-        "deviceSettings:zscaler:subLocation",
-        "deviceSettings:wssIntegration",
-    }
-)
-"""Ref names the VCO's inline processors manage.
-
-Their rows are passed through as read and are not compared after the write; a
-difference is a server change. ``deviceSettings:vnfs:edge`` is also
-append-only, and that wins when the refs to send are built.
-"""
-
-ALWAYS_SEND_REFS: Final = frozenset({"deviceSettings", "QOS"})
-"""Modules whose write always carries their complete refs when they have segments.
-
-The VCO runs its processors on every write of such a module, whatever changed;
-a write without refs could make them replace the module's whole association set.
-"""
 
 _ONLY_THE_EDIT = "the plan changes only what the edit adds or removes"
 
@@ -588,12 +549,13 @@ def sends_refs_always(
 ) -> bool:
     """Whether a write of *module* with *payload* carries its refs whatever changed.
 
-    True for a module that is not new, of a name in ``ALWAYS_SEND_REFS``,
-    whose payload ``segments`` is a non-empty list.
+    True for a module that is not new, of a name in ``REBUILDING_MODULES``,
+    whose payload ``segments`` is a non-empty list: sent without refs, such a
+    write could lose the module's whole association set.
     """
     return (
         not module.is_new
-        and module_name(module) in ALWAYS_SEND_REFS
+        and module_name(module) in REBUILDING_MODULES
         and _non_empty_list(payload.get("segments"))
     )
 

@@ -6,12 +6,12 @@ written; stop = where and why a run ended before its last step.
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Final
+from typing import Final, get_args
 
 import httpx2
 from pydantic import ValidationError
 
-from pyvelo.client.exceptions import VcoOperationError
+from pyvelo.client.exceptions import ConfigConflictError, VcoOperationError
 from pyvelo.core.errors import VcoError
 from pyvelo.core.json import Json
 from pyvelo.manage import operations as ops
@@ -34,10 +34,11 @@ from pyvelo.manage.execute_record import (
 )
 from pyvelo.manage.execute_write import ModuleWrite, build_write, module_of
 from pyvelo.manage.flatten import FieldPath, flatten, under
+from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.observe import ObserveError
 from pyvelo.manage.operations.change import GroupUpdate
 from pyvelo.manage.read import Seen, building_of, read_snapshot
-from pyvelo.manage.snapshot import Snapshot
+from pyvelo.manage.snapshot import Module, Snapshot
 from pyvelo.manage.state import Sending, StateStore
 from pyvelo.manage.steps import Call, Step, Write, render_step
 from pyvelo.manage.store_writes import StoreWrite
@@ -98,6 +99,22 @@ def _lost(error: Exception) -> _Stopped:
         f"the step was sent, but its answer was lost: {error};"
         " the VCO may have applied it"
     )
+
+
+_EDGE_SOURCES: Final[tuple[Module, ...]] = get_args(Module.__value__)
+
+
+def _edges_changed(before: Snapshot, after: Snapshot, profile: str) -> list[str]:
+    return [
+        name
+        for name, edge in sorted(before.edges.items())
+        if edge.profile is not None
+        and edge.profile.record["name"] == profile
+        and any(
+            module_changed(before, after, ResourceKey("Edge", name), source)
+            for source in _EDGE_SOURCES
+        )
+    ]
 
 
 @dataclass
@@ -212,6 +229,38 @@ class _Run:
         except (PutError, ValidationError) as error:
             raise _Stopped(f"cannot build the write: {error}") from error
 
+    async def _conflict(
+        self,
+        step: Write,
+        built: ModuleWrite,
+        fetched: Snapshot,
+        error: ConfigConflictError,
+    ) -> _Stopped:
+        """The stop for a module that changed between *fetched* and the write."""
+        key, module = step.resource, f"{step.source} of {step.resource.label}"
+        if not error.skipped:
+            return _Stopped(
+                f"the VCO refused the write: {module} changed outside the run since it"
+                " was read; nothing stored"
+            )
+        self.sent += 1
+        told = (
+            f"{module} changed outside the run as it was written; the VCO skipped the"
+            " data"
+        )
+        if built.refs is not None:
+            told += " but stored the refs sent"
+        if key.kind != "Profile":
+            return _Stopped(told)
+        told += "; edges on the profile may have changed all the same"
+        try:
+            after = await self._read(sent=True)
+        except _Stopped as stopped:
+            return _Stopped(f"{told}; {stopped}")
+        if edges := _edges_changed(fetched, after, key.name):
+            told += f"; now read differently: {', '.join(edges)}"
+        return _Stopped(told)
+
     async def _write(self, step: Write, index: int) -> None:
         key = step.resource
         built, fetched = await self._built(step, index)
@@ -222,9 +271,12 @@ class _Run:
                     self.context.client,
                     built.module_id,
                     built.data,
-                    built.refs,
-                    enterprise_of(fetched),
+                    refs=built.refs,
+                    version=built.version,
+                    enterprise_id=enterprise_of(fetched),
                 )
+            except ConfigConflictError as error:
+                raise await self._conflict(step, built, fetched, error) from error
             except _MAYBE_SENT as error:
                 self.sent += 1
                 raise _lost(error) from error

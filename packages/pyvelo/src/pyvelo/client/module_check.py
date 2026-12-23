@@ -39,8 +39,6 @@ from typing import Any, cast
 from pydantic import MISSING
 
 from pyvelo.client.derived_refs import (
-    APPEND_ONLY_REF_NAMES,
-    PROCESSOR_REF_NAMES,
     RefChange,
     row_field,
     same_identity,
@@ -53,6 +51,7 @@ from pyvelo.client.exceptions import (
 )
 from pyvelo.client.module_plan import ModulePlan, ModuleWrite
 from pyvelo.client.module_write import MODULE_REWRITES, data_model
+from pyvelo.client.ref_names import APPEND_ONLY_REF_NAMES, PROCESSOR_REF_NAMES
 from pyvelo.client.schemas.configuration import ConfigurationModuleBase
 from pyvelo.core.base import key_part
 from pyvelo.core.narrowing import is_dict, is_list
@@ -333,6 +332,7 @@ def check_module_write[M: ConfigurationModuleBase](
     stored: ConfigurationModuleBase,
     *,
     answer: WriteAnswer = "row",
+    skipped: bool = False,
 ) -> ModuleWrite[M]:
     """The outcome of writing *plan* to *module*, which the VCO now holds as *stored*.
 
@@ -340,7 +340,8 @@ def check_module_write[M: ConfigurationModuleBase](
     it is of the class of *module*. *answer* says what the VCO said of the
     write (``WriteAnswer``); after ``"refused"``, *stored* is from the read
     after the refusal, and for ``"stale"``, which sends nothing, from the read
-    that found the version changed.
+    that found the version changed. *skipped* says a ``"refused"`` write was
+    answered with zero rows, and is told in the ``ConfigConflictError``.
 
     The data is checked against the raw data as read (without reconciled
     segments, so those are planned changes too) and the refs of *module*
@@ -414,6 +415,7 @@ def check_module_write[M: ConfigurationModuleBase](
             detail,
             stated=answer == "refused",
             sent=answer != "stale",
+            skipped=skipped,
             module_name=plan.name,
             plan=plan,
             module=stored,
