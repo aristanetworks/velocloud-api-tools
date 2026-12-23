@@ -7,9 +7,10 @@ lines under the table explain each mark.
 
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from functools import cached_property
 from itertools import groupby
-from typing import Final, Literal
+from typing import Final, Literal, get_args
 
 from pyvelo.core import Origin
 from pyvelo.manage.model.rule_match import Side
@@ -24,22 +25,15 @@ _UNKNOWN: Final = "?"
 _USUAL: Final = "usual"
 _LONGEST_CELL: Final = 240
 _LONGEST_NOTES: Final = 2000
-_TITLES: Final[Mapping[Literal["firewall", "business_policy"], tuple[Cell, ...]]] = {
-    "firewall": ("from", "to", "service", "action"),
-    "business_policy": ("from", "to", "service", "app", "action", "route"),
-}
-_WHERE_USED: Final[tuple[Cell, ...]] = ("app", "comment")
-_ORDER: Final[tuple[Cell, ...]] = (
-    "from",
-    "to",
-    "service",
-    "app",
-    "action",
-    "route",
-    "comment",
-)
+_LONGEST_USUAL: Final = 160
+IP_NOT_STATED: Final = "IP version not stated"
 
 type RuleSection = Literal["firewall", "business_policy"]
+_ALWAYS: Final[Mapping[RuleSection, frozenset[Cell]]] = {
+    "firewall": frozenset({"from", "to", "service", "action"}),
+    "business_policy": frozenset({"from", "to", "service", "app", "action", "route"}),
+}
+_WHERE_USED: Final = frozenset[Cell]({"app", "comment"})
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -58,15 +52,19 @@ class RuleItem(Item):
     """Each field that is not understood, and the cell it belongs in, if any."""
 
     @property
+    def ip_versions(self) -> frozenset[int]:
+        """The IP versions the rule matches."""
+        return frozenset(v for v in (4, 6) if f"IPv{v}" in self.version)
+
+    @property
     def unknown_cells(self) -> frozenset[Cell | None]:
         """The cells with a field that is not understood."""
         return frozenset(cell for cell, _ in self.problems)
 
 
-def _most_common(found: Iterable[str]) -> str:
-    """The most common text, where it is there twice."""
-    [(text, count)] = Counter(found).most_common(1) or [("", 0)]
-    return text if count > 1 else ""
+def most_common(found: Iterable[str]) -> str:
+    """The text there is most of; none for no texts."""
+    return next((text for text, _ in Counter(found).most_common(1)), "")
 
 
 def _escaped(cell: str) -> str:
@@ -92,38 +90,48 @@ class RuleTable:
 
     section: RuleSection
     rules: Sequence[RuleItem]
-    columns: tuple[Cell, ...] = field(init=False)
-    usual: Mapping[Cell, str] = field(init=False)
-    version: str = field(init=False)
-    has_origins: bool = field(init=False)
-    has_segments: bool = field(init=False)
 
-    def __post_init__(self) -> None:
-        """Find what the rules share."""
-
-        def is_used(cell: Cell) -> bool:
-            return any(r.cells[cell] or cell in r.unknown_cells for r in self.rules)
-
-        def usual(cell: Cell) -> str:
-            understood = (r for r in self.rules if cell not in r.unknown_cells)
-            return _most_common(rule.cells[cell] for rule in understood)
-
-        columns = tuple(
+    @cached_property
+    def columns(self) -> tuple[Cell, ...]:
+        """The columns after the name: always there, or used by some rule."""
+        always = _ALWAYS[self.section]
+        return tuple(
             cell
-            for cell in _ORDER
-            if cell in _TITLES[self.section] or (cell in _WHERE_USED and is_used(cell))
+            for cell in get_args(Cell.__value__)
+            if cell in always or (cell in _WHERE_USED and self._is_used(cell))
         )
-        versions = Counter(rule.version for rule in self.rules if rule.version)
-        for name, value in {
-            "columns": columns,
-            "usual": {
-                cell: usual(cell) for cell in ("action", "route") if cell in columns
-            },
-            "version": next((one for one, _ in versions.most_common(1)), ""),
-            "has_origins": len({rule.origin for rule in self.rules}) > 1,
-            "has_segments": len({rule.segment for rule in self.rules}) > 1,
-        }.items():
-            object.__setattr__(self, name, value)
+
+    def _is_used(self, cell: Cell) -> bool:
+        return any(
+            rule.cells[cell] or cell in rule.unknown_cells for rule in self.rules
+        )
+
+    @cached_property
+    def usual(self) -> Mapping[Cell, str]:
+        """The action and route a blank cell stands for; none where none is common."""
+        cells: tuple[Cell, ...] = ("action", "route")
+        return {cell: self._usual(cell) for cell in cells if cell in self.columns}
+
+    def _usual(self, cell: Cell) -> str:
+        understood = [r for r in self.rules if cell not in r.unknown_cells]
+        found = most_common(rule.cells[cell] for rule in understood)
+        is_shared = sum(rule.cells[cell] == found for rule in understood) > 1
+        return found if is_shared and len(found) <= _LONGEST_USUAL else ""
+
+    @cached_property
+    def version(self) -> str:
+        """The IP version of most rules."""
+        return most_common(rule.version for rule in self.rules if rule.version)
+
+    @cached_property
+    def has_origins(self) -> bool:
+        """Whether the rules come from more than one layer."""
+        return len({rule.origin for rule in self.rules}) > 1
+
+    @cached_property
+    def has_segments(self) -> bool:
+        """Whether the rules are in more than one segment."""
+        return len({rule.segment for rule in self.rules}) > 1
 
     @property
     def head(self) -> list[str]:
@@ -146,18 +154,17 @@ class RuleTable:
         said = rule.cells[cell]
         if cell == "service" and rule.version != self.version:
             said = " ".join(filter(None, (rule.version, said)))
-        said = clipped(said, _LONGEST_CELL)
+        shown = clipped(said, _LONGEST_CELL)
         if cell in rule.unknown_cells:
-            return f"{said} {_UNKNOWN}".strip()
+            return f"{shown} {_UNKNOWN}".strip()
         if cell in self.usual:
-            usual = self.usual[cell]
-            return "" if said == usual else said or _USUAL
-        return said
+            return "" if said == self.usual[cell] else shown or _USUAL
+        return shown
 
     def _row(self, rule: RuleItem, marks: Mapping[str, str]) -> str:
         own = [marks[text] for cell, text in rule.problems if self._is_apart(cell)]
         origin = [str(rule.origin)] if self.has_origins else []
-        name = " ".join((clipped(rule.name, _LONGEST_CELL), *own))
+        name = " ".join((clipped(rule.name, _LONGEST_CELL), *dict.fromkeys(own)))
         cells = [rule.number, name, *origin]
         cells += [self._cell(rule, cell) for cell in self.columns]
         while not cells[-1]:
@@ -196,6 +203,13 @@ class RuleTable:
             if self._is_apart(cell)
         )
         marks = {text: f"!{count}" for count, text in enumerate(apart, start=1)}
+        notes = list(self._notes(rules, marks))
+        if len(items) == 1 and sum(map(len, notes)) > _LONGEST_NOTES:
+            marks = dict.fromkeys(apart, "!")
+            fields = (
+                text.partition(" is ")[0] for rule in rules for _, text in rule.problems
+            )
+            notes = [clipped(", ".join(dict.fromkeys(fields)), _LONGEST_NOTES)]
         lines: list[str] = []
         heading = ""
         for item in items:
@@ -204,7 +218,4 @@ class RuleTable:
             lines.append(
                 self._row(item, marks) if isinstance(item, RuleItem) else item.text
             )
-        notes = list(self._notes(rules, marks))
-        if len(items) == 1 and sum(map(len, notes)) > _LONGEST_NOTES:
-            notes = [", ".join(note.partition(" is ")[0] for note in notes)]
         return [*lines, *(["not understood:", *notes] if notes else [])]

@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from pyvelo.client.models.configuration.firewall import FirewallData
 from pyvelo.client.models.configuration.firewall.common import FirewallRuleAction
 from pyvelo.core import Edge, Effective, Origin, Profile, Resolved, effective_view
-from pyvelo.core.json import Absent, Json
+from pyvelo.core.json import ABSENT, Absent, Json
 from pyvelo.manage.bindings.base import Names, Unrepresentable
 from pyvelo.manage.bindings.business_policy_get import (
     DEFAULT_MATCH,
@@ -39,7 +39,7 @@ from pyvelo.view.answer import (
 )
 from pyvelo.view.layers import LayeredSegment, Subject, label
 from pyvelo.view.lines import NO_PROFILE
-from pyvelo.view.match_text import MATCH, Cell, Matched, match_cell, match_words
+from pyvelo.view.match_text import MATCH, MATCH_CELLS, Cell, Matched, match_words
 from pyvelo.view.policy_text import (
     ACTION,
     Given,
@@ -47,7 +47,7 @@ from pyvelo.view.policy_text import (
     policy_words,
     scope_text,
 )
-from pyvelo.view.rule_table import DEFAULT_MARK, RuleItem
+from pyvelo.view.rule_table import DEFAULT_MARK, IP_NOT_STATED, RuleItem
 from pyvelo.view.section import Shown
 from pyvelo.view.stored_rule import Problem, Say, StoredRule, flag, one_of, text
 
@@ -82,7 +82,7 @@ def _cell(problem: Problem) -> Cell | None:
     part, *inner = problem.path
     key = str(inner[0]) if inner else ""
     if part == MATCH:
-        return match_cell(key)
+        return MATCH_CELLS.get(key)
     if part == ACTION:
         return action_cell(key)
     if part == COMMENTS_KEY:
@@ -138,7 +138,9 @@ def _rule_item(  # noqa: PLR0913 (a rule's parts, each by keyword)
         name=shown_name(_stored_name(row)),
         origin=at.origin,
         verdict=given.action,
-        version=matched.version,
+        version=IP_NOT_STATED
+        if rule.value(MATCH, "ipVersion") is ABSENT
+        else matched.version,
         sides=matched.sides,
         cells={
             "from": ", ".join(filter(None, (source.addresses, matched.client))),

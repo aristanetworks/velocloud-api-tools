@@ -72,7 +72,8 @@ class StoredRule:
     def __init__(self, row: Mapping[str, Json]) -> None:
         """Start with every field of *row* left to put into words."""
         self._row = dict(row)
-        self._left = dict(_leaves(self._row, ()))
+        self._all = dict(_leaves(self._row, ()))
+        self._left = dict(self._all)
         self._missing: dict[RulePath, None] = {}
 
     def value(self, *path: str | int) -> Json | Absent:
@@ -110,13 +111,26 @@ class StoredRule:
         return any(at[: len(path)] == path for at in self._left)
 
     def problems(self, *under: str) -> list[Problem]:
-        """Each field in one of the parts *under* that is missing or still left."""
+        """Each field in one of the parts *under* that is missing or still left.
+
+        A list is one field where nothing in it has been put into words.
+        """
         missing = [Problem(at, "not stated") for at in self._missing_in(under)]
+        left = dict.fromkeys(self._whole(at) for at in self._left if at[0] in under)
         return missing + [
             Problem(at, json_text(value))
-            for at, value in self._left.items()
-            if at[0] in under
+            for at in left
+            if not isinstance(value := self.value(*at), Absent)
         ]
+
+    def _whole(self, at: RulePath) -> RulePath:
+        """The outermost list around *at* that is left whole, or *at* itself."""
+        for depth, step in enumerate(at):
+            if isinstance(step, int) and all(
+                one in self._left for one in self._all if one[:depth] == at[:depth]
+            ):
+                return at[:depth]
+        return at
 
     def _missing_in(self, under: tuple[str, ...]) -> list[RulePath]:
         return [at for at in self._missing if at[0] in under]

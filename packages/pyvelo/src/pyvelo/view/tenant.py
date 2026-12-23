@@ -31,7 +31,7 @@ from pyvelo.view.masking import masked_edge, masked_profile
 from pyvelo.view.not_covered import Section
 from pyvelo.view.outline import outline_items
 from pyvelo.view.reads import Reads
-from pyvelo.view.rule_answer import RULE_SECTIONS, RuleMatch, rule_answer
+from pyvelo.view.rule_answer import RULE_SECTIONS, RuleMatch, rule_answer, rule_section
 from pyvelo.view.search import (
     NEVER_SEARCHED,
     Found,
@@ -126,12 +126,12 @@ class TenantView:
         full: bool,
     ) -> Answer:
         """The answer about the one of *asked* named *name*, or why there is none."""
-        rules = None if section is None else RULE_SECTIONS.get(section)
+        rules = rule_section(section)
         if rules is None and (match is not None or full):
             raise ValueError(
                 f"match and full are for a section of rules: {', '.join(RULE_SECTIONS)}"
             )
-        wanted = None if match is None else RuleMatch(match, self._groups)
+        wanted = None if match is None else RuleMatch.of(match, self._groups)
         if name not in asked.names:
             return self._unknown(name, asked, other)
         found = await asked.get(name)

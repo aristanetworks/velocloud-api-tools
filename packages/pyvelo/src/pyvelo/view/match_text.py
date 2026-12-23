@@ -45,27 +45,25 @@ _VERSIONS: Final[Mapping[str, tuple[int, ...]]] = {
     "IPv4v6": (4, 6),
 }
 _ONE_VERSION: Final[Mapping[str, int]] = {"icmp": 4, "icmpv6": 6}
-_FROM_AND_TO: Final[Mapping[Side, str]] = {"source": "from", "destination": "to"}
+FROM_AND_TO: Final[Mapping[Side, str]] = {"source": "from", "destination": "to"}
 _PORTS: Final[Mapping[Side, str]] = {"source": "source ports", "destination": "ports"}
 _GROUPS: Final[Mapping[Kind, str]] = {
     "AddressGroup": "group",
     "ServiceGroup": "service group",
 }
+_VLAN_KEYS: Final[Mapping[Side, str]] = {"source": "svlan", "destination": "dvlan"}
 _ENDS: Final[Mapping[Side, Mapping[str, Say]]] = {
     "source": {
-        "svlan": number("VLAN {}"),
+        _VLAN_KEYS["source"]: number("VLAN {}"),
         "sInterface": text("port {}", ""),
         "smac": text("MAC address {}", _ANY),
     },
     "destination": {
-        "dvlan": number("VLAN {}"),
+        _VLAN_KEYS["destination"]: number("VLAN {}"),
         "dInterface": text("port {}", ""),
         "hostname": text("domain {}", ""),
     },
 }
-
-
-_VLAN_KEYS: Final[Mapping[Side, str]] = {"source": "svlan", "destination": "dvlan"}
 
 
 @dataclass(frozen=True)
@@ -82,8 +80,10 @@ class MatchedSide:
     group: str | None
     is_any: bool
     """Whether no address or group restricts this side."""
-    is_understood: bool
-    """Whether nothing that restricts the side's addresses is left without words."""
+    any_in: frozenset[int]
+    """The IP versions in which this side is any address."""
+    is_comparable: bool
+    """Whether an address can be compared with all that restricts this side."""
 
     @property
     def addresses(self) -> str:
@@ -99,7 +99,7 @@ class MatchedSide:
         ends = " and ".join(filter(None, (self.ends, self.service_group)))
         otherwise = "any address" if self.is_any else "some address"
         if ends or self.notes:
-            named = f"{_FROM_AND_TO[self.side]} {ends or otherwise}"
+            named = f"{FROM_AND_TO[self.side]} {ends or otherwise}"
             return " ".join(filter(None, (named, self.notes, self.ports)))
         return self.ports
 
@@ -239,12 +239,21 @@ def _mask_type(rule: StoredRule, side: Side, addresses: list[_End]) -> str:
     return rule.take(MATCH, SIDE_KEYS[side].rule_type, say=one_of(words))
 
 
+def _any_in(rule: StoredRule, side: Side) -> frozenset[int]:
+    """The IP versions in which one side is stored as any address, in no group."""
+    keys = SIDE_KEYS[side]
+    if rule.value(MATCH, keys.address_group):
+        return frozenset()
+    ips = {4: keys.ip, 6: f"{keys.ip}V6"}
+    return frozenset(v for v, key in ips.items() if rule.value(MATCH, key) == _ANY)
+
+
 def _is_any(rule: StoredRule, side: Side) -> bool:
     """Whether nothing one side stores restricts it to an address or a group."""
     keys = SIDE_KEYS[side]
-    ips = (rule.value(MATCH, key) for key in (keys.ip, f"{keys.ip}V6"))
-    groups = (rule.value(MATCH, group.key(keys)) for group in GROUP_KINDS)
-    return all(ip == _ANY or ip is ABSENT for ip in ips) and not any(groups)
+    ips = [rule.value(MATCH, key) for key in (keys.ip, f"{keys.ip}V6")]
+    group = rule.value(MATCH, keys.address_group)
+    return not group and all(ip == _ANY or ip is ABSENT for ip in ips)
 
 
 def _named(known: Mapping[str, str], noun: str) -> Say:
@@ -313,7 +322,9 @@ def _side(rule: StoredRule, side: Side, subject: Subject) -> MatchedSide:
         networks=tuple(end.network for end in addresses if end.network),
         group=subject.names.address_groups.get(str(group)),
         is_any=_is_any(rule, side),
-        is_understood=not any(rule.is_left(MATCH, key) for key in restricting),
+        any_in=_any_in(rule, side),
+        is_comparable=not any(rule.is_left(MATCH, key) for key in restricting)
+        and not str(rule.value(MATCH, keys.ip)).startswith(_NSD_PREFIX),
     )
 
 
@@ -394,11 +405,6 @@ def match_words(rule: StoredRule, subject: Subject) -> Matched:
     )
 
 
-def match_cell(key: str) -> Cell | None:
-    """The cell that match field *key* belongs in; none for one not known here."""
-    return _CELLS.get(key)
-
-
 def _side_cells(side: Side, cell: Cell) -> dict[str, Cell]:
     keys = SIDE_KEYS[side]
     before_nat = f"{keys.ip}_prenat_enabled"
@@ -410,7 +416,7 @@ def _side_cells(side: Side, cell: Cell) -> dict[str, Cell]:
     }
 
 
-_CELLS: Final[Mapping[str, Cell]] = {
+MATCH_CELLS: Final[Mapping[str, Cell]] = {
     **_side_cells("source", "from"),
     **_side_cells("destination", "to"),
     **dict.fromkeys((PROTOCOL_KEY, "dscp", "ipVersion"), "service"),

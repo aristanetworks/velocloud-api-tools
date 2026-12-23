@@ -382,3 +382,145 @@ async def test_a_steered_route_is_in_the_route_cell() -> None:
     steered = in_every_route(linkPolicy="preferred", serviceGroup="PUBLIC_WIRED")
     rows = table(await shown("business_policy", steered, plain, plain))
     assert rows[0]["route"] == "links preferred public-wired"
+
+
+def group_row(name: str, logical_id: str, kind: str, data: Any) -> dict[str, Any]:
+    [pattern] = [row for row in lab().groups if row["name"] == "ut1-dc-servers"]
+    own = {"id": 900, "name": name, "logicalId": logical_id, "type": kind}
+    return {**pattern, **own, "data": data}
+
+
+async def matching(section: Any, match: str, *changes: Change, groups: Any = ()) -> Any:
+    vco = vco_with(section, *(rule(section, change) for change in changes))
+    vco.groups += groups
+    answer = await (await opened(vco)).profile("ut1-spoke", section, match=match)
+    return [row["name"] for row in table(answer) if row["#"][0] != "d"]
+
+
+SPECIFIC: Final = both(
+    at("match", "sip", value="192.0.2.1"), at("match", "dip", value="192.0.2.2")
+)
+FROM_ONE: Final = at("match", "sip", value="192.0.2.1")
+
+
+async def test_a_service_group_does_not_restrict_the_addresses_of_a_side() -> None:
+    services = group_row("web", "made-up-s", "port_group", [])
+    found = await matching(
+        "firewall",
+        "to 10.99.1.1",
+        named("by-service", at("match", "dPortGroup", value="made-up-s"), FROM_ONE),
+        named("elsewhere", SPECIFIC),
+        groups=[services],
+    )
+    assert found == ["by-service"]
+
+
+async def test_an_address_keeps_what_it_cannot_be_compared_with() -> None:
+    domains = group_row(
+        "names",
+        "made-up-d",
+        "address_group",
+        [{"domain": "login.example.com"}],
+    )
+    found = await matching(
+        "business_policy",
+        "to 10.99.1.1",
+        named("to-names", at("match", "dAddressGroup", value="made-up-d")),
+        named("to-nsd", at("match", "dip", value="dc:made-up-1")),
+        named("elsewhere", SPECIFIC),
+        groups=[domains],
+    )
+    assert found == ["to-names", "to-nsd"]
+
+
+async def test_an_address_of_one_version_finds_a_side_that_is_any_in_it() -> None:
+    dual = both(at("match", "ipVersion", value="IPv4v6"), SPECIFIC)
+    half = both(dual, at("match", "sipV6", value="any"))
+    found = await matching(
+        "firewall",
+        "from 2001:db8::1",
+        named("half", half),
+        named("ipv4", SPECIFIC, at("match", "sipV6", value="any")),
+    )
+    assert found == ["half"]
+
+
+async def test_a_default_rule_without_an_ip_version_says_so() -> None:
+    def drop(modules: Any) -> None:
+        segment = modules["QOS"]["data"]["segments"][0]
+        segment["rules"] = [rule("business_policy", plain)] * 5
+        for row in segment["defaults"]:
+            row["match"].pop("ipVersion", None)
+
+    answer = await (await opened(lab(profile=drop))).profile(
+        "ut1-spoke", "business_policy"
+    )
+    assert "IPv4 only unless service says" in answer.text
+    services = [row["service"] for row in table(answer) if row["#"][0] == "d"]
+    assert all(service.startswith("IP version not stated") for service in services)
+
+
+@pytest.mark.parametrize(
+    "odd",
+    [
+        at("match", "zones", value=[f"zone-{n}" for n in range(400)]),
+        at("match", "zones", value={f"zone-{n}": n for n in range(400)}),
+        at("action", "zones", value={f"zone-{n}": n for n in range(400)}),
+    ],
+)
+async def test_one_rule_with_very_much_unknown_still_fits_a_page(odd: Change) -> None:
+    answer = await shown("firewall", odd, plain)
+    assert len(answer.text) <= LONGEST
+    assert "zones" in answer.text
+    [row, *_] = table(answer)
+    assert "!" in row["name"] or "?" in row["action"]
+
+
+async def test_an_unknown_list_is_one_field() -> None:
+    answer = await shown("firewall", at("match", "zones", value=[1, {"a": 2}]))
+    assert '!1: match.zones is [1, {"a": 2}]: 1' in answer.text.splitlines()
+
+
+@pytest.mark.parametrize("match", ["tcp 443", "IPv4 and IPv6", "deny, logged"])
+async def test_text_as_the_table_shows_it_is_matched(match: str) -> None:
+    both_versions = at("match", "ipVersion", value="IPv4v6")
+    logged = at("loggingEnabled", value=True)
+    found = await matching(
+        "firewall", match, named("it", TCP_443, both_versions, denied, logged), plain
+    )
+    assert found == ["it"]
+
+
+async def test_the_text_of_a_default_rules_row_is_matched() -> None:
+    view = await opened(lab())
+    answer = await view.profile(
+        "ut1-spoke", "business_policy", match="internet traffic only"
+    )
+    assert [row["#"] for row in table(answer)] == ["d1", "d2"]
+
+
+@pytest.mark.parametrize("match", ["VLAN 20", "10.7.3.4"])
+async def test_a_vlan_or_address_in_a_name_is_matched(match: str) -> None:
+    found = await matching(
+        "firewall", match, named(f"for {match} only", SPECIFIC), named("no", SPECIFIC)
+    )
+    assert found == [f"for {match} only"]
+
+
+async def test_a_very_long_common_route_is_never_a_stated_default_cut_short() -> None:
+    long = in_every_route(interface="p" * 300, wanlink="p" * 300)
+    answer = await shown("business_policy", long, long, long)
+    [shared] = [
+        line for line in answer.text.splitlines() if line.startswith("all [profile]")
+    ]
+    assert "left out)" not in shared
+    assert "blank route: usual" in shared
+    rows = [row for row in table(answer) if row["#"][0] != "d"]
+    assert all("port ppp" in row["route"] for row in rows)
+
+
+async def test_the_common_action_of_a_long_firewall_is_an_understood_one() -> None:
+    odd = at("action", "allow_or_deny", value="odd")
+    answer = await shown("firewall", *[odd] * 50, *[plain] * 20)
+    assert "only those that are not allow" in answer.text
+    assert len(table(answer)) == 50

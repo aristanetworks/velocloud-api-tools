@@ -3,83 +3,95 @@
 import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
-from typing import Final
+from dataclasses import dataclass
+from typing import Final, Self, get_args
 
 from pyvelo.manage.bindings.rules_get import SIDE_KEYS
 from pyvelo.manage.model.rule_match import Side
 from pyvelo.view.answer import Answer, Item, Unseen, compose, counted, shown_name
-from pyvelo.view.rule_table import RuleItem, RuleSection, RuleTable
+from pyvelo.view.match_text import FROM_AND_TO, MatchedSide
+from pyvelo.view.rule_table import RuleItem, RuleSection, RuleTable, most_common
 from pyvelo.view.search import ListedGroup, Wanted
 from pyvelo.view.sections import Sections, not_covered
 
-RULE_SECTIONS: Final[Mapping[str, RuleSection]] = {
-    "firewall": "firewall",
-    "business_policy": "business_policy",
-}
+RULE_SECTIONS: Final[tuple[RuleSection, ...]] = get_args(RuleSection.__value__)
 _MOST_IN_FULL: Final = 60
-_SIDES: Final[Mapping[str, Side]] = {"from": "source", "to": "destination"}
+_SIDES: Final[Mapping[str, Side]] = {word: side for side, word in FROM_AND_TO.items()}
 _ONE_SIDE: Final = re.compile(r"(?:(from|to)\s+)?(.+)", re.IGNORECASE)
 _VLAN: Final = re.compile(r"vlan\s+(\d+)", re.IGNORECASE)
+
+
+def rule_section(section: str | None) -> RuleSection | None:
+    """*section* as a section of rules; none for any other."""
+    return next((one for one in RULE_SECTIONS if one == section), None)
 
 
 @dataclass(frozen=True)
 class RuleMatch:
     """Which rules are asked for: by a VLAN, an address or prefix, or any text.
 
-    A VLAN or an address can begin with `from` or `to`, for one side only.
+    A VLAN or an address can begin with `from` or `to`, for one side only; without,
+    it is looked for in names too.
     """
 
     text: str
-    listed: Sequence[ListedGroup]
-    _sides: tuple[Side, ...] = field(init=False)
-    _vlan: int | None = field(init=False)
-    _wanted: Wanted = field(init=False)
-    _groups: frozenset[str] = field(init=False)
+    sides: tuple[Side, ...]
+    vlan: int | None
+    wanted: Wanted
+    named: re.Pattern[str] | None
+    groups: frozenset[str]
 
-    def __post_init__(self) -> None:
-        """Tell a VLAN, an address and a text apart."""
-        text = self.text.strip()
+    @classmethod
+    def of(cls, text: str, listed: Sequence[ListedGroup]) -> Self:
+        """What *text* asks for; ValueError when it is empty."""
+        text = text.strip()
         one_side = _ONE_SIDE.fullmatch(text)
         if one_side is None:
             raise ValueError("match is empty; give a text, group, VLAN or address")
         side, rest = one_side.groups()
         vlan, address = _VLAN.fullmatch(rest), Wanted(rest)
-        is_sided = vlan is not None or address.network is not None
-        wanted = address if is_sided else Wanted(text)
-        sides = (_SIDES[side.lower()],) if side and is_sided else tuple(SIDE_KEYS)
-        for name, value in {
-            "_sides": sides,
-            "_vlan": None if vlan is None else int(vlan[1]),
-            "_wanted": wanted,
-            "_groups": frozenset(g.name for g in self.listed if g.may_hold(wanted)),
-        }.items():
-            object.__setattr__(self, name, value)
+        is_placed = vlan is not None or address.network is not None
+        wanted = address if is_placed else Wanted(text)
+        whole = re.compile(rf"(?<![\w.]){re.escape(rest)}(?![\w.])", re.IGNORECASE)
+        return cls(
+            text=text,
+            sides=(_SIDES[side.lower()],) if side and is_placed else tuple(SIDE_KEYS),
+            vlan=None if vlan is None else int(vlan[1]),
+            wanted=wanted,
+            named=whole if is_placed and not side else None,
+            groups=frozenset(g.name for g in listed if g.may_hold(wanted)),
+        )
 
     @property
     def is_address(self) -> bool:
         """Whether an address or prefix is asked for."""
-        return self._wanted.network is not None
+        return self.wanted.network is not None
 
     def keeps(self, rule: RuleItem) -> bool:
         """Whether *rule* has what is asked for, or could match the address."""
-        sides = [rule.sides[side] for side in self._sides]
-        if self._vlan is not None:
+        names = (rule.name, *rule.groups)
+        if self.named is not None and any(map(self.named.search, names)):
+            return True
+        sides = [rule.sides[side] for side in self.sides]
+        if self.vlan is not None:
             return any(
-                side.vlan == self._vlan or isinstance(side.vlan, str) for side in sides
+                side.vlan == self.vlan or isinstance(side.vlan, str) for side in sides
             )
         if self.is_address:
-            return any(
-                side.is_any
-                or not side.is_understood
-                or side.group in self._groups
-                or self._wanted.is_in(" ".join(side.networks))
-                for side in sides
-            )
+            return any(self._could_match(rule, side) for side in sides)
+        shown = "\n".join((rule.text, rule.also, rule.version, *rule.cells.values()))
+        return self.wanted.is_in(shown) or bool(rule.groups & self.groups)
+
+    def _could_match(self, rule: RuleItem, side: MatchedSide) -> bool:
+        network = self.wanted.network
+        is_any = side.is_any or (
+            network is not None and network.version in side.any_in & rule.ip_versions
+        )
         return (
-            self._wanted.is_in(rule.text)
-            or self._wanted.is_in(rule.also)
-            or bool(rule.groups & self._groups)
+            is_any
+            or not side.is_comparable
+            or side.group in self.groups
+            or self.wanted.is_in(" ".join(side.networks))
         )
 
 
@@ -94,8 +106,8 @@ class _Chosen:
 
 def _matching(rules: Sequence[RuleItem], match: RuleMatch) -> _Chosen:
     kept = [rule for rule in rules if match.keeps(rule)]
-    asked = shown_name(match.text.strip())
-    with_any = ", those that match any address included" if match.is_address else ""
+    asked = shown_name(match.text)
+    with_any = ", those that could match it included" if match.is_address else ""
     note = f"{len(kept)} of {len(rules)} match {asked}{with_any}"
     return _Chosen(kept, (note,), f" match={asked}")
 
@@ -103,16 +115,16 @@ def _matching(rules: Sequence[RuleItem], match: RuleMatch) -> _Chosen:
 def _unusual(rules: Sequence[RuleItem]) -> _Chosen:
     """The rules not known to have the most common action, and how many have each."""
     verdicts = Counter(rule.verdict or "not understood" for rule in rules)
-    [(usual, _), *_] = verdicts.most_common(1)
     counts = ", ".join(f"{verdict} {count}" for verdict, count in verdicts.items())
+    usual = most_common(r.verdict for r in rules if "action" not in r.unknown_cells)
+    chosen = [r for r in rules if r.verdict != usual or "action" in r.unknown_cells]
     note = (
-        f"{len(rules)} rules: {counts}. Listed: only those that are not {usual}"
-        " or whose action is not understood;"
+        f"{len(rules)} rules: {counts}. Listed: only those that are not"
+        f" {usual or 'understood'} or whose action is not understood;"
         " an earlier rule wins, listed or not. full=True lists all,"
         " match=... those with a text, group, VLAN or address"
     )
-    listed = [r for r in rules if r.verdict != usual or "action" in r.unknown_cells]
-    return _Chosen(listed, (note,))
+    return _Chosen(chosen, (note,))
 
 
 def rule_answer(  # noqa: PLR0913 (what was asked, each by keyword)

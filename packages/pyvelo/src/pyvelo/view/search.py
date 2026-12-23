@@ -94,17 +94,6 @@ class Found:
     groups: frozenset[str] = frozenset()
 
 
-def _group_words(
-    kind: ObjectGroupKind, row: dict[str, Json], names: Names
-) -> Read[str]:
-    seen = read_object_group(kind, row, names)
-    match seen.value:
-        case AddressGroup() | ServiceGroup() as group if not seen.held:
-            return words(group, without=_KIND_AND_NAME)
-        case _:
-            return Unrepresentable("; ".join(seen.held.values()))
-
-
 def _name_items(listing: Listing, wanted: Wanted) -> Iterator[Item]:
     for row in listing.profiles:
         if wanted.is_in(vco_name(row)):
@@ -128,6 +117,7 @@ class ListedGroup:
     heading: str
     name: str
     words: Read[str]
+    has_domains: bool = False
 
     @property
     def line(self) -> str:
@@ -142,15 +132,29 @@ class ListedGroup:
         return wanted.is_in(self.line) or wanted.is_in(self.name)
 
     def may_hold(self, wanted: Wanted) -> bool:
-        """As `has`, and for an address any group that cannot be shown."""
-        is_unread = isinstance(self.words, Unrepresentable)
-        return self.has(wanted) or (wanted.network is not None and is_unread)
+        """As `has`, and for an address any group of domains or one not shown."""
+        is_unclear = self.has_domains or isinstance(self.words, Unrepresentable)
+        return self.has(wanted) or (wanted.network is not None and is_unclear)
+
+
+def _listed_group(
+    heading: str, kind: ObjectGroupKind, row: dict[str, Json], names: Names
+) -> ListedGroup:
+    seen = read_object_group(kind, row, names)
+    match seen.value:
+        case AddressGroup() | ServiceGroup() as group if not seen.held:
+            text = words(group, without=_KIND_AND_NAME)
+            has_domains = isinstance(group, AddressGroup) and bool(group.domains)
+            return ListedGroup(heading, vco_name(row), text, has_domains)
+        case _:
+            why = Unrepresentable("; ".join(seen.held.values()))
+            return ListedGroup(heading, vco_name(row), why)
 
 
 def listed_groups(listing: Listing, names: Names) -> tuple[ListedGroup, ...]:
     """The groups of *listing*, address groups first."""
     return tuple(
-        ListedGroup(heading, vco_name(row), _group_words(kind, row, names))
+        _listed_group(heading, kind, row, names)
         for kind, heading in _GROUPS.items()
         for row in listing.groups[kind]
     )

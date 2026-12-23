@@ -328,7 +328,7 @@ async def test_two_fields_nobody_knows_are_both_named_beside_the_rest(
     )
     matched, _, action = line.partition(" -> ")
     assert matched.endswith("tcp to 10.7.0.9/32, not understood: match.zone.id is 5")
-    assert 'not understood: action.tag[0] is "x"' in action
+    assert 'not understood: action.tag is ["x"]' in action
 
 
 async def test_a_rule_with_only_an_unknown_condition_does_not_match_any() -> None:
