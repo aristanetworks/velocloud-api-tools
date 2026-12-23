@@ -1,5 +1,6 @@
 """Searching what the answers show: lists of names, and each line of every section."""
 
+import dataclasses
 import re
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -93,17 +94,6 @@ class Found:
     groups: frozenset[str] = frozenset()
 
 
-def _group_words(
-    kind: ObjectGroupKind, row: dict[str, Json], names: Names
-) -> Read[str]:
-    seen = read_object_group(kind, row, names)
-    match seen.value:
-        case AddressGroup() | ServiceGroup() as group if not seen.held:
-            return words(group, without=_KIND_AND_NAME)
-        case _:
-            return Unrepresentable("; ".join(seen.held.values()))
-
-
 def _name_items(listing: Listing, wanted: Wanted) -> Iterator[Item]:
     for row in listing.profiles:
         if wanted.is_in(vco_name(row)):
@@ -127,6 +117,7 @@ class ListedGroup:
     heading: str
     name: str
     words: Read[str]
+    has_domains: bool = False
 
     @property
     def line(self) -> str:
@@ -136,11 +127,34 @@ class ListedGroup:
             text = f"{CANNOT_SHOW}: {text.reason}"
         return f"  {shown_name(self.name)}: {text}"
 
+    def has(self, wanted: Wanted) -> bool:
+        """Whether the group's name or what it holds has what is *wanted*."""
+        return wanted.is_in(self.line) or wanted.is_in(self.name)
+
+    def may_hold(self, wanted: Wanted) -> bool:
+        """As `has`, and for an address any group of domains or one not shown."""
+        is_unclear = self.has_domains or isinstance(self.words, Unrepresentable)
+        return self.has(wanted) or (wanted.network is not None and is_unclear)
+
+
+def _listed_group(
+    heading: str, kind: ObjectGroupKind, row: dict[str, Json], names: Names
+) -> ListedGroup:
+    seen = read_object_group(kind, row, names)
+    match seen.value:
+        case AddressGroup() | ServiceGroup() as group if not seen.held:
+            text = words(group, without=_KIND_AND_NAME)
+            has_domains = isinstance(group, AddressGroup) and bool(group.domains)
+            return ListedGroup(heading, vco_name(row), text, has_domains)
+        case _:
+            why = Unrepresentable("; ".join(seen.held.values()))
+            return ListedGroup(heading, vco_name(row), why)
+
 
 def listed_groups(listing: Listing, names: Names) -> tuple[ListedGroup, ...]:
     """The groups of *listing*, address groups first."""
     return tuple(
-        ListedGroup(heading, vco_name(row), _group_words(kind, row, names))
+        _listed_group(heading, kind, row, names)
         for kind, heading in _GROUPS.items()
         for row in listing.groups[kind]
     )
@@ -151,7 +165,7 @@ def search_lists(
 ) -> Found:
     """The listed names, groups and applications that hold what is *wanted*."""
     items = list(_name_items(listing, wanted))
-    found = [g for g in listed if wanted.is_in(g.line) or wanted.is_in(g.name)]
+    found = [g for g in listed if g.has(wanted)]
     items += [Item(group.heading, group.line) for group in found]
     unread = sum(isinstance(group.words, Unrepresentable) for group in listed)
     for number, name in names.applications.items():
@@ -186,7 +200,7 @@ def search_sections(
                 or wanted.is_in(item.also)
                 or item.groups & groups
             ):
-                items.append(Item(heading, item.text))
+                items.append(dataclasses.replace(item, heading=heading))
     return Found(tuple(items), _not_searched(held, where))
 
 

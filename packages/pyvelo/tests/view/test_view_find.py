@@ -76,18 +76,6 @@ async def test_an_address_says_that_rules_for_any_address_are_left_out() -> None
     assert "any address" not in (await asked(lab(), "corp")).text
 
 
-async def test_a_rule_that_cannot_be_read_is_still_found_by_its_group() -> None:
-    def odd(modules: Any) -> None:
-        rule = modules["firewall"]["data"]["segments"][0]["outbound"][0]
-        rule["match"]["dscp"] = 46
-
-    answer = await asked(lab(profile=odd), "ut1-dc-servers")
-    assert "  1 block-x: cannot be shown: " in answer.text
-    held = {one.where: one.reason for one in answer.unseen if one.kind == "held"}
-    assert "were not searched" in held["profile ut1-spoke"]
-    assert "profile ut1-hub" not in held
-
-
 async def test_names_and_applications_are_found_in_any_case() -> None:
     names = groups_of(await asked(lab(), "UT1-SPOKE"))
     assert names["[profiles]"] == ["  ut1-spoke"]

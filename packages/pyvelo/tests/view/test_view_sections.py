@@ -202,17 +202,17 @@ async def test_a_vpn_that_cannot_be_read_still_says_that_it_is_on() -> None:
     assert "vpn ON [profile] (some settings cannot be shown)" in (await asked(vco)).text
 
 
-async def test_a_summary_with_much_that_cannot_be_read_stays_short() -> None:
+async def test_a_summary_with_many_partly_understood_rules_stays_short() -> None:
     def odd(modules: Any) -> None:
         rules = modules["QOS"]["data"]["segments"][0]["rules"]
         for number, rule in enumerate(rules):
-            rule["match"]["svlan"] = number + 1
+            rule["match"]["zone"] = number + 1
 
     answer = await asked(lab(profile=odd))
     assert len(answer.text) < 2200
-    assert "business_policy 23 rules (23 cannot be shown)" in answer.text
-    assert "more reasons not shown; ask for one section" in answer.text
-    assert sum(one.kind == "held" for one in answer.unseen) == 23
+    assert "business_policy 23 rules (23 partly understood)" in answer.text
+    assert "match.zone" not in answer.text
+    assert sum(one.kind == "not_understood" for one in answer.unseen) == 23
 
 
 async def test_an_edge_with_vpn_settings_of_its_own_says_they_are_not_shown() -> None:
