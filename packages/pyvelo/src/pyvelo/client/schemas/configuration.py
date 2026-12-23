@@ -79,6 +79,7 @@ from pyvelo.core import (
     ConfigContext,
     NamedDocumentError,
     NoneIsMissing,
+    NoneIsZero,
     RowsModifiedConfirmation,
     Tinyint,
     VcoModel,
@@ -1118,7 +1119,7 @@ class ApplicationItem(VcoModel):
     fqdn_mapping: Annotated[FqdnMapping | MISSING, Alias("FQDNMapping")] = MISSING
     protocol_port_mapping: ProtocolPortMapping
     do_not_slow_learn: Tinyint | MISSING = MISSING
-    must_not_perform_dpi: Tinyint | MISSING = MISSING
+    must_not_perform_dpi: Annotated[Tinyint | MISSING, NoneIsZero] = MISSING
 
 
 class GetApplicationsResult(VcoModel):

@@ -4,7 +4,7 @@ from typing import Annotated
 
 from pydantic import Field
 
-from pyvelo.core import Alias, Tinyint, VcoModel
+from pyvelo.core import Alias, NoneIsZero, Tinyint, VcoModel
 
 
 class PortMapping(VcoModel):
@@ -26,7 +26,7 @@ class CustomAppData(VcoModel):
     class_: Annotated[int, Alias("class")]
     description: str
     do_not_slow_learn: Tinyint
-    must_not_perform_dpi: int
+    must_not_perform_dpi: Annotated[Tinyint, NoneIsZero]
     known_ip_port_mapping: KnownIpPortMapping
     protocol_port_mapping: PortMapping
     fqdn_mapping: Annotated[FqdnMapping, Alias("FQDNMapping")]
