@@ -323,8 +323,7 @@ async def test_what_has_no_address_to_compare_is_kept_but_never_named() -> None:
 FAR_24: Final = source("198.51.100.0", "255.255.255.0")
 NEAR_16: Final = source("10.7.0.0", MASK_16)
 UNSETTLED: Final[dict[str, Change]] = {
-    "wildcard mask": both(FAR_24, at("match", "s_rule_type", value="wildcard")),
-    "wildcard mask that holds it": both(
+    "wildcard mask stored as typed": both(
         source("10.7.3.4", "0.0.255.255"),
         at("match", "s_rule_type", value="wildcard"),
     ),
@@ -359,6 +358,20 @@ async def test_a_group_entry_typed_as_a_wildcard_is_stored_as_a_netmask() -> Non
     vco.groups.append(group_row("typed", "id-typed", "address_group", [typed]))
     assert found(await ask(vco, source=ONE, strict=True)) == {"it": False}
     assert found(await ask(vco, source=ip_network("10.8.0.1/32"))) == {}
+
+
+@pytest.mark.parametrize("section", ["firewall", "business_policy"])
+async def test_a_rules_wildcard_mask_is_stored_as_a_netmask(section: str) -> None:
+    stored = both(NEAR_16, at("match", "s_rule_type", value="wildcard"))
+    vco = with_rules(named("it", stored), section=section)
+    strict = await ask(vco, section=section, source=ONE, strict=True)
+    assert found(strict) == {"it": False}
+    assert "10.7.0.0 wildcard mask 0.0.255.255" in strict.text
+    far = await ask(vco, section=section, source=ip_network("10.8.0.1/32"))
+    assert "it" not in found(far)
+    view = await opened(vco)
+    assert "wildcard mask 0.0.255.255" in (await view.find("10.7.9.1")).text
+    assert "wildcard mask" not in (await view.find("10.8.0.1")).text
 
 
 async def test_a_vlan_before_nat_is_not_settled_by_its_subnet() -> None:

@@ -31,6 +31,7 @@ from pyvelo.view.reach import (
     WILDCARD,
     Reach,
     Span,
+    is_certain,
     span_of,
 )
 from pyvelo.view.stored_rule import Say, StoredRule, number, one_of, text
@@ -170,12 +171,12 @@ class _End:
 
 def _masked(ip: str, mask: Json | Absent, kind: Json | Absent) -> _End | None:
     """The address *ip* with its mask."""
-    span = span_of(ip, mask, kind)
+    span = span_of(ip, mask)
     if span is None:
         return None
     network = str(span.cover)
     if kind == WILDCARD:
-        return _End(f"{span.address} wildcard mask {mask}", span)
+        return _End(f"{span.address} wildcard mask {span.wildcard}", span)
     if not span.is_network or not (kind is ABSENT or kind == _USUAL_MASK_TYPE):
         return _End(f"{span.address} mask {mask}", span)
     return _End(network, span)
@@ -225,12 +226,8 @@ def _addresses(
 def _reaches(
     rule: StoredRule, side: Side, addresses: Mapping[int, _End]
 ) -> dict[int, Reach]:
-    """What each IP version is limited to; a version open to any has no entry.
-
-    How a rule stores a wildcard mask is not known, so what it holds is not either.
-    """
+    """What each IP version is limited to; a version open to any has no entry."""
     kind = rule.value(MATCH, SIDE_KEYS[side].rule_type)
-    is_certain = kind is ABSENT or (kind in MASK_TYPES and kind != WILDCARD)
     stored = {version: rule.value(MATCH, k) for version, k in _ip_keys(side).items()}
     is_open = all(ip == _ANY or ip is ABSENT for ip in stored.values())
     found: dict[int, Reach] = {}
@@ -241,7 +238,7 @@ def _reaches(
         span = None if end is None else end.span
         found[version] = (
             Reach((span,), is_closed=True, is_understood=True)
-            if span and span.address.version == version and is_certain
+            if span and span.address.version == version and is_certain(span, kind)
             else NOT_UNDERSTOOD
         )
     return found

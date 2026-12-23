@@ -55,6 +55,12 @@ class Span(NamedTuple):
         )
 
     @property
+    def wildcard(self) -> str:
+        """The mask as a wildcard is typed: the bits that may differ."""
+        ones = 2**self.address.max_prefixlen - 1
+        return str(type(self.address)(self.mask ^ ones))
+
+    @property
     def is_network(self) -> bool:
         """Whether it is all of its cover."""
         return int(self.cover.netmask) == self.mask
@@ -107,17 +113,24 @@ def _mask_bits(mask: Json | Absent, address: IPv4Address | IPv6Address) -> int |
     return int(found) if found.version == address.version else None
 
 
-def span_of(ip: str, mask: Json | Absent, kind: Json | Absent = ABSENT) -> Span | None:
-    """The address *ip* with its mask, which a wildcard gives inverted."""
+def span_of(ip: str, mask: Json | Absent) -> Span | None:
+    """The address *ip* with its mask as stored, a netmask for each mask type."""
     try:
         address = ip_address(ip)
     except ValueError:
         return None
     bits = _mask_bits(mask, address)
-    if bits is None:
-        return None
-    return Span(
-        address, bits ^ (2**address.max_prefixlen - 1) if kind == WILDCARD else bits
+    return None if bits is None else Span(address, bits)
+
+
+def is_certain(span: Span, kind: Json | Absent) -> bool:
+    """Whether *span* is what its mask of type *kind* holds.
+
+    The VCO's web UI stores a wildcard mask as a netmask; one that is no plain netmask
+    may have been sent as typed.
+    """
+    return kind is ABSENT or (
+        kind in MASK_TYPES and (kind != WILDCARD or span.is_network)
     )
 
 
@@ -131,11 +144,7 @@ def _merged(spans: Sequence[Span]) -> tuple[Span, ...]:
 
 
 def group_reach(row: Mapping[str, Json]) -> Reach:
-    """The addresses of the address group in *row*.
-
-    The VCO stores the mask of a wildcard entry as a netmask; one that is no plain
-    netmask may have been sent as a wildcard, so it is not understood.
-    """
+    """The addresses of the address group in *row*."""
     rows = row.get("data")
     entries = rows if is_list(rows) else []
     spans: list[Span] = []
@@ -148,7 +157,7 @@ def group_reach(row: Mapping[str, Json]) -> Reach:
             if isinstance(ip, str) and domain is None and kind in MASK_TYPES
             else None
         )
-        if span is not None and (kind != WILDCARD or span.is_network):
+        if span is not None and is_certain(span, kind):
             spans.append(span)
         elif ip is None and isinstance(domain, str):
             has_domains = True

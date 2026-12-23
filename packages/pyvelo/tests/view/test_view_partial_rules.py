@@ -648,7 +648,7 @@ async def test_an_address_under_a_scattered_wildcard_mask_is_found() -> None:
         "firewall",
         both(
             at("match", "dip", value="10.7.0.1"),
-            at("match", "dsm", value="0.0.255.0"),
+            at("match", "dsm", value="255.255.0.255"),
             at("match", "d_rule_type", value="wildcard"),
         ),
     )
@@ -775,7 +775,7 @@ async def test_an_address_deep_in_a_long_unknown_value_is_found() -> None:
 async def test_a_default_rule_is_found_by_an_address_its_mask_covers() -> None:
     def odd(modules: Any) -> None:
         row = modules["QOS"]["data"]["segments"][0]["defaults"][0]
-        row["match"] |= {"dip": "10.7.0.1", "dsm": "0.0.255.0"}
+        row["match"] |= {"dip": "10.7.0.1", "dsm": "255.255.0.255"}
         row["match"]["d_rule_type"] = "wildcard"
 
     answer = await (await opened(lab(profile=odd))).find("10.7.9.1")
