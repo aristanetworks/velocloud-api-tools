@@ -1,13 +1,21 @@
 from pathlib import Path
 
-from execute_helpers import U1, device_settings_row, ids_of, record_all, run, sent_since
+from execute_helpers import (
+    U1,
+    device_settings_row,
+    edge_configuration,
+    ids_of,
+    record_all,
+    run,
+    sent_since,
+)
 from fake_vco import UPDATE, FakeVco
 from lab_stages import SPOKE_EDGES_STAGE
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
 from pyvelo.manage.state_folder import FolderStore
-from schedule_documents import with_guest_lease, with_profile
-from schedule_helpers import SPOKE
+from schedule_documents import with_edge, with_guest_lease, with_profile
+from schedule_helpers import HUB_1, SPOKE
 
 
 def with_first_rule_flipped(docs: Documents) -> Documents:
@@ -51,4 +59,23 @@ async def test_an_unreadable_setting_still_holds_its_own_module(tmp_path: Path) 
     report = await run(fake, docs, tmp_path)
     assert report.schedule is not None
     assert report.schedule.held
+    assert sent_since(fake) == []
+
+
+async def test_an_unreadable_port_of_an_edge_holds_its_other_settings(
+    tmp_path: Path,
+) -> None:
+    fake = FakeVco(SPOKE_EDGES_STAGE)
+    _ = await _recorded(fake, tmp_path)
+    row = device_settings_row(fake, edge_configuration(fake, tmp_path, HUB_1))
+    row["data"]["routedInterfaces"][0]["override"] = "bad"
+    hub = U1.edges[HUB_1.name]
+    segment = hub.segments[GLOBAL_SEGMENT]
+    assert segment.bgp is not None
+    bgp = segment.bgp.model_copy(update={"local_as": 65001})
+    changed = {GLOBAL_SEGMENT: segment.model_copy(update={"bgp": bgp})}
+    docs = with_edge(U1, hub.model_copy(update={"segments": changed}))
+    report = await run(fake, docs, tmp_path)
+    assert report.schedule is not None
+    assert {hold.field for hold in report.schedule.held} == {("interfaces",)}
     assert sent_since(fake) == []
