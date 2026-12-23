@@ -9,6 +9,7 @@ from pyvelo.view import TenantView, open_tenant
 STAGE: Final = "19-spoke1-activated"
 READ_AT: Final = datetime(2026, 12, 23, 22, 57, 10, tzinfo=UTC)
 LONGEST: Final = 5400
+STACK: Final = "edge/getEdgeConfigurationStack"
 
 
 async def opened(vco: LabVco) -> TenantView:
@@ -38,3 +39,21 @@ def with_edges(vco: LabVco, count: int) -> LabVco:
         )
         vco.edges[name] = entry
     return vco
+
+
+def changed(value: Any) -> Any:
+    match value:
+        case bool():
+            return not value
+        case int() | float():
+            return value + 1
+        case str():
+            return f"{value}x"
+        case None:
+            return "x"
+        case dict():
+            return {k: changed(v) for k, v in value.items()} or {"enabled": True}
+        case list():
+            return [*map(changed, value), {"enabled": True, "name": "x"}]
+        case _:
+            raise TypeError(type(value))

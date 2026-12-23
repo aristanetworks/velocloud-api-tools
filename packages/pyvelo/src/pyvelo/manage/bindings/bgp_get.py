@@ -16,6 +16,7 @@ from pyvelo.manage.bindings.helpers import (
     as_object,
     built,
     expect,
+    is_enabled,
     listed,
     per_segment,
     read_each,
@@ -263,7 +264,7 @@ def _bgp(block: dict[str, Json]) -> Read[Bgp]:
 
 
 def _bgp_on(entry: dict[str, Json]) -> bool:
-    return as_object(entry.get("bgp")).get("enabled") is True
+    return is_enabled(as_object(entry.get("bgp")))
 
 
 def _bgps(wire: EdgeWire, names: Names) -> Read[dict[str, Read[Bgp | None]]]:
@@ -282,8 +283,8 @@ def _bgps(wire: EdgeWire, names: Names) -> Read[dict[str, Read[Bgp | None]]]:
         block = as_object(entry.get("bgp"))
         if block.get("override") is True:
             owned.add(name)
-            return _bgp(block) if block.get("enabled") is True else None
-        if block.get("enabled") is True:
+            return _bgp(block) if is_enabled(block) else None
+        if is_enabled(block):
             return Unrepresentable(
                 "BGP: enabled is true but override is"
                 f" {render_value(block.get('override'))};"

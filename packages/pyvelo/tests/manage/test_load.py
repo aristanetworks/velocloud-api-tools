@@ -151,6 +151,12 @@ def test_name_must_equal_file_stem(root: Path) -> None:
     assert "other" in problem.message
 
 
+def test_a_name_that_is_no_text_is_a_problem_naming_its_file(root: Path) -> None:
+    edit(root, str(SPOKE), "name: ut1-spoke", 'name: "a\\ud800"')
+    [problem] = problems_of(root)
+    assert (problem.file, problem.location) == (SPOKE, "name")
+
+
 def test_kind_must_match_folder(root: Path) -> None:
     edit(root, str(SPOKE), "kind: Profile", "kind: Edge")
     [problem] = problems_of(root)

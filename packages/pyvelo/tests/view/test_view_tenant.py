@@ -1,12 +1,13 @@
+import asyncio
+from typing import Any
+
 import pytest
 from lab_vco import LabVco
 from pyvelo.client.enums.edge import GetEnterpriseEdgeListWith
-from pyvelo.manage.observe import ObserveError
-from pyvelo.manage.snapshot import EdgeWire, ProfileWire
-from pyvelo.view import Unseen, open_tenant
-from view_helpers import LONGEST, READ_AT, STAGE, lab, opened, with_edges
+from pyvelo.manage.observe import ObserveError, read_edge
+from pyvelo.view import open_tenant
+from view_helpers import LONGEST, READ_AT, STACK, STAGE, lab, opened, with_edges
 
-STACK = "edge/getEdgeConfigurationStack"
 PROFILE = "configuration/getConfiguration"
 OUTLINE = """\
 tenant example  release 7.0.1.2  read 22:57:10 UTC
@@ -29,22 +30,44 @@ async def test_the_outline_lists_edges_under_their_profile_in_nine_calls() -> No
 async def test_one_edge_adds_one_call_and_asking_again_adds_none() -> None:
     vco = lab()
     view = await opened(vco)
-    first = await view.edge_wire("ut1-spoke-2")
-    assert isinstance(first, EdgeWire)
-    assert first.profile is not None
-    assert first.profile.record["name"] == "ut1-spoke"
+    first = await view.edge("ut1-spoke-2")
+    assert "profile=ut1-spoke" in first.text
     assert len(vco.calls) == 10
-    assert await view.edge_wire("ut1-spoke-2") is first
+    assert await view.edge("ut1-spoke-2") == first
     assert len(vco.calls) == 10
 
 
 async def test_one_profile_adds_one_call_and_asking_again_adds_none() -> None:
     vco = lab()
     view = await opened(vco)
-    first = await view.profile_wire("ut1-spoke")
-    assert isinstance(first, ProfileWire)
-    assert await view.profile_wire("ut1-spoke") is first
+    first = await view.profile("ut1-spoke")
+    assert "interfaces 10" in first.text
+    assert await view.profile("ut1-spoke") == first
     assert len(vco.calls) == 10
+
+
+async def test_two_questions_at_once_about_one_edge_read_it_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def slowly(*given: Any) -> Any:
+        await asyncio.sleep(0.001)
+        return await read_edge(*given)
+
+    monkeypatch.setattr("pyvelo.view.tenant.read_edge", slowly)
+    vco = lab()
+    view = await opened(vco)
+    first, second = await asyncio.gather(
+        view.edge("ut1-spoke-2"), view.edge("ut1-spoke-2", "vlans")
+    )
+    assert "ut1-spoke-2" in first.text
+    assert "corp" in second.text
+    assert vco.count(STACK) == 1
+
+
+async def test_a_view_does_not_show_the_rows_it_was_listed_from() -> None:
+    view = await opened(lab())
+    assert "ut1-spoke-2" not in repr(view)
+    assert [name for name in vars(view) if not name.startswith("_")] == []
 
 
 async def test_a_client_that_can_write_is_refused_before_any_call() -> None:
@@ -72,13 +95,12 @@ async def test_a_failed_edge_is_unseen_and_the_rest_still_read() -> None:
     vco = lab()
     vco.failing.add((STACK, 7591))
     view = await opened(vco)
-    failed = await view.edge_wire("ut1-spoke-1")
-    assert isinstance(failed, Unseen)
+    [failed] = (await view.edge("ut1-spoke-1")).unseen
     assert (failed.where, failed.kind) == ("edge ut1-spoke-1", "failed")
     assert "simulated failure" in failed.reason
-    assert isinstance(await view.edge_wire("ut1-spoke-2"), EdgeWire)
+    assert "interfaces 10" in (await view.edge("ut1-spoke-2")).text
     vco.failing.clear()
-    assert isinstance(await view.edge_wire("ut1-spoke-1"), EdgeWire)
+    assert "interfaces 10" in (await view.edge("ut1-spoke-1")).text
 
 
 async def test_three_hundred_edges_are_counted_and_fit() -> None:

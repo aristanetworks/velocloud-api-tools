@@ -5,13 +5,21 @@ from typing import Final
 
 from pyvelo.core import Origin
 from pyvelo.core.json import Json
-from pyvelo.manage.bindings.helpers import as_list, as_object, rows_at
+from pyvelo.manage.bindings.helpers import as_list, as_object, is_enabled, rows_at
 from pyvelo.manage.model import Profile
 from pyvelo.manage.model.profile import CloudSecurity, Segment, Vpn
 from pyvelo.manage.model.wan_link import WanLink
-from pyvelo.view.answer import Item, Unseen, shown_name
+from pyvelo.view.answer import CANNOT_SHOW, Item, Unseen, bracketed, shown_name
 from pyvelo.view.layers import Reading, Subject
-from pyvelo.view.lines import EDGE, PROFILE, held_under, items, size, without_profile
+from pyvelo.view.lines import (
+    EDGE,
+    PROFILE,
+    SOME_NOT_SHOWN,
+    held_under,
+    items,
+    size,
+    without_profile,
+)
 from pyvelo.view.section import Shown
 from pyvelo.view.words import usual, words
 
@@ -21,9 +29,7 @@ _DISCOVERED: Final = "AUTO_DISCOVERED"
 def _stored_link(row: dict[str, Json]) -> str:
     """A link the document does not hold, by what its row says."""
     ports = [shown_name(str(port)) for port in as_list(row.get("interfaces"))]
-    kind = (
-        "auto-discovered" if row.get("discovery") == _DISCOVERED else "cannot be shown"
-    )
+    kind = "auto-discovered" if row.get("discovery") == _DISCOVERED else CANNOT_SHOW
     return f"{kind}, on {' '.join(ports) or 'no port'} {EDGE}"
 
 
@@ -72,7 +78,7 @@ def _own_vpn(subject: Subject) -> list[Unseen]:
     """The VPN and cloud security settings an edge stores itself."""
     return [
         Unseen(
-            f"[{shown_name(segment.name)}] the edge's own {what}",
+            f"{bracketed(segment.name)} the edge's own {what}",
             "only the profile's is read",
             "held",
         )
@@ -92,12 +98,12 @@ def _segment_vpn(
         "cloud_security": ("css", stated.cloud_security),
     }
     for field, (key, value) in values.items():
-        is_on = as_object(entry.get(key)).get("enabled") is True
+        is_on = is_enabled(as_object(entry.get(key)))
         parts = ["ON" if is_on else "off"]
         if value is not None and (detail := words(value)):
             parts.append(detail)
         if reading.under(("segments", name, field)):
-            parts.append("its settings cannot be shown")
+            parts.append(f"its settings {CANNOT_SHOW}")
         yield is_on, f"  {_VPN_KEYS[key]}: {', '.join(parts)} {PROFILE}"
 
 
@@ -112,7 +118,7 @@ def vpn(subject: Subject) -> Shown:
         if reading is None or entry is None:
             continue
         found = list(_segment_vpn(entry, one.name, reading))
-        lines += [Item(f"[{shown_name(one.name)}]", text) for _, text in found]
+        lines += [Item(bracketed(one.name), text) for _, text in found]
         vpn_on = vpn_on or found[0][0]
         fields = [("segments", one.name, f) for f in ("vpn", "cloud_security")]
         unread |= dict.fromkeys(held_under(Origin.PROFILE, reading, *fields))
@@ -121,7 +127,7 @@ def vpn(subject: Subject) -> Shown:
         state = "UNKNOWN"
     else:
         state = f"{'ON' if vpn_on else 'off'} {PROFILE}"
-        state += " (some settings cannot be shown)" if unread else ""
+        state += f" ({SOME_NOT_SHOWN})" if unread else ""
     held = [*unread, *own]
     return Shown(
         items=tuple(lines) or items("", (), held),

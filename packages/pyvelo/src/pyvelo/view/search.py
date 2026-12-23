@@ -8,22 +8,22 @@ from typing import Final
 
 from pyvelo.core import Origin
 from pyvelo.core.json import Json
-from pyvelo.manage.bindings.base import Names
+from pyvelo.manage.bindings.base import Names, Read, Unrepresentable
 from pyvelo.manage.model import AddressGroup, ServiceGroup
 from pyvelo.manage.observe import Listing
 from pyvelo.manage.ownership import ObjectGroupKind
 from pyvelo.manage.read import read_object_group
 from pyvelo.manage.snapshot import edge_record_family, vco_name
 from pyvelo.manage.state_text import json_text
-from pyvelo.view.answer import Item, Unseen, shown_name
-from pyvelo.view.layers import Subject, label
+from pyvelo.view.answer import CANNOT_SHOW, Item, Unseen, shown_name
+from pyvelo.view.layers import label
+from pyvelo.view.lines import EDGE, SOME_NOT_SHOWN
 from pyvelo.view.outline import profile_of
-from pyvelo.view.sections import shown_sections
+from pyvelo.view.sections import Sections
 from pyvelo.view.words import words
 
 type _Network = IPv4Network | IPv6Network
 
-_EDGE: Final = label(Origin.EDGE)
 _LABELS: Final = re.compile(
     "|".join(re.escape(f" {label(origin)}") for origin in Origin)
 )
@@ -93,13 +93,15 @@ class Found:
     groups: frozenset[str] = frozenset()
 
 
-def _group_text(kind: ObjectGroupKind, row: dict[str, Json], names: Names) -> str:
+def _group_words(
+    kind: ObjectGroupKind, row: dict[str, Json], names: Names
+) -> Read[str]:
     seen = read_object_group(kind, row, names)
     match seen.value:
         case AddressGroup() | ServiceGroup() as group if not seen.held:
             return words(group, without=_KIND_AND_NAME)
         case _:
-            return f"cannot be shown: {'; '.join(seen.held.values())}"
+            return Unrepresentable("; ".join(seen.held.values()))
 
 
 def _name_items(listing: Listing, wanted: Wanted) -> Iterator[Item]:
@@ -118,40 +120,63 @@ def _name_items(listing: Listing, wanted: Wanted) -> Iterator[Item]:
             yield Item("[network services]", text)
 
 
-def search_lists(listing: Listing, names: Names, wanted: Wanted) -> Found:
+@dataclass(frozen=True)
+class ListedGroup:
+    """An address or service group in words, or why it cannot be shown."""
+
+    heading: str
+    name: str
+    words: Read[str]
+
+    @property
+    def line(self) -> str:
+        """The group on one line."""
+        text = self.words
+        if isinstance(text, Unrepresentable):
+            text = f"{CANNOT_SHOW}: {text.reason}"
+        return f"  {shown_name(self.name)}: {text}"
+
+
+def listed_groups(listing: Listing, names: Names) -> tuple[ListedGroup, ...]:
+    """The groups of *listing*, address groups first."""
+    return tuple(
+        ListedGroup(heading, vco_name(row), _group_words(kind, row, names))
+        for kind, heading in _GROUPS.items()
+        for row in listing.groups[kind]
+    )
+
+
+def search_lists(
+    listing: Listing, listed: Sequence[ListedGroup], names: Names, wanted: Wanted
+) -> Found:
     """The listed names, groups and applications that hold what is *wanted*."""
     items = list(_name_items(listing, wanted))
-    groups: set[str] = set()
-    unread = 0
-    for kind, heading in _GROUPS.items():
-        for row in listing.groups[kind]:
-            text = _group_text(kind, row, names)
-            unread += text.startswith("cannot be shown")
-            line = f"  {shown_name(vco_name(row))}: {text}"
-            if wanted.is_in(line) or wanted.is_in(vco_name(row)):
-                groups.add(vco_name(row))
-                items.append(Item(heading, line))
+    found = [g for g in listed if wanted.is_in(g.line) or wanted.is_in(g.name)]
+    items += [Item(group.heading, group.line) for group in found]
+    unread = sum(isinstance(group.words, Unrepresentable) for group in listed)
     for number, name in names.applications.items():
         if name.casefold() == wanted.text.casefold():
             category = names.categories.get(names.application_categories[number])
             text = "" if category is None else f": category {shown_name(category)}"
             items.append(Item("[applications]", f"  {shown_name(name)}{text}"))
-    return Found(tuple(items), _not_searched(unread, "groups"), frozenset(groups))
+    return Found(
+        tuple(items), _not_searched(unread, "groups"), frozenset(g.name for g in found)
+    )
 
 
-def search_subject(
-    where: str, subject: Subject, wanted: Wanted, groups: frozenset[str]
+def search_sections(
+    where: str, sections: Sections, wanted: Wanted, groups: frozenset[str]
 ) -> Found:
-    """The lines of *subject* that hold what is *wanted* or use one of *groups*.
+    """The lines of *sections* that hold what is *wanted* or use one of *groups*.
 
     Of an edge, only the lines with something of its own: its profile has the others.
     """
     items: list[Item] = []
     held = 0
-    for section, shown in shown_sections(subject).items():
+    for section, shown in sections.every().items():
         held += len(shown.unseen)
         for item in shown.items:
-            if subject.edge is not None and _EDGE not in item.text:
+            if sections.subject.edge is not None and EDGE not in item.text:
                 continue
             heading = f"{where}  section={section}  {item.heading}".rstrip()
             if wanted.is_segment_of(item.heading) and Item(heading) not in items:
@@ -175,7 +200,7 @@ NEVER_SEARCHED: Final = Unseen(
 def _not_searched(count: int, where: str) -> tuple[Unseen, ...]:
     if not count:
         return ()
-    reason = "some settings cannot be shown, and so were not searched"
+    reason = f"{SOME_NOT_SHOWN}, and so were not searched"
     return (Unseen(where, reason, "held"),)
 
 

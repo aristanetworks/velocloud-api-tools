@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Final, Literal
 
 from pyvelo.manage.snapshot import Module
+from pyvelo.view.facts import NSD_ROUTE_LEFT_OUT
 
 type Section = Literal[
     "interfaces",
@@ -145,6 +146,10 @@ NOT_COVERED: Final[tuple[Gap, ...]] = (
         "ECMP and route control", "routing", keys=("segments[].ecmp", "segments[].orc")
     ),
     Gap("ICMP probes and responders", "routing"),
+    Gap(
+        f"{', '.join(NSD_ROUTE_LEFT_OUT.values())} of static routes through an NSD",
+        "routing",
+    ),
     Gap("OSPF areas and every other OSPF setting but its switch", "routing"),
     Gap("BGP over IPv6, BGP router ID and default route", "routing"),
     Gap("global IPv6 settings", "routing", keys=("globalIPv6Settings",)),

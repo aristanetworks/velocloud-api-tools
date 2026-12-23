@@ -1,5 +1,6 @@
 """Hiding the secrets in configuration modules before anything reads them."""
 
+import dataclasses
 from collections.abc import Mapping
 from typing import Final, cast
 
@@ -10,6 +11,7 @@ from pyvelo.client.models.configuration.wan import WanData
 from pyvelo.core import Path, Profile, VcoModel, hide_secrets
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.core.secrets import HIDDEN
+from pyvelo.manage.snapshot import EdgeWire, ProfileWire
 
 _DATA: Final = "data"
 _SECRET_WORDS: Final = ("pass", "secret", "psk", "community", "key", "token")
@@ -61,9 +63,24 @@ def masked_modules(
     found: dict[str, dict[str, Json]] = {}
     for name, module in modules.items():
         data = module.get(_DATA)
+        # hide_secrets returns JSON for JSON, but is typed for any object.
         marked = cast("Json", hide_secrets(_MODELS.get(name), Path(()), data))
         rest = {key: value for key, value in module.items() if key != _DATA}
         found[name] = {key: _merged(value, value) for key, value in rest.items()} | (
             {_DATA: _merged(data, marked)} if _DATA in module else {}
         )
     return found
+
+
+def masked_profile(wire: ProfileWire) -> ProfileWire:
+    """*wire* with its secrets hidden."""
+    return dataclasses.replace(wire, modules=masked_modules(wire.modules))
+
+
+def masked_edge(wire: EdgeWire) -> EdgeWire:
+    """*wire* and its profile with their secrets hidden."""
+    return dataclasses.replace(
+        wire,
+        modules=masked_modules(wire.modules),
+        profile=None if wire.profile is None else masked_profile(wire.profile),
+    )

@@ -1,7 +1,6 @@
 import pytest
 from pyvelo.view.answer import Item, Unseen, compose, shown_name
-
-LONGEST = 5400
+from view_helpers import LONGEST
 
 
 def items(count: int, width: int = 60) -> list[Item]:

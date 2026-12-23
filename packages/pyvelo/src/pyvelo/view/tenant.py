@@ -1,12 +1,11 @@
 """A tenant opened for reading: its lists, and each edge or profile once asked for."""
 
 import asyncio
-import dataclasses
 import difflib
-from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
-from typing import Final, Literal
+from functools import cached_property
+from typing import Final, final
 
 from pydantic import MISSING
 
@@ -17,7 +16,6 @@ from pyvelo.core.json import Json
 from pyvelo.manage.bindings.base import Names
 from pyvelo.manage.observe import (
     Listing,
-    ObserveError,
     catalogue_of,
     checked_read,
     list_objects,
@@ -25,23 +23,23 @@ from pyvelo.manage.observe import (
     read_profile,
 )
 from pyvelo.manage.snapshot import (
-    EdgeWire,
-    ProfileWire,
     edge_record_family,
-    vco_name,
 )
-from pyvelo.view.answer import Answer, Unseen, compose, shown_name
+from pyvelo.view.answer import Answer, Unseen, compose, counted, shown_name
 from pyvelo.view.layers import Subject
-from pyvelo.view.masking import masked_modules
+from pyvelo.view.masking import masked_edge, masked_profile
 from pyvelo.view.not_covered import Section
 from pyvelo.view.outline import outline_items
+from pyvelo.view.reads import Reads
 from pyvelo.view.search import (
     NEVER_SEARCHED,
     Found,
+    ListedGroup,
     Wanted,
     joined,
+    listed_groups,
     search_lists,
-    search_subject,
+    search_sections,
 )
 from pyvelo.view.sections import (
     checked_section,
@@ -59,156 +57,86 @@ _MOST_SEARCHED: Final = 50
 _READ_AT_ONCE: Final = 8
 
 
-type Kind = Literal["edge", "profile"]
-
-
 def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _masked(wire: ProfileWire) -> ProfileWire:
-    return dataclasses.replace(wire, modules=masked_modules(wire.modules))
-
-
-def masked_edge(wire: EdgeWire) -> EdgeWire:
-    """*wire* and its profile with their secrets hidden."""
-    return dataclasses.replace(
-        wire,
-        modules=masked_modules(wire.modules),
-        profile=None if wire.profile is None else _masked(wire.profile),
-    )
-
-
-@dataclass(frozen=True)
-class _Kept[W]:
-    """A configuration read, with its secrets hidden, and when it was read."""
-
-    wire: W
-    read_at: datetime
-
-
-@dataclass
+@final
 class TenantView:
     """What a tenant is configured to do, read when first asked for and then kept."""
 
-    client: VcoClientProtocol
-    listing: Listing
-    tenant: str
-    names: Names
-    listed_at: datetime
-    clock: Callable[[], datetime]
-    _edges: dict[str, _Kept[EdgeWire]] = field(
-        default_factory=dict[str, _Kept[EdgeWire]]
-    )
-    _profiles: dict[str, _Kept[ProfileWire]] = field(
-        default_factory=dict[str, _Kept[ProfileWire]]
-    )
+    def __init__(
+        self,
+        client: VcoClientProtocol,
+        listing: Listing,
+        tenant: str,
+        names: Names,
+        clock: Callable[[], datetime],
+    ) -> None:
+        """Start from the lists in *listing*, with no edge or profile read yet."""
+        self._client = client
+        self._listing = listing
+        self._names = names
+        self._edges = Reads("edge", listing.edges, self._read_edge, clock)
+        self._profiles = Reads("profile", listing.profiles, self._read_profile, clock)
+        self._head = f"tenant {shown_name(tenant)}  {self._source(clock())}"
 
     def _source(self, read_at: datetime) -> str:
-        return f"release {self.listing.release}  read {read_at:%H:%M:%S} UTC"
+        return f"release {self._listing.release}  read {read_at:%H:%M:%S} UTC"
 
-    async def _kept[W](  # noqa: PLR0913, PLR0917 (one read and where it is kept)
-        self,
-        kind: Kind,
-        name: str,
-        rows: Sequence[Mapping[str, Json]],
-        kept: dict[str, _Kept[W]],
-        read: Callable[[Mapping[str, Json]], Awaitable[W]],
-        masked: Callable[[W], W],
-    ) -> _Kept[W] | Unseen:
-        if name in kept:
-            return kept[name]
-        where = f"{kind} {shown_name(name)}"
-        found = [row for row in rows if vco_name(row) == name]
-        if len(found) != 1:
-            return Unseen(where, f"{len(found)} are listed with this name", "failed")
-        try:
-            wire = await read(found[0])
-        except ObserveError as error:
-            return Unseen(where, str(error), "failed")
-        kept[name] = _Kept(masked(wire), self.clock())
-        return kept[name]
+    @cached_property
+    def _groups(self) -> tuple[ListedGroup, ...]:
+        return listed_groups(self._listing, self._names)
 
-    async def _edge(self, name: str) -> _Kept[EdgeWire] | Unseen:
-        return await self._kept(
-            "edge",
-            name,
-            self.listing.edges,
-            self._edges,
-            lambda row: read_edge(self.client, row, self.listing.enterprise_id, {}),
-            masked_edge,
-        )
+    async def _read_edge(self, row: Mapping[str, Json]) -> Subject:
+        enterprise_id = self._listing.enterprise_id
+        wire = masked_edge(await read_edge(self._client, row, enterprise_id, {}))
+        return Subject(wire, wire.profile, self._names)
 
-    async def _profile(self, name: str) -> _Kept[ProfileWire] | Unseen:
-        return await self._kept(
-            "profile",
-            name,
-            self.listing.profiles,
-            self._profiles,
-            lambda row: read_profile(self.client, row, self.listing.enterprise_id),
-            _masked,
-        )
+    async def _read_profile(self, row: Mapping[str, Json]) -> Subject:
+        wire = await read_profile(self._client, row, self._listing.enterprise_id)
+        return Subject(None, masked_profile(wire), self._names)
 
-    async def edge_wire(self, name: str) -> EdgeWire | Unseen:
-        """The edge *name* and its profile as stored, secrets hidden, or why not."""
-        found = await self._edge(name)
-        return found if isinstance(found, Unseen) else found.wire
-
-    async def profile_wire(self, name: str) -> ProfileWire | Unseen:
-        """The profile *name* as stored, secrets hidden, or why not."""
-        found = await self._profile(name)
-        return found if isinstance(found, Unseen) else found.wire
-
-    def _unknown(
-        self,
-        kind: Kind,
-        name: str,
-        rows: Sequence[Mapping[str, Json]],
-        others: Sequence[Mapping[str, Json]],
-    ) -> Answer:
-        """The answer for a *name* no *kind* has: the names closest to it."""
-        head = [f"tenant {shown_name(self.tenant)}  {self._source(self.listed_at)}"]
-        if name in map(vco_name, others):
-            other = "profile" if kind == "edge" else "edge"
-            head.append(f"{shown_name(name)} is a {other}, not a {kind}")
+    def _unknown(self, name: str, asked: Reads, other: Reads) -> Answer:
+        """The answer for a *name* none of *asked* has: the names closest to it."""
+        head = [self._head]
+        if name in other.names:
+            head.append(f"{shown_name(name)} is a {other.kind}, not a {asked.kind}")
             return compose(head)
-        listed = {vco_name(row).casefold(): vco_name(row) for row in rows}
+        listed = {known.casefold(): known for known in asked.names}
         wanted = name.casefold()
         holding = [known for folded, known in listed.items() if wanted in folded]
         close = difflib.get_close_matches(wanted, listed, _MOST_CLOSE)
         closest = dict.fromkeys([*holding[:_MOST_CLOSE], *(listed[c] for c in close)])
         near = ", ".join(map(shown_name, closest)) or "none; ask for the outline"
-        head.append(f"no {kind} is named {shown_name(name)}; closest: {near}")
+        head.append(f"no {asked.kind} is named {shown_name(name)}; closest: {near}")
         return compose(head)
 
-    def _about(
+    async def _about(
         self,
-        head: str,
-        found: _Kept[EdgeWire] | _Kept[ProfileWire] | Unseen,
+        name: str,
+        asked: Reads,
+        other: Reads,
         section: Section | None,
         offset: int,
     ) -> Answer:
-        """The answer about the edge or profile *found*, or why it was not read."""
+        """The answer about the one of *asked* named *name*, or why there is none."""
+        if name not in asked.names:
+            return self._unknown(name, asked, other)
+        found = await asked.get(name)
+        head = asked.label(name)
         if isinstance(found, Unseen):
-            source = f"release {self.listing.release}"
-            return compose([f"{head}  {source}"], unseen=[found])
-        wire = found.wire
-        subject = self._subject(wire)
-        if isinstance(wire, EdgeWire):
-            profile = "none" if wire.profile is None else wire.profile.record["name"]
+            return compose([f"{head}  release {self._listing.release}"], unseen=[found])
+        if (edge := found.sections.subject.edge) is not None:
+            profile = "none" if edge.profile is None else edge.profile.record["name"]
             head += (
                 f"  profile={shown_name(str(profile))}"
-                f"  model={edge_record_family(wire.record)}"
+                f"  model={edge_record_family(edge.record)}"
             )
         head += f"  {self._source(found.read_at)}"
         if section is None:
-            return summary_answer(head, subject)
-        return section_answer(head, subject, checked_section(section), offset)
-
-    def _subject(self, wire: EdgeWire | ProfileWire) -> Subject:
-        if isinstance(wire, EdgeWire):
-            return Subject(wire, wire.profile, self.names)
-        return Subject(None, wire, self.names)
+            return summary_answer(head, found.sections)
+        return section_answer(head, found.sections, checked_section(section), offset)
 
     async def edge(
         self, name: str, section: Section | None = None, offset: int = 0
@@ -217,21 +145,13 @@ class TenantView:
 
         With no *section*, only sizes and switches, to choose a section by.
         """
-        listing = self.listing
-        if name not in map(vco_name, listing.edges):
-            return self._unknown("edge", name, listing.edges, listing.profiles)
-        found = await self._edge(name)
-        return self._about(f"edge {shown_name(name)}", found, section, offset)
+        return await self._about(name, self._edges, self._profiles, section, offset)
 
     async def profile(
         self, name: str, section: Section | None = None, offset: int = 0
     ) -> Answer:
         """What profile *name* sets; an edge on it may override that."""
-        listing = self.listing
-        if name not in map(vco_name, listing.profiles):
-            return self._unknown("profile", name, listing.profiles, listing.edges)
-        found = await self._profile(name)
-        return self._about(f"profile {shown_name(name)}", found, section, offset)
+        return await self._about(name, self._profiles, self._edges, section, offset)
 
     async def find(
         self, text: str, *, all_edges: bool = False, offset: int = 0
@@ -245,7 +165,7 @@ class TenantView:
         if not text.strip():
             raise ValueError("give the text, address or prefix to find")
         wanted = Wanted(text.strip())
-        edges = list(dict.fromkeys(map(vco_name, self.listing.edges)))
+        edges = self._edges.names
         unread = [name for name in edges if name not in self._edges]
         skipped: list[Unseen] = []
         if len(unread) > _MOST_SEARCHED and not all_edges:
@@ -257,31 +177,30 @@ class TenantView:
                     "not_covered",
                 )
             ]
-        lists = search_lists(self.listing, self.names, wanted)
-        profiles = dict.fromkeys(map(vco_name, self.listing.profiles))
+        lists = search_lists(self._listing, self._groups, self._names, wanted)
+        profiles = self._profiles.names
         gate = asyncio.Semaphore(_READ_AT_ONCE)
 
-        async def look(kind: Kind, name: str) -> Found:
+        async def look(reads: Reads, name: str) -> Found:
             async with gate:
-                found = await (self._edge if kind == "edge" else self._profile)(name)
+                found = await reads.get(name)
             if isinstance(found, Unseen):
                 return Found(unseen=(found,))
-            where = f"{kind} {shown_name(name)}"
-            subject = self._subject(found.wire)
-            return search_subject(where, subject, wanted, lists.groups)
+            where = reads.label(name)
+            return search_sections(where, found.sections, wanted, lists.groups)
 
         looked = await asyncio.gather(
-            *(look("profile", name) for name in profiles),
-            *(look("edge", name) for name in edges),
+            *(look(self._profiles, name) for name in profiles),
+            *(look(self._edges, name) for name in edges),
         )
         found = joined([lists, *looked])
-        head = [f"tenant {shown_name(self.tenant)}  {self._source(self.listed_at)}"]
+        head = [self._head]
         if not found.items:
-            read = (
-                sum(name in self._profiles for name in profiles),
-                sum(name in self._edges for name in edges),
-            )
-            head.append(f"nothing found in {read[0]} profiles and {read[1]} edges")
+            read = [
+                counted(sum(name in reads for name in names), reads.kind)
+                for reads, names in ((self._profiles, profiles), (self._edges, edges))
+            ]
+            head.append(f"nothing found in {' and '.join(read)}")
         if wanted.network is not None:
             head.append("rules that match any address are not listed")
         return compose(
@@ -298,11 +217,11 @@ class TenantView:
 
         *match* lists the edges and profiles whose name holds it, in any case.
         """
-        counts_only = match is None and len(self.listing.edges) > _MOST_LISTED
-        head = [f"tenant {shown_name(self.tenant)}  {self._source(self.listed_at)}"]
+        counts_only = match is None and len(self._listing.edges) > _MOST_LISTED
+        head = [self._head]
         if counts_only:
-            head.append(f"{len(self.listing.edges)} edges; give match to list some")
-        items = outline_items(self.listing, match, counts_only=counts_only)
+            head.append(f"{len(self._listing.edges)} edges; give match to list some")
+        items = outline_items(self._listing, match, counts_only=counts_only)
         if match is not None and not items:
             head.append(f"no edge or profile name holds {shown_name(match)}")
         call = "" if match is None else f"match={shown_name(match)}"
@@ -336,4 +255,4 @@ async def open_tenant(
     names = Names.of(
         listing.snapshot(catalogue, profiles={}, edges={}, groups=listing.groups)
     )
-    return TenantView(client, listing, enterprise.name, names, clock(), clock)
+    return TenantView(client, listing, enterprise.name, names, clock)

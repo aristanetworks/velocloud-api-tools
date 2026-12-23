@@ -1,7 +1,7 @@
 """Settings in words: the fields of a model that are not what they usually are."""
 
 from collections.abc import Collection, Iterator, Mapping
-from typing import Final, cast
+from typing import Final
 
 from pydantic import BaseModel
 
@@ -38,9 +38,8 @@ def _item(value: Json) -> str:
 
 def words(value: BaseModel, *, without: Collection[str] = ()) -> str:
     """*value*'s fields that differ from their defaults, less *without*, on one line."""
-    stated = cast(
-        "Json",
-        value.model_dump(mode="json", exclude_defaults=True, exclude=set(without)),
+    stated: Json = value.model_dump(
+        mode="json", exclude_defaults=True, exclude=set(without)
     )
     return ", ".join(_leaves("", stated))
 
@@ -53,7 +52,5 @@ def usual(kind: type[BaseModel]) -> str:
         if not info.is_required()
     }
     whole = kind.model_construct(None, **defaults)
-    stated = cast(
-        "Json", whole.model_dump(mode="json", include=set(defaults), warnings=False)
-    )
+    stated: Json = whole.model_dump(mode="json", include=set(defaults), warnings=False)
     return f"left out where usual: {', '.join(_leaves('', stated))}"

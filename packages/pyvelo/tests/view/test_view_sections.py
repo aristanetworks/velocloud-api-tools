@@ -13,7 +13,7 @@ from pyvelo.manage.model.edge_overrides import RoutedOverride
 from pyvelo.view import Answer, TenantView
 from pyvelo.view.not_covered import NOT_COVERED, NOT_SETTINGS
 from pyvelo.view.sections import SECTIONS
-from view_helpers import LONGEST, lab, opened
+from view_helpers import LONGEST, changed, lab, opened
 
 SUMMARY = """\
 interfaces 10 | vlans 3 (1 overridden) | wan_links 0 | vpn ON [profile] | \
@@ -281,24 +281,6 @@ def test_every_gap_names_a_section_there_is() -> None:
     assert {gap.section for gap in NOT_COVERED} <= set(SECTIONS)
 
 
-def changed(value: Any) -> Any:
-    match value:
-        case bool():
-            return not value
-        case int() | float():
-            return value + 1
-        case str():
-            return f"{value}x"
-        case None:
-            return "x"
-        case dict():
-            return {k: changed(v) for k, v in value.items()} or {"enabled": True}
-        case list():
-            return [*map(changed, value), {"enabled": True, "name": "x"}]
-        case _:
-            raise TypeError(type(value))
-
-
 type Holder = tuple[str, dict[str, Any]]
 
 
@@ -447,6 +429,7 @@ async def test_a_profiles_bgp_neighbors_are_said_not_to_be_shown() -> None:
     [
         ("routing", "every other OSPF setting"),
         ("routing", "BGP over IPv6"),
+        ("routing", "tunnel protocol"),
         ("interfaces", "OSPF on ports"),
         ("services", "SNMP users"),
     ],

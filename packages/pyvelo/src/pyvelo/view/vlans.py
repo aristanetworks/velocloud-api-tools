@@ -13,11 +13,12 @@ from pyvelo.manage.bindings.base import Read, Unrepresentable
 from pyvelo.manage.bindings.helpers import segment_ids
 from pyvelo.manage.bindings.vlans_get import networks, read_vlan, vlan_id_of
 from pyvelo.manage.model.vlan import Shared, Vlan, VlanSettings
-from pyvelo.view.answer import Unseen, shown_name
+from pyvelo.view.answer import CANNOT_SHOW, Unseen, shown_name
 from pyvelo.view.layers import Subject
 from pyvelo.view.lines import (
     EDGE,
     PROFILE,
+    REST_NOT_SHOWN,
     Line,
     held_under,
     items,
@@ -57,13 +58,13 @@ def _stored_whole(row: Mapping[str, Json]) -> str:
     stated = [
         f"vlan_id {row.get('vlanId')}",
         f"address {address}" if address else "no address",
-        "the rest cannot be shown",
+        REST_NOT_SHOWN,
     ]
     return ", ".join(stated)
 
 
 def _profile_line(name: str, vlan: Read[Vlan], own: str) -> Line:
-    text = "cannot be shown" if isinstance(vlan, Unrepresentable) else words(vlan)
+    text = CANNOT_SHOW if isinstance(vlan, Unrepresentable) else words(vlan)
     parts = [f"{text} {PROFILE}", *([f"{own} {EDGE}"] if own else [])]
     return Line(name, "; ".join(parts), whole=isinstance(vlan, Vlan))
 

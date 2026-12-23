@@ -18,9 +18,18 @@ from pyvelo.manage.bindings.helpers import (
     segment_refs,
 )
 from pyvelo.manage.bindings.policy_action_get import Place
+from pyvelo.manage.bindings.rules_get import GROUP_KINDS, SIDE_KEYS
 from pyvelo.manage.bindings.vpn_get import HUB_REF
 from pyvelo.manage.model.policy import DEFAULT_RULES, DefaultRuleName
-from pyvelo.view.answer import Item, Unseen, clipped, shown_name
+from pyvelo.view.answer import (
+    CANNOT_SHOW,
+    Item,
+    Unseen,
+    bracketed,
+    clipped,
+    counted,
+    shown_name,
+)
 from pyvelo.view.layers import LayeredSegment, Subject, label
 from pyvelo.view.lines import NO_PROFILE
 from pyvelo.view.rule_text import (
@@ -37,7 +46,7 @@ _NO_RULES: Final = "  no rules"
 
 
 @dataclass(frozen=True)
-class RuleWords:
+class _RuleWords:
     """A rule in words, or why it cannot be shown."""
 
     matched: str
@@ -47,20 +56,20 @@ class RuleWords:
 
 
 @dataclass(frozen=True)
-class PlacedRule:
+class _PlacedRule:
     """A rule at its place in the order an edge applies."""
 
     segment: str
     number: int
     name: str
     origin: Origin
-    words: RuleWords
+    words: _RuleWords
     groups: frozenset[str]
 
     @property
     def place(self) -> str:
         """Where the rule is, for a reader."""
-        return f"[{shown_name(self.segment)}] rule {self.number} {self.name}"
+        return f"{bracketed(self.segment)} rule {self.number} {self.name}"
 
     @property
     def text(self) -> str:
@@ -72,10 +81,10 @@ class PlacedRule:
         )
 
 
-def _cannot(name: str, what: str, problem: Unrepresentable, action: str) -> RuleWords:
+def _cannot(name: str, what: str, problem: Unrepresentable, action: str) -> _RuleWords:
     """The words of a rule nothing could read, less the rule's own name."""
     reason = problem.reason.removeprefix(f"{what} {name!r}").lstrip(": ")
-    return RuleWords(f"cannot be shown: {reason}", action, reason=reason)
+    return _RuleWords(f"{CANNOT_SHOW}: {reason}", action, reason=reason)
 
 
 def _stored_name(row: Mapping[str, Json]) -> str:
@@ -83,13 +92,13 @@ def _stored_name(row: Mapping[str, Json]) -> str:
     return name if isinstance(name, str) else ""
 
 
-def _firewall_words(subject: Subject, row: dict[str, Json]) -> RuleWords:
+def _firewall_words(subject: Subject, row: dict[str, Json]) -> _RuleWords:
     rule = firewall_get.read_rule(row, subject.names)
     if isinstance(rule, Unrepresentable):
         stored = as_object(row.get("action")).get("allow_or_deny")
         action = stored if isinstance(stored, str) else "unknown action"
         return _cannot(_stored_name(row), "firewall rule", rule, action)
-    return RuleWords(match_text(rule.match), rule.action, comment_text(rule))
+    return _RuleWords(match_text(rule.match), rule.action, comment_text(rule))
 
 
 def _place(subject: Subject, segment: str, origin: Origin) -> Place | None:
@@ -129,7 +138,7 @@ def _stored_policy_action(row: Mapping[str, Json]) -> str:
 
 def _policy_words(
     subject: Subject, place: Place | None, row: dict[str, Json]
-) -> RuleWords:
+) -> _RuleWords:
     rule = (
         Unrepresentable(NO_PROFILE)
         if place is None
@@ -138,11 +147,7 @@ def _policy_words(
     if isinstance(rule, Unrepresentable):
         action = _stored_policy_action(row)
         return _cannot(_stored_name(row), "business policy rule", rule, action)
-    return RuleWords(policy_match_text(rule), action_text(rule.action))
-
-
-_ADDRESS_GROUP_KEYS: Final = ("sAddressGroup", "dAddressGroup")
-_SERVICE_GROUP_KEYS: Final = ("sPortGroup", "dPortGroup")
+    return _RuleWords(policy_match_text(rule), action_text(rule.action))
 
 
 def _groups(names: Names, row: Mapping[str, Json]) -> frozenset[str]:
@@ -150,12 +155,11 @@ def _groups(names: Names, row: Mapping[str, Json]) -> frozenset[str]:
     match = as_object(row.get("match"))
     return frozenset(
         known[logical_id]
-        for keys, known in (
-            (_ADDRESS_GROUP_KEYS, names.address_groups),
-            (_SERVICE_GROUP_KEYS, names.service_groups),
-        )
-        for key in keys
-        if isinstance(logical_id := match.get(key), str) and logical_id in known
+        for group in GROUP_KINDS
+        for known in (group.names(names),)
+        for side in SIDE_KEYS.values()
+        if isinstance(logical_id := match.get(group.key(side)), str)
+        and logical_id in known
     )
 
 
@@ -163,11 +167,11 @@ def _placed(
     subject: Subject,
     segment: LayeredSegment,
     key: str,
-    words: Callable[[Origin, dict[str, Json]], RuleWords],
-) -> Iterator[PlacedRule]:
+    words: Callable[[Origin, dict[str, Json]], _RuleWords],
+) -> Iterator[_PlacedRule]:
     for number, (origin, row) in enumerate(segment.rows(key), start=1):
         name = shown_name(_stored_name(row))
-        yield PlacedRule(
+        yield _PlacedRule(
             segment.name,
             number,
             name,
@@ -177,7 +181,7 @@ def _placed(
         )
 
 
-def firewall_rules(subject: Subject, segment: LayeredSegment) -> list[PlacedRule]:
+def _firewall_rules(subject: Subject, segment: LayeredSegment) -> list[_PlacedRule]:
     """The outbound firewall rules of *segment*, in the order they apply."""
     return list(
         _placed(
@@ -186,7 +190,7 @@ def firewall_rules(subject: Subject, segment: LayeredSegment) -> list[PlacedRule
     )
 
 
-def policy_rules(subject: Subject, segment: LayeredSegment) -> list[PlacedRule]:
+def _policy_rules(subject: Subject, segment: LayeredSegment) -> list[_PlacedRule]:
     """The business policy rules of *segment*, in the order they apply."""
     places = {
         origin: _place(subject, segment.name, origin)
@@ -213,7 +217,7 @@ def _default_items(
     subject: Subject, segment: LayeredSegment
 ) -> Iterator[tuple[Item, Unseen | None]]:
     """The segment's default rules, which only a profile stores."""
-    heading = f"[{shown_name(segment.name)}] default rules, after the rules above"
+    heading = f"{bracketed(segment.name)} default rules, after the rules above"
     place = _place(subject, segment.name, Origin.PROFILE)
     for origin, row in segment.rows("defaults"):
         stored = _stored_name(row)
@@ -227,7 +231,7 @@ def _default_items(
             words = _cannot(stored, "default rule", action, _stored_policy_action(row))
             text = f"{words.matched} -> {words.action}"
             unseen = Unseen(
-                f"[{shown_name(segment.name)}] default rule {shown_name(stored)}",
+                f"{bracketed(segment.name)} default rule {shown_name(stored)}",
                 words.reason or "",
                 "held",
             )
@@ -236,14 +240,14 @@ def _default_items(
         yield Item(heading, f"  {shown_name(stored)}: {text} {label(origin)}"), unseen
 
 
-def _rule_items(heading: str, rules: list[PlacedRule]) -> list[Item]:
+def _rule_items(heading: str, rules: list[_PlacedRule]) -> list[Item]:
     return [
         Item(heading, f"  {rule.text}", rule.groups, rule.words.comment)
         for rule in rules
     ] or [Item(heading, _NO_RULES)]
 
 
-def _held(rules: list[PlacedRule]) -> list[Unseen]:
+def _held(rules: list[_PlacedRule]) -> list[Unseen]:
     return [
         Unseen(rule.place, rule.words.reason, "held")
         for rule in rules
@@ -251,10 +255,10 @@ def _held(rules: list[PlacedRule]) -> list[Unseen]:
     ]
 
 
-def _size(rules: list[PlacedRule]) -> str:
+def _size(rules: list[_PlacedRule]) -> str:
     held = len(_held(rules))
-    count = f"{len(rules)} rule{'' if len(rules) == 1 else 's'}"
-    return f"{count} ({held} cannot be shown)" if held else count
+    count = counted(len(rules), "rule")
+    return f"{count} ({held} {CANNOT_SHOW})" if held else count
 
 
 def _switch(name: str, value: Resolved[bool]) -> str:
@@ -305,11 +309,11 @@ def _inbound(subject: Subject) -> str:
 def firewall(subject: Subject) -> Shown:
     """The firewall section."""
     items: list[Item] = []
-    rules: list[PlacedRule] = []
+    rules: list[_PlacedRule] = []
     for segment in subject.segments("firewall"):
-        found = firewall_rules(subject, segment)
+        found = _firewall_rules(subject, segment)
         rules += found
-        heading = f"[{shown_name(segment.name)}] outbound, first match wins"
+        heading = f"{bracketed(segment.name)} outbound, first match wins"
         items += _rule_items(heading, found)
     switches = _switches(subject)
     unseen = _held(rules)
@@ -330,12 +334,12 @@ def firewall(subject: Subject) -> Shown:
 def business_policy(subject: Subject) -> Shown:
     """The business policy section."""
     items: list[Item] = []
-    rules: list[PlacedRule] = []
+    rules: list[_PlacedRule] = []
     unseen: list[Unseen] = []
     for segment in subject.segments("QOS"):
-        found = policy_rules(subject, segment)
+        found = _policy_rules(subject, segment)
         rules += found
-        heading = f"[{shown_name(segment.name)}] business policy, first match wins"
+        heading = f"{bracketed(segment.name)} business policy, first match wins"
         items += _rule_items(heading, found)
         unseen += _held(found)
         for item, held in _default_items(subject, segment):

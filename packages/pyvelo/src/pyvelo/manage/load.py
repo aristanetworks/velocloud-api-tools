@@ -198,6 +198,20 @@ def _mapping(
     return data
 
 
+def _misfiled(name: str, file: PurePosixPath) -> Iterator[Problem]:
+    """The problem of a *file* not named for *name*; none when no file can be."""
+    try:
+        stem = file_stem(name)
+    except UnicodeEncodeError:
+        return  # The model refuses such a name.
+    if stem != file.stem:
+        message = (
+            f"{name!r} belongs in {stem}.yaml, found in {file.name};"
+            " rename the file or change the name"
+        )
+        yield Problem(file, "name", message)
+
+
 def _read(
     root: Path, file: PurePosixPath, problems: list[Problem]
 ) -> Target | Resource | None:
@@ -216,12 +230,8 @@ def _read(
         )
         return None
     name = data.get("name")
-    if isinstance(name, str) and folder_kind and file_stem(name) != file.stem:
-        message = (
-            f"{name!r} belongs in {file_stem(name)}.yaml, found in {file.name};"
-            " rename the file or change the name"
-        )
-        problems.append(Problem(file, "name", message))
+    if isinstance(name, str) and folder_kind:
+        problems.extend(_misfiled(name, file))
     model = Target if folder_kind is None else RESOURCES[folder_kind]
     try:
         return model.model_validate(data)

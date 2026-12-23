@@ -14,7 +14,8 @@ from pyvelo.manage.state_text import json_text
 
 type UnseenKind = Literal["held", "failed", "not_covered"]
 
-LONGEST_ANSWER: Final = 5400
+_LONGEST_ANSWER: Final = 5400
+CANNOT_SHOW: Final = "cannot be shown"
 _LONGEST_LINE: Final = 600
 _LONGEST_REASON: Final = 300
 _LONGEST_UNSEEN: Final = 2000
@@ -22,7 +23,7 @@ _MOST_PLACES: Final = 8
 _CUT: Final = " … (line cut: {} characters left out) … "
 _PLAIN_NAME: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*(?: [A-Za-z0-9._/-]+)*")
 _LABELS: Final[Mapping[UnseenKind, str]] = {
-    "held": "cannot be shown",
+    "held": CANNOT_SHOW,
     "failed": "read failed",
     "not_covered": "not covered",
 }
@@ -61,6 +62,16 @@ class Item:
 def shown_name(name: str) -> str:
     """*name* on one line, quoted when it holds anything unusual."""
     return name if _PLAIN_NAME.fullmatch(name) else json_text(name)
+
+
+def bracketed(name: str) -> str:
+    """The heading of what is in segment *name*."""
+    return f"[{shown_name(name)}]"
+
+
+def counted(number: int, noun: str) -> str:
+    """*number* with *noun*, in the plural unless it is one."""
+    return f"{number} {noun}{'' if number == 1 else 's'}"
 
 
 def clipped(text: str, longest: int = _LONGEST_LINE) -> str:
@@ -127,7 +138,7 @@ def compose(  # noqa: PLR0913 (what an answer is made of, each by keyword)
         return f"{shown} of {len(items)} {noun}. Next: {arguments}"
 
     fixed = sum(len(line) + 1 for line in (*top, *bottom))
-    room = LONGEST_ANSWER - fixed - len(left(len(items))) - 1
+    room = _LONGEST_ANSWER - fixed - len(left(len(items))) - 1
     body: list[str] = []
     heading = ""
     shown = offset

@@ -16,11 +16,12 @@ from pyvelo.manage.bindings.interfaces_get import read_ports, row_context
 from pyvelo.manage.bindings.switched_rows import edge_switched_rows
 from pyvelo.manage.model.profile import Interface, Routed
 from pyvelo.manage.snapshot import edge_record_family
-from pyvelo.view.answer import Item, Unseen, shown_name
+from pyvelo.view.answer import CANNOT_SHOW, Item, Unseen, shown_name
 from pyvelo.view.layers import Subject
 from pyvelo.view.lines import (
     EDGE,
     PROFILE,
+    REST_NOT_SHOWN,
     Line,
     held_under,
     items,
@@ -58,7 +59,7 @@ def _unread_ports(ports: Mapping[str, Read[Interface]]) -> list[Unseen]:
 
 
 def _profile_words(found: Read[Interface]) -> str:
-    text = "cannot be shown" if isinstance(found, Unrepresentable) else words(found)
+    text = CANNOT_SHOW if isinstance(found, Unrepresentable) else words(found)
     return f"{text} {PROFILE}"
 
 
@@ -83,7 +84,7 @@ def _stored_take_over(row: Mapping[str, Json]) -> str:
         stated = [str(row["portMode"]), f"vlan ids {vlan_ids}"]
     else:
         stated = ["routed", f"addressing {kind}", _address(row)]
-    return ", ".join([*filter(None, stated), "the rest cannot be shown"])
+    return ", ".join([*filter(None, stated), REST_NOT_SHOWN])
 
 
 def _edge_rows(subject: Subject) -> dict[str, dict[str, Json]]:
@@ -122,9 +123,7 @@ def _edge_lines(
             )
             yield Line(port, text, whole=not isinstance(found, Unrepresentable))
         else:
-            stated = ", ".join(
-                filter(None, (_address(row), "the rest cannot be shown"))
-            )
+            stated = ", ".join(filter(None, (_address(row), REST_NOT_SHOWN)))
             yield Line(port, f"{stated} {EDGE}", whole=False)
 
 
@@ -178,7 +177,7 @@ def _profile_interfaces(subject: Subject) -> Shown:
         for family, found in ports.items()
         for port, one in found.items()
     ]
-    gaps = f"{len(held)} cannot be shown" if held else ""
+    gaps = f"{len(held)} {CANNOT_SHOW}" if held else ""
     return Shown(
         head=tuple(head),
         items=tuple(listed) or items("", (), held),

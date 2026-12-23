@@ -5,7 +5,7 @@ from typing import Final
 from pyvelo.core.json import Json, dig
 from pyvelo.manage.observe import Listing
 from pyvelo.manage.snapshot import edge_record_family, vco_name
-from pyvelo.view.answer import Item, shown_name
+from pyvelo.view.answer import Item, counted, shown_name
 
 _UNLISTED: Final = "profile not given by the edge list"
 
@@ -29,7 +29,7 @@ def outline_items(
     items: list[Item] = []
     for profile, edges in by_profile.items():
         label = _UNLISTED if profile is None else f"profile {shown_name(profile)}"
-        heading = f"{label}  {len(edges)} edge{'' if len(edges) == 1 else 's'}"
+        heading = f"{label}  {counted(len(edges), 'edge')}"
         listed = [e for e in edges if wanted in vco_name(e).casefold()]
         if listed and not counts_only:
             items += [

@@ -3,11 +3,16 @@ from typing import Any
 
 import pytest
 from lab_vco import LabVco
+from pyvelo.core.json import Json
+from pyvelo.manage.bindings.base import Names
 from pyvelo.manage.observe import read_edge
+from pyvelo.manage.ownership import ObjectGroupKind
+from pyvelo.manage.read import Observation, read_object_group
+from pyvelo.manage.read import read_edge as edge_document
+from pyvelo.manage.snapshot import EdgeWire
 from pyvelo.view import Answer
-from view_helpers import LONGEST, lab, opened, with_edges
+from view_helpers import LONGEST, STACK, lab, opened, with_edges
 
-STACK = "edge/getEdgeConfigurationStack"
 HEAD = "tenant example  release 7.0.1.2  read 22:57:10 UTC"
 RULE = "  1 block-x: to group ut1-dc-servers -> deny [profile]"
 
@@ -131,6 +136,53 @@ async def test_a_second_search_reads_nothing_again() -> None:
     assert calls == 9 + 2 + 3
     await view.find("guest")
     assert len(vco.calls) == calls
+
+
+async def test_a_second_search_reads_no_document_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    documents: list[str] = []
+
+    def counted(wire: EdgeWire, names: Names) -> Observation:
+        documents.append(str(wire.record["name"]))
+        return edge_document(wire, names)
+
+    monkeypatch.setattr("pyvelo.view.layers.read_edge", counted)
+    view = await opened(lab())
+    first = await view.find("corp")
+    assert len(documents) == 3
+    assert await view.find("corp") == first
+    await view.find("10.2.10.7")
+    await view.edge("ut1-spoke-2")
+    assert len(documents) == 3
+
+
+async def test_a_second_search_reads_no_group_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    groups: list[ObjectGroupKind] = []
+
+    def counted(kind: ObjectGroupKind, row: dict[str, Json], names: Names) -> Any:
+        groups.append(kind)
+        return read_object_group(kind, row, names)
+
+    monkeypatch.setattr("pyvelo.view.search.read_object_group", counted)
+    view = await opened(lab())
+    first = await view.find("ut1-dc-servers")
+    read = len(groups)
+    assert read > 0
+    assert await view.find("ut1-dc-servers") == first
+    assert len(groups) == read
+
+
+async def test_a_group_that_cannot_be_read_is_said_not_to_be_searched() -> None:
+    vco = lab()
+    [group] = [row for row in vco.groups if row["name"] == "ut1-dc-servers"]
+    group["data"] = [{"ip": "10.99.0.0", "mask": "no mask", "rule_type": "prefix"}]
+    answer = await asked(vco, "ut1-dc-servers")
+    assert "  ut1-dc-servers: cannot be shown: " in answer.text
+    held = {one.where: one.reason for one in answer.unseen if one.kind == "held"}
+    assert "were not searched" in held["groups"]
 
 
 async def test_a_failed_edge_is_unseen_and_the_search_goes_on() -> None:

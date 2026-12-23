@@ -9,13 +9,13 @@ from ipaddress import ip_address
 from typing import Final
 
 from pyvelo.core import Origin
-from pyvelo.core.json import Json
-from pyvelo.manage.bindings.helpers import as_list, as_object, rows_at
-from pyvelo.view.answer import shown_name
+from pyvelo.core.json import Json, is_list
+from pyvelo.manage.bindings.helpers import as_list, as_object, is_enabled, rows_at
+from pyvelo.view.answer import counted, shown_name
 from pyvelo.view.layers import Subject, label
 
 _LAYERS: Final = (Origin.EDGE, Origin.PROFILE)
-_NOT_STATED: Final = (None, "", -1)
+_NOT_STATED: Final[tuple[Json, ...]] = (None, "", -1, [])
 
 
 @dataclass(frozen=True)
@@ -50,28 +50,6 @@ def _blocks(subject: Subject, key: str) -> Iterator[_Block]:
                 yield origin, segment.name, block
 
 
-def _is_on(block: Mapping[str, Json]) -> bool:
-    return block.get("enabled") is True
-
-
-def _switch(
-    subject: Subject,
-    key: str,
-    name: str,
-    detail: Callable[[dict[str, Json]], str] = lambda _: "",
-) -> tuple[Fact, ...]:
-    return tuple(
-        Fact(
-            name,
-            origin,
-            f"ON{detail(block)}" if _is_on(block) else "off",
-            segment,
-            on=_is_on(block),
-        )
-        for origin, segment, block in _blocks(subject, key)
-    )
-
-
 def _names(rows: list[dict[str, Json]], *keys: str) -> list[str]:
     return [
         shown_name(value)
@@ -89,7 +67,7 @@ def _targets(block: dict[str, Json], key: str, noun: str, *names: str) -> str:
     found = _names(rows, *names)
     if len(found) == len(rows):
         return f", {noun}s {', '.join(found)}"
-    return f", {len(rows)} {noun}{'' if len(rows) == 1 else 's'}"
+    return f", {counted(len(rows), noun)}"
 
 
 def _address(value: Json) -> str:
@@ -101,39 +79,68 @@ def _address(value: Json) -> str:
         return shown_name(text)
 
 
-def _route_text(row: dict[str, Json]) -> str:
-    to = f"{row.get('destination')}/{row.get('cidrPrefix')}"
-    parts = [to]
-    for key, word in (
-        ("gateway", "via"),
-        ("wanInterface", "on"),
-        ("vlanId", "vlan"),
-        ("cost", "cost"),
-    ):
+def _where_to(row: Mapping[str, Json]) -> str:
+    return f"{row.get('destination')}/{row.get('cidrPrefix')}"
+
+
+def _stated(row: Mapping[str, Json], names: Mapping[str, str]) -> Iterator[str]:
+    """The values *row* states for the keys of *names*, each after its name."""
+    for key, name in names.items():
         value = row.get(key)
-        if value not in _NOT_STATED and (key, value) != ("cost", 0):
-            parts.append(f"{word} {_address(value)}")
-    notes = [
-        note
-        for stated, note in (
-            (row.get("preferred") is False, "not preferred"),
-            (row.get("advertise") is False, "not advertised"),
-            (
-                row.get("icmpProbeLogicalId") not in _NOT_STATED,
-                "only while its ICMP probe answers",
-            ),
-        )
-        if stated
-    ]
+        if value not in _NOT_STATED:
+            values = value if is_list(value) else [value]
+            yield f"{name} {' '.join(map(_address, values))}"
+
+
+def _uses(row: Mapping[str, Json]) -> Iterator[str]:
+    """Whether a route is preferred and advertised, where it says."""
+    for key, name in (("preferred", "preferred"), ("advertise", "advertised")):
+        if isinstance(value := row.get(key), bool):
+            yield name if value else f"not {name}"
+
+
+_STATIC_NAMES: Final[Mapping[str, str]] = {
+    "gateway": "via",
+    "wanInterface": "on",
+    "subinterfaceId": "subinterface",
+    "vlanId": "vlan",
+    "sourceIp": "source",
+    "cost": "cost",
+}
+_NSD_NAMES: Final[Mapping[str, str]] = {
+    "gateway": "gateway",
+    "gatewayName": "gateway",
+    "nextHop": "next hops",
+    "cost": "cost",
+}
+
+NSD_ROUTE_LEFT_OUT: Final[Mapping[str, str]] = {
+    "nsdType": "type",
+    "tunnelProtocol": "tunnel protocol",
+    "isStatic": "static flag",
+    "metric": "metric beside the cost",
+}
+"""What a route through an NSD stores that no answer shows, by wire key."""
+
+
+def _route_text(row: dict[str, Json]) -> str:
+    parts = [" ".join([_where_to(row), *_stated(row, _STATIC_NAMES)]), *_uses(row)]
+    if row.get("icmpProbeLogicalId") not in _NOT_STATED:
+        parts.append("only while its ICMP probe answers")
     if description := row.get("description"):
-        notes.append(shown_name(str(description)))
-    return ", ".join([" ".join(parts), *notes])
+        parts.append(shown_name(str(description)))
+    return ", ".join(parts)
 
 
 def _nsd_route_text(row: dict[str, Json]) -> str:
-    to = f"{row.get('destination')}/{row.get('cidrPrefix')}"
-    through = row.get("nsd") or row.get("name") or "without a name"
-    return f"{to} through NSD {shown_name(str(through))}"
+    nsd, name = row.get("nsd"), row.get("name")
+    through = f"through NSD {shown_name(str(nsd or name or 'without a name'))}"
+    if nsd and name and name != nsd:
+        through += f" name {shown_name(str(name))}"
+    if row.get("gatewayLogicalId") and not row.get("gatewayName"):
+        through += " gateway without a name"
+    stated = " ".join([_where_to(row), through, *_stated(row, _NSD_NAMES)])
+    return ", ".join([stated, *_uses(row)])
 
 
 _ROUTES: Final[Mapping[str, Callable[[dict[str, Json]], str]]] = {
@@ -154,73 +161,85 @@ def static_routes(subject: Subject) -> tuple[Fact, ...]:
     )
 
 
-def bgp(subject: Subject) -> tuple[Fact, ...]:
-    """Whether BGP is on."""
-    return _switch(subject, "bgp", "BGP")
+type _State = tuple[bool, str]
+type _Of[T] = Callable[[dict[str, Json]], T]
 
 
-def ospf(subject: Subject) -> tuple[Fact, ...]:
-    """Whether OSPF is on, for either IP version."""
-    found: list[Fact] = []
-    for origin, segment, block in _blocks(subject, "ospf"):
-        v4, v6 = _is_on(block), _is_on(as_object(block.get("v6Detail")))
-        text = "ON" if v4 else "ON for IPv6 only" if v6 else "off"
-        found.append(Fact("OSPF", origin, text, segment, on=v4 or v6))
-    return tuple(found)
+def _on_or_off(block: dict[str, Json]) -> _State:
+    return (True, "ON") if is_enabled(block) else (False, "off")
 
 
-def high_availability(subject: Subject) -> tuple[Fact, ...]:
-    """Whether the edge is one of a high availability pair, and on which port."""
-
-    def detail(block: dict[str, Json]) -> str:
-        ports = _names([block], "interface")
-        return f", interface {ports[0]}" if ports else ""
-
-    return _switch(subject, "ha", "HA", detail)
+def _ospf(block: dict[str, Json]) -> _State:
+    if not is_enabled(block) and is_enabled(as_object(block.get("v6Detail"))):
+        return True, "ON for IPv6 only"
+    return _on_or_off(block)
 
 
 _SNMP_VERSIONS: Final = {"v2c": "snmpv2c", "v3": "snmpv3"}
 
 
-def snmp(subject: Subject) -> tuple[Fact, ...]:
+def _snmp(block: dict[str, Json]) -> _State:
     """The SNMP versions that are on; never the community or a passphrase."""
-    found: list[Fact] = []
-    for origin, segment, block in _blocks(subject, "snmp"):
-        parts: list[str] = []
-        blocks = {v: as_object(block.get(key)) for v, key in _SNMP_VERSIONS.items()}
-        for version, one in blocks.items():
-            allowed = [a for a in as_list(one.get("allowedIp")) if isinstance(a, str)]
-            to = f" for {', '.join(map(_address, allowed))}" if allowed else ""
-            parts.append(f"{version} ON{to}" if _is_on(one) else f"{version} off")
-        on = any(map(_is_on, blocks.values()))
-        if on and "port" in block:
-            parts.append(f"port {block['port']}")
-        found.append(Fact("SNMP", origin, ", ".join(parts), segment, on=on))
-    return tuple(found)
+    parts: list[str] = []
+    any_on = False
+    for version, key in _SNMP_VERSIONS.items():
+        one = as_object(block.get(key))
+        on, text = _on_or_off(one)
+        any_on = any_on or on
+        allowed = [a for a in as_list(one.get("allowedIp")) if isinstance(a, str)]
+        to = f" for {', '.join(map(_address, allowed))}" if on and allowed else ""
+        parts.append(f"{version} {text}{to}")
+    if any_on and "port" in block:
+        parts.append(f"port {block['port']}")
+    return any_on, ", ".join(parts)
 
 
-def ntp(subject: Subject) -> tuple[Fact, ...]:
-    """Whether the edge takes its time from set servers, and from which."""
-    return _switch(
-        subject, "ntp", "NTP", lambda b: _targets(b, "servers", "server", "server")
-    )
+def _with(detail: _Of[str]) -> _Of[_State]:
+    """On or off, and when on also the *detail*."""
+
+    def state(block: dict[str, Json]) -> _State:
+        on, text = _on_or_off(block)
+        return on, f"{text}{detail(block)}" if on else text
+
+    return state
 
 
-def syslog(subject: Subject) -> tuple[Fact, ...]:
-    """Whether the edge sends syslog, and to where."""
-    return _switch(
-        subject,
+def _port(block: dict[str, Json]) -> str:
+    ports = _names([block], "interface")
+    return f", interface {ports[0]}" if ports else ""
+
+
+@dataclass(frozen=True)
+class _Switch:
+    """A service that is on or off, stored under *key* of the settings or a segment."""
+
+    name: str
+    key: str
+    state: _Of[_State] = _on_or_off
+
+    def read(self, subject: Subject) -> tuple[Fact, ...]:
+        """Whether it is on, and how, in each layer that stores it."""
+        return tuple(
+            Fact(self.name, origin, text, segment, on=on)
+            for origin, segment, block in _blocks(subject, self.key)
+            for on, text in (self.state(block),)
+        )
+
+
+BGP: Final = _Switch("BGP", "bgp")
+ROUTING: Final = (BGP, _Switch("OSPF", "ospf", _ospf))
+SERVICES: Final = (
+    _Switch("HA", "ha", _with(_port)),
+    _Switch("SNMP", "snmp", _snmp),
+    _Switch("NTP", "ntp", _with(lambda b: _targets(b, "servers", "server", "server"))),
+    _Switch(
         "syslog",
         "syslog",
-        lambda b: _targets(b, "collectors", "collector", "host"),
-    )
-
-
-def netflow(subject: Subject) -> tuple[Fact, ...]:
-    """Whether the edge sends NetFlow, and to which collectors."""
-    return _switch(
-        subject,
-        "netflow",
+        _with(lambda b: _targets(b, "collectors", "collector", "host")),
+    ),
+    _Switch(
         "NetFlow",
-        lambda b: _targets(b, "collectors", "collector", "name"),
-    )
+        "netflow",
+        _with(lambda b: _targets(b, "collectors", "collector", "name")),
+    ),
+)
