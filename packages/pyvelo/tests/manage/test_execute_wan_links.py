@@ -125,11 +125,7 @@ async def test_the_fake_refuses_a_wan_write_no_capture_shows(
         save_links(fake, links)
 
 
-async def test_a_user_defined_override_and_its_link_are_written_and_converge(
-    tmp_path: Path,
-) -> None:
-    fake, state = await u1_applied(tmp_path)
-    files = copy_hub_and_spokes(tmp_path)
+def take_over_ge3_with_a_link(files: Path) -> None:
     edit(files, SPOKE_1_FILE, "  GE3: {}\n", "")
     with (files / SPOKE_1_FILE).open("a") as file:
         _ = file.write(
@@ -138,6 +134,14 @@ async def test_a_user_defined_override_and_its_link_are_written_and_converge(
             " overlay: user_defined}\n"
             f"wan_links:\n{ISP_B.replace('GE4', 'GE3')}"
         )
+
+
+async def test_a_user_defined_override_and_its_link_are_written_and_converge(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    files = copy_hub_and_spokes(tmp_path)
+    take_over_ge3_with_a_link(files)
     sent = len(fake.calls)
     assert (await run(fake, load(files), state)).ok
     (edge,) = (e for e, row in fake.store.edges.items() if row["name"] == "ut1-spoke-1")
@@ -147,3 +151,23 @@ async def test_a_user_defined_override_and_its_link_are_written_and_converge(
     assert (ge3["override"], ge3["wanOverlay"]) == (True, "USER_DEFINED")
     assert [(r["name"], r["interfaces"]) for r in rows(fake)] == [("isp-b", ["GE3"])]
     assert await converged(fake, load(files), state)
+
+
+@pytest.mark.parametrize("field", ["routedInterfaces", "bgp"])
+async def test_a_link_waits_when_the_override_of_its_port_is_held(
+    tmp_path: Path, field: str
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    files = copy_hub_and_spokes(tmp_path)
+    take_over_ge3_with_a_link(files)
+    (edge,) = (e for e, row in fake.store.edges.items() if row["name"] == "ut1-spoke-1")
+    settings = device_settings_row(fake, fake.store.stacks[edge].edge)["data"]
+    if field == "bgp":
+        settings["segments"][0]["bgp"] = {"enabled": True, "ASN": "bad"}
+    else:
+        settings["routedInterfaces"][0]["override"] = "bad"
+    since = len(fake.calls)
+    report = await run(fake, load(files), state)
+    assert report.schedule is not None, report.refused
+    assert ("wan_links",) in {h.change.path[:1] for h in report.schedule.held}
+    assert sent_since(fake, since) == []
