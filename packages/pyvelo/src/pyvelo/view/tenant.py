@@ -32,9 +32,9 @@ from pyvelo.manage.snapshot import (
 from pyvelo.view.answer import Answer, Unseen, compose, shown_name
 from pyvelo.view.layers import Subject
 from pyvelo.view.masking import masked_modules
+from pyvelo.view.not_covered import Section
 from pyvelo.view.outline import outline_items
 from pyvelo.view.sections import (
-    Section,
     checked_section,
     section_answer,
     summary_answer,

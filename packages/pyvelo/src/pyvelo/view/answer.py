@@ -19,7 +19,7 @@ _LONGEST_LINE: Final = 600
 _LONGEST_REASON: Final = 300
 _LONGEST_UNSEEN: Final = 2000
 _MOST_PLACES: Final = 8
-_CUT: Final = " … (line cut)"
+_CUT: Final = " … (line cut: {} characters left out) … "
 _PLAIN_NAME: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*(?: [A-Za-z0-9._/-]+)*")
 _LABELS: Final[Mapping[UnseenKind, str]] = {
     "held": "cannot be shown",
@@ -60,13 +60,16 @@ def shown_name(name: str) -> str:
 
 
 def clipped(text: str, longest: int = _LONGEST_LINE) -> str:
-    """*text*, cut to *longest* characters with a note that it was cut."""
+    """*text* in *longest* characters, its middle cut: a line ends with its labels."""
     if len(text) <= longest:
         return text
-    return text[: longest - len(_CUT)] + _CUT
+    room = longest - len(_CUT.format(len(text)))
+    end = room // 2
+    note = _CUT.format(len(text) - room)
+    return f"{text[: room - end]}{note}{text[len(text) - end :]}"
 
 
-def _unseen_lines(unseen: Iterable[Unseen]) -> list[str]:
+def _unseen_lines(unseen: Iterable[Unseen], room: int) -> list[str]:
     places: dict[tuple[UnseenKind, str], list[str]] = {}
     for one in unseen:
         places.setdefault((one.kind, one.reason), []).append(one.where)
@@ -82,12 +85,11 @@ def _unseen_lines(unseen: Iterable[Unseen]) -> list[str]:
         rest = f" and {more} more" if more > 0 else ""
         lines.append(f"{_LABELS[kind]}: {clipped(named)}{rest}{why}")
     kept: list[str] = []
-    room = _LONGEST_UNSEEN
     for line in lines:
         room -= len(line) + 1
         if room < 0:
             left = len(lines) - len(kept)
-            kept.append(f"{left} more reasons not shown; ask for one edge or section")
+            kept.append(f"{left} more reasons not shown; ask for one section")
             break
         kept.append(line)
     return kept + covered
@@ -101,16 +103,18 @@ def compose(  # noqa: PLR0913 (what an answer is made of, each by keyword)
     offset: int = 0,
     noun: str = "entries",
     call: str = "",
+    longest_unseen: int = _LONGEST_UNSEEN,
 ) -> Answer:
     """The answer with *head*, the *items* from *offset* that fit, and *unseen*.
 
     *head* and the unseen lines are never cut. A cut answer ends with how much is left
-    and *call*, the arguments that ask for this answer, with the next offset.
+    and *call*, the arguments that ask for this answer, with the next offset. Reasons
+    past *longest_unseen* characters are counted instead of given.
     """
     if offset < 0:
         raise ValueError(f"offset is {offset}; give 0 or more")
     top = [clipped(line) for line in head]
-    bottom = _unseen_lines(unseen)
+    bottom = _unseen_lines(unseen, longest_unseen)
     if offset and offset >= len(items):
         top.append(f"offset {offset} is past the last of {len(items)} {noun}")
 

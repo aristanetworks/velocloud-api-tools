@@ -1,0 +1,56 @@
+"""Settings in words: the fields of a model that are not what they usually are."""
+
+from collections.abc import Iterator, Mapping
+from typing import Final, cast
+
+from pydantic import BaseModel
+
+from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.view.answer import shown_name
+
+_MODE: Final = "mode"
+
+
+def _scalar(value: str | float) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return shown_name(value) if isinstance(value, str) else str(value)
+
+
+def _leaves(at: str, value: Json) -> Iterator[str]:
+    if is_dict(value):
+        for key, item in value.items():
+            step = "" if key == _MODE else shown_name(key)
+            yield from _leaves(f"{at} {step}".strip(), item)
+    elif is_list(value):
+        if value:
+            listed = " ".join(_item(item) for item in value)
+            yield f"{at} {listed}".strip()
+    elif value not in (None, ""):
+        yield f"{at} {_scalar(value)}".strip()
+
+
+def _item(value: Json) -> str:
+    if is_dict(value) or is_list(value):
+        return f"({', '.join(_leaves('', value))})"
+    return "null" if value is None else _scalar(value)
+
+
+def words(value: BaseModel) -> str:
+    """*value*'s fields that differ from their defaults, on one line."""
+    stated = cast("Json", value.model_dump(mode="json", exclude_defaults=True))
+    return ", ".join(_leaves("", stated))
+
+
+def usual(kind: type[BaseModel]) -> str:
+    """The defaults `words` leaves out for a *kind*."""
+    defaults: Mapping[str, object] = {
+        name: info.get_default(call_default_factory=True)
+        for name, info in kind.model_fields.items()
+        if not info.is_required()
+    }
+    whole = kind.model_construct(None, **defaults)
+    stated = cast(
+        "Json", whole.model_dump(mode="json", include=set(defaults), warnings=False)
+    )
+    return f"left out where usual: {', '.join(_leaves('', stated))}"

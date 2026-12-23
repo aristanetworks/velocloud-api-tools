@@ -22,6 +22,7 @@ from pyvelo.manage.bindings.vpn_get import HUB_REF
 from pyvelo.manage.model.policy import DEFAULT_RULES, DefaultRuleName
 from pyvelo.view.answer import Item, Unseen, shown_name
 from pyvelo.view.layers import LayeredSegment, Subject, label
+from pyvelo.view.lines import NO_PROFILE
 from pyvelo.view.rule_text import (
     USUAL_ACTION,
     action_text,
@@ -32,7 +33,6 @@ from pyvelo.view.rule_text import (
 from pyvelo.view.section import Shown
 
 _NO_RULES: Final = "  no rules"
-_NO_PROFILE: Final = "no profile came with the edge"
 
 
 @dataclass(frozen=True)
@@ -129,7 +129,7 @@ def _policy_words(
     subject: Subject, place: Place | None, row: dict[str, Json]
 ) -> RuleWords:
     rule = (
-        Unrepresentable(_NO_PROFILE)
+        Unrepresentable(NO_PROFILE)
         if place is None
         else business_policy_get.read_rule(row, subject.names, place)
     )
@@ -229,20 +229,25 @@ def _switch(name: str, value: Resolved[bool]) -> str:
     return f"{name} {'ON' if value.value else 'OFF'} {label(value.origin)}"
 
 
+_RULE_KEYS: Final = frozenset({"segments", "inbound", "inboundV6"})
+
+
+def _switch_data(subject: Subject, origin: Origin) -> dict[str, Json]:
+    """The firewall module's data less its rules, so that no rule hides a switch."""
+    data = subject.data(origin, "firewall")
+    return {key: value for key, value in data.items() if key not in _RULE_KEYS}
+
+
 def _switches(subject: Subject) -> tuple[str, str] | Unrepresentable:
     """The firewall's switch and its stateful switch, as they are in effect."""
     if subject.profile is None:
-        return Unrepresentable(_NO_PROFILE)
+        return Unrepresentable(NO_PROFILE)
     try:
         view = effective_view(
             None
             if subject.edge is None
-            else FirewallData[Edge].model_validate(
-                subject.data(Origin.EDGE, "firewall")
-            ),
-            FirewallData[Profile].model_validate(
-                subject.data(Origin.PROFILE, "firewall")
-            ),
+            else FirewallData[Edge].model_validate(_switch_data(subject, Origin.EDGE)),
+            FirewallData[Profile].model_validate(_switch_data(subject, Origin.PROFILE)),
             FirewallData[Effective],
         )
     except ValidationError as error:

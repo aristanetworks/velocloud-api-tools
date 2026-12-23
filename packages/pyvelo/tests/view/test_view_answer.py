@@ -82,7 +82,7 @@ def test_an_offset_below_zero_is_refused() -> None:
 def test_one_line_too_long_is_cut_and_says_so() -> None:
     answer = compose(["head"], [Item("", "z" * 9000), Item("", "last")])
     assert len(answer.text) <= LONGEST
-    assert "(line cut)" in answer.text
+    assert "(line cut: " in answer.text
     assert answer.text.endswith("last")
 
 
