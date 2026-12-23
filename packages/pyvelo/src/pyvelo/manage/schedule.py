@@ -9,31 +9,31 @@ from collections.abc import Collection, Iterable, Iterator, Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 
-from pyvelo.config import supported
-from pyvelo.config.compare import Action, FieldOutcome, ResourceComparison
-from pyvelo.config.compliance import (
+from pyvelo.manage import supported
+from pyvelo.manage.compare import Action, FieldOutcome, ResourceComparison
+from pyvelo.manage.compliance import (
     Compliance,
     completing_steps,
     stateless_decisions,
 )
-from pyvelo.config.defaults import with_defaults
-from pyvelo.config.flatten import FieldPath, render_path
-from pyvelo.config.load import Documents
-from pyvelo.config.markers import references
-from pyvelo.config.model import ResourceKey, Wanted
-from pyvelo.config.operations import needs
-from pyvelo.config.plan import Plan, holds_refusals, plan_offline, resource_order
-from pyvelo.config.read import Seen, observed_flats
-from pyvelo.config.referrers import Foreign
-from pyvelo.config.safety import ScheduleRefused, check_steps, schedule_inputs
-from pyvelo.config.schedule_cascade import (
+from pyvelo.manage.defaults import with_defaults
+from pyvelo.manage.flatten import FieldPath, render_path
+from pyvelo.manage.load import Documents
+from pyvelo.manage.markers import references
+from pyvelo.manage.model import ResourceKey, Wanted
+from pyvelo.manage.operations import needs
+from pyvelo.manage.plan import Plan, holds_refusals, plan_offline, resource_order
+from pyvelo.manage.read import Seen, observed_flats
+from pyvelo.manage.referrers import Foreign
+from pyvelo.manage.safety import ScheduleRefused, check_steps, schedule_inputs
+from pyvelo.manage.schedule_cascade import (
     Found,
     add_rewrites,
     covered,
     seen_value,
 )
-from pyvelo.config.snapshot import NOTHING_READ
-from pyvelo.config.steps import (
+from pyvelo.manage.snapshot import NOTHING_READ
+from pyvelo.manage.steps import (
     Call,
     Hold,
     ResourceSteps,

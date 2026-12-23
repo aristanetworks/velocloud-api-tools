@@ -3,13 +3,13 @@
 from collections import defaultdict
 from collections.abc import Iterator
 
-from pyvelo.config.flatten import render_path
-from pyvelo.config.load import TARGET_FILE, Documents
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.model.common import rename_message
-from pyvelo.config.model.target import RETIRE_FIELDS
-from pyvelo.config.plan import resource_order
-from pyvelo.config.problems import Problem
+from pyvelo.manage.flatten import render_path
+from pyvelo.manage.load import TARGET_FILE, Documents
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.model.common import rename_message
+from pyvelo.manage.model.target import RETIRE_FIELDS
+from pyvelo.manage.plan import resource_order
+from pyvelo.manage.problems import Problem
 
 
 def _retire_problems(documents: Documents) -> Iterator[Problem]:

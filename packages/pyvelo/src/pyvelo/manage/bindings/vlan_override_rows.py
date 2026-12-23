@@ -12,8 +12,8 @@ from collections.abc import Mapping
 from ipaddress import IPv4Interface
 from typing import Final, NotRequired, TypedDict
 
-from pyvelo.config.bindings.base import Read, Unrepresentable
-from pyvelo.config.bindings.helpers import (
+from pyvelo.manage.bindings.base import Read, Unrepresentable
+from pyvelo.manage.bindings.helpers import (
     as_object,
     built,
     ipv4_interface,
@@ -23,20 +23,20 @@ from pyvelo.config.bindings.helpers import (
     typed,
     unknown_key,
 )
-from pyvelo.config.bindings.put_helpers import stamped
-from pyvelo.config.bindings.vlan_dhcp_get import DhcpPool, dhcp_pool
-from pyvelo.config.bindings.vlan_dhcp_put import dhcp_table
-from pyvelo.config.bindings.vlans_get import IF_PRESENT, read_vlan
-from pyvelo.config.flatten import render_value
-from pyvelo.config.model.common import SegmentName
-from pyvelo.config.model.edge_vlans import (
+from pyvelo.manage.bindings.put_helpers import stamped
+from pyvelo.manage.bindings.vlan_dhcp_get import DhcpPool, dhcp_pool
+from pyvelo.manage.bindings.vlan_dhcp_put import dhcp_table
+from pyvelo.manage.bindings.vlans_get import IF_PRESENT, read_vlan
+from pyvelo.manage.flatten import render_value
+from pyvelo.manage.model.common import SegmentName
+from pyvelo.manage.model.edge_vlans import (
     EdgeVlan,
     FixedIp,
     Pool,
     VlanOverride,
     default_pool,
 )
-from pyvelo.config.model.vlan import Dhcp, DhcpServer, Vlan, VlanSettings
+from pyvelo.manage.model.vlan import Dhcp, DhcpServer, Vlan, VlanSettings
 from pyvelo.core.json import Json, copy_json, dig, is_dict, whole
 
 OWN_KEYS: Final = ("cidrIp", "cidrPrefix", *DhcpPool.WIRE_KEYS)

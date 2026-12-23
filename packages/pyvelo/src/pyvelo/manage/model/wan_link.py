@@ -7,8 +7,8 @@ from typing import Annotated, Final, Literal
 
 from pydantic import Discriminator, Field, StringConstraints, Tag
 
-from pyvelo.config.flatten import FieldPath
-from pyvelo.config.model.common import (
+from pyvelo.manage.flatten import FieldPath
+from pyvelo.manage.model.common import (
     FieldProblem,
     Name,
     RenamedFrom,

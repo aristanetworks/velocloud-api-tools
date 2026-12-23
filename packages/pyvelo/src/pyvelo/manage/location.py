@@ -7,7 +7,7 @@ Location: a binding field's place, a field of the resource or one field of a nam
 from dataclasses import dataclass
 from typing import Self
 
-from pyvelo.config.flatten import FieldPath
+from pyvelo.manage.flatten import FieldPath
 
 
 @dataclass(frozen=True)

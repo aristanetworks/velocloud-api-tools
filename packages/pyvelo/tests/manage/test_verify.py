@@ -2,19 +2,19 @@ from dataclasses import replace
 from typing import Final
 
 from lab_stages import SPOKE_EDGES_STAGE, renamed_in_vco, snapshot
-from pyvelo.config.flatten import flatten
-from pyvelo.config.identity import followed
-from pyvelo.config.model import Edge, Profile, ResourceKey
-from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.operations import Operation
-from pyvelo.config.operations.change import AssignProfile, SetDeviceSecretsOff
-from pyvelo.config.operations.create import CreateProfile, ProvisionEdge
-from pyvelo.config.operations.delete import DeleteEdge, DeleteProfile
-from pyvelo.config.operations.rename import RenameProfile
-from pyvelo.config.operations.roles import DisableBackhaul, EnableHub
-from pyvelo.config.read import Seen, read_snapshot
-from pyvelo.config.snapshot import Snapshot, vco_id
-from pyvelo.config.verify import call_problems, write_problems
+from pyvelo.manage.flatten import flatten
+from pyvelo.manage.identity import followed
+from pyvelo.manage.model import Edge, Profile, ResourceKey
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.operations import Operation
+from pyvelo.manage.operations.change import AssignProfile, SetDeviceSecretsOff
+from pyvelo.manage.operations.create import CreateProfile, ProvisionEdge
+from pyvelo.manage.operations.delete import DeleteEdge, DeleteProfile
+from pyvelo.manage.operations.rename import RenameProfile
+from pyvelo.manage.operations.roles import DisableBackhaul, EnableHub
+from pyvelo.manage.read import Seen, read_snapshot
+from pyvelo.manage.snapshot import Snapshot, vco_id
+from pyvelo.manage.verify import call_problems, write_problems
 from schedule_documents import with_guest_lease
 from schedule_helpers import HUB, HUB_1, SPOKE, SPOKE_1, stage_read
 

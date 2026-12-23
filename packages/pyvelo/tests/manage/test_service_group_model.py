@@ -2,8 +2,8 @@ from typing import Final
 
 import pytest
 from model_problems import problems
-from pyvelo.config.model.common import PortRange
-from pyvelo.config.model.service_group import CodeRange, IcmpMatch, ServiceGroup
+from pyvelo.manage.model.common import PortRange
+from pyvelo.manage.model.service_group import CodeRange, IcmpMatch, ServiceGroup
 from pyvelo.core.json import Json
 
 HEAD: Final[dict[str, Json]] = {"kind": "ServiceGroup", "name": "web"}

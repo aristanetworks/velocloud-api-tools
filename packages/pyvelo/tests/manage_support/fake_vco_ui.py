@@ -9,9 +9,9 @@ from capture_export import EDGE_NAME, PROFILE_NAME, UI_EDIT_STAGES
 from fake_vco_behaviours import INSERT, SETTINGS, NotModelled
 from json_strings import object_at
 from lab_stages import LAB, snapshot, stage_json
-from pyvelo.config.snapshot import vco_id
+from pyvelo.manage.snapshot import vco_id
 from pyvelo.core.json import ABSENT, Absent, Json, Value, is_dict, is_list
-from pyvelo.testing import ModuleStore
+from manage_testing import ModuleStore
 
 UI_EDITS: Final = LAB / "runs" / "ui-edits"
 BEFORE, ADDRESS_EDITED, PROFILE_RENAMED = UI_EDIT_STAGES.values()

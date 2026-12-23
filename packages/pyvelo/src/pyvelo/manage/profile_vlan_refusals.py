@@ -10,19 +10,19 @@ from collections.abc import Iterator, Mapping
 from pathlib import PurePosixPath
 from typing import NamedTuple
 
-from pyvelo.config.bindings.helpers import as_list, module_data
-from pyvelo.config.bindings.switched_rows import edge_switched_rows
-from pyvelo.config.bindings.vlans_get import (
+from pyvelo.manage.bindings.helpers import as_list, module_data
+from pyvelo.manage.bindings.switched_rows import edge_switched_rows
+from pyvelo.manage.bindings.vlans_get import (
     override_networks,
     vlan_id_of,
     vlan_names,
 )
-from pyvelo.config.flatten import render_path
-from pyvelo.config.load import Documents
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.model.edge import Edge
-from pyvelo.config.problems import Problem
-from pyvelo.config.snapshot import EdgeWire, Snapshot, vco_name
+from pyvelo.manage.flatten import render_path
+from pyvelo.manage.load import Documents
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.model.edge import Edge
+from pyvelo.manage.problems import Problem
+from pyvelo.manage.snapshot import EdgeWire, Snapshot, vco_name
 from pyvelo.core.json import whole
 
 

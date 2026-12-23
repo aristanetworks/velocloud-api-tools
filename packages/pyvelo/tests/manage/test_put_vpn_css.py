@@ -4,17 +4,17 @@ from typing import Any, Final
 import pytest
 from lab_stages import WRITE_CHECKS, edited, profile_at, readable
 from put_context import desired_at
-from pyvelo.config.bindings.cloud_security_get import CLOUD_SECURITY, PROVIDER_REF
-from pyvelo.config.bindings.desired import Desired, PutError
-from pyvelo.config.bindings.puts import (
+from pyvelo.manage.bindings.cloud_security_get import CLOUD_SECURITY, PROVIDER_REF
+from pyvelo.manage.bindings.desired import Desired, PutError
+from pyvelo.manage.bindings.puts import (
     CLOUD_SECURITY_PUT,
     PROFILE_SEGMENT_PUTS,
     VPN_PUT,
 )
-from pyvelo.config.bindings.vpn_get import HUB_REF
-from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.model.profile import CloudSecurity, Vpn
-from pyvelo.config.snapshot import ProfileWire
+from pyvelo.manage.bindings.vpn_get import HUB_REF
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.model.profile import CloudSecurity, Vpn
+from pyvelo.manage.snapshot import ProfileWire
 from wire_approx import differences
 
 HUB: Final = "ut1-hub-1"

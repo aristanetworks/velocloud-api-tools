@@ -3,20 +3,20 @@
 from collections.abc import Iterator, Mapping
 from pathlib import PurePosixPath
 
-from pyvelo.config.flatten import FieldPath, render_path
-from pyvelo.config.load import Documents
-from pyvelo.config.markers import (
+from pyvelo.manage.flatten import FieldPath, render_path
+from pyvelo.manage.load import Documents
+from pyvelo.manage.markers import (
     MarkerSite,
     keys_of_site,
     map_keys,
     marker_sites,
     via_name,
 )
-from pyvelo.config.model import Edge, Profile, Resource, ResourceKey
-from pyvelo.config.model.common import GLOBAL_SEGMENT, names_of
-from pyvelo.config.model.edge_overrides import PortOverride, effective_routed
-from pyvelo.config.model.edge_vlans import VlanOverride
-from pyvelo.config.model.profile import (
+from pyvelo.manage.model import Edge, Profile, Resource, ResourceKey
+from pyvelo.manage.model.common import GLOBAL_SEGMENT, names_of
+from pyvelo.manage.model.edge_overrides import PortOverride, effective_routed
+from pyvelo.manage.model.edge_vlans import VlanOverride
+from pyvelo.manage.model.profile import (
     Access,
     Interface,
     ModelSettings,
@@ -24,12 +24,12 @@ from pyvelo.config.model.profile import (
     Trunk,
     unknown_vlans,
 )
-from pyvelo.config.model.vlan import DhcpServer
-from pyvelo.config.model.wan_link import linked_ports
-from pyvelo.config.ownership import KeysOf, Kind
-from pyvelo.config.problems import DocumentError, Problem
-from pyvelo.config.supported import unsupported
-from pyvelo.config.validate_names import name_problems
+from pyvelo.manage.model.vlan import DhcpServer
+from pyvelo.manage.model.wan_link import linked_ports
+from pyvelo.manage.ownership import KeysOf, Kind
+from pyvelo.manage.problems import DocumentError, Problem
+from pyvelo.manage.supported import unsupported
+from pyvelo.manage.validate_names import name_problems
 
 
 def _names(documents: Documents, kind: Kind) -> list[str]:

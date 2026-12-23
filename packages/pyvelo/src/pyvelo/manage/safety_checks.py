@@ -7,9 +7,9 @@ from typing import get_args, get_origin
 
 from pydantic import BaseModel
 
-from pyvelo.config import operations as ops
-from pyvelo.config.compare import Action, FieldOutcome
-from pyvelo.config.flatten import (
+from pyvelo.manage import operations as ops
+from pyvelo.manage.compare import Action, FieldOutcome
+from pyvelo.manage.flatten import (
     FieldPath,
     is_model,
     item_type,
@@ -17,18 +17,18 @@ from pyvelo.config.flatten import (
     render_path,
     unwrap,
 )
-from pyvelo.config.markers import MarkerSite, map_keys
-from pyvelo.config.model import RESOURCES, ResourceKey
-from pyvelo.config.ownership import KeysOf, Kind, Ref
-from pyvelo.config.plan import Plan, resource_order
-from pyvelo.config.referrers import (
+from pyvelo.manage.markers import MarkerSite, map_keys
+from pyvelo.manage.model import RESOURCES, ResourceKey
+from pyvelo.manage.ownership import KeysOf, Kind, Ref
+from pyvelo.manage.plan import Plan, resource_order
+from pyvelo.manage.referrers import (
     Configuration,
     Foreign,
     Referrer,
     UnplacedListing,
 )
-from pyvelo.config.safety_state import State
-from pyvelo.config.steps import Call, binding_field, holding, render_step, source_of
+from pyvelo.manage.safety_state import State
+from pyvelo.manage.steps import Call, binding_field, holding, render_step, source_of
 from pyvelo.core.fields import is_union
 
 

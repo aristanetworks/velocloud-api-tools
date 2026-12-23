@@ -5,21 +5,21 @@ from dataclasses import replace
 from pathlib import Path
 
 from pyvelo.client.protocol import VcoClientProtocol
-from pyvelo.config.compliance import completing_steps
-from pyvelo.config.execute import execute
-from pyvelo.config.execute_write import put_data
-from pyvelo.config.life import Life
-from pyvelo.config.load import Documents
-from pyvelo.config.plan import resource_order
-from pyvelo.config.plan_run import plan_run, selected, unix_ms
-from pyvelo.config.run_report import RunReport, stuck_of
-from pyvelo.config.selection import (
+from pyvelo.manage.compliance import completing_steps
+from pyvelo.manage.execute import execute
+from pyvelo.manage.execute_write import put_data
+from pyvelo.manage.life import Life
+from pyvelo.manage.load import Documents
+from pyvelo.manage.plan import resource_order
+from pyvelo.manage.plan_run import plan_run, selected, unix_ms
+from pyvelo.manage.run_report import RunReport, stuck_of
+from pyvelo.manage.selection import (
     NOTHING_CHOSEN,
     Chosen,
     Selection,
 )
-from pyvelo.config.state import StateStore
-from pyvelo.config.state_folder import FolderStore
+from pyvelo.manage.state import StateStore
+from pyvelo.manage.state_folder import FolderStore
 
 
 async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)

@@ -2,18 +2,18 @@
 
 from collections.abc import Mapping
 
-from pyvelo.config.bindings.desired import Desired, PutError
-from pyvelo.config.bindings.helpers import (
+from pyvelo.manage.bindings.desired import Desired, PutError
+from pyvelo.manage.bindings.helpers import (
     as_list,
     as_object,
     module_refs,
     module_segment_refs,
     segment_refs,
 )
-from pyvelo.config.bindings.put_helpers import segment_entry, with_module
-from pyvelo.config.bindings.vpn_get import HUB_REF, hub_services
-from pyvelo.config.model.profile import Vpn
-from pyvelo.config.snapshot import ProfileWire
+from pyvelo.manage.bindings.put_helpers import segment_entry, with_module
+from pyvelo.manage.bindings.vpn_get import HUB_REF, hub_services
+from pyvelo.manage.model.profile import Vpn
+from pyvelo.manage.snapshot import ProfileWire
 from pyvelo.core.json import Json, is_dict, is_list
 
 

@@ -6,42 +6,42 @@ from typing import Final
 import pytest
 from config_strategies import Drawn
 from lab_stages import snapshot
-from pyvelo.config import bindings
-from pyvelo.config.bindings.base import Source
-from pyvelo.config.bindings.vpn_get import shown_roles
-from pyvelo.config.defaults import with_defaults
-from pyvelo.config.flatten import Flat
-from pyvelo.config.life import Life
-from pyvelo.config.lifecycle import Facts, Guard, Line, Read, life_of, possible
-from pyvelo.config.load import Documents, folder_of, load_documents
-from pyvelo.config.model import Edge, Profile, Resource, ResourceKey, Target
-from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.model.edge import EdgeSegment
-from pyvelo.config.model.edge_overrides import EdgeInterface
-from pyvelo.config.model.profile import Segment, Vpn
-from pyvelo.config.operations.change import SetDeviceSecretsOff
-from pyvelo.config.operations.create import (
+from pyvelo.manage import bindings
+from pyvelo.manage.bindings.base import Source
+from pyvelo.manage.bindings.vpn_get import shown_roles
+from pyvelo.manage.defaults import with_defaults
+from pyvelo.manage.flatten import Flat
+from pyvelo.manage.life import Life
+from pyvelo.manage.lifecycle import Facts, Guard, Line, Read, life_of, possible
+from pyvelo.manage.load import Documents, folder_of, load_documents
+from pyvelo.manage.model import Edge, Profile, Resource, ResourceKey, Target
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.model.edge import EdgeSegment
+from pyvelo.manage.model.edge_overrides import EdgeInterface
+from pyvelo.manage.model.profile import Segment, Vpn
+from pyvelo.manage.operations.change import SetDeviceSecretsOff
+from pyvelo.manage.operations.create import (
     CreateAddressGroup,
     CreateProfile,
     ProvisionEdge,
 )
-from pyvelo.config.operations.roles import (
+from pyvelo.manage.operations.roles import (
     DisableBackhaul,
     EnableBackhaul,
     EnableHub,
     HubRole,
 )
-from pyvelo.config.ownership import Kind
-from pyvelo.config.plan import Plan
-from pyvelo.config.read import Observation, Seen, observed_flats, read_snapshot
-from pyvelo.config.referrers import Foreign
-from pyvelo.config.safety import ScheduleRefused, check_steps, schedule_inputs
-from pyvelo.config.schedule import Schedule, schedule
-from pyvelo.config.schedule_io import plan_from
-from pyvelo.config.steps import Call, Step, Write, render_step
-from pyvelo.config.validate import check
+from pyvelo.manage.ownership import Kind
+from pyvelo.manage.plan import Plan
+from pyvelo.manage.read import Observation, Seen, observed_flats, read_snapshot
+from pyvelo.manage.referrers import Foreign
+from pyvelo.manage.safety import ScheduleRefused, check_steps, schedule_inputs
+from pyvelo.manage.schedule import Schedule, schedule
+from pyvelo.manage.schedule_io import plan_from
+from pyvelo.manage.steps import Call, Step, Write, render_step
+from pyvelo.manage.validate import check
 
-HUB_AND_SPOKES: Final = Path(__file__).parents[1] / "config" / "hub_and_spokes"
+HUB_AND_SPOKES: Final = Path(__file__).parents[1] / "manage" / "hub_and_spokes"
 GROUP: Final = ResourceKey("AddressGroup", "ut1-dc-servers")
 HUB: Final = ResourceKey("Profile", "ut1-hub")
 SPOKE: Final = ResourceKey("Profile", "ut1-spoke")

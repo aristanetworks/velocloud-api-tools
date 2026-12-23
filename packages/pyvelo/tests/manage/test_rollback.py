@@ -22,10 +22,10 @@ from execute_helpers import (
 from fake_vco import CLONE, UPDATE, FakeVco
 from fake_vco_renames import RENAME_PROFILE
 from fake_vco_ui import ui_rename_profile
-from pyvelo.config.load import Documents
-from pyvelo.config.model.common import NAME
-from pyvelo.config.selection import Named, SelectionRefused
-from pyvelo.config.state_folder import FolderStore
+from pyvelo.manage.load import Documents
+from pyvelo.manage.model.common import NAME
+from pyvelo.manage.selection import Named, SelectionRefused
+from pyvelo.manage.state_folder import FolderStore
 from schedule_documents import DOCS, retiring, with_guest_lease, with_profile
 from schedule_helpers import HUB_1, SPOKE, SPOKE_2
 

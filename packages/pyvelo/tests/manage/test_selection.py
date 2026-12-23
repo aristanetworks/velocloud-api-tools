@@ -9,20 +9,20 @@ from execute_helpers import (
     u1_applied,
 )
 from fake_vco_ui import ui_rename_profile
-from pyvelo.config.compare import (
+from pyvelo.manage.compare import (
     Action,
     FieldChange,
     FieldOutcome,
     RefusalKind,
     ResourceComparison,
 )
-from pyvelo.config.flatten import FieldPath
-from pyvelo.config.guard import Guarded
-from pyvelo.config.life import Life
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.plan import Plan
-from pyvelo.config.plan_run import Planned, plan_unwritten
-from pyvelo.config.selection import (
+from pyvelo.manage.flatten import FieldPath
+from pyvelo.manage.guard import Guarded
+from pyvelo.manage.life import Life
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.plan import Plan
+from pyvelo.manage.plan_run import Planned, plan_unwritten
+from pyvelo.manage.selection import (
     EVERYTHING,
     Chosen,
     Named,
@@ -32,7 +32,7 @@ from pyvelo.config.selection import (
     chosen,
     parse_selection,
 )
-from pyvelo.config.state_folder import FolderStore
+from pyvelo.manage.state_folder import FolderStore
 from schedule_documents import DOCS, retiring
 from schedule_helpers import GROUP, HUB, SPOKE, SPOKE_1, SPOKE_2
 

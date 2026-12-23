@@ -5,12 +5,12 @@ from typing import Any, Final
 
 import pytest
 from lab_stages import STAGES, Change, edge_at, edited, readable, snapshot
-from pyvelo.config.bindings.base import Names, Read, Unrepresentable
-from pyvelo.config.bindings.bgp_get import BGP
-from pyvelo.config.load import load_documents
-from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.model.edge import Bgp, FilterRule, Neighbor
-from pyvelo.config.snapshot import EdgeWire
+from pyvelo.manage.bindings.base import Names, Read, Unrepresentable
+from pyvelo.manage.bindings.bgp_get import BGP
+from pyvelo.manage.load import load_documents
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.model.edge import Bgp, FilterRule, Neighbor
+from pyvelo.manage.snapshot import EdgeWire
 from schedule_helpers import HUB_AND_SPOKES
 
 STAGE: Final = "05-hub-edge-ge4-bgp"

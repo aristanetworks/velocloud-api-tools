@@ -5,7 +5,7 @@ from typing import Annotated, Final, Literal, Self, get_args
 
 from pydantic import Field, model_validator
 
-from pyvelo.config.model.common import (
+from pyvelo.manage.model.common import (
     ANY_NUMBER,
     IP_PROTOCOL_NUMBERS,
     Name,

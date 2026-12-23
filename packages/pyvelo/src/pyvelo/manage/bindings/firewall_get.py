@@ -2,20 +2,20 @@
 
 from typing import Final
 
-from pyvelo.config.bindings.base import (
+from pyvelo.manage.bindings.base import (
     KeyedBinding,
     Names,
     Read,
     Unrepresentable,
 )
-from pyvelo.config.bindings.helpers import (
+from pyvelo.manage.bindings.helpers import (
     as_object,
     built,
     expect,
     per_segment,
     unknown_key,
 )
-from pyvelo.config.bindings.rules_get import (
+from pyvelo.manage.bindings.rules_get import (
     ANY_IPV6,
     RULE_KEYS,
     TRAFFIC_KEYS,
@@ -27,8 +27,8 @@ from pyvelo.config.bindings.rules_get import (
     read_rules,
     read_traffic,
 )
-from pyvelo.config.model.profile import FirewallMatch, FirewallRule
-from pyvelo.config.snapshot import ProfileWire
+from pyvelo.manage.model.profile import FirewallMatch, FirewallRule
+from pyvelo.manage.snapshot import ProfileWire
 from pyvelo.core.json import ABSENT, Json, is_list
 
 TYPICAL_RULE: Final[dict[str, Json]] = {

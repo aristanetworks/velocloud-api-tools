@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from execute_helpers import GROUP_X, group_applied, run, store_text, with_group
-from pyvelo.config.plan_run import Planned, plan_unwritten
+from pyvelo.manage.plan_run import Planned, plan_unwritten
 from schedule_documents import GROUP_ONLY
 from schedule_helpers import GROUP
 

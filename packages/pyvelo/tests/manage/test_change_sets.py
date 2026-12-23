@@ -15,12 +15,12 @@ from change_sets import (
     change_schedule,
     sets_in_order,
 )
-from pyvelo.config.compare import Action
-from pyvelo.config.load import load_documents
-from pyvelo.config.plan import holds_refusals, render_plan
-from pyvelo.config.schedule_io import render_schedule
-from pyvelo.config.state import State
-from pyvelo.config.validate import check, validate
+from pyvelo.manage.compare import Action
+from pyvelo.manage.load import load_documents
+from pyvelo.manage.plan import holds_refusals, render_plan
+from pyvelo.manage.schedule_io import render_schedule
+from pyvelo.manage.state import State
+from pyvelo.manage.validate import check, validate
 from schedule_helpers import drop, edit, load, refusal
 
 NAMES: Final = [name for name, _ in sets_in_order()]

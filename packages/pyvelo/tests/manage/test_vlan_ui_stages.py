@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Final
 
 from lab_stages import VLAN_UI, snapshot
-from pyvelo.config.read import read_snapshot, render_observations
+from pyvelo.manage.read import read_snapshot, render_observations
 
 STAGES: Final = tuple(sorted(p.stem for p in (VLAN_UI / "stages").glob("*.json")))
 GOLDEN: Final = Path(__file__).parent / "lab_reads" / "vlan-ui.txt"

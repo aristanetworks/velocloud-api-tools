@@ -2,7 +2,7 @@ from collections.abc import Mapping
 
 import pytest
 from pydantic import BaseModel, ValidationError
-from pyvelo.config.load import validation_problems
+from pyvelo.manage.load import validation_problems
 
 
 def problems(model: type[BaseModel], data: Mapping[str, object]) -> list[str]:

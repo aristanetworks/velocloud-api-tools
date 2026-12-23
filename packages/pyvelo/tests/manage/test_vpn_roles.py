@@ -4,20 +4,20 @@ from typing import Any, Final
 
 import pytest
 from lab_stages import edited, snapshot
-from pyvelo.config import operations as ops
-from pyvelo.config.bindings.base import Names
-from pyvelo.config.bindings.vpn_get import HUB_REF, hub_objects
-from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.operations.roles import (
+from pyvelo.manage import operations as ops
+from pyvelo.manage.bindings.base import Names
+from pyvelo.manage.bindings.vpn_get import HUB_REF, hub_objects
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.operations.roles import (
     DisableBackhaul,
     EnableBackhaul,
     EnableHub,
     HubRole,
 )
-from pyvelo.config.read import observed_flats, read_snapshot
-from pyvelo.config.schedule import schedule
-from pyvelo.config.snapshot import Snapshot
-from pyvelo.config.steps import Call
+from pyvelo.manage.read import observed_flats, read_snapshot
+from pyvelo.manage.schedule import schedule
+from pyvelo.manage.snapshot import Snapshot
+from pyvelo.manage.steps import Call
 from schedule_documents import DOCS
 from schedule_helpers import HUB_1, SPOKE, planned_from, role_done
 

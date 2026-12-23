@@ -11,26 +11,26 @@ from fill_helpers import row_named
 from lab_stages import LAB, edge_at, edited, readable
 from put_context import desired_at, taking_over, written_at
 from put_frames import data_of
-from pyvelo.config.bindings.base import Read, Unrepresentable
-from pyvelo.config.bindings.desired import PutError
-from pyvelo.config.bindings.edge_lan import EdgeLan
-from pyvelo.config.bindings.helpers import rows_at
-from pyvelo.config.bindings.override_rows import (
+from pyvelo.manage.bindings.base import Read, Unrepresentable
+from pyvelo.manage.bindings.desired import PutError
+from pyvelo.manage.bindings.edge_lan import EdgeLan
+from pyvelo.manage.bindings.helpers import rows_at
+from pyvelo.manage.bindings.override_rows import (
     is_sfp,
     override_row,
     read_override,
 )
-from pyvelo.config.bindings.puts import EDGE_OVERRIDES_PUT
-from pyvelo.config.bindings.wan_links_get import WAN_LINKS, read_link
-from pyvelo.config.model.edge import Edge
-from pyvelo.config.model.edge_overrides import (
+from pyvelo.manage.bindings.puts import EDGE_OVERRIDES_PUT
+from pyvelo.manage.bindings.wan_links_get import WAN_LINKS, read_link
+from pyvelo.manage.model.edge import Edge
+from pyvelo.manage.model.edge_overrides import (
     EdgeInterface,
     EdgeOverrides,
     RoutedOverride,
 )
-from pyvelo.config.model.wan_link import WanLink
-from pyvelo.config.read import Observation, read_edge
-from pyvelo.config.snapshot import EdgeWire, ProfileWire
+from pyvelo.manage.model.wan_link import WanLink
+from pyvelo.manage.read import Observation, read_edge
+from pyvelo.manage.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import Json
 from pyvelo.wire.fills import completed, completed_edge, newest_fill
 

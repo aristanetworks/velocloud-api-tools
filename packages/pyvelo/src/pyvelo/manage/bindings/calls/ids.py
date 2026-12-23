@@ -4,30 +4,30 @@ from collections.abc import Sequence
 from typing import assert_never
 
 from pyvelo.client.enums.enterprise import ObjectGroupType
-from pyvelo.config.bindings.address_group_put import (
+from pyvelo.manage.bindings.address_group_put import (
     put_address_group_domains,
     put_address_group_prefixes,
 )
-from pyvelo.config.bindings.base import Unrepresentable
-from pyvelo.config.bindings.desired import Desired
-from pyvelo.config.bindings.helpers import group_label, group_rows
-from pyvelo.config.bindings.service_group_wire import (
+from pyvelo.manage.bindings.base import Unrepresentable
+from pyvelo.manage.bindings.desired import Desired
+from pyvelo.manage.bindings.helpers import group_label, group_rows
+from pyvelo.manage.bindings.service_group_wire import (
     with_icmp_types,
     with_ports,
     with_service_group,
 )
-from pyvelo.config.identity import Wire, ids_by_name, wire_of
-from pyvelo.config.model import ResourceKey, kind_noun
-from pyvelo.config.operations.change import (
+from pyvelo.manage.identity import Wire, ids_by_name, wire_of
+from pyvelo.manage.model import ResourceKey, kind_noun
+from pyvelo.manage.operations.change import (
     GroupUpdate,
     UpdateAddressGroupDomains,
     UpdateAddressGroupPrefixes,
     UpdateServiceGroupIcmpTypes,
     UpdateServiceGroupPorts,
 )
-from pyvelo.config.operations.create import CreateAddressGroup, CreateServiceGroup
-from pyvelo.config.ownership import ObjectGroupKind, is_object_group
-from pyvelo.config.snapshot import OBJECT_GROUP_TYPES, Snapshot
+from pyvelo.manage.operations.create import CreateAddressGroup, CreateServiceGroup
+from pyvelo.manage.ownership import ObjectGroupKind, is_object_group
+from pyvelo.manage.snapshot import OBJECT_GROUP_TYPES, Snapshot
 from pyvelo.core.json import Json, is_dict
 
 

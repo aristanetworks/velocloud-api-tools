@@ -2,15 +2,15 @@
 
 from collections.abc import Collection, Iterator, Mapping
 
-from pyvelo.config.compliance import render_compliance
-from pyvelo.config.flatten import Flat, render_path
-from pyvelo.config.life import Life
-from pyvelo.config.load import Documents
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.plan import Plan, plan
-from pyvelo.config.read import Seen, holds_of, observed_flats
-from pyvelo.config.schedule import Schedule
-from pyvelo.config.steps import Hold, HoldCause, render_step
+from pyvelo.manage.compliance import render_compliance
+from pyvelo.manage.flatten import Flat, render_path
+from pyvelo.manage.life import Life
+from pyvelo.manage.load import Documents
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.plan import Plan, plan
+from pyvelo.manage.read import Seen, holds_of, observed_flats
+from pyvelo.manage.schedule import Schedule
+from pyvelo.manage.steps import Hold, HoldCause, render_step
 
 
 def plan_from(

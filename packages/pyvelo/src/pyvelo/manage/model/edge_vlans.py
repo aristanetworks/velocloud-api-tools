@@ -6,14 +6,14 @@ from typing import Annotated, Final, NamedTuple, Self
 
 from pydantic import Field, StringConstraints, model_validator
 
-from pyvelo.config.model.common import (
+from pyvelo.manage.model.common import (
     FieldProblem,
     UserModel,
     VlanId,
     refuse,
     repeated_problem,
 )
-from pyvelo.config.model.vlan import DhcpServer, VlanSettings
+from pyvelo.manage.model.vlan import DhcpServer, VlanSettings
 from pyvelo.core.base import MAC_ADDRESS
 
 type _MacAddress = Annotated[str, StringConstraints(pattern=MAC_ADDRESS.pattern)]

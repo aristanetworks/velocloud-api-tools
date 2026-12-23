@@ -1,7 +1,7 @@
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from pyvelo.config.flatten import parse_path, render_path
+from pyvelo.manage.flatten import parse_path, render_path
 
 
 def test_render_path_examples() -> None:

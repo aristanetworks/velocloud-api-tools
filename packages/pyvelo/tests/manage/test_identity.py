@@ -2,12 +2,12 @@ from dataclasses import replace
 from typing import Final
 
 from lab_stages import snapshot
-from pyvelo.config.bindings.base import Names
-from pyvelo.config.identity import Found, Missing, Renamed, Replaced, followed, locate
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.read import read_snapshot
-from pyvelo.config.referrers import foreign_references
-from pyvelo.config.snapshot import Snapshot, vco_id, vco_name
+from pyvelo.manage.bindings.base import Names
+from pyvelo.manage.identity import Found, Missing, Renamed, Replaced, followed, locate
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.read import read_snapshot
+from pyvelo.manage.referrers import foreign_references
+from pyvelo.manage.snapshot import Snapshot, vco_id, vco_name
 from schedule_documents import DOCS
 
 SPOKE: Final = ResourceKey("Profile", "ut1-spoke")

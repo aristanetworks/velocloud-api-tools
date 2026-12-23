@@ -11,21 +11,21 @@ from lab_stages import SPOKE_EDGES_STAGE, snapshot
 from lab_vco import RELEASE
 from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.schemas.enterprise import GetObjectGroups, UpdateObjectGroup
-from pyvelo.config import run as run_module
-from pyvelo.config.execute_context import Context, PendingRename
-from pyvelo.config.identity import ids_by_name
-from pyvelo.config.lives import lives
-from pyvelo.config.load import Documents
-from pyvelo.config.model import AddressGroup, Edge, Profile, ResourceKey
-from pyvelo.config.read import observed_flat, read_snapshot
-from pyvelo.config.run_context import context_of, reader
-from pyvelo.config.run_report import RunReport
-from pyvelo.config.schedule import schedule
-from pyvelo.config.schedule_io import plan_from
-from pyvelo.config.snapshot import Snapshot
-from pyvelo.config.state import StateStore
-from pyvelo.config.state_folder import FolderStore
-from pyvelo.config.steps import Step
+from pyvelo.manage import run as run_module
+from pyvelo.manage.execute_context import Context, PendingRename
+from pyvelo.manage.identity import ids_by_name
+from pyvelo.manage.lives import lives
+from pyvelo.manage.load import Documents
+from pyvelo.manage.model import AddressGroup, Edge, Profile, ResourceKey
+from pyvelo.manage.read import observed_flat, read_snapshot
+from pyvelo.manage.run_context import context_of, reader
+from pyvelo.manage.run_report import RunReport
+from pyvelo.manage.schedule import schedule
+from pyvelo.manage.schedule_io import plan_from
+from pyvelo.manage.snapshot import Snapshot
+from pyvelo.manage.state import StateStore
+from pyvelo.manage.state_folder import FolderStore
+from pyvelo.manage.steps import Step
 from pyvelo.core.json import Json
 from schedule_documents import DOCS, GROUP_ONLY, with_guest_lease, with_profile
 from schedule_helpers import GROUP, SPOKE, load

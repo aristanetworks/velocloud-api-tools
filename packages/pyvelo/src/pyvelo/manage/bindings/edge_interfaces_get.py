@@ -3,12 +3,12 @@
 from collections.abc import Collection, Mapping
 from typing import TypedDict
 
-from pyvelo.config.bindings.base import (
+from pyvelo.manage.bindings.base import (
     PerKey,
     Read,
     Unrepresentable,
 )
-from pyvelo.config.bindings.helpers import (
+from pyvelo.manage.bindings.helpers import (
     NOT_YET,
     expect,
     module_data,
@@ -17,30 +17,30 @@ from pyvelo.config.bindings.helpers import (
     segment_ids,
     typed,
 )
-from pyvelo.config.bindings.interface_rows import (
+from pyvelo.manage.bindings.interface_rows import (
     TYPICAL_ADDRESSING,
     UNMODELLED_TYPES,
     RowContext,
 )
-from pyvelo.config.bindings.interfaces_put import ROUTED
-from pyvelo.config.bindings.override_rows import (
+from pyvelo.manage.bindings.interfaces_put import ROUTED
+from pyvelo.manage.bindings.override_rows import (
     is_sfp,
     profile_row,
     read_address,
     read_override,
 )
-from pyvelo.config.bindings.resources_get import edge_family
-from pyvelo.config.bindings.switched_rows import (
+from pyvelo.manage.bindings.resources_get import edge_family
+from pyvelo.manage.bindings.switched_rows import (
     capability_refusal,
     edge_switched_rows,
     port_vlan_names,
     profile_switched_row,
     read_switched_override,
 )
-from pyvelo.config.model.common import lan_ports
-from pyvelo.config.model.edge_overrides import EdgeInterface, PortOverride
-from pyvelo.config.model.profile import Interface, Routed
-from pyvelo.config.snapshot import EdgeWire
+from pyvelo.manage.model.common import lan_ports
+from pyvelo.manage.model.edge_overrides import EdgeInterface, PortOverride
+from pyvelo.manage.model.profile import Interface, Routed
+from pyvelo.manage.snapshot import EdgeWire
 from pyvelo.core.json import Json
 from pyvelo.wire.routed_rows import IF_PRESENT_ADDRESSING
 

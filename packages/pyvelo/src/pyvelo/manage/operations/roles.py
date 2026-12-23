@@ -4,9 +4,9 @@ from abc import ABC
 from dataclasses import dataclass
 from typing import ClassVar, TypeIs, override
 
-from pyvelo.config.flatten import FieldPath
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.operations.record import (
+from pyvelo.manage.flatten import FieldPath
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.operations.record import (
     Created,
     OperationRecord,
     Phase,

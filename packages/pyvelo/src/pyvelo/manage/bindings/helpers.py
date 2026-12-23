@@ -7,13 +7,13 @@ from typing import Final, NamedTuple, cast
 
 from pydantic import TypeAdapter, ValidationError
 
-from pyvelo.config.bindings.base import Read, Unrepresentable
-from pyvelo.config.flatten import FieldPath, render_path, render_value
-from pyvelo.config.identity import ConfiguredWire
-from pyvelo.config.load import validation_problems
-from pyvelo.config.model import kind_noun
-from pyvelo.config.ownership import ObjectGroupKind
-from pyvelo.config.snapshot import EdgeWire, Module
+from pyvelo.manage.bindings.base import Read, Unrepresentable
+from pyvelo.manage.flatten import FieldPath, render_path, render_value
+from pyvelo.manage.identity import ConfiguredWire
+from pyvelo.manage.load import validation_problems
+from pyvelo.manage.model import kind_noun
+from pyvelo.manage.ownership import ObjectGroupKind
+from pyvelo.manage.snapshot import EdgeWire, Module
 from pyvelo.core.json import ABSENT, Json, Value, dig, is_dict, is_list, same_json
 from pyvelo.wire.fills import EdgeModule
 

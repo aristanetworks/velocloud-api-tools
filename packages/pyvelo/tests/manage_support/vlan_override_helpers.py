@@ -5,8 +5,8 @@ from typing import Final
 from execute_helpers import device_settings_row, edge_configuration, ids_of
 from fake_vco import FakeVco
 from fake_vco_seed import Row
-from pyvelo.config.load import Documents
-from pyvelo.config.model import ResourceKey
+from pyvelo.manage.load import Documents
+from pyvelo.manage.model import ResourceKey
 from schedule_helpers import SPOKE, SPOKE_2, edit, load
 
 SPOKE_2_FILE: Final = PurePosixPath("edges/ut1-spoke-2.yaml")

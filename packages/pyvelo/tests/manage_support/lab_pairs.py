@@ -7,11 +7,11 @@ from lab_pairs_policy import POLICY_PAIRS
 from lab_pairs_routing import ROUTING_PAIRS
 from lab_stages import edited, rule_step
 from put_context import wire_of
-from pyvelo.config.bindings.vpn_get import HUB_REF
-from pyvelo.config.flatten import FieldPath
-from pyvelo.config.identity import Wire
-from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.snapshot import EdgeWire, ProfileWire
+from pyvelo.manage.bindings.vpn_get import HUB_REF
+from pyvelo.manage.flatten import FieldPath
+from pyvelo.manage.identity import Wire
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.snapshot import EdgeWire, ProfileWire
 from schedule_helpers import GROUP, HUB, SPOKE, SPOKE_2
 
 PRUNED: Final = (

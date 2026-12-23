@@ -7,11 +7,11 @@ import pytest
 from fill_helpers import fill
 from lab_stages import WRITE_CHECKS, edited, profile_at, readable, snapshot
 from put_context import desired_at, names_at
-from pyvelo.config.bindings.desired import PutError
-from pyvelo.config.bindings.firewall_get import FIREWALL
-from pyvelo.config.bindings.firewall_put import put_creation_settings
-from pyvelo.config.bindings.helpers import module_refs
-from pyvelo.config.bindings.puts import (
+from pyvelo.manage.bindings.desired import PutError
+from pyvelo.manage.bindings.firewall_get import FIREWALL
+from pyvelo.manage.bindings.firewall_put import put_creation_settings
+from pyvelo.manage.bindings.helpers import module_refs
+from pyvelo.manage.bindings.puts import (
     ADDRESS_GROUP_DOMAINS_PUT,
     ADDRESS_GROUP_PREFIXES_PUT,
     ADDRESS_GROUP_PUTS,
@@ -19,10 +19,10 @@ from pyvelo.config.bindings.puts import (
     FIREWALL_PUT,
     PROFILE_SEGMENT_PUTS,
 )
-from pyvelo.config.bindings.rules_get import ADDRESS_GROUP_REF
-from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.model.profile import Endpoint, FirewallMatch, FirewallRule, GroupRef
-from pyvelo.config.snapshot import ProfileWire
+from pyvelo.manage.bindings.rules_get import ADDRESS_GROUP_REF
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.model.profile import Endpoint, FirewallMatch, FirewallRule, GroupRef
+from pyvelo.manage.snapshot import ProfileWire
 from pyvelo.wire.fills import blocks_added
 from wire_approx import differences
 

@@ -4,10 +4,10 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Protocol, TypeIs
 
-from pyvelo.config.bindings import BY_KIND
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.operations import Outcomes
-from pyvelo.config.ownership import Kind
+from pyvelo.manage.bindings import BY_KIND
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.operations import Outcomes
+from pyvelo.manage.ownership import Kind
 
 
 class FieldOperations(Protocol):

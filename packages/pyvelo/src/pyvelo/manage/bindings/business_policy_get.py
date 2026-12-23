@@ -3,13 +3,13 @@
 from collections.abc import Callable
 from typing import Final, Literal
 
-from pyvelo.config.bindings.base import (
+from pyvelo.manage.bindings.base import (
     KeyedBinding,
     Names,
     Read,
     Unrepresentable,
 )
-from pyvelo.config.bindings.helpers import (
+from pyvelo.manage.bindings.helpers import (
     as_object,
     built,
     expect,
@@ -18,13 +18,13 @@ from pyvelo.config.bindings.helpers import (
     segments_where,
     unknown_key,
 )
-from pyvelo.config.bindings.policy_action_get import (
+from pyvelo.manage.bindings.policy_action_get import (
     NO_NAT_V6,
     Place,
     action_keys,
     read_action,
 )
-from pyvelo.config.bindings.rules_get import (
+from pyvelo.manage.bindings.rules_get import (
     ANY_HOST,
     ANY_IPV6,
     RULE_KEYS,
@@ -37,9 +37,9 @@ from pyvelo.config.bindings.rules_get import (
     read_rules,
     read_traffic,
 )
-from pyvelo.config.flatten import render_value
-from pyvelo.config.model.common import ANY_NUMBER
-from pyvelo.config.model.policy import (
+from pyvelo.manage.flatten import render_value
+from pyvelo.manage.model.common import ANY_NUMBER
+from pyvelo.manage.model.policy import (
     DEFAULT_RULES,
     DEFAULT_SCOPES,
     BusinessPolicyRule,
@@ -48,7 +48,7 @@ from pyvelo.config.model.policy import (
     PolicyAction,
     PolicyMatch,
 )
-from pyvelo.config.snapshot import ProfileWire
+from pyvelo.manage.snapshot import ProfileWire
 from pyvelo.core.base import is_int
 from pyvelo.core.json import Json, is_dict, is_list
 

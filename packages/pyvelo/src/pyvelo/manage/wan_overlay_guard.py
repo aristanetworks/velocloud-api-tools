@@ -18,25 +18,25 @@ from pyvelo.client.schemas.enterprise import (
     GetEnterpriseEdgeList,
     GetEnterpriseEdgeListItem,
 )
-from pyvelo.config.bindings.base import Unrepresentable
-from pyvelo.config.bindings.edge_interfaces_get import override_ports
-from pyvelo.config.bindings.wan_links_get import (
+from pyvelo.manage.bindings.base import Unrepresentable
+from pyvelo.manage.bindings.edge_interfaces_get import override_ports
+from pyvelo.manage.bindings.wan_links_get import (
     LinkDiscovery,
     link_ports,
     wan_link_rows,
 )
-from pyvelo.config.compare import Action, FieldOutcome, ResourceComparison
-from pyvelo.config.flatten import render_path
-from pyvelo.config.load import Documents
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.model.common import Family
-from pyvelo.config.model.edge import Edge
-from pyvelo.config.model.profile import Routed
-from pyvelo.config.model.wan_link import linked_ports
-from pyvelo.config.observe import ObserveError, checked_read, read_edge
-from pyvelo.config.plan import Plan
-from pyvelo.config.problems import Problem
-from pyvelo.config.snapshot import EdgeWire, Snapshot, vco_id, vco_name
+from pyvelo.manage.compare import Action, FieldOutcome, ResourceComparison
+from pyvelo.manage.flatten import render_path
+from pyvelo.manage.load import Documents
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.model.common import Family
+from pyvelo.manage.model.edge import Edge
+from pyvelo.manage.model.profile import Routed
+from pyvelo.manage.model.wan_link import linked_ports
+from pyvelo.manage.observe import ObserveError, checked_read, read_edge
+from pyvelo.manage.plan import Plan
+from pyvelo.manage.problems import Problem
+from pyvelo.manage.snapshot import EdgeWire, Snapshot, vco_id, vco_name
 from pyvelo.core.filters import F, Filter
 from pyvelo.core.json import Json, is_dict
 from pyvelo.wire.families import family_of

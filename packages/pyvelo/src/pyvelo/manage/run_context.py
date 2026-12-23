@@ -6,33 +6,33 @@ from typing import NamedTuple
 
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import GetApplicationsResult
-from pyvelo.config.compliance import (
+from pyvelo.manage.compliance import (
     Compliance,
     compliance,
     decisions,
     noncomplying,
     release_fill,
 )
-from pyvelo.config.defaults import with_defaults
-from pyvelo.config.drift_report import guard_reason
-from pyvelo.config.execute_context import Context, PendingRename
-from pyvelo.config.guard import Guarded
-from pyvelo.config.identity import followed
-from pyvelo.config.load import Documents
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.observe import observe
-from pyvelo.config.plan import Plan
-from pyvelo.config.read import (
+from pyvelo.manage.defaults import with_defaults
+from pyvelo.manage.drift_report import guard_reason
+from pyvelo.manage.execute_context import Context, PendingRename
+from pyvelo.manage.guard import Guarded
+from pyvelo.manage.identity import followed
+from pyvelo.manage.load import Documents
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.observe import observe
+from pyvelo.manage.plan import Plan
+from pyvelo.manage.read import (
     Observation,
     Seen,
     holds_of,
     observed_flats,
     read_snapshot,
 )
-from pyvelo.config.renames import rekeyed
-from pyvelo.config.snapshot import Snapshot
-from pyvelo.config.state import State, StateStore
-from pyvelo.config.steps import Step
+from pyvelo.manage.renames import rekeyed
+from pyvelo.manage.snapshot import Snapshot
+from pyvelo.manage.state import State, StateStore
+from pyvelo.manage.steps import Step
 
 
 def reader(  # noqa: PLR0913 (the observe's inputs and the run's renames)

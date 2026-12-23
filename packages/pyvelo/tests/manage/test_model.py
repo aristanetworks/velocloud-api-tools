@@ -9,9 +9,9 @@ import yaml
 from model_problems import problems
 from pydantic import AfterValidator, BaseModel, TypeAdapter, ValidationError
 from pydantic_core import PydanticCustomError
-from pyvelo.config.flatten import flatten
-from pyvelo.config.load import validation_problems
-from pyvelo.config.model import (
+from pyvelo.manage.flatten import flatten
+from pyvelo.manage.load import validation_problems
+from pyvelo.manage.model import (
     RESOURCES,
     AddressGroup,
     Edge,
@@ -20,18 +20,18 @@ from pyvelo.config.model import (
     Target,
     json_schemas,
 )
-from pyvelo.config.model.common import Duration, SortedSet, UserModel, refuse
-from pyvelo.config.model.policy import (
+from pyvelo.manage.model.common import Duration, SortedSet, UserModel, refuse
+from pyvelo.manage.model.policy import (
     DEFAULT_RULES,
     PolicyAction,
     PolicyMatch,
     PolicyRoutes,
     Steering,
 )
-from pyvelo.config.model.target import Retire
-from pyvelo.config.model.vlan import DhcpServer, PerEdge
-from pyvelo.config.ownership import Kind
-from pyvelo.config.problems import Problem
+from pyvelo.manage.model.target import Retire
+from pyvelo.manage.model.vlan import DhcpServer, PerEdge
+from pyvelo.manage.ownership import Kind
+from pyvelo.manage.problems import Problem
 from pyvelo.core.json import Json, is_dict
 from schedule_helpers import HUB_AND_SPOKES
 

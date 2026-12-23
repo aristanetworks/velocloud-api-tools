@@ -2,8 +2,8 @@
 
 from typing import Final
 
-from pyvelo.config.bindings.desired import Desired, PutError
-from pyvelo.config.bindings.policy_action_get import (
+from pyvelo.manage.bindings.desired import Desired, PutError
+from pyvelo.manage.bindings.policy_action_get import (
     BACKHAUL_CFG,
     EDGE_ROUTES,
     HUB_ENTRY,
@@ -16,9 +16,9 @@ from pyvelo.config.bindings.policy_action_get import (
     ActionParts,
     Place,
 )
-from pyvelo.config.bindings.policy_steering_put import route_actions, write_steering
-from pyvelo.config.bindings.vpn_get import hub_services
-from pyvelo.config.model.policy import Scope
+from pyvelo.manage.bindings.policy_steering_put import route_actions, write_steering
+from pyvelo.manage.bindings.vpn_get import hub_services
+from pyvelo.manage.model.policy import Scope
 from pyvelo.core.json import Json, is_dict
 
 ROUTE_TYPE_OF: Final = {scope: stated for stated, scope in SCOPES.items()}

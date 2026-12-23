@@ -1,8 +1,8 @@
 from typing import Any, Final, Literal, NamedTuple
 
-import segment_helpers
-from pyvelo.testing.module_store import ModuleStore
-from refs_helpers import CONFIG, DS_ID
+import manage_segment_helpers
+from manage_testing.module_store import ModuleStore
+from manage_refs_helpers import CONFIG, DS_ID
 
 
 class Hub(NamedTuple):
@@ -39,7 +39,7 @@ def hub_entry(hub: Hub) -> dict[str, Any]:
 
 
 def ds_with_vpn(  # noqa: PLR0913 (existing: split it when it next changes)
-    segment: segment_helpers.Segment,
+    segment: manage_segment_helpers.Segment,
     *,
     enabled: bool = True,
     hubs: tuple[Hub, ...] = (),
@@ -56,7 +56,7 @@ def ds_with_vpn(  # noqa: PLR0913 (existing: split it when it next changes)
     *hub_list_enabled* is the ``enabled`` flag of the hub list and is true
     when there are *hubs*, unless given.
     """
-    entry = segment_helpers.ds_entry(segment)
+    entry = manage_segment_helpers.ds_entry(segment)
     vpn = entry["vpn"]
     vpn["enabled"] = enabled
     vpn["edgeToEdgeHub"]["enabled"] = (
@@ -76,7 +76,7 @@ def hub_row(  # noqa: PLR0913 (existing: split it when it next changes)
     *,
     service_id: int,
     service_logical_id: str,
-    segment: segment_helpers.Segment,
+    segment: manage_segment_helpers.Segment,
     configuration_id: int = CONFIG,
     module_id: int = DS_ID,
     roles: tuple[Literal["hub", "bridge", "backhaul"], ...] = ("hub",),

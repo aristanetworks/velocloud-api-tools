@@ -8,13 +8,13 @@ resource.
 from collections.abc import Collection, Iterator
 from typing import Final
 
-from pyvelo.config.flatten import FieldPath, render_path
-from pyvelo.config.load import Documents
-from pyvelo.config.model import Edge, Profile, Resource, ResourceKey
-from pyvelo.config.model.edge_overrides import PortOverride
-from pyvelo.config.model.profile import Access, Disabled, Interface, Routed, Trunk
-from pyvelo.config.model.vlan import PerEdge, Shared, prefix_length
-from pyvelo.config.problems import Problem
+from pyvelo.manage.flatten import FieldPath, render_path
+from pyvelo.manage.load import Documents
+from pyvelo.manage.model import Edge, Profile, Resource, ResourceKey
+from pyvelo.manage.model.edge_overrides import PortOverride
+from pyvelo.manage.model.profile import Access, Disabled, Interface, Routed, Trunk
+from pyvelo.manage.model.vlan import PerEdge, Shared, prefix_length
+from pyvelo.manage.problems import Problem
 
 SUPPORTED_VLAN_PREFIXES: Final = range(16, 31)
 SHARED_VLAN_OVERRIDE: Final = "overriding a shared VLAN is not supported yet"

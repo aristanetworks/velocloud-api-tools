@@ -1,7 +1,7 @@
 """Writes of a VLAN row's `dhcp` table: server, relay or off."""
 
-from pyvelo.config.bindings.vlan_dhcp_get import NO_RELAY, option_row
-from pyvelo.config.model.vlan import Dhcp, DhcpOff, DhcpRelay, DhcpServer
+from pyvelo.manage.bindings.vlan_dhcp_get import NO_RELAY, option_row
+from pyvelo.manage.model.vlan import Dhcp, DhcpOff, DhcpRelay, DhcpServer
 from pyvelo.core.json import Json, copy_json
 
 

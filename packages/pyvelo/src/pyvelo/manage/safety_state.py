@@ -12,12 +12,12 @@ from typing import Final, Literal
 
 from pydantic import BaseModel
 
-from pyvelo.config.compare import FieldChange
-from pyvelo.config.flatten import FieldPath, overlaps
-from pyvelo.config.markers import MarkerSite, map_keys, marker_sites
-from pyvelo.config.model import Resource, ResourceKey
-from pyvelo.config.ownership import KeysOf
-from pyvelo.config.steps import binding_field
+from pyvelo.manage.compare import FieldChange
+from pyvelo.manage.flatten import FieldPath, overlaps
+from pyvelo.manage.markers import MarkerSite, map_keys, marker_sites
+from pyvelo.manage.model import Resource, ResourceKey
+from pyvelo.manage.ownership import KeysOf
+from pyvelo.manage.steps import binding_field
 
 type FieldState = Literal["observed", "desired", "both", "empty", "held"]
 type Side = Literal["desired", "observed"]

@@ -1,27 +1,27 @@
 from ipaddress import IPv4Network
 
 import pytest
-from pyvelo.config import steps, steps_calls
-from pyvelo.config.bindings import BY_KIND, Registries, field_ops
-from pyvelo.config.bindings.base import OPERATED
-from pyvelo.config.bindings.resources_ops import licence_operations
-from pyvelo.config.compare import (
+from pyvelo.manage import steps, steps_calls
+from pyvelo.manage.bindings import BY_KIND, Registries, field_ops
+from pyvelo.manage.bindings.base import OPERATED
+from pyvelo.manage.bindings.resources_ops import licence_operations
+from pyvelo.manage.compare import (
     Action,
     FieldChange,
     FieldOutcome,
     ResourceComparison,
     compare_resource,
 )
-from pyvelo.config.flatten import FieldPath, flatten
-from pyvelo.config.life import Life
-from pyvelo.config.model import Profile, Resource, ResourceKey
-from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.model.profile import Segment
-from pyvelo.config.model.wan_link import WanLink
-from pyvelo.config.operations import Outcomes, Refused
-from pyvelo.config.operations.delete import DeleteEdge
-from pyvelo.config.read import Observation, observed_flat
-from pyvelo.config.steps import (
+from pyvelo.manage.flatten import FieldPath, flatten
+from pyvelo.manage.life import Life
+from pyvelo.manage.model import Profile, Resource, ResourceKey
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.model.profile import Segment
+from pyvelo.manage.model.wan_link import WanLink
+from pyvelo.manage.operations import Outcomes, Refused
+from pyvelo.manage.operations.delete import DeleteEdge
+from pyvelo.manage.read import Observation, observed_flat
+from pyvelo.manage.steps import (
     Call,
     Hold,
     HoldCause,
@@ -29,7 +29,7 @@ from pyvelo.config.steps import (
     source_of,
     steps_for,
 )
-from pyvelo.config.steps_calls import FIELD_OPERATIONS
+from pyvelo.manage.steps_calls import FIELD_OPERATIONS
 from pyvelo.core.json import ABSENT
 from schedule_documents import (
     DEFAULTED,

@@ -15,8 +15,8 @@ from typing import Annotated, Final, Literal, Self
 
 from pydantic import Field, model_validator
 
-from pyvelo.config.flatten import FieldPath
-from pyvelo.config.model.common import (
+from pyvelo.manage.flatten import FieldPath
+from pyvelo.manage.model.common import (
     FieldProblem,
     Name,
     RuleName,
@@ -25,8 +25,8 @@ from pyvelo.config.model.common import (
     refuse,
     repeated_names,
 )
-from pyvelo.config.model.rule_match import RuleMatch
-from pyvelo.config.ownership import Ref
+from pyvelo.manage.model.rule_match import RuleMatch
+from pyvelo.manage.ownership import Ref
 
 type ServiceClass = Literal["transactional", "bulk", "realtime"]
 type Scope = Literal["any", "internet", "edge"]

@@ -2,16 +2,16 @@
 
 from typing import Final
 
-from pyvelo.config.bindings.desired import PutError
-from pyvelo.config.bindings.helpers import as_object
-from pyvelo.config.bindings.policy_action_get import ROUTE_ACTIONS
-from pyvelo.config.bindings.policy_steering_get import (
+from pyvelo.manage.bindings.desired import PutError
+from pyvelo.manage.bindings.helpers import as_object
+from pyvelo.manage.bindings.policy_action_get import ROUTE_ACTIONS
+from pyvelo.manage.bindings.policy_steering_get import (
     LINK_POLICIES,
     NO_SLA,
     OFF_LOSS,
     SERVICE_GROUPS,
 )
-from pyvelo.config.model.policy import ServiceClass, Steering
+from pyvelo.manage.model.policy import ServiceClass, Steering
 from pyvelo.core.json import Json, is_dict
 
 LINK_POLICY_OF: Final = {mode: stated for stated, mode in LINK_POLICIES.items()}

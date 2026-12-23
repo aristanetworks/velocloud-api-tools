@@ -7,16 +7,16 @@ from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import DeleteConfiguration
 from pyvelo.client.schemas.edge import DeleteEdge as DeleteEdgeRequest
 from pyvelo.client.schemas.enterprise import DeleteObjectGroup
-from pyvelo.config.bindings.calls.ids import OperationError, group_row, id_of
-from pyvelo.config.model import kind_noun
-from pyvelo.config.operations.delete import (
+from pyvelo.manage.bindings.calls.ids import OperationError, group_row, id_of
+from pyvelo.manage.model import kind_noun
+from pyvelo.manage.operations.delete import (
     Delete,
     DeleteAddressGroup,
     DeleteEdge,
     DeleteProfile,
     DeleteServiceGroup,
 )
-from pyvelo.config.snapshot import Snapshot, vco_id
+from pyvelo.manage.snapshot import Snapshot, vco_id
 
 _IN_USE_CODE: Final = -32603
 

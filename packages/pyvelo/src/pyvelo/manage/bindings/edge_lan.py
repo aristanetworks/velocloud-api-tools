@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import Final
 
-from pyvelo.config.bindings.base import (
+from pyvelo.manage.bindings.base import (
     FieldRead,
     Names,
     PerKey,
@@ -15,27 +15,27 @@ from pyvelo.config.bindings.base import (
     by_key,
     keyed_field,
 )
-from pyvelo.config.bindings.edge_interfaces_get import edge_interfaces, override_ports
-from pyvelo.config.bindings.edge_vlan_overrides_get import (
+from pyvelo.manage.bindings.edge_interfaces_get import edge_interfaces, override_ports
+from pyvelo.manage.bindings.edge_vlan_overrides_get import (
     VlanOverrides,
     vlan_overrides,
 )
-from pyvelo.config.bindings.edge_vlans_get import (
+from pyvelo.manage.bindings.edge_vlans_get import (
     ProfileVlans,
     edge_vlans,
     profile_vlans,
 )
-from pyvelo.config.bindings.helpers import built
-from pyvelo.config.bindings.interfaces_get import edge_profile_ports
-from pyvelo.config.bindings.resources_get import edge_family
-from pyvelo.config.model.edge_overrides import (
+from pyvelo.manage.bindings.helpers import built
+from pyvelo.manage.bindings.interfaces_get import edge_profile_ports
+from pyvelo.manage.bindings.resources_get import edge_family
+from pyvelo.manage.model.edge_overrides import (
     EdgeInterface,
     EdgeOverrides,
     PortOverride,
 )
-from pyvelo.config.model.edge_vlans import EdgeVlan, LocalVlan
-from pyvelo.config.model.profile import Interface
-from pyvelo.config.snapshot import EdgeWire
+from pyvelo.manage.model.edge_vlans import EdgeVlan, LocalVlan
+from pyvelo.manage.model.profile import Interface
+from pyvelo.manage.snapshot import EdgeWire
 
 
 @dataclass(frozen=True)

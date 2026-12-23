@@ -4,12 +4,12 @@ from collections.abc import Callable, Mapping
 from ipaddress import IPv4Network
 from typing import Final, NamedTuple, TypedDict
 
-from pyvelo.config.bindings.base import Names, Read, Unrepresentable
-from pyvelo.config.bindings.desired import Desired
-from pyvelo.config.bindings.helpers import built, ipv4_prefix, read_each
-from pyvelo.config.flatten import render_value
-from pyvelo.config.model import kind_noun
-from pyvelo.config.model.common import (
+from pyvelo.manage.bindings.base import Names, Read, Unrepresentable
+from pyvelo.manage.bindings.desired import Desired
+from pyvelo.manage.bindings.helpers import built, ipv4_prefix, read_each
+from pyvelo.manage.flatten import render_value
+from pyvelo.manage.model import kind_noun
+from pyvelo.manage.model.common import (
     ANY_NUMBER,
     IpProtocol,
     PortRange,
@@ -17,8 +17,8 @@ from pyvelo.config.model.common import (
     number_or_range,
     protocols_by_number,
 )
-from pyvelo.config.model.rule_match import PROTOCOL_NUMBERS, Endpoint, GroupRef, Side
-from pyvelo.config.ownership import Kind
+from pyvelo.manage.model.rule_match import PROTOCOL_NUMBERS, Endpoint, GroupRef, Side
+from pyvelo.manage.ownership import Kind
 from pyvelo.core.base import is_int
 from pyvelo.core.json import Absent, Json, is_dict
 

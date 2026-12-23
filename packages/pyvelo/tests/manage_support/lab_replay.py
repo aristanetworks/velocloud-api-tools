@@ -7,8 +7,8 @@ from typing import Any, Final, cast
 
 from lab_stages import LAB, application_categories, applications, categories
 from lab_vco import VERSION_READ
-from pyvelo.config.bindings.helpers import as_object, rows_at
-from pyvelo.config.snapshot import (
+from pyvelo.manage.bindings.helpers import as_object, rows_at
+from pyvelo.manage.snapshot import (
     EDGE_MODULES,
     EDGE_MODULES_IF_PRESENT,
     EDGE_RECORD,

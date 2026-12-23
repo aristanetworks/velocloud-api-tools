@@ -6,11 +6,11 @@ import pytest
 from config_strategies import Drawn, documents, targets
 from drawn_documents import as_documents
 from hypothesis import given
-from pyvelo.config.load import load_documents
-from pyvelo.config.markers import references
-from pyvelo.config.model import ResourceKey, Target
-from pyvelo.config.problems import DocumentError, Problem
-from pyvelo.config.validate import check, dangling, validate
+from pyvelo.manage.load import load_documents
+from pyvelo.manage.markers import references
+from pyvelo.manage.model import ResourceKey, Target
+from pyvelo.manage.problems import DocumentError, Problem
+from pyvelo.manage.validate import check, dangling, validate
 from schedule_helpers import copy_hub_and_spokes, drop, edit
 
 SPOKE_1 = PurePosixPath("edges/ut1-spoke-1.yaml")

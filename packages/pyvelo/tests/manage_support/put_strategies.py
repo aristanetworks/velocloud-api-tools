@@ -19,25 +19,25 @@ from config_strategies import (
 from hypothesis import strategies as st
 from put_frame_rows import segment_entries
 from put_frames import data_of, kind_of
-from pyvelo.config.bindings.base import Unrepresentable
-from pyvelo.config.bindings.desired import Desired
-from pyvelo.config.bindings.helpers import as_list, as_object, rows_at, segment_name
-from pyvelo.config.bindings.interfaces_get import INTERFACES, edge_profile_ports
-from pyvelo.config.bindings.override_rows import profile_row
-from pyvelo.config.bindings.resources_get import edge_family
-from pyvelo.config.bindings.vlans_get import VLANS, vlan_id_of, vlan_names
-from pyvelo.config.bindings.vpn_get import hub_services
-from pyvelo.config.identity import Wire
-from pyvelo.config.model.common import lan_ports
-from pyvelo.config.model.edge_overrides import (
+from pyvelo.manage.bindings.base import Unrepresentable
+from pyvelo.manage.bindings.desired import Desired
+from pyvelo.manage.bindings.helpers import as_list, as_object, rows_at, segment_name
+from pyvelo.manage.bindings.interfaces_get import INTERFACES, edge_profile_ports
+from pyvelo.manage.bindings.override_rows import profile_row
+from pyvelo.manage.bindings.resources_get import edge_family
+from pyvelo.manage.bindings.vlans_get import VLANS, vlan_id_of, vlan_names
+from pyvelo.manage.bindings.vpn_get import hub_services
+from pyvelo.manage.identity import Wire
+from pyvelo.manage.model.common import lan_ports
+from pyvelo.manage.model.edge_overrides import (
     EdgeOverrides,
     PortOverride,
     RoutedOverride,
 )
-from pyvelo.config.model.edge_vlans import VlanOverride
-from pyvelo.config.model.profile import CloudSecurity, Interface, Routed, Vpn
-from pyvelo.config.model.vlan import DhcpServer, PerEdge, Vlan
-from pyvelo.config.snapshot import EdgeWire, ProfileWire
+from pyvelo.manage.model.edge_vlans import VlanOverride
+from pyvelo.manage.model.profile import CloudSecurity, Interface, Routed, Vpn
+from pyvelo.manage.model.vlan import DhcpServer, PerEdge, Vlan
+from pyvelo.manage.snapshot import EdgeWire, ProfileWire
 from pyvelo.wire.routed_rows import is_lag
 from wan_link_strategies import wan_links
 

@@ -1,8 +1,8 @@
 from ipaddress import IPv4Network
 
 import pytest
-from pyvelo.config.bindings.field_ops import FieldOperations
-from pyvelo.config.bindings.resources_ops import (
+from pyvelo.manage.bindings.field_ops import FieldOperations
+from pyvelo.manage.bindings.resources_ops import (
     CREATION_CALLS,
     CREATION_WRITES,
     assign_operations,
@@ -11,38 +11,38 @@ from pyvelo.config.bindings.resources_ops import (
     licence_operations,
     prefix_operations,
 )
-from pyvelo.config.bindings.vpn_ops import vpn_operations
-from pyvelo.config.model import Edge, Profile, ResourceKey
-from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.model.profile import Vpn
-from pyvelo.config.operations import (
+from pyvelo.manage.bindings.vpn_ops import vpn_operations
+from pyvelo.manage.model import Edge, Profile, ResourceKey
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.model.profile import Vpn
+from pyvelo.manage.operations import (
     Operation,
     Refused,
     describe,
     needs,
     phase_of,
 )
-from pyvelo.config.operations.change import (
+from pyvelo.manage.operations.change import (
     AssignProfile,
     SetDeviceSecretsOff,
     UpdateAddressGroupPrefixes,
 )
-from pyvelo.config.operations.create import (
+from pyvelo.manage.operations.create import (
     CreateAddressGroup,
     CreateProfile,
     ProvisionEdge,
 )
-from pyvelo.config.operations.delete import (
+from pyvelo.manage.operations.delete import (
     DeleteAddressGroup,
     DeleteEdge,
     DeleteProfile,
 )
-from pyvelo.config.operations.rename import (
+from pyvelo.manage.operations.rename import (
     RenameAddressGroup,
     RenameEdge,
     RenameProfile,
 )
-from pyvelo.config.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
+from pyvelo.manage.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
 from schedule_documents import DEFAULTED, DOCS
 from schedule_helpers import GROUP, HUB, HUB_1, SPOKE, SPOKE_1, SPOKE_2
 

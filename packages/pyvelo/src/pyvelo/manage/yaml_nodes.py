@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
-from pyvelo.config.yaml_comments import (
+from pyvelo.manage.yaml_comments import (
     Container,
     Key,
     Owner,

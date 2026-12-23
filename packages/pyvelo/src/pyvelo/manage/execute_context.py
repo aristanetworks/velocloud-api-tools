@@ -13,20 +13,20 @@ from datetime import UTC, date, datetime
 from typing import NamedTuple
 
 from pyvelo.client.protocol import VcoClientProtocol
-from pyvelo.config.bindings.base import Source
-from pyvelo.config.bindings.desired import CommentStamp
-from pyvelo.config.compare import ResourceComparison
-from pyvelo.config.completion import Decision
-from pyvelo.config.compliance import Filling, filling_of
-from pyvelo.config.flatten import FieldPath, Flat
-from pyvelo.config.life import UNDER_CONSTRUCTION, Life
-from pyvelo.config.lifecycle import planned_life
-from pyvelo.config.model import ResourceKey, Wanted
-from pyvelo.config.operations import Operation
-from pyvelo.config.plan import Plan
-from pyvelo.config.read import Holds
-from pyvelo.config.snapshot import Module, Snapshot
-from pyvelo.config.state import ModuleKey
+from pyvelo.manage.bindings.base import Source
+from pyvelo.manage.bindings.desired import CommentStamp
+from pyvelo.manage.compare import ResourceComparison
+from pyvelo.manage.completion import Decision
+from pyvelo.manage.compliance import Filling, filling_of
+from pyvelo.manage.flatten import FieldPath, Flat
+from pyvelo.manage.life import UNDER_CONSTRUCTION, Life
+from pyvelo.manage.lifecycle import planned_life
+from pyvelo.manage.model import ResourceKey, Wanted
+from pyvelo.manage.operations import Operation
+from pyvelo.manage.plan import Plan
+from pyvelo.manage.read import Holds
+from pyvelo.manage.snapshot import Module, Snapshot
+from pyvelo.manage.state import ModuleKey
 from pyvelo.wire.fills import Fill
 
 

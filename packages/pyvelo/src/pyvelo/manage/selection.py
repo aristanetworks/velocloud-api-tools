@@ -11,7 +11,7 @@ from pathlib import PurePosixPath
 from types import MappingProxyType
 from typing import Final, Literal, override
 
-from pyvelo.config.compare import (
+from pyvelo.manage.compare import (
     OUTSIDE,
     RENAMED_OUTSIDE,
     Action,
@@ -19,22 +19,22 @@ from pyvelo.config.compare import (
     RefusalKind,
     ResourceComparison,
 )
-from pyvelo.config.drift_report import guard_reason
-from pyvelo.config.flatten import (
+from pyvelo.manage.drift_report import guard_reason
+from pyvelo.manage.flatten import (
     FieldPath,
     overlaps,
     parse_path,
     render_path,
     starts_with,
 )
-from pyvelo.config.guard import Guarded
-from pyvelo.config.load import Documents
-from pyvelo.config.model import KIND_WORDS, RESOURCES, ResourceKey, kind_named
-from pyvelo.config.model_path import PathRefused, model_steps
-from pyvelo.config.ownership import Kind
-from pyvelo.config.plan import Plan
-from pyvelo.config.rule_comments import drops_comments, only_adds_message
-from pyvelo.config.units import Unit, moved_units, unit_of
+from pyvelo.manage.guard import Guarded
+from pyvelo.manage.load import Documents
+from pyvelo.manage.model import KIND_WORDS, RESOURCES, ResourceKey, kind_named
+from pyvelo.manage.model_path import PathRefused, model_steps
+from pyvelo.manage.ownership import Kind
+from pyvelo.manage.plan import Plan
+from pyvelo.manage.rule_comments import drops_comments, only_adds_message
+from pyvelo.manage.units import Unit, moved_units, unit_of
 
 type Verb = Literal["adopt", "rollback"]
 type Everything = Literal["--all"]

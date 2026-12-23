@@ -8,8 +8,8 @@ delete it.
 from enum import StrEnum
 from typing import Final, NamedTuple
 
-from pyvelo.config.life import LEAVING, ON_RECORD, UNDER_CONSTRUCTION, Life
-from pyvelo.config.lifecycle import Impossible, Rule, first_match
+from pyvelo.manage.life import LEAVING, ON_RECORD, UNDER_CONSTRUCTION, Life
+from pyvelo.manage.lifecycle import Impossible, Rule, first_match
 
 
 class StepKind(StrEnum):

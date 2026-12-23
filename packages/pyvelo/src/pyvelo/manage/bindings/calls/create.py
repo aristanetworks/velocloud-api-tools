@@ -9,21 +9,21 @@ from pyvelo.client.schemas.edge import CreateEdge
 from pyvelo.client.schemas.enterprise import InsertObjectGroup
 from pyvelo.client.schemas.license import GetEnterpriseEdgeLicenses
 from pyvelo.client.schemas.profiles import CreateProfile as CreateProfileRequest
-from pyvelo.config.bindings.calls.ids import (
+from pyvelo.manage.bindings.calls.ids import (
     OperationError,
     created_data,
     group_type,
     id_of,
 )
-from pyvelo.config.bindings.desired import Desired
-from pyvelo.config.operations.create import (
+from pyvelo.manage.bindings.desired import Desired
+from pyvelo.manage.operations.create import (
     Create,
     CreateAddressGroup,
     CreateProfile,
     CreateServiceGroup,
     ProvisionEdge,
 )
-from pyvelo.config.snapshot import Snapshot
+from pyvelo.manage.snapshot import Snapshot
 from pyvelo.core.enums import ModelNumber
 
 

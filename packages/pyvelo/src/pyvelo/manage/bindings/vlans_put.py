@@ -2,21 +2,21 @@
 
 from collections.abc import Mapping
 
-from pyvelo.config.bindings.desired import Desired, PutError
-from pyvelo.config.bindings.helpers import as_object, rows_at, segment_ids
-from pyvelo.config.bindings.put_helpers import (
+from pyvelo.manage.bindings.desired import Desired, PutError
+from pyvelo.manage.bindings.helpers import as_object, rows_at, segment_ids
+from pyvelo.manage.bindings.put_helpers import (
     lan_block,
     put_keyed,
     segment_id,
     stamped,
     with_module,
 )
-from pyvelo.config.bindings.vlan_dhcp_get import dhcp_pool
-from pyvelo.config.bindings.vlan_dhcp_put import dhcp_table
-from pyvelo.config.bindings.vlans_get import read_vlan, vlan_id_of
-from pyvelo.config.model.vlan import PerEdge, Vlan, prefix_length
-from pyvelo.config.snapshot import ProfileWire
-from pyvelo.config.supported import SUPPORTED_VLAN_PREFIXES
+from pyvelo.manage.bindings.vlan_dhcp_get import dhcp_pool
+from pyvelo.manage.bindings.vlan_dhcp_put import dhcp_table
+from pyvelo.manage.bindings.vlans_get import read_vlan, vlan_id_of
+from pyvelo.manage.model.vlan import PerEdge, Vlan, prefix_length
+from pyvelo.manage.snapshot import ProfileWire
+from pyvelo.manage.supported import SUPPORTED_VLAN_PREFIXES
 from pyvelo.core.json import Json
 
 type _Named = tuple[str, Vlan]

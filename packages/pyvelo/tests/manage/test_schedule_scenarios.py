@@ -2,14 +2,14 @@ from pathlib import Path
 
 import pytest
 from lab_stages import snapshot
-from pyvelo.config.defaults import with_defaults
-from pyvelo.config.load import Documents
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.plan import plan_offline
-from pyvelo.config.read import Observation, Seen
-from pyvelo.config.referrers import Foreign, foreign_references
-from pyvelo.config.schedule import Schedule, schedule
-from pyvelo.config.steps import Write
+from pyvelo.manage.defaults import with_defaults
+from pyvelo.manage.load import Documents
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.plan import plan_offline
+from pyvelo.manage.read import Observation, Seen
+from pyvelo.manage.referrers import Foreign, foreign_references
+from pyvelo.manage.schedule import Schedule, schedule
+from pyvelo.manage.steps import Write
 from pyvelo.core.json import ABSENT
 from schedule_documents import SPOKE_PROFILE_SETTINGS, retiring
 from schedule_edits import (

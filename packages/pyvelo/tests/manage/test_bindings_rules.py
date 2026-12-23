@@ -15,14 +15,14 @@ from lab_stages import (
     rule_step,
     snapshot,
 )
-from pyvelo.config.bindings.base import Names, Unrepresentable
-from pyvelo.config.bindings.business_policy_get import (
+from pyvelo.manage.bindings.base import Names, Unrepresentable
+from pyvelo.manage.bindings.business_policy_get import (
     BUSINESS_POLICY,
     DEFAULT_PROTOCOLS,
     DEFAULT_RULE_ACTIONS,
 )
-from pyvelo.config.bindings.firewall_get import FIREWALL
-from pyvelo.config.bindings.policy_action_get import (
+from pyvelo.manage.bindings.firewall_get import FIREWALL
+from pyvelo.manage.bindings.policy_action_get import (
     EDGE_ROUTES,
     INTERNET_ROUTES,
     NSD_ROUTES,
@@ -30,9 +30,9 @@ from pyvelo.config.bindings.policy_action_get import (
     SCOPES,
     SERVICE_CLASSES,
 )
-from pyvelo.config.bindings.policy_steering_get import LINK_POLICIES, SERVICE_GROUPS
-from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.model.policy import (
+from pyvelo.manage.bindings.policy_steering_get import LINK_POLICIES, SERVICE_GROUPS
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.model.policy import (
     DEFAULT_RULES,
     DefaultRuleAction,
     DefaultRuleName,
@@ -47,7 +47,7 @@ from pyvelo.config.model.policy import (
     SteeringMode,
     TransportGroup,
 )
-from pyvelo.config.model.profile import (
+from pyvelo.manage.model.profile import (
     BusinessPolicyRule,
     FirewallMatch,
     FirewallRule,
@@ -55,9 +55,9 @@ from pyvelo.config.model.profile import (
     PolicyAction,
     PolicyMatch,
 )
-from pyvelo.config.read import read_profile
-from pyvelo.config.snapshot import ProfileWire
-from segment_helpers import default_rule, unreadable_default_rule
+from pyvelo.manage.read import read_profile
+from pyvelo.manage.snapshot import ProfileWire
+from manage_segment_helpers import default_rule, unreadable_default_rule
 
 ALLOW_ANY: Final = FirewallRule(name="AllowAny", match=FirewallMatch(), action="allow")
 BLOCK_X: Final = FirewallRule(

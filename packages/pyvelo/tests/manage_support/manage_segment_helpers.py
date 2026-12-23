@@ -1,10 +1,10 @@
 import copy
 from typing import Any, Final
 
-import refs_helpers
+import manage_refs_helpers
 import ui_bases
-from pyvelo.testing import make_module_json
-from refs_helpers import CONFIG, DS_ID, QOS_ID
+from manage_testing import make_module_json
+from manage_refs_helpers import CONFIG, DS_ID, QOS_ID
 
 FW_ID = 12
 
@@ -14,8 +14,8 @@ type Segment = tuple[int, str, str, int]
 GLOBAL: Final[Segment] = (
     0,
     "Global Segment",
-    refs_helpers.SEG0,
-    refs_helpers.SEG0_OBJECT,
+    manage_refs_helpers.SEG0,
+    manage_refs_helpers.SEG0_OBJECT,
 )
 
 
@@ -41,7 +41,7 @@ def firewall_entry(segment: Segment) -> dict[str, Any]:
 def ds_entry(segment: Segment) -> dict[str, Any]:
     """A device settings segment entry for *segment*, from the UI-made profile."""
     entry = ui_bases.ui_segment_entry("deviceSettings", descriptor(segment))
-    refs_helpers.hubless_vpn(entry["vpn"])
+    manage_refs_helpers.hubless_vpn(entry["vpn"])
     return entry
 
 

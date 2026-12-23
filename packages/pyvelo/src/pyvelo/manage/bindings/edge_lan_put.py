@@ -4,21 +4,21 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 
-from pyvelo.config.bindings.base import PerKey, Unrepresentable
-from pyvelo.config.bindings.desired import PutError
-from pyvelo.config.bindings.edge_interfaces_put import inherit_port, put_override_port
-from pyvelo.config.bindings.edge_lan import EdgeLan
-from pyvelo.config.bindings.edge_vlans_put import VlanRows
-from pyvelo.config.bindings.put_helpers import with_module
-from pyvelo.config.bindings.switched_rows import (
+from pyvelo.manage.bindings.base import PerKey, Unrepresentable
+from pyvelo.manage.bindings.desired import PutError
+from pyvelo.manage.bindings.edge_interfaces_put import inherit_port, put_override_port
+from pyvelo.manage.bindings.edge_lan import EdgeLan
+from pyvelo.manage.bindings.edge_vlans_put import VlanRows
+from pyvelo.manage.bindings.put_helpers import with_module
+from pyvelo.manage.bindings.switched_rows import (
     port_vlan_names,
     reconcile_vlan_ports,
     vlan_ids,
 )
-from pyvelo.config.flatten import FieldPath
-from pyvelo.config.model.edge_overrides import EdgeInterface, EdgeOverrides
-from pyvelo.config.model.edge_vlans import EdgeVlan, LocalVlan
-from pyvelo.config.snapshot import EdgeWire
+from pyvelo.manage.flatten import FieldPath
+from pyvelo.manage.model.edge_overrides import EdgeInterface, EdgeOverrides
+from pyvelo.manage.model.edge_vlans import EdgeVlan, LocalVlan
+from pyvelo.manage.snapshot import EdgeWire
 from pyvelo.core.json import ABSENT, Absent, Json
 
 

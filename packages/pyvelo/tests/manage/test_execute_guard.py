@@ -5,15 +5,15 @@ from typing import Any, Final
 from execute_helpers import context_for, converged, run, steps_of
 from fake_vco import UPDATE, FakeVco, held
 from lab_replay import is_write
-from pyvelo.config.execute import execute
-from pyvelo.config.flatten import FieldPath
-from pyvelo.config.guard import Guarded
-from pyvelo.config.load import Documents
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.plan import plan_offline
-from pyvelo.config.schedule import schedule
-from pyvelo.config.state_folder import FolderStore
-from pyvelo.config.steps import Step, Write, render_step
+from pyvelo.manage.execute import execute
+from pyvelo.manage.flatten import FieldPath
+from pyvelo.manage.guard import Guarded
+from pyvelo.manage.load import Documents
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.plan import plan_offline
+from pyvelo.manage.schedule import schedule
+from pyvelo.manage.state_folder import FolderStore
+from pyvelo.manage.steps import Step, Write, render_step
 from schedule_documents import DOCS
 from schedule_helpers import (
     HUB,

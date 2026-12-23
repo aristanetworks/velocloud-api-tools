@@ -4,10 +4,10 @@ from collections.abc import Iterator
 from ipaddress import IPv4Network
 from typing import Final
 
-from pyvelo.config.bindings.desired import Desired, PutError, named_or_refused
-from pyvelo.config.bindings.helpers import module_refs
-from pyvelo.config.bindings.put_helpers import put_refs, ref_row, required
-from pyvelo.config.bindings.rules_get import (
+from pyvelo.manage.bindings.desired import Desired, PutError, named_or_refused
+from pyvelo.manage.bindings.helpers import module_refs
+from pyvelo.manage.bindings.put_helpers import put_refs, ref_row, required
+from pyvelo.manage.bindings.rules_get import (
     ANY_HOST,
     GROUP_KINDS,
     PROTOCOL_KEY,
@@ -16,9 +16,9 @@ from pyvelo.config.bindings.rules_get import (
     Ipv6Keys,
     read_endpoint,
 )
-from pyvelo.config.model import kind_noun
-from pyvelo.config.model.common import ANY_NUMBER, number_bounds
-from pyvelo.config.model.rule_match import (
+from pyvelo.manage.model import kind_noun
+from pyvelo.manage.model.common import ANY_NUMBER, number_bounds
+from pyvelo.manage.model.rule_match import (
     PROTOCOL_NUMBERS,
     Endpoint,
     RuleMatch,

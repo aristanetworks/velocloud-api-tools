@@ -5,13 +5,13 @@ from typing import Any, Final
 
 import pytest
 from lab_stages import STAGES, Change, edited, profile_at, readable, snapshot
-from pyvelo.config.bindings.base import Names, Unrepresentable
-from pyvelo.config.bindings.cloud_security_get import CLOUD_SECURITY
-from pyvelo.config.bindings.vpn_get import VPN
-from pyvelo.config.load import load_documents
-from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.model.profile import CloudSecurity, Vpn
-from pyvelo.config.snapshot import ProfileWire
+from pyvelo.manage.bindings.base import Names, Unrepresentable
+from pyvelo.manage.bindings.cloud_security_get import CLOUD_SECURITY
+from pyvelo.manage.bindings.vpn_get import VPN
+from pyvelo.manage.load import load_documents
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.model.profile import CloudSecurity, Vpn
+from pyvelo.manage.snapshot import ProfileWire
 from schedule_helpers import HUB_AND_SPOKES
 
 HUB: Final = "ut1-hub-1"

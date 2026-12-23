@@ -11,56 +11,56 @@ from typing import Final, NamedTuple
 
 from pyvelo.client.exceptions import VcoError
 from pyvelo.client.protocol import VcoClientProtocol
-from pyvelo.config.bindings.desired import CommentStamp
-from pyvelo.config.bindings.switched_rows import override_refusal
-from pyvelo.config.completion import CompletionError
-from pyvelo.config.execute_context import Context, PendingRename
-from pyvelo.config.flatten import FieldPath, Flat, render_path, within
-from pyvelo.config.guard import Guarded
-from pyvelo.config.identity import ids_by_name, locate_all
-from pyvelo.config.life import Life
-from pyvelo.config.lifecycle import LifecycleError, life_of
-from pyvelo.config.lives import Lives, facts_of, lives
-from pyvelo.config.load import Documents
-from pyvelo.config.model import RESOURCES, ResourceKey
-from pyvelo.config.observe import ObserveError, read_catalogue, read_release
-from pyvelo.config.pending import Claims, claims
-from pyvelo.config.plan import Plan
-from pyvelo.config.problems import Problem
-from pyvelo.config.profile_vlan_refusals import (
+from pyvelo.manage.bindings.desired import CommentStamp
+from pyvelo.manage.bindings.switched_rows import override_refusal
+from pyvelo.manage.completion import CompletionError
+from pyvelo.manage.execute_context import Context, PendingRename
+from pyvelo.manage.flatten import FieldPath, Flat, render_path, within
+from pyvelo.manage.guard import Guarded
+from pyvelo.manage.identity import ids_by_name, locate_all
+from pyvelo.manage.life import Life
+from pyvelo.manage.lifecycle import LifecycleError, life_of
+from pyvelo.manage.lives import Lives, facts_of, lives
+from pyvelo.manage.load import Documents
+from pyvelo.manage.model import RESOURCES, ResourceKey
+from pyvelo.manage.observe import ObserveError, read_catalogue, read_release
+from pyvelo.manage.pending import Claims, claims
+from pyvelo.manage.plan import Plan
+from pyvelo.manage.problems import Problem
+from pyvelo.manage.profile_vlan_refusals import (
     edges_on_their_profile,
     profile_vlan_problems,
 )
-from pyvelo.config.read import (
+from pyvelo.manage.read import (
     Seen,
     building_of,
     observed_flat,
     observed_flats,
     read_snapshot,
 )
-from pyvelo.config.referrers import foreign_references
-from pyvelo.config.renames import Renames
-from pyvelo.config.rule_comments import (
+from pyvelo.manage.referrers import foreign_references
+from pyvelo.manage.renames import Renames
+from pyvelo.manage.rule_comments import (
     CommentsRefused,
     adds_comments,
     check_comments,
     with_previous_comments,
 )
-from pyvelo.config.run_context import Prepared, context_of, narrowed, reader
-from pyvelo.config.run_renames import RenameError, rekeyed_run, resolved
-from pyvelo.config.run_report import RunReport
-from pyvelo.config.safety import ScheduleRefused
-from pyvelo.config.schedule import Schedule, schedule
-from pyvelo.config.schedule_io import plan_from
-from pyvelo.config.selection import (
+from pyvelo.manage.run_context import Prepared, context_of, narrowed, reader
+from pyvelo.manage.run_renames import RenameError, rekeyed_run, resolved
+from pyvelo.manage.run_report import RunReport
+from pyvelo.manage.safety import ScheduleRefused
+from pyvelo.manage.schedule import Schedule, schedule
+from pyvelo.manage.schedule_io import plan_from
+from pyvelo.manage.selection import (
     NOTHING_CHOSEN,
     Chosen,
     Selection,
     Verb,
     chosen,
 )
-from pyvelo.config.snapshot import Snapshot
-from pyvelo.config.state import (
+from pyvelo.manage.snapshot import Snapshot
+from pyvelo.manage.state import (
     Building,
     State,
     StateError,
@@ -68,8 +68,8 @@ from pyvelo.config.state import (
     forget,
     taken_at,
 )
-from pyvelo.config.state_folder import FolderStore
-from pyvelo.config.wan_overlay_guard import stranding_problems
+from pyvelo.manage.state_folder import FolderStore
+from pyvelo.manage.wan_overlay_guard import stranding_problems
 
 _NO_CLAIMS: Final = Claims({}, frozenset())
 

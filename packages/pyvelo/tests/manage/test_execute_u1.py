@@ -3,11 +3,11 @@ from typing import Final
 
 from execute_helpers import converged, others, run, store_text
 from fake_vco import CLONE, FakeVco, snapshot_of
-from pyvelo.config.compare import Action
-from pyvelo.config.model import Profile
-from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.read import read_snapshot
-from pyvelo.config.steps import render_step
+from pyvelo.manage.compare import Action
+from pyvelo.manage.model import Profile
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.read import read_snapshot
+from pyvelo.manage.steps import render_step
 from schedule_documents import DOCS, retiring
 from schedule_helpers import SPOKE, planned_from
 

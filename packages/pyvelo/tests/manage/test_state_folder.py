@@ -5,10 +5,10 @@ from pathlib import Path
 from typing import Final
 
 import pytest
-from pyvelo.config.flatten import FieldPath, Flat
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.state import (
+from pyvelo.manage.flatten import FieldPath, Flat
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.state import (
     EMPTY,
     Building,
     Completion,
@@ -17,7 +17,7 @@ from pyvelo.config.state import (
     StateError,
     forget,
 )
-from pyvelo.config.state_folder import FolderStore
+from pyvelo.manage.state_folder import FolderStore
 from pyvelo.core.json import Json
 from schedule_helpers import GROUP, SPOKE
 

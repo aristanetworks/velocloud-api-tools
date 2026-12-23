@@ -2,10 +2,10 @@ from pathlib import Path
 
 from execute_helpers import converged, run, writes
 from fake_vco import FakeVco
-from pyvelo.config.compare import FieldOutcome
-from pyvelo.config.flatten import FieldPath
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.state_folder import FolderStore
+from pyvelo.manage.compare import FieldOutcome
+from pyvelo.manage.flatten import FieldPath
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.state_folder import FolderStore
 from pyvelo.core.json import Json
 from schedule_helpers import load
 

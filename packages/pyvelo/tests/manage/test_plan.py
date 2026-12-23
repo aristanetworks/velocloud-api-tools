@@ -6,19 +6,19 @@ from typing import Final
 import pytest
 from lab_stages import SPOKE_EDGES_STAGE, snapshot
 from lab_vco import LabVco
-from pyvelo.config.__main__ import main
-from pyvelo.config.compare import (
+from pyvelo.manage.__main__ import main
+from pyvelo.manage.compare import (
     Action,
     FieldChange,
     FieldOutcome,
     ResourceComparison,
 )
-from pyvelo.config.defaults import with_defaults
-from pyvelo.config.flatten import Flat, flatten
-from pyvelo.config.life import Life
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.plan import Plan, holds_refusals, plan, plan_offline, render_plan
-from pyvelo.config.read import observed_flat, read_snapshot, render_observations
+from pyvelo.manage.defaults import with_defaults
+from pyvelo.manage.flatten import Flat, flatten
+from pyvelo.manage.life import Life
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.plan import Plan, holds_refusals, plan, plan_offline, render_plan
+from pyvelo.manage.read import observed_flat, read_snapshot, render_observations
 from pyvelo.core.json import ABSENT, Value
 from schedule_documents import DOCS
 from schedule_helpers import HUB_AND_SPOKES, lives_of
@@ -189,7 +189,7 @@ def test_command_exits_3_when_the_plan_holds_refusals(
         ResourceKey("Edge", "e"), Action.REFUSE, (), Life.RECORDED, "why"
     )
     monkeypatch.setattr(
-        "pyvelo.config.__main__.plan_offline", lambda _: Plan((refused,))
+        "pyvelo.manage.__main__.plan_offline", lambda _: Plan((refused,))
     )
     assert main(["plan", str(HUB_AND_SPOKES)]) == 3
     assert capsys.readouterr().out == "refuse Edge e: why\n"

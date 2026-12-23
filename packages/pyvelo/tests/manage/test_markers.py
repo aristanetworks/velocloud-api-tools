@@ -3,16 +3,16 @@ from typing import Annotated
 
 import pytest
 from pydantic import BaseModel
-from pyvelo.config import markers
-from pyvelo.config.markers import (
+from pyvelo.manage import markers
+from pyvelo.manage.markers import (
     KeysOfSite,
     keys_of_site,
     keys_of_sites,
     map_keys,
     marker_sites,
 )
-from pyvelo.config.model import Edge, ResourceKey
-from pyvelo.config.ownership import KeysOf, Ref
+from pyvelo.manage.model import Edge, ResourceKey
+from pyvelo.manage.ownership import KeysOf, Ref
 
 
 def test_keys_of_sites() -> None:

@@ -3,9 +3,9 @@
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 
-from pyvelo.config.model import RESOURCES, ResourceKey
-from pyvelo.config.ownership import Kind
-from pyvelo.config.snapshot import (
+from pyvelo.manage.model import RESOURCES, ResourceKey
+from pyvelo.manage.ownership import Kind
+from pyvelo.manage.snapshot import (
     EdgeWire,
     ProfileWire,
     Snapshot,

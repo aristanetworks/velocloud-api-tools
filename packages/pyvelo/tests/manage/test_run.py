@@ -16,23 +16,23 @@ from lab_stages import SPOKE_EDGES_STAGE
 from lab_vco import RELEASE, VERSION_READ
 from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.schemas.enterprise import InsertObjectGroup
-from pyvelo.config.compare import Action
-from pyvelo.config.flatten import FieldPath, flatten
-from pyvelo.config.guard import Guarded
-from pyvelo.config.load import Documents
-from pyvelo.config.model import Edge, ResourceKey
-from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.model.edge_overrides import EdgeInterface
-from pyvelo.config.pending import Claims
-from pyvelo.config.plan import Plan
-from pyvelo.config.run import apply
-from pyvelo.config.run_context import narrowed, reader
-from pyvelo.config.run_report import RunReport, render_report
-from pyvelo.config.schedule import schedule
-from pyvelo.config.schedule_io import render_schedule
-from pyvelo.config.state import Building, State
-from pyvelo.config.state_folder import FolderStore
-from pyvelo.config.steps import ResourceSteps, render_step, steps_for
+from pyvelo.manage.compare import Action
+from pyvelo.manage.flatten import FieldPath, flatten
+from pyvelo.manage.guard import Guarded
+from pyvelo.manage.load import Documents
+from pyvelo.manage.model import Edge, ResourceKey
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.model.edge_overrides import EdgeInterface
+from pyvelo.manage.pending import Claims
+from pyvelo.manage.plan import Plan
+from pyvelo.manage.run import apply
+from pyvelo.manage.run_context import narrowed, reader
+from pyvelo.manage.run_report import RunReport, render_report
+from pyvelo.manage.schedule import schedule
+from pyvelo.manage.schedule_io import render_schedule
+from pyvelo.manage.state import Building, State
+from pyvelo.manage.state_folder import FolderStore
+from pyvelo.manage.steps import ResourceSteps, render_step, steps_for
 from schedule_documents import DOCS, GROUP_ONLY, SEEN, with_edge
 from schedule_helpers import (
     GROUP,

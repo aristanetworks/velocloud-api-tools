@@ -11,16 +11,16 @@ from pyvelo.client.schemas.configuration import (
     ConfigurationModuleUpdate,
     UpdateConfigurationModule,
 )
-from pyvelo.config.bindings.calls.change import send_change
-from pyvelo.config.bindings.calls.create import send_create
-from pyvelo.config.bindings.calls.delete import send_delete
-from pyvelo.config.bindings.calls.ids import enterprise_of
-from pyvelo.config.bindings.calls.rename import send_rename
-from pyvelo.config.bindings.desired import Desired
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.operations import Operation, is_create, is_delete, is_rename
-from pyvelo.config.operations.change import GroupUpdate
-from pyvelo.config.snapshot import Snapshot
+from pyvelo.manage.bindings.calls.change import send_change
+from pyvelo.manage.bindings.calls.create import send_create
+from pyvelo.manage.bindings.calls.delete import send_delete
+from pyvelo.manage.bindings.calls.ids import enterprise_of
+from pyvelo.manage.bindings.calls.rename import send_rename
+from pyvelo.manage.bindings.desired import Desired
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.operations import Operation, is_create, is_delete, is_rename
+from pyvelo.manage.operations.change import GroupUpdate
+from pyvelo.manage.snapshot import Snapshot
 from pyvelo.core.json import Json
 
 

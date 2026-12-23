@@ -14,8 +14,8 @@ from collections.abc import Mapping
 from ipaddress import IPv4Address
 from typing import NamedTuple, TypedDict
 
-from pyvelo.config.bindings.base import Read, Unrepresentable
-from pyvelo.config.bindings.helpers import (
+from pyvelo.manage.bindings.base import Read, Unrepresentable
+from pyvelo.manage.bindings.helpers import (
     NOT_YET,
     as_object,
     built,
@@ -27,18 +27,18 @@ from pyvelo.config.bindings.helpers import (
     rows_at,
     typed,
 )
-from pyvelo.config.bindings.interface_rows import (
+from pyvelo.manage.bindings.interface_rows import (
     TYPICAL_ADDRESSING,
     TYPICAL_BY_ROLE,
     WIRE_ADDRESSING,
     role_and_addressing,
 )
-from pyvelo.config.bindings.interfaces_put import ROUTED
-from pyvelo.config.bindings.put_helpers import fill_absent, stamped
-from pyvelo.config.flatten import FieldPath, render_value
-from pyvelo.config.model.common import lan_ports
-from pyvelo.config.model.edge_overrides import EdgeInterface, RoutedOverride
-from pyvelo.config.snapshot import EdgeWire
+from pyvelo.manage.bindings.interfaces_put import ROUTED
+from pyvelo.manage.bindings.put_helpers import fill_absent, stamped
+from pyvelo.manage.flatten import FieldPath, render_value
+from pyvelo.manage.model.common import lan_ports
+from pyvelo.manage.model.edge_overrides import EdgeInterface, RoutedOverride
+from pyvelo.manage.snapshot import EdgeWire
 from pyvelo.core.json import ABSENT, Json, copy_json, dig, is_dict, same_json
 from pyvelo.wire.routed_rows import (
     EDGE_DHCP,

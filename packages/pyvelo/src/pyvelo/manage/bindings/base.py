@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import Final, Generic, Literal, Protocol, Self, TypeVar
 
-from pyvelo.config.snapshot import EdgeWire, Module, Snapshot
+from pyvelo.manage.snapshot import EdgeWire, Module, Snapshot
 from pyvelo.core.json import Json, is_dict
 from pyvelo.wire.families import ignored
 

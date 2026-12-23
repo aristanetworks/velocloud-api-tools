@@ -20,23 +20,23 @@ from fake_vco_seed import LICENCE
 from lab_replay import is_write
 from lab_stages import SPOKE_EDGES_STAGE
 from pyvelo.client.exceptions import VcoHttpError
-from pyvelo.config import execute as execute_module
-from pyvelo.config.compare import FieldOutcome
-from pyvelo.config.execute import execute
-from pyvelo.config.execute_context import Context, new_resources
-from pyvelo.config.flatten import FieldPath, Flat, flatten, starts_with, under
-from pyvelo.config.load import Documents
-from pyvelo.config.model import Profile
-from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.model.profile import Segment
-from pyvelo.config.operations.create import CreateProfile, ProvisionEdge
-from pyvelo.config.state import state_after, with_changes
-from pyvelo.config.state_folder import FolderStore
-from pyvelo.config.steps import Call, Write
+from pyvelo.manage import execute as execute_module
+from pyvelo.manage.compare import FieldOutcome
+from pyvelo.manage.execute import execute
+from pyvelo.manage.execute_context import Context, new_resources
+from pyvelo.manage.flatten import FieldPath, Flat, flatten, starts_with, under
+from pyvelo.manage.load import Documents
+from pyvelo.manage.model import Profile
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.model.profile import Segment
+from pyvelo.manage.operations.create import CreateProfile, ProvisionEdge
+from pyvelo.manage.state import state_after, with_changes
+from pyvelo.manage.state_folder import FolderStore
+from pyvelo.manage.steps import Call, Write
 from pyvelo.core.json import Json
 from schedule_documents import DOCS, with_guest_lease, with_profile
 from schedule_helpers import HUB, SPOKE, SPOKE_1
-from segment_helpers import unreadable_default_rule
+from manage_segment_helpers import unreadable_default_rule
 
 CHANGED: Final = (
     "QOS of Profile ut1-spoke changed outside the run since it was read; nothing sent"

@@ -8,8 +8,8 @@ the operations a reading shows, `shown`, already hold its effect).
 
 from typing import ClassVar, Literal, Protocol
 
-from pyvelo.config.flatten import FieldPath
-from pyvelo.config.model import ResourceKey
+from pyvelo.manage.flatten import FieldPath
+from pyvelo.manage.model import ResourceKey
 
 type Phase = Literal["build", "remove"]
 type Created = Literal["empty", "record", "whole"]

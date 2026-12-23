@@ -4,19 +4,19 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, Literal, NamedTuple, override
 
-from pyvelo.config import bindings
-from pyvelo.config import operations as ops
-from pyvelo.config.compare import FieldChange, FieldOutcome, ResourceComparison
-from pyvelo.config.flatten import FieldPath, starts_with
-from pyvelo.config.load import Documents
-from pyvelo.config.markers import keys_of_sites
-from pyvelo.config.model import Resource, ResourceKey
-from pyvelo.config.plan import Plan
-from pyvelo.config.read import Seen
-from pyvelo.config.referrers import Foreign
-from pyvelo.config.safety_checks import call_problems, final_problems, unresolved
-from pyvelo.config.safety_state import FieldState, State
-from pyvelo.config.steps import (
+from pyvelo.manage import bindings
+from pyvelo.manage import operations as ops
+from pyvelo.manage.compare import FieldChange, FieldOutcome, ResourceComparison
+from pyvelo.manage.flatten import FieldPath, starts_with
+from pyvelo.manage.load import Documents
+from pyvelo.manage.markers import keys_of_sites
+from pyvelo.manage.model import Resource, ResourceKey
+from pyvelo.manage.plan import Plan
+from pyvelo.manage.read import Seen
+from pyvelo.manage.referrers import Foreign
+from pyvelo.manage.safety_checks import call_problems, final_problems, unresolved
+from pyvelo.manage.safety_state import FieldState, State
+from pyvelo.manage.steps import (
     Call,
     Step,
     Write,

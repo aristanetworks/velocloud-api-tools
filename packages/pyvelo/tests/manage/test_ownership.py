@@ -1,6 +1,6 @@
 from typing import Final, get_args
 
-from pyvelo.config.ownership import (
+from pyvelo.manage.ownership import (
     Atomic,
     CreateOnly,
     Granular,

@@ -7,18 +7,18 @@ import pytest
 from execute_helpers import LEASE_8, U1, applied, context_for, steps_of, writes
 from fake_vco import FakeVco
 from lab_stages import SPOKE_EDGES_STAGE, snapshot
-from pyvelo.config.compare import Action, FieldOutcome
-from pyvelo.config.completion import Decision, Inputs, WriteKind, decide
-from pyvelo.config.execute import Stop, execute
-from pyvelo.config.execute_context import Context
-from pyvelo.config.execute_record import record_step, record_unstepped
-from pyvelo.config.flatten import FieldPath, Flat, flatten, starts_with
-from pyvelo.config.life import Life
-from pyvelo.config.lifecycle import LifecycleError
-from pyvelo.config.load import Documents
-from pyvelo.config.model import Profile, ResourceKey
-from pyvelo.config.operations.delete import DeleteAddressGroup
-from pyvelo.config.read import (
+from pyvelo.manage.compare import Action, FieldOutcome
+from pyvelo.manage.completion import Decision, Inputs, WriteKind, decide
+from pyvelo.manage.execute import Stop, execute
+from pyvelo.manage.execute_context import Context
+from pyvelo.manage.execute_record import record_step, record_unstepped
+from pyvelo.manage.flatten import FieldPath, Flat, flatten, starts_with
+from pyvelo.manage.life import Life
+from pyvelo.manage.lifecycle import LifecycleError
+from pyvelo.manage.load import Documents
+from pyvelo.manage.model import Profile, ResourceKey
+from pyvelo.manage.operations.delete import DeleteAddressGroup
+from pyvelo.manage.read import (
     Observation,
     Seen,
     holds_of,
@@ -26,9 +26,9 @@ from pyvelo.config.read import (
     observed_flats,
     read_snapshot,
 )
-from pyvelo.config.run import apply
-from pyvelo.config.snapshot import Snapshot
-from pyvelo.config.state import (
+from pyvelo.manage.run import apply
+from pyvelo.manage.snapshot import Snapshot
+from pyvelo.manage.state import (
     Building,
     Completion,
     ModuleKey,
@@ -36,8 +36,8 @@ from pyvelo.config.state import (
     state_after,
     with_changes,
 )
-from pyvelo.config.state_folder import FolderStore
-from pyvelo.config.steps import Call, Write, steps_for
+from pyvelo.manage.state_folder import FolderStore
+from pyvelo.manage.steps import Call, Write, steps_for
 from pyvelo.core.json import Json
 from schedule_documents import DEFAULTED, DOCS, with_guest_lease, with_profile
 from schedule_helpers import GROUP, HUB, SPOKE, planned_from

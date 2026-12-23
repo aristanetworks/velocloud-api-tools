@@ -39,13 +39,13 @@ from put_frames_vpn import (
     unlisted_hub,
 )
 from put_frames_wan import WAN_LINK_KEYS, link_rows, without_links
-from pyvelo.config.bindings.cloud_security_get import PROVIDER_REF
-from pyvelo.config.bindings.helpers import as_list, module_refs
-from pyvelo.config.bindings.rules_get import GROUP_REFS
-from pyvelo.config.bindings.vpn_get import HUB_REF
-from pyvelo.config.identity import Wire
-from pyvelo.config.ownership import Kind
-from pyvelo.config.snapshot import EdgeWire, ProfileWire
+from pyvelo.manage.bindings.cloud_security_get import PROVIDER_REF
+from pyvelo.manage.bindings.helpers import as_list, module_refs
+from pyvelo.manage.bindings.rules_get import GROUP_REFS
+from pyvelo.manage.bindings.vpn_get import HUB_REF
+from pyvelo.manage.identity import Wire
+from pyvelo.manage.ownership import Kind
+from pyvelo.manage.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import Json, is_dict
 
 type Prunable = Callable[[dict[str, Json], dict[str, Json]], bool]

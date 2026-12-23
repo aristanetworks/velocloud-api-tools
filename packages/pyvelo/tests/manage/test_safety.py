@@ -2,24 +2,24 @@ from dataclasses import replace
 from datetime import timedelta
 from ipaddress import IPv4Interface
 
-from pyvelo.config.bindings.base import Source
-from pyvelo.config.compare import Action, FieldChange, FieldOutcome, ResourceComparison
-from pyvelo.config.life import Life
-from pyvelo.config.model import Profile, ResourceKey
-from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.model.edge_vlans import EdgeVlan
-from pyvelo.config.operations.change import AssignProfile, SetDeviceSecretsOff
-from pyvelo.config.operations.create import (
+from pyvelo.manage.bindings.base import Source
+from pyvelo.manage.compare import Action, FieldChange, FieldOutcome, ResourceComparison
+from pyvelo.manage.life import Life
+from pyvelo.manage.model import Profile, ResourceKey
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.model.edge_vlans import EdgeVlan
+from pyvelo.manage.operations.change import AssignProfile, SetDeviceSecretsOff
+from pyvelo.manage.operations.create import (
     CreateAddressGroup,
     CreateProfile,
     ProvisionEdge,
 )
-from pyvelo.config.operations.delete import DeleteEdge, DeleteProfile
-from pyvelo.config.operations.roles import EnableBackhaul, EnableHub
-from pyvelo.config.plan import Plan, plan_offline
-from pyvelo.config.read import Observation
-from pyvelo.config.safety import removed_keys
-from pyvelo.config.steps import (
+from pyvelo.manage.operations.delete import DeleteEdge, DeleteProfile
+from pyvelo.manage.operations.roles import EnableBackhaul, EnableHub
+from pyvelo.manage.plan import Plan, plan_offline
+from pyvelo.manage.read import Observation
+from pyvelo.manage.safety import removed_keys
+from pyvelo.manage.steps import (
     Call,
     Step,
     Write,

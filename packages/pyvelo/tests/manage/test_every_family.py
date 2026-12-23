@@ -4,10 +4,10 @@ from typing import Any, Final
 import pytest
 from lab_stages import edited, profile_at
 from put_context import desired_at
-from pyvelo.config.bindings.base import Unrepresentable
-from pyvelo.config.bindings.interfaces_get import INTERFACES
-from pyvelo.config.bindings.interfaces_put import put_models
-from pyvelo.config.model.common import lan_ports
+from pyvelo.manage.bindings.base import Unrepresentable
+from pyvelo.manage.bindings.interfaces_get import INTERFACES
+from pyvelo.manage.bindings.interfaces_put import put_models
+from pyvelo.manage.model.common import lan_ports
 from pyvelo.wire.families import SUPPORTED_FAMILIES
 
 CREATED: Final = "02-hub-profile-created"

@@ -10,10 +10,10 @@ from lab_stages import SPOKE_EDGES_STAGE, edited, readable
 from put_context import LAWS, desired_at
 from put_frames import PUT_FRAMES, frame_violations
 from put_strategies import values_for
-from pyvelo.config.bindings.desired import PutError
-from pyvelo.config.bindings.puts import WAN_LINKS_PUT
-from pyvelo.config.bindings.wan_links_get import WAN_LINKS
-from pyvelo.config.model.wan_link import (
+from pyvelo.manage.bindings.desired import PutError
+from pyvelo.manage.bindings.puts import WAN_LINKS_PUT
+from pyvelo.manage.bindings.wan_links_get import WAN_LINKS
+from pyvelo.manage.model.wan_link import (
     ClassesOfService,
     ManualBandwidth,
     MeasuredBandwidth,
@@ -21,7 +21,7 @@ from pyvelo.config.model.wan_link import (
     StaticSla,
     WanLink,
 )
-from pyvelo.config.snapshot import EdgeWire
+from pyvelo.manage.snapshot import EdgeWire
 from pyvelo.wire import template
 from wan_link_captures import CAPTURES, capture, changed, spoke_with, with_rows
 

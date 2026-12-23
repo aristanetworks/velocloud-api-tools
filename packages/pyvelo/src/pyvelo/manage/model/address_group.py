@@ -5,7 +5,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import AfterValidator, model_validator
 
-from pyvelo.config.model.common import (
+from pyvelo.manage.model.common import (
     Name,
     RenamedFrom,
     SortedSet,

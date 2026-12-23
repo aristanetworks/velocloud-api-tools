@@ -3,7 +3,7 @@ from typing import Final
 
 from execute_helpers import converged, run, store_text
 from fake_vco import CLONE, FakeVco
-from pyvelo.config.load import Documents
+from pyvelo.manage.load import Documents
 from schedule_documents import DOCS
 from schedule_edits import SPOKE_EDGE_FILES, SPOKE_FILE, without_files
 from schedule_helpers import SPOKE, copy_hub_and_spokes

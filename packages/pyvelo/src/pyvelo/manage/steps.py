@@ -14,28 +14,28 @@ from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Final
 
-from pyvelo.config import operations as ops
-from pyvelo.config.bindings import BY_KIND
-from pyvelo.config.bindings.base import OPERATED, Source
-from pyvelo.config.bindings.resources_ops import (
+from pyvelo.manage import operations as ops
+from pyvelo.manage.bindings import BY_KIND
+from pyvelo.manage.bindings.base import OPERATED, Source
+from pyvelo.manage.bindings.resources_ops import (
     CREATION_CALLS,
     CREATION_WRITES,
     create_operation,
     delete_operation,
 )
-from pyvelo.config.compare import Action, FieldChange, FieldOutcome, ResourceComparison
-from pyvelo.config.flatten import FieldPath, flatten, starts_with
-from pyvelo.config.life import NOT_YET_RECORDED
-from pyvelo.config.location import Location
-from pyvelo.config.model import Resource, ResourceKey
-from pyvelo.config.model.common import NAME
-from pyvelo.config.operations import Operation, Refused, phase_of
-from pyvelo.config.operations.record import Phase
-from pyvelo.config.operations.rename import RENAMES
-from pyvelo.config.ownership import Kind
-from pyvelo.config.read import Observation
-from pyvelo.config.snapshot import Module
-from pyvelo.config.steps_calls import field_outcomes
+from pyvelo.manage.compare import Action, FieldChange, FieldOutcome, ResourceComparison
+from pyvelo.manage.flatten import FieldPath, flatten, starts_with
+from pyvelo.manage.life import NOT_YET_RECORDED
+from pyvelo.manage.location import Location
+from pyvelo.manage.model import Resource, ResourceKey
+from pyvelo.manage.model.common import NAME
+from pyvelo.manage.operations import Operation, Refused, phase_of
+from pyvelo.manage.operations.record import Phase
+from pyvelo.manage.operations.rename import RENAMES
+from pyvelo.manage.ownership import Kind
+from pyvelo.manage.read import Observation
+from pyvelo.manage.snapshot import Module
+from pyvelo.manage.steps_calls import field_outcomes
 from pyvelo.core.json import ABSENT, Json
 from pyvelo.wire.fills import Block
 

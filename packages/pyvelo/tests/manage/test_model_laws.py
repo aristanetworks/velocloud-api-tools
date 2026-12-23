@@ -12,8 +12,8 @@ from config_strategies import (
 from hypothesis import given
 from hypothesis import strategies as st
 from pydantic import BaseModel
-from pyvelo.config.flatten import flatten
-from pyvelo.config.model import Edge
+from pyvelo.manage.flatten import flatten
+from pyvelo.manage.model import Edge
 
 SET_FIELDS = frozenset({"vlans", "prefixes"})
 

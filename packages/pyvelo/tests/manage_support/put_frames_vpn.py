@@ -2,7 +2,7 @@ from collections.abc import Callable
 from typing import Final
 
 from put_frame_rows import Rows, segment_entries
-from pyvelo.config.bindings.helpers import (
+from pyvelo.manage.bindings.helpers import (
     SEGMENT_REF,
     as_list,
     as_object,

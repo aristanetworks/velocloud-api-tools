@@ -5,7 +5,7 @@ from typing import Final
 
 import httpx2
 from pyvelo.core.json import Json, copy_json
-from pyvelo.testing import make_jsonrpc_response
+from manage_testing import make_jsonrpc_response
 
 TOKEN_UUID: Final = "00000000-0000-0000-0000-00000000aaaa"
 AUTHOR: Final = "author@example.invalid"

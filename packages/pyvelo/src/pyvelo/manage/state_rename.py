@@ -7,9 +7,9 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Final
 
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.state import Completion, ModuleKey
-from pyvelo.config.state_text import read_state_file, renaming_of
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.state import Completion, ModuleKey
+from pyvelo.manage.state_text import read_state_file, renaming_of
 
 JOURNAL: Final = "renaming.yaml"
 """The journal's file name, in the target's folder."""

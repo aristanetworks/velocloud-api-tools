@@ -6,9 +6,9 @@ import pytest
 from lab_stages import VLAN_UI, profile_at, readable
 from put_context import desired_at
 from pydantic import ValidationError
-from pyvelo.config.bindings.vlans_get import VLANS, networks
-from pyvelo.config.bindings.vlans_put import put_vlans
-from pyvelo.config.model.dhcp_option import (
+from pyvelo.manage.bindings.vlans_get import VLANS, networks
+from pyvelo.manage.bindings.vlans_put import put_vlans
+from pyvelo.manage.model.dhcp_option import (
     DHCP_OPTION_ADAPTER,
     DhcpAddressesOption,
     DhcpAddressOption,
@@ -19,7 +19,7 @@ from pyvelo.config.model.dhcp_option import (
     DhcpOption,
     DhcpTextOption,
 )
-from pyvelo.config.model.vlan import DhcpOff, DhcpServer
+from pyvelo.manage.model.vlan import DhcpOff, DhcpServer
 from pyvelo.core.json import Json
 from pyvelo.wire import dhcp_options
 from pyvelo.wire.dhcp_options import (

@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Final
 
-from pyvelo.config.load import Documents
+from pyvelo.manage.load import Documents
 from schedule_helpers import HUB_AND_SPOKES, drop, edit, load, write
 
 SPOKE_FILE: Final = "profiles/ut1-spoke.yaml"

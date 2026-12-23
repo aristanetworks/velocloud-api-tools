@@ -6,9 +6,9 @@ located = where a resource's object is: under its name, renamed, replaced, missi
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 
-from pyvelo.config.compare import RefusalKind
-from pyvelo.config.guard import Guarded, blocked, guarded, refreshed
-from pyvelo.config.identity import (
+from pyvelo.manage.compare import RefusalKind
+from pyvelo.manage.guard import Guarded, blocked, guarded, refreshed
+from pyvelo.manage.identity import (
     Found,
     Located,
     Missing,
@@ -16,8 +16,8 @@ from pyvelo.config.identity import (
     Replaced,
     locate_all,
 )
-from pyvelo.config.life import Life
-from pyvelo.config.lifecycle import (
+from pyvelo.manage.life import Life
+from pyvelo.manage.lifecycle import (
     REFUSING,
     Facts,
     Guard,
@@ -27,13 +27,13 @@ from pyvelo.config.lifecycle import (
     life_of,
     possible,
 )
-from pyvelo.config.load import Documents, StatedRename
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.model.common import NAME
-from pyvelo.config.plan import resource_order
-from pyvelo.config.read import Seen, observed_flats
-from pyvelo.config.snapshot import Snapshot
-from pyvelo.config.state import Building, State
+from pyvelo.manage.load import Documents, StatedRename
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.model.common import NAME
+from pyvelo.manage.plan import resource_order
+from pyvelo.manage.read import Seen, observed_flats
+from pyvelo.manage.snapshot import Snapshot
+from pyvelo.manage.state import Building, State
 
 
 def _read_of(located: Located) -> Read:

@@ -20,8 +20,8 @@ from pydantic import (
 )
 from pydantic_core import ErrorDetails
 
-from pyvelo.config.flatten import render_path
-from pyvelo.config.model.common import (
+from pyvelo.manage.flatten import render_path
+from pyvelo.manage.model.common import (
     UserModel,
     is_domain_name,
     refuse,

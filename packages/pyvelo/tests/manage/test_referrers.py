@@ -2,16 +2,16 @@ from dataclasses import replace
 
 import pytest
 from lab_stages import renamed_in_vco, snapshot
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.operations.delete import DeleteEdge
-from pyvelo.config.read import read_snapshot
-from pyvelo.config.referrers import (
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.operations.delete import DeleteEdge
+from pyvelo.manage.read import read_snapshot
+from pyvelo.manage.referrers import (
     Configuration,
     UnplacedListing,
     foreign_references,
 )
-from pyvelo.config.snapshot import Snapshot
-from pyvelo.config.steps import Call
+from pyvelo.manage.snapshot import Snapshot
+from pyvelo.manage.steps import Call
 from schedule_documents import DEFAULTED
 from schedule_helpers import (
     GROUP,

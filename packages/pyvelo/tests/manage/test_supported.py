@@ -4,26 +4,26 @@ from typing import Final
 
 import pytest
 from lab_stages import snapshot
-from pyvelo.config.bindings.interfaces_put import PORT_TEMPLATES
-from pyvelo.config.load import Documents, load_documents
-from pyvelo.config.model import Edge, Profile, ResourceKey
-from pyvelo.config.model.edge_overrides import (
+from pyvelo.manage.bindings.interfaces_put import PORT_TEMPLATES
+from pyvelo.manage.load import Documents, load_documents
+from pyvelo.manage.model import Edge, Profile, ResourceKey
+from pyvelo.manage.model.edge_overrides import (
     EdgeOverrides,
     PortOverride,
     RoutedOverride,
 )
-from pyvelo.config.model.edge_vlans import LocalVlan, VlanOverride
-from pyvelo.config.model.profile import Access, Disabled, Routed, Trunk
-from pyvelo.config.plan import plan_offline
-from pyvelo.config.problems import Problem
-from pyvelo.config.read import read_snapshot
-from pyvelo.config.schedule import schedule
-from pyvelo.config.supported import (
+from pyvelo.manage.model.edge_vlans import LocalVlan, VlanOverride
+from pyvelo.manage.model.profile import Access, Disabled, Routed, Trunk
+from pyvelo.manage.plan import plan_offline
+from pyvelo.manage.problems import Problem
+from pyvelo.manage.read import read_snapshot
+from pyvelo.manage.schedule import schedule
+from pyvelo.manage.supported import (
     PORT_KINDS_CHANGEABLE,
     unsupported,
     unsupported_changes,
 )
-from pyvelo.config.validate import validate
+from pyvelo.manage.validate import validate
 from schedule_documents import DOCS, SEEN, with_edge
 from schedule_helpers import HUB_AND_SPOKES, refusal
 

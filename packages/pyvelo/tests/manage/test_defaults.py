@@ -1,11 +1,11 @@
 from dataclasses import replace
 
-from pyvelo.config.compare import FieldChange
-from pyvelo.config.defaults import with_defaults
-from pyvelo.config.flatten import Flat, flatten
-from pyvelo.config.life import Life
-from pyvelo.config.load import Documents
-from pyvelo.config.plan import plan
+from pyvelo.manage.compare import FieldChange
+from pyvelo.manage.defaults import with_defaults
+from pyvelo.manage.flatten import Flat, flatten
+from pyvelo.manage.life import Life
+from pyvelo.manage.load import Documents
+from pyvelo.manage.plan import plan
 from schedule_documents import DOCS
 from schedule_helpers import SPOKE_1
 

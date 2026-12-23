@@ -17,30 +17,30 @@ from fill_helpers import row_named
 from lab_stages import LAB, edge_at, edited
 from put_context import desired_at, taking_over, written_at
 from pydantic import TypeAdapter
-from pyvelo.config.bindings.base import Unrepresentable
-from pyvelo.config.bindings.edge_lan import EdgeLan
-from pyvelo.config.bindings.helpers import (
+from pyvelo.manage.bindings.base import Unrepresentable
+from pyvelo.manage.bindings.edge_lan import EdgeLan
+from pyvelo.manage.bindings.helpers import (
     as_object,
     edge_profile_data,
     module_data,
     rows_at,
 )
-from pyvelo.config.bindings.interface_rows import RowContext
-from pyvelo.config.bindings.interfaces_put import SWITCHED
-from pyvelo.config.bindings.module_writes import put_source
-from pyvelo.config.bindings.switched_rows import (
+from pyvelo.manage.bindings.interface_rows import RowContext
+from pyvelo.manage.bindings.interfaces_put import SWITCHED
+from pyvelo.manage.bindings.module_writes import put_source
+from pyvelo.manage.bindings.switched_rows import (
     read_switched_override,
     switched_override_row,
 )
-from pyvelo.config.bindings.vlans_get import vlan_id_of
-from pyvelo.config.flatten import FieldPath
-from pyvelo.config.load import Documents
-from pyvelo.config.model.edge import Edge
-from pyvelo.config.model.edge_overrides import PortOverride
-from pyvelo.config.model.edge_vlans import LocalVlan
-from pyvelo.config.model.profile import Access, Disabled, Trunk
-from pyvelo.config.read import read_edge
-from pyvelo.config.snapshot import EdgeWire
+from pyvelo.manage.bindings.vlans_get import vlan_id_of
+from pyvelo.manage.flatten import FieldPath
+from pyvelo.manage.load import Documents
+from pyvelo.manage.model.edge import Edge
+from pyvelo.manage.model.edge_overrides import PortOverride
+from pyvelo.manage.model.edge_vlans import LocalVlan
+from pyvelo.manage.model.profile import Access, Disabled, Trunk
+from pyvelo.manage.read import read_edge
+from pyvelo.manage.snapshot import EdgeWire
 from pyvelo.core.json import Json
 from schedule_edits import (
     SPOKE_EDGE_FILES,

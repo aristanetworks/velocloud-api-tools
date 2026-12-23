@@ -4,17 +4,17 @@ from collections.abc import Mapping
 from dataclasses import replace
 from typing import NamedTuple
 
-from pyvelo.config.execute_context import PendingRename
-from pyvelo.config.execute_record import record_rename
-from pyvelo.config.flatten import Flat
-from pyvelo.config.identity import followed
-from pyvelo.config.load import Documents
-from pyvelo.config.markers import references
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.overlay import resource_of
-from pyvelo.config.plan import resource_order
-from pyvelo.config.read import Observation, Seen
-from pyvelo.config.renames import (
+from pyvelo.manage.execute_context import PendingRename
+from pyvelo.manage.execute_record import record_rename
+from pyvelo.manage.flatten import Flat
+from pyvelo.manage.identity import followed
+from pyvelo.manage.load import Documents
+from pyvelo.manage.markers import references
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.overlay import resource_of
+from pyvelo.manage.plan import resource_order
+from pyvelo.manage.read import Observation, Seen
+from pyvelo.manage.renames import (
     Moved,
     Renames,
     moved_key,
@@ -23,8 +23,8 @@ from pyvelo.config.renames import (
     renamed_observation,
     resolve,
 )
-from pyvelo.config.snapshot import Snapshot
-from pyvelo.config.state import ModuleKey, State, StateStore
+from pyvelo.manage.snapshot import Snapshot
+from pyvelo.manage.state import ModuleKey, State, StateStore
 
 
 def _referrers(

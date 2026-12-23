@@ -13,17 +13,17 @@ from fake_vco_ui import (
 )
 from json_strings import object_at
 from lab_stages import snapshot
-from pyvelo.config.compare import (
+from pyvelo.manage.compare import (
     Action,
     FieldChange,
     FieldOutcome,
     ResourceComparison,
     compare_resource,
 )
-from pyvelo.config.identity import followed
-from pyvelo.config.life import Life
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.read import Observation, observed_flat, read_snapshot
+from pyvelo.manage.identity import followed
+from pyvelo.manage.life import Life
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.read import Observation, observed_flat, read_snapshot
 
 EDGE: Final = ResourceKey("Edge", EDGE_NAME)
 PROFILE: Final = ResourceKey("Profile", PROFILE_NAME)

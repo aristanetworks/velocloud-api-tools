@@ -13,7 +13,7 @@ from lab_stages import (
     module_hashes,
     stage_json,
 )
-from pyvelo.config.snapshot import vco_id
+from pyvelo.manage.snapshot import vco_id
 from pyvelo.core.json import Json, is_dict, is_list
 
 

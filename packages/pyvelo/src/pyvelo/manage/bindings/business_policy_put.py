@@ -2,44 +2,44 @@
 
 from collections.abc import Mapping
 
-from pyvelo.config.bindings.base import Unrepresentable
-from pyvelo.config.bindings.business_policy_get import (
+from pyvelo.manage.bindings.base import Unrepresentable
+from pyvelo.manage.bindings.business_policy_get import (
     POLICY_IPV6,
     conditional_backhaul,
     read_default,
     read_rule,
 )
-from pyvelo.config.bindings.desired import Desired, PutError
-from pyvelo.config.bindings.helpers import (
+from pyvelo.manage.bindings.desired import Desired, PutError
+from pyvelo.manage.bindings.helpers import (
     as_list,
     as_object,
     rows_at,
     segments_where,
 )
-from pyvelo.config.bindings.policy_action_get import ActionParts, Place
-from pyvelo.config.bindings.policy_action_put import write_action
-from pyvelo.config.bindings.put_helpers import (
+from pyvelo.manage.bindings.policy_action_get import ActionParts, Place
+from pyvelo.manage.bindings.policy_action_put import write_action
+from pyvelo.manage.bindings.put_helpers import (
     put_keyed,
     rebuilt,
     segment_entry,
     stamped,
     with_module,
 )
-from pyvelo.config.bindings.rules_put import (
+from pyvelo.manage.bindings.rules_put import (
     group_refs,
     rule_name,
     write_ip_version,
     write_traffic,
 )
-from pyvelo.config.model.common import ANY_NUMBER
-from pyvelo.config.model.policy import (
+from pyvelo.manage.model.common import ANY_NUMBER
+from pyvelo.manage.model.policy import (
     BusinessPolicyRule,
     DefaultRuleAction,
     DefaultRuleName,
     PolicyAction,
     PolicyMatch,
 )
-from pyvelo.config.snapshot import ProfileWire
+from pyvelo.manage.snapshot import ProfileWire
 from pyvelo.core.json import Json, copy_json, is_dict
 from pyvelo.wire import template
 

@@ -6,10 +6,10 @@ from typing import Final, TypeAliasType, get_args
 
 from pydantic import BaseModel
 
-from pyvelo.config.bindings import BY_KIND
-from pyvelo.config.bindings.base import Source
-from pyvelo.config.bindings.desired import PutError
-from pyvelo.config.flatten import (
+from pyvelo.manage.bindings import BY_KIND
+from pyvelo.manage.bindings.base import Source
+from pyvelo.manage.bindings.desired import PutError
+from pyvelo.manage.flatten import (
     FieldPath,
     flatten,
     is_model,
@@ -19,14 +19,14 @@ from pyvelo.config.flatten import (
     tagged_member,
     under,
 )
-from pyvelo.config.location import Location
-from pyvelo.config.model import RESOURCES, Resource, segments_of
-from pyvelo.config.model.common import RENAMED_FROM
-from pyvelo.config.owned import kept
-from pyvelo.config.ownership import Granular, KeyedMap, Kind, Ordered, Set, Tagged
-from pyvelo.config.read import field_adapter
-from pyvelo.config.state import with_changes
-from pyvelo.config.steps import Write, is_held_key
+from pyvelo.manage.location import Location
+from pyvelo.manage.model import RESOURCES, Resource, segments_of
+from pyvelo.manage.model.common import RENAMED_FROM
+from pyvelo.manage.owned import kept
+from pyvelo.manage.ownership import Granular, KeyedMap, Kind, Ordered, Set, Tagged
+from pyvelo.manage.read import field_adapter
+from pyvelo.manage.state import with_changes
+from pyvelo.manage.steps import Write, is_held_key
 from pyvelo.core.json import ABSENT, Absent, Json, Value, is_list
 
 _RENAMED: Final = RENAMED_FROM[0]

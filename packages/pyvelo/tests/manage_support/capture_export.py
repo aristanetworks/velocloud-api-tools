@@ -9,7 +9,7 @@ from typing import Final
 
 from json_strings import object_at, secret_key
 from lab_replay import UUID
-from pyvelo.config.snapshot import (
+from pyvelo.manage.snapshot import (
     edge_wire,
     modules_by_name,
     object_rows,

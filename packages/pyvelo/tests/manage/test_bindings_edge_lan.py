@@ -4,16 +4,16 @@ from typing import Any, Final
 
 import pytest
 from lab_stages import WRITE_CHECKS, Change, edge_at, edited
-from pyvelo.config.bindings import interfaces_get
-from pyvelo.config.bindings.base import Binding, Names, PerKey, Read, Unrepresentable
-from pyvelo.config.bindings.edge_lan import EdgeLan
-from pyvelo.config.bindings.interfaces_get import INTERFACES
-from pyvelo.config.model.common import lan_ports
-from pyvelo.config.model.edge_overrides import EdgeInterface
-from pyvelo.config.model.edge_vlans import EdgeVlan, Pool
-from pyvelo.config.model.profile import ModelSettings
-from pyvelo.config.read import read_edge
-from pyvelo.config.snapshot import EdgeWire, ProfileWire
+from pyvelo.manage.bindings import interfaces_get
+from pyvelo.manage.bindings.base import Binding, Names, PerKey, Read, Unrepresentable
+from pyvelo.manage.bindings.edge_lan import EdgeLan
+from pyvelo.manage.bindings.interfaces_get import INTERFACES
+from pyvelo.manage.model.common import lan_ports
+from pyvelo.manage.model.edge_overrides import EdgeInterface
+from pyvelo.manage.model.edge_vlans import EdgeVlan, Pool
+from pyvelo.manage.model.profile import ModelSettings
+from pyvelo.manage.read import read_edge
+from pyvelo.manage.snapshot import EdgeWire, ProfileWire
 
 NO_ADDRESSES: Final = dict.fromkeys(lan_ports("edge6X0"), EdgeInterface())
 SPOKE_1_VLANS: Final = {

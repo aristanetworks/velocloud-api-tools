@@ -5,7 +5,7 @@ from collections.abc import Callable, Mapping
 import httpx2
 
 from pyvelo.core.base import JsonObject
-from pyvelo.testing.answers import RpcError
+from manage_testing.answers import RpcError
 
 
 def make_jsonrpc_response(

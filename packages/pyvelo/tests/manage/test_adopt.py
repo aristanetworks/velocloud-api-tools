@@ -16,19 +16,19 @@ from execute_helpers import (
 )
 from fake_vco import FakeVco
 from fake_vco_ui import ui_rename_profile
-from pyvelo.config.adopt import Adopted, adopt
-from pyvelo.config.adopt_edits import adopted_edits, with_references_renamed
-from pyvelo.config.compare import same_value
-from pyvelo.config.flatten import FieldPath, flatten, starts_with
-from pyvelo.config.load import Documents, folder_of
-from pyvelo.config.model import Profile, ResourceKey
-from pyvelo.config.model.common import GLOBAL_SEGMENT, NAME, RENAMED_FROM
-from pyvelo.config.model.policy import BusinessPolicyRule
-from pyvelo.config.model.profile import FirewallRule
-from pyvelo.config.model.vlan import Vlan
-from pyvelo.config.run_report import RunReport, render_report
-from pyvelo.config.selection import Named, SelectionRefused
-from pyvelo.config.yaml_write import WriteRefused
+from pyvelo.manage.adopt import Adopted, adopt
+from pyvelo.manage.adopt_edits import adopted_edits, with_references_renamed
+from pyvelo.manage.compare import same_value
+from pyvelo.manage.flatten import FieldPath, flatten, starts_with
+from pyvelo.manage.load import Documents, folder_of
+from pyvelo.manage.model import Profile, ResourceKey
+from pyvelo.manage.model.common import GLOBAL_SEGMENT, NAME, RENAMED_FROM
+from pyvelo.manage.model.policy import BusinessPolicyRule
+from pyvelo.manage.model.profile import FirewallRule
+from pyvelo.manage.model.vlan import Vlan
+from pyvelo.manage.run_report import RunReport, render_report
+from pyvelo.manage.selection import Named, SelectionRefused
+from pyvelo.manage.yaml_write import WriteRefused
 from pyvelo.core.json import ABSENT, Json, Value, is_dict
 from schedule_documents import DOCS, retiring, with_guest_lease
 from schedule_helpers import (

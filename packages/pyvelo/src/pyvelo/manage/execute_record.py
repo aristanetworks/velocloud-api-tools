@@ -4,36 +4,36 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from typing import Final
 
-from pyvelo.config.compare import (
+from pyvelo.manage.compare import (
     FieldChange,
     FieldOutcome,
     ResourceComparison,
     compare_resource,
     same_value,
 )
-from pyvelo.config.execute_completion import record_written_completions
-from pyvelo.config.execute_context import (
+from pyvelo.manage.execute_completion import record_written_completions
+from pyvelo.manage.execute_context import (
     Context,
     call_fields,
     comparison_of,
     life_of,
     new_resources,
 )
-from pyvelo.config.flatten import FieldPath, Flat, flatten, overlaps, within
-from pyvelo.config.lifecycle import LifecycleError, possible
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.operations import is_create, is_delete, is_rename
-from pyvelo.config.plan import resource_order
-from pyvelo.config.read import Observation, Seen, building_of, observed_flat
-from pyvelo.config.state import (
+from pyvelo.manage.flatten import FieldPath, Flat, flatten, overlaps, within
+from pyvelo.manage.lifecycle import LifecycleError, possible
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.operations import is_create, is_delete, is_rename
+from pyvelo.manage.plan import resource_order
+from pyvelo.manage.read import Observation, Seen, building_of, observed_flat
+from pyvelo.manage.state import (
     StateStore,
     forget,
     state_after,
     taken_at,
     with_changes,
 )
-from pyvelo.config.steps import Call, Step, Write, binding_field, holding, source_of
-from pyvelo.config.store_writes import (
+from pyvelo.manage.steps import Call, Step, Write, binding_field, holding, source_of
+from pyvelo.manage.store_writes import (
     StepKind,
     StoreWrite,
     after_unsent,

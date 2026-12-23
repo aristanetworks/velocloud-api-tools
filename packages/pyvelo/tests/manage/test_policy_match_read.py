@@ -3,10 +3,10 @@ from typing import Any, Final
 
 import pytest
 from lab_stages import edited, profile_at, readable
-from pyvelo.config.bindings.base import Read, Unrepresentable
-from pyvelo.config.bindings.business_policy_get import BUSINESS_POLICY, POLICY_IPV6
-from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.model.policy import BusinessPolicyRule, PolicyMatch
+from pyvelo.manage.bindings.base import Read, Unrepresentable
+from pyvelo.manage.bindings.business_policy_get import BUSINESS_POLICY, POLICY_IPV6
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.model.policy import BusinessPolicyRule, PolicyMatch
 from pyvelo.core.json import Json
 from rule_match_cases import AG, BOTH, CORP, HIGH_PORTS, SG, SOURCE_24, WEB, ports
 

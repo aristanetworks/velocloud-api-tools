@@ -8,11 +8,11 @@ from execute_helpers import converged, run, u1_applied
 from fake_vco import FakeVco
 from fake_vco_seed import Row
 from fill_helpers import row_named
-from pyvelo.config.adopt import Adopted
-from pyvelo.config.bindings.switched_rows import switched_override_row
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.model.profile import Trunk
-from pyvelo.config.selection import Named, SelectionRefused
+from pyvelo.manage.adopt import Adopted
+from pyvelo.manage.bindings.switched_rows import switched_override_row
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.model.profile import Trunk
+from pyvelo.manage.selection import Named, SelectionRefused
 from pyvelo.core.json import Json
 from schedule_documents import DOCS
 from schedule_helpers import (

@@ -3,11 +3,11 @@ from typing import Annotated, Literal
 
 import pytest
 from pydantic import BaseModel, Field
-from pyvelo.config.flatten import flatten, item_type, marked, under, within
-from pyvelo.config.model import RESOURCES, ServiceGroup
-from pyvelo.config.model_path import model_steps
-from pyvelo.config.overlay import field_value
-from pyvelo.config.ownership import (
+from pyvelo.manage.flatten import flatten, item_type, marked, under, within
+from pyvelo.manage.model import RESOURCES, ServiceGroup
+from pyvelo.manage.model_path import model_steps
+from pyvelo.manage.overlay import field_value
+from pyvelo.manage.ownership import (
     Atomic,
     CreateOnly,
     Kind,

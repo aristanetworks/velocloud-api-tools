@@ -26,9 +26,9 @@ from pyvelo.client.schemas.enterprise import (
 )
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 from pyvelo.client.schemas.system import GetVersionInfo
-from pyvelo.config.model import KIND_NOUNS, ResourceKey
-from pyvelo.config.ownership import Kind, ObjectGroupKind
-from pyvelo.config.snapshot import (
+from pyvelo.manage.model import KIND_NOUNS, ResourceKey
+from pyvelo.manage.ownership import Kind, ObjectGroupKind
+from pyvelo.manage.snapshot import (
     OBJECT_GROUP_TYPES,
     EdgeWire,
     ProfileWire,

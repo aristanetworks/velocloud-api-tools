@@ -11,18 +11,18 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Final, Literal, final, get_args
 
-from pyvelo.config.flatten import Flat
-from pyvelo.config.load import folder_of
-from pyvelo.config.model import RESOURCES, ResourceKey
-from pyvelo.config.plan import resource_order
-from pyvelo.config.state import EMPTY, Building, Completion, ModuleKey, State
-from pyvelo.config.state_rename import (
+from pyvelo.manage.flatten import Flat
+from pyvelo.manage.load import folder_of
+from pyvelo.manage.model import RESOURCES, ResourceKey
+from pyvelo.manage.plan import resource_order
+from pyvelo.manage.state import EMPTY, Building, Completion, ModuleKey, State
+from pyvelo.manage.state_rename import (
     JOURNAL,
     moved_completions,
     refuse_rename,
     stopped_rename_leftover,
 )
-from pyvelo.config.state_text import (
+from pyvelo.manage.state_text import (
     Renaming,
     commit_of,
     completed_of,

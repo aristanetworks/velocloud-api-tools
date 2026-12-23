@@ -3,8 +3,8 @@
 from collections.abc import Mapping
 from typing import Final, Literal
 
-from pyvelo.config.model.common import Name, ResourceKey, SortedSet, UserModel
-from pyvelo.config.ownership import Kind
+from pyvelo.manage.model.common import Name, ResourceKey, SortedSet, UserModel
+from pyvelo.manage.ownership import Kind
 
 RETIRE_FIELDS: Final[Mapping[Kind, str]] = {"Profile": "profiles", "Edge": "edges"}
 """The retire list's field for each kind it can name."""

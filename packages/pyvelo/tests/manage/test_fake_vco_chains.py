@@ -15,11 +15,11 @@ from lab_replay import Exchange, Ids, LabRun, chain, exchange_differences
 from lab_stages import LAB
 from lab_vco import RELEASE
 from pyvelo.client import VcoClient
-from pyvelo.config.__main__ import main
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.run import apply
-from pyvelo.config.state_folder import FolderStore
-from pyvelo.testing import make_transport
+from pyvelo.manage.__main__ import main
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.run import apply
+from pyvelo.manage.state_folder import FolderStore
+from manage_testing import make_transport
 from schedule_helpers import HUB_AND_SPOKES, SPOKE_1, load, write
 
 DISABLE_BACKHAUL: Final = "edge/disableEdgeForBackHaul"

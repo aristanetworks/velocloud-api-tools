@@ -5,11 +5,11 @@ from typing import Any, Final
 
 from pydantic import BaseModel
 
-from pyvelo.config.bindings.desired import Desired, PutError
-from pyvelo.config.bindings.edge_lan import EdgeLan
-from pyvelo.config.bindings.edge_lan_put import list_vlan_ports, put_lan
-from pyvelo.config.bindings.firewall_put import put_creation_settings
-from pyvelo.config.bindings.puts import (
+from pyvelo.manage.bindings.desired import Desired, PutError
+from pyvelo.manage.bindings.edge_lan import EdgeLan
+from pyvelo.manage.bindings.edge_lan_put import list_vlan_ports, put_lan
+from pyvelo.manage.bindings.firewall_put import put_creation_settings
+from pyvelo.manage.bindings.puts import (
     EDGE_PUTS,
     EDGE_SEGMENT_PUTS,
     PROFILE_PUTS,
@@ -18,10 +18,10 @@ from pyvelo.config.bindings.puts import (
     ResourcePut,
     SegmentPut,
 )
-from pyvelo.config.identity import ConfiguredWire, wire_of
-from pyvelo.config.model import Edge, Profile, ResourceKey
-from pyvelo.config.owned import kept
-from pyvelo.config.snapshot import EdgeWire, Module, ProfileWire, Snapshot, vco_id
+from pyvelo.manage.identity import ConfiguredWire, wire_of
+from pyvelo.manage.model import Edge, Profile, ResourceKey
+from pyvelo.manage.owned import kept
+from pyvelo.manage.snapshot import EdgeWire, Module, ProfileWire, Snapshot, vco_id
 from pyvelo.core.json import Json, is_dict, same_json
 
 CREATION_PUTS: Final[Mapping[Module, Callable[[ProfileWire, Desired], ProfileWire]]] = {

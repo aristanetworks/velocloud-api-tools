@@ -12,10 +12,10 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Final, Literal
 
-from pyvelo.config.compare import ResourceComparison
-from pyvelo.config.flatten import FieldPath
-from pyvelo.config.life import ON_RECORD, UNDER_CONSTRUCTION, Life
-from pyvelo.config.model import ResourceKey
+from pyvelo.manage.compare import ResourceComparison
+from pyvelo.manage.flatten import FieldPath
+from pyvelo.manage.life import ON_RECORD, UNDER_CONSTRUCTION, Life
+from pyvelo.manage.model import ResourceKey
 
 
 class Line(StrEnum):

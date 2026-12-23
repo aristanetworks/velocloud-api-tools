@@ -4,8 +4,8 @@ from collections.abc import Container, Mapping
 from ipaddress import IPv4Address, IPv4Network
 from typing import Final, NotRequired, TypedDict
 
-from pyvelo.config.bindings.base import Binding, Names, Read, Unrepresentable
-from pyvelo.config.bindings.helpers import (
+from pyvelo.manage.bindings.base import Binding, Names, Read, Unrepresentable
+from pyvelo.manage.bindings.helpers import (
     built,
     cidr,
     expect,
@@ -15,11 +15,11 @@ from pyvelo.config.bindings.helpers import (
     segment_ids,
     typed,
 )
-from pyvelo.config.bindings.vlan_dhcp_get import DhcpWire, pool_problem, read_dhcp
-from pyvelo.config.flatten import render_value
-from pyvelo.config.identity import ConfiguredWire
-from pyvelo.config.model.vlan import PerEdge, Shared, Vlan, prefix_length
-from pyvelo.config.snapshot import ProfileWire
+from pyvelo.manage.bindings.vlan_dhcp_get import DhcpWire, pool_problem, read_dhcp
+from pyvelo.manage.flatten import render_value
+from pyvelo.manage.identity import ConfiguredWire
+from pyvelo.manage.model.vlan import PerEdge, Shared, Vlan, prefix_length
+from pyvelo.manage.snapshot import ProfileWire
 from pyvelo.core.json import Json, whole
 from pyvelo.wire.routed_rows import MULTICAST_OFF, RADIUS_OFF
 

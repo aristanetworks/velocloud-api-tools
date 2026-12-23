@@ -5,12 +5,12 @@ from typing import Any, Final
 import pytest
 import yaml
 from pydantic import ValidationError
-from pyvelo.config.flatten import flatten
-from pyvelo.config.load import load_documents
-from pyvelo.config.model import Edge
-from pyvelo.config.model.wan_link import WanLink
-from pyvelo.config.owned import owned
-from pyvelo.config.problems import DocumentError
+from pyvelo.manage.flatten import flatten
+from pyvelo.manage.load import load_documents
+from pyvelo.manage.model import Edge
+from pyvelo.manage.model.wan_link import WanLink
+from pyvelo.manage.owned import owned
+from pyvelo.manage.problems import DocumentError
 from schedule_helpers import HUB_AND_SPOKES
 
 SLA: Final = {"latency_ms": 50, "jitter_ms": 10, "loss_pct": 1}

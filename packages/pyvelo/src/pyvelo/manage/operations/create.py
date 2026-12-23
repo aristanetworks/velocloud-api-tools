@@ -4,10 +4,10 @@ from dataclasses import dataclass
 from ipaddress import IPv4Network
 from typing import ClassVar, Final, override
 
-from pyvelo.config.flatten import FieldPath
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.model.service_group import ServiceGroup
-from pyvelo.config.operations.record import (
+from pyvelo.manage.flatten import FieldPath
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.model.service_group import ServiceGroup
+from pyvelo.manage.operations.record import (
     Created,
     OperationRecord,
     Phase,

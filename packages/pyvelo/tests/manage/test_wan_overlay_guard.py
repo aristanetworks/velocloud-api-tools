@@ -6,10 +6,10 @@ from execute_helpers import run, u1_applied
 from fake_vco import EDGE_LIST, PROVISION, FakeVco, held, rpc
 from fill_helpers import row_named
 from pyvelo.client.enums.edge import EdgeState
-from pyvelo.config.bindings.helpers import as_list, rows_at
-from pyvelo.config.bindings.wan_links_get import LinkDiscovery
-from pyvelo.config.plan_run import Planned, plan_unwritten
-from pyvelo.config.snapshot import vco_id
+from pyvelo.manage.bindings.helpers import as_list, rows_at
+from pyvelo.manage.bindings.wan_links_get import LinkDiscovery
+from pyvelo.manage.plan_run import Planned, plan_unwritten
+from pyvelo.manage.snapshot import vco_id
 from pyvelo.core.json import Json, is_dict
 from schedule_edits import add_spoke_b
 from schedule_helpers import copy_hub_and_spokes, edit, load

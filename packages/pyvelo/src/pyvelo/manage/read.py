@@ -7,8 +7,8 @@ from typing import Final
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
-from pyvelo.config import bindings
-from pyvelo.config.bindings.base import (
+from pyvelo.manage import bindings
+from pyvelo.manage.bindings.base import (
     FieldRead,
     FieldReader,
     Names,
@@ -17,10 +17,10 @@ from pyvelo.config.bindings.base import (
     Unrepresentable,
     by_key,
 )
-from pyvelo.config.bindings.edge_lan import EdgeLan, EdgeReadingField
-from pyvelo.config.bindings.helpers import refusal
-from pyvelo.config.bindings.vpn_get import hub_objects, shown_roles
-from pyvelo.config.flatten import (
+from pyvelo.manage.bindings.edge_lan import EdgeLan, EdgeReadingField
+from pyvelo.manage.bindings.helpers import refusal
+from pyvelo.manage.bindings.vpn_get import hub_objects, shown_roles
+from pyvelo.manage.flatten import (
     FieldPath,
     Flat,
     flatten,
@@ -28,21 +28,21 @@ from pyvelo.config.flatten import (
     render_value,
     within,
 )
-from pyvelo.config.identity import Wire, wire_of, wires_of
-from pyvelo.config.model import (
+from pyvelo.manage.identity import Wire, wire_of, wires_of
+from pyvelo.manage.model import (
     RESOURCES,
     Edge,
     Profile,
     Resource,
     ResourceKey,
 )
-from pyvelo.config.model.edge import EdgeSegment
-from pyvelo.config.model.profile import Segment
-from pyvelo.config.operations import Operation
-from pyvelo.config.ownership import Kind, ObjectGroupKind, is_object_group
-from pyvelo.config.plan import resource_order
-from pyvelo.config.snapshot import EdgeWire, ProfileWire, Snapshot, vco_name
-from pyvelo.config.state import Building, Sending
+from pyvelo.manage.model.edge import EdgeSegment
+from pyvelo.manage.model.profile import Segment
+from pyvelo.manage.operations import Operation
+from pyvelo.manage.ownership import Kind, ObjectGroupKind, is_object_group
+from pyvelo.manage.plan import resource_order
+from pyvelo.manage.snapshot import EdgeWire, ProfileWire, Snapshot, vco_name
+from pyvelo.manage.state import Building, Sending
 from pyvelo.core.json import Json
 
 NOT_READ: Final = "not read yet"

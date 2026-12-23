@@ -24,24 +24,24 @@ from fill_helpers import fill, rows_by_name
 from json_strings import object_at
 from lab_stages import SPOKE_EDGES_STAGE
 from lab_vco import RELEASE
-from pyvelo.config import compliance as compliance_module
-from pyvelo.config.completion import (
+from pyvelo.manage import compliance as compliance_module
+from pyvelo.manage.completion import (
     CompletionError,
     Decision,
     Inputs,
     WriteKind,
     decide,
 )
-from pyvelo.config.execute import execute
-from pyvelo.config.execute_write import build_write
-from pyvelo.config.model import Profile
-from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.model.profile import Routed, Segment
-from pyvelo.config.run_report import RunReport
-from pyvelo.config.schedule_io import render_schedule
-from pyvelo.config.state import Completion, ModuleKey
-from pyvelo.config.state_folder import FolderStore
-from pyvelo.config.steps import Write, render_step
+from pyvelo.manage.execute import execute
+from pyvelo.manage.execute_write import build_write
+from pyvelo.manage.model import Profile
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.model.profile import Routed, Segment
+from pyvelo.manage.run_report import RunReport
+from pyvelo.manage.schedule_io import render_schedule
+from pyvelo.manage.state import Completion, ModuleKey
+from pyvelo.manage.state_folder import FolderStore
+from pyvelo.manage.steps import Write, render_step
 from pyvelo.wire.fills import (
     FILLED_MODULES,
     FilledModule,
@@ -51,7 +51,7 @@ from pyvelo.wire.fills import (
 )
 from schedule_documents import DOCS, with_guest_lease, with_profile
 from schedule_helpers import HUB, SPOKE
-from segment_helpers import unreadable_default_rule
+from manage_segment_helpers import unreadable_default_rule
 
 SPOKE_SETTINGS: Final = ModuleKey(SPOKE, "deviceSettings")
 COMPLETED_IN_STAGE: Final[tuple[FilledModule, ...]] = ("deviceSettings", "firewall")

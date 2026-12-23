@@ -2,17 +2,17 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
 from typing import Final, Literal, TypeAliasType, get_args
 
-from pyvelo.config import overlay
-from pyvelo.config.compare import FieldOutcome, compare_field, compare_resource
-from pyvelo.config.flatten import FieldPath, Flat, flatten, starts_with, under
-from pyvelo.config.life import Life
-from pyvelo.config.model import Profile, ResourceKey
-from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.model.policy import DEFAULT_RULES, DefaultRuleAction, Priority
-from pyvelo.config.model.profile import FirewallMatch, FirewallRule, Segment
-from pyvelo.config.owned import Verdict, kept, owned
-from pyvelo.config.state import state_after
-from pyvelo.config.steps import Write
+from pyvelo.manage import overlay
+from pyvelo.manage.compare import FieldOutcome, compare_field, compare_resource
+from pyvelo.manage.flatten import FieldPath, Flat, flatten, starts_with, under
+from pyvelo.manage.life import Life
+from pyvelo.manage.model import Profile, ResourceKey
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.model.policy import DEFAULT_RULES, DefaultRuleAction, Priority
+from pyvelo.manage.model.profile import FirewallMatch, FirewallRule, Segment
+from pyvelo.manage.owned import Verdict, kept, owned
+from pyvelo.manage.state import state_after
+from pyvelo.manage.steps import Write
 from pyvelo.core.json import ABSENT, Json, Value
 
 type Kind = Literal[

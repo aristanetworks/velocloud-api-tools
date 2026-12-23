@@ -8,15 +8,15 @@ from config_strategies import documents, targets
 from drawn_documents import as_documents
 from hypothesis import given
 from hypothesis import strategies as st
-from pyvelo.config.defaults import with_defaults
-from pyvelo.config.load import Documents
-from pyvelo.config.model import ResourceKey, Target
-from pyvelo.config.plan import Plan, plan_offline
-from pyvelo.config.read import Seen, observed_flats
-from pyvelo.config.safety import ScheduleRefused
-from pyvelo.config.safety_state import State
-from pyvelo.config.schedule import schedule
-from pyvelo.config.steps import Step, steps_for
+from pyvelo.manage.defaults import with_defaults
+from pyvelo.manage.load import Documents
+from pyvelo.manage.model import ResourceKey, Target
+from pyvelo.manage.plan import Plan, plan_offline
+from pyvelo.manage.read import Seen, observed_flats
+from pyvelo.manage.safety import ScheduleRefused
+from pyvelo.manage.safety_state import State
+from pyvelo.manage.schedule import schedule
+from pyvelo.manage.steps import Step, steps_for
 from schedule_documents import DOCS
 from schedule_helpers import SPOKE_1, between, checked_steps, outcome
 from timing import fastest

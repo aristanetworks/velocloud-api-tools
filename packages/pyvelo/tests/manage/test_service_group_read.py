@@ -8,16 +8,16 @@ from pyvelo.client.schemas.enterprise import (
     InsertObjectGroup,
     UpdateObjectGroup,
 )
-from pyvelo.config.bindings.base import Names
-from pyvelo.config.bindings.desired import Desired
-from pyvelo.config.bindings.puts import SERVICE_GROUP_PUTS
-from pyvelo.config.flatten import flatten
-from pyvelo.config.model import ServiceGroup
-from pyvelo.config.model.service_group import PROTOCOLS, EntryField
-from pyvelo.config.read import read_object_group
-from pyvelo.config.snapshot import NOTHING_READ
+from pyvelo.manage.bindings.base import Names
+from pyvelo.manage.bindings.desired import Desired
+from pyvelo.manage.bindings.puts import SERVICE_GROUP_PUTS
+from pyvelo.manage.flatten import flatten
+from pyvelo.manage.model import ServiceGroup
+from pyvelo.manage.model.service_group import PROTOCOLS, EntryField
+from pyvelo.manage.read import read_object_group
+from pyvelo.manage.snapshot import NOTHING_READ
 from pyvelo.core.json import Json
-from pyvelo.testing import MockVcoClient
+from manage_testing import MockVcoClient
 
 NAMES: Final = Names.of(NOTHING_READ)
 TCP: Final = 6

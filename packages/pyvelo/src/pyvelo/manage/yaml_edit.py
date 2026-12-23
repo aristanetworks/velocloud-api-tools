@@ -4,18 +4,18 @@ from collections.abc import Mapping, Sequence
 
 from pydantic import BaseModel
 
-from pyvelo.config.flatten import FieldPath, render_path
-from pyvelo.config.model.common import NAME, RENAMED_FROM
-from pyvelo.config.model_path import (
+from pyvelo.manage.flatten import FieldPath, render_path
+from pyvelo.manage.model.common import NAME, RENAMED_FROM
+from pyvelo.manage.model_path import (
     PathRefused,
     PathStep,
     is_order,
     item_keys,
     model_steps,
 )
-from pyvelo.config.ownership import Ordered, Set
-from pyvelo.config.yaml_comments import Container, Key, Owner, line_span
-from pyvelo.config.yaml_nodes import (
+from pyvelo.manage.ownership import Ordered, Set
+from pyvelo.manage.yaml_comments import Container, Key, Owner, line_span
+from pyvelo.manage.yaml_nodes import (
     Emptied,
     finish,
     insert_item,

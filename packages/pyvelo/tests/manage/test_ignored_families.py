@@ -9,12 +9,12 @@ from fake_vco import FakeVco
 from lab_stages import edited, profile_at, snapshot
 from put_context import desired_at
 from pydantic import TypeAdapter, ValidationError
-from pyvelo.config.bindings.base import Names, Unrepresentable
-from pyvelo.config.bindings.interfaces_get import INTERFACES
-from pyvelo.config.bindings.interfaces_put import put_models
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.model.common import Family
-from pyvelo.config.read import read_edge, read_snapshot
+from pyvelo.manage.bindings.base import Names, Unrepresentable
+from pyvelo.manage.bindings.interfaces_get import INTERFACES
+from pyvelo.manage.bindings.interfaces_put import put_models
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.model.common import Family
+from pyvelo.manage.read import read_edge, read_snapshot
 from schedule_documents import DOCS, with_guest_lease, with_profile
 
 CREATED: Final = "02-hub-profile-created"

@@ -36,9 +36,9 @@ from fake_vco_ui import (
 )
 from json_strings import object_at
 from lab_stages import stage_json
-from pyvelo.config.__main__ import main
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.model.common import NAME
+from pyvelo.manage.__main__ import main
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.model.common import NAME
 from pyvelo.core.json import Json
 from schedule_helpers import HUB_AND_SPOKES, SPOKE, SPOKE_1, load
 

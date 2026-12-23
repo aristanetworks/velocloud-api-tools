@@ -2,8 +2,8 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from pydantic import BaseModel
-from pyvelo.config.flatten import FieldPath
-from pyvelo.config.yaml_write import (
+from pyvelo.manage.flatten import FieldPath
+from pyvelo.manage.yaml_write import (
     Replacement,
     checked_text,
     read_written,

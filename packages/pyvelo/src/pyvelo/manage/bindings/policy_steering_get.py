@@ -5,10 +5,10 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Final
 
-from pyvelo.config.bindings.base import Read, Unrepresentable
-from pyvelo.config.bindings.helpers import as_object, built, expect, unknown_key
-from pyvelo.config.flatten import render_value
-from pyvelo.config.model.policy import (
+from pyvelo.manage.bindings.base import Read, Unrepresentable
+from pyvelo.manage.bindings.helpers import as_object, built, expect, unknown_key
+from pyvelo.manage.flatten import render_value
+from pyvelo.manage.model.policy import (
     ServiceClass,
     Steering,
     SteeringMode,

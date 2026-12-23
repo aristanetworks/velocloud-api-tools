@@ -4,12 +4,12 @@ from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import replace
 from typing import Final
 
-from pyvelo.config.compare import FieldChange, FieldOutcome, ResourceComparison
-from pyvelo.config.flatten import FieldPath, Flat, render_path
-from pyvelo.config.load import Documents
-from pyvelo.config.location import Location
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.model.profile import (
+from pyvelo.manage.compare import FieldChange, FieldOutcome, ResourceComparison
+from pyvelo.manage.flatten import FieldPath, Flat, render_path
+from pyvelo.manage.load import Documents
+from pyvelo.manage.location import Location
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.model.profile import (
     COMMENTS_ONLY_ADDED,
     FirewallRule,
     Profile,

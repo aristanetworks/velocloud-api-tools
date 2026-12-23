@@ -23,11 +23,11 @@ from fake_vco import (
     UPDATE,
     FakeVco,
 )
-from pyvelo.config.compare import RefusalKind
-from pyvelo.config.load import Documents
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.state_folder import FolderStore
-from pyvelo.config.steps import render_step
+from pyvelo.manage.compare import RefusalKind
+from pyvelo.manage.load import Documents
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.state_folder import FolderStore
+from pyvelo.manage.steps import render_step
 from schedule_documents import DOCS
 from schedule_edits import (
     SPOKE_EDGE_FILES,

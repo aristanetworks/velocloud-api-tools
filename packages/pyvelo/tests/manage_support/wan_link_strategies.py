@@ -3,7 +3,7 @@ from ipaddress import IPv4Address
 from typing import Any, Final, get_args
 
 from hypothesis import strategies as st
-from pyvelo.config.model.wan_link import (
+from pyvelo.manage.model.wan_link import (
     ClassesOfService,
     DscpTag,
     ManualBandwidth,

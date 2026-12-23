@@ -3,15 +3,15 @@
 from collections.abc import Collection, Mapping
 from typing import assert_never
 
-from pyvelo.config.compare import same_value
-from pyvelo.config.flatten import FieldPath, flatten, render_path, within
-from pyvelo.config.identity import ids_by_name, names_shown
-from pyvelo.config.model import Resource, ResourceKey
-from pyvelo.config.operations import Operation, is_rename
-from pyvelo.config.overlay import binding_fields
-from pyvelo.config.read import Observation, Seen, observed_flat
-from pyvelo.config.snapshot import Module, Snapshot
-from pyvelo.config.steps import is_held_key
+from pyvelo.manage.compare import same_value
+from pyvelo.manage.flatten import FieldPath, flatten, render_path, within
+from pyvelo.manage.identity import ids_by_name, names_shown
+from pyvelo.manage.model import Resource, ResourceKey
+from pyvelo.manage.operations import Operation, is_rename
+from pyvelo.manage.overlay import binding_fields
+from pyvelo.manage.read import Observation, Seen, observed_flat
+from pyvelo.manage.snapshot import Module, Snapshot
+from pyvelo.manage.steps import is_held_key
 from pyvelo.core.json import ABSENT, Json
 
 

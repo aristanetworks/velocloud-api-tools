@@ -3,12 +3,12 @@ from pathlib import Path
 
 import pytest
 from pydantic import BaseModel
-from pyvelo.config import yaml_edit, yaml_write
-from pyvelo.config.flatten import FieldPath
-from pyvelo.config.load import folder_of
-from pyvelo.config.model import RESOURCES, Profile, Target
-from pyvelo.config.yaml_comments import take_before
-from pyvelo.config.yaml_write import (
+from pyvelo.manage import yaml_edit, yaml_write
+from pyvelo.manage.flatten import FieldPath
+from pyvelo.manage.load import folder_of
+from pyvelo.manage.model import RESOURCES, Profile, Target
+from pyvelo.manage.yaml_comments import take_before
+from pyvelo.manage.yaml_write import (
     Replacement,
     WriteRefused,
     checked_text,

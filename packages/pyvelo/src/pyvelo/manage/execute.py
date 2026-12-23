@@ -12,34 +12,34 @@ import httpx2
 from pydantic import ValidationError
 
 from pyvelo.client.exceptions import VcoError, VcoOperationError
-from pyvelo.config import operations as ops
-from pyvelo.config.bindings.calls import send, write_module
-from pyvelo.config.bindings.calls.ids import OperationError, enterprise_of, unchanged
-from pyvelo.config.bindings.desired import Desired, PutError
-from pyvelo.config.bindings.module_writes import module_changed
-from pyvelo.config.execute_completion import (
+from pyvelo.manage import operations as ops
+from pyvelo.manage.bindings.calls import send, write_module
+from pyvelo.manage.bindings.calls.ids import OperationError, enterprise_of, unchanged
+from pyvelo.manage.bindings.desired import Desired, PutError
+from pyvelo.manage.bindings.module_writes import module_changed
+from pyvelo.manage.execute_completion import (
     check_completions,
     record_unwritten_completions,
     unwritten_fill,
 )
-from pyvelo.config.execute_context import Context, call_fields
-from pyvelo.config.execute_record import (
+from pyvelo.manage.execute_context import Context, call_fields
+from pyvelo.manage.execute_record import (
     record_effects,
     record_step,
     record_unstepped,
     store_write_before,
     store_write_unsent,
 )
-from pyvelo.config.execute_write import ModuleWrite, build_write, module_of
-from pyvelo.config.flatten import FieldPath, flatten, under
-from pyvelo.config.observe import ObserveError
-from pyvelo.config.operations.change import GroupUpdate
-from pyvelo.config.read import Seen, building_of, read_snapshot
-from pyvelo.config.snapshot import Snapshot
-from pyvelo.config.state import Sending, StateStore
-from pyvelo.config.steps import Call, Step, Write, render_step
-from pyvelo.config.store_writes import StoreWrite
-from pyvelo.config.verify import call_problems, write_problems
+from pyvelo.manage.execute_write import ModuleWrite, build_write, module_of
+from pyvelo.manage.flatten import FieldPath, flatten, under
+from pyvelo.manage.observe import ObserveError
+from pyvelo.manage.operations.change import GroupUpdate
+from pyvelo.manage.read import Seen, building_of, read_snapshot
+from pyvelo.manage.snapshot import Snapshot
+from pyvelo.manage.state import Sending, StateStore
+from pyvelo.manage.steps import Call, Step, Write, render_step
+from pyvelo.manage.store_writes import StoreWrite
+from pyvelo.manage.verify import call_problems, write_problems
 from pyvelo.core.json import Json
 
 _FAILED: Final = (

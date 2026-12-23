@@ -30,7 +30,7 @@ from put_frames import (
 )
 from put_frames_lan import ignored_blocks_deleted
 from put_strategies import stated, values_for
-from pyvelo.config.bindings.puts import (
+from pyvelo.manage.bindings.puts import (
     ADDRESS_GROUP_PUTS,
     ALL_PUTS,
     EDGE_PUTS,
@@ -42,15 +42,15 @@ from pyvelo.config.bindings.puts import (
     LanPut,
     SegmentPut,
 )
-from pyvelo.config.identity import Wire
-from pyvelo.config.model import RESOURCES, ResourceKey
-from pyvelo.config.read import field_adapter
-from pyvelo.config.snapshot import EDGE_MODULES_IF_PRESENT, EdgeWire
+from pyvelo.manage.identity import Wire
+from pyvelo.manage.model import RESOURCES, ResourceKey
+from pyvelo.manage.read import field_adapter
+from pyvelo.manage.snapshot import EDGE_MODULES_IF_PRESENT, EdgeWire
 from pyvelo.core.json import Json
 from wire_approx import FIRST_SAVES, differences, first_save_paths
 
 if TYPE_CHECKING:
-    from pyvelo.config.bindings.desired import Desired
+    from pyvelo.manage.bindings.desired import Desired
 
 SECRET_FIELDS: Final[frozenset[str]] = frozenset()
 GENERATED_STAGE: Final = "20-spoke1-css-automation"

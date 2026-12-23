@@ -1,6 +1,6 @@
-from pyvelo.config.compare import FieldChange, FieldOutcome
-from pyvelo.config.flatten import FieldPath, Flat
-from pyvelo.config.state import state_after, with_changes
+from pyvelo.manage.compare import FieldChange, FieldOutcome
+from pyvelo.manage.flatten import FieldPath, Flat
+from pyvelo.manage.state import state_after, with_changes
 from pyvelo.core.json import ABSENT, Json, Value
 
 ADDRESS = ("vlans", "g", "address")

@@ -10,12 +10,12 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Final
 
-from pyvelo.config.flatten import FieldPath, Flat, starts_with
-from pyvelo.config.life import Life
-from pyvelo.config.model import RESOURCES, ResourceKey
-from pyvelo.config.model.common import NAME
-from pyvelo.config.model.target import LISTED_KINDS
-from pyvelo.config.owned import Owned, owned
+from pyvelo.manage.flatten import FieldPath, Flat, starts_with
+from pyvelo.manage.life import Life
+from pyvelo.manage.model import RESOURCES, ResourceKey
+from pyvelo.manage.model.common import NAME
+from pyvelo.manage.model.target import LISTED_KINDS
+from pyvelo.manage.owned import Owned, owned
 from pyvelo.core.json import ABSENT, Value, same_json
 
 _FIXED = "fixed after creation; only the VCO changes it, then the files follow"

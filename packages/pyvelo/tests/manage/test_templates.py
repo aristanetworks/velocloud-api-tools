@@ -1,5 +1,5 @@
 import pytest
-from pyvelo.config.bindings.put_helpers import segment_entry
+from pyvelo.manage.bindings.put_helpers import segment_entry
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.wire import TemplateName, template
 from templates_at import REDACTED, TEMPLATES, captured, key_paths, root

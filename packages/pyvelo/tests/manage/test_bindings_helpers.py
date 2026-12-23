@@ -1,6 +1,6 @@
-from pyvelo.config.bindings.base import Read, Unrepresentable
-from pyvelo.config.bindings.helpers import as_list, read_each, read_keyed, rows_at
-from pyvelo.config.model.common import names_of
+from pyvelo.manage.bindings.base import Read, Unrepresentable
+from pyvelo.manage.bindings.helpers import as_list, read_each, read_keyed, rows_at
+from pyvelo.manage.model.common import names_of
 
 
 def test_rows_at_keeps_the_object_rows_of_the_array_at_a_path() -> None:

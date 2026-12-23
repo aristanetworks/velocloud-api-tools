@@ -14,9 +14,9 @@ from lab_stages import (
     readable_keys,
 )
 from put_context import desired_at
-from pyvelo.config.bindings.desired import PutError
-from pyvelo.config.bindings.edge_lan import EdgeLan
-from pyvelo.config.bindings.puts import (
+from pyvelo.manage.bindings.desired import PutError
+from pyvelo.manage.bindings.edge_lan import EdgeLan
+from pyvelo.manage.bindings.puts import (
     EDGE_INTERFACES_PUT,
     EDGE_OVERRIDES_PUT,
     EDGE_PUTS,
@@ -24,14 +24,14 @@ from pyvelo.config.bindings.puts import (
     LOCAL_VLANS_PUT,
     WAN_LINKS_PUT,
 )
-from pyvelo.config.bindings.switched_rows import vlan_ports
-from pyvelo.config.bindings.vlan_dhcp_get import dhcp_pool
-from pyvelo.config.bindings.vlans_get import VLANS, networks
-from pyvelo.config.bindings.vlans_put import put_vlans
-from pyvelo.config.model.edge_overrides import EdgeInterface
-from pyvelo.config.model.edge_vlans import EdgeVlan
-from pyvelo.config.model.vlan import PerEdge
-from pyvelo.config.snapshot import EdgeWire
+from pyvelo.manage.bindings.switched_rows import vlan_ports
+from pyvelo.manage.bindings.vlan_dhcp_get import dhcp_pool
+from pyvelo.manage.bindings.vlans_get import VLANS, networks
+from pyvelo.manage.bindings.vlans_put import put_vlans
+from pyvelo.manage.model.edge_overrides import EdgeInterface
+from pyvelo.manage.model.edge_vlans import EdgeVlan
+from pyvelo.manage.model.vlan import PerEdge
+from pyvelo.manage.snapshot import EdgeWire
 from pyvelo.core.json import Json
 from schedule_helpers import SPOKE_1
 from wire_approx import differences

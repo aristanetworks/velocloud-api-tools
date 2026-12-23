@@ -10,11 +10,11 @@ from fake_vco import FakeVco
 from fake_vco_renames import UPDATE_GROUP
 from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.schemas.enterprise import GetObjectGroups, UpdateObjectGroup
-from pyvelo.config.__main__ import main
-from pyvelo.config.load import Documents, load_documents
-from pyvelo.config.model import ServiceGroup
-from pyvelo.config.model.common import PortRange
-from pyvelo.config.model.service_group import IcmpMatch
+from pyvelo.manage.__main__ import main
+from pyvelo.manage.load import Documents, load_documents
+from pyvelo.manage.model import ServiceGroup
+from pyvelo.manage.model.common import PortRange
+from pyvelo.manage.model.service_group import IcmpMatch
 from pyvelo.core.json import Json
 from rule_match_cases import WEB_SERVICES
 from schedule_documents import GROUP_ONLY

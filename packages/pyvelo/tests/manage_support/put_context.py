@@ -5,16 +5,16 @@ from typing import Any, Final, NamedTuple
 
 from hypothesis import HealthCheck, settings
 from lab_stages import FIXTURES, Stage, snapshot
-from pyvelo.config import bindings, identity
-from pyvelo.config.bindings.base import Names, Read, Unrepresentable
-from pyvelo.config.bindings.desired import Desired
-from pyvelo.config.bindings.module_writes import put_source
-from pyvelo.config.bindings.puts import ResourcePut, SegmentPut
-from pyvelo.config.identity import Wire
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.model.edge import Edge
-from pyvelo.config.model.edge_overrides import EdgeOverrides, PortOverride
-from pyvelo.config.snapshot import EdgeWire, ProfileWire
+from pyvelo.manage import bindings, identity
+from pyvelo.manage.bindings.base import Names, Read, Unrepresentable
+from pyvelo.manage.bindings.desired import Desired
+from pyvelo.manage.bindings.module_writes import put_source
+from pyvelo.manage.bindings.puts import ResourcePut, SegmentPut
+from pyvelo.manage.identity import Wire
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.model.edge import Edge
+from pyvelo.manage.model.edge_overrides import EdgeOverrides, PortOverride
+from pyvelo.manage.snapshot import EdgeWire, ProfileWire
 
 type AnyPut = ResourcePut[Any] | SegmentPut[Any, Any]
 

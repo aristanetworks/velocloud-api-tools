@@ -10,20 +10,20 @@ from dataclasses import dataclass, replace
 
 from pydantic import BaseModel
 
-from pyvelo.config.compare import same_value
-from pyvelo.config.flatten import FieldPath, Flat, flatten
-from pyvelo.config.identity import Located, Missing, Renamed, Replaced, locate_all
-from pyvelo.config.load import Documents
-from pyvelo.config.markers import with_refs
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.operations import Operation
-from pyvelo.config.operations.roles import is_hub_role
-from pyvelo.config.overlay import resource_of
-from pyvelo.config.ownership import Kind
-from pyvelo.config.plan import resource_order
-from pyvelo.config.read import Observation
-from pyvelo.config.snapshot import Snapshot
-from pyvelo.config.state import State
+from pyvelo.manage.compare import same_value
+from pyvelo.manage.flatten import FieldPath, Flat, flatten
+from pyvelo.manage.identity import Located, Missing, Renamed, Replaced, locate_all
+from pyvelo.manage.load import Documents
+from pyvelo.manage.markers import with_refs
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.operations import Operation
+from pyvelo.manage.operations.roles import is_hub_role
+from pyvelo.manage.overlay import resource_of
+from pyvelo.manage.ownership import Kind
+from pyvelo.manage.plan import resource_order
+from pyvelo.manage.read import Observation
+from pyvelo.manage.snapshot import Snapshot
+from pyvelo.manage.state import State
 from pyvelo.core.json import ABSENT, Absent, Value
 
 type Moved = Mapping[ResourceKey, ResourceKey]

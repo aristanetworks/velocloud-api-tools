@@ -6,7 +6,7 @@ from typing import Annotated, Final, Literal
 
 from pydantic import AfterValidator, Field
 
-from pyvelo.config.model.common import (
+from pyvelo.manage.model.common import (
     GLOBAL_SEGMENT,
     Duration,
     SegmentName,
@@ -15,7 +15,7 @@ from pyvelo.config.model.common import (
     render_duration,
     repeated_problem,
 )
-from pyvelo.config.model.dhcp_option import DhcpOptions
+from pyvelo.manage.model.dhcp_option import DhcpOptions
 
 __all__ = [
     "Dhcp",

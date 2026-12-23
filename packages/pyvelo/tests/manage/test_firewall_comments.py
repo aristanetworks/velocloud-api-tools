@@ -11,27 +11,27 @@ from execute_helpers import ids_of, run, u1_applied, writes
 from fake_vco import UPDATE, FakeVco, held
 from lab_stages import profile_at
 from put_context import desired_at
-from pyvelo.config import run as run_module
-from pyvelo.config.adopt import Adopted, adopt
-from pyvelo.config.bindings.base import Unrepresentable
-from pyvelo.config.bindings.desired import CommentStamp, PutError
-from pyvelo.config.bindings.firewall_get import read_rule
-from pyvelo.config.bindings.helpers import as_object, rows_at
-from pyvelo.config.bindings.puts import FIREWALL_PUT
-from pyvelo.config.compare import FieldOutcome
-from pyvelo.config.flatten import render_path
-from pyvelo.config.load import Documents
-from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.model.profile import (
+from pyvelo.manage import run as run_module
+from pyvelo.manage.adopt import Adopted, adopt
+from pyvelo.manage.bindings.base import Unrepresentable
+from pyvelo.manage.bindings.desired import CommentStamp, PutError
+from pyvelo.manage.bindings.firewall_get import read_rule
+from pyvelo.manage.bindings.helpers import as_object, rows_at
+from pyvelo.manage.bindings.puts import FIREWALL_PUT
+from pyvelo.manage.compare import FieldOutcome
+from pyvelo.manage.flatten import render_path
+from pyvelo.manage.load import Documents
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.model.profile import (
     COMMENTS_ONLY_ADDED,
     FirewallMatch,
     FirewallRule,
 )
-from pyvelo.config.run import roll_back
-from pyvelo.config.run_report import RunReport
-from pyvelo.config.selection import EVERYTHING, Named, SelectionRefused
-from pyvelo.config.snapshot import ProfileWire
-from pyvelo.config.state_folder import FolderStore
+from pyvelo.manage.run import roll_back
+from pyvelo.manage.run_report import RunReport
+from pyvelo.manage.selection import EVERYTHING, Named, SelectionRefused
+from pyvelo.manage.snapshot import ProfileWire
+from pyvelo.manage.state_folder import FolderStore
 from pyvelo.core.json import Json
 from rule_match_cases import DUAL, NAMES, row
 from schedule_documents import with_spoke_rules

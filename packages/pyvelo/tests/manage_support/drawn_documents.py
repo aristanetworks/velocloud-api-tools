@@ -1,8 +1,8 @@
 from pathlib import PurePosixPath
 
 from config_strategies import Drawn
-from pyvelo.config.load import Documents
-from pyvelo.config.model import ResourceKey, Target
+from pyvelo.manage.load import Documents
+from pyvelo.manage.model import ResourceKey, Target
 
 
 def as_documents(target: Target, drawn: Drawn) -> Documents:

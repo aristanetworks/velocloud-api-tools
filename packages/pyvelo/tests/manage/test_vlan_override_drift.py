@@ -6,9 +6,9 @@ import pytest
 from drift_helpers import adopted, adopted_converge, lines, rolled
 from execute_helpers import converged, run, u1_applied
 from fake_vco import FakeVco
-from pyvelo.config.adopt import Adopted
-from pyvelo.config.load import Documents
-from pyvelo.config.selection import Named, SelectionRefused
+from pyvelo.manage.adopt import Adopted
+from pyvelo.manage.load import Documents
+from pyvelo.manage.selection import Named, SelectionRefused
 from schedule_documents import DOCS
 from schedule_helpers import SPOKE_2, copy_hub_and_spokes
 from vlan_override_helpers import (

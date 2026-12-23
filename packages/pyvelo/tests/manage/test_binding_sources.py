@@ -4,17 +4,17 @@ from ipaddress import IPv4Network
 from typing import Protocol, final, override
 
 from lab_stages import snapshot
-from pyvelo.config.bindings import (
+from pyvelo.manage.bindings import (
     ADDRESS_GROUP,
     EDGE,
     EDGE_SEGMENT,
     PROFILE,
     PROFILE_SEGMENT,
 )
-from pyvelo.config.bindings.base import Names, Source
-from pyvelo.config.model import AddressGroup
-from pyvelo.config.read import read_object_group
-from pyvelo.config.snapshot import (
+from pyvelo.manage.bindings.base import Names, Source
+from pyvelo.manage.model import AddressGroup
+from pyvelo.manage.read import read_object_group
+from pyvelo.manage.snapshot import (
     EDGE_MODULES,
     EDGE_MODULES_IF_PRESENT,
     PROFILE_MODULES,

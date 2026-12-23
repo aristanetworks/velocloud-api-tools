@@ -6,26 +6,26 @@ from typing import NamedTuple
 
 from pydantic import ValidationError
 
-from pyvelo.config.bindings.base import Names, Source
-from pyvelo.config.bindings.desired import Desired, PutError
-from pyvelo.config.bindings.edge_lan import EdgeLan
-from pyvelo.config.bindings.helpers import edge_profile_data, module_data
-from pyvelo.config.bindings.module_writes import (
+from pyvelo.manage.bindings.base import Names, Source
+from pyvelo.manage.bindings.desired import Desired, PutError
+from pyvelo.manage.bindings.edge_lan import EdgeLan
+from pyvelo.manage.bindings.helpers import edge_profile_data, module_data
+from pyvelo.manage.bindings.module_writes import (
     module_payload,
     put_creation,
     put_source,
 )
-from pyvelo.config.bindings.put_helpers import with_module
-from pyvelo.config.compliance import PutModule
-from pyvelo.config.execute_context import Context, new_resources
-from pyvelo.config.flatten import FieldPath, flatten, starts_with, under
-from pyvelo.config.identity import wire_of
-from pyvelo.config.model import Edge, Profile, ResourceKey
-from pyvelo.config.overlay import binding_fields, written
-from pyvelo.config.read import observed_flat, read_edge_view, read_profile
-from pyvelo.config.snapshot import EdgeWire, Module, ProfileWire, Snapshot
-from pyvelo.config.state import ModuleKey, Sending
-from pyvelo.config.steps import Write
+from pyvelo.manage.bindings.put_helpers import with_module
+from pyvelo.manage.compliance import PutModule
+from pyvelo.manage.execute_context import Context, new_resources
+from pyvelo.manage.flatten import FieldPath, flatten, starts_with, under
+from pyvelo.manage.identity import wire_of
+from pyvelo.manage.model import Edge, Profile, ResourceKey
+from pyvelo.manage.overlay import binding_fields, written
+from pyvelo.manage.read import observed_flat, read_edge_view, read_profile
+from pyvelo.manage.snapshot import EdgeWire, Module, ProfileWire, Snapshot
+from pyvelo.manage.state import ModuleKey, Sending
+from pyvelo.manage.steps import Write
 from pyvelo.core.json import Json, same_json
 from pyvelo.wire.fills import (
     completed,

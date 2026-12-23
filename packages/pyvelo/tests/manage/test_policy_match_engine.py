@@ -5,8 +5,8 @@ from typing import Final
 from execute_helpers import applied_writes, u1_applied
 from fake_vco import UPDATE
 from fake_vco_groups import DELETE_GROUP, INSERT_GROUP
-from pyvelo.config.model.common import PortRange
-from pyvelo.config.model.policy import PolicyMatch
+from pyvelo.manage.model.common import PortRange
+from pyvelo.manage.model.policy import PolicyMatch
 from rule_match_cases import DC_SERVERS, NET_62, WEB_GROUP, WEB_SERVICES, rule
 from schedule_documents import with_spoke_rules
 

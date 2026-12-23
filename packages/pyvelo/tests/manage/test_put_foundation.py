@@ -4,12 +4,12 @@ from typing import Any, Final
 import pytest
 from lab_stages import profile_at, readable, snapshot
 from put_context import desired_at
-from pyvelo.config.bindings import PROFILE
-from pyvelo.config.bindings.business_policy_get import BUSINESS_POLICY
-from pyvelo.config.bindings.desired import Desired, PutError
-from pyvelo.config.bindings.helpers import segment_ids
-from pyvelo.config.bindings.interfaces_get import INTERFACES
-from pyvelo.config.bindings.put_helpers import (
+from pyvelo.manage.bindings import PROFILE
+from pyvelo.manage.bindings.business_policy_get import BUSINESS_POLICY
+from pyvelo.manage.bindings.desired import Desired, PutError
+from pyvelo.manage.bindings.helpers import segment_ids
+from pyvelo.manage.bindings.interfaces_get import INTERFACES
+from pyvelo.manage.bindings.put_helpers import (
     put_keyed,
     put_refs,
     rebuilt,
@@ -19,13 +19,13 @@ from pyvelo.config.bindings.put_helpers import (
     stamped,
     with_module,
 )
-from pyvelo.config.bindings.puts import (
+from pyvelo.manage.bindings.puts import (
     BUSINESS_POLICY_PUT,
     Put,
     checked_puts,
 )
-from pyvelo.config.bindings.vlans_get import VLANS
-from pyvelo.config.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.bindings.vlans_get import VLANS
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.wire import template
 from templates_at import captured, root

@@ -3,31 +3,31 @@
 from collections.abc import Callable, Mapping
 from typing import NamedTuple
 
-from pyvelo.config.bindings.base import (
+from pyvelo.manage.bindings.base import (
     PerKey,
     Read,
     Unrepresentable,
 )
-from pyvelo.config.bindings.edge_vlans_get import (
+from pyvelo.manage.bindings.edge_vlans_get import (
     ProfileVlan,
     ProfileVlans,
 )
-from pyvelo.config.bindings.helpers import built, segment_id_in
-from pyvelo.config.bindings.vlan_override_rows import (
+from pyvelo.manage.bindings.helpers import built, segment_id_in
+from pyvelo.manage.bindings.vlan_override_rows import (
     WholeVlan,
     local_base,
     read_whole,
     taken_over_row,
     unchanged,
 )
-from pyvelo.config.bindings.vlans_get import (
+from pyvelo.manage.bindings.vlans_get import (
     override_networks,
     vlan_id_of,
 )
-from pyvelo.config.model.edge_vlans import LocalVlan, VlanOverride
-from pyvelo.config.model.vlan import Shared
-from pyvelo.config.snapshot import EdgeWire
-from pyvelo.config.supported import SHARED_VLAN_OVERRIDE
+from pyvelo.manage.model.edge_vlans import LocalVlan, VlanOverride
+from pyvelo.manage.model.vlan import Shared
+from pyvelo.manage.snapshot import EdgeWire
+from pyvelo.manage.supported import SHARED_VLAN_OVERRIDE
 from pyvelo.core.json import Json
 
 

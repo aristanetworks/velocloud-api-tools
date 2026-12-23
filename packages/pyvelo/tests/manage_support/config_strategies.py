@@ -8,13 +8,13 @@ from typing import Any, Final, get_args
 
 from hypothesis import assume
 from hypothesis import strategies as st
-from pyvelo.config.bindings.rules_get import Traffic
-from pyvelo.config.model import AddressGroup, Edge, Profile, ServiceGroup, Target
-from pyvelo.config.model.common import GLOBAL_SEGMENT, IpProtocol, PortRange, lan_ports
-from pyvelo.config.model.dhcp_option import DHCP_OPTION_ADAPTER, DhcpOption
-from pyvelo.config.model.edge import Bgp, EdgeSegment, FilterRule, Neighbor
-from pyvelo.config.model.edge_overrides import EdgeInterface, RoutedOverride
-from pyvelo.config.model.edge_vlans import (
+from pyvelo.manage.bindings.rules_get import Traffic
+from pyvelo.manage.model import AddressGroup, Edge, Profile, ServiceGroup, Target
+from pyvelo.manage.model.common import GLOBAL_SEGMENT, IpProtocol, PortRange, lan_ports
+from pyvelo.manage.model.dhcp_option import DHCP_OPTION_ADAPTER, DhcpOption
+from pyvelo.manage.model.edge import Bgp, EdgeSegment, FilterRule, Neighbor
+from pyvelo.manage.model.edge_overrides import EdgeInterface, RoutedOverride
+from pyvelo.manage.model.edge_vlans import (
     EdgeVlan,
     FixedIp,
     LocalVlan,
@@ -22,14 +22,14 @@ from pyvelo.config.model.edge_vlans import (
     VlanOverride,
     default_pool,
 )
-from pyvelo.config.model.policy import (
+from pyvelo.manage.model.policy import (
     DEFAULT_RULES,
     DefaultRuleAction,
     DefaultRuleName,
     PolicyRoutes,
     Steering,
 )
-from pyvelo.config.model.profile import (
+from pyvelo.manage.model.profile import (
     Access,
     BusinessPolicyRule,
     CloudSecurity,
@@ -45,9 +45,9 @@ from pyvelo.config.model.profile import (
     Trunk,
     Vpn,
 )
-from pyvelo.config.model.rule_match import Endpoint, RuleMatch
-from pyvelo.config.model.service_group import IcmpMatch
-from pyvelo.config.model.vlan import (
+from pyvelo.manage.model.rule_match import Endpoint, RuleMatch
+from pyvelo.manage.model.service_group import IcmpMatch
+from pyvelo.manage.model.vlan import (
     DhcpOff,
     DhcpRelay,
     DhcpServer,
@@ -55,7 +55,7 @@ from pyvelo.config.model.vlan import (
     Shared,
     Vlan,
 )
-from pyvelo.config.supported import SUPPORTED_VLAN_PREFIXES
+from pyvelo.manage.supported import SUPPORTED_VLAN_PREFIXES
 from pyvelo.wire.dhcp_options import (
     DHCP_OPTION_TYPES,
     DhcpOptionKind,

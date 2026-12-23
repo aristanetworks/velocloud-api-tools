@@ -8,22 +8,22 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import NamedTuple
 
-from pyvelo.config.compare import same_value
-from pyvelo.config.drift_report import drift_lines, drifted
-from pyvelo.config.execute import Executed
-from pyvelo.config.execute_context import call_fields
-from pyvelo.config.flatten import FieldPath, render_path
-from pyvelo.config.guard import Guarded
-from pyvelo.config.life import Life
-from pyvelo.config.lifecycle import scheduled_life
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.operations import is_rename
-from pyvelo.config.pending import Claims
-from pyvelo.config.plan import Plan, resource_order
-from pyvelo.config.renames import Renames
-from pyvelo.config.schedule import Schedule
-from pyvelo.config.schedule_io import render_schedule
-from pyvelo.config.steps import Call, Step, binding_field, is_held_key
+from pyvelo.manage.compare import same_value
+from pyvelo.manage.drift_report import drift_lines, drifted
+from pyvelo.manage.execute import Executed
+from pyvelo.manage.execute_context import call_fields
+from pyvelo.manage.flatten import FieldPath, render_path
+from pyvelo.manage.guard import Guarded
+from pyvelo.manage.life import Life
+from pyvelo.manage.lifecycle import scheduled_life
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.operations import is_rename
+from pyvelo.manage.pending import Claims
+from pyvelo.manage.plan import Plan, resource_order
+from pyvelo.manage.renames import Renames
+from pyvelo.manage.schedule import Schedule
+from pyvelo.manage.schedule_io import render_schedule
+from pyvelo.manage.steps import Call, Step, binding_field, is_held_key
 
 
 class Stuck(NamedTuple):

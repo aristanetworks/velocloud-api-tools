@@ -3,13 +3,13 @@
 from collections.abc import Mapping
 from typing import NamedTuple, NotRequired, TypedDict
 
-from pyvelo.config.bindings.base import Names, Read, Unrepresentable
-from pyvelo.config.bindings.helpers import as_object, overrides, segment_ids, typed
-from pyvelo.config.bindings.vlan_override_rows import OWN_KEYS, fixed_ips, read_own
-from pyvelo.config.bindings.vlans_get import VLANS, networks, read_vlan, vlan_id_of
-from pyvelo.config.model.edge_vlans import EdgeVlan, FixedIp
-from pyvelo.config.model.vlan import DhcpServer, PerEdge, Vlan
-from pyvelo.config.snapshot import EdgeWire
+from pyvelo.manage.bindings.base import Names, Read, Unrepresentable
+from pyvelo.manage.bindings.helpers import as_object, overrides, segment_ids, typed
+from pyvelo.manage.bindings.vlan_override_rows import OWN_KEYS, fixed_ips, read_own
+from pyvelo.manage.bindings.vlans_get import VLANS, networks, read_vlan, vlan_id_of
+from pyvelo.manage.model.edge_vlans import EdgeVlan, FixedIp
+from pyvelo.manage.model.vlan import DhcpServer, PerEdge, Vlan
+from pyvelo.manage.snapshot import EdgeWire
 from pyvelo.core.json import Json, is_dict
 
 

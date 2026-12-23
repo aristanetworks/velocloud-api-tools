@@ -24,8 +24,8 @@ from pydantic import (
 )
 from pydantic_core import PydanticCustomError
 
-from pyvelo.config.flatten import FieldPath, render_path
-from pyvelo.config.ownership import Kind, Set
+from pyvelo.manage.flatten import FieldPath, render_path
+from pyvelo.manage.ownership import Kind, Set
 from pyvelo.wire.families import SUPPORTED_FAMILIES, Port, ignored, ports
 
 _NAME: Final = r"^[A-Za-z0-9][A-Za-z0-9 ._-]*$"

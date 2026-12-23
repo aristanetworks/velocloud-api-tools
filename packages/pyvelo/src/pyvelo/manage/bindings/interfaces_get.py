@@ -3,18 +3,18 @@
 from collections.abc import Callable, Mapping
 from typing import Final
 
-from pyvelo.config.bindings.base import Binding, Names, Read, Unrepresentable
-from pyvelo.config.bindings.helpers import built, module_data, rows_at, segment_ids
-from pyvelo.config.bindings.interface_rows import (
+from pyvelo.manage.bindings.base import Binding, Names, Read, Unrepresentable
+from pyvelo.manage.bindings.helpers import built, module_data, rows_at, segment_ids
+from pyvelo.manage.bindings.interface_rows import (
     UNMODELLED_TYPES,
     RowContext,
     read_routed,
     read_switched,
 )
-from pyvelo.config.bindings.vlans_get import vlan_names
-from pyvelo.config.model.common import lan_ports
-from pyvelo.config.model.profile import Disabled, Interface, ModelSettings
-from pyvelo.config.snapshot import EdgeWire, ProfileWire
+from pyvelo.manage.bindings.vlans_get import vlan_names
+from pyvelo.manage.model.common import lan_ports
+from pyvelo.manage.model.profile import Disabled, Interface, ModelSettings
+from pyvelo.manage.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import Json, is_dict
 from pyvelo.wire.families import FAMILIES, also_stored, ignored, ports
 

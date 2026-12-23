@@ -3,7 +3,7 @@
 ``ModuleStore``, ``MockVcoClient`` and ``MockVcoClientFactory``.
 """
 
-from pyvelo.testing.answers import (
+from manage_testing.answers import (
     ANSWERS,
     ERRORS,
     ErrorAnswer,
@@ -11,7 +11,7 @@ from pyvelo.testing.answers import (
     RpcError,
     stored_as,
 )
-from pyvelo.testing.fixtures import (
+from manage_testing.fixtures import (
     FakeEdge,
     FakeSegment,
     FakeSegmentData,
@@ -22,15 +22,15 @@ from pyvelo.testing.fixtures import (
     make_segment_resolver,
     network_segment_wire,
 )
-from pyvelo.testing.jsonrpc import (
+from manage_testing.jsonrpc import (
     make_error_response,
     make_jsonrpc_response,
     make_transport,
 )
-from pyvelo.testing.mock_client import (
+from manage_testing.mock_client import (
     MockVcoClient,
 )
-from pyvelo.testing.module_store import (
+from manage_testing.module_store import (
     ModuleStore,
     StoreHook,
     as_stored,
@@ -38,7 +38,7 @@ from pyvelo.testing.module_store import (
     module_row,
     store_of,
 )
-from pyvelo.testing.object_store import ObjectStore
+from manage_testing.object_store import ObjectStore
 
 __all__ = [
     "ANSWERS",

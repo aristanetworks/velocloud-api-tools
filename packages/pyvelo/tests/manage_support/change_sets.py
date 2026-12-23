@@ -3,18 +3,18 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final
 
-from pyvelo.config.load import Documents
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.plan import Plan
-from pyvelo.config.read import Observation, observed_flats
-from pyvelo.config.renames import Moved, Renames, resolve
-from pyvelo.config.run_renames import rekeyed_seen
-from pyvelo.config.schedule import Schedule, schedule
-from pyvelo.config.snapshot import NOTHING_READ, Snapshot
-from pyvelo.config.state import State
+from pyvelo.manage.load import Documents
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.plan import Plan
+from pyvelo.manage.read import Observation, observed_flats
+from pyvelo.manage.renames import Moved, Renames, resolve
+from pyvelo.manage.run_renames import rekeyed_seen
+from pyvelo.manage.schedule import Schedule, schedule
+from pyvelo.manage.snapshot import NOTHING_READ, Snapshot
+from pyvelo.manage.state import State
 from schedule_helpers import HUB_AND_SPOKES, load, observed, planned
 
-CHANGES: Final = Path(__file__).parents[1] / "config" / "changes"
+CHANGES: Final = Path(__file__).parents[1] / "manage" / "changes"
 
 
 @dataclass(frozen=True)

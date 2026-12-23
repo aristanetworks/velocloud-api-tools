@@ -13,8 +13,8 @@ from execute_helpers import (
 )
 from fake_vco import FakeVco
 from pyvelo.client.schemas.enterprise import UpdateObjectGroup
-from pyvelo.config.__main__ import main
-from pyvelo.config.state_folder import FolderStore
+from pyvelo.manage.__main__ import main
+from pyvelo.manage.state_folder import FolderStore
 from schedule_helpers import HUB_AND_SPOKES, SPOKE
 
 APPLIED: Final = "build\n  1. create AddressGroup ut1-dc-servers\n"

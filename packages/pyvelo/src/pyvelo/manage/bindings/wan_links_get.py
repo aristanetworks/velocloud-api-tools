@@ -6,14 +6,14 @@ from typing import Final, Literal, NamedTuple, NotRequired, TypedDict, get_args
 
 from pydantic import TypeAdapter
 
-from pyvelo.config.bindings.base import (
+from pyvelo.manage.bindings.base import (
     FieldRead,
     Read,
     Unrepresentable,
     by_key,
 )
-from pyvelo.config.bindings.edge_lan import EdgeLan, EdgeReadingField
-from pyvelo.config.bindings.helpers import (
+from pyvelo.manage.bindings.edge_lan import EdgeLan, EdgeReadingField
+from pyvelo.manage.bindings.helpers import (
     as_list,
     built,
     expect,
@@ -22,10 +22,10 @@ from pyvelo.config.bindings.helpers import (
     rows_at,
     typed,
 )
-from pyvelo.config.flatten import render_path, render_value
-from pyvelo.config.model.common import Name, UserModel
-from pyvelo.config.model.edge_overrides import effective_routed
-from pyvelo.config.model.wan_link import (
+from pyvelo.manage.flatten import render_path, render_value
+from pyvelo.manage.model.common import Name, UserModel
+from pyvelo.manage.model.edge_overrides import effective_routed
+from pyvelo.manage.model.wan_link import (
     ClassesOfService,
     LinkMode,
     ManualBandwidth,
@@ -35,7 +35,7 @@ from pyvelo.config.model.wan_link import (
     WanLink,
     wan_link_problems,
 )
-from pyvelo.config.snapshot import EdgeWire
+from pyvelo.manage.snapshot import EdgeWire
 from pyvelo.core.json import Json
 from pyvelo.wire.routed_rows import PORT_OVERLAYS, PortRole
 

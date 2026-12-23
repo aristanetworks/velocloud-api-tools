@@ -1,8 +1,8 @@
 """Checks that an edge runs its profile's rules and no rules of its own."""
 
-from pyvelo.config.bindings.base import Unrepresentable
-from pyvelo.config.bindings.helpers import UNSUPPORTED, as_list, as_object
-from pyvelo.config.snapshot import EdgeWire
+from pyvelo.manage.bindings.base import Unrepresentable
+from pyvelo.manage.bindings.helpers import UNSUPPORTED, as_list, as_object
+from pyvelo.manage.snapshot import EdgeWire
 from pyvelo.core.json import Json
 
 

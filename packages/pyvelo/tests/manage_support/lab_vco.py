@@ -5,10 +5,10 @@ from typing import TYPE_CHECKING, Final, cast, final
 import httpx2
 from lab_stages import application_categories, applications, categories, stage_json
 from pyvelo.client import VcoClient
-from pyvelo.config.bindings.helpers import as_object
+from pyvelo.manage.bindings.helpers import as_object
 from pyvelo.core.json import Json, copy_json
-from pyvelo.testing import make_jsonrpc_response, make_transport
-from pyvelo.testing.answers import READS
+from manage_testing import make_jsonrpc_response, make_transport
+from manage_testing.answers import READS
 
 if TYPE_CHECKING:
     from collections.abc import Callable

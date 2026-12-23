@@ -4,12 +4,12 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
-from pyvelo.config import steps
-from pyvelo.config.bindings.resources_ops import CREATION_CALLS
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.operations.roles import EnableHub
-from pyvelo.config.safety import ScheduleRefused
+from pyvelo.manage import steps
+from pyvelo.manage.bindings.resources_ops import CREATION_CALLS
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.operations.roles import EnableHub
+from pyvelo.manage.safety import ScheduleRefused
 from schedule_edits import two_hubs
 from schedule_helpers import refusal, scheduled
 

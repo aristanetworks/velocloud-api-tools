@@ -5,10 +5,10 @@ from typing import Final
 from execute_helpers import applied_writes, u1_applied
 from fake_vco import UPDATE
 from fake_vco_groups import DELETE_GROUP, INSERT_GROUP
-from pyvelo.config.model import ServiceGroup
-from pyvelo.config.model.common import PortRange
-from pyvelo.config.model.profile import FirewallMatch, FirewallRule, GroupRef
-from pyvelo.config.model.service_group import IcmpMatch
+from pyvelo.manage.model import ServiceGroup
+from pyvelo.manage.model.common import PortRange
+from pyvelo.manage.model.profile import FirewallMatch, FirewallRule, GroupRef
+from pyvelo.manage.model.service_group import IcmpMatch
 from rule_match_cases import DC_SERVERS, WEB_GROUP, WEB_SERVICES
 from schedule_documents import with_spoke_rules
 

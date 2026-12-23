@@ -7,12 +7,12 @@ import yaml
 from execute_helpers import converged, run, u1_applied, writes
 from fake_vco import CLONE, ENABLE_BACKHAUL, ENABLE_HUB, MOVE, UPDATE, FakeVco
 from fake_vco_renames import RENAME_EDGE, RENAME_PROFILE, UPDATE_GROUP
-from pyvelo.config.flatten import Flat
-from pyvelo.config.load import Documents
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.run_report import render_report
-from pyvelo.config.state import State
-from pyvelo.config.state_folder import FolderStore
+from pyvelo.manage.flatten import Flat
+from pyvelo.manage.load import Documents
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.run_report import render_report
+from pyvelo.manage.state import State
+from pyvelo.manage.state_folder import FolderStore
 from pyvelo.core.json import Json
 from schedule_helpers import (
     GROUP,

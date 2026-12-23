@@ -5,8 +5,8 @@ from typing import Annotated, Final, Literal, Self, cast
 
 from pydantic import Field, StringConstraints, model_validator
 
-from pyvelo.config.flatten import FieldPath
-from pyvelo.config.model.common import (
+from pyvelo.manage.flatten import FieldPath
+from pyvelo.manage.model.common import (
     GLOBAL_SEGMENT,
     Family,
     FieldProblem,
@@ -23,7 +23,7 @@ from pyvelo.config.model.common import (
     repeated,
     repeated_names,
 )
-from pyvelo.config.model.policy import (
+from pyvelo.manage.model.policy import (
     BusinessPolicyRule,
     DefaultRuleAction,
     DefaultRuleName,
@@ -34,9 +34,9 @@ from pyvelo.config.model.policy import (
     policy_problems,
     steering_port_problems,
 )
-from pyvelo.config.model.rule_match import Endpoint, GroupRef, RuleMatch
-from pyvelo.config.model.vlan import Vlan
-from pyvelo.config.ownership import Ordered, OwnedWhenStated, Ref
+from pyvelo.manage.model.rule_match import Endpoint, GroupRef, RuleMatch
+from pyvelo.manage.model.vlan import Vlan
+from pyvelo.manage.ownership import Ordered, OwnedWhenStated, Ref
 from pyvelo.wire.families import PortMode
 from pyvelo.wire.routed_rows import PortAddressing, PortRole, WanOverlay
 

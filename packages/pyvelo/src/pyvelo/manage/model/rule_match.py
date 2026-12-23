@@ -9,7 +9,7 @@ from typing import Annotated, Final, Literal, Self, get_args
 
 from pydantic import Discriminator, Tag, model_validator
 
-from pyvelo.config.model.common import (
+from pyvelo.manage.model.common import (
     IP_PROTOCOL_NUMBERS,
     FieldProblem,
     IpProtocol,
@@ -19,7 +19,7 @@ from pyvelo.config.model.common import (
     refuse,
     tag_by_shape,
 )
-from pyvelo.config.ownership import Ref
+from pyvelo.manage.ownership import Ref
 
 type Side = Literal["source", "destination"]
 type _PortsField = Literal["source_ports", "destination_ports"]

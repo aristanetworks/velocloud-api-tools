@@ -3,21 +3,21 @@
 from collections.abc import Collection
 from typing import Final
 
-from pyvelo.config.bindings.field_ops import FieldOperations, checked_operations
-from pyvelo.config.bindings.resources_ops import (
+from pyvelo.manage.bindings.field_ops import FieldOperations, checked_operations
+from pyvelo.manage.bindings.resources_ops import (
     SERVICE_GROUP_OPERATIONS,
     assign_operations,
     domain_operations,
     licence_operations,
     prefix_operations,
 )
-from pyvelo.config.bindings.vpn_ops import vpn_operations
-from pyvelo.config.flatten import FieldPath
-from pyvelo.config.location import Location
-from pyvelo.config.model import Resource, ResourceKey, segments_of
-from pyvelo.config.operations import Outcomes, Refused
-from pyvelo.config.ownership import Kind
-from pyvelo.config.read import Observation
+from pyvelo.manage.bindings.vpn_ops import vpn_operations
+from pyvelo.manage.flatten import FieldPath
+from pyvelo.manage.location import Location
+from pyvelo.manage.model import Resource, ResourceKey, segments_of
+from pyvelo.manage.operations import Outcomes, Refused
+from pyvelo.manage.ownership import Kind
+from pyvelo.manage.read import Observation
 
 FIELD_OPERATIONS: Final = checked_operations(
     {

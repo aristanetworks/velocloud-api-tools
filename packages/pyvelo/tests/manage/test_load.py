@@ -3,13 +3,13 @@ from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
 import pytest
-from pyvelo.config.flatten import flatten, under, within
-from pyvelo.config.load import load_documents
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.model.profile import FirewallMatch
-from pyvelo.config.problems import DocumentError, Problem
-from pyvelo.config.yaml import load_yaml
+from pyvelo.manage.flatten import flatten, under, within
+from pyvelo.manage.load import load_documents
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.model.profile import FirewallMatch
+from pyvelo.manage.problems import DocumentError, Problem
+from pyvelo.manage.yaml import load_yaml
 from schedule_documents import DOCS
 from schedule_helpers import copy_hub_and_spokes, edit
 

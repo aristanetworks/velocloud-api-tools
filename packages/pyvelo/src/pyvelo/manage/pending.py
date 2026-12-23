@@ -3,7 +3,7 @@
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 
-from pyvelo.config.model import ResourceKey
+from pyvelo.manage.model import ResourceKey
 
 
 @dataclass(frozen=True)

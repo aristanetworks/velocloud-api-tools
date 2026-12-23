@@ -7,9 +7,9 @@ from typing import NamedTuple, cast, get_origin
 
 from pydantic import BaseModel
 
-from pyvelo.config.flatten import FieldPath, is_model, item_type, marked
-from pyvelo.config.model import RESOURCES, ResourceKey
-from pyvelo.config.ownership import KeysOf, Kind, Ordered, Ref
+from pyvelo.manage.flatten import FieldPath, is_model, item_type, marked
+from pyvelo.manage.model import RESOURCES, ResourceKey
+from pyvelo.manage.ownership import KeysOf, Kind, Ordered, Ref
 
 
 @dataclass(frozen=True)

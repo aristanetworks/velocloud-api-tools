@@ -4,17 +4,17 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import ClassVar, Final, override
 
-from pyvelo.config.flatten import FieldPath
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.model.common import NAME
-from pyvelo.config.operations.record import (
+from pyvelo.manage.flatten import FieldPath
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.model.common import NAME
+from pyvelo.manage.operations.record import (
     Created,
     OperationRecord,
     Phase,
     Shown,
     VerifiedBy,
 )
-from pyvelo.config.ownership import Kind
+from pyvelo.manage.ownership import Kind
 
 
 @dataclass(frozen=True)

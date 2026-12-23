@@ -2,11 +2,11 @@
 
 from typing import Final, NamedTuple
 
-from pyvelo.config.completion import FillAction, Record
-from pyvelo.config.execute_context import Context
-from pyvelo.config.lifecycle import LifecycleError
-from pyvelo.config.state import Completion, ModuleKey, StateStore
-from pyvelo.config.steps import Step, Write
+from pyvelo.manage.completion import FillAction, Record
+from pyvelo.manage.execute_context import Context
+from pyvelo.manage.lifecycle import LifecycleError
+from pyvelo.manage.state import Completion, ModuleKey, StateStore
+from pyvelo.manage.steps import Step, Write
 from pyvelo.wire.fills import Fill, is_filled_module
 
 

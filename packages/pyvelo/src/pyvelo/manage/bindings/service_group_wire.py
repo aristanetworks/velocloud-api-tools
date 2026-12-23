@@ -5,18 +5,18 @@ from typing import Final, TypedDict
 
 from pydantic import ConfigDict, TypeAdapter, ValidationError, with_config
 
-from pyvelo.config.bindings.base import Binding, Read, Unrepresentable
-from pyvelo.config.bindings.desired import Desired, PutError
-from pyvelo.config.bindings.helpers import group_label, group_rows, refusal, typed
-from pyvelo.config.bindings.resources_get import by_row
-from pyvelo.config.flatten import render_value
-from pyvelo.config.model.common import (
+from pyvelo.manage.bindings.base import Binding, Read, Unrepresentable
+from pyvelo.manage.bindings.desired import Desired, PutError
+from pyvelo.manage.bindings.helpers import group_label, group_rows, refusal, typed
+from pyvelo.manage.bindings.resources_get import by_row
+from pyvelo.manage.flatten import render_value
+from pyvelo.manage.model.common import (
     Ports,
     number_bounds,
     number_or_range,
     protocols_by_number,
 )
-from pyvelo.config.model.service_group import (
+from pyvelo.manage.model.service_group import (
     ICMP_FIELDS,
     PORT_FIELDS,
     PROTOCOLS,

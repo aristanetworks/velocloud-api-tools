@@ -5,10 +5,10 @@ from typing import Final
 import pytest
 import yaml
 from pydantic import ValidationError
-from pyvelo.config.load import validation_problems
-from pyvelo.config.model import Edge
-from pyvelo.config.model.edge_overrides import RoutedOverride
-from pyvelo.config.model.edge_vlans import Pool
+from pyvelo.manage.load import validation_problems
+from pyvelo.manage.model import Edge
+from pyvelo.manage.model.edge_overrides import RoutedOverride
+from pyvelo.manage.model.edge_vlans import Pool
 from pyvelo.core.json import Json
 from schedule_helpers import HUB_AND_SPOKES
 

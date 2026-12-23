@@ -1,7 +1,7 @@
 from typing import Final
 
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.pending import Claims, claims
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.pending import Claims, claims
 from schedule_helpers import GROUP, HUB, SPOKE
 
 EDGE: Final = ResourceKey("Edge", "ut1-spoke-1")

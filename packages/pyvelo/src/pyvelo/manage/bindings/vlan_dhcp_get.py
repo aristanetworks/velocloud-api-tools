@@ -11,10 +11,10 @@ from datetime import timedelta
 from ipaddress import IPv4Address, IPv4Network
 from typing import ClassVar, Final, NotRequired, TypedDict
 
-from pyvelo.config.bindings.base import Read, Unrepresentable
-from pyvelo.config.bindings.helpers import built, expect, read_each
-from pyvelo.config.flatten import render_value
-from pyvelo.config.model.dhcp_option import (
+from pyvelo.manage.bindings.base import Read, Unrepresentable
+from pyvelo.manage.bindings.helpers import built, expect, read_each
+from pyvelo.manage.flatten import render_value
+from pyvelo.manage.model.dhcp_option import (
     DHCP_OPTION_ADAPTER,
     DhcpAddressesOption,
     DhcpAddressOption,
@@ -25,8 +25,8 @@ from pyvelo.config.model.dhcp_option import (
     DhcpOption,
     DhcpTextOption,
 )
-from pyvelo.config.model.edge_vlans import default_pool
-from pyvelo.config.model.vlan import Dhcp, DhcpOff, DhcpRelay, DhcpServer
+from pyvelo.manage.model.edge_vlans import default_pool
+from pyvelo.manage.model.vlan import Dhcp, DhcpOff, DhcpRelay, DhcpServer
 from pyvelo.core.json import ABSENT, Json, copy_json, is_dict, is_list, whole
 from pyvelo.wire.dhcp_options import (
     OPTION_TAGS,

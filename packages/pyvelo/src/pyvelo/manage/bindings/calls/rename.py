@@ -10,21 +10,21 @@ from pyvelo.client.schemas.configuration import (
 )
 from pyvelo.client.schemas.edge import EdgeAttributesUpdate, UpdateEdgeAttributes
 from pyvelo.client.schemas.enterprise import UpdateObjectGroup
-from pyvelo.config.bindings.calls.ids import (
+from pyvelo.manage.bindings.calls.ids import (
     OperationError,
     as_group_row,
     group_entries,
 )
-from pyvelo.config.identity import Wire, wire_by_id
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.operations.rename import (
+from pyvelo.manage.identity import Wire, wire_by_id
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.operations.rename import (
     Rename,
     RenameAddressGroup,
     RenameEdge,
     RenameProfile,
     RenameServiceGroup,
 )
-from pyvelo.config.snapshot import Snapshot
+from pyvelo.manage.snapshot import Snapshot
 
 
 def _recorded(

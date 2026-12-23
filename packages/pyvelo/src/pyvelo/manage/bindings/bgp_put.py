@@ -4,19 +4,19 @@ from collections.abc import Mapping
 from ipaddress import IPv4Address
 from uuid import uuid4
 
-from pyvelo.config.bindings.base import Unrepresentable
-from pyvelo.config.bindings.bgp_get import read_filter
-from pyvelo.config.bindings.desired import Desired, PutError
-from pyvelo.config.bindings.helpers import as_object, rows_at
-from pyvelo.config.bindings.put_helpers import (
+from pyvelo.manage.bindings.base import Unrepresentable
+from pyvelo.manage.bindings.bgp_get import read_filter
+from pyvelo.manage.bindings.desired import Desired, PutError
+from pyvelo.manage.bindings.helpers import as_object, rows_at
+from pyvelo.manage.bindings.put_helpers import (
     laid_over,
     put_keyed,
     segment_entry,
     stamped,
     with_module,
 )
-from pyvelo.config.model.edge import Bgp, FilterRule
-from pyvelo.config.snapshot import EdgeWire
+from pyvelo.manage.model.edge import Bgp, FilterRule
+from pyvelo.manage.snapshot import EdgeWire
 from pyvelo.core.json import Json, is_dict
 
 

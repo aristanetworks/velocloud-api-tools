@@ -4,7 +4,7 @@ from typing import Final
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from pyvelo.config.compare import (
+from pyvelo.manage.compare import (
     Action,
     FieldChange,
     FieldOutcome,
@@ -13,10 +13,10 @@ from pyvelo.config.compare import (
     compare_field,
     compare_resource,
 )
-from pyvelo.config.flatten import FieldPath, Flat
-from pyvelo.config.life import Life
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.ownership import Kind
+from pyvelo.manage.flatten import FieldPath, Flat
+from pyvelo.manage.life import Life
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.ownership import Kind
 from pyvelo.core.json import ABSENT, Json, Value, same_json
 
 EDGE = ResourceKey("Edge", "branch-1")

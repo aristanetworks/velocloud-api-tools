@@ -3,17 +3,17 @@
 from collections.abc import Iterable, Mapping
 from typing import final
 
-from pyvelo.config.bindings.desired import PutError
-from pyvelo.config.bindings.edge_vlans_get import (
+from pyvelo.manage.bindings.desired import PutError
+from pyvelo.manage.bindings.edge_vlans_get import (
     ProfileVlan,
     ProfileVlans,
     unaddressed_prefix,
 )
-from pyvelo.config.bindings.helpers import rows_at
-from pyvelo.config.bindings.put_helpers import lan_block, replace_row, segment_id
-from pyvelo.config.bindings.switched_rows import vlan_ports
-from pyvelo.config.bindings.vlan_dhcp_get import dhcp_pool
-from pyvelo.config.bindings.vlan_override_rows import (
+from pyvelo.manage.bindings.helpers import rows_at
+from pyvelo.manage.bindings.put_helpers import lan_block, replace_row, segment_id
+from pyvelo.manage.bindings.switched_rows import vlan_ports
+from pyvelo.manage.bindings.vlan_dhcp_get import dhcp_pool
+from pyvelo.manage.bindings.vlan_override_rows import (
     fixed_ip_rows,
     fixed_ips,
     inherited_vlan_row,
@@ -21,11 +21,11 @@ from pyvelo.config.bindings.vlan_override_rows import (
     own_keys,
     taken_over_row,
 )
-from pyvelo.config.bindings.vlans_get import is_local, vlan_id_of
-from pyvelo.config.model.edge_vlans import EdgeVlan, LocalVlan, VlanOverride
-from pyvelo.config.model.vlan import DhcpServer, PerEdge
-from pyvelo.config.snapshot import EdgeWire
-from pyvelo.config.supported import SHARED_VLAN_OVERRIDE
+from pyvelo.manage.bindings.vlans_get import is_local, vlan_id_of
+from pyvelo.manage.model.edge_vlans import EdgeVlan, LocalVlan, VlanOverride
+from pyvelo.manage.model.vlan import DhcpServer, PerEdge
+from pyvelo.manage.snapshot import EdgeWire
+from pyvelo.manage.supported import SHARED_VLAN_OVERRIDE
 from pyvelo.core.json import Absent, Json, copy_json
 
 type _Row = dict[str, Json]

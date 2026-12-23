@@ -16,9 +16,9 @@ from pyvelo.client.schemas.enterprise import (
     NetworkSegment,
 )
 from pyvelo.client.vco_client import VcoClient
-from pyvelo.testing.fixtures import network_segment_wire
-from pyvelo.testing.jsonrpc import make_transport
-from pyvelo.testing.module_store import ModuleStore, configuration_row, module_row
+from manage_testing.fixtures import network_segment_wire
+from manage_testing.jsonrpc import make_transport
+from manage_testing.module_store import ModuleStore, configuration_row, module_row
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -64,7 +64,7 @@ class MockVcoClient(VcoClient):
 
     An edge's configuration stack, module updates, inserts, deletes and the
     configurations the store holds go through the real client code to
-    ``store``, a :class:`~pyvelo.testing.ModuleStore`; seed it with
+    ``store``, a :class:`~manage_testing.ModuleStore`; seed it with
     :meth:`seed`. A ``stack`` seeds
     it with both its configurations and is served for every edge. A load reads
     the stack from the store, as new objects each time, so a second load sees

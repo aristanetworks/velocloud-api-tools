@@ -13,24 +13,24 @@ from typing import Final, NamedTuple
 from pydantic import BaseModel
 
 from pyvelo.client.protocol import VcoClientProtocol
-from pyvelo.config.adopt_edits import (
+from pyvelo.manage.adopt_edits import (
     adopted_edits,
     unlike,
     with_references_renamed,
 )
-from pyvelo.config.compare import OUTSIDE, ResourceComparison
-from pyvelo.config.flatten import FieldPath, starts_with
-from pyvelo.config.load import Documents, folder_of
-from pyvelo.config.model import RESOURCES, ResourceKey
-from pyvelo.config.model.common import NAME, RENAMED_FROM
-from pyvelo.config.plan import Plan
-from pyvelo.config.plan_run import selected, unix_ms
-from pyvelo.config.renames import Moved, renamed_value
-from pyvelo.config.rule_comments import unmanaged_dropped
-from pyvelo.config.run_report import RunReport
-from pyvelo.config.selection import Chosen, Selection
-from pyvelo.config.units import moved_units
-from pyvelo.config.yaml_write import (
+from pyvelo.manage.compare import OUTSIDE, ResourceComparison
+from pyvelo.manage.flatten import FieldPath, starts_with
+from pyvelo.manage.load import Documents, folder_of
+from pyvelo.manage.model import RESOURCES, ResourceKey
+from pyvelo.manage.model.common import NAME, RENAMED_FROM
+from pyvelo.manage.plan import Plan
+from pyvelo.manage.plan_run import selected, unix_ms
+from pyvelo.manage.renames import Moved, renamed_value
+from pyvelo.manage.rule_comments import unmanaged_dropped
+from pyvelo.manage.run_report import RunReport
+from pyvelo.manage.selection import Chosen, Selection
+from pyvelo.manage.units import moved_units
+from pyvelo.manage.yaml_write import (
     Replacement,
     WriteRefused,
     checked_text,

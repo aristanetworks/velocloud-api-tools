@@ -23,12 +23,12 @@ from pyvelo.client.schemas.enterprise import (
     InsertObjectGroup,
     UpdateObjectGroup,
 )
-from pyvelo.config.compare import Action, FieldOutcome
-from pyvelo.config.load import Documents
-from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.plan import Plan, render_plan
-from pyvelo.config.run_report import render_report
-from pyvelo.config.state_folder import FolderStore
+from pyvelo.manage.compare import Action, FieldOutcome
+from pyvelo.manage.load import Documents
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.plan import Plan, render_plan
+from pyvelo.manage.run_report import render_report
+from pyvelo.manage.state_folder import FolderStore
 from schedule_documents import (
     DOCS,
     GROUP_ONLY,

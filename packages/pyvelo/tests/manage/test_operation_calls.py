@@ -21,19 +21,19 @@ from fake_vco_renames import RENAME_EDGE, RENAME_PROFILE, UPDATE_GROUP
 from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.schemas.enterprise import InsertObjectGroup, UpdateObjectGroup
-from pyvelo.config.bindings.calls import ids, send, write_module
-from pyvelo.config.bindings.calls.ids import OperationError
-from pyvelo.config.bindings.desired import Desired
-from pyvelo.config.bindings.helpers import SEGMENT_REF, module_refs
-from pyvelo.config.bindings.module_writes import module_payload
-from pyvelo.config.bindings.put_helpers import with_module
-from pyvelo.config.identity import followed, ids_by_name
-from pyvelo.config.model import ResourceKey, ServiceGroup
-from pyvelo.config.model.common import GLOBAL_SEGMENT, PortRange
-from pyvelo.config.model.service_group import CodeRange, IcmpMatch
-from pyvelo.config.observe import observe
-from pyvelo.config.operations import Operation
-from pyvelo.config.operations.change import (
+from pyvelo.manage.bindings.calls import ids, send, write_module
+from pyvelo.manage.bindings.calls.ids import OperationError
+from pyvelo.manage.bindings.desired import Desired
+from pyvelo.manage.bindings.helpers import SEGMENT_REF, module_refs
+from pyvelo.manage.bindings.module_writes import module_payload
+from pyvelo.manage.bindings.put_helpers import with_module
+from pyvelo.manage.identity import followed, ids_by_name
+from pyvelo.manage.model import ResourceKey, ServiceGroup
+from pyvelo.manage.model.common import GLOBAL_SEGMENT, PortRange
+from pyvelo.manage.model.service_group import CodeRange, IcmpMatch
+from pyvelo.manage.observe import observe
+from pyvelo.manage.operations import Operation
+from pyvelo.manage.operations.change import (
     AssignProfile,
     GroupUpdate,
     SetDeviceSecretsOff,
@@ -44,28 +44,28 @@ from pyvelo.config.operations.change import (
     UpdateServiceGroupTcp,
     UpdateServiceGroupUdp,
 )
-from pyvelo.config.operations.create import (
+from pyvelo.manage.operations.create import (
     CreateAddressGroup,
     CreateProfile,
     CreateServiceGroup,
     ProvisionEdge,
 )
-from pyvelo.config.operations.delete import (
+from pyvelo.manage.operations.delete import (
     DeleteAddressGroup,
     DeleteEdge,
     DeleteProfile,
     DeleteServiceGroup,
 )
-from pyvelo.config.operations.rename import (
+from pyvelo.manage.operations.rename import (
     RENAMES,
     RenameAddressGroup,
     RenameEdge,
     RenameProfile,
     RenameServiceGroup,
 )
-from pyvelo.config.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
-from pyvelo.config.snapshot import Snapshot
-from pyvelo.config.verify import call_problems
+from pyvelo.manage.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
+from pyvelo.manage.snapshot import Snapshot
+from pyvelo.manage.verify import call_problems
 from pyvelo.core.json import Json
 from schedule_documents import DOCS
 from schedule_helpers import GROUP, HUB, HUB_1, SPOKE, SPOKE_1, SPOKE_2

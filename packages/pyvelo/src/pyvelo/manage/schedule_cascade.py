@@ -7,14 +7,14 @@ Cascade: a write that removes `KeysOf` keys covers the referrers' removals of th
 from collections.abc import Mapping
 from dataclasses import replace
 
-from pyvelo.config.bindings.base import Source
-from pyvelo.config.compare import FieldChange, FieldOutcome, ResourceComparison
-from pyvelo.config.flatten import FieldPath, flatten, starts_with, under
-from pyvelo.config.markers import keys_of_sites, via_name
-from pyvelo.config.model import Resource, ResourceKey, Wanted
-from pyvelo.config.read import Observation, Seen, observed_flat
-from pyvelo.config.safety import removed_keys
-from pyvelo.config.steps import (
+from pyvelo.manage.bindings.base import Source
+from pyvelo.manage.compare import FieldChange, FieldOutcome, ResourceComparison
+from pyvelo.manage.flatten import FieldPath, flatten, starts_with, under
+from pyvelo.manage.markers import keys_of_sites, via_name
+from pyvelo.manage.model import Resource, ResourceKey, Wanted
+from pyvelo.manage.read import Observation, Seen, observed_flat
+from pyvelo.manage.safety import removed_keys
+from pyvelo.manage.steps import (
     SOURCE_ORDER,
     Hold,
     HoldCause,

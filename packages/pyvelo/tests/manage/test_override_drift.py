@@ -13,13 +13,13 @@ from execute_helpers import (
 from fake_vco import FakeVco
 from fake_vco_seed import Row
 from fill_helpers import row_named
-from pyvelo.config.adopt import Adopted
-from pyvelo.config.bindings.override_rows import override_row
-from pyvelo.config.bindings.put_helpers import fill_absent, stamped
-from pyvelo.config.load import Documents
-from pyvelo.config.model.edge_overrides import RoutedOverride
-from pyvelo.config.run_report import Stuck
-from pyvelo.config.selection import Named, SelectionRefused
+from pyvelo.manage.adopt import Adopted
+from pyvelo.manage.bindings.override_rows import override_row
+from pyvelo.manage.bindings.put_helpers import fill_absent, stamped
+from pyvelo.manage.load import Documents
+from pyvelo.manage.model.edge_overrides import RoutedOverride
+from pyvelo.manage.run_report import Stuck
+from pyvelo.manage.selection import Named, SelectionRefused
 from schedule_documents import DOCS
 from schedule_helpers import SPOKE_2, copy_hub_and_spokes, edit, load
 from vlan_override_helpers import edge_device_settings, spoke_profile_family

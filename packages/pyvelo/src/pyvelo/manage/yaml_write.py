@@ -14,13 +14,13 @@ from pydantic import BaseModel, ValidationError
 from ruamel.yaml import YAML
 from ruamel.yaml.emitter import RoundTripEmitter
 
-from pyvelo.config.flatten import FieldPath, flatten, render_path
-from pyvelo.config.load import empty_values, validation_problems
-from pyvelo.config.model_path import PathRefused
-from pyvelo.config.problems import DocumentError
-from pyvelo.config.yaml import load_yaml
-from pyvelo.config.yaml_check import intended, misplaced
-from pyvelo.config.yaml_edit import apply_edits, edited_spans
+from pyvelo.manage.flatten import FieldPath, flatten, render_path
+from pyvelo.manage.load import empty_values, validation_problems
+from pyvelo.manage.model_path import PathRefused
+from pyvelo.manage.problems import DocumentError
+from pyvelo.manage.yaml import load_yaml
+from pyvelo.manage.yaml_check import intended, misplaced
+from pyvelo.manage.yaml_edit import apply_edits, edited_spans
 from pyvelo.core.json import Json, Value, is_dict
 
 _DROPS = "ruamel.yaml would drop a comment line of this file; edit it by hand"

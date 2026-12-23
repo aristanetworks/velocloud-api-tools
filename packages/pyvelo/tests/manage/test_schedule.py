@@ -4,21 +4,21 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from pyvelo.config import schedule as schedule_module
-from pyvelo.config import supported
-from pyvelo.config.bindings.base import OPERATED
-from pyvelo.config.compare import Action, FieldOutcome
-from pyvelo.config.flatten import FieldPath
-from pyvelo.config.load import Documents
-from pyvelo.config.model import Resource
-from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.plan import plan_offline
-from pyvelo.config.problems import Problem
-from pyvelo.config.read import Observation, Seen
-from pyvelo.config.safety import ScheduleRefused
-from pyvelo.config.schedule import Schedule, schedule, schedule_offline
-from pyvelo.config.schedule_io import render_schedule
-from pyvelo.config.steps import HoldCause, Write, binding_field, source_of
+from pyvelo.manage import schedule as schedule_module
+from pyvelo.manage import supported
+from pyvelo.manage.bindings.base import OPERATED
+from pyvelo.manage.compare import Action, FieldOutcome
+from pyvelo.manage.flatten import FieldPath
+from pyvelo.manage.load import Documents
+from pyvelo.manage.model import Resource
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.plan import plan_offline
+from pyvelo.manage.problems import Problem
+from pyvelo.manage.read import Observation, Seen
+from pyvelo.manage.safety import ScheduleRefused
+from pyvelo.manage.schedule import Schedule, schedule, schedule_offline
+from pyvelo.manage.schedule_io import render_schedule
+from pyvelo.manage.steps import HoldCause, Write, binding_field, source_of
 from schedule_documents import (
     DEFAULTED,
     DOCS,

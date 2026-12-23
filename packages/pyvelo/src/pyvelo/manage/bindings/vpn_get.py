@@ -3,13 +3,13 @@
 from collections.abc import Mapping
 from typing import Final, TypedDict
 
-from pyvelo.config.bindings.base import (
+from pyvelo.manage.bindings.base import (
     KeyedBinding,
     Names,
     Read,
     Unrepresentable,
 )
-from pyvelo.config.bindings.helpers import (
+from pyvelo.manage.bindings.helpers import (
     SEGMENT_REF,
     as_list,
     as_object,
@@ -21,10 +21,10 @@ from pyvelo.config.bindings.helpers import (
     typed,
     unknown_key,
 )
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.model.profile import Vpn
-from pyvelo.config.operations.roles import EnableBackhaul, EnableHub
-from pyvelo.config.snapshot import ProfileWire
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.model.profile import Vpn
+from pyvelo.manage.operations.roles import EnableBackhaul, EnableHub
+from pyvelo.manage.snapshot import ProfileWire
 from pyvelo.core.json import Json, is_dict
 
 HUB_REF: Final = "deviceSettings:vpn:edgeHub"

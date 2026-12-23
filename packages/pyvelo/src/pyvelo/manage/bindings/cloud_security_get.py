@@ -2,21 +2,21 @@
 
 from typing import Final
 
-from pyvelo.config.bindings.base import (
+from pyvelo.manage.bindings.base import (
     KeyedBinding,
     Names,
     Read,
     Unrepresentable,
 )
-from pyvelo.config.bindings.helpers import (
+from pyvelo.manage.bindings.helpers import (
     as_object,
     built,
     expect,
     per_segment,
     segment_refs,
 )
-from pyvelo.config.model.profile import CloudSecurity
-from pyvelo.config.snapshot import ProfileWire
+from pyvelo.manage.model.profile import CloudSecurity
+from pyvelo.manage.snapshot import ProfileWire
 from pyvelo.core.json import Json, is_dict
 
 PROVIDER_REF: Final = "deviceSettings:css:provider"

@@ -12,22 +12,22 @@ from lab_stages import (
 )
 from put_context import desired_at, held_skips, resources_at, wire_of
 from put_frames_lan import ignored_blocks_deleted
-from pyvelo.config.bindings.module_writes import (
+from pyvelo.manage.bindings.module_writes import (
     CREATION_PUTS,
     module_payload,
     put_creation,
     put_source,
 )
-from pyvelo.config.bindings.puts import (
+from pyvelo.manage.bindings.puts import (
     EDGE_PUTS,
     EDGE_SEGMENT_PUTS,
     PROFILE_PUTS,
     PROFILE_SEGMENT_PUTS,
 )
-from pyvelo.config.bindings.resources_ops import CREATION_WRITES
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.read import Observation, read_snapshot
-from pyvelo.config.snapshot import EDGE_MODULES_IF_PRESENT
+from pyvelo.manage.bindings.resources_ops import CREATION_WRITES
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.read import Observation, read_snapshot
+from pyvelo.manage.snapshot import EDGE_MODULES_IF_PRESENT
 from pyvelo.wire.fills import blocks_added
 
 FIELDS: Final = {

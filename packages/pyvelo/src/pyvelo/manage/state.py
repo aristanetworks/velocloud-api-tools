@@ -11,9 +11,9 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Final, NamedTuple, Protocol
 
-from pyvelo.config.compare import FieldChange
-from pyvelo.config.flatten import FieldPath, Flat, within
-from pyvelo.config.model import ResourceKey
+from pyvelo.manage.compare import FieldChange
+from pyvelo.manage.flatten import FieldPath, Flat, within
+from pyvelo.manage.model import ResourceKey
 from pyvelo.core.json import Absent, Json
 from pyvelo.wire.fills import FilledModule
 

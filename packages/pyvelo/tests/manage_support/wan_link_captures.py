@@ -2,8 +2,8 @@ import json
 from typing import Any, Final
 
 from lab_stages import LAB, SPOKE_EDGES_STAGE, edge_at, edited
-from pyvelo.config.bindings.base import Names
-from pyvelo.config.snapshot import EdgeWire
+from pyvelo.manage.bindings.base import Names
+from pyvelo.manage.snapshot import EdgeWire
 
 CAPTURES: Final = LAB / "wan_links"
 

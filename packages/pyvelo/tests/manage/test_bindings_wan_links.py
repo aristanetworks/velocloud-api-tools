@@ -2,9 +2,9 @@ from ipaddress import IPv4Address
 from typing import Any, Final, NamedTuple
 
 import pytest
-from pyvelo.config.bindings.base import Read, Unrepresentable
-from pyvelo.config.bindings.wan_links_get import WAN_LINKS
-from pyvelo.config.model.wan_link import (
+from pyvelo.manage.bindings.base import Read, Unrepresentable
+from pyvelo.manage.bindings.wan_links_get import WAN_LINKS
+from pyvelo.manage.model.wan_link import (
     ClassesOfService,
     ManualBandwidth,
     MeasuredBandwidth,
@@ -12,7 +12,7 @@ from pyvelo.config.model.wan_link import (
     StaticSla,
     WanLink,
 )
-from pyvelo.config.read import read_edge
+from pyvelo.manage.read import read_edge
 from wan_link_captures import capture, changed, spoke_with, with_rows
 
 PLAN_CASES: Final = (

@@ -5,14 +5,14 @@ from typing import Any, Final
 
 import pytest
 from lab_stages import WRITE_CHECKS, Change, edited, profile_at
-from pyvelo.config.bindings import interface_rows, vlan_dhcp_get, vlans_get
-from pyvelo.config.bindings.base import Names, Read, Unrepresentable
-from pyvelo.config.bindings.interfaces_get import INTERFACES
-from pyvelo.config.bindings.vlans_get import VLANS
-from pyvelo.config.model.common import lan_ports
-from pyvelo.config.model.profile import Access, Interface, ModelSettings, Routed, Trunk
-from pyvelo.config.model.vlan import DhcpServer, PerEdge, Shared, Vlan
-from pyvelo.config.snapshot import ProfileWire
+from pyvelo.manage.bindings import interface_rows, vlan_dhcp_get, vlans_get
+from pyvelo.manage.bindings.base import Names, Read, Unrepresentable
+from pyvelo.manage.bindings.interfaces_get import INTERFACES
+from pyvelo.manage.bindings.vlans_get import VLANS
+from pyvelo.manage.model.common import lan_ports
+from pyvelo.manage.model.profile import Access, Interface, ModelSettings, Routed, Trunk
+from pyvelo.manage.model.vlan import DhcpServer, PerEdge, Shared, Vlan
+from pyvelo.manage.snapshot import ProfileWire
 from pyvelo.core.json import Json
 from pyvelo.wire import routed_rows
 from pyvelo.wire.families import FAMILIES

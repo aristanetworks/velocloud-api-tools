@@ -3,15 +3,15 @@ from functools import cache
 from typing import Final
 
 import pytest
-from pyvelo.config import operations as ops
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.operations.change import SetDeviceSecretsOff
-from pyvelo.config.operations.create import CREATES
-from pyvelo.config.operations.roles import EnableBackhaul, EnableHub
-from pyvelo.config.plan import plan_offline
-from pyvelo.config.read import observed_flats
-from pyvelo.config.schedule import Schedule, schedule
-from pyvelo.config.steps import Call, Step, Write, render_step
+from pyvelo.manage import operations as ops
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.operations.change import SetDeviceSecretsOff
+from pyvelo.manage.operations.create import CREATES
+from pyvelo.manage.operations.roles import EnableBackhaul, EnableHub
+from pyvelo.manage.plan import plan_offline
+from pyvelo.manage.read import observed_flats
+from pyvelo.manage.schedule import Schedule, schedule
+from pyvelo.manage.steps import Call, Step, Write, render_step
 from schedule_documents import DOCS, SPOKE_PROFILE_SETTINGS, with_edge
 from schedule_helpers import (
     SPOKE_2,

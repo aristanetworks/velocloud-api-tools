@@ -3,25 +3,25 @@
 from collections.abc import Mapping
 from typing import Final, Literal
 
-from pyvelo.config.bindings.base import Unrepresentable
-from pyvelo.config.bindings.desired import Desired, PutError
-from pyvelo.config.bindings.helpers import (
+from pyvelo.manage.bindings.base import Unrepresentable
+from pyvelo.manage.bindings.desired import Desired, PutError
+from pyvelo.manage.bindings.helpers import (
     as_object,
     named_row,
     with_named,
     without_named,
 )
-from pyvelo.config.bindings.interface_rows import TYPICAL_BY_ROLE, WIRE_ADDRESSING
-from pyvelo.config.bindings.interfaces_get import INTERFACES
-from pyvelo.config.bindings.put_helpers import (
+from pyvelo.manage.bindings.interface_rows import TYPICAL_BY_ROLE, WIRE_ADDRESSING
+from pyvelo.manage.bindings.interfaces_get import INTERFACES
+from pyvelo.manage.bindings.put_helpers import (
     rebuilt,
     segment_id,
     stamped,
     with_module,
 )
-from pyvelo.config.bindings.vlans_get import networks, vlan_id_of
-from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.model.profile import (
+from pyvelo.manage.bindings.vlans_get import networks, vlan_id_of
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.model.profile import (
     Access,
     Disabled,
     Interface,
@@ -29,7 +29,7 @@ from pyvelo.config.model.profile import (
     Routed,
     Trunk,
 )
-from pyvelo.config.snapshot import ProfileWire
+from pyvelo.manage.snapshot import ProfileWire
 from pyvelo.core.json import Json, dig, is_dict, is_list
 from pyvelo.wire import TemplateName
 from pyvelo.wire.routed_rows import (

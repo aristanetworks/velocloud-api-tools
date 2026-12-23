@@ -2,10 +2,10 @@
 
 from ipaddress import IPv4Network
 
-from pyvelo.config.bindings.base import Unrepresentable
-from pyvelo.config.bindings.desired import Desired, PutError
-from pyvelo.config.bindings.put_helpers import stamped
-from pyvelo.config.bindings.resources_get import (
+from pyvelo.manage.bindings.base import Unrepresentable
+from pyvelo.manage.bindings.desired import Desired, PutError
+from pyvelo.manage.bindings.put_helpers import stamped
+from pyvelo.manage.bindings.resources_get import (
     GroupEntries,
     address_group_domains,
     address_group_prefixes,

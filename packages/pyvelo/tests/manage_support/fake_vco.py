@@ -14,17 +14,17 @@ from fake_vco_seed import seed
 from lab_stages import FIXTURES
 from lab_vco import ENTERPRISE, catalogue
 from pyvelo.client import VcoClient
-from pyvelo.config.bindings.helpers import as_list, as_object
-from pyvelo.config.load import Documents
-from pyvelo.config.observe import observe
-from pyvelo.config.snapshot import Snapshot
+from pyvelo.manage.bindings.helpers import as_list, as_object
+from pyvelo.manage.load import Documents
+from pyvelo.manage.observe import observe
+from pyvelo.manage.snapshot import Snapshot
 from pyvelo.core.json import Json, copy_json
-from pyvelo.testing import (
+from manage_testing import (
     ModuleStore,
     make_jsonrpc_response,
     make_transport,
 )
-from pyvelo.testing.answers import READS
+from manage_testing.answers import READS
 from pyvelo.wire.families import family_of
 
 if TYPE_CHECKING:

@@ -70,7 +70,7 @@ def _value(entry: dict[str, Json], key: str) -> Value:
 def _loaded() -> tuple[
     tuple[Rewrite, ...], tuple[ErrorAnswer, ...], Mapping[str, ReadAnswer]
 ]:
-    text = files("pyvelo.testing").joinpath(ANSWERS_FILE).read_text(encoding="utf-8")
+    text = files("manage_testing").joinpath(ANSWERS_FILE).read_text(encoding="utf-8")
     data = cast("dict[str, list[dict[str, Json]]]", json.loads(text))
     rewrites = tuple(
         Rewrite(

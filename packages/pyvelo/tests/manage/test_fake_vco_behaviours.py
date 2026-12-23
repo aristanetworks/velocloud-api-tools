@@ -15,9 +15,9 @@ from lab_replay import lab_edge_module
 from lab_stages import FIXTURES, VLAN_UI, WRITE_CHECKS, stage_json
 from pyvelo.client.enums.edge import ModelNumber
 from pyvelo.client.schemas.edge import CreateEdge, EnableEdgeBackHaul, EnableEdgeHub
-from pyvelo.config.bindings.rules_get import ADDRESS_GROUP_REF
+from pyvelo.manage.bindings.rules_get import ADDRESS_GROUP_REF
 from pyvelo.core.json import Json, is_dict, is_list
-from pyvelo.testing.answers import ERRORS
+from manage_testing.answers import ERRORS
 from pyvelo.wire.fills import completed, newest_fill
 from wire_approx import comparable
 

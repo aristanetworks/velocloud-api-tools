@@ -3,10 +3,10 @@
 from collections.abc import Mapping
 from dataclasses import replace
 
-from pyvelo.config.flatten import Flat
-from pyvelo.config.load import Documents
-from pyvelo.config.model import Edge, ResourceKey
-from pyvelo.config.rule_comments import with_comments_kept
+from pyvelo.manage.flatten import Flat
+from pyvelo.manage.load import Documents
+from pyvelo.manage.model import Edge, ResourceKey
+from pyvelo.manage.rule_comments import with_comments_kept
 
 
 def _edge(desired: Documents, observed: Mapping[ResourceKey, Flat], name: str) -> Edge:

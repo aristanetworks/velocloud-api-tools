@@ -2,7 +2,7 @@ from typing import Final
 
 from lab_pair_rows import LAN, MODELS, VLANS, Pair, check, lab, provisioned
 from lab_stages import VLAN_UI
-from pyvelo.config.model import ResourceKey
+from pyvelo.manage.model import ResourceKey
 from schedule_helpers import HUB, SPOKE, SPOKE_1, SPOKE_2
 
 VLAN_UI_PROFILE: Final = ResourceKey("Profile", "chk-vlan-p")

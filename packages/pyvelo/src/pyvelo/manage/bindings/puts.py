@@ -13,7 +13,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Final
 
-from pyvelo.config.bindings import (
+from pyvelo.manage.bindings import (
     ADDRESS_GROUP,
     EDGE,
     EDGE_SEGMENT,
@@ -21,28 +21,28 @@ from pyvelo.config.bindings import (
     PROFILE_SEGMENT,
     SERVICE_GROUP,
 )
-from pyvelo.config.bindings.address_group_put import (
+from pyvelo.manage.bindings.address_group_put import (
     put_address_group_domains,
     put_address_group_prefixes,
 )
-from pyvelo.config.bindings.base import (
+from pyvelo.manage.bindings.base import (
     FieldReader,
     KeyedBinding,
 )
-from pyvelo.config.bindings.bgp_get import BGP
-from pyvelo.config.bindings.bgp_put import put_bgp
-from pyvelo.config.bindings.business_policy_get import (
+from pyvelo.manage.bindings.bgp_get import BGP
+from pyvelo.manage.bindings.bgp_put import put_bgp
+from pyvelo.manage.bindings.business_policy_get import (
     BUSINESS_POLICY,
     DEFAULT_RULE_ACTIONS,
 )
-from pyvelo.config.bindings.business_policy_put import (
+from pyvelo.manage.bindings.business_policy_put import (
     put_business_policy,
     put_default_rules,
 )
-from pyvelo.config.bindings.cloud_security_get import CLOUD_SECURITY
-from pyvelo.config.bindings.cloud_security_put import put_cloud_security
-from pyvelo.config.bindings.desired import Desired
-from pyvelo.config.bindings.edge_lan import (
+from pyvelo.manage.bindings.cloud_security_get import CLOUD_SECURITY
+from pyvelo.manage.bindings.cloud_security_put import put_cloud_security
+from pyvelo.manage.bindings.desired import Desired
+from pyvelo.manage.bindings.edge_lan import (
     EDGE_INTERFACES,
     EDGE_OVERRIDES,
     EDGE_VLANS,
@@ -50,29 +50,29 @@ from pyvelo.config.bindings.edge_lan import (
     EdgeLan,
     EdgeReadingField,
 )
-from pyvelo.config.bindings.edge_lan_put import LanEdit, LanStep, put_lan
-from pyvelo.config.bindings.firewall_get import FIREWALL
-from pyvelo.config.bindings.firewall_put import put_firewall
-from pyvelo.config.bindings.interfaces_get import INTERFACES
-from pyvelo.config.bindings.interfaces_put import put_models
-from pyvelo.config.bindings.resources_get import (
+from pyvelo.manage.bindings.edge_lan_put import LanEdit, LanStep, put_lan
+from pyvelo.manage.bindings.firewall_get import FIREWALL
+from pyvelo.manage.bindings.firewall_put import put_firewall
+from pyvelo.manage.bindings.interfaces_get import INTERFACES
+from pyvelo.manage.bindings.interfaces_put import put_models
+from pyvelo.manage.bindings.resources_get import (
     ADDRESS_GROUP_DOMAINS,
     ADDRESS_GROUP_PREFIXES,
 )
-from pyvelo.config.bindings.service_group_wire import (
+from pyvelo.manage.bindings.service_group_wire import (
     SERVICE_GROUP_BINDINGS,
     field_put,
     with_icmp_types,
     with_ports,
 )
-from pyvelo.config.bindings.vlans_get import VLANS
-from pyvelo.config.bindings.vlans_put import put_vlans
-from pyvelo.config.bindings.vpn_get import VPN
-from pyvelo.config.bindings.vpn_put import put_vpn
-from pyvelo.config.bindings.wan_links_get import WAN_LINKS
-from pyvelo.config.bindings.wan_links_put import put_wan_links
-from pyvelo.config.model.service_group import ICMP_FIELDS, PORT_FIELDS
-from pyvelo.config.snapshot import EdgeWire, ProfileWire
+from pyvelo.manage.bindings.vlans_get import VLANS
+from pyvelo.manage.bindings.vlans_put import put_vlans
+from pyvelo.manage.bindings.vpn_get import VPN
+from pyvelo.manage.bindings.vpn_put import put_vpn
+from pyvelo.manage.bindings.wan_links_get import WAN_LINKS
+from pyvelo.manage.bindings.wan_links_put import put_wan_links
+from pyvelo.manage.model.service_group import ICMP_FIELDS, PORT_FIELDS
+from pyvelo.manage.snapshot import EdgeWire, ProfileWire
 from pyvelo.core.json import Json
 
 

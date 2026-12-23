@@ -7,17 +7,17 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Final, NamedTuple
 
-from pyvelo.config.bindings.base import Source
-from pyvelo.config.bindings.helpers import edge_profile_data, module_data
-from pyvelo.config.bindings.module_writes import module_payload
-from pyvelo.config.completion import Decision, FillAction, Inputs, WriteKind, decide
-from pyvelo.config.load import Documents
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.plan import resource_order
-from pyvelo.config.read import Holds
-from pyvelo.config.snapshot import Snapshot
-from pyvelo.config.state import EMPTY, Completion, ModuleKey, State
-from pyvelo.config.steps import Step, Write, holding
+from pyvelo.manage.bindings.base import Source
+from pyvelo.manage.bindings.helpers import edge_profile_data, module_data
+from pyvelo.manage.bindings.module_writes import module_payload
+from pyvelo.manage.completion import Decision, FillAction, Inputs, WriteKind, decide
+from pyvelo.manage.load import Documents
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.plan import resource_order
+from pyvelo.manage.read import Holds
+from pyvelo.manage.snapshot import Snapshot
+from pyvelo.manage.state import EMPTY, Completion, ModuleKey, State
+from pyvelo.manage.steps import Step, Write, holding
 from pyvelo.core.json import Json, same_json
 from pyvelo.wire.fills import (
     FILLED_MODULES,

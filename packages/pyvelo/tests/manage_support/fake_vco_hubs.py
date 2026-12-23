@@ -4,7 +4,7 @@ from typing import Final
 
 from fake_vco_behaviours import Fake
 from pyvelo.core.json import Json
-from pyvelo.testing import ModuleStore
+from manage_testing import ModuleStore
 
 DELETE_PROFILE: Final = "configuration/deleteConfiguration"
 EDGE_HUB: Final = "edgeHub"

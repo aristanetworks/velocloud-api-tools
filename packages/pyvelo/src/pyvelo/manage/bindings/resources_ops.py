@@ -4,9 +4,9 @@ from collections.abc import Callable, Mapping
 from ipaddress import IPv4Network
 from typing import Final, TypeIs
 
-from pyvelo.config.bindings.base import Source
-from pyvelo.config.bindings.field_ops import FieldOperations, ResourceFieldOperations
-from pyvelo.config.model import (
+from pyvelo.manage.bindings.base import Source
+from pyvelo.manage.bindings.field_ops import FieldOperations, ResourceFieldOperations
+from pyvelo.manage.model import (
     AddressGroup,
     Edge,
     Profile,
@@ -14,10 +14,10 @@ from pyvelo.config.model import (
     ResourceKey,
     ServiceGroup,
 )
-from pyvelo.config.model.common import PortRange, Ports
-from pyvelo.config.model.service_group import EntryField, IcmpMatch
-from pyvelo.config.operations import Operation, Outcomes, Refused
-from pyvelo.config.operations.change import (
+from pyvelo.manage.model.common import PortRange, Ports
+from pyvelo.manage.model.service_group import EntryField, IcmpMatch
+from pyvelo.manage.operations import Operation, Outcomes, Refused
+from pyvelo.manage.operations.change import (
     AssignProfile,
     SetDeviceSecretsOff,
     UpdateAddressGroupDomains,
@@ -27,19 +27,19 @@ from pyvelo.config.operations.change import (
     UpdateServiceGroupTcp,
     UpdateServiceGroupUdp,
 )
-from pyvelo.config.operations.create import (
+from pyvelo.manage.operations.create import (
     CreateAddressGroup,
     CreateProfile,
     CreateServiceGroup,
     ProvisionEdge,
 )
-from pyvelo.config.operations.delete import (
+from pyvelo.manage.operations.delete import (
     DeleteAddressGroup,
     DeleteEdge,
     DeleteProfile,
     DeleteServiceGroup,
 )
-from pyvelo.config.ownership import Kind
+from pyvelo.manage.ownership import Kind
 
 
 def _changed[T](before: T | None, after: T | None) -> T | None:

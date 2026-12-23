@@ -5,22 +5,22 @@ from typing import Final, Literal, NamedTuple, TypeAliasType, get_args
 
 import pytest
 from lab_stages import snapshot
-from pyvelo.config import bindings
-from pyvelo.config.bindings.resources_ops import (
+from pyvelo.manage import bindings
+from pyvelo.manage.bindings.resources_ops import (
     CREATION_CALLS,
     create_operation,
     delete_operation,
 )
-from pyvelo.config.bindings.vpn_get import shown_roles
-from pyvelo.config.bindings.vpn_ops import vpn_operations
-from pyvelo.config.compare import Action, FieldChange, FieldOutcome, ResourceComparison
-from pyvelo.config.flatten import FieldPath
-from pyvelo.config.life import Life
-from pyvelo.config.model import Profile, ResourceKey, ServiceGroup
-from pyvelo.config.model.common import GLOBAL_SEGMENT, NAME
-from pyvelo.config.model.profile import Vpn
-from pyvelo.config.model.service_group import IcmpMatch
-from pyvelo.config.operations import (
+from pyvelo.manage.bindings.vpn_get import shown_roles
+from pyvelo.manage.bindings.vpn_ops import vpn_operations
+from pyvelo.manage.compare import Action, FieldChange, FieldOutcome, ResourceComparison
+from pyvelo.manage.flatten import FieldPath
+from pyvelo.manage.life import Life
+from pyvelo.manage.model import Profile, ResourceKey, ServiceGroup
+from pyvelo.manage.model.common import GLOBAL_SEGMENT, NAME
+from pyvelo.manage.model.profile import Vpn
+from pyvelo.manage.model.service_group import IcmpMatch
+from pyvelo.manage.operations import (
     Change,
     Operation,
     Outcomes,
@@ -30,7 +30,7 @@ from pyvelo.config.operations import (
     is_delete,
     is_rename,
 )
-from pyvelo.config.operations.change import (
+from pyvelo.manage.operations.change import (
     AssignProfile,
     SetDeviceSecretsOff,
     UpdateAddressGroupDomains,
@@ -40,7 +40,7 @@ from pyvelo.config.operations.change import (
     UpdateServiceGroupTcp,
     UpdateServiceGroupUdp,
 )
-from pyvelo.config.operations.create import (
+from pyvelo.manage.operations.create import (
     CREATES,
     Create,
     CreateAddressGroup,
@@ -48,7 +48,7 @@ from pyvelo.config.operations.create import (
     CreateServiceGroup,
     ProvisionEdge,
 )
-from pyvelo.config.operations.delete import (
+from pyvelo.manage.operations.delete import (
     DELETES,
     Delete,
     DeleteAddressGroup,
@@ -56,8 +56,8 @@ from pyvelo.config.operations.delete import (
     DeleteProfile,
     DeleteServiceGroup,
 )
-from pyvelo.config.operations.record import Created, Phase, VerifiedBy
-from pyvelo.config.operations.rename import (
+from pyvelo.manage.operations.record import Created, Phase, VerifiedBy
+from pyvelo.manage.operations.rename import (
     RENAMES,
     Rename,
     RenameAddressGroup,
@@ -65,11 +65,11 @@ from pyvelo.config.operations.rename import (
     RenameProfile,
     RenameServiceGroup,
 )
-from pyvelo.config.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
-from pyvelo.config.ownership import Kind
-from pyvelo.config.read import read_snapshot
-from pyvelo.config.steps import Call, source_of, steps_for
-from pyvelo.config.steps_calls import FIELD_OPERATIONS
+from pyvelo.manage.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
+from pyvelo.manage.ownership import Kind
+from pyvelo.manage.read import read_snapshot
+from pyvelo.manage.steps import Call, source_of, steps_for
+from pyvelo.manage.steps_calls import FIELD_OPERATIONS
 from schedule_documents import DEFAULTED
 from schedule_helpers import GROUP, HUB, HUB_1, SPOKE, SPOKE_1
 

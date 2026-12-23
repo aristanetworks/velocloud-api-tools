@@ -4,30 +4,30 @@ from typing import Any, Final
 import pytest
 from lab_stages import edited, profile_at, readable, snapshot
 from put_context import desired_at
-from pyvelo.config.bindings.business_policy_get import (
+from pyvelo.manage.bindings.business_policy_get import (
     BUSINESS_POLICY,
     DEFAULT_RULE_ACTIONS,
 )
-from pyvelo.config.bindings.desired import PutError
-from pyvelo.config.bindings.module_writes import put_source
-from pyvelo.config.bindings.puts import (
+from pyvelo.manage.bindings.desired import PutError
+from pyvelo.manage.bindings.module_writes import put_source
+from pyvelo.manage.bindings.puts import (
     BUSINESS_POLICY_PUT,
     DEFAULT_RULE_ACTIONS_PUT,
     FIREWALL_PUT,
     PROFILE_SEGMENT_PUTS,
 )
-from pyvelo.config.bindings.rules_get import TRAFFIC_KEYS
-from pyvelo.config.model import Profile, ResourceKey
-from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.model.policy import (
+from pyvelo.manage.bindings.rules_get import TRAFFIC_KEYS
+from pyvelo.manage.model import Profile, ResourceKey
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.model.policy import (
     BusinessPolicyRule,
     DefaultRuleAction,
     DefaultRuleName,
     PolicyAction,
     PolicyMatch,
 )
-from pyvelo.config.read import read_snapshot
-from pyvelo.config.snapshot import ProfileWire
+from pyvelo.manage.read import read_snapshot
+from pyvelo.manage.snapshot import ProfileWire
 from templates_at import key_paths
 
 NEW_RULE: Final = BusinessPolicyRule(

@@ -5,8 +5,8 @@ from execute_helpers import U1
 from fill_helpers import fill
 from lab_stages import SPOKE_EDGES_STAGE, snapshot
 from lab_vco import RELEASE
-from pyvelo.config.completion import Decision, FillAction, Inputs, WriteKind, decide
-from pyvelo.config.compliance import (
+from pyvelo.manage.completion import Decision, FillAction, Inputs, WriteKind, decide
+from pyvelo.manage.compliance import (
     Lacking,
     compliance,
     decisions,
@@ -15,10 +15,10 @@ from pyvelo.config.compliance import (
     release_fill,
     render_compliance,
 )
-from pyvelo.config.load import Documents
-from pyvelo.config.read import Holds
-from pyvelo.config.state import EMPTY, ModuleKey
-from pyvelo.config.steps import Write
+from pyvelo.manage.load import Documents
+from pyvelo.manage.read import Holds
+from pyvelo.manage.state import EMPTY, ModuleKey
+from pyvelo.manage.steps import Write
 from pyvelo.wire.fills import LackedBlock, newest_fill
 from schedule_helpers import HUB, SPOKE
 

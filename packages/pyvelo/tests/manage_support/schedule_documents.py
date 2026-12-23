@@ -3,14 +3,14 @@ from datetime import timedelta
 from ipaddress import IPv4Address
 from typing import Final
 
-from pyvelo.config.defaults import with_defaults
-from pyvelo.config.load import Documents
-from pyvelo.config.model import Edge, Profile, ResourceKey, ServiceGroup
-from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.model.edge import Neighbor
-from pyvelo.config.model.profile import BusinessPolicyRule, FirewallRule
-from pyvelo.config.model.target import Retire
-from pyvelo.config.model.vlan import DhcpServer
+from pyvelo.manage.defaults import with_defaults
+from pyvelo.manage.load import Documents
+from pyvelo.manage.model import Edge, Profile, ResourceKey, ServiceGroup
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.model.edge import Neighbor
+from pyvelo.manage.model.profile import BusinessPolicyRule, FirewallRule
+from pyvelo.manage.model.target import Retire
+from pyvelo.manage.model.vlan import DhcpServer
 from schedule_helpers import HUB_AND_SPOKES, SPOKE, load, observed
 
 DOCS: Final = load(HUB_AND_SPOKES)

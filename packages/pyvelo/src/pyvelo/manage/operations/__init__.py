@@ -8,8 +8,8 @@ of its record (record.py); none has a default.
 from dataclasses import dataclass
 from typing import Final, TypeIs
 
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.operations.change import (
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.operations.change import (
     GROUP_UPDATES,
     AssignProfile,
     GroupUpdate,
@@ -21,11 +21,11 @@ from pyvelo.config.operations.change import (
     UpdateServiceGroupTcp,
     UpdateServiceGroupUdp,
 )
-from pyvelo.config.operations.create import CREATES, Create
-from pyvelo.config.operations.delete import DELETES, Delete
-from pyvelo.config.operations.record import Phase
-from pyvelo.config.operations.rename import RENAMES, Rename
-from pyvelo.config.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
+from pyvelo.manage.operations.create import CREATES, Create
+from pyvelo.manage.operations.delete import DELETES, Delete
+from pyvelo.manage.operations.record import Phase
+from pyvelo.manage.operations.rename import RENAMES, Rename
+from pyvelo.manage.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
 
 
 @dataclass(frozen=True)

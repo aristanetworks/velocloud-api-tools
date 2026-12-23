@@ -8,10 +8,10 @@ import pytest
 from execute_helpers import run
 from fake_vco import FakeVco
 from lab_vco import RELEASE
-from pyvelo.config.compare import compare_resource
-from pyvelo.config.flatten import FieldPath, Flat
-from pyvelo.config.life import UNDER_CONSTRUCTION, Life
-from pyvelo.config.lifecycle import (
+from pyvelo.manage.compare import compare_resource
+from pyvelo.manage.flatten import FieldPath, Flat
+from pyvelo.manage.life import UNDER_CONSTRUCTION, Life
+from pyvelo.manage.lifecycle import (
     Facts,
     Guard,
     Impossible,
@@ -21,12 +21,12 @@ from pyvelo.config.lifecycle import (
     planned_life,
     scheduled_life,
 )
-from pyvelo.config.lives import lives
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.read import read_snapshot
-from pyvelo.config.run_context import reader
-from pyvelo.config.state_folder import FolderStore
-from pyvelo.config.store_writes import (
+from pyvelo.manage.lives import lives
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.read import read_snapshot
+from pyvelo.manage.run_context import reader
+from pyvelo.manage.state_folder import FolderStore
+from pyvelo.manage.store_writes import (
     StepKind,
     StoreWrite,
     after_unsent,

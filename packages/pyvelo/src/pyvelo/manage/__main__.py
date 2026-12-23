@@ -12,29 +12,29 @@ from pyvelo.client import VcoClient
 from pyvelo.client.credentials import get_vco_credentials
 from pyvelo.client.exceptions import VcoCredentialsError
 from pyvelo.client.protocol import VcoClientProtocol
-from pyvelo.config.adopt import adopt
-from pyvelo.config.compliance import observed_compliance, render_compliance
-from pyvelo.config.drift_report import drift_lines
-from pyvelo.config.flatten import render_path
-from pyvelo.config.load import Documents, load_documents
-from pyvelo.config.model import json_schemas
-from pyvelo.config.observe import ObserveError, observe
-from pyvelo.config.plan import holds_refusals, plan_offline, render_plan
-from pyvelo.config.plan_run import Planned, plan_unwritten
-from pyvelo.config.problems import DocumentError
-from pyvelo.config.read import read_snapshot, render_observations
-from pyvelo.config.run import apply, roll_back
-from pyvelo.config.run_report import RunReport, render_report
-from pyvelo.config.selection import (
+from pyvelo.manage.adopt import adopt
+from pyvelo.manage.compliance import observed_compliance, render_compliance
+from pyvelo.manage.drift_report import drift_lines
+from pyvelo.manage.flatten import render_path
+from pyvelo.manage.load import Documents, load_documents
+from pyvelo.manage.model import json_schemas
+from pyvelo.manage.observe import ObserveError, observe
+from pyvelo.manage.plan import holds_refusals, plan_offline, render_plan
+from pyvelo.manage.plan_run import Planned, plan_unwritten
+from pyvelo.manage.problems import DocumentError
+from pyvelo.manage.read import read_snapshot, render_observations
+from pyvelo.manage.run import apply, roll_back
+from pyvelo.manage.run_report import RunReport, render_report
+from pyvelo.manage.selection import (
     EVERYTHING,
     Selection,
     SelectionRefused,
     parse_selection,
 )
-from pyvelo.config.snapshot import Snapshot
-from pyvelo.config.state_folder import FolderStore
-from pyvelo.config.validate import check
-from pyvelo.config.yaml_write import WriteRefused
+from pyvelo.manage.snapshot import Snapshot
+from pyvelo.manage.state_folder import FolderStore
+from pyvelo.manage.validate import check
+from pyvelo.manage.yaml_write import WriteRefused
 
 _REFUSED: Final = 3
 _HELD: Final = 4
@@ -62,7 +62,7 @@ def _named(args: argparse.Namespace) -> _Named:
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="python -m pyvelo.config")
+    parser = argparse.ArgumentParser(prog="python -m pyvelo.manage")
     commands = parser.add_subparsers(dest="command", required=True)
     plan = commands.add_parser("plan", help="print the changes the files call for")
     plan.add_argument("directory", type=Path)

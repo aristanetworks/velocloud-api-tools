@@ -12,11 +12,11 @@ from fake_vco import (
     FakeVco,
 )
 from fake_vco_renames import UPDATE_GROUP
-from pyvelo.config.execute import Stop, execute
-from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.operations.roles import DisableBackhaul
-from pyvelo.config.state_folder import FolderStore
-from pyvelo.config.steps import Call
+from pyvelo.manage.execute import Stop, execute
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.operations.roles import DisableBackhaul
+from pyvelo.manage.state_folder import FolderStore
+from pyvelo.manage.steps import Call
 from schedule_documents import DOCS
 from schedule_edits import (
     GROUP_FILE,

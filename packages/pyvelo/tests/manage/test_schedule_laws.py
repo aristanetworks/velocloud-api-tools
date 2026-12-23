@@ -2,12 +2,12 @@ from config_strategies import Drawn, documents, edges, targets
 from drawn_documents import as_documents
 from hypothesis import assume, example, given
 from hypothesis import strategies as st
-from pyvelo.config.model import Edge, ResourceKey, Target
-from pyvelo.config.operations.change import SetDeviceSecretsOff
-from pyvelo.config.operations.create import CreateProfile, ProvisionEdge
-from pyvelo.config.plan import plan_offline
-from pyvelo.config.schedule import Schedule, schedule
-from pyvelo.config.steps import Call, Write
+from pyvelo.manage.model import Edge, ResourceKey, Target
+from pyvelo.manage.operations.change import SetDeviceSecretsOff
+from pyvelo.manage.operations.create import CreateProfile, ProvisionEdge
+from pyvelo.manage.plan import plan_offline
+from pyvelo.manage.schedule import Schedule, schedule
+from pyvelo.manage.steps import Call, Write
 from schedule_documents import retiring
 from schedule_helpers import between, outcome, solo_example
 

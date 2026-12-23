@@ -7,7 +7,7 @@ from typing import Any, cast, override
 
 import yaml
 
-from pyvelo.config.problems import DocumentError, Problem
+from pyvelo.manage.problems import DocumentError, Problem
 from pyvelo.core.json import Json
 
 _BOOL = re.compile(r"^(?:true|True|TRUE|false|False|FALSE)$")

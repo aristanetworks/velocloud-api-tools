@@ -2,29 +2,29 @@
 
 from collections.abc import Mapping
 
-from pyvelo.config.bindings.desired import Desired, PutError
-from pyvelo.config.bindings.firewall_get import (
+from pyvelo.manage.bindings.desired import Desired, PutError
+from pyvelo.manage.bindings.firewall_get import (
     COMMENTS_KEY,
     FIREWALL_IPV6,
     comment_messages,
     read_rule,
 )
-from pyvelo.config.bindings.helpers import as_list, as_object, rows_at
-from pyvelo.config.bindings.put_helpers import (
+from pyvelo.manage.bindings.helpers import as_list, as_object, rows_at
+from pyvelo.manage.bindings.put_helpers import (
     put_keyed,
     segment_entry,
     stamped,
     with_module,
 )
-from pyvelo.config.bindings.rules_put import (
+from pyvelo.manage.bindings.rules_put import (
     group_refs,
     rule_name,
     write_ip_version,
     write_traffic,
 )
-from pyvelo.config.model.common import ANY_NUMBER
-from pyvelo.config.model.profile import COMMENTS_ONLY_ADDED, FirewallRule, only_adds
-from pyvelo.config.snapshot import ProfileWire
+from pyvelo.manage.model.common import ANY_NUMBER
+from pyvelo.manage.model.profile import COMMENTS_ONLY_ADDED, FirewallRule, only_adds
+from pyvelo.manage.snapshot import ProfileWire
 from pyvelo.core.json import Json
 from pyvelo.wire.fills import completed, newest_fill
 

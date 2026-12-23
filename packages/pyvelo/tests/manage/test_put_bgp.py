@@ -7,13 +7,13 @@ from uuid import UUID
 import pytest
 from lab_stages import WRITE_CHECKS, edge_at, edited, readable
 from put_context import desired_at
-from pyvelo.config.bindings.bgp_get import BGP
-from pyvelo.config.bindings.desired import Desired, PutError
-from pyvelo.config.bindings.put_helpers import stamped
-from pyvelo.config.bindings.puts import BGP_PUT, EDGE_SEGMENT_PUTS
-from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.model.edge import Bgp, FilterRule, Neighbor
-from pyvelo.config.snapshot import EdgeWire
+from pyvelo.manage.bindings.bgp_get import BGP
+from pyvelo.manage.bindings.desired import Desired, PutError
+from pyvelo.manage.bindings.put_helpers import stamped
+from pyvelo.manage.bindings.puts import BGP_PUT, EDGE_SEGMENT_PUTS
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.model.edge import Bgp, FilterRule, Neighbor
+from pyvelo.manage.snapshot import EdgeWire
 from wire_approx import differences
 
 PROVISIONED: Final = "04-hub-edge-provisioned"

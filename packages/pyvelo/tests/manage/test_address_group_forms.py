@@ -5,17 +5,17 @@ import pytest
 from put_context import desired_at, names_at
 from pydantic import ValidationError
 from pyvelo.client.models.enterprise.object_group import AddressRuleType
-from pyvelo.config.bindings.address_group_put import (
+from pyvelo.manage.bindings.address_group_put import (
     put_address_group_domains,
     put_address_group_prefixes,
 )
-from pyvelo.config.bindings.base import Unrepresentable
-from pyvelo.config.bindings.resources_get import (
+from pyvelo.manage.bindings.base import Unrepresentable
+from pyvelo.manage.bindings.resources_get import (
     address_group_domains,
     address_group_prefixes,
 )
-from pyvelo.config.model import AddressGroup
-from pyvelo.config.read import read_object_group
+from pyvelo.manage.model import AddressGroup
+from pyvelo.manage.read import read_object_group
 from pyvelo.core.json import Json
 
 STAGE: Final = "16-rules"

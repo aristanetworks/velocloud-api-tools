@@ -15,8 +15,8 @@ from execute_helpers import (
 )
 from fake_vco import UPDATE
 from fake_vco_ui import ui_rename_profile
-from pyvelo.config.compare import FieldOutcome
-from pyvelo.config.state_folder import FolderStore
+from pyvelo.manage.compare import FieldOutcome
+from pyvelo.manage.state_folder import FolderStore
 from schedule_documents import DOCS, GROUP_ONLY
 from schedule_helpers import (
     GROUP,

@@ -3,7 +3,7 @@
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass
 
-from pyvelo.config.compare import (
+from pyvelo.manage.compare import (
     OUTSIDE,
     Action,
     FieldChange,
@@ -12,8 +12,8 @@ from pyvelo.config.compare import (
     compare_resource,
     reapplied,
 )
-from pyvelo.config.defaults import with_defaults
-from pyvelo.config.flatten import (
+from pyvelo.manage.defaults import with_defaults
+from pyvelo.manage.flatten import (
     FieldPath,
     Flat,
     flatten,
@@ -21,10 +21,10 @@ from pyvelo.config.flatten import (
     render_value,
     starts_with,
 )
-from pyvelo.config.life import NOT_YET_RECORDED, Life
-from pyvelo.config.load import Documents
-from pyvelo.config.markers import keys_of_sites, via_name
-from pyvelo.config.model import RESOURCES, ResourceKey, Wanted
+from pyvelo.manage.life import NOT_YET_RECORDED, Life
+from pyvelo.manage.load import Documents
+from pyvelo.manage.markers import keys_of_sites, via_name
+from pyvelo.manage.model import RESOURCES, ResourceKey, Wanted
 from pyvelo.core.json import ABSENT
 
 

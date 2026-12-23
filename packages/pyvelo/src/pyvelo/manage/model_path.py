@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from pyvelo.config.flatten import (
+from pyvelo.manage.flatten import (
     FieldPath,
     is_model,
     item_type,
@@ -14,7 +14,7 @@ from pyvelo.config.flatten import (
     shape_of,
     tagged_field,
 )
-from pyvelo.config.ownership import (
+from pyvelo.manage.ownership import (
     Atomic,
     Granular,
     KeyedMap,

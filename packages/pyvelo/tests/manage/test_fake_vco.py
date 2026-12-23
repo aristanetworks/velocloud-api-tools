@@ -9,10 +9,10 @@ from lab_stages import entries, stage_json
 from pyvelo.client.schemas.edge import SetEdgeEnterpriseConfiguration
 from pyvelo.client.schemas.enterprise import GetEnterprise
 from pyvelo.client.schemas.profiles import CreateProfile
-from pyvelo.config.observe import observe
-from pyvelo.config.ownership import Kind
-from pyvelo.config.read import read_snapshot, render_observations
-from pyvelo.config.snapshot import OBJECT_ROW, Snapshot
+from pyvelo.manage.observe import observe
+from pyvelo.manage.ownership import Kind
+from pyvelo.manage.read import read_snapshot, render_observations
+from pyvelo.manage.snapshot import OBJECT_ROW, Snapshot
 
 GOLDENS = Path(__file__).parent / "lab_reads"
 

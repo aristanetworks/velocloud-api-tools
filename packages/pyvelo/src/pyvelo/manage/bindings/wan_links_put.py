@@ -13,24 +13,24 @@ from functools import cache
 from ipaddress import IPv4Address
 from typing import Final, NamedTuple
 
-from pyvelo.config.bindings.base import Unrepresentable
-from pyvelo.config.bindings.desired import Desired, PutError
-from pyvelo.config.bindings.helpers import as_object, rows_at
-from pyvelo.config.bindings.put_helpers import put_keyed, stamped, with_module
-from pyvelo.config.bindings.wan_links_get import (
+from pyvelo.manage.bindings.base import Unrepresentable
+from pyvelo.manage.bindings.desired import Desired, PutError
+from pyvelo.manage.bindings.helpers import as_object, rows_at
+from pyvelo.manage.bindings.put_helpers import put_keyed, stamped, with_module
+from pyvelo.manage.bindings.wan_links_get import (
     BANDWIDTH_FIELDS,
     SLA_FIELDS,
     link_ports,
     on_discovered_port,
     read_link,
 )
-from pyvelo.config.model.wan_link import (
+from pyvelo.manage.model.wan_link import (
     ManualBandwidth,
     ServiceClass,
     StaticSla,
     WanLink,
 )
-from pyvelo.config.snapshot import EdgeWire
+from pyvelo.manage.snapshot import EdgeWire
 from pyvelo.core.json import Json, copy_json, is_dict, json_strings
 
 type _Write = Callable[[dict[str, Json], WanLink], None]

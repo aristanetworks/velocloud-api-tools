@@ -2,12 +2,12 @@
 
 from typing import Final, TypeIs
 
-from pyvelo.config.bindings.field_ops import SegmentFieldOperations
-from pyvelo.config.bindings.vpn_get import hub_key
-from pyvelo.config.model import ResourceKey
-from pyvelo.config.model.profile import Vpn
-from pyvelo.config.operations import Outcomes
-from pyvelo.config.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
+from pyvelo.manage.bindings.field_ops import SegmentFieldOperations
+from pyvelo.manage.bindings.vpn_get import hub_key
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.model.profile import Vpn
+from pyvelo.manage.operations import Outcomes
+from pyvelo.manage.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
 
 
 def _is_vpn(value: object) -> TypeIs[Vpn]:

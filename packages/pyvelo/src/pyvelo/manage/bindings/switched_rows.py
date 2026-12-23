@@ -11,9 +11,9 @@ Effective ports: the edge's switched rows, then the profile's rows it does not
 from collections.abc import Mapping, Sequence
 from typing import Literal
 
-from pyvelo.config.bindings.base import Read, Unrepresentable
-from pyvelo.config.bindings.desired import PutError
-from pyvelo.config.bindings.helpers import (
+from pyvelo.manage.bindings.base import Read, Unrepresentable
+from pyvelo.manage.bindings.desired import PutError
+from pyvelo.manage.bindings.helpers import (
     NOT_YET,
     as_list,
     as_object,
@@ -24,19 +24,19 @@ from pyvelo.config.bindings.helpers import (
     with_named,
     without_named,
 )
-from pyvelo.config.bindings.interface_rows import RowContext, read_switched
-from pyvelo.config.bindings.interfaces_put import ROUTED, SWITCHED, set_switched
-from pyvelo.config.bindings.override_rows import profile_row, take_over_refusal
-from pyvelo.config.bindings.put_helpers import edge_family_of
-from pyvelo.config.bindings.vlans_get import (
+from pyvelo.manage.bindings.interface_rows import RowContext, read_switched
+from pyvelo.manage.bindings.interfaces_put import ROUTED, SWITCHED, set_switched
+from pyvelo.manage.bindings.override_rows import profile_row, take_over_refusal
+from pyvelo.manage.bindings.put_helpers import edge_family_of
+from pyvelo.manage.bindings.vlans_get import (
     is_local,
     override_networks,
     vlan_id_of,
     vlan_names,
 )
-from pyvelo.config.model.edge_overrides import PortOverride, SwitchedOverride
-from pyvelo.config.model.profile import Disabled, Routed
-from pyvelo.config.snapshot import EdgeWire
+from pyvelo.manage.model.edge_overrides import PortOverride, SwitchedOverride
+from pyvelo.manage.model.profile import Disabled, Routed
+from pyvelo.manage.snapshot import EdgeWire
 from pyvelo.core.json import Json, copy_json, dig, is_dict
 
 

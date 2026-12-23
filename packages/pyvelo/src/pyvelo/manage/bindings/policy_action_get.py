@@ -4,8 +4,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final, TypedDict
 
-from pyvelo.config.bindings.base import Names, Read, Unrepresentable
-from pyvelo.config.bindings.helpers import (
+from pyvelo.manage.bindings.base import Names, Read, Unrepresentable
+from pyvelo.manage.bindings.helpers import (
     as_list,
     as_object,
     expect,
@@ -13,10 +13,10 @@ from pyvelo.config.bindings.helpers import (
     typed,
     unknown_key,
 )
-from pyvelo.config.bindings.policy_steering_get import STEERING_KEYS, read_steering
-from pyvelo.config.bindings.vpn_get import edge_name, hub_services
-from pyvelo.config.flatten import render_value
-from pyvelo.config.model.policy import (
+from pyvelo.manage.bindings.policy_steering_get import STEERING_KEYS, read_steering
+from pyvelo.manage.bindings.vpn_get import edge_name, hub_services
+from pyvelo.manage.flatten import render_value
+from pyvelo.manage.model.policy import (
     EdgeRoute,
     InternetRoute,
     NsdRoute,
@@ -26,7 +26,7 @@ from pyvelo.config.model.policy import (
     ServiceClass,
     Steering,
 )
-from pyvelo.config.snapshot import ProfileWire
+from pyvelo.manage.snapshot import ProfileWire
 from pyvelo.core.json import Json, is_dict
 
 SCOPES: Final[dict[str, Scope]] = {

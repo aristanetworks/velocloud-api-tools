@@ -12,17 +12,17 @@ from pyvelo.client.schemas.edge import (
     SetSecureDeviceSecretsOption,
 )
 from pyvelo.client.schemas.enterprise import UpdateObjectGroup
-from pyvelo.config.bindings.calls.ids import (
+from pyvelo.manage.bindings.calls.ids import (
     OperationError,
     group_row,
     id_of,
     updated_data,
     wire_named,
 )
-from pyvelo.config.bindings.desired import Desired
-from pyvelo.config.bindings.put_helpers import segment_row
-from pyvelo.config.operations import Change
-from pyvelo.config.operations.change import (
+from pyvelo.manage.bindings.desired import Desired
+from pyvelo.manage.bindings.put_helpers import segment_row
+from pyvelo.manage.operations import Change
+from pyvelo.manage.operations.change import (
     AssignProfile,
     GroupUpdate,
     SetDeviceSecretsOff,
@@ -31,13 +31,13 @@ from pyvelo.config.operations.change import (
     UpdateServiceGroupIcmpTypes,
     UpdateServiceGroupPorts,
 )
-from pyvelo.config.operations.roles import (
+from pyvelo.manage.operations.roles import (
     DisableBackhaul,
     EnableBackhaul,
     EnableHub,
     HubRole,
 )
-from pyvelo.config.snapshot import ProfileWire, Snapshot, vco_id
+from pyvelo.manage.snapshot import ProfileWire, Snapshot, vco_id
 
 
 def _role_request[R: (EnableEdgeHub, EnableEdgeBackHaul, DisableEdgeBackHaul)](

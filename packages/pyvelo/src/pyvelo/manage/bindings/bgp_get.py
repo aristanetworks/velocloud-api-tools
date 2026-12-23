@@ -5,13 +5,13 @@ from collections.abc import Mapping
 from ipaddress import IPv4Address, IPv4Network
 from typing import Final, Literal, TypedDict
 
-from pyvelo.config.bindings.base import (
+from pyvelo.manage.bindings.base import (
     KeyedBinding,
     Names,
     Read,
     Unrepresentable,
 )
-from pyvelo.config.bindings.helpers import (
+from pyvelo.manage.bindings.helpers import (
     as_object,
     built,
     expect,
@@ -23,9 +23,9 @@ from pyvelo.config.bindings.helpers import (
     typed,
     unknown_key,
 )
-from pyvelo.config.flatten import render_value
-from pyvelo.config.model.edge import Bgp, FilterRule, Neighbor
-from pyvelo.config.snapshot import EdgeWire
+from pyvelo.manage.flatten import render_value
+from pyvelo.manage.model.edge import Bgp, FilterRule, Neighbor
+from pyvelo.manage.snapshot import EdgeWire
 from pyvelo.core.json import Json, is_dict
 
 DIGITS: Final = re.compile(r"[0-9]+")

@@ -24,7 +24,7 @@ from pyvelo.resolvers.base import ResolverContext
 from pyvelo.resolvers.hub import HubResolver
 from pyvelo.resolvers.network_service import NetworkServiceResolver
 from pyvelo.resolvers.segment import SegmentResolver
-from pyvelo.testing.jsonrpc import make_transport
+from manage_testing.jsonrpc import make_transport
 
 
 def make_module_json(  # noqa: PLR0913 (existing: split it when it next changes)

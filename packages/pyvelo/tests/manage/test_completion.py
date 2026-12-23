@@ -2,7 +2,7 @@ from itertools import product
 from typing import Final
 
 import pytest
-from pyvelo.config.completion import (
+from pyvelo.manage.completion import (
     NOTHING,
     ROWS,
     CompletionError,

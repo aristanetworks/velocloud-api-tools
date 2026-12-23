@@ -2,12 +2,12 @@ from pathlib import Path
 
 from execute_helpers import converged, run, writes
 from fake_vco import FakeVco
-from pyvelo.config.adopt import Adopted, adopt
-from pyvelo.config.drift_report import drift_lines
-from pyvelo.config.load import Documents
-from pyvelo.config.run import roll_back
-from pyvelo.config.run_report import RunReport
-from pyvelo.config.selection import Named
+from pyvelo.manage.adopt import Adopted, adopt
+from pyvelo.manage.drift_report import drift_lines
+from pyvelo.manage.load import Documents
+from pyvelo.manage.run import roll_back
+from pyvelo.manage.run_report import RunReport
+from pyvelo.manage.selection import Named
 from schedule_helpers import load
 
 

@@ -3,17 +3,17 @@ from dataclasses import replace
 from typing import Final
 
 from lab_stages import renamed_in_vco, snapshot
-from pyvelo.config.compare import Action, FieldOutcome
-from pyvelo.config.flatten import FieldPath, Flat, flatten
-from pyvelo.config.identity import followed
-from pyvelo.config.load import Documents
-from pyvelo.config.model import Profile, ResourceKey
-from pyvelo.config.model.common import GLOBAL_SEGMENT, NAME
-from pyvelo.config.model.policy import PolicyAction, PolicyRoutes
-from pyvelo.config.model.rule_match import GroupRef
-from pyvelo.config.operations.roles import EnableBackhaul, EnableHub
-from pyvelo.config.read import observed_flats
-from pyvelo.config.renames import (
+from pyvelo.manage.compare import Action, FieldOutcome
+from pyvelo.manage.flatten import FieldPath, Flat, flatten
+from pyvelo.manage.identity import followed
+from pyvelo.manage.load import Documents
+from pyvelo.manage.model import Profile, ResourceKey
+from pyvelo.manage.model.common import GLOBAL_SEGMENT, NAME
+from pyvelo.manage.model.policy import PolicyAction, PolicyRoutes
+from pyvelo.manage.model.rule_match import GroupRef
+from pyvelo.manage.operations.roles import EnableBackhaul, EnableHub
+from pyvelo.manage.read import observed_flats
+from pyvelo.manage.renames import (
     Renames,
     rekeyed,
     renamed_flat,
@@ -21,9 +21,9 @@ from pyvelo.config.renames import (
     renamed_value,
     resolve,
 )
-from pyvelo.config.run_renames import rekeyed_seen
-from pyvelo.config.schedule import schedule
-from pyvelo.config.state import Building, State
+from pyvelo.manage.run_renames import rekeyed_seen
+from pyvelo.manage.schedule import schedule
+from pyvelo.manage.state import Building, State
 from pyvelo.core.json import Json
 from schedule_documents import DEFAULTED, DOCS, SEEN
 from schedule_helpers import (

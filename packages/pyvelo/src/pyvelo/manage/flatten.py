@@ -16,7 +16,7 @@ from typing import (
 from pydantic import BaseModel
 from pydantic.fields import FieldInfo
 
-from pyvelo.config.ownership import (
+from pyvelo.manage.ownership import (
     Atomic,
     CreateOnly,
     Granular,

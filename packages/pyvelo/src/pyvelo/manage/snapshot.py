@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Final, Literal
 
 from pyvelo.client.enums.enterprise import ObjectGroupType
-from pyvelo.config.ownership import ObjectGroupKind
+from pyvelo.manage.ownership import ObjectGroupKind
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.wire.families import family_of
 

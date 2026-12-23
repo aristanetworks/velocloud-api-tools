@@ -4,9 +4,9 @@ from collections.abc import Mapping, Sequence
 
 from pydantic import BaseModel, ValidationError
 
-from pyvelo.config.compare import same_value
-from pyvelo.config.flatten import FieldPath, flatten, starts_with
-from pyvelo.config.model_path import (
+from pyvelo.manage.compare import same_value
+from pyvelo.manage.flatten import FieldPath, flatten, starts_with
+from pyvelo.manage.model_path import (
     PathRefused,
     PathStep,
     is_order,
@@ -14,9 +14,9 @@ from pyvelo.config.model_path import (
     item_keys,
     model_steps,
 )
-from pyvelo.config.ownership import Atomic, Ordered, Shape
-from pyvelo.config.renames import Moved, renamed_leaves
-from pyvelo.config.yaml_check import intended, node_at
+from pyvelo.manage.ownership import Atomic, Ordered, Shape
+from pyvelo.manage.renames import Moved, renamed_leaves
+from pyvelo.manage.yaml_check import intended, node_at
 from pyvelo.core.json import ABSENT, Absent, Json, Value, is_dict, is_list
 
 

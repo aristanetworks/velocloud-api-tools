@@ -6,8 +6,8 @@ from typing import Annotated, Literal, NamedTuple, Self
 
 from pydantic import AfterValidator, Field, model_validator
 
-from pyvelo.config.flatten import FieldPath, render_path
-from pyvelo.config.model.common import (
+from pyvelo.manage.flatten import FieldPath, render_path
+from pyvelo.manage.model.common import (
     Asn,
     Family,
     FieldProblem,
@@ -20,7 +20,7 @@ from pyvelo.config.model.common import (
     refuse,
     repeated,
 )
-from pyvelo.config.model.edge_overrides import (
+from pyvelo.manage.model.edge_overrides import (
     EdgeInterface,
     EdgeOverrides,
     PortOverride,
@@ -28,9 +28,9 @@ from pyvelo.config.model.edge_overrides import (
     ports_taken_over,
     vlans_taken_over,
 )
-from pyvelo.config.model.edge_vlans import EdgeVlan, LocalVlan, VlanOverride
-from pyvelo.config.model.wan_link import WanLink, wan_link_problems
-from pyvelo.config.ownership import CreateOnly, KeysOf, OwnedWhenStated, Ref
+from pyvelo.manage.model.edge_vlans import EdgeVlan, LocalVlan, VlanOverride
+from pyvelo.manage.model.wan_link import WanLink, wan_link_problems
+from pyvelo.manage.ownership import CreateOnly, KeysOf, OwnedWhenStated, Ref
 
 
 class FilterRule(UserModel):

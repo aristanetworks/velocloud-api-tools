@@ -4,11 +4,11 @@ from typing import Any
 from lab_stages import profile_at, readable
 from put_context import desired_at
 from put_frames import PUT_FRAMES, frame_violations
-from pyvelo.config.bindings.interfaces_get import INTERFACES
-from pyvelo.config.bindings.interfaces_put import put_models
-from pyvelo.config.bindings.rules_get import ADDRESS_GROUP_REF
-from pyvelo.config.model.profile import ModelSettings, Routed
-from pyvelo.config.snapshot import ProfileWire
+from pyvelo.manage.bindings.interfaces_get import INTERFACES
+from pyvelo.manage.bindings.interfaces_put import put_models
+from pyvelo.manage.bindings.rules_get import ADDRESS_GROUP_REF
+from pyvelo.manage.model.profile import ModelSettings, Routed
+from pyvelo.manage.snapshot import ProfileWire
 from pyvelo.core.json import Json
 
 FRAME = PUT_FRAMES["Profile", "business_policy"]

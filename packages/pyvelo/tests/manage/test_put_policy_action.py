@@ -5,11 +5,11 @@ from typing import Any, Final
 import pytest
 from lab_stages import edited, profile_at, readable, rule_step
 from put_context import desired_at
-from pyvelo.config.bindings.policy_action_get import Place, read_action
-from pyvelo.config.bindings.policy_action_put import write_action
-from pyvelo.config.model.common import GLOBAL_SEGMENT
-from pyvelo.config.model.policy import Scope
-from pyvelo.config.snapshot import ProfileWire
+from pyvelo.manage.bindings.policy_action_get import Place, read_action
+from pyvelo.manage.bindings.policy_action_put import write_action
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.model.policy import Scope
+from pyvelo.manage.snapshot import ProfileWire
 from wire_approx import differences
 
 STAGE: Final = "30-default-rules-saved"

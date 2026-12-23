@@ -8,10 +8,10 @@ from hypothesis import strategies as st
 from lab_stages import FIXTURES, ROOTS, STAGES, Stage, profile_at, snapshot
 from put_context import LAWS, AnyPut, desired_at, names_at
 from put_strategies import values_for
-from pyvelo.config.bindings.helpers import module_data
-from pyvelo.config.bindings.puts import PROFILE_PUTS, PROFILE_SEGMENT_PUTS
-from pyvelo.config.read import read_profile
-from pyvelo.config.snapshot import ProfileWire
+from pyvelo.manage.bindings.helpers import module_data
+from pyvelo.manage.bindings.puts import PROFILE_PUTS, PROFILE_SEGMENT_PUTS
+from pyvelo.manage.read import read_profile
+from pyvelo.manage.snapshot import ProfileWire
 from pyvelo.wire.fills import FILLED_MODULES, completed, missing
 from ui_bases import ui_profile_modules
 

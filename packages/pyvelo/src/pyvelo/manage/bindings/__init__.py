@@ -6,23 +6,23 @@ from typing import Final, NamedTuple, Protocol
 
 from pydantic import BaseModel
 
-from pyvelo.config.bindings.base import EdgeGuard, Names, Read, Source
-from pyvelo.config.bindings.bgp_get import BGP
-from pyvelo.config.bindings.business_policy_get import (
+from pyvelo.manage.bindings.base import EdgeGuard, Names, Read, Source
+from pyvelo.manage.bindings.bgp_get import BGP
+from pyvelo.manage.bindings.business_policy_get import (
     BUSINESS_POLICY,
     DEFAULT_RULE_ACTIONS,
 )
-from pyvelo.config.bindings.cloud_security_get import CLOUD_SECURITY
-from pyvelo.config.bindings.edge_lan import (
+from pyvelo.manage.bindings.cloud_security_get import CLOUD_SECURITY
+from pyvelo.manage.bindings.edge_lan import (
     EDGE_INTERFACES,
     EDGE_OVERRIDES,
     EDGE_VLANS,
     LOCAL_VLANS,
 )
-from pyvelo.config.bindings.edge_rules_get import own_business_policy, own_firewall
-from pyvelo.config.bindings.firewall_get import FIREWALL
-from pyvelo.config.bindings.interfaces_get import INTERFACES
-from pyvelo.config.bindings.resources_get import (
+from pyvelo.manage.bindings.edge_rules_get import own_business_policy, own_firewall
+from pyvelo.manage.bindings.firewall_get import FIREWALL
+from pyvelo.manage.bindings.interfaces_get import INTERFACES
+from pyvelo.manage.bindings.resources_get import (
     ADDRESS_GROUP_DOMAINS,
     ADDRESS_GROUP_PREFIXES,
     EDGE_LICENCE,
@@ -31,18 +31,18 @@ from pyvelo.config.bindings.resources_get import (
     by_row,
     ignored_family,
 )
-from pyvelo.config.bindings.service_group_wire import (
+from pyvelo.manage.bindings.service_group_wire import (
     SERVICE_GROUP_BINDINGS,
     service_group_fields,
 )
-from pyvelo.config.bindings.vlans_get import VLANS
-from pyvelo.config.bindings.vpn_get import VPN
-from pyvelo.config.bindings.wan_links_get import WAN_LINKS
-from pyvelo.config.model import AddressGroup, Edge, Profile, ServiceGroup
-from pyvelo.config.model.common import repeated
-from pyvelo.config.model.edge import EdgeSegment
-from pyvelo.config.model.profile import Segment
-from pyvelo.config.ownership import Kind, ObjectGroupKind
+from pyvelo.manage.bindings.vlans_get import VLANS
+from pyvelo.manage.bindings.vpn_get import VPN
+from pyvelo.manage.bindings.wan_links_get import WAN_LINKS
+from pyvelo.manage.model import AddressGroup, Edge, Profile, ServiceGroup
+from pyvelo.manage.model.common import repeated
+from pyvelo.manage.model.edge import EdgeSegment
+from pyvelo.manage.model.profile import Segment
+from pyvelo.manage.ownership import Kind, ObjectGroupKind
 from pyvelo.core.json import Json
 
 FIXED: Final = ("kind", "name")

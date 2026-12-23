@@ -6,11 +6,11 @@ from typing import Annotated, Final, Self
 
 from pydantic import Field, model_validator
 
-from pyvelo.config.flatten import FieldPath
-from pyvelo.config.model.common import FieldProblem, Name, UserModel, refuse
-from pyvelo.config.model.edge_vlans import VlanOverride
-from pyvelo.config.model.profile import Access, Disabled, Interface, Routed, Trunk
-from pyvelo.config.ownership import KeysOf, Tagged, TakesOver
+from pyvelo.manage.flatten import FieldPath
+from pyvelo.manage.model.common import FieldProblem, Name, UserModel, refuse
+from pyvelo.manage.model.edge_vlans import VlanOverride
+from pyvelo.manage.model.profile import Access, Disabled, Interface, Routed, Trunk
+from pyvelo.manage.ownership import KeysOf, Tagged, TakesOver
 
 _MODE: Final = "mode"
 

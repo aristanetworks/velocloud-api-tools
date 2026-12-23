@@ -6,20 +6,20 @@ from typing import Any, Final
 
 import pytest
 from lab_stages import STAGES, snapshot
-from pyvelo.config import bindings
-from pyvelo.config.bindings.base import (
+from pyvelo.manage import bindings
+from pyvelo.manage.bindings.base import (
     Binding,
     KeyedBinding,
     Names,
     PerKey,
     Unrepresentable,
 )
-from pyvelo.config.bindings.edge_lan import EDGE_INTERFACES
-from pyvelo.config.bindings.resources_get import EDGE_LICENCE
-from pyvelo.config.model import AddressGroup, Edge, Profile, ResourceKey
-from pyvelo.config.model.profile import Segment
-from pyvelo.config.model.vlan import PerEdge, Shared, Vlan
-from pyvelo.config.read import (
+from pyvelo.manage.bindings.edge_lan import EDGE_INTERFACES
+from pyvelo.manage.bindings.resources_get import EDGE_LICENCE
+from pyvelo.manage.model import AddressGroup, Edge, Profile, ResourceKey
+from pyvelo.manage.model.profile import Segment
+from pyvelo.manage.model.vlan import PerEdge, Shared, Vlan
+from pyvelo.manage.read import (
     Observation,
     observed_flat,
     read_edge,
@@ -28,7 +28,7 @@ from pyvelo.config.read import (
     read_snapshot,
     render_observations,
 )
-from pyvelo.config.snapshot import EdgeWire, ProfileWire, edge_wire
+from pyvelo.manage.snapshot import EdgeWire, ProfileWire, edge_wire
 
 GOLDENS: Final = Path(__file__).parent / "lab_reads"
 LICENCE: Final = (
