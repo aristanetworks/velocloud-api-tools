@@ -4,7 +4,7 @@ from typing import Any, Final
 
 import pytest
 from lab_vco import LabVco
-from pyvelo.view import Answer, RuleEnd, TenantView, VlanEnd
+from pyvelo.view import Answer, RuleSide, TenantView, VlanNumber
 from test_view_partial_rules import (  # pyright: ignore[reportImplicitRelativeImport] (pytest puts this directory on the path)
     Change,
     at,
@@ -20,7 +20,7 @@ from test_view_rule_table import (  # pyright: ignore[reportImplicitRelativeImpo
 )
 from view_helpers import LONGEST, lab, opened
 
-VLAN_20: Final = VlanEnd(20)
+VLAN_20: Final = VlanNumber(20)
 ONE: Final = ip_network("10.7.3.4/32")
 V6: Final = ip_network("2001:db8::1/128")
 MASK_16: Final = "255.255.0.0"
@@ -131,7 +131,7 @@ MIXED: Final = (
     ),
 )
 
-COULD: Final[dict[str, tuple[RuleEnd, set[str], set[str]]]] = {
+COULD: Final[dict[str, tuple[RuleSide, set[str], set[str]]]] = {
     "a VLAN": (
         VLAN_20,
         {"vlan-200", "VLAN 20"},
@@ -159,7 +159,7 @@ COULD: Final[dict[str, tuple[RuleEnd, set[str], set[str]]]] = {
         },
     ),
 }
-NAMING: Final[dict[str, tuple[RuleEnd, set[str], str]]] = {
+NAMING: Final[dict[str, tuple[RuleSide, set[str], str]]] = {
     "a VLAN": (VLAN_20, {"vlan-20"}, "3 more have a condition not understood"),
     "an address": (
         ONE,
@@ -178,8 +178,8 @@ NAMING: Final[dict[str, tuple[RuleEnd, set[str], str]]] = {
 async def test_every_rule_that_could_apply_is_kept_and_marked_if_unsure(
     case: str,
 ) -> None:
-    end, out, unsure = COULD[case]
-    answer = await ask(with_rules(*MIXED), source=end)
+    wanted, out, unsure = COULD[case]
+    answer = await ask(with_rules(*MIXED), source=wanted)
     kept = found(answer)
     names = {re.sub(r" !\d*$", "", row["name"]) for row in table_of(MIXED)}
     assert names - set(kept) == out
@@ -194,9 +194,9 @@ def table_of(changes: tuple[Change, ...]) -> list[dict[str, Any]]:
 
 
 @pytest.mark.parametrize("case", NAMING)
-async def test_strict_keeps_only_the_rules_that_name_the_end(case: str) -> None:
-    end, expected, counted = NAMING[case]
-    answer = await ask(with_rules(*MIXED), source=end, strict=True)
+async def test_strict_keeps_only_the_rules_that_name_what_was_asked(case: str) -> None:
+    wanted, expected, counted = NAMING[case]
+    answer = await ask(with_rules(*MIXED), source=wanted, strict=True)
     assert found(answer) == dict.fromkeys(expected, False)
     [line] = [n for n in answer.text.splitlines() if re.match(r"\d+ of \d+ names? ", n)]
     assert line.startswith(f"{len(expected)} of {len(MIXED)} name")
@@ -204,9 +204,9 @@ async def test_strict_keeps_only_the_rules_that_name_the_end(case: str) -> None:
     assert line.endswith(counted)
 
 
-ENDS: Final[tuple[RuleEnd, ...]] = (
+ASKED: Final[tuple[RuleSide, ...]] = (
     VLAN_20,
-    VlanEnd(200),
+    VlanNumber(200),
     ONE,
     V6,
     *map(
@@ -216,19 +216,19 @@ ENDS: Final[tuple[RuleEnd, ...]] = (
 )
 
 
-@pytest.mark.parametrize("end", ENDS, ids=str)
+@pytest.mark.parametrize("wanted", ASKED, ids=str)
 @pytest.mark.parametrize("side", ["source", "destination", "either_side"])
 @pytest.mark.parametrize("edge", [False, True])
 async def test_a_strict_answer_is_part_of_the_one_that_is_not(
-    end: RuleEnd, side: str, *, edge: bool
+    wanted: RuleSide, side: str, *, edge: bool
 ) -> None:
     vco = with_vlan_20(with_rules(*MIXED, *LIMITED), "10.7.3.1/24")
-    wide = found(await ask(vco, edge=edge, **{side: end}))
-    strict = found(await ask(vco, edge=edge, **{side: end}, strict=True))
+    wide = found(await ask(vco, edge=edge, **{side: wanted}))
+    strict = found(await ask(vco, edge=edge, **{side: wanted}, strict=True))
     assert set(strict) <= set(wide)
 
 
-VERSION_CASES: Final[dict[str, tuple[Change, RuleEnd, bool | None]]] = {
+VERSION_CASES: Final[dict[str, tuple[Change, RuleSide, bool | None]]] = {
     "any in IPv6 only": (
         both(
             source("192.0.2.1"),
@@ -254,8 +254,8 @@ VERSION_CASES: Final[dict[str, tuple[Change, RuleEnd, bool | None]]] = {
 
 @pytest.mark.parametrize("case", VERSION_CASES)
 async def test_the_ip_version_and_nat_of_a_side_are_heeded(case: str) -> None:
-    change, end, marked = VERSION_CASES[case]
-    kept = found(await ask(with_rules(named("it", change)), source=end))
+    change, wanted, marked = VERSION_CASES[case]
+    kept = found(await ask(with_rules(named("it", change)), source=wanted))
     assert kept == ({} if marked is None else {"it": marked})
 
 
@@ -285,13 +285,13 @@ async def test_a_known_vlan_subnet_makes_a_rule_certain_but_rules_none_out(
     assert kept == {name: name not in certain for name in names}
 
 
-@pytest.mark.parametrize("end", [VLAN_20, ip_network("198.51.100.1/32")], ids=str)
+@pytest.mark.parametrize("wanted", [VLAN_20, ip_network("198.51.100.1/32")], ids=str)
 async def test_strict_lists_a_rule_for_a_vlan_and_an_address_routed_behind_it(
-    end: RuleEnd,
+    wanted: RuleSide,
 ) -> None:
     routed = named("it", vlan(20), source("198.51.100.1"))
     vco = with_vlan_20(with_rules(routed), "10.7.3.1/24")
-    assert found(await ask(vco, edge=True, source=end, strict=True)) == {"it": False}
+    assert found(await ask(vco, edge=True, source=wanted, strict=True)) == {"it": False}
 
 
 async def test_a_group_can_win_over_the_vlan_and_address_beside_it() -> None:
@@ -422,7 +422,7 @@ async def test_an_odd_field_that_may_limit_a_side_makes_it_unsure() -> None:
     assert kept == {"it": True}
 
 
-async def test_text_with_an_end_says_what_unclear_rules_it_leaves_out() -> None:
+async def test_text_with_a_side_says_what_unclear_rules_it_leaves_out() -> None:
     odd = named("b", at("match", "zone", value=5))
     answer = await ask(with_rules(named("alpha"), odd), text="alpha", source=ONE)
     assert "1 rule not listed is only partly understood" in answer.text
@@ -432,8 +432,8 @@ async def test_a_second_subnet_of_a_vlan_counts() -> None:
     second = [{"addressing": {"cidrIp": "198.51.100.1", "cidrPrefix": 24}}]
     named_it = with_rules(named("it", vlan(20)))
     vco = with_vlan_20(named_it, "10.7.3.1/24", secondaryIp=second)
-    end = ip_network("198.51.100.9/32")
-    assert found(await ask(vco, edge=True, source=end)) == {"it": False}
+    wanted = ip_network("198.51.100.9/32")
+    assert found(await ask(vco, edge=True, source=wanted)) == {"it": False}
     odd = with_vlan_20(with_rules(*LIMITED), "10.7.3.1/24", secondaryIp=[{"odd": 1}])
     assert found(await ask(odd, edge=True, source=VLAN_20))["in-group"]
 
@@ -448,15 +448,15 @@ async def test_an_address_outside_a_vlans_subnets_may_be_routed_behind_it() -> N
 
 
 @pytest.mark.parametrize("strict", [False, True])
-async def test_both_ends_have_to_pass(*, strict: bool) -> None:
+async def test_both_sides_have_to_pass(*, strict: bool) -> None:
     changes = (
         named("both", vlan(20), target("192.0.2.10")),
         named("other-target", vlan(20), target("192.0.2.11")),
         named("other-source", vlan(30), target("192.0.2.10")),
     )
-    end = ip_network("192.0.2.10/32")
+    wanted = ip_network("192.0.2.10/32")
     answer = await ask(
-        with_rules(*changes), source=VLAN_20, destination=end, strict=strict
+        with_rules(*changes), source=VLAN_20, destination=wanted, strict=strict
     )
     assert found(answer) == {"both": False}
     words = (
@@ -518,7 +518,7 @@ async def test_what_cannot_be_asked_is_refused_by_name() -> None:
     await refused(view, "text is empty", text=" ")
     for number in (0, 4095, -1):
         with pytest.raises(ValueError, match=f"number is {number}; give 1 to 4094"):
-            VlanEnd(number)
+            VlanNumber(number)
     wrong: Any = "vlans"
     with pytest.raises(ValueError, match=r"section.*firewall, business_policy"):
         await view.rules("profile", "ut1-spoke", wrong)

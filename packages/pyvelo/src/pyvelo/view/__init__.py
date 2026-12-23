@@ -5,7 +5,7 @@ whole, and each answer says what it could not show.
 """
 
 from pyvelo.view.answer import Answer, Unseen
-from pyvelo.view.rule_ends import RuleEnd, VlanEnd
+from pyvelo.view.rule_side import RuleSide, VlanNumber
 from pyvelo.view.tenant import TenantView, open_tenant
 
-__all__ = ["Answer", "RuleEnd", "TenantView", "Unseen", "VlanEnd", "open_tenant"]
+__all__ = ["Answer", "RuleSide", "TenantView", "Unseen", "VlanNumber", "open_tenant"]

@@ -1,7 +1,4 @@
-"""Which rules could apply to the ends asked about, and which of them name those ends.
-
-end = a VLAN or a network at one side of the traffic.
-"""
+"""Which rules could apply to the source or destination asked for, or name it."""
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -20,7 +17,7 @@ _VERSIONS: Final = frozenset({_V4, 6})
 
 
 @dataclass(frozen=True)
-class VlanEnd:
+class VlanNumber:
     """A VLAN as the source or the destination of traffic, by its number."""
 
     number: int
@@ -28,23 +25,23 @@ class VlanEnd:
     def __post_init__(self) -> None:
         """Refuse a number no VLAN has."""
         if not 1 <= self.number <= _LAST_VLAN:
-            raise ValueError(f"VlanEnd number is {self.number}; give 1 to {_LAST_VLAN}")
+            raise ValueError(f"VLAN number is {self.number}; give 1 to {_LAST_VLAN}")
 
 
-type RuleEnd = VlanEnd | IPv4Network | IPv6Network
+type RuleSide = VlanNumber | IPv4Network | IPv6Network
 
 
-def end_text(end: RuleEnd) -> str:
-    """*end* as an answer names it: a single address without its length."""
-    if isinstance(end, VlanEnd):
-        return f"VLAN {end.number}"
-    if end.prefixlen < end.max_prefixlen:
-        return str(end)
-    return str(end.network_address)
+def side_text(wanted: RuleSide) -> str:
+    """*wanted* as an answer names it: a single address without its length."""
+    if isinstance(wanted, VlanNumber):
+        return f"VLAN {wanted.number}"
+    if wanted.prefixlen < wanted.max_prefixlen:
+        return str(wanted)
+    return str(wanted.network_address)
 
 
 class Could(IntEnum):
-    """Whether a rule can apply to an end."""
+    """Whether a rule can apply to what was asked."""
 
     NO = 0
     MIGHT = 1
@@ -52,7 +49,7 @@ class Could(IntEnum):
 
 
 class Names(IntEnum):
-    """Whether a rule names an end."""
+    """Whether a rule names what was asked."""
 
     NO = 0
     UNDECIDED = 1
@@ -98,7 +95,7 @@ def _named(reach: Reach, asked: Network) -> Names:
 
 @dataclass(frozen=True)
 class Known:
-    """What decides whether an end is in a rule: groups by logical ID, and VLANs."""
+    """What a rule is compared by: groups by logical ID, and VLANs."""
 
     groups: Mapping[str, Reach]
     vlans: Mapping[int, EdgeVlan]
@@ -107,17 +104,19 @@ class Known:
     Networks can be routed behind a VLAN, so its subnets never rule a rule out.
     """
 
-    def judged(self, rule: RuleItem, side: Side, end: RuleEnd) -> Judged:
-        """How *side* of *rule* stands to *end*."""
-        if isinstance(end, VlanEnd) and self._is_elsewhere(rule, end.number):
+    def judged(self, rule: RuleItem, side: Side, wanted: RuleSide) -> Judged:
+        """How *side* of *rule* stands to *wanted*."""
+        if isinstance(wanted, VlanNumber) and self._is_elsewhere(rule, wanted.number):
             return Judged(Could.NO, Names.NO)
-        could = min(self._vlan_fit(rule, side, end), self._address_fit(rule, side, end))
+        could = min(
+            self._vlan_fit(rule, side, wanted), self._address_fit(rule, side, wanted)
+        )
         if could is Could.NO:
             return Judged(could, Names.NO)
         is_unclear = side in rule.unclear
         if is_unclear or side in rule.limited:
             could = Could.MIGHT
-        names = self._names(rule, side, end)
+        names = self._names(rule, side, wanted)
         if names is Names.NO and is_unclear:
             names = Names.UNDECIDED
         return Judged(could, names)
@@ -136,20 +135,20 @@ class Known:
         group = rule.sides[side].group_id
         return None if group is None else self.groups.get(group, NOT_UNDERSTOOD)
 
-    def _vlan_fit(self, rule: RuleItem, side: Side, end: RuleEnd) -> Could:
+    def _vlan_fit(self, rule: RuleItem, side: Side, wanted: RuleSide) -> Could:
         vlan = rule.sides[side].vlan
         if vlan is None:
             return Could.YES
-        if isinstance(end, VlanEnd):
-            found = Could.YES if vlan == end.number else Could.NO
+        if isinstance(wanted, VlanNumber):
+            found = Could.YES if vlan == wanted.number else Could.NO
         elif (
-            end.version != _V4
+            wanted.version != _V4
             or (subnets := self._subnets(vlan)) is None
             or self._is_elsewhere(rule, vlan)
         ):
             found = Could.MIGHT
         else:
-            found = _fit(Reach(tuple(map(Span.of, subnets))), _V4, [end])
+            found = _fit(Reach(tuple(map(Span.of, subnets))), _V4, [wanted])
         return self._beside_group(rule, side, found)
 
     @staticmethod
@@ -161,13 +160,13 @@ class Known:
         """*found*, but never a certain no: a group can win over the rest of a side."""
         return found if self._group(rule, side) is None else max(found, Could.MIGHT)
 
-    def _address_fit(self, rule: RuleItem, side: Side, end: RuleEnd) -> Could:
+    def _address_fit(self, rule: RuleItem, side: Side, wanted: RuleSide) -> Could:
         versions = rule.versions or _VERSIONS
-        if not isinstance(end, VlanEnd):
-            if end.version not in versions:
+        if not isinstance(wanted, VlanNumber):
+            if wanted.version not in versions:
                 return Could.NO
-            return self._version_fit(rule, side, end.version, [end])
-        subnets = {_V4: self._subnets(end.number)}
+            return self._version_fit(rule, side, wanted.version, [wanted])
+        subnets = {_V4: self._subnets(wanted.number)}
         fits = {
             max(
                 self._version_fit(rule, side, v, None),
@@ -193,38 +192,38 @@ class Known:
             )
         return self._before_nat(rule, side, found)
 
-    def _names(self, rule: RuleItem, side: Side, end: RuleEnd) -> Names:
+    def _names(self, rule: RuleItem, side: Side, wanted: RuleSide) -> Names:
         held = rule.sides[side]
-        if isinstance(end, VlanEnd):
-            return Names.YES if held.vlan == end.number else Names.NO
-        reaches = (held.reaches.get(end.version), self._group(rule, side))
+        if isinstance(wanted, VlanNumber):
+            return Names.YES if held.vlan == wanted.number else Names.NO
+        reaches = (held.reaches.get(wanted.version), self._group(rule, side))
         return max(
-            (_named(reach, end) for reach in reaches if reach is not None),
+            (_named(reach, wanted) for reach in reaches if reach is not None),
             default=Names.NO,
         )
 
 
 @dataclass(frozen=True)
-class Ends:
-    """The ends asked about: each at its side, or one at either side."""
+class AskedSides:
+    """What was asked for: a source, a destination or both, or one for either side."""
 
-    source: RuleEnd | None = None
-    destination: RuleEnd | None = None
-    either_side: RuleEnd | None = None
+    source: RuleSide | None = None
+    destination: RuleSide | None = None
+    either_side: RuleSide | None = None
 
     def __post_init__(self) -> None:
-        """Refuse ends that cannot be asked about together."""
+        """Refuse what cannot be asked about together."""
         others = {"source": self.source, "destination": self.destination}
-        for name, end in others.items():
-            if self.either_side is not None and end is not None:
+        for name, wanted in others.items():
+            if self.either_side is not None and wanted is not None:
                 raise ValueError(
                     f"either_side cannot be given with {name}; give either_side alone,"
                     " or source and destination"
                 )
         versions = {
-            end.version
-            for end in others.values()
-            if end is not None and not isinstance(end, VlanEnd)
+            wanted.version
+            for wanted in others.values()
+            if wanted is not None and not isinstance(wanted, VlanNumber)
         }
         if len(versions) > 1:
             raise ValueError(
@@ -233,24 +232,25 @@ class Ends:
             )
 
     def __bool__(self) -> bool:
-        """Whether any end is asked about."""
+        """Whether any side is asked about."""
         return any(
-            end is not None for end in (self.source, self.destination, self.either_side)
+            wanted is not None
+            for wanted in (self.source, self.destination, self.either_side)
         )
 
     def judged(self, rule: RuleItem, known: Known) -> Judged:
-        """How *rule* stands to all of the ends."""
+        """How *rule* stands to all that was asked."""
         if self.either_side is not None:
             both = [known.judged(rule, side, self.either_side) for side in rule.sides]
             return Judged(max(j.could for j in both), max(j.names for j in both))
-        asked: dict[Side, RuleEnd | None] = {
+        asked: dict[Side, RuleSide | None] = {
             "source": self.source,
             "destination": self.destination,
         }
         found = [
-            known.judged(rule, side, end)
-            for side, end in asked.items()
-            if end is not None
+            known.judged(rule, side, wanted)
+            for side, wanted in asked.items()
+            if wanted is not None
         ]
         could = min(one.could for one in found)
         names = min(one.names for one in found)
@@ -258,16 +258,18 @@ class Ends:
 
     @property
     def path(self) -> str:
-        """The ends as traffic goes: from one to the other."""
+        """What was asked, as traffic goes: from one to the other."""
         if self.either_side is not None:
-            return f"to or from {end_text(self.either_side)}"
-        ends = {"from": self.source, "to": self.destination}
-        return " ".join(f"{word} {end_text(e)}" for word, e in ends.items() if e)
+            return f"to or from {side_text(self.either_side)}"
+        named = {"from": self.source, "to": self.destination}
+        return " ".join(f"{word} {side_text(e)}" for word, e in named.items() if e)
 
     @property
     def roles(self) -> str:
-        """The ends, each with the side it was asked for."""
+        """What was asked, each with its side."""
         if self.either_side is not None:
-            return f"{end_text(self.either_side)} on either side"
-        ends = {"source": self.source, "destination": self.destination}
-        return " and ".join(f"{end_text(e)} as {word}" for word, e in ends.items() if e)
+            return f"{side_text(self.either_side)} on either side"
+        named = {"source": self.source, "destination": self.destination}
+        return " and ".join(
+            f"{side_text(e)} as {word}" for word, e in named.items() if e
+        )
