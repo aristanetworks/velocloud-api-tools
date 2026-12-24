@@ -153,9 +153,9 @@ class Managed(NamedTuple):
 
 def managed_objects(state: Path, enterprise: uuid.UUID) -> Managed:
     """What the files whose state is under *state* manage in *enterprise*."""
-    if not state.is_dir():
-        raise DraftError(f"there is no state folder at {state}")
     try:
+        if not state.is_dir():
+            raise DraftError(f"there is no state folder at {state}")
         targets = sorted(folder.name for folder in state.iterdir() if folder.is_dir())
         read = [read_state(state, target) for target in targets]
     except OSError as error:

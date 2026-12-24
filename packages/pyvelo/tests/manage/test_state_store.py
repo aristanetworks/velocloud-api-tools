@@ -35,7 +35,7 @@ from state_helpers import (
     STORES,
     Act,
     OpenStore,
-    claimed,
+    assigned,
     fill,
     flat,
     hold,
@@ -148,13 +148,13 @@ def started_from(state: State) -> Act:
 
 
 REFUSED: Final[Mapping[str, tuple[Act, str]]] = {
-    "a claim by another enterprise": (
-        lambda s: s.claim(OTHER_LOGICAL_ID),
-        "belongs to another enterprise",
+    "an assignment to another enterprise": (
+        lambda s: s.assign_enterprise(OTHER_LOGICAL_ID),
+        "this state belongs to another enterprise; to configure this one, ",
     ),
     "a start with contents and no enterprise": (
         started_from(State(None, {SPOKE: 1}, frozenset(), {}, {})),
-        "the state has contents, but no enterprise is claimed for it",
+        "the state has contents, but no enterprise is assigned to it",
     ),
     "values with no ID": (
         lambda s: s.record(EDGE, flat({})),
@@ -475,28 +475,28 @@ def test_a_save_comes_before_the_change() -> None:
             assert store.state.contents() == before.contents()
             held.append(after)
 
-    store = claimed(Store(layer=Watching()))
+    store = assigned(Store(layer=Watching()))
     store.set_pending(GROUP)
     assert held == [store.state]
     assert store.state.pending == {GROUP}
 
 
-def test_a_claim_is_saved_with_the_first_change_and_not_by_itself() -> None:
+def test_an_enterprise_is_saved_with_the_first_change_and_not_by_itself() -> None:
     layer = RecordingLayer()
-    store = claimed(Store(layer=layer))
+    store = assigned(Store(layer=layer))
     assert same_state(store.state.contents(), EMPTY)
     assert layer.saves == []
     store.set_pending(GROUP)
     first = store.state
-    claimed(store).set_id(GROUP, 7)
+    assigned(store).set_id(GROUP, 7)
     assert layer.saves == [(EMPTY, first), (first, store.state)]
     assert first.enterprise == LOGICAL_ID
 
 
-def test_nothing_is_held_before_an_enterprise_is_claimed() -> None:
+def test_nothing_is_held_before_an_enterprise_is_assigned() -> None:
     layer = RecordingLayer()
     store = Store(layer=layer)
-    with pytest.raises(StateError, match="no enterprise is claimed"):
+    with pytest.raises(StateError, match="no enterprise is assigned"):
         store.set_pending(GROUP)
     assert store.state == EMPTY
     assert layer.saves == []
@@ -528,7 +528,7 @@ OPERATIONS: Final[Mapping[str, Operation]] = {
 
 
 def filled() -> State:
-    store = claimed(Store())
+    store = assigned(Store())
     fill(store)
     store.set_pending(GROUP)
     return store.state
@@ -602,7 +602,7 @@ def test_after_a_failed_save_every_write_is_refused(again: Operation) -> None:
 
 def test_after_an_interrupted_save_every_write_is_refused() -> None:
     layer = FailingLayer(KeyboardInterrupt())
-    store = claimed(Store(layer=layer))
+    store = assigned(Store(layer=layer))
     store.set_pending(GROUP)
     before = store.state
     with pytest.raises(KeyboardInterrupt):

@@ -17,7 +17,7 @@ from pyvelo.manage.state_lock import save_lock
 from schedule_helpers import GROUP, HUB, SPOKE
 from state_helpers import (
     LIMIT,
-    claimed,
+    assigned,
     contents,
     needs_permissions,
     owned,
@@ -52,7 +52,7 @@ except StateError as error:
 
 def set_group(root: Path, number: int = 7) -> None:
     with opened_store(root, "lab") as store:
-        claimed(store).set_id(GROUP, number)
+        assigned(store).set_id(GROUP, number)
 
 
 def test_a_save_lock_is_free_once_left(tmp_path: Path) -> None:
@@ -71,7 +71,7 @@ def test_a_second_run_is_refused_while_the_first_is_open(tmp_path: Path) -> None
             opened_store(tmp_path, "lab"),
         ):
             pass
-        claimed(store).set_id(GROUP, 7)
+        assigned(store).set_id(GROUP, 7)
     assert stored(tmp_path).ids == {GROUP: 7}
 
 
@@ -86,7 +86,7 @@ def test_a_refused_run_changes_no_file(tmp_path: Path) -> None:
 
 def test_another_target_is_not_blocked(tmp_path: Path) -> None:
     with opened_store(tmp_path, "lab"), opened_store(tmp_path, "other") as store:
-        claimed(store).set_id(GROUP, 7)
+        assigned(store).set_id(GROUP, 7)
     assert stored(tmp_path, "other").ids == {GROUP: 7}
 
 
@@ -118,7 +118,7 @@ def test_the_lock_goes_with_a_killed_process(tmp_path: Path) -> None:
 
 def test_a_reader_waits_for_a_save_and_sees_it_whole(tmp_path: Path) -> None:
     with opened_store(tmp_path, "lab") as store:
-        claimed(store).set_id(SPOKE, 1)
+        assigned(store).set_id(SPOKE, 1)
         store.set_id(HUB, 2)
     ids = tmp_path / "lab/ids.yaml"
     with save_lock(tmp_path / "lab", shared=False):

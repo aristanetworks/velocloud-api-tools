@@ -305,7 +305,8 @@ def _state_of(texts: _Texts, target: str) -> State:
     if lacks_enterprise(state):
         raise StateError(
             f"{PurePosixPath(target, _ENTERPRISE)} is missing, so this state cannot be"
-            " checked against the enterprise"
+            " checked against the enterprise; restore that file from a backup or"
+            " version control"
         )
     return state
 

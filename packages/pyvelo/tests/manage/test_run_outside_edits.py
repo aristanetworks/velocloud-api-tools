@@ -40,7 +40,7 @@ from schedule_documents import (
     with_profile,
 )
 from schedule_helpers import GROUP, HUB, SPOKE, SPOKE_1, SPOKE_2
-from state_helpers import claimed, stored
+from state_helpers import assigned, stored
 
 INSERT: Final = "enterprise/insertObjectGroup"
 UPDATE: Final = "enterprise/updateObjectGroup"
@@ -168,7 +168,7 @@ async def test_a_create_over_an_id_line_whose_object_is_gone_is_refused(
 ) -> None:
     fake = FakeVco()
     with opened_store(tmp_path, "lab") as store:
-        claimed(store).set_id(GROUP, 4242)
+        assigned(store).set_id(GROUP, 4242)
     report = await run(fake, GROUP_ONLY, tmp_path)
     assert report.refused == (
         "AddressGroup ut1-dc-servers: the object this run created (ID 4242) is gone;"

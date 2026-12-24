@@ -42,8 +42,8 @@ def owned(state: State) -> State:
     return replace(state, enterprise=LOGICAL_ID)
 
 
-def claimed(store: Store) -> Store:
-    store.claim(LOGICAL_ID)
+def assigned(store: Store) -> Store:
+    store.assign_enterprise(LOGICAL_ID)
     return store
 
 
@@ -89,13 +89,13 @@ def started[T](act: Callable[[], T]) -> Future[T]:
 
 @contextmanager
 def _in_memory(_root: Path) -> Generator[Store]:
-    yield claimed(Store())
+    yield assigned(Store())
 
 
 @contextmanager
 def _in_folder(root: Path) -> Generator[Store]:
     with opened_store(root, "lab") as store:
-        yield claimed(store)
+        yield assigned(store)
         assert stored(root) == store.state
 
 
@@ -130,10 +130,10 @@ def stops_of(
     for operation in count(1):
         home = root / str(operation)
         with opened_store(home, "lab") as store:
-            prepare(claimed(store))
+            prepare(assigned(store))
         try:
             with opened_store(home, "lab") as store, stopped_before(operation):
-                act(claimed(store))
+                act(assigned(store))
         except KeyboardInterrupt:
             states.append(stored(home))
             with opened_store(home, "lab") as store:

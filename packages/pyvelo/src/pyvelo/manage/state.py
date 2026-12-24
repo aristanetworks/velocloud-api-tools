@@ -11,7 +11,7 @@ import uuid
 from collections.abc import Callable, Collection, Container, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date
-from typing import Final, NamedTuple
+from typing import Final, NamedTuple, final
 
 from pyvelo.core.json import Absent, Json, same_json
 from pyvelo.manage.compare import FieldChange
@@ -25,8 +25,14 @@ class StateError(ValueError):
     """State that is refused: a malformed file, or a change that breaks a rule."""
 
 
+@final
 class StateSaveError(StateError):
     """A save that failed, or a write after one."""
+
+    def __init__(self, reason: str, what: str = "the state could not be saved") -> None:
+        """Say *what* went wrong, then the *reason*, which is also kept apart."""
+        super().__init__(f"{what}: {reason}")
+        self.reason = reason
 
 
 @dataclass(frozen=True)

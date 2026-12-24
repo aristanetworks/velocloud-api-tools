@@ -183,8 +183,8 @@ class Draft:
         except StateSaveError as error:
             self.close(_STOPPED)
             raise ApplyStoppedError(
-                f"the apply stopped partway: {error}. What was sent before that is in"
-                " the VCO."
+                f"a result could not be recorded: {error.reason}. What was sent is in"
+                " the VCO; open a new draft."
             ) from error
         if executed.stop is not None:
             raise self._stopped(executed.stop, calls)
@@ -200,13 +200,12 @@ class Draft:
     def _refuse_newly_managed(self) -> None:
         self._managed = self._managed_now()
         if managed := [key for key in self._nodes if self._is_managed(key)]:
-            raise DraftError(
-                "\n".join(
-                    f"{label_of(key)} is now managed by configuration files; change it"
-                    " there; nothing was sent"
-                    for key in managed
-                )
+            found = "\n".join(
+                f"{label_of(key)} is now managed by configuration files; change it"
+                " there; nothing was sent"
+                for key in managed
             )
+            raise DraftError(f"{found}. Open a new draft for the other edits.")
 
     def _edited_since(self, shown: _Shown) -> bool:
         """Whether an object differs from the plan or, opened later, its reading."""

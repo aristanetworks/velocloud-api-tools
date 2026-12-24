@@ -1,7 +1,6 @@
 """Reading the objects the files and recorded IDs name from a VCO into a snapshot."""
 
 import asyncio
-import uuid
 from collections import Counter
 from collections.abc import Awaitable, Mapping, Sequence
 from dataclasses import dataclass
@@ -12,6 +11,7 @@ import httpx2
 from pyvelo.client.enums.edge import GetEnterpriseEdgeListWith
 from pyvelo.client.enums.enterprise import EnterpriseServiceType
 from pyvelo.client.enums.profiles import GetConfigurationWith
+from pyvelo.client.groups.enterprise import enterprise_identity
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import (
     GetApplicationsResult,
@@ -20,7 +20,6 @@ from pyvelo.client.schemas.configuration import (
 )
 from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
 from pyvelo.client.schemas.enterprise import (
-    GetEnterprise,
     GetEnterpriseEdgeList,
     GetEnterpriseServices,
     GetObjectGroups,
@@ -106,15 +105,9 @@ def _chosen(
 
 async def read_own_enterprise(client: VcoClientProtocol) -> EnterpriseIdentity:
     """The enterprise of *client*'s token; refused when it has no logical ID."""
-    found = await checked_read(
-        "the enterprise", client.enterprise.get_enterprise.send(GetEnterprise())
+    return await checked_read(
+        "the enterprise", enterprise_identity(client.enterprise, None)
     )
-    if not isinstance(found.logical_id, uuid.UUID):
-        raise ObserveError(
-            f"the VCO gives enterprise {found.name} no logical ID, so its state cannot"
-            " be told from another's"
-        )
-    return EnterpriseIdentity(found.id_, found.logical_id, found.name)
 
 
 async def read_enterprise(client: VcoClientProtocol, name: str) -> EnterpriseIdentity:

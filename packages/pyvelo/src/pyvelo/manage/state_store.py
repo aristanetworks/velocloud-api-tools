@@ -48,7 +48,7 @@ def saving() -> Generator[None]:
     try:
         yield
     except OSError as error:
-        raise StateSaveError(f"the state could not be saved: {error}") from error
+        raise StateSaveError(str(error)) from error
 
 
 @contextmanager
@@ -59,7 +59,7 @@ def refusals_as_failed_saves() -> Generator[None]:
     except StateSaveError:
         raise
     except StateError as error:
-        raise StateSaveError(f"the state could not be saved: {error}") from error
+        raise StateSaveError(str(error)) from error
 
 
 @final
@@ -83,15 +83,15 @@ class Store:
         """Each VCO ID, or None for a pending create."""
         return self._state.id_lines()
 
-    def claim(self, enterprise: uuid.UUID) -> None:
-        """Give an unclaimed state to *enterprise*; refuse the state of another.
+    def assign_enterprise(self, enterprise: uuid.UUID) -> None:
+        """Make this the state of *enterprise*; refuse the state of another.
 
-        A claim is saved with the next change, not by itself.
+        It is saved with the next change, not by itself.
         """
         if self._state.enterprise not in (None, enterprise):
             raise StateError(
-                "belongs to another enterprise; to configure this one, give the"
-                " target a new name and start with empty state"
+                "this state belongs to another enterprise; to configure this one, give"
+                " the target a new name and start with empty state"
             )
         self._state = replace(self._state, enterprise=enterprise)
 
@@ -141,7 +141,7 @@ class Store:
     def _change(self, changed: Callable[[State], State]) -> None:
         if self._failure is not None:
             raise StateSaveError(
-                f"nothing more is saved after this failure: {self._failure}"
+                self._failure, "nothing more is saved after this failure"
             )
         after = changed(self._state)
         if same_state(self._state, after):
@@ -240,7 +240,7 @@ def _mapped(state: State, leaves: _MapLeaves) -> State:
 
 def _check_enterprise(state: State) -> None:
     if lacks_enterprise(state):
-        raise StateError("the state has contents, but no enterprise is claimed for it")
+        raise StateError("the state has contents, but no enterprise is assigned to it")
 
 
 def _check_line(key: ResourceKey, lines: Container[ResourceKey]) -> None:

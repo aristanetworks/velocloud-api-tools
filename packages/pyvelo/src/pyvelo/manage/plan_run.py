@@ -103,15 +103,15 @@ def _unblocked(scheduled: Schedule, blocked: Collection[ResourceKey]) -> Schedul
     )
 
 
-async def _claimed_enterprise(
+async def _checked_enterprise(
     target: Target, client: VcoClientProtocol, store: Store
 ) -> int:
     """The ID of *target*'s enterprise; refused when *store* has another's state."""
     found = await read_enterprise(client, target.enterprise)
     try:
-        store.claim(found.logical_id)
+        store.assign_enterprise(found.logical_id)
     except StateError as error:
-        raise ObserveError(f"the state of {target.name} {error}") from error
+        raise ObserveError(f"{target.name}: {error}") from error
     return found.enterprise_id
 
 
@@ -243,7 +243,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     renaming: dict[ResourceKey, PendingRename] = {}
     try:
         catalogue = await catalogue_of(
-            client, await _claimed_enterprise(documents.target, client, store)
+            client, await _checked_enterprise(documents.target, client, store)
         )
         release = await read_release(client)
         reread = reader(

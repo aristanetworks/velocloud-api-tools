@@ -6,6 +6,7 @@ from typing import Any, Final
 import pytest
 from execute_helpers import (
     GROUP_X,
+    READ,
     first_network,
     group_folder,
     group_row,
@@ -55,7 +56,7 @@ from schedule_helpers import (
 from state_helpers import (
     AFTER_FIRST_SAVE,
     LIMIT,
-    claimed,
+    assigned,
     contents,
     started,
     stopped_before,
@@ -64,10 +65,10 @@ from state_helpers import (
 
 INSERT_GROUP: Final = "enterprise/insertObjectGroup"
 OF_ANOTHER: Final = (
-    "the state of lab belongs to another enterprise; to configure this one, give the"
+    "lab: this state belongs to another enterprise; to configure this one, give the"
     " target a new name and start with empty state"
 )
-ENTERPRISE_ONLY: Final = [("enterprise/getEnterprise", {})]
+ENTERPRISE_ONLY: Final = [(READ, {})]
 DISK_FULL: Final = OSError("disk full")
 GE1: Final[FieldPath] = ("models", "edge6X0", "interfaces", "GE1")
 UDP_PRIORITY: Final[FieldPath] = (
@@ -163,14 +164,14 @@ async def test_an_enterprise_with_no_logical_id_is_refused(tmp_path: Path) -> No
     fake = FakeVco(enterprise=None)
     report = await run(fake, GROUP_ONLY, tmp_path)
     assert report.refused == (
-        "the VCO gives enterprise example no logical ID, so its state cannot be told"
-        " from another's"
+        "cannot read the enterprise: enterprise/getEnterprise failed: enterprise"
+        " 'example' has no logical ID"
     )
     assert fake.calls == ENTERPRISE_ONLY
     assert [*contents(tmp_path)] == ["lab/run.lock"]
 
 
-async def test_a_refused_first_run_leaves_no_folder(tmp_path: Path) -> None:
+async def test_a_refused_first_run_leaves_no_state(tmp_path: Path) -> None:
     fake = FakeVco()
     await insert_group(fake, GROUP.name)
     report = await run(fake, GROUP_ONLY, tmp_path)
@@ -324,7 +325,7 @@ async def test_a_run_reads_the_release_once_for_all_its_observes(
 ) -> None:
     fake = FakeVco()
     assert (await run(fake, DOCS, tmp_path)).ok
-    assert fake.count("enterprise/getEnterprise") > 2
+    assert fake.count(READ) > 2
     assert fake.count(VERSION_READ) == 1
 
 
@@ -384,7 +385,7 @@ async def test_a_pending_create_named_like_a_recorded_object_is_not_claimed() ->
     fake, first, second = FakeVco(), Store(), Store()
     _ = await run_on(fake, GROUP_ONLY, first)
     made = first.state.ids[GROUP]
-    claimed(second).set_id(ResourceKey("AddressGroup", "ut1-dc-servers-old"), made)
+    assigned(second).set_id(ResourceKey("AddressGroup", "ut1-dc-servers-old"), made)
     second.set_pending(GROUP)
     report = await run_on(fake, GROUP_ONLY, second)
     assert report.claims == Claims({}, frozenset({GROUP}))
@@ -392,7 +393,7 @@ async def test_a_pending_create_named_like_a_recorded_object_is_not_claimed() ->
 
 async def test_a_pending_create_with_no_object_is_dropped_and_sent() -> None:
     fake, store = FakeVco(), Store()
-    claimed(store).set_pending(GROUP)
+    assigned(store).set_pending(GROUP)
     report = await run_on(fake, GROUP_ONLY, store)
     assert report.claims.dropped == {GROUP}
     assert report.ok
@@ -425,7 +426,7 @@ async def test_an_object_made_outside_after_a_create_sent_nothing_is_not_claimed
 
 async def test_render_report_names_the_stop() -> None:
     fake, store = FakeVco(), Store()
-    claimed(store).set_pending(SPOKE_1)
+    assigned(store).set_pending(SPOKE_1)
     report = await run_on(fake, DOCS, store, limit=1)
     assert report.schedule is not None
     second = render_step(report.schedule.steps[1])

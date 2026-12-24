@@ -36,7 +36,7 @@ from state_helpers import (
     ON,
     STEP,
     Act,
-    claimed,
+    assigned,
     contents,
     fill,
     flat,
@@ -66,7 +66,7 @@ READERS: Final[Mapping[str, Callable[[Path], State]]] = {
 def written(root: Path, *acts: Act) -> None:
     with opened_store(root, "lab") as store:
         for act in acts:
-            act(claimed(store))
+            act(assigned(store))
 
 
 def disk_error(*_: object) -> None:
@@ -96,7 +96,7 @@ class StopCase:
 
     @cached_property
     def before(self) -> State:
-        store = claimed(Store())
+        store = assigned(Store())
         self.prepare(store)
         return store.state
 
@@ -224,7 +224,7 @@ def test_state_with_no_enterprise_file_is_refused(
     (tmp_path / "lab/enterprise.yaml").unlink()
     message = (
         "lab/enterprise.yaml is missing, so this state cannot be checked against the"
-        " enterprise"
+        " enterprise; restore that file from a backup or version control"
     )
     with pytest.raises(StateError, match=f"^{re.escape(message)}$"):
         _ = read(tmp_path)
@@ -400,7 +400,7 @@ def test_completed_modules_are_one_sorted_line_each(tmp_path: Path) -> None:
         ModuleKey(hub, "QOS"): Completion("7.0: x #1", ON.on, None),
     }
     with opened_store(tmp_path, "lab") as store:
-        claimed(store).set_id(SPOKE, 1)
+        assigned(store).set_id(SPOKE, 1)
         store.set_id(hub, 2)
         for key, completion in completed.items():
             store.set_completed(key, completion)
@@ -436,7 +436,7 @@ def test_odd_characters_are_read_back(tmp_path: Path, text: str) -> None:
 def test_a_name_ending_in_sending_has_its_own_files(tmp_path: Path) -> None:
     odd, plain = ResourceKey("Profile", "x.sending"), ResourceKey("Profile", "x")
     with opened_store(tmp_path, "lab") as store:
-        claimed(store).set_id(odd, 1)
+        assigned(store).set_id(odd, 1)
         store.set_id(plain, 2)
         store.write_building(odd, STEP)
         store.write_building(plain, Building({("b",): 2}))
