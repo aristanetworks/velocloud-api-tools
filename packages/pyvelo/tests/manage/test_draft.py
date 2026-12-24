@@ -500,3 +500,17 @@ async def test_a_plan_says_who_a_comment_added_to_a_rule_is_saved_as(
         (note,) = (await draft.plan()).notes
     assert f'firewall["{name}"]' in note
     assert "your name and today's date" in note
+
+
+async def test_a_plan_that_would_add_other_defaults_is_not_sent(fake: FakeVco) -> None:
+    async with edit(fake.client()) as draft:
+        _ = (await draft.profile(PROFILE)).firewall.add_last("last", action="deny")
+        shown = await draft.plan()
+        services = module(fake, PROFILE, "firewall")["data"]["services"]
+        services["ssh"]["allowSelectedIpV6"] = []
+        del services["icmp"]
+        with pytest.raises(DraftError, match="reads the same, but adds other defaults"):
+            _ = await draft.apply()
+        now = await draft.plan()
+        assert (str(now), now.filled != shown.filled) == (str(shown), True)
+    assert writes(fake) == []
