@@ -26,7 +26,7 @@ from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.operations import is_create, is_delete, is_rename
 from pyvelo.manage.plan import resource_order
 from pyvelo.manage.read import Observation, Seen, building_of, observed_flat
-from pyvelo.manage.state import state_after, taken_at, with_changes
+from pyvelo.manage.state import has_line, state_after, taken_at, with_changes
 from pyvelo.manage.state_store import Store
 from pyvelo.manage.steps import Call, Step, Write, binding_field, holding, source_of
 from pyvelo.manage.store_writes import (
@@ -155,8 +155,10 @@ def record_step(
     write = possible(after_verify(life, kind, last=last), key)
     if kind is StepKind.RENAME:
         _record_renaming(key, context, store)
+    lines = store.id_lines()
     for other in sorted(new_resources(context), key=resource_order):
-        if other in observations and not (last and other == key):
+        made = other in observations and has_line(other, lines)
+        if made and not (last and other == key):
             store.write_building(other, building_of(observations[other]))
     if isinstance(step, Write) and step.resent and key in context.previous:
         context.previous[key] = _resent_as_stored(key, step, context)

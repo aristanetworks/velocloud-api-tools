@@ -29,10 +29,10 @@ class StoreWrite(StrEnum):
     PENDING = "the ids line: a create about to be sent"
     DROP_LINE = "the ids line dropped: a create that sent nothing"
     MARK_SENDING = "the building file: the current reading and the step in flight"
-    RECORD_WHOLE = "the files as the state, building file removed"
+    RECORD_WHOLE = "the files as the state, which ends the building"
     RECORD_AFTER = "the files as the state, held paths kept from the last state"
     RECORD_CHANGES = "the last state with the step's changes"
-    FORGET = "forget: building file, state, then line"
+    FORGET = "everything held for the resource dropped"
 
 
 _CREATE_ON_RECORD: Final = Impossible(

@@ -6,7 +6,7 @@ building = a new resource's reading so far; sending = the step in flight;
 completed = the profile modules the engine completed with a release's fill.
 """
 
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Container, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Final, NamedTuple
@@ -15,6 +15,7 @@ from pyvelo.core.json import Absent, Json, same_json
 from pyvelo.manage.compare import FieldChange
 from pyvelo.manage.flatten import FieldPath, Flat, within
 from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.ownership import Kind
 from pyvelo.wire.fills import FilledModule
 
 
@@ -96,6 +97,43 @@ class State:
 
 
 EMPTY: Final = State(None, {}, frozenset(), {}, {})
+
+
+NO_LINE: Final = "no ID line"
+"""Why something held for a resource with neither an ID nor a pending create fails."""
+
+
+def has_line(key: ResourceKey, lines: Container[ResourceKey]) -> bool:
+    """Whether *lines*, the resources with an ID or a pending create, include *key*."""
+    return key in lines
+
+
+def is_completable(key: ModuleKey) -> bool:
+    """Whether a completion of *key* may be recorded: only a profile's module."""
+    return key.resource.kind == "Profile"
+
+
+class SharedId(NamedTuple):
+    """A VCO ID given to *key* that *holder*, of its kind, already has."""
+
+    key: ResourceKey
+    vco_id: int
+    holder: ResourceKey
+
+    @property
+    def reason(self) -> str:
+        """Why *key* cannot have the ID."""
+        return f"{self.vco_id} is already the ID of {self.holder.label}"
+
+
+def shared_id(ids: Iterable[tuple[ResourceKey, int]]) -> SharedId | None:
+    """The first of *ids* that an earlier resource of the same kind has, if any."""
+    holders = dict[tuple[Kind, int], ResourceKey]()
+    for key, vco_id in ids:
+        holder = holders.setdefault((key.kind, vco_id), key)
+        if holder != key:
+            return SharedId(key, vco_id, holder)
+    return None
 
 
 def _same_entries[K, V](

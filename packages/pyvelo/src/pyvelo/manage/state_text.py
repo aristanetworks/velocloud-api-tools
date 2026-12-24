@@ -10,10 +10,16 @@ from typing import Final, final
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.manage.flatten import FieldPath, parse_path, render_path
 from pyvelo.manage.model import ResourceKey, kind_named
-from pyvelo.manage.ownership import Kind
 from pyvelo.manage.plan import resource_order
 from pyvelo.manage.problems import DocumentError
-from pyvelo.manage.state import Completion, ModuleKey, Sending, StateError
+from pyvelo.manage.state import (
+    Completion,
+    ModuleKey,
+    Sending,
+    StateError,
+    is_completable,
+    shared_id,
+)
 from pyvelo.manage.yaml import load_yaml
 from pyvelo.wire.fills import is_filled_module
 
@@ -166,20 +172,17 @@ def _resource_key(label: str) -> ResourceKey:
 def ids_of(data: dict[str, Json]) -> dict[ResourceKey, int | None]:
     """The IDs, and pending creates as `None`, an ids file holds."""
     lines: dict[ResourceKey, int | None] = {}
-    holders = dict[tuple[Kind, int], ResourceKey]()
     for label, value in data.items():
         key = _resource_key(label)
         if value == "pending":
             lines[key] = None
         elif type(value) is int:
-            holder = holders.setdefault((key.kind, value), key)
-            if holder != key:
-                raise BadLineError(
-                    label, f"{value} is already the ID of {holder.label}"
-                )
             lines[key] = value
         else:
             raise BadLineError(label, f"expected an ID or pending for {label!r}")
+    known = ((key, number) for key, number in lines.items() if number is not None)
+    if (shared := shared_id(known)) is not None:
+        raise BadLineError(shared.key.label, shared.reason)
     return lines
 
 
@@ -218,7 +221,7 @@ def completed_of(data: dict[str, Json]) -> dict[ModuleKey, Completion]:
             key = ModuleKey(_resource_key(resource), module)
         except BadLineError as error:
             raise BadLineError(label, str(error)) from error
-        if key.resource.kind != "Profile":
+        if not is_completable(key):
             raise BadLineError(label, f"expected a profile in {label!r}")
         lines[key] = _completion(label, value)
     return lines

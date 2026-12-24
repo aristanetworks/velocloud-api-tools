@@ -204,27 +204,74 @@ def test_a_failed_save_is_explained(
     assert main([*command, "--commit", "c1"], client=fake.client()) == 0
 
 
-@pytest.mark.parametrize(
-    "command",
-    [
-        ("apply", "--commit", "c1"),
-        ("drift",),
-        ("rollback", "--all", "--commit", "c1"),
-        ("adopt", "--all"),
-    ],
-    ids=lambda command: command[0],
+type Verb = tuple[str, ...]
+COMMANDS: Final[tuple[Verb, ...]] = (
+    ("apply", "--commit", "c1"),
+    ("drift",),
+    ("rollback", "--all", "--commit", "c1"),
+    ("adopt", "--all"),
 )
+
+
+def state_command(root: Path, verb: Verb) -> list[str]:
+    name, *options = verb
+    return [name, str(root / "docs"), "--state", str(root / "state"), *options]
+
+
+@pytest.mark.parametrize("verb", COMMANDS, ids=lambda verb: verb[0])
 def test_a_malformed_state_file_refuses_the_command_and_sends_nothing(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], command: tuple[str, ...]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], verb: Verb
 ) -> None:
-    fake, folder, state = FakeVco(), group_folder(tmp_path), tmp_path / "state"
-    (state / "lab").mkdir(parents=True)
-    (state / "lab/ids.yaml").write_text("Widget x: 5\n")
-    verb, *options = command
-    argv = [verb, str(folder), "--state", str(state), *options]
-    assert main(argv, client=fake.client()) == 3
+    fake, state = FakeVco(), tmp_path / "state/lab"
+    _ = group_folder(tmp_path)
+    state.mkdir(parents=True)
+    (state / "ids.yaml").write_text("Widget x: 5\n")
+    assert main(state_command(tmp_path, verb), client=fake.client()) == 3
     assert capsys.readouterr() == (
         "refused: lab/ids.yaml:1: unknown kind 'Widget'\n",
         "",
     )
     assert fake.calls == []
+
+
+@pytest.mark.parametrize("verb", COMMANDS, ids=lambda verb: verb[0])
+def test_a_state_file_that_cannot_be_read_refuses_the_command(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], verb: Verb
+) -> None:
+    fake, state = FakeVco(), tmp_path / "state/lab"
+    _ = group_folder(tmp_path)
+    state.mkdir(parents=True)
+    (state / "ids.yaml").touch(0o000)
+    assert main(state_command(tmp_path, verb), client=fake.client()) == 3
+    assert capsys.readouterr() == ("refused: lab/ids.yaml: Permission denied\n", "")
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize("verb", COMMANDS, ids=lambda verb: verb[0])
+def test_a_file_where_the_state_folder_should_be_refuses_the_command(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], verb: Verb
+) -> None:
+    fake, state = FakeVco(), tmp_path / "state"
+    _ = group_folder(tmp_path)
+    state.mkdir()
+    (state / "lab").touch()
+    assert main(state_command(tmp_path, verb), client=fake.client()) == 3
+    assert capsys.readouterr() == ("refused: lab/resources: Not a directory\n", "")
+    assert fake.calls == []
+
+
+@pytest.mark.parametrize("verb", [("drift",), ("adopt", "--all")], ids=lambda v: v[0])
+def test_a_failed_save_of_a_command_that_sends_nothing_is_a_refusal(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], verb: Verb
+) -> None:
+    fake = FakeVco()
+    _ = group_folder(tmp_path)
+    fake.lose_next("enterprise/insertObjectGroup")
+    assert main(state_command(tmp_path, COMMANDS[0]), client=fake.client()) == 5
+    _ = capsys.readouterr()
+    with stopped_before(1, OSError("disk full")):
+        assert main(state_command(tmp_path, verb), client=fake.client()) == 3
+    assert capsys.readouterr() == (
+        "refused: the state could not be saved: disk full\n",
+        "",
+    )

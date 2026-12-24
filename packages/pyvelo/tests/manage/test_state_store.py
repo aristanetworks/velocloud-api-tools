@@ -131,6 +131,13 @@ def test_a_rename_moves_a_pending_create(store: Store) -> None:
     assert store.state == State(None, {}, frozenset({NEW}), {}, {})
 
 
+def started_from(state: State) -> Act:
+    def start(_store: Store) -> None:
+        _ = Store(state)
+
+    return start
+
+
 REFUSED: Final[Mapping[str, tuple[Act, str]]] = {
     "values with no ID": (
         lambda s: s.record(EDGE, flat({})),
@@ -157,6 +164,50 @@ REFUSED: Final[Mapping[str, tuple[Act, str]]] = {
             ModuleKey(SPOKE, "QOS"), ON._replace(release="\ud800")
         ),
         "cannot be stored",
+    ),
+    "a pending create of a resource with an ID": (
+        lambda s: s.set_pending(SPOKE),
+        "Profile ut1-spoke: a create is pending, but it has the ID 1",
+    ),
+    "a start with an ID and a pending create": (
+        started_from(State(None, {SPOKE: 1}, frozenset({SPOKE}), {}, {})),
+        "Profile ut1-spoke: a create is pending, but it has the ID 1",
+    ),
+    "a start with one ID twice": (
+        started_from(State(None, {SPOKE: 1, HUB: 1}, frozenset(), {}, {})),
+        "Profile ut1-hub: 1 is already the ID of Profile ut1-spoke",
+    ),
+    "a start with values and no ID": (
+        started_from(State(None, {}, frozenset(), {EDGE: flat({})}, {})),
+        "Edge ut1-spoke-1: no ID line",
+    ),
+    "a start with a building and no ID": (
+        started_from(State(None, {}, frozenset(), {}, {EDGE: STEP})),
+        "Edge ut1-spoke-1: no ID line",
+    ),
+    "a start with a completion and no ID": (
+        started_from(
+            State(None, {}, frozenset(), {}, {}, {ModuleKey(SPOKE, "QOS"): ON})
+        ),
+        "Profile ut1-spoke: no ID line",
+    ),
+    "a start with a completion of an edge": (
+        started_from(
+            State(None, {EDGE: 1}, frozenset(), {}, {}, {ModuleKey(EDGE, "QOS"): ON})
+        ),
+        "only a profile's modules are completed",
+    ),
+    "a pending create with an empty name": (
+        lambda s: s.set_pending(ResourceKey("Edge", "")),
+        "Edge '': the name cannot be stored: it is empty",
+    ),
+    "an ID for an empty name": (
+        lambda s: s.set_id(ResourceKey("Edge", ""), 5),
+        "Edge '': the name cannot be stored: it is empty",
+    ),
+    "rename to an empty name": (
+        lambda s: s.rename(SPOKE, ResourceKey("Profile", ""), {}),
+        "Profile '': the name cannot be stored: it is empty",
     ),
     "an ID another holds": (
         lambda s: s.set_id(EDGE, HELD_EDGE_ID),
@@ -237,15 +288,15 @@ REFUSED: Final[Mapping[str, tuple[Act, str]]] = {
     ),
     "rename onto a held name": (
         lambda s: s.rename(SPOKE, HUB, {}),
-        "Profile ut1-hub already has an ids line",
+        "Profile ut1-hub already has an ID line",
     ),
     "rename onto itself": (
         lambda s: s.rename(SPOKE, SPOKE, {}),
-        "Profile ut1-spoke already has an ids line",
+        "Profile ut1-spoke already has an ID line",
     ),
     "rename of an unknown name": (
         lambda s: s.rename(OTHER_PROFILE, NEW, {}),
-        "Profile ut1-other has no ids line",
+        "Profile ut1-other has no ID line",
     ),
     "rename with an unknown referrer": (
         lambda s: s.rename(SPOKE, NEW, {EDGE: flat({})}),

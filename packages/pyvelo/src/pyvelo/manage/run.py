@@ -1,6 +1,7 @@
 """One apply: plan the run, then schedule and execute it."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
@@ -19,7 +20,7 @@ from pyvelo.manage.selection import (
     Chosen,
     Selection,
 )
-from pyvelo.manage.state import same_state
+from pyvelo.manage.state import StateError, StateSaveError, same_state
 from pyvelo.manage.state_files import opened_store
 from pyvelo.manage.state_store import Store
 
@@ -40,6 +41,17 @@ def full_schedule(planned: Planned) -> Schedule:
     )
 
 
+@contextmanager
+def _sending() -> Generator[None]:
+    """Raise a store refusal inside it as a failed save: steps may have been sent."""
+    try:
+        yield
+    except StateSaveError:
+        raise
+    except StateError as error:
+        raise StateSaveError(f"the state could not be saved: {error}") from error
+
+
 async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
     documents: Documents,
     client: VcoClientProtocol,
@@ -55,7 +67,8 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
 
     *complete* also completes each profile module in the files that lacks a block
     of the release's fill, with a write of the module as read when it has no other.
-    *rolled_back* is what a roll back writes back over (see `roll_back`).
+    *rolled_back* is what a roll back writes back over (see `roll_back`). State that
+    cannot be saved raises `StateError`; once steps are run, always `StateSaveError`.
     """
     before = store.state.contents()
     planned = await plan_run(
@@ -75,7 +88,8 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
     )
     stuck = stuck_of(planned.scheduled, planned.lives.by_key)
     scheduled = full_schedule(planned)
-    executed = await execute(scheduled.steps, planned.context, store, limit=limit)
+    with _sending():
+        executed = await execute(scheduled.steps, planned.context, store, limit=limit)
     report = RunReport(
         planned.plan,
         scheduled,
@@ -90,7 +104,8 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
         written_of(planned.plan, scheduled.steps, executed),
     )
     if report.ok and not same_state(store.state.contents(), before):
-        store.set_applied(commit)
+        with _sending():
+            store.set_applied(commit)
     return report
 
 
@@ -108,6 +123,7 @@ async def roll_back(  # noqa: PLR0913 (the run's inputs, what it rolls back, tes
 
     The selection is checked against a plan that writes nothing; a selection it
     refuses raises `SelectionRefused`, and a run refused before planning is returned.
+    State that cannot be read or saved raises `StateError`.
     """
     found = await selected(
         documents, client, root, selection, verb="rollback", version=version

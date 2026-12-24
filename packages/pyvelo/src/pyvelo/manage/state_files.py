@@ -10,14 +10,22 @@ import tempfile
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePath, PurePosixPath
 from typing import Final, final
 
 from pyvelo.core.json import Json
 from pyvelo.manage.flatten import Flat
 from pyvelo.manage.load import document_file
 from pyvelo.manage.model import ResourceKey
-from pyvelo.manage.state import Building, Completion, ModuleKey, State, StateError
+from pyvelo.manage.state import (
+    NO_LINE,
+    Building,
+    Completion,
+    ModuleKey,
+    State,
+    StateError,
+    has_line,
+)
 from pyvelo.manage.state_store import Store, saving
 from pyvelo.manage.state_text import (
     BadLineError,
@@ -48,7 +56,6 @@ _COMPLETED: Final = "completed.yaml"
 _RESOURCES: Final = "resources"
 _BUILDING: Final = "building"
 _SENDING: Final = "sending"
-_NO_LINE: Final = f"no line in {_IDS} names its resource"
 
 
 @contextmanager
@@ -165,20 +172,37 @@ def _changes(before: State, after: State) -> Iterator[tuple[str, str | None]]:
         yield from kept.changes(before, after)
 
 
+def _unreadable(target: str, name: PurePath, error: OSError) -> StateError:
+    return StateError(f"{PurePosixPath(target, name)}: {error.strerror}")
+
+
+def _yaml_files(home: Path, folder: str, target: str) -> Iterator[Path]:
+    def refuse(error: OSError) -> None:
+        if not isinstance(error, FileNotFoundError):
+            name = Path(error.filename).relative_to(home)
+            raise _unreadable(target, name, error) from error
+
+    # A glob skips a folder it may not list, and the state would lose what is in it.
+    for place, _, names in (home / folder).walk(on_error=refuse):
+        yield from (place / name for name in names if name.endswith(".yaml"))
+
+
 def _texts_in(home: Path, target: str) -> dict[str, str]:
     paths = [
         *(home / name for name in (_JOURNAL, *(listing.name for listing in _LISTINGS))),
-        *(path for part in _PARTS for path in (home / part.folder).rglob("*.yaml")),
+        *(path for part in _PARTS for path in _yaml_files(home, part.folder, target)),
     ]
     texts: dict[str, str] = {}
     for path in paths:
-        name = path.relative_to(home).as_posix()
+        name = path.relative_to(home)
         try:
-            texts[name] = path.read_text(encoding="utf-8")
+            texts[name.as_posix()] = path.read_text(encoding="utf-8")
         except FileNotFoundError:
             continue
+        except OSError as error:
+            raise _unreadable(target, name, error) from error
         except UnicodeDecodeError as error:
-            raise StateError(f"{target}/{name}: {error}") from error
+            raise StateError(f"{target}/{name.as_posix()}: {error}") from error
     return texts
 
 
@@ -221,7 +245,7 @@ class _Reader:
                 continue
             shown = PurePosixPath(self.target, name)
             if name not in named:
-                raise StateError(f"{shown}: {_NO_LINE}")
+                raise StateError(f"{shown}: {NO_LINE}")
             found[named[name]] = parsed(text, shown, build)
         return found
 
@@ -233,8 +257,8 @@ def _state_of(texts: _Texts, target: str) -> State:
     def completions(data: dict[str, Json]) -> dict[ModuleKey, Completion]:
         completed = completed_of(data)
         for module in completed:
-            if module.resource not in lines:
-                raise BadLineError(module.label, _NO_LINE)
+            if not has_line(module.resource, lines):
+                raise BadLineError(module.label, NO_LINE)
         return completed
 
     values = reader.part(_RESOURCES, leaves_of, lines)

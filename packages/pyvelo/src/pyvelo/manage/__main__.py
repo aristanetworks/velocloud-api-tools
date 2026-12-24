@@ -37,6 +37,8 @@ from pyvelo.manage.state_files import opened_store
 from pyvelo.manage.validate import check
 from pyvelo.manage.yaml_write import WriteRefused
 
+_SENDING: Final = frozenset({"apply", "rollback"})
+
 _REFUSED: Final = 3
 _HELD: Final = 4
 _NOT_DONE: Final = 5
@@ -269,18 +271,18 @@ def _drift(documents: Documents, state: Path, client: VcoClientProtocol | None) 
     return status
 
 
-def _explained(command: Callable[[], int]) -> int:
+def _explained(command: Callable[[], int], *, sends: bool) -> int:
     """*command*'s exit status; state refused or not saved is said and has its own."""
     try:
         return command()
-    except StateSaveError as error:
-        sys.stdout.write(
-            f"{error}\n"
-            "what was sent before that is in the VCO; run the command again to"
-            " continue\n"
-        )
-        return _NOT_DONE
     except StateError as error:
+        if sends and isinstance(error, StateSaveError):
+            sys.stdout.write(
+                f"{error}\n"
+                "what was sent before that is in the VCO; run the command again to"
+                " continue\n"
+            )
+            return _NOT_DONE
         sys.stdout.write(f"refused: {error}\n")
         return _REFUSED
 
@@ -319,7 +321,7 @@ def main(
         ),
         "plan": lambda: _print_plan(documents),
     }
-    return _explained(commands[args.command])
+    return _explained(commands[args.command], sends=args.command in _SENDING)
 
 
 def _print_plan(documents: Documents) -> int:

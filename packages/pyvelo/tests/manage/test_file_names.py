@@ -174,7 +174,7 @@ def test_a_file_no_ids_line_names_is_refused(tmp_path: Path, name: str) -> None:
         store.record(key, flat({("name",): name}))
     (tmp_path / "lab/ids.yaml").unlink()
     with pytest.raises(
-        StateError, match=rf"lab/resources/profiles/{file_stem(name)}\.yaml: no line"
+        StateError, match=rf"lab/resources/profiles/{file_stem(name)}\.yaml: no ID line"
     ):
         _ = stored(tmp_path)
 

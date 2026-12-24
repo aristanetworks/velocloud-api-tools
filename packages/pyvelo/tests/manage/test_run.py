@@ -5,6 +5,7 @@ from typing import Any, Final
 
 import pytest
 from execute_helpers import (
+    first_network,
     lower_default_rule,
     observed_documents,
     record_in,
@@ -13,11 +14,12 @@ from execute_helpers import (
     store_text,
     writes,
 )
-from fake_vco import SECRETS, UPDATE, FakeVco
+from fake_vco import CLONE, SECRETS, UPDATE, FakeVco
 from lab_stages import SPOKE_EDGES_STAGE
 from lab_vco import RELEASE, VERSION_READ
 from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.schemas.enterprise import InsertObjectGroup
+from pyvelo.core.json import Json
 from pyvelo.manage.compare import Action
 from pyvelo.manage.flatten import FieldPath, flatten
 from pyvelo.manage.guard import Guarded
@@ -117,6 +119,40 @@ async def test_a_full_disk_after_a_create_is_finished_by_the_next_run(
     assert report.ok
     assert set(report.claims.claimed) == {GROUP}
     assert writes(fake) == [INSERT_GROUP]
+
+
+async def test_a_profile_made_outside_during_the_run_stops_it_at_its_create() -> None:
+    fake, store = FakeVco(), Store()
+
+    def make_the_hub() -> None:
+        _ = fake.store.handle(CLONE, {"name": HUB.name})
+
+    fake.edit_before_next(INSERT_GROUP, make_the_hub)
+    report = await run_on(fake, DOCS, store)
+    assert report.executed is not None
+    assert report.executed.stop is not None
+    assert (report.executed.stop.step, report.executed.stop.rendered) == (
+        2,
+        "create Profile ut1-hub",
+    )
+    state = store.state
+    assert (state.previous.keys(), state.building) == ({GROUP}, {})
+    assert HUB not in store.id_lines()
+
+
+async def test_a_reading_the_state_cannot_hold_after_a_step_is_a_failed_save() -> None:
+    fake, store = FakeVco(), Store()
+
+    def name_a_vlan_too_long(_params: dict[str, Json], made: Json) -> None:
+        assert isinstance(made, dict)
+        number = made["id"]
+        assert isinstance(number, int)
+        first_network(fake, number)["name"] = "v" * 1100
+
+    fake.after[CLONE] = name_a_vlan_too_long
+    with pytest.raises(StateSaveError, match=r"could not be saved: .*cannot be stored"):
+        _ = await run_on(fake, DOCS, store)
+    assert writes(fake) == [INSERT_GROUP, CLONE]
 
 
 async def test_a_claim_stopped_before_its_reading_is_finished_by_the_next_run(

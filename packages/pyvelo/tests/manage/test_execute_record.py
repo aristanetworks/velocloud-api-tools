@@ -300,16 +300,6 @@ def test_a_resource_planned_to_be_forgotten_is_an_error() -> None:
         record_unstepped(context, store, (), seen)
 
 
-async def test_a_state_with_no_id_line_refuses_the_run_and_sends_nothing() -> None:
-    fake = FakeVco(SPOKE_EDGES_STAGE)
-    gone = Flat({("prefixes",): ["10.9.0.0/24"]}, frozenset())
-    store = Store(State(None, {}, frozenset(), {GONE: gone}, {}))
-    report = await apply(DEFAULTED, fake.client(), store, commit="c1")
-    assert report.refused == f"{GONE.label}: a recorded state with no ID line"
-    assert (report.plan, report.executed) == (None, None)
-    assert writes(fake) == []
-
-
 def test_a_built_resource_without_state_or_steps_is_recorded() -> None:
     seen = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
     previous = {k: v for k, v in recorded(seen).items() if k != GROUP}

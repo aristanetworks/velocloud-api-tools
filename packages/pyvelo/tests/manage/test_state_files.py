@@ -421,10 +421,10 @@ REFUSED_FILES: Final = (
     ("applied.yaml", "commit: 5\n", ":1: expected a commit string"),
     ("resources/profiles/ut1-spoke.yaml", "a: 1\nb: [\n", ":line 3"),
     ("resources/profiles/ut1-spoke.yaml", "a: 1\nnot a path: 1\n", ":2: not a field"),
-    ("resources/edges/ut1-other.yaml", "a: 1\n", ": no line in ids.yaml"),
-    ("resources/profiles/ut1%2Dspoke.yaml", "a: 1\n", ": no line in ids.yaml"),
-    ("building/edges/ut1-other.yaml", "a: 1\n", ": no line in ids.yaml"),
-    ("sending/edges/ut1-other.yaml", "fields: []\nleaves: {}\n", ": no line in ids"),
+    ("resources/edges/ut1-other.yaml", "a: 1\n", ": no ID line"),
+    ("resources/profiles/ut1%2Dspoke.yaml", "a: 1\n", ": no ID line"),
+    ("building/edges/ut1-other.yaml", "a: 1\n", ": no ID line"),
+    ("sending/edges/ut1-other.yaml", "fields: []\nleaves: {}\n", ": no ID line"),
     ("sending/profiles/ut1-spoke.yaml", "leaves: {}\n", ": expected fields and leaves"),
     (
         "sending/profiles/ut1-spoke.yaml",
@@ -437,7 +437,7 @@ REFUSED_FILES: Final = (
             "Profile ut1-spoke QOS: 7.0.1.2 2026-12-16\n"
             "Profile ut1-other QOS: 7.0.1.2 2026-12-16\n"
         ),
-        ":2: no line in ids.yaml",
+        ":2: no ID line",
     ),
     ("completed.yaml", "Profile ut1-spoke WAN: 7.0.1.2 2026-12-16\n", ":1: expected"),
     ("completed.yaml", "Gadget ut1-spoke QOS: 7.0.1.2 2026-12-16\n", ":1: unknown"),
@@ -458,6 +458,19 @@ def test_a_refused_file_is_named(
     path.write_text(text)
     with pytest.raises(StateError, match=re.escape(f"lab/{name}{reason}")):
         _ = read(tmp_path)
+
+
+def test_a_folder_that_cannot_be_listed_is_named(tmp_path: Path) -> None:
+    written(tmp_path, recorded)
+    folder = tmp_path / "lab/resources/profiles"
+    folder.chmod(0)
+    try:
+        with pytest.raises(
+            StateError, match=r"lab/resources/profiles: Permission denied"
+        ):
+            _ = stored(tmp_path)
+    finally:
+        folder.chmod(0o700)
 
 
 def test_a_file_that_is_no_text_is_named(tmp_path: Path) -> None:

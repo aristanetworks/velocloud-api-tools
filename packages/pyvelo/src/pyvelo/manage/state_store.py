@@ -5,7 +5,7 @@ line = a resource's entry among the IDs: its VCO ID, or a pending create.
 """
 
 import json
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Container, Generator, Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
 from typing import Protocol, final
@@ -15,6 +15,7 @@ from pyvelo.manage.flatten import FieldPath, Flat, render_path
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.state import (
     EMPTY,
+    NO_LINE,
     Building,
     Completion,
     ModuleKey,
@@ -22,7 +23,10 @@ from pyvelo.manage.state import (
     State,
     StateError,
     StateSaveError,
+    has_line,
+    is_completable,
     same_state,
+    shared_id,
 )
 from pyvelo.manage.state_text import check_key
 from pyvelo.wire.fills import FILLED_MODULES
@@ -51,6 +55,7 @@ class Store:
 
     def __init__(self, state: State = EMPTY, layer: Layer | None = None) -> None:
         """Start from *state*, which *layer* already holds."""
+        _check_state(state)
         self._state = _mapped(state, _stored_leaves)
         self._layer = layer
         self._failure: str | None = None
@@ -205,12 +210,47 @@ def _mapped(state: State, leaves: _MapLeaves) -> State:
     )
 
 
-def _check_line(state: State, key: ResourceKey) -> None:
-    if key not in state.ids and key not in state.pending:
-        raise StateError(f"{key.label}: no ID line")
+def _check_line(key: ResourceKey, lines: Container[ResourceKey]) -> None:
+    if not has_line(key, lines):
+        raise StateError(f"{key.label}: {NO_LINE}")
+
+
+def _check_ids(ids: Iterable[tuple[ResourceKey, int]]) -> None:
+    if (shared := shared_id(ids)) is not None:
+        raise StateError(f"{shared.key.label}: {shared.reason}")
+
+
+def _check_no_id(key: ResourceKey, ids: Mapping[ResourceKey, int]) -> None:
+    if key in ids:
+        raise StateError(
+            f"{key.label}: a create is pending, but it has the ID {ids[key]}"
+        )
+
+
+def _check_completable(key: ModuleKey) -> None:
+    if not is_completable(key):
+        raise StateError(
+            f"{key.resource.label}: only a profile's modules are completed"
+        )
+
+
+def _check_state(state: State) -> None:
+    for key in state.pending:
+        _check_no_id(key, state.ids)
+    _check_ids(state.ids.items())
+    lines = state.id_lines()
+    for key in (*state.previous, *state.building):
+        _check_line(key, lines)
+    for module in state.completed:
+        _check_completable(module)
+        _check_line(module.resource, lines)
 
 
 def _check_name(key: ResourceKey) -> None:
+    if not key.name:
+        raise StateError(
+            f"{key.kind} {key.name!r}: the name cannot be stored: it is empty"
+        )
     lines = [ModuleKey(key, module).label for module in FILLED_MODULES]
     _ = _as_stored(dict.fromkeys(lines), f"{key.kind} {key.name!r}: the name")
 
@@ -221,23 +261,21 @@ def _less[K, V](held: Mapping[K, V], key: K) -> dict[K, V]:
 
 def _with_pending(state: State, key: ResourceKey) -> State:
     _check_name(key)
-    return replace(state, ids=_less(state.ids, key), pending=state.pending | {key})
+    _check_no_id(key, state.ids)
+    return replace(state, pending=state.pending | {key})
 
 
 def _with_id(state: State, key: ResourceKey, vco_id: int) -> State:
     _check_name(key)
     if whole(vco_id) is None:
         raise StateError(f"{key.label}: {vco_id!r} is not an ID")
-    for other, number in state.ids.items():
-        if number == vco_id and other.kind == key.kind and other != key:
-            raise StateError(
-                f"{key.label}: {vco_id} is already the ID of {other.label}"
-            )
-    return replace(state, ids={**state.ids, key: vco_id}, pending=state.pending - {key})
+    ids = {**_less(state.ids, key), key: vco_id}
+    _check_ids(ids.items())
+    return replace(state, ids=ids, pending=state.pending - {key})
 
 
 def _with_building(state: State, key: ResourceKey, building: Building) -> State:
-    _check_line(state, key)
+    _check_line(key, state.id_lines())
     if building.sending is not None:
         for path in building.sending.fields:
             _check_path(key, path)
@@ -246,8 +284,9 @@ def _with_building(state: State, key: ResourceKey, building: Building) -> State:
 
 
 def _with_values(state: State, values: Mapping[ResourceKey, Flat]) -> State:
+    lines = state.id_lines()
     for key in values:
-        _check_line(state, key)
+        _check_line(key, lines)
     stored = {
         key: Flat(_stored_leaves(key, flat.leaves), frozenset())
         for key, flat in values.items()
@@ -261,11 +300,8 @@ def _recorded(state: State, key: ResourceKey, flat: Flat) -> State:
 
 
 def _with_completion(state: State, key: ModuleKey, completion: Completion) -> State:
-    if key.resource.kind != "Profile":
-        raise StateError(
-            f"{key.resource.label}: only a profile's modules are completed"
-        )
-    _check_line(state, key.resource)
+    _check_completable(key)
+    _check_line(key.resource, state.id_lines())
     what = f"{key.label}: the release {completion.release!r}"
     if not completion.release:
         raise StateError(f"{what} cannot be stored: it is empty")
@@ -285,11 +321,11 @@ def _without(state: State, key: ResourceKey) -> State:
 
 
 def _check_rename(state: State, old: ResourceKey, new: ResourceKey) -> None:
-    lines = state.ids.keys() | state.pending
+    lines = state.id_lines()
     refusals = (
         (old.kind != new.kind, "a rename keeps the kind"),
-        (old not in lines, f"{old.label} has no ids line"),
-        (new in lines, f"{new.label} already has an ids line"),
+        (not has_line(old, lines), f"{old.label} has {NO_LINE}"),
+        (has_line(new, lines), f"{new.label} already has an ID line"),
     )
     for refused, reason in refusals:
         if refused:

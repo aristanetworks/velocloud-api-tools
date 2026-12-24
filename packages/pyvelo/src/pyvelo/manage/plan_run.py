@@ -63,7 +63,7 @@ from pyvelo.manage.selection import (
 )
 from pyvelo.manage.snapshot import Snapshot
 from pyvelo.manage.state import Building, State, taken_at
-from pyvelo.manage.state_files import opened_store
+from pyvelo.manage.state_files import opened_store, read_state
 from pyvelo.manage.state_store import Store
 from pyvelo.manage.wan_link_waits import with_waiting_links
 from pyvelo.manage.wan_overlay_guard import stranding_problems
@@ -323,8 +323,12 @@ async def plan_unwritten(
     version: Callable[[], str] = unix_ms,
     complete: bool = False,
 ) -> Planned | RunReport:
-    """Plan a run on a temporary copy of the state under *root*; write nothing to it."""
+    """Plan a run on a temporary copy of the state under *root*; write nothing to it.
+
+    State that cannot be read raises `StateError`.
+    """
     name = documents.target.name
+    _ = read_state(root, name)
     with tempfile.TemporaryDirectory(prefix="pyvelo-plan-") as scratch:
         if (root / name).exists():
             _ = shutil.copytree(root / name, Path(scratch) / name)
@@ -347,6 +351,7 @@ async def selected(  # noqa: PLR0913 (the run's inputs, what is named and by whi
 
     A selection the plan refuses raises `SelectionRefused`; a run refused before
     planning is returned. A run refused after planning releases no held unit.
+    State that cannot be read raises `StateError`.
     """
     planned = await plan_unwritten(documents, client, root, version=version)
     if planned.plan is None:
