@@ -1,0 +1,299 @@
+"""One-off edits of profiles and edges: load, edit through handles, plan, apply."""
+
+from collections.abc import AsyncGenerator, Mapping, Sequence
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import Final, NamedTuple, final, override
+
+from pyvelo.client.protocol import VcoClientProtocol
+from pyvelo.manage.changes import Change, change_lines
+from pyvelo.manage.draft.building import (
+    edited,
+    object_node,
+    refresh,
+    unread_settings,
+)
+from pyvelo.manage.draft.fields import DraftError
+from pyvelo.manage.draft.handles import EdgeHandle, ProfileHandle
+from pyvelo.manage.draft.loading import Enterprise, label_of, recorded_ids
+from pyvelo.manage.draft.nodes import Section
+from pyvelo.manage.draft.planning import (
+    DraftPlan,
+    draft_plan,
+    outside_changes,
+)
+from pyvelo.manage.execute import Stop, execute
+from pyvelo.manage.execute_context import Context
+from pyvelo.manage.flatten import Flat, flatten
+from pyvelo.manage.load import Documents
+from pyvelo.manage.markers import references
+from pyvelo.manage.model import (
+    Edge,
+    Profile,
+    Resource,
+    ResourceKey,
+    Target,
+)
+from pyvelo.manage.observe import ObserveError
+from pyvelo.manage.ownership import Kind
+from pyvelo.manage.plan import resource_order
+from pyvelo.manage.plan_run import plan_run, unix_ms
+from pyvelo.manage.read import Observation, observed_flat, read_snapshot
+from pyvelo.manage.run import full_schedule
+from pyvelo.manage.run_report import RunReport
+from pyvelo.manage.schedule import Schedule
+from pyvelo.manage.state_memory import MemoryStore
+from pyvelo.manage.validate import validate
+
+_NAME: Final = "draft"
+
+type _Values = Mapping[ResourceKey, Profile | Edge]
+
+
+class ApplyStoppedError(DraftError):
+    """An apply that ended before its last write; the draft is closed."""
+
+
+@dataclass(frozen=True)
+class Applied:
+    """What an apply changed; each change was read back from the VCO."""
+
+    changes: tuple[Change, ...]
+    """Each setting changed, with its value before and after."""
+
+    @override
+    def __str__(self) -> str:
+        """How many settings changed, then each."""
+        if not self.changes:
+            return "nothing to change; nothing sent"
+        return "\n".join(["applied", *change_lines(self.changes)])
+
+
+class _Shown(NamedTuple):
+    """The plan last returned to the caller, and the values it was made of."""
+
+    plan: DraftPlan
+    values: _Values
+
+
+class _Run(NamedTuple):
+    """What sends a plan: its steps, what they are checked against, and its state."""
+
+    schedule: Schedule
+    context: Context
+    store: MemoryStore
+
+
+@final
+class Draft:
+    """Edits of profiles and edges, collected and then sent together."""
+
+    def __init__(
+        self,
+        client: VcoClientProtocol,
+        enterprise: Enterprise,
+        managed: frozenset[tuple[Kind, int]],
+    ) -> None:
+        """Edit objects of *enterprise*, but none of *managed*."""
+        self._client = client
+        self._enterprise = enterprise
+        self._managed = managed
+        self._read: dict[ResourceKey, Observation] = {}
+        self._nodes: dict[ResourceKey, Section] = {}
+        self._shown: _Shown | None = None
+        self._closed: str | None = None
+
+    async def profile(self, name: str) -> ProfileHandle:
+        """The profile named *name*, to read and edit."""
+        return ProfileHandle(await self._opened(ResourceKey("Profile", name)))
+
+    async def edge(self, name: str) -> EdgeHandle:
+        """The edge named *name*, to read and edit; its profile is not edited."""
+        return EdgeHandle(await self._opened(ResourceKey("Edge", name)))
+
+    async def plan(self) -> DraftPlan:
+        """What the edits so far would change and send; nothing is sent."""
+        self._check_open()
+        values, plan, _ = await self._planned(sends=False)
+        self._shown = _Shown(plan, values)
+        return plan
+
+    async def apply(self) -> Applied:
+        """Send the plan last shown, and check each write by reading it back.
+
+        Refused with nothing sent when no plan was shown, when anything was edited or
+        changed in the VCO since, and when the plan was itself refused.
+        """
+        self._check_open()
+        if self._client.read_only:
+            raise DraftError("the client only reads; open it with read_only=False")
+        if (shown := self._shown) is None:
+            raise DraftError("nothing is planned yet; call plan() and read it first")
+        if self._edited_since(shown):
+            raise DraftError("the draft was edited since plan(); call plan() again")
+        if shown.plan.refused:
+            raise DraftError(str(shown.plan))
+        if not shown.plan.changes:
+            return Applied(())
+        _, plan, run = await self._planned(sends=True)
+        if run is None or plan != shown.plan:
+            self._shown = None
+            raise DraftError(
+                f"the plan is no longer the one shown; nothing was sent. Now:\n{plan}"
+            )
+        executed = await execute(run.schedule.steps, run.context, run.store)
+        self._shown = None
+        if executed.stop is not None:
+            raise self._stopped(executed.stop, plan.calls)
+        for key, found in read_snapshot(run.context.snapshot).items():
+            self._read[key] = found
+            if key in self._nodes:
+                refresh(self._nodes[key], found.value, found.held)
+        return Applied(plan.changes)
+
+    def _edited_since(self, shown: _Shown) -> bool:
+        """Whether an object differs from the plan or, opened later, its reading."""
+        planned = {key: found.value for key, found in self._read.items()}
+        planned |= shown.values
+        return any(planned[key] != value for key, value in self._values().items())
+
+    def close(self, why: str) -> None:
+        """Refuse any further use of the draft, saying *why*."""
+        self._closed = self._closed or why
+
+    def _check_open(self) -> None:
+        if self._closed is not None:
+            raise DraftError(f"{self._closed}; open a new draft")
+
+    def _stopped(self, stop: Stop, calls: Sequence[str]) -> ApplyStoppedError:
+        self.close("the draft's last apply stopped partway")
+        if stop.step > len(calls):
+            at = f"stopped after all {len(calls)} writes ({stop.rendered})"
+            before = "They were sent and checked"
+        else:
+            at = (
+                f"stopped at write {stop.step} of {len(calls)} ({calls[stop.step - 1]})"
+            )
+            before = (
+                "Nothing was written before it"
+                if stop.step == 1
+                else f"Writes before it that were sent and checked: {stop.step - 1}"
+            )
+        return ApplyStoppedError(f"{at}: {stop.reason}. {before}.")
+
+    async def _load(self, key: ResourceKey) -> Observation:
+        if key not in self._read:
+            try:
+                found = await self._enterprise.read(key)
+            except ObserveError as error:
+                raise DraftError(str(error)) from error
+            if unread := unread_settings(found.value):
+                reasons = "; ".join(found.held.values())
+                raise DraftError(
+                    f"{label_of(key)}: {', '.join(unread)} cannot be read: {reasons}"
+                )
+            self._read[key] = found
+        return self._read[key]
+
+    async def _opened(self, key: ResourceKey) -> Section:
+        self._check_open()
+        if key in self._nodes:
+            return self._nodes[key]
+        found, label = await self._load(key), label_of(key)
+        if (key.kind, self._enterprise.ids[key]) in self._managed:
+            raise DraftError(
+                f"{label} is managed by configuration files; change it there"
+            )
+        if (reason := found.held.get(())) is not None:
+            raise DraftError(f"{label} cannot be read, so not edited: {reason}")
+        node = self._nodes[key] = object_node(label, found.value, found.held)
+        return node
+
+    def _values(self) -> dict[ResourceKey, Profile | Edge]:
+        return {
+            key: edited(node, Profile if key.kind == "Profile" else Edge)
+            for key, node in self._nodes.items()
+        }
+
+    async def _with_references(self, values: _Values) -> Mapping[ResourceKey, Resource]:
+        """*values* and every object they name, directly or through another."""
+        found: dict[ResourceKey, Resource] = dict(values)
+        waiting = list(values)
+        while waiting:
+            for key in sorted(references(found[waiting.pop()]), key=resource_order):
+                if key not in found and self._enterprise.lists(key):
+                    found[key] = (await self._load(key)).value
+                    waiting.append(key)
+        return found
+
+    def _documents(self, resources: Mapping[ResourceKey, Resource]) -> Documents:
+        target = Target(
+            kind="Target", name=_NAME, vco=_NAME, enterprise=self._enterprise.name
+        )
+        files = {key: PurePosixPath(label_of(key)) for key in resources}
+        return Documents.of(target, resources, files)
+
+    def _readings(self, values: _Values) -> dict[ResourceKey, Flat]:
+        return {key: flatten(self._read[key].value) for key in values}
+
+    def _refused(
+        self, values: _Values, resources: Mapping[ResourceKey, Resource]
+    ) -> tuple[str, ...]:
+        """What the edits make wrong: names of nothing, and checks across objects."""
+        missing = [
+            f"{label_of(key)}: {self._enterprise.missing(named)}"
+            for key, value in values.items()
+            for named in sorted(references(value), key=resource_order)
+            if named not in resources
+        ]
+        if missing:
+            return tuple(missing)
+        as_read = {key: self._read[key].value for key in resources}
+        known = set(validate(self._documents(as_read)))
+        problems = validate(self._documents(resources))
+        return tuple(str(p) for p in problems if p not in known)
+
+    async def _planned(self, *, sends: bool) -> tuple[_Values, DraftPlan, _Run | None]:
+        values = self._values()
+        resources = await self._with_references(values)
+        if refused := self._refused(values, resources):
+            return values, DraftPlan(refused=refused), None
+        documents = self._documents(resources)
+        store = MemoryStore(
+            {key: self._enterprise.ids[key] for key in resources},
+            {key: observed_flat(self._read[key]) for key in resources},
+        )
+        planned = await plan_run(
+            documents, self._client, store, version=unix_ms, stamps_comments=sends
+        )
+        if isinstance(planned, RunReport):
+            found = planned.plan
+            why = (
+                () if found is None else outside_changes(found, self._readings(values))
+            )
+            refused = why or (planned.refused or "the engine refused the plan",)
+            return values, DraftPlan(refused=refused), None
+        schedule = full_schedule(planned)
+        plan = draft_plan(planned.plan, schedule, self._readings(values))
+        return values, plan, _Run(schedule, planned.context, store)
+
+
+@asynccontextmanager
+async def edit(
+    client: VcoClientProtocol, *, state: Path | None = None
+) -> AsyncGenerator[Draft]:
+    """A draft of edits to the enterprise of *client*'s token; only `apply` sends.
+
+    *state*, the state folder of configuration files, refuses the objects they manage.
+    """
+    managed = frozenset[tuple[Kind, int]]() if state is None else recorded_ids(state)
+    try:
+        enterprise = await Enterprise.opened(client)
+    except ObserveError as error:
+        raise DraftError(str(error)) from error
+    draft = Draft(client, enterprise, managed)
+    try:
+        yield draft
+    finally:
+        draft.close("the draft is closed")

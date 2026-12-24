@@ -25,9 +25,8 @@ The optional *model* is the ``VcoModel`` class whose wire dump ``before`` and
 The result of ``rebase`` may share sub-objects with its inputs. Callers copy.
 """
 
-from bisect import bisect_left
 from collections import Counter
-from collections.abc import Hashable, Mapping, Sequence
+from collections.abc import Hashable, Mapping
 from dataclasses import dataclass
 from typing import ClassVar, cast, get_args, get_origin, override
 
@@ -56,6 +55,7 @@ from .field_kind import Kind, field_kind
 from .fields import ConfigContext, KeySpec, get_key_spec, has_override_flag
 from .json import same_json
 from .narrowing import is_dict, is_list, is_mapping
+from .order import staying
 from .owned import unwrap
 from .path import (
     ItemPart,
@@ -992,34 +992,6 @@ def item_names(
     if any(names[j] in paired_names for j in pairing.added):
         return None
     return names
-
-
-def staying(order: Sequence[int]) -> set[int]:
-    """The positions in *order* of a longest increasing run.
-
-    They are the items that need not move.
-    """
-    # tails[k]: the position in order of the last value of the run of length k + 1
-    tails: list[int] = []
-    values: list[int] = []  # order[tails[k]]
-    before: list[
-        int
-    ] = []  # before[n]: the position of the value before order[n] in its run, or -1
-    for n, value in enumerate(order):
-        k = bisect_left(values, value)
-        before.append(tails[k - 1] if k else -1)
-        if k == len(tails):
-            tails.append(n)
-            values.append(value)
-        else:
-            tails[k] = n
-            values[k] = value
-    kept: set[int] = set()
-    n = tails[-1] if tails else -1
-    while n >= 0:
-        kept.add(n)
-        n = before[n]
-    return kept
 
 
 def place_of(names: dict[int, ItemPart], j: int) -> ItemPlace:

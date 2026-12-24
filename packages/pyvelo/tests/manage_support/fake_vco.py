@@ -69,13 +69,13 @@ class FakeVco:
     def count(self, method: str) -> int:
         return Counter(m for m, _ in self.calls)[method]
 
-    def client(self) -> VcoClient:
+    def client(self, *, read_only: bool = False) -> VcoClient:
         return VcoClient(
             "vco.example.invalid",
             TOKEN,
             max_retries=0,
             transport=make_transport(self),
-            read_only=False,
+            read_only=read_only,
         )
 
     def lose_next(self, method: str, *, nth: int = 1) -> None:

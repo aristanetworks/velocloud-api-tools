@@ -82,6 +82,7 @@ def test_edge_without_an_interfaces_read_holds_interfaces(
         name="ut1-hub-1",
         profile="ut1-hub",
         model="edge6X0",
+        interfaces={},
         licence=LICENCE,
     )
     assert observed_flat(observation).leaves == {

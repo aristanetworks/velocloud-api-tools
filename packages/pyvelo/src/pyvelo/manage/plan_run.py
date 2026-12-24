@@ -70,6 +70,7 @@ from pyvelo.manage.state import (
     taken_at,
 )
 from pyvelo.manage.state_folder import FolderStore
+from pyvelo.manage.wan_link_waits import with_waiting_links
 from pyvelo.manage.wan_overlay_guard import stranding_problems
 
 _NO_CLAIMS: Final = Claims({}, frozenset())
@@ -264,6 +265,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
         desired,
         observed_flats(seen),
     )
+    seen = with_waiting_links(seen, desired, previous)
     planned = plan_from(desired, previous, seen, state.engine_created, found.compared)
     stated = {key for key, _ in documents.resources()}
     managed = stated | {*state.ids, *renames.moved}

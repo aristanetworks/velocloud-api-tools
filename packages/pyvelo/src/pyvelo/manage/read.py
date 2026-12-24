@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Final
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic.fields import FieldInfo
 
 from pyvelo.core.json import Json
 from pyvelo.manage import bindings
@@ -28,6 +29,7 @@ from pyvelo.manage.flatten import (
     flatten,
     render_path,
     render_value,
+    shape_of,
     within,
 )
 from pyvelo.manage.identity import Wire, wire_of, wires_of
@@ -41,7 +43,7 @@ from pyvelo.manage.model import (
 from pyvelo.manage.model.edge import EdgeSegment
 from pyvelo.manage.model.profile import Segment
 from pyvelo.manage.operations import Operation
-from pyvelo.manage.ownership import Kind, ObjectGroupKind, is_object_group
+from pyvelo.manage.ownership import KeyedMap, Kind, ObjectGroupKind, is_object_group
 from pyvelo.manage.plan import resource_order
 from pyvelo.manage.snapshot import EdgeWire, ProfileWire, Snapshot, vco_name
 from pyvelo.manage.state import Building, Sending
@@ -103,6 +105,10 @@ type _Fields = _Reads[Read[object]]
 _NO_SEGMENTS: Final[_Segments] = _Reads({}, {})
 
 
+def _is_map(info: FieldInfo) -> bool:
+    return isinstance(shape_of(info.annotation, info.metadata)[1], KeyedMap)
+
+
 def _assemble[M: BaseModel](
     kind: type[M],
     fixed: Mapping[str, Json],
@@ -121,6 +127,8 @@ def _assemble[M: BaseModel](
     for name, info in kind.model_fields.items():
         if info.is_required() and name not in parts and (name,) not in held:
             held[(name,)] = NOT_READ
+        if info.is_required() and (name,) in held and _is_map(info):
+            parts[name] = {}
     if not held:
         try:
             whole = {**parts, "segments": segment_parts} if segment_parts else parts

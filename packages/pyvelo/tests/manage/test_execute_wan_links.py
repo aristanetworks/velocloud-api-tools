@@ -6,6 +6,8 @@ import pytest
 from execute_helpers import (
     converged,
     device_settings_row,
+    edge_configuration_named,
+    make_port_unreadable,
     run,
     sent_since,
     u1_applied,
@@ -15,6 +17,7 @@ from fake_vco_behaviours import NotModelled
 from fill_helpers import row_named
 from schedule_helpers import copy_hub_and_spokes, edit, load
 
+SPOKE_1: Final = "ut1-spoke-1"
 SPOKE_1_FILE: Final = "edges/ut1-spoke-1.yaml"
 ISP_A: Final = (
     "  isp-a:\n    mode: private\n    interfaces: [GE3]\n    vlan: 104\n"
@@ -25,8 +28,7 @@ ISP_B: Final = "  isp-b:\n    mode: public\n    interfaces: [GE4]\n"
 
 
 def wan_module(fake: FakeVco) -> dict[str, Any]:
-    (edge,) = (e for e, row in fake.store.edges.items() if row["name"] == "ut1-spoke-1")
-    return held(fake, fake.store.stacks[edge].edge, "WAN")
+    return held(fake, edge_configuration_named(fake, SPOKE_1), "WAN")
 
 
 def rows(fake: FakeVco) -> list[dict[str, Any]]:
@@ -125,11 +127,7 @@ async def test_the_fake_refuses_a_wan_write_no_capture_shows(
         save_links(fake, links)
 
 
-async def test_a_user_defined_override_and_its_link_are_written_and_converge(
-    tmp_path: Path,
-) -> None:
-    fake, state = await u1_applied(tmp_path)
-    files = copy_hub_and_spokes(tmp_path)
+def take_over_ge3_with_a_link(files: Path) -> None:
     edit(files, SPOKE_1_FILE, "  GE3: {}\n", "")
     with (files / SPOKE_1_FILE).open("a") as file:
         _ = file.write(
@@ -138,12 +136,38 @@ async def test_a_user_defined_override_and_its_link_are_written_and_converge(
             " overlay: user_defined}\n"
             f"wan_links:\n{ISP_B.replace('GE4', 'GE3')}"
         )
+
+
+async def test_a_user_defined_override_and_its_link_are_written_and_converge(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    files = copy_hub_and_spokes(tmp_path)
+    take_over_ge3_with_a_link(files)
     sent = len(fake.calls)
     assert (await run(fake, load(files), state)).ok
-    (edge,) = (e for e, row in fake.store.edges.items() if row["name"] == "ut1-spoke-1")
-    stack = fake.store.stacks[edge].edge
+    stack = edge_configuration_named(fake, SPOKE_1)
     assert {"deviceSettings", "WAN"} <= updated_modules(fake, sent)
     ge3 = row_named(device_settings_row(fake, stack)["data"]["routedInterfaces"], "GE3")
     assert (ge3["override"], ge3["wanOverlay"]) == (True, "USER_DEFINED")
     assert [(r["name"], r["interfaces"]) for r in rows(fake)] == [("isp-b", ["GE3"])]
     assert await converged(fake, load(files), state)
+
+
+@pytest.mark.parametrize("field", ["routedInterfaces", "bgp"])
+async def test_a_link_waits_when_the_override_of_its_port_is_held(
+    tmp_path: Path, field: str
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    files = copy_hub_and_spokes(tmp_path)
+    take_over_ge3_with_a_link(files)
+    settings = device_settings_row(fake, edge_configuration_named(fake, SPOKE_1))
+    if field == "bgp":
+        settings["data"]["segments"][0]["bgp"] = {"enabled": True, "ASN": "bad"}
+    else:
+        make_port_unreadable(settings)
+    since = len(fake.calls)
+    report = await run(fake, load(files), state)
+    assert report.schedule is not None, report.refused
+    assert ("wan_links",) in {h.change.path[:1] for h in report.schedule.held}
+    assert sent_since(fake, since) == []

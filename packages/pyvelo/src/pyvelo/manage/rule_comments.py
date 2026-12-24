@@ -170,12 +170,17 @@ def check_comments(comparisons: Iterable[ResourceComparison]) -> None:
         raise CommentsRefused("\n".join(refused))
 
 
+def comments_added(
+    comparisons: Iterable[ResourceComparison],
+) -> Iterator[tuple[ResourceKey, FieldChange]]:
+    """Each change written that adds a comment to a rule."""
+    for key, change in _written(comparisons):
+        if len(_messages(change.desired)) > len(_messages(change.observed)):
+            yield key, change
+
+
 def adds_comments(
     comparisons: Iterable[ResourceComparison], scheduled: Collection[ResourceKey]
 ) -> bool:
     """Whether a rule written for a *scheduled* resource adds a comment."""
-    return any(
-        len(_messages(change.desired)) > len(_messages(change.observed))
-        for key, change in _written(comparisons)
-        if key in scheduled
-    )
+    return any(key in scheduled for key, _ in comments_added(comparisons))

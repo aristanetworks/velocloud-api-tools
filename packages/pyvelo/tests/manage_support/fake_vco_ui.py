@@ -64,7 +64,7 @@ def _keyed(value: Json) -> dict[Key, Json] | None:
     return None
 
 
-def _differences(before: Json, after: Json, at: tuple[Key, ...] = ()) -> list[Edit]:
+def differences(before: Json, after: Json, at: tuple[Key, ...] = ()) -> list[Edit]:
     old, new = _keyed(before), _keyed(after)
     if old is None or new is None or type(before) is not type(after):
         return [] if before == after else [Edit(at, after)]
@@ -74,7 +74,7 @@ def _differences(before: Json, after: Json, at: tuple[Key, ...] = ()) -> list[Ed
         edit
         for key in [*old, *(k for k in new if k not in old)]
         for edit in (
-            _differences(old[key], new[key], (*at, key))
+            differences(old[key], new[key], (*at, key))
             if key in old and key in new
             else [Edit((*at, key), new.get(key, ABSENT))]
         )
@@ -111,7 +111,7 @@ def applied(data: Json, edits: Iterable[Edit]) -> None:
 
 @functools.cache
 def _captured_save() -> tuple[Edit, ...]:
-    return tuple(_differences(device_data(BEFORE), device_data(ADDRESS_EDITED)))
+    return tuple(differences(device_data(BEFORE), device_data(ADDRESS_EDITED)))
 
 
 def ui_address_save(address: str) -> list[Edit]:

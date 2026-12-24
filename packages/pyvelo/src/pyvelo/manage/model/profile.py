@@ -1,9 +1,9 @@
 """A configuration profile: segments, VLANs, per-model interfaces and rules."""
 
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from typing import Annotated, Final, Literal, Self, cast
 
-from pydantic import Field, StringConstraints, model_validator
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.model.common import (
@@ -211,6 +211,10 @@ class FirewallRule(UserModel):
         Field(min_length=1, exclude_if=lambda value: value is None),
     ] = None
     """The rule's comments, oldest first; absent keeps the VCO's, stated only adds."""
+
+
+LIFTED: Final[Mapping[type[BaseModel], str]] = {FirewallRule: "match"}
+"""A field whose own settings read as settings of the model that holds it."""
 
 
 class Segment(UserModel):

@@ -8,6 +8,7 @@ import pytest
 from execute_helpers import (
     LEASE_8,
     U1,
+    configuration_named,
     context_for,
     converged,
     record_all,
@@ -70,10 +71,7 @@ FILLS: Final = decide(
 
 
 def module_row(fake: FakeVco, profile: str, which: str = "deviceSettings") -> Row:
-    (config_id,) = (
-        c for c, row in fake.store.configurations.items() if row["name"] == profile
-    )
-    return held(fake, config_id, which)
+    return held(fake, configuration_named(fake, profile), which)
 
 
 def edit_module(

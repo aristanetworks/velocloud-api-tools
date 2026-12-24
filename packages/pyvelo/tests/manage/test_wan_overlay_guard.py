@@ -2,7 +2,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Final
 
-from execute_helpers import run, u1_applied
+from execute_helpers import configuration_named, edge_named, run, u1_applied
 from fake_vco import EDGE_LIST, PROVISION, FakeVco, held, rpc
 from fill_helpers import row_named
 from pyvelo.client.enums.edge import EdgeState
@@ -37,21 +37,11 @@ def to_auto_detected(files: Path) -> None:
     edit(files, SPOKE_PROFILE, GE3_USER, GE3_AUTO)
 
 
-def profile_id(fake: FakeVco, name: str = "ut1-spoke") -> int:
-    (found,) = (i for i, c in fake.store.configurations.items() if c["name"] == name)
-    return found
-
-
-def edge_id(fake: FakeVco, name: str) -> int:
-    (found,) = (i for i, row in fake.store.edges.items() if row["name"] == name)
-    return found
-
-
 def set_state(
     fake: FakeVco, name: str, state: EdgeState, recent: Sequence[str] = ()
 ) -> None:
     activation = "PENDING" if state is EdgeState.NEVER_ACTIVATED else "ACTIVATED"
-    fake.store.edges[edge_id(fake, name)].update(
+    fake.store.edges[edge_named(fake, name)].update(
         edgeState=state.value,
         activationState=activation,
         recentLinks=[{"interface": port, "state": "STABLE"} for port in recent],
@@ -62,7 +52,7 @@ def other_edge(
     fake: FakeVco, name: str, state: EdgeState, recent: Sequence[str] = ()
 ) -> int:
     params = {
-        "configurationId": profile_id(fake),
+        "configurationId": configuration_named(fake, "ut1-spoke"),
         "name": name,
         "modelNumber": "edge6X0",
         "edgeLicenseId": fake.store.object_store.licenses[0]["id"],
@@ -451,7 +441,7 @@ async def test_to_auto_detected_passes_a_managed_edge_whose_override_is_unreadab
 ) -> None:
     fake, files, state = await user_defined_applied(tmp_path)
     to_auto_detected(files)
-    overriding(fake, edge_id(fake, "ut1-spoke-1"), "GE3", unreadable=True)
+    overriding(fake, edge_named(fake, "ut1-spoke-1"), "GE3", unreadable=True)
     set_state(fake, "ut1-spoke-1", EdgeState.CONNECTED, ["GE3"])
     assert (await run(fake, load(files), state)).ok
 

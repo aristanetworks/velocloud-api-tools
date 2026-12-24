@@ -9,9 +9,8 @@ from collections.abc import Iterator, Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import Final, NamedTuple
 
-from pyvelo.core.json import Value
 from pyvelo.manage.compare import OUTSIDE, RENAMED_OUTSIDE, FieldChange, FieldOutcome
-from pyvelo.manage.flatten import FieldPath, render_path, render_value
+from pyvelo.manage.flatten import FieldPath, render_bare, render_path
 from pyvelo.manage.guard import Guarded
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.common import NAME
@@ -25,11 +24,6 @@ _GUARDED: Final = (
 _WAITS: Final = "waits on {}, which changed outside the run"
 _INHERITED: Final = "inherited from the profile"
 _OVERRIDDEN: Final = "overridden"
-
-
-def _shown(value: Value) -> str:
-    """*value* as a drift line shows it: a string bare, anything else as JSON."""
-    return value if isinstance(value, str) else render_value(value)
 
 
 def guard_reason(guard: Guarded) -> str:
@@ -73,7 +67,7 @@ def _drift_line(drift: _Drifted, files: Mapping[ResourceKey, PurePosixPath]) -> 
     key, change = drift
     where = _where(key, files)
     previous, desired, observed = (
-        _shown(v) for v in (change.previous, change.desired, change.observed)
+        render_bare(v) for v in (change.previous, change.desired, change.observed)
     )
     if change.outcome is FieldOutcome.DRIFT:
         if change.path == NAME:
