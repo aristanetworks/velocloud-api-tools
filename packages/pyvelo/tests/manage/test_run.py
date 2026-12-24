@@ -269,6 +269,7 @@ async def test_render_report_names_the_stop(tmp_path: Path) -> None:
     second = render_step(report.schedule.steps[1])
     assert render_report(report) == (
         f"{render_schedule(report.schedule)}"
+        "changed\n  AddressGroup ut1-dc-servers\n    + created\n"
         f"stopped at step 2 ({second}): step limit\n"
         "dropped Edge ut1-spoke-1: pending, and no object has its name\n"
     )

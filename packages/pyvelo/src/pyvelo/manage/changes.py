@@ -1,8 +1,9 @@
 """The settings that a plan changes, and their text."""
 
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
-from dataclasses import dataclass
-from typing import Final, override
+from dataclasses import dataclass, field
+from functools import partial
+from typing import Final, NamedTuple, override
 
 from pyvelo.core.json import ABSENT, Json, Value, is_dict, is_list
 from pyvelo.manage.compare import FieldChange, FieldOutcome
@@ -14,8 +15,15 @@ from pyvelo.manage.model_path import is_ordered
 
 _MATCH: Final = LIFTED[FirewallRule]
 
-type Spelling = Callable[[ResourceKey, FieldPath], str]
-"""How a caller's settings are written: as in the files, or as in code."""
+
+class Wording(NamedTuple):
+    """How a caller's settings are written: as in the files, or as in code."""
+
+    setting: Callable[[ResourceKey, FieldPath], str]
+    whole_order: str
+    """Where the caller finds an order too long to list."""
+    whole_list: str
+    """Where the caller finds a list too long to list."""
 
 
 @dataclass(frozen=True)
@@ -58,11 +66,22 @@ class AddedItem(Change):
 class OrderChange(Change):
     """Items of a list in another order: the names before and after."""
 
+    item: Callable[[str], str] = field(compare=False, repr=False)
+    """Writes the setting of the item of a name."""
+    whole: str = field(repr=False)
+    """Where the whole order is."""
+
     @override
     def __str__(self) -> str:
         """A line per item, or block of them, that moved."""
         return "\n".join(
-            move_lines(self.setting, _names(self.before), _names(self.after))
+            move_lines(
+                self.setting,
+                names_in(self.before),
+                names_in(self.after),
+                item=self.item,
+                whole=self.whole,
+            )
         )
 
 
@@ -70,15 +89,21 @@ class OrderChange(Change):
 class EntriesChange(Change):
     """A list of entries without names: all of them before and after."""
 
+    whole: str = field(repr=False)
+    """Where the whole list is."""
+
     @override
     def __str__(self) -> str:
         """A line per entry removed or added."""
         before = self.before if is_list(self.before) else []
         after = self.after if is_list(self.after) else []
-        return "\n".join(entry_lines(self.setting, before, after, _shown))
+        return "\n".join(
+            entry_lines(self.setting, before, after, _shown, whole=self.whole)
+        )
 
 
-def _names(value: Value) -> list[str]:
+def names_in(value: Value) -> list[str]:
+    """The names an ordered list's *value* holds; none when it is absent."""
     return [str(name) for name in value] if is_list(value) else []
 
 
@@ -86,11 +111,19 @@ def change_lines(changes: Collection[Change]) -> list[str]:
     """*changes* as text, under the object each is of."""
     lines: list[str] = []
     for name in dict.fromkeys(change.object for change in changes):
-        lines.append(name)
-        for change in changes:
-            if change.object == name:
-                lines += indented(str(change).splitlines())
+        of_object = (change for change in changes if change.object == name)
+        lines += headed(name, text_lines(of_object))
     return lines
+
+
+def text_lines(changes: Iterable[Change]) -> list[str]:
+    """The lines of each of *changes*; one may take several."""
+    return [line for change in changes for line in str(change).splitlines()]
+
+
+def headed(heading: str, lines: Iterable[str]) -> list[str]:
+    """*heading*, then *lines* under it."""
+    return [heading, *indented(lines)]
 
 
 def indented(lines: Iterable[str]) -> list[str]:
@@ -106,8 +139,8 @@ def _shown(value: Value) -> str:
             if path != ("name",) and item not in (None, [], {})
         }
         return ", ".join(f"{name} {_shown(v)}" for name, v in stated.items())
-    if is_list(value) and all(isinstance(item, str) for item in value):
-        return ", ".join(map(str, value)) or "(none)"
+    if is_list(value) and not any(is_dict(i) or is_list(i) for i in value):
+        return ", ".join(map(render_bare, value)) or "(none)"
     return render_bare(value)
 
 
@@ -140,27 +173,36 @@ def _has_entries(value: Value) -> bool:
     return is_list(value) and any(is_dict(entry) for entry in value)
 
 
+def _item_setting(
+    wording: Wording, key: ResourceKey, path: FieldPath, name: str
+) -> str:
+    return wording.setting(key, (*path, name))
+
+
 def changes_of(
-    key: ResourceKey, label: str, found: Iterable[FieldChange], spelled: Spelling
+    key: ResourceKey, label: str, found: Iterable[FieldChange], wording: Wording
 ) -> Iterator[Change]:
     """What *found*, the changes of *key*, writes: one per setting, item or order.
 
-    *label* names the object, and *spelled* writes each setting.
+    *label* names the object, and *wording* writes each setting.
     """
     applied = [change for change in found if change.outcome is FieldOutcome.APPLY]
     model = RESOURCES[key.kind]
-    orders = {c.path: _names(c.desired) for c in applied if is_ordered(model, c.path)}
+    orders = {c.path: names_in(c.desired) for c in applied if is_ordered(model, c.path)}
     for change in applied:
         path, before, after = change.path, change.observed, change.desired
-        setting = spelled(key, path)
+        setting = wording.setting(key, path)
         if path in orders:
-            if moved(_names(before), _names(after)):
-                yield OrderChange(label, setting, before, after)
+            if moved(names_in(before), names_in(after)):
+                item = partial(_item_setting, wording, key, path)
+                yield OrderChange(
+                    label, setting, before, after, item, wording.whole_order
+                )
         elif before is ABSENT and (names := orders.get(path[:-1])):
             at = place(names, names.index(path[-1]) + 1)
             yield AddedItem(label, setting, before, after, at)
         elif _has_entries(before) or _has_entries(after):
-            yield EntriesChange(label, setting, before, after)
+            yield EntriesChange(label, setting, before, after, wording.whole_list)
         elif {} not in (before, after):
             for part, was, now in _differing(before, after):
-                yield Change(label, spelled(key, (*path, *part)), was, now)
+                yield Change(label, wording.setting(key, (*path, *part)), was, now)

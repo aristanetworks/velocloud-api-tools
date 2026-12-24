@@ -2,18 +2,22 @@
 
 drift = a field the VCO changed since the last apply that the files did not change;
 conflict = a field the VCO and the files both changed, each differently.
-A unit the VCO took over or gave back is one line, not a line per field.
+A unit the VCO took over or gave back is one line, not a line per field. An order is
+a line per item that is new, gone or moved since the last apply.
 """
 
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import Final, NamedTuple
 
+from pyvelo.manage.changes import names_in
 from pyvelo.manage.compare import OUTSIDE, RENAMED_OUTSIDE, FieldChange, FieldOutcome
 from pyvelo.manage.flatten import FieldPath, render_bare, render_path
 from pyvelo.manage.guard import Guarded
-from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.listed import MOST_LINES, moves, place, too_many_moves
+from pyvelo.manage.model import RESOURCES, ResourceKey
 from pyvelo.manage.model.common import NAME
+from pyvelo.manage.model_path import is_ordered
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.steps import binding_field, source_of
 from pyvelo.manage.units import Unit, moved_units
@@ -62,20 +66,57 @@ def _module(key: ResourceKey, path: FieldPath) -> str:
     return "" if source is None else f" ({source})"
 
 
+def _at(
+    key: ResourceKey, path: FieldPath, files: Mapping[ResourceKey, PurePosixPath]
+) -> str:
+    """Where *path* is: its owning file (or resource), field and module."""
+    return f"{_where(key, files)} {render_path(path)}{_module(key, path)}"
+
+
 def _drift_line(drift: _Drifted, files: Mapping[ResourceKey, PurePosixPath]) -> str:
     """*drift* as its owning file (or resource), field, module and three values."""
     key, change = drift
-    where = _where(key, files)
     previous, desired, observed = (
         render_bare(v) for v in (change.previous, change.desired, change.observed)
     )
     if change.outcome is FieldOutcome.DRIFT:
         if change.path == NAME:
-            return f"{where} name: {RENAMED_OUTSIDE.format(observed)}, was {previous}"
+            renamed = RENAMED_OUTSIDE.format(observed)
+            return f"{_where(key, files)} name: {renamed}, was {previous}"
         values = f"last applied and files {previous}, VCO {observed}"
     else:
         values = f"last applied {previous}, files {desired}, VCO {observed}"
-    return f"{where} {render_path(change.path)}{_module(key, change.path)}: {values}"
+    return f"{_at(key, change.path, files)}: {values}"
+
+
+def _order_phrases(before: Sequence[str], after: Sequence[str]) -> Iterator[str]:
+    """What is new in, gone from or moved in the list *before* to make it *after*."""
+    new = [
+        f"{name} is new, {place(after, position)}"
+        for position, name in enumerate(after, 1)
+        if name not in before
+    ]
+    gone = [f"{name} is gone" for name in before if name not in after]
+    yield from new if len(new) <= MOST_LINES else [f"{len(new)} rules are new"]
+    yield from gone if len(gone) <= MOST_LINES else [f"{len(gone)} rules are gone"]
+    found = moves(before, after)
+    if found is None:
+        yield too_many_moves(before, after)
+        return
+    yield from (move.text(str) for move in found)
+
+
+def _order_lines(
+    drift: _Drifted, files: Mapping[ResourceKey, PurePosixPath]
+) -> Iterator[str]:
+    """How the VCO changed an order, and how the files did when both did."""
+    key, change = drift
+    at = _at(key, change.path, files)
+    before = names_in(change.previous)
+    sides = {"files": change.desired, "VCO": change.observed}
+    for side, value in sides.items():
+        for phrase in _order_phrases(before, names_in(value)):
+            yield f"{at}: in the {side}, {phrase}"
 
 
 def _unit_line(
@@ -87,8 +128,8 @@ def _unit_line(
 ) -> str:
     """The one line of *unit*, which the VCO took over or gave back."""
     stated, vco = (_INHERITED, _OVERRIDDEN) if taken_over else (_OVERRIDDEN, _INHERITED)
-    at = f"{render_path(unit.inherited)}{_module(key, unit.inherited)}"
-    return f"{_where(key, files)} {at}: last applied and files {stated}, VCO {vco}"
+    at = _at(key, unit.inherited, files)
+    return f"{at}: last applied and files {stated}, VCO {vco}"
 
 
 def _resource_lines(
@@ -100,7 +141,9 @@ def _resource_lines(
     shown: set[Unit] = set()
     for drift in found:
         unit = next((u for u in moved if u.covers(drift.change.path)), None)
-        if unit is None:
+        if unit is None and is_ordered(RESOURCES[key.kind], drift.change.path):
+            yield from _order_lines(drift, files)
+        elif unit is None:
             yield _drift_line(drift, files)
         elif unit not in shown:
             shown.add(unit)

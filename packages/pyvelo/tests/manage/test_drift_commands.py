@@ -17,7 +17,10 @@ from pyvelo.manage.__main__ import main
 from pyvelo.manage.state_folder import FolderStore
 from schedule_helpers import HUB_AND_SPOKES, SPOKE
 
-APPLIED: Final = "build\n  1. create AddressGroup ut1-dc-servers\n"
+APPLIED: Final = (
+    "build\n  1. create AddressGroup ut1-dc-servers\n"
+    "changed\n  AddressGroup ut1-dc-servers\n    + created\n"
+)
 
 
 def group_folder(root: Path) -> Path:
@@ -111,6 +114,11 @@ def test_rollback_writes_the_files_back_over_the_vco_changes_named(
         "build\n"
         "  1. rename AddressGroup elsewhere to ut1-dc-servers\n"
         "  2. update AddressGroup ut1-dc-servers prefixes\n"
+        "changed\n"
+        "  AddressGroup ut1-dc-servers\n"
+        "    ~ name: elsewhere -> ut1-dc-servers\n"
+        '    - prefixes["10.7.0.0/16"] (was true)\n'
+        '    + prefixes["10.99.0.0/16"]: true\n'
     )
     assert main(["drift", *common], client=fake.client()) == 0
     assert capsys.readouterr().out == ""

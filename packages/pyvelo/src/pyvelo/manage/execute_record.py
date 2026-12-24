@@ -1,6 +1,6 @@
 """The state written as each step verifies (terms as in `execute_context`)."""
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import replace
 from typing import Final
 
@@ -250,21 +250,27 @@ def _released(comparison: ResourceComparison | None) -> tuple[FieldChange, ...]:
     return tuple(c for c in changes if c.outcome is FieldOutcome.RELEASED)
 
 
+def read_back(
+    changes: Iterable[FieldChange], found: Observation | None
+) -> tuple[FieldChange, ...]:
+    """The *changes* to apply whose new value the reading *found* shows."""
+    if found is None:
+        return ()
+    leaves = observed_flat(found).leaves
+    return tuple(
+        c
+        for c in changes
+        if c.outcome is FieldOutcome.APPLY
+        and not within(c.path, found.held)
+        and same_value(leaves.get(c.path, ABSENT), c.desired)
+    )
+
+
 def _settled(
     changes: Sequence[FieldChange], found: Observation | None
 ) -> set[FieldPath]:
-    leaves = {} if found is None else observed_flat(found).leaves
-    return {
-        c.path
-        for c in changes
-        if c.outcome in _SETTLED
-        or (
-            c.outcome is FieldOutcome.APPLY
-            and found is not None
-            and not within(c.path, found.held)
-            and same_value(leaves.get(c.path, ABSENT), c.desired)
-        )
-    }
+    settled = {c.path for c in changes if c.outcome in _SETTLED}
+    return settled | {c.path for c in read_back(changes, found)}
 
 
 def _kept(change: FieldChange, stored: Flat | None) -> Value:

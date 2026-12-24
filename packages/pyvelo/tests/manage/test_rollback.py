@@ -1,4 +1,3 @@
-from dataclasses import replace
 from pathlib import Path
 from typing import Final
 
@@ -22,11 +21,16 @@ from execute_helpers import (
 from fake_vco import CLONE, UPDATE, FakeVco
 from fake_vco_renames import RENAME_PROFILE
 from fake_vco_ui import ui_rename_profile
-from pyvelo.manage.load import Documents
 from pyvelo.manage.model.common import NAME
 from pyvelo.manage.selection import Named, SelectionRefused
 from pyvelo.manage.state_folder import FolderStore
-from schedule_documents import DOCS, retiring, with_guest_lease, with_profile
+from schedule_documents import (
+    DOCS,
+    retiring,
+    with_guest_lease,
+    with_local_as,
+    with_profile,
+)
 from schedule_helpers import HUB_1, SPOKE, SPOKE_2
 
 ADDRESS: Final = ("vlans", "corp", "address")
@@ -111,16 +115,6 @@ async def test_rolling_back_a_guarded_resource_builds_it_from_the_files(
     assert await converged(fake, DOCS, tmp_path)
 
 
-def hub_as(docs: Documents, number: int) -> Documents:
-    edge = docs.edges[HUB_1.name]
-    segment = edge.segments[SEGMENT]
-    assert segment.bgp is not None
-    bgp = segment.bgp.model_copy(update={"local_as": number})
-    segments = {**edge.segments, SEGMENT: segment.model_copy(update={"bgp": bgp})}
-    edges = {**docs.edges, HUB_1.name: edge.model_copy(update={"segments": segments})}
-    return replace(docs, edges=edges)
-
-
 async def test_a_roll_back_of_a_guarded_resource_refused_by_a_conflict_writes_nothing(
     tmp_path: Path,
 ) -> None:
@@ -128,7 +122,7 @@ async def test_a_roll_back_of_a_guarded_resource_refused_by_a_conflict_writes_no
     stack = edge_configuration(fake, tmp_path, HUB_1)
     device_settings_row(fake, stack)["data"]["segments"][0]["bgp"]["ASN"] = "65001"
     before, sent = store_text(tmp_path), len(writes(fake))
-    report = await rolled(fake, hub_as(DOCS, 65002), tmp_path, Named(SPOKE))
+    report = await rolled(fake, with_local_as(DOCS, 65002), tmp_path, Named(SPOKE))
     assert report.refused is not None
     assert "all differ" in report.refused
     assert store_text(tmp_path) == before

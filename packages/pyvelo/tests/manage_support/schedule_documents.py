@@ -11,7 +11,7 @@ from pyvelo.manage.model.edge import Neighbor
 from pyvelo.manage.model.profile import BusinessPolicyRule, FirewallRule
 from pyvelo.manage.model.target import Retire
 from pyvelo.manage.model.vlan import DhcpServer
-from schedule_helpers import HUB_AND_SPOKES, SPOKE, load, observed
+from schedule_helpers import HUB_1, HUB_AND_SPOKES, SPOKE, load, observed
 
 DOCS: Final = load(HUB_AND_SPOKES)
 DEFAULTED: Final = with_defaults(DOCS, {})
@@ -104,6 +104,16 @@ def without_guest(docs: Documents) -> Documents:
             for name, e in docs.edges.items()
         },
     )
+
+
+def with_local_as(docs: Documents, number: int) -> Documents:
+    edge = docs.edges[HUB_1.name]
+    segment = edge.segments[GLOBAL_SEGMENT]
+    assert segment.bgp is not None
+    bgp = segment.bgp.model_copy(update={"local_as": number})
+    segment = segment.model_copy(update={"bgp": bgp})
+    segments = {**edge.segments, GLOBAL_SEGMENT: segment}
+    return with_edge(docs, edge.model_copy(update={"segments": segments}))
 
 
 def with_new_neighbor(edge: Edge) -> Edge:

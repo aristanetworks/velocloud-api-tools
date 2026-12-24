@@ -88,6 +88,8 @@ class Executed:
     done: int
     sent: int
     stop: Stop | None
+    seen: Seen
+    """What the VCO held after the last verified step."""
 
 
 class _Stopped(Exception):  # noqa: N818 (a stop, not an error)
@@ -335,6 +337,7 @@ async def execute(
     run = _Run(steps, context, store, read_snapshot(context.snapshot))
     for index, step in enumerate(steps):
         stop: str | None = None
+        verified = run.seen
         if limit is not None and index >= limit:
             stop = "step limit"
         else:
@@ -343,14 +346,18 @@ async def execute(
             except _Stopped as stopped:
                 stop = str(stopped)
         if stop is not None:
-            return Executed(index, run.sent, Stop(index + 1, render_step(step), stop))
+            stopped_at = Stop(index + 1, render_step(step), stop)
+            return Executed(index, run.sent, stopped_at, verified)
     record_unstepped(context, store, {s.resource for s in steps}, run.seen)
     missed = unwritten_fill(context)
     if missed is not None:
         write = Write(missed.resource, missed.module, (), "build")
         reason = "the run has no write of the module to complete it"
         return Executed(
-            len(steps), run.sent, Stop(len(steps) + 1, render_step(write), reason)
+            len(steps),
+            run.sent,
+            Stop(len(steps) + 1, render_step(write), reason),
+            run.seen,
         )
     record_unwritten_completions(context, store)
-    return Executed(len(steps), run.sent, None)
+    return Executed(len(steps), run.sent, None, run.seen)
