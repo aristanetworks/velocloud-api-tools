@@ -1,7 +1,7 @@
 """The VCO and enterprise a configuration is applied to."""
 
-from collections.abc import Mapping
-from typing import Annotated, Final, Literal
+from collections.abc import Callable, Mapping
+from typing import Annotated, Final, Literal, NamedTuple
 
 from pydantic import StringConstraints
 
@@ -13,14 +13,6 @@ from pyvelo.manage.model.common import (
     UserModel,
 )
 from pyvelo.manage.ownership import Kind
-
-LIST_FIELDS: Final[Mapping[Kind, str]] = {
-    "AddressGroup": "address_groups",
-    "ServiceGroup": "service_groups",
-    "Profile": "profiles",
-    "Edge": "edges",
-}
-"""The field of `NamedObjects` that names the objects of each kind."""
 
 type ListName = Literal["retire", "stop_managing"]
 """A field of `Target` that names objects the files no longer state."""
@@ -44,22 +36,29 @@ class NamedObjects(UserModel):
     service_groups: SortedSet[ObjectName] = ()
     """Service groups, by name; each is gone from objects/service-groups/."""
 
-    def _by_kind(self) -> dict[Kind, tuple[str, ...]]:
-        names = {
-            "profiles": self.profiles,
-            "edges": self.edges,
-            "address_groups": self.address_groups,
-            "service_groups": self.service_groups,
-        }
-        return {kind: names[field] for kind, field in LIST_FIELDS.items()}
-
     def keys(self) -> frozenset[ResourceKey]:
         """The key of every object named."""
         return frozenset(
             ResourceKey(kind, name)
-            for kind, names in self._by_kind().items()
-            for name in names
+            for kind, field in LIST_FIELDS.items()
+            for name in field.names(self)
         )
+
+
+class ListField(NamedTuple):
+    """The field of `NamedObjects` that names the objects of one kind."""
+
+    name: str
+    names: Callable[[NamedObjects], tuple[str, ...]]
+    """The names in the field."""
+
+
+LIST_FIELDS: Final[Mapping[Kind, ListField]] = {
+    "AddressGroup": ListField("address_groups", lambda named: named.address_groups),
+    "ServiceGroup": ListField("service_groups", lambda named: named.service_groups),
+    "Profile": ListField("profiles", lambda named: named.profiles),
+    "Edge": ListField("edges", lambda named: named.edges),
+}
 
 
 class Target(UserModel):

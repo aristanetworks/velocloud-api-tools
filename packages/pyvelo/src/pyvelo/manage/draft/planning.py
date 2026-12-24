@@ -30,7 +30,7 @@ from pyvelo.wire.fills import block_name
 _REOPEN: Final = "in the VCO since the draft read it; open a new draft"
 _LOST: Final[Mapping[Refusing, str]] = {
     Life.REPLACED: "replaced",
-    Life.LOST_UNMARKED: "deleted",
+    Life.LOST: "deleted",
 }
 
 

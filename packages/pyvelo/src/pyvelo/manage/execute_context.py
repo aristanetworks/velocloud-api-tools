@@ -1,7 +1,7 @@
 """The run's context: what each step reads of the plan and the run so far.
 
 context = what a run carries from step to step; recorded = a resource with a
-previous state; new = created this run, or engine-created with no state;
+previous state; new = to create, or created and unfinished;
 building = a new resource's reading, kept until its last build step;
 decisions = the completion table's decision for each profile module the fill covers;
 renaming = a rename the run sends, whose store re-key waits on its verified call.

@@ -46,11 +46,11 @@ EVERY: Final = tuple(
     )
 )
 UNFINISHED: Final = frozenset(
-    {Life.UNMARKED, Life.BUILDING, Life.GUARDED, Life.ABANDONED, Life.LOST_UNMARKED}
+    {Life.UNREAD, Life.BUILDING, Life.GUARDED, Life.ABANDONED, Life.LOST}
 )
 STANDS_FOR: Final = {
-    Life.UNMARKED: Life.BUILDING,
-    Life.LOST_UNMARKED: Life.TO_CREATE,
+    Life.UNREAD: Life.BUILDING,
+    Life.LOST: Life.TO_CREATE,
     Life.RENAMED: Life.RECORDED,
     Life.STUCK: Life.RECORDED,
 }
@@ -63,7 +63,7 @@ LIVES: Final = (
     ((True, N, Line.NONE, False, False, Guard.NONE, False), Life.TO_CREATE),
     ((True, N, Line.NONE, False, False, Guard.DIFFERS, False), Life.TO_CREATE),
     ((True, R, Line.PENDING, False, False, Guard.NONE, False), Life.PENDING),
-    ((True, R, Line.ID, False, True, Guard.NONE, False), Life.UNMARKED),
+    ((True, R, Line.ID, False, True, Guard.NONE, False), Life.UNREAD),
     ((True, R, Line.ID, False, True, Guard.PASSES, False), Life.BUILDING),
     ((True, R, Line.ID, False, True, Guard.DIFFERS, False), Life.GUARDED),
     ((False, R, Line.ID, False, True, Guard.DIFFERS, False), Life.GUARDED),
@@ -79,8 +79,8 @@ LIVES: Final = (
     ((True, R, Line.ID, True, False, Guard.DIFFERS, False), Life.RECORDED),
     ((True, N, Line.ID, True, False, Guard.NONE, False), Life.MISSING),
     ((False, R, Line.ID, True, False, Guard.NONE, False), Life.REMOVING),
-    ((True, N, Line.ID, False, True, Guard.NONE, False), Life.LOST_UNMARKED),
-    ((True, N, Line.ID, False, True, Guard.PASSES, False), Life.LOST_UNMARKED),
+    ((True, N, Line.ID, False, True, Guard.NONE, False), Life.LOST),
+    ((True, N, Line.ID, False, True, Guard.PASSES, False), Life.LOST),
     (
         (True, R, Line.PENDING, True, False, Guard.NONE, False),
         "a pending create with a recorded state",
@@ -112,7 +112,7 @@ LIVES: Final = (
     ((True, RN, Line.ID, False, False, Guard.NONE, False), Life.UNRECORDED),
     ((False, RP, Line.ID, False, False, Guard.NONE, False), Life.REPLACED),
     ((False, N, Line.ID, False, False, Guard.NONE, False), Life.GONE),
-    ((True, N, Line.ID, False, False, Guard.NONE, False), Life.LOST_UNMARKED),
+    ((True, N, Line.ID, False, False, Guard.NONE, False), Life.LOST),
     (
         (True, R, Line.NONE, False, True, Guard.NONE, False),
         "an unfinished create with no ID",
@@ -164,7 +164,7 @@ SCHEDULED: Final = (
     (Life.RECORDED, frozenset(), frozenset(), Life.RECORDED),
     (Life.RECORDED, HELD, None, Life.STUCK),
     (Life.BUILDING, HELD, None, Life.STUCK),
-    (Life.UNMARKED, HELD, None, Life.STUCK),
+    (Life.UNREAD, HELD, None, Life.STUCK),
     (Life.BUILDING, HELD, frozenset(), Life.BUILDING),
     (Life.BUILDING, frozenset(), None, Life.BUILDING),
     (Life.MISSING, HELD, frozenset(), Life.MISSING),
@@ -200,7 +200,7 @@ def test_only_an_unfinished_create_is_abandoned_or_being_built() -> None:
     lives = {life_of(f) for f in ids_alone if f.read in {R, RN}}
     assert {life for life in lives if isinstance(life, Life)} == {Life.UNRECORDED}
     unread = {life_of(f) for f in ids_alone if f.read is N}
-    assert not unread & {Life.ABANDONED, Life.BUILDING, Life.UNMARKED, Life.GUARDED}
+    assert not unread & {Life.ABANDONED, Life.BUILDING, Life.UNREAD, Life.GUARDED}
 
 
 def test_a_stated_resource_that_waits_is_waiting_unless_pending_or_guarded() -> None:
@@ -299,10 +299,10 @@ def test_a_verified_step_writes_its_cell(
 
 BEFORE_SEND: Final = (
     (Life.TO_CREATE, C, StoreWrite.PENDING),
-    (Life.LOST_UNMARKED, C, StoreWrite.PENDING),
+    (Life.LOST, C, StoreWrite.PENDING),
     (Life.TO_CREATE, W, StoreWrite.MARK_SENDING),
     (Life.BUILDING, K, StoreWrite.MARK_SENDING),
-    (Life.UNMARKED, W, StoreWrite.MARK_SENDING),
+    (Life.UNREAD, W, StoreWrite.MARK_SENDING),
     (Life.BUILDING, D, StoreWrite.NOTHING),
     (Life.RECORDED, W, StoreWrite.NOTHING),
     (Life.RECORDED, K, StoreWrite.NOTHING),
@@ -396,7 +396,7 @@ RESUMES: Final = (
         "test_a_pending_create_no_longer_in_the_files_is_deleted",
     ),
     (
-        Life.UNMARKED,
+        Life.UNREAD,
         "test_execute_resume",
         "test_u1_resumes_after_a_failed_read_following_a_create",
     ),

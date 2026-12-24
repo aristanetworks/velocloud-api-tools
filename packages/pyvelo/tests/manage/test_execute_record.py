@@ -309,7 +309,7 @@ def test_a_built_resource_without_state_or_steps_is_recorded() -> None:
     assert (comparison.action, comparison.changes, comparison.life) == (
         Action.NONE,
         (),
-        Life.UNMARKED,
+        Life.UNREAD,
     )
     store = assigned(Store())
     store.set_id(GROUP, 90001)

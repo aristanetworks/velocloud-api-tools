@@ -19,13 +19,13 @@ def _list_problems(documents: Documents) -> Iterator[Problem]:
             if (file := documents.files.get(key)) is not None:
                 yield Problem(
                     TARGET_FILE,
-                    render_path((name, LIST_FIELDS[key.kind])),
+                    render_path((name, LIST_FIELDS[key.kind].name)),
                     f"listed under {name} and still in {file}; remove one",
                 )
     for key in sorted(frozenset.intersection(*lists.values()), key=resource_order):
         yield Problem(
             TARGET_FILE,
-            render_path(("stop_managing", LIST_FIELDS[key.kind], key.name)),
+            render_path(("stop_managing", LIST_FIELDS[key.kind].name, key.name)),
             f"listed under both {' and '.join(lists)}; remove one",
         )
 

@@ -153,25 +153,16 @@ def compare_resource(  # noqa: PLR0913 (key, three values and four keyword optio
     """The action for one resource and the changes behind it."""
     held = held or {}
     recorded = previous
-    refused = (
-        RefusalKind.UNRECORDED
-        if life is Life.UNRECORDED
-        else _unplanned(
-            recorded,
-            desired,
-            observed,
-            unfinished=unfinished,
-            retired=retired,
-        )
+    refused = _early_refusal(
+        recorded, desired, observed, life=life, unfinished=unfinished, retired=retired
     )
     if refused is not None:
-        return ResourceComparison(key, Action.REFUSE, (), life, refused)
+        action = Action.MISSING if refused is RefusalKind.MISSING else Action.REFUSE
+        return ResourceComparison(key, action, (), life, refused)
     if previous is None and (desired is not None or unfinished):
         previous = observed
     if desired is None and previous is None:
         return ResourceComparison(key, Action.NONE, (), life)
-    if observed is None and previous is not None and desired is not None:
-        return ResourceComparison(key, Action.MISSING, (), life, RefusalKind.MISSING)
     fixed = (
         desired.fixed if desired is not None and observed is not None else frozenset()
     )
@@ -202,17 +193,21 @@ def compare_resource(  # noqa: PLR0913 (key, three values and four keyword optio
     return ResourceComparison(key, action, as_removed, life, reason)
 
 
-def _unplanned(
+def _early_refusal(  # noqa: PLR0913 (three values and three keyword options)
     recorded: Flat | None,
     desired: Flat | None,
     observed: Flat | None,
     *,
+    life: Life,
     unfinished: bool,
     retired: bool,
 ) -> RefusalKind | None:
     """Why the resource is refused before its fields are compared, if it is."""
+    if life is Life.UNRECORDED:
+        return RefusalKind.UNRECORDED
     if observed is None:
-        return None
+        gone = recorded is not None and desired is not None
+        return RefusalKind.MISSING if gone else None
     if desired is None:
         unlisted = recorded is not None and not retired
         return RefusalKind.NOT_RETIRED if unlisted else None

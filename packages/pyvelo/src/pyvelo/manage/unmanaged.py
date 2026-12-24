@@ -1,6 +1,6 @@
 """The objects a run stops managing: out of its state first, then out of the store.
 
-leaving = an object the state holds that `stop_managing` lists; it stays in the VCO.
+unmanaged = an object the state holds that `stop_managing` lists; it stays in the VCO.
 """
 
 from collections.abc import Collection, Iterator, Mapping
@@ -15,7 +15,7 @@ from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.common import NAME
 from pyvelo.manage.plan import resource_order
 from pyvelo.manage.read import Seen, observed_flats
-from pyvelo.manage.run_renames import referrers_of, rewritten
+from pyvelo.manage.run_renames import referrers_of
 from pyvelo.manage.snapshot import Snapshot
 from pyvelo.manage.state import State
 from pyvelo.manage.state_store import Store
@@ -26,20 +26,20 @@ class UnfinishedError(ValueError):
 
 
 @dataclass(frozen=True)
-class Leaving:
+class Unmanaged:
     """The objects a run stops managing, and the state it plans on without them."""
 
     state: State
     referrers: Mapping[ResourceKey, Mapping[ResourceKey, Flat]]
-    """Per leaving object, the values naming it, with the name the VCO now shows."""
+    """Per unmanaged object, the values naming it, with the name the VCO now shows."""
 
     @property
     def keys(self) -> tuple[ResourceKey, ...]:
-        """The leaving objects, in order."""
+        """The unmanaged objects, in order."""
         return tuple(self.referrers)
 
     def forget_in(self, store: Store) -> None:
-        """Forget each leaving object in *store*, which then agrees with `state`."""
+        """Forget each unmanaged object in *store*, which then agrees with `state`."""
         for key, values in self.referrers.items():
             store.forget(key, values)
 
@@ -92,9 +92,9 @@ def _unfinished_problems(
         )
 
 
-def leaving(
+def unmanaged(
     documents: Documents, state: State, snapshot: Snapshot, seen: Seen
-) -> Leaving:
+) -> Unmanaged:
     """What the run stops managing; an unfinished create raises `UnfinishedError`.
 
     An unfinished create whose object is gone or replaced has nothing left to finish.
@@ -110,11 +110,11 @@ def leaving(
         for key, found in located.items()
         if isinstance(found, Renamed | Replaced) and found.new is not None
     }
-    named = referrers_of(rest.previous, shown)
-    values = rewritten(
-        {k: rest.previous[k] for found in named.values() for k in found}, shown
-    )
-    return Leaving(
-        replace(rest, previous={**rest.previous, **values}),
-        {key: {k: values[k] for k in named.get(key, ())} for key in keys},
+    referrers = referrers_of(rest.previous, shown)
+    return Unmanaged(
+        replace(rest, previous={**rest.previous, **referrers.values}),
+        {
+            key: {k: referrers.values[k] for k in referrers.keys.get(key, ())}
+            for key in keys
+        },
     )

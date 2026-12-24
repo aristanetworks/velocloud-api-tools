@@ -311,7 +311,12 @@ def test_retire_lists_are_sorted_sets() -> None:
 
 def test_every_kind_can_be_listed() -> None:
     assert LIST_FIELDS.keys() == RESOURCES.keys()
-    assert set(LIST_FIELDS.values()) == NamedObjects.model_fields.keys()
+    names = [field.name for field in LIST_FIELDS.values()]
+    assert set(names) == NamedObjects.model_fields.keys()
+    listed = NamedObjects.model_validate({name: [f"a-{name}"] for name in names})
+    assert listed.keys() == {
+        ResourceKey(kind, f"a-{field.name}") for kind, field in LIST_FIELDS.items()
+    }
 
 
 def test_markers_reach_flatten() -> None:

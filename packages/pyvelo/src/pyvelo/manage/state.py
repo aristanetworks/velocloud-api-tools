@@ -73,6 +73,11 @@ class Completion(NamedTuple):
     """The `captured` day of the fill completed; None on records older than it."""
 
 
+def less[K, V](held: Mapping[K, V], keys: Container[K]) -> dict[K, V]:
+    """*held* without its entries for *keys*."""
+    return {key: value for key, value in held.items() if key not in keys}
+
+
 @dataclass(frozen=True)
 class State:
     """Everything the store holds for one target."""
@@ -98,16 +103,12 @@ class State:
 
     def without(self, keys: Collection[ResourceKey]) -> "State":
         """This state with nothing held for *keys*."""
-
-        def kept[V](held: Mapping[ResourceKey, V]) -> dict[ResourceKey, V]:
-            return {key: value for key, value in held.items() if key not in keys}
-
         return replace(
             self,
-            ids=kept(self.ids),
+            ids=less(self.ids, keys),
             pending=self.pending.difference(keys),
-            previous=kept(self.previous),
-            building=kept(self.building),
+            previous=less(self.previous, keys),
+            building=less(self.building, keys),
             completed={
                 m: done for m, done in self.completed.items() if m.resource not in keys
             },

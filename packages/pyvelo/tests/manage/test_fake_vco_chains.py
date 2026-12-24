@@ -114,7 +114,7 @@ def files_of(run: LabRun, root: Path, dropped: Iterable[str]) -> Path:
     renamed = {yaml.safe_load(text).get("renamed_from") for text in run.files.values()}
     paths = [p for p in map(PurePosixPath, dropped) if p.stem not in renamed]
     target["retire"] = {
-        field: sorted(p.stem for p in paths if p.parent == folder_of(kind))
+        field.name: sorted(p.stem for p in paths if p.parent == folder_of(kind))
         for kind, field in LIST_FIELDS.items()
     }
     write(root, "target.yaml", yaml.safe_dump(target))

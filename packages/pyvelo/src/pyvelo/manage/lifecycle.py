@@ -138,9 +138,9 @@ _LIVES: Final[tuple[Rule[Facts, Life | Impossible], ...]] = (
     (lambda f: f.recorded and f.stated, Life.MISSING),
     (lambda f: f.recorded, Life.REMOVING),
     (lambda f: not f.stated, Life.ABANDONED),
-    (lambda f: f.read is Read.NOT_READ, Life.LOST_UNMARKED),
+    (lambda f: f.read is Read.NOT_READ, Life.LOST),
     (lambda f: f.guard is Guard.PASSES, Life.BUILDING),
-    (lambda f: f.guard is Guard.NONE, Life.UNMARKED),
+    (lambda f: f.guard is Guard.NONE, Life.UNREAD),
 )
 
 
@@ -157,8 +157,8 @@ def possible[T](outcome: T | Impossible, key: ResourceKey) -> T:
     return outcome
 
 
-type Refusing = Literal[Life.REPLACED, Life.LOST_UNMARKED]
-REFUSING: Final[frozenset[Refusing]] = frozenset({Life.REPLACED, Life.LOST_UNMARKED})
+type Refusing = Literal[Life.REPLACED, Life.LOST]
+REFUSING: Final[frozenset[Refusing]] = frozenset({Life.REPLACED, Life.LOST})
 
 
 @dataclass(frozen=True)

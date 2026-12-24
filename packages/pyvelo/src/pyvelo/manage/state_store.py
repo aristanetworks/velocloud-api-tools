@@ -28,6 +28,7 @@ from pyvelo.manage.state import (
     has_line,
     is_completable,
     lacks_enterprise,
+    less,
     same_state,
     shared_id,
     unfinished_fault,
@@ -310,10 +311,6 @@ def _check_name(key: ResourceKey) -> None:
     _ = _as_stored(dict.fromkeys(lines), f"{key.kind} {key.name!r}: the name")
 
 
-def _less[K, V](held: Mapping[K, V], key: K) -> dict[K, V]:
-    return {k: v for k, v in held.items() if k != key}
-
-
 def _with_pending(state: State, key: ResourceKey) -> State:
     _check_name(key)
     _check_no_id(key, state.ids)
@@ -322,7 +319,7 @@ def _with_pending(state: State, key: ResourceKey) -> State:
 
 def _with_id(state: State, key: ResourceKey, vco_id: int) -> State:
     _check_name(key)
-    ids = {**_less(state.ids, key), key: vco_id}
+    ids = {**less(state.ids, (key,)), key: vco_id}
     _check_ids(ids.items())
     known = key in state.ids or key in state.previous
     return replace(
@@ -359,7 +356,7 @@ def _with_values(state: State, values: Mapping[ResourceKey, Flat]) -> State:
 
 def _recorded(state: State, key: ResourceKey, flat: Flat) -> State:
     after = _with_values(state, {key: flat})
-    return replace(after, building=_less(after.building, key))
+    return replace(after, building=less(after.building, (key,)))
 
 
 def _with_completion(state: State, key: ModuleKey, completion: Completion) -> State:

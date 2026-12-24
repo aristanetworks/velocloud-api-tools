@@ -26,8 +26,8 @@ from execute_helpers import (
     with_group,
     writes,
 )
-from fake_vco import CLONE, PROVISION, SECRETS, UPDATE, FakeVco
-from fake_vco_groups import DELETE_GROUP
+from fake_vco import CLONE, DELETE_EDGE, PROVISION, SECRETS, UPDATE, FakeVco
+from fake_vco_groups import DELETE_GROUP, INSERT_GROUP
 from fake_vco_hubs import DELETE_PROFILE
 from fake_vco_ui import ui_rename_profile
 from lab_stages import SPOKE_EDGES_STAGE
@@ -46,9 +46,10 @@ from pyvelo.manage.model.edge_overrides import EdgeInterface
 from pyvelo.manage.ownership import Kind
 from pyvelo.manage.pending import Claims
 from pyvelo.manage.plan import Plan
+from pyvelo.manage.renames import renamed_flat
 from pyvelo.manage.run import apply
 from pyvelo.manage.run_context import narrowed, reader
-from pyvelo.manage.run_report import render_report
+from pyvelo.manage.run_report import Written, render_report
 from pyvelo.manage.schedule import schedule
 from pyvelo.manage.schedule_io import render_schedule
 from pyvelo.manage.state import EMPTY, Building, State, StateError, StateSaveError
@@ -87,7 +88,6 @@ from state_helpers import (
     unrecorded,
 )
 
-INSERT_GROUP: Final = "enterprise/insertObjectGroup"
 OF_ANOTHER: Final = (
     "lab: this state belongs to another enterprise; to configure this one, give the"
     " target a new name and start with empty state"
@@ -113,7 +113,7 @@ async def test_an_address_group_applies_and_converges(tmp_path: Path) -> None:
     fake = FakeVco()
     first = await run(fake, GROUP_ONLY, tmp_path)
     assert first.ok
-    assert writes(fake) == ["enterprise/insertObjectGroup"]
+    assert writes(fake) == [INSERT_GROUP]
     before = store_text(tmp_path)
     assert set(before) == {
         "lab/enterprise.yaml",
@@ -125,7 +125,7 @@ async def test_an_address_group_applies_and_converges(tmp_path: Path) -> None:
     second = await run(fake, GROUP_ONLY, tmp_path)
     assert second.ok
     assert second.plan == Plan(())
-    assert writes(fake) == ["enterprise/insertObjectGroup"]
+    assert writes(fake) == [INSERT_GROUP]
     assert store_text(tmp_path) == before
 
 
@@ -351,7 +351,7 @@ STOPPED_CREATES: Final = (
         GROUP,
         GROUP_ONLY,
         GROUP_ONLY.without((GROUP,)),
-        "enterprise/deleteObjectGroup",
+        DELETE_GROUP,
     ),
     StoppedCreate(
         CLONE,
@@ -359,11 +359,9 @@ STOPPED_CREATES: Final = (
         SPOKE,
         DOCS,
         DOCS.without((SPOKE, SPOKE_1, SPOKE_2)),
-        "configuration/deleteConfiguration",
+        DELETE_PROFILE,
     ),
-    StoppedCreate(
-        PROVISION, 3, SPOKE_2, DOCS, DOCS.without((SPOKE_2,)), "edge/deleteEdge"
-    ),
+    StoppedCreate(PROVISION, 3, SPOKE_2, DOCS, DOCS.without((SPOKE_2,)), DELETE_EDGE),
 )
 
 
@@ -379,7 +377,9 @@ async def test_a_create_whose_run_stopped_is_still_deleted_when_no_longer_stated
     line = f"{key.label}: {state.ids[key]} unfinished"
     assert line in store_text(tmp_path)["lab/ids.yaml"].splitlines()
     since = len(fake.calls)
-    _ = await run(fake, case.without, tmp_path)
+    report = await run(fake, case.without, tmp_path)
+    assert report.ok
+    assert Written(key, Action.REMOVE) in report.written
     assert writes(fake, since).count(case.delete) == 1
     assert key not in stored(tmp_path).ids
 
@@ -510,7 +510,7 @@ async def test_a_lost_create_is_claimed_by_name() -> None:
         f"claimed AddressGroup ut1-dc-servers: the VCO holds it as {made}\n"
     )
     assert store.state.ids == {GROUP: made}
-    assert writes(fake) == ["enterprise/insertObjectGroup"]
+    assert writes(fake) == [INSERT_GROUP]
 
 
 async def test_a_pending_create_named_like_a_recorded_object_is_not_claimed() -> None:
@@ -529,7 +529,7 @@ async def test_a_pending_create_with_no_object_is_dropped_and_sent() -> None:
     report = await run_on(fake, GROUP_ONLY, store)
     assert report.claims.dropped == {GROUP}
     assert report.ok
-    assert writes(fake) == ["enterprise/insertObjectGroup"]
+    assert writes(fake) == [INSERT_GROUP]
 
 
 async def test_a_create_that_sent_nothing_leaves_no_line() -> None:
@@ -704,7 +704,7 @@ async def test_a_guarded_new_edge_gets_no_creation_call() -> None:
 
 async def test_a_claimed_create_is_not_guarded() -> None:
     fake, store = FakeVco(), Store()
-    fake.lose_next("enterprise/insertObjectGroup")
+    fake.lose_next(INSERT_GROUP)
     assert not (await run_on(fake, GROUP_ONLY, store)).ok
     assert store.state.pending == {GROUP}
     report = await run_on(fake, GROUP_ONLY, store)
@@ -737,7 +737,7 @@ DROPPED: Final[Mapping[Kind, Dropped]] = {
     "AddressGroup": Dropped(GROUP_X, DELETE_GROUP),
     "ServiceGroup": Dropped(WEB_GROUP_KEY, DELETE_GROUP),
     "Profile": Dropped(UNUSED_PROFILE, DELETE_PROFILE),
-    "Edge": Dropped(SPOKE_2, "edge/deleteEdge"),
+    "Edge": Dropped(SPOKE_2, DELETE_EDGE),
 }
 EVERY_KIND: Final = with_profile(
     replace(with_group(DOCS, GROUP_X.name, None), service_groups={"web": WEB_SERVICES}),
@@ -843,7 +843,7 @@ async def test_a_refused_run_keeps_managing_the_object(tmp_path: Path) -> None:
     assert (report.forgotten, report.removable) == ((), ())
 
 
-async def test_an_edge_no_longer_managed_still_blocks_its_profiles_delete() -> None:
+async def test_a_run_that_forgets_an_edge_does_not_delete_its_profile() -> None:
     fake, store = await recorded_u1()
     before = store.state
     docs = leaving(retiring(U1, SPOKE, SPOKE_1), SPOKE_2)
@@ -855,6 +855,49 @@ async def test_an_edge_no_longer_managed_still_blocks_its_profiles_delete() -> N
     ) in report.refused
     assert writes(fake) == []
     assert store.state == before
+
+
+async def test_a_later_run_stops_at_the_delete_of_a_forgotten_edges_profile() -> None:
+    fake, store = await recorded_u1()
+    assert (await run_on(fake, leaving(U1, SPOKE_2), store)).ok
+    docs = retiring(U1.without((SPOKE_2,)), SPOKE, SPOKE_1)
+    report = await run_on(fake, docs, store)
+    assert report.refused is None
+    assert report.executed is not None
+    assert report.executed.stop is not None
+    assert report.executed.stop.rendered == "delete Profile ut1-spoke"
+    assert writes(fake) == [DELETE_EDGE, DELETE_PROFILE]
+    assert SPOKE in store.state.previous
+    assert SPOKE_1 not in store.state.ids
+
+
+async def test_a_refused_run_records_a_shown_rename_in_a_listed_referrer() -> None:
+    fake, store = FakeVco(), Store()
+    assert (await run_on(fake, EVERY_KIND, store)).ok
+    state = store.state
+    store = Store(
+        replace(
+            unrecorded(state, UNUSED_PROFILE), unfinished=frozenset({UNUSED_PROFILE})
+        )
+    )
+    elsewhere = ResourceKey("AddressGroup", "elsewhere")
+    await rename_group(fake, elsewhere.name)
+    docs = leaving(
+        with_group(EVERY_KIND, elsewhere.name, GROUP.name),
+        SPOKE,
+        SPOKE_1,
+        SPOKE_2,
+        UNUSED_PROFILE,
+    )
+    report = await run_on(fake, docs, store)
+    assert report.refused is not None
+    assert "Profile ut1-unused: its create has not finished" in report.refused
+    after = store.state
+    assert (GROUP in after.ids, elsewhere in after.ids) == (False, True)
+    assert after.previous[SPOKE] == renamed_flat(
+        state.previous[SPOKE], "Profile", {GROUP: elsewhere}
+    )
+    assert after.previous[SPOKE] != state.previous[SPOKE]
 
 
 async def test_a_run_that_only_forgets_records_the_commit_and_then_nothing_changes(

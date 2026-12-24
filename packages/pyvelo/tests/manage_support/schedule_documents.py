@@ -43,7 +43,7 @@ def _listing(
 ) -> Documents:
     listed = NamedObjects.model_validate(
         {
-            field: [k.name for k in keys if k.kind == kind]
+            field.name: [k.name for k in keys if k.kind == kind]
             for kind, field in LIST_FIELDS.items()
         }
     )

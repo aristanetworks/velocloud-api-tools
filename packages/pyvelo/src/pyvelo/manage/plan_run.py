@@ -16,7 +16,6 @@ from pyvelo.manage.execute_context import Context, PendingRename
 from pyvelo.manage.flatten import FieldPath, Flat, render_path, within
 from pyvelo.manage.guard import Guarded
 from pyvelo.manage.identity import followed, ids_by_name, locate_all
-from pyvelo.manage.leaving import UnfinishedError, leaving
 from pyvelo.manage.life import Life
 from pyvelo.manage.lifecycle import LifecycleError, Refusal, life_of
 from pyvelo.manage.lives import Lives, facts_of, lives
@@ -67,6 +66,7 @@ from pyvelo.manage.selection import (
 from pyvelo.manage.snapshot import Snapshot
 from pyvelo.manage.state import Building, State, StateError, taken_at
 from pyvelo.manage.state_store import Store
+from pyvelo.manage.unmanaged import UnfinishedError, unmanaged
 from pyvelo.manage.wan_link_waits import with_waiting_links
 from pyvelo.manage.wan_overlay_guard import stranding_problems
 
@@ -268,12 +268,12 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     try:
         renames = resolved(documents, state, store, snapshot)
         _forget_gone(state, documents, snapshot, store)
-        left = leaving(documents, store.state, snapshot, seen)
-        if left.keys:
-            snapshot = followed(snapshot, left.state.ids)
+        forgotten = unmanaged(documents, store.state, snapshot, seen)
+        if forgotten.keys:
+            snapshot = followed(snapshot, forgotten.state.ids)
             seen = read_snapshot(snapshot)
         state, seen, snapshot, sending = rekeyed_run(
-            renames, left.state, seen, snapshot
+            renames, forgotten.state, seen, snapshot
         )
         rebuilt = _rebuilt(seen, rolled_back)
         state = replace(state, building={**state.building, **rebuilt})
@@ -327,12 +327,12 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
         return RunReport(
             planned, None, str(error), made, None, guarded, files=documents.files
         )
-    left.forget_in(store)
+    forgotten.forget_in(store)
     for key, building in rebuilt.items():
         store.write_building(key, building)
     renaming.update(sending)
     return Planned(
-        planned, scheduled, prepared, made, guarded, renames, found, left.keys
+        planned, scheduled, prepared, made, guarded, renames, found, forgotten.keys
     )
 
 

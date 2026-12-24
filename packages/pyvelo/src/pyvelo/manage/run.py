@@ -75,7 +75,7 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
         return planned
     unverified = (
         *sorted(planned.claims.claimed, key=resource_order),
-        *sorted(planned.lives.keys(Life.UNMARKED), key=resource_order),
+        *sorted(planned.lives.keys(Life.UNREAD), key=resource_order),
     )
     stuck = stuck_of(planned.scheduled, planned.lives.by_key)
     scheduled = full_schedule(planned)

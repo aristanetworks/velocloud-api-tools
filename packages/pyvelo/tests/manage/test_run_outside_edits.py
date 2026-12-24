@@ -33,7 +33,7 @@ from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
 from pyvelo.manage.plan import Plan, render_plan
-from pyvelo.manage.run_report import render_report
+from pyvelo.manage.run_report import Written, render_report
 from pyvelo.manage.state_files import opened_store
 from schedule_documents import (
     DOCS,
@@ -220,7 +220,7 @@ async def test_a_create_over_an_id_line_whose_object_is_gone_is_refused(
         "AddressGroup ut1-dc-servers: its ID line holds 4242, but no object in the"
         " VCO has that ID; restore the object, or take it out of the files"
     )
-    assert report.refusals == (Refusal(GROUP, Life.LOST_UNMARKED, 4242, None),)
+    assert report.refusals == (Refusal(GROUP, Life.LOST, 4242, None),)
     assert writes(fake) == []
     assert stored(tmp_path).id_lines() == {GROUP: 4242}
     assert (await run(fake, GROUP_ONLY.without((GROUP,)), tmp_path)).ok
@@ -323,7 +323,10 @@ async def test_a_recorded_profile_renamed_outside_is_not_named_as_unmanaged(
     unruled = spoke.model_copy(update={"segments": {GLOBAL_SEGMENT: segment}})
     docs = replace(DOCS, profiles={**DOCS.profiles, SPOKE.name: unruled})
     report = await run(fake, retiring(docs, GROUP), root)
-    assert "which these files do not manage" not in (report.refused or "")
+    assert report.refused is None
+    assert report.executed is not None
+    assert report.executed.stop is None
+    assert Written(GROUP, Action.REMOVE) in report.written
 
 
 async def test_a_conflicting_change_refuses_the_run_and_prints_as_a_drift_line(
