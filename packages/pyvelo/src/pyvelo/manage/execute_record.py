@@ -1,15 +1,16 @@
 """The state written as each step verifies (terms as in `execute_context`)."""
 
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import replace
 from typing import Final
 
-from pyvelo.core.json import ABSENT, Json, Value
+from pyvelo.core.json import ABSENT, Value
 from pyvelo.manage.compare import (
     FieldChange,
     FieldOutcome,
     ResourceComparison,
     compare_resource,
+    same_at,
     same_value,
 )
 from pyvelo.manage.execute_completion import record_written_completions
@@ -108,7 +109,8 @@ def _carry_out(  # noqa: PLR0913 (the write, its resource and what it records)
 
 def _kind(step: Step) -> StepKind:
     if not isinstance(step, Call):
-        return StepKind.WRITE
+        keeps = step.swap is not None and step.swap.stage == "keeps"
+        return StepKind.IN_BETWEEN if keeps else StepKind.WRITE
     if is_create(step.operation):
         return StepKind.CREATE
     if is_rename(step.operation):
@@ -212,7 +214,7 @@ def record_effects(
         changed = [
             p
             for p in step.resent
-            if _same(was, previous.leaves, p) and not _same(was, now, p)
+            if same_at(p, was, previous.leaves) and not same_at(p, was, now)
         ]
         if not changed:
             continue
@@ -220,12 +222,6 @@ def record_effects(
         context.previous[key] = flat
         renaming = context.renaming.get(key)
         store.record(key if renaming is None else renaming.old, flat)
-
-
-def _same(
-    one: Mapping[FieldPath, Json], other: Mapping[FieldPath, Json], path: FieldPath
-) -> bool:
-    return same_value(one.get(path, ABSENT), other.get(path, ABSENT))
 
 
 def _released(comparison: ResourceComparison | None) -> tuple[FieldChange, ...]:

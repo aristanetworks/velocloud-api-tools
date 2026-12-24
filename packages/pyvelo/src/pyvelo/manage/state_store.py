@@ -125,6 +125,12 @@ class Store:
         """Replace *key*'s reading so far and its step in flight."""
         self._change(lambda state: _with_building(state, key, building))
 
+    def drop_building(self, key: ResourceKey) -> None:
+        """Forget *key*'s reading so far and its step in flight."""
+        self._change(
+            lambda state: replace(state, building=less(state.building, (key,)))
+        )
+
     def record(self, key: ResourceKey, flat: Flat) -> None:
         """Replace *key*'s values, which finishes its create and ends its building."""
         self._change(lambda state: _recorded(state, key, flat))

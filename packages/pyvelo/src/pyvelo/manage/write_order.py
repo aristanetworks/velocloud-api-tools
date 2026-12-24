@@ -7,6 +7,7 @@ from pydantic import ValidationError
 
 from pyvelo.manage import operations as ops
 from pyvelo.manage.flatten import FieldPath, Flat, render_path
+from pyvelo.manage.hub_swap import dropped_in_use, in_two_writes, without_backhaul
 from pyvelo.manage.load import field_problems
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.operations import Refused
@@ -19,24 +20,41 @@ type _Problems = dict[FieldPath, str]
 
 
 def _problems(flat: Flat) -> _Problems:
+    found = without_backhaul(flat)
     try:
         _ = resource_of("Profile", flat.leaves)
     except ValidationError as error:
-        return dict(field_problems(error))
-    return {}
+        found |= dict(field_problems(error))
+    return found
+
+
+def _still_used(observed: Observation, steps: ResourceSteps) -> _Problems:
+    """Why each rule that the run leaves on a hub it drops must change first."""
+    before = after = observed_flat(observed)
+    for write in _writes((*steps.build, *steps.remove)):
+        after = with_changes(after, write.changes)
+    return dropped_in_use(before, after)
 
 
 def _between(observed: Observation, steps: Sequence[Step]) -> _Problems:
-    """What the writes in *steps* make wrong with the profile until the last is sent."""
-    writes = [step for step in steps if isinstance(step, Write)][:-1]
+    """What the writes in *steps* make wrong with the profile until the last is sent.
+
+    A rule may keep a hub that only loses backhaul: that is wrong after the last too.
+    """
+    writes = _writes(steps)
     if not writes:
         return {}
     flat = observed_flat(observed)
     known, found = _problems(flat), dict[FieldPath, str]()
-    for write in writes:
+    for write in writes[:-1]:
         flat = with_changes(flat, write.changes)
         found |= _problems(flat)
+    known |= without_backhaul(with_changes(flat, writes[-1].changes))
     return {path: why for path, why in found.items() if path not in known}
+
+
+def _writes(steps: Sequence[Step]) -> list[Write]:
+    return [step for step in steps if isinstance(step, Write)]
 
 
 def _told(path: FieldPath, message: str) -> str:
@@ -68,18 +86,41 @@ def _rules_first(steps: ResourceSteps) -> ResourceSteps:
     )
 
 
+def _around_rules(steps: ResourceSteps, observed: Observation) -> ResourceSteps | None:
+    """*steps* with the device settings in two writes, the rules between them."""
+    ordered = _rules_first(steps)
+    writes = _writes((*ordered.build, *ordered.remove))
+    rules = [write for write in writes if _writes_rules(write)]
+    settings = next((w for w in writes if w.source == "deviceSettings"), None)
+    if settings is None or not rules:
+        return None
+    split = in_two_writes(observed_flat(observed), writes, settings)
+    if split is None:
+        return None
+    first, last = split
+    build = [step for step in ordered.build if step not in rules]
+    at = build.index(settings)
+    return replace(ordered, build=(*build[:at], first, *rules, last, *build[at + 1 :]))
+
+
 def in_valid_order(
     key: ResourceKey, steps: ResourceSteps, observed: Observation
 ) -> ResourceSteps:
-    """*steps* of profile *key*, the rules first when only that order is valid.
+    """*steps* of profile *key* in the first order that keeps each rule valid.
 
-    The rules go first when they still use what another write drops, such as a hub.
+    The rules go first when they still use what another write drops, such as a hub, and
+    between two device settings writes when they also need what it adds.
     """
+    if used := _still_used(observed, steps):
+        reason = "; ".join(_told(path, why) for path, why in used.items())
+        return replace(steps, refused=(*steps.refused, Refused(key, reason)))
     if not (wrong := _between(observed, (*steps.build, *steps.remove))):
         return steps
-    swapped = _rules_first(steps)
-    if not _between(observed, (*swapped.build, *swapped.remove)):
-        return swapped
+    for other in (_rules_first(steps), split := _around_rules(steps, observed)):
+        if other is not None and not _between(observed, (*other.build, *other.remove)):
+            return other
+    if split is not None:
+        wrong = _between(observed, (*split.build, *split.remove))
     told = "; ".join(_told(path, why) for path, why in wrong.items())
     reason = (
         f"{told}; the rules cannot move from the old one to the new in the"

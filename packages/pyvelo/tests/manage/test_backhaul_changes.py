@@ -1,3 +1,4 @@
+import copy
 from pathlib import Path
 from typing import Final
 
@@ -9,7 +10,7 @@ from execute_helpers import (
     u1_applied,
     writes,
 )
-from fake_vco import DISABLE_BACKHAUL, ENABLE_BACKHAUL, UPDATE, held
+from fake_vco import DISABLE_BACKHAUL, ENABLE_BACKHAUL, ENABLE_HUB, UPDATE, held
 from pyvelo.manage.problems import DocumentError
 from schedule_edits import SPOKE_FILE
 from schedule_helpers import copy_hub_and_spokes, edit, load
@@ -42,23 +43,6 @@ async def test_a_hub_is_dropped_together_with_the_rule_that_uses_it(
     assert await converged(fake, load(files), state)
 
 
-async def test_swapping_a_hub_a_rule_uses_in_one_run_is_refused_with_the_way(
-    tmp_path: Path,
-) -> None:
-    fake, state = await u1_applied(tmp_path)
-    files = copy_hub_and_spokes(tmp_path)
-    edit(files, SPOKE_FILE, RULE, BACKHAULED)
-    assert (await run(fake, load(files), state)).ok
-    text = (files / SPOKE_FILE).read_text()
-    _ = (files / SPOKE_FILE).write_text(text.replace("ut1-hub-1", "ut1-spoke-2"))
-    since = len(fake.calls)
-    report = await run(fake, load(files), state)
-    assert report.refused is not None
-    assert "ut1-hub-1 is not a VPN hub of the segment" in report.refused
-    assert "keep the old one too, apply, then drop it" in report.refused
-    assert writes(fake, since) == []
-
-
 @pytest.mark.parametrize(
     ("vpn", "told"),
     [
@@ -81,7 +65,7 @@ def test_a_vpn_the_vco_cannot_use_is_refused(
         _ = load(files)
 
 
-async def test_a_hub_swap_is_refused_beside_a_rule_that_cannot_be_read(
+async def test_a_hub_swap_leaves_a_firewall_rule_that_cannot_be_read(
     tmp_path: Path,
 ) -> None:
     fake, state = await u1_applied(tmp_path)
@@ -94,10 +78,18 @@ async def test_a_hub_swap_is_refused_beside_a_rule_that_cannot_be_read(
     firewall = held(fake, spoke, "firewall")["data"]["segments"][0]
     firewall["outbound"][0]["action"]["unknownSetting"] = True
     since = len(fake.calls)
+    before = copy.deepcopy(firewall)
     report = await run(fake, load(files), state)
-    assert report.refused is not None
-    assert "ut1-hub-1 is not a VPN hub of the segment" in report.refused
-    assert writes(fake, since) == []
+    assert report.executed is not None
+    assert report.executed.stop is None
+    assert writes(fake, since) == [
+        ENABLE_HUB,
+        ENABLE_BACKHAUL,
+        UPDATE,
+        UPDATE,
+        UPDATE,
+    ]
+    assert firewall == before
 
 
 @pytest.mark.parametrize("unread", ["another rule", "a default rule"])

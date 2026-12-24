@@ -12,7 +12,7 @@ resource needs in a referrer whose module it holds (not rewritten).
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
-from typing import Final
+from typing import Final, Literal, override
 
 from pyvelo.core.json import ABSENT, Json
 from pyvelo.manage import operations as ops
@@ -71,6 +71,27 @@ type Completes = tuple[Block, ...] | None
 
 
 @dataclass(frozen=True)
+class HubSwap:
+    """What one of the two device settings writes of a hub swap does to the old hubs."""
+
+    stage: Literal["keeps", "removes"]
+    """Keeps them until the rules are saved, or removes them after that."""
+    hubs: tuple[str, ...]
+    """The hubs that leave the profile."""
+    backhaul: tuple[str, ...]
+    """The hubs that stay listed and only lose backhaul."""
+
+    @override
+    def __str__(self) -> str:
+        """The stage and the hubs, as a plan shows them."""
+        found = [*self.hubs]
+        if self.backhaul:
+            found.append(f"backhaul through {', '.join(self.backhaul)}")
+        until = " until the rules are saved" if self.stage == "keeps" else ""
+        return f"{self.stage} {' and '.join(found)}{until}"
+
+
+@dataclass(frozen=True)
 class Write:
     """One write of a resource's module with these changes."""
 
@@ -86,6 +107,8 @@ class Write:
     """
     resent: Mapping[FieldPath, Json] = field(default_factory=dict[FieldPath, Json])
     """First-reading leaves a rewrite sends again, as the run first read them."""
+    swap: HubSwap | None = None
+    """The part this write has in a hub swap, which takes two."""
 
 
 type Step = Call | Write
@@ -300,8 +323,10 @@ def render_step(step: Step, *, show_defaults: bool = False) -> str:
     if isinstance(step, Call):
         return ops.describe(step.operation)
     creation = " (creation settings)" if step.creation else ""
+    swap = "" if step.swap is None else f" ({step.swap})"
     adds = _added(step, show_defaults=show_defaults)
-    return f"write {step.resource.label} {MODULE_NAMES[step.source]}{creation}{adds}"
+    module = MODULE_NAMES[step.source]
+    return f"write {step.resource.label} {module}{creation}{swap}{adds}"
 
 
 def count_of_defaults(count: int) -> str:

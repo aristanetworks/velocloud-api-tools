@@ -30,7 +30,7 @@ from pyvelo.manage.bindings.helpers import (
 from pyvelo.manage.bindings.hub_use import HubUse, hub_uses
 from pyvelo.manage.bindings.vpn_get import dormant_vpn_problem, hub_services
 from pyvelo.manage.compare import FieldOutcome
-from pyvelo.manage.flatten import FieldPath
+from pyvelo.manage.flatten import FieldPath, Flat
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import Edge, Profile, ResourceKey
 from pyvelo.manage.model.common import names_of
@@ -42,6 +42,7 @@ from pyvelo.manage.snapshot import ProfileWire, Snapshot
 from pyvelo.manage.steps import binding_field, holding, source_of
 
 _MOST_LISTED: Final = 30
+_NOT_APPLIED: Final[Mapping[ResourceKey, Flat]] = {}
 _REVIVES: Final = "turning it on would bring back settings pyvelo cannot manage"
 
 
@@ -171,7 +172,7 @@ def fields_applied(plan: Plan) -> Fields:
     }
 
 
-def _dropped(
+def dropped_hubs(
     profile: Profile, before: Profile, edges: Mapping[str, Edge]
 ) -> Iterator[tuple[str, str]]:
     """Each hub, after its segment, that *profile* no longer lists by any name."""
@@ -181,6 +182,15 @@ def _dropped(
         kept = {*hubs, *(edges[hub].renamed_from for hub in hubs if hub in edges)}
         if old is not None and old.vpn is not None:
             yield from ((name, hub) for hub in old.vpn.hubs if hub not in kept)
+
+
+def _unwritten_rule(
+    segment: str, listing: Literal["hubs", "backhaul"], rule: str, hub: str, reason: str
+) -> tuple[FieldPath, str]:
+    return (
+        ("segments", segment, "vpn", listing),
+        f"the business policy {rule} {hub} and cannot be changed: {reason}",
+    )
 
 
 def _stranded(
@@ -198,10 +208,43 @@ def _stranded(
             ]
         )
         for rule in rules:
-            yield (
-                ("segments", segment, "vpn", "hubs"),
-                f"the business policy {rule} {hub} and cannot be changed: {reason}",
-            )
+            yield _unwritten_rule(segment, "hubs", rule, hub, reason)
+
+
+def _loses_backhaul(before: Segment | None, after: Segment | None, hub: str) -> bool:
+    """Whether *hub* stays listed and leaves the backhaul list."""
+    if before is None or before.vpn is None or after is None or after.vpn is None:
+        return False
+    old, new = before.vpn, after.vpn
+    return hub in old.backhaul and hub in new.hubs and hub not in new.backhaul
+
+
+def _stopped_moves(
+    profile: Profile,
+    before: Profile,
+    uses: Read[tuple[HubUse, ...]],
+    applied: Collection[FieldPath],
+    reason: str,
+) -> Iterator[tuple[FieldPath, str]]:
+    """Each hub that only loses backhaul and that a rule should move off, but cannot.
+
+    A rule may stay on such a hub, so one the files never held, or rules whose hubs
+    cannot be read at all, are no problem. *applied* holds the last applied fields.
+    """
+    if isinstance(uses, Unrepresentable):
+        return
+    wanted = {
+        (path[1], path[3]): action.backhaul_hubs
+        for path, action in _actions(profile).items()
+    }
+    for segment, rule, hub in uses:
+        old, new = before.segments.get(segment), profile.segments.get(segment)
+        if not _loses_backhaul(old, new, hub):
+            continue
+        deleted = ("segments", segment, "business_policy", rule) in applied
+        if hub not in wanted.get((segment, rule), () if deleted else (hub,)):
+            still = f'rule "{rule}" still uses'
+            yield _unwritten_rule(segment, "backhaul", still, hub, reason)
 
 
 def _actions(profile: Profile | None) -> dict[FieldPath, DefaultRuleAction]:
@@ -268,10 +311,12 @@ def profile_refusals(
     snapshot: Snapshot,
     *,
     applied: Fields | None = None,
+    previous: Mapping[ResourceKey, Flat] = _NOT_APPLIED,
 ) -> Iterator[ProfileRefusal]:
     """What the changed profiles of *documents* ask for that cannot be written.
 
     *applied* limits it to those fields; None takes each that differs from the VCO.
+    *previous* holds what was last applied to each.
     """
     families = _families(Desired.of(snapshot, "", comment_stamp=None))
     for profile in documents.profiles.values():
@@ -285,9 +330,16 @@ def profile_refusals(
             found += _switched(profile, wire)
             found += _not_stored(profile, before, wire, held, snapshot.edge_names)
             if before is not None and (unread := holding("Profile", held, "QOS")):
-                dropped = _dropped(profile, before, documents.edges)
+                dropped = dropped_hubs(profile, before, documents.edges)
                 uses = hub_uses(wire, snapshot.edge_names)
                 found += _stranded(dropped, uses, held[unread])
+                found += _stopped_moves(
+                    profile,
+                    before,
+                    uses,
+                    previous[key].leaves if key in previous else (),
+                    held[unread],
+                )
         for path, message in found:
             unsent = applied is not None and (key, binding_field(path)) not in applied
             if not unsent and not _held(path, held):

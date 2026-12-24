@@ -3,8 +3,8 @@
 from collections.abc import Collection, Mapping
 from typing import assert_never
 
-from pyvelo.core.json import ABSENT, Json
-from pyvelo.manage.compare import same_value
+from pyvelo.core.json import Json
+from pyvelo.manage.compare import same_at
 from pyvelo.manage.flatten import FieldPath, flatten, render_path, within
 from pyvelo.manage.identity import ids_by_name, names_shown
 from pyvelo.manage.model import Resource, ResourceKey
@@ -22,9 +22,7 @@ def _differing(
 ) -> tuple[str, ...]:
     paths = {path for path in read.keys() | sent.keys() if within(path, fields)}
     return tuple(
-        render_path(path)
-        for path in sorted(paths)
-        if not same_value(read.get(path, ABSENT), sent.get(path, ABSENT))
+        render_path(path) for path in sorted(paths) if not same_at(path, read, sent)
     )
 
 

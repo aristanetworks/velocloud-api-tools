@@ -4,6 +4,7 @@ import time
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from pathlib import PurePosixPath
 from typing import Final, NamedTuple
 
 from pyvelo.client.protocol import VcoClientProtocol
@@ -11,6 +12,7 @@ from pyvelo.client.token_owner import token_owner
 from pyvelo.core.errors import VcoError
 from pyvelo.manage.bindings.desired import CommentStamp
 from pyvelo.manage.bindings.switched_rows import override_refusal
+from pyvelo.manage.compare import FieldOutcome, same_at
 from pyvelo.manage.completion import CompletionError
 from pyvelo.manage.execute_context import Context, PendingRename
 from pyvelo.manage.flatten import FieldPath, Flat, render_path, within
@@ -20,17 +22,23 @@ from pyvelo.manage.life import Life
 from pyvelo.manage.lifecycle import LifecycleError, Refusal, life_of
 from pyvelo.manage.lives import Lives, facts_of, lives
 from pyvelo.manage.load import Documents
-from pyvelo.manage.model import RESOURCES, ResourceKey, Target
+from pyvelo.manage.model import RESOURCES, Profile, ResourceKey, Target
 from pyvelo.manage.observe import (
     ObserveError,
     catalogue_of,
     read_enterprise,
     read_release,
 )
+from pyvelo.manage.own_rules import HubInUse, rules_in_the_way
 from pyvelo.manage.pending import Claims, claims
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.problems import Problem
-from pyvelo.manage.profile_refusals import fields_applied, profile_refusals
+from pyvelo.manage.profile_refusals import (
+    ProfileRefusal,
+    dropped_hubs,
+    fields_applied,
+    profile_refusals,
+)
 from pyvelo.manage.profile_vlan_refusals import (
     edges_on_their_profile,
     profile_vlan_problems,
@@ -63,7 +71,7 @@ from pyvelo.manage.selection import (
     Verb,
     chosen,
 )
-from pyvelo.manage.snapshot import Snapshot
+from pyvelo.manage.snapshot import EdgeWire, Snapshot
 from pyvelo.manage.state import Building, State, StateError, taken_at
 from pyvelo.manage.state_store import Store
 from pyvelo.manage.unmanaged import UnfinishedError, unmanaged
@@ -86,6 +94,8 @@ class Planned:
     lives: Lives
     forgotten: tuple[ResourceKey, ...]
     """The listed objects the run stops managing."""
+    edges: Mapping[ResourceKey, tuple[EdgeWire, ...]]
+    """The edges on each profile that drops a hub, read to check their own rules."""
 
     @property
     def context(self) -> Context:
@@ -131,6 +141,74 @@ def _claim(state: State, snapshot: Snapshot, seen: Seen, store: Store) -> Claims
     for key in made.dropped:
         store.drop_pending(key)
     return made
+
+
+def _with_landed_swaps(seen: Seen, store: Store) -> State:
+    """The state with each hub swap's first write recorded if it landed unconfirmed.
+
+    A write is sent whole, so one new value in the VCO shows that all of it landed.
+    """
+    state = store.state
+    for key, building in state.building.items():
+        stored, sent = state.previous.get(key), building.sending
+        if stored is None or sent is None or key not in seen:
+            continue
+        now = observed_flat(seen[key]).leaves
+        landed = any(
+            same_at(path, now, sent.leaves)
+            and not same_at(path, stored.leaves, sent.leaves)
+            for path in sent.fields
+        )
+        if landed:
+            store.record(key, taken_at(stored, sent.leaves, sent.fields))
+        else:
+            store.drop_building(key)
+    return store.state
+
+
+def _hubs_to_drop(
+    documents: Documents,
+    seen: Seen,
+    planned: Plan,
+    scheduled: Collection[ResourceKey],
+) -> dict[ResourceKey, frozenset[tuple[str, str]]]:
+    """Each hub that a profile with steps to run drops, after its segment."""
+    found = dict[ResourceKey, frozenset[tuple[str, str]]]()
+    for comparison in planned.resources:
+        key = comparison.key
+        profile = documents.get(key)
+        before = seen[key].value if key in seen else None
+        if (
+            key not in scheduled
+            or not isinstance(profile, Profile)
+            or not isinstance(before, Profile)
+        ):
+            continue
+        applied = {
+            c.path for c in comparison.changes if c.outcome is FieldOutcome.APPLY
+        }
+        hubs = frozenset(
+            (segment, hub)
+            for segment, hub in dropped_hubs(profile, before, documents.edges)
+            if ("segments", segment, "vpn", "hubs") in applied
+        )
+        if hubs:
+            found[key] = hubs
+    return found
+
+
+def _in_use_problems(
+    files: Mapping[ResourceKey, PurePosixPath], in_use: Iterable[HubInUse]
+) -> str:
+    problems = (
+        Problem(
+            files.get(used.profile),
+            render_path(("segments", used.segment, "vpn", "hubs")),
+            str(used),
+        )
+        for used in in_use
+    )
+    return str(ScheduleRefused("refused", tuple(map(str, problems))))
 
 
 def _forget_gone(
@@ -208,8 +286,7 @@ def _take_over_problems(documents: Documents, snapshot: Snapshot) -> Iterator[st
 def _refuse_before_any_call(
     documents: Documents,
     snapshot: Snapshot,
-    seen: Seen,
-    planned: Plan,
+    unwritable: Iterable[ProfileRefusal],
     stranding: Iterable[Problem],
 ) -> None:
     """Refuse what no write can state, or edges on the profile block."""
@@ -217,9 +294,7 @@ def _refuse_before_any_call(
         Problem(
             documents.files.get(found.profile), render_path(found.path), found.message
         )
-        for found in profile_refusals(
-            documents, seen, snapshot, applied=fields_applied(planned)
-        )
+        for found in unwritable
     )
     profile_vlans = profile_vlan_problems(documents, snapshot)
     blocked = map(str, (*profiles, *profile_vlans, *stranding))
@@ -262,8 +337,8 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
         snapshot = await reread()
     except ObserveError as error:
         return RunReport(None, None, str(error), _NO_CLAIMS, None)
-    state = store.state
     seen = read_snapshot(snapshot)
+    state = _with_landed_swaps(seen, store)
     made = _claim(state, snapshot, seen, store)
     try:
         renames = resolved(documents, state, store, snapshot)
@@ -301,11 +376,40 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     try:
         check_comments(planned.resources)
         stranding = await stranding_problems(client, desired, snapshot, planned)
-        _refuse_before_any_call(desired, snapshot, seen, planned, stranding)
+        _refuse_before_any_call(
+            desired,
+            snapshot,
+            profile_refusals(
+                desired,
+                seen,
+                snapshot,
+                applied=fields_applied(planned),
+                previous=previous,
+            ),
+            stranding,
+        )
         scheduled = _unblocked(
             schedule(planned, desired, seen, foreign_references(snapshot, managed)),
             found.keys(Life.GUARDED, Life.WAITING),
         )
+        hubs = await rules_in_the_way(
+            client,
+            snapshot,
+            _hubs_to_drop(
+                desired, seen, planned, {step.resource for step in scheduled.steps}
+            ),
+        )
+        if hubs.in_use:
+            return RunReport(
+                planned,
+                None,
+                _in_use_problems(documents.files, hubs.in_use),
+                made,
+                None,
+                guarded,
+                files=documents.files,
+                in_use=hubs.in_use,
+            )
         prepared = context_of(
             client=client,
             reread=reread,
@@ -333,7 +437,15 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
         store.write_building(key, building)
     renaming.update(sending)
     return Planned(
-        planned, scheduled, prepared, made, guarded, renames, found, forgotten.keys
+        planned,
+        scheduled,
+        prepared,
+        made,
+        guarded,
+        renames,
+        found,
+        forgotten.keys,
+        hubs.edges,
     )
 
 

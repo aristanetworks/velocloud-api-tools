@@ -107,6 +107,16 @@ class Desired:
         """The IDs of edge *name*."""
         return named_or_refused("edge", self.edges, name)
 
+    def edge_logical_id(self, name: str) -> str:
+        """The logical ID of edge *name*, which the run may not have read."""
+        if name in self.edges:
+            return self.edges[name].logical_id
+        found = [number for number, known in self.names.edges.items() if known == name]
+        if len(found) != 1:
+            many = f"{name!r} names more than one edge"
+            raise PutError(many if found else f"no edge named {name!r}")
+        return found[0]
+
     def application(self, name: str) -> int:
         """The ID of application *name*."""
         if name in self.names.applications.values() and name not in self.applications:

@@ -128,7 +128,7 @@ def _apply_write(
         rest = [
             c
             for c in changes
-            if c not in step.changes
+            if c not in state.written[key]
             and c.outcome not in {FieldOutcome.CONVERGED, FieldOutcome.RELEASED}
             and not state.covered(key, c)
         ]
