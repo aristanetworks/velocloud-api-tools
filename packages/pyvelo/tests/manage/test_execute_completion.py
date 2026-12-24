@@ -12,6 +12,7 @@ from execute_helpers import (
     context_for,
     converged,
     record_all,
+    record_in,
     run,
     sent_since,
     steps_of,
@@ -42,7 +43,8 @@ from pyvelo.manage.model.profile import Routed, Segment
 from pyvelo.manage.run_report import RunReport
 from pyvelo.manage.schedule_io import render_schedule
 from pyvelo.manage.state import Completion, ModuleKey
-from pyvelo.manage.state_folder import FolderStore
+from pyvelo.manage.state_files import opened_store
+from pyvelo.manage.state_store import Store
 from pyvelo.manage.steps import Write, render_step
 from pyvelo.wire.fills import (
     FILLED_MODULES,
@@ -53,6 +55,7 @@ from pyvelo.wire.fills import (
 )
 from schedule_documents import DOCS, with_guest_lease, with_profile
 from schedule_helpers import HUB, SPOKE
+from state_helpers import stored
 
 SPOKE_SETTINGS: Final = ModuleKey(SPOKE, "deviceSettings")
 COMPLETED_IN_STAGE: Final[tuple[FilledModule, ...]] = ("deviceSettings", "firewall")
@@ -112,7 +115,7 @@ def completes_lines(report: RunReport) -> list[str]:
 
 
 def completed_in(root: Path) -> set[ModuleKey]:
-    return set(FolderStore(root, DOCS.target.name).load().completed)
+    return set(stored(root).completed)
 
 
 def lacking(
@@ -166,19 +169,23 @@ async def test_a_new_profiles_cloud_security_is_turned_on_over_the_filled_block(
     assert css.keys() == {"config", "enabled", "provider", "sites"}
 
 
-async def without_snmp(tmp_path: Path) -> tuple[FakeVco, FolderStore]:
+def record_completion(root: Path, completion: Completion) -> None:
+    with opened_store(root, DOCS.target.name) as store:
+        store.set_completed(SPOKE_SETTINGS, completion)
+
+
+async def without_snmp(root: Path) -> FakeVco:
     fake = complying_stage()
     edit_module(fake, SPOKE.name, lambda row: row["data"].pop("snmp"))
     edit_module(fake, SPOKE.name, lambda row: row["data"].pop("ha"))
-    store = FolderStore(tmp_path, DOCS.target.name)
-    await record_all(fake, U1, store)
-    return fake, store
+    await record_in(fake, U1, root)
+    return fake
 
 
 async def test_a_write_of_a_read_module_names_the_blocks_it_adds(
     tmp_path: Path,
 ) -> None:
-    fake, _ = await without_snmp(tmp_path)
+    fake = await without_snmp(tmp_path)
     report = await run(fake, LEASE_8, tmp_path)
     assert report.ok
     assert completes_lines(report) == [
@@ -197,7 +204,7 @@ async def test_a_completion_the_table_cannot_decide_is_reported_unsent(
     def impossible(inputs: Inputs) -> Decision:
         raise CompletionError(f"{inputs}: cannot occur")
 
-    fake, _ = await without_snmp(tmp_path)
+    fake = await without_snmp(tmp_path)
     monkeypatch.setattr(compliance_module, "decide", impossible)
     report = await run(fake, LEASE_8, tmp_path)
     assert report.refused is not None
@@ -210,8 +217,8 @@ def recorded_on(day: date) -> Completion:
 
 
 async def test_a_module_recorded_complete_is_not_filled_again(tmp_path: Path) -> None:
-    fake, store = await without_snmp(tmp_path)
-    store.set_completed(SPOKE_SETTINGS, recorded_on(date(2026, 12, 1)))
+    fake = await without_snmp(tmp_path)
+    record_completion(tmp_path, recorded_on(date(2026, 12, 1)))
     report = await run(fake, LEASE_8, tmp_path)
     assert report.ok
     assert UPDATE in writes(fake)
@@ -227,9 +234,9 @@ async def test_a_module_recorded_complete_is_not_filled_again(tmp_path: Path) ->
 async def test_a_record_of_another_fill_is_filled_in_an_ordinary_write(
     tmp_path: Path, release: str, captured: date | None
 ) -> None:
-    fake, store = await without_snmp(tmp_path)
+    fake = await without_snmp(tmp_path)
     day = date(2026, 12, 1)
-    store.set_completed(SPOKE_SETTINGS, Completion(release, day, captured))
+    record_completion(tmp_path, Completion(release, day, captured))
     report = await run(fake, LEASE_8, tmp_path)
     assert report.ok
     assert completes_lines(report) == [
@@ -239,8 +246,8 @@ async def test_a_record_of_another_fill_is_filled_in_an_ordinary_write(
         )
     ]
     assert lacking(fake, SPOKE.name, "deviceSettings") == ()
-    stored = FolderStore(tmp_path, DOCS.target.name).load().completed
-    assert stored[SPOKE_SETTINGS].fill_captured == fill().captured
+    completed = stored(tmp_path).completed
+    assert completed[SPOKE_SETTINGS].fill_captured == fill().captured
 
 
 def without_trusted(row: Row) -> None:
@@ -252,9 +259,8 @@ async def test_a_routed_row_of_a_module_recorded_complete_is_listed_not_filled(
 ) -> None:
     fake = complying_stage()
     edit_module(fake, SPOKE.name, without_trusted)
-    store = FolderStore(tmp_path, DOCS.target.name)
-    await record_all(fake, U1, store)
-    store.set_completed(SPOKE_SETTINGS, recorded_on(date(2026, 12, 18)))
+    await record_in(fake, U1, tmp_path)
+    record_completion(tmp_path, recorded_on(date(2026, 12, 18)))
     report = await run(fake, LEASE_8, tmp_path)
     assert report.ok
     assert UPDATE in writes(fake)
@@ -280,12 +286,10 @@ def routed_rows(data: Row) -> dict[str, Row]:
     return rows_by_name(data["models"]["edge6X0"]["routedInterfaces"])
 
 
-async def test_a_port_made_routed_carries_the_fill_and_a_key_already_missing_stays(
-    tmp_path: Path,
-) -> None:
+async def test_a_port_made_routed_carries_the_fill_and_a_missing_key_stays() -> None:
     fake = complying_stage()
     edit_module(fake, SPOKE.name, without_trusted)
-    store = FolderStore(tmp_path, DOCS.target.name)
+    store = Store()
     await record_all(fake, U1, store)
     store.set_completed(SPOKE_SETTINGS, recorded_on(date(2026, 12, 18)))
     docs = with_profile(U1, with_ge1_routed(U1.profiles[SPOKE.name]))
@@ -325,7 +329,7 @@ GE1_ROUTED_BLOCKS: Final = ", ".join(
 async def test_a_filled_write_names_the_blocks_of_a_row_its_put_makes(
     tmp_path: Path,
 ) -> None:
-    fake, _ = await without_snmp(tmp_path)
+    fake = await without_snmp(tmp_path)
     docs = with_profile(U1, with_ge1_routed(U1.profiles[SPOKE.name]))
     report = await run(fake, docs, tmp_path)
     assert report.ok
@@ -343,9 +347,8 @@ async def test_a_recorded_write_names_only_the_blocks_of_a_row_its_put_makes(
 ) -> None:
     fake = complying_stage()
     edit_module(fake, SPOKE.name, without_trusted)
-    store = FolderStore(tmp_path, DOCS.target.name)
-    await record_all(fake, U1, store)
-    store.set_completed(SPOKE_SETTINGS, recorded_on(date(2026, 12, 18)))
+    await record_in(fake, U1, tmp_path)
+    record_completion(tmp_path, recorded_on(date(2026, 12, 18)))
     docs = with_profile(U1, with_ge1_routed(U1.profiles[SPOKE.name]))
     report = await run(fake, docs, tmp_path)
     assert report.ok
@@ -376,9 +379,7 @@ async def test_a_complete_module_with_no_record_is_written_as_is_and_recorded(
     assert completed_in(root) == {SPOKE_SETTINGS}
 
 
-async def test_a_filled_write_sends_backhaul_edges_a_segment_lacks(
-    tmp_path: Path,
-) -> None:
+async def test_a_filled_write_sends_backhaul_edges_a_segment_lacks() -> None:
     def drop_backhaul_edges(row: Row) -> None:
         del global_segment(row)["vpn"]["backHaulEdges"]
 
@@ -387,7 +388,7 @@ async def test_a_filled_write_sends_backhaul_edges_a_segment_lacks(
     for filled in (True, False):
         fake = complying_stage()
         edit_module(fake, HUB.name, drop_backhaul_edges)
-        store = FolderStore(tmp_path / str(filled), DOCS.target.name)
+        store = Store()
         await record_all(fake, U1, store)
         context = await context_for(fake, U1, store)
         context.decisions = {hub_settings: FILLS} if filled else {}
@@ -451,7 +452,7 @@ def rendered(report: RunReport) -> str:
 async def test_an_ordinary_run_lists_modules_lacking_blocks_and_fills_none(
     tmp_path: Path,
 ) -> None:
-    fake, _ = await without_snmp(tmp_path)
+    fake = await without_snmp(tmp_path)
     report = await run(fake, U1, tmp_path)
     assert report.ok
     assert rendered(report) == LISTED
@@ -463,9 +464,9 @@ async def test_an_ordinary_run_lists_modules_lacking_blocks_and_fills_none(
 async def test_a_completing_run_writes_each_lacking_module_and_records_every_module(
     tmp_path: Path, *, recorded: bool
 ) -> None:
-    fake, store = await without_snmp(tmp_path)
+    fake = await without_snmp(tmp_path)
     if recorded:
-        store.set_completed(SPOKE_SETTINGS, recorded_on(date(2026, 12, 1)))
+        record_completion(tmp_path, recorded_on(date(2026, 12, 1)))
     report = await run(fake, U1, tmp_path, complete=True)
     assert report.ok
     assert rendered(report) == (
@@ -486,7 +487,7 @@ async def test_a_completing_run_writes_each_lacking_module_and_records_every_mod
 async def test_after_a_completing_run_the_next_plans_nothing_and_lists_nothing(
     tmp_path: Path, *, complete: bool
 ) -> None:
-    fake, _ = await without_snmp(tmp_path)
+    fake = await without_snmp(tmp_path)
     assert (await run(fake, U1, tmp_path, complete=True)).ok
     stored, sent = store_text(tmp_path), len(writes(fake))
     report = await run(fake, U1, tmp_path, complete=complete)
@@ -505,8 +506,7 @@ async def test_a_completing_run_over_complying_modules_records_them_unsent(
     edit_module(fake, HUB.name, lambda row: row["data"].setdefault("snmp", {}))
     hub_qos = module_row(fake, HUB.name, "QOS")
     fake.store.other_writer(hub_qos["id"], lambda row: row["data"].update(qoe={}))
-    store = FolderStore(tmp_path, DOCS.target.name)
-    await record_all(fake, U1, store)
+    await record_in(fake, U1, tmp_path)
     report = await run(fake, U1, tmp_path)
     assert rendered(report) == ""
     assert completed_in(tmp_path) == set()
@@ -527,7 +527,7 @@ async def test_a_completing_run_lists_a_held_module_and_completes_the_rest(
             module_row(fake, profile, "QOS")["id"],
             lambda row: unreadable_default_rule(row["data"]["segments"][0]),
         )
-    await record_all(fake, U1, FolderStore(tmp_path, DOCS.target.name))
+    await record_in(fake, U1, tmp_path)
     report = await run(fake, U1, tmp_path, complete=True)
     lines = rendered(report).splitlines()
     assert lines[:2] == [
@@ -559,7 +559,7 @@ async def test_a_profile_is_stuck_behind_a_held_module_while_another_is_written(
         module_row(fake, SPOKE.name, "QOS")["id"],
         lambda row: unreadable_default_rule(row["data"]["segments"][0]),
     )
-    await record_all(fake, U1, FolderStore(tmp_path, DOCS.target.name))
+    await record_in(fake, U1, tmp_path)
     spoke = with_guest_lease(U1.profiles[SPOKE.name], 12)
     stated = spoke.segments[GLOBAL_SEGMENT]
     rules = tuple(r for r in stated.business_policy if r.name != "Gaming")
@@ -584,7 +584,7 @@ async def test_a_completing_run_still_reports_a_profile_stuck_behind_a_held_modu
         module_row(fake, SPOKE.name, "QOS")["id"],
         lambda row: unreadable_default_rule(row["data"]["segments"][0]),
     )
-    await record_all(fake, U1, FolderStore(tmp_path, DOCS.target.name))
+    await record_in(fake, U1, tmp_path)
     spoke = U1.profiles[SPOKE.name]
     stated = spoke.segments[GLOBAL_SEGMENT]
     rules = tuple(r for r in stated.business_policy if r.name != "Gaming")
@@ -606,7 +606,7 @@ async def test_a_firewall_module_lacking_blocks_is_listed_then_completed(
         lambda row: row["data"]["services"]["ssh"].pop("allowSelectedIpV6"),
         "firewall",
     )
-    await record_all(fake, U1, FolderStore(tmp_path, DOCS.target.name))
+    await record_in(fake, U1, tmp_path)
     report = await run(fake, U1, tmp_path)
     assert (
         "Profile ut1-spoke firewall lacks defaults a save in the VCO adds:"

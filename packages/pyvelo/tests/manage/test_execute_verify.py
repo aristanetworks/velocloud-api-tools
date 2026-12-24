@@ -15,7 +15,7 @@ from fake_vco_renames import UPDATE_GROUP
 from pyvelo.manage.execute import Stop, execute
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
 from pyvelo.manage.operations.roles import DisableBackhaul
-from pyvelo.manage.state_folder import FolderStore
+from pyvelo.manage.state_store import Store
 from pyvelo.manage.steps import Call
 from schedule_documents import DOCS
 from schedule_edits import (
@@ -26,6 +26,7 @@ from schedule_edits import (
     swap_spoke_hub,
 )
 from schedule_helpers import HUB_1, SPOKE, copy_hub_and_spokes, edit, load
+from state_helpers import stored
 
 NOT_SHOWN: Final = "the re-read does not show the call's effect"
 type Edits = tuple[Callable[[Path], None], ...]
@@ -118,7 +119,7 @@ async def test_a_prefix_and_domain_change_sends_one_update_and_converges(
 
 
 async def disable_backhaul(fake: FakeVco, state: Path) -> Stop | None:
-    store = FolderStore(state, DOCS.target.name)
+    store = Store(stored(state))
     context = await context_for(fake, DOCS, store)
     step = Call(DisableBackhaul(SPOKE, HUB_1, GLOBAL_SEGMENT))
     done = await execute([step], context, store)

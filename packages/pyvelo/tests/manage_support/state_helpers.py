@@ -1,0 +1,104 @@
+import os
+from collections.abc import Callable, Generator, Mapping
+from contextlib import AbstractContextManager, contextmanager
+from datetime import date
+from itertools import count
+from pathlib import Path
+from typing import Final
+
+import pytest
+from pyvelo.core.json import Json
+from pyvelo.manage.flatten import FieldPath, Flat
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.state import Building, Completion, ModuleKey, Sending, State
+from pyvelo.manage.state_files import opened_store, read_state
+from pyvelo.manage.state_store import Store
+from schedule_helpers import HUB, SPOKE
+
+type Act = Callable[[Store], None]
+
+HELD_EDGE: Final = ResourceKey("Edge", "ut1-spoke-2")
+HELD_EDGE_ID: Final = 8
+NEW: Final = ResourceKey("Profile", "ut1-new")
+ON: Final = Completion("7.0.1.2", date(2026, 12, 16), None)
+STEP: Final = Building({("a",): 1}, Sending(frozenset({("a",)}), {("a",): 2}))
+
+
+def flat(leaves: Mapping[FieldPath, Json]) -> Flat:
+    return Flat(leaves, frozenset())
+
+
+def hold(store: Store) -> None:
+    store.set_id(HELD_EDGE, HELD_EDGE_ID)
+    store.set_id(SPOKE, 1)
+    store.set_id(HUB, 2)
+
+
+def fill(store: Store) -> None:
+    hold(store)
+    for key in (SPOKE, HUB, HELD_EDGE):
+        store.record(key, flat({("a",): 1}))
+        store.write_building(key, STEP)
+    for key in (SPOKE, HUB):
+        store.set_completed(ModuleKey(key, "QOS"), ON)
+
+
+def stored(root: Path, target: str = "lab") -> State:
+    return read_state(root, target)
+
+
+@contextmanager
+def _in_memory(_root: Path) -> Generator[Store]:
+    yield Store()
+
+
+@contextmanager
+def _in_folder(root: Path) -> Generator[Store]:
+    with opened_store(root, "lab") as store:
+        yield store
+        assert stored(root) == store.state
+
+
+type OpenStore = Callable[[Path], AbstractContextManager[Store]]
+STORES: Final[Mapping[str, OpenStore]] = {"memory": _in_memory, "folder": _in_folder}
+
+
+@contextmanager
+def stopped_before(
+    operation: int, failure: type[BaseException] | BaseException = KeyboardInterrupt
+) -> Generator[None]:
+    calls = count(1)
+
+    def stopping[**P, R](real: Callable[P, R]) -> Callable[P, R]:
+        def call(*args: P.args, **kwargs: P.kwargs) -> R:
+            if next(calls) >= operation:
+                raise failure
+            return real(*args, **kwargs)
+
+        return call
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(os, "replace", stopping(os.replace))
+        patch.setattr(Path, "unlink", stopping(Path.unlink))
+        yield
+
+
+def stops_of(
+    act: Callable[[Store], None], prepare: Callable[[Store], None], root: Path
+) -> list[State]:
+    states: list[State] = []
+    for operation in count(1):
+        home = root / str(operation)
+        with opened_store(home, "lab") as store:
+            prepare(store)
+        try:
+            with opened_store(home, "lab") as store, stopped_before(operation):
+                act(store)
+        except KeyboardInterrupt:
+            states.append(stored(home))
+            with opened_store(home, "lab") as store:
+                assert store.state == states[-1]
+            assert stored(home) == states[-1]
+        else:
+            break
+    return states

@@ -5,6 +5,7 @@ import pytest
 from execute_helpers import (
     edit_corp_address,
     first_network,
+    ids_of,
     stopped_while_building_spoke,
     u1_applied,
 )
@@ -32,7 +33,6 @@ from pyvelo.manage.selection import (
     chosen,
     parse_selection,
 )
-from pyvelo.manage.state_folder import FolderStore
 from schedule_documents import DOCS, retiring
 from schedule_helpers import GROUP, HUB, SPOKE, SPOKE_1, SPOKE_2
 
@@ -298,7 +298,7 @@ async def test_adopting_a_retired_resource_changed_in_the_vco_is_refused(
     tmp_path: Path,
 ) -> None:
     fake, state = await u1_applied(tmp_path)
-    made = FolderStore(state, "lab").load().ids[SPOKE_2]
+    made = ids_of(state)[SPOKE_2]
     edit_corp_address(fake, fake.store.stacks[made].edge, "10.2.10.5")
     docs = retiring(DOCS, SPOKE_2)
     report = await plan_unwritten(docs, fake.client(), state)

@@ -6,7 +6,7 @@ from typing import Final
 
 import pytest
 from drift_helpers import lines
-from execute_helpers import U1, configuration_named, record_all, run
+from execute_helpers import U1, configuration_named, record_in, run
 from fake_vco import UPDATE, FakeVco
 from fake_vco_seed import Row
 from lab_stages import SPOKE_EDGES_STAGE
@@ -14,7 +14,6 @@ from pyvelo.manage.load import Documents
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
 from pyvelo.manage.model.profile import FirewallRule
 from pyvelo.manage.run_report import RunReport, render_report
-from pyvelo.manage.state_folder import FolderStore
 from schedule_documents import (
     retiring,
     with_local_as,
@@ -57,7 +56,7 @@ def shuffled(rules: Sequence[FirewallRule]) -> list[FirewallRule]:
 
 async def recorded(root: Path, docs: Documents = U1) -> FakeVco:
     fake = FakeVco(SPOKE_EDGES_STAGE)
-    await record_all(fake, U1, FolderStore(root, U1.target.name))
+    await record_in(fake, U1, root)
     if docs is not U1:
         assert (await run(fake, docs, root)).ok
     return fake

@@ -15,6 +15,7 @@ from execute_helpers import (
     device_settings_row,
     edge_configuration_named,
     record_all,
+    record_in,
     run,
     sent_since,
     steps_of,
@@ -34,7 +35,7 @@ from pyvelo.manage.execute_context import Context
 from pyvelo.manage.execute_write import ModuleWrite, build_write, put_data
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model.edge_vlans import EdgeVlan
-from pyvelo.manage.state_folder import FolderStore
+from pyvelo.manage.state_store import Store
 from pyvelo.manage.steps import Write, render_step
 from schedule_helpers import SPOKE_1
 
@@ -79,10 +80,10 @@ def voice_without_ospf(data: Row) -> None:
     del network(data, "voice")["ospf"]
 
 
-async def spoke_context(tmp_path: Path, *, edge: Edit = lambda _: None) -> Context:
+async def spoke_context(*, edge: Edit = lambda _: None) -> Context:
     fake = FakeVco(SPOKE_EDGES_STAGE)
     edge(spoke_settings(fake)["data"])
-    store = FolderStore(tmp_path, "lab")
+    store = Store()
     await record_all(fake, U1, store)
     return await context_for(fake, corp_moved_guest_dropped(), store)
 
@@ -124,19 +125,17 @@ def _refused(*_: object, new: bool, **_options: object) -> None:
 
 
 async def test_a_write_the_model_refuses_has_no_plan_time_data(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    context = await spoke_context(tmp_path)
+    context = await spoke_context()
     monkeypatch.setattr("pyvelo.manage.execute_write.written", _refused)
     with pytest.raises(ValidationError):
         _refused(new=False)
     assert put_data(spoke_write(context), context.snapshot, context) is None
 
 
-async def test_an_edge_write_fills_every_vlan_row_and_every_routed_row(
-    tmp_path: Path,
-) -> None:
-    context = await spoke_context(tmp_path, edge=voice_without_ospf)
+async def test_an_edge_write_fills_every_vlan_row_and_every_routed_row() -> None:
+    context = await spoke_context(edge=voice_without_ospf)
     data: Row = built(context).data
     assert (network(data, "corp")["cidrIp"], network(data, "guest")["cidrIp"]) == (
         "10.1.10.2",
@@ -156,18 +155,16 @@ async def test_an_edge_write_fills_every_vlan_row_and_every_routed_row(
     assert completed_settings(data, profile) == data
 
 
-async def test_an_edge_vlan_row_without_ospf_takes_the_profile_rows(
-    tmp_path: Path,
-) -> None:
-    context = await spoke_context(tmp_path, edge=voice_without_ospf)
+async def test_an_edge_vlan_row_without_ospf_takes_the_profile_rows() -> None:
+    context = await spoke_context(edge=voice_without_ospf)
     wire = context.snapshot.edges[SPOKE_1.name]
     profile = edge_profile_data(wire, "deviceSettings")
     ospf = network(profile, "voice")["ospf"]
     assert network(built(context).data, "voice")["ospf"] == ospf | {"override": False}
 
 
-async def test_an_override_vlan_row_is_left_as_it_is(tmp_path: Path) -> None:
-    context = await spoke_context(tmp_path)
+async def test_an_override_vlan_row_is_left_as_it_is() -> None:
+    context = await spoke_context()
     step = spoke_write(context)
     wire = context.snapshot.edges[SPOKE_1.name]
     voice = network(module_data(wire, "deviceSettings"), "voice")
@@ -178,15 +175,13 @@ async def test_an_override_vlan_row_is_left_as_it_is(tmp_path: Path) -> None:
     assert network(data, "voice") == held
 
 
-async def test_an_edge_write_names_the_blocks_it_adds_to_rows_it_leaves(
-    tmp_path: Path,
-) -> None:
+async def test_an_edge_write_names_the_blocks_it_adds_to_rows_it_leaves() -> None:
     def guest_without_fixed_ips(data: Row) -> None:
         del network(data, "guest")["fixedIp"]
         voice = network(data, "voice")
         voice["dhcp"]["override"] = voice["ospf"]["override"] = False
 
-    context = await spoke_context(tmp_path, edge=guest_without_fixed_ips)
+    context = await spoke_context(edge=guest_without_fixed_ips)
     assert network(built(context).data, "guest")["fixedIp"] == []
     line = spoke_line(context)
     assert line.startswith(
@@ -195,10 +190,8 @@ async def test_an_edge_write_names_the_blocks_it_adds_to_rows_it_leaves(
     assert "lan.networks" not in line
 
 
-async def test_an_edge_write_names_a_shared_rows_missing_blocks(
-    tmp_path: Path,
-) -> None:
-    context = await spoke_context(tmp_path, edge=voice_without_ospf)
+async def test_an_edge_write_names_a_shared_rows_missing_blocks() -> None:
+    context = await spoke_context(edge=voice_without_ospf)
     assert spoke_line(context).startswith(
         "write Edge ut1-spoke-1 device settings (also adds"
         " lan.networks.ospf, lan.networks.dhcp.override, lan.networks.ospf.override,"
@@ -206,11 +199,9 @@ async def test_an_edge_write_names_a_shared_rows_missing_blocks(
     )
 
 
-async def test_an_edge_write_whose_put_changes_nothing_sends_no_fill(
-    tmp_path: Path,
-) -> None:
+async def test_an_edge_write_whose_put_changes_nothing_sends_no_fill() -> None:
     fake = FakeVco(SPOKE_EDGES_STAGE)
-    store = FolderStore(tmp_path, "lab")
+    store = Store()
     await record_all(fake, U1, store)
     context = await context_for(fake, U1, store)
     step = Write(SPOKE_1, "deviceSettings", (), "build")
@@ -218,10 +209,8 @@ async def test_an_edge_write_whose_put_changes_nothing_sends_no_fill(
     assert spoke_line_of(context, step) == "write Edge ut1-spoke-1 device settings"
 
 
-async def test_an_edge_write_changing_only_refs_names_the_blocks_it_carries(
-    tmp_path: Path,
-) -> None:
-    context = await spoke_context(tmp_path, edge=voice_without_ospf)
+async def test_an_edge_write_changing_only_refs_names_the_blocks_it_carries() -> None:
+    context = await spoke_context(edge=voice_without_ospf)
     step = spoke_write(context)
     _, held, held_refs = module_payload(
         context.snapshot.edges[SPOKE_1.name], "deviceSettings"
@@ -262,7 +251,7 @@ def test_every_edge_settings_write_carries_the_fill_and_converges() -> None:
         with TemporaryDirectory() as folder:
             root = Path(folder)
             fake = FakeVco(SPOKE_EDGES_STAGE)
-            asyncio.run(record_all(fake, U1, FolderStore(root, U1.target.name)))
+            asyncio.run(record_in(fake, U1, root))
             since = len(fake.calls)
             assert asyncio.run(run(fake, docs, root)).ok
             profiles = profile_settings_by_edge_row(fake)

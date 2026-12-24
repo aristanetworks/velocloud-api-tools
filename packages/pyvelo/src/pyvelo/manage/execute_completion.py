@@ -5,7 +5,8 @@ from typing import Final, NamedTuple
 from pyvelo.manage.completion import FillAction, Record
 from pyvelo.manage.execute_context import Context
 from pyvelo.manage.lifecycle import LifecycleError
-from pyvelo.manage.state import Completion, ModuleKey, StateStore
+from pyvelo.manage.state import Completion, ModuleKey
+from pyvelo.manage.state_store import Store
 from pyvelo.manage.steps import Step, Write
 from pyvelo.wire.fills import Fill, is_filled_module
 
@@ -25,7 +26,7 @@ def _recording(context: Context) -> _Recording | None:
     return None if release is None or fill is None else _Recording(release, fill)
 
 
-def _record_completion(key: ModuleKey, context: Context, store: StateStore) -> None:
+def _record_completion(key: ModuleKey, context: Context, store: Store) -> None:
     if context.decisions[key].record is Record.NONE:
         return
     recording = _recording(context)
@@ -36,7 +37,7 @@ def _record_completion(key: ModuleKey, context: Context, store: StateStore) -> N
 
 
 def record_written_completions(
-    step: Step, *, last: bool, context: Context, store: StateStore
+    step: Step, *, last: bool, context: Context, store: Store
 ) -> None:
     """Note a verified profile module write; record completions at *key*'s last step."""
     key = step.resource
@@ -70,7 +71,7 @@ def unwritten_fill(context: Context) -> ModuleKey | None:
     )
 
 
-def record_unwritten_completions(context: Context, store: StateStore) -> None:
+def record_unwritten_completions(context: Context, store: Store) -> None:
     """Record each module completed with no write, after a run that did every step."""
     for key in context.decisions:
         if key not in context.written:

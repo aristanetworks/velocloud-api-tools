@@ -11,7 +11,7 @@ from execute_helpers import (
     device_settings_row,
     edge_configuration,
     ids_of,
-    record_all,
+    record_in,
     run,
     sent_since,
     stopped_while_building_spoke,
@@ -24,7 +24,6 @@ from pyvelo.manage.bindings.module_writes import refs_to_send
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
 from pyvelo.manage.snapshot import Module
-from pyvelo.manage.state_folder import FolderStore
 from schedule_documents import DOCS, with_edge, with_new_neighbor, with_profile
 from schedule_helpers import HUB_1, SPOKE
 
@@ -48,7 +47,7 @@ def without_firewall_rules(docs: Documents) -> Documents:
 
 async def seeded(root: Path) -> tuple[FakeVco, Row]:
     fake = FakeVco(SPOKE_EDGES_STAGE)
-    await record_all(fake, U1, FolderStore(root, U1.target.name))
+    await record_in(fake, U1, root)
     return fake, device_settings_row(fake, ids_of(root)[SPOKE])
 
 

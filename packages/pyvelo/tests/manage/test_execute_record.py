@@ -1,6 +1,5 @@
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import replace
-from pathlib import Path
 from typing import Final
 
 import pytest
@@ -30,14 +29,16 @@ from pyvelo.manage.read import (
 from pyvelo.manage.run import apply
 from pyvelo.manage.snapshot import Snapshot
 from pyvelo.manage.state import (
+    EMPTY,
     Building,
     Completion,
     ModuleKey,
     Sending,
+    State,
     state_after,
     with_changes,
 )
-from pyvelo.manage.state_folder import FolderStore
+from pyvelo.manage.state_store import Store
 from pyvelo.manage.steps import Call, Write, steps_for
 from schedule_documents import DEFAULTED, DOCS, with_guest_lease, with_profile
 from schedule_helpers import GROUP, HUB, SPOKE, planned_from
@@ -91,23 +92,24 @@ def without_rules(flat: Flat) -> Flat:
     return Flat(leaves, frozenset())
 
 
-def files(root: Path) -> list[str]:
-    return sorted(str(p.relative_to(root)) for p in root.rglob("*.yaml"))
+def holding(ids: Iterable[ResourceKey]) -> Store:
+    store = Store()
+    for number, key in enumerate(ids, 1):
+        store.set_id(key, number)
+    return store
 
 
-def test_a_new_resource_gets_its_building_reading_until_its_last_step(
-    tmp_path: Path,
-) -> None:
+def test_a_new_resource_gets_its_building_reading_until_its_last_step() -> None:
     seen = read_snapshot(snapshot("07-spoke-profile-created"))
     previous = {k: v for k, v in recorded(seen).items() if k != SPOKE}
     context, seen = context_at(
         "07-spoke-profile-created", DEFAULTED, previous, scheduled={SPOKE}
     )
-    store = FolderStore(tmp_path, "lab")
+    store = holding(seen)
     store.write_building(SPOKE, Building({}, Sending(frozenset({("vlans",)}), {})))
     creation = Write(SPOKE, "firewall", (), "build", creation=True)
     record_step(creation, last=False, context=context, store=store, observations=seen)
-    state = store.load()
+    state = store.state
     assert state.building == {SPOKE: Building(observed_flat(seen[SPOKE]).leaves)}
     assert SPOKE not in state.previous
 
@@ -115,15 +117,13 @@ def test_a_new_resource_gets_its_building_reading_until_its_last_step(
     wanted = flatten(DEFAULTED.profiles["ut1-spoke"])
     after = {**seen, SPOKE: Observation(DEFAULTED.profiles["ut1-spoke"], {})}
     record_step(final, last=True, context=context, store=store, observations=after)
-    state = store.load()
+    state = store.state
     assert state.previous[SPOKE] == state_after(None, wanted, ())
     assert state.building == {}
-    assert files(tmp_path) == ["lab/resources/profiles/ut1-spoke.yaml"]
+    assert state.previous.keys() == {SPOKE}
 
 
-def test_a_recorded_resource_gets_previous_with_the_steps_changes(
-    tmp_path: Path,
-) -> None:
+def test_a_recorded_resource_gets_previous_with_the_steps_changes() -> None:
     docs = with_profile(
         DEFAULTED, with_guest_lease(DEFAULTED.profiles["ut1-spoke"], 12)
     )
@@ -135,18 +135,18 @@ def test_a_recorded_resource_gets_previous_with_the_steps_changes(
     write = next(s for s in steps.build if isinstance(s, Write))
     assert write.source == "deviceSettings"
     assert GUEST_DHCP in {c.path for c in write.changes}
-    store = FolderStore(tmp_path, "lab")
+    store = holding(seen)
 
     record_step(write, last=False, context=context, store=store, observations=seen)
-    assert store.load().previous[SPOKE] == with_changes(previous[SPOKE], write.changes)
+    assert store.state.previous[SPOKE] == with_changes(previous[SPOKE], write.changes)
 
     after = {**seen, SPOKE: Observation(docs.profiles["ut1-spoke"], {})}
     record_step(write, last=True, context=context, store=store, observations=after)
-    assert store.load().previous[SPOKE].leaves[GUEST_DHCP] == _server("12h")
-    assert store.load().building == {}
+    assert store.state.previous[SPOKE].leaves[GUEST_DHCP] == _server("12h")
+    assert store.state.building == {}
 
 
-def test_a_last_step_records_only_what_the_vco_then_shows(tmp_path: Path) -> None:
+def test_a_last_step_records_only_what_the_vco_then_shows() -> None:
     docs = with_profile(
         DEFAULTED, with_guest_lease(DEFAULTED.profiles["ut1-spoke"], 12)
     )
@@ -159,17 +159,15 @@ def test_a_last_step_records_only_what_the_vco_then_shows(tmp_path: Path) -> Non
         for s in steps_for(comparison, docs.profiles["ut1-spoke"], seen[SPOKE]).build
         if isinstance(s, Write)
     )
-    store = FolderStore(tmp_path, "lab")
+    store = holding(seen)
     record_step(write, last=True, context=context, store=store, observations=seen)
     assert (
-        store.load().previous[SPOKE].leaves[GUEST_DHCP]
+        store.state.previous[SPOKE].leaves[GUEST_DHCP]
         == previous[SPOKE].leaves[GUEST_DHCP]
     )
 
 
-def test_a_last_step_keeps_the_stored_value_where_the_vco_does_not_show_it(
-    tmp_path: Path,
-) -> None:
+def test_a_last_step_keeps_the_stored_value_where_the_vco_does_not_show_it() -> None:
     docs = with_profile(
         DEFAULTED, with_guest_lease(DEFAULTED.profiles["ut1-spoke"], 12)
     )
@@ -188,29 +186,26 @@ def test_a_last_step_keeps_the_stored_value_where_the_vco_does_not_show_it(
         for s in steps_for(comparison, docs.profiles["ut1-spoke"], seen[SPOKE]).build
         if isinstance(s, Write)
     )
-    store = FolderStore(tmp_path, "lab")
+    store = holding(seen)
     record_step(write, last=True, context=context, store=store, observations=seen)
-    assert store.load().previous[SPOKE].leaves[GUEST_DHCP] == _server("2h")
+    assert store.state.previous[SPOKE].leaves[GUEST_DHCP] == _server("2h")
 
 
-def test_a_verified_delete_drops_its_lines(tmp_path: Path) -> None:
+def test_a_verified_delete_drops_its_lines() -> None:
     seen = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
     context, seen = context_at(SPOKE_EDGES_STAGE, DEFAULTED, recorded(seen))
-    store = FolderStore(tmp_path, "lab")
+    store = Store()
     store.set_id(GROUP, 90001)
     store.set_id(SPOKE, 11871)
-    store.write_resource(GROUP, context.previous[GROUP])
+    store.record(GROUP, context.previous[GROUP])
     store.write_building(GROUP, Building({("name",): "ut1-dc-servers"}))
     delete = Call(DeleteAddressGroup(GROUP))
     record_step(delete, last=True, context=context, store=store, observations=seen)
-    state = store.load()
-    assert state.ids == {SPOKE: 11871}
-    assert GROUP not in state.previous
+    assert store.state == State(None, {SPOKE: 11871}, frozenset(), {}, {})
     assert GROUP not in context.previous
-    assert files(tmp_path) == ["lab/ids.yaml"]
 
 
-def test_a_converged_resource_without_steps_is_recorded(tmp_path: Path) -> None:
+def test_a_converged_resource_without_steps_is_recorded() -> None:
     seen = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
     assert flatten(DEFAULTED.profiles["ut1-spoke"]).leaves[GUEST_DHCP] == _server("4h")
     assert observed_flat(seen[SPOKE]).leaves[GUEST_DHCP] == _server("4h")
@@ -218,15 +213,16 @@ def test_a_converged_resource_without_steps_is_recorded(tmp_path: Path) -> None:
     stale = Flat({**previous[SPOKE].leaves, GUEST_DHCP: _server("12h")}, frozenset())
     context, seen = context_at(SPOKE_EDGES_STAGE, DEFAULTED, {**previous, SPOKE: stale})
 
-    record_unstepped(context, FolderStore(tmp_path / "stepped", "lab"), {SPOKE}, seen)
-    assert files(tmp_path / "stepped") == []
+    store = holding(seen)
+    before = store.state
+    record_unstepped(context, store, {SPOKE}, seen)
+    assert store.state == before
 
-    store = FolderStore(tmp_path, "lab")
     record_unstepped(context, store, (), seen)
-    assert store.load().previous == {SPOKE: previous[SPOKE]}
+    assert store.state.previous == {SPOKE: previous[SPOKE]}
 
 
-def test_released_default_rules_leave_the_state(tmp_path: Path) -> None:
+def test_released_default_rules_leave_the_state() -> None:
     seen = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
     previous = observed_flats(seen)
     assert without_rules(previous[HUB]) != previous[HUB]
@@ -235,16 +231,14 @@ def test_released_default_rules_leave_the_state(tmp_path: Path) -> None:
     rules = {c.outcome for c in hub.changes if starts_with(c.path, RULES)}
     assert rules == {FieldOutcome.RELEASED}
 
-    store = FolderStore(tmp_path, "lab")
+    store = holding(seen)
     record_unstepped(context, store, (), seen)
-    stored = store.load().previous[HUB]
+    stored = store.state.previous[HUB]
     assert stored.leaves
     assert without_rules(stored) == stored
 
 
-def test_only_scheduled_new_resources_get_their_building_reading(
-    tmp_path: Path,
-) -> None:
+def test_only_scheduled_new_resources_get_their_building_reading() -> None:
     seen = read_snapshot(snapshot("07-spoke-profile-created"))
     previous = {k: v for k, v in recorded(seen).items() if k != SPOKE}
     baseline = Building({("name",): "baseline"}, Sending(frozenset(), {}))
@@ -256,13 +250,13 @@ def test_only_scheduled_new_resources_get_their_building_reading(
         context, seen = context_at(
             "07-spoke-profile-created", DEFAULTED, previous, scheduled=scheduled
         )
-        store = FolderStore(tmp_path / str(len(scheduled)), "lab")
+        store = holding(seen)
         store.write_building(SPOKE, baseline)
         record_step(step, last=False, context=context, store=store, observations=seen)
-        assert store.load().building == {SPOKE: expected}
+        assert store.state.building == {SPOKE: expected}
 
 
-def test_held_paths_are_those_the_plan_read(tmp_path: Path) -> None:
+def test_held_paths_are_those_the_plan_read() -> None:
     docs = with_profile(
         DEFAULTED, with_guest_lease(DEFAULTED.profiles["ut1-spoke"], 12)
     )
@@ -276,52 +270,37 @@ def test_held_paths_are_those_the_plan_read(tmp_path: Path) -> None:
         scheduled={SPOKE},
         seen={**after, SPOKE: held},
     )
-    store = FolderStore(tmp_path, "lab")
+    store = holding(after)
     step = Write(SPOKE, "QOS", (), "build")
     record_step(step, last=True, context=context, store=store, observations=after)
-    assert store.load().previous[SPOKE].leaves[GUEST_DHCP] == _server("4h")
+    assert store.state.previous[SPOKE].leaves[GUEST_DHCP] == _server("4h")
 
 
-async def test_a_forgotten_resource_is_dropped(tmp_path: Path) -> None:
+async def test_a_forgotten_resource_is_dropped() -> None:
     gone = Flat({("prefixes",): ["10.9.0.0/24"]}, frozenset())
-    store = FolderStore(tmp_path, "lab")
+    store = Store()
     store.set_id(GONE, 90002)
-    store.write_resource(GONE, gone)
+    store.record(GONE, gone)
     report = await apply(
         DEFAULTED, FakeVco(SPOKE_EDGES_STAGE).client(), store, commit="c1"
     )
     assert report.plan is not None
     assert GONE not in {c.key for c in report.plan.resources}
-    assert store.load().ids == {}
-    assert files(tmp_path) == []
+    assert store.state == EMPTY
 
 
-def test_a_resource_planned_to_be_forgotten_is_an_error(tmp_path: Path) -> None:
+def test_a_resource_planned_to_be_forgotten_is_an_error() -> None:
     seen = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
     gone = Flat({("prefixes",): ["10.9.0.0/24"]}, frozenset())
     context, _ = context_at(
         SPOKE_EDGES_STAGE, DEFAULTED, {**recorded(seen), GONE: gone}
     )
-    store = FolderStore(tmp_path, "lab")
+    store = holding(seen)
     with pytest.raises(LifecycleError, match="forgotten before planning"):
         record_unstepped(context, store, (), seen)
 
 
-async def test_a_state_with_no_id_line_refuses_the_run_and_sends_nothing(
-    tmp_path: Path,
-) -> None:
-    fake = FakeVco(SPOKE_EDGES_STAGE)
-    store = FolderStore(tmp_path, "lab")
-    store.write_resource(GONE, Flat({("prefixes",): ["10.9.0.0/24"]}, frozenset()))
-    report = await apply(DEFAULTED, fake.client(), store, commit="c1")
-    assert report.refused == f"{GONE.label}: a recorded state with no ID line"
-    assert (report.plan, report.executed) == (None, None)
-    assert writes(fake) == []
-
-
-def test_a_built_resource_without_state_or_steps_is_recorded(
-    tmp_path: Path,
-) -> None:
+def test_a_built_resource_without_state_or_steps_is_recorded() -> None:
     seen = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
     previous = {k: v for k, v in recorded(seen).items() if k != GROUP}
     context, _ = context_at(SPOKE_EDGES_STAGE, DEFAULTED, previous)
@@ -331,18 +310,18 @@ def test_a_built_resource_without_state_or_steps_is_recorded(
         (),
         Life.UNMARKED,
     )
-    store = FolderStore(tmp_path, "lab")
+    store = Store()
     store.set_id(GROUP, 90001)
     store.write_building(GROUP, Building(observed_flat(seen[GROUP]).leaves))
     stepped = {key for key in seen if key != GROUP}
     record_unstepped(context, store, stepped, seen)
     wanted = flatten(DEFAULTED.address_groups["ut1-dc-servers"])
-    state = store.load()
+    state = store.state
     assert state.previous == {GROUP: state_after(None, wanted, ())}
     assert state.building == {}
 
 
-def test_a_change_another_step_reached_is_recorded(tmp_path: Path) -> None:
+def test_a_change_another_step_reached_is_recorded() -> None:
     seen = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
     spoke = seen[SPOKE].value
     assert isinstance(spoke, Profile)
@@ -351,15 +330,15 @@ def test_a_change_another_step_reached_is_recorded(tmp_path: Path) -> None:
     reached = Observation(with_guest_lease(spoke, 12), {})
     unreadable = Observation(reached.value, {("vlans",): "unreadable"})
     for after, lease in ((seen[SPOKE], "4h"), (unreadable, "4h"), (reached, "12h")):
-        store = FolderStore(tmp_path / lease / str(len(after.held)), "lab")
+        store = holding(seen)
         record_unstepped(context, store, (), {**seen, SPOKE: after})
-        previous = store.load().previous.get(SPOKE)
+        previous = store.state.previous.get(SPOKE)
         assert (previous or recorded(seen)[SPOKE]).leaves[GUEST_DHCP] == _server(lease)
 
 
-def test_a_path_an_earlier_step_recorded_and_the_last_step_lost_keeps_the_runs_start(
-    tmp_path: Path,
-) -> None:
+def test_a_path_an_earlier_step_recorded_and_the_last_lost_keeps_the_runs_start() -> (
+    None
+):
     docs = with_profile(
         DEFAULTED, with_guest_lease(DEFAULTED.profiles["ut1-spoke"], 12)
     )
@@ -372,13 +351,13 @@ def test_a_path_an_earlier_step_recorded_and_the_last_step_lost_keeps_the_runs_s
         for s in steps_for(comparison, docs.profiles["ut1-spoke"], seen[SPOKE]).build
         if isinstance(s, Write)
     )
-    store = FolderStore(tmp_path, "lab")
+    store = holding(seen)
     after = {**seen, SPOKE: Observation(docs.profiles["ut1-spoke"], {})}
     record_step(write, last=False, context=context, store=store, observations=after)
-    assert store.load().previous[SPOKE].leaves[GUEST_DHCP] == _server("12h")
+    assert store.state.previous[SPOKE].leaves[GUEST_DHCP] == _server("12h")
     record_step(write, last=True, context=context, store=store, observations=seen)
     assert (
-        store.load().previous[SPOKE].leaves[GUEST_DHCP]
+        store.state.previous[SPOKE].leaves[GUEST_DHCP]
         == previous[SPOKE].leaves[GUEST_DHCP]
     )
 
@@ -412,8 +391,8 @@ COMPLIES_UNWRITTEN: Final = decided(
 CONVERGED: Final = decided(UNWRITTEN, recorded=True, complies=True, completing=False)
 
 
-async def test_a_verified_completing_write_records_one_line(tmp_path: Path) -> None:
-    fake, store, context = await applied(tmp_path, LEASE_8)
+async def test_a_verified_completing_write_records_one_line() -> None:
+    fake, store, context = await applied(LEASE_8)
     context.decisions = {SETTINGS: FILLED, QOS: CONVERGED}
     steps = steps_of(context, LEASE_8)
     spoke = {s.source for s in steps if isinstance(s, Write) and s.resource == SPOKE}
@@ -425,59 +404,53 @@ async def test_a_verified_completing_write_records_one_line(tmp_path: Path) -> N
     completion = Completion(
         context.snapshot.release, context.today, context.fill.captured
     )
-    assert store.load().completed == {SETTINGS: completion}
+    assert store.state.completed == {SETTINGS: completion}
     assert writes(fake)
 
 
-async def test_a_failed_write_records_no_line(tmp_path: Path) -> None:
-    fake, store, context = await applied(tmp_path, LEASE_8)
+async def test_a_failed_write_records_no_line() -> None:
+    fake, store, context = await applied(LEASE_8)
     context.decisions = {SETTINGS: FILLED, QOS: COMPLIES_UNWRITTEN}
     fake.store.fail_writes.add(1)
     done = await execute(steps_of(context, LEASE_8), context, store)
     assert done.stop is not None
-    assert store.load().completed == {}
+    assert store.state.completed == {}
 
 
-async def test_a_stopped_run_records_no_line(tmp_path: Path) -> None:
-    _, store, context = await applied(tmp_path, LEASE_8)
+async def test_a_stopped_run_records_no_line() -> None:
+    _, store, context = await applied(LEASE_8)
     context.decisions = {SETTINGS: FILLED, QOS: COMPLIES_UNWRITTEN}
     done = await execute(steps_of(context, LEASE_8), context, store, limit=0)
     assert done.stop is not None
-    assert store.load().completed == {}
+    assert store.state.completed == {}
 
 
-async def test_a_run_with_no_sends_over_converged_modules_writes_no_line(
-    tmp_path: Path,
-) -> None:
-    _, store, context = await applied(tmp_path, U1)
+async def test_a_run_with_no_sends_over_converged_modules_writes_no_line() -> None:
+    _, store, context = await applied(U1)
     context.decisions = {SETTINGS: CONVERGED, QOS: CONVERGED}
     done = await execute((), context, store)
     assert (done.sent, done.stop) == (0, None)
-    assert "lab/completed.yaml" not in files(tmp_path)
+    assert store.state.completed == {}
 
 
-async def test_a_completing_run_over_a_complying_module_records_it_unsent(
-    tmp_path: Path,
-) -> None:
-    _, store, context = await applied(tmp_path, U1)
+async def test_a_completing_run_over_a_complying_module_records_it_unsent() -> None:
+    _, store, context = await applied(U1)
     context.decisions = {QOS: COMPLIES_UNWRITTEN, SETTINGS: CONVERGED}
     done = await execute((), context, store)
     assert (done.sent, done.stop) == (0, None)
-    assert store.load().completed.keys() == {QOS}
+    assert store.state.completed.keys() == {QOS}
 
 
-async def test_a_write_that_adds_no_block_records_one_line(tmp_path: Path) -> None:
-    _, store, context = await applied(tmp_path, U1)
+async def test_a_write_that_adds_no_block_records_one_line() -> None:
+    _, store, context = await applied(U1)
     context.decisions = {QOS: NOTHING_TO_ADD}
     done = await execute([Write(SPOKE, "QOS", (), "build")], context, store)
     assert (done.sent, done.stop) == (0, None)
-    assert store.load().completed.keys() == {QOS}
+    assert store.state.completed.keys() == {QOS}
 
 
-async def test_completion_decisions_without_a_release_send_nothing(
-    tmp_path: Path,
-) -> None:
-    fake, store, context = await applied(tmp_path, LEASE_8)
+async def test_completion_decisions_without_a_release_send_nothing() -> None:
+    fake, store, context = await applied(LEASE_8)
     context.snapshot = replace(context.snapshot, release=None)
     context.decisions = {SETTINGS: FILLED}
     fake.calls.clear()
@@ -486,10 +459,8 @@ async def test_completion_decisions_without_a_release_send_nothing(
     assert writes(fake) == []
 
 
-async def test_completion_decisions_without_a_fill_send_nothing(
-    tmp_path: Path,
-) -> None:
-    fake, store, context = await applied(tmp_path, LEASE_8)
+async def test_completion_decisions_without_a_fill_send_nothing() -> None:
+    fake, store, context = await applied(LEASE_8)
     context.fill = None
     context.decisions = {SETTINGS: FILLED}
     fake.calls.clear()
@@ -498,10 +469,10 @@ async def test_completion_decisions_without_a_fill_send_nothing(
     assert writes(fake) == []
 
 
-async def test_a_fill_with_no_write_of_its_module_stops_the_run_recording_none(
-    tmp_path: Path,
-) -> None:
-    _, store, context = await applied(tmp_path, U1)
+async def test_a_fill_with_no_write_of_its_module_stops_the_run_recording_none() -> (
+    None
+):
+    _, store, context = await applied(U1)
     context.decisions = {SETTINGS: COMPLIES_UNWRITTEN, QOS: FILLED}
     done = await execute((), context, store)
     assert done.stop == Stop(
@@ -509,19 +480,17 @@ async def test_a_fill_with_no_write_of_its_module_stops_the_run_recording_none(
         "write Profile ut1-spoke business policy",
         "the run has no write of the module to complete it",
     )
-    assert store.load().completed == {}
+    assert store.state.completed == {}
 
 
-async def test_a_new_profile_records_its_completions_with_its_state(
-    tmp_path: Path,
-) -> None:
+async def test_a_new_profile_records_its_completions_with_its_state() -> None:
     created = decided(
         WriteKind.CREATION, recorded=False, complies=False, completing=False
     )
     hub_settings, hub_qos = ModuleKey(HUB, "deviceSettings"), ModuleKey(HUB, "QOS")
     found: dict[bool, set[ModuleKey]] = {}
     for last in (False, True):
-        fake, store = FakeVco(), FolderStore(tmp_path / str(last), "lab")
+        fake, store = FakeVco(), Store()
         context = await context_for(fake, DOCS, store)
         context.decisions = {hub_settings: created, hub_qos: created}
         steps = steps_of(context, DOCS)
@@ -535,13 +504,11 @@ async def test_a_new_profile_records_its_completions_with_its_state(
         assert first < hub[-1]
         done = await execute(steps, context, store, limit=limit)
         assert done.done == limit
-        found[last] = set(store.load().completed)
+        found[last] = set(store.state.completed)
     assert found == {False: set(), True: {hub_settings, hub_qos}}
 
 
-def test_released_default_rules_the_read_holds_leave_the_state_after_a_step(
-    tmp_path: Path,
-) -> None:
+def test_released_default_rules_the_read_holds_leave_the_state_after_a_step() -> None:
     seen = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
     previous = observed_flats(seen)
     unreadable = Observation(seen[HUB].value, {RULES: "unreadable"})
@@ -556,9 +523,9 @@ def test_released_default_rules_the_read_holds_leave_the_state_after_a_step(
     assert {c.outcome for c in hub.changes if starts_with(c.path, RULES)} == {
         FieldOutcome.RELEASED
     }
-    store = FolderStore(tmp_path, "lab")
+    store = holding(seen)
     step = Write(HUB, "deviceSettings", (), "build")
     record_step(step, last=True, context=context, store=store, observations=seen)
-    stored = store.load().previous[HUB]
+    stored = store.state.previous[HUB]
     assert stored.leaves
     assert without_rules(stored) == stored

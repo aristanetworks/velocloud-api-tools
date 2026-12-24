@@ -1,6 +1,5 @@
 import copy
 import json
-from pathlib import Path
 from typing import Any, Final, cast
 
 import httpx2
@@ -27,7 +26,7 @@ from manage_testing import make_transport
 from pyvelo.client import VcoClient
 from pyvelo.core.json import Json
 from pyvelo.manage.run import apply
-from pyvelo.manage.state_folder import FolderStore
+from pyvelo.manage.state_store import Store
 from schedule_documents import DOCS
 from wire_approx import comparable
 
@@ -67,7 +66,7 @@ def same(lab: Json, fake: Json) -> list[str]:
     return Ids().differences(comparable(lab), comparable(fake))
 
 
-async def fake_run(tmp_path: Path) -> list[Exchange]:
+async def fake_run() -> list[Exchange]:
     fake = FakeVco(release=RELEASE)
     seen: list[Exchange] = []
 
@@ -85,15 +84,13 @@ async def fake_run(tmp_path: Path) -> list[Exchange]:
         transport=make_transport(handler),
         read_only=False,
     )
-    report = await apply(
-        DOCS, client, FolderStore(tmp_path, "lab"), commit="c", version=lambda: "v"
-    )
+    report = await apply(DOCS, client, Store(), commit="c", version=lambda: "v")
     assert report.ok
     return seen
 
 
-async def test_the_fake_matches_the_lab_run_step_by_step(tmp_path: Path) -> None:
-    found = exchange_differences(Ids(), recording(), await fake_run(tmp_path), "u1")
+async def test_the_fake_matches_the_lab_run_step_by_step() -> None:
+    found = exchange_differences(Ids(), recording(), await fake_run(), "u1")
     assert found == []
 
 

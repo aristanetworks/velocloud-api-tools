@@ -16,7 +16,7 @@ from execute_helpers import (
 from fake_vco import UPDATE
 from fake_vco_ui import ui_rename_profile
 from pyvelo.manage.compare import FieldOutcome
-from pyvelo.manage.state_folder import FolderStore
+from pyvelo.manage.state_files import opened_store
 from schedule_documents import DOCS, GROUP_ONLY
 from schedule_helpers import (
     GROUP,
@@ -63,7 +63,8 @@ async def test_a_rename_outside_onto_a_name_the_files_give_another_resource_is_r
     fake, made = await group_applied(tmp_path)
     await rename_group(fake, GROUP_X.name)
     if pending:
-        FolderStore(tmp_path, "lab").set_pending(GROUP_X)
+        with opened_store(tmp_path, "lab") as store:
+            store.set_pending(GROUP_X)
     sent = writes(fake)
     report = await run(fake, with_group(GROUP_ONLY, GROUP_X.name, None), tmp_path)
     assert report.refused == (

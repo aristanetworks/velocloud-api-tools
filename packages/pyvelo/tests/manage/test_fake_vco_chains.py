@@ -19,7 +19,7 @@ from pyvelo.client import VcoClient
 from pyvelo.manage.__main__ import main
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.run import apply
-from pyvelo.manage.state_folder import FolderStore
+from pyvelo.manage.state_store import Store
 from schedule_helpers import HUB_AND_SPOKES, SPOKE_1, load, write
 
 DISABLE_BACKHAUL: Final = "edge/disableEdgeForBackHaul"
@@ -139,7 +139,7 @@ async def replayed(name: str, tmp_path: Path) -> list[str]:
     fake, seen = FakeVco(release=RELEASE), list[Exchange]()
     history = list[Exchange]()
     client = recording_client(fake, seen)
-    store, ids, found = FolderStore(tmp_path / "state", "lab"), Ids(), list[str]()
+    store, ids, found = Store(), Ids(), list[str]()
     stated = set[str]()
     for run in chain(name):
         seen.clear()

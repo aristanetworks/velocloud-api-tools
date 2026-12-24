@@ -23,7 +23,6 @@ from fake_vco_renames import RENAME_PROFILE
 from fake_vco_ui import ui_rename_profile
 from pyvelo.manage.model.common import NAME
 from pyvelo.manage.selection import Named, SelectionRefused
-from pyvelo.manage.state_folder import FolderStore
 from schedule_documents import (
     DOCS,
     retiring,
@@ -32,6 +31,7 @@ from schedule_documents import (
     with_profile,
 )
 from schedule_helpers import HUB_1, SPOKE, SPOKE_2
+from state_helpers import stored
 
 ADDRESS: Final = ("vlans", "corp", "address")
 SEGMENT: Final = "Global Segment"
@@ -111,7 +111,7 @@ async def test_rolling_back_a_guarded_resource_builds_it_from_the_files(
     assert report.guarded == ()
     assert fake.count(CLONE) == clones
     assert ids_of(tmp_path)[SPOKE] == made
-    assert FolderStore(tmp_path, "lab").load().building == {}
+    assert stored(tmp_path).building == {}
     assert await converged(fake, DOCS, tmp_path)
 
 
@@ -133,10 +133,10 @@ async def test_a_roll_back_of_a_guarded_resource_refused_by_a_conflict_writes_no
 
 async def test_a_refused_selection_writes_nothing(tmp_path: Path) -> None:
     fake, made = await built_then_edited(tmp_path)
-    before = FolderStore(tmp_path, "lab").load()
+    before = stored(tmp_path)
     with pytest.raises(SelectionRefused):
         _ = await rolled(fake, DOCS, tmp_path, Named(SPOKE_2, ADDRESS))
-    assert FolderStore(tmp_path, "lab").load() == before
+    assert stored(tmp_path) == before
     assert ids_of(tmp_path)[SPOKE] == made
 
 
@@ -150,14 +150,14 @@ async def test_rolling_back_a_resource_renamed_while_built_is_refused_for_now(
     tmp_path: Path,
 ) -> None:
     fake, _ = await renamed_while_built(tmp_path)
-    before = FolderStore(tmp_path, "lab").load()
+    before = stored(tmp_path)
     with pytest.raises(SelectionRefused) as refused:
         _ = await rolled(fake, DOCS, tmp_path, Named(SPOKE))
     assert str(refused.value) == (
         "refused: Profile ut1-spoke: renamed outside the run to spoke-elsewhere while"
         " being built; rolling that back is not supported yet"
     )
-    assert FolderStore(tmp_path, "lab").load() == before
+    assert stored(tmp_path) == before
 
 
 @pytest.mark.xfail(

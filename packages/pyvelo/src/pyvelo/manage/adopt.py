@@ -77,7 +77,7 @@ async def adopt(  # noqa: PLR0913 (the run's inputs, the files' folder, a test k
     returned. Every file is checked and its new text written beside it before
     any is replaced or moved: `WriteRefused`, or a failure writing those texts,
     leaves every file as it was. A failure while replacing can leave the files
-    before it replaced.
+    before it replaced. State that cannot be read raises `StateError`.
     """
     found = await selected(
         documents, client, root, selection, verb="adopt", version=version

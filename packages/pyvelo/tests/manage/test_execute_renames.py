@@ -12,8 +12,7 @@ from pyvelo.manage.flatten import Flat
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.run_report import render_report
-from pyvelo.manage.state import State
-from pyvelo.manage.state_folder import FolderStore
+from pyvelo.manage.state import StateSaveError
 from schedule_helpers import (
     GROUP,
     HUB_1,
@@ -29,13 +28,10 @@ from schedule_helpers import (
     spoke_renamed,
     write,
 )
+from state_helpers import stopped_before, stored
 
 CORE_1: Final = ResourceKey("Edge", "ut1-core-1")
 GROUP_X: Final = ResourceKey("AddressGroup", "ut1-dc-x")
-
-
-def stored(root: Path) -> State:
-    return FolderStore(root, "lab").load()
 
 
 def _strings(value: Json) -> Iterator[str]:
@@ -262,23 +258,14 @@ async def test_a_rename_of_an_object_gone_from_the_vco_is_refused(
     assert len(writes(fake)) == sent
 
 
-async def test_a_crash_after_the_store_rename_converges(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_a_rename_whose_save_failed_converges(tmp_path: Path) -> None:
     fake, state = await u1_applied(tmp_path)
     docs, sent = spoke_renamed(copy_hub_and_spokes(tmp_path)), len(writes(fake))
-    write_resource = FolderStore.write_resource
-
-    def failing(store: FolderStore, key: ResourceKey, flat: Flat) -> None:
-        if key == SPOKE_1:
-            raise OSError("disk full")
-        write_resource(store, key, flat)
-
-    monkeypatch.setattr(FolderStore, "write_resource", failing)
-    with pytest.raises(OSError, match="disk full"):
+    before = stored(state)
+    disk_full = OSError("disk full")
+    with pytest.raises(StateSaveError, match="disk full"), stopped_before(1, disk_full):
         _ = await run(fake, docs, state)
-    monkeypatch.undo()
-    assert SPOKE_X in stored(state).ids
+    assert stored(state) == before
     resumed = await run(fake, docs, state)
     assert resumed.ok
     assert resumed.schedule is not None

@@ -8,15 +8,15 @@ from hypothesis import assume, given
 from hypothesis import strategies as st
 from pydantic import TypeAdapter, ValidationError
 from pyvelo.manage.file_names import file_stem
-from pyvelo.manage.flatten import Flat
 from pyvelo.manage.load import folder_of, load_documents
 from pyvelo.manage.model import Edge, ResourceKey
 from pyvelo.manage.model.common import EdgeName, Name, ObjectName
 from pyvelo.manage.model.target import Target
 from pyvelo.manage.problems import DocumentError
 from pyvelo.manage.state import Building, Sending, StateError
-from pyvelo.manage.state_folder import FolderStore
+from pyvelo.manage.state_files import opened_store
 from schedule_helpers import copy_hub_and_spokes
+from state_helpers import flat, stored
 
 NAMES = st.text(
     st.characters(exclude_categories=["Cs", "Cc"], exclude_characters="<>"),
@@ -121,15 +121,15 @@ def test_a_target_name_stays_a_plain_folder_name() -> None:
 def test_a_profile_saves_and_loads_under_its_name(tmp_path: Path, name: str) -> None:
     root = tmp_path / "state"
     key = ResourceKey("Profile", name)
-    flat = Flat({("name",): name, ("version",): 1}, frozenset())
+    values = flat({("name",): name, ("version",): 1})
     building = Building({("name",): name}, Sending(frozenset(), {}))
-    store = FolderStore(root, "lab")
-    store.set_id(key, 7)
-    store.write_resource(key, flat)
-    store.write_building(key, building)
-    state = FolderStore(root, "lab").load()
+    with opened_store(root, "lab") as store:
+        store.set_id(key, 7)
+        store.record(key, values)
+        store.write_building(key, building)
+    state = stored(root)
     assert state.ids == {key: 7}
-    assert state.previous == {key: flat}
+    assert state.previous == {key: values}
     assert state.building == {key: building}
     assert {
         p.parent.relative_to(root / "lab").as_posix() for p in root.rglob("*.*")
@@ -148,38 +148,35 @@ def test_any_name_saves_and_loads(
 ) -> None:
     root = tmp_path_factory.mktemp("state")
     key = ResourceKey("Edge", name)
-    flat = Flat({("name",): name}, frozenset())
-    store = FolderStore(root, "lab")
-    store.set_id(key, 7)
-    store.write_resource(key, flat)
-    state = FolderStore(root, "lab").load()
-    assert (state.ids, state.previous) == ({key: 7}, {key: flat})
+    values = flat({("name",): name})
+    with opened_store(root, "lab") as store:
+        store.set_id(key, 7)
+        store.record(key, values)
+    state = stored(root)
+    assert (state.ids, state.previous) == ({key: 7}, {key: values})
     shutil.rmtree(root)
-
-
-def test_a_long_name_the_engine_did_not_create_loads_by_its_name_line(
-    tmp_path: Path,
-) -> None:
-    key = ResourceKey("Profile", LONG)
-    flat = Flat({("name",): LONG}, frozenset())
-    FolderStore(tmp_path, "lab").write_resource(key, flat)
-    assert FolderStore(tmp_path, "lab").load().previous == {key: flat}
 
 
 def test_a_renamed_long_name_loads_under_its_new_name(tmp_path: Path) -> None:
     old, new = (ResourceKey("Profile", LONG + end) for end in "ab")
-    store = FolderStore(tmp_path, "lab")
-    store.set_id(old, 7)
-    store.write_resource(old, Flat({("name",): old.name}, frozenset()))
-    store.rename(old, new)
-    assert FolderStore(tmp_path, "lab").load().previous.keys() == {new}
+    with opened_store(tmp_path, "lab") as store:
+        store.set_id(old, 7)
+        store.record(old, flat({("name",): old.name}))
+        store.rename(old, new, {})
+    assert stored(tmp_path).previous.keys() == {new}
 
 
-def test_a_shortened_file_no_line_names_is_refused(tmp_path: Path) -> None:
-    key = ResourceKey("Profile", LONG)
-    FolderStore(tmp_path, "lab").write_resource(key, Flat({("a",): 1}, frozenset()))
-    with pytest.raises(StateError, match="no line names the profile"):
-        FolderStore(tmp_path, "lab").load()
+@pytest.mark.parametrize("name", ["ut1-spoke", LONG])
+def test_a_file_no_ids_line_names_is_refused(tmp_path: Path, name: str) -> None:
+    key = ResourceKey("Profile", name)
+    with opened_store(tmp_path, "lab") as store:
+        store.set_id(key, 7)
+        store.record(key, flat({("name",): name}))
+    (tmp_path / "lab/ids.yaml").unlink()
+    with pytest.raises(
+        StateError, match=rf"lab/resources/profiles/{file_stem(name)}\.yaml: no ID line"
+    ):
+        _ = stored(tmp_path)
 
 
 def test_a_document_is_filed_under_its_encoded_name(tmp_path: Path) -> None:

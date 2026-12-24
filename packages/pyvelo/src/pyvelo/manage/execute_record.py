@@ -26,13 +26,8 @@ from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.operations import is_create, is_delete, is_rename
 from pyvelo.manage.plan import resource_order
 from pyvelo.manage.read import Observation, Seen, building_of, observed_flat
-from pyvelo.manage.state import (
-    StateStore,
-    forget,
-    state_after,
-    taken_at,
-    with_changes,
-)
+from pyvelo.manage.state import has_line, state_after, taken_at, with_changes
+from pyvelo.manage.state_store import Store
 from pyvelo.manage.steps import Call, Step, Write, binding_field, holding, source_of
 from pyvelo.manage.store_writes import (
     StepKind,
@@ -76,13 +71,13 @@ def _changes(
     )
 
 
-def _drop(key: ResourceKey, context: Context, store: StateStore) -> None:
-    forget(store, key)
+def _drop(key: ResourceKey, context: Context, store: Store) -> None:
+    store.forget(key)
     _ = context.previous.pop(key, None)
 
 
-def _record(key: ResourceKey, flat: Flat, context: Context, store: StateStore) -> None:
-    store.write_resource(key, flat)
+def _record(key: ResourceKey, flat: Flat, context: Context, store: Store) -> None:
+    store.record(key, flat)
     context.previous[key] = flat
 
 
@@ -90,7 +85,7 @@ def _carry_out(  # noqa: PLR0913 (the write, its resource and what it records)
     write: StoreWrite,
     key: ResourceKey,
     context: Context,
-    store: StateStore,
+    store: Store,
     *,
     held: Collection[FieldPath],
     changes: Sequence[FieldChange],
@@ -104,12 +99,11 @@ def _carry_out(  # noqa: PLR0913 (the write, its resource and what it records)
         if desired is None:
             message = f"{key.label}: {write} needs the files to state it"
             raise LifecycleError(message)
-        whole = write is StoreWrite.RECORD_WHOLE
-        previous = None if whole else context.previous.get(key)
+        previous = (
+            None if write is StoreWrite.RECORD_WHOLE else context.previous.get(key)
+        )
         after = state_after(previous, flatten(desired), held)
         _record(key, with_changes(after, changes), context, store)
-        if whole:
-            store.drop_building(key)
 
 
 def _kind(step: Step) -> StepKind:
@@ -139,19 +133,7 @@ def store_write_unsent(step: Step, context: Context) -> StoreWrite:
 _RECORDS: Final = frozenset({StoreWrite.RECORD_WHOLE, StoreWrite.RECORD_AFTER})
 
 
-def record_rename(
-    store: StateStore,
-    old: ResourceKey,
-    new: ResourceKey,
-    referrers: Mapping[ResourceKey, Flat],
-) -> None:
-    """Move *old*'s stored state to *new*, then store each rewritten referrer."""
-    store.rename(old, new)
-    for key in sorted(referrers, key=resource_order):
-        store.write_resource(key, referrers[key])
-
-
-def _record_renaming(key: ResourceKey, context: Context, store: StateStore) -> None:
+def _record_renaming(key: ResourceKey, context: Context, store: Store) -> None:
     if key not in context.renaming:
         return
     renaming = context.renaming.pop(key)
@@ -159,11 +141,11 @@ def _record_renaming(key: ResourceKey, context: Context, store: StateStore) -> N
         context.renaming[k].old if k in context.renaming else k: context.previous[k]
         for k in renaming.referrers
     }
-    record_rename(store, renaming.old, key, referrers)
+    store.rename(renaming.old, key, referrers)
 
 
 def record_step(
-    step: Step, *, last: bool, context: Context, store: StateStore, observations: Seen
+    step: Step, *, last: bool, context: Context, store: Store, observations: Seen
 ) -> None:
     """Write the state a verified *step* leaves; *last* for its resource's last."""
     key = step.resource
@@ -173,8 +155,10 @@ def record_step(
     write = possible(after_verify(life, kind, last=last), key)
     if kind is StepKind.RENAME:
         _record_renaming(key, context, store)
+    lines = store.id_lines()
     for other in sorted(new_resources(context), key=resource_order):
-        if other in observations and not (last and other == key):
+        made = other in observations and has_line(other, lines)
+        if made and not (last and other == key):
             store.write_building(other, building_of(observations[other]))
     if isinstance(step, Write) and step.resent and key in context.previous:
         context.previous[key] = _resent_as_stored(key, step, context)
@@ -210,7 +194,7 @@ def _resent_as_stored(key: ResourceKey, step: Write, context: Context) -> Flat:
 def record_effects(
     later: Sequence[Step],
     context: Context,
-    store: StateStore,
+    store: Store,
     *,
     before: Seen,
     after: Seen,
@@ -235,7 +219,7 @@ def record_effects(
         flat = taken_at(previous, now, changed)
         context.previous[key] = flat
         renaming = context.renaming.get(key)
-        store.write_resource(key if renaming is None else renaming.old, flat)
+        store.record(key if renaming is None else renaming.old, flat)
 
 
 def _same(
@@ -312,7 +296,7 @@ def _unshown(
 
 def record_unstepped(
     context: Context,
-    store: StateStore,
+    store: Store,
     stepped: Collection[ResourceKey],
     observations: Seen,
 ) -> None:

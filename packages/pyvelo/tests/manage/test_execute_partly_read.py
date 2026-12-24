@@ -7,7 +7,7 @@ from execute_helpers import (
     ids_of,
     make_port_unreadable,
     make_vlan_unreadable,
-    record_all,
+    record_in,
     run,
     sent_since,
 )
@@ -15,7 +15,6 @@ from fake_vco import UPDATE, FakeVco
 from lab_stages import SPOKE_EDGES_STAGE
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
-from pyvelo.manage.state_folder import FolderStore
 from schedule_documents import with_guest_lease, with_local_as, with_profile
 from schedule_helpers import HUB_1, SPOKE
 
@@ -39,7 +38,7 @@ async def with_an_unreadable_vlan(root: Path) -> FakeVco:
 
 
 async def _recorded(fake: FakeVco, root: Path) -> int:
-    await record_all(fake, U1, FolderStore(root, U1.target.name))
+    await record_in(fake, U1, root)
     return ids_of(root)[SPOKE]
 
 

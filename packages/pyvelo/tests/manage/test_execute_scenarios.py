@@ -26,7 +26,7 @@ from fake_vco import (
 from pyvelo.manage.compare import RefusalKind
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
-from pyvelo.manage.state_folder import FolderStore
+from pyvelo.manage.state_store import Store
 from pyvelo.manage.steps import render_step
 from schedule_documents import DOCS
 from schedule_edits import (
@@ -51,6 +51,7 @@ from schedule_helpers import (
     load,
     renamed,
 )
+from state_helpers import stored
 
 SPOKE_WRITE: Final = "write Profile ut1-spoke device settings"
 CORP_ADDRESS: Final = "corp: {address: 10.1.10.1/24}"
@@ -222,7 +223,7 @@ async def swapped(tmp_path: Path) -> tuple[FakeVco, Path, Documents, int]:
     add_hub_2(files)
     swap_spoke_hub(files)
     docs = load(files)
-    store = FolderStore(state, docs.target.name)
+    store = Store(stored(state))
     steps = [
         render_step(s) for s in steps_of(await context_for(fake, docs, store), docs)
     ]
