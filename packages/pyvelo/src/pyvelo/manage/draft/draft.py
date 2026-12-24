@@ -14,7 +14,7 @@ from pyvelo.manage.draft.building import (
     refresh,
     unread_settings,
 )
-from pyvelo.manage.draft.fields import DraftError
+from pyvelo.manage.draft.fields import DraftError, code_text, in_code
 from pyvelo.manage.draft.handles import EdgeHandle, ProfileHandle
 from pyvelo.manage.draft.loading import Enterprise, label_of, recorded_ids
 from pyvelo.manage.draft.nodes import Section
@@ -39,6 +39,7 @@ from pyvelo.manage.observe import ObserveError
 from pyvelo.manage.ownership import Kind
 from pyvelo.manage.plan import resource_order
 from pyvelo.manage.plan_run import plan_run, unix_ms
+from pyvelo.manage.profile_refusals import profile_refusals
 from pyvelo.manage.read import Observation, observed_flat, read_snapshot
 from pyvelo.manage.run import full_schedule
 from pyvelo.manage.run_report import RunReport
@@ -257,8 +258,15 @@ class Draft:
             return tuple(missing)
         as_read = {key: self._read[key].value for key in resources}
         known = set(validate(self._documents(as_read)))
-        problems = validate(self._documents(resources))
-        return tuple(str(p) for p in problems if p not in known)
+        documents = self._documents(resources)
+        profiles = profile_refusals(documents, self._read, self._enterprise.snapshot())
+        return (
+            *(in_code(p) for p in validate(documents) if p not in known),
+            *(
+                f"{label_of(key)}: {code_text(Profile, path)}: {message}"
+                for key, path, message in profiles
+            ),
+        )
 
     async def _planned(self, *, sends: bool) -> tuple[_Values, DraftPlan, _Run | None]:
         values = self._values()

@@ -3,7 +3,7 @@
 from collections.abc import Mapping
 
 from pyvelo.core.json import Json, is_dict
-from pyvelo.manage.bindings.cloud_security_get import PROVIDER_REF
+from pyvelo.manage.bindings.cloud_security_get import PROVIDER_REF, automated
 from pyvelo.manage.bindings.desired import Desired, PutError
 from pyvelo.manage.bindings.helpers import as_object, module_refs
 from pyvelo.manage.bindings.put_helpers import (
@@ -33,10 +33,10 @@ def _provider_rows(
     put_refs(module, PROVIDER_REF, rows)
 
 
-def _service(ctx: Desired, name: str) -> dict[str, Json]:
+def automated_service(ctx: Desired, name: str) -> dict[str, Json]:
+    """The row of service *name*; PutError if it is not set for automated deployment."""
     service = ctx.cloud_security_service(name)
-    config = as_object(as_object(service.get("data")).get("config"))
-    if config.get("automateDeployment") is not True:
+    if not automated(service):
         raise PutError(f"service {name} is not set for automated deployment")
     return service
 
@@ -44,7 +44,7 @@ def _service(ctx: Desired, name: str) -> dict[str, Json]:
 def _write(
     module: dict[str, Json], segment: str, value: CloudSecurity, ctx: Desired
 ) -> None:
-    service = _service(ctx, value.service)
+    service = automated_service(ctx, value.service)
     entry = segment_entry(as_object(module.get("data")), segment, "deviceSettings")
     found = entry.get("css")
     template = stamped("css_block", sites=[])

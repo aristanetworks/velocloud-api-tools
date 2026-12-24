@@ -155,25 +155,27 @@ def _yaml_files(root: Path) -> Iterator[PurePosixPath]:
                 yield PurePosixPath(*path.parts)
 
 
-def validation_problems(
-    error: ValidationError, file: PurePosixPath | None
-) -> list[Problem]:
-    """One problem per message in *error*, at its field path."""
-    problems: list[Problem] = []
+def field_problems(error: ValidationError) -> Iterator[FieldProblem]:
+    """Each message in *error*, with the field path it is about."""
     for item in error.errors(include_url=False):
         loc = tuple(str(part) for part in item["loc"] if not is_union_tag(part))
         if item["type"] == PROBLEMS:
             pairs: tuple[FieldProblem, ...] = item.get("ctx", {})["problems"]
-            problems += [
-                Problem(file, render_path((*loc, *path)), message)
-                for path, message in pairs
-            ]
+            yield from (((*loc, *path), message) for path, message in pairs)
         elif item["type"] == "value_error":
-            message = item["msg"].removeprefix("Value error, ")
-            problems.append(Problem(file, render_path(loc), message))
+            yield loc, item["msg"].removeprefix("Value error, ")
         else:
-            problems.append(Problem(file, render_path(loc), item["msg"]))
-    return problems
+            yield loc, item["msg"]
+
+
+def validation_problems(
+    error: ValidationError, file: PurePosixPath | None
+) -> list[Problem]:
+    """One problem per message in *error*, at its field path."""
+    return [
+        Problem(file, render_path(path), message)
+        for path, message in field_problems(error)
+    ]
 
 
 def _empty(value: Json, path: FieldPath) -> Iterator[FieldProblem]:

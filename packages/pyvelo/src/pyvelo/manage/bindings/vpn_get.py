@@ -168,14 +168,27 @@ def _roles_problem(
     return None
 
 
+def _unmodelled(block: Mapping[str, Json]) -> Unrepresentable | None:
+    """The first setting of VPN *block* that no `Vpn` can state."""
+    detail = as_object(block.get("edgeToEdgeDetail"))
+    return expect("VPN", block, TYPICAL) or expect(
+        "VPN edgeToEdgeDetail", detail, _dormant(detail)
+    )
+
+
+def dormant_vpn_problem(entry: Mapping[str, Json]) -> Unrepresentable | None:
+    """What turning on the VPN that segment *entry* has off brings back."""
+    block = entry.get("vpn")
+    if not is_dict(block) or block.get("enabled") is True:
+        return None
+    return _unmodelled(block)
+
+
 def _vpn(
     wire: ProfileWire, segment: str, block: Mapping[str, Json], names: Names
 ) -> Read[Vpn]:
     hub_list = as_object(block.get("edgeToEdgeHub"))
-    detail = as_object(block.get("edgeToEdgeDetail"))
-    if problem := expect("VPN", block, TYPICAL) or expect(
-        "VPN edgeToEdgeDetail", detail, _dormant(detail)
-    ):
+    if problem := _unmodelled(block):
         return problem
     hubs = _edges("VPN hub", hub_list.get("vpnHubs"), names)
     if isinstance(hubs, Unrepresentable):

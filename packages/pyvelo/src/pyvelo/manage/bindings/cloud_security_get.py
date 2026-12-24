@@ -1,5 +1,6 @@
 """Reads of a profile's cloud security service per segment."""
 
+from collections.abc import Mapping
 from typing import Final
 
 from pyvelo.core.json import Json, is_dict
@@ -29,12 +30,29 @@ TYPICAL_CONFIG: Final[dict[str, Json]] = {
 }
 
 
+def automated(service: Mapping[str, Json]) -> bool:
+    """Whether the *service* row is set for automated deployment."""
+    config = as_object(as_object(service.get("data")).get("config"))
+    return config.get("automateDeployment") is True
+
+
+def _config_problem(block: Mapping[str, Json]) -> Unrepresentable | None:
+    config = as_object(block.get("config"))
+    return expect("cloud security config", config, TYPICAL_CONFIG)
+
+
+def dormant_css_problem(entry: Mapping[str, Json]) -> Unrepresentable | None:
+    """What turning on the cloud security that segment *entry* has off brings back."""
+    block = as_object(entry.get("css"))
+    if block.get("enabled") is True or "config" not in block:
+        return None
+    return _config_problem(block)
+
+
 def _cloud_security(
     wire: ProfileWire, segment: str, block: dict[str, Json]
 ) -> Read[CloudSecurity]:
-    if problem := expect(
-        "cloud security config", as_object(block.get("config")), TYPICAL_CONFIG
-    ):
+    if problem := _config_problem(block):
         return problem
     logical_id = as_object(block.get("provider")).get("logicalId")
     rows = [
@@ -47,8 +65,7 @@ def _cloud_security(
         return Unrepresentable(
             f"cloud security: no service with logicalId {logical_id!r}"
         )
-    config = as_object(as_object(rows[0].get("data")).get("config"))
-    if config.get("automateDeployment") is not True:
+    if not automated(rows[0]):
         return Unrepresentable("cloud security: manual deployment is not supported yet")
     return built(
         "cloud security", lambda: CloudSecurity(service=name, deployment="automated")

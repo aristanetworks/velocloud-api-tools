@@ -15,6 +15,7 @@ from pyvelo.manage.model.common import GLOBAL_SEGMENT
 from pyvelo.manage.model.profile import LIFTED, FirewallRule
 from pyvelo.manage.model_path import known_steps, setting_text
 from pyvelo.manage.ownership import Granular, KeyedMap, Ordered
+from pyvelo.manage.problems import Problem
 
 _GLOBAL: Final = f'segments["{GLOBAL_SEGMENT}"].'
 _MATCH: Final = LIFTED[FirewallRule]
@@ -69,13 +70,8 @@ def check_value(adapter: TypeAdapter[object], value: object, where: str) -> obje
     try:
         return adapter.validate_python(value)
     except ValidationError as error:
-        raise refusal(where, error) from None
-
-
-def refusal(where: str, error: ValidationError) -> DraftError:
-    """The error that a model refused the values at *where*."""
-    problems = validation_problems(error, None)
-    return DraftError(f"{where}: {'; '.join(str(problem) for problem in problems)}")
+        problems = "; ".join(map(str, validation_problems(error, None)))
+        raise DraftError(f"{where}: {problems}") from None
 
 
 @functools.cache
@@ -95,3 +91,9 @@ def code_text(model: type[BaseModel], path: FieldPath) -> str:
     if steps and steps[-1].role == "item" and path[below : below + 1] == (_MATCH,):
         path = (*path[:below], *path[below + 1 :])
     return setting_text(model, path).removeprefix(_GLOBAL)
+
+
+def in_code(problem: Problem) -> str:
+    """*problem* as a draft tells it, less the segment its code leaves out."""
+    parts = (str(problem.file or ""), problem.location, problem.message)
+    return ": ".join(filter(None, parts)).replace(_GLOBAL, "")

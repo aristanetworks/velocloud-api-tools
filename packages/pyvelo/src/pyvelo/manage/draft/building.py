@@ -8,10 +8,14 @@ from collections.abc import Mapping
 
 from pydantic import BaseModel, ValidationError
 
-from pyvelo.manage.draft.fields import DraftError, check_value, refusal
+from pyvelo.manage.draft.fields import (
+    DraftError,
+    check_value,
+    code_text,
+)
 from pyvelo.manage.draft.nodes import Node, Section
 from pyvelo.manage.flatten import FieldPath
-from pyvelo.manage.load import validation_problems
+from pyvelo.manage.load import field_problems
 from pyvelo.manage.read import field_adapter
 
 
@@ -51,11 +55,34 @@ def _mark_unread(node: Node, path: FieldPath, reason: str) -> None:
         _mark_unread(below, tuple(rest), reason)
 
 
+def _by_name(node: Node, path: FieldPath) -> FieldPath:
+    """*path* with each item of a list by its name; a model names it by its place."""
+    if not path:
+        return ()
+    name, *rest = path
+    if isinstance(node, Section):
+        below = node.nodes.get(name)
+    else:
+        below = next((item for item in node.held if item.name == name), None)
+        if below is None and node.kind.key is None and name.isdigit():
+            below = node.stated[int(name)] if int(name) < len(node.stated) else None
+            name = name if below is None else below.name or name
+    return (name, *(rest if below is None else _by_name(below, tuple(rest))))
+
+
+def _texts(node: Section, error: ValidationError) -> list[str]:
+    """Each problem in *error*, naming its setting as a draft's code writes it."""
+    return [
+        f"{code_text(node.model, _by_name(node, path))}: {message}" if path else message
+        for path, message in field_problems(error)
+    ]
+
+
 def _problems(node: Section) -> list[str]:
     try:
         _ = node.model.model_validate(node.plain())
     except ValidationError as error:
-        return [str(problem) for problem in validation_problems(error, None)]
+        return _texts(node, error)
     return []
 
 
@@ -68,7 +95,8 @@ def edited[M: BaseModel](node: Section, model: type[M]) -> M:
         try:
             return model.model_validate(node.plain())
         except ValidationError as error:
-            raise refusal(node.name, error) from None
+            why = "; ".join(_texts(node, error))
+            raise DraftError(f"{node.name}: {why}") from None
     if new := [p for p in _problems(node) if p not in node.known]:
         raise DraftError(f"{node.name}: {'; '.join(new)}")
     return model.model_construct(None, **_parts(node))
