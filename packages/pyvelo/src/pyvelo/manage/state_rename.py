@@ -4,12 +4,12 @@ journal = renaming.yaml, written before a rename moves any file, removed after.
 """
 
 from collections.abc import Mapping
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Final
 
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.state import Completion, ModuleKey
-from pyvelo.manage.state_text import read_state_file, renaming_of
+from pyvelo.manage.state_text import parsed, renaming_of
 
 JOURNAL: Final = "renaming.yaml"
 """The journal's file name, in the target's folder."""
@@ -37,7 +37,11 @@ def stopped_rename_leftover(
     journal = home / JOURNAL
     if not journal.exists():
         return None
-    renaming = read_state_file(journal, root, renaming_of)
+    renaming = parsed(
+        journal.read_text(encoding="utf-8"),
+        PurePosixPath(journal.relative_to(root)),
+        renaming_of,
+    )
     return renaming.new if renaming.old in lines else renaming.old
 
 

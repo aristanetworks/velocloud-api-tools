@@ -23,6 +23,8 @@ from pyvelo.manage.state import (
     StateSaveError,
     same_state,
 )
+from pyvelo.manage.state_text import check_key
+from pyvelo.wire.fills import FILLED_MODULES
 
 
 class Layer(Protocol):
@@ -50,7 +52,7 @@ class Store:
 
     def id_lines(self) -> Mapping[ResourceKey, int | None]:
         """Each VCO ID, or None for a pending create."""
-        return {**self._state.ids, **dict.fromkeys(self._state.pending)}
+        return self._state.id_lines()
 
     def set_pending(self, key: ResourceKey) -> None:
         """Record a create about to be sent."""
@@ -119,11 +121,17 @@ class Store:
             raise
 
 
+def _with_readable_keys(entries: dict[str, Json]) -> dict[str, Json]:
+    for key in entries:
+        check_key(key)
+    return entries
+
+
 def _as_stored(value: Json, what: str) -> Json:
     """*value* as its text in a file gives it back; *what* names it when refused."""
     try:
         text = json.dumps(value, allow_nan=False, ensure_ascii=False, sort_keys=True)
-        stored: Json = json.loads(text.encode())
+        stored: Json = json.loads(text.encode(), object_hook=_with_readable_keys)
     except (TypeError, ValueError) as error:
         raise StateError(f"{what} cannot be stored: {error}") from error
     return stored
@@ -135,7 +143,7 @@ def _check_path(key: ResourceKey, path: FieldPath) -> None:
         text = render_path(path)
     except TypeError as error:
         raise StateError(f"{what} cannot be stored: {error}") from error
-    _ = _as_stored(text, what)
+    _ = _as_stored({text: None}, what)
 
 
 def _stored_leaves(
@@ -196,7 +204,8 @@ def _check_line(state: State, key: ResourceKey) -> None:
 
 
 def _check_name(key: ResourceKey) -> None:
-    _ = _as_stored(key.name, f"{key.kind} {key.name!r}: the name")
+    lines = [ModuleKey(key, module).label for module in FILLED_MODULES]
+    _ = _as_stored(dict.fromkeys(lines), f"{key.kind} {key.name!r}: the name")
 
 
 def _less[K, V](held: Mapping[K, V], key: K) -> dict[K, V]:

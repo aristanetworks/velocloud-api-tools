@@ -48,6 +48,11 @@ class ModuleKey(NamedTuple):
     resource: ResourceKey
     module: FilledModule
 
+    @property
+    def label(self) -> str:
+        """The resource's label and the module, as a line of the state names them."""
+        return f"{self.resource.label} {self.module}"
+
 
 class Completion(NamedTuple):
     """The release whose fill completed a module, the day it did, and which fill."""
@@ -80,6 +85,10 @@ class State:
     def created_not_applied(self) -> frozenset[ResourceKey]:
         """The engine-created resources with no previous state recorded."""
         return self.engine_created - self.previous.keys()
+
+    def id_lines(self) -> dict[ResourceKey, int | None]:
+        """Each VCO ID, or None for a pending create."""
+        return {**self.ids, **dict.fromkeys(self.pending)}
 
     def contents(self) -> "State":
         """This state without its commit."""

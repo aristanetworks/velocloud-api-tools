@@ -4,20 +4,19 @@ It holds applied.yaml, ids.yaml, completed.yaml, resources/, building/ and sendi
 and renaming.yaml while a rename is under way.
 """
 
-import json
 import os
 import tempfile
-from collections.abc import Mapping
-from pathlib import Path
+from collections.abc import Callable, Mapping
+from pathlib import Path, PurePosixPath
 from typing import Final, Literal, final, get_args
 
+from pyvelo.core.json import Json
 from pyvelo.manage.file_names import file_stem, name_of_stem
 from pyvelo.manage.flatten import Flat
 from pyvelo.manage.load import document_file, folder_of
 from pyvelo.manage.model import RESOURCES, ResourceKey, kind_noun
 from pyvelo.manage.model.common import NAME
 from pyvelo.manage.ownership import Kind
-from pyvelo.manage.plan import resource_order
 from pyvelo.manage.state import (
     EMPTY,
     Building,
@@ -35,13 +34,14 @@ from pyvelo.manage.state_rename import (
 from pyvelo.manage.state_text import (
     Renaming,
     commit_of,
+    commit_text,
     completed_of,
     completed_text,
     ids_of,
-    key_text,
+    ids_text,
     leaves_of,
     leaves_text,
-    read_state_file,
+    parsed,
     renaming_text,
     sending_of,
     sending_text,
@@ -112,9 +112,13 @@ class FolderStore:
     def _file(self, part: _Part, key: ResourceKey) -> Path:
         return self._home / part / document_file(key)
 
+    def _read[V](self, path: Path, build: Callable[[dict[str, Json]], V]) -> V:
+        shown = PurePosixPath(path.relative_to(self._root))
+        return parsed(path.read_text(encoding="utf-8"), shown, build)
+
     def _read_ids(self) -> dict[ResourceKey, int | None]:
         path = self._home / "ids.yaml"
-        return read_state_file(path, self._root, ids_of) if path.exists() else {}
+        return self._read(path, ids_of) if path.exists() else {}
 
     def _id_lines(self) -> dict[ResourceKey, int | None]:
         if self._lines is None:
@@ -127,16 +131,11 @@ class FolderStore:
         if not lines:
             self._drop(path)
             return
-        text = "".join(
-            f"{key_text(key.label)}: "
-            f"{'pending' if lines[key] is None else lines[key]}\n"
-            for key in sorted(lines, key=resource_order)
-        )
-        self._write(path, text)
+        self._write(path, ids_text(lines))
 
     def _read_completed(self) -> dict[ModuleKey, Completion]:
         path = self._home / "completed.yaml"
-        return read_state_file(path, self._root, completed_of) if path.exists() else {}
+        return self._read(path, completed_of) if path.exists() else {}
 
     def _completed_lines(self) -> dict[ModuleKey, Completion]:
         if self._completed is None:
@@ -158,11 +157,7 @@ class FolderStore:
         for leftover in self._home.rglob(".tmp-*"):
             leftover.unlink(missing_ok=True)
         applied = self._home / "applied.yaml"
-        commit = (
-            read_state_file(applied, self._root, commit_of)
-            if applied.exists()
-            else None
-        )
+        commit = self._read(applied, commit_of) if applied.exists() else None
         lines = self._read_ids()
         self._lines = dict(lines)
         self._completed = self._read_completed()
@@ -196,7 +191,7 @@ class FolderStore:
         if name is not None:
             return ResourceKey(kind, name)
         named = [key.name for key in self._id_lines() if key.kind == kind]
-        stated = read_state_file(path, self._root, dict).get(NAME[-1])
+        stated = self._read(path, dict).get(NAME[-1])
         if isinstance(stated, str):
             named.append(stated)
         for candidate in named:
@@ -210,7 +205,7 @@ class FolderStore:
 
     def _read_resources(self) -> dict[ResourceKey, Flat]:
         return {
-            key: Flat(read_state_file(path, self._root, leaves_of), frozenset())
+            key: Flat(self._read(path, leaves_of), frozenset())
             for key, path in self._files("resources").items()
         }
 
@@ -219,12 +214,8 @@ class FolderStore:
         sendings = self._files("sending")
         return {
             key: Building(
-                read_state_file(readings[key], self._root, leaves_of)
-                if key in readings
-                else {},
-                read_state_file(sendings[key], self._root, sending_of)
-                if key in sendings
-                else None,
+                self._read(readings[key], leaves_of) if key in readings else {},
+                self._read(sendings[key], sending_of) if key in sendings else None,
             )
             for key in readings.keys() | sendings.keys()
         }
@@ -267,7 +258,7 @@ class FolderStore:
 
     def set_applied(self, commit: str) -> None:
         """Record the commit last applied."""
-        self._write(self._home / "applied.yaml", f"commit: {json.dumps(commit)}\n")
+        self._write(self._home / "applied.yaml", commit_text(commit))
 
     def set_completed(self, key: ModuleKey, completion: Completion) -> None:
         """Record that the engine completed *key*, a profile's module."""

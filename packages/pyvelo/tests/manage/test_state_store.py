@@ -2,7 +2,6 @@ import math
 import re
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
-from datetime import date
 from pathlib import Path
 from typing import Final, NamedTuple, final
 
@@ -13,7 +12,6 @@ from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.state import (
     EMPTY,
     Building,
-    Completion,
     ModuleKey,
     Sending,
     State,
@@ -23,17 +21,22 @@ from pyvelo.manage.state import (
 )
 from pyvelo.manage.state_store import Store
 from schedule_helpers import GROUP, HUB, SPOKE
-from state_helpers import STORES, OpenStore, flat
-
-type Act = Callable[[Store], None]
+from state_helpers import (
+    HELD_EDGE,
+    HELD_EDGE_ID,
+    NEW,
+    ON,
+    STEP,
+    STORES,
+    Act,
+    OpenStore,
+    fill,
+    flat,
+    hold,
+)
 
 EDGE: Final = ResourceKey("Edge", "ut1-spoke-1")
-HELD_EDGE: Final = ResourceKey("Edge", "ut1-spoke-2")
-HELD_EDGE_ID: Final = 8
 OTHER_PROFILE: Final = ResourceKey("Profile", "ut1-other")
-NEW: Final = ResourceKey("Profile", "ut1-new")
-ON: Final = Completion("7.0.1.2", date(2026, 12, 16), None)
-STEP: Final = Building({("a",): 1}, Sending(frozenset({("a",)}), {("a",): 2}))
 
 
 @pytest.fixture(params=STORES.values(), ids=[*STORES])
@@ -41,21 +44,6 @@ def store(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Store]:
     opened: OpenStore = request.param
     with opened(tmp_path) as made:
         yield made
-
-
-def hold(store: Store) -> None:
-    store.set_id(HELD_EDGE, HELD_EDGE_ID)
-    store.set_id(SPOKE, 1)
-    store.set_id(HUB, 2)
-
-
-def fill(store: Store) -> None:
-    hold(store)
-    for key in (SPOKE, HUB, HELD_EDGE):
-        store.record(key, flat({("a",): 1}))
-        store.write_building(key, STEP)
-    for key in (SPOKE, HUB):
-        store.set_completed(ModuleKey(key, "QOS"), ON)
 
 
 def test_a_create_goes_from_pending_to_an_id(store: Store) -> None:
@@ -96,6 +84,11 @@ def test_a_completion_and_a_commit_are_held(store: Store) -> None:
     held = State("abc", {SPOKE: 1}, frozenset(), {}, {}, {ModuleKey(SPOKE, "QOS"): ON})
     assert store.state == held
     assert held.contents() == replace(held, applied=None)
+
+
+def test_an_empty_commit_is_held(store: Store) -> None:
+    store.set_applied("")
+    assert store.state == replace(EMPTY, applied="")
 
 
 def test_forget_leaves_nothing_of_the_resource(store: Store) -> None:
@@ -187,6 +180,26 @@ REFUSED: Final[Mapping[str, tuple[Act, str]]] = {
         lambda s: s.record(SPOKE, flat({("a", 1): 1})),  # pyright: ignore[reportArgumentType]  # the refusal under test
         "cannot be stored",
     ),
+    "a path over the longest key": (
+        lambda s: s.record(SPOKE, flat({("a" * 1023,): 1})),
+        "cannot be stored",
+    ),
+    "a path over the longest key once escaped": (
+        lambda s: s.record(SPOKE, flat({('"' * 255,): 1})),
+        "cannot be stored",
+    ),
+    "a map key over the longest key": (
+        lambda s: s.record(SPOKE, flat({("a",): [{"b": {"a" * 1023: 1}}]})),
+        "cannot be stored",
+    ),
+    "a map key over the longest key once escaped": (
+        lambda s: s.record(SPOKE, flat({("a",): {'"' * 512: 1}})),
+        "cannot be stored",
+    ),
+    "a name over the longest key": (
+        lambda s: s.set_pending(ResourceKey("Profile", "a" * 1000)),
+        "cannot be stored",
+    ),
     "a reading that cannot be stored": (
         lambda s: s.write_building(SPOKE, Building({("a",): math.nan})),
         "cannot be stored",
@@ -247,19 +260,65 @@ def test_objects_of_two_kinds_may_have_one_number(store: Store) -> None:
     assert store.state == State(None, {SPOKE: 7, EDGE: 7}, frozenset(), {}, {})
 
 
-def test_the_state_shares_nothing_with_its_caller(store: Store) -> None:
+def test_the_longest_keys_are_held(store: Store) -> None:
+    longest = ResourceKey("Profile", "a" * 999)
+    leaves: dict[FieldPath, Json] = {
+        ("a" * 1022,): {"a" * 1022: 1},
+        ('"' * 254,): [{'"' * 511: "a" * 5000}],
+    }
+    building = Building(leaves, Sending(frozenset(leaves), leaves))
+    store.set_id(longest, 1)
+    store.record(longest, flat(leaves))
+    store.write_building(longest, building)
+    store.set_completed(ModuleKey(longest, "deviceSettings"), ON)
+    assert store.state.previous == {longest: flat(leaves)}
+    assert store.state.building == {longest: building}
+
+
+class HeldLeaves(NamedTuple):
+    write: Callable[[Store, Mapping[FieldPath, Json]], None]
+    read: Callable[[State], Mapping[FieldPath, Json]]
+
+
+def sent_leaves(state: State) -> Mapping[FieldPath, Json]:
+    sending = state.building[SPOKE].sending
+    assert sending is not None
+    return sending.leaves
+
+
+HELD_LEAVES: Final[Mapping[str, HeldLeaves]] = {
+    "values": HeldLeaves(
+        lambda s, leaves: s.record(SPOKE, flat(leaves)),
+        lambda state: state.previous[SPOKE].leaves,
+    ),
+    "reading": HeldLeaves(
+        lambda s, leaves: s.write_building(SPOKE, Building(leaves)),
+        lambda state: state.building[SPOKE].reading,
+    ),
+    "sent values": HeldLeaves(
+        lambda s, leaves: s.write_building(
+            SPOKE, Building({}, Sending(frozenset(), leaves))
+        ),
+        sent_leaves,
+    ),
+}
+
+
+@pytest.mark.parametrize("held", HELD_LEAVES.values(), ids=HELD_LEAVES)
+def test_the_state_shares_nothing_with_its_caller(
+    store: Store, held: HeldLeaves
+) -> None:
     given: list[Json] = [1]
     leaves: dict[FieldPath, Json] = {("a",): given}
-    held = State(None, {SPOKE: 1}, frozenset(), {SPOKE: flat({("a",): [1]})}, {})
     store.set_id(SPOKE, 1)
-    store.record(SPOKE, flat(leaves))
+    held.write(store, leaves)
     given.append(2)
     leaves["b",] = 3
-    assert store.state == held
-    read = store.state.previous[SPOKE].leaves["a",]
+    assert held.read(store.state) == {("a",): [1]}
+    read = held.read(store.state)["a",]
     assert isinstance(read, list)
     read.append(2)
-    assert store.state == held
+    assert held.read(store.state) == {("a",): [1]}
 
 
 def test_a_store_shares_nothing_with_the_state_it_starts_from() -> None:

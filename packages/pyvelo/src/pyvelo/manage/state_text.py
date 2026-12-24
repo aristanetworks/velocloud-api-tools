@@ -4,12 +4,14 @@ import json
 import re
 from collections.abc import Callable, Mapping
 from datetime import date
-from pathlib import Path, PurePosixPath
-from typing import NamedTuple, final
+from pathlib import PurePosixPath
+from typing import Final, NamedTuple, final
 
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.manage.flatten import FieldPath, parse_path, render_path
 from pyvelo.manage.model import ResourceKey, kind_named
+from pyvelo.manage.ownership import Kind
+from pyvelo.manage.plan import resource_order
 from pyvelo.manage.problems import DocumentError
 from pyvelo.manage.state import Completion, ModuleKey, Sending, StateError
 from pyvelo.manage.yaml import load_yaml
@@ -20,6 +22,8 @@ _PLAIN = re.compile("[A-Za-z_][^:#\x00-\x1f\x7f-\x9f\u2028\u2029\ufffe\uffff]*")
 _DAY = r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
 _PLAIN_COMPLETION = re.compile(rf"[0-9][0-9A-Za-z.]* {_DAY}(?: fill {_DAY})?")
 _FILL_SUFFIX = re.compile(rf" fill ({_DAY})\Z")
+_LONGEST_KEY: Final = 1024
+"""The longest key PyYAML reads back, counted with its quotes and escapes."""
 _KEYWORDS = frozenset({"true", "false", "null", "yes", "no", "on", "off", "y", "n"})
 
 
@@ -37,6 +41,15 @@ def json_text(value: Json) -> str:
     """*value* as one-line JSON with control characters escaped."""
     text = json.dumps(value, sort_keys=True, ensure_ascii=False)
     return _UNSAFE.sub(lambda match: f"\\u{ord(match.group()):04x}", text)
+
+
+def check_key(text: str) -> None:
+    """Raise `ValueError` when *text* is too long to be read back as a key."""
+    length = len(json_text(text))
+    if length > _LONGEST_KEY:
+        raise ValueError(
+            f"a key of {length} characters as written is over {_LONGEST_KEY}"
+        )
 
 
 def _dump(entries: Mapping[str, Json]) -> str:
@@ -66,14 +79,12 @@ class BadLineError(ValueError):
         self.key = key
 
 
-def read_state_file[V](
-    path: Path, root: Path, build: Callable[[dict[str, Json]], V]
+def parsed[V](
+    text: str, shown: PurePosixPath, build: Callable[[dict[str, Json]], V]
 ) -> V:
-    """Read *path* under *root* through *build*, naming the file and line on error."""
-    shown = path.relative_to(root)
-    text = path.read_text(encoding="utf-8")
+    """*text* through *build*, naming the file as *shown* and the line on error."""
     try:
-        data = load_yaml(text, PurePosixPath(shown))
+        data = load_yaml(text, shown)
     except DocumentError as error:
         raise StateError(str(error)) from error
     try:
@@ -106,6 +117,11 @@ def _path(text: str) -> FieldPath:
 def leaves_of(data: Mapping[str, Json]) -> dict[FieldPath, Json]:
     """The leaves a state file's lines hold."""
     return {_path(text): value for text, value in data.items()}
+
+
+def commit_text(commit: str) -> str:
+    """The applied file's text."""
+    return f"commit: {json_text(commit)}\n"
 
 
 def commit_of(data: dict[str, Json]) -> str:
@@ -150,15 +166,29 @@ def _resource_key(label: str) -> ResourceKey:
 def ids_of(data: dict[str, Json]) -> dict[ResourceKey, int | None]:
     """The IDs, and pending creates as `None`, an ids file holds."""
     lines: dict[ResourceKey, int | None] = {}
+    holders = dict[tuple[Kind, int], ResourceKey]()
     for label, value in data.items():
         key = _resource_key(label)
         if value == "pending":
             lines[key] = None
         elif type(value) is int:
+            holder = holders.setdefault((key.kind, value), key)
+            if holder != key:
+                raise BadLineError(
+                    label, f"{value} is already the ID of {holder.label}"
+                )
             lines[key] = value
         else:
             raise BadLineError(label, f"expected an ID or pending for {label!r}")
     return lines
+
+
+def ids_text(lines: Mapping[ResourceKey, int | None]) -> str:
+    """*lines* as an ids file's text, in the order plans list resources."""
+    return "".join(
+        f"{key_text(key.label)}: {'pending' if lines[key] is None else lines[key]}\n"
+        for key in sorted(lines, key=resource_order)
+    )
 
 
 def _completion(label: str, value: Json) -> Completion:
@@ -196,10 +226,7 @@ def completed_of(data: dict[str, Json]) -> dict[ModuleKey, Completion]:
 
 def completed_text(lines: Mapping[ModuleKey, Completion]) -> str:
     """*lines* as a completed file's text, one sorted line per module."""
-    entries = {
-        f"{key.resource.label} {key.module}": completion
-        for key, completion in lines.items()
-    }
+    entries = {key.label: completion for key, completion in lines.items()}
     return "".join(
         f"{key_text(label)}: {_completion_text(entries[label])}\n"
         for label in sorted(entries)
@@ -211,6 +238,27 @@ def _completion_text(completion: Completion) -> str:
     if completion.fill_captured is not None:
         text += f" fill {completion.fill_captured.isoformat()}"
     return text if _PLAIN_COMPLETION.fullmatch(text) else json_text(text)
+
+
+def journal_text(files: Mapping[str, str | None]) -> str:
+    """*files* as a journal's text: each file's new text, or null when it goes."""
+    return f"{json_text({'files': dict(files)})}\n"
+
+
+def journal_of(data: dict[str, Json]) -> dict[str, str | None]:
+    """Each file a journal holds, by its path under the target's folder."""
+    files = data.get("files")
+    if not is_dict(files):
+        raise ValueError("expected files")
+    changes: dict[str, str | None] = {}
+    for name, text in files.items():
+        path = PurePosixPath(name)
+        if path.is_absolute() or ".." in path.parts or not path.parts:
+            raise ValueError(f"{name!r} is not a file in the target's folder")
+        if text is not None and not isinstance(text, str):
+            raise ValueError(f"expected the text of {name!r}, or null")
+        changes[name] = text
+    return changes
 
 
 class Renaming(NamedTuple):
