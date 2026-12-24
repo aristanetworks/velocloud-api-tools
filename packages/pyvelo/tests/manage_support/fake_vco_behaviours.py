@@ -474,6 +474,24 @@ def _backhaul(row: Row | None, *, on: bool) -> set[object]:
     }
 
 
+def _own_rules_follow(
+    store: ModuleStore, profile: int, on: set[object], off: set[object]
+) -> None:
+    edges = {
+        config
+        for config, edge in _edge_configurations(store).items()
+        if store.stacks[edge].profile == profile
+    }
+    for module in store.rows.values():
+        if module["name"] != QOS or module["configurationId"] not in edges:
+            continue
+        for entry in module["data"].get("segments") or []:
+            if (segment := _segment_id(entry)) in on | off:
+                for action in (rule["action"] for rule in entry.get("rules") or []):
+                    allowed = not action.get("userDisableConditionalBh")
+                    action["allowConditionalBh"] = segment in on and allowed
+
+
 def _on_backhaul_write(store: ModuleStore, new: Row, old: Row | None) -> None:
     config_id: int = new["configurationId"]
     if new.get("name") != SETTINGS or config_id in _edge_configurations(store):
@@ -481,6 +499,7 @@ def _on_backhaul_write(store: ModuleStore, new: Row, old: Row | None) -> None:
     backhauled, before = _backhaul(new, on=True), _backhaul(old, on=True)
     dropped = before - backhauled
     turned_on = (backhauled - before) & _backhaul(old, on=False)
+    _own_rules_follow(store, config_id, turned_on, dropped)
     qos = store.module_row(config_id, QOS)
     for entry in qos["data"].get("segments") or []:
         rules = [*(entry.get("rules") or []), *(entry.get("defaults") or [])]

@@ -1,13 +1,18 @@
 """One-off edits of profiles and edges: load, edit through handles, plan, apply."""
 
-from collections.abc import AsyncGenerator, Mapping, Sequence
-from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from collections.abc import AsyncGenerator, Generator, Mapping, Sequence
+from contextlib import asynccontextmanager, contextmanager
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Final, NamedTuple, final, override
 
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.manage.changes import Change, change_lines
+from pyvelo.manage.draft.affected import (
+    rewritten_edges,
+    stranded_rules,
+    vpn_change,
+)
 from pyvelo.manage.draft.building import (
     edited,
     object_node,
@@ -35,6 +40,7 @@ from pyvelo.manage.model import (
     ResourceKey,
     Target,
 )
+from pyvelo.manage.model.profile import Vpn
 from pyvelo.manage.observe import ObserveError
 from pyvelo.manage.ownership import Kind
 from pyvelo.manage.plan import resource_order
@@ -44,6 +50,7 @@ from pyvelo.manage.read import Observation, observed_flat, read_snapshot
 from pyvelo.manage.run import full_schedule
 from pyvelo.manage.run_report import RunReport
 from pyvelo.manage.schedule import Schedule
+from pyvelo.manage.snapshot import EdgeWire, Snapshot
 from pyvelo.manage.state_memory import MemoryStore
 from pyvelo.manage.validate import validate
 
@@ -134,21 +141,13 @@ class Draft:
         Refused with nothing sent when no plan was shown, when anything was edited or
         changed in the VCO since, and when the plan was itself refused.
         """
-        self._check_open()
-        if self._client.read_only:
-            raise DraftError("the client only reads; open it with read_only=False")
-        if (shown := self._shown) is None:
-            raise DraftError("nothing is planned yet; call plan() and read it first")
-        if self._edited_since(shown):
-            raise DraftError("the draft was edited since plan(); call plan() again")
-        if shown.plan.refused:
-            raise DraftError(str(shown.plan))
-        if not shown.plan.changes:
+        shown = self._applicable()
+        if not shown.changes:
             return Applied(())
         _, plan, run = await self._planned(sends=True)
-        if run is None or plan != shown.plan:
+        if run is None or plan != shown:
             self._shown = None
-            raise DraftError(_replanned(shown.plan, plan))
+            raise DraftError(_replanned(shown, plan))
         executed = await execute(run.schedule.steps, run.context, run.store)
         self._shown = None
         if executed.stop is not None:
@@ -158,6 +157,19 @@ class Draft:
             if key in self._nodes:
                 refresh(self._nodes[key], found.value, found.held)
         return Applied(plan.changes)
+
+    def _applicable(self) -> DraftPlan:
+        """The plan last shown; refused when it cannot be sent."""
+        self._check_open()
+        if self._client.read_only:
+            raise DraftError("the client only reads; open it with read_only=False")
+        if (shown := self._shown) is None:
+            raise DraftError("nothing is planned yet; call plan() and read it first")
+        if self._edited_since(shown):
+            raise DraftError("the draft was edited since plan(); call plan() again")
+        if shown.plan.refused:
+            raise DraftError(str(shown.plan))
+        return shown.plan
 
     def _edited_since(self, shown: _Shown) -> bool:
         """Whether an object differs from the plan or, opened later, its reading."""
@@ -191,10 +203,8 @@ class Draft:
 
     async def _load(self, key: ResourceKey) -> Observation:
         if key not in self._read:
-            try:
+            with _as_draft_error():
                 found = await self._enterprise.read(key)
-            except ObserveError as error:
-                raise DraftError(str(error)) from error
             if unread := unread_settings(found.value):
                 reasons = "; ".join(found.held.values())
                 raise DraftError(
@@ -241,6 +251,25 @@ class Draft:
         files = {key: PurePosixPath(label_of(key)) for key in resources}
         return Documents.of(target, resources, files)
 
+    def _checkable(
+        self, resources: Mapping[ResourceKey, Resource]
+    ) -> dict[ResourceKey, Resource]:
+        """*resources*, with VPN on where a profile's cannot be read: one is stored."""
+        found = dict(resources)
+        for key, value in resources.items():
+            if not isinstance(value, Profile):
+                continue
+            segments = dict(value.segments)
+            for path in self._read[key].held:
+                match path:
+                    case ("segments", name, "vpn", *_) if name in segments:
+                        on = segments[name].vpn or Vpn()
+                        segments[name] = segments[name].model_copy(update={"vpn": on})
+                    case _:
+                        pass
+            found[key] = value.model_copy(update={"segments": segments})
+        return found
+
     def _readings(self, values: _Values) -> dict[ResourceKey, Flat]:
         return {key: flatten(self._read[key].value) for key in values}
 
@@ -257,11 +286,12 @@ class Draft:
         if missing:
             return tuple(missing)
         as_read = {key: self._read[key].value for key in resources}
-        known = set(validate(self._documents(as_read)))
+        known = set(validate(self._documents(self._checkable(as_read))))
         documents = self._documents(resources)
+        problems = validate(self._documents(self._checkable(resources)))
         profiles = profile_refusals(documents, self._read, self._enterprise.snapshot())
         return (
-            *(in_code(p) for p in validate(documents) if p not in known),
+            *(in_code(p) for p in problems if p not in known),
             *(
                 f"{label_of(key)}: {code_text(Profile, path)}: {message}"
                 for key, path, message in profiles
@@ -290,7 +320,52 @@ class Draft:
             return values, DraftPlan(refused=refused), None
         schedule = full_schedule(planned)
         plan = draft_plan(planned.plan, schedule, self._readings(values))
+        if plan.changes:
+            plan = await self._with_edges(
+                plan, values, planned.context.snapshot, names=not sends
+            )
         return values, plan, _Run(schedule, planned.context, store)
+
+    async def _with_edges(
+        self, plan: DraftPlan, values: _Values, snapshot: Snapshot, *, names: bool
+    ) -> DraftPlan:
+        """*plan* with what a VPN change does to edges, their *names* only if asked."""
+        affected, notes, refused = list[str](), [*plan.notes], list[str]()
+        for key, value in values.items():
+            before = self._read[key].value
+            if not (isinstance(before, Profile) and isinstance(value, Profile)):
+                continue
+            change = vpn_change(before, value, snapshot.profiles[key.name])
+            if not change:
+                continue
+            edges = list[EdgeWire]()
+            if names or change.dropped:
+                with _as_draft_error():
+                    edges = await self._enterprise.edges_on(key)
+            affected += rewritten_edges(change, edges)
+            notes += (
+                f"{label_of(key)}: the VCO also sets its own business policy rules"
+                f" {'to use' if on else 'not to use'} conditional backhaul"
+                for on in change.conditional.values()
+            )
+            refused += (
+                f"{label_of(key)}: VPN hub {hub} is still used by edge {edge}'s own"
+                f' business policy rule "{rule}"; change that rule first'
+                for edge, rule, hub in stranded_rules(
+                    change, edges, snapshot.edge_names
+                )
+            )
+        if refused:
+            return DraftPlan(refused=tuple(refused))
+        return replace(plan, affected_edges=tuple(affected), notes=tuple(notes))
+
+
+@contextmanager
+def _as_draft_error() -> Generator[None]:
+    try:
+        yield
+    except ObserveError as error:
+        raise DraftError(str(error)) from error
 
 
 @asynccontextmanager
@@ -302,10 +377,8 @@ async def edit(
     *state*, the state folder of configuration files, refuses the objects they manage.
     """
     managed = frozenset[tuple[Kind, int]]() if state is None else recorded_ids(state)
-    try:
+    with _as_draft_error():
         enterprise = await Enterprise.opened(client)
-    except ObserveError as error:
-        raise DraftError(str(error)) from error
     draft = Draft(client, enterprise, managed)
     try:
         yield draft

@@ -5,11 +5,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final, Self
 
+from pyvelo.client.enums.edge import GetEnterpriseEdgeListWith
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import GetApplicationsResult
-from pyvelo.client.schemas.enterprise import GetEnterprise
+from pyvelo.client.schemas.enterprise import GetEnterprise, GetEnterpriseEdgeList
 from pyvelo.core.json import Json
 from pyvelo.manage.bindings.base import Names
+from pyvelo.manage.bindings.helpers import as_object
 from pyvelo.manage.draft.fields import DraftError
 from pyvelo.manage.model import KIND_NOUNS, ResourceKey, kind_noun
 from pyvelo.manage.model.common import names_of
@@ -98,6 +100,23 @@ class Enterprise:
             raise DraftError(self.missing(key))
         return found
 
+    async def edges_on(self, profile: ResourceKey) -> list[EdgeWire]:
+        """Each edge on *profile* as the VCO has it now, its own settings included."""
+        own, number = self.listing.enterprise_id, self.ids[profile]
+        rows = await checked_read(
+            "the edge list",
+            self.client.enterprise.get_enterprise_edge_list_rows(
+                GetEnterpriseEdgeList(
+                    enterprise_id=own, with_=[GetEnterpriseEdgeListWith.CONFIGURATION]
+                )
+            ),
+        )
+        return [
+            await read_edge(self.client, row, own, self._profiles)
+            for row in rows
+            if _profile_id(row) == number
+        ]
+
     async def _read_modules(self, key: ResourceKey, row: Mapping[str, Json]) -> None:
         own = self.listing.enterprise_id
         if key.kind == "Profile":
@@ -106,6 +125,11 @@ class Enterprise:
             self._edges[key.name] = await read_edge(
                 self.client, row, own, self._profiles
             )
+
+
+def _profile_id(row: Mapping[str, Json]) -> Json:
+    """The ID of the profile that the edge of *row*, from the edge list, is on."""
+    return as_object(as_object(row.get("configuration")).get("enterprise")).get("id")
 
 
 def recorded_ids(state: Path) -> frozenset[tuple[Kind, int]]:

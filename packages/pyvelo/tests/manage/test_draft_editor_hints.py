@@ -18,7 +18,7 @@ from pyvelo.manage.model.policy import (
     PolicyRoutes,
     Steering,
 )
-from pyvelo.manage.model.profile import LIFTED, FirewallMatch, FirewallRule
+from pyvelo.manage.model.profile import LIFTED, FirewallMatch, FirewallRule, Vpn
 
 _HEAD: Final = """\
 from pyvelo.manage.draft import EdgeHandle, ProfileHandle
@@ -27,7 +27,7 @@ from pyvelo.manage.draft import EdgeHandle, ProfileHandle
 def edit(branch: ProfileHandle, edge: EdgeHandle) -> None:
     """
 _NAMED: Final = {"add_after", "add_before", "add_first", "add_last", "names", "remove"}
-_PROFILE: Final = {"business_policy", "default_rules", "firewall"}
+_PROFILE: Final = {"business_policy", "default_rules", "firewall", "vpn"}
 _BY_NAME: Final = {"add", "items", "names", "remove"}
 _BY_POSITION: Final = {"add_first", "add_last", "remove"}
 _RULE: Final = 'branch.firewall["block-guest"]'
@@ -67,6 +67,7 @@ _PLACES: Final = (
     _Place(f"{_POLICY_RULE}.routes", (PolicyRoutes,)),
     _Place(f"{_POLICY_RULE}.steering", (Steering,)),
     _Place(_DEFAULT_RULE, (DefaultRuleAction,)),
+    _Place("branch.vpn", (Vpn,), methods=frozenset({"is_on", "turn_off"})),
     _Place("edge.bgp", (Bgp,), methods=frozenset({"is_on", "turn_off"})),
     _Place(_NEIGHBOR, (Neighbor,)),
     _Place(_FILTER_RULE, (FilterRule,)),
@@ -229,6 +230,9 @@ def test_choices_are_offered_inside_a_call_and_a_mapping(
         f'{_NEIGHBOR}.inbound = "corp"',
         'edge.bgp.neighbors.add("192.0.2.1")',
         "edge.bgp = None",
+        'branch.vpn.hubs = "DC-East"',
+        'branch.vpn.conditional_backhaul = "on"',
+        'branch.vpn.hub = ["DC-East"]',
         f'{_POLICY_RULE}.priority = "hihg"',
         f'{_POLICY_RULE}.routes = "direct"',
         f'{_POLICY_RULE}.routes.internet = "drect"',
@@ -259,6 +263,12 @@ branch.firewall.add_first("block-guest", action="deny", source="10.20.0.0/16")
     web.steering.loss_pct = 0.5
     web.position = 1
     {_DEFAULT_RULE}.priority = "low"
+    branch.vpn.hubs = ["DC-East", "DC-West"]
+    branch.vpn.hubs = (*branch.vpn.hubs, "DC-North")
+    branch.vpn.backhaul = ["DC-East"]
+    branch.vpn.conditional_backhaul = True
+    if branch.vpn.is_on:
+        branch.vpn.turn_off()
     guest = branch.segment("Guest")
     guest.firewall.add_first(
         "block-dns", action="deny", protocol="udp", destination_ports=53

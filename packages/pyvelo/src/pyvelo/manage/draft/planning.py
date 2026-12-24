@@ -1,7 +1,7 @@
 """What a draft would change, as a caller reads it before sending anything."""
 
 from collections.abc import Collection, Iterator, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Final, override
 
 from pyvelo.core.json import ABSENT
@@ -54,6 +54,8 @@ class DraftPlan:
     """The defaults each write also adds; the printed plan only counts them."""
     notes: tuple[str, ...] = ()
     """What the VCO also records that the changes do not show."""
+    affected_edges: tuple[str, ...] = field(default=(), compare=False)
+    """Each edge whose own business policy rules the VCO changes; for information."""
     refused: tuple[str, ...] = ()
     """Why nothing can be sent; empty when it can."""
 
@@ -65,6 +67,12 @@ class DraftPlan:
         if not self.changes:
             return "no changes"
         lines = [*change_lines(self.changes), "writes", *indented(self.calls)]
+        if self.affected_edges:
+            lines.append("the VCO also updates")
+            lines += indented(
+                f"edge {name}: its own business policy rules"
+                for name in self.affected_edges
+            )
         if self.notes:
             lines += ["note", *indented(self.notes)]
         if self.filled:

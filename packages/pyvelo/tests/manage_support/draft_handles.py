@@ -26,7 +26,7 @@ from pyvelo.manage.ownership import Granular, KeyedMap, Ordered
 TARGET: Final = Path(pyvelo.manage.draft.__path__[0], "handles.py")
 
 _SEGMENTS: Final[Mapping[str, tuple[type[BaseModel], tuple[str, ...]]]] = {
-    "Profile": (Segment, ("firewall", "business_policy", "default_rules")),
+    "Profile": (Segment, ("vpn", "firewall", "business_policy", "default_rules")),
     "Edge": (EdgeSegment, ("bgp",)),
 }
 """Each object a draft edits: its segment's model, and the settings offered so far."""

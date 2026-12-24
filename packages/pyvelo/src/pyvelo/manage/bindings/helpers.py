@@ -389,3 +389,11 @@ def override_change(
         f" {render_value(difference.found)}, not {render_value(difference.wanted)};"
         f" an override that changes it {NOT_YET}"
     )
+
+
+def device_segments(wire: ConfiguredWire) -> dict[str, dict[str, Json]]:
+    """Each segment's device settings, by name; none when they cannot be told apart."""
+    found = per_segment(wire, "deviceSettings", lambda _, entry: entry)
+    if isinstance(found, Unrepresentable):
+        return {}
+    return {name: entry for name, entry in found.items() if is_dict(entry)}
