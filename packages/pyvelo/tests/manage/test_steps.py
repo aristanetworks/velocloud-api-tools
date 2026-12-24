@@ -27,6 +27,7 @@ from pyvelo.manage.steps import (
     Hold,
     HoldCause,
     Write,
+    render_step,
     source_of,
     steps_for,
 )
@@ -155,8 +156,8 @@ def test_creating_the_hub_profile_writes_every_source() -> None:
     assert rendered(build) == [
         "create Profile ut1-hub",
         "write Profile ut1-hub firewall (creation settings)",
-        "write Profile ut1-hub deviceSettings",
-        "write Profile ut1-hub QOS",
+        "write Profile ut1-hub device settings",
+        "write Profile ut1-hub business policy",
         "write Profile ut1-hub firewall",
     ]
     for step in build[-2:]:
@@ -194,7 +195,7 @@ def test_provisioning_an_edge() -> None:
     assert rendered(build) == [
         "provision Edge ut1-spoke-1 on ut1-spoke (edge6X0, licence lab-licence)",
         "turn device secrets off on Edge ut1-spoke-1",
-        "write Edge ut1-spoke-1 deviceSettings",
+        "write Edge ut1-spoke-1 device settings",
     ]
     assert not any(isinstance(s, Write) and s.creation for s in build)
 
@@ -211,8 +212,8 @@ def test_provisioning_an_edge_that_states_wan_links_writes_its_wan_module() -> N
         life=Life.TO_CREATE,
     )
     assert rendered(steps_for(comparison, wanted, None).build)[-2:] == [
-        "write Edge ut1-spoke-1 deviceSettings",
-        "write Edge ut1-spoke-1 WAN",
+        "write Edge ut1-spoke-1 device settings",
+        "write Edge ut1-spoke-1 WAN links",
     ]
 
 
@@ -221,7 +222,7 @@ def test_a_resumed_edge_turns_its_device_secrets_off_again() -> None:
     steps = steps_for(created(SPOKE_1, seen), desired(SPOKE_1), seen)
     assert rendered(steps.build) == [
         "turn device secrets off on Edge ut1-spoke-1",
-        "write Edge ut1-spoke-1 deviceSettings",
+        "write Edge ut1-spoke-1 device settings",
     ]
 
 
@@ -312,15 +313,15 @@ def resumed_spoke_build(held: dict[FieldPath, str]) -> list[str]:
 def test_a_held_slice_on_a_new_profile_drops_only_its_module_write() -> None:
     assert resumed_spoke_build({("vlans",): "r"}) == [
         "write Profile ut1-spoke firewall (creation settings)",
-        "write Profile ut1-spoke QOS",
+        "write Profile ut1-spoke business policy",
         "write Profile ut1-spoke firewall",
     ]
 
 
 def test_a_held_firewall_slice_drops_both_firewall_writes() -> None:
     assert resumed_spoke_build({segment_path("firewall"): "r"}) == [
-        "write Profile ut1-spoke deviceSettings",
-        "write Profile ut1-spoke QOS",
+        "write Profile ut1-spoke device settings",
+        "write Profile ut1-spoke business policy",
     ]
 
 
@@ -338,8 +339,8 @@ def test_an_emptied_segment_writes_the_removals_of_its_fields() -> None:
     steps = steps_for(comparison, emptied, SEEN[SPOKE])
     assert steps.build == steps.held == steps.refused == ()
     assert rendered(steps.remove) == [
-        "write Profile ut1-spoke deviceSettings",
-        "write Profile ut1-spoke QOS",
+        "write Profile ut1-spoke device settings",
+        "write Profile ut1-spoke business policy",
         "write Profile ut1-spoke firewall",
     ]
     written = [c.path for s in steps.remove if isinstance(s, Write) for c in s.changes]
@@ -414,7 +415,7 @@ def test_a_rename_comes_before_the_resources_module_writes() -> None:
     assert isinstance(profile, Profile)
     assert renamed_steps(SPOKE, with_guest_lease(profile, 12)) == [
         "rename Profile ut1-spoke to ut1-spoke-x",
-        "write Profile ut1-spoke-x deviceSettings",
+        "write Profile ut1-spoke-x device settings",
     ]
 
 
@@ -433,3 +434,37 @@ def test_a_group_rename_comes_before_its_prefix_update() -> None:
         "rename AddressGroup ut1-dc-servers to ut1-dc-servers-x",
         "update AddressGroup ut1-dc-servers-x prefixes",
     ]
+
+
+@pytest.mark.parametrize(
+    ("step", "shown", "named"),
+    [
+        (Write(SPOKE, "deviceSettings", (), "build"), "device settings", None),
+        (Write(SPOKE, "QOS", (), "build"), "business policy", None),
+        (Write(SPOKE, "firewall", (), "build"), "firewall", None),
+        (Write(SPOKE_1, "WAN", (), "build"), "WAN links", None),
+        (
+            Write(SPOKE, "QOS", (), "build", completes=None),
+            "business policy (also adds defaults, as a save in the VCO does)",
+            None,
+        ),
+        (
+            Write(SPOKE, "QOS", (), "build", completes=(("qoe",),)),
+            "business policy (also adds 1 default, as a save in the VCO does)",
+            "business policy (also adds qoe, as a save in the VCO does)",
+        ),
+        (
+            Write(
+                SPOKE, "deviceSettings", (), "build", completes=(("ha",), ("a", "b"))
+            ),
+            "device settings (also adds 2 defaults, as a save in the VCO does)",
+            "device settings (also adds ha, a.b, as a save in the VCO does)",
+        ),
+    ],
+)
+def test_a_write_reads_in_the_names_a_velocloud_user_knows(
+    step: Write, shown: str, named: str | None
+) -> None:
+    label = f"write {step.resource.label}"
+    assert render_step(step) == f"{label} {shown}"
+    assert render_step(step, show_defaults=True) == f"{label} {named or shown}"

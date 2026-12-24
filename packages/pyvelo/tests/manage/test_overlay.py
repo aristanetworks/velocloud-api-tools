@@ -10,7 +10,7 @@ from hypothesis import strategies as st
 from pydantic import BaseModel, ValidationError
 from pyvelo.core.json import ABSENT, Json
 from pyvelo.manage.bindings import BY_KIND
-from pyvelo.manage.bindings.base import Source
+from pyvelo.manage.bindings.base import Source, is_module
 from pyvelo.manage.compare import FieldChange, FieldOutcome, compare_resource
 from pyvelo.manage.flatten import (
     FieldPath,
@@ -30,6 +30,7 @@ from pyvelo.manage.overlay import binding_fields, field_value, resource_of, writ
 from pyvelo.manage.owned import kept
 from pyvelo.manage.ownership import KeyedMap, Ordered, Set
 from pyvelo.manage.problems import DocumentError
+from pyvelo.manage.snapshot import Module
 from pyvelo.manage.state import state_after, with_changes
 from pyvelo.manage.steps import Write
 from pyvelo.manage.validate import check
@@ -50,6 +51,10 @@ def resources() -> st.SearchStrategy[Resource]:
     return st.one_of(address_groups(), profiles(), profiles().flatmap(edges))
 
 
+def modules_of(kind: str) -> list[Module]:
+    return [source for source in SOURCES[kind] if is_module(source)]
+
+
 def same_named() -> st.SearchStrategy[tuple[Resource, Resource]]:
     def edge_pair(profile: Profile) -> st.SearchStrategy[tuple[Resource, Resource]]:
         return edges(profile, name="e1").flatmap(
@@ -57,7 +62,6 @@ def same_named() -> st.SearchStrategy[tuple[Resource, Resource]]:
         )
 
     return st.one_of(
-        st.tuples(address_groups(name="g1"), address_groups(name="g1")),
         st.tuples(profiles(name="p1"), profiles(name="p1")),
         profiles(name="p1").flatmap(edge_pair),
     )
@@ -200,7 +204,7 @@ def test_empty_default_rules_plan_as_unstated_ones_do() -> None:
 
 
 def apply_changes(
-    v1: Resource, v2: Resource, source: Source
+    v1: Resource, v2: Resource, source: Module
 ) -> tuple[FieldChange, ...]:
     key = ResourceKey(v1.kind, v1.name)
     comparison = compare_resource(
@@ -224,7 +228,7 @@ def test_written_takes_the_changes_and_keeps_the_rest(
     pair: tuple[Resource, Resource], data: st.DataObject
 ) -> None:
     v1, v2 = pair
-    holds_written_law(v1, v2, data.draw(st.sampled_from(SOURCES[v1.kind])))
+    holds_written_law(v1, v2, data.draw(st.sampled_from(modules_of(v1.kind))))
 
 
 def test_written_keeps_the_default_rules_of_a_dropped_segment() -> None:
@@ -232,7 +236,7 @@ def test_written_keeps_the_default_rules_of_a_dropped_segment() -> None:
     assert isinstance(v1, Profile)
     assert v1.segments[GLOBAL_SEGMENT].default_rules
     v2 = v1.model_copy(update={"segments": {}})
-    for source in SOURCES["Profile"]:
+    for source in modules_of("Profile"):
         holds_written_law(v1, v2, source)
 
 
@@ -259,7 +263,7 @@ def test_a_rules_only_segment_left_unstated_is_unchanged_or_released(
     assert {c.outcome for c in comparison.changes} == {FieldOutcome.RELEASED}
 
 
-def holds_written_law(v1: Resource, v2: Resource, source: Source) -> None:
+def holds_written_law(v1: Resource, v2: Resource, source: Module) -> None:
     key = ResourceKey(v1.kind, v1.name)
     write = Write(key, source, apply_changes(v1, v2, source), "build")
     ours = set(binding_fields(v1, source)) | set(binding_fields(v2, source))

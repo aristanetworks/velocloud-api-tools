@@ -317,7 +317,7 @@ def test_a_repeated_profile_segment_holds_the_edge_bgp_as_repeated() -> None:
     data["segments"].append(copy.deepcopy(data["segments"][0]))
     assert BGP.get(found.edges["ut1-spoke-1"], Names.of(found)) == {
         GLOBAL_SEGMENT: Unrepresentable(
-            "segment 'Global Segment': listed twice in deviceSettings"
+            "segment 'Global Segment': listed twice in device settings"
         )
     }
 

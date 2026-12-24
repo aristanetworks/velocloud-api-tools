@@ -80,11 +80,43 @@ def test_a_held_module_is_marked_and_the_count_says_what_a_completing_run_adds()
     lacks = (LackedBlock(("qoe",), None),)
     qoe: Lacking = {HUB: {"QOS": lacks}, SPOKE: {"QOS": lacks}}
     found = compliance(RELEASE, listed, qoe, {HUB: {(): OUTSIDE}}, fill=fill())
-    assert render_compliance(found) == (
-        f"Profile ut1-hub QOS lacks blocks a UI save adds: qoe (held: {OUTSIDE})\n"
-        "Profile ut1-spoke QOS lacks blocks a UI save adds: qoe\n"
-        "2 profile modules lack blocks a UI save adds; a completing run adds those"
+    assert render_compliance(found, show_defaults=True) == (
+        "Profile ut1-hub business policy lacks defaults a save in the VCO adds: qoe"
+        f" (held: {OUTSIDE})\n"
+        "Profile ut1-spoke business policy lacks defaults a save in the VCO adds: qoe\n"
+        "2 profile modules lack defaults a save in the VCO adds; a completing run"
+        " adds those"
         " not held\n"
+    )
+
+
+def test_a_modules_missing_defaults_are_counted_unless_their_names_are_asked_for() -> (
+    None
+):
+    lacks = (LackedBlock(("ha",), None), LackedBlock(("lan", "ospf"), 5))
+    lacking: Lacking = {
+        HUB: {"QOS": lacks[:1]},
+        SPOKE: {"deviceSettings": lacks},
+    }
+    listed = {
+        HUB_QOS: no_write(completing=False),
+        ModuleKey(SPOKE, "deviceSettings"): no_write(completing=False),
+    }
+    found = compliance(RELEASE, listed, lacking, {}, fill=fill())
+    count = (
+        "2 profile modules lack defaults a save in the VCO adds; a completing run adds"
+        " them\n"
+    )
+    assert render_compliance(found) == (
+        "Profile ut1-hub business policy lacks 1 default a save in the VCO adds\n"
+        "Profile ut1-spoke device settings lacks 2 defaults a save in the VCO adds\n"
+        f"{count}"
+    )
+    assert render_compliance(found, show_defaults=True) == (
+        "Profile ut1-hub business policy lacks defaults a save in the VCO adds: ha\n"
+        "Profile ut1-spoke device settings lacks defaults a save in the VCO adds: ha,"
+        " lan.ospf (5 rows)\n"
+        f"{count}"
     )
 
 

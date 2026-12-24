@@ -1,5 +1,5 @@
 build
   1. update AddressGroup ut1-dc-servers prefixes
   2. create AddressGroup ut1-guest-blocked
-  3. write Profile ut1-spoke QOS
+  3. write Profile ut1-spoke business policy
   4. write Profile ut1-spoke firewall

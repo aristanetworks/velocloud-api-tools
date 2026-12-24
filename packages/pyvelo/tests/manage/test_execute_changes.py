@@ -184,7 +184,7 @@ async def test_retiring_a_hub_unlists_it_first(tmp_path: Path) -> None:
     assert HUB_PROFILE not in {r.key for r in report.plan.resources}
     assert report.schedule is not None
     assert [render_step(s) for s in report.schedule.steps] == [
-        "write Profile ut1-spoke deviceSettings",
+        "write Profile ut1-spoke device settings",
         "delete Edge ut1-hub-2",
     ]
     assert writes(fake, since) == [

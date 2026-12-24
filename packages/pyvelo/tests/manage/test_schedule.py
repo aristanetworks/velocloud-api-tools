@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from pyvelo.manage import schedule as schedule_module
 from pyvelo.manage import supported
-from pyvelo.manage.bindings.base import OPERATED
+from pyvelo.manage.bindings.base import is_module
 from pyvelo.manage.compare import Action, FieldOutcome
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.load import Documents
@@ -88,7 +88,7 @@ def test_every_applied_change_is_in_exactly_one_step() -> None:
         for r in p.resources
         for c in r.changes
         if c.outcome is FieldOutcome.APPLY
-        and source_of(r.key.kind, binding_field(c.path)) not in {None, *OPERATED}
+        and is_module(source_of(r.key.kind, binding_field(c.path)))
     )
     assert written == applied
     assert written
@@ -178,8 +178,8 @@ def test_a_rewrite_skips_an_edge_whose_module_is_held() -> None:
     seen = {**SEEN, SPOKE_2: Observation(SEEN[SPOKE_2].value, held)}
     result = scheduled(docs, seen)
     assert rendered(result.steps) == [
-        "write Profile ut1-spoke deviceSettings",
-        "write Edge ut1-spoke-1 deviceSettings",
+        "write Profile ut1-spoke device settings",
+        "write Edge ut1-spoke-1 device settings",
     ]
     assert [
         (h.resource, h.change.path, h.cause, h.field, h.after, h.change.reason)

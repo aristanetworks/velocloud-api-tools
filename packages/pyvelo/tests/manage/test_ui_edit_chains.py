@@ -133,7 +133,7 @@ def test_a_ui_vlan_address_edit_is_adopted_then_rolled_back(
     assert chain.unwritten("drift") == (
         5,
         (
-            f"{EDGE_FILE} vlans.corp.address (deviceSettings): last applied and files"
+            f"{EDGE_FILE} vlans.corp.address (device settings): last applied and files"
             " 10.1.10.1/24, VCO 10.1.10.5/24\n"
         ),
     )
@@ -160,7 +160,7 @@ def test_a_ui_vlan_address_edit_is_adopted_then_rolled_back(
     assert (status, out) == (
         0,
         (
-            "build\n  1. write Edge ut1-spoke-1 deviceSettings\n"
+            "build\n  1. write Edge ut1-spoke-1 device settings\n"
             "changed\n  Edge ut1-spoke-1\n"
             "    ~ vlans.corp.address: 10.1.10.9/24 -> 10.1.10.5/24\n"
         ),

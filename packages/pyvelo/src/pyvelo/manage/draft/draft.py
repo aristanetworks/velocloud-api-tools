@@ -85,6 +85,14 @@ class _Run(NamedTuple):
     store: MemoryStore
 
 
+def _replanned(shown: DraftPlan, plan: DraftPlan) -> str:
+    """Why *plan*, made again to send it, is not sent: it is not the one *shown*."""
+    now = f"Now:\n{plan}"
+    if str(plan) == str(shown):
+        now = "It reads the same, but adds other defaults: see plan().filled"
+    return f"the plan is no longer the one shown; nothing was sent. {now}"
+
+
 @final
 class Draft:
     """Edits of profiles and edges, collected and then sent together."""
@@ -139,9 +147,7 @@ class Draft:
         _, plan, run = await self._planned(sends=True)
         if run is None or plan != shown.plan:
             self._shown = None
-            raise DraftError(
-                f"the plan is no longer the one shown; nothing was sent. Now:\n{plan}"
-            )
+            raise DraftError(_replanned(shown.plan, plan))
         executed = await execute(run.schedule.steps, run.context, run.store)
         self._shown = None
         if executed.stop is not None:

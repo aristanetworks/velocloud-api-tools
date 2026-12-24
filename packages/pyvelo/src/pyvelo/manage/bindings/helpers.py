@@ -14,7 +14,7 @@ from pyvelo.manage.identity import ConfiguredWire
 from pyvelo.manage.load import validation_problems
 from pyvelo.manage.model import kind_noun
 from pyvelo.manage.ownership import ObjectGroupKind
-from pyvelo.manage.snapshot import EdgeWire, Module
+from pyvelo.manage.snapshot import MODULE_NAMES, EdgeWire, Module
 from pyvelo.wire.fills import EdgeModule
 
 UNSUPPORTED: Final = "edge overrides are not supported yet"
@@ -72,7 +72,7 @@ def module_data(wire: ConfiguredWire, name: Module) -> dict[str, Json]:
     """The data of module *name*, which the snapshot keeps only as an object."""
     data = wire.modules[name].get("data")
     if not is_dict(data):
-        raise TypeError(f"module {name} holds no data object")
+        raise TypeError(f"module {MODULE_NAMES[name]} holds no data object")
     return data
 
 
@@ -122,9 +122,13 @@ def per_segment[T](
             continue
         name = _embedded_name(entry)
         if name is None:
-            return Unrepresentable(f"{module}: a segment entry has no segment name")
+            return Unrepresentable(
+                f"{MODULE_NAMES[module]}: a segment entry has no segment name"
+            )
         if name in seen:
-            found[name] = Unrepresentable(f"segment {name!r}: listed twice in {module}")
+            found[name] = Unrepresentable(
+                f"segment {name!r}: listed twice in {MODULE_NAMES[module]}"
+            )
             continue
         seen.add(name)
         if (result := read(name, entry)) is not None:

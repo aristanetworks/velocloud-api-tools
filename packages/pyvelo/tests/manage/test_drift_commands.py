@@ -6,12 +6,15 @@ from typing import Final
 import pytest
 from execute_helpers import (
     GROUP_FILE,
+    U1,
     group_row,
+    record_all,
     shorten_guest_lease,
     store_text,
     writes,
 )
-from fake_vco import FakeVco
+from fake_vco import UPDATE, FakeVco
+from lab_stages import SPOKE_EDGES_STAGE
 from pyvelo.client.schemas.enterprise import UpdateObjectGroup
 from pyvelo.manage.__main__ import main
 from pyvelo.manage.state_folder import FolderStore
@@ -60,9 +63,9 @@ def test_drift_prints_each_outside_change_and_writes_nothing(
     assert capsys.readouterr().out == (
         f"{GROUP_FILE} name: renamed outside the run to elsewhere, was"
         " ut1-dc-servers\n"
-        f'{GROUP_FILE} prefixes["10.7.0.0/16"] (object): last applied and files'
+        f'{GROUP_FILE} prefixes["10.7.0.0/16"]: last applied and files'
         " absent, VCO true\n"
-        f'{GROUP_FILE} prefixes["10.99.0.0/16"] (object): last applied and files'
+        f'{GROUP_FILE} prefixes["10.99.0.0/16"]: last applied and files'
         " true, VCO absent\n"
     )
     assert store_text(state) == stored
@@ -85,7 +88,7 @@ def test_drift_prints_a_conflict_with_its_refusal(
     assert capsys.readouterr().out == (
         "refused: Profile ut1-spoke vlans.guest.dhcp: last applied, files and"
         " VCO all differ\n"
-        "profiles/ut1-spoke.yaml vlans.guest.dhcp (deviceSettings): last applied"
+        "profiles/ut1-spoke.yaml vlans.guest.dhcp (device settings): last applied"
         ' {"lease":"4h","mode":"server","options":[]},'
         ' files {"lease":"12h","mode":"server","options":[]},'
         ' VCO {"lease":"1h","mode":"server","options":[]}\n'
@@ -93,6 +96,26 @@ def test_drift_prints_a_conflict_with_its_refusal(
     assert store_text(state) == stored
     assert main(["apply", *common, "--commit", "c2"], client=fake.client()) == 3
     assert FolderStore(state, "lab").load().applied == "c1"
+
+
+def test_apply_names_the_defaults_in_its_steps_when_asked_but_not_in_its_stop(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake, folder = FakeVco(SPOKE_EDGES_STAGE), tmp_path / "docs"
+    state = tmp_path / "state"
+    _ = shutil.copytree(HUB_AND_SPOKES, folder)
+    asyncio.run(record_all(fake, U1, FolderStore(state, "lab")))
+    spoke = folder / "profiles" / "ut1-spoke.yaml"
+    _ = spoke.write_text(spoke.read_text().replace("lease: 4h", "lease: 12h"))
+    fake.fail_next(UPDATE)
+    common = [str(folder), "--state", str(state), "--commit", "c1", "--show-defaults"]
+    assert main(["apply", *common], client=fake.client()) == 5
+    lines = capsys.readouterr().out.splitlines()
+    write = "write Profile ut1-spoke device settings (also adds"
+    (step,) = (line for line in lines if line.startswith(f"  1. {write} "))
+    (stop,) = (line for line in lines if line.startswith("stopped at step 1 "))
+    assert "models.routedInterfaces.trusted, " in step
+    assert stop.startswith(f"stopped at step 1 ({write} 20 defaults, as a save")
 
 
 def test_rollback_writes_the_files_back_over_the_vco_changes_named(

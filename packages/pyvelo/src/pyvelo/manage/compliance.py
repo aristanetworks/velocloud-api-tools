@@ -16,14 +16,15 @@ from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.plan import resource_order
 from pyvelo.manage.read import Holds
-from pyvelo.manage.snapshot import Snapshot
+from pyvelo.manage.snapshot import MODULE_NAMES, Snapshot
 from pyvelo.manage.state import EMPTY, Completion, ModuleKey, State
-from pyvelo.manage.steps import Step, Write, holding
+from pyvelo.manage.steps import Step, Write, count_of_defaults, holding
 from pyvelo.wire.fills import (
     FILLED_MODULES,
     Fill,
     FilledModule,
     LackedBlock,
+    block_name,
     blocks_added,
     blocks_added_after_put,
     contract_of,
@@ -324,7 +325,7 @@ _COMPLETING: Final[Mapping[tuple[bool, bool], str]] = {
 
 
 def _block_text(lacked: LackedBlock) -> str:
-    name = ".".join(lacked.block)
+    name = block_name(lacked.block)
     match lacked.rows:
         case None:
             return name
@@ -334,7 +335,7 @@ def _block_text(lacked: LackedBlock) -> str:
             return f"{name} ({rows} rows)"
 
 
-def _lines(found: Compliance) -> Iterator[str]:
+def _lines(found: Compliance, *, show_defaults: bool) -> Iterator[str]:
     if not found.known:
         yield (
             f"no fill known for VCO release {found.release}: profile modules are"
@@ -342,19 +343,26 @@ def _lines(found: Compliance) -> Iterator[str]:
         )
         return
     for key, (blocks, held) in found.listed.items():
-        lacks = ", ".join(_block_text(lacked) for lacked in blocks)
         reason = "" if held is None else f" (held: {held})"
-        label = f"{key.resource.label} {key.module}"
-        yield f"{label} lacks blocks a UI save adds: {lacks}{reason}"
+        label = f"{key.resource.label} {MODULE_NAMES[key.module]}"
+        what = "defaults" if show_defaults else count_of_defaults(len(blocks))
+        names = f": {', '.join(map(_block_text, blocks))}" if show_defaults else ""
+        yield f"{label} lacks {what} a save in the VCO adds{names}{reason}"
     if count := len(found.listed):
         modules = (
             "1 profile module lacks" if count == 1 else f"{count} profile modules lack"
         )
         held = [v.held is not None for v in found.listed.values()]
         does = _COMPLETING[any(held), all(held)]
-        yield f"{modules} blocks a UI save adds; {does}"
+        yield f"{modules} defaults a save in the VCO adds; {does}"
 
 
-def render_compliance(found: Compliance | None) -> str:
-    """A line per listed module and their count, or that the release has no fill."""
-    return "" if found is None else "".join(f"{line}\n" for line in _lines(found))
+def render_compliance(found: Compliance | None, *, show_defaults: bool = False) -> str:
+    """A line per listed module and their count, or that the release has no fill.
+
+    *show_defaults* names the defaults each module lacks instead of counting them.
+    """
+    if found is None:
+        return ""
+    lines = _lines(found, show_defaults=show_defaults)
+    return "".join(f"{line}\n" for line in lines)

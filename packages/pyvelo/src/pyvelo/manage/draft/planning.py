@@ -20,7 +20,26 @@ from pyvelo.manage.model import RESOURCES, ResourceKey
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.rule_comments import comments_added
 from pyvelo.manage.schedule import Schedule
-from pyvelo.manage.steps import HoldCause, Write, render_step
+from pyvelo.manage.snapshot import MODULE_NAMES
+from pyvelo.manage.steps import HoldCause, Write, count_of_defaults, render_step
+from pyvelo.wire.fills import block_name
+
+
+@dataclass(frozen=True)
+class AddedDefaults:
+    """The defaults one write also adds, as a save in the VCO's own pages does."""
+
+    object: str
+    """The profile or edge, such as profile Branch."""
+    settings: str
+    """The group of settings written, such as business policy."""
+    names: tuple[str, ...]
+    """The VCO's own name of each default."""
+
+    @override
+    def __str__(self) -> str:
+        """One line that counts them."""
+        return f"{self.object} {self.settings}: {count_of_defaults(len(self.names))}"
 
 
 @dataclass(frozen=True)
@@ -31,8 +50,8 @@ class DraftPlan:
     """Each setting that changes."""
     calls: tuple[str, ...] = ()
     """Each write, in the order sent."""
-    filled: tuple[str, ...] = ()
-    """The defaults the writes also add, as a save in the VCO's own pages does."""
+    filled: tuple[AddedDefaults, ...] = ()
+    """The defaults each write also adds; the printed plan only counts them."""
     notes: tuple[str, ...] = ()
     """What the VCO also records that the changes do not show."""
     refused: tuple[str, ...] = ()
@@ -49,8 +68,8 @@ class DraftPlan:
         if self.notes:
             lines += ["note", *indented(self.notes)]
         if self.filled:
-            lines += ["also adds these defaults, as a save in the VCO does"]
-            lines += indented(self.filled)
+            lines += ["also adds defaults, as a save in the VCO does"]
+            lines += indented(map(str, self.filled))
         return "\n".join(lines)
 
 
@@ -150,8 +169,11 @@ def draft_plan(
             for step in schedule.steps
         ),
         tuple(
-            f"{label_of(write.resource)} {write.source}:"
-            f" {', '.join('.'.join(block) for block in write.completes)}"
+            AddedDefaults(
+                label_of(write.resource),
+                MODULE_NAMES[write.source],
+                tuple(map(block_name, write.completes)),
+            )
             for write in writes
             if write.completes
         ),

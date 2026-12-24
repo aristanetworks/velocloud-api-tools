@@ -131,7 +131,7 @@ async def test_observe_stops_on_an_edge_without_device_settings() -> None:
         ObserveError,
         match=(
             r"^cannot read edge 'ut1-hub-1':"
-            r" its configuration lacks module deviceSettings$"
+            r" its configuration lacks module device settings$"
         ),
     ):
         _ = await observe(vco.client(), enterprise=ENTERPRISE, names=EVERYTHING, ids={})

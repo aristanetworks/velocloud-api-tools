@@ -39,7 +39,8 @@ from schedule_documents import DOCS, with_guest_lease, with_profile
 from schedule_helpers import HUB, SPOKE, SPOKE_1
 
 CHANGED: Final = (
-    "QOS of Profile ut1-spoke changed outside the run since it was read; nothing sent"
+    "business policy of Profile ut1-spoke changed outside the run since it was read;"
+    " nothing sent"
 )
 POLICY: Final[FieldPath] = ("segments", GLOBAL_SEGMENT, "business_policy")
 CORP_DHCP: Final[FieldPath] = ("vlans", "corp", "dhcp")

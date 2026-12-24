@@ -1,2 +1,2 @@
 remove
-  1. write Edge ut1-hub-1 deviceSettings
+  1. write Edge ut1-hub-1 device settings

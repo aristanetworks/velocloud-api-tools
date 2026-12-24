@@ -539,6 +539,11 @@ def _block(gap: _Gap, side: Side) -> Block:
     return (*(part for part in rows if part != "*"), *place.under, gap.key)
 
 
+def block_name(block: Block) -> str:
+    """*block* as text: its levels, dotted."""
+    return ".".join(block)
+
+
 class LackedBlock(NamedTuple):
     """A block of the fill a module lacks, and in how many rows."""
 

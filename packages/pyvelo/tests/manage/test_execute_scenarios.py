@@ -52,7 +52,7 @@ from schedule_helpers import (
     renamed,
 )
 
-SPOKE_WRITE: Final = "write Profile ut1-spoke deviceSettings"
+SPOKE_WRITE: Final = "write Profile ut1-spoke device settings"
 CORP_ADDRESS: Final = "corp: {address: 10.1.10.1/24}"
 ROLE_CALL: Final = "enable backhaul ut1-hub-2 on Profile ut1-spoke (Global Segment)"
 

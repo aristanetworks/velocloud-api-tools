@@ -200,9 +200,13 @@ def _rename_lines(report: RunReport) -> Iterator[str]:
         yield f"renamed_from on {new.label} is applied and can be removed"
 
 
-def render_report(report: RunReport) -> str:
+def render_report(report: RunReport, *, show_defaults: bool = False) -> str:
     """The schedule, what changed, why it ended, what is held or stuck, the claims."""
-    text = "" if report.schedule is None else render_schedule(report.schedule)
+    text = (
+        ""
+        if report.schedule is None
+        else render_schedule(report.schedule, show_defaults=show_defaults)
+    )
     lines = [*_written_lines(report.written)]
     if report.refused is not None:
         lines.append(report.refused)

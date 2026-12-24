@@ -119,14 +119,14 @@ def test_an_edge_read_as_its_file_right_after_provisioning_gets_its_secrets_call
     resumed = scheduled(docs, recorded, {SPOKE_2: seen[SPOKE_2]})
     assert rendered(resumed.steps) == [
         "turn device secrets off on Edge ut1-spoke-2",
-        "write Edge ut1-spoke-2 deviceSettings",
+        "write Edge ut1-spoke-2 device settings",
     ]
 
 
 def test_a_provision_interrupted_before_its_secrets_call_resumes_with_it() -> None:
     assert rendered(resume(full()[:7]).steps)[:2] == [
         "turn device secrets off on Edge ut1-hub-1",
-        "write Edge ut1-hub-1 deviceSettings",
+        "write Edge ut1-hub-1 device settings",
     ]
 
 

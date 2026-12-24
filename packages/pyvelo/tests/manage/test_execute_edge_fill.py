@@ -112,7 +112,7 @@ def spoke_line_of(context: Context, step: Write) -> str:
         context.snapshot,
         put=lambda write: put_data(write, context.snapshot, context),
     )
-    return render_step(steps[0])
+    return render_step(steps[0], show_defaults=True)
 
 
 class _Port(BaseModel):
@@ -190,7 +190,7 @@ async def test_an_edge_write_names_the_blocks_it_adds_to_rows_it_leaves(
     assert network(built(context).data, "guest")["fixedIp"] == []
     line = spoke_line(context)
     assert line.startswith(
-        "write Edge ut1-spoke-1 deviceSettings (completes: added routedInterfaces."
+        "write Edge ut1-spoke-1 device settings (also adds routedInterfaces."
     )
     assert "lan.networks" not in line
 
@@ -200,7 +200,7 @@ async def test_an_edge_write_names_a_shared_rows_missing_blocks(
 ) -> None:
     context = await spoke_context(tmp_path, edge=voice_without_ospf)
     assert spoke_line(context).startswith(
-        "write Edge ut1-spoke-1 deviceSettings (completes: added"
+        "write Edge ut1-spoke-1 device settings (also adds"
         " lan.networks.ospf, lan.networks.dhcp.override, lan.networks.ospf.override,"
         " routedInterfaces."
     )
@@ -215,7 +215,7 @@ async def test_an_edge_write_whose_put_changes_nothing_sends_no_fill(
     context = await context_for(fake, U1, store)
     step = Write(SPOKE_1, "deviceSettings", (), "build")
     assert not build_write(step, context.snapshot, context).changes
-    assert spoke_line_of(context, step) == "write Edge ut1-spoke-1 deviceSettings"
+    assert spoke_line_of(context, step) == "write Edge ut1-spoke-1 device settings"
 
 
 async def test_an_edge_write_changing_only_refs_names_the_blocks_it_carries(
@@ -234,8 +234,8 @@ async def test_an_edge_write_changing_only_refs_names_the_blocks_it_carries(
         context.snapshot,
         put=lambda _: PutModule(held, changed_refs),
     )
-    assert render_step(steps[0]).startswith(
-        "write Edge ut1-spoke-1 deviceSettings (completes: added lan.networks.ospf,"
+    assert render_step(steps[0], show_defaults=True).startswith(
+        "write Edge ut1-spoke-1 device settings (also adds lan.networks.ospf,"
     )
 
 

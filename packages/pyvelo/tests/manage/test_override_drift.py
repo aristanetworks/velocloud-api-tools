@@ -29,11 +29,11 @@ GE3: Final = ("interfaces", "GE3")
 OVERRIDE_GE3: Final = ("overrides", "interfaces", "GE3")
 UI_WAN_DHCP: Final = RoutedOverride(mode="routed", role="wan", addressing="dhcp")
 TAKEN_OVER: Final = (
-    "edges/ut1-spoke-2.yaml interfaces.GE3 (deviceSettings): last applied and files"
+    "edges/ut1-spoke-2.yaml interfaces.GE3 (device settings): last applied and files"
     " inherited from the profile, VCO overridden"
 )
 GIVEN_BACK: Final = (
-    "edges/ut1-spoke-2.yaml interfaces.GE3 (deviceSettings): last applied and files"
+    "edges/ut1-spoke-2.yaml interfaces.GE3 (device settings): last applied and files"
     " overridden, VCO inherited from the profile"
 )
 OVERRIDES_YAML: Final = (
@@ -101,11 +101,12 @@ async def test_a_change_inside_a_stated_override_is_a_line_per_field(
     fill_absent(ge3, stamped("edge_routed_first_address"))
     assert await lines(fake, docs, state) == [
         (
-            f"{SPOKE_2_FILE} overrides.interfaces.GE3.address (deviceSettings): last"
+            f"{SPOKE_2_FILE} overrides.interfaces.GE3.address (device settings): last"
             " applied and files absent, VCO 192.0.2.2/30"
         ),
         (
-            f"{SPOKE_2_FILE} overrides.interfaces.GE3.addressing (deviceSettings): last"
+            f"{SPOKE_2_FILE} overrides.interfaces.GE3.addressing (device settings):"
+            " last"
             " applied and files dhcp, VCO static"
         ),
     ]

@@ -21,8 +21,8 @@ SPOKE_PROFILE_SETTINGS: Final = [
     "write Profile ut1-spoke firewall (creation settings)",
     "enable hub ut1-hub-1 on Profile ut1-spoke (Global Segment)",
     "enable backhaul ut1-hub-1 on Profile ut1-spoke (Global Segment)",
-    "write Profile ut1-spoke deviceSettings",
-    "write Profile ut1-spoke QOS",
+    "write Profile ut1-spoke device settings",
+    "write Profile ut1-spoke business policy",
     "write Profile ut1-spoke firewall",
 ]
 

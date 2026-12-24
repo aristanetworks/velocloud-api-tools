@@ -506,7 +506,7 @@ async def test_a_fill_with_no_write_of_its_module_stops_the_run_recording_none(
     done = await execute((), context, store)
     assert done.stop == Stop(
         1,
-        "write Profile ut1-spoke QOS",
+        "write Profile ut1-spoke business policy",
         "the run has no write of the module to complete it",
     )
     assert store.load().completed == {}

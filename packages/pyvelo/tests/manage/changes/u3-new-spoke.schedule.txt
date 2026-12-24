@@ -1,4 +1,4 @@
 build
   1. provision Edge ut1-spoke-3 on ut1-spoke (edge6X0, licence lab-licence)
   2. turn device secrets off on Edge ut1-spoke-3
-  3. write Edge ut1-spoke-3 deviceSettings
+  3. write Edge ut1-spoke-3 device settings

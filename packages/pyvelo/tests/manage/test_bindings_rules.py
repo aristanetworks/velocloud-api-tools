@@ -452,7 +452,7 @@ def test_a_repeated_vpn_segment_holds_the_policy_as_repeated() -> None:
     segments = data["segments"]
     segments.append(copy.deepcopy(segments[0]))
     assert policy(wire_names) == Unrepresentable(
-        "segment 'Global Segment': listed twice in deviceSettings"
+        "segment 'Global Segment': listed twice in device settings"
     )
 
 
@@ -461,7 +461,7 @@ def test_a_policy_segment_without_a_name_holds_the_policy() -> None:
         del segment["segment"]["name"]
 
     assert BUSINESS_POLICY.get(*changed("16-rules", "QOS", unnamed)) == (
-        Unrepresentable("QOS: a segment entry has no segment name")
+        Unrepresentable("business policy: a segment entry has no segment name")
     )
 
 

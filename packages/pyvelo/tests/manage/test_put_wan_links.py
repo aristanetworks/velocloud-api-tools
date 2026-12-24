@@ -387,7 +387,7 @@ def test_writing_no_links_deletes_every_user_link() -> None:
 
 def test_an_edge_without_a_wan_module_is_refused() -> None:
     wire, _ = spoke_with(None)
-    with pytest.raises(PutError, match="module WAN is not read"):
+    with pytest.raises(PutError, match="module WAN links is not read"):
         WAN_LINKS_PUT.put(wire, {}, CTX)
 
 

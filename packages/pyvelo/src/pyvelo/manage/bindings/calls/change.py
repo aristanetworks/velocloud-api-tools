@@ -37,7 +37,7 @@ from pyvelo.manage.operations.roles import (
     EnableHub,
     HubRole,
 )
-from pyvelo.manage.snapshot import ProfileWire, Snapshot, vco_id
+from pyvelo.manage.snapshot import MODULE_NAMES, ProfileWire, Snapshot, vco_id
 
 
 def _role_request[R: (EnableEdgeHub, EnableEdgeBackHaul, DisableEdgeBackHaul)](
@@ -51,7 +51,9 @@ def _role_request[R: (EnableEdgeHub, EnableEdgeBackHaul, DisableEdgeBackHaul)](
         raise OperationError(f"{op.resource.label} is not a profile")
     module = wire.modules.get("deviceSettings")
     if module is None:
-        raise OperationError(f"Profile {op.resource.name!r} has no deviceSettings read")
+        raise OperationError(
+            f"Profile {op.resource.name!r} has no {MODULE_NAMES['deviceSettings']} read"
+        )
     found = segment_row(module, op.segment).get("enterpriseObjectId")
     if not isinstance(found, int):
         raise OperationError(f"segment {op.segment!r} has no enterprise object ID")

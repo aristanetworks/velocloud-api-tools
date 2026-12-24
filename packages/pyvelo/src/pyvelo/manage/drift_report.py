@@ -10,6 +10,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import Final, NamedTuple
 
+from pyvelo.manage.bindings.base import is_module
 from pyvelo.manage.changes import names_in
 from pyvelo.manage.compare import OUTSIDE, RENAMED_OUTSIDE, FieldChange, FieldOutcome
 from pyvelo.manage.flatten import FieldPath, render_bare, render_path
@@ -19,6 +20,7 @@ from pyvelo.manage.model import RESOURCES, ResourceKey
 from pyvelo.manage.model.common import NAME
 from pyvelo.manage.model_path import is_ordered
 from pyvelo.manage.plan import Plan
+from pyvelo.manage.snapshot import MODULE_NAMES
 from pyvelo.manage.steps import binding_field, source_of
 from pyvelo.manage.units import Unit, moved_units
 
@@ -63,13 +65,13 @@ def _where(key: ResourceKey, files: Mapping[ResourceKey, PurePosixPath]) -> str:
 
 def _module(key: ResourceKey, path: FieldPath) -> str:
     source = source_of(key.kind, binding_field(path))
-    return "" if source is None else f" ({source})"
+    return f" ({MODULE_NAMES[source]})" if is_module(source) else ""
 
 
 def _at(
     key: ResourceKey, path: FieldPath, files: Mapping[ResourceKey, PurePosixPath]
 ) -> str:
-    """Where *path* is: its owning file (or resource), field and module."""
+    """Where *path* is: its owning file (or resource), field and any module."""
     return f"{_where(key, files)} {render_path(path)}{_module(key, path)}"
 
 
