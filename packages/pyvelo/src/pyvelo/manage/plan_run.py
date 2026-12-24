@@ -28,6 +28,7 @@ from pyvelo.manage.observe import ObserveError, read_catalogue, read_release
 from pyvelo.manage.pending import Claims, claims
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.problems import Problem
+from pyvelo.manage.profile_refusals import fields_applied, profile_refusals
 from pyvelo.manage.profile_vlan_refusals import (
     edges_on_their_profile,
     profile_vlan_problems,
@@ -194,11 +195,23 @@ def _take_over_problems(documents: Documents, snapshot: Snapshot) -> Iterator[st
 
 
 def _refuse_before_any_call(
-    documents: Documents, snapshot: Snapshot, stranding: Iterable[Problem]
+    documents: Documents,
+    snapshot: Snapshot,
+    seen: Seen,
+    planned: Plan,
+    stranding: Iterable[Problem],
 ) -> None:
-    """Refuse a port take-over v1 cannot make, or a profile change edges block."""
+    """Refuse what no write can state, or edges on the profile block."""
+    profiles = (
+        Problem(
+            documents.files.get(found.profile), render_path(found.path), found.message
+        )
+        for found in profile_refusals(
+            documents, seen, snapshot, applied=fields_applied(planned)
+        )
+    )
     profile_vlans = profile_vlan_problems(documents, snapshot)
-    blocked = map(str, (*profile_vlans, *stranding))
+    blocked = map(str, (*profiles, *profile_vlans, *stranding))
     if refused := (*_take_over_problems(documents, snapshot), *blocked):
         raise ScheduleRefused("refused", refused)
 
@@ -272,7 +285,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     try:
         check_comments(planned.resources)
         stranding = await stranding_problems(client, desired, snapshot, planned)
-        _refuse_before_any_call(desired, snapshot, stranding)
+        _refuse_before_any_call(desired, snapshot, seen, planned, stranding)
         scheduled = _unblocked(
             schedule(planned, desired, seen, foreign_references(snapshot, managed)),
             found.keys(Life.GUARDED, Life.WAITING),

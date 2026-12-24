@@ -23,7 +23,7 @@ from pyvelo.manage.observe import (
 )
 from pyvelo.manage.ownership import Kind, is_object_group
 from pyvelo.manage.read import Observation, read_resource
-from pyvelo.manage.snapshot import EdgeWire, ProfileWire, vco_id, vco_name
+from pyvelo.manage.snapshot import EdgeWire, ProfileWire, Snapshot, vco_id, vco_name
 from pyvelo.manage.state import StateError
 from pyvelo.manage.state_folder import FolderStore
 
@@ -73,6 +73,12 @@ class Enterprise:
         shown = names_of(names[:_MOST_NAMED]) + (f" and {more} more" * (more > 0))
         return f"no {kind_noun(key.kind)} is named {key.name!r}; there is: {shown}"
 
+    def snapshot(self) -> Snapshot:
+        """What the lists show, and the objects read so far."""
+        return self.listing.snapshot(
+            self.catalogue, self._profiles, self._edges, self.listing.groups
+        )
+
     async def read(self, key: ResourceKey) -> Observation:
         """*key*'s object, read once; refused when no one object has its name."""
         if key not in self.ids:
@@ -86,9 +92,7 @@ class Enterprise:
                 )
             await self._read_modules(key, rows[0])
             self.ids[key] = vco_id(rows[0])
-        snapshot = self.listing.snapshot(
-            self.catalogue, self._profiles, self._edges, self.listing.groups
-        )
+        snapshot = self.snapshot()
         found = read_resource(snapshot, key, Names.of(snapshot))
         if found is None:
             raise DraftError(self.missing(key))

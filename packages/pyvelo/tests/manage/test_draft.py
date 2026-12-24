@@ -514,3 +514,13 @@ async def test_a_plan_that_would_add_other_defaults_is_not_sent(fake: FakeVco) -
         now = await draft.plan()
         assert (str(now), now.filled != shown.filled) == (str(shown), True)
     assert writes(fake) == []
+
+
+async def test_a_refused_rule_is_named_as_the_code_names_it(fake: FakeVco) -> None:
+    async with edit(fake.client()) as draft:
+        rules = (await draft.profile(PROFILE)).firewall
+        rule = rules[rules.names()[-1]]
+        rule.protocol, rule.source_ports = "icmp", 443
+        with pytest.raises(DraftError) as refused:
+            _ = await draft.plan()
+    assert f'firewall["{rules.names()[-1]}"].source_ports: ' in str(refused.value)
