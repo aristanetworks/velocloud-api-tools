@@ -17,7 +17,7 @@ from pyvelo.manage.flatten import FieldPath, Flat, render_path, within
 from pyvelo.manage.guard import Guarded
 from pyvelo.manage.identity import ids_by_name, locate_all
 from pyvelo.manage.life import Life
-from pyvelo.manage.lifecycle import LifecycleError, life_of
+from pyvelo.manage.lifecycle import LifecycleError, Refusal, life_of
 from pyvelo.manage.lives import Lives, facts_of, lives
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import RESOURCES, ResourceKey, Target
@@ -273,7 +273,8 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
         return RunReport(None, None, str(error), made, None)
     if found.refused:
         refused = "\n".join(r.render() for r in found.refused)
-        return RunReport(None, None, refused, made, None)
+        refusals = tuple(r for r in found.refused if isinstance(r, Refusal))
+        return RunReport(None, None, refused, made, None, refusals=refusals)
     for key, reading in found.fresh.items():
         store.write_building(key, reading)
     guarded = found.guarded

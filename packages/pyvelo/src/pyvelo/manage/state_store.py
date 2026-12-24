@@ -6,7 +6,7 @@ line = a resource's entry among the IDs: its VCO ID, or a pending create.
 
 import json
 import uuid
-from collections.abc import Callable, Container, Generator, Iterable, Mapping
+from collections.abc import Callable, Collection, Container, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
 from typing import Protocol, final
@@ -48,6 +48,17 @@ def saving() -> Generator[None]:
     try:
         yield
     except OSError as error:
+        raise StateSaveError(f"the state could not be saved: {error}") from error
+
+
+@contextmanager
+def refusals_as_failed_saves() -> Generator[None]:
+    """Raise a store refusal inside it as a failed save: steps may have been sent."""
+    try:
+        yield
+    except StateSaveError:
+        raise
+    except StateError as error:
         raise StateSaveError(f"the state could not be saved: {error}") from error
 
 
@@ -237,7 +248,10 @@ def _check_line(key: ResourceKey, lines: Container[ResourceKey]) -> None:
         raise StateError(f"{key.label}: {NO_LINE}")
 
 
-def _check_ids(ids: Iterable[tuple[ResourceKey, int]]) -> None:
+def _check_ids(ids: Collection[tuple[ResourceKey, int]]) -> None:
+    for key, vco_id in ids:
+        if whole(vco_id) is None:
+            raise StateError(f"{key.label}: {vco_id!r} is not an ID")
     if (shared := shared_id(ids)) is not None:
         raise StateError(f"{shared.key.label}: {shared.reason}")
 
@@ -258,10 +272,12 @@ def _check_completable(key: ModuleKey) -> None:
 
 def _check_state(state: State) -> None:
     _check_enterprise(state)
+    lines = state.id_lines()
+    for key in lines:
+        _check_name(key)
     for key in state.pending:
         _check_no_id(key, state.ids)
     _check_ids(state.ids.items())
-    lines = state.id_lines()
     for key in (*state.previous, *state.building):
         _check_line(key, lines)
     for module in state.completed:
@@ -290,8 +306,6 @@ def _with_pending(state: State, key: ResourceKey) -> State:
 
 def _with_id(state: State, key: ResourceKey, vco_id: int) -> State:
     _check_name(key)
-    if whole(vco_id) is None:
-        raise StateError(f"{key.label}: {vco_id!r} is not an ID")
     ids = {**_less(state.ids, key), key: vco_id}
     _check_ids(ids.items())
     return replace(state, ids=ids, pending=state.pending - {key})

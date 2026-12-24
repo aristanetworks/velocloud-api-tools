@@ -25,6 +25,8 @@ from pyvelo.client.schemas.enterprise import (
     UpdateObjectGroup,
 )
 from pyvelo.manage.compare import Action, FieldOutcome
+from pyvelo.manage.life import Life
+from pyvelo.manage.lifecycle import Refusal
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
 from pyvelo.manage.plan import Plan, render_plan
@@ -133,6 +135,7 @@ async def test_a_recorded_group_replaced_outside_refuses_the_run_naming_both_ids
         f" {made}, but the VCO object with its name has ID {other.id_}; restore the"
         " object or drop its line"
     )
+    assert report.refusals == (Refusal(GROUP, Life.REPLACED, made, other.id_),)
     assert writes(fake) == [INSERT, INSERT, "enterprise/deleteObjectGroup", INSERT]
     assert store_text(tmp_path) == stored
 
@@ -171,6 +174,7 @@ async def test_a_create_over_an_id_line_whose_object_is_gone_is_refused(
         "AddressGroup ut1-dc-servers: the object this run created (ID 4242) is gone;"
         " restore it or drop its line"
     )
+    assert report.refusals == (Refusal(GROUP, Life.LOST_UNMARKED, 4242, None),)
     assert writes(fake) == []
     assert stored(tmp_path).id_lines() == {GROUP: 4242}
 

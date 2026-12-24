@@ -21,11 +21,17 @@ from pyvelo.manage.draft.building import (
 )
 from pyvelo.manage.draft.fields import DraftError, code_text, in_code
 from pyvelo.manage.draft.handles import EdgeHandle, ProfileHandle
-from pyvelo.manage.draft.loading import Enterprise, label_of, recorded_ids
+from pyvelo.manage.draft.loading import (
+    Enterprise,
+    Managed,
+    label_of,
+    managed_objects,
+)
 from pyvelo.manage.draft.nodes import Section
 from pyvelo.manage.draft.planning import (
     DraftPlan,
     draft_plan,
+    lost_objects,
     outside_changes,
 )
 from pyvelo.manage.execute import Stop, execute
@@ -42,7 +48,6 @@ from pyvelo.manage.model import (
 )
 from pyvelo.manage.model.profile import Vpn
 from pyvelo.manage.observe import ObserveError
-from pyvelo.manage.ownership import Kind
 from pyvelo.manage.plan import resource_order
 from pyvelo.manage.plan_run import plan_run, unix_ms
 from pyvelo.manage.profile_refusals import profile_refusals
@@ -51,11 +56,12 @@ from pyvelo.manage.run import full_schedule
 from pyvelo.manage.run_report import RunReport
 from pyvelo.manage.schedule import Schedule
 from pyvelo.manage.snapshot import EdgeWire, Snapshot
-from pyvelo.manage.state import State
+from pyvelo.manage.state import State, StateError, StateSaveError
 from pyvelo.manage.state_store import Store
 from pyvelo.manage.validate import validate
 
 _NAME: Final = "draft"
+_STOPPED: Final = "the draft's last apply stopped partway"
 
 type _Values = Mapping[ResourceKey, Profile | Edge]
 
@@ -107,15 +113,13 @@ class Draft:
     """Edits of profiles and edges, collected and then sent together."""
 
     def __init__(
-        self,
-        client: VcoClientProtocol,
-        enterprise: Enterprise,
-        managed: frozenset[tuple[Kind, int]],
+        self, client: VcoClientProtocol, enterprise: Enterprise, state: Path | None
     ) -> None:
-        """Edit objects of *enterprise*, but none of *managed*."""
+        """Edit objects of *enterprise*, but none that the state folder *state* has."""
         self._client = client
         self._enterprise = enterprise
-        self._managed = managed
+        self._state = state
+        self._managed = self._managed_now()
         self._read: dict[ResourceKey, Observation] = {}
         self._nodes: dict[ResourceKey, Section] = {}
         self._shown: _Shown | None = None
@@ -145,14 +149,13 @@ class Draft:
         shown = self._applicable()
         if not shown.changes:
             return Applied(())
+        self._refuse_newly_managed()
         _, plan, run = await self._planned(sends=True)
         if run is None or plan != shown:
             self._shown = None
             raise DraftError(_replanned(shown, plan))
-        executed = await execute(run.schedule.steps, run.context, run.store)
         self._shown = None
-        if executed.stop is not None:
-            raise self._stopped(executed.stop, plan.calls)
+        await self._send(run, plan.calls)
         self._enterprise.keep(run.context.snapshot)
         for key, found in read_snapshot(run.context.snapshot).items():
             self._read[key] = found
@@ -173,6 +176,38 @@ class Draft:
             raise DraftError(str(shown.plan))
         return shown.plan
 
+    async def _send(self, run: _Run, calls: Sequence[str]) -> None:
+        """Run the steps of *run*, shown as *calls*; a stop closes the draft."""
+        try:
+            executed = await execute(run.schedule.steps, run.context, run.store)
+        except StateSaveError as error:
+            self.close(_STOPPED)
+            raise ApplyStoppedError(
+                f"the apply stopped partway: {error}. What was sent before that is in"
+                " the VCO."
+            ) from error
+        if executed.stop is not None:
+            raise self._stopped(executed.stop, calls)
+
+    def _managed_now(self) -> Managed:
+        if self._state is None:
+            return Managed()
+        return managed_objects(self._state, self._enterprise.identity.logical_id)
+
+    def _is_managed(self, key: ResourceKey) -> bool:
+        return self._managed.holds(key, self._enterprise.ids[key])
+
+    def _refuse_newly_managed(self) -> None:
+        self._managed = self._managed_now()
+        if managed := [key for key in self._nodes if self._is_managed(key)]:
+            raise DraftError(
+                "\n".join(
+                    f"{label_of(key)} is now managed by configuration files; change it"
+                    " there; nothing was sent"
+                    for key in managed
+                )
+            )
+
     def _edited_since(self, shown: _Shown) -> bool:
         """Whether an object differs from the plan or, opened later, its reading."""
         planned = {key: found.value for key, found in self._read.items()}
@@ -188,7 +223,7 @@ class Draft:
             raise DraftError(f"{self._closed}; open a new draft")
 
     def _stopped(self, stop: Stop, calls: Sequence[str]) -> ApplyStoppedError:
-        self.close("the draft's last apply stopped partway")
+        self.close(_STOPPED)
         if stop.step > len(calls):
             at = f"stopped after all {len(calls)} writes ({stop.rendered})"
             before = "They were sent and checked"
@@ -220,7 +255,7 @@ class Draft:
         if key in self._nodes:
             return self._nodes[key]
         found, label = await self._load(key), label_of(key)
-        if (key.kind, self._enterprise.ids[key]) in self._managed:
+        if self._is_managed(key):
             raise DraftError(
                 f"{label} is managed by configuration files; change it there"
             )
@@ -312,16 +347,20 @@ class Draft:
         ids = {key: self._enterprise.ids[key] for key in resources}
         readings = {key: observed_flat(self._read[key]) for key in resources}
         logical_id = self._enterprise.identity.logical_id
-        store = Store(
-            State(None, ids, frozenset(), readings, {}, enterprise=logical_id)
-        )
+        state = State(None, ids, frozenset(), readings, {}, enterprise=logical_id)
+        try:
+            store = Store(state)
+        except StateError as error:
+            raise DraftError(str(error)) from error
         planned = await plan_run(
             documents, self._client, store, version=unix_ms, stamps_comments=sends
         )
         if isinstance(planned, RunReport):
             found = planned.plan
             why = (
-                () if found is None else outside_changes(found, self._readings(values))
+                lost_objects(planned.refusals)
+                if found is None
+                else outside_changes(found, self._readings(values))
             )
             refused = why or (planned.refused or "the engine refused the plan",)
             return values, DraftPlan(refused=refused), None
@@ -383,10 +422,9 @@ async def edit(
 
     *state*, the state folder of configuration files, refuses the objects they manage.
     """
-    managed = frozenset[tuple[Kind, int]]() if state is None else recorded_ids(state)
     with _as_draft_error():
         enterprise = await Enterprise.opened(client)
-    draft = Draft(client, enterprise, managed)
+    draft = Draft(client, enterprise, state)
     try:
         yield draft
     finally:

@@ -41,7 +41,7 @@ from pyvelo.manage.operations.roles import DisableBackhaul, EnableBackhaul
 from pyvelo.manage.read import Seen, building_of, read_snapshot
 from pyvelo.manage.snapshot import MODULE_NAMES, Module, Snapshot
 from pyvelo.manage.state import Sending
-from pyvelo.manage.state_store import Store
+from pyvelo.manage.state_store import Store, refusals_as_failed_saves
 from pyvelo.manage.steps import Call, Step, Write, render_step
 from pyvelo.manage.store_writes import StoreWrite
 from pyvelo.manage.verify import call_problems, write_problems
@@ -342,32 +342,36 @@ async def execute(
     *,
     limit: int | None = None,
 ) -> Executed:
-    """Run *steps* in order, at most *limit*; stop at the first that fails."""
-    check_completions(context)
-    run = _Run(steps, context, store, read_snapshot(context.snapshot))
-    for index, step in enumerate(steps):
-        stop: str | None = None
-        verified = run.seen
-        if limit is not None and index >= limit:
-            stop = "step limit"
-        else:
-            try:
-                await run.run(index)
-            except _Stopped as stopped:
-                stop = str(stopped)
-        if stop is not None:
-            stopped_at = Stop(index + 1, render_step(step), stop)
-            return Executed(index, run.sent, stopped_at, verified)
-    record_unstepped(context, store, {s.resource for s in steps}, run.seen)
-    missed = unwritten_fill(context)
-    if missed is not None:
-        write = Write(missed.resource, missed.module, (), "build")
-        reason = "the run has no write of the module to complete it"
-        return Executed(
-            len(steps),
-            run.sent,
-            Stop(len(steps) + 1, render_step(write), reason),
-            run.seen,
-        )
-    record_unwritten_completions(context, store)
-    return Executed(len(steps), run.sent, None, run.seen)
+    """Run *steps* in order, at most *limit*; stop at the first that fails.
+
+    State the store refuses raises `StateSaveError`.
+    """
+    with refusals_as_failed_saves():
+        check_completions(context)
+        run = _Run(steps, context, store, read_snapshot(context.snapshot))
+        for index, step in enumerate(steps):
+            stop: str | None = None
+            verified = run.seen
+            if limit is not None and index >= limit:
+                stop = "step limit"
+            else:
+                try:
+                    await run.run(index)
+                except _Stopped as stopped:
+                    stop = str(stopped)
+            if stop is not None:
+                stopped_at = Stop(index + 1, render_step(step), stop)
+                return Executed(index, run.sent, stopped_at, verified)
+        record_unstepped(context, store, {s.resource for s in steps}, run.seen)
+        missed = unwritten_fill(context)
+        if missed is not None:
+            write = Write(missed.resource, missed.module, (), "build")
+            reason = "the run has no write of the module to complete it"
+            return Executed(
+                len(steps),
+                run.sent,
+                Stop(len(steps) + 1, render_step(write), reason),
+                run.seen,
+            )
+        record_unwritten_completions(context, store)
+        return Executed(len(steps), run.sent, None, run.seen)

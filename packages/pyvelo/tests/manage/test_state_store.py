@@ -194,6 +194,24 @@ REFUSED: Final[Mapping[str, tuple[Act, str]]] = {
         started_from(owned(State(None, {SPOKE: 1, HUB: 1}, frozenset(), {}, {}))),
         "Profile ut1-hub: 1 is already the ID of Profile ut1-spoke",
     ),
+    "a start with an ID for an empty name": (
+        started_from(
+            owned(State(None, {ResourceKey("Edge", ""): 5}, frozenset(), {}, {}))
+        ),
+        "Edge '': the name cannot be stored: it is empty",
+    ),
+    "a start with a pending create of an overlong name": (
+        started_from(
+            owned(
+                State(None, {}, frozenset({ResourceKey("Profile", "a" * 1000)}), {}, {})
+            )
+        ),
+        "the name cannot be stored",
+    ),
+    "a start with a boolean ID": (
+        started_from(owned(State(None, {EDGE: True}, frozenset(), {}, {}))),
+        "Edge ut1-spoke-1: True is not an ID",
+    ),
     "a start with values and no ID": (
         started_from(owned(State(None, {}, frozenset(), {EDGE: flat({})}, {}))),
         "Edge ut1-spoke-1: no ID line",

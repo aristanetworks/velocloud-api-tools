@@ -17,7 +17,7 @@ from pyvelo.manage.execute_record import read_back
 from pyvelo.manage.flatten import FieldPath, render_path
 from pyvelo.manage.guard import Guarded
 from pyvelo.manage.life import Life
-from pyvelo.manage.lifecycle import scheduled_life
+from pyvelo.manage.lifecycle import Refusal, scheduled_life
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.operations import is_create, is_delete, is_rename
 from pyvelo.manage.pending import Claims
@@ -137,6 +137,8 @@ class RunReport:
     """The file each resource the files state came from."""
     written: tuple[Written, ...] = ()
     """What the run did to each object, as read back from the VCO."""
+    refusals: tuple[Refusal, ...] = ()
+    """The resources whose life refused the run; *refused* says each as text."""
 
     @property
     def ok(self) -> bool:

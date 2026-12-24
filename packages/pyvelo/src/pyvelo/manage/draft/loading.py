@@ -1,9 +1,10 @@
 """Reading the objects a draft edits, and those they refer to, from one enterprise."""
 
+import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Final, Self
+from typing import Final, NamedTuple, Self
 
 from pyvelo.client.enums.edge import GetEnterpriseEdgeListWith
 from pyvelo.client.protocol import VcoClientProtocol
@@ -138,19 +139,38 @@ def _profile_id(row: Mapping[str, Json]) -> Json:
     return as_object(as_object(row.get("configuration")).get("enterprise")).get("id")
 
 
-def recorded_ids(state: Path) -> frozenset[tuple[Kind, int]]:
-    """Each object the configuration files under *state*, a state folder, manage."""
+class Managed(NamedTuple):
+    """The objects that configuration files manage in one enterprise."""
+
+    ids: frozenset[tuple[Kind, int]] = frozenset()
+    pending: frozenset[ResourceKey] = frozenset()
+    """The creates sent whose ID is not known yet, so found by name."""
+
+    def holds(self, key: ResourceKey, number: int) -> bool:
+        """Whether the files manage *key*'s object, which has the VCO ID *number*."""
+        return (key.kind, number) in self.ids or key in self.pending
+
+
+def managed_objects(state: Path, enterprise: uuid.UUID) -> Managed:
+    """What the files whose state is under *state* manage in *enterprise*."""
     if not state.is_dir():
         raise DraftError(f"there is no state folder at {state}")
-    targets = sorted(folder.name for folder in state.iterdir() if folder.is_dir())
     try:
-        found = [read_state(state, target) for target in targets]
+        targets = sorted(folder.name for folder in state.iterdir() if folder.is_dir())
+        read = [read_state(state, target) for target in targets]
+    except OSError as error:
+        raise DraftError(f"cannot list {state}: {error.strerror}") from error
     except StateError as error:
         raise DraftError(str(error)) from error
-    if not any(target.id_lines() for target in found):
+    found = [target for target in read if target.enterprise == enterprise]
+    if not found:
         raise DraftError(
-            f"{state} holds no state; give the folder that `apply` is given as --state"
+            f"{state} holds no state of this enterprise; give the folder that apply is"
+            " given as --state"
         )
-    return frozenset(
-        (key.kind, number) for target in found for key, number in target.ids.items()
+    return Managed(
+        frozenset(
+            (key.kind, number) for target in found for key, number in target.ids.items()
+        ),
+        frozenset(key for target in found for key in target.pending),
     )
