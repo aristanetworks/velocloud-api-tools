@@ -212,11 +212,16 @@ def _rollback(
     commit: str,
     client: VcoClientProtocol | None,
 ) -> int:
-    async def act(vco: VcoClientProtocol, selection: Selection) -> RunReport:
-        with opened_store(state, documents.target.name) as store:
-            return await roll_back(documents, vco, store, selection, commit=commit)
-
-    report = _settled(documents, named, client, act, read_only=False)
+    with opened_store(state, documents.target.name) as store:
+        report = _settled(
+            documents,
+            named,
+            client,
+            lambda vco, selection: roll_back(
+                documents, vco, store, selection, commit=commit
+            ),
+            read_only=False,
+        )
     return report if isinstance(report, int) else _reported(report)
 
 

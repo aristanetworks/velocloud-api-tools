@@ -6,6 +6,8 @@ from typing import Any, Final
 import pytest
 from execute_helpers import (
     first_network,
+    group_folder,
+    group_row,
     lower_default_rule,
     observed_documents,
     record_in,
@@ -20,6 +22,7 @@ from lab_vco import RELEASE, VERSION_READ
 from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.schemas.enterprise import InsertObjectGroup
 from pyvelo.core.json import Json
+from pyvelo.manage.__main__ import main
 from pyvelo.manage.compare import Action
 from pyvelo.manage.flatten import FieldPath, flatten
 from pyvelo.manage.guard import Guarded
@@ -46,7 +49,7 @@ from schedule_helpers import (
     SPOKE_2,
     planned_from,
 )
-from state_helpers import stopped_before, stored
+from state_helpers import LIMIT, started, stopped_before, stored
 
 INSERT_GROUP: Final = "enterprise/insertObjectGroup"
 DISK_FULL: Final = OSError("disk full")
@@ -97,6 +100,29 @@ async def test_a_create_is_on_disk_as_pending_when_it_is_sent(tmp_path: Path) ->
     fake.edit_before_next(INSERT_GROUP, lambda: on_disk.append(stored(tmp_path)))
     assert (await run(fake, GROUP_ONLY, tmp_path)).ok
     assert [state.pending for state in on_disk] == [{GROUP}]
+
+
+async def test_two_applies_lose_no_id(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake, other, state = FakeVco(), FakeVco(), tmp_path / "state"
+    files = str(group_folder(tmp_path))
+    command = ["apply", files, "--state", str(state), "--commit", "c2"]
+    second: list[int] = []
+
+    def apply_again() -> None:
+        run_again = started(lambda: main(command, client=other.client()))
+        second.append(run_again.result(LIMIT))
+
+    fake.edit_before_next(INSERT_GROUP, apply_again)
+    assert (await run(fake, GROUP_ONLY, state)).ok
+    assert second == [3]
+    assert capsys.readouterr().out == (
+        "refused: another run is using the state of lab; wait for it to finish\n"
+    )
+    assert other.calls == []
+    number, _ = await group_row(fake, GROUP.name)
+    assert stored(state).ids == {GROUP: number}
 
 
 async def test_a_full_disk_before_a_create_sends_nothing(tmp_path: Path) -> None:

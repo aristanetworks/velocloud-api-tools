@@ -1,3 +1,4 @@
+import shutil
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from dataclasses import replace
 from ipaddress import IPv4Network
@@ -28,7 +29,7 @@ from pyvelo.manage.state_files import opened_store
 from pyvelo.manage.state_store import Store
 from pyvelo.manage.steps import Step
 from schedule_documents import DOCS, GROUP_ONLY, with_guest_lease, with_profile
-from schedule_helpers import GROUP, SPOKE, load
+from schedule_helpers import GROUP, HUB_AND_SPOKES, SPOKE, load
 from state_helpers import stored
 from wire_approx import comparable
 
@@ -262,6 +263,14 @@ async def rename_group(fake: FakeVco, new: str) -> None:
 
 GROUP_X: Final = ResourceKey("AddressGroup", "ut1-dc-x")
 GROUP_FILE: Final = "objects/address-groups/ut1-dc-servers.yaml"
+
+
+def group_folder(root: Path) -> Path:
+    folder = root / "docs"
+    (folder / GROUP_FILE).parent.mkdir(parents=True)
+    for name in ("target.yaml", GROUP_FILE):
+        _ = shutil.copyfile(HUB_AND_SPOKES / name, folder / name)
+    return folder
 
 
 def device_settings_row(fake: FakeVco, configuration: int) -> Row:

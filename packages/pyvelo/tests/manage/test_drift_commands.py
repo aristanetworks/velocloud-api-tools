@@ -7,6 +7,7 @@ import pytest
 from execute_helpers import (
     GROUP_FILE,
     U1,
+    group_folder,
     group_row,
     record_all,
     shorten_guest_lease,
@@ -19,20 +20,12 @@ from pyvelo.client.schemas.enterprise import UpdateObjectGroup
 from pyvelo.manage.__main__ import main
 from pyvelo.manage.state_files import opened_store
 from schedule_helpers import GROUP, HUB_AND_SPOKES, SPOKE
-from state_helpers import stopped_before, stored
+from state_helpers import needs_permissions, stopped_before, stored
 
 APPLIED: Final = (
     "build\n  1. create AddressGroup ut1-dc-servers\n"
     "changed\n  AddressGroup ut1-dc-servers\n    + created\n"
 )
-
-
-def group_folder(root: Path) -> Path:
-    folder = root / "docs"
-    (folder / GROUP_FILE).parent.mkdir(parents=True)
-    for name in ("target.yaml", GROUP_FILE):
-        _ = shutil.copyfile(HUB_AND_SPOKES / name, folder / name)
-    return folder
 
 
 async def edit_group(fake: FakeVco, name: str = "elsewhere") -> None:
@@ -235,6 +228,7 @@ def test_a_malformed_state_file_refuses_the_command_and_sends_nothing(
     assert fake.calls == []
 
 
+@needs_permissions
 @pytest.mark.parametrize("verb", COMMANDS, ids=lambda verb: verb[0])
 def test_a_state_file_that_cannot_be_read_refuses_the_command(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], verb: Verb
@@ -257,5 +251,7 @@ def test_a_file_where_the_state_folder_should_be_refuses_the_command(
     state.mkdir()
     (state / "lab").touch()
     assert main(state_command(tmp_path, verb), client=fake.client()) == 3
-    assert capsys.readouterr() == ("refused: lab/resources: Not a directory\n", "")
+    locks = verb[0] in {"apply", "rollback"}
+    reason = "File exists" if locks else "Not a directory"
+    assert capsys.readouterr() == (f"refused: lab: {reason}\n", "")
     assert fake.calls == []
