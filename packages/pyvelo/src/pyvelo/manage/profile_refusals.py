@@ -5,7 +5,7 @@ Dormant settings: what the VCO keeps for a VPN or cloud security that is off; tu
     it on brings them back, so those the model cannot state would come on unseen.
 """
 
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from collections.abc import Set as AbstractSet
 from difflib import get_close_matches
 from typing import Final, Literal, NamedTuple
@@ -17,14 +17,20 @@ from pyvelo.manage.bindings.base import Read, Unrepresentable
 from pyvelo.manage.bindings.cloud_security_get import automated, dormant_css_problem
 from pyvelo.manage.bindings.cloud_security_put import automated_service
 from pyvelo.manage.bindings.desired import Desired, PutError
-from pyvelo.manage.bindings.helpers import per_segment
+from pyvelo.manage.bindings.helpers import (
+    as_object,
+    module_data,
+    per_segment,
+    rows_at,
+)
 from pyvelo.manage.bindings.hub_use import HubUse, hub_uses
-from pyvelo.manage.bindings.vpn_get import dormant_vpn_problem
+from pyvelo.manage.bindings.vpn_get import dormant_vpn_problem, hub_services
 from pyvelo.manage.compare import FieldOutcome
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import Edge, Profile, ResourceKey
 from pyvelo.manage.model.common import names_of
+from pyvelo.manage.model.policy import DefaultRuleAction, rule_actions
 from pyvelo.manage.model.profile import Segment
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.read import Seen
@@ -180,6 +186,58 @@ def _stranded(
             )
 
 
+def _actions(profile: Profile | None) -> dict[FieldPath, DefaultRuleAction]:
+    return {
+        path: action
+        for name, segment in (profile.segments if profile else {}).items()
+        for path, action in rule_actions(
+            ("segments", name), segment.business_policy, segment.default_rules
+        )
+    }
+
+
+def _stored_ports(wire: ProfileWire) -> set[str]:
+    models = as_object(module_data(wire, "deviceSettings").get("models")).values()
+    return {
+        name
+        for model in map(as_object, models)
+        for port in (
+            *rows_at(model, "routedInterfaces"),
+            *rows_at(model, "lan", "interfaces"),
+        )
+        if isinstance(name := port.get("name"), str)
+    }
+
+
+def _not_stored(
+    profile: Profile,
+    before: Profile | None,
+    wire: ProfileWire,
+    held: Collection[FieldPath],
+    edge_names: Mapping[str, str],
+) -> Iterator[tuple[FieldPath, str]]:
+    """Each hub or port that a changed rule names and *wire* does not have.
+
+    Only those of a VPN or ports that cannot be read; the model checks the rest.
+    """
+    logical_ids = {name: number for number, name in edge_names.items()}
+    unread_ports = any(path[0] == "models" for path in held if path)
+    had = _actions(before)
+    for path, action in _actions(profile).items():
+        if action == had.get(path):
+            continue
+        segment, port = path[1], action.steering.port
+        if ("segments", segment, "vpn") in held:
+            for hub in action.backhaul_hubs:
+                if not hub_services(wire, segment, logical_ids.get(hub, "")):
+                    yield (
+                        (*path, "backhaul_hubs"),
+                        f"{hub} is not a VPN hub of the segment",
+                    )
+        if unread_ports and port is not None and port not in _stored_ports(wire):
+            yield (*path, "steering", "port"), f"{port} is not a port of the profile"
+
+
 def _held(path: FieldPath, held: Mapping[FieldPath, str]) -> bool:
     """Whether the module that the setting at *path* is saved in is not written."""
     source = source_of("Profile", binding_field(path))
@@ -206,6 +264,7 @@ def profile_refusals(
         found = [*_unknown(profile, before, families)]
         if (wire := snapshot.profiles.get(profile.name)) is not None:
             found += _dormant(profile, wire)
+            found += _not_stored(profile, before, wire, held, snapshot.edge_names)
             if before is not None and (unread := holding("Profile", held, "QOS")):
                 dropped = _dropped(profile, before, documents.edges)
                 uses = hub_uses(wire, snapshot.edge_names)

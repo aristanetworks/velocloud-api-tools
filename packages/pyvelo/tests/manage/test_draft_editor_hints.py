@@ -9,7 +9,16 @@ from pydantic import BaseModel, TypeAdapter
 from pydantic.fields import FieldInfo
 from pyvelo.manage.flatten import unwrap
 from pyvelo.manage.model.edge import Bgp, FilterRule, Neighbor
-from pyvelo.manage.model.profile import FirewallMatch, FirewallRule
+from pyvelo.manage.model.policy import (
+    BusinessPolicyRule,
+    DefaultRuleAction,
+    DefaultRuleName,
+    PolicyAction,
+    PolicyMatch,
+    PolicyRoutes,
+    Steering,
+)
+from pyvelo.manage.model.profile import LIFTED, FirewallMatch, FirewallRule
 
 _HEAD: Final = """\
 from pyvelo.manage.draft import EdgeHandle, ProfileHandle
@@ -18,9 +27,12 @@ from pyvelo.manage.draft import EdgeHandle, ProfileHandle
 def edit(branch: ProfileHandle, edge: EdgeHandle) -> None:
     """
 _NAMED: Final = {"add_after", "add_before", "add_first", "add_last", "names", "remove"}
+_PROFILE: Final = {"business_policy", "default_rules", "firewall"}
 _BY_NAME: Final = {"add", "items", "names", "remove"}
 _BY_POSITION: Final = {"add_first", "add_last", "remove"}
 _RULE: Final = 'branch.firewall["block-guest"]'
+_POLICY_RULE: Final = 'branch.business_policy["web"]'
+_DEFAULT_RULE: Final = 'branch.default_rules["Default-Any-Other"]'
 _NEIGHBOR: Final = 'edge.bgp.neighbors["192.0.2.1"]'
 _FILTER_RULE: Final = 'edge.bgp.filters["corp"][0]'
 _TEXT_TYPES: Final[tuple[object, ...]] = (IPv4Address, IPv4Network)
@@ -44,8 +56,17 @@ _PLACES: Final = (
         _RULE,
         (FirewallRule, FirewallMatch),
         methods=frozenset({"position"}),
-        left_out=frozenset({"match"}),
+        left_out=frozenset(LIFTED[FirewallRule]),
     ),
+    _Place(
+        _POLICY_RULE,
+        (BusinessPolicyRule, PolicyMatch, PolicyAction),
+        methods=frozenset({"position"}),
+        left_out=frozenset(LIFTED[BusinessPolicyRule]),
+    ),
+    _Place(f"{_POLICY_RULE}.routes", (PolicyRoutes,)),
+    _Place(f"{_POLICY_RULE}.steering", (Steering,)),
+    _Place(_DEFAULT_RULE, (DefaultRuleAction,)),
     _Place("edge.bgp", (Bgp,), methods=frozenset({"is_on", "turn_off"})),
     _Place(_NEIGHBOR, (Neighbor,)),
     _Place(_FILTER_RULE, (FilterRule,)),
@@ -93,12 +114,14 @@ def test_a_handle_offers_its_settings_and_nothing_else(
     ("handle", "methods"),
     [
         ("branch.firewall", _NAMED),
+        ("branch.business_policy", _NAMED),
+        ("branch.default_rules", {"items", "names"}),
         ("edge.bgp.neighbors", _BY_NAME),
         ("edge.bgp.filters", _BY_NAME),
         ('edge.bgp.filters["corp"]', _BY_POSITION),
-        ("branch", {"firewall", "segment"}),
+        ("branch", _PROFILE | {"segment"}),
         ("edge", {"bgp", "segment"}),
-        ('branch.segment("Global Segment")', {"firewall"}),
+        ('branch.segment("Global Segment")', _PROFILE),
         ('edge.segment("Global Segment")', {"bgp"}),
     ],
 )
@@ -142,7 +165,10 @@ def test_a_setting_that_takes_text_gives_an_example_it_accepts(
     assert adapter.validate_python(example[1]) is not None
 
 
+_POLICY_MODELS: Final = (BusinessPolicyRule, PolicyMatch, PolicyAction)
 _ADDS: Final = [
+    ('branch.business_policy.add_first("a", ', _POLICY_MODELS),
+    ('branch.business_policy.add_after("b", "a", ', _POLICY_MODELS),
     ('branch.firewall.add_first("a", ', (FirewallRule, FirewallMatch)),
     ('branch.firewall.add_last("a", ', (FirewallRule, FirewallMatch)),
     ('branch.firewall.add_before("b", "a", ', (FirewallRule, FirewallMatch)),
@@ -160,7 +186,7 @@ def test_adding_explains_each_setting(
     parameters, text = editor.signature(f"{call}|)")
     types = {p.partition(":")[0]: p for p in parameters}
     fields = {n: i for m in models for n, i in m.model_fields.items()}
-    for name in fields.keys() - {"match", "name"}:
+    for name in fields.keys() - {"name", *LIFTED.get(models[0], ())}:
         assert f"{name}=" in offered
         assert ": " in types[name]
         assert not re.search(r"\b(Any|Unknown|object)\b", types[name])
@@ -171,6 +197,15 @@ def test_adding_explains_each_setting(
     ("line", "choices"),
     [
         ('branch.firewall.add_first("a", action="|")', {"allow", "deny"}),
+        (
+            'branch.business_policy.add_last("a", priority="|")',
+            {"high", "normal", "low"},
+        ),
+        (
+            'branch.business_policy.add_last("a", routes={"internet": "|"})',
+            {"multi-path", "direct", "backhaul"},
+        ),
+        ('branch.default_rules["|"]', set(get_args(DefaultRuleName.__value__))),
         (f'{_RULE}.source = {{"|"}}', {"address_group", "service_group"}),
         (f'{_RULE}.source_ports = {{"|"}}', {"low", "high"}),
     ],
@@ -194,6 +229,13 @@ def test_choices_are_offered_inside_a_call_and_a_mapping(
         f'{_NEIGHBOR}.inbound = "corp"',
         'edge.bgp.neighbors.add("192.0.2.1")',
         "edge.bgp = None",
+        f'{_POLICY_RULE}.priority = "hihg"',
+        f'{_POLICY_RULE}.routes = "direct"',
+        f'{_POLICY_RULE}.routes.internet = "drect"',
+        f'{_POLICY_RULE}.routes.internt = "direct"',
+        'branch.business_policy.add_last("a", routes={"internt": "direct"})',
+        'branch.default_rules["Default-Other"].priority = "low"',
+        'branch.default_rules.remove("Default-Any-Other")',
     ],
 )
 def test_wrong_code_is_marked(editor: Editor, line: str) -> None:
@@ -209,6 +251,14 @@ branch.firewall.add_first("block-guest", action="deny", source="10.20.0.0/16")
     rule.destination_ports = {{"low": 8000, "high": 8100}}
     rule.destination_ports = 443
     rule.source = None
+    web = branch.business_policy.add_last(
+        "web", priority="high", category="Web", routes={{"internet": "direct"}}
+    )
+    web.routes.internet = "backhaul"
+    web.backhaul_hubs = ["DC-East"]
+    web.steering.loss_pct = 0.5
+    web.position = 1
+    {_DEFAULT_RULE}.priority = "low"
     guest = branch.segment("Guest")
     guest.firewall.add_first(
         "block-dns", action="deny", protocol="udp", destination_ports=53

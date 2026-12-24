@@ -3,17 +3,20 @@
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from functools import partial
+from itertools import chain
 from typing import Final, NamedTuple, override
+
+from pydantic import BaseModel
 
 from pyvelo.core.json import ABSENT, Json, Value, is_dict, is_list
 from pyvelo.manage.compare import FieldChange, FieldOutcome
-from pyvelo.manage.flatten import FieldPath, render_bare
+from pyvelo.manage.flatten import FieldPath, is_model, render_bare, shape_of
 from pyvelo.manage.listed import entry_lines, move_lines, moved, place
 from pyvelo.manage.model import RESOURCES, ResourceKey
-from pyvelo.manage.model.profile import LIFTED, FirewallRule
-from pyvelo.manage.model_path import is_ordered
+from pyvelo.manage.model.profile import LIFTED
+from pyvelo.manage.model_path import is_ordered, item_model, known_steps
 
-_MATCH: Final = LIFTED[FirewallRule]
+_LIFTED: Final = frozenset(chain.from_iterable(LIFTED.values()))
 
 
 class Wording(NamedTuple):
@@ -131,34 +134,60 @@ def indented(lines: Iterable[str]) -> list[str]:
     return [f"  {line}" for line in lines]
 
 
+def _stated(item: Mapping[str, Json]) -> dict[str, Json]:
+    return {
+        name: value
+        for name, value in _lifted(item)
+        if name != "name" and value not in (None, [], {})
+    }
+
+
 def _shown(value: Value) -> str:
     if is_dict(value):
-        stated = {
-            path[-1]: item
-            for path, item in _settings(value).items()
-            if path != ("name",) and item not in (None, [], {})
-        }
-        return ", ".join(f"{name} {_shown(v)}" for name, v in stated.items())
+        return ", ".join(f"{n} {_grouped(v)}" for n, v in _stated(value).items())
     if is_list(value) and not any(is_dict(i) or is_list(i) for i in value):
         return ", ".join(map(render_bare, value)) or "(none)"
     return render_bare(value)
 
 
-def _settings(item: Mapping[str, Json]) -> dict[FieldPath, Json]:
-    """Each setting of *item*, a rule's match settings among them, by path."""
-    match = item.get(_MATCH)
-    if not is_dict(match):
-        return {(name,): value for name, value in item.items()}
-    rest: dict[FieldPath, Json] = {(n,): v for n, v in item.items() if n != _MATCH}
-    return rest | {(_MATCH, name): value for name, value in match.items()}
+def _grouped(value: Json) -> str:
+    """*value* beside other settings: in brackets when it is several of its own."""
+    if is_dict(value):
+        several = len(_stated(value)) > 1
+    else:
+        several = is_list(value) and len(value) > 1
+    return f"({_shown(value)})" if several else _shown(value)
 
 
-def _differing(before: Value, after: Value) -> Iterator[tuple[FieldPath, Value, Value]]:
+def _lifted(item: Mapping[str, Json]) -> Iterator[tuple[str, Json]]:
+    """Each setting of *item* by name, then those of a rule's match and action."""
+    lifted = {n: v for n, v in item.items() if n in _LIFTED and is_dict(v)}
+    yield from ((name, value) for name, value in item.items() if name not in lifted)
+    for settings in lifted.values():
+        yield from settings.items()
+
+
+def _settings(
+    item: Mapping[str, Json], model: type[BaseModel] | None
+) -> Iterator[tuple[FieldPath, Json]]:
+    """Each setting of *item*, a *model*, with those of the settings nested in it."""
+    for name, value in item.items():
+        info = None if model is None else model.model_fields.get(name)
+        core = None if info is None else shape_of(info.annotation, info.metadata)[0]
+        if is_model(core) and is_dict(value):
+            yield from (((name, *path), v) for path, v in _settings(value, core))
+        else:
+            yield (name,), value
+
+
+def _differing(
+    before: Value, after: Value, model: type[BaseModel] | None
+) -> Iterator[tuple[FieldPath, Value, Value]]:
     """The settings that differ between two forms of an item, or the whole values."""
     if not (is_dict(before) and is_dict(after)):
         yield (), before, after
         return
-    old, new = _settings(before), _settings(after)
+    old, new = (dict(_settings(item, model)) for item in (before, after))
     for path in dict.fromkeys([*old, *new]):
         was, now = (_or_absent(settings.get(path)) for settings in (old, new))
         if was != now:
@@ -194,9 +223,9 @@ def changes_of(
         setting = wording.setting(key, path)
         if path in orders:
             if moved(names_in(before), names_in(after)):
-                item = partial(_item_setting, wording, key, path)
+                named = partial(_item_setting, wording, key, path)
                 yield OrderChange(
-                    label, setting, before, after, item, wording.whole_order
+                    label, setting, before, after, named, wording.whole_order
                 )
         elif before is ABSENT and (names := orders.get(path[:-1])):
             at = place(names, names.index(path[-1]) + 1)
@@ -204,5 +233,6 @@ def changes_of(
         elif _has_entries(before) or _has_entries(after):
             yield EntriesChange(label, setting, before, after, wording.whole_list)
         elif {} not in (before, after):
-            for part, was, now in _differing(before, after):
+            item = item_model(known_steps(model, path))
+            for part, was, now in _differing(before, after, item):
                 yield Change(label, wording.setting(key, (*path, *part)), was, now)

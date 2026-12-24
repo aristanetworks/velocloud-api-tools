@@ -9,6 +9,7 @@ from typing import Final, NamedTuple
 
 from pyvelo.core.json import Json, same_json
 from pyvelo.manage.bindings.base import Source
+from pyvelo.manage.bindings.business_policy_put import rule_keys_added
 from pyvelo.manage.bindings.helpers import edge_profile_data, module_data
 from pyvelo.manage.bindings.module_writes import module_payload
 from pyvelo.manage.completion import Decision, FillAction, Inputs, WriteKind, decide
@@ -218,6 +219,8 @@ def _completing(
         return step
     else:
         blocks = blocks_added_after_put(module, built.data, held, fill)
+    if module == "QOS" and built is not None:
+        blocks += rule_keys_added(held, built.data)
     return replace(step, completes=blocks)
 
 

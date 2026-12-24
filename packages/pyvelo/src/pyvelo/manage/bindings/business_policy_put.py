@@ -1,6 +1,7 @@
 """Writes of a profile's business policy rules and its default rules' actions."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from typing import Final
 
 from pyvelo.core.json import Json, copy_json, is_dict
 from pyvelo.manage.bindings.base import Unrepresentable
@@ -20,6 +21,7 @@ from pyvelo.manage.bindings.helpers import (
 from pyvelo.manage.bindings.policy_action_get import ActionParts, Place
 from pyvelo.manage.bindings.policy_action_put import write_action
 from pyvelo.manage.bindings.put_helpers import (
+    lacked,
     put_keyed,
     rebuilt,
     segment_entry,
@@ -42,6 +44,17 @@ from pyvelo.manage.model.policy import (
 )
 from pyvelo.manage.snapshot import ProfileWire
 from pyvelo.wire import template
+
+
+def _rule_action() -> Json:
+    return as_object(template("business_policy_rule")).get("action")
+
+
+_RULE_ACTIONS: Final[Mapping[str, Callable[[], Json]]] = {
+    "rules": _rule_action,
+    "defaults": lambda: template("default_rule_action"),
+}
+"""The action whose key set an edited rule gets, per list of rules."""
 
 
 def _place(wire: ProfileWire, segment: str) -> Place:
@@ -110,8 +123,9 @@ def _patch(
     *,
     new: bool = False,
 ) -> None:
-    model = as_object(template("business_policy_rule")).get("action")
-    action = _action(row.get("action"), model, rule.action, place, ctx)
+    action = _action(
+        row.get("action"), _RULE_ACTIONS["rules"](), rule.action, place, ctx
+    )
     _write_match(row, action, rule, ctx, new=new)
     row |= {"name": rule.name, "action": action}
 
@@ -170,7 +184,7 @@ def _write_defaults(
     at = {row.get("name"): i for i, row in enumerate(rows) if is_dict(row)}
     if missing := [name for name in actions if name not in at]:
         raise PutError(f"segment {place.segment!r} has no {', '.join(missing)}")
-    model = template("default_rule_action")
+    model = _RULE_ACTIONS["defaults"]()
     written = list(rows)
     for name, action in actions.items():
         row = as_object(rows[at[name]])
@@ -198,3 +212,21 @@ def put_default_rules(
             )
 
     return with_module(wire, "QOS", change)
+
+
+def rule_keys_added(
+    held: dict[str, Json], built: dict[str, Json]
+) -> tuple[tuple[str, ...], ...]:
+    """The action keys the rules *built* changes lack in *held*, each named once."""
+    found: dict[tuple[str, ...], None] = {}
+    for old, new in zip(
+        rows_at(held, "segments"), rows_at(built, "segments"), strict=False
+    ):
+        for rules, model in _RULE_ACTIONS.items():
+            before = {rule_name(row): row for row in rows_at(old, rules)}
+            for row in rows_at(new, rules):
+                was = before.get(rule_name(row))
+                if was is not None and was != row:
+                    paths = lacked(model(), was.get("action"))
+                    found |= dict.fromkeys((rules, "action", *p) for p in paths)
+    return tuple(found)
