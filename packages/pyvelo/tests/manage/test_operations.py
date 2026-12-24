@@ -67,9 +67,9 @@ def test_phases() -> None:
         UpdateAddressGroupPrefixes(GROUP, (NET_99,)),
         EnableHub(SPOKE, HUB_1, GLOBAL_SEGMENT),
         EnableBackhaul(SPOKE, HUB_1, GLOBAL_SEGMENT),
+        DisableBackhaul(SPOKE, HUB_1, GLOBAL_SEGMENT),
     ]
     remove: list[Operation] = [
-        DisableBackhaul(SPOKE, HUB_1, GLOBAL_SEGMENT),
         DeleteEdge(SPOKE_1),
         DeleteProfile(SPOKE),
         DeleteAddressGroup(GROUP),

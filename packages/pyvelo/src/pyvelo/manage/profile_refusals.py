@@ -5,7 +5,7 @@ Dormant settings: what the VCO keeps for a VPN or cloud security that is off; tu
     it on brings them back, so those the model cannot state would come on unseen.
 """
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from collections.abc import Set as AbstractSet
 from difflib import get_close_matches
 from typing import Final, Literal, NamedTuple
@@ -13,16 +13,17 @@ from typing import Final, Literal, NamedTuple
 from pydantic import BaseModel
 
 from pyvelo.core.json import is_dict
-from pyvelo.manage.bindings.base import Unrepresentable
+from pyvelo.manage.bindings.base import Read, Unrepresentable
 from pyvelo.manage.bindings.cloud_security_get import automated, dormant_css_problem
 from pyvelo.manage.bindings.cloud_security_put import automated_service
 from pyvelo.manage.bindings.desired import Desired, PutError
 from pyvelo.manage.bindings.helpers import per_segment
+from pyvelo.manage.bindings.hub_use import HubUse, hub_uses
 from pyvelo.manage.bindings.vpn_get import dormant_vpn_problem
 from pyvelo.manage.compare import FieldOutcome
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.load import Documents
-from pyvelo.manage.model import Profile, ResourceKey
+from pyvelo.manage.model import Edge, Profile, ResourceKey
 from pyvelo.manage.model.common import names_of
 from pyvelo.manage.model.profile import Segment
 from pyvelo.manage.plan import Plan
@@ -146,6 +147,39 @@ def fields_applied(plan: Plan) -> Fields:
     }
 
 
+def _dropped(
+    profile: Profile, before: Profile, edges: Mapping[str, Edge]
+) -> Iterator[tuple[str, str]]:
+    """Each hub, after its segment, that *profile* no longer lists by any name."""
+    for name, segment in profile.segments.items():
+        old = before.segments.get(name)
+        hubs = () if segment.vpn is None else segment.vpn.hubs
+        kept = {*hubs, *(edges[hub].renamed_from for hub in hubs if hub in edges)}
+        if old is not None and old.vpn is not None:
+            yield from ((name, hub) for hub in old.vpn.hubs if hub not in kept)
+
+
+def _stranded(
+    dropped: Iterable[tuple[str, str]], uses: Read[tuple[HubUse, ...]], reason: str
+) -> Iterator[tuple[FieldPath, str]]:
+    """Each dropped hub that rules which cannot be written, for *reason*, may use."""
+    for segment, hub in dropped:
+        rules = (
+            ["may still use"]
+            if isinstance(uses, Unrepresentable)
+            else [
+                f'rule "{use.rule}" still uses'
+                for use in uses
+                if (use.segment, use.hub) == (segment, hub)
+            ]
+        )
+        for rule in rules:
+            yield (
+                ("segments", segment, "vpn", "hubs"),
+                f"the business policy {rule} {hub} and cannot be changed: {reason}",
+            )
+
+
 def _held(path: FieldPath, held: Mapping[FieldPath, str]) -> bool:
     """Whether the module that the setting at *path* is saved in is not written."""
     source = source_of("Profile", binding_field(path))
@@ -167,11 +201,15 @@ def profile_refusals(
     for profile in documents.profiles.values():
         key = ResourceKey("Profile", profile.name)
         seen = observed.get(key)
+        held = {} if seen is None else seen.held
         before = seen.value if seen and isinstance(seen.value, Profile) else None
         found = [*_unknown(profile, before, families)]
         if (wire := snapshot.profiles.get(profile.name)) is not None:
             found += _dormant(profile, wire)
-        held = {} if seen is None else seen.held
+            if before is not None and (unread := holding("Profile", held, "QOS")):
+                dropped = _dropped(profile, before, documents.edges)
+                uses = hub_uses(wire, snapshot.edge_names)
+                found += _stranded(dropped, uses, held[unread])
         for path, message in found:
             unsent = applied is not None and (key, binding_field(path)) not in applied
             if not unsent and not _held(path, held):

@@ -37,6 +37,7 @@ from pyvelo.manage.flatten import FieldPath, flatten, under
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.observe import ObserveError
 from pyvelo.manage.operations.change import GroupUpdate
+from pyvelo.manage.operations.roles import DisableBackhaul, EnableBackhaul
 from pyvelo.manage.read import Seen, building_of, read_snapshot
 from pyvelo.manage.snapshot import MODULE_NAMES, Module, Snapshot
 from pyvelo.manage.state import Sending, StateStore
@@ -207,7 +208,13 @@ class _Run:
                 raise _Stopped(
                     f"cannot build the call: {error}; nothing sent"
                 ) from error
+        before = context.snapshot
         made = await self._send(step, ctx, leaves, also) if sends else None
+        if isinstance(op, EnableBackhaul | DisableBackhaul):
+            key, source = step.resource, "deviceSettings"
+            # The call itself changes only the role that the refs show.
+            if module_changed(before, context.snapshot, key, source, refs=False):
+                context.changed.add((key, source))
         if problems := call_problems(
             op, context.snapshot, made, seen=self.seen, desired=leaves
         ):

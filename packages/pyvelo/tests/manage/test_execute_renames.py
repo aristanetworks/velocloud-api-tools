@@ -117,7 +117,8 @@ async def test_renaming_a_hub_repeats_no_role_call(tmp_path: Path) -> None:
     edit(
         files,
         "profiles/ut1-spoke.yaml",
-        "hubs: [ut1-core-1]\n      backhaul: [ut1-core-1]\n",
+        "hubs: [ut1-core-1]\n      backhaul: [ut1-core-1]\n"
+        "      conditional_backhaul: true\n",
         "hubs: []\n      backhaul: []\n",
     )
     target = yaml.safe_load((files / "target.yaml").read_text())

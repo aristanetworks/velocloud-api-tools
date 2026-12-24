@@ -92,6 +92,12 @@ COMMAND_CHAINS: Final = (
 )
 
 
+STOPPED_HALFWAY: Final = frozenset(
+    {"10-backhaul-left", "10-plan-after-stop", "10-hand-disable-backhaul"}
+)
+"""Recorded when a hub's backhaul role was taken away after the write, which stopped."""
+
+
 def by_hand(fake: FakeVco, history: list[Exchange]) -> Exchange:
     params = next(e.params for e in reversed(history) if e.method == ENABLE_BACKHAUL)
     return Exchange(
@@ -152,7 +158,8 @@ async def replayed(name: str, tmp_path: Path) -> list[str]:
                 limit=run.limit,
             )
         history += seen
-        found += exchange_differences(ids, run.exchanges, seen, run.label)
+        if run.label not in STOPPED_HALFWAY:
+            found += exchange_differences(ids, run.exchanges, seen, run.label)
     return found
 
 

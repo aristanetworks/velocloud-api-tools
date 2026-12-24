@@ -626,7 +626,7 @@ def profiles(
         vpn=Vpn(
             hubs=tuple(chosen_hubs),
             backhaul=tuple(chosen_backhaul),
-            conditional_backhaul=draw(BOOLEANS),
+            conditional_backhaul=bool(chosen_hubs) and draw(BOOLEANS),
         )
         if vpn_on
         else None,

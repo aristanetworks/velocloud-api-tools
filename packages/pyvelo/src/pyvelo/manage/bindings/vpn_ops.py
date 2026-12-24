@@ -17,6 +17,10 @@ def _is_vpn(value: object) -> TypeIs[Vpn]:
 def _vpn(
     resource: ResourceKey, segment: str, before: Vpn | None, after: Vpn | None
 ) -> Outcomes:
+    """The calls from *before* to *after*, some of which a hub object may show done.
+
+    A hub keeps its backhaul role while the VPN is off, so *before* cannot tell it.
+    """
     if after is None:
         return []
     old_hubs = before.hubs if before is not None else ()
@@ -34,8 +38,8 @@ def _vpn(
         ),
         *(
             DisableBackhaul(resource, hub_key(h), segment)
-            for h in old_backhaul
-            if h not in after.backhaul and h in after.hubs
+            for h in after.hubs
+            if h not in after.backhaul
         ),
     ]
 
