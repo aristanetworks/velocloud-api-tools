@@ -13,7 +13,11 @@ from typing import Final, Literal, NamedTuple
 from pydantic import BaseModel
 
 from pyvelo.manage.bindings.base import Read, Unrepresentable
-from pyvelo.manage.bindings.cloud_security_get import automated, dormant_css_problem
+from pyvelo.manage.bindings.cloud_security_get import (
+    PROVIDER_REF,
+    automated,
+    dormant_css_problem,
+)
 from pyvelo.manage.bindings.cloud_security_put import automated_service
 from pyvelo.manage.bindings.desired import Desired, PutError
 from pyvelo.manage.bindings.helpers import (
@@ -21,6 +25,7 @@ from pyvelo.manage.bindings.helpers import (
     device_segments,
     module_data,
     rows_at,
+    segment_refs,
 )
 from pyvelo.manage.bindings.hub_use import HubUse, hub_uses
 from pyvelo.manage.bindings.vpn_get import dormant_vpn_problem, hub_services
@@ -117,6 +122,24 @@ def _dormant(profile: Profile, wire: ProfileWire) -> Iterator[tuple[FieldPath, s
         ):
             if wanted is not None and problem is not None:
                 yield ("segments", name, field), f"{_REVIVES}: {problem.reason}"
+
+
+def _switched(profile: Profile, wire: ProfileWire) -> Iterator[tuple[FieldPath, str]]:
+    """Each cloud security service that *profile* puts in the place of a stored one."""
+    for name, entry in device_segments(wire).items():
+        segment = profile.segments.get(name)
+        if segment is None or segment.cloud_security is None:
+            continue
+        block, chosen = as_object(entry.get("css")), segment.cloud_security.service
+        stored = as_object(block.get("provider")).get("logicalId")
+        for row in segment_refs(wire, PROVIDER_REF, name):
+            if row.get("logicalId") == stored and (was := row.get("name")) != chosen:
+                first = "" if block.get("enabled") is True else f"choose {was}, apply, "
+                told = (
+                    f"the VCO does not change {was} to another service in one step;"
+                    f" {first}turn cloud security off, apply, then choose {chosen}"
+                )
+                yield ("segments", name, "cloud_security", "service"), told
 
 
 def _unknown(
@@ -259,6 +282,7 @@ def profile_refusals(
         found = [*_unknown(profile, before, families)]
         if (wire := snapshot.profiles.get(profile.name)) is not None:
             found += _dormant(profile, wire)
+            found += _switched(profile, wire)
             found += _not_stored(profile, before, wire, held, snapshot.edge_names)
             if before is not None and (unread := holding("Profile", held, "QOS")):
                 dropped = _dropped(profile, before, documents.edges)

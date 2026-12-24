@@ -18,6 +18,7 @@ import pyvelo.manage.draft
 from pydantic import BaseModel
 from pydantic.fields import FieldInfo
 from pyvelo.core.fields import is_union
+from pyvelo.manage.draft.fields import only_choices
 from pyvelo.manage.flatten import is_model, item_type, shape_of, unwrap
 from pyvelo.manage.model.edge import EdgeSegment
 from pyvelo.manage.model.profile import LIFTED, Segment
@@ -26,7 +27,10 @@ from pyvelo.manage.ownership import Granular, KeyedMap, Ordered
 TARGET: Final = Path(pyvelo.manage.draft.__path__[0], "handles.py")
 
 _SEGMENTS: Final[Mapping[str, tuple[type[BaseModel], tuple[str, ...]]]] = {
-    "Profile": (Segment, ("vpn", "firewall", "business_policy", "default_rules")),
+    "Profile": (
+        Segment,
+        ("vpn", "cloud_security", "firewall", "business_policy", "default_rules"),
+    ),
     "Edge": (EdgeSegment, ("bgp",)),
 }
 """Each object a draft edits: its segment's model, and the settings offered so far."""
@@ -84,6 +88,8 @@ class _Setting:
 def _settings(model: type[BaseModel]) -> Iterator[_Setting]:
     lifted = LIFTED.get(model, ())
     for name, info in model.model_fields.items():
+        if name in only_choices(model):
+            continue
         if name not in lifted:
             yield _Setting(name, (name,), info)
         elif is_model(core := unwrap(info.annotation)[0]):

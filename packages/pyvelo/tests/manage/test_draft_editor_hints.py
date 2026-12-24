@@ -18,7 +18,13 @@ from pyvelo.manage.model.policy import (
     PolicyRoutes,
     Steering,
 )
-from pyvelo.manage.model.profile import LIFTED, FirewallMatch, FirewallRule, Vpn
+from pyvelo.manage.model.profile import (
+    LIFTED,
+    CloudSecurity,
+    FirewallMatch,
+    FirewallRule,
+    Vpn,
+)
 
 _HEAD: Final = """\
 from pyvelo.manage.draft import EdgeHandle, ProfileHandle
@@ -27,7 +33,13 @@ from pyvelo.manage.draft import EdgeHandle, ProfileHandle
 def edit(branch: ProfileHandle, edge: EdgeHandle) -> None:
     """
 _NAMED: Final = {"add_after", "add_before", "add_first", "add_last", "names", "remove"}
-_PROFILE: Final = {"business_policy", "default_rules", "firewall", "vpn"}
+_PROFILE: Final = {
+    "business_policy",
+    "cloud_security",
+    "default_rules",
+    "firewall",
+    "vpn",
+}
 _BY_NAME: Final = {"add", "items", "names", "remove"}
 _BY_POSITION: Final = {"add_first", "add_last", "remove"}
 _RULE: Final = 'branch.firewall["block-guest"]'
@@ -68,6 +80,12 @@ _PLACES: Final = (
     _Place(f"{_POLICY_RULE}.steering", (Steering,)),
     _Place(_DEFAULT_RULE, (DefaultRuleAction,)),
     _Place("branch.vpn", (Vpn,), methods=frozenset({"is_on", "turn_off"})),
+    _Place(
+        "branch.cloud_security",
+        (CloudSecurity,),
+        methods=frozenset({"is_on", "turn_off"}),
+        left_out=frozenset({"deployment"}),
+    ),
     _Place("edge.bgp", (Bgp,), methods=frozenset({"is_on", "turn_off"})),
     _Place(_NEIGHBOR, (Neighbor,)),
     _Place(_FILTER_RULE, (FilterRule,)),
@@ -230,6 +248,8 @@ def test_choices_are_offered_inside_a_call_and_a_mapping(
         f'{_NEIGHBOR}.inbound = "corp"',
         'edge.bgp.neighbors.add("192.0.2.1")',
         "edge.bgp = None",
+        "branch.cloud_security.service = None",
+        'branch.cloud_security = "zscaler-dc"',
         'branch.vpn.hubs = "DC-East"',
         'branch.vpn.conditional_backhaul = "on"',
         'branch.vpn.hub = ["DC-East"]',
@@ -269,6 +289,8 @@ branch.firewall.add_first("block-guest", action="deny", source="10.20.0.0/16")
     branch.vpn.conditional_backhaul = True
     if branch.vpn.is_on:
         branch.vpn.turn_off()
+    branch.cloud_security.service = "zscaler-dc"
+    branch.cloud_security.turn_off()
     guest = branch.segment("Guest")
     guest.firewall.add_first(
         "block-dns", action="deny", protocol="udp", destination_ports=53

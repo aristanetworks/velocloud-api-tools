@@ -13,10 +13,11 @@ from pyvelo.manage.changes import (
     indented,
 )
 from pyvelo.manage.compare import OUTSIDE, Action, FieldChange, FieldOutcome, same_value
-from pyvelo.manage.draft.fields import code_text
+from pyvelo.manage.draft.fields import code_text, only_choices
 from pyvelo.manage.draft.loading import label_of
-from pyvelo.manage.flatten import FieldPath, Flat
+from pyvelo.manage.flatten import FieldPath, Flat, is_model
 from pyvelo.manage.model import RESOURCES, ResourceKey
+from pyvelo.manage.model_path import known_steps
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.rule_comments import comments_added
 from pyvelo.manage.schedule import Schedule
@@ -101,12 +102,20 @@ def _notes(plan: Plan, edited: Collection[ResourceKey]) -> Iterator[str]:
             )
 
 
+def _offered(key: ResourceKey, change: FieldChange) -> bool:
+    """Whether a draft offers the setting; one with a single choice it fills in."""
+    steps = known_steps(RESOURCES[key.kind], change.path[:-1])
+    core = steps[-1].core if steps else None
+    return not (is_model(core) and change.path[-1] in only_choices(core))
+
+
 def _of(
     plan: Plan, edited: Collection[ResourceKey]
 ) -> Iterator[tuple[ResourceKey, FieldChange]]:
     for found in plan.resources:
         if found.key in edited:
-            yield from ((found.key, change) for change in found.changes)
+            changes = (c for c in found.changes if _offered(found.key, c))
+            yield from ((found.key, change) for change in changes)
 
 
 def outside_changes(plan: Plan, edited: Mapping[ResourceKey, Flat]) -> tuple[str, ...]:
@@ -165,7 +174,10 @@ def draft_plan(
         for found in plan.resources
         if found.key in edited
         for change in changes_of(
-            found.key, label_of(found.key), found.changes, _IN_CODE
+            found.key,
+            label_of(found.key),
+            tuple(c for c in found.changes if _offered(found.key, c)),
+            _IN_CODE,
         )
     )
     return DraftPlan(

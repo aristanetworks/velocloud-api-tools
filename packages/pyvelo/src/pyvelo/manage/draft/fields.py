@@ -4,12 +4,13 @@ Kind of a field: a section's model, items (a list or a map of them), or a plain 
 """
 
 import functools
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Final, cast, get_args, get_origin
+from typing import Final, Literal, cast, get_args, get_origin
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
-from pyvelo.manage.flatten import FieldPath, is_model, item_type, shape_of
+from pyvelo.manage.flatten import FieldPath, is_model, item_type, shape_of, unwrap
 from pyvelo.manage.load import validation_problems
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
 from pyvelo.manage.model.profile import LIFTED
@@ -62,6 +63,19 @@ def annotated_kind(annotation: object, metadata: tuple[object, ...] = ()) -> Fie
         case _:
             return None
     return None if annotated_kind(kind.item) is None else kind
+
+
+@functools.cache
+def only_choices(model: type[BaseModel]) -> Mapping[str, object]:
+    """The settings of *model* that must be stated and have one choice, with it."""
+    found = dict[str, object]()
+    for name, info in model.model_fields.items():
+        core, _ = unwrap(info.annotation)
+        if info.is_required() and get_origin(core) is Literal:
+            choices: tuple[object, ...] = get_args(core)
+            if len(choices) == 1:
+                (found[name],) = choices
+    return found
 
 
 def check_value(adapter: TypeAdapter[object], value: object, where: str) -> object:

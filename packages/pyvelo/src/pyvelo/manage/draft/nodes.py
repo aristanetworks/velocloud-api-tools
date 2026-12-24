@@ -22,6 +22,7 @@ from pyvelo.manage.draft.fields import (
     code_text,
     key_adapter,
     kind_of,
+    only_choices,
 )
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.model.common import names_of
@@ -216,7 +217,8 @@ class Section(_Node):
         """Its settings, for its model to check; None when off."""
         if not self.on:
             return None
-        return {**self.values, **{name: n.plain() for name, n in self.nodes.items()}}
+        nested = {name: node.plain() for name, node in self.nodes.items()}
+        return {**only_choices(self.model), **self.values, **nested}
 
     @property
     def partly_read(self) -> bool:

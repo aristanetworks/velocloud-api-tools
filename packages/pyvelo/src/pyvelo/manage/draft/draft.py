@@ -152,6 +152,7 @@ class Draft:
         self._shown = None
         if executed.stop is not None:
             raise self._stopped(executed.stop, plan.calls)
+        self._enterprise.keep(run.context.snapshot)
         for key, found in read_snapshot(run.context.snapshot).items():
             self._read[key] = found
             if key in self._nodes:
