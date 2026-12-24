@@ -40,7 +40,8 @@ from pyvelo.manage.operations.change import GroupUpdate
 from pyvelo.manage.operations.roles import DisableBackhaul, EnableBackhaul
 from pyvelo.manage.read import Seen, building_of, read_snapshot
 from pyvelo.manage.snapshot import MODULE_NAMES, Module, Snapshot
-from pyvelo.manage.state import Sending, StateStore
+from pyvelo.manage.state import Sending
+from pyvelo.manage.state_store import Store
 from pyvelo.manage.steps import Call, Step, Write, render_step
 from pyvelo.manage.store_writes import StoreWrite
 from pyvelo.manage.verify import call_problems, write_problems
@@ -128,7 +129,7 @@ def _edges_changed(before: Snapshot, after: Snapshot, profile: str) -> list[str]
 class _Run:
     steps: Sequence[Step]
     context: Context
-    store: StateStore
+    store: Store
     seen: Seen
     sent: int = 0
 
@@ -321,7 +322,7 @@ class _Run:
                 and _made_nothing(stopped.__cause__)
                 and store_write_unsent(step, self.context) is StoreWrite.DROP_LINE
             ):
-                self.store.drop_id(step.resource)
+                self.store.drop_pending(step.resource)
             raise
         key, later = step.resource, self.steps[index + 1 :]
         record_step(
@@ -337,7 +338,7 @@ class _Run:
 async def execute(
     steps: Sequence[Step],
     context: Context,
-    store: StateStore,
+    store: Store,
     *,
     limit: int | None = None,
 ) -> Executed:

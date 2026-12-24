@@ -6,6 +6,9 @@ from pathlib import Path
 from typing import Final, NamedTuple, final
 
 import pytest
+from execute_helpers import U1, record_all, run, run_on
+from fake_vco import FakeVco
+from lab_stages import SPOKE_EDGES_STAGE
 from pyvelo.core.json import Json
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.model import ResourceKey
@@ -20,6 +23,7 @@ from pyvelo.manage.state import (
     same_state,
 )
 from pyvelo.manage.state_store import Store
+from schedule_documents import DOCS, with_guest_lease, with_profile
 from schedule_helpers import GROUP, HUB, SPOKE
 from state_helpers import (
     HELD_EDGE,
@@ -33,6 +37,7 @@ from state_helpers import (
     fill,
     flat,
     hold,
+    stored,
 )
 
 EDGE: Final = ResourceKey("Edge", "ut1-spoke-1")
@@ -495,3 +500,27 @@ def test_after_an_interrupted_save_every_write_is_refused() -> None:
         store.set_id(GROUP, 7)
     assert store.state == before
     assert layer.calls == 2
+
+
+async def test_a_run_leaves_the_same_state_in_memory_as_in_a_folder(
+    tmp_path: Path,
+) -> None:
+    store = Store()
+    assert (await run_on(FakeVco(), DOCS, store)).ok
+    assert (await run(FakeVco(), DOCS, tmp_path)).ok
+    assert store.state == stored(tmp_path)
+
+
+async def test_an_edit_leaves_the_same_state_in_memory_as_in_a_folder(
+    tmp_path: Path,
+) -> None:
+    docs = with_profile(U1, with_guest_lease(U1.profiles[SPOKE.name], 12))
+    left: list[State] = []
+    for opened in STORES.values():
+        fake = FakeVco(SPOKE_EDGES_STAGE)
+        with opened(tmp_path) as store:
+            await record_all(fake, U1, store)
+            assert (await run_on(fake, docs, store)).ok
+            left.append(store.state)
+    memory, folder = left
+    assert memory == folder

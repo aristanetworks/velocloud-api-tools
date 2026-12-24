@@ -62,15 +62,9 @@ from pyvelo.manage.selection import (
     chosen,
 )
 from pyvelo.manage.snapshot import Snapshot
-from pyvelo.manage.state import (
-    Building,
-    State,
-    StateError,
-    StateStore,
-    forget,
-    taken_at,
-)
-from pyvelo.manage.state_folder import FolderStore
+from pyvelo.manage.state import Building, State, taken_at
+from pyvelo.manage.state_files import opened_store
+from pyvelo.manage.state_store import Store
 from pyvelo.manage.wan_link_waits import with_waiting_links
 from pyvelo.manage.wan_overlay_guard import stranding_problems
 
@@ -108,7 +102,7 @@ def _unblocked(scheduled: Schedule, blocked: Collection[ResourceKey]) -> Schedul
     )
 
 
-def _claim(state: State, snapshot: Snapshot, seen: Seen, store: StateStore) -> Claims:
+def _claim(state: State, snapshot: Snapshot, seen: Seen, store: Store) -> Claims:
     found = {
         ResourceKey(kind, name): number
         for kind in RESOURCES
@@ -119,17 +113,17 @@ def _claim(state: State, snapshot: Snapshot, seen: Seen, store: StateStore) -> C
         store.set_id(key, number)
         store.write_building(key, building_of(seen[key]))
     for key in made.dropped:
-        store.drop_id(key)
+        store.drop_pending(key)
     return made
 
 
 def _forget_gone(
-    state: State, documents: Documents, snapshot: Snapshot, store: StateStore
+    state: State, documents: Documents, snapshot: Snapshot, store: Store
 ) -> None:
     located = locate_all(state.engine_created, snapshot, state.ids)
     for key, where in located.items():
         if life_of(facts_of(key, state, documents, where)) is Life.GONE:
-            forget(store, key)
+            store.forget(key)
 
 
 def _rebuilt(seen: Seen, chosen: Chosen) -> dict[ResourceKey, Building]:
@@ -219,7 +213,7 @@ def _refuse_before_any_call(
 async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     documents: Documents,
     client: VcoClientProtocol,
-    store: StateStore,
+    store: Store,
     *,
     version: Callable[[], str],
     complete: bool = False,
@@ -233,10 +227,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     store keeps those building files only when the run is not refused. With
     *stamps_comments*, a run that adds a comment looks up its author first.
     """
-    try:
-        state = store.load()
-    except StateError as error:
-        return RunReport(None, None, str(error), _NO_CLAIMS, None)
+    state = store.state
     renaming: dict[ResourceKey, PendingRename] = {}
     try:
         catalogue = await read_catalogue(client, enterprise=documents.target.enterprise)
@@ -258,7 +249,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
         renames = resolved(documents, state, store, snapshot)
         _forget_gone(state, documents, snapshot, store)
         state, seen, snapshot, sending = rekeyed_run(
-            renames, store.load(), seen, snapshot
+            renames, store.state, seen, snapshot
         )
         rebuilt = _rebuilt(seen, rolled_back)
         state = replace(state, building={**state.building, **rebuilt})
@@ -337,13 +328,10 @@ async def plan_unwritten(
     with tempfile.TemporaryDirectory(prefix="pyvelo-plan-") as scratch:
         if (root / name).exists():
             _ = shutil.copytree(root / name, Path(scratch) / name)
-        return await plan_run(
-            documents,
-            client,
-            FolderStore(Path(scratch), name),
-            version=version,
-            complete=complete,
-        )
+        with opened_store(Path(scratch), name) as store:
+            return await plan_run(
+                documents, client, store, version=version, complete=complete
+            )
 
 
 async def selected(  # noqa: PLR0913 (the run's inputs, what is named and by which verb)

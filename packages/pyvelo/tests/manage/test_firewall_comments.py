@@ -32,7 +32,7 @@ from pyvelo.manage.run import roll_back
 from pyvelo.manage.run_report import RunReport
 from pyvelo.manage.selection import EVERYTHING, Named, SelectionRefused
 from pyvelo.manage.snapshot import ProfileWire
-from pyvelo.manage.state_folder import FolderStore
+from pyvelo.manage.state_files import opened_store
 from rule_match_cases import DUAL, NAMES, row
 from schedule_documents import with_spoke_rules
 from schedule_helpers import SPOKE, copy_hub_and_spokes, edit, load
@@ -201,12 +201,13 @@ async def test_the_owner_is_looked_up_once_per_client_and_only_to_add(
 ) -> None:
     fake, root = await u1_applied(tmp_path)
     assert owner_reads(fake) == 0
-    client, store = fake.client(), FolderStore(root, "lab")
-    for comments in (("a",), ("a", "b"), ("a", "b")):
-        report = await run_module.apply(
-            spoke_rules(*comments), client, store, commit="t", version=lambda: "v"
-        )
-        assert report.ok, report
+    client = fake.client()
+    with opened_store(root, "lab") as store:
+        for comments in (("a",), ("a", "b"), ("a", "b")):
+            report = await run_module.apply(
+                spoke_rules(*comments), client, store, commit="t", version=lambda: "v"
+            )
+            assert report.ok, report
     assert [fake.count(m) for m in (*REFUSED_SCOPE_READS, *ENTERPRISE_OWNER_READS)] == [
         1,
         1,

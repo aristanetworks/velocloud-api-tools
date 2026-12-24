@@ -64,13 +64,15 @@ STORES: Final[Mapping[str, OpenStore]] = {"memory": _in_memory, "folder": _in_fo
 
 
 @contextmanager
-def stopped_before(operation: int) -> Generator[None]:
+def stopped_before(
+    operation: int, failure: type[BaseException] | BaseException = KeyboardInterrupt
+) -> Generator[None]:
     calls = count(1)
 
     def stopping[**P, R](real: Callable[P, R]) -> Callable[P, R]:
         def call(*args: P.args, **kwargs: P.kwargs) -> R:
             if next(calls) >= operation:
-                raise KeyboardInterrupt
+                raise failure
             return real(*args, **kwargs)
 
         return call

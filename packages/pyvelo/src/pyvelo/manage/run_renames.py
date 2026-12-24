@@ -5,7 +5,6 @@ from dataclasses import replace
 from typing import NamedTuple
 
 from pyvelo.manage.execute_context import PendingRename
-from pyvelo.manage.execute_record import record_rename
 from pyvelo.manage.flatten import Flat
 from pyvelo.manage.identity import followed
 from pyvelo.manage.load import Documents
@@ -24,7 +23,8 @@ from pyvelo.manage.renames import (
     resolve,
 )
 from pyvelo.manage.snapshot import Snapshot
-from pyvelo.manage.state import ModuleKey, State, StateStore
+from pyvelo.manage.state import ModuleKey, State
+from pyvelo.manage.state_store import Store
 
 
 def _referrers(
@@ -53,7 +53,7 @@ class RenameError(ValueError):
 
 
 def resolved(
-    documents: Documents, state: State, store: StateStore, snapshot: Snapshot
+    documents: Documents, state: State, store: Store, snapshot: Snapshot
 ) -> Renames:
     """The files' renames; call it before the forget. Refusals raise `RenameError`.
 
@@ -72,8 +72,7 @@ def resolved(
     left = set(shown)
     for old in sorted(shown, key=resource_order):
         left.remove(old)
-        record_rename(
-            store,
+        store.rename(
             old,
             shown[old],
             {

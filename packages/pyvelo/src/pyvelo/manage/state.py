@@ -9,7 +9,7 @@ completed = the profile modules the engine completed with a release's fill.
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date
-from typing import Final, NamedTuple, Protocol
+from typing import Final, NamedTuple
 
 from pyvelo.core.json import Absent, Json, same_json
 from pyvelo.manage.compare import FieldChange
@@ -135,75 +135,6 @@ def same_state(a: State, b: State) -> bool:
             ),
         )
     )
-
-
-class StateStore(Protocol):
-    """Where a target's state lives."""
-
-    @property
-    def changes(self) -> int:
-        """How many writes changed what is stored."""
-        ...
-
-    def load(self) -> State:
-        """The stored state, or `EMPTY`."""
-        ...
-
-    def id_lines(self) -> Mapping[ResourceKey, int | None]:
-        """The ids lines: a VCO ID, or None for a pending create."""
-        ...
-
-    def set_pending(self, key: ResourceKey) -> None:
-        """Record a create about to be sent."""
-        ...
-
-    def set_id(self, key: ResourceKey, vco_id: int) -> None:
-        """Record the ID the VCO gave *key*."""
-        ...
-
-    def drop_id(self, key: ResourceKey) -> None:
-        """Forget *key*'s ID or pending line."""
-        ...
-
-    def write_resource(self, key: ResourceKey, flat: Flat) -> None:
-        """Replace *key*'s state."""
-        ...
-
-    def drop_resource(self, key: ResourceKey) -> None:
-        """Remove *key*'s state."""
-        ...
-
-    def write_building(self, key: ResourceKey, building: Building) -> None:
-        """Replace *key*'s building files."""
-        ...
-
-    def drop_building(self, key: ResourceKey) -> None:
-        """Remove *key*'s building files."""
-        ...
-
-    def set_applied(self, commit: str) -> None:
-        """Record the commit last applied."""
-        ...
-
-    def set_completed(self, key: ModuleKey, completion: Completion) -> None:
-        """Record that the engine completed *key*."""
-        ...
-
-    def drop_completed(self, key: ResourceKey) -> None:
-        """Forget every module of *key* recorded complete."""
-        ...
-
-    def rename(self, old: ResourceKey, new: ResourceKey) -> None:
-        """Move *old*'s ids line, files and completed lines to *new*, of its kind."""
-        ...
-
-
-def forget(store: StateStore, key: ResourceKey) -> None:
-    """Drop *key*'s completed lines, building files, state, then its ids line."""
-    store.drop_completed(key)
-    store.drop_building(key)
-    store.drop_resource(key)
-    store.drop_id(key)
 
 
 def state_after(

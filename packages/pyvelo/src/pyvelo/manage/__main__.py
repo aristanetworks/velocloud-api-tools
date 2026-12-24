@@ -32,7 +32,8 @@ from pyvelo.manage.selection import (
     parse_selection,
 )
 from pyvelo.manage.snapshot import Snapshot
-from pyvelo.manage.state_folder import FolderStore
+from pyvelo.manage.state import StateError, StateSaveError
+from pyvelo.manage.state_files import opened_store
 from pyvelo.manage.validate import check
 from pyvelo.manage.yaml_write import WriteRefused
 
@@ -172,15 +173,13 @@ def _apply(
     *,
     show_defaults: bool,
 ) -> int:
-    store = FolderStore(state, documents.target.name)
-    return _reported(
-        _reached(
+    with opened_store(state, documents.target.name) as store:
+        report = _reached(
             client,
             lambda vco: apply(documents, vco, store, commit=commit),
             read_only=False,
-        ),
-        show_defaults=show_defaults,
-    )
+        )
+    return _reported(report, show_defaults=show_defaults)
 
 
 def _settled[T](
@@ -270,6 +269,22 @@ def _drift(documents: Documents, state: Path, client: VcoClientProtocol | None) 
     return status
 
 
+def _explained(command: Callable[[], int]) -> int:
+    """*command*'s exit status; state refused or not saved is said and has its own."""
+    try:
+        return command()
+    except StateSaveError as error:
+        sys.stdout.write(
+            f"{error}\n"
+            "what was sent before that is in the VCO; run the command again to"
+            " continue\n"
+        )
+        return _NOT_DONE
+    except StateError as error:
+        sys.stdout.write(f"refused: {error}\n")
+        return _REFUSED
+
+
 def main(
     argv: Sequence[str] | None = None, client: VcoClientProtocol | None = None
 ) -> int:
@@ -304,7 +319,7 @@ def main(
         ),
         "plan": lambda: _print_plan(documents),
     }
-    return commands[args.command]()
+    return _explained(commands[args.command])
 
 
 def _print_plan(documents: Documents) -> int:

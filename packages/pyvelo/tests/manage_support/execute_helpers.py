@@ -24,11 +24,12 @@ from pyvelo.manage.run_report import RunReport
 from pyvelo.manage.schedule import schedule
 from pyvelo.manage.schedule_io import plan_from
 from pyvelo.manage.snapshot import Snapshot
-from pyvelo.manage.state import StateStore
-from pyvelo.manage.state_folder import FolderStore
+from pyvelo.manage.state_files import opened_store
+from pyvelo.manage.state_store import Store
 from pyvelo.manage.steps import Step
 from schedule_documents import DOCS, GROUP_ONLY, with_guest_lease, with_profile
 from schedule_helpers import GROUP, SPOKE, load
+from state_helpers import stored
 from wire_approx import comparable
 
 READ: Final = "enterprise/getEnterprise"
@@ -50,20 +51,25 @@ U1: Final = observed_documents(SPOKE_EDGES_STAGE)
 LEASE_8: Final = with_profile(U1, with_guest_lease(U1.profiles["ut1-spoke"], 12))
 
 
-async def record_all(fake: FakeVco, docs: Documents, store: StateStore) -> None:
+async def record_all(fake: FakeVco, docs: Documents, store: Store) -> None:
     found = await reader(fake.client(), docs, store, release=RELEASE, renaming={})()
     for key, observation in read_snapshot(found).items():
         store.set_id(key, ids_by_name(key.kind, found)[key.name])
-        store.write_resource(key, observed_flat(observation))
+        store.record(key, observed_flat(observation))
 
 
-async def context_for(fake: FakeVco, docs: Documents, store: StateStore) -> Context:
+async def record_in(fake: FakeVco, docs: Documents, root: Path) -> None:
+    with opened_store(root, docs.target.name) as store:
+        await record_all(fake, docs, store)
+
+
+async def context_for(fake: FakeVco, docs: Documents, store: Store) -> Context:
     client = fake.client()
     renaming: dict[ResourceKey, PendingRename] = {}
     reread = reader(client, docs, store, release=RELEASE, renaming=renaming)
     found = await reread()
     seen = read_snapshot(found)
-    state = store.load()
+    state = store.state
     planned = plan_from(
         docs,
         state.previous,
@@ -85,11 +91,8 @@ async def context_for(fake: FakeVco, docs: Documents, store: StateStore) -> Cont
     ).context
 
 
-async def applied(
-    tmp_path: Path, docs: Documents
-) -> tuple[FakeVco, FolderStore, Context]:
-    fake = FakeVco(SPOKE_EDGES_STAGE)
-    store = FolderStore(tmp_path, "lab")
+async def applied(docs: Documents) -> tuple[FakeVco, Store, Context]:
+    fake, store = FakeVco(SPOKE_EDGES_STAGE), Store()
     await record_all(fake, U1, store)
     return fake, store, await context_for(fake, docs, store)
 
@@ -128,15 +131,14 @@ def edit_before_call(
     return wrapped
 
 
-async def run(
+async def run_on(
     fake: FakeVco,
     docs: Documents,
-    root: Path,
+    store: Store,
     *,
     limit: int | None = None,
     complete: bool = False,
 ) -> RunReport:
-    store = FolderStore(root, docs.target.name)
     return await run_module.apply(
         docs,
         fake.client(),
@@ -146,6 +148,18 @@ async def run(
         version=lambda: "v",
         complete=complete,
     )
+
+
+async def run(
+    fake: FakeVco,
+    docs: Documents,
+    root: Path,
+    *,
+    limit: int | None = None,
+    complete: bool = False,
+) -> RunReport:
+    with opened_store(root, docs.target.name) as store:
+        return await run_on(fake, docs, store, limit=limit, complete=complete)
 
 
 def sent_since(fake: FakeVco, since: int = 0) -> list[tuple[str, dict[str, Json]]]:
@@ -290,7 +304,7 @@ def shorten_guest_lease(fake: FakeVco, configuration: int) -> None:
 
 
 def ids_of(root: Path) -> dict[ResourceKey, int]:
-    return dict(FolderStore(root, "lab").load().ids)
+    return dict(stored(root).ids)
 
 
 def edge_configuration(fake: FakeVco, state: Path, edge: ResourceKey) -> int:

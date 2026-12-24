@@ -12,7 +12,7 @@ from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.plan import plan_offline
 from pyvelo.manage.schedule import schedule
-from pyvelo.manage.state_folder import FolderStore
+from pyvelo.manage.state_files import opened_store
 from pyvelo.manage.steps import Step, Write, render_step
 from schedule_documents import DOCS
 from schedule_helpers import (
@@ -140,17 +140,17 @@ async def test_a_lost_profile_write_resumes_when_the_edges_reading_is_unaffected
     tmp_path: Path,
 ) -> None:
     fake = FakeVco()
-    store = FolderStore(tmp_path, DOCS.target.name)
-    context = await context_for(fake, DOCS, store)
-    steps = list(steps_of(context, DOCS))
-    at = [render_step(s) for s in steps].index(SPOKE_SETTINGS)
-    edge = [s for s in steps if s.resource == SPOKE_1][:2]
-    steps = [*steps[:at], *edge, *(s for s in steps[at:] if s not in edge)]
-    first = await execute(steps, context, store, limit=at + 2)
-    assert first.stop is not None
-    assert first.stop.rendered == SPOKE_SETTINGS
-    fake.lose_next(UPDATE)
-    lost = await execute(steps[at + 2 :], context, store)
+    with opened_store(tmp_path, DOCS.target.name) as store:
+        context = await context_for(fake, DOCS, store)
+        steps = list(steps_of(context, DOCS))
+        at = [render_step(s) for s in steps].index(SPOKE_SETTINGS)
+        edge = [s for s in steps if s.resource == SPOKE_1][:2]
+        steps = [*steps[:at], *edge, *(s for s in steps[at:] if s not in edge)]
+        first = await execute(steps, context, store, limit=at + 2)
+        assert first.stop is not None
+        assert first.stop.rendered == SPOKE_SETTINGS
+        fake.lose_next(UPDATE)
+        lost = await execute(steps[at + 2 :], context, store)
     assert lost.stop is not None
     assert lost.stop.reason == (
         "the step was sent, but its answer was lost: the answer was lost;"

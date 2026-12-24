@@ -5,7 +5,7 @@ import re
 from collections.abc import Callable, Mapping
 from datetime import date
 from pathlib import PurePosixPath
-from typing import Final, NamedTuple, final
+from typing import Final, final
 
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.manage.flatten import FieldPath, parse_path, render_path
@@ -259,25 +259,3 @@ def journal_of(data: dict[str, Json]) -> dict[str, str | None]:
             raise ValueError(f"expected the text of {name!r}, or null")
         changes[name] = text
     return changes
-
-
-class Renaming(NamedTuple):
-    """A rename in progress: the key it moves from and the key it moves to."""
-
-    old: ResourceKey
-    new: ResourceKey
-
-
-def renaming_text(renaming: Renaming) -> str:
-    """*renaming* as a renaming file's one line."""
-    return f"{key_text(renaming.old.label)}: {key_text(renaming.new.label)}\n"
-
-
-def renaming_of(data: dict[str, Json]) -> Renaming:
-    """The rename a renaming file holds."""
-    if len(data) != 1:
-        raise ValueError("expected one line: the old key, then the new key")
-    [(label, value)] = data.items()
-    if not isinstance(value, str):
-        raise BadLineError(label, f"expected the new key after {label!r}")
-    return Renaming(_resource_key(label), _resource_key(value))

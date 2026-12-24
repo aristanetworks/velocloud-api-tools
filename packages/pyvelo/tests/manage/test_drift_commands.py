@@ -17,8 +17,9 @@ from fake_vco import UPDATE, FakeVco
 from lab_stages import SPOKE_EDGES_STAGE
 from pyvelo.client.schemas.enterprise import UpdateObjectGroup
 from pyvelo.manage.__main__ import main
-from pyvelo.manage.state_folder import FolderStore
-from schedule_helpers import HUB_AND_SPOKES, SPOKE
+from pyvelo.manage.state_files import opened_store
+from schedule_helpers import GROUP, HUB_AND_SPOKES, SPOKE
+from state_helpers import stopped_before, stored
 
 APPLIED: Final = (
     "build\n  1. create AddressGroup ut1-dc-servers\n"
@@ -49,7 +50,7 @@ def test_drift_prints_each_outside_change_and_writes_nothing(
     common = [str(folder), "--state", str(state)]
     assert main(["apply", *common, "--commit", "c1"], client=fake.client()) == 0
     assert capsys.readouterr().out == APPLIED
-    assert FolderStore(state, "lab").load().applied == "c1"
+    assert stored(state).applied == "c1"
     assert main(["drift", *common], client=fake.client()) == 0
     assert capsys.readouterr().out == ""
     every = ["rollback", *common, "--all", "--commit", "c3"]
@@ -58,7 +59,7 @@ def test_drift_prints_each_outside_change_and_writes_nothing(
         "refused: nothing drifted or conflicts; nothing to rollback\n"
     )
     asyncio.run(edit_group(fake))
-    stored = store_text(state)
+    before = store_text(state)
     assert main(["drift", *common], client=fake.client()) == 5
     assert capsys.readouterr().out == (
         f"{GROUP_FILE} name: renamed outside the run to elsewhere, was"
@@ -68,7 +69,7 @@ def test_drift_prints_each_outside_change_and_writes_nothing(
         f'{GROUP_FILE} prefixes["10.99.0.0/16"]: last applied and files'
         " true, VCO absent\n"
     )
-    assert store_text(state) == stored
+    assert store_text(state) == before
 
 
 def test_drift_prints_a_conflict_with_its_refusal(
@@ -79,11 +80,11 @@ def test_drift_prints_a_conflict_with_its_refusal(
     common = [str(folder), "--state", str(state)]
     assert main(["apply", *common, "--commit", "c1"], client=fake.client()) == 0
     _ = capsys.readouterr()
-    made = FolderStore(state, "lab").load().ids[SPOKE]
+    made = stored(state).ids[SPOKE]
     shorten_guest_lease(fake, made)
     spoke = folder / "profiles" / "ut1-spoke.yaml"
     _ = spoke.write_text(spoke.read_text().replace("lease: 4h", "lease: 12h"))
-    stored = store_text(state)
+    before = store_text(state)
     assert main(["drift", *common], client=fake.client()) == 3
     assert capsys.readouterr().out == (
         "refused: Profile ut1-spoke vlans.guest.dhcp: last applied, files and"
@@ -93,9 +94,9 @@ def test_drift_prints_a_conflict_with_its_refusal(
         ' files {"lease":"12h","mode":"server","options":[]},'
         ' VCO {"lease":"1h","mode":"server","options":[]}\n'
     )
-    assert store_text(state) == stored
+    assert store_text(state) == before
     assert main(["apply", *common, "--commit", "c2"], client=fake.client()) == 3
-    assert FolderStore(state, "lab").load().applied == "c1"
+    assert stored(state).applied == "c1"
 
 
 def test_apply_names_the_defaults_in_its_steps_when_asked_but_not_in_its_stop(
@@ -104,7 +105,8 @@ def test_apply_names_the_defaults_in_its_steps_when_asked_but_not_in_its_stop(
     fake, folder = FakeVco(SPOKE_EDGES_STAGE), tmp_path / "docs"
     state = tmp_path / "state"
     _ = shutil.copytree(HUB_AND_SPOKES, folder)
-    asyncio.run(record_all(fake, U1, FolderStore(state, "lab")))
+    with opened_store(state, "lab") as store:
+        asyncio.run(record_all(fake, U1, store))
     spoke = folder / "profiles" / "ut1-spoke.yaml"
     _ = spoke.write_text(spoke.read_text().replace("lease: 4h", "lease: 12h"))
     fake.fail_next(UPDATE)
@@ -183,3 +185,46 @@ def test_adopt_writes_the_vco_changes_named_into_the_files_and_sends_nothing(
     )
     assert main(["apply", *common, "--commit", "c3"], client=fake.client()) == 0
     assert len(writes(fake)) == sent
+
+
+def test_a_failed_save_is_explained(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake, state = FakeVco(), tmp_path / "state"
+    command = ["apply", str(group_folder(tmp_path)), "--state", str(state)]
+    with stopped_before(2, OSError("disk full")):
+        assert main([*command, "--commit", "c1"], client=fake.client()) == 5
+    out, err = capsys.readouterr()
+    assert out == (
+        "the state could not be saved: disk full\n"
+        "what was sent before that is in the VCO; run the command again to continue\n"
+    )
+    assert err == ""
+    assert stored(state).pending == {GROUP}
+    assert main([*command, "--commit", "c1"], client=fake.client()) == 0
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ("apply", "--commit", "c1"),
+        ("drift",),
+        ("rollback", "--all", "--commit", "c1"),
+        ("adopt", "--all"),
+    ],
+    ids=lambda command: command[0],
+)
+def test_a_malformed_state_file_refuses_the_command_and_sends_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], command: tuple[str, ...]
+) -> None:
+    fake, folder, state = FakeVco(), group_folder(tmp_path), tmp_path / "state"
+    (state / "lab").mkdir(parents=True)
+    (state / "lab/ids.yaml").write_text("Widget x: 5\n")
+    verb, *options = command
+    argv = [verb, str(folder), "--state", str(state), *options]
+    assert main(argv, client=fake.client()) == 3
+    assert capsys.readouterr() == (
+        "refused: lab/ids.yaml:1: unknown kind 'Widget'\n",
+        "",
+    )
+    assert fake.calls == []

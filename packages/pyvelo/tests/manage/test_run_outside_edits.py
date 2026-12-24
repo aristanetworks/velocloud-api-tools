@@ -8,6 +8,7 @@ from execute_helpers import (
     converged,
     fail_read_after,
     group_row,
+    ids_of,
     rename_group,
     run,
     shorten_guest_lease,
@@ -28,7 +29,7 @@ from pyvelo.manage.load import Documents
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
 from pyvelo.manage.plan import Plan, render_plan
 from pyvelo.manage.run_report import render_report
-from pyvelo.manage.state_folder import FolderStore
+from pyvelo.manage.state_files import opened_store
 from schedule_documents import (
     DOCS,
     GROUP_ONLY,
@@ -37,6 +38,7 @@ from schedule_documents import (
     with_profile,
 )
 from schedule_helpers import GROUP, HUB, SPOKE, SPOKE_1, SPOKE_2
+from state_helpers import stored
 
 INSERT: Final = "enterprise/insertObjectGroup"
 UPDATE: Final = "enterprise/updateObjectGroup"
@@ -45,7 +47,7 @@ UPDATE: Final = "enterprise/updateObjectGroup"
 async def applied_group(fake: FakeVco, root: Path) -> int:
     first = await run(fake, GROUP_ONLY, root)
     assert first.ok
-    return FolderStore(root, "lab").load().ids[GROUP]
+    return ids_of(root)[GROUP]
 
 
 def with_prefix(prefix: str) -> Documents:
@@ -70,7 +72,7 @@ async def test_a_recorded_group_renamed_outside_is_read_by_its_id_as_drift(
         (("name",), FieldOutcome.DRIFT, "elsewhere")
     ]
     assert writes(fake) == [INSERT, UPDATE]
-    assert FolderStore(tmp_path, "lab").load().ids == {GROUP: made}
+    assert ids_of(tmp_path) == {GROUP: made}
 
 
 async def test_a_change_to_a_group_renamed_outside_is_sent_to_its_recorded_id(
@@ -141,7 +143,7 @@ async def test_a_profile_renamed_outside_while_being_built_is_guarded(
     fake = FakeVco()
     first = await run(fake, DOCS, tmp_path, limit=11)
     assert not first.ok
-    made = FolderStore(tmp_path, "lab").load().ids[SPOKE]
+    made = ids_of(tmp_path)[SPOKE]
     ui_rename_profile(fake.store, made, "spoke-elsewhere")
     sent = len(writes(fake))
     report = await run(fake, DOCS, tmp_path)
@@ -162,14 +164,15 @@ async def test_a_create_over_an_id_line_whose_object_is_gone_is_refused(
     tmp_path: Path,
 ) -> None:
     fake = FakeVco()
-    FolderStore(tmp_path, "lab").set_id(GROUP, 4242)
+    with opened_store(tmp_path, "lab") as store:
+        store.set_id(GROUP, 4242)
     report = await run(fake, GROUP_ONLY, tmp_path)
     assert report.refused == (
         "AddressGroup ut1-dc-servers: the object this run created (ID 4242) is gone;"
         " restore it or drop its line"
     )
     assert writes(fake) == []
-    assert FolderStore(tmp_path, "lab").id_lines() == {GROUP: 4242}
+    assert stored(tmp_path).id_lines() == {GROUP: 4242}
 
 
 async def test_held_drift_is_printed_and_the_run_is_not_ok(tmp_path: Path) -> None:
@@ -209,11 +212,10 @@ async def test_a_claimed_create_is_reported_as_read_unverified(
     tmp_path: Path,
 ) -> None:
     fake = FakeVco()
-    store = FolderStore(tmp_path, "lab")
     _ = await run(fake, GROUP_ONLY, tmp_path, limit=1)
-    store.drop_resource(GROUP)
-    store.drop_id(GROUP)
-    store.set_pending(GROUP)
+    with opened_store(tmp_path, "lab") as store:
+        store.forget(GROUP)
+        store.set_pending(GROUP)
     report = await run(fake, GROUP_ONLY, tmp_path)
     assert report.unverified == (GROUP,)
     assert (
@@ -262,7 +264,7 @@ async def test_a_recorded_profile_renamed_outside_is_not_named_as_unmanaged(
     tmp_path: Path,
 ) -> None:
     fake, root = await u1_applied(tmp_path)
-    made = FolderStore(root, "lab").load().ids[SPOKE]
+    made = ids_of(root)[SPOKE]
     ui_rename_profile(fake.store, made, "spoke-elsewhere")
     spoke = DOCS.profiles[SPOKE.name]
     segment = spoke.segments[GLOBAL_SEGMENT].model_copy(update={"firewall": ()})
@@ -276,7 +278,7 @@ async def test_a_conflicting_change_refuses_the_run_and_prints_as_a_drift_line(
     tmp_path: Path,
 ) -> None:
     fake, root = await u1_applied(tmp_path)
-    made = FolderStore(root, "lab").load().ids[SPOKE]
+    made = ids_of(root)[SPOKE]
     shorten_guest_lease(fake, made)
     docs = with_profile(DOCS, with_guest_lease(DOCS.profiles[SPOKE.name], 12))
     report = await run(fake, docs, root)
@@ -299,7 +301,7 @@ async def test_a_retired_edge_renamed_outside_is_deleted_and_its_rename_shown(
     tmp_path: Path,
 ) -> None:
     fake, state = await u1_applied(tmp_path)
-    made = FolderStore(state, "lab").load().ids[SPOKE_2]
+    made = ids_of(state)[SPOKE_2]
     fake.store.edges[made]["name"] = "spoke-elsewhere"
     docs = retiring(DOCS, SPOKE_2)
     report = await run(fake, docs, state)
@@ -313,14 +315,14 @@ async def test_a_retired_edge_renamed_outside_is_deleted_and_its_rename_shown(
     )
     assert '  - name (was "spoke-elsewhere")' in text
     assert made not in fake.store.edges
-    assert SPOKE_2 not in FolderStore(state, "lab").load().ids
+    assert SPOKE_2 not in ids_of(state)
     assert await converged(fake, docs, state)
 
 
 async def test_a_retired_profile_renamed_outside_is_deleted(tmp_path: Path) -> None:
     fake, state = await u1_applied(tmp_path)
     assert (await run(fake, retiring(DOCS, *SPOKE_EDGES), state)).ok
-    made = FolderStore(state, "lab").load().ids[SPOKE]
+    made = ids_of(state)[SPOKE]
     ui_rename_profile(fake.store, made, "spoke-elsewhere")
     docs = retiring(DOCS, SPOKE, *SPOKE_EDGES)
     report = await run(fake, docs, state)
@@ -333,13 +335,13 @@ async def test_retiring_a_profile_renamed_outside_with_its_edges_deletes_them(
     tmp_path: Path,
 ) -> None:
     fake, state = await u1_applied(tmp_path)
-    made = FolderStore(state, "lab").load().ids[SPOKE]
+    made = ids_of(state)[SPOKE]
     ui_rename_profile(fake.store, made, "spoke-elsewhere")
     docs = retiring(DOCS, SPOKE, *SPOKE_EDGES)
     report = await run(fake, docs, state)
     assert report.ok
     assert made not in fake.store.configurations
-    assert not {SPOKE, *SPOKE_EDGES} & FolderStore(state, "lab").load().ids.keys()
+    assert not {SPOKE, *SPOKE_EDGES} & ids_of(state).keys()
     assert await converged(fake, docs, state)
 
 
@@ -347,7 +349,7 @@ async def test_a_retired_edge_renamed_and_moved_outside_is_refused(
     tmp_path: Path,
 ) -> None:
     fake, state = await u1_applied(tmp_path)
-    ids = FolderStore(state, "lab").load().ids
+    ids = ids_of(state)
     made = ids[SPOKE_2]
     fake.store.edges[made]["name"] = "spoke-elsewhere"
     fake.store.stacks[made] = fake.store.stacks[made]._replace(profile=ids[HUB])

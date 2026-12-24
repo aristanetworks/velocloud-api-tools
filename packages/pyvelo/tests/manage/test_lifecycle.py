@@ -25,7 +25,7 @@ from pyvelo.manage.lives import lives
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.read import read_snapshot
 from pyvelo.manage.run_context import reader
-from pyvelo.manage.state_folder import FolderStore
+from pyvelo.manage.state_store import Store
 from pyvelo.manage.store_writes import (
     StepKind,
     StoreWrite,
@@ -35,6 +35,7 @@ from pyvelo.manage.store_writes import (
     unstepped,
 )
 from schedule_documents import DOCS
+from state_helpers import stored
 
 EDGE: Final = ResourceKey("Edge", "branch-1")
 SOME: Final = Flat({("a",): 1}, frozenset())
@@ -323,12 +324,11 @@ async def test_after_any_verified_step_each_resource_is_built_recorded_or_to_cre
 ) -> None:
     fake = FakeVco()
     _ = await run(fake, DOCS, tmp_path, limit=k)
-    store = FolderStore(tmp_path, DOCS.target.name)
+    state = stored(tmp_path)
     found_snapshot = await reader(
-        fake.client(), DOCS, store, release=RELEASE, renaming={}
+        fake.client(), DOCS, Store(state), release=RELEASE, renaming={}
     )()
     seen = read_snapshot(found_snapshot)
-    state = store.load()
     found = lives(state, DOCS, seen, found_snapshot).by_key
     expected = {
         key: Life.RECORDED

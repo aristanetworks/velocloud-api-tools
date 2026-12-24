@@ -51,7 +51,8 @@ from pyvelo.manage.run import full_schedule
 from pyvelo.manage.run_report import RunReport
 from pyvelo.manage.schedule import Schedule
 from pyvelo.manage.snapshot import EdgeWire, Snapshot
-from pyvelo.manage.state_memory import MemoryStore
+from pyvelo.manage.state import State
+from pyvelo.manage.state_store import Store
 from pyvelo.manage.validate import validate
 
 _NAME: Final = "draft"
@@ -90,7 +91,7 @@ class _Run(NamedTuple):
 
     schedule: Schedule
     context: Context
-    store: MemoryStore
+    store: Store
 
 
 def _replanned(shown: DraftPlan, plan: DraftPlan) -> str:
@@ -305,10 +306,9 @@ class Draft:
         if refused := self._refused(values, resources):
             return values, DraftPlan(refused=refused), None
         documents = self._documents(resources)
-        store = MemoryStore(
-            {key: self._enterprise.ids[key] for key in resources},
-            {key: observed_flat(self._read[key]) for key in resources},
-        )
+        ids = {key: self._enterprise.ids[key] for key in resources}
+        readings = {key: observed_flat(self._read[key]) for key in resources}
+        store = Store(State(None, ids, frozenset(), readings, {}))
         planned = await plan_run(
             documents, self._client, store, version=unix_ms, stamps_comments=sends
         )

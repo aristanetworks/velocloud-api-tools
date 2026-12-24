@@ -7,7 +7,6 @@ longest, with a digest of the whole name, from which the name cannot be read bac
 import hashlib
 import re
 from typing import Final
-from urllib.parse import unquote
 
 _LEADING: Final = re.compile(r"^[ .]")
 _UNSAFE: Final = re.compile(r"[^A-Za-z0-9 ._-]")
@@ -31,8 +30,3 @@ def file_stem(name: str) -> str:
         head = head[:cut]
     digest = hashlib.sha256(name.encode()).hexdigest()[:_DIGEST]
     return f"{head}{_SHORTENED}{digest}"
-
-
-def name_of_stem(stem: str) -> str | None:
-    """The name *stem* was made from, or None when it is shortened."""
-    return None if _SHORTENED in stem else unquote(stem)

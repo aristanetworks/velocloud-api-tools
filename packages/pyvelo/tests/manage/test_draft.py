@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from typing import Final
 
@@ -6,10 +7,11 @@ from execute_helpers import (
     U1,
     configuration_named,
     edge_configuration_named,
+    edge_named,
     ids_of,
     make_port_unreadable,
     make_vlan_unreadable,
-    record_all,
+    record_in,
     sent_since,
     writes,
 )
@@ -22,7 +24,6 @@ from pyvelo.manage.draft import (
     DraftError,
     edit,
 )
-from pyvelo.manage.state_folder import FolderStore
 
 PROFILE: Final = "ut1-spoke"
 EDGE: Final = "ut1-hub-1"
@@ -291,7 +292,7 @@ async def test_a_client_that_only_reads_can_plan_but_not_apply(fake: FakeVco) ->
 async def test_objects_that_files_manage_are_refused_when_told_of_them(
     fake: FakeVco, tmp_path: Path
 ) -> None:
-    await record_all(fake, U1, FolderStore(tmp_path, U1.target.name))
+    await record_in(fake, U1, tmp_path)
     assert ids_of(tmp_path)
     async with edit(fake.client(), state=tmp_path) as draft:
         with pytest.raises(DraftError, match="managed by configuration files"):
@@ -478,10 +479,22 @@ async def test_a_plan_says_that_a_renamed_rules_comments_get_a_new_author(
 async def test_the_folder_of_one_target_is_not_taken_for_the_state_folder(
     fake: FakeVco, tmp_path: Path
 ) -> None:
-    await record_all(fake, U1, FolderStore(tmp_path, U1.target.name))
+    await record_in(fake, U1, tmp_path)
     with pytest.raises(DraftError, match="holds no state"):
         async with edit(fake.client(), state=tmp_path / U1.target.name):
             pass
+
+
+async def test_a_target_whose_first_save_stopped_is_read(
+    fake: FakeVco, tmp_path: Path
+) -> None:
+    edge_id = edge_named(fake, EDGE)
+    (tmp_path / "lab").mkdir()
+    journal = {"files": {"ids.yaml": f"Edge {EDGE}: {edge_id}\n"}}
+    (tmp_path / "lab/saving.json").write_text(json.dumps(journal))
+    async with edit(fake.client(), state=tmp_path) as draft:
+        with pytest.raises(DraftError, match="managed by configuration files"):
+            _ = await draft.edge(EDGE)
 
 
 async def test_a_plan_says_who_a_comment_added_to_a_rule_is_saved_as(

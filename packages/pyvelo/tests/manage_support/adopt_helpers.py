@@ -6,8 +6,8 @@ from pyvelo.core.json import Json
 from pyvelo.manage.compare import FieldOutcome
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.model import ResourceKey
-from pyvelo.manage.state_folder import FolderStore
 from schedule_helpers import load
+from state_helpers import stored
 
 
 async def recorded_as_converged(
@@ -23,4 +23,4 @@ async def recorded_as_converged(
         (path, FieldOutcome.CONVERGED)
     ]
     assert await converged(fake, docs, state)
-    return FolderStore(state, "lab").load().previous[key].leaves[path]
+    return stored(state).previous[key].leaves[path]

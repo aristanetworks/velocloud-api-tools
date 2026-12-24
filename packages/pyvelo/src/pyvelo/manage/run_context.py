@@ -31,14 +31,15 @@ from pyvelo.manage.read import (
 )
 from pyvelo.manage.renames import rekeyed
 from pyvelo.manage.snapshot import Snapshot
-from pyvelo.manage.state import State, StateStore
+from pyvelo.manage.state import State
+from pyvelo.manage.state_store import Store
 from pyvelo.manage.steps import Step
 
 
 def reader(  # noqa: PLR0913 (the observe's inputs and the run's renames)
     client: VcoClientProtocol,
     documents: Documents,
-    store: StateStore,
+    store: Store,
     *,
     catalogue: GetApplicationsResult | None = None,
     release: str,

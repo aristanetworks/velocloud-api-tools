@@ -1,6 +1,5 @@
 import re
 from collections.abc import Mapping
-from pathlib import Path
 from typing import Any, Final
 
 import httpx2
@@ -13,7 +12,6 @@ from execute_helpers import (
     lower_default_rule,
     record_all,
     steps_of,
-    store_text,
 )
 from fake_vco import CLONE, PROVISION, UPDATE, FakeVco
 from fake_vco_seed import LICENCE
@@ -33,7 +31,7 @@ from pyvelo.manage.model.common import GLOBAL_SEGMENT
 from pyvelo.manage.model.profile import Segment
 from pyvelo.manage.operations.create import CreateProfile, ProvisionEdge
 from pyvelo.manage.state import state_after, with_changes
-from pyvelo.manage.state_folder import FolderStore
+from pyvelo.manage.state_store import Store
 from pyvelo.manage.steps import Call, Write
 from schedule_documents import DOCS, with_guest_lease, with_profile
 from schedule_helpers import HUB, SPOKE, SPOKE_1
@@ -88,8 +86,8 @@ def methods(fake: FakeVco) -> list[str]:
     return [m for m, _ in fake.calls]
 
 
-async def test_a_module_write_sends_only_when_it_changes(tmp_path: Path) -> None:
-    fake, store, context = await applied(tmp_path, spoke_changed(rule=True))
+async def test_a_module_write_sends_only_when_it_changes() -> None:
+    fake, store, context = await applied(spoke_changed(rule=True))
     fake.calls.clear()
     unchanged = await execute([Write(SPOKE, "QOS", (), "build")], context, store)
     assert (unchanged.done, unchanged.sent, unchanged.stop) == (1, 0, None)
@@ -102,11 +100,9 @@ async def test_a_module_write_sends_only_when_it_changes(tmp_path: Path) -> None
     assert methods(fake).count(UPDATE) == 1
 
 
-async def test_a_module_changed_since_it_was_read_stops_the_run(
-    tmp_path: Path,
-) -> None:
+async def test_a_module_changed_since_it_was_read_stops_the_run() -> None:
     docs = spoke_changed(rule=True)
-    fake, store, context = await applied(tmp_path, docs)
+    fake, store, context = await applied(docs)
     fake.store.other_writer(module_id(context, "QOS"), rename_first_rule)
     done = await execute(steps_of(context, docs), context, store)
     assert done.stop is not None
@@ -114,12 +110,10 @@ async def test_a_module_changed_since_it_was_read_stops_the_run(
     assert UPDATE not in methods(fake)
 
 
-async def test_an_outside_edit_to_a_later_write_stops_at_that_write(
-    tmp_path: Path,
-) -> None:
+async def test_an_outside_edit_to_a_later_write_stops_at_that_write() -> None:
     hub = with_rule_priority(U1.profiles["ut1-hub"], "low")
     docs = with_profile(spoke_changed(lease=True, rule=True), hub)
-    fake, store, context = await applied(tmp_path, docs)
+    fake, store, context = await applied(docs)
     steps = steps_of(context, docs)
     assert [(s.resource, getattr(s, "source", None)) for s in steps[:3]] == [
         (HUB, "QOS"),
@@ -142,15 +136,15 @@ async def test_an_outside_edit_to_a_later_write_stops_at_that_write(
     assert methods(fake).count(UPDATE) == 2
 
 
-async def test_a_create_writes_pending_then_its_id(tmp_path: Path) -> None:
+async def test_a_create_writes_pending_then_its_id() -> None:
     fake = FakeVco("06-hub-cloud-vpn")
-    store = FolderStore(tmp_path, "lab")
+    store = Store()
     await record_all(fake, DOCS, store)
     context = await context_for(fake, DOCS, store)
     seen: list[tuple[frozenset[Any], bool]] = []
 
     def at_clone(_params: dict[str, Any], _result: Any) -> None:
-        state = store.load()
+        state = store.state
         seen.append((state.pending, SPOKE in state.ids))
 
     fake.after[CLONE] = at_clone
@@ -159,7 +153,7 @@ async def test_a_create_writes_pending_then_its_id(tmp_path: Path) -> None:
     done = await execute([Call(CreateProfile(SPOKE))], context, store)
     assert done.stop is None
     assert seen == [(frozenset({SPOKE}), False)]
-    state = store.load()
+    state = store.state
     assert (state.pending, SPOKE in state.ids, SPOKE in new_resources(context)) == (
         frozenset(),
         True,
@@ -167,9 +161,9 @@ async def test_a_create_writes_pending_then_its_id(tmp_path: Path) -> None:
     )
 
 
-async def test_a_failed_create_stops_and_drops_its_line(tmp_path: Path) -> None:
+async def test_a_failed_create_stops_and_drops_its_line() -> None:
     fake = FakeVco("06-hub-cloud-vpn")
-    store = FolderStore(tmp_path, "lab")
+    store = Store()
     await record_all(fake, DOCS, store)
     context = await context_for(fake, DOCS, store)
     fake.fail_next(CLONE)
@@ -181,10 +175,10 @@ async def test_a_failed_create_stops_and_drops_its_line(tmp_path: Path) -> None:
 
 
 async def test_a_create_failing_with_an_http_error_keeps_its_pending_line(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake = FakeVco("06-hub-cloud-vpn")
-    store = FolderStore(tmp_path, "lab")
+    store = Store()
     await record_all(fake, DOCS, store)
     context = await context_for(fake, DOCS, store)
 
@@ -194,17 +188,16 @@ async def test_a_create_failing_with_an_http_error_keeps_its_pending_line(
     monkeypatch.setattr(execute_module, "send", bad_gateway)
     done = await execute([Call(CreateProfile(SPOKE))], context, store)
     assert done.stop is not None
-    assert store.load().pending == {SPOKE}
+    assert store.state.pending == {SPOKE}
 
 
 @pytest.mark.parametrize("error", [httpx2.ConnectError, httpx2.ConnectTimeout])
 async def test_a_create_whose_connection_failed_drops_its_line(
     error: type[httpx2.TransportError],
-    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake = FakeVco("06-hub-cloud-vpn")
-    store = FolderStore(tmp_path, "lab")
+    store = Store()
     await record_all(fake, DOCS, store)
     context = await context_for(fake, DOCS, store)
 
@@ -218,10 +211,10 @@ async def test_a_create_whose_connection_failed_drops_its_line(
     assert SPOKE not in store.id_lines()
 
 
-async def test_a_resource_gone_after_its_module_write_stops(tmp_path: Path) -> None:
+async def test_a_resource_gone_after_its_module_write_stops() -> None:
     docs = spoke_changed(lease=True)
-    fake, store, context = await applied(tmp_path, docs)
-    made = store.load().ids[SPOKE]
+    fake, store, context = await applied(docs)
+    made = store.state.ids[SPOKE]
     steps = steps_of(context, docs)
 
     def delete_spoke() -> None:
@@ -237,11 +230,9 @@ async def test_a_resource_gone_after_its_module_write_stops(tmp_path: Path) -> N
     )
 
 
-async def test_a_licence_read_whose_answer_is_lost_sends_nothing(
-    tmp_path: Path,
-) -> None:
+async def test_a_licence_read_whose_answer_is_lost_sends_nothing() -> None:
     fake = FakeVco("08-hub-designated")
-    store = FolderStore(tmp_path, "lab")
+    store = Store()
     await record_all(fake, DOCS, store)
     context = await context_for(fake, DOCS, store)
     fake.lose_next(LICENCES)
@@ -255,23 +246,21 @@ async def test_a_licence_read_whose_answer_is_lost_sends_nothing(
     assert PROVISION not in methods(fake)
 
 
-async def test_a_failed_module_write_stops(tmp_path: Path) -> None:
+async def test_a_failed_module_write_stops() -> None:
     docs = spoke_changed(lease=True)
-    fake, store, context = await applied(tmp_path, docs)
-    before = store_text(tmp_path)
+    fake, store, context = await applied(docs)
+    before = store.state
     fake.store.fail_writes.add(1)
     done = await execute(steps_of(context, docs), context, store)
     assert done.stop is not None
     assert (done.done, done.sent, done.stop.step) == (0, 0, 1)
     assert re.match(r"^the call failed: .*; nothing sent$", done.stop.reason)
-    assert store_text(tmp_path) == before
+    assert store.state == before
 
 
-async def test_a_failed_reread_after_a_sent_write_says_it_was_sent(
-    tmp_path: Path,
-) -> None:
+async def test_a_failed_reread_after_a_sent_write_says_it_was_sent() -> None:
     docs = spoke_changed(lease=True)
-    fake, store, context = await applied(tmp_path, docs)
+    fake, store, context = await applied(docs)
     fake.fail_next("enterprise/getEnterprise", nth=2)
     done = await execute(steps_of(context, docs), context, store)
     assert done.stop is not None
@@ -281,9 +270,9 @@ async def test_a_failed_reread_after_a_sent_write_says_it_was_sent(
     )
 
 
-async def test_a_failed_fetch_before_a_write_sends_nothing(tmp_path: Path) -> None:
+async def test_a_failed_fetch_before_a_write_sends_nothing() -> None:
     docs = spoke_changed(lease=True)
-    fake, store, context = await applied(tmp_path, docs)
+    fake, store, context = await applied(docs)
     fake.fail_next("enterprise/getEnterprise", nth=1)
     done = await execute(steps_of(context, docs), context, store)
     assert done.stop is not None
@@ -294,9 +283,9 @@ async def test_a_failed_fetch_before_a_write_sends_nothing(tmp_path: Path) -> No
     )
 
 
-async def test_a_lost_answer_counts_as_sent(tmp_path: Path) -> None:
+async def test_a_lost_answer_counts_as_sent() -> None:
     docs = spoke_changed(lease=True)
-    fake, store, context = await applied(tmp_path, docs)
+    fake, store, context = await applied(docs)
     fake.lose_next(UPDATE)
     done = await execute(steps_of(context, docs), context, store)
     assert done.stop is not None
@@ -305,10 +294,10 @@ async def test_a_lost_answer_counts_as_sent(tmp_path: Path) -> None:
 
 
 async def test_a_refused_connection_sends_nothing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     docs = spoke_changed(lease=True)
-    _, store, context = await applied(tmp_path, docs)
+    _, store, context = await applied(docs)
 
     async def refuse(*_args: object, **_kwargs: object) -> None:
         raise httpx2.ConnectError("refused")
@@ -324,9 +313,8 @@ def writes(fake: FakeVco) -> list[str]:
     return [m for m in methods(fake) if is_write(m)]
 
 
-async def test_the_step_limit_stops_after_k_steps(tmp_path: Path) -> None:
-    fake = FakeVco()
-    store = FolderStore(tmp_path, "lab")
+async def test_the_step_limit_stops_after_k_steps() -> None:
+    fake, store = FakeVco(), Store()
     context = await context_for(fake, DOCS, store)
     steps = steps_of(context, DOCS)
     done = await execute(steps, context, store, limit=3)
@@ -339,32 +327,25 @@ async def test_the_step_limit_stops_after_k_steps(tmp_path: Path) -> None:
     ]
 
 
-async def test_a_new_resource_is_recorded_after_its_last_build_step(
-    tmp_path: Path,
-) -> None:
-    hub_file = "lab/resources/profiles/ut1-hub.yaml"
+async def test_a_new_resource_is_recorded_after_its_last_build_step() -> None:
     docs = DOCS
     for limit, built in ((4, False), (6, True)):
-        root = tmp_path / str(limit)
-        fake = FakeVco()
-        store = FolderStore(root, "lab")
+        fake, store = FakeVco(), Store()
         context = await context_for(fake, docs, store)
         steps = steps_of(context, docs)
         assert [s.resource for s in steps[1:6]] == [HUB] * 5
         done = await execute(steps, context, store, limit=limit)
         assert done.done == limit
-        files = store_text(root)
-        assert (hub_file in files) is built
-        assert ("lab/building/profiles/ut1-hub.yaml" in files) is not built
+        state = store.state
+        assert (HUB in state.previous) is built
+        assert (HUB in state.building) is not built
     wanted = flatten(context.desired[HUB])
-    assert store.load().previous[HUB] == state_after(None, wanted, ())
+    assert store.state.previous[HUB] == state_after(None, wanted, ())
 
 
-async def test_a_recorded_resource_is_written_per_verified_step(
-    tmp_path: Path,
-) -> None:
+async def test_a_recorded_resource_is_written_per_verified_step() -> None:
     docs = spoke_changed(lease=True, rule=True)
-    _, store, context = await applied(tmp_path, docs)
+    _, store, context = await applied(docs)
     previous = context.previous[SPOKE]
     steps = steps_of(context, docs)
     first = steps[0]
@@ -372,32 +353,32 @@ async def test_a_recorded_resource_is_written_per_verified_step(
     assert first.source == "deviceSettings"
     done = await execute(steps, context, store, limit=1)
     assert done.done == 1
-    stored = store.load().previous[SPOKE]
+    stored = store.state.previous[SPOKE]
     assert stored == with_changes(previous, first.changes)
     assert under(stored.leaves, (POLICY,)) == under(previous.leaves, (POLICY,))
 
 
-async def test_a_held_field_keeps_its_previous_value(tmp_path: Path) -> None:
+async def test_a_held_field_keeps_its_previous_value() -> None:
     docs = spoke_changed(rule=True)
     fake = FakeVco(SPOKE_EDGES_STAGE)
-    store = FolderStore(tmp_path, "lab")
+    store = Store()
     await record_all(fake, U1, store)
-    recorded = store.load().previous[SPOKE]
+    recorded = store.state.previous[SPOKE]
     assert recorded.leaves[CORP_DHCP] != TWELVE_HOURS
-    store.write_resource(
+    store.record(
         SPOKE, Flat({**recorded.leaves, CORP_DHCP: TWELVE_HOURS}, recorded.fixed)
     )
     context = await context_for(fake, docs, store)
     context.holds = {SPOKE: {CORP_DHCP: "unreadable"}}
     done = await execute(steps_of(context, docs), context, store)
     assert done.stop is None
-    assert store.load().previous[SPOKE].leaves[CORP_DHCP] == TWELVE_HOURS
+    assert store.state.previous[SPOKE].leaves[CORP_DHCP] == TWELVE_HOURS
 
 
-async def test_a_drifted_leaf_in_a_written_field_is_kept(tmp_path: Path) -> None:
+async def test_a_drifted_leaf_in_a_written_field_is_kept() -> None:
     docs = spoke_changed(lease=True)
     fake = FakeVco(SPOKE_EDGES_STAGE)
-    store = FolderStore(tmp_path, "lab")
+    store = Store()
     await record_all(fake, U1, store)
     context = await context_for(fake, U1, store)
     settings = module_id(context, "deviceSettings")
@@ -416,9 +397,9 @@ async def test_a_drifted_leaf_in_a_written_field_is_kept(tmp_path: Path) -> None
     assert stored_lease(fake, settings, "guest") == 12 * 3600
 
 
-async def test_a_verify_mismatch_stops(tmp_path: Path) -> None:
+async def test_a_verify_mismatch_stops() -> None:
     docs = spoke_changed(lease=True)
-    fake, store, context = await applied(tmp_path, docs)
+    fake, store, context = await applied(docs)
     settings = module_id(context, "deviceSettings")
 
     def rename_guest(new: dict[str, Any], _old: dict[str, Any] | None) -> None:
@@ -437,11 +418,9 @@ async def test_a_verify_mismatch_stops(tmp_path: Path) -> None:
     assert "vlans.guest-renamed.vlan_id" in done.stop.reason
 
 
-async def test_a_profile_renamed_outside_during_its_write_is_followed(
-    tmp_path: Path,
-) -> None:
+async def test_a_profile_renamed_outside_during_its_write_is_followed() -> None:
     docs = spoke_changed(lease=True)
-    fake, store, context = await applied(tmp_path, docs)
+    fake, store, context = await applied(docs)
     settings = module_id(context, "deviceSettings")
 
     def rename_spoke(new: dict[str, Any], _old: dict[str, Any] | None) -> None:
@@ -462,15 +441,14 @@ def under_rules(flat: Flat) -> Mapping[FieldPath, object]:
     return under(flat.leaves, (RULES,))
 
 
-async def test_a_fresh_build_replans_nothing_for_the_hub(tmp_path: Path) -> None:
-    fake = FakeVco()
-    store = FolderStore(tmp_path, "lab")
+async def test_a_fresh_build_replans_nothing_for_the_hub() -> None:
+    fake, store = FakeVco(), Store()
     context = await context_for(fake, DOCS, store)
     done = await execute(steps_of(context, DOCS), context, store)
     assert done.stop is None
     again = await context_for(fake, DOCS, store)
     assert HUB not in {c.key for c in again.plan.resources}
-    assert under_rules(store.load().previous[HUB]) == {}
+    assert under_rules(store.state.previous[HUB]) == {}
 
 
 def without_default_rules(profile: Profile) -> Profile:
@@ -482,13 +460,13 @@ def without_default_rules(profile: Profile) -> Profile:
     )
 
 
-async def test_default_rules_no_longer_stated_are_released(tmp_path: Path) -> None:
+async def test_default_rules_no_longer_stated_are_released() -> None:
     hub = without_default_rules(with_rule_priority(U1.profiles["ut1-hub"], "low"))
     docs = with_profile(U1, hub)
     fake = FakeVco(SPOKE_EDGES_STAGE)
-    store = FolderStore(tmp_path, "lab")
+    store = Store()
     await record_all(fake, U1, store)
-    recorded = under_rules(store.load().previous[HUB])
+    recorded = under_rules(store.state.previous[HUB])
     assert recorded
     qos = module_id(await context_for(fake, U1, store), "QOS", "ut1-hub")
     fake.store.other_writer(qos, lower_default_rule)
@@ -498,7 +476,7 @@ async def test_default_rules_no_longer_stated_are_released(tmp_path: Path) -> No
     assert released == {FieldOutcome.RELEASED}
     done = await execute(steps_of(context, docs), context, store)
     assert done.stop is None
-    assert under_rules(store.load().previous[HUB]) == {}
+    assert under_rules(store.state.previous[HUB]) == {}
     stored = fake.store.rows[qos]["data"]["segments"][0]["defaults"][0]["action"]
     assert stored["QoS"]["rxScheduler"]["priority"] == "low"
     again = await context_for(fake, docs, store)
@@ -523,30 +501,23 @@ def hub_changes(context: Context) -> list[tuple[FieldPath, FieldOutcome]]:
     ]
 
 
-async def built_and_replanned(
-    tmp_path: Path, docs: Documents
-) -> tuple[Context, Context]:
-    fake = FakeVco()
-    store = FolderStore(tmp_path, "lab")
+async def built_and_replanned(docs: Documents) -> tuple[Context, Context]:
+    fake, store = FakeVco(), Store()
     context = await context_for(fake, docs, store)
     done = await execute(steps_of(context, docs), context, store)
     assert done.stop is None
     return context, await context_for(fake, docs, store)
 
 
-async def test_a_segment_the_files_leave_out_keeps_its_default_rules(
-    tmp_path: Path,
-) -> None:
-    first, again = await built_and_replanned(tmp_path, with_hub_segments({}))
+async def test_a_segment_the_files_leave_out_keeps_its_default_rules() -> None:
+    first, again = await built_and_replanned(with_hub_segments({}))
     for context in (first, again):
         assert not rules_or_segment(context)
 
 
-async def test_a_segment_the_recorded_files_drop_releases_its_default_rules(
-    tmp_path: Path,
-) -> None:
+async def test_a_segment_the_recorded_files_drop_releases_its_default_rules() -> None:
     hub = U1.profiles["ut1-hub"].model_copy(update={"segments": {}})
-    fake, store, context = await applied(tmp_path, with_profile(U1, hub))
+    fake, store, context = await applied(with_profile(U1, hub))
     outcomes = {o for p, o in hub_changes(context) if p in rules_or_segment(context)}
     assert outcomes == {FieldOutcome.RELEASED}
     done = await execute(steps_of(context, with_profile(U1, hub)), context, store)
@@ -555,33 +526,28 @@ async def test_a_segment_the_recorded_files_drop_releases_its_default_rules(
     assert not rules_or_segment(again)
 
 
-async def test_a_segment_stating_nothing_plans_nothing_for_it(
-    tmp_path: Path,
-) -> None:
+async def test_a_segment_stating_nothing_plans_nothing_for_it() -> None:
     docs = with_hub_segments({GLOBAL_SEGMENT: Segment()})
-    first, again = await built_and_replanned(tmp_path, docs)
+    first, again = await built_and_replanned(docs)
     assert FieldOutcome.DRIFT not in {o for _, o in hub_changes(first)}
     assert not hub_changes(again)
     assert HUB not in {c.key for c in again.plan.resources}
 
 
-async def ran(fake: FakeVco, store: FolderStore, docs: Documents) -> Context:
+async def ran(fake: FakeVco, store: Store, docs: Documents) -> Context:
     context = await context_for(fake, docs, store)
     done = await execute(steps_of(context, docs), context, store)
     assert done.stop is None
     return context
 
 
-async def test_a_segment_stated_fully_after_it_was_omitted_plans_quietly(
-    tmp_path: Path,
-) -> None:
-    fake = FakeVco()
-    store = FolderStore(tmp_path, "lab")
+async def test_a_segment_stated_fully_after_it_was_omitted_plans_quietly() -> None:
+    fake, store = FakeVco(), Store()
     for docs in (with_hub_segments({GLOBAL_SEGMENT: Segment()}), with_hub_segments({})):
         await ran(fake, store, docs)
     context = await ran(fake, store, DOCS)
     stated = under(flatten(context.desired[HUB]).leaves, (SEGMENT,))
-    assert under(store.load().previous[HUB].leaves, (SEGMENT,)) == stated
+    assert under(store.state.previous[HUB].leaves, (SEGMENT,)) == stated
     again = await context_for(fake, DOCS, store)
     assert HUB not in {c.key for c in again.plan.resources}
 
@@ -591,13 +557,10 @@ def hub_rules_only() -> Documents:
     return with_hub_segments({GLOBAL_SEGMENT: Segment(default_rules=rules)})
 
 
-async def test_a_segment_holding_only_unreadable_default_rules_releases_them(
-    tmp_path: Path,
-) -> None:
-    fake = FakeVco()
-    store = FolderStore(tmp_path, "lab")
+async def test_a_segment_holding_only_unreadable_default_rules_releases_them() -> None:
+    fake, store = FakeVco(), Store()
     context = await ran(fake, store, hub_rules_only())
-    assert under_rules(store.load().previous[HUB])
+    assert under_rules(store.state.previous[HUB])
     fake.store.other_writer(
         module_id(context, "QOS", "ut1-hub"),
         lambda row: unreadable_default_rule(row["data"]["segments"][0]),
@@ -608,15 +571,15 @@ async def test_a_segment_holding_only_unreadable_default_rules_releases_them(
     sent = writes(fake)
     await ran(fake, store, docs)
     assert writes(fake) == sent
-    assert under_rules(store.load().previous[HUB]) == {}
+    assert under_rules(store.state.previous[HUB]) == {}
     again = await context_for(fake, docs, store)
     assert HUB not in {c.key for c in again.plan.resources}
 
 
 async def test_a_create_answered_with_no_id_stops_and_counts_as_sent(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    store = FolderStore(tmp_path, "lab")
+    store = Store()
     context = await context_for(FakeVco(), DOCS, store)
 
     async def no_id(*_args: object, **_kwargs: object) -> None:
@@ -630,9 +593,9 @@ async def test_a_create_answered_with_no_id_stops_and_counts_as_sent(
 
 
 async def test_a_refused_connection_on_a_call_sends_nothing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    store = FolderStore(tmp_path, "lab")
+    store = Store()
     context = await context_for(FakeVco(), DOCS, store)
 
     async def refuse(*_args: object, **_kwargs: object) -> None:
