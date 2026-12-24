@@ -143,6 +143,16 @@ REFUSED: Final[Mapping[str, tuple[Act, str]]] = {
         lambda s: s.set_completed(ModuleKey(HELD_EDGE, "QOS"), ON),
         "only a profile's modules are completed",
     ),
+    "a completion with an empty release": (
+        lambda s: s.set_completed(ModuleKey(SPOKE, "QOS"), ON._replace(release="")),
+        "the release '' cannot be stored",
+    ),
+    "a lone surrogate in a release": (
+        lambda s: s.set_completed(
+            ModuleKey(SPOKE, "QOS"), ON._replace(release="\ud800")
+        ),
+        "cannot be stored",
+    ),
     "an ID another holds": (
         lambda s: s.set_id(EDGE, HELD_EDGE_ID),
         "already the ID of Edge",

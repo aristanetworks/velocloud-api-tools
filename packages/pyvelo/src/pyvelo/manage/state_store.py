@@ -5,7 +5,8 @@ line = a resource's entry among the IDs: its VCO ID, or a pending create.
 """
 
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Generator, Mapping
+from contextlib import contextmanager
 from dataclasses import replace
 from typing import Protocol, final
 
@@ -33,6 +34,15 @@ class Layer(Protocol):
     def save(self, before: State, after: State) -> None:
         """Keep *after* in place of *before*, whole or not at all."""
         ...
+
+
+@contextmanager
+def saving() -> Generator[None]:
+    """Raise a disk error inside it as a `StateSaveError`."""
+    try:
+        yield
+    except OSError as error:
+        raise StateSaveError(f"the state could not be saved: {error}") from error
 
 
 @final
@@ -100,7 +110,7 @@ class Store:
     def _change(self, changed: Callable[[State], State]) -> None:
         if self._failure is not None:
             raise StateSaveError(
-                f"nothing more is saved after a failed save: {self._failure}"
+                f"nothing more is saved after this failure: {self._failure}"
             )
         after = changed(self._state)
         if same_state(self._state, after):
@@ -111,13 +121,10 @@ class Store:
 
     def _save(self, layer: Layer, after: State) -> None:
         try:
-            layer.save(self._state, after)
+            with saving():
+                layer.save(self._state, after)
         except BaseException as error:
             self._failure = str(error) or type(error).__name__
-            if isinstance(error, OSError):
-                raise StateSaveError(
-                    f"the state could not be saved: {self._failure}"
-                ) from error
             raise
 
 
@@ -259,6 +266,10 @@ def _with_completion(state: State, key: ModuleKey, completion: Completion) -> St
             f"{key.resource.label}: only a profile's modules are completed"
         )
     _check_line(state, key.resource)
+    what = f"{key.label}: the release {completion.release!r}"
+    if not completion.release:
+        raise StateError(f"{what} cannot be stored: it is empty")
+    _ = _as_stored(completion.release, what)
     return replace(state, completed={**state.completed, key: completion})
 
 

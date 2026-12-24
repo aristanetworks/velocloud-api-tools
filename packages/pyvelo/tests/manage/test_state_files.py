@@ -1,11 +1,12 @@
 import json
 import os
 import re
-import stat
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Generator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
 from functools import cached_property
+from itertools import takewhile
 from pathlib import Path
 from typing import Final
 
@@ -69,6 +70,10 @@ def contents(root: Path) -> dict[str, tuple[bytes, int]]:
         for p in sorted(root.rglob("*"))
         if p.is_file()
     }
+
+
+def disk_error(*_: object) -> None:
+    raise OSError("disk")
 
 
 def recorded(store: Store) -> None:
@@ -188,6 +193,34 @@ def test_a_stopped_first_save_is_finished(tmp_path: Path) -> None:
     assert stored(tmp_path) == held
     assert opened(tmp_path) == held
     assert [*contents(tmp_path)] == ["lab/ids.yaml"]
+
+
+@pytest.mark.parametrize("stop", [2, 4], ids=["after the journal", "in a new folder"])
+def test_what_a_stopped_save_left_is_synced_before_it_is_finished(
+    tmp_path: Path, stop: int
+) -> None:
+    written(tmp_path, building)
+    with pytest.raises(KeyboardInterrupt), stopped_before(stop):
+        written(tmp_path, lambda s: s.record(SPOKE, VALUES))
+    with disk_operations(tmp_path) as calls:
+        assert opened(tmp_path).previous == {SPOKE: VALUES}
+    synced = [*takewhile(lambda call: call.startswith("sync"), calls)]
+    assert sorted(synced) == [
+        "sync ./",
+        "sync lab/",
+        "sync lab/resources/",
+        "sync lab/resources/profiles/",
+    ]
+
+
+def test_a_disk_error_while_finishing_a_save_is_a_failed_save(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stop_a_rename(tmp_path)
+    monkeypatch.setattr(os, "replace", disk_error)
+    with pytest.raises(StateSaveError, match="disk"):
+        _ = opened(tmp_path)
+    assert stored(tmp_path) == RENAMED
 
 
 def test_reading_leaves_a_stopped_save_alone(tmp_path: Path) -> None:
@@ -416,16 +449,14 @@ def test_a_failed_save_leaves_the_old_file(
     written(tmp_path, recorded)
     before = contents(tmp_path)
 
-    def fail(*_: object) -> None:
-        raise OSError("disk")
-
-    monkeypatch.setattr(os, "replace", fail)
+    monkeypatch.setattr(os, "replace", disk_error)
     with pytest.raises(StateSaveError, match="disk"):
         written(tmp_path, lambda s: s.record(SPOKE, flat({("a",): 2})))
     assert contents(tmp_path) == before
 
 
-def disk_operations(root: Path, act: Act) -> list[str]:
+@contextmanager
+def disk_operations(root: Path) -> Generator[list[str]]:
     calls: list[str] = []
     replace, unlink = os.replace, Path.unlink
 
@@ -438,32 +469,42 @@ def disk_operations(root: Path, act: Act) -> list[str]:
         unlink(self, missing_ok=missing_ok)
 
     def synced(descriptor: int) -> None:
-        folder = stat.S_ISDIR(os.fstat(descriptor).st_mode)
-        calls.append("sync folder" if folder else "sync file")
+        status = os.fstat(descriptor)
+        folders = (p for p in (root, *root.rglob("*")) if p.is_dir())
+        same = (p for p in folders if p.stat().st_ino == status.st_ino)
+        folder = next(same, None)
+        calls.append(
+            "sync file" if folder is None else f"sync {folder.relative_to(root)}/"
+        )
 
-    with opened_store(root, "lab") as store, pytest.MonkeyPatch.context() as patch:
+    with pytest.MonkeyPatch.context() as patch:
         patch.setattr(os, "replace", replaced)
         patch.setattr(Path, "unlink", unlinked)
         patch.setattr(os, "fsync", synced)
+        yield calls
+
+
+def save_operations(root: Path, act: Act) -> list[str]:
+    with opened_store(root, "lab") as store, disk_operations(root) as calls:
         act(store)
     return calls
 
 
 def test_a_save_of_one_file_replaces_it_and_syncs_both_sides(tmp_path: Path) -> None:
     written(tmp_path, fill)
-    assert disk_operations(tmp_path, lambda s: s.set_applied("abc")) == [
+    assert save_operations(tmp_path, lambda s: s.set_applied("abc")) == [
         "sync file",
         "replace applied.yaml",
-        "sync folder",
+        "sync lab/",
     ]
 
 
 def test_only_the_changed_file_of_a_step_is_written(tmp_path: Path) -> None:
     written(tmp_path, building)
     clear = Building(STEP.reading)
-    assert disk_operations(tmp_path, lambda s: s.write_building(SPOKE, clear)) == [
+    assert save_operations(tmp_path, lambda s: s.write_building(SPOKE, clear)) == [
         "unlink ut1-spoke.yaml",
-        "sync folder",
+        "sync lab/sending/profiles/",
     ]
 
 
@@ -491,19 +532,19 @@ def test_a_save_of_several_files_removes_then_writes_within_its_journal(
     tmp_path: Path,
 ) -> None:
     written(tmp_path, recorded, lambda s: s.set_id(HUB, 2))
-    assert disk_operations(tmp_path, lambda s: s.forget(SPOKE)) == [
+    assert save_operations(tmp_path, lambda s: s.forget(SPOKE)) == [
         "sync file",
         "replace saving.json",
-        "sync folder",
+        "sync lab/",
         "unlink completed.yaml",
-        "sync folder",
+        "sync lab/",
         "unlink ut1-spoke.yaml",
-        "sync folder",
+        "sync lab/resources/profiles/",
         "sync file",
         "replace ids.yaml",
-        "sync folder",
+        "sync lab/",
         "unlink saving.json",
-        "sync folder",
+        "sync lab/",
     ]
 
 

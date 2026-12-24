@@ -18,7 +18,7 @@ from pyvelo.manage.flatten import Flat
 from pyvelo.manage.load import document_file
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.state import Building, Completion, ModuleKey, State, StateError
-from pyvelo.manage.state_store import Store
+from pyvelo.manage.state_store import Store, saving
 from pyvelo.manage.state_text import (
     BadLineError,
     commit_of,
@@ -58,9 +58,11 @@ def opened_store(root: Path, target: str) -> Generator[Store]:
     texts = _texts_in(home, target)
     journal = _journal(texts, target)
     state = _state_of(_laid_over(texts, journal), target)
-    _sweep(home)
-    if _JOURNAL in texts:
-        _finish(home, journal)
+    with saving():
+        if _JOURNAL in texts:
+            _sync_leftovers(home, journal)
+            _finish(home, journal)
+        _sweep(home)
     yield Store(state, _FolderLayer(home))
 
 
@@ -253,6 +255,17 @@ def _finish(home: Path, changes: _Changes) -> None:
     """Carry out the *changes* the journal holds, then drop it."""
     _carry_out(home, changes)
     _remove(home / _JOURNAL)
+
+
+def _sync_leftovers(home: Path, changes: _Changes) -> None:
+    """Sync the folders a stop may have left unsynced: the journal's and the files'."""
+    folders = {home.parent, home}
+    for name, text in changes.items():
+        if text is not None:
+            folders.update(home / parent for parent in PurePosixPath(name).parents)
+    for folder in sorted(folders):
+        folder.mkdir(parents=True, exist_ok=True)
+        _sync_folder(folder)
 
 
 def _carry_out(home: Path, changes: _Changes) -> None:
