@@ -1,0 +1,307 @@
+"""The one holder of a target's state, with every rule about what it may hold.
+
+layer = what keeps the state outside memory; a store without one keeps nothing;
+line = a resource's entry among the IDs: its VCO ID, or a pending create.
+"""
+
+import json
+from collections.abc import Callable, Mapping
+from dataclasses import replace
+from typing import Protocol, final
+
+from pyvelo.core.json import Json, copy_json, whole
+from pyvelo.manage.flatten import FieldPath, Flat, render_path
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.state import (
+    EMPTY,
+    Building,
+    Completion,
+    ModuleKey,
+    Sending,
+    State,
+    StateError,
+    StateSaveError,
+    same_state,
+)
+
+
+class Layer(Protocol):
+    """Where a store's state is kept outside memory."""
+
+    def save(self, before: State, after: State) -> None:
+        """Keep *after* in place of *before*, whole or not at all."""
+        ...
+
+
+@final
+class Store:
+    """A target's state; each operation is saved first, then held."""
+
+    def __init__(self, state: State = EMPTY, layer: Layer | None = None) -> None:
+        """Start from *state*, which *layer* already holds."""
+        self._state = _mapped(state, _stored_leaves)
+        self._layer = layer
+        self._failure: str | None = None
+
+    @property
+    def state(self) -> State:
+        """A copy of what is held."""
+        return _mapped(self._state, _copied_leaves)
+
+    def id_lines(self) -> Mapping[ResourceKey, int | None]:
+        """Each VCO ID, or None for a pending create."""
+        return {**self._state.ids, **dict.fromkeys(self._state.pending)}
+
+    def set_pending(self, key: ResourceKey) -> None:
+        """Record a create about to be sent."""
+        self._change(lambda state: _with_pending(state, key))
+
+    def drop_pending(self, key: ResourceKey) -> None:
+        """Forget *key* if it is a pending create."""
+        self._change(
+            lambda state: _without(state, key) if key in state.pending else state
+        )
+
+    def set_id(self, key: ResourceKey, vco_id: int) -> None:
+        """Record the ID the VCO gave *key*."""
+        self._change(lambda state: _with_id(state, key, vco_id))
+
+    def write_building(self, key: ResourceKey, building: Building) -> None:
+        """Replace *key*'s reading so far and its step in flight."""
+        self._change(lambda state: _with_building(state, key, building))
+
+    def record(self, key: ResourceKey, flat: Flat) -> None:
+        """Replace *key*'s values, which ends its building."""
+        self._change(lambda state: _recorded(state, key, flat))
+
+    def set_completed(self, key: ModuleKey, completion: Completion) -> None:
+        """Record that the engine completed *key*, a profile's module."""
+        self._change(lambda state: _with_completion(state, key, completion))
+
+    def rename(
+        self, old: ResourceKey, new: ResourceKey, referrers: Mapping[ResourceKey, Flat]
+    ) -> None:
+        """Move all of *old* to *new* and replace each referrer's values.
+
+        A referrer is named by its key once this rename is made.
+        """
+        self._change(lambda state: _renamed(state, old, new, referrers))
+
+    def forget(self, key: ResourceKey) -> None:
+        """Drop everything held for *key*."""
+        self._change(lambda state: _without(state, key))
+
+    def set_applied(self, commit: str) -> None:
+        """Record the commit last applied."""
+        self._change(lambda state: _with_commit(state, commit))
+
+    def _change(self, changed: Callable[[State], State]) -> None:
+        if self._failure is not None:
+            raise StateSaveError(
+                f"nothing more is saved after a failed save: {self._failure}"
+            )
+        after = changed(self._state)
+        if same_state(self._state, after):
+            return
+        if self._layer is not None:
+            self._save(self._layer, after)
+        self._state = after
+
+    def _save(self, layer: Layer, after: State) -> None:
+        try:
+            layer.save(self._state, after)
+        except BaseException as error:
+            self._failure = str(error) or type(error).__name__
+            if isinstance(error, OSError):
+                raise StateSaveError(
+                    f"the state could not be saved: {self._failure}"
+                ) from error
+            raise
+
+
+def _as_stored(value: Json, what: str) -> Json:
+    """*value* as its text in a file gives it back; *what* names it when refused."""
+    try:
+        text = json.dumps(value, allow_nan=False, ensure_ascii=False, sort_keys=True)
+        stored: Json = json.loads(text.encode())
+    except (TypeError, ValueError) as error:
+        raise StateError(f"{what} cannot be stored: {error}") from error
+    return stored
+
+
+def _check_path(key: ResourceKey, path: FieldPath) -> None:
+    what = f"{key.label}: the path {path!r}"
+    try:
+        text = render_path(path)
+    except TypeError as error:
+        raise StateError(f"{what} cannot be stored: {error}") from error
+    _ = _as_stored(text, what)
+
+
+def _stored_leaves(
+    key: ResourceKey, leaves: Mapping[FieldPath, Json]
+) -> dict[FieldPath, Json]:
+    for path in leaves:
+        _check_path(key, path)
+    return {
+        path: _as_stored(value, f"{key.label}: the value at {path!r}")
+        for path, value in leaves.items()
+    }
+
+
+def _copied_leaves(
+    _key: ResourceKey, leaves: Mapping[FieldPath, Json]
+) -> dict[FieldPath, Json]:
+    return {path: copy_json(value) for path, value in leaves.items()}
+
+
+type _MapLeaves = Callable[
+    [ResourceKey, Mapping[FieldPath, Json]], dict[FieldPath, Json]
+]
+
+
+def _mapped_building(
+    key: ResourceKey, building: Building, leaves: _MapLeaves
+) -> Building:
+    sending = building.sending
+    return Building(
+        leaves(key, building.reading),
+        None
+        if sending is None
+        else Sending(sending.fields, leaves(key, sending.leaves)),
+    )
+
+
+def _mapped(state: State, leaves: _MapLeaves) -> State:
+    """*state* in new containers, each resource's values passed through *leaves*."""
+    return State(
+        state.applied,
+        dict(state.ids),
+        state.pending,
+        {
+            key: Flat(leaves(key, flat.leaves), frozenset())
+            for key, flat in state.previous.items()
+        },
+        {
+            key: _mapped_building(key, building, leaves)
+            for key, building in state.building.items()
+        },
+        dict(state.completed),
+    )
+
+
+def _check_line(state: State, key: ResourceKey) -> None:
+    if key not in state.ids and key not in state.pending:
+        raise StateError(f"{key.label}: no ID line")
+
+
+def _check_name(key: ResourceKey) -> None:
+    _ = _as_stored(key.name, f"{key.kind} {key.name!r}: the name")
+
+
+def _less[K, V](held: Mapping[K, V], key: K) -> dict[K, V]:
+    return {k: v for k, v in held.items() if k != key}
+
+
+def _with_pending(state: State, key: ResourceKey) -> State:
+    _check_name(key)
+    return replace(state, ids=_less(state.ids, key), pending=state.pending | {key})
+
+
+def _with_id(state: State, key: ResourceKey, vco_id: int) -> State:
+    _check_name(key)
+    if whole(vco_id) is None:
+        raise StateError(f"{key.label}: {vco_id!r} is not an ID")
+    for other, number in state.ids.items():
+        if number == vco_id and other.kind == key.kind and other != key:
+            raise StateError(
+                f"{key.label}: {vco_id} is already the ID of {other.label}"
+            )
+    return replace(state, ids={**state.ids, key: vco_id}, pending=state.pending - {key})
+
+
+def _with_building(state: State, key: ResourceKey, building: Building) -> State:
+    _check_line(state, key)
+    if building.sending is not None:
+        for path in building.sending.fields:
+            _check_path(key, path)
+    stored = _mapped_building(key, building, _stored_leaves)
+    return replace(state, building={**state.building, key: stored})
+
+
+def _with_values(state: State, values: Mapping[ResourceKey, Flat]) -> State:
+    for key in values:
+        _check_line(state, key)
+    stored = {
+        key: Flat(_stored_leaves(key, flat.leaves), frozenset())
+        for key, flat in values.items()
+    }
+    return replace(state, previous={**state.previous, **stored})
+
+
+def _recorded(state: State, key: ResourceKey, flat: Flat) -> State:
+    after = _with_values(state, {key: flat})
+    return replace(after, building=_less(after.building, key))
+
+
+def _with_completion(state: State, key: ModuleKey, completion: Completion) -> State:
+    if key.resource.kind != "Profile":
+        raise StateError(
+            f"{key.resource.label}: only a profile's modules are completed"
+        )
+    _check_line(state, key.resource)
+    return replace(state, completed={**state.completed, key: completion})
+
+
+def _without(state: State, key: ResourceKey) -> State:
+    return replace(
+        state,
+        ids=_less(state.ids, key),
+        pending=state.pending - {key},
+        previous=_less(state.previous, key),
+        building=_less(state.building, key),
+        completed={m: c for m, c in state.completed.items() if m.resource != key},
+    )
+
+
+def _check_rename(state: State, old: ResourceKey, new: ResourceKey) -> None:
+    lines = state.ids.keys() | state.pending
+    refusals = (
+        (old.kind != new.kind, "a rename keeps the kind"),
+        (old not in lines, f"{old.label} has no ids line"),
+        (new in lines, f"{new.label} already has an ids line"),
+    )
+    for refused, reason in refusals:
+        if refused:
+            raise StateError(f"{old.label} cannot become {new.label}: {reason}")
+
+
+def _renamed(
+    state: State,
+    old: ResourceKey,
+    new: ResourceKey,
+    referrers: Mapping[ResourceKey, Flat],
+) -> State:
+    _check_name(new)
+    _check_rename(state, old, new)
+
+    def named(key: ResourceKey) -> ResourceKey:
+        return new if key == old else key
+
+    moved = replace(
+        state,
+        ids={named(key): number for key, number in state.ids.items()},
+        pending=frozenset(map(named, state.pending)),
+        previous={named(key): flat for key, flat in state.previous.items()},
+        building={named(key): built for key, built in state.building.items()},
+        completed={
+            ModuleKey(named(key.resource), key.module): completion
+            for key, completion in state.completed.items()
+        },
+    )
+    return _with_values(moved, referrers)
+
+
+def _with_commit(state: State, commit: str) -> State:
+    _ = _as_stored(commit, f"the commit {commit!r}")
+    return replace(state, applied=commit)

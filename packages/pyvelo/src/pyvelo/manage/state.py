@@ -6,12 +6,12 @@ building = a new resource's reading so far; sending = the step in flight;
 completed = the profile modules the engine completed with a release's fill.
 """
 
-from collections.abc import Collection, Iterable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Callable, Collection, Iterable, Mapping
+from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Final, NamedTuple, Protocol
 
-from pyvelo.core.json import Absent, Json
+from pyvelo.core.json import Absent, Json, same_json
 from pyvelo.manage.compare import FieldChange
 from pyvelo.manage.flatten import FieldPath, Flat, within
 from pyvelo.manage.model import ResourceKey
@@ -19,7 +19,11 @@ from pyvelo.wire.fills import FilledModule
 
 
 class StateError(ValueError):
-    """A malformed state file, named with its path and line."""
+    """State that is refused: a malformed file, or a change that breaks a rule."""
+
+
+class StateSaveError(StateError):
+    """A save that failed, or a write after one."""
 
 
 @dataclass(frozen=True)
@@ -77,8 +81,51 @@ class State:
         """The engine-created resources with no previous state recorded."""
         return self.engine_created - self.previous.keys()
 
+    def contents(self) -> "State":
+        """This state without its commit."""
+        return replace(self, applied=None)
+
 
 EMPTY: Final = State(None, {}, frozenset(), {}, {})
+
+
+def _same_entries[K, V](
+    a: Mapping[K, V], b: Mapping[K, V], same: Callable[[V, V], bool]
+) -> bool:
+    return a.keys() == b.keys() and all(
+        value is b[key] or same(value, b[key]) for key, value in a.items()
+    )
+
+
+def _same_leaves(a: Mapping[FieldPath, Json], b: Mapping[FieldPath, Json]) -> bool:
+    return a is b or _same_entries(a, b, same_json)
+
+
+def _same_sending(a: Sending | None, b: Sending | None) -> bool:
+    if a is None or b is None:
+        return a is b
+    return a.fields == b.fields and _same_leaves(a.leaves, b.leaves)
+
+
+def same_state(a: State, b: State) -> bool:
+    """Whether *a* and *b* hold the same, their values compared by `same_json`."""
+    return (
+        a.applied == b.applied
+        and a.ids == b.ids
+        and a.pending == b.pending
+        and a.completed == b.completed
+        and _same_entries(
+            a.previous, b.previous, lambda x, y: _same_leaves(x.leaves, y.leaves)
+        )
+        and _same_entries(
+            a.building,
+            b.building,
+            lambda x, y: (
+                _same_leaves(x.reading, y.reading)
+                and _same_sending(x.sending, y.sending)
+            ),
+        )
+    )
 
 
 class StateStore(Protocol):
