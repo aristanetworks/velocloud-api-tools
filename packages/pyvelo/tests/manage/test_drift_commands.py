@@ -7,6 +7,7 @@ import pytest
 from execute_helpers import (
     GROUP_FILE,
     U1,
+    group_folder,
     group_row,
     record_all,
     shorten_guest_lease,
@@ -19,20 +20,12 @@ from pyvelo.client.schemas.enterprise import UpdateObjectGroup
 from pyvelo.manage.__main__ import main
 from pyvelo.manage.state_files import opened_store
 from schedule_helpers import GROUP, HUB_AND_SPOKES, SPOKE
-from state_helpers import stopped_before, stored
+from state_helpers import needs_permissions, stopped_before, stored
 
 APPLIED: Final = (
     "build\n  1. create AddressGroup ut1-dc-servers\n"
     "changed\n  AddressGroup ut1-dc-servers\n    + created\n"
 )
-
-
-def group_folder(root: Path) -> Path:
-    folder = root / "docs"
-    (folder / GROUP_FILE).parent.mkdir(parents=True)
-    for name in ("target.yaml", GROUP_FILE):
-        _ = shutil.copyfile(HUB_AND_SPOKES / name, folder / name)
-    return folder
 
 
 async def edit_group(fake: FakeVco, name: str = "elsewhere") -> None:
@@ -162,8 +155,9 @@ def test_adopt_writes_the_vco_changes_named_into_the_files_and_sends_nothing(
     assert main(["apply", *common, "--commit", "c1"], client=fake.client()) == 0
     asyncio.run(edit_group(fake, "ut1-dc-servers"))
     _ = capsys.readouterr()
-    sent = len(writes(fake))
+    sent, before = len(writes(fake)), store_text(state)
     assert main(["adopt", *common, "--all"], client=fake.client()) == 0
+    assert store_text(state) == before
     assert capsys.readouterr().out == (
         f'adopted {GROUP_FILE}: prefixes["10.7.0.0/16"], prefixes["10.99.0.0/16"]\n'
     )
@@ -185,6 +179,21 @@ def test_adopt_writes_the_vco_changes_named_into_the_files_and_sends_nothing(
     )
     assert main(["apply", *common, "--commit", "c3"], client=fake.client()) == 0
     assert len(writes(fake)) == sent
+
+
+def test_drift_and_adopt_work_while_a_run_holds_the_state(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake, folder, state = FakeVco(), group_folder(tmp_path), tmp_path / "state"
+    common = [str(folder), "--state", str(state)]
+    assert main(["apply", *common, "--commit", "c1"], client=fake.client()) == 0
+    asyncio.run(edit_group(fake, "ut1-dc-servers"))
+    _ = capsys.readouterr()
+    with opened_store(state, "lab"):
+        assert main(["drift", *common], client=fake.client()) == 5
+        assert f"{GROUP_FILE} prefixes" in capsys.readouterr().out
+        assert main(["adopt", *common, "--all"], client=fake.client()) == 0
+    assert capsys.readouterr().out.startswith(f"adopted {GROUP_FILE}: ")
 
 
 def test_a_failed_save_is_explained(
@@ -234,6 +243,7 @@ def test_a_malformed_state_file_refuses_the_command_and_sends_nothing(
     assert fake.calls == []
 
 
+@needs_permissions
 @pytest.mark.parametrize("verb", COMMANDS, ids=lambda verb: verb[0])
 def test_a_state_file_that_cannot_be_read_refuses_the_command(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], verb: Verb
@@ -256,22 +266,5 @@ def test_a_file_where_the_state_folder_should_be_refuses_the_command(
     state.mkdir()
     (state / "lab").touch()
     assert main(state_command(tmp_path, verb), client=fake.client()) == 3
-    assert capsys.readouterr() == ("refused: lab/resources: Not a directory\n", "")
+    assert capsys.readouterr() == ("refused: lab: Not a directory\n", "")
     assert fake.calls == []
-
-
-@pytest.mark.parametrize("verb", [("drift",), ("adopt", "--all")], ids=lambda v: v[0])
-def test_a_failed_save_of_a_command_that_sends_nothing_is_a_refusal(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], verb: Verb
-) -> None:
-    fake = FakeVco()
-    _ = group_folder(tmp_path)
-    fake.lose_next("enterprise/insertObjectGroup")
-    assert main(state_command(tmp_path, COMMANDS[0]), client=fake.client()) == 5
-    _ = capsys.readouterr()
-    with stopped_before(1, OSError("disk full")):
-        assert main(state_command(tmp_path, verb), client=fake.client()) == 3
-    assert capsys.readouterr() == (
-        "refused: the state could not be saved: disk full\n",
-        "",
-    )

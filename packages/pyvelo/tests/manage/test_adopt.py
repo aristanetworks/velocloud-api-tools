@@ -44,6 +44,7 @@ from schedule_helpers import (
     renamed,
     write,
 )
+from state_helpers import stored
 from yaml_files import write_yaml
 
 ADDRESS: Final = ("vlans", "corp", "address")
@@ -57,12 +58,12 @@ POLICY: Final = ("segments", GLOBAL_SEGMENT, "business_policy")
 async def adopted(
     fake: FakeVco, docs: Documents, folder: Path, state: Path, *named: Named
 ) -> Adopted:
-    sent, stored = len(writes(fake)), store_text(state)
+    sent, given = len(writes(fake)), stored(state)
     result = await adopt(
-        docs, fake.client(), state, named, directory=folder, version=lambda: "v"
+        docs, fake.client(), given, named, directory=folder, version=lambda: "v"
     )
     assert len(writes(fake)) == sent
-    assert store_text(state) == stored
+    assert given == stored(state)
     assert isinstance(result, Adopted)
     return result
 
@@ -371,7 +372,11 @@ async def test_adopting_one_of_a_chain_of_renames_is_refused_before_planning(
     await rename_outside(fake, state, HUB, SPOKE.name)
     sent = len(writes(fake))
     result = await adopt(
-        DOCS, fake.client(), state, (Named(SPOKE), Named(HUB)), directory=folder
+        DOCS,
+        fake.client(),
+        stored(state),
+        (Named(SPOKE), Named(HUB)),
+        directory=folder,
     )
     assert isinstance(result, RunReport)
     assert result.refused is not None

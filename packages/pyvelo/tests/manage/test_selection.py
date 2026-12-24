@@ -35,6 +35,7 @@ from pyvelo.manage.selection import (
 )
 from schedule_documents import DOCS, retiring
 from schedule_helpers import GROUP, HUB, SPOKE, SPOKE_1, SPOKE_2
+from state_helpers import stored
 
 D, C, A, H = (
     FieldOutcome.DRIFT,
@@ -231,7 +232,7 @@ async def guarded_spoke(root: Path, *, renamed: bool = False) -> Planned:
         ui_rename_profile(fake.store, made, "spoke-elsewhere")
     else:
         first_network(fake, made)["dhcp"]["leaseTimeSeconds"] = 3600
-    planned = await plan_unwritten(DOCS, fake.client(), root)
+    planned = await plan_unwritten(DOCS, fake.client(), stored(root))
     assert isinstance(planned, Planned)
     return planned
 
@@ -301,7 +302,7 @@ async def test_adopting_a_retired_resource_changed_in_the_vco_is_refused(
     made = ids_of(state)[SPOKE_2]
     edit_corp_address(fake, fake.store.stacks[made].edge, "10.2.10.5")
     docs = retiring(DOCS, SPOKE_2)
-    report = await plan_unwritten(docs, fake.client(), state)
+    report = await plan_unwritten(docs, fake.client(), stored(state))
     assert not isinstance(report, Planned)
     assert report.plan is not None
     selection = (Named(SPOKE_2),)

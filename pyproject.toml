@@ -52,7 +52,7 @@ forbidden_modules = ["pyvelo.view"]
 [[tool.importlinter.contracts]]
 name = "Only the read side knows the wire"
 type = "forbidden"
-source_modules = ["pyvelo.manage.model", "pyvelo.manage.flatten", "pyvelo.manage.ownership", "pyvelo.manage.compare", "pyvelo.manage.plan", "pyvelo.manage.load", "pyvelo.manage.validate", "pyvelo.manage.validate_names", "pyvelo.manage.defaults", "pyvelo.manage.operations", "pyvelo.manage.markers", "pyvelo.manage.state", "pyvelo.manage.state_files", "pyvelo.manage.state_store", "pyvelo.manage.state_text", "pyvelo.manage.pending", "pyvelo.manage.guard"]
+source_modules = ["pyvelo.manage.model", "pyvelo.manage.flatten", "pyvelo.manage.ownership", "pyvelo.manage.compare", "pyvelo.manage.plan", "pyvelo.manage.load", "pyvelo.manage.validate", "pyvelo.manage.validate_names", "pyvelo.manage.defaults", "pyvelo.manage.operations", "pyvelo.manage.markers", "pyvelo.manage.state", "pyvelo.manage.durable_folders", "pyvelo.manage.state_files", "pyvelo.manage.state_lock", "pyvelo.manage.state_store", "pyvelo.manage.state_text", "pyvelo.manage.pending", "pyvelo.manage.guard"]
 forbidden_modules = ["pyvelo.manage.bindings", "pyvelo.manage.snapshot", "pyvelo.manage.read"]
 
 [tool.ruff]

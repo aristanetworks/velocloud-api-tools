@@ -3,6 +3,7 @@
 The folder holds applied.yaml, ids.yaml, completed.yaml, resources/, building/ and
 sending/. journal = saving.json, which holds every change of a save of several files
 from before the first until after the last, so that a stopped save can be finished.
+run.lock is empty and stays: see `state_lock`.
 """
 
 import os
@@ -14,10 +15,12 @@ from pathlib import Path, PurePath, PurePosixPath
 from typing import Final, final
 
 from pyvelo.core.json import Json
+from pyvelo.manage.durable_folders import make_folder, sync_folder
 from pyvelo.manage.flatten import Flat
 from pyvelo.manage.load import document_file
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.state import (
+    EMPTY,
     NO_LINE,
     Building,
     Completion,
@@ -26,6 +29,7 @@ from pyvelo.manage.state import (
     StateError,
     has_line,
 )
+from pyvelo.manage.state_lock import run_lock, save_lock
 from pyvelo.manage.state_store import Store, saving
 from pyvelo.manage.state_text import (
     BadLineError,
@@ -60,24 +64,35 @@ _SENDING: Final = "sending"
 
 @contextmanager
 def opened_store(root: Path, target: str) -> Generator[Store]:
-    """The store of *target*, kept under `root / target`; finishes a stopped save."""
+    """The store of *target*, kept under `root / target`; finishes a stopped save.
+
+    Refused while another run has it open.
+    """
     home = root / target
-    texts = _texts_in(home, target)
-    journal = _journal(texts, target)
-    state = _state_of(_laid_over(texts, journal), target)
-    stopped = _JOURNAL in texts
-    with saving():
-        if stopped:
-            _sync_leftovers(home, journal)
-        _sweep(home)
-        if stopped:
-            _finish(home, journal)
-    yield Store(state, _FolderLayer(home))
+    with run_lock(home):
+        texts = _texts_in(home, target)
+        journal = _journal(texts, target)
+        state = _state_of(_laid_over(texts, journal), target)
+        stopped = _JOURNAL in texts
+        with saving(), save_lock(home, shared=False):
+            if stopped:
+                _sync_leftovers(home, journal)
+            _sweep(home)
+            if stopped:
+                _finish(home, journal)
+        yield Store(state, _FolderLayer(home))
 
 
 def read_state(root: Path, target: str) -> State:
     """The state of *target* under *root*, a stopped save included; writes nothing."""
-    texts = _texts_in(root / target, target)
+    home = root / target
+    try:
+        with save_lock(home, shared=True):
+            texts = _texts_in(home, target)
+    except FileNotFoundError:
+        return EMPTY
+    except OSError as error:
+        raise _unreadable(target, PurePath(), error) from error
     return _state_of(_laid_over(texts, _journal(texts, target)), target)
 
 
@@ -91,11 +106,12 @@ class _FolderLayer:
     def save(self, before: State, after: State) -> None:
         """Change the files that differ, through a journal when there are several."""
         changes = dict(_changes(before, after))
-        if len(changes) > 1:
-            _write(self._home / _JOURNAL, journal_text(changes))
-            _finish(self._home, changes)
-        else:
-            _carry_out(self._home, changes)
+        with save_lock(self._home, shared=False):
+            if len(changes) > 1:
+                _write(self._home / _JOURNAL, journal_text(changes))
+                _finish(self._home, changes)
+            else:
+                _carry_out(self._home, changes)
 
 
 @dataclass(frozen=True)
@@ -285,13 +301,13 @@ def _finish(home: Path, changes: _Changes) -> None:
 
 def _sync_leftovers(home: Path, changes: _Changes) -> None:
     """Sync the folders a stop may have left unsynced: the journal's and the files'."""
-    folders = {home.parent, home}
+    folders = {home}
     for name, text in changes.items():
         if text is not None:
             folders.update(home / parent for parent in PurePosixPath(name).parents)
     for folder in folders:
         if folder.exists():
-            _sync_folder(folder)
+            sync_folder(folder)
 
 
 def _carry_out(home: Path, changes: _Changes) -> None:
@@ -309,24 +325,8 @@ def _sweep(home: Path) -> None:
         leftover.unlink(missing_ok=True)
 
 
-def _sync_folder(path: Path) -> None:
-    descriptor = os.open(path, os.O_RDONLY)
-    try:
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)
-
-
-def _make_folder(path: Path) -> None:
-    """Create *path* and what is missing above it, each synced into its parent."""
-    created = [p for p in (*reversed(path.parents), path) if not p.exists()]
-    path.mkdir(parents=True, exist_ok=True)
-    for folder in created:
-        _sync_folder(folder.parent)
-
-
 def _write(path: Path, text: str) -> None:
-    _make_folder(path.parent)
+    make_folder(path.parent)
     handle, name = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as stream:
@@ -334,7 +334,7 @@ def _write(path: Path, text: str) -> None:
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(name, path)  # noqa: PTH105  # atomic swap, patched in tests
-        _sync_folder(path.parent)
+        sync_folder(path.parent)
     except BaseException:
         Path(name).unlink(missing_ok=True)
         raise
@@ -343,4 +343,4 @@ def _write(path: Path, text: str) -> None:
 def _remove(path: Path) -> None:
     path.unlink(missing_ok=True)
     if path.parent.exists():
-        _sync_folder(path.parent)
+        sync_folder(path.parent)

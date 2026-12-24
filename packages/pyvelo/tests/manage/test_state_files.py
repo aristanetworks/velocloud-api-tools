@@ -35,9 +35,11 @@ from state_helpers import (
     ON,
     STEP,
     Act,
+    contents,
     fill,
     flat,
     hold,
+    needs_permissions,
     stopped_before,
     stops_of,
     stored,
@@ -62,14 +64,6 @@ def written(root: Path, *acts: Act) -> None:
     with opened_store(root, "lab") as store:
         for act in acts:
             act(store)
-
-
-def contents(root: Path) -> dict[str, tuple[bytes, int]]:
-    return {
-        str(p.relative_to(root)): (p.read_bytes(), p.stat().st_mtime_ns)
-        for p in sorted(root.rglob("*"))
-        if p.is_file()
-    }
 
 
 def disk_error(*_: object) -> None:
@@ -173,6 +167,7 @@ def test_a_stopped_rename_is_finished_by_the_next_run(tmp_path: Path) -> None:
         "lab/completed.yaml",
         "lab/ids.yaml",
         "lab/resources/profiles/ut1-new.yaml",
+        "lab/run.lock",
     ]
 
 
@@ -192,7 +187,7 @@ def test_a_stopped_first_save_is_finished(tmp_path: Path) -> None:
     held = State(None, {SPOKE: 1}, frozenset(), {}, {})
     assert stored(tmp_path) == held
     assert opened(tmp_path) == held
-    assert [*contents(tmp_path)] == ["lab/ids.yaml"]
+    assert [*contents(tmp_path)] == ["lab/ids.yaml", "lab/run.lock"]
 
 
 def finish_a_first_record(root: Path, stop: int) -> list[str]:
@@ -230,8 +225,8 @@ def test_folders_made_while_finishing_are_synced_before_the_journal_goes(
     made = calls.index("mkdir lab/resources/")
     assert calls[made : made + 4] == [
         "mkdir lab/resources/",
-        "mkdir lab/resources/profiles/",
         "sync lab/",
+        "mkdir lab/resources/profiles/",
         "sync lab/resources/",
     ]
     assert made + 4 < calls.index("unlink saving.json")
@@ -329,6 +324,7 @@ def test_layout(tmp_path: Path) -> None:
         ),
         "lab/resources/objects/address-groups/ut1-dc-servers.yaml": "a: 1\n",
         SPOKE_FILE: "a: 1\n",
+        "lab/run.lock": "",
         "lab/sending/edges/ut1-spoke-2.yaml": 'fields: ["a"]\nleaves: {"a": 2}\n',
     }
 
@@ -348,7 +344,7 @@ def test_forgetting_everything_leaves_no_file(tmp_path: Path) -> None:
     written(tmp_path, fill, *(lambda s, k=k: s.forget(k) for k in (SPOKE, HUB)))
     assert "lab/completed.yaml" not in contents(tmp_path)
     written(tmp_path, lambda s: s.forget(HELD_EDGE))
-    assert contents(tmp_path) == {}
+    assert [*contents(tmp_path)] == ["lab/run.lock"]
 
 
 def test_completed_modules_are_one_sorted_line_each(tmp_path: Path) -> None:
@@ -404,12 +400,48 @@ def test_a_name_ending_in_sending_has_its_own_files(tmp_path: Path) -> None:
     assert stored(tmp_path).building == {odd: STEP, plain: Building({("b",): 2})}
 
 
-@pytest.mark.parametrize("read", READERS.values(), ids=READERS)
-def test_a_missing_folder_is_empty_and_stays_missing(
-    tmp_path: Path, read: Callable[[Path], State]
-) -> None:
-    assert read(tmp_path) == EMPTY
+def test_reading_a_missing_folder_is_empty_and_creates_nothing(tmp_path: Path) -> None:
+    assert stored(tmp_path) == EMPTY
     assert [*tmp_path.iterdir()] == []
+
+
+def test_a_folder_opened_and_not_written_is_empty(tmp_path: Path) -> None:
+    assert opened(tmp_path) == EMPTY
+    assert [*contents(tmp_path)] == ["lab/run.lock"]
+    assert stored(tmp_path) == EMPTY
+
+
+def test_opening_syncs_the_folder_a_stop_left(tmp_path: Path) -> None:
+    (tmp_path / "lab").mkdir()
+    with disk_operations(tmp_path) as calls:
+        _ = opened(tmp_path)
+    assert calls[0] == "sync ./"
+
+
+def test_each_new_folder_is_synced_before_the_next_is_made(tmp_path: Path) -> None:
+    (tmp_path / "a").mkdir()
+    with disk_operations(tmp_path) as calls:
+        _ = opened(tmp_path / "a/state")
+    assert calls[:5] == [
+        "sync ./",
+        "mkdir a/state/",
+        "sync a/",
+        "mkdir a/state/lab/",
+        "sync a/state/",
+    ]
+
+
+@needs_permissions
+def test_a_new_state_folder_may_lie_below_one_that_cannot_be_read(
+    tmp_path: Path,
+) -> None:
+    outer = tmp_path / "outer"
+    (outer / "a").mkdir(parents=True)
+    outer.chmod(0o100)
+    try:
+        assert opened(outer / "a/state") == EMPTY
+    finally:
+        outer.chmod(0o700)
 
 
 REFUSED_FILES: Final = (
@@ -460,6 +492,7 @@ def test_a_refused_file_is_named(
         _ = read(tmp_path)
 
 
+@needs_permissions
 def test_a_folder_that_cannot_be_listed_is_named(tmp_path: Path) -> None:
     written(tmp_path, recorded)
     folder = tmp_path / "lab/resources/profiles"
