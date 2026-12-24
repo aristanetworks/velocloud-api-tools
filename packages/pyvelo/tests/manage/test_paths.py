@@ -39,7 +39,11 @@ def test_root_path_is_empty_text() -> None:
 @pytest.mark.parametrize(
     ("kind", "path", "text"),
     [
-        ("Profile", ("interfaces", "GE1", "mode"), 'interfaces["GE1"].mode'),
+        (
+            "Profile",
+            ("models", "edge6X0", "interfaces", "GE1", "mode"),
+            'models["edge6X0"].interfaces["GE1"].mode',
+        ),
         ("Edge", ("overrides", "interfaces", "GE1"), 'overrides.interfaces["GE1"]'),
         ("Edge", ("wan_links", "isp-a", "mode"), 'wan_links["isp-a"].mode'),
         ("AddressGroup", ("prefixes", "10.9.0.0/16"), 'prefixes["10.9.0.0/16"]'),
