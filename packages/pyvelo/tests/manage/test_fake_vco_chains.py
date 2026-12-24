@@ -32,6 +32,7 @@ SWITCHED_OVERRIDES: Final = "overrides-switched"
 CHAINS: Final = (
     "s3e-chain",
     "s3e-two-hubs",
+    "hub-roles-chain",
     "change-chain",
     *(
         pytest.param(
@@ -92,12 +93,6 @@ COMMAND_CHAINS: Final = (
     ("business-policy-match-chain", _drift_runs(5), {}),
     ("firewall-comments-chain", _drift_runs(4), {}),
 )
-
-
-STOPPED_HALFWAY: Final = frozenset(
-    {"10-backhaul-left", "10-plan-after-stop", "10-hand-disable-backhaul"}
-)
-"""Recorded when a hub's backhaul role was taken away after the write, which stopped."""
 
 
 def by_hand(fake: FakeVco, history: list[Exchange]) -> Exchange:
@@ -161,8 +156,7 @@ async def replayed(name: str, tmp_path: Path) -> list[str]:
                 limit=run.limit,
             )
         history += seen
-        if run.label not in STOPPED_HALFWAY:
-            found += exchange_differences(ids, run.exchanges, seen, run.label)
+        found += exchange_differences(ids, run.exchanges, seen, run.label)
     return found
 
 

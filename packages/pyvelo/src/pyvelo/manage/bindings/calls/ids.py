@@ -11,7 +11,7 @@ from pyvelo.manage.bindings.address_group_put import (
 )
 from pyvelo.manage.bindings.base import Unrepresentable
 from pyvelo.manage.bindings.desired import Desired
-from pyvelo.manage.bindings.helpers import group_label, group_rows
+from pyvelo.manage.bindings.helpers import as_object, group_label, group_rows
 from pyvelo.manage.bindings.service_group_wire import (
     with_icmp_types,
     with_ports,
@@ -52,6 +52,18 @@ def id_of(snapshot: Snapshot, key: ResourceKey) -> int:
     if found is None:
         raise _missing(key)
     return found
+
+
+def hub_id(snapshot: Snapshot, hub: ResourceKey) -> int:
+    """The VCO ID of the edge *hub*, from its hub objects when the edge is not read."""
+    if hub.name in snapshot.edges:
+        return id_of(snapshot, hub)
+    for row in snapshot.services:
+        edge = snapshot.edge_names.get(str(as_object(row.get("data")).get("logicalId")))
+        number = row.get("edgeId")
+        if row.get("type") == "edgeHub" and edge == hub.name and type(number) is int:
+            return number
+    raise _missing(hub)
 
 
 def wire_named(snapshot: Snapshot, key: ResourceKey) -> Wire:

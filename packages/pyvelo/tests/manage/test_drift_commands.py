@@ -7,6 +7,7 @@ import pytest
 from execute_helpers import (
     GROUP_FILE,
     U1,
+    fail_read_after,
     group_folder,
     group_row,
     record_all,
@@ -14,12 +15,13 @@ from execute_helpers import (
     store_text,
     writes,
 )
-from fake_vco import UPDATE, FakeVco
+from fake_vco import ENABLE_BACKHAUL, UPDATE, FakeVco
 from lab_stages import SPOKE_EDGES_STAGE
 from pyvelo.client.schemas.enterprise import UpdateObjectGroup
 from pyvelo.manage.__main__ import main
 from pyvelo.manage.state_files import opened_store
-from schedule_helpers import GROUP, HUB_AND_SPOKES, SPOKE
+from schedule_edits import SPOKE_FILE
+from schedule_helpers import GROUP, HUB_AND_SPOKES, SPOKE, copy_hub_and_spokes, edit
 from state_helpers import AFTER_FIRST_SAVE, needs_permissions, stopped_before, stored
 
 APPLIED: Final = (
@@ -289,3 +291,72 @@ def test_a_file_where_the_state_folder_should_be_refuses_the_command(
     assert main(state_command(tmp_path, verb), client=fake.client()) == 3
     assert capsys.readouterr() == ("refused: lab: Not a directory\n", "")
     assert fake.calls == []
+
+
+def test_drift_names_a_hub_whose_role_differs_from_the_backhaul_list(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake, folder, state = FakeVco(), copy_hub_and_spokes(tmp_path), tmp_path / "state"
+    common = [str(folder), "--state", str(state)]
+    assert main(["apply", *common, "--commit", "c1"], client=fake.client()) == 0
+    (hub,) = (r for r in fake.store.objects.values() if r["type"] == "edgeHub")
+    hub["data"]["roles"]["backHaulEdge"] = False
+    _ = capsys.readouterr()
+    assert main(["drift", *common], client=fake.client()) == 5
+    assert capsys.readouterr().out == (
+        'profiles/ut1-spoke.yaml segments["Global Segment"].vpn (device settings): the'
+        " role of ut1-hub-1 differs from the list; the next apply sends: enable"
+        " backhaul ut1-hub-1 on Profile ut1-spoke (Global Segment)\n"
+    )
+    assert main(["apply", *common, "--commit", "c2"], client=fake.client()) == 0
+    assert main(["drift", *common], client=fake.client()) == 0
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("conditional_backhaul: true", "conditional_backhaul: false"),
+        ("lease: 4h", "lease: 12h"),
+    ],
+    ids=["another VPN setting", "a VLAN"],
+)
+def test_drift_names_a_role_that_differs_while_another_setting_changes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], old: str, new: str
+) -> None:
+    fake, folder, state = FakeVco(), copy_hub_and_spokes(tmp_path), tmp_path / "state"
+    common = [str(folder), "--state", str(state)]
+    assert main(["apply", *common, "--commit", "c1"], client=fake.client()) == 0
+    (hub,) = (r for r in fake.store.objects.values() if r["type"] == "edgeHub")
+    hub["data"]["roles"]["backHaulEdge"] = False
+    edit(folder, SPOKE_FILE, old, new)
+    _ = capsys.readouterr()
+    assert main(["drift", *common], client=fake.client()) == 5
+    assert "the role of ut1-hub-1 differs from the list" in capsys.readouterr().out
+
+
+def test_drift_names_a_leftover_role_that_the_next_settings_write_takes_away(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake, folder, state = FakeVco(), copy_hub_and_spokes(tmp_path), tmp_path / "state"
+    common = [str(folder), "--state", str(state)]
+    assert main(["apply", *common, "--commit", "c1"], client=fake.client()) == 0
+    edit(
+        folder,
+        SPOKE_FILE,
+        "backhaul: [ut1-hub-1]",
+        "backhaul: [ut1-hub-1, ut1-spoke-2]",
+    )
+    edit(folder, SPOKE_FILE, "hubs: [ut1-hub-1]", "hubs: [ut1-hub-1, ut1-spoke-2]")
+    fail_read_after(fake, ENABLE_BACKHAUL, 1)
+    assert main(["apply", *common, "--commit", "c2"], client=fake.client()) != 0
+    edit(folder, SPOKE_FILE, ", ut1-spoke-2]\n      backhaul", "]\n      backhaul")
+    edit(
+        folder,
+        SPOKE_FILE,
+        "backhaul: [ut1-hub-1, ut1-spoke-2]",
+        "backhaul: [ut1-hub-1]",
+    )
+    edit(folder, SPOKE_FILE, "lease: 4h", "lease: 12h")
+    _ = capsys.readouterr()
+    assert main(["drift", *common], client=fake.client()) == 5
+    assert "the role of ut1-spoke-2 differs from the list\n" in capsys.readouterr().out

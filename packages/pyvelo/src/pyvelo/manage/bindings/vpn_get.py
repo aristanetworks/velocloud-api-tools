@@ -25,6 +25,7 @@ from pyvelo.manage.bindings.helpers import (
 from pyvelo.manage.identity import ConfiguredWire
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.profile import Vpn
+from pyvelo.manage.operations.record import Shown
 from pyvelo.manage.operations.roles import EnableBackhaul, EnableHub
 from pyvelo.manage.snapshot import ProfileWire
 
@@ -157,10 +158,7 @@ def _roles_problem(
         roles = names.hub_roles.get(str(listed[0])) if len(listed) == 1 else None
         if roles is None:
             return Unrepresentable(f"hub {hub!r} has no hub service")
-        expected: dict[str, Json] = {
-            "backHaulEdge": hub in vpn.backhaul,
-            "edgeToEdgeBridge": False,
-        }
+        expected: dict[str, Json] = {"edgeToEdgeBridge": False}
         if hub in vpn.hubs:
             expected["edgeHub"] = True
         if problem := expect(f"hub {hub!r} service roles", roles, expected):
@@ -226,3 +224,19 @@ def _vpns(wire: ProfileWire, names: Names) -> Read[dict[str, Read[Vpn | None]]]:
 
 
 VPN: Final = KeyedBinding[ProfileWire, Vpn | None]("vpn", _vpns, "deviceSettings")
+
+
+def shown_vpn(shown: Shown, profile: ResourceKey, segment: str) -> Vpn:
+    """The hubs and backhaul hubs that the roles *shown* give *profile*'s segment."""
+    roles = [
+        op
+        for op in shown
+        if isinstance(op, EnableHub | EnableBackhaul)
+        and (op.resource, op.segment) == (profile, segment)
+    ]
+    return Vpn(
+        hubs=tuple(sorted(r.hub.name for r in roles if isinstance(r, EnableHub))),
+        backhaul=tuple(
+            sorted(r.hub.name for r in roles if isinstance(r, EnableBackhaul))
+        ),
+    )

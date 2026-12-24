@@ -37,7 +37,7 @@ from pyvelo.manage.flatten import FieldPath, flatten, under
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.observe import ObserveError
 from pyvelo.manage.operations.change import GroupUpdate
-from pyvelo.manage.operations.roles import DisableBackhaul, EnableBackhaul
+from pyvelo.manage.operations.roles import is_hub_role
 from pyvelo.manage.read import Seen, building_of, read_snapshot
 from pyvelo.manage.snapshot import MODULE_NAMES, Module, Snapshot
 from pyvelo.manage.state import Sending
@@ -213,13 +213,18 @@ class _Run:
                 raise _Stopped(
                     f"cannot build the call: {error}; nothing sent"
                 ) from error
+        if is_hub_role(op) and (found := self.seen.get(step.resource)) is not None:
+            sends = not op.done(found.shown)
         before = context.snapshot
         made = await self._send(step, ctx, leaves, also) if sends else None
-        if isinstance(op, EnableBackhaul | DisableBackhaul):
-            key, source = step.resource, "deviceSettings"
-            # The call itself changes only the role that the refs show.
-            if module_changed(before, context.snapshot, key, source, refs=False):
-                context.changed.add((key, source))
+        # The call itself changes only the refs, which show the hub and its roles.
+        if is_hub_role(op) and module_changed(
+            before, context.snapshot, step.resource, "deviceSettings", refs=False
+        ):
+            raise _Stopped(
+                f"the call was made, but {MODULE_NAMES['deviceSettings']} of"
+                f" {step.resource.label} changed outside the run meanwhile"
+            )
         if problems := call_problems(
             op, context.snapshot, made, seen=self.seen, desired=leaves
         ):

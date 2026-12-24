@@ -67,9 +67,9 @@ def test_phases() -> None:
         UpdateAddressGroupPrefixes(GROUP, (NET_99,)),
         EnableHub(SPOKE, HUB_1, GLOBAL_SEGMENT),
         EnableBackhaul(SPOKE, HUB_1, GLOBAL_SEGMENT),
-        DisableBackhaul(SPOKE, HUB_1, GLOBAL_SEGMENT),
     ]
     remove: list[Operation] = [
+        DisableBackhaul(SPOKE, HUB_1, GLOBAL_SEGMENT),
         DeleteEdge(SPOKE_1),
         DeleteProfile(SPOKE),
         DeleteAddressGroup(GROUP),
@@ -137,6 +137,7 @@ def test_vpn_operations_swapping_a_hub() -> None:
     assert vpn_operations(SPOKE, GLOBAL_SEGMENT, before, after) == [
         EnableHub(SPOKE, ResourceKey("Edge", "h2"), GLOBAL_SEGMENT),
         EnableBackhaul(SPOKE, ResourceKey("Edge", "h2"), GLOBAL_SEGMENT),
+        DisableBackhaul(SPOKE, ResourceKey("Edge", "h1"), GLOBAL_SEGMENT),
     ]
 
 
@@ -152,8 +153,10 @@ def test_vpn_unchanged_gives_nothing() -> None:
     assert vpn_operations(SPOKE, GLOBAL_SEGMENT, spoke_vpn(), spoke_vpn()) == []
 
 
-def test_vpn_turned_off_leaves_the_write_to_clear_the_listing() -> None:
-    assert vpn_operations(SPOKE, GLOBAL_SEGMENT, spoke_vpn(), None) == []
+def test_vpn_turned_off_takes_the_backhaul_role() -> None:
+    assert vpn_operations(SPOKE, GLOBAL_SEGMENT, spoke_vpn(), None) == [
+        DisableBackhaul(SPOKE, HUB_1, GLOBAL_SEGMENT)
+    ]
 
 
 def test_assign_profile_only_when_it_changes() -> None:

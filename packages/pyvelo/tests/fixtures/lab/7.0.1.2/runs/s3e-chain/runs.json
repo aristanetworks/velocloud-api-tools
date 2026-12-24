@@ -142,7 +142,7 @@
  },
  {
   "label": "08a-vpn-off",
-  "limit": null,
+  "limit": 1,
   "hand": false,
   "files": {
    "edges/ut1-hub-1.yaml": "kind: Edge\nname: ut1-hub-1\nprofile: ut1-hub\nmodel: edge6X0\ninterfaces:\n  GE1: {}\n  GE2: {}\n  GE3: {}\n  GE4: {address: 192.0.2.2/30}\n  GE5: {}\n  GE6: {}\n  LAG1: {}\n  LAG2: {}\n  SFP1: {}\n  SFP2: {}\nsegments:\n  Global Segment:\n    bgp:\n      local_as: 65000\n      neighbors:\n        192.0.2.1:\n          remote_as: 65100\n          inbound: [allow-dc]\n      filters:\n        allow-dc:\n          - {prefix: 10.0.0.0/8, action: permit}\n          - {prefix: 0.0.0.0/0, action: deny}\n",
@@ -154,7 +154,7 @@
  },
  {
   "label": "08a-vpn-off-c",
-  "limit": null,
+  "limit": 0,
   "hand": false,
   "files": {
    "edges/ut1-hub-1.yaml": "kind: Edge\nname: ut1-hub-1\nprofile: ut1-hub\nmodel: edge6X0\ninterfaces:\n  GE1: {}\n  GE2: {}\n  GE3: {}\n  GE4: {address: 192.0.2.2/30}\n  GE5: {}\n  GE6: {}\n  LAG1: {}\n  LAG2: {}\n  SFP1: {}\n  SFP2: {}\nsegments:\n  Global Segment:\n    bgp:\n      local_as: 65000\n      neighbors:\n        192.0.2.1:\n          remote_as: 65100\n          inbound: [allow-dc]\n      filters:\n        allow-dc:\n          - {prefix: 10.0.0.0/8, action: permit}\n          - {prefix: 0.0.0.0/0, action: deny}\n",
@@ -216,7 +216,7 @@
  },
  {
   "label": "10-backhaul-left",
-  "limit": null,
+  "limit": 1,
   "hand": false,
   "files": {
    "edges/ut1-hub-1.yaml": "kind: Edge\nname: ut1-hub-1\nprofile: ut1-hub\nmodel: edge6X0\ninterfaces:\n  GE1: {}\n  GE2: {}\n  GE3: {}\n  GE4: {address: 192.0.2.2/30}\n  GE5: {}\n  GE6: {}\n  LAG1: {}\n  LAG2: {}\n  SFP1: {}\n  SFP2: {}\nsegments:\n  Global Segment:\n    bgp:\n      local_as: 65000\n      neighbors:\n        192.0.2.1:\n          remote_as: 65100\n          inbound: [allow-dc]\n      filters:\n        allow-dc:\n          - {prefix: 10.0.0.0/8, action: permit}\n          - {prefix: 0.0.0.0/0, action: deny}\n",

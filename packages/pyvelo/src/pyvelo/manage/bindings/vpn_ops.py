@@ -1,4 +1,9 @@
-"""Operations of a segment's VPN: listing hubs and their backhaul role."""
+"""Operations of a segment's VPN: listing hubs and their backhaul role.
+
+Lists: the hubs and backhaul hubs a VPN names, saved by the profile's write.
+Roles: what the VCO's hub objects show, changed only by role calls. A role is enabled
+before the write that lists the hub, and disabled after the write that stops listing it.
+"""
 
 from typing import Final, TypeIs
 
@@ -15,30 +20,24 @@ def _is_vpn(value: object) -> TypeIs[Vpn]:
 
 
 def _vpn(
-    resource: ResourceKey, segment: str, before: Vpn | None, after: Vpn | None
+    resource: ResourceKey, segment: str, roles: Vpn | None, lists: Vpn | None
 ) -> Outcomes:
-    """The calls from *before* to *after*, some of which a hub object may show done.
-
-    A hub keeps its backhaul role while the VPN is off, so *before* cannot tell it.
-    """
-    if after is None:
-        return []
-    old_hubs = before.hubs if before is not None else ()
-    old_backhaul = before.backhaul if before is not None else ()
+    """The calls that take the hubs from *roles* to what *lists* names."""
+    roles, after = roles or Vpn(), lists or Vpn()
     return [
         *(
             EnableHub(resource, hub_key(h), segment)
             for h in after.hubs
-            if h not in old_hubs
+            if h not in roles.hubs
         ),
         *(
             EnableBackhaul(resource, hub_key(h), segment)
             for h in after.backhaul
-            if h not in old_backhaul
+            if h not in roles.backhaul
         ),
         *(
             DisableBackhaul(resource, hub_key(h), segment)
-            for h in after.hubs
+            for h in roles.backhaul
             if h not in after.backhaul
         ),
     ]

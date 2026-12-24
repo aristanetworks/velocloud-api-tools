@@ -5,7 +5,6 @@ import pytest
 from execute_helpers import (
     configuration_named,
     converged,
-    device_settings_row,
     run,
     u1_applied,
     writes,
@@ -26,22 +25,6 @@ BACKHAULED: Final = (
     "        action: {priority: normal, scope: internet, backhaul_hubs: [ut1-hub-1],"
     " routes: {internet: backhaul}}\n"
 )
-
-
-async def test_a_hub_loses_and_regains_the_backhaul_role_while_listed(
-    tmp_path: Path,
-) -> None:
-    fake, state = await u1_applied(tmp_path)
-    files = copy_hub_and_spokes(tmp_path)
-    for old, new, call in (
-        (VPN, HUB_ONLY, DISABLE_BACKHAUL),
-        (HUB_ONLY, VPN, ENABLE_BACKHAUL),
-    ):
-        edit(files, SPOKE_FILE, old, new)
-        since = len(fake.calls)
-        assert (await run(fake, load(files), state)).ok
-        assert writes(fake, since) == [call, UPDATE]
-        assert await converged(fake, load(files), state)
 
 
 async def test_a_hub_is_dropped_together_with_the_rule_that_uses_it(
@@ -117,22 +100,6 @@ async def test_a_hub_swap_is_refused_beside_a_rule_that_cannot_be_read(
     assert writes(fake, since) == []
 
 
-async def test_a_run_that_stops_after_the_role_call_says_what_is_left(
-    tmp_path: Path,
-) -> None:
-    fake, state = await u1_applied(tmp_path)
-    files = copy_hub_and_spokes(tmp_path)
-    edit(files, SPOKE_FILE, VPN, HUB_ONLY)
-    stopped = await run(fake, load(files), state, limit=1)
-    assert not stopped.ok
-    since = len(fake.calls)
-    report = await run(fake, load(files), state)
-    assert not report.ok
-    assert writes(fake, since) == []
-    (stuck,) = report.stuck
-    assert "vpn" in stuck.fields[0]
-
-
 @pytest.mark.parametrize("unread", ["another rule", "a default rule"])
 async def test_a_hub_is_kept_while_the_rule_that_uses_it_cannot_be_written(
     tmp_path: Path, unread: str
@@ -155,37 +122,34 @@ async def test_a_hub_is_kept_while_the_rule_that_uses_it_cannot_be_written(
     assert writes(fake, since) == []
 
 
-async def test_an_edit_made_during_a_role_call_is_not_overwritten(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    ("before", "after", "call", "sent"),
+    [
+        (HUB_ONLY, VPN, ENABLE_BACKHAUL, [ENABLE_BACKHAUL]),
+        (VPN, HUB_ONLY, DISABLE_BACKHAUL, [UPDATE, DISABLE_BACKHAUL]),
+    ],
+    ids=["enable", "disable"],
+)
+async def test_an_edit_made_during_a_role_call_stops_the_run(
+    tmp_path: Path, before: str, after: str, call: str, sent: list[str]
 ) -> None:
     fake, state = await u1_applied(tmp_path)
     files = copy_hub_and_spokes(tmp_path)
-    edit(files, SPOKE_FILE, "      backhaul: [ut1-hub-1]\n", "")
-    settings = device_settings_row(fake, configuration_named(fake, "ut1-spoke"))
+    if before != VPN:
+        edit(files, SPOKE_FILE, VPN, before)
+        assert (await run(fake, load(files), state)).ok
+    edit(files, SPOKE_FILE, before, after)
+    spoke = configuration_named(fake, "ut1-spoke")
 
-    def turn_off(params: object, result: object) -> None:
+    def edit_outside(params: object, result: object) -> None:
         del params, result
-        vpn = settings["data"]["segments"][0]["vpn"]
-        vpn["conditionalBackhaul"] = False
+        vpn = held(fake, spoke)["data"]["segments"][0]["vpn"]
+        vpn["conditionalBackhaul"] = not vpn["conditionalBackhaul"]
 
-    fake.after[DISABLE_BACKHAUL] = turn_off
+    fake.after[call] = edit_outside
     since = len(fake.calls)
     report = await run(fake, load(files), state)
     assert report.executed is not None
     assert report.executed.stop is not None
     assert "changed outside the run" in report.executed.stop.reason
-    assert writes(fake, since) == [DISABLE_BACKHAUL]
-
-
-async def test_a_hub_kept_without_backhaul_loses_the_role_as_the_vpn_comes_back_on(
-    tmp_path: Path,
-) -> None:
-    fake, state = await u1_applied(tmp_path)
-    files = copy_hub_and_spokes(tmp_path)
-    edit(files, SPOKE_FILE, f"    vpn:\n{VPN}", "")
-    assert (await run(fake, load(files), state)).ok
-    edit(files, SPOKE_FILE, "    firewall:\n", f"    vpn:\n{HUB_ONLY}    firewall:\n")
-    since = len(fake.calls)
-    assert (await run(fake, load(files), state)).ok
-    assert writes(fake, since) == [DISABLE_BACKHAUL, UPDATE]
-    assert await converged(fake, load(files), state)
+    assert writes(fake, since) == sent

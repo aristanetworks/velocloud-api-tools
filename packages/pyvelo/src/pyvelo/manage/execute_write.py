@@ -106,7 +106,11 @@ def _put(step: Write, fetched: Snapshot, context: Context) -> _Put | _Creation:
     else:
         lan = None
         reading = read_profile(read, ctx.names, filed_as=key.name)
-    ctx = replace(ctx, released=_released(reading.held, step))
+    released = _released(reading.held, step)
+    if newly := released - context.released.get(key, frozenset()):
+        told = "; ".join(reading.held[path] for path in sorted(newly))
+        raise PutError(f"{key.label} can no longer be read as planned: {told}")
+    ctx = replace(ctx, released=released)
     new = key in new_resources(context)
     built = written(
         reading.value, context.desired[key], step, new=new, held=reading.held

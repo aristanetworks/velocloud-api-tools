@@ -117,7 +117,12 @@ def call_problems(state: State, step: Call, foreign: Foreign) -> list[str]:
     """What must hold before *step* and does not."""
     op = step.operation
     needed = [] if ops.is_create(op) else [op.resource]
-    needed += sorted(ops.needs(op), key=resource_order)
+    needed += [
+        k
+        for k in sorted(ops.needs(op), key=resource_order)
+        # A removal may name an object the VCO has and the files leave out.
+        if op.phase == "build" or k in state.observed
+    ]
     problems = [
         f"{render_step(step)} needs {k.label}, which does not exist before this step"
         for k in needed

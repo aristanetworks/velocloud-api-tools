@@ -66,7 +66,7 @@ class EnableBackhaul(_Role):
 class DisableBackhaul(_Role):
     """Take the backhaul role from a hub; done when no edgeHub object gives it."""
 
-    phase: ClassVar[Phase] = "build"
+    phase: ClassVar[Phase] = "remove"
 
     @override
     def describe(self) -> str:

@@ -1,3 +1,4 @@
+import copy
 import functools
 import json
 import re
@@ -167,6 +168,17 @@ def _edge(row: Row) -> Json:
     return edge
 
 
+def _without_empty_nsd_routes(module: Row) -> Row:
+    # The VCO added these to a profile's edges until December 2026, and no longer does.
+    module = copy.deepcopy(module)
+    for entry in _rows(as_object(module.get("data")), "segments"):
+        routes = as_object(entry.get("routes"))
+        for key in ("nsd", "nsdV6"):
+            if routes.get(key) == []:
+                del routes[key]
+    return module
+
+
 def _configuration(record: Row, at: str) -> Resources:
     out: Resources = {f"{at} {record['name']}": _pick(record, PROFILE_RECORD)}
     edge = record["name"] == EDGE_SPECIFIC
@@ -176,7 +188,7 @@ def _configuration(record: Row, at: str) -> Resources:
             out[f"{at} {record['name']} {module['name']}"] = {
                 "id": module["id"],
                 "configurationId": module["configurationId"],
-                "module": comparable(module),
+                "module": comparable(_without_empty_nsd_routes(module)),
             }
     return out
 
@@ -334,25 +346,33 @@ def _modules_read(exchange: Exchange) -> dict[int, Row]:
 
 def _conditional_write_differences(
     want: Exchange, got: Exchange, lab: dict[int, Row], fake: dict[int, Row], at: str
-) -> tuple[Exchange, list[str]]:
-    """*got* as the recordings send it: with no version, and with unchanged refs.
+) -> tuple[Exchange, Exchange, list[str]]:
+    """Both without the version, which must be the one last read.
 
-    The version must be the one last read, and refs left out must be ones the lab
-    run sent just as it had read them.
+    A recording that sends no version has *got* send the refs it leaves out, which
+    must be ones the lab run sent just as it had read them.
     """
-    if got.method != UPDATE or "version" in want.params or "version" not in got.params:
-        return got, []
+    if got.method != UPDATE or "version" not in got.params:
+        return want, got, []
     found: list[str] = []
+    if "version" in want.params:
+        if want.params["version"] != lab[want.params["id"]]["version"]:
+            found.append(f"{at}: the recorded version is not the one read")
+        sent = {k: v for k, v in want.params.items() if k != "version"}
+        want = replace(want, params=sent)
+        fills_refs = False
+    else:
+        fills_refs = True
     params = {k: v for k, v in got.params.items() if k != "version"}
     if got.params["version"] != fake[params["id"]]["version"]:
         found.append(f"{at}: the version is not the one read")
-    if "refs" not in params["_update"]:
+    if fills_refs and "refs" not in params["_update"]:
         sent, read = want.params["_update"]["refs"], lab[want.params["id"]].get("refs")
         if comparable(sent or None) != comparable(read or None):
             found.append(f"{at}: changed refs were left out")
         refs = fake[params["id"]].get("refs") or {}
         params["_update"] = {**params["_update"], "refs": refs}
-    return replace(got, params=params), found
+    return want, replace(got, params=params), found
 
 
 def exchange_differences(
@@ -376,7 +396,7 @@ def exchange_differences(
         at = f"{label} {n} {want.method}"
         lab_modules |= _modules_read(want)
         fake_modules |= _modules_read(got)
-        got, unlike = _conditional_write_differences(  # noqa: PLW2901
+        want, got, unlike = _conditional_write_differences(  # noqa: PLW2901
             want, got, lab_modules, fake_modules, at
         )
         found += unlike

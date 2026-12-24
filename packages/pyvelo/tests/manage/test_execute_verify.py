@@ -132,6 +132,14 @@ async def test_a_disable_backhaul_that_reads_back_passes(tmp_path: Path) -> None
     assert await disable_backhaul(fake, state) is None
 
 
+async def test_a_role_call_the_vco_already_shows_done_is_not_sent(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    assert await disable_backhaul(fake, state) is None
+    assert await disable_backhaul(fake, state) is None
+
+
 async def test_a_disable_backhaul_that_does_not_read_back_stops_the_run(
     tmp_path: Path,
 ) -> None:

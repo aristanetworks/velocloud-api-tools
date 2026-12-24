@@ -13,15 +13,18 @@ from typing import Final, NamedTuple
 from pyvelo.manage.bindings.base import is_module
 from pyvelo.manage.changes import names_in
 from pyvelo.manage.compare import OUTSIDE, RENAMED_OUTSIDE, FieldChange, FieldOutcome
-from pyvelo.manage.flatten import FieldPath, render_bare, render_path
+from pyvelo.manage.flatten import FieldPath, render_bare, render_path, starts_with
 from pyvelo.manage.guard import Guarded
 from pyvelo.manage.listed import MOST_LINES, moves, place, too_many_moves
 from pyvelo.manage.model import RESOURCES, ResourceKey
 from pyvelo.manage.model.common import NAME
 from pyvelo.manage.model_path import is_ordered
-from pyvelo.manage.plan import Plan
+from pyvelo.manage.operations.roles import is_hub_role
+from pyvelo.manage.plan import Plan, resource_order
+from pyvelo.manage.read import Seen, role_differences
+from pyvelo.manage.schedule import Schedule
 from pyvelo.manage.snapshot import MODULE_NAMES
-from pyvelo.manage.steps import binding_field, source_of
+from pyvelo.manage.steps import Call, binding_field, render_step, source_of
 from pyvelo.manage.units import Unit, moved_units
 
 _GUARDED: Final = (
@@ -164,3 +167,38 @@ def drift_lines(
         by_resource.setdefault(drift.key, []).append(drift)
     for found in by_resource.values():
         yield from _resource_lines(found, files)
+
+
+def _relisted(change: FieldChange, at: FieldPath, hub: str) -> bool:
+    """Whether the run puts *hub* on, or takes it off, a list of the VPN *at*."""
+    before, after = names_in(change.observed), names_in(change.desired)
+    return (
+        change.outcome is FieldOutcome.APPLY
+        and starts_with(change.path, at)
+        and (hub in before) != (hub in after)
+    )
+
+
+def role_lines(
+    plan: Plan,
+    schedule: Schedule,
+    seen: Seen,
+    files: Mapping[ResourceKey, PurePosixPath],
+) -> Iterator[str]:
+    """A line per hub whose role differs from a VPN list that the run leaves alone."""
+    changes = {r.key: r.changes for r in plan.resources}
+    calls = {
+        (s.resource, s.operation.segment, s.operation.hub.name): render_step(s)
+        for s in schedule.steps
+        if isinstance(s, Call) and is_hub_role(s.operation)
+    }
+    for key in sorted(files.keys() & seen.keys(), key=resource_order):
+        for segment, hub, _ in role_differences(key, seen[key]):
+            at: FieldPath = ("segments", segment, "vpn")
+            if any(_relisted(change, at, hub) for change in changes.get(key, ())):
+                continue
+            call = calls.get((key, segment, hub))
+            sends = "" if call is None else f"; the next apply sends: {call}"
+            yield (
+                f"{_at(key, at, files)}: the role of {hub} differs from the list{sends}"
+            )

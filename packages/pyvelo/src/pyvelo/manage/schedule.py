@@ -18,6 +18,7 @@ from pyvelo.manage.compliance import (
 )
 from pyvelo.manage.defaults import with_defaults
 from pyvelo.manage.flatten import FieldPath, render_path
+from pyvelo.manage.life import Life
 from pyvelo.manage.load import Documents
 from pyvelo.manage.markers import references
 from pyvelo.manage.model import ResourceKey, Wanted
@@ -177,6 +178,8 @@ def _remove(found: Found, observed: Seen) -> list[Step]:
         value = seen_value(observed, key)
         for target in references(value) & nodes if value is not None else ():
             referrers[target].add(key)
+        for hub in {k for s in found[key].remove for k in _needs(s)} & nodes:
+            referrers[hub].add(key)
     ordered = _ordered(nodes, referrers)
     return [s for members in ordered for m in members for s in found[m].remove]
 
@@ -231,6 +234,10 @@ def schedule(
         )
     )
     found: Found = {key: steps(c) for key, c in comparisons.items()}
+    for key in wanted.keys() - comparisons.keys():
+        same = ResourceComparison(key, Action.NONE, (), Life.RECORDED)
+        if (own := steps(same)) != ResourceSteps():
+            found[key] = own
     _refuse_steps(found)
     for key, paths in covered(found, comparisons, wanted, observed).items():
         found[key] = steps(comparisons[key], paths)
