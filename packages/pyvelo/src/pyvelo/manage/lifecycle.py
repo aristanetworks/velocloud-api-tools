@@ -188,14 +188,20 @@ class Refusal:
 
 
 def scheduled_life(
-    life: Life, *, held: AbstractSet[FieldPath], stepped: AbstractSet[FieldPath]
+    life: Life,
+    *,
+    held: AbstractSet[FieldPath],
+    stepped: AbstractSet[FieldPath] | None,
 ) -> Life:
     """*life* once scheduled: stuck when a field in *held* has no step in *stepped*.
 
     *held* = the fields of the changes the files make that a hold keeps unwritten;
-    *stepped* = the fields the resource's steps write.
+    *stepped* = the fields the resource's steps write, None when it has no steps. A
+    resource being built is stuck only without steps: its last step records it.
     """
-    return Life.STUCK if life in ON_RECORD and not held <= stepped else life
+    if life in UNDER_CONSTRUCTION:
+        return Life.STUCK if held and stepped is None else life
+    return Life.STUCK if life in ON_RECORD and not held <= (stepped or set()) else life
 
 
 def planned_life(comparison: ResourceComparison | None, *, recorded: bool) -> Life:

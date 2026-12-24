@@ -141,7 +141,7 @@ async def run_on(
     limit: int | None = None,
     complete: bool = False,
 ) -> RunReport:
-    return await run_module.apply(
+    report = await run_module.apply(
         docs,
         fake.client(),
         store,
@@ -150,6 +150,9 @@ async def run_on(
         version=lambda: "v",
         complete=complete,
     )
+    if report.ok:
+        assert not [key for key in store.state.unfinished if docs.get(key)]
+    return report
 
 
 async def run(

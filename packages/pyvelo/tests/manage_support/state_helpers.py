@@ -46,6 +46,12 @@ def unfinished(state: State, *keys: ResourceKey) -> State:
     return replace(owned(state), unfinished=frozenset(keys or state.ids))
 
 
+def unrecorded(state: State, *keys: ResourceKey) -> State:
+    return replace(
+        state, previous={k: f for k, f in state.previous.items() if k not in keys}
+    )
+
+
 def assigned(store: Store) -> Store:
     store.assign_enterprise(LOGICAL_ID)
     return store

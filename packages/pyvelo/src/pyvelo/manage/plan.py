@@ -129,9 +129,14 @@ def plan_offline(desired: Documents) -> Plan:
     return plan(desired, {}, {}, (), lives=lives)
 
 
+def refuses_whole(comparison: ResourceComparison) -> bool:
+    """Whether *comparison* refuses its resource, not only a field of it."""
+    return comparison.action in {Action.REFUSE, Action.MISSING}
+
+
 def refuses(comparison: ResourceComparison) -> bool:
     """Whether *comparison* refuses its resource or holds a conflicting field."""
-    return comparison.action is Action.REFUSE or any(
+    return refuses_whole(comparison) or any(
         c.outcome is FieldOutcome.CONFLICT for c in comparison.changes
     )
 

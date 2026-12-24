@@ -162,16 +162,20 @@ SCHEDULED: Final = (
     (Life.RECORDED, HELD, HELD | OTHER, Life.RECORDED),
     (Life.RECORDED, frozenset(), OTHER, Life.RECORDED),
     (Life.RECORDED, frozenset(), frozenset(), Life.RECORDED),
+    (Life.RECORDED, HELD, None, Life.STUCK),
+    (Life.BUILDING, HELD, None, Life.STUCK),
+    (Life.UNMARKED, HELD, None, Life.STUCK),
     (Life.BUILDING, HELD, frozenset(), Life.BUILDING),
+    (Life.BUILDING, frozenset(), None, Life.BUILDING),
     (Life.MISSING, HELD, frozenset(), Life.MISSING),
 )
 
 
 @pytest.mark.parametrize(("life", "held", "stepped", "expected"), SCHEDULED)
-def test_a_recorded_resource_with_a_held_field_no_step_writes_is_stuck(
+def test_a_resource_with_a_held_field_that_no_step_settles_is_stuck(
     life: Life,
     held: frozenset[FieldPath],
-    stepped: frozenset[FieldPath],
+    stepped: frozenset[FieldPath] | None,
     expected: Life,
 ) -> None:
     assert scheduled_life(life, held=held, stepped=stepped) is expected

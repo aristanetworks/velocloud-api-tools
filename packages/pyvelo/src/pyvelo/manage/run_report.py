@@ -16,7 +16,7 @@ from pyvelo.manage.execute_context import call_fields
 from pyvelo.manage.execute_record import read_back
 from pyvelo.manage.flatten import FieldPath, render_path
 from pyvelo.manage.guard import Guarded
-from pyvelo.manage.life import Life
+from pyvelo.manage.life import UNDER_CONSTRUCTION, Life
 from pyvelo.manage.lifecycle import Refusal, scheduled_life
 from pyvelo.manage.load import TARGET_FILE
 from pyvelo.manage.model import ResourceKey, Target
@@ -56,11 +56,13 @@ class ListEntry(NamedTuple):
 
 
 class Stuck(NamedTuple):
-    """A recorded resource with a held field the files change that no step writes."""
+    """A resource with a held field the files change that no step writes."""
 
     key: ResourceKey
     fields: tuple[FieldPath, ...]
     """The held fields the files change."""
+    unfinished: bool = False
+    """Whether its create has not finished, which the run could not change."""
 
 
 def _step_fields(step: Step) -> frozenset[FieldPath]:
@@ -107,9 +109,10 @@ def removable_entries(
 def stuck_of(
     scheduled: Schedule, by_key: Mapping[ResourceKey, Life]
 ) -> tuple[Stuck, ...]:
-    """The resources on record that a held field the files change leaves stuck.
+    """The resources that a held field the files change leaves stuck.
 
-    A held key is stuck whatever its field's steps write: its put leaves the key.
+    A held key is stuck whatever its field's steps write: its put leaves the key. A
+    resource held whole is stuck on each field the files change.
     """
     stepped: dict[ResourceKey, set[FieldPath]] = {}
     for step in scheduled.steps:
@@ -123,16 +126,21 @@ def stuck_of(
                 if is_held_key(hold.field)
                 else binding_field(hold.change.path)
             )
-            fields.setdefault(field, set()).add(hold.field)
+            fields.setdefault(field, set()).add(hold.field or field)
     found: list[Stuck] = []
     for key in sorted(by_key, key=resource_order):
-        fields, written = held.get(key, {}), stepped.get(key, set())
-        if (
-            scheduled_life(by_key[key], held=fields.keys(), stepped=written)
-            is Life.STUCK
-        ):
-            paths = {p for f, ps in fields.items() if f not in written for p in ps}
-            found.append(Stuck(key, tuple(sorted(paths, key=render_path))))
+        fields, written, life = held.get(key, {}), stepped.get(key), by_key[key]
+        if scheduled_life(life, held=fields.keys(), stepped=written) is Life.STUCK:
+            paths = {
+                p for f, ps in fields.items() if f not in (written or ()) for p in ps
+            }
+            found.append(
+                Stuck(
+                    key,
+                    tuple(sorted(paths, key=render_path)),
+                    unfinished=life in UNDER_CONSTRUCTION,
+                )
+            )
     return tuple(found)
 
 
@@ -149,7 +157,7 @@ class RunReport:
     unverified: tuple[ResourceKey, ...] = ()
     """Resources whose first reading came from the VCO, not from a verified step."""
     stuck: tuple[Stuck, ...] = ()
-    """Recorded resources whose wanted change is held unread, with no step planned."""
+    """Resources whose wanted change is held unread, with no step planned."""
     renames: Renames | None = None
     """The renames the files state, as resolved against the state."""
     files: Mapping[ResourceKey, PurePosixPath] = field(
@@ -180,6 +188,11 @@ class RunReport:
 
 def _stuck_line(stuck: Stuck) -> str:
     fields = ", ".join(render_path(f) for f in stuck.fields)
+    if stuck.unfinished:
+        return (
+            f"{stuck.key.label}: its create has not finished: {fields} cannot be read,"
+            " so its values are not recorded"
+        )
     return (
         f"{stuck.key.label}: stuck: the files change {fields}, which cannot be"
         " read, and no step is planned for it"

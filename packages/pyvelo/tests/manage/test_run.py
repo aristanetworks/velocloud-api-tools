@@ -84,6 +84,7 @@ from state_helpers import (
     started,
     stopped_before,
     stored,
+    unrecorded,
 )
 
 INSERT_GROUP: Final = "enterprise/insertObjectGroup"
@@ -383,6 +384,36 @@ async def test_a_create_whose_run_stopped_is_still_deleted_when_no_longer_stated
     assert key not in stored(tmp_path).ids
 
 
+async def test_a_stated_create_that_cannot_be_read_is_not_ok_and_not_finished() -> None:
+    fake, store = FakeVco(), Store()
+    fail_read_after(fake, INSERT_GROUP, 1)
+    assert not (await run_on(fake, GROUP_ONLY, store)).ok
+    (made,) = store.state.ids.values()
+    fake.store.objects[made]["data"] = []
+    since = len(fake.calls)
+    report = await run_on(fake, GROUP_ONLY, store)
+    assert not report.ok
+    assert (
+        "AddressGroup ut1-dc-servers: its create has not finished: kind, name,"
+        " prefixes, version cannot be read, so its values are not recorded\n"
+    ) in render_report(report)
+    assert writes(fake, since) == []
+    assert store.state.unfinished == {GROUP}
+    assert store.state.applied is None
+
+
+async def test_a_group_stuck_with_nothing_read_names_the_fields_that_change() -> None:
+    fake, store = FakeVco(), Store()
+    assert (await run_on(fake, GROUP_ONLY, store)).ok
+    (made,) = store.state.ids.values()
+    fake.store.objects[made]["data"] = []
+    changed = with_group(GROUP_ONLY, GROUP.name, None)
+    assert (
+        "AddressGroup ut1-dc-servers: stuck: the files change prefixes, which cannot"
+        " be read, and no step is planned for it\n"
+    ) in render_report(await run_on(fake, changed, store))
+
+
 HAND_LINES: Final = (
     (SPOKE_2, LEASE_8),
     (SPOKE_2, LEASE_8.without((SPOKE_2,))),
@@ -399,9 +430,7 @@ async def test_a_line_added_by_hand_never_deletes(
 ) -> None:
     fake, applied = FakeVco(SPOKE_EDGES_STAGE), Store()
     await record_all(fake, U1, applied)
-    held = applied.state
-    values = {k: flat for k, flat in held.previous.items() if k != key}
-    store = Store(replace(held, previous=values))
+    store = Store(unrecorded(applied.state, key))
     before = store.state
     report = await run_on(fake, documents, store)
     assert report.refused is not None
@@ -732,9 +761,8 @@ def state_with(state: State, key: ResourceKey, recorded: Recorded) -> State:
         return state
     if recorded is Recorded.REPLACED:
         return replace(state, ids={**state.ids, key: 987654})
-    values = {k: flat for k, flat in state.previous.items() if k != key}
     marked = {key} if recorded is Recorded.UNFINISHED else set[ResourceKey]()
-    return replace(state, previous=values, unfinished=frozenset(marked))
+    return replace(unrecorded(state, key), unfinished=frozenset(marked))
 
 
 @pytest.mark.parametrize(
@@ -776,8 +804,7 @@ async def recorded_u1() -> tuple[FakeVco, Store]:
 async def test_an_unfinished_create_cannot_stop_being_managed() -> None:
     fake, store = await recorded_u1()
     keys = (SPOKE_1, SPOKE_2)
-    values = {k: flat for k, flat in store.state.previous.items() if k not in keys}
-    store = Store(replace(store.state, previous=values, unfinished=frozenset(keys)))
+    store = Store(replace(unrecorded(store.state, *keys), unfinished=frozenset(keys)))
     report = await run_on(fake, leaving(U1, *keys), store)
     assert report.refused == "\n".join(
         f"{key.label}: its create has not finished; apply the files that state it, or"
@@ -875,13 +902,16 @@ async def test_a_forgotten_object_stated_again_is_refused() -> None:
     assert writes(fake) == []
 
 
+@pytest.mark.parametrize("replaced", [False, True])
 @pytest.mark.parametrize("limit", [None, 0])
 async def test_a_rule_can_drop_a_group_renamed_outside_that_stops_being_managed(
-    limit: int | None,
+    limit: int | None, *, replaced: bool
 ) -> None:
     fake, store = FakeVco(), Store()
     assert (await run_on(fake, DOCS, store)).ok
     await rename_group(fake, "elsewhere")
+    if replaced:
+        await insert_group(fake, GROUP.name)
     docs = leaving(with_spoke_rules(firewall=()), GROUP)
     first = await run_on(fake, docs, store, limit=limit)
     assert first.forgotten == (GROUP,)

@@ -3,14 +3,18 @@
 leaving = an object the state holds that `stop_managing` lists; it stays in the VCO.
 """
 
-from collections.abc import Mapping
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, replace
 
-from pyvelo.manage.flatten import Flat
-from pyvelo.manage.identity import Found, Renamed, locate_all
+from pyvelo.manage.compare import RefusalKind
+from pyvelo.manage.flatten import FieldPath, Flat, render_path
+from pyvelo.manage.guard import guarded
+from pyvelo.manage.identity import Found, Located, Renamed, Replaced, locate_all
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.model.common import NAME
 from pyvelo.manage.plan import resource_order
+from pyvelo.manage.read import Seen, observed_flats
 from pyvelo.manage.run_renames import referrers_of, rewritten
 from pyvelo.manage.snapshot import Snapshot
 from pyvelo.manage.state import State
@@ -40,14 +44,57 @@ class Leaving:
             store.forget(key, values)
 
 
-def _unfinished(key: ResourceKey) -> str:
+def _unfinished(
+    key: ResourceKey,
+    *,
+    renamed_to: str | None,
+    changed: Collection[FieldPath],
+    unread: bool,
+) -> str:
+    """Why *key*'s create refuses the run, and what finishes or deletes the object."""
+    outside: list[str] = []
+    undo: list[str] = []
+    if renamed_to is not None:
+        outside.append(f"the VCO shows it as {renamed_to!r}")
+        undo.append(f"rename it back to {key.name!r} there")
+    if fields := ", ".join(render_path(path) for path in changed if path != NAME):
+        outside.append(f"{fields} changed in the VCO")
+        undo.append("undo the change there, or put its file back and roll it back")
+    if unread and not outside:
+        return f"{key.label}: {RefusalKind.UNFINISHED_HELD_DELETE}"
+    *others, last = "its create has not finished", *outside
+    found = f"{', '.join(others)} and {last}" if others else last
+    first = f"{' and '.join(undo)}, then " if undo else ""
     return (
-        f"{key.label}: its create has not finished; apply the files that state it, or"
-        " list it under retire to delete it"
+        f"{key.label}: {found}; {first}apply the files that state it, or list it under"
+        " retire to delete it"
     )
 
 
-def leaving(documents: Documents, state: State, snapshot: Snapshot) -> Leaving:
+def _unfinished_problems(
+    located: Mapping[ResourceKey, Located], state: State, seen: Seen
+) -> Iterator[str]:
+    """Why each *located* object with a create left to finish refuses the run."""
+    names = {
+        key: found.new if isinstance(found, Renamed) else None
+        for key, found in located.items()
+        if key in state.unfinished and isinstance(found, Found | Renamed)
+    }
+    if not names:
+        return
+    changed = {g.key: g.paths for g in guarded(state, observed_flats(seen), names)}
+    for key, renamed_to in names.items():
+        yield _unfinished(
+            key,
+            renamed_to=renamed_to,
+            changed=changed.get(key, ()),
+            unread=bool(seen[key].held),
+        )
+
+
+def leaving(
+    documents: Documents, state: State, snapshot: Snapshot, seen: Seen
+) -> Leaving:
     """What the run stops managing; an unfinished create raises `UnfinishedError`.
 
     An unfinished create whose object is gone or replaced has nothing left to finish.
@@ -55,17 +102,13 @@ def leaving(documents: Documents, state: State, snapshot: Snapshot) -> Leaving:
     listed = documents.target.stop_managing.keys() & state.ids.keys()
     keys = sorted(listed, key=resource_order)
     located = locate_all(keys, snapshot, state.ids)
-    if unfinished := [
-        key
-        for key in keys
-        if key in state.unfinished and isinstance(located[key], Found | Renamed)
-    ]:
-        raise UnfinishedError("\n".join(map(_unfinished, unfinished)))
+    if problems := tuple(_unfinished_problems(located, state, seen)):
+        raise UnfinishedError("\n".join(problems))
     rest = state.without(listed)
     shown = {
         key: ResourceKey(key.kind, found.new)
         for key, found in located.items()
-        if isinstance(found, Renamed)
+        if isinstance(found, Renamed | Replaced) and found.new is not None
     }
     named = referrers_of(rest.previous, shown)
     values = rewritten(

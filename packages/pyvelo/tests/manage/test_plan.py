@@ -138,7 +138,7 @@ def test_render_plan_drift_and_converged_headers() -> None:
         (Action.UPDATE, FieldOutcome.CONFLICT, True),
         (Action.DRIFT, FieldOutcome.DRIFT, False),
         (Action.UPDATE, FieldOutcome.APPLY, False),
-        (Action.MISSING, None, False),
+        (Action.MISSING, None, True),
     ],
 )
 def test_holds_refusals(

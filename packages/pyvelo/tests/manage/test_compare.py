@@ -23,7 +23,6 @@ EDGE = ResourceKey("Edge", "branch-1")
 LIFE = Life.RECORDED
 FIXED = "fixed after creation; only the VCO changes it, then the files follow"
 FIXED_CHANGED = "a field fixed after creation changed; nothing is written"
-MISSING = "deleted in the VCO; retire it in target.yaml or restore it"
 NOT_OURS = (
     "exists in the VCO but was not created from these files;"
     " importing it is not supported yet"
@@ -145,7 +144,7 @@ def test_missing_shows_a_header_only() -> None:
         None,
         unfinished=False,
         life=Life.MISSING,
-    ) == ResourceComparison(EDGE, Action.MISSING, (), Life.MISSING, MISSING)
+    ) == ResourceComparison(EDGE, Action.MISSING, (), Life.MISSING, RefusalKind.MISSING)
 
 
 def test_recreate_what_the_engine_made_but_never_recorded() -> None:
@@ -299,7 +298,6 @@ def test_unmanaged_resource_is_left_alone() -> None:
     ) == ResourceComparison(EDGE, Action.NONE, (), Life.ABSENT)
 
 
-HELD_DELETE = "holds what the files cannot state; deleting it is refused"
 ABANDONED = "created by an unfinished run and no longer in the files; deleted"
 
 
@@ -429,7 +427,7 @@ def test_removing_a_held_resource_is_refused() -> None:
         held={("a",): "r"},
         retired=True,
     )
-    assert (result.action, result.reason) == (Action.REFUSE, HELD_DELETE)
+    assert (result.action, result.reason) == (Action.REFUSE, RefusalKind.HELD_DELETE)
 
 
 def test_an_abandoned_create_is_removed() -> None:
@@ -462,7 +460,10 @@ def test_an_abandoned_create_holding_a_path_is_refused() -> None:
         life=Life.ABANDONED,
         held={(): "r"},
     )
-    assert (result.action, result.reason) == (Action.REFUSE, HELD_DELETE)
+    assert (result.action, result.reason) == (
+        Action.REFUSE,
+        RefusalKind.UNFINISHED_HELD_DELETE,
+    )
 
 
 def test_a_field_owned_when_stated_is_not_drift_while_unstated() -> None:

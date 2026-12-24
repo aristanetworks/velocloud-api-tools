@@ -37,6 +37,8 @@ class Replaced:
 
     recorded: int
     found: int
+    new: str | None
+    """The name the object with the recorded ID now has; None if it was not found."""
 
 
 @dataclass(frozen=True)
@@ -107,7 +109,7 @@ def _locate(
     if recorded is None:
         return None if row is None else Found(key.name)
     if row is not None and vco_id(row) != recorded:
-        return Replaced(recorded, vco_id(row))
+        return Replaced(recorded, vco_id(row), _name_with_id(rows, recorded))
     if row is not None:
         name = vco_name(row)
         return Found(name) if name == key.name else Renamed(key.name, name)

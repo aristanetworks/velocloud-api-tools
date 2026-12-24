@@ -65,7 +65,7 @@ def test_drift_prints_each_outside_change_and_writes_nothing(
     assert store_text(state) == before
 
 
-def test_drift_leaves_out_an_object_no_longer_managed_and_writes_nothing(
+def test_drift_says_which_object_stops_being_managed_and_writes_nothing(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake, folder, state = FakeVco(), group_folder(tmp_path), tmp_path / "state"
@@ -78,7 +78,10 @@ def test_drift_leaves_out_an_object_no_longer_managed_and_writes_nothing(
     before, sent = store_text(state), writes(fake)
     _ = capsys.readouterr()
     assert main(["drift", *common], client=fake.client()) == 0
-    assert capsys.readouterr().out == ""
+    assert capsys.readouterr().out == (
+        "AddressGroup ut1-dc-servers: listed under stop_managing; the next apply stops"
+        " managing it and sends nothing for it\n"
+    )
     assert store_text(state) == before
     assert writes(fake) == sent
 

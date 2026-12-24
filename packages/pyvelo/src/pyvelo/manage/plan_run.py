@@ -268,7 +268,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     try:
         renames = resolved(documents, state, store, snapshot)
         _forget_gone(state, documents, snapshot, store)
-        left = leaving(documents, store.state, snapshot)
+        left = leaving(documents, store.state, snapshot, seen)
         if left.keys:
             snapshot = followed(snapshot, left.state.ids)
             seen = read_snapshot(snapshot)

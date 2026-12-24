@@ -18,7 +18,6 @@ from pyvelo.manage.model.common import NAME
 from pyvelo.manage.owned import Owned, owned
 
 _FIXED = "fixed after creation; only the VCO changes it, then the files follow"
-_MISSING = "deleted in the VCO; retire it in target.yaml or restore it"
 _ABANDONED = "created by an unfinished run and no longer in the files; deleted"
 
 
@@ -34,10 +33,22 @@ class RefusalKind(StrEnum):
         "changed in the VCO since the last apply; roll back to delete it, or restore"
         " its file to keep it"
     )
-    HELD_DELETE = "holds what the files cannot state; deleting it is refused"
+    HELD_DELETE = (
+        "holds what the files cannot state, so it is not deleted; move it from retire"
+        " to stop_managing in target.yaml to leave it in the VCO"
+    )
+    UNFINISHED_HELD_DELETE = (
+        "its create has not finished and it holds what the files cannot state, so it is"
+        " not deleted; put its file back and apply to finish it, or delete it in the"
+        " VCO"
+    )
     NOT_RETIRED = (
         "no longer in the files; list it in target.yaml under retire to delete it,"
         " or under stop_managing to leave it in the VCO"
+    )
+    MISSING = (
+        "deleted in the VCO; take its file out and apply, then put it back to create"
+        " the object again"
     )
     UNRECORDED = (
         "has an ID line but no recorded values, so pyvelo cannot tell what it applied;"
@@ -160,7 +171,7 @@ def compare_resource(  # noqa: PLR0913 (key, three values and four keyword optio
     if desired is None and previous is None:
         return ResourceComparison(key, Action.NONE, (), life)
     if observed is None and previous is not None and desired is not None:
-        return ResourceComparison(key, Action.MISSING, (), life, _MISSING)
+        return ResourceComparison(key, Action.MISSING, (), life, RefusalKind.MISSING)
     fixed = (
         desired.fixed if desired is not None and observed is not None else frozenset()
     )
@@ -175,7 +186,11 @@ def compare_resource(  # noqa: PLR0913 (key, three values and four keyword optio
     renamed = _name_conflict(changes) if desired is None else None
     as_removed = changes if renamed is None else tuple(map(_dropping_name, changes))
     action, refusal = _action(
-        desired, observed, {c.outcome for c in as_removed}, holds=bool(held)
+        desired,
+        observed,
+        {c.outcome for c in as_removed},
+        holds=bool(held),
+        recorded=recorded is not None,
     )
     if action is not Action.REMOVE:
         return ResourceComparison(key, action, changes, life, refusal)
@@ -245,12 +260,17 @@ def _action(
     outcomes: set[FieldOutcome],
     *,
     holds: bool,
+    recorded: bool,
 ) -> tuple[Action, RefusalKind | None]:
     if desired is None and observed is None:
         return Action.FORGET, None
     if desired is None:
         if holds:
-            return Action.REFUSE, RefusalKind.HELD_DELETE
+            return Action.REFUSE, (
+                RefusalKind.HELD_DELETE
+                if recorded
+                else RefusalKind.UNFINISHED_HELD_DELETE
+            )
         held = outcomes & _HELD
         return (
             (Action.REFUSE, RefusalKind.RETIRED_CHANGED)

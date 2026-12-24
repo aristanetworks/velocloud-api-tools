@@ -7,7 +7,7 @@ import pytest
 from pyvelo.manage import schedule as schedule_module
 from pyvelo.manage import supported
 from pyvelo.manage.bindings.base import is_module
-from pyvelo.manage.compare import Action, FieldOutcome
+from pyvelo.manage.compare import Action, FieldOutcome, RefusalKind
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import Resource
@@ -148,7 +148,7 @@ def test_a_refused_plan_is_not_scheduled(monkeypatch: pytest.MonkeyPatch) -> Non
     docs = retiring(with_profile(DOCS, unlisted(DOCS.profiles[SPOKE.name])), HUB_1)
     assert schedule_refusal(docs, seen) == ScheduleRefused(
         "refused",
-        ("Edge ut1-hub-1: holds what the files cannot state; deleting it is refused",),
+        (f"Edge ut1-hub-1: {RefusalKind.HELD_DELETE}",),
     )
 
 

@@ -47,6 +47,21 @@ def moved_key(key: ResourceKey, moved: Moved) -> ResourceKey:
     return moved.get(key, key)
 
 
+def _state_problem(old: ResourceKey, new: ResourceKey, state: State) -> str | None:
+    """Why what *state* holds for *old* and *new* refuses the rename."""
+    if new in state.pending:
+        return f"finish building {new.label} before renaming onto it"
+    if new in state.ids.keys() - state.previous.keys() - state.unfinished:
+        return f"{new.label}: {RefusalKind.UNRECORDED}"
+    if old in state.pending or old in state.unfinished:
+        return f"finish building {old.label} before renaming it"
+    if old not in state.ids:
+        return f"renamed_from names {old.label}, which these files never applied"
+    if new in state.ids:
+        return f"{new.label} is applied, so it cannot be renamed from {old.name}"
+    return None
+
+
 def _located_problem(
     old: ResourceKey, new: ResourceKey, found: Located, at_new: Located
 ) -> str | None:
@@ -60,7 +75,8 @@ def _located_problem(
         return (
             f"{old.label}: replaced outside the run: its ID line holds"
             f" {found.recorded}, but the VCO object with its name has ID"
-            f" {found.found}; restore the object before renaming it"
+            f" {found.found}; restore the object before renaming it, or take"
+            f" renamed_from out and list {old.name} under stop_managing"
         )
     if isinstance(found, Renamed) and found.new != new.name:
         return (
@@ -72,6 +88,20 @@ def _located_problem(
     if at_new is not None and found != Renamed(old.name, new.name):
         return f"{new.label} already exists in the VCO under another ID"
     return None
+
+
+def _unrecorded_problem(old: ResourceKey, new: ResourceKey, found: Located) -> str:
+    """Why *old*, an ID with no recorded values, cannot become *new*."""
+    back = (
+        f"rename it back to {old.name!r} in the VCO, then "
+        if isinstance(found, Renamed)
+        else ""
+    )
+    return (
+        f"{old.label}: has an ID line but no recorded values, so it cannot be renamed;"
+        f" {back}take renamed_from out and list {old.name} under stop_managing; the"
+        f" next apply then creates {new.name} beside it"
+    )
 
 
 def resolve(
@@ -90,26 +120,14 @@ def resolve(
     done: set[ResourceKey] = set()
     refused: list[str] = []
     for new, old in pairs:
-        if new in state.pending:
-            refused.append(f"finish building {new.label} before renaming onto it")
-        elif new in state.previous and old not in state.ids:
+        if new in state.previous and old not in state.ids:
             done.add(new)
-        elif old in state.pending or old in state.unfinished:
-            refused.append(f"finish building {old.label} before renaming it")
-        elif old not in state.ids:
-            refused.append(
-                f"renamed_from names {old.label}, which these files never applied"
-            )
-        elif new in state.ids:
-            refused.append(
-                f"{new.label} is applied, so it cannot be renamed from {old.name}"
-            )
-        elif (
-            problem := _located_problem(old, new, located[old], located[new])
-        ) is not None:
+        elif problem := _state_problem(old, new, state) or _located_problem(
+            old, new, located[old], located[new]
+        ):
             refused.append(problem)
         elif old not in state.previous:
-            refused.append(f"{old.label}: {RefusalKind.UNRECORDED}")
+            refused.append(_unrecorded_problem(old, new, located[old]))
         else:
             moved[old] = new
     shown = {

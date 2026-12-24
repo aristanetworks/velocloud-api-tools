@@ -4,7 +4,7 @@ from typing import Final
 
 from lab_stages import renamed_in_vco, snapshot
 from pyvelo.core.json import Json
-from pyvelo.manage.compare import Action, FieldOutcome, RefusalKind
+from pyvelo.manage.compare import Action, FieldOutcome
 from pyvelo.manage.flatten import FieldPath, Flat, flatten
 from pyvelo.manage.identity import followed
 from pyvelo.manage.load import Documents
@@ -113,17 +113,6 @@ def test_an_applied_rename_is_done() -> None:
     assert resolve(RENAMED, state, found) == Renames({}, frozenset({SPOKE_X}))
 
 
-def test_a_replaced_old_name_is_refused() -> None:
-    state = _state({SPOKE: 99999}, previous=(SPOKE,))
-    assert resolve(RENAMED, state, snapshot(STAGE)) == (
-        (
-            "Profile ut1-spoke: replaced outside the run: its ID line holds 99999,"
-            " but the VCO object with its name has ID 11871;"
-            " restore the object before renaming it"
-        ),
-    )
-
-
 def test_files_without_renamed_from_locate_nothing() -> None:
     state = _state({SPOKE: 99999}, previous=(SPOKE,))
     assert resolve(DOCS, state, snapshot(STAGE)) == Renames({}, frozenset())
@@ -172,15 +161,8 @@ def test_a_building_old_name_the_vco_shows_renamed_is_refused() -> None:
     )
 
 
-def test_an_old_name_with_nothing_recorded_is_refused() -> None:
-    state = _state({SPOKE: SPOKE_ID})
-    assert resolve(RENAMED, state, snapshot(STAGE)) == (
-        f"Profile ut1-spoke: {RefusalKind.UNRECORDED}",
-    )
-
-
 def test_a_rename_onto_an_applied_name_is_refused() -> None:
-    state = _state({SPOKE: SPOKE_ID, SPOKE_X: 99999}, previous=(SPOKE,))
+    state = _state({SPOKE: SPOKE_ID, SPOKE_X: 99999}, previous=(SPOKE, SPOKE_X))
     assert resolve(RENAMED, state, snapshot(STAGE)) == (
         "Profile ut1-spoke-x is applied, so it cannot be renamed from ut1-spoke",
     )
