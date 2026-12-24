@@ -15,9 +15,8 @@ from typing import Final, NamedTuple, final, override
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.manage.changes import Change, change_lines, indented
 from pyvelo.manage.draft.affected import (
+    conditional_changes,
     rewritten_edges,
-    stranded_rules,
-    vpn_change,
 )
 from pyvelo.manage.draft.building import (
     edited,
@@ -55,14 +54,14 @@ from pyvelo.manage.model import (
 from pyvelo.manage.model.profile import Vpn
 from pyvelo.manage.observe import ObserveError
 from pyvelo.manage.operations.roles import is_hub_role
+from pyvelo.manage.own_rules import edges_on
 from pyvelo.manage.plan import resource_order
-from pyvelo.manage.plan_run import plan_run, unix_ms
+from pyvelo.manage.plan_run import Planned, plan_run, unix_ms
 from pyvelo.manage.profile_refusals import profile_refusals
 from pyvelo.manage.read import Observation, observed_flat, read_snapshot
 from pyvelo.manage.run import full_schedule
 from pyvelo.manage.run_report import RunReport
 from pyvelo.manage.schedule import Schedule
-from pyvelo.manage.snapshot import EdgeWire, Snapshot
 from pyvelo.manage.state import State, StateError, StateSaveError
 from pyvelo.manage.state_store import Store
 from pyvelo.manage.steps import Call
@@ -385,47 +384,39 @@ class Draft:
                 if found is None
                 else outside_changes(found, self._readings(values))
             )
+            why = why or tuple(f"{label_of(u.profile)}: {u}" for u in planned.in_use)
             refused = why or (planned.refused or "the engine refused the plan",)
             return values, DraftPlan(refused=refused), None
         schedule = _of_edited(full_schedule(planned), values)
         plan = draft_plan(planned.plan, schedule, self._readings(values))
         if plan.changes:
-            plan = await self._with_edges(
-                plan, values, planned.context.snapshot, names=not sends
-            )
+            plan = await self._with_edges(plan, values, planned, names=not sends)
         return values, plan, _Run(schedule, planned.context, store)
 
     async def _with_edges(
-        self, plan: DraftPlan, values: _Values, snapshot: Snapshot, *, names: bool
+        self, plan: DraftPlan, values: _Values, planned: Planned, *, names: bool
     ) -> DraftPlan:
         """*plan* with what a VPN change does to edges, their *names* only if asked."""
-        affected, notes, refused = list[str](), [*plan.notes], list[str]()
+        affected, notes = list[str](), [*plan.notes]
+        snapshot = planned.context.snapshot
         for key, value in values.items():
             before = self._read[key].value
             if not (isinstance(before, Profile) and isinstance(value, Profile)):
                 continue
-            change = vpn_change(before, value, snapshot.profiles[key.name])
-            if not change:
+            wire = snapshot.profiles[key.name]
+            if not (change := conditional_changes(before, value, wire)):
                 continue
-            edges = list[EdgeWire]()
-            if names or change.dropped:
+            if names:
                 with _as_draft_error():
-                    edges = await self._enterprise.edges_on(key)
-            affected += rewritten_edges(change, edges)
+                    edges = planned.edges.get(key)
+                    if edges is None:
+                        edges = await edges_on(self._client, snapshot, key)
+                    affected += rewritten_edges(change, edges)
             notes += (
                 f"{label_of(key)}: the VCO also sets its own business policy rules"
                 f" {'to use' if on else 'not to use'} conditional backhaul"
-                for on in change.conditional.values()
+                for on in change.values()
             )
-            refused += (
-                f"{label_of(key)}: VPN hub {hub} is still used by edge {edge}'s own"
-                f' business policy rule "{rule}"; change that rule first'
-                for edge, rule, hub in stranded_rules(
-                    change, edges, snapshot.edge_names
-                )
-            )
-        if refused:
-            return DraftPlan(refused=tuple(refused))
         return replace(plan, affected_edges=tuple(affected), notes=tuple(notes))
 
 

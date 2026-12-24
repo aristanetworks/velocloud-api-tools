@@ -11,7 +11,7 @@ from dataclasses import dataclass, replace
 from pydantic import BaseModel
 
 from pyvelo.core.json import ABSENT, Absent, Value
-from pyvelo.manage.compare import RefusalKind, same_value
+from pyvelo.manage.compare import RefusalKind, same_at
 from pyvelo.manage.file_names import file_stem
 from pyvelo.manage.flatten import FieldPath, Flat, flatten
 from pyvelo.manage.identity import Located, Missing, Renamed, Replaced, locate_all
@@ -181,7 +181,7 @@ def renamed_leaves(value: BaseModel, moved: Moved) -> dict[FieldPath, Value]:
     return {
         path: after.get(path, ABSENT)
         for path in before.keys() | after.keys()
-        if not same_value(before.get(path, ABSENT), after.get(path, ABSENT))
+        if not same_at(path, before, after)
     }
 
 

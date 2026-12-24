@@ -269,6 +269,7 @@ def test_a_stand_in_life_gets_every_store_write_of_the_life_it_stands_for(
 
 
 C, K, W, D = StepKind.CREATE, StepKind.CALL, StepKind.WRITE, StepKind.DELETE
+B = StepKind.IN_BETWEEN
 AFTER_VERIFY: Final = (
     (Life.TO_CREATE, C, False, StoreWrite.NOTHING),
     (Life.TO_CREATE, C, True, StoreWrite.RECORD_WHOLE),
@@ -277,6 +278,7 @@ AFTER_VERIFY: Final = (
     (Life.BUILDING, W, True, StoreWrite.RECORD_WHOLE),
     (Life.RECORDED, K, False, StoreWrite.RECORD_CHANGES),
     (Life.RECORDED, W, False, StoreWrite.RECORD_CHANGES),
+    (Life.RECORDED, B, False, StoreWrite.RECORD_CHANGES),
     (Life.RECORDED, W, True, StoreWrite.RECORD_AFTER),
     (Life.ABANDONED, D, True, StoreWrite.FORGET),
     (Life.REMOVING, D, True, StoreWrite.FORGET),
@@ -305,6 +307,8 @@ BEFORE_SEND: Final = (
     (Life.UNREAD, W, StoreWrite.MARK_SENDING),
     (Life.BUILDING, D, StoreWrite.NOTHING),
     (Life.RECORDED, W, StoreWrite.NOTHING),
+    (Life.RECORDED, B, StoreWrite.MARK_SENDING),
+    (Life.BUILDING, B, StoreWrite.MARK_SENDING),
     (Life.RECORDED, K, StoreWrite.NOTHING),
     (Life.REMOVING, D, StoreWrite.NOTHING),
     (Life.RECORDED, C, "a create is planned only for a resource with no state"),
@@ -323,6 +327,8 @@ UNSENT: Final = (
     (Life.TO_CREATE, C, StoreWrite.DROP_LINE),
     (Life.TO_CREATE, W, StoreWrite.NOTHING),
     (Life.BUILDING, K, StoreWrite.NOTHING),
+    (Life.BUILDING, B, StoreWrite.NOTHING),
+    (Life.RECORDED, B, StoreWrite.DROP_MARK),
     (Life.RECORDED, W, StoreWrite.NOTHING),
     (Life.RECORDED, C, "a create is planned only for a resource with no state"),
 )

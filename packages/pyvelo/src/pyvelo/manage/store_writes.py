@@ -2,7 +2,7 @@
 
 store write = one write to the store for one resource; step kind = what a step
 does to its resource: create it, rename it, call on it, write a module of it, or
-delete it.
+delete it; in between = the first of the two device settings writes of a hub swap.
 """
 
 from enum import StrEnum
@@ -19,6 +19,7 @@ class StepKind(StrEnum):
     RENAME = "rename"
     CALL = "call"
     WRITE = "write"
+    IN_BETWEEN = "write of what neither the files nor the last state hold"
     DELETE = "delete"
 
 
@@ -29,6 +30,7 @@ class StoreWrite(StrEnum):
     PENDING = "the ids line: a create about to be sent"
     DROP_LINE = "the ids line dropped: a create that sent nothing"
     MARK_SENDING = "the building file: the current reading and the step in flight"
+    DROP_MARK = "the building file dropped: a write that sent nothing"
     RECORD_WHOLE = "the files as the state, which ends the building"
     RECORD_AFTER = "the files as the state, held paths kept from the last state"
     RECORD_CHANGES = "the last state with the step's changes"
@@ -83,6 +85,10 @@ _BEFORE_SEND: Final[tuple[_SentRule, ...]] = (
         lambda s: s.kind is not StepKind.DELETE and s.life in UNDER_CONSTRUCTION,
         StoreWrite.MARK_SENDING,
     ),
+    (
+        lambda s: s.kind is StepKind.IN_BETWEEN and s.life in ON_RECORD,
+        StoreWrite.MARK_SENDING,
+    ),
     (lambda _: True, StoreWrite.NOTHING),
 )
 
@@ -94,6 +100,10 @@ def before_send(life: Life, kind: StepKind) -> StoreWrite | Impossible:
 
 _UNSENT: Final[tuple[_SentRule, ...]] = (
     *_create_and_rename_rows(StoreWrite.DROP_LINE),
+    (
+        lambda s: s.kind is StepKind.IN_BETWEEN and s.life in ON_RECORD,
+        StoreWrite.DROP_MARK,
+    ),
     (lambda _: True, StoreWrite.NOTHING),
 )
 

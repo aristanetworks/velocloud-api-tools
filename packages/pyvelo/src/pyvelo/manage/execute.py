@@ -33,14 +33,14 @@ from pyvelo.manage.execute_record import (
     store_write_unsent,
 )
 from pyvelo.manage.execute_write import ModuleWrite, build_write
-from pyvelo.manage.flatten import FieldPath, flatten, under
+from pyvelo.manage.flatten import FieldPath, Flat, flatten, under
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.observe import ObserveError
 from pyvelo.manage.operations.change import GroupUpdate
 from pyvelo.manage.operations.roles import is_hub_role
 from pyvelo.manage.read import Seen, building_of, read_snapshot
 from pyvelo.manage.snapshot import MODULE_NAMES, Module, Snapshot
-from pyvelo.manage.state import Sending
+from pyvelo.manage.state import Sending, with_changes
 from pyvelo.manage.state_store import Store, refusals_as_failed_saves
 from pyvelo.manage.steps import Call, Step, Write, render_step
 from pyvelo.manage.store_writes import StoreWrite
@@ -123,6 +123,12 @@ def _edges_changed(before: Snapshot, after: Snapshot, profile: str) -> list[str]
             for source in _EDGE_SOURCES
         )
     ]
+
+
+def _changing(step: Write) -> Sending:
+    """What *step* changes, and nothing it only sends again."""
+    fields = frozenset(c.path for c in step.changes)
+    return Sending(fields, with_changes(Flat({}, frozenset()), step.changes).leaves)
 
 
 @dataclass
@@ -237,6 +243,20 @@ class _Run:
                 if module_changed(self.context.snapshot, fetched, key, source):
                     self.context.changed.add((key, source))
 
+    def _outside_a_swap(self, step: Write, before: Snapshot, index: int) -> None:
+        """Mark what a hub swap still writes if it changed since *before* *step*."""
+        for later in self.steps[index + 1 :]:
+            if (
+                isinstance(later, Write)
+                and later.swap is not None
+                and later.source != step.source
+                and later.resource == step.resource
+                and module_changed(
+                    before, self.context.snapshot, later.resource, later.source
+                )
+            ):
+                self.context.changed.add((later.resource, later.source))
+
     async def _built(self, step: Write, index: int) -> tuple[ModuleWrite, Snapshot]:
         key = step.resource
         fetched = await self._read(sent=False)
@@ -287,7 +307,8 @@ class _Run:
         key = step.resource
         built, fetched = await self._built(step, index)
         if built.changes:
-            self._before(step, built.sending)
+            swaps = step.swap is not None and key in self.context.previous
+            self._before(step, _changing(step) if swaps else built.sending)
             try:
                 await write_module(
                     self.context.client,
@@ -306,6 +327,7 @@ class _Run:
                 raise _Stopped(f"the call failed: {error}; nothing sent") from error
             self.sent += 1
         await self._reread(sent=bool(built.changes))
+        self._outside_a_swap(step, fetched, index)
         if built.value is None:
             return
         found = self.seen.get(key)
@@ -326,12 +348,14 @@ class _Run:
             else:
                 await self._write(step, index)
         except _Stopped as stopped:
-            if (
-                self.sent == sent
-                and _made_nothing(stopped.__cause__)
-                and store_write_unsent(step, self.context) is StoreWrite.DROP_LINE
-            ):
-                self.store.drop_pending(step.resource)
+            if self.sent == sent and _made_nothing(stopped.__cause__):
+                match store_write_unsent(step, self.context):
+                    case StoreWrite.DROP_LINE:
+                        self.store.drop_pending(step.resource)
+                    case StoreWrite.DROP_MARK:
+                        self.store.drop_building(step.resource)
+                    case _:
+                        pass
             raise
         key, later = step.resource, self.steps[index + 1 :]
         record_step(

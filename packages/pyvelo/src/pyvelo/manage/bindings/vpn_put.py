@@ -20,7 +20,7 @@ from pyvelo.manage.snapshot import ProfileWire
 def _hub(
     wire: ProfileWire, segment: str, name: str, ctx: Desired, *, own_name: bool = False
 ) -> dict[str, Json]:
-    logical_id = ctx.edge(name).logical_id
+    logical_id = ctx.edge_logical_id(name)
     services = hub_services(wire, segment, logical_id)
     if len(services) != 1:
         raise PutError(f"hub {name!r} has no hub service on this profile")
@@ -74,7 +74,7 @@ def _drop_unlisted(
 ) -> None:
     """Drop the segment's hub ref rows of hubs *vpn* no longer lists."""
     owned = module_segment_refs(module, HUB_REF, segment)
-    listed = {ctx.edge(n).logical_id for n in (*vpn.hubs, *vpn.backhaul)}
+    listed = {ctx.edge_logical_id(n) for n in (*vpn.hubs, *vpn.backhaul)}
     rows = module_refs(module, HUB_REF)
     kept = [
         r

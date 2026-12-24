@@ -4,7 +4,8 @@ applied = commit last applied; ids = the VCO ID of each resource;
 pending = a create sent, ID not yet known; previous = last applied leaves;
 unfinished = a create with an ID but no applied leaves yet;
 claimed = an unfinished create whose ID was found only by its name;
-building = a new resource's reading so far; sending = the step in flight;
+building = a resource's reading before the step in flight, kept for a new resource
+    and for the first write of a hub swap; sending = the step in flight;
 completed = the profile modules the engine completed with a release's fill;
 enterprise = the logical ID of the enterprise the state belongs to.
 """
@@ -47,7 +48,7 @@ class Sending:
 
 @dataclass(frozen=True)
 class Building:
-    """The reading of a new resource, and the step in flight on it."""
+    """The reading of a resource, and the step in flight on it."""
 
     reading: Mapping[FieldPath, Json]
     sending: Sending | None = None

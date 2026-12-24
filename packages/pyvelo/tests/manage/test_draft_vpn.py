@@ -1,8 +1,7 @@
-import copy
-from typing import Any, Final
+from typing import Final
 
 import pytest
-from execute_helpers import configuration_named, writes
+from execute_helpers import writes
 from fake_vco import (
     DISABLE_BACKHAUL,
     EDGE_LIST,
@@ -12,41 +11,11 @@ from fake_vco import (
     FakeVco,
     held,
 )
-from fake_vco_seed import Row
+from hub_role_ways import HUB, OTHER, OWN, backhauled, own_rule, spoke_vpn
 from pyvelo.manage.bindings.helpers import as_list
 from pyvelo.manage.draft import DraftError, edit
 
 PROFILE: Final = "ut1-spoke"
-HUB: Final = "ut1-hub-1"
-OTHER: Final = "ut1-spoke-2"
-OWN: Final = "own-1"
-
-
-def _own_rule(fake: FakeVco, edge: str, **settings: Any) -> Row:
-    store = fake.store
-    (number,) = (n for n, row in store.edges.items() if row["name"] == edge)
-    config, profile = store.stacks[number]
-    module = copy.deepcopy(store.module_row(profile, "QOS"))
-    module |= {"id": max(store.rows) + 1, "configurationId": config}
-    (segment,) = module["data"]["segments"]
-    segment["rules"], segment["defaults"] = segment["rules"][:1], []
-    (rule,) = segment["rules"]
-    rule["name"] = OWN
-    rule["action"] |= settings
-    store.rows[module["id"]] = module
-    return rule["action"]
-
-
-def _backhauled(fake: FakeVco) -> Row:
-    vpn = _vpn(fake)
-    hub = {"edgeLogicalId": vpn["backHaulEdges"][0]["logicalId"], "name": HUB}
-    return {"edge2CloudRouteAction": {"routeCfg": {"backhaulEdges": [hub]}}}
-
-
-def _vpn(fake: FakeVco) -> Row:
-    settings = held(fake, configuration_named(fake, PROFILE))
-    vpn: Row = settings["data"]["segments"][0]["vpn"]
-    return vpn
 
 
 async def test_hubs_are_read_and_replaced_by_assignment(fake: FakeVco) -> None:
@@ -80,8 +49,8 @@ async def test_hubs_are_read_and_replaced_by_assignment(fake: FakeVco) -> None:
 async def test_turning_conditional_backhaul_off_names_the_edges_it_changes(
     fake: FakeVco, how: str
 ) -> None:
-    action = _own_rule(fake, "ut1-spoke-1")
-    _ = _own_rule(fake, "ut1-spoke-2", allowConditionalBh=False)
+    action = own_rule(fake, "ut1-spoke-1")
+    _ = own_rule(fake, "ut1-spoke-2", allowConditionalBh=False)
     async with edit(fake.client()) as draft:
         branch = await draft.profile(PROFILE)
         if how == "vpn off":
@@ -110,8 +79,8 @@ async def test_turning_conditional_backhaul_on_again_leaves_out_rules_that_opt_o
         branch.vpn.conditional_backhaul = False
         assert (await draft.plan()).affected_edges == ()
         _ = await draft.apply()
-        _ = _own_rule(fake, "ut1-spoke-1", allowConditionalBh=False)
-        _ = _own_rule(
+        _ = own_rule(fake, "ut1-spoke-1", allowConditionalBh=False)
+        _ = own_rule(
             fake,
             "ut1-spoke-2",
             allowConditionalBh=False,
@@ -129,7 +98,7 @@ async def test_an_edge_given_its_own_rule_after_the_plan_does_not_stop_the_apply
     async with edit(fake.client()) as draft:
         (await draft.profile(PROFILE)).vpn.conditional_backhaul = False
         assert (await draft.plan()).affected_edges == ()
-        action = _own_rule(fake, "ut1-spoke-1")
+        action = own_rule(fake, "ut1-spoke-1")
         _ = await draft.apply()
         assert action["allowConditionalBh"] is False
 
@@ -138,7 +107,7 @@ async def test_an_edge_given_its_own_rule_after_the_plan_does_not_stop_the_apply
 async def test_a_hub_that_an_edges_own_rule_uses_cannot_be_dropped(
     fake: FakeVco, how: str
 ) -> None:
-    _ = _own_rule(fake, "ut1-spoke-1", **_backhauled(fake))
+    _ = own_rule(fake, "ut1-spoke-1", **backhauled(fake))
     async with edit(fake.client()) as draft:
         branch = await draft.profile(PROFILE)
         if how == "vpn off":
@@ -160,14 +129,14 @@ async def test_a_hub_that_an_edges_own_rule_uses_cannot_be_dropped(
 async def test_an_edges_rule_that_states_no_conditional_backhaul_is_affected(
     fake: FakeVco,
 ) -> None:
-    del _own_rule(fake, "ut1-spoke-1")["allowConditionalBh"]
+    del own_rule(fake, "ut1-spoke-1")["allowConditionalBh"]
     async with edit(fake.client()) as draft:
         (await draft.profile(PROFILE)).vpn.conditional_backhaul = False
         assert (await draft.plan()).affected_edges == ("ut1-spoke-1",)
 
 
 async def test_an_edit_of_something_else_reads_no_edges(fake: FakeVco) -> None:
-    _ = _own_rule(fake, "ut1-spoke-1")
+    _ = own_rule(fake, "ut1-spoke-1")
     async with edit(fake.client()) as draft:
         branch = await draft.profile(PROFILE)
         branch.business_policy["critical-app"].priority = "low"
@@ -183,7 +152,7 @@ async def test_a_hub_whose_own_profile_has_a_vpn_that_cannot_be_read_can_be_adde
     store = fake.store
     (hub,) = (n for n, row in store.edges.items() if row["name"] == HUB)
     settings = held(fake, store.stacks[hub].profile)["data"]["segments"][0]
-    settings["vpn"] = {**_vpn(fake), "edgeToEdge": True}
+    settings["vpn"] = {**spoke_vpn(fake), "edgeToEdge": True}
     async with edit(fake.client()) as draft:
         branch = await draft.profile(PROFILE)
         branch.vpn.hubs = [HUB, OTHER]

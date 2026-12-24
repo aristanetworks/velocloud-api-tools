@@ -8,8 +8,8 @@ confirmed = an in-flight write whose fields read as it intended.
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
-from pyvelo.core.json import ABSENT, Json
-from pyvelo.manage.compare import same_value
+from pyvelo.core.json import Json
+from pyvelo.manage.compare import same_at
 from pyvelo.manage.flatten import FieldPath, Flat, starts_with, within
 from pyvelo.manage.load import Documents
 from pyvelo.manage.markers import keys_of_sites, references, via_name
@@ -34,7 +34,7 @@ def _intended(
 ) -> bool:
     if sending is None or not within(path, sending.fields):
         return False
-    return same_value(observed.get(path, ABSENT), sending.leaves.get(path, ABSENT))
+    return same_at(path, observed, sending.leaves)
 
 
 def _changed(
@@ -45,7 +45,7 @@ def _changed(
         sorted(
             path
             for path in reading.keys() | observed.keys()
-            if not same_value(reading.get(path, ABSENT), observed.get(path, ABSENT))
+            if not same_at(path, reading, observed)
             and not _intended(path, observed, building.sending)
         )
     )
