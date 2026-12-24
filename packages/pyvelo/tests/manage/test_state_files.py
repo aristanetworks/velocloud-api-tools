@@ -225,8 +225,8 @@ def test_folders_made_while_finishing_are_synced_before_the_journal_goes(
     made = calls.index("mkdir lab/resources/")
     assert calls[made : made + 4] == [
         "mkdir lab/resources/",
-        "mkdir lab/resources/profiles/",
         "sync lab/",
+        "mkdir lab/resources/profiles/",
         "sync lab/resources/",
     ]
     assert made + 4 < calls.index("unlink saving.json")
@@ -411,11 +411,37 @@ def test_a_folder_opened_and_not_written_is_empty(tmp_path: Path) -> None:
     assert stored(tmp_path) == EMPTY
 
 
-def test_opening_syncs_the_folder_a_stop_left_before_reading_it(tmp_path: Path) -> None:
+def test_opening_syncs_the_folder_a_stop_left(tmp_path: Path) -> None:
     (tmp_path / "lab").mkdir()
     with disk_operations(tmp_path) as calls:
         _ = opened(tmp_path)
     assert calls[0] == "sync ./"
+
+
+def test_each_new_folder_is_synced_before_the_next_is_made(tmp_path: Path) -> None:
+    (tmp_path / "a").mkdir()
+    with disk_operations(tmp_path) as calls:
+        _ = opened(tmp_path / "a/state")
+    assert calls[:5] == [
+        "sync ./",
+        "mkdir a/state/",
+        "sync a/",
+        "mkdir a/state/lab/",
+        "sync a/state/",
+    ]
+
+
+@needs_permissions
+def test_a_new_state_folder_may_lie_below_one_that_cannot_be_read(
+    tmp_path: Path,
+) -> None:
+    outer = tmp_path / "outer"
+    (outer / "a").mkdir(parents=True)
+    outer.chmod(0o100)
+    try:
+        assert opened(outer / "a/state") == EMPTY
+    finally:
+        outer.chmod(0o700)
 
 
 REFUSED_FILES: Final = (

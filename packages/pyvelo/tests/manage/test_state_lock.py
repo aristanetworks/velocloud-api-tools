@@ -53,6 +53,15 @@ def set_group(root: Path, number: int = 7) -> None:
         store.set_id(GROUP, number)
 
 
+def test_a_save_lock_is_free_once_left(tmp_path: Path) -> None:
+    def take() -> None:
+        with save_lock(tmp_path, shared=False):
+            pass
+
+    take()
+    started(take).result(LIMIT)
+
+
 def test_a_second_run_is_refused_while_the_first_is_open(tmp_path: Path) -> None:
     with opened_store(tmp_path, "lab") as store:
         with (
@@ -145,7 +154,7 @@ def test_finishing_a_stopped_save_waits_for_readers(tmp_path: Path) -> None:
     assert stored(tmp_path).ids == {GROUP: 9}
 
 
-@pytest.mark.parametrize("verb", [["apply"], ["rollback", "no-such-word"]])
+@pytest.mark.parametrize("verb", [["apply"], ["rollback", "--all"]])
 def test_a_command_on_state_in_use_is_refused_before_anything_else(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], verb: list[str]
 ) -> None:
@@ -157,6 +166,15 @@ def test_a_command_on_state_in_use_is_refused_before_anything_else(
     assert capsys.readouterr().out == (
         "refused: another run is using the state of lab; wait for it to finish\n"
     )
+    assert fake.calls == []
+
+
+def test_a_mistyped_rollback_is_refused_and_creates_no_folder(tmp_path: Path) -> None:
+    fake, state = FakeVco(), tmp_path / "state"
+    options = ["--state", str(state), "--commit", "c1"]
+    command = ["rollback", str(group_folder(tmp_path)), "no-such-word", *options]
+    assert main(command, client=fake.client()) == 3
+    assert not state.exists()
     assert fake.calls == []
 
 

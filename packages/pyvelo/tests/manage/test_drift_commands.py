@@ -181,6 +181,21 @@ def test_adopt_writes_the_vco_changes_named_into_the_files_and_sends_nothing(
     assert len(writes(fake)) == sent
 
 
+def test_drift_and_adopt_work_while_a_run_holds_the_state(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake, folder, state = FakeVco(), group_folder(tmp_path), tmp_path / "state"
+    common = [str(folder), "--state", str(state)]
+    assert main(["apply", *common, "--commit", "c1"], client=fake.client()) == 0
+    asyncio.run(edit_group(fake, "ut1-dc-servers"))
+    _ = capsys.readouterr()
+    with opened_store(state, "lab"):
+        assert main(["drift", *common], client=fake.client()) == 5
+        assert f"{GROUP_FILE} prefixes" in capsys.readouterr().out
+        assert main(["adopt", *common, "--all"], client=fake.client()) == 0
+    assert capsys.readouterr().out.startswith(f"adopted {GROUP_FILE}: ")
+
+
 def test_a_failed_save_is_explained(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -251,7 +266,5 @@ def test_a_file_where_the_state_folder_should_be_refuses_the_command(
     state.mkdir()
     (state / "lab").touch()
     assert main(state_command(tmp_path, verb), client=fake.client()) == 3
-    locks = verb[0] in {"apply", "rollback"}
-    reason = "File exists" if locks else "Not a directory"
-    assert capsys.readouterr() == (f"refused: lab: {reason}\n", "")
+    assert capsys.readouterr() == ("refused: lab: Not a directory\n", "")
     assert fake.calls == []

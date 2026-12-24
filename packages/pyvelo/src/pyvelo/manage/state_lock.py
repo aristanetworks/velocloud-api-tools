@@ -35,10 +35,8 @@ def run_lock(home: Path) -> Generator[None]:
         ) from error
     except OSError as error:
         raise StateError(f"{home.name}: {error.strerror}") from error
-    try:
+    with _closing(descriptor):
         yield
-    finally:
-        os.close(descriptor)
 
 
 @contextmanager
@@ -50,6 +48,12 @@ def save_lock(home: Path, *, shared: bool) -> Generator[None]:
     descriptor = _locked(
         lambda: os.open(home, os.O_RDONLY | os.O_DIRECTORY), shared=shared, wait=True
     )
+    with _closing(descriptor):
+        yield
+
+
+@contextmanager
+def _closing(descriptor: int) -> Generator[None]:
     try:
         yield
     finally:
