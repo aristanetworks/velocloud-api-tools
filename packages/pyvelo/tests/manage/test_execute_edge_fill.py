@@ -13,6 +13,7 @@ from execute_helpers import (
     context_for,
     converged,
     device_settings_row,
+    edge_configuration_named,
     record_all,
     run,
     sent_since,
@@ -62,10 +63,7 @@ def network(data: Row, name: str) -> Row:
 
 
 def spoke_settings(fake: FakeVco) -> Row:
-    (edge_id,) = (
-        e for e, row in fake.store.edges.items() if row["name"] == SPOKE_1.name
-    )
-    return device_settings_row(fake, fake.store.stacks[edge_id].edge)
+    return device_settings_row(fake, edge_configuration_named(fake, SPOKE_1.name))
 
 
 def profile_settings_by_edge_row(fake: FakeVco) -> dict[int, Row]:

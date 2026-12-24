@@ -39,36 +39,6 @@ def full_schedule(planned: Planned) -> Schedule:
     )
 
 
-async def carry_out(
-    planned: Planned,
-    documents: Documents,
-    store: StateStore,
-    *,
-    limit: int | None = None,
-) -> RunReport:
-    """Send what *planned* schedules, checking each step by reading it back."""
-    context = planned.context
-    unverified = (
-        *sorted(planned.claims.claimed, key=resource_order),
-        *sorted(planned.lives.keys(Life.UNMARKED), key=resource_order),
-    )
-    stuck = stuck_of(planned.scheduled, planned.lives.by_key)
-    scheduled = full_schedule(planned)
-    executed = await execute(scheduled.steps, context, store, limit=limit)
-    return RunReport(
-        planned.plan,
-        scheduled,
-        None,
-        planned.claims,
-        executed,
-        planned.guarded,
-        unverified,
-        stuck,
-        planned.renames,
-        documents.files,
-    )
-
-
 async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
     documents: Documents,
     client: VcoClientProtocol,
@@ -98,7 +68,25 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
     )
     if isinstance(planned, RunReport):
         return planned
-    report = await carry_out(planned, documents, store, limit=limit)
+    unverified = (
+        *sorted(planned.claims.claimed, key=resource_order),
+        *sorted(planned.lives.keys(Life.UNMARKED), key=resource_order),
+    )
+    stuck = stuck_of(planned.scheduled, planned.lives.by_key)
+    scheduled = full_schedule(planned)
+    executed = await execute(scheduled.steps, planned.context, store, limit=limit)
+    report = RunReport(
+        planned.plan,
+        scheduled,
+        None,
+        planned.claims,
+        executed,
+        planned.guarded,
+        unverified,
+        stuck,
+        planned.renames,
+        documents.files,
+    )
     if report.ok and store.changes > changes:
         store.set_applied(commit)
     return report

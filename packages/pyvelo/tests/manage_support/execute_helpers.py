@@ -259,6 +259,29 @@ def device_settings_row(fake: FakeVco, configuration: int) -> Row:
     return settings
 
 
+def edge_named(fake: FakeVco, name: str) -> int:
+    (found,) = (n for n, row in fake.store.edges.items() if row["name"] == name)
+    return found
+
+
+def configuration_named(fake: FakeVco, name: str) -> int:
+    rows = fake.store.configurations.items()
+    (found,) = (n for n, row in rows if row["name"] == name)
+    return found
+
+
+def edge_configuration_named(fake: FakeVco, name: str) -> int:
+    return fake.store.stacks[edge_named(fake, name)].edge
+
+
+def make_vlan_unreadable(settings: Row) -> None:
+    settings["data"]["lan"]["networks"][0]["dhcp"]["leaseTimeSeconds"] = "soon"
+
+
+def make_port_unreadable(settings: Row) -> None:
+    settings["data"]["routedInterfaces"][0]["override"] = "bad"
+
+
 def shorten_guest_lease(fake: FakeVco, configuration: int) -> None:
     settings = device_settings_row(fake, configuration)
     for network in settings["data"]["lan"]["networks"]:

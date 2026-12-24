@@ -10,10 +10,20 @@ import functools
 import json
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
-from typing import Annotated, Literal, cast, get_args, get_origin, override
+from typing import (
+    Annotated,
+    Final,
+    Literal,
+    TypeIs,
+    cast,
+    get_args,
+    get_origin,
+    override,
+)
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
+from pyvelo.core.narrowing import is_dict
 from pyvelo.manage.flatten import (
     FieldPath,
     is_model,
@@ -23,7 +33,11 @@ from pyvelo.manage.flatten import (
 )
 from pyvelo.manage.load import validation_problems
 from pyvelo.manage.model.common import names_of
+from pyvelo.manage.model.profile import FirewallRule
 from pyvelo.manage.ownership import Granular, KeyedMap, Ordered
+
+LIFTED: Final[Mapping[type[BaseModel], str]] = {FirewallRule: "match"}
+"""A field whose own settings a handle has on the model that holds it."""
 
 type Node = Section | Items
 type Settings = Mapping[str, object | Settings]
@@ -95,6 +109,14 @@ def is_named_list(model: type[BaseModel], path: FieldPath) -> bool:
     """Whether *path* in *model* is a list of items with names, such as rules."""
     kind = _walked(model, path)[1]
     return isinstance(kind, _ItemsKind) and kind.name is not None
+
+
+def _is_settings(value: object) -> TypeIs[Settings]:
+    return isinstance(value, Mapping)
+
+
+def _is_listed(value: object) -> TypeIs[tuple[BaseModel, ...]]:
+    return type(value) is tuple and all(isinstance(item, BaseModel) for item in value)
 
 
 def _checked(annotation: object, value: object, where: str) -> object:
@@ -248,7 +270,8 @@ class Section(_Node):
         info = self.model.model_fields[name]
         if info.is_required():
             raise DraftError(f"{self.where}: {name} has no value yet")
-        return cast("object", info.get_default(call_default_factory=True))
+        default: object = info.get_default(call_default_factory=True)
+        return default
 
     def write(self, name: str, value: object) -> None:
         """Set the plain setting *name*, turning its section on."""
@@ -264,7 +287,9 @@ class Section(_Node):
         """Set each of *settings* that has a value, nested ones in their section."""
         for name, value in settings.items():
             if isinstance(node := self.nodes.get(name), Section):
-                node.write_all(cast("Settings", value))
+                if not _is_settings(value):
+                    raise TypeError(f"{node.where} takes settings, not {value!r}")
+                node.write_all(value)
             elif value is not None:
                 self.write(name, value)
 
@@ -317,13 +342,13 @@ class Items(_Node):
         self.started = None
         self.turn_on()
         pairs: list[tuple[str, object]]
-        if isinstance(value, dict):
-            items = cast("dict[object, object]", value)
-            pairs = [(str(key), item) for key, item in items.items()]
-        else:
-            listed = cast("tuple[BaseModel, ...]", value)
+        if is_dict(value):
+            pairs = [(str(key), item) for key, item in value.items()]
+        elif _is_listed(value):
             named = self.kind.name
-            pairs = [("" if named is None else str(dict(i)[named]), i) for i in listed]
+            pairs = [("" if named is None else str(dict(i)[named]), i) for i in value]
+        else:
+            raise TypeError(f"{self.where} holds a map or a list, not {value!r}")
         nameless = self.kind.key is None and self.kind.name is None
         had = {str(at) if nameless else n.name: n for at, n in enumerate(self.held)}
         self.held.clear()
@@ -483,19 +508,23 @@ class Items(_Node):
         self._check_placed()
         if not self.on:
             return None
-        kept = [n for n in self.held if not self._left_out(n)]
         if self.kind.key is not None:
-            return {node.name: node.plain() for node in kept}
-        return [node.plain() for node in kept]
+            return {node.name: node.plain() for node in self.stated}
+        return [node.plain() for node in self.stated]
+
+    @property
+    def stated(self) -> list[Node]:
+        """Its items, less any that a handle was made for and nothing was set on."""
+        return [
+            node
+            for node in self.held
+            if not (isinstance(node, Section) and node.implied and node.blank)
+        ]
 
     @property
     def partly_read(self) -> bool:
         """Whether an item, or a setting in one, could not be read."""
         return bool(self.unread) or any(node.partly_read for node in self.held)
-
-    @staticmethod
-    def _left_out(node: Node) -> bool:
-        return isinstance(node, Section) and node.implied and node.blank
 
 
 def _new_node(parent: Node, name: str, kind: _Kind, *, starts_on: bool = True) -> Node:
@@ -589,10 +618,9 @@ def _parts(section: Section) -> dict[str, object]:
 def _partly_built(node: Node) -> object:
     if isinstance(node, Section):
         return node.model.model_construct(None, **_parts(node))
-    built = [_partly_built(item) for item in node.held]
     if node.kind.key is None:
-        return tuple(built)
-    return dict(zip((item.name for item in node.held), built, strict=True))
+        return tuple(_partly_built(item) for item in node.stated)
+    return {item.name: _partly_built(item) for item in node.stated}
 
 
 def as_section(node: Node) -> Section:

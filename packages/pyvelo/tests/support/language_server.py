@@ -6,6 +6,7 @@ import subprocess
 import sys
 from collections.abc import Mapping
 from pathlib import Path
+from threading import Timer
 from types import TracebackType
 from typing import Final, Self, final
 
@@ -14,6 +15,7 @@ from pyvelo.core.json import Json
 
 _SERVER: Final = Path(sys.executable).with_name("basedpyright-langserver")
 _CURSOR: Final = "|"
+_PATIENCE: Final = 60.0
 
 
 class _Item(BaseModel):
@@ -126,12 +128,22 @@ class Editor:
             name, _, value = line.partition(b":")
             if name.lower() == b"content-length":
                 length = int(value)
-        assert length, "the language server stopped"
+        assert length, (
+            f"the language server stopped, or gave no answer in {_PATIENCE} s"
+        )
         return _Message.model_validate_json(self._server.stdout.read(length))
 
     def _ask(self, method: str, params: Mapping[str, Json]) -> Json:
         asked = next(self._ids)
-        self._send({"id": asked, "method": method, "params": dict(params)})
+        deadline = Timer(_PATIENCE, self._server.kill)
+        deadline.start()
+        try:
+            self._send({"id": asked, "method": method, "params": dict(params)})
+            return self._answer_to(asked)
+        finally:
+            deadline.cancel()
+
+    def _answer_to(self, asked: int) -> Json:
         while True:
             message = self._receive()
             if message.method is None and message.id == asked:

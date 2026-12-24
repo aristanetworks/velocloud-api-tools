@@ -2,7 +2,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Final
 
-from execute_helpers import context_for, converged, run, steps_of
+from execute_helpers import configuration_named, context_for, converged, run, steps_of
 from fake_vco import UPDATE, FakeVco, held
 from lab_replay import is_write
 from pyvelo.manage.execute import execute
@@ -48,10 +48,7 @@ def offline(docs: Documents) -> tuple[Step, ...]:
 
 
 def hub_id(fake: FakeVco) -> int:
-    (found,) = (
-        c for c, r in fake.store.configurations.items() if r["name"] == HUB.name
-    )
-    return found
+    return configuration_named(fake, HUB.name)
 
 
 def disable_ge5(fake: FakeVco) -> None:

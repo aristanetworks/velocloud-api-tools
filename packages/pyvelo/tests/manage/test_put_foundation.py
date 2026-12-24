@@ -2,6 +2,7 @@ import dataclasses
 from typing import Any, Final
 
 import pytest
+from fake_vco_ui import differences
 from lab_stages import profile_at, readable, snapshot
 from put_context import desired_at
 from pyvelo.core.json import Json, is_dict, is_list
@@ -54,16 +55,6 @@ def _action(stage: str, rows: str, name: str) -> Json:
     return _rows(stage, rows)[name]["action"]
 
 
-def _differences(a: Json, b: Json, path: str = "") -> set[str]:
-    if is_dict(a) and is_dict(b):
-        return {
-            found
-            for key in a.keys() | b.keys()
-            for found in _differences(a.get(key), b.get(key), f"{path}{key}.")
-        }
-    return set() if a == b else {path.rstrip(".")}
-
-
 def _keyed(
     rows: list[dict[str, Json]], desired: list[tuple[str, int]], *, ordered: bool
 ) -> list[dict[str, Json]]:
@@ -96,9 +87,8 @@ def test_rebuilt_keeps_existing_values() -> None:
     expected = {
         f"{route}.{key}" for route in ROUTES for key in ("linkPolicy", "serviceGroup")
     }
-    assert _differences(
-        found, _action("31-network-service", "rules", RULE)
-    ) == expected | {
+    changes = differences(found, _action("31-network-service", "rules", RULE))
+    assert {".".join(map(str, change.path)) for change in changes} == expected | {
         "sla.jitterMs",
         "sla.lossPct",
     }

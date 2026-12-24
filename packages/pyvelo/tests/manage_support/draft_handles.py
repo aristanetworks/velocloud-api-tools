@@ -17,9 +17,10 @@ import pyvelo.manage.draft
 from pydantic import BaseModel
 from pydantic.fields import FieldInfo
 from pyvelo.core.fields import is_union
+from pyvelo.manage.draft.nodes import LIFTED
 from pyvelo.manage.flatten import is_model, item_type, shape_of, unwrap
 from pyvelo.manage.model.edge import EdgeSegment
-from pyvelo.manage.model.profile import FirewallRule, Segment
+from pyvelo.manage.model.profile import Segment
 from pyvelo.manage.ownership import KeyedMap, Ordered
 
 TARGET: Final = Path(pyvelo.manage.draft.__path__[0], "handles.py")
@@ -29,8 +30,6 @@ _SEGMENTS: Final[Mapping[str, tuple[type[BaseModel], tuple[str, ...]]]] = {
     "Edge": (EdgeSegment, ("bgp",)),
 }
 """Each object a draft edits: its segment's model, and the settings offered so far."""
-_LIFTED: Final[Mapping[type[BaseModel], str]] = {FirewallRule: "match"}
-"""A field whose own settings are offered on the model that holds it."""
 _FROM_TEXT: Final[tuple[object, ...]] = (IPv4Address, IPv4Network)
 _PLACES: Final[Mapping[str, tuple[str, str]]] = {
     "first": ("", "above all others"),
@@ -75,7 +74,7 @@ class _Setting:
 
 
 def _settings(model: type[BaseModel]) -> Iterator[_Setting]:
-    lifted = _LIFTED.get(model)
+    lifted = LIFTED.get(model)
     for name, info in model.model_fields.items():
         if name != lifted:
             yield _Setting(name, (name,), info)

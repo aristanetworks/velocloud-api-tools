@@ -6,6 +6,8 @@ import pytest
 from execute_helpers import (
     converged,
     device_settings_row,
+    edge_configuration_named,
+    make_port_unreadable,
     run,
     sent_since,
     u1_applied,
@@ -15,6 +17,7 @@ from fake_vco_behaviours import NotModelled
 from fill_helpers import row_named
 from schedule_helpers import copy_hub_and_spokes, edit, load
 
+SPOKE_1: Final = "ut1-spoke-1"
 SPOKE_1_FILE: Final = "edges/ut1-spoke-1.yaml"
 ISP_A: Final = (
     "  isp-a:\n    mode: private\n    interfaces: [GE3]\n    vlan: 104\n"
@@ -25,8 +28,7 @@ ISP_B: Final = "  isp-b:\n    mode: public\n    interfaces: [GE4]\n"
 
 
 def wan_module(fake: FakeVco) -> dict[str, Any]:
-    (edge,) = (e for e, row in fake.store.edges.items() if row["name"] == "ut1-spoke-1")
-    return held(fake, fake.store.stacks[edge].edge, "WAN")
+    return held(fake, edge_configuration_named(fake, SPOKE_1), "WAN")
 
 
 def rows(fake: FakeVco) -> list[dict[str, Any]]:
@@ -144,8 +146,7 @@ async def test_a_user_defined_override_and_its_link_are_written_and_converge(
     take_over_ge3_with_a_link(files)
     sent = len(fake.calls)
     assert (await run(fake, load(files), state)).ok
-    (edge,) = (e for e, row in fake.store.edges.items() if row["name"] == "ut1-spoke-1")
-    stack = fake.store.stacks[edge].edge
+    stack = edge_configuration_named(fake, SPOKE_1)
     assert {"deviceSettings", "WAN"} <= updated_modules(fake, sent)
     ge3 = row_named(device_settings_row(fake, stack)["data"]["routedInterfaces"], "GE3")
     assert (ge3["override"], ge3["wanOverlay"]) == (True, "USER_DEFINED")
@@ -160,12 +161,11 @@ async def test_a_link_waits_when_the_override_of_its_port_is_held(
     fake, state = await u1_applied(tmp_path)
     files = copy_hub_and_spokes(tmp_path)
     take_over_ge3_with_a_link(files)
-    (edge,) = (e for e, row in fake.store.edges.items() if row["name"] == "ut1-spoke-1")
-    settings = device_settings_row(fake, fake.store.stacks[edge].edge)["data"]
+    settings = device_settings_row(fake, edge_configuration_named(fake, SPOKE_1))
     if field == "bgp":
-        settings["segments"][0]["bgp"] = {"enabled": True, "ASN": "bad"}
+        settings["data"]["segments"][0]["bgp"] = {"enabled": True, "ASN": "bad"}
     else:
-        settings["routedInterfaces"][0]["override"] = "bad"
+        make_port_unreadable(settings)
     since = len(fake.calls)
     report = await run(fake, load(files), state)
     assert report.schedule is not None, report.refused

@@ -66,7 +66,10 @@ def _described(info: FieldInfo) -> str:
     return text[0].upper() + text[1:]
 
 
-def _takes_text(core: object) -> bool:
+def _takes_text(info: FieldInfo) -> bool:
+    core, _ = unwrap(info.annotation)
+    if get_origin(core) in {dict, tuple}:
+        return False
     members = get_args(core) or (core,)
     held = [unwrap(member)[0] for member in members]
     return any(kind is known for kind in held for known in _TEXT_TYPES)
@@ -126,21 +129,17 @@ def test_a_closed_setting_offers_exactly_its_choices(
     assert set(editor.offered(f'{handle}.{name} = "|"')) == expected
 
 
-@pytest.mark.parametrize(("handle", "name", "info"), _SETTINGS)
+@pytest.mark.parametrize(
+    ("handle", "name", "info"), [s for s in _SETTINGS if _takes_text(s[2])]
+)
 def test_a_setting_that_takes_text_gives_an_example_it_accepts(
     handle: str, name: str, info: FieldInfo
 ) -> None:
-    core, _ = unwrap(info.annotation)
-    if get_origin(core) in {dict, tuple} or not _takes_text(core):
-        return
     example = re.search(r"such as ([^\s,;]+?)[.,;]?(?:\s|$)", info.description or "")
     assert example is not None, f"{handle}.{name}: {info.description}"
-    assert (
-        TypeAdapter[object](cast("type[object]", info.annotation)).validate_python(
-            example[1]
-        )
-        is not None
-    )
+    # An annotation read from a model at run time has no static type.
+    adapter = TypeAdapter(cast("type[object]", info.annotation))
+    assert adapter.validate_python(example[1]) is not None
 
 
 _ADDS: Final = [

@@ -4,16 +4,20 @@ from typing import Final
 import pytest
 from execute_helpers import (
     U1,
-    device_settings_row,
+    configuration_named,
+    edge_configuration_named,
     ids_of,
+    make_port_unreadable,
+    make_vlan_unreadable,
     record_all,
     sent_since,
     writes,
 )
 from fake_vco import UPDATE, FakeVco
 from fake_vco_seed import Row
+from fake_vco_ui import differences
 from lab_stages import SPOKE_EDGES_STAGE
-from pyvelo.core.json import ABSENT, Json, copy_json
+from pyvelo.core.json import ABSENT, copy_json
 from pyvelo.manage.draft import (
     ApplyStoppedError,
     DraftError,
@@ -23,6 +27,7 @@ from pyvelo.manage.state_folder import FolderStore
 
 PROFILE: Final = "ut1-spoke"
 EDGE: Final = "ut1-hub-1"
+SPOKE_EDGE: Final = "ut1-spoke-1"
 GROUP: Final = "ut1-dc-servers"
 
 
@@ -31,39 +36,10 @@ def fake() -> FakeVco:
     return FakeVco(SPOKE_EDGES_STAGE)
 
 
-def configuration(fake: FakeVco, name: str) -> int:
-    for number, row in fake.store.edges.items():
-        if row["name"] == name:
-            return fake.store.stacks[number].edge
-    (found,) = (n for n, r in fake.store.configurations.items() if r["name"] == name)
-    return found
-
-
 def module(fake: FakeVco, name: str, which: str) -> Row:
-    return fake.store.module_row(configuration(fake, name), which)
-
-
-def differing(before: Json, after: Json, at: str = "") -> set[str]:
-    if isinstance(before, dict) and isinstance(after, dict):
-        return {
-            path
-            for key in before.keys() | after.keys()
-            for path in differing(before.get(key), after.get(key), f"{at}.{key}")
-        }
-    if isinstance(before, list) and isinstance(after, list):
-        if len(before) != len(after):
-            return {at}
-        return {
-            path
-            for one, two in zip(before, after, strict=True)
-            for path in differing(one, two, at)
-        }
-    return set() if before == after else {at}
-
-
-def make_vlan_unreadable(fake: FakeVco, name: str) -> None:
-    row = device_settings_row(fake, configuration(fake, name))
-    row["data"]["lan"]["networks"][0]["dhcp"]["leaseTimeSeconds"] = "soon"
+    is_edge = any(row["name"] == name for row in fake.store.edges.values())
+    find = edge_configuration_named if is_edge else configuration_named
+    return fake.store.module_row(find(fake, name), which)
 
 
 async def test_no_edit_is_no_change_and_sends_nothing(fake: FakeVco) -> None:
@@ -93,8 +69,10 @@ async def test_an_edge_edit_is_one_write_of_that_setting(fake: FakeVco) -> None:
         assert edge.bgp.local_as == 65001
     assert writes(fake) == [UPDATE]
     after = module(fake, EDGE, "deviceSettings")["data"]
-    changed = {p for p in differing(before, after) if "bgp" in p}
-    assert changed == {".segments.bgp.ASN"}
+    changed = {change.path for change in differences(before, after)}
+    assert {path for path in changed if "bgp" in path} == {
+        ("segments", 0, "bgp", "ASN")
+    }
 
 
 async def test_a_new_rule_can_name_a_group_the_caller_did_not_load(
@@ -203,7 +181,7 @@ async def test_an_outside_change_since_the_draft_read_it_is_refused(
 async def test_an_unreadable_setting_leaves_other_modules_editable(
     fake: FakeVco,
 ) -> None:
-    make_vlan_unreadable(fake, PROFILE)
+    make_vlan_unreadable(module(fake, PROFILE, "deviceSettings"))
     async with edit(fake.client()) as draft:
         profile = await draft.profile(PROFILE)
         _ = profile.firewall.add_first("a", action="deny")
@@ -215,15 +193,10 @@ async def test_an_unreadable_setting_leaves_other_modules_editable(
     assert sent["id"] == module(fake, PROFILE, "firewall")["id"]
 
 
-def make_port_unreadable(fake: FakeVco, name: str) -> None:
-    settings = module(fake, name, "deviceSettings")["data"]
-    settings["routedInterfaces"][0]["override"] = "bad"
-
-
 async def test_an_unreadable_setting_of_a_hub_does_not_block_a_profile(
     fake: FakeVco,
 ) -> None:
-    make_port_unreadable(fake, EDGE)
+    make_port_unreadable(module(fake, EDGE, "deviceSettings"))
     async with edit(fake.client()) as draft:
         profile = await draft.profile(PROFILE)
         _ = profile.firewall.add_first("a", action="deny")
@@ -235,7 +208,7 @@ async def test_an_unreadable_setting_of_a_hub_does_not_block_a_profile(
 async def test_an_unreadable_setting_blocks_what_is_saved_with_it(
     fake: FakeVco,
 ) -> None:
-    make_port_unreadable(fake, EDGE)
+    make_port_unreadable(module(fake, EDGE, "deviceSettings"))
     async with edit(fake.client()) as draft:
         edge = await draft.edge(EDGE)
         edge.bgp.local_as = 65001
@@ -266,10 +239,38 @@ async def test_an_apply_that_stops_says_what_was_sent_and_closes_the_draft(
         fake.fail_next(UPDATE, nth=2)
         with pytest.raises(
             ApplyStoppedError, match=r"stopped at write 2 of 2 \(write Profile"
-        ):
+        ) as stopped:
             _ = await draft.apply()
+        assert str(stopped.value).endswith(
+            "Writes before it that were sent and checked: 1."
+        )
         with pytest.raises(DraftError, match="open a new draft"):
             _ = await draft.plan()
+
+
+async def test_a_stop_at_the_first_write_names_it_as_the_plan_does(
+    fake: FakeVco,
+) -> None:
+    async with edit(fake.client()) as draft:
+        (await draft.edge(EDGE)).bgp.local_as = 65001
+        (call,) = (await draft.plan()).calls
+        fake.fail_next(UPDATE)
+        with pytest.raises(ApplyStoppedError) as stopped:
+            _ = await draft.apply()
+    assert str(stopped.value).startswith(f"stopped at write 1 of 1 ({call}): ")
+    assert str(stopped.value).endswith("Nothing was written before it.")
+
+
+async def test_reading_bgp_of_a_partly_read_edge_is_not_an_edit(fake: FakeVco) -> None:
+    segments = module(fake, SPOKE_EDGE, "deviceSettings")["data"]["segments"]
+    guest = {"segmentId": 1, "name": "Guest", "type": "REGULAR"}
+    bgp = {"enabled": True, "ASN": "bad"}
+    segments.append({**copy_json(segments[0]), "segment": guest, "bgp": bgp})
+    async with edit(fake.client()) as draft:
+        edge = await draft.edge(SPOKE_EDGE)
+        assert (await draft.plan()).changes == ()
+        assert not edge.bgp.is_on
+        assert (await draft.apply()).changes == ()
 
 
 async def test_a_draft_is_closed_after_its_block(fake: FakeVco) -> None:

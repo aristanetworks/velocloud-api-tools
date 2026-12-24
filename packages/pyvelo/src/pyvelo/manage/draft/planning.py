@@ -14,17 +14,17 @@ from pyvelo.manage.compare import (
 )
 from pyvelo.manage.draft.listed import entry_lines, move_lines, moved, place
 from pyvelo.manage.draft.loading import label_of
-from pyvelo.manage.draft.nodes import is_named_list, setting_text
+from pyvelo.manage.draft.nodes import LIFTED, is_named_list, setting_text
 from pyvelo.manage.flatten import FieldPath, Flat, render_value
 from pyvelo.manage.model import RESOURCES, ResourceKey
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.model.profile import FirewallRule
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.schedule import Schedule
 from pyvelo.manage.steps import HoldCause, Write, render_step
 
 _GLOBAL: Final = f'segments["{GLOBAL_SEGMENT}"].'
-_LIFTED: Final = "match"
-"""The part of a rule whose settings a handle has on the rule itself."""
+_MATCH: Final = LIFTED[FirewallRule]
 
 
 @dataclass(frozen=True)
@@ -151,8 +151,8 @@ def _shown(value: Value) -> str:
 
 
 def _flat_rule(value: Mapping[str, Json]) -> dict[str, Json]:
-    match = value.get(_LIFTED)
-    rest = {name: item for name, item in value.items() if name != _LIFTED}
+    match = value.get(_MATCH)
+    rest = {name: item for name, item in value.items() if name != _MATCH}
     return {**rest, **match} if is_dict(match) else dict(value)
 
 

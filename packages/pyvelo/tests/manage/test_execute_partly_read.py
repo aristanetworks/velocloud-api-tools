@@ -5,6 +5,8 @@ from execute_helpers import (
     device_settings_row,
     edge_configuration,
     ids_of,
+    make_port_unreadable,
+    make_vlan_unreadable,
     record_all,
     run,
     sent_since,
@@ -32,7 +34,7 @@ def with_first_rule_flipped(docs: Documents) -> Documents:
 async def with_an_unreadable_vlan(root: Path) -> FakeVco:
     fake = FakeVco(SPOKE_EDGES_STAGE)
     row = device_settings_row(fake, await _recorded(fake, root))
-    row["data"]["lan"]["networks"][0]["dhcp"]["leaseTimeSeconds"] = "soon"
+    make_vlan_unreadable(row)
     return fake
 
 
@@ -68,7 +70,7 @@ async def test_an_unreadable_port_of_an_edge_holds_its_other_settings(
     fake = FakeVco(SPOKE_EDGES_STAGE)
     _ = await _recorded(fake, tmp_path)
     row = device_settings_row(fake, edge_configuration(fake, tmp_path, HUB_1))
-    row["data"]["routedInterfaces"][0]["override"] = "bad"
+    make_port_unreadable(row)
     hub = U1.edges[HUB_1.name]
     segment = hub.segments[GLOBAL_SEGMENT]
     assert segment.bgp is not None

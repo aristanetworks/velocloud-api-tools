@@ -1,6 +1,6 @@
 """One-off edits of profiles and edges: load, edit through handles, plan, apply."""
 
-from collections.abc import AsyncGenerator, Mapping
+from collections.abc import AsyncGenerator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -24,6 +24,8 @@ from pyvelo.manage.draft.planning import (
     draft_plan,
     outside_changes,
 )
+from pyvelo.manage.execute import Stop, execute
+from pyvelo.manage.execute_context import Context
 from pyvelo.manage.flatten import Flat, flatten
 from pyvelo.manage.load import Documents
 from pyvelo.manage.markers import references
@@ -39,10 +41,11 @@ from pyvelo.manage.model import (
 from pyvelo.manage.observe import ObserveError
 from pyvelo.manage.ownership import Kind
 from pyvelo.manage.plan import resource_order
-from pyvelo.manage.plan_run import Planned, plan_run, unix_ms
+from pyvelo.manage.plan_run import plan_run, unix_ms
 from pyvelo.manage.read import Observation, observed_flat, read_snapshot
-from pyvelo.manage.run import carry_out, full_schedule
+from pyvelo.manage.run import full_schedule
 from pyvelo.manage.run_report import RunReport
+from pyvelo.manage.schedule import Schedule
 from pyvelo.manage.state_memory import MemoryStore
 from pyvelo.manage.validate import validate
 
@@ -78,10 +81,10 @@ class _Shown(NamedTuple):
 
 
 class _Run(NamedTuple):
-    """A plan ready to send: the engine's, its files and its state."""
+    """What sends a plan: its steps, what they are checked against, and its state."""
 
-    planned: Planned
-    documents: Documents
+    schedule: Schedule
+    context: Context
     store: MemoryStore
 
 
@@ -142,10 +145,11 @@ class Draft:
             raise DraftError(
                 f"the plan is no longer the one shown; nothing was sent. Now:\n{plan}"
             )
-        report = await carry_out(run.planned, run.documents, run.store)
+        executed = await execute(run.schedule.steps, run.context, run.store)
         self._shown = None
-        self._check_done(report, len(plan.calls))
-        for key, found in read_snapshot(run.planned.context.snapshot).items():
+        if executed.stop is not None:
+            raise self._stopped(executed.stop, plan.calls)
+        for key, found in read_snapshot(run.context.snapshot).items():
             self._read[key] = found
             if key in self._nodes:
                 refresh(self._nodes[key], found.value, found.held)
@@ -165,21 +169,21 @@ class Draft:
         if self._closed is not None:
             raise DraftError(f"{self._closed}; open a new draft")
 
-    def _check_done(self, report: RunReport, writes: int) -> None:
-        stop = None if report.executed is None else report.executed.stop
-        if report.executed is None or stop is not None:
-            self.close("the draft's last apply stopped partway")
-            if stop is None:
-                raise ApplyStoppedError(report.refused)
+    def _stopped(self, stop: Stop, calls: Sequence[str]) -> ApplyStoppedError:
+        self.close("the draft's last apply stopped partway")
+        if stop.step > len(calls):
+            at = f"stopped after all {len(calls)} writes ({stop.rendered})"
+            before = "They were sent and checked"
+        else:
+            at = (
+                f"stopped at write {stop.step} of {len(calls)} ({calls[stop.step - 1]})"
+            )
             before = (
                 "Nothing was written before it"
                 if stop.step == 1
-                else (f"The {stop.step - 1} before it were sent and checked")
+                else f"Writes before it that were sent and checked: {stop.step - 1}"
             )
-            raise ApplyStoppedError(
-                f"stopped at write {stop.step} of {writes} ({stop.rendered}):"
-                f" {stop.reason}. {before}."
-            )
+        return ApplyStoppedError(f"{at}: {stop.reason}. {before}.")
 
     async def _load(self, key: ResourceKey) -> Observation:
         if key not in self._read:
@@ -278,8 +282,9 @@ class Draft:
             )
             refused = why or (planned.refused or "the engine refused the plan",)
             return values, DraftPlan(refused=refused), None
-        plan = draft_plan(planned.plan, full_schedule(planned), self._readings(values))
-        return values, plan, _Run(planned, documents, store)
+        schedule = full_schedule(planned)
+        plan = draft_plan(planned.plan, schedule, self._readings(values))
+        return values, plan, _Run(schedule, planned.context, store)
 
 
 def _of_kind[R: Resource](

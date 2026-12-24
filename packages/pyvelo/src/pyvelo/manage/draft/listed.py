@@ -4,41 +4,23 @@ Moved: an item outside the longest run of items that kept their order. Items tha
 shift because another one moved, came or went are not moved.
 """
 
-from bisect import bisect_left
 from collections.abc import Callable, Iterator, Sequence
 from difflib import SequenceMatcher
 from itertools import pairwise
 from typing import Final
 
 from pyvelo.core.json import Json
+from pyvelo.core.order import staying
 
 _MOST_LINES: Final = 10
 
 
-def _in_order(before: Sequence[str], after: Sequence[str]) -> frozenset[str]:
-    """The most items of both lists whose order is the same in both."""
-    at = {name: index for index, name in enumerate(before)}
-    lowest: list[int] = []
-    last: list[str] = []
-    earlier: dict[str, str | None] = {}
-    for name in (n for n in after if n in at):
-        length = bisect_left(lowest, at[name])
-        earlier[name] = last[length - 1] if length else None
-        lowest[length:length] = [at[name]]
-        last[length:length] = [name]
-        del lowest[length + 1 : length + 2], last[length + 1 : length + 2]
-    kept: set[str] = set()
-    name = last[-1] if last else None
-    while name is not None:
-        kept.add(name)
-        name = earlier[name]
-    return frozenset(kept)
-
-
 def moved(before: Sequence[str], after: Sequence[str]) -> tuple[str, ...]:
     """The fewest items of both lists that moved, in the order of *after*."""
-    kept, had = _in_order(before, after), set(before)
-    return tuple(name for name in after if name in had and name not in kept)
+    at = {name: index for index, name in enumerate(before)}
+    shared = [name for name in after if name in at]
+    kept = staying([at[name] for name in shared])
+    return tuple(name for n, name in enumerate(shared) if n not in kept)
 
 
 def place(names: Sequence[str], position: int) -> str:

@@ -74,6 +74,7 @@ from .fields import is_server_owned
 from .json import same_json
 from .model import VcoModel
 from .narrowing import is_dict, is_list
+from .order import staying
 from .path import ItemPart, KeyForm, Path, PathPart, key_form
 from .rebase import (
     ItemMove,
@@ -94,7 +95,6 @@ from .rebase import (
     pair_unique,
     place_of,
     read_path,
-    staying,
 )
 
 type PathPattern = tuple[str, ...]
