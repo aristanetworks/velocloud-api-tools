@@ -1,6 +1,6 @@
 """What a draft would change, as a caller reads it before sending anything."""
 
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Final, override
 
@@ -16,6 +16,8 @@ from pyvelo.manage.compare import OUTSIDE, Action, FieldChange, FieldOutcome, sa
 from pyvelo.manage.draft.fields import code_text, only_choices
 from pyvelo.manage.draft.loading import label_of
 from pyvelo.manage.flatten import FieldPath, Flat, is_model
+from pyvelo.manage.life import Life
+from pyvelo.manage.lifecycle import Refusal, Refusing
 from pyvelo.manage.model import RESOURCES, ResourceKey
 from pyvelo.manage.model_path import known_steps
 from pyvelo.manage.plan import Plan
@@ -24,6 +26,12 @@ from pyvelo.manage.schedule import Schedule
 from pyvelo.manage.snapshot import MODULE_NAMES
 from pyvelo.manage.steps import HoldCause, Write, count_of_defaults, render_step
 from pyvelo.wire.fills import block_name
+
+_REOPEN: Final = "in the VCO since the draft read it; open a new draft"
+_LOST: Final[Mapping[Refusing, str]] = {
+    Life.REPLACED: "replaced",
+    Life.LOST_UNMARKED: "deleted",
+}
 
 
 @dataclass(frozen=True)
@@ -118,8 +126,13 @@ def _of(
             yield from ((found.key, change) for change in changes)
 
 
+def lost_objects(refusals: Iterable[Refusal]) -> tuple[str, ...]:
+    """Why no plan could be made: each object that is no longer the one read."""
+    return tuple(f"{label_of(r.key)}: {_LOST[r.life]} {_REOPEN}" for r in refusals)
+
+
 def outside_changes(plan: Plan, edited: Mapping[ResourceKey, Flat]) -> tuple[str, ...]:
-    """Why *plan* cannot be sent: an edited object is not as the draft read it.
+    """Why *plan* cannot be sent: an object is gone, or an edited one has changed.
 
     *edited* is what the draft read of each, the settings it could not read included.
     """
@@ -132,17 +145,21 @@ def outside_changes(plan: Plan, edited: Mapping[ResourceKey, Flat]) -> tuple[str
         and not same_value(change.desired, edited[key].leaves.get(change.path, ABSENT))
     ]
     changed = [
-        f"{label_of(key)}: {_setting(key, change.path)} changed in the VCO since the"
-        " draft read it; open a new draft"
+        f"{label_of(key)}: {_setting(key, change.path)} changed {_REOPEN}"
         for key, change in _of(plan, edited)
         if change.outcome in OUTSIDE
     ]
     gone = [
+        f"{label_of(found.key)}: deleted {_REOPEN}"
+        for found in plan.resources
+        if found.action is Action.MISSING
+    ]
+    refused = [
         f"{label_of(found.key)}: {found.reason or found.action}"
         for found in plan.resources
-        if found.key in edited and found.action in {Action.MISSING, Action.REFUSE}
+        if found.key in edited and found.action is Action.REFUSE
     ]
-    return (*unread, *changed, *gone)
+    return (*unread, *changed, *gone, *refused)
 
 
 def _held(schedule: Schedule, edited: Collection[ResourceKey]) -> tuple[str, ...]:

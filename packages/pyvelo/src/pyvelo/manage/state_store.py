@@ -5,7 +5,8 @@ line = a resource's entry among the IDs: its VCO ID, or a pending create.
 """
 
 import json
-from collections.abc import Callable, Container, Generator, Iterable, Mapping
+import uuid
+from collections.abc import Callable, Collection, Container, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
 from typing import Protocol, final
@@ -25,6 +26,7 @@ from pyvelo.manage.state import (
     StateSaveError,
     has_line,
     is_completable,
+    lacks_enterprise,
     same_state,
     shared_id,
 )
@@ -46,7 +48,18 @@ def saving() -> Generator[None]:
     try:
         yield
     except OSError as error:
-        raise StateSaveError(f"the state could not be saved: {error}") from error
+        raise StateSaveError(str(error)) from error
+
+
+@contextmanager
+def refusals_as_failed_saves() -> Generator[None]:
+    """Raise a store refusal inside it as a failed save: steps may have been sent."""
+    try:
+        yield
+    except StateSaveError:
+        raise
+    except StateError as error:
+        raise StateSaveError(str(error)) from error
 
 
 @final
@@ -57,6 +70,7 @@ class Store:
         """Start from *state*, which *layer* already holds."""
         _check_state(state)
         self._state = _mapped(state, _stored_leaves)
+        self._saved = self._state
         self._layer = layer
         self._failure: str | None = None
 
@@ -68,6 +82,18 @@ class Store:
     def id_lines(self) -> Mapping[ResourceKey, int | None]:
         """Each VCO ID, or None for a pending create."""
         return self._state.id_lines()
+
+    def assign_enterprise(self, enterprise: uuid.UUID) -> None:
+        """Make this the state of *enterprise*; refuse the state of another.
+
+        It is saved with the next change, not by itself.
+        """
+        if self._state.enterprise not in (None, enterprise):
+            raise StateError(
+                "this state belongs to another enterprise; to configure this one, give"
+                " the target a new name and start with empty state"
+            )
+        self._state = replace(self._state, enterprise=enterprise)
 
     def set_pending(self, key: ResourceKey) -> None:
         """Record a create about to be sent."""
@@ -115,19 +141,20 @@ class Store:
     def _change(self, changed: Callable[[State], State]) -> None:
         if self._failure is not None:
             raise StateSaveError(
-                f"nothing more is saved after this failure: {self._failure}"
+                self._failure, "nothing more is saved after this failure"
             )
         after = changed(self._state)
         if same_state(self._state, after):
             return
+        _check_enterprise(after)
         if self._layer is not None:
             self._save(self._layer, after)
-        self._state = after
+        self._state = self._saved = after
 
     def _save(self, layer: Layer, after: State) -> None:
         try:
             with saving():
-                layer.save(self._state, after)
+                layer.save(self._saved, after)
         except BaseException as error:
             self._failure = str(error) or type(error).__name__
             raise
@@ -207,7 +234,13 @@ def _mapped(state: State, leaves: _MapLeaves) -> State:
             for key, building in state.building.items()
         },
         dict(state.completed),
+        state.enterprise,
     )
+
+
+def _check_enterprise(state: State) -> None:
+    if lacks_enterprise(state):
+        raise StateError("the state has contents, but no enterprise is assigned to it")
 
 
 def _check_line(key: ResourceKey, lines: Container[ResourceKey]) -> None:
@@ -215,7 +248,10 @@ def _check_line(key: ResourceKey, lines: Container[ResourceKey]) -> None:
         raise StateError(f"{key.label}: {NO_LINE}")
 
 
-def _check_ids(ids: Iterable[tuple[ResourceKey, int]]) -> None:
+def _check_ids(ids: Collection[tuple[ResourceKey, int]]) -> None:
+    for key, vco_id in ids:
+        if whole(vco_id) is None:
+            raise StateError(f"{key.label}: {vco_id!r} is not an ID")
     if (shared := shared_id(ids)) is not None:
         raise StateError(f"{shared.key.label}: {shared.reason}")
 
@@ -235,10 +271,13 @@ def _check_completable(key: ModuleKey) -> None:
 
 
 def _check_state(state: State) -> None:
+    _check_enterprise(state)
+    lines = state.id_lines()
+    for key in lines:
+        _check_name(key)
     for key in state.pending:
         _check_no_id(key, state.ids)
     _check_ids(state.ids.items())
-    lines = state.id_lines()
     for key in (*state.previous, *state.building):
         _check_line(key, lines)
     for module in state.completed:
@@ -267,8 +306,6 @@ def _with_pending(state: State, key: ResourceKey) -> State:
 
 def _with_id(state: State, key: ResourceKey, vco_id: int) -> State:
     _check_name(key)
-    if whole(vco_id) is None:
-        raise StateError(f"{key.label}: {vco_id!r} is not an ID")
     ids = {**_less(state.ids, key), key: vco_id}
     _check_ids(ids.items())
     return replace(state, ids=ids, pending=state.pending - {key})

@@ -5,6 +5,8 @@ from typing import Any, Final
 
 import pytest
 from execute_helpers import (
+    GROUP_X,
+    READ,
     first_network,
     group_folder,
     group_row,
@@ -14,11 +16,12 @@ from execute_helpers import (
     run,
     run_on,
     store_text,
+    with_group,
     writes,
 )
 from fake_vco import CLONE, SECRETS, UPDATE, FakeVco
 from lab_stages import SPOKE_EDGES_STAGE
-from lab_vco import RELEASE, VERSION_READ
+from lab_vco import LOGICAL_ID, OTHER_LOGICAL_ID, RELEASE, VERSION_READ
 from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.schemas.enterprise import InsertObjectGroup
 from pyvelo.core.json import Json
@@ -36,7 +39,8 @@ from pyvelo.manage.run_context import narrowed, reader
 from pyvelo.manage.run_report import render_report
 from pyvelo.manage.schedule import schedule
 from pyvelo.manage.schedule_io import render_schedule
-from pyvelo.manage.state import EMPTY, Building, State, StateSaveError
+from pyvelo.manage.state import EMPTY, Building, State, StateError, StateSaveError
+from pyvelo.manage.state_files import opened_store
 from pyvelo.manage.state_store import Store
 from pyvelo.manage.steps import ResourceSteps, render_step, steps_for
 from schedule_documents import DOCS, GROUP_ONLY, SEEN, with_edge
@@ -49,9 +53,22 @@ from schedule_helpers import (
     SPOKE_2,
     planned_from,
 )
-from state_helpers import LIMIT, started, stopped_before, stored
+from state_helpers import (
+    AFTER_FIRST_SAVE,
+    LIMIT,
+    assigned,
+    contents,
+    started,
+    stopped_before,
+    stored,
+)
 
 INSERT_GROUP: Final = "enterprise/insertObjectGroup"
+OF_ANOTHER: Final = (
+    "lab: this state belongs to another enterprise; to configure this one, give the"
+    " target a new name and start with empty state"
+)
+ENTERPRISE_ONLY: Final = [(READ, {})]
 DISK_FULL: Final = OSError("disk full")
 GE1: Final[FieldPath] = ("models", "edge6X0", "interfaces", "GE1")
 UDP_PRIORITY: Final[FieldPath] = (
@@ -75,6 +92,7 @@ async def test_an_address_group_applies_and_converges(tmp_path: Path) -> None:
     assert writes(fake) == ["enterprise/insertObjectGroup"]
     before = store_text(tmp_path)
     assert set(before) == {
+        "lab/enterprise.yaml",
         "lab/ids.yaml",
         "lab/resources/objects/address-groups/ut1-dc-servers.yaml",
         "lab/applied.yaml",
@@ -85,6 +103,96 @@ async def test_an_address_group_applies_and_converges(tmp_path: Path) -> None:
     assert second.plan == Plan(())
     assert writes(fake) == ["enterprise/insertObjectGroup"]
     assert store_text(tmp_path) == before
+
+
+async def insert_group(fake: FakeVco, name: str) -> None:
+    _ = await fake.client().enterprise.insert_object_group.send(
+        InsertObjectGroup(
+            name=name,
+            type_=ObjectGroupType.ADDRESS_GROUP,
+            data=[],
+            enterprise_id=1,
+        )
+    )
+
+
+async def test_state_of_another_enterprise_refuses_the_run(tmp_path: Path) -> None:
+    assert (await run(FakeVco(), GROUP_ONLY, tmp_path)).ok
+    with opened_store(tmp_path, "lab") as store:
+        store.set_pending(GROUP_X)
+    before = contents(tmp_path)
+    other = FakeVco(enterprise=OTHER_LOGICAL_ID)
+    await insert_group(other, GROUP_X.name)
+    other.calls.clear()
+    report = await run(other, with_group(GROUP_ONLY, GROUP_X.name, None), tmp_path)
+    assert report.refused == OF_ANOTHER
+    assert other.calls == ENTERPRISE_ONLY
+    assert contents(tmp_path) == before
+
+
+@pytest.mark.parametrize(
+    "command",
+    [["drift"], ["adopt", "--all"], ["rollback", "--all", "--commit", "c2"]],
+    ids=lambda command: command[0],
+)
+def test_a_command_against_another_enterprise_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], command: list[str]
+) -> None:
+    common = [str(group_folder(tmp_path)), "--state", str(tmp_path / "state")]
+    client = FakeVco().client()
+    assert main(["apply", *common, "--commit", "c1"], client=client) == 0
+    before = contents(tmp_path)
+    _ = capsys.readouterr()
+    other = FakeVco(enterprise=OTHER_LOGICAL_ID)
+    assert main([command[0], *common, *command[1:]], client=other.client()) == 3
+    assert OF_ANOTHER in capsys.readouterr().out
+    assert other.calls == ENTERPRISE_ONLY
+    assert contents(tmp_path) == before
+
+
+async def test_state_with_no_enterprise_is_refused(tmp_path: Path) -> None:
+    fake = FakeVco()
+    assert (await run(fake, GROUP_ONLY, tmp_path)).ok
+    (tmp_path / "lab/enterprise.yaml").unlink()
+    fake.calls.clear()
+    with pytest.raises(StateError, match=r"^lab/enterprise\.yaml is missing, "):
+        _ = await run(fake, GROUP_ONLY, tmp_path)
+    assert fake.calls == []
+
+
+async def test_an_enterprise_with_no_logical_id_is_refused(tmp_path: Path) -> None:
+    fake = FakeVco(enterprise=None)
+    report = await run(fake, GROUP_ONLY, tmp_path)
+    assert report.refused == (
+        "cannot read the enterprise: enterprise/getEnterprise failed: enterprise"
+        " 'example' has no logical ID"
+    )
+    assert fake.calls == ENTERPRISE_ONLY
+    assert [*contents(tmp_path)] == ["lab/run.lock"]
+
+
+async def test_a_refused_first_run_leaves_no_state(tmp_path: Path) -> None:
+    fake = FakeVco()
+    await insert_group(fake, GROUP.name)
+    report = await run(fake, GROUP_ONLY, tmp_path)
+    assert report.refused is not None
+    assert [*contents(tmp_path)] == ["lab/run.lock"]
+
+
+async def test_one_set_of_files_configures_two_enterprises(tmp_path: Path) -> None:
+    assert (await run(FakeVco(), DOCS, tmp_path)).ok
+    clone = replace(DOCS, target=DOCS.target.model_copy(update={"name": "clone"}))
+    fake = FakeVco(enterprise=OTHER_LOGICAL_ID)
+    await insert_group(fake, "ut1-unrelated")
+    assert (await run(fake, clone, tmp_path)).ok
+    first, second = stored(tmp_path), stored(tmp_path, "clone")
+    assert first.previous == second.previous
+    assert first.ids.keys() == second.ids.keys()
+    assert [key for key in first.ids if first.ids[key] == second.ids[key]] == []
+    assert (first.enterprise, second.enterprise) == (LOGICAL_ID, OTHER_LOGICAL_ID)
+    sent = writes(fake)
+    assert (await run(fake, clone, tmp_path)).ok
+    assert writes(fake) == sent
 
 
 async def test_a_run_with_nothing_to_do_keeps_the_commit() -> None:
@@ -137,7 +245,10 @@ async def test_a_full_disk_after_a_create_is_finished_by_the_next_run(
     tmp_path: Path,
 ) -> None:
     fake = FakeVco()
-    with pytest.raises(StateSaveError, match="disk full"), stopped_before(2, DISK_FULL):
+    with (
+        pytest.raises(StateSaveError, match="disk full"),
+        stopped_before(AFTER_FIRST_SAVE, DISK_FULL),
+    ):
         _ = await run(fake, GROUP_ONLY, tmp_path)
     assert writes(fake) == [INSERT_GROUP]
     assert stored(tmp_path).pending == {GROUP}
@@ -214,7 +325,7 @@ async def test_a_run_reads_the_release_once_for_all_its_observes(
 ) -> None:
     fake = FakeVco()
     assert (await run(fake, DOCS, tmp_path)).ok
-    assert fake.count("enterprise/getEnterprise") > 2
+    assert fake.count(READ) > 2
     assert fake.count(VERSION_READ) == 1
 
 
@@ -274,7 +385,7 @@ async def test_a_pending_create_named_like_a_recorded_object_is_not_claimed() ->
     fake, first, second = FakeVco(), Store(), Store()
     _ = await run_on(fake, GROUP_ONLY, first)
     made = first.state.ids[GROUP]
-    second.set_id(ResourceKey("AddressGroup", "ut1-dc-servers-old"), made)
+    assigned(second).set_id(ResourceKey("AddressGroup", "ut1-dc-servers-old"), made)
     second.set_pending(GROUP)
     report = await run_on(fake, GROUP_ONLY, second)
     assert report.claims == Claims({}, frozenset({GROUP}))
@@ -282,7 +393,7 @@ async def test_a_pending_create_named_like_a_recorded_object_is_not_claimed() ->
 
 async def test_a_pending_create_with_no_object_is_dropped_and_sent() -> None:
     fake, store = FakeVco(), Store()
-    store.set_pending(GROUP)
+    assigned(store).set_pending(GROUP)
     report = await run_on(fake, GROUP_ONLY, store)
     assert report.claims.dropped == {GROUP}
     assert report.ok
@@ -305,14 +416,7 @@ async def test_an_object_made_outside_after_a_create_sent_nothing_is_not_claimed
     fake.fail_next(INSERT_GROUP)
     store = Store()
     _ = await run_on(fake, GROUP_ONLY, store)
-    _ = await fake.client().enterprise.insert_object_group.send(
-        InsertObjectGroup(
-            name=GROUP.name,
-            type_=ObjectGroupType.ADDRESS_GROUP,
-            data=[],
-            enterprise_id=1,
-        )
-    )
+    await insert_group(fake, GROUP.name)
     report = await run_on(fake, GROUP_ONLY, store)
     assert report.claims == Claims({}, frozenset())
     assert report.refused is not None
@@ -322,7 +426,7 @@ async def test_an_object_made_outside_after_a_create_sent_nothing_is_not_claimed
 
 async def test_render_report_names_the_stop() -> None:
     fake, store = FakeVco(), Store()
-    store.set_pending(SPOKE_1)
+    assigned(store).set_pending(SPOKE_1)
     report = await run_on(fake, DOCS, store, limit=1)
     assert report.schedule is not None
     second = render_step(report.schedule.steps[1])

@@ -2,6 +2,7 @@
 
 import json
 import re
+import uuid
 from collections.abc import Callable, Mapping
 from datetime import date
 from pathlib import PurePosixPath
@@ -136,6 +137,20 @@ def commit_of(data: dict[str, Json]) -> str:
     if not isinstance(commit, str):
         raise BadLineError("commit", "expected a commit string")
     return commit
+
+
+def enterprise_text(logical_id: uuid.UUID) -> str:
+    """The enterprise file's text."""
+    return f"logical_id: {logical_id}\n"
+
+
+def enterprise_of(data: dict[str, Json]) -> uuid.UUID:
+    """The enterprise's logical ID the enterprise file holds."""
+    logical_id = data.get("logical_id")
+    try:
+        return uuid.UUID(logical_id if isinstance(logical_id, str) else "")
+    except ValueError as error:
+        raise BadLineError("logical_id", "expected a logical ID, a UUID") from error
 
 
 def sending_of(data: dict[str, Json]) -> Sending:

@@ -1,13 +1,14 @@
 """A target's state kept as text files in a folder, saved whole or not at all.
 
-The folder holds applied.yaml, ids.yaml, completed.yaml, resources/, building/ and
-sending/. journal = saving.json, which holds every change of a save of several files
-from before the first until after the last, so that a stopped save can be finished.
-run.lock is empty and stays: see `state_lock`.
+The folder holds enterprise.yaml, applied.yaml, ids.yaml, completed.yaml, resources/,
+building/ and sending/. journal = saving.json, which holds every change of a save of
+several files from before the first until after the last, so that a stopped save can be
+finished. run.lock is empty and stays: see `state_lock`.
 """
 
 import os
 import tempfile
+import uuid
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -28,6 +29,7 @@ from pyvelo.manage.state import (
     State,
     StateError,
     has_line,
+    lacks_enterprise,
 )
 from pyvelo.manage.state_lock import run_lock, save_lock
 from pyvelo.manage.state_store import Store, saving
@@ -37,6 +39,8 @@ from pyvelo.manage.state_text import (
     commit_text,
     completed_of,
     completed_text,
+    enterprise_of,
+    enterprise_text,
     ids_of,
     ids_text,
     journal_of,
@@ -54,6 +58,7 @@ type _Changes = Mapping[str, str | None]
 """Each changed file's new text, or None for a file that goes."""
 
 _JOURNAL: Final = "saving.json"
+_ENTERPRISE: Final = "enterprise.yaml"
 _APPLIED: Final = "applied.yaml"
 _IDS: Final = "ids.yaml"
 _COMPLETED: Final = "completed.yaml"
@@ -147,6 +152,10 @@ class _Part[V]:
                 yield _file(self.folder, key), text
 
 
+def _enterprise_text(logical_id: uuid.UUID | None) -> str | None:
+    return None if logical_id is None else enterprise_text(logical_id)
+
+
 def _applied_text(commit: str | None) -> str | None:
     return None if commit is None else commit_text(commit)
 
@@ -164,6 +173,7 @@ def _sending_text(building: Building) -> str | None:
 
 
 _LISTINGS: Final = (
+    _Listing(_ENTERPRISE, lambda state: state.enterprise, _enterprise_text),
     _Listing(_APPLIED, lambda state: state.applied, _applied_text),
     _Listing(_IDS, State.id_lines, lambda lines: ids_text(lines) or None),
     _Listing(
@@ -280,7 +290,7 @@ def _state_of(texts: _Texts, target: str) -> State:
     values = reader.part(_RESOURCES, leaves_of, lines)
     readings = reader.part(_BUILDING, leaves_of, lines)
     sendings = reader.part(_SENDING, sending_of, lines)
-    return State(
+    state = State(
         reader.listing(_APPLIED, commit_of, None),
         {key: number for key, number in lines.items() if number is not None},
         frozenset(key for key, number in lines.items() if number is None),
@@ -290,7 +300,15 @@ def _state_of(texts: _Texts, target: str) -> State:
             for key in {**readings, **sendings}
         },
         reader.listing(_COMPLETED, completions, {}),
+        reader.listing(_ENTERPRISE, enterprise_of, None),
     )
+    if lacks_enterprise(state):
+        raise StateError(
+            f"{PurePosixPath(target, _ENTERPRISE)} is missing, so this state cannot be"
+            " checked against the enterprise; restore that file from a backup or"
+            " version control"
+        )
+    return state
 
 
 def _finish(home: Path, changes: _Changes) -> None:

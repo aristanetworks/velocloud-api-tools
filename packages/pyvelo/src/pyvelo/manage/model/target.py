@@ -59,7 +59,7 @@ class Target(UserModel):
     name: FolderName
     """A short name for this target."""
     vco: str
-    """The VCO host name, such as vco.example.net."""
+    """The VCO host name, as a label for readers; it is not checked."""
     enterprise: str
     """The enterprise name as the VCO shows it."""
     licence: str | None = None

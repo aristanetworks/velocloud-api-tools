@@ -2,6 +2,7 @@ import os
 from collections.abc import Callable, Generator, Mapping
 from concurrent.futures import Future
 from contextlib import AbstractContextManager, contextmanager
+from dataclasses import replace
 from datetime import date
 from itertools import count
 from pathlib import Path
@@ -9,6 +10,7 @@ from threading import Thread
 from typing import Final
 
 import pytest
+from lab_vco import LOGICAL_ID
 from pyvelo.core.json import Json
 from pyvelo.manage.flatten import FieldPath, Flat
 from pyvelo.manage.model import ResourceKey
@@ -20,6 +22,7 @@ from schedule_helpers import HUB, SPOKE
 type Act = Callable[[Store], None]
 
 LIMIT: Final = 30.0
+AFTER_FIRST_SAVE: Final = 5
 needs_permissions: Final = pytest.mark.skipif(
     os.geteuid() == 0, reason="root reads and writes whatever the permissions say"
 )
@@ -33,6 +36,15 @@ STEP: Final = Building({("a",): 1}, Sending(frozenset({("a",)}), {("a",): 2}))
 
 def flat(leaves: Mapping[FieldPath, Json]) -> Flat:
     return Flat(leaves, frozenset())
+
+
+def owned(state: State) -> State:
+    return replace(state, enterprise=LOGICAL_ID)
+
+
+def assigned(store: Store) -> Store:
+    store.assign_enterprise(LOGICAL_ID)
+    return store
 
 
 def hold(store: Store) -> None:
@@ -77,13 +89,13 @@ def started[T](act: Callable[[], T]) -> Future[T]:
 
 @contextmanager
 def _in_memory(_root: Path) -> Generator[Store]:
-    yield Store()
+    yield assigned(Store())
 
 
 @contextmanager
 def _in_folder(root: Path) -> Generator[Store]:
     with opened_store(root, "lab") as store:
-        yield store
+        yield assigned(store)
         assert stored(root) == store.state
 
 
@@ -118,10 +130,10 @@ def stops_of(
     for operation in count(1):
         home = root / str(operation)
         with opened_store(home, "lab") as store:
-            prepare(store)
+            prepare(assigned(store))
         try:
             with opened_store(home, "lab") as store, stopped_before(operation):
-                act(store)
+                act(assigned(store))
         except KeyboardInterrupt:
             states.append(stored(home))
             with opened_store(home, "lab") as store:

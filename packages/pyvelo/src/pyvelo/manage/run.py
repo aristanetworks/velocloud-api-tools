@@ -1,7 +1,6 @@
 """One apply: plan the run, then schedule and execute it."""
 
-from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from collections.abc import Callable
 from dataclasses import replace
 
 from pyvelo.client.protocol import VcoClientProtocol
@@ -19,8 +18,8 @@ from pyvelo.manage.selection import (
     Chosen,
     Selection,
 )
-from pyvelo.manage.state import StateError, StateSaveError, same_state
-from pyvelo.manage.state_store import Store
+from pyvelo.manage.state import same_state
+from pyvelo.manage.state_store import Store, refusals_as_failed_saves
 
 
 def full_schedule(planned: Planned) -> Schedule:
@@ -37,17 +36,6 @@ def full_schedule(planned: Planned) -> Schedule:
         ),
         compliance=planned.prepared.compliance,
     )
-
-
-@contextmanager
-def _sending() -> Generator[None]:
-    """Raise a store refusal inside it as a failed save: steps may have been sent."""
-    try:
-        yield
-    except StateSaveError:
-        raise
-    except StateError as error:
-        raise StateSaveError(f"the state could not be saved: {error}") from error
 
 
 async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
@@ -86,8 +74,7 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
     )
     stuck = stuck_of(planned.scheduled, planned.lives.by_key)
     scheduled = full_schedule(planned)
-    with _sending():
-        executed = await execute(scheduled.steps, planned.context, store, limit=limit)
+    executed = await execute(scheduled.steps, planned.context, store, limit=limit)
     report = RunReport(
         planned.plan,
         scheduled,
@@ -102,7 +89,7 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
         written_of(planned.plan, scheduled.steps, executed),
     )
     if report.ok and not same_state(store.state.contents(), before):
-        with _sending():
+        with refusals_as_failed_saves():
             store.set_applied(commit)
     return report
 

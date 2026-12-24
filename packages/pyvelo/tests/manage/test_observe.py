@@ -15,7 +15,7 @@ from pyvelo.core.json import Json
 from pyvelo.manage.bindings.desired import Desired
 from pyvelo.manage.bindings.helpers import as_object, rows_at
 from pyvelo.manage.model import ResourceKey
-from pyvelo.manage.observe import ObserveError, observe, read_catalogue
+from pyvelo.manage.observe import ObserveError, catalogue_of, observe
 from pyvelo.manage.ownership import Kind
 from pyvelo.manage.read import read_snapshot
 from pyvelo.manage.snapshot import Snapshot
@@ -207,7 +207,7 @@ async def test_a_catalogue_with_a_null_application_flag_is_read() -> None:
         transport=make_transport(answering),
         read_only=True,
     )
-    found = await read_catalogue(client, enterprise=ENTERPRISE)
+    found = await catalogue_of(client, 1)
     assert len(found.applications) == len(rows_at(answer, "applications"))
 
 

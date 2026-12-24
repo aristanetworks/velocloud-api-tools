@@ -1,4 +1,6 @@
 import json
+import uuid
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Final
 
@@ -8,6 +10,7 @@ from execute_helpers import (
     configuration_named,
     edge_configuration_named,
     edge_named,
+    first_network,
     ids_of,
     make_port_unreadable,
     make_vlan_unreadable,
@@ -18,23 +21,66 @@ from execute_helpers import (
 from fake_vco import UPDATE, FakeVco
 from fake_vco_seed import Row
 from fake_vco_ui import differences
+from lab_stages import SPOKE_EDGES_STAGE
+from lab_vco import LOGICAL_ID, OTHER_LOGICAL_ID
 from pyvelo.core.json import ABSENT, copy_json
 from pyvelo.manage.draft import (
     ApplyStoppedError,
     DraftError,
     edit,
 )
+from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.state_files import opened_store
+from pyvelo.manage.state_store import Store
+from state_helpers import Act, needs_permissions
 
 PROFILE: Final = "ut1-spoke"
 EDGE: Final = "ut1-hub-1"
 SPOKE_EDGE: Final = "ut1-spoke-1"
 GROUP: Final = "ut1-dc-servers"
+EDGE_KEY: Final = ResourceKey("Edge", EDGE)
+REOPEN: Final = "in the VCO since the draft read it; open a new draft"
 
 
 def module(fake: FakeVco, name: str, which: str) -> Row:
     is_edge = any(row["name"] == name for row in fake.store.edges.values())
     find = edge_configuration_named if is_edge else configuration_named
     return fake.store.module_row(find(fake, name), which)
+
+
+def keep(
+    root: Path, act: Act, *, target: str = "lab", enterprise: uuid.UUID = LOGICAL_ID
+) -> None:
+    with opened_store(root, target) as store:
+        store.assign_enterprise(enterprise)
+        act(store)
+
+
+def keep_another_object(root: Path) -> None:
+    keep(root, lambda s: s.set_id(ResourceKey("Edge", "elsewhere"), 999_999))
+
+
+async def assert_edge_managed(fake: FakeVco, root: Path) -> None:
+    async with edit(fake.client(), state=root) as draft:
+        with pytest.raises(DraftError) as refused:
+            _ = await draft.edge(EDGE)
+    assert str(refused.value) == (
+        f"edge {EDGE} is managed by configuration files; change it there"
+    )
+
+
+def delete_edge(fake: FakeVco) -> None:
+    del fake.store.edges[edge_named(fake, EDGE)]
+
+
+def replace_edge(fake: FakeVco) -> None:
+    old = edge_named(fake, EDGE)
+    new = old + 90_000
+    fake.store.edges[new] = fake.store.edges.pop(old) | {"id": new}
+    fake.store.stacks[new] = fake.store.stacks.pop(old)
+
+
+LOST: Final = ((replace_edge, "replaced"), (delete_edge, "deleted"))
 
 
 async def test_no_edit_is_no_change_and_sends_nothing(fake: FakeVco) -> None:
@@ -302,6 +348,13 @@ async def test_objects_that_files_manage_are_refused_when_told_of_them(
             pass
 
 
+async def test_an_enterprise_with_no_logical_id_opens_no_draft() -> None:
+    client = FakeVco(SPOKE_EDGES_STAGE, enterprise=None).client()
+    with pytest.raises(DraftError, match="enterprise 'example' has no logical ID"):
+        async with edit(client):
+            pass
+
+
 def make_rule_unreadable(fake: FakeVco, name: str) -> None:
     rules = module(fake, name, "firewall")["data"]["segments"][0]["outbound"]
     rules[0]["match"]["sip"] = 5
@@ -480,7 +533,7 @@ async def test_the_folder_of_one_target_is_not_taken_for_the_state_folder(
     fake: FakeVco, tmp_path: Path
 ) -> None:
     await record_in(fake, U1, tmp_path)
-    with pytest.raises(DraftError, match="holds no state"):
+    with pytest.raises(DraftError, match="holds no state of this enterprise"):
         async with edit(fake.client(), state=tmp_path / U1.target.name):
             pass
 
@@ -490,7 +543,12 @@ async def test_a_target_whose_first_save_stopped_is_read(
 ) -> None:
     edge_id = edge_named(fake, EDGE)
     (tmp_path / "lab").mkdir()
-    journal = {"files": {"ids.yaml": f"Edge {EDGE}: {edge_id}\n"}}
+    journal = {
+        "files": {
+            "enterprise.yaml": f"logical_id: {LOGICAL_ID}\n",
+            "ids.yaml": f"Edge {EDGE}: {edge_id}\n",
+        }
+    }
     (tmp_path / "lab/saving.json").write_text(json.dumps(journal))
     async with edit(fake.client(), state=tmp_path) as draft:
         with pytest.raises(DraftError, match="managed by configuration files"):
@@ -531,3 +589,188 @@ async def test_a_refused_rule_is_named_as_the_code_names_it(fake: FakeVco) -> No
         with pytest.raises(DraftError) as refused:
             _ = await draft.plan()
     assert f'firewall["{rules.names()[-1]}"].source_ports: ' in str(refused.value)
+
+
+async def test_a_create_still_pending_is_managed(fake: FakeVco, tmp_path: Path) -> None:
+    keep(tmp_path, lambda s: s.set_pending(EDGE_KEY))
+    await assert_edge_managed(fake, tmp_path)
+
+
+async def test_an_object_recorded_under_another_name_is_managed(
+    fake: FakeVco, tmp_path: Path
+) -> None:
+    number = edge_named(fake, EDGE)
+    keep(tmp_path, lambda s: s.set_id(ResourceKey("Edge", "another"), number))
+    await assert_edge_managed(fake, tmp_path)
+
+
+async def test_an_object_of_the_second_of_two_targets_is_managed(
+    fake: FakeVco, tmp_path: Path
+) -> None:
+    number = edge_named(fake, EDGE)
+    keep_another_object(tmp_path)
+    keep(tmp_path, lambda s: s.set_id(EDGE_KEY, number), target="second")
+    await assert_edge_managed(fake, tmp_path)
+
+
+async def test_state_with_no_enterprise_file_refuses_to_open(
+    fake: FakeVco, tmp_path: Path
+) -> None:
+    (tmp_path / "lab").mkdir()
+    (tmp_path / "lab/ids.yaml").write_text(f"Edge {EDGE}: 5\n")
+    with pytest.raises(DraftError, match=r"^lab/enterprise\.yaml is missing"):
+        async with edit(fake.client(), state=tmp_path):
+            pass
+
+
+RECORDED: Final[Mapping[str, Callable[[int], Act]]] = {
+    "with an ID": lambda number: lambda s: s.set_id(EDGE_KEY, number),
+    "as a pending create": lambda _: lambda s: s.set_pending(EDGE_KEY),
+}
+
+
+@pytest.mark.parametrize("recorded", RECORDED.values(), ids=RECORDED)
+async def test_an_object_recorded_after_the_draft_opened_is_refused_at_apply(
+    fake: FakeVco, tmp_path: Path, recorded: Callable[[int], Act]
+) -> None:
+    keep_another_object(tmp_path)
+    async with edit(fake.client(), state=tmp_path) as draft:
+        (await draft.edge(EDGE)).bgp.local_as = 65001
+        assert (await draft.plan()).refused == ()
+        keep(tmp_path, recorded(edge_named(fake, EDGE)))
+        with pytest.raises(DraftError) as refused:
+            _ = await draft.apply()
+    assert str(refused.value) == (
+        f"edge {EDGE} is now managed by configuration files; change it there;"
+        " nothing was sent. Open a new draft for the other edits."
+    )
+    assert writes(fake) == []
+
+
+async def test_another_enterprises_state_does_not_block_an_edit(
+    fake: FakeVco, tmp_path: Path
+) -> None:
+    number = edge_named(fake, EDGE)
+    keep_another_object(tmp_path)
+
+    def record_others(store: Store) -> None:
+        store.set_id(ResourceKey("Edge", "another"), number)
+        store.set_pending(EDGE_KEY)
+
+    keep(tmp_path, record_others, target="other", enterprise=OTHER_LOGICAL_ID)
+    async with edit(fake.client(), state=tmp_path) as draft:
+        (await draft.edge(EDGE)).bgp.local_as = 65001
+        _ = await draft.plan()
+        _ = await draft.apply()
+    assert writes(fake) == [UPDATE]
+
+
+def keep_nothing(_root: Path) -> None:
+    pass
+
+
+def keep_only_the_lock(root: Path) -> None:
+    keep(root, lambda _: None)
+
+
+def keep_another_enterprises(root: Path) -> None:
+    keep(root, lambda s: s.set_id(EDGE_KEY, 5), enterprise=OTHER_LOGICAL_ID)
+
+
+@pytest.mark.parametrize(
+    "kept", [keep_nothing, keep_only_the_lock, keep_another_enterprises]
+)
+async def test_state_of_no_target_here_refuses_to_open(
+    fake: FakeVco, tmp_path: Path, kept: Callable[[Path], None]
+) -> None:
+    kept(tmp_path)
+    with pytest.raises(DraftError) as refused:
+        async with edit(fake.client(), state=tmp_path):
+            pass
+    assert str(refused.value) == (
+        f"{tmp_path} holds no state of this enterprise; give the folder that apply is"
+        " given as --state"
+    )
+
+
+@needs_permissions
+@pytest.mark.parametrize(
+    ("name", "mode"), [(".", 0o100), ("state", 0)], ids=["itself", "its parent"]
+)
+async def test_a_state_folder_that_cannot_be_listed_is_refused(
+    fake: FakeVco, tmp_path: Path, name: str, mode: int
+) -> None:
+    state = tmp_path / name
+    state.mkdir(exist_ok=True)
+    tmp_path.chmod(mode)
+    try:
+        with pytest.raises(DraftError) as refused:
+            async with edit(fake.client(), state=state):
+                pass
+    finally:
+        tmp_path.chmod(0o700)
+    assert str(refused.value) == f"cannot list {state}: Permission denied"
+
+
+@pytest.mark.parametrize("planned", [False, True])
+@pytest.mark.parametrize(("change", "what"), LOST)
+async def test_an_object_replaced_or_deleted_since_the_draft_read_it_is_refused(
+    fake: FakeVco, change: Callable[[FakeVco], None], what: str, *, planned: bool
+) -> None:
+    message = f"edge {EDGE}: {what} {REOPEN}"
+    async with edit(fake.client()) as draft:
+        (await draft.edge(EDGE)).bgp.local_as = 65001
+        if planned:
+            _ = await draft.plan()
+        change(fake)
+        if planned:
+            with pytest.raises(DraftError) as refused:
+                _ = await draft.apply()
+            assert str(refused.value) == (
+                "the plan is no longer the one shown; nothing was sent. Now:\n"
+                f"refused; nothing can be sent\n  {message}"
+            )
+        else:
+            assert (await draft.plan()).refused == (message,)
+    assert writes(fake) == []
+
+
+@pytest.mark.parametrize(("change", "what"), LOST)
+async def test_an_object_an_edited_one_names_is_refused_when_it_is_gone(
+    fake: FakeVco, change: Callable[[FakeVco], None], what: str
+) -> None:
+    async with edit(fake.client()) as draft:
+        _ = (await draft.profile(PROFILE)).firewall.add_first("a", action="deny")
+        _ = await draft.plan()
+        change(fake)
+        assert (await draft.plan()).refused == (f"edge {EDGE}: {what} {REOPEN}",)
+
+
+async def test_a_reading_that_cannot_be_held_is_refused_with_its_object(
+    fake: FakeVco,
+) -> None:
+    first_network(fake, configuration_named(fake, PROFILE))["name"] = "v" * 1100
+    async with edit(fake.client()) as draft:
+        _ = (await draft.profile(PROFILE)).firewall.add_first("a", action="deny")
+        with pytest.raises(
+            DraftError, match=rf"^Profile {PROFILE}: .*cannot be stored"
+        ):
+            _ = await draft.plan()
+    assert writes(fake) == []
+
+
+async def test_an_apply_whose_result_cannot_be_held_closes_the_draft(
+    fake: FakeVco,
+) -> None:
+    async with edit(fake.client()) as draft:
+        rules = (await draft.profile(PROFILE)).firewall
+        _ = rules.add_first("a" * 1100, action="deny")
+        _ = await draft.plan()
+        with pytest.raises(ApplyStoppedError) as stopped:
+            _ = await draft.apply()
+        with pytest.raises(DraftError, match="stopped partway; open a new draft"):
+            _ = await draft.plan()
+    message = str(stopped.value)
+    assert message.startswith(f"a result could not be recorded: Profile {PROFILE}: ")
+    assert message.endswith("What was sent is in the VCO; open a new draft.")
+    assert writes(fake) == [UPDATE]

@@ -20,7 +20,7 @@ from pyvelo.client.schemas.enterprise import UpdateObjectGroup
 from pyvelo.manage.__main__ import main
 from pyvelo.manage.state_files import opened_store
 from schedule_helpers import GROUP, HUB_AND_SPOKES, SPOKE
-from state_helpers import needs_permissions, stopped_before, stored
+from state_helpers import AFTER_FIRST_SAVE, needs_permissions, stopped_before, stored
 
 APPLIED: Final = (
     "build\n  1. create AddressGroup ut1-dc-servers\n"
@@ -201,7 +201,7 @@ def test_a_failed_save_is_explained(
 ) -> None:
     fake, state = FakeVco(), tmp_path / "state"
     command = ["apply", str(group_folder(tmp_path)), "--state", str(state)]
-    with stopped_before(2, OSError("disk full")):
+    with stopped_before(AFTER_FIRST_SAVE, OSError("disk full")):
         assert main([*command, "--commit", "c1"], client=fake.client()) == 5
     out, err = capsys.readouterr()
     assert out == (
