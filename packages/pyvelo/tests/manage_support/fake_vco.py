@@ -1,5 +1,6 @@
 import copy
 import json
+import uuid
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
@@ -13,7 +14,7 @@ from fake_vco_renames import RENAME_HANDLERS
 from fake_vco_renames import install as install_renames
 from fake_vco_seed import seed
 from lab_stages import FIXTURES
-from lab_vco import ENTERPRISE, catalogue
+from lab_vco import ENTERPRISE, LOGICAL_ID, catalogue, enterprise_row
 from manage_testing import (
     ModuleStore,
     make_jsonrpc_response,
@@ -29,7 +30,6 @@ from pyvelo.manage.snapshot import Snapshot
 from pyvelo.wire.families import family_of
 
 CALL_CAP: Final = 2000
-CREATED: Final = "2026-12-13T00:00:00.000Z"
 EDGE_LIST: Final = "enterprise/getEnterpriseEdgeList"
 CLONE: Final = "configuration/cloneEnterpriseTemplate"
 SECRETS: Final = "edge/setSecureDeviceSecretsOption"
@@ -52,9 +52,11 @@ class FakeVco:
         *,
         root: Path = FIXTURES,
         release: str | None = None,
+        enterprise: uuid.UUID | None = LOGICAL_ID,
     ) -> None:
         self.store = ModuleStore()
         self.release = release
+        self.enterprise = enterprise
         self.calls: list[tuple[str, dict[str, Json]]] = []
         self._lose: dict[str, set[int]] = {}
         self._fail: dict[str, set[int]] = {}
@@ -117,7 +119,7 @@ class FakeVco:
     ) -> httpx2.Response:
         match method:
             case "enterprise/getEnterprise":
-                result: Json = {"id": 1, "created": CREATED, "name": ENTERPRISE}
+                result: Json = enterprise_row(ENTERPRISE, self.enterprise)
             case "configuration/getIdentifiableApplications":
                 result = catalogue()
             case "edge/setSecureDeviceSecretsOption":

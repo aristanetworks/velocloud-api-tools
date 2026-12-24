@@ -8,7 +8,8 @@ from typing import Final, Self
 from pyvelo.client.enums.edge import GetEnterpriseEdgeListWith
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import GetApplicationsResult
-from pyvelo.client.schemas.enterprise import GetEnterprise, GetEnterpriseEdgeList
+from pyvelo.client.schemas.enterprise import GetEnterpriseEdgeList
+from pyvelo.core.identity import EnterpriseIdentity
 from pyvelo.core.json import Json
 from pyvelo.manage.bindings.base import Names
 from pyvelo.manage.bindings.helpers import as_object
@@ -21,6 +22,7 @@ from pyvelo.manage.observe import (
     checked_read,
     list_objects,
     read_edge,
+    read_own_enterprise,
     read_profile,
 )
 from pyvelo.manage.ownership import Kind, is_object_group
@@ -42,7 +44,7 @@ class Enterprise:
     """The enterprise a token belongs to: its lists, and the objects read so far."""
 
     client: VcoClientProtocol
-    name: str
+    identity: EnterpriseIdentity
     listing: Listing
     catalogue: GetApplicationsResult
     ids: dict[ResourceKey, int] = field(default_factory=dict[ResourceKey, int])
@@ -53,11 +55,10 @@ class Enterprise:
     @classmethod
     async def opened(cls, client: VcoClientProtocol) -> Self:
         """List what the token's enterprise holds; no configuration is read yet."""
-        found = await checked_read(
-            "the enterprise", client.enterprise.get_enterprise.send(GetEnterprise())
-        )
-        listing = await list_objects(client, found.id_)
-        return cls(client, found.name, listing, await catalogue_of(client, found.id_))
+        found = await read_own_enterprise(client)
+        listing = await list_objects(client, found.enterprise_id)
+        catalogue = await catalogue_of(client, found.enterprise_id)
+        return cls(client, found, listing, catalogue)
 
     def _rows(self, kind: Kind) -> Sequence[Mapping[str, Json]]:
         if is_object_group(kind):

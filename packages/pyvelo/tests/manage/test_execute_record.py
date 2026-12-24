@@ -42,6 +42,7 @@ from pyvelo.manage.state_store import Store
 from pyvelo.manage.steps import Call, Write, steps_for
 from schedule_documents import DEFAULTED, DOCS, with_guest_lease, with_profile
 from schedule_helpers import GROUP, HUB, SPOKE, planned_from
+from state_helpers import claimed, owned
 
 GUEST_DHCP: Final[FieldPath] = ("vlans", "guest", "dhcp")
 
@@ -93,7 +94,7 @@ def without_rules(flat: Flat) -> Flat:
 
 
 def holding(ids: Iterable[ResourceKey]) -> Store:
-    store = Store()
+    store = claimed(Store())
     for number, key in enumerate(ids, 1):
         store.set_id(key, number)
     return store
@@ -194,14 +195,14 @@ def test_a_last_step_keeps_the_stored_value_where_the_vco_does_not_show_it() -> 
 def test_a_verified_delete_drops_its_lines() -> None:
     seen = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
     context, seen = context_at(SPOKE_EDGES_STAGE, DEFAULTED, recorded(seen))
-    store = Store()
+    store = claimed(Store())
     store.set_id(GROUP, 90001)
     store.set_id(SPOKE, 11871)
     store.record(GROUP, context.previous[GROUP])
     store.write_building(GROUP, Building({("name",): "ut1-dc-servers"}))
     delete = Call(DeleteAddressGroup(GROUP))
     record_step(delete, last=True, context=context, store=store, observations=seen)
-    assert store.state == State(None, {SPOKE: 11871}, frozenset(), {}, {})
+    assert store.state == owned(State(None, {SPOKE: 11871}, frozenset(), {}, {}))
     assert GROUP not in context.previous
 
 
@@ -278,7 +279,7 @@ def test_held_paths_are_those_the_plan_read() -> None:
 
 async def test_a_forgotten_resource_is_dropped() -> None:
     gone = Flat({("prefixes",): ["10.9.0.0/24"]}, frozenset())
-    store = Store()
+    store = claimed(Store())
     store.set_id(GONE, 90002)
     store.record(GONE, gone)
     report = await apply(
@@ -286,7 +287,7 @@ async def test_a_forgotten_resource_is_dropped() -> None:
     )
     assert report.plan is not None
     assert GONE not in {c.key for c in report.plan.resources}
-    assert store.state == EMPTY
+    assert store.state == owned(EMPTY)
 
 
 def test_a_resource_planned_to_be_forgotten_is_an_error() -> None:
@@ -310,7 +311,7 @@ def test_a_built_resource_without_state_or_steps_is_recorded() -> None:
         (),
         Life.UNMARKED,
     )
-    store = Store()
+    store = claimed(Store())
     store.set_id(GROUP, 90001)
     store.write_building(GROUP, Building(observed_flat(seen[GROUP]).leaves))
     stepped = {key for key in seen if key != GROUP}

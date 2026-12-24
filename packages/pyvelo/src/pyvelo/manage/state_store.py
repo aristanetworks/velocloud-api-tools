@@ -5,6 +5,7 @@ line = a resource's entry among the IDs: its VCO ID, or a pending create.
 """
 
 import json
+import uuid
 from collections.abc import Callable, Container, Generator, Iterable, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
@@ -25,6 +26,7 @@ from pyvelo.manage.state import (
     StateSaveError,
     has_line,
     is_completable,
+    lacks_enterprise,
     same_state,
     shared_id,
 )
@@ -57,6 +59,7 @@ class Store:
         """Start from *state*, which *layer* already holds."""
         _check_state(state)
         self._state = _mapped(state, _stored_leaves)
+        self._saved = self._state
         self._layer = layer
         self._failure: str | None = None
 
@@ -68,6 +71,18 @@ class Store:
     def id_lines(self) -> Mapping[ResourceKey, int | None]:
         """Each VCO ID, or None for a pending create."""
         return self._state.id_lines()
+
+    def claim(self, enterprise: uuid.UUID) -> None:
+        """Give an unclaimed state to *enterprise*; refuse the state of another.
+
+        A claim is saved with the next change, not by itself.
+        """
+        if self._state.enterprise not in (None, enterprise):
+            raise StateError(
+                "belongs to another enterprise; to configure this one, give the"
+                " target a new name and start with empty state"
+            )
+        self._state = replace(self._state, enterprise=enterprise)
 
     def set_pending(self, key: ResourceKey) -> None:
         """Record a create about to be sent."""
@@ -120,14 +135,15 @@ class Store:
         after = changed(self._state)
         if same_state(self._state, after):
             return
+        _check_enterprise(after)
         if self._layer is not None:
             self._save(self._layer, after)
-        self._state = after
+        self._state = self._saved = after
 
     def _save(self, layer: Layer, after: State) -> None:
         try:
             with saving():
-                layer.save(self._state, after)
+                layer.save(self._saved, after)
         except BaseException as error:
             self._failure = str(error) or type(error).__name__
             raise
@@ -207,7 +223,13 @@ def _mapped(state: State, leaves: _MapLeaves) -> State:
             for key, building in state.building.items()
         },
         dict(state.completed),
+        state.enterprise,
     )
+
+
+def _check_enterprise(state: State) -> None:
+    if lacks_enterprise(state):
+        raise StateError("the state has contents, but no enterprise is claimed for it")
 
 
 def _check_line(key: ResourceKey, lines: Container[ResourceKey]) -> None:
@@ -235,6 +257,7 @@ def _check_completable(key: ModuleKey) -> None:
 
 
 def _check_state(state: State) -> None:
+    _check_enterprise(state)
     for key in state.pending:
         _check_no_id(key, state.ids)
     _check_ids(state.ids.items())

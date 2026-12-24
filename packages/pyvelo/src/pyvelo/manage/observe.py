@@ -1,6 +1,7 @@
 """Reading the objects the files and recorded IDs name from a VCO into a snapshot."""
 
 import asyncio
+import uuid
 from collections import Counter
 from collections.abc import Awaitable, Mapping, Sequence
 from dataclasses import dataclass
@@ -27,6 +28,7 @@ from pyvelo.client.schemas.enterprise import (
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
 from pyvelo.client.schemas.system import GetVersionInfo
 from pyvelo.core.errors import VcoError
+from pyvelo.core.identity import EnterpriseIdentity
 from pyvelo.core.json import Json
 from pyvelo.manage.model import KIND_NOUNS, ResourceKey
 from pyvelo.manage.ownership import Kind, ObjectGroupKind
@@ -102,15 +104,25 @@ def _chosen(
     return chosen
 
 
-async def _enterprise(client: VcoClientProtocol, enterprise: str) -> int:
+async def read_own_enterprise(client: VcoClientProtocol) -> EnterpriseIdentity:
+    """The enterprise of *client*'s token; refused when it has no logical ID."""
     found = await checked_read(
         "the enterprise", client.enterprise.get_enterprise.send(GetEnterprise())
     )
-    if found.name != enterprise:
+    if not isinstance(found.logical_id, uuid.UUID):
         raise ObserveError(
-            f"the token's enterprise is {found.name!r}, not {enterprise!r}"
+            f"the VCO gives enterprise {found.name} no logical ID, so its state cannot"
+            " be told from another's"
         )
-    return found.id_
+    return EnterpriseIdentity(found.id_, found.logical_id, found.name)
+
+
+async def read_enterprise(client: VcoClientProtocol, name: str) -> EnterpriseIdentity:
+    """The enterprise of *client*'s token; refused when it is not named *name*."""
+    found = await read_own_enterprise(client)
+    if found.name != name:
+        raise ObserveError(f"the token's enterprise is {found.name!r}, not {name!r}")
+    return found
 
 
 async def catalogue_of(
@@ -123,13 +135,6 @@ async def catalogue_of(
             GetIdentifiableApplications(enterprise_id=enterprise_id)
         ),
     )
-
-
-async def read_catalogue(
-    client: VcoClientProtocol, *, enterprise: str
-) -> GetApplicationsResult:
-    """The enterprise's application catalogue, read once for a run's observes."""
-    return await catalogue_of(client, await _enterprise(client, enterprise))
 
 
 async def read_release(client: VcoClientProtocol) -> str:
@@ -262,7 +267,7 @@ async def observe(  # noqa: PLR0913 (the reads' inputs and the two read once per
     release: str | None = None,
 ) -> Snapshot:
     """The named and recorded objects, read; ObserveError if any read fails."""
-    own = await _enterprise(client, enterprise)
+    own = (await read_enterprise(client, enterprise)).enterprise_id
     listing = await list_objects(client, own, release=release)
     chosen_profiles = _chosen("Profile", listing.profiles, names, ids)
     chosen_edges = _chosen("Edge", listing.edges, names, ids)

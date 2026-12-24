@@ -20,8 +20,13 @@ from pyvelo.manage.life import Life
 from pyvelo.manage.lifecycle import LifecycleError, life_of
 from pyvelo.manage.lives import Lives, facts_of, lives
 from pyvelo.manage.load import Documents
-from pyvelo.manage.model import RESOURCES, ResourceKey
-from pyvelo.manage.observe import ObserveError, read_catalogue, read_release
+from pyvelo.manage.model import RESOURCES, ResourceKey, Target
+from pyvelo.manage.observe import (
+    ObserveError,
+    catalogue_of,
+    read_enterprise,
+    read_release,
+)
 from pyvelo.manage.pending import Claims, claims
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.problems import Problem
@@ -59,7 +64,7 @@ from pyvelo.manage.selection import (
     chosen,
 )
 from pyvelo.manage.snapshot import Snapshot
-from pyvelo.manage.state import Building, State, taken_at
+from pyvelo.manage.state import Building, State, StateError, taken_at
 from pyvelo.manage.state_store import Store
 from pyvelo.manage.wan_link_waits import with_waiting_links
 from pyvelo.manage.wan_overlay_guard import stranding_problems
@@ -96,6 +101,18 @@ def _unblocked(scheduled: Schedule, blocked: Collection[ResourceKey]) -> Schedul
         steps=tuple(s for s in scheduled.steps if s.resource not in blocked),
         held=tuple(h for h in scheduled.held if h.resource not in blocked),
     )
+
+
+async def _claimed_enterprise(
+    target: Target, client: VcoClientProtocol, store: Store
+) -> int:
+    """The ID of *target*'s enterprise; refused when *store* has another's state."""
+    found = await read_enterprise(client, target.enterprise)
+    try:
+        store.claim(found.logical_id)
+    except StateError as error:
+        raise ObserveError(f"the state of {target.name} {error}") from error
+    return found.enterprise_id
 
 
 def _claim(state: State, snapshot: Snapshot, seen: Seen, store: Store) -> Claims:
@@ -223,10 +240,11 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     store keeps those building files only when the run is not refused. With
     *stamps_comments*, a run that adds a comment looks up its author first.
     """
-    state = store.state
     renaming: dict[ResourceKey, PendingRename] = {}
     try:
-        catalogue = await read_catalogue(client, enterprise=documents.target.enterprise)
+        catalogue = await catalogue_of(
+            client, await _claimed_enterprise(documents.target, client, store)
+        )
         release = await read_release(client)
         reread = reader(
             client,
@@ -239,6 +257,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
         snapshot = await reread()
     except ObserveError as error:
         return RunReport(None, None, str(error), _NO_CLAIMS, None)
+    state = store.state
     seen = read_snapshot(snapshot)
     made = _claim(state, snapshot, seen, store)
     try:

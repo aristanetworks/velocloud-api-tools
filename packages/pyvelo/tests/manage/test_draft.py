@@ -18,6 +18,8 @@ from execute_helpers import (
 from fake_vco import UPDATE, FakeVco
 from fake_vco_seed import Row
 from fake_vco_ui import differences
+from lab_stages import SPOKE_EDGES_STAGE
+from lab_vco import LOGICAL_ID
 from pyvelo.core.json import ABSENT, copy_json
 from pyvelo.manage.draft import (
     ApplyStoppedError,
@@ -302,6 +304,13 @@ async def test_objects_that_files_manage_are_refused_when_told_of_them(
             pass
 
 
+async def test_an_enterprise_with_no_logical_id_opens_no_draft() -> None:
+    client = FakeVco(SPOKE_EDGES_STAGE, enterprise=None).client()
+    with pytest.raises(DraftError, match="gives enterprise example no logical ID"):
+        async with edit(client):
+            pass
+
+
 def make_rule_unreadable(fake: FakeVco, name: str) -> None:
     rules = module(fake, name, "firewall")["data"]["segments"][0]["outbound"]
     rules[0]["match"]["sip"] = 5
@@ -490,7 +499,12 @@ async def test_a_target_whose_first_save_stopped_is_read(
 ) -> None:
     edge_id = edge_named(fake, EDGE)
     (tmp_path / "lab").mkdir()
-    journal = {"files": {"ids.yaml": f"Edge {EDGE}: {edge_id}\n"}}
+    journal = {
+        "files": {
+            "enterprise.yaml": f"logical_id: {LOGICAL_ID}\n",
+            "ids.yaml": f"Edge {EDGE}: {edge_id}\n",
+        }
+    }
     (tmp_path / "lab/saving.json").write_text(json.dumps(journal))
     async with edit(fake.client(), state=tmp_path) as draft:
         with pytest.raises(DraftError, match="managed by configuration files"):

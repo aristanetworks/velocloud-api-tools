@@ -30,7 +30,7 @@ from pyvelo.manage.state_store import Store
 from pyvelo.manage.steps import Step
 from schedule_documents import DOCS, GROUP_ONLY, with_guest_lease, with_profile
 from schedule_helpers import GROUP, HUB_AND_SPOKES, SPOKE, load
-from state_helpers import stored
+from state_helpers import claimed, stored
 from wire_approx import comparable
 
 READ: Final = "enterprise/getEnterprise"
@@ -54,6 +54,7 @@ LEASE_8: Final = with_profile(U1, with_guest_lease(U1.profiles["ut1-spoke"], 12)
 
 async def record_all(fake: FakeVco, docs: Documents, store: Store) -> None:
     found = await reader(fake.client(), docs, store, release=RELEASE, renaming={})()
+    _ = claimed(store)
     for key, observation in read_snapshot(found).items():
         store.set_id(key, ids_by_name(key.kind, found)[key.name])
         store.record(key, observed_flat(observation))
@@ -67,7 +68,7 @@ async def record_in(fake: FakeVco, docs: Documents, root: Path) -> None:
 async def context_for(fake: FakeVco, docs: Documents, store: Store) -> Context:
     client = fake.client()
     renaming: dict[ResourceKey, PendingRename] = {}
-    reread = reader(client, docs, store, release=RELEASE, renaming=renaming)
+    reread = reader(client, docs, claimed(store), release=RELEASE, renaming=renaming)
     found = await reread()
     seen = read_snapshot(found)
     state = store.state

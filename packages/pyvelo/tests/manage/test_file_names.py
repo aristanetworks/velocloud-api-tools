@@ -16,7 +16,7 @@ from pyvelo.manage.problems import DocumentError
 from pyvelo.manage.state import Building, Sending, StateError
 from pyvelo.manage.state_files import opened_store
 from schedule_helpers import copy_hub_and_spokes
-from state_helpers import flat, stored
+from state_helpers import claimed, flat, stored
 
 NAMES = st.text(
     st.characters(exclude_categories=["Cs", "Cc"], exclude_characters="<>"),
@@ -124,7 +124,7 @@ def test_a_profile_saves_and_loads_under_its_name(tmp_path: Path, name: str) -> 
     values = flat({("name",): name, ("version",): 1})
     building = Building({("name",): name}, Sending(frozenset(), {}))
     with opened_store(root, "lab") as store:
-        store.set_id(key, 7)
+        claimed(store).set_id(key, 7)
         store.record(key, values)
         store.write_building(key, building)
     state = stored(root)
@@ -150,7 +150,7 @@ def test_any_name_saves_and_loads(
     key = ResourceKey("Edge", name)
     values = flat({("name",): name})
     with opened_store(root, "lab") as store:
-        store.set_id(key, 7)
+        claimed(store).set_id(key, 7)
         store.record(key, values)
     state = stored(root)
     assert (state.ids, state.previous) == ({key: 7}, {key: values})
@@ -160,7 +160,7 @@ def test_any_name_saves_and_loads(
 def test_a_renamed_long_name_loads_under_its_new_name(tmp_path: Path) -> None:
     old, new = (ResourceKey("Profile", LONG + end) for end in "ab")
     with opened_store(tmp_path, "lab") as store:
-        store.set_id(old, 7)
+        claimed(store).set_id(old, 7)
         store.record(old, flat({("name",): old.name}))
         store.rename(old, new, {})
     assert stored(tmp_path).previous.keys() == {new}
@@ -170,7 +170,7 @@ def test_a_renamed_long_name_loads_under_its_new_name(tmp_path: Path) -> None:
 def test_a_file_no_ids_line_names_is_refused(tmp_path: Path, name: str) -> None:
     key = ResourceKey("Profile", name)
     with opened_store(tmp_path, "lab") as store:
-        store.set_id(key, 7)
+        claimed(store).set_id(key, 7)
         store.record(key, flat({("name",): name}))
     (tmp_path / "lab/ids.yaml").unlink()
     with pytest.raises(

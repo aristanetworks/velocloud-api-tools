@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Final
 
 import pytest
+from lab_vco import LOGICAL_ID
 from pyvelo.core.json import Json
 from pyvelo.manage import state_files
 from pyvelo.manage.flatten import FieldPath
@@ -35,11 +36,13 @@ from state_helpers import (
     ON,
     STEP,
     Act,
+    claimed,
     contents,
     fill,
     flat,
     hold,
     needs_permissions,
+    owned,
     stopped_before,
     stops_of,
     stored,
@@ -63,7 +66,7 @@ READERS: Final[Mapping[str, Callable[[Path], State]]] = {
 def written(root: Path, *acts: Act) -> None:
     with opened_store(root, "lab") as store:
         for act in acts:
-            act(store)
+            act(claimed(store))
 
 
 def disk_error(*_: object) -> None:
@@ -93,7 +96,7 @@ class StopCase:
 
     @cached_property
     def before(self) -> State:
-        store = Store()
+        store = claimed(Store())
         self.prepare(store)
         return store.state
 
@@ -154,8 +157,8 @@ def stop_a_rename(root: Path) -> None:
         written(root, rename)
 
 
-RENAMED: Final = State(
-    None, {NEW: 1}, frozenset(), {NEW: VALUES}, {}, {ModuleKey(NEW, "QOS"): ON}
+RENAMED: Final = owned(
+    State(None, {NEW: 1}, frozenset(), {NEW: VALUES}, {}, {ModuleKey(NEW, "QOS"): ON})
 )
 
 
@@ -165,6 +168,7 @@ def test_a_stopped_rename_is_finished_by_the_next_run(tmp_path: Path) -> None:
     assert opened(tmp_path) == RENAMED
     assert [*contents(tmp_path)] == [
         "lab/completed.yaml",
+        "lab/enterprise.yaml",
         "lab/ids.yaml",
         "lab/resources/profiles/ut1-new.yaml",
         "lab/run.lock",
@@ -181,13 +185,49 @@ def test_finishing_a_save_can_be_stopped_too(tmp_path: Path, operation: int) -> 
 
 
 def test_a_stopped_first_save_is_finished(tmp_path: Path) -> None:
-    journal = {"files": {"ids.yaml": "Profile ut1-spoke: 1\n", "applied.yaml": None}}
+    journal = {
+        "files": {
+            "applied.yaml": None,
+            "enterprise.yaml": f"logical_id: {LOGICAL_ID}\n",
+            "ids.yaml": "Profile ut1-spoke: 1\n",
+        }
+    }
     (tmp_path / "lab").mkdir()
     (tmp_path / "lab/saving.json").write_text(json.dumps(journal))
-    held = State(None, {SPOKE: 1}, frozenset(), {}, {})
+    held = owned(State(None, {SPOKE: 1}, frozenset(), {}, {}))
     assert stored(tmp_path) == held
     assert opened(tmp_path) == held
-    assert [*contents(tmp_path)] == ["lab/ids.yaml", "lab/run.lock"]
+    assert [*contents(tmp_path)] == [
+        "lab/enterprise.yaml",
+        "lab/ids.yaml",
+        "lab/run.lock",
+    ]
+
+
+def test_a_claim_alone_writes_no_file(tmp_path: Path) -> None:
+    written(tmp_path, lambda _: None)
+    assert [*contents(tmp_path)] == ["lab/run.lock"]
+
+
+def test_a_first_save_is_whole_with_its_enterprise_or_absent(tmp_path: Path) -> None:
+    states = stops_of(lambda s: s.set_pending(GROUP), lambda _: None, tmp_path)
+    whole = owned(State(None, {}, frozenset({GROUP}), {}, {}))
+    assert states == [EMPTY, *[whole] * (len(states) - 1)]
+    assert len(states) > 1
+
+
+@pytest.mark.parametrize("read", READERS.values(), ids=READERS)
+def test_state_with_no_enterprise_file_is_refused(
+    tmp_path: Path, read: Callable[[Path], State]
+) -> None:
+    written(tmp_path, recorded)
+    (tmp_path / "lab/enterprise.yaml").unlink()
+    message = (
+        "lab/enterprise.yaml is missing, so this state cannot be checked against the"
+        " enterprise"
+    )
+    with pytest.raises(StateError, match=f"^{re.escape(message)}$"):
+        _ = read(tmp_path)
 
 
 def finish_a_first_record(root: Path, stop: int) -> list[str]:
@@ -273,7 +313,9 @@ def test_a_rename_of_case_only_keeps_the_file(
         lambda s: s.record(old, VALUES),
         lambda s: s.rename(old, new, {}),
     )
-    assert stored(tmp_path) == State(None, {new: 1}, frozenset(), {new: VALUES}, {})
+    assert stored(tmp_path) == owned(
+        State(None, {new: 1}, frozenset(), {new: VALUES}, {})
+    )
 
 
 MALFORMED_JOURNALS: Final = (
@@ -317,6 +359,7 @@ def test_layout(tmp_path: Path) -> None:
     assert {name: text.decode() for name, (text, _) in contents(tmp_path).items()} == {
         "lab/applied.yaml": 'commit: "abc"\n',
         "lab/building/edges/ut1-spoke-2.yaml": "a: 1\n",
+        "lab/enterprise.yaml": f"logical_id: {LOGICAL_ID}\n",
         "lab/ids.yaml": (
             "AddressGroup ut1-dc-servers: 90001\n"
             "Profile ut1-spoke: pending\n"
@@ -340,11 +383,11 @@ def test_a_resource_file_is_one_sorted_line_per_leaf(tmp_path: Path) -> None:
     assert text == 'vlans.corp.address: "10.1.10.1/24"\nzone: "z"\n'
 
 
-def test_forgetting_everything_leaves_no_file(tmp_path: Path) -> None:
+def test_forgetting_everything_leaves_only_the_enterprise(tmp_path: Path) -> None:
     written(tmp_path, fill, *(lambda s, k=k: s.forget(k) for k in (SPOKE, HUB)))
     assert "lab/completed.yaml" not in contents(tmp_path)
     written(tmp_path, lambda s: s.forget(HELD_EDGE))
-    assert [*contents(tmp_path)] == ["lab/run.lock"]
+    assert [*contents(tmp_path)] == ["lab/enterprise.yaml", "lab/run.lock"]
 
 
 def test_completed_modules_are_one_sorted_line_each(tmp_path: Path) -> None:
@@ -357,7 +400,7 @@ def test_completed_modules_are_one_sorted_line_each(tmp_path: Path) -> None:
         ModuleKey(hub, "QOS"): Completion("7.0: x #1", ON.on, None),
     }
     with opened_store(tmp_path, "lab") as store:
-        store.set_id(SPOKE, 1)
+        claimed(store).set_id(SPOKE, 1)
         store.set_id(hub, 2)
         for key, completion in completed.items():
             store.set_completed(key, completion)
@@ -381,19 +424,19 @@ def test_odd_characters_are_read_back(tmp_path: Path, text: str) -> None:
         lambda s: s.record(SPOKE, values),
         lambda s: s.write_building(SPOKE, step),
     )
-    held = State(None, {SPOKE: 1}, frozenset(), {SPOKE: values}, {SPOKE: step})
+    held = owned(State(None, {SPOKE: 1}, frozenset(), {SPOKE: values}, {SPOKE: step}))
     assert stored(tmp_path) == held
     with pytest.raises(KeyboardInterrupt), stopped_before(2):
         written(tmp_path, rename)
-    assert stored(tmp_path) == State(
-        None, {NEW: 1}, frozenset(), {NEW: values}, {NEW: step}
+    assert stored(tmp_path) == owned(
+        State(None, {NEW: 1}, frozenset(), {NEW: values}, {NEW: step})
     )
 
 
 def test_a_name_ending_in_sending_has_its_own_files(tmp_path: Path) -> None:
     odd, plain = ResourceKey("Profile", "x.sending"), ResourceKey("Profile", "x")
     with opened_store(tmp_path, "lab") as store:
-        store.set_id(odd, 1)
+        claimed(store).set_id(odd, 1)
         store.set_id(plain, 2)
         store.write_building(odd, STEP)
         store.write_building(plain, Building({("b",): 2}))
@@ -449,6 +492,9 @@ REFUSED_FILES: Final = (
     ("ids.yaml", "Edge a: false\n", ":1: expected an ID or pending"),
     ("ids.yaml", "Profile: 5\n", ":1: expected a kind and a name"),
     ("ids.yaml", "Edge b: 5\nProfile a: 7\nProfile b: 7\n", ":3: 7 is already the ID"),
+    ("enterprise.yaml", "logical_id: lab\n", ":1: expected a logical ID"),
+    ("enterprise.yaml", "logical_id: 5\n", ":1: expected a logical ID"),
+    ("enterprise.yaml", "name: lab\n", ": expected a logical ID"),
     ("applied.yaml", "- x\n", ": expected one 'name: value' line"),
     ("applied.yaml", "commit: 5\n", ":1: expected a commit string"),
     ("resources/profiles/ut1-spoke.yaml", "a: 1\nb: [\n", ":line 3"),

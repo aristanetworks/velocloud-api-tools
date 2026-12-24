@@ -248,7 +248,10 @@ class Draft:
 
     def _documents(self, resources: Mapping[ResourceKey, Resource]) -> Documents:
         target = Target(
-            kind="Target", name=_NAME, vco=_NAME, enterprise=self._enterprise.name
+            kind="Target",
+            name=_NAME,
+            vco=_NAME,
+            enterprise=self._enterprise.identity.name,
         )
         files = {key: PurePosixPath(label_of(key)) for key in resources}
         return Documents.of(target, resources, files)
@@ -308,7 +311,10 @@ class Draft:
         documents = self._documents(resources)
         ids = {key: self._enterprise.ids[key] for key in resources}
         readings = {key: observed_flat(self._read[key]) for key in resources}
-        store = Store(State(None, ids, frozenset(), readings, {}))
+        logical_id = self._enterprise.identity.logical_id
+        store = Store(
+            State(None, ids, frozenset(), readings, {}, enterprise=logical_id)
+        )
         planned = await plan_run(
             documents, self._client, store, version=unix_ms, stamps_comments=sends
         )

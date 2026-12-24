@@ -1,4 +1,5 @@
 import json
+import uuid
 from collections import Counter
 from typing import TYPE_CHECKING, Final, cast, final
 
@@ -14,6 +15,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 ENTERPRISE: Final = "example"
+LOGICAL_ID: Final = uuid.UUID("00000000-0000-4000-8000-000000000001")
+OTHER_LOGICAL_ID: Final = uuid.UUID("00000000-0000-4000-8000-000000000002")
 CALL_CAP: Final = 80
 VERSION_READ: Final = "system/getVersionInfo"
 RELEASE: Final = str(as_object(READS[VERSION_READ].answer)["version"])
@@ -92,7 +95,7 @@ class LabVco:
         return {**cast("Row", entry["record"]), "configuration": configuration}
 
     def _enterprise(self) -> Json:
-        return {"id": 1, "created": "2026-12-13T00:00:00.000Z", "name": self.enterprise}
+        return enterprise_row(self.enterprise, LOGICAL_ID)
 
     def _edge_list(self, params: dict[str, Json]) -> Json:
         data: list[Json] = [cast("Row", e["record"]) for e in self.edges.values()]
@@ -126,6 +129,15 @@ class LabVco:
         if method not in answers:
             raise AssertionError(f"unexpected call {method}")
         return answers[method]()
+
+
+def enterprise_row(name: str, logical_id: uuid.UUID | None) -> Json:
+    return {
+        "id": 1,
+        "created": "2026-12-13T00:00:00.000Z",
+        "name": name,
+        "logicalId": None if logical_id is None else str(logical_id),
+    }
 
 
 def catalogue_classes() -> list[str]:

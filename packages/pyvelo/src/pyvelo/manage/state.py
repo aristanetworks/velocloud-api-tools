@@ -3,9 +3,11 @@
 applied = commit last applied; ids = VCO IDs the engine created;
 pending = a create sent, ID not yet known; previous = last applied leaves;
 building = a new resource's reading so far; sending = the step in flight;
-completed = the profile modules the engine completed with a release's fill.
+completed = the profile modules the engine completed with a release's fill;
+enterprise = the logical ID of the enterprise the state belongs to.
 """
 
+import uuid
 from collections.abc import Callable, Collection, Container, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date
@@ -76,6 +78,7 @@ class State:
     completed: Mapping[ModuleKey, Completion] = field(
         default_factory=dict[ModuleKey, Completion]
     )
+    enterprise: uuid.UUID | None = None
 
     @property
     def engine_created(self) -> frozenset[ResourceKey]:
@@ -92,8 +95,8 @@ class State:
         return {**self.ids, **dict.fromkeys(self.pending)}
 
     def contents(self) -> "State":
-        """This state without its commit."""
-        return replace(self, applied=None)
+        """This state without its commit and its enterprise."""
+        return replace(self, applied=None, enterprise=None)
 
 
 EMPTY: Final = State(None, {}, frozenset(), {}, {})
@@ -158,6 +161,7 @@ def same_state(a: State, b: State) -> bool:
     """Whether *a* and *b* hold the same, their values compared by `same_json`."""
     return (
         a.applied == b.applied
+        and a.enterprise == b.enterprise
         and a.ids == b.ids
         and a.pending == b.pending
         and a.completed == b.completed
@@ -173,6 +177,11 @@ def same_state(a: State, b: State) -> bool:
             ),
         )
     )
+
+
+def lacks_enterprise(state: State) -> bool:
+    """Whether *state* holds something but not which enterprise it belongs to."""
+    return state.enterprise is None and not same_state(state, EMPTY)
 
 
 def state_after(

@@ -9,6 +9,7 @@ import pytest
 from execute_helpers import U1, record_all, run, run_on
 from fake_vco import FakeVco
 from lab_stages import SPOKE_EDGES_STAGE
+from lab_vco import LOGICAL_ID, OTHER_LOGICAL_ID
 from pyvelo.core.json import Json
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.model import ResourceKey
@@ -34,9 +35,11 @@ from state_helpers import (
     STORES,
     Act,
     OpenStore,
+    claimed,
     fill,
     flat,
     hold,
+    owned,
     stored,
 )
 
@@ -53,10 +56,10 @@ def store(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Store]:
 
 def test_a_create_goes_from_pending_to_an_id(store: Store) -> None:
     store.set_pending(GROUP)
-    assert store.state == State(None, {}, frozenset({GROUP}), {}, {})
+    assert store.state == owned(State(None, {}, frozenset({GROUP}), {}, {}))
     assert store.id_lines() == {GROUP: None}
     store.set_id(GROUP, 7)
-    assert store.state == State(None, {GROUP: 7}, frozenset(), {}, {})
+    assert store.state == owned(State(None, {GROUP: 7}, frozenset(), {}, {}))
     assert store.id_lines() == {GROUP: 7}
 
 
@@ -64,21 +67,21 @@ def test_a_dropped_create_leaves_nothing(store: Store) -> None:
     store.set_pending(GROUP)
     store.write_building(GROUP, STEP)
     store.drop_pending(GROUP)
-    assert store.state == EMPTY
+    assert store.state == owned(EMPTY)
 
 
 def test_dropping_a_create_keeps_a_known_id(store: Store) -> None:
     store.set_id(GROUP, 7)
     store.drop_pending(GROUP)
-    assert store.state == State(None, {GROUP: 7}, frozenset(), {}, {})
+    assert store.state == owned(State(None, {GROUP: 7}, frozenset(), {}, {}))
 
 
 def test_recording_values_ends_the_building(store: Store) -> None:
     store.set_id(SPOKE, 1)
     store.write_building(SPOKE, STEP)
     store.record(SPOKE, flat({("a",): 2}))
-    assert store.state == State(
-        None, {SPOKE: 1}, frozenset(), {SPOKE: flat({("a",): 2})}, {}
+    assert store.state == owned(
+        State(None, {SPOKE: 1}, frozenset(), {SPOKE: flat({("a",): 2})}, {})
     )
 
 
@@ -86,27 +89,31 @@ def test_a_completion_and_a_commit_are_held(store: Store) -> None:
     store.set_id(SPOKE, 1)
     store.set_completed(ModuleKey(SPOKE, "QOS"), ON)
     store.set_applied("abc")
-    held = State("abc", {SPOKE: 1}, frozenset(), {}, {}, {ModuleKey(SPOKE, "QOS"): ON})
+    held = owned(
+        State("abc", {SPOKE: 1}, frozenset(), {}, {}, {ModuleKey(SPOKE, "QOS"): ON})
+    )
     assert store.state == held
-    assert held.contents() == replace(held, applied=None)
+    assert held.contents() == replace(held, applied=None, enterprise=None)
 
 
 def test_an_empty_commit_is_held(store: Store) -> None:
     store.set_applied("")
-    assert store.state == replace(EMPTY, applied="")
+    assert store.state == replace(owned(EMPTY), applied="")
 
 
 def test_forget_leaves_nothing_of_the_resource(store: Store) -> None:
     fill(store)
     store.forget(SPOKE)
     values = flat({("a",): 1})
-    assert store.state == State(
-        None,
-        {HUB: 2, HELD_EDGE: HELD_EDGE_ID},
-        frozenset(),
-        {HUB: values, HELD_EDGE: values},
-        {HUB: STEP, HELD_EDGE: STEP},
-        {ModuleKey(HUB, "QOS"): ON},
+    assert store.state == owned(
+        State(
+            None,
+            {HUB: 2, HELD_EDGE: HELD_EDGE_ID},
+            frozenset(),
+            {HUB: values, HELD_EDGE: values},
+            {HUB: STEP, HELD_EDGE: STEP},
+            {ModuleKey(HUB, "QOS"): ON},
+        )
     )
 
 
@@ -115,20 +122,22 @@ def test_a_rename_moves_everything_and_rewrites_its_referrers(store: Store) -> N
     rewritten = flat({("profile",): NEW.name})
     store.rename(SPOKE, NEW, {HELD_EDGE: rewritten})
     values = flat({("a",): 1})
-    assert store.state == State(
-        None,
-        {NEW: 1, HUB: 2, HELD_EDGE: HELD_EDGE_ID},
-        frozenset(),
-        {NEW: values, HUB: values, HELD_EDGE: rewritten},
-        {NEW: STEP, HUB: STEP, HELD_EDGE: STEP},
-        {ModuleKey(NEW, "QOS"): ON, ModuleKey(HUB, "QOS"): ON},
+    assert store.state == owned(
+        State(
+            None,
+            {NEW: 1, HUB: 2, HELD_EDGE: HELD_EDGE_ID},
+            frozenset(),
+            {NEW: values, HUB: values, HELD_EDGE: rewritten},
+            {NEW: STEP, HUB: STEP, HELD_EDGE: STEP},
+            {ModuleKey(NEW, "QOS"): ON, ModuleKey(HUB, "QOS"): ON},
+        )
     )
 
 
 def test_a_rename_moves_a_pending_create(store: Store) -> None:
     store.set_pending(SPOKE)
     store.rename(SPOKE, NEW, {})
-    assert store.state == State(None, {}, frozenset({NEW}), {}, {})
+    assert store.state == owned(State(None, {}, frozenset({NEW}), {}, {}))
 
 
 def started_from(state: State) -> Act:
@@ -139,6 +148,14 @@ def started_from(state: State) -> Act:
 
 
 REFUSED: Final[Mapping[str, tuple[Act, str]]] = {
+    "a claim by another enterprise": (
+        lambda s: s.claim(OTHER_LOGICAL_ID),
+        "belongs to another enterprise",
+    ),
+    "a start with contents and no enterprise": (
+        started_from(State(None, {SPOKE: 1}, frozenset(), {}, {})),
+        "the state has contents, but no enterprise is claimed for it",
+    ),
     "values with no ID": (
         lambda s: s.record(EDGE, flat({})),
         "Edge ut1-spoke-1: no ID line",
@@ -170,30 +187,34 @@ REFUSED: Final[Mapping[str, tuple[Act, str]]] = {
         "Profile ut1-spoke: a create is pending, but it has the ID 1",
     ),
     "a start with an ID and a pending create": (
-        started_from(State(None, {SPOKE: 1}, frozenset({SPOKE}), {}, {})),
+        started_from(owned(State(None, {SPOKE: 1}, frozenset({SPOKE}), {}, {}))),
         "Profile ut1-spoke: a create is pending, but it has the ID 1",
     ),
     "a start with one ID twice": (
-        started_from(State(None, {SPOKE: 1, HUB: 1}, frozenset(), {}, {})),
+        started_from(owned(State(None, {SPOKE: 1, HUB: 1}, frozenset(), {}, {}))),
         "Profile ut1-hub: 1 is already the ID of Profile ut1-spoke",
     ),
     "a start with values and no ID": (
-        started_from(State(None, {}, frozenset(), {EDGE: flat({})}, {})),
+        started_from(owned(State(None, {}, frozenset(), {EDGE: flat({})}, {}))),
         "Edge ut1-spoke-1: no ID line",
     ),
     "a start with a building and no ID": (
-        started_from(State(None, {}, frozenset(), {}, {EDGE: STEP})),
+        started_from(owned(State(None, {}, frozenset(), {}, {EDGE: STEP}))),
         "Edge ut1-spoke-1: no ID line",
     ),
     "a start with a completion and no ID": (
         started_from(
-            State(None, {}, frozenset(), {}, {}, {ModuleKey(SPOKE, "QOS"): ON})
+            owned(State(None, {}, frozenset(), {}, {}, {ModuleKey(SPOKE, "QOS"): ON}))
         ),
         "Profile ut1-spoke: no ID line",
     ),
     "a start with a completion of an edge": (
         started_from(
-            State(None, {EDGE: 1}, frozenset(), {}, {}, {ModuleKey(EDGE, "QOS"): ON})
+            owned(
+                State(
+                    None, {EDGE: 1}, frozenset(), {}, {}, {ModuleKey(EDGE, "QOS"): ON}
+                )
+            )
         ),
         "only a profile's modules are completed",
     ),
@@ -323,7 +344,7 @@ def test_a_refused_operation_changes_nothing(
 def test_objects_of_two_kinds_may_have_one_number(store: Store) -> None:
     store.set_id(SPOKE, 7)
     store.set_id(EDGE, 7)
-    assert store.state == State(None, {SPOKE: 7, EDGE: 7}, frozenset(), {}, {})
+    assert store.state == owned(State(None, {SPOKE: 7, EDGE: 7}, frozenset(), {}, {}))
 
 
 def test_the_longest_keys_are_held(store: Store) -> None:
@@ -390,7 +411,7 @@ def test_the_state_shares_nothing_with_its_caller(
 def test_a_store_shares_nothing_with_the_state_it_starts_from() -> None:
     given: list[Json] = [1]
     store = Store(
-        State(None, {SPOKE: 1}, frozenset(), {SPOKE: flat({("a",): given})}, {})
+        owned(State(None, {SPOKE: 1}, frozenset(), {SPOKE: flat({("a",): given})}, {}))
     )
     given.append(2)
     assert store.state.previous == {SPOKE: flat({("a",): [1]})}
@@ -433,13 +454,34 @@ def test_a_save_comes_before_the_change() -> None:
     @final
     class Watching:
         def save(self, before: State, after: State) -> None:
-            assert store.state == before
+            assert store.state.contents() == before.contents()
             held.append(after)
 
-    store = Store(layer=Watching())
+    store = claimed(Store(layer=Watching()))
     store.set_pending(GROUP)
     assert held == [store.state]
     assert store.state.pending == {GROUP}
+
+
+def test_a_claim_is_saved_with_the_first_change_and_not_by_itself() -> None:
+    layer = RecordingLayer()
+    store = claimed(Store(layer=layer))
+    assert same_state(store.state.contents(), EMPTY)
+    assert layer.saves == []
+    store.set_pending(GROUP)
+    first = store.state
+    claimed(store).set_id(GROUP, 7)
+    assert layer.saves == [(EMPTY, first), (first, store.state)]
+    assert first.enterprise == LOGICAL_ID
+
+
+def test_nothing_is_held_before_an_enterprise_is_claimed() -> None:
+    layer = RecordingLayer()
+    store = Store(layer=layer)
+    with pytest.raises(StateError, match="no enterprise is claimed"):
+        store.set_pending(GROUP)
+    assert store.state == EMPTY
+    assert layer.saves == []
 
 
 class Operation(NamedTuple):
@@ -468,7 +510,7 @@ OPERATIONS: Final[Mapping[str, Operation]] = {
 
 
 def filled() -> State:
-    store = Store()
+    store = claimed(Store())
     fill(store)
     store.set_pending(GROUP)
     return store.state
@@ -517,7 +559,7 @@ FALSE_TO_ZERO: Final[Mapping[str, tuple[Act, Act]]] = {
 @pytest.mark.parametrize(("first", "second"), FALSE_TO_ZERO.values(), ids=FALSE_TO_ZERO)
 def test_a_change_from_false_to_zero_is_saved(first: Act, second: Act) -> None:
     layer = RecordingLayer()
-    store = Store(State(None, {SPOKE: 1}, frozenset(), {}, {}), layer)
+    store = Store(owned(State(None, {SPOKE: 1}, frozenset(), {}, {})), layer)
     first(store)
     before = store.state
     second(store)
@@ -542,7 +584,7 @@ def test_after_a_failed_save_every_write_is_refused(again: Operation) -> None:
 
 def test_after_an_interrupted_save_every_write_is_refused() -> None:
     layer = FailingLayer(KeyboardInterrupt())
-    store = Store(layer=layer)
+    store = claimed(Store(layer=layer))
     store.set_pending(GROUP)
     before = store.state
     with pytest.raises(KeyboardInterrupt):
