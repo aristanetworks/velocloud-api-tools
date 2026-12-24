@@ -176,6 +176,9 @@ class Section(_Node):
         """Set the plain setting *name*, turning its section on."""
         self.check_held()
         self.check_read(name)
+        if name not in self.model.model_fields:
+            known = names_of(self.model.model_fields)
+            raise DraftError(f"{self.where} has no setting {name!r}; it has: {known}")
         checked = check_value(
             field_adapter(self.model, name), value, self.where_of(name)
         )
@@ -187,11 +190,13 @@ class Section(_Node):
     def write_all(self, settings: Settings) -> None:
         """Set each of *settings* that has a value, nested ones in their section."""
         for name, value in settings.items():
+            if value is None:
+                continue
             if isinstance(node := self.nodes.get(name), Section):
                 if not _is_settings(value):
-                    raise TypeError(f"{node.where} takes settings, not {value!r}")
+                    raise DraftError(f"{node.where} takes settings, not {value!r}")
                 node.write_all(value)
-            elif value is not None:
+            else:
                 self.write(name, value)
 
     def turn_off(self) -> None:

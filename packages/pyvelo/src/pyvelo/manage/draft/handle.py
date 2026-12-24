@@ -117,11 +117,6 @@ class NamedHandle[H: Handle, K](_ItemsHandle[H]):
         """The name of each, in order."""
         return _items(self).names
 
-    def remove(self, name: K) -> None:
-        """Remove the one named *name*."""
-        items = _items(self)
-        items.remove(items.get(name))
-
 
 class RulesHandle[H: Handle](NamedHandle[H, str]):
     """A view onto rules, applied in order."""
@@ -140,10 +135,12 @@ class RulesHandle[H: Handle](NamedHandle[H, str]):
         items = _items(self)
         items.put(items.slot(name), rule.__node__)
 
+    def remove(self, name: str) -> None:
+        """Remove the one named *name*."""
+        _remove(self, name)
 
-class MapHandle[H: Handle, K](NamedHandle[H, K]):
-    """A view onto items by name, in no order that matters."""
 
+class _ByNameHandle[H: Handle, K](NamedHandle[H, K]):
     __slots__: tuple[str, ...] = ()
 
     def __iter__(self) -> Iterator[str]:
@@ -153,6 +150,22 @@ class MapHandle[H: Handle, K](NamedHandle[H, K]):
     def items(self) -> list[tuple[str, H]]:
         """Each name with its item."""
         return [(n.name, self.__view__(n)) for n in items_in(self.__node__)]
+
+
+class FixedHandle[H: Handle, K](_ByNameHandle[H, K]):
+    """A view onto items whose names are fixed: none can be added or removed."""
+
+    __slots__: tuple[str, ...] = ()
+
+
+class MapHandle[H: Handle, K](_ByNameHandle[H, K]):
+    """A view onto items by name, in no order that matters."""
+
+    __slots__: tuple[str, ...] = ()
+
+    def remove(self, name: K) -> None:
+        """Remove the one named *name*."""
+        _remove(self, name)
 
 
 class ListHandle[H: Handle](_ItemsHandle[H]):
@@ -187,6 +200,11 @@ def _items(handle: Handle) -> Items:
     items = as_items(handle.__node__)
     items.check_held()
     return items
+
+
+def _remove(handle: Handle, name: object) -> None:
+    items = _items(handle)
+    items.remove(items.get(name))
 
 
 # The setting's own model checked what is stored, so its property types it.

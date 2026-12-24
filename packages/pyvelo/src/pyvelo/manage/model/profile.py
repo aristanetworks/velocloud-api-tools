@@ -213,8 +213,11 @@ class FirewallRule(UserModel):
     """The rule's comments, oldest first; absent keeps the VCO's, stated only adds."""
 
 
-LIFTED: Final[Mapping[type[BaseModel], str]] = {FirewallRule: "match"}
-"""A field whose own settings read as settings of the model that holds it."""
+LIFTED: Final[Mapping[type[BaseModel], tuple[str, ...]]] = {
+    FirewallRule: ("match",),
+    BusinessPolicyRule: ("match", "action"),
+}
+"""Fields whose own settings read as settings of the model that holds them."""
 
 
 class Segment(UserModel):

@@ -16,7 +16,6 @@ from execute_helpers import (
 from fake_vco import UPDATE, FakeVco
 from fake_vco_seed import Row
 from fake_vco_ui import differences
-from lab_stages import SPOKE_EDGES_STAGE
 from pyvelo.core.json import ABSENT, copy_json
 from pyvelo.manage.draft import (
     ApplyStoppedError,
@@ -29,11 +28,6 @@ PROFILE: Final = "ut1-spoke"
 EDGE: Final = "ut1-hub-1"
 SPOKE_EDGE: Final = "ut1-spoke-1"
 GROUP: Final = "ut1-dc-servers"
-
-
-@pytest.fixture
-def fake() -> FakeVco:
-    return FakeVco(SPOKE_EDGES_STAGE)
 
 
 def module(fake: FakeVco, name: str, which: str) -> Row:

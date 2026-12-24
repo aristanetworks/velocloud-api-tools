@@ -8,6 +8,7 @@ import sys
 import textwrap
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+from decimal import Decimal
 from inspect import cleandoc
 from ipaddress import IPv4Address, IPv4Network
 from pathlib import Path
@@ -20,16 +21,21 @@ from pyvelo.core.fields import is_union
 from pyvelo.manage.flatten import is_model, item_type, shape_of, unwrap
 from pyvelo.manage.model.edge import EdgeSegment
 from pyvelo.manage.model.profile import LIFTED, Segment
-from pyvelo.manage.ownership import KeyedMap, Ordered
+from pyvelo.manage.ownership import Granular, KeyedMap, Ordered
 
 TARGET: Final = Path(pyvelo.manage.draft.__path__[0], "handles.py")
 
 _SEGMENTS: Final[Mapping[str, tuple[type[BaseModel], tuple[str, ...]]]] = {
-    "Profile": (Segment, ("firewall",)),
+    "Profile": (Segment, ("firewall", "business_policy", "default_rules")),
     "Edge": (EdgeSegment, ("bgp",)),
 }
 """Each object a draft edits: its segment's model, and the settings offered so far."""
-_FROM_TEXT: Final[tuple[object, ...]] = (IPv4Address, IPv4Network)
+_ALSO_FROM: Final[tuple[tuple[object, str], ...]] = (
+    (IPv4Address, "str"),
+    (IPv4Network, "str"),
+    (Decimal, "float | str"),
+)
+"""What a setting takes besides the type it reads as."""
 _PLACES: Final[Mapping[str, tuple[str, str]]] = {
     "first": ("", "above all others"),
     "last": ("", "below all others"),
@@ -45,6 +51,7 @@ property that states them, so each is spelled out.
 """
 
 # ruff: noqa: PLR0913 (an item's settings are the arguments that add it)
+# ruff: noqa: D205 (a setting's description can take two lines)
 # A setting takes more than it reads as, such as text for a prefix.
 # pyright: reportPropertyTypeMismatch=false
 
@@ -61,7 +68,9 @@ class _Setting:
     def text(self) -> str:
         """The description: a file leaves out what a caller sets to None."""
         assert self.info.description is not None, self.name
-        if is_model(unwrap(self.info.annotation)[0]):
+        core, shape = shape_of(self.info.annotation, self.info.metadata)
+        optional_map = isinstance(shape, KeyedMap) and self.info.default is None
+        if is_model(core) or optional_map:
             return f"{self.info.description.partition(';')[0].rstrip('.')}."
         text = self.info.description.replace("absent", "None")
         return text[0].upper() + text[1:]
@@ -73,9 +82,9 @@ class _Setting:
 
 
 def _settings(model: type[BaseModel]) -> Iterator[_Setting]:
-    lifted = LIFTED.get(model)
+    lifted = LIFTED.get(model, ())
     for name, info in model.model_fields.items():
-        if name != lifted:
+        if name not in lifted:
             yield _Setting(name, (name,), info)
         elif is_model(core := unwrap(info.annotation)[0]):
             for inner in _settings(core):
@@ -121,8 +130,9 @@ class _Writer:
     def write_type(self, annotation: object) -> str:
         """What a value annotated *annotation* may be set to."""
         core, _ = unwrap(annotation)
-        if any(core is known for known in _FROM_TEXT):
-            return f"{self.read_type(core)} | str"
+        for known, also in _ALSO_FROM:
+            if core is known:
+                return f"{self.read_type(core)} | {also}"
         if get_origin(core) is tuple:
             item = self.write_type(item_type(core))
             return f"tuple[{item}, ...] | list[{item}]"
@@ -140,7 +150,9 @@ class _Writer:
         if name not in self.classes:
             lines = [f"class {name}(TypedDict):", f'    """{_first(model)}"""', ""]
             for setting in _settings(model):
-                written = self.write_type(setting.info.annotation)
+                written = self._optional(
+                    setting, self.write_type(setting.info.annotation)
+                )
                 required = setting.info.is_required()
                 kind = written if required else f"NotRequired[{written}]"
                 lines += [
@@ -216,7 +228,13 @@ class _Writer:
     def _map(self, field: str, core: object) -> str:
         key = self.write_type(get_args(core)[0])
         item, _ = unwrap(item_type(core))
-        name = f"{field.capitalize()}Handle"
+        name = f"{field.title().replace('_', '')}Handle"
+        if get_origin(unwrap(get_args(core)[0])[0]) is Literal:
+            assert is_model(item)
+            view = self.section(item)
+            text = f"The {field.replace('_', ' ')}, by name; none is added or removed."
+            self._items(name, f"FixedHandle[{view}, {key}]", view, [], text)
+            return name
         named = "address" if get_args(core)[0] is IPv4Address else "name"
         if is_model(item):
             view = self.section(item)
@@ -290,6 +308,9 @@ class _Writer:
         )
 
     def _argument(self, setting: _Setting) -> str:
+        core, shape = shape_of(setting.info.annotation, setting.info.metadata)
+        if is_model(core) and isinstance(shape, Granular):
+            return f"{setting.name}: {self._mapping(core)} | None = None"
         written = self._optional(setting, self.write_type(setting.info.annotation))
         if setting.info.is_required():
             return f"{setting.name}: {written}"
@@ -354,9 +375,11 @@ def source() -> str:
     for kind, (segment, fields) in _SEGMENTS.items():
         writer.top(kind, segment, fields)
     imports = [
+        "from decimal import Decimal",
         "from ipaddress import IPv4Address, IPv4Network",
         "from typing import Literal, NotRequired, TypedDict",
-        "from pyvelo.manage.draft.handle import Handle, ListHandle, MapHandle",
+        "from pyvelo.manage.draft.handle import FixedHandle, Handle, ListHandle",
+        "from pyvelo.manage.draft.handle import MapHandle",
         "from pyvelo.manage.draft.handle import RuleHandle, RulesHandle",
         "from pyvelo.manage.draft.handle import SwitchedHandle, add",
         "from pyvelo.manage.draft.handle import node_under, read, segment_of, write",

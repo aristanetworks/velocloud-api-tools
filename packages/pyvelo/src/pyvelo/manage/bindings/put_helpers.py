@@ -7,7 +7,7 @@ Keep: an item whose reading already equals the desired value stays the same obje
 """
 
 import dataclasses
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 
 from pyvelo.core.json import Json, copy_json, is_dict
 from pyvelo.manage.bindings.base import Unrepresentable
@@ -203,6 +203,16 @@ def rebuilt(template: Json, existing: Json) -> Json:
             for key, value in template.items()
         }
     return copy_json(existing)
+
+
+def lacked(template: Json, existing: Json) -> Iterator[tuple[str, ...]]:
+    """The path of each key that `rebuilt` adds to *existing*."""
+    if is_dict(template) and is_dict(existing):
+        for key, value in template.items():
+            if key not in existing:
+                yield (key,)
+            else:
+                yield from ((key, *path) for path in lacked(value, existing[key]))
 
 
 def laid_over(top: dict[str, Json], base: dict[str, Json]) -> dict[str, Json]:

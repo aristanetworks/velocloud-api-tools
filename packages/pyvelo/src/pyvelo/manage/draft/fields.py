@@ -12,13 +12,12 @@ from pydantic import BaseModel, TypeAdapter, ValidationError
 from pyvelo.manage.flatten import FieldPath, is_model, item_type, shape_of
 from pyvelo.manage.load import validation_problems
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
-from pyvelo.manage.model.profile import LIFTED, FirewallRule
-from pyvelo.manage.model_path import known_steps, setting_text
+from pyvelo.manage.model.profile import LIFTED
+from pyvelo.manage.model_path import item_model, known_steps, setting_text
 from pyvelo.manage.ownership import Granular, KeyedMap, Ordered
 from pyvelo.manage.problems import Problem
 
 _GLOBAL: Final = f'segments["{GLOBAL_SEGMENT}"].'
-_MATCH: Final = LIFTED[FirewallRule]
 
 
 class DraftError(ValueError):
@@ -84,11 +83,16 @@ def key_adapter(annotation: object) -> TypeAdapter[object]:
 def code_text(model: type[BaseModel], path: FieldPath) -> str:
     """*path* in *model* as a draft's code writes it: firewall["a"].source.
 
-    Without the Global Segment it may lie in, and without the match of a rule.
+    Without the Global Segment it may lie in, and without the match or action of a rule.
     """
     steps = known_steps(model, path)
     below = len(steps)
-    if steps and steps[-1].role == "item" and path[below : below + 1] == (_MATCH,):
+    item = item_model(steps)
+    if (
+        item is not None
+        and path[below : below + 1]
+        and path[below] in LIFTED.get(item, ())
+    ):
         path = (*path[:below], *path[below + 1 :])
     return setting_text(model, path).removeprefix(_GLOBAL)
 

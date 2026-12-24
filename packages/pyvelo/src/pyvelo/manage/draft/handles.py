@@ -6,13 +6,16 @@ property that states them, so each is spelled out.
 """
 
 # ruff: noqa: PLR0913 (an item's settings are the arguments that add it)
+# ruff: noqa: D205 (a setting's description can take two lines)
 # A setting takes more than it reads as, such as text for a prefix.
 # pyright: reportPropertyTypeMismatch=false
 
+from decimal import Decimal
 from ipaddress import IPv4Address, IPv4Network
 from typing import Literal, NotRequired, TypedDict
 
 from pyvelo.manage.draft.handle import (
+    FixedHandle,
     Handle,
     ListHandle,
     MapHandle,
@@ -33,9 +36,9 @@ from pyvelo.manage.model.rule_match import GroupRef
 class GroupRefSettings(TypedDict):
     """Groups, by name: an address group, a service group or both."""
 
-    address_group: NotRequired[str]
+    address_group: NotRequired[str | None]
     """An address group, by name; None matches any address."""
-    service_group: NotRequired[str]
+    service_group: NotRequired[str | None]
     """A service group, by name; None matches any protocol and port."""
 
 
@@ -351,6 +354,647 @@ class FirewallRulesHandle(RulesHandle[FirewallRuleHandle]):
         )
 
 
+class PolicyRoutesHandle(Handle):
+    """How matched traffic is forwarded to each kind of destination."""
+
+    __slots__: tuple[str, ...] = ()
+
+    @property
+    def internet(self) -> Literal["multi-path", "direct", "backhaul"]:
+        """Traffic to the internet: multi-path through a gateway, direct, or
+        backhaul.
+        """
+        return read(self, "internet")
+
+    @internet.setter
+    def internet(self, value: Literal["multi-path", "direct", "backhaul"]) -> None:
+        write(self, value, "internet")
+
+    @property
+    def edges(self) -> Literal["auto", "multi-path"]:
+        """Traffic to other Edges: multi-path, or auto to let the VCO choose."""
+        return read(self, "edges")
+
+    @edges.setter
+    def edges(self, value: Literal["auto", "multi-path"]) -> None:
+        write(self, value, "edges")
+
+    @property
+    def nsds(self) -> Literal["auto", "multi-path", "direct"]:
+        """Traffic to Non SD-WAN Destinations: direct, multi-path, or auto for the
+        VCO.
+        """
+        return read(self, "nsds")
+
+    @nsds.setter
+    def nsds(self, value: Literal["auto", "multi-path", "direct"]) -> None:
+        write(self, value, "nsds")
+
+
+class SteeringHandle(Handle):
+    """Which of an Edge's links carry matched traffic."""
+
+    __slots__: tuple[str, ...] = ()
+
+    @property
+    def mode(
+        self,
+    ) -> Literal["auto", "preferred", "error-correction", "mandatory", "available"]:
+        """Auto, preferred, error-correction, mandatory or available."""
+        return read(self, "mode")
+
+    @mode.setter
+    def mode(
+        self,
+        value: Literal[
+            "auto", "preferred", "error-correction", "mandatory", "available"
+        ],
+    ) -> None:
+        write(self, value, "mode")
+
+    @property
+    def transport_group(
+        self,
+    ) -> Literal["public-wired", "public-wireless", "private-wired"] | None:
+        """The links to steer to, by transport group; None means any link."""
+        return read(self, "transport_group")
+
+    @transport_group.setter
+    def transport_group(
+        self, value: Literal["public-wired", "public-wireless", "private-wired"] | None
+    ) -> None:
+        write(self, value, "transport_group")
+
+    @property
+    def port(self) -> str | None:
+        """The link to steer to, by the profile's port name, such as GE3."""
+        return read(self, "port")
+
+    @port.setter
+    def port(self, value: str | None) -> None:
+        write(self, value, "port")
+
+    @property
+    def loss_pct(self) -> Decimal | None:
+        """With error correction: the packet loss, in percent, that turns it on."""
+        return read(self, "loss_pct")
+
+    @loss_pct.setter
+    def loss_pct(self, value: Decimal | float | str | None) -> None:
+        write(self, value, "loss_pct")
+
+    @property
+    def jitter_ms(self) -> int | None:
+        """With error correction of realtime traffic: the jitter, in ms, to turn it
+        on.
+        """
+        return read(self, "jitter_ms")
+
+    @jitter_ms.setter
+    def jitter_ms(self, value: int | None) -> None:
+        write(self, value, "jitter_ms")
+
+
+class BusinessPolicyRuleHandle(RuleHandle):
+    """A business policy rule."""
+
+    __slots__: tuple[str, ...] = ()
+
+    @property
+    def name(self) -> str:
+        """The rule's name, such as Email bulk/DATA; unique within the business
+        policy.
+        """
+        return read(self, "name")
+
+    @name.setter
+    def name(self, value: str) -> None:
+        write(self, value, "name")
+
+    @property
+    def application(self) -> str | None:
+        """An application by the name the VCO shows, such as Salesforce; None: any."""
+        return read(self, "match", "application")
+
+    @application.setter
+    def application(self, value: str | None) -> None:
+        write(self, value, "match", "application")
+
+    @property
+    def source(self) -> IPv4Network | GroupRef | None:
+        """A prefix, such as 10.20.0.0/16, or {address_group: NAME}; None: any."""
+        return read(self, "match", "source")
+
+    @source.setter
+    def source(
+        self, value: IPv4Network | str | GroupRef | GroupRefSettings | None
+    ) -> None:
+        write(self, value, "match", "source")
+
+    @property
+    def destination(self) -> IPv4Network | GroupRef | None:
+        """A prefix, such as 10.20.0.0/16, or {address_group: NAME}; None: any."""
+        return read(self, "match", "destination")
+
+    @destination.setter
+    def destination(
+        self, value: IPv4Network | str | GroupRef | GroupRefSettings | None
+    ) -> None:
+        write(self, value, "match", "destination")
+
+    @property
+    def protocol(self) -> Literal["tcp", "udp", "gre", "icmp"] | None:
+        """Tcp, udp, gre or icmp; None matches any protocol."""
+        return read(self, "match", "protocol")
+
+    @protocol.setter
+    def protocol(self, value: Literal["tcp", "udp", "gre", "icmp"] | None) -> None:
+        write(self, value, "match", "protocol")
+
+    @property
+    def source_ports(self) -> int | PortRange | None:
+        """A port, such as 443, or {low: 8000, high: 8100}; None: any."""
+        return read(self, "match", "source_ports")
+
+    @source_ports.setter
+    def source_ports(self, value: int | PortRange | PortRangeSettings | None) -> None:
+        write(self, value, "match", "source_ports")
+
+    @property
+    def destination_ports(self) -> int | PortRange | None:
+        """A port, such as 443, or {low: 8000, high: 8100}; None: any."""
+        return read(self, "match", "destination_ports")
+
+    @destination_ports.setter
+    def destination_ports(
+        self, value: int | PortRange | PortRangeSettings | None
+    ) -> None:
+        write(self, value, "match", "destination_ports")
+
+    @property
+    def category(self) -> str | None:
+        """An application category, by the name the VCO shows, such as Web."""
+        return read(self, "match", "category")
+
+    @category.setter
+    def category(self, value: str | None) -> None:
+        write(self, value, "match", "category")
+
+    @property
+    def ip_version(self) -> Literal["both", "ipv4"]:
+        """The IP versions matched: both or ipv4; a prefix or icmp needs ipv4."""
+        return read(self, "match", "ip_version")
+
+    @ip_version.setter
+    def ip_version(self, value: Literal["both", "ipv4"]) -> None:
+        write(self, value, "match", "ip_version")
+
+    @property
+    def priority(self) -> Literal["high", "normal", "low"]:
+        """The priority the matched traffic gets: high, normal or low."""
+        return read(self, "action", "priority")
+
+    @priority.setter
+    def priority(self, value: Literal["high", "normal", "low"]) -> None:
+        write(self, value, "action", "priority")
+
+    @property
+    def service_class(self) -> Literal["transactional", "bulk", "realtime"]:
+        """The kind of traffic: transactional, bulk or realtime."""
+        return read(self, "action", "service_class")
+
+    @service_class.setter
+    def service_class(
+        self, value: Literal["transactional", "bulk", "realtime"]
+    ) -> None:
+        write(self, value, "action", "service_class")
+
+    @property
+    def routes(self) -> PolicyRoutesHandle:
+        """How the traffic is forwarded to each kind of destination."""
+        return PolicyRoutesHandle(node_under(self, "action", "routes"))
+
+    @property
+    def backhaul_hubs(self) -> tuple[str, ...]:
+        """With internet backhaul: the segment's VPN hubs to backhaul through, by
+        name.
+        """
+        return read(self, "action", "backhaul_hubs")
+
+    @backhaul_hubs.setter
+    def backhaul_hubs(self, value: tuple[str, ...] | list[str]) -> None:
+        write(self, value, "action", "backhaul_hubs")
+
+    @property
+    def steering(self) -> SteeringHandle:
+        """Which links carry the traffic."""
+        return SteeringHandle(node_under(self, "action", "steering"))
+
+    @property
+    def scope(self) -> Literal["any", "internet", "edge"]:
+        """The destinations the rule applies to: any, internet or edge (other Edges)."""
+        return read(self, "action", "scope")
+
+    @scope.setter
+    def scope(self, value: Literal["any", "internet", "edge"]) -> None:
+        write(self, value, "action", "scope")
+
+
+class PolicyRoutesSettings(TypedDict):
+    """How matched traffic is forwarded to each kind of destination."""
+
+    internet: NotRequired[Literal["multi-path", "direct", "backhaul"]]
+    """Traffic to the internet: multi-path through a gateway, direct, or backhaul."""
+    edges: NotRequired[Literal["auto", "multi-path"]]
+    """Traffic to other Edges: multi-path, or auto to let the VCO choose."""
+    nsds: NotRequired[Literal["auto", "multi-path", "direct"]]
+    """Traffic to Non SD-WAN Destinations: direct, multi-path, or auto for the VCO."""
+
+
+class SteeringSettings(TypedDict):
+    """Which of an Edge's links carry matched traffic."""
+
+    mode: NotRequired[
+        Literal["auto", "preferred", "error-correction", "mandatory", "available"]
+    ]
+    """Auto, preferred, error-correction, mandatory or available."""
+    transport_group: NotRequired[
+        Literal["public-wired", "public-wireless", "private-wired"] | None
+    ]
+    """The links to steer to, by transport group; None means any link."""
+    port: NotRequired[str | None]
+    """The link to steer to, by the profile's port name, such as GE3."""
+    loss_pct: NotRequired[Decimal | float | str | None]
+    """With error correction: the packet loss, in percent, that turns it on."""
+    jitter_ms: NotRequired[int | None]
+    """With error correction of realtime traffic: the jitter, in ms, to turn it on."""
+
+
+class BusinessPolicyRulesHandle(RulesHandle[BusinessPolicyRuleHandle]):
+    """Each business policy rule, in order."""
+
+    __slots__: tuple[str, ...] = ()
+
+    def __init__(self, node: Node, /) -> None:
+        """View *node*."""
+        super().__init__(node, BusinessPolicyRuleHandle)
+
+    def add_first(
+        self,
+        name: str,
+        *,
+        application: str | None = None,
+        source: IPv4Network | str | GroupRef | GroupRefSettings | None = None,
+        destination: IPv4Network | str | GroupRef | GroupRefSettings | None = None,
+        protocol: Literal["tcp", "udp", "gre", "icmp"] | None = None,
+        source_ports: int | PortRange | PortRangeSettings | None = None,
+        destination_ports: int | PortRange | PortRangeSettings | None = None,
+        category: str | None = None,
+        ip_version: Literal["both", "ipv4"] = "both",
+        priority: Literal["high", "normal", "low"],
+        service_class: Literal["transactional", "bulk", "realtime"] = "transactional",
+        routes: PolicyRoutesSettings | None = None,
+        backhaul_hubs: tuple[str, ...] | list[str] = (),
+        steering: SteeringSettings | None = None,
+        scope: Literal["any", "internet", "edge"] = "any",
+    ) -> BusinessPolicyRuleHandle:
+        """Add the business policy rule *name* above all others.
+
+        application: An application by the name the VCO shows, such as Salesforce;
+            None: any.
+        source: A prefix, such as 10.20.0.0/16, or {address_group: NAME}; None:
+            any.
+        destination: A prefix, such as 10.20.0.0/16, or {address_group: NAME};
+            None: any.
+        protocol: Tcp, udp, gre or icmp; None matches any protocol.
+        source_ports: A port, such as 443, or {low: 8000, high: 8100}; None: any.
+        destination_ports: A port, such as 443, or {low: 8000, high: 8100}; None:
+            any.
+        category: An application category, by the name the VCO shows, such as Web.
+        ip_version: The IP versions matched: both or ipv4; a prefix or icmp needs
+            ipv4.
+        priority: The priority the matched traffic gets: high, normal or low.
+        service_class: The kind of traffic: transactional, bulk or realtime.
+        routes: How the traffic is forwarded to each kind of destination.
+        backhaul_hubs: With internet backhaul: the segment's VPN hubs to backhaul
+            through, by name.
+        steering: Which links carry the traffic.
+        scope: The destinations the rule applies to: any, internet or edge (other
+            Edges).
+        """
+        return BusinessPolicyRuleHandle(
+            add(
+                self,
+                name,
+                {
+                    "match": {
+                        "application": application,
+                        "source": source,
+                        "destination": destination,
+                        "protocol": protocol,
+                        "source_ports": source_ports,
+                        "destination_ports": destination_ports,
+                        "category": category,
+                        "ip_version": ip_version,
+                    },
+                    "action": {
+                        "priority": priority,
+                        "service_class": service_class,
+                        "routes": routes,
+                        "backhaul_hubs": backhaul_hubs,
+                        "steering": steering,
+                        "scope": scope,
+                    },
+                },
+                "first",
+            )
+        )
+
+    def add_last(
+        self,
+        name: str,
+        *,
+        application: str | None = None,
+        source: IPv4Network | str | GroupRef | GroupRefSettings | None = None,
+        destination: IPv4Network | str | GroupRef | GroupRefSettings | None = None,
+        protocol: Literal["tcp", "udp", "gre", "icmp"] | None = None,
+        source_ports: int | PortRange | PortRangeSettings | None = None,
+        destination_ports: int | PortRange | PortRangeSettings | None = None,
+        category: str | None = None,
+        ip_version: Literal["both", "ipv4"] = "both",
+        priority: Literal["high", "normal", "low"],
+        service_class: Literal["transactional", "bulk", "realtime"] = "transactional",
+        routes: PolicyRoutesSettings | None = None,
+        backhaul_hubs: tuple[str, ...] | list[str] = (),
+        steering: SteeringSettings | None = None,
+        scope: Literal["any", "internet", "edge"] = "any",
+    ) -> BusinessPolicyRuleHandle:
+        """Add the business policy rule *name* below all others.
+
+        application: An application by the name the VCO shows, such as Salesforce;
+            None: any.
+        source: A prefix, such as 10.20.0.0/16, or {address_group: NAME}; None:
+            any.
+        destination: A prefix, such as 10.20.0.0/16, or {address_group: NAME};
+            None: any.
+        protocol: Tcp, udp, gre or icmp; None matches any protocol.
+        source_ports: A port, such as 443, or {low: 8000, high: 8100}; None: any.
+        destination_ports: A port, such as 443, or {low: 8000, high: 8100}; None:
+            any.
+        category: An application category, by the name the VCO shows, such as Web.
+        ip_version: The IP versions matched: both or ipv4; a prefix or icmp needs
+            ipv4.
+        priority: The priority the matched traffic gets: high, normal or low.
+        service_class: The kind of traffic: transactional, bulk or realtime.
+        routes: How the traffic is forwarded to each kind of destination.
+        backhaul_hubs: With internet backhaul: the segment's VPN hubs to backhaul
+            through, by name.
+        steering: Which links carry the traffic.
+        scope: The destinations the rule applies to: any, internet or edge (other
+            Edges).
+        """
+        return BusinessPolicyRuleHandle(
+            add(
+                self,
+                name,
+                {
+                    "match": {
+                        "application": application,
+                        "source": source,
+                        "destination": destination,
+                        "protocol": protocol,
+                        "source_ports": source_ports,
+                        "destination_ports": destination_ports,
+                        "category": category,
+                        "ip_version": ip_version,
+                    },
+                    "action": {
+                        "priority": priority,
+                        "service_class": service_class,
+                        "routes": routes,
+                        "backhaul_hubs": backhaul_hubs,
+                        "steering": steering,
+                        "scope": scope,
+                    },
+                },
+                "last",
+            )
+        )
+
+    def add_before(
+        self,
+        other: str,
+        name: str,
+        *,
+        application: str | None = None,
+        source: IPv4Network | str | GroupRef | GroupRefSettings | None = None,
+        destination: IPv4Network | str | GroupRef | GroupRefSettings | None = None,
+        protocol: Literal["tcp", "udp", "gre", "icmp"] | None = None,
+        source_ports: int | PortRange | PortRangeSettings | None = None,
+        destination_ports: int | PortRange | PortRangeSettings | None = None,
+        category: str | None = None,
+        ip_version: Literal["both", "ipv4"] = "both",
+        priority: Literal["high", "normal", "low"],
+        service_class: Literal["transactional", "bulk", "realtime"] = "transactional",
+        routes: PolicyRoutesSettings | None = None,
+        backhaul_hubs: tuple[str, ...] | list[str] = (),
+        steering: SteeringSettings | None = None,
+        scope: Literal["any", "internet", "edge"] = "any",
+    ) -> BusinessPolicyRuleHandle:
+        """Add the business policy rule *name* just above *other*.
+
+        application: An application by the name the VCO shows, such as Salesforce;
+            None: any.
+        source: A prefix, such as 10.20.0.0/16, or {address_group: NAME}; None:
+            any.
+        destination: A prefix, such as 10.20.0.0/16, or {address_group: NAME};
+            None: any.
+        protocol: Tcp, udp, gre or icmp; None matches any protocol.
+        source_ports: A port, such as 443, or {low: 8000, high: 8100}; None: any.
+        destination_ports: A port, such as 443, or {low: 8000, high: 8100}; None:
+            any.
+        category: An application category, by the name the VCO shows, such as Web.
+        ip_version: The IP versions matched: both or ipv4; a prefix or icmp needs
+            ipv4.
+        priority: The priority the matched traffic gets: high, normal or low.
+        service_class: The kind of traffic: transactional, bulk or realtime.
+        routes: How the traffic is forwarded to each kind of destination.
+        backhaul_hubs: With internet backhaul: the segment's VPN hubs to backhaul
+            through, by name.
+        steering: Which links carry the traffic.
+        scope: The destinations the rule applies to: any, internet or edge (other
+            Edges).
+        """
+        return BusinessPolicyRuleHandle(
+            add(
+                self,
+                name,
+                {
+                    "match": {
+                        "application": application,
+                        "source": source,
+                        "destination": destination,
+                        "protocol": protocol,
+                        "source_ports": source_ports,
+                        "destination_ports": destination_ports,
+                        "category": category,
+                        "ip_version": ip_version,
+                    },
+                    "action": {
+                        "priority": priority,
+                        "service_class": service_class,
+                        "routes": routes,
+                        "backhaul_hubs": backhaul_hubs,
+                        "steering": steering,
+                        "scope": scope,
+                    },
+                },
+                "before",
+                other,
+            )
+        )
+
+    def add_after(
+        self,
+        other: str,
+        name: str,
+        *,
+        application: str | None = None,
+        source: IPv4Network | str | GroupRef | GroupRefSettings | None = None,
+        destination: IPv4Network | str | GroupRef | GroupRefSettings | None = None,
+        protocol: Literal["tcp", "udp", "gre", "icmp"] | None = None,
+        source_ports: int | PortRange | PortRangeSettings | None = None,
+        destination_ports: int | PortRange | PortRangeSettings | None = None,
+        category: str | None = None,
+        ip_version: Literal["both", "ipv4"] = "both",
+        priority: Literal["high", "normal", "low"],
+        service_class: Literal["transactional", "bulk", "realtime"] = "transactional",
+        routes: PolicyRoutesSettings | None = None,
+        backhaul_hubs: tuple[str, ...] | list[str] = (),
+        steering: SteeringSettings | None = None,
+        scope: Literal["any", "internet", "edge"] = "any",
+    ) -> BusinessPolicyRuleHandle:
+        """Add the business policy rule *name* just below *other*.
+
+        application: An application by the name the VCO shows, such as Salesforce;
+            None: any.
+        source: A prefix, such as 10.20.0.0/16, or {address_group: NAME}; None:
+            any.
+        destination: A prefix, such as 10.20.0.0/16, or {address_group: NAME};
+            None: any.
+        protocol: Tcp, udp, gre or icmp; None matches any protocol.
+        source_ports: A port, such as 443, or {low: 8000, high: 8100}; None: any.
+        destination_ports: A port, such as 443, or {low: 8000, high: 8100}; None:
+            any.
+        category: An application category, by the name the VCO shows, such as Web.
+        ip_version: The IP versions matched: both or ipv4; a prefix or icmp needs
+            ipv4.
+        priority: The priority the matched traffic gets: high, normal or low.
+        service_class: The kind of traffic: transactional, bulk or realtime.
+        routes: How the traffic is forwarded to each kind of destination.
+        backhaul_hubs: With internet backhaul: the segment's VPN hubs to backhaul
+            through, by name.
+        steering: Which links carry the traffic.
+        scope: The destinations the rule applies to: any, internet or edge (other
+            Edges).
+        """
+        return BusinessPolicyRuleHandle(
+            add(
+                self,
+                name,
+                {
+                    "match": {
+                        "application": application,
+                        "source": source,
+                        "destination": destination,
+                        "protocol": protocol,
+                        "source_ports": source_ports,
+                        "destination_ports": destination_ports,
+                        "category": category,
+                        "ip_version": ip_version,
+                    },
+                    "action": {
+                        "priority": priority,
+                        "service_class": service_class,
+                        "routes": routes,
+                        "backhaul_hubs": backhaul_hubs,
+                        "steering": steering,
+                        "scope": scope,
+                    },
+                },
+                "after",
+                other,
+            )
+        )
+
+
+class DefaultRuleActionHandle(Handle):
+    """What a business policy rule does to matched traffic, its scope aside."""
+
+    __slots__: tuple[str, ...] = ()
+
+    @property
+    def priority(self) -> Literal["high", "normal", "low"]:
+        """The priority the matched traffic gets: high, normal or low."""
+        return read(self, "priority")
+
+    @priority.setter
+    def priority(self, value: Literal["high", "normal", "low"]) -> None:
+        write(self, value, "priority")
+
+    @property
+    def service_class(self) -> Literal["transactional", "bulk", "realtime"]:
+        """The kind of traffic: transactional, bulk or realtime."""
+        return read(self, "service_class")
+
+    @service_class.setter
+    def service_class(
+        self, value: Literal["transactional", "bulk", "realtime"]
+    ) -> None:
+        write(self, value, "service_class")
+
+    @property
+    def routes(self) -> PolicyRoutesHandle:
+        """How the traffic is forwarded to each kind of destination."""
+        return PolicyRoutesHandle(node_under(self, "routes"))
+
+    @property
+    def backhaul_hubs(self) -> tuple[str, ...]:
+        """With internet backhaul: the segment's VPN hubs to backhaul through, by
+        name.
+        """
+        return read(self, "backhaul_hubs")
+
+    @backhaul_hubs.setter
+    def backhaul_hubs(self, value: tuple[str, ...] | list[str]) -> None:
+        write(self, value, "backhaul_hubs")
+
+    @property
+    def steering(self) -> SteeringHandle:
+        """Which links carry the traffic."""
+        return SteeringHandle(node_under(self, "steering"))
+
+
+class DefaultRulesHandle(
+    FixedHandle[
+        DefaultRuleActionHandle,
+        Literal[
+            "Default-Internet-UDP",
+            "Default-Internet-Other",
+            "Default-Any-UDP",
+            "Default-Any-Other",
+        ],
+    ]
+):
+    """The default rules, by name; none is added or removed."""
+
+    __slots__: tuple[str, ...] = ()
+
+    def __init__(self, node: Node, /) -> None:
+        """View *node*."""
+        super().__init__(node, DefaultRuleActionHandle)
+
+
 class SegmentHandle(Handle):
     """Settings for one segment."""
 
@@ -360,6 +1004,16 @@ class SegmentHandle(Handle):
     def firewall(self) -> FirewallRulesHandle:
         """Firewall rules, applied in the order listed."""
         return FirewallRulesHandle(node_under(self, "firewall"))
+
+    @property
+    def business_policy(self) -> BusinessPolicyRulesHandle:
+        """Business policy rules, applied in the order listed."""
+        return BusinessPolicyRulesHandle(node_under(self, "business_policy"))
+
+    @property
+    def default_rules(self) -> DefaultRulesHandle:
+        """The fixed Default-* rules' actions, all four by name."""
+        return DefaultRulesHandle(node_under(self, "default_rules"))
 
 
 class ProfileHandle(Handle):
@@ -371,6 +1025,16 @@ class ProfileHandle(Handle):
     def firewall(self) -> FirewallRulesHandle:
         """Firewall rules, applied in the order listed."""
         return SegmentHandle(segment_of(self)).firewall
+
+    @property
+    def business_policy(self) -> BusinessPolicyRulesHandle:
+        """Business policy rules, applied in the order listed."""
+        return SegmentHandle(segment_of(self)).business_policy
+
+    @property
+    def default_rules(self) -> DefaultRulesHandle:
+        """The fixed Default-* rules' actions, all four by name."""
+        return SegmentHandle(segment_of(self)).default_rules
 
     def segment(self, name: str) -> SegmentHandle:
         """The settings of the segment *name*; those above are the Global Segment's."""

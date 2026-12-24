@@ -13,7 +13,7 @@ from collections.abc import Iterable, Mapping
 from decimal import Decimal
 from typing import Annotated, Final, Literal, Self
 
-from pydantic import Field, model_validator
+from pydantic import AfterValidator, Field, model_validator
 
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.model.common import (
@@ -43,6 +43,12 @@ type DefaultRuleName = Literal[
     "Default-Internet-Other",
     "Default-Any-UDP",
     "Default-Any-Other",
+]
+
+type _Percent = Annotated[
+    Decimal,
+    Field(ge=0, le=100, decimal_places=2),
+    AfterValidator(lambda value: value.quantize(Decimal("0.01"))),
 ]
 
 DEFAULT_SCOPES: Final[Mapping[DefaultRuleName, Literal["any", "internet"]]] = {
@@ -96,7 +102,7 @@ class Steering(UserModel):
     """The links to steer to, by transport group; absent means any link."""
     port: str | None = None
     """The link to steer to, by the profile's port name, such as GE3."""
-    loss_pct: Annotated[Decimal, Field(ge=0, le=100, decimal_places=2)] | None = None
+    loss_pct: _Percent | None = None
     """With error correction: the packet loss, in percent, that turns it on."""
     jitter_ms: Annotated[int, Field(ge=0)] | None = None
     """With error correction of realtime traffic: the jitter, in ms, to turn it on."""
@@ -225,11 +231,12 @@ class BusinessPolicyRule(UserModel):
     """What the matched traffic gets."""
 
 
-def _actions(
+def rule_actions(
     at: FieldPath,
     rules: Iterable[BusinessPolicyRule],
     defaults: Mapping[DefaultRuleName, DefaultRuleAction] | None,
 ) -> Iterable[tuple[FieldPath, DefaultRuleAction]]:
+    """What each rule and default rule of the segment at *at* does, by path."""
     for rule in rules:
         yield (*at, "business_policy", rule.name, "action"), rule.action
     for name, action in (defaults or {}).items():
@@ -265,7 +272,7 @@ def policy_problems(
         problems += [
             ((*at, "default_rules", name, *path), message) for path, message in refused
         ]
-    for path, action in _actions(at, rules, defaults):
+    for path, action in rule_actions(at, rules, defaults):
         unknown = [h for h in action.backhaul_hubs if h not in hubs]
         if unknown:
             problems.append(
@@ -296,6 +303,6 @@ def steering_port_problems(
                 f" name one of: {known}"
             ),
         )
-        for path, action in _actions(at, rules, defaults)
+        for path, action in rule_actions(at, rules, defaults)
         if action.steering.port is not None and action.steering.port not in ports
     ]

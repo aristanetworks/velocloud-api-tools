@@ -13,7 +13,7 @@ from pyvelo.manage.draft.fields import (
     check_value,
     code_text,
 )
-from pyvelo.manage.draft.nodes import Node, Section
+from pyvelo.manage.draft.nodes import Node, Section, section_at
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.load import field_problems
 from pyvelo.manage.read import field_adapter
@@ -72,10 +72,28 @@ def _by_name(node: Node, path: FieldPath) -> FieldPath:
 
 def _texts(node: Section, error: ValidationError) -> list[str]:
     """Each problem in *error*, naming its setting as a draft's code writes it."""
+    problems = ((_by_name(node, p), message) for p, message in field_problems(error))
     return [
-        f"{code_text(node.model, _by_name(node, path))}: {message}" if path else message
-        for path, message in field_problems(error)
+        f"{code_text(node.model, path)}: {message}" if path else message
+        for path, message in problems
+        if not _needs_unread(node, path)
     ]
+
+
+def _needs_unread(node: Section, path: FieldPath) -> bool:
+    """Whether what is wrong at *path* is only that a hub or port was not read.
+
+    It is when the rule at *path* is right by itself; the plan checks it as stored.
+    """
+    match path:
+        case ("segments", _, "business_policy" | "default_rules", _, *_, last):
+            top = {"backhaul_hubs": section_at(node, path[:2]), "port": node}.get(last)
+        case _:
+            return False
+    field = "vpn" if last == "backhaul_hubs" else "models"
+    if top is None or not (field in top.unread or top.nodes[field].partly_read):
+        return False
+    return not _problems(section_at(node, path[:4]))
 
 
 def _problems(node: Section) -> list[str]:

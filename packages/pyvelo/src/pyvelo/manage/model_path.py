@@ -39,6 +39,8 @@ class PathStep:
     """A model field, a keyed-map entry, a set member, or an ordered-list item."""
     shape: Shape
     """The shape of the node the segment names; members and items are whole."""
+    core: object
+    """What that node is annotated as, less its markers."""
 
     @property
     def empty(self) -> Json:
@@ -72,6 +74,14 @@ def known_steps(model: type[BaseModel], path: FieldPath) -> tuple[PathStep, ...]
     with contextlib.suppress(PathRefused):
         steps.extend(_steps(model, path))
     return tuple(steps)
+
+
+def item_model(steps: Sequence[PathStep]) -> type[BaseModel] | None:
+    """The model of the list item *steps* lead to, if they lead to one."""
+    if not steps or steps[-1].role != "item":
+        return None
+    core = steps[-1].core
+    return core if is_model(core) else None
 
 
 def setting_text(model: type[BaseModel], path: FieldPath) -> str:
@@ -121,7 +131,7 @@ def _steps(model: type[BaseModel], path: FieldPath) -> Iterator[PathStep]:
                 core, shape, role = item_type(core), Atomic(), "item"
             case _:
                 raise PathRefused(path, "it lies under a value written whole")
-        yield PathStep(segment, role, shape)
+        yield PathStep(segment, role, shape, core)
 
 
 def is_order(steps: Sequence[PathStep], value: Value) -> bool:
