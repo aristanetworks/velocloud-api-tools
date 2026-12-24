@@ -182,13 +182,18 @@ def _module(snapshot: Snapshot, key: ResourceKey, source: Module) -> Json:
 
 
 def module_changed(
-    before: Snapshot, after: Snapshot, key: ResourceKey, source: Module
+    before: Snapshot,
+    after: Snapshot,
+    key: ResourceKey,
+    source: Module,
+    *,
+    refs: bool = True,
 ) -> bool:
-    """Whether *key*'s module *source*, read in both, differs in data or refs."""
+    """Whether *key*'s module *source*, read in both, differs in data, or in *refs*."""
     was, now = _module(before, key, source), _module(after, key, source)
     if not is_dict(was) or not is_dict(now):
         return False
     return not (
         same_json(was.get("data"), now.get("data"))
-        and same_json(was.get("refs"), now.get("refs"))
+        and (not refs or same_json(was.get("refs"), now.get("refs")))
     )

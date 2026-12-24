@@ -134,7 +134,7 @@ ROWS: Final[dict[type[Operation], Row]] = {
     ),
     EnableHub: Row("build", "change", None, None, "shown", "shown"),
     EnableBackhaul: Row("build", "change", None, None, "shown", "shown"),
-    DisableBackhaul: Row("remove", "change", None, None, "shown", "shown"),
+    DisableBackhaul: Row("build", "change", None, None, "shown", "shown"),
     DeleteEdge: Row("remove", "delete", None, None, "identity", "deleted"),
     DeleteProfile: Row("remove", "delete", None, None, "identity", "deleted"),
     DeleteAddressGroup: Row("remove", "delete", None, None, "identity", "deleted"),

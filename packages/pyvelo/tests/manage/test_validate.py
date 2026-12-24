@@ -273,6 +273,7 @@ def test_hub_whose_profile_has_vpn_off(root: Path) -> None:
 
 def test_a_backhaul_hub_must_be_a_hub(root: Path) -> None:
     edit(root, SPOKE, "hubs: [ut1-hub-1]", "hubs: []")
+    edit(root, SPOKE, "      conditional_backhaul: true\n", "")
     assert found(root) == (
         Problem(
             SPOKE,

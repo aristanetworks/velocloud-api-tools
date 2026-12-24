@@ -41,6 +41,7 @@ from pyvelo.manage.steps import (
     creation_steps,
     steps_for,
 )
+from pyvelo.manage.write_order import in_valid_order
 from pyvelo.wire.fills import newest_fill
 
 type _Graph = Mapping[ResourceKey, AbstractSet[ResourceKey]]
@@ -185,6 +186,12 @@ def _plan_problems(plan: Plan) -> Iterator[str]:
                 yield f"{where}: last applied, files and VCO all differ"
 
 
+def _refuse_steps(found: Found) -> None:
+    _refuse(
+        f"{r.resource.label}: {r.reason}" for s in found.values() for r in s.refused
+    )
+
+
 def _held(observed: Seen, key: ResourceKey) -> Collection[FieldPath]:
     seen = observed.get(key)
     return () if seen is None else seen.held.keys()
@@ -218,12 +225,15 @@ def schedule(
         )
     )
     found: Found = {key: steps(c) for key, c in comparisons.items()}
-    _refuse(
-        f"{r.resource.label}: {r.reason}" for s in found.values() for r in s.refused
-    )
+    _refuse_steps(found)
     for key, paths in covered(found, comparisons, wanted, observed).items():
         found[key] = steps(comparisons[key], paths)
     rewritten = add_rewrites(found, comparisons, wanted, observed)
+    for key, own in found.items():
+        seen = observed.get(key)
+        if key.kind == "Profile" and seen is not None:
+            found[key] = in_valid_order(key, own, seen)
+    _refuse_steps(found)
     created = {k for k, c in comparisons.items() if c.action is Action.CREATE}
     ordered = (*_build(found, created, wanted), *_remove(found, observed))
     reported = check_steps(ordered, inputs, observed, foreign or {})

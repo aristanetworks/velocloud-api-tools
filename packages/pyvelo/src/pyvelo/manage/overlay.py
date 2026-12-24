@@ -86,22 +86,22 @@ def written(
 ) -> Resource:
     """*observed* with *write*'s binding fields as the write sends them.
 
-    Under each key *held* names, which the reading lacks, the files' value stands
-    in; the put leaves a held key as the VCO has it. A field held whole stays out, so
-    only the fields read are checked, not what they name in it.
+    Under each path *held* names, which the reading lacks, the files' value stands
+    in; the put leaves a held key as the VCO has it. A field held whole that *write*
+    does not change stays out, so only the fields read are checked.
     """
     unread = [
         p
         for p in held
         if not is_held_key(p) and not any(starts_with(c.path, p) for c in write.changes)
     ]
+    stated = [p for p in held if p not in unread]
     fields = set(_locations(desired, write.source))
     leaves: dict[FieldPath, Json] = {}
     if not new:
         fields |= set(_locations(observed, write.source))
         read = flatten(observed)
-        keys = [p for p in held if is_held_key(p)]
-        stand_in = under(flatten(desired).leaves, keys)
+        stand_in = under(flatten(desired).leaves, stated)
         base = replace(read, leaves={**read.leaves, **stand_in, **write.resent})
         leaves = dict(with_changes(base, write.changes).leaves)
     model = type(observed)

@@ -13,7 +13,11 @@ from pyvelo.manage.markers import (
     via_name,
 )
 from pyvelo.manage.model import Edge, Profile, Resource, ResourceKey
-from pyvelo.manage.model.common import GLOBAL_SEGMENT, names_of
+from pyvelo.manage.model.common import (
+    GLOBAL_SEGMENT,
+    names_of,
+    repeated_problem,
+)
 from pyvelo.manage.model.edge_overrides import PortOverride, effective_routed
 from pyvelo.manage.model.edge_vlans import VlanOverride
 from pyvelo.manage.model.profile import (
@@ -22,6 +26,7 @@ from pyvelo.manage.model.profile import (
     ModelSettings,
     Routed,
     Trunk,
+    Vpn,
     unknown_vlans,
 )
 from pyvelo.manage.model.vlan import DhcpServer
@@ -254,6 +259,22 @@ def _edge_problems(documents: Documents) -> Iterator[Problem]:
             )
 
 
+def _vpn_problems(at: FieldPath, vpn: Vpn) -> Iterator[tuple[FieldPath, str]]:
+    """What is wrong with *vpn* on its own."""
+    for field, hubs in (("hubs", vpn.hubs), ("backhaul", vpn.backhaul)):
+        if (problem := repeated_problem(hubs)) is not None:
+            yield (*at, field), problem
+    for hub in vpn.backhaul:
+        if hub not in vpn.hubs:
+            why = f"add it to {render_path((*at, 'hubs'))}"
+            told = f"Edge {hub} is a backhaul hub but not a hub; {why}"
+            yield (*at, "backhaul"), told
+    if vpn.conditional_backhaul and not vpn.hubs:
+        why = f"add one to {render_path((*at, 'hubs'))}"
+        told = f"conditional backhaul needs a VPN hub to fall back to; {why}"
+        yield (*at, "conditional_backhaul"), told
+
+
 def _hub_problems(documents: Documents) -> Iterator[Problem]:
     for name, profile in documents.profiles.items():
         file = documents.files.get(ResourceKey("Profile", name))
@@ -261,14 +282,8 @@ def _hub_problems(documents: Documents) -> Iterator[Problem]:
             if settings.vpn is None:
                 continue
             vpn = ("segments", segment, "vpn")
-            for hub in settings.vpn.backhaul:
-                if hub not in settings.vpn.hubs:
-                    yield Problem(
-                        file,
-                        render_path((*vpn, "backhaul")),
-                        f"Edge {hub} is a backhaul hub but not a hub;"
-                        f" add it to {render_path((*vpn, 'hubs'))}",
-                    )
+            for path, message in _vpn_problems(vpn, settings.vpn):
+                yield Problem(file, render_path(path), message)
             for field, label, hubs in (
                 ("hubs", "a hub", settings.vpn.hubs),
                 ("backhaul", "a backhaul hub", settings.vpn.backhaul),
