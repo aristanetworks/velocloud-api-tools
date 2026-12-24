@@ -1,12 +1,9 @@
 """A run's planning half: observe, claim, rename, forget, plan and schedule."""
 
-import shutil
-import tempfile
 import time
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Final, NamedTuple
 
 from pyvelo.client.protocol import VcoClientProtocol
@@ -63,7 +60,6 @@ from pyvelo.manage.selection import (
 )
 from pyvelo.manage.snapshot import Snapshot
 from pyvelo.manage.state import Building, State, taken_at
-from pyvelo.manage.state_files import opened_store, read_state
 from pyvelo.manage.state_store import Store
 from pyvelo.manage.wan_link_waits import with_waiting_links
 from pyvelo.manage.wan_overlay_guard import stranding_problems
@@ -318,42 +314,32 @@ class Selected(NamedTuple):
 async def plan_unwritten(
     documents: Documents,
     client: VcoClientProtocol,
-    root: Path,
+    state: State,
     *,
     version: Callable[[], str] = unix_ms,
     complete: bool = False,
 ) -> Planned | RunReport:
-    """Plan a run on a temporary copy of the state under *root*; write nothing to it.
-
-    State that cannot be read raises `StateError`.
-    """
-    name = documents.target.name
-    _ = read_state(root, name)
-    with tempfile.TemporaryDirectory(prefix="pyvelo-plan-") as scratch:
-        if (root / name).exists():
-            _ = shutil.copytree(root / name, Path(scratch) / name)
-        with opened_store(Path(scratch), name) as store:
-            return await plan_run(
-                documents, client, store, version=version, complete=complete
-            )
+    """Plan a run on *state* held in memory, which saves nothing."""
+    return await plan_run(
+        documents, client, Store(state), version=version, complete=complete
+    )
 
 
 async def selected(  # noqa: PLR0913 (the run's inputs, what is named and by which verb)
     documents: Documents,
     client: VcoClientProtocol,
-    root: Path,
+    state: State,
     selection: Selection,
     *,
     verb: Verb,
     version: Callable[[], str] = unix_ms,
 ) -> Selected | RunReport:
-    """*selection* resolved against a plan that writes no state under *root*.
+    """*selection* resolved against a plan on *state* that saves nothing.
 
     A selection the plan refuses raises `SelectionRefused`; a run refused before
     planning is returned. A run refused after planning releases no held unit.
-    State that cannot be read raises `StateError`.
     """
-    planned = await plan_unwritten(documents, client, root, version=version)
+    planned = await plan_unwritten(documents, client, state, version=version)
     if planned.plan is None:
         return planned
     held = planned.context.holds if isinstance(planned, Planned) else {}

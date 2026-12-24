@@ -435,7 +435,7 @@ PLANNING_ONLY: Final = (
     (
         "a planning-only run works out claims, forgets and renames without writing",
         "test_plan_run",
-        "test_planning_a_rename_in_the_files_writes_nothing_to_the_state_folder",
+        "test_planning_a_rename_in_the_files_leaves_the_given_state_unchanged",
     ),
 )
 

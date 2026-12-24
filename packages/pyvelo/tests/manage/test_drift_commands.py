@@ -162,8 +162,9 @@ def test_adopt_writes_the_vco_changes_named_into_the_files_and_sends_nothing(
     assert main(["apply", *common, "--commit", "c1"], client=fake.client()) == 0
     asyncio.run(edit_group(fake, "ut1-dc-servers"))
     _ = capsys.readouterr()
-    sent = len(writes(fake))
+    sent, before = len(writes(fake)), store_text(state)
     assert main(["adopt", *common, "--all"], client=fake.client()) == 0
+    assert store_text(state) == before
     assert capsys.readouterr().out == (
         f'adopted {GROUP_FILE}: prefixes["10.7.0.0/16"], prefixes["10.99.0.0/16"]\n'
     )
@@ -258,20 +259,3 @@ def test_a_file_where_the_state_folder_should_be_refuses_the_command(
     assert main(state_command(tmp_path, verb), client=fake.client()) == 3
     assert capsys.readouterr() == ("refused: lab/resources: Not a directory\n", "")
     assert fake.calls == []
-
-
-@pytest.mark.parametrize("verb", [("drift",), ("adopt", "--all")], ids=lambda v: v[0])
-def test_a_failed_save_of_a_command_that_sends_nothing_is_a_refusal(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], verb: Verb
-) -> None:
-    fake = FakeVco()
-    _ = group_folder(tmp_path)
-    fake.lose_next("enterprise/insertObjectGroup")
-    assert main(state_command(tmp_path, COMMANDS[0]), client=fake.client()) == 5
-    _ = capsys.readouterr()
-    with stopped_before(1, OSError("disk full")):
-        assert main(state_command(tmp_path, verb), client=fake.client()) == 3
-    assert capsys.readouterr() == (
-        "refused: the state could not be saved: disk full\n",
-        "",
-    )

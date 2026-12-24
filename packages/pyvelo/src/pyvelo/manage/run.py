@@ -3,7 +3,6 @@
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import replace
-from pathlib import Path
 
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.manage.compliance import completing_steps
@@ -21,7 +20,6 @@ from pyvelo.manage.selection import (
     Selection,
 )
 from pyvelo.manage.state import StateError, StateSaveError, same_state
-from pyvelo.manage.state_files import opened_store
 from pyvelo.manage.state_store import Store
 
 
@@ -112,31 +110,30 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
 async def roll_back(  # noqa: PLR0913 (the run's inputs, what it rolls back, test knobs)
     documents: Documents,
     client: VcoClientProtocol,
-    root: Path,
+    store: Store,
     selection: Selection,
     *,
     commit: str,
     limit: int | None = None,
     version: Callable[[], str] = unix_ms,
 ) -> RunReport:
-    """Apply *documents* over the VCO's changes *selection* names, state under *root*.
+    """Apply *documents* over the VCO's changes *selection* names, state in *store*.
 
-    The selection is checked against a plan that writes nothing; a selection it
+    The selection is checked against a plan that saves nothing; a selection it
     refuses raises `SelectionRefused`, and a run refused before planning is returned.
-    State that cannot be read or saved raises `StateError`.
+    State that cannot be saved raises `StateError`.
     """
     found = await selected(
-        documents, client, root, selection, verb="rollback", version=version
+        documents, client, store.state, selection, verb="rollback", version=version
     )
     if isinstance(found, RunReport):
         return found
-    with opened_store(root, documents.target.name) as store:
-        return await apply(
-            documents,
-            client,
-            store,
-            commit=commit,
-            limit=limit,
-            version=version,
-            rolled_back=found.chosen,
-        )
+    return await apply(
+        documents,
+        client,
+        store,
+        commit=commit,
+        limit=limit,
+        version=version,
+        rolled_back=found.chosen,
+    )

@@ -30,6 +30,7 @@ from pyvelo.manage.renames import Moved, renamed_value
 from pyvelo.manage.rule_comments import unmanaged_dropped
 from pyvelo.manage.run_report import RunReport
 from pyvelo.manage.selection import Chosen, Selection
+from pyvelo.manage.state import State
 from pyvelo.manage.units import moved_units
 from pyvelo.manage.yaml_write import (
     Replacement,
@@ -63,7 +64,7 @@ class _Checked(NamedTuple):
 async def adopt(  # noqa: PLR0913 (the run's inputs, the files' folder, a test knob)
     documents: Documents,
     client: VcoClientProtocol,
-    root: Path,
+    state: State,
     selection: Selection,
     *,
     directory: Path,
@@ -72,15 +73,14 @@ async def adopt(  # noqa: PLR0913 (the run's inputs, the files' folder, a test k
     """Write the VCO's values at what *selection* names into the files in *directory*.
 
     The selection is checked against a plan of *documents* (loaded from
-    *directory*) and the state under *root* that writes nothing; a selection it
-    refuses raises `SelectionRefused`, and a run refused before planning is
-    returned. Every file is checked and its new text written beside it before
-    any is replaced or moved: `WriteRefused`, or a failure writing those texts,
-    leaves every file as it was. A failure while replacing can leave the files
-    before it replaced. State that cannot be read raises `StateError`.
+    *directory*) on *state* that saves nothing; a selection it refuses raises
+    `SelectionRefused`, and a run refused before planning is returned. Every file
+    is checked and its new text written beside it before any is replaced or
+    moved: `WriteRefused`, or a failure writing those texts, leaves every file as
+    it was. A failure while replacing can leave the files before it replaced.
     """
     found = await selected(
-        documents, client, root, selection, verb="adopt", version=version
+        documents, client, state, selection, verb="adopt", version=version
     )
     if isinstance(found, RunReport):
         return found

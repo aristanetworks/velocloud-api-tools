@@ -36,6 +36,7 @@ from pyvelo.manage.state_files import opened_store
 from rule_match_cases import DUAL, NAMES, row
 from schedule_documents import with_spoke_rules
 from schedule_helpers import SPOKE, copy_hub_and_spokes, edit, load
+from state_helpers import stored
 
 STAGE: Final = "20-spoke1-css-automation"
 STAMP: Final = CommentStamp.at(datetime(2026, 12, 19, 8, 30, 1, 250000, UTC), AUTHOR)
@@ -302,9 +303,12 @@ async def test_rolling_back_a_comment_added_in_the_vco_is_refused(
     fake, root, _ = await drifted(tmp_path)
     sent = len(writes(fake))
     for selection in ((Named(SPOKE, RULE),), EVERYTHING):
-        with pytest.raises(SelectionRefused) as refused:
+        with (
+            opened_store(root, "lab") as store,
+            pytest.raises(SelectionRefused) as refused,
+        ):
             _ = await roll_back(
-                spoke_rules("a"), fake.client(), root, selection, commit="back"
+                spoke_rules("a"), fake.client(), store, selection, commit="back"
             )
         rule = f"Profile ut1-spoke {render_path(RULE)}"
         assert refused.value.problems == (
@@ -327,7 +331,11 @@ async def test_adopting_a_comment_added_in_the_vco_writes_every_message(
     assert (await run(fake, load(folder), root)).ok
     set_vco_comments(fake, root, [*spoke_entries(fake, root), UI_B])
     result = await adopt(
-        load(folder), fake.client(), root, (Named(SPOKE, RULE),), directory=folder
+        load(folder),
+        fake.client(),
+        stored(root),
+        (Named(SPOKE, RULE),),
+        directory=folder,
     )
     assert isinstance(result, Adopted)
     assert "comments: [a, b]" in (folder / SPOKE_FILE).read_text()
@@ -356,7 +364,11 @@ async def test_adopting_a_rule_that_leaves_comments_out_keeps_them_out(
     set_vco_comments(fake, root, [UI_ENTRY])
     vco_rule(fake, root)["action"] = {"allow_or_deny": "allow"}
     result = await adopt(
-        load(folder), fake.client(), root, (Named(SPOKE, RULE),), directory=folder
+        load(folder),
+        fake.client(),
+        stored(root),
+        (Named(SPOKE, RULE),),
+        directory=folder,
     )
     assert isinstance(result, Adopted)
     text = (folder / SPOKE_FILE).read_text()

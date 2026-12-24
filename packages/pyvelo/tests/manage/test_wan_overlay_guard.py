@@ -13,6 +13,7 @@ from pyvelo.manage.plan_run import Planned, plan_unwritten
 from pyvelo.manage.snapshot import vco_id
 from schedule_edits import add_spoke_b
 from schedule_helpers import copy_hub_and_spokes, edit, load
+from state_helpers import stored
 
 SPOKE_PROFILE: Final = "profiles/ut1-spoke.yaml"
 SPOKES: Final = ("edges/ut1-spoke-1.yaml", "edges/ut1-spoke-2.yaml")
@@ -229,7 +230,7 @@ async def test_to_user_defined_ignores_an_edge_of_another_family(
     fake, files, state = await to_user_defined_run(tmp_path)
     edge = other_edge(fake, "other-1", EdgeState.CONNECTED, ["GE3"])
     fake.store.edges[edge]["modelNumber"] = "edge840"
-    planned = await plan_unwritten(load(files), fake.client(), state)
+    planned = await plan_unwritten(load(files), fake.client(), stored(state))
     assert isinstance(planned, Planned)
     assert len(guard_reads(fake)) == 1
 

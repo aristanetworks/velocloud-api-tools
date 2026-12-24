@@ -8,7 +8,9 @@ from pyvelo.manage.load import Documents
 from pyvelo.manage.run import roll_back
 from pyvelo.manage.run_report import RunReport
 from pyvelo.manage.selection import Named
+from pyvelo.manage.state_files import opened_store
 from schedule_helpers import load
+from state_helpers import stored
 
 
 async def lines(fake: FakeVco, docs: Documents, state: Path) -> list[str]:
@@ -20,16 +22,22 @@ async def adopted(
     fake: FakeVco, docs: Documents, folder: Path, state: Path, *named: Named
 ) -> Adopted | RunReport:
     return await adopt(
-        docs, fake.client(), state, named, directory=folder, version=lambda: "v"
+        docs,
+        fake.client(),
+        stored(state),
+        named,
+        directory=folder,
+        version=lambda: "v",
     )
 
 
 async def rolled(
     fake: FakeVco, docs: Documents, state: Path, *named: Named
 ) -> RunReport:
-    return await roll_back(
-        docs, fake.client(), state, named, commit="back", version=lambda: "v"
-    )
+    with opened_store(state, docs.target.name) as store:
+        return await roll_back(
+            docs, fake.client(), store, named, commit="back", version=lambda: "v"
+        )
 
 
 async def adopted_converge(fake: FakeVco, folder: Path, state: Path) -> bool:
