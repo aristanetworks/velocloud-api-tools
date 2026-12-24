@@ -6,109 +6,29 @@ Node: a section or items; a handle holds one, so it follows a rename.
 Unread: a setting the engine cannot read; it is neither shown nor edited.
 """
 
-import functools
-import json
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
-from typing import (
-    Annotated,
-    Final,
-    Literal,
-    TypeIs,
-    cast,
-    get_args,
-    get_origin,
-    override,
-)
+from typing import Literal, TypeIs, override
 
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic import BaseModel
 
 from pyvelo.core.narrowing import is_dict
-from pyvelo.manage.flatten import (
-    FieldPath,
-    is_model,
-    item_type,
-    render_path,
-    shape_of,
+from pyvelo.manage.draft.fields import (
+    DraftError,
+    FieldKind,
+    ItemsKind,
+    annotated_kind,
+    check_value,
+    field_type,
+    kind_of,
 )
-from pyvelo.manage.load import validation_problems
+from pyvelo.manage.flatten import FieldPath, render_path
 from pyvelo.manage.model.common import names_of
-from pyvelo.manage.model.profile import FirewallRule
-from pyvelo.manage.ownership import Granular, KeyedMap, Ordered
-
-LIFTED: Final[Mapping[type[BaseModel], str]] = {FirewallRule: "match"}
-"""A field whose own settings a handle has on the model that holds it."""
 
 type Node = Section | Items
 type Settings = Mapping[str, object | Settings]
 """A new item's values by setting; None where the caller gave none."""
 type Place = Literal["first", "last", "before", "after"]
-
-
-class DraftError(ValueError):
-    """An edit the draft refuses, on the line that wrote it."""
-
-
-@dataclass(frozen=True)
-class _ItemsKind:
-    item: object
-    """What each item is annotated as."""
-    key: object = None
-    """What a map's keys are annotated as."""
-    name: str | None = None
-    """The field that names an item of a named list."""
-
-
-type _Kind = type[BaseModel] | _ItemsKind | None
-"""What an annotation holds: a section's model, items, or a plain value."""
-
-
-@functools.cache
-def _kind_of(model: type[BaseModel], name: str) -> _Kind:
-    info = model.model_fields[name]
-    return _annotated_kind(info.annotation, tuple(info.metadata))
-
-
-def _annotated_kind(annotation: object, metadata: tuple[object, ...] = ()) -> _Kind:
-    core, shape = shape_of(annotation, metadata)
-    match shape:
-        case Granular() if is_model(core):
-            return core
-        case KeyedMap():
-            kind = _ItemsKind(item_type(core), key=get_args(core)[0])
-        case Ordered(key=key):
-            kind = _ItemsKind(item_type(core), name=key)
-        case _ if get_origin(core) is tuple:
-            kind = _ItemsKind(item_type(core))
-        case _:
-            return None
-    return None if _annotated_kind(kind.item) is None else kind
-
-
-def setting_text(model: type[BaseModel], path: FieldPath) -> str:
-    """*path* in *model* as code writes it: bgp.neighbors["192.0.2.1"].remote_as."""
-    return _walked(model, path)[0]
-
-
-def _walked(model: type[BaseModel], path: FieldPath) -> tuple[str, _Kind]:
-    """*path* in *model* as code writes it, and what it holds."""
-    text = ""
-    kind: _Kind = model
-    for name in path:
-        if isinstance(kind, _ItemsKind):
-            text += f"[{json.dumps(name, ensure_ascii=False)}]"
-            kind = _annotated_kind(kind.item)
-        else:
-            text += f".{name}" if text else name
-            known = kind is not None and name in kind.model_fields
-            kind = _kind_of(kind, name) if kind is not None and known else None
-    return text, kind
-
-
-def is_named_list(model: type[BaseModel], path: FieldPath) -> bool:
-    """Whether *path* in *model* is a list of items with names, such as rules."""
-    kind = _walked(model, path)[1]
-    return isinstance(kind, _ItemsKind) and kind.name is not None
 
 
 def _is_settings(value: object) -> TypeIs[Settings]:
@@ -117,32 +37,6 @@ def _is_settings(value: object) -> TypeIs[Settings]:
 
 def _is_listed(value: object) -> TypeIs[tuple[BaseModel, ...]]:
     return type(value) is tuple and all(isinstance(item, BaseModel) for item in value)
-
-
-def _checked(annotation: object, value: object, where: str) -> object:
-    try:
-        return _adapter(annotation).validate_python(value)
-    except ValidationError as error:
-        raise _refusal(where, error) from None
-
-
-def _refusal(where: str, error: ValidationError) -> DraftError:
-    problems = validation_problems(error, None)
-    return DraftError(f"{where}: {'; '.join(str(problem) for problem in problems)}")
-
-
-@functools.cache
-def _adapter(annotation: object) -> TypeAdapter[object]:
-    # An annotation read from a model at run time has no static type.
-    return TypeAdapter(cast("type[object]", annotation))
-
-
-@functools.cache
-def _field_type(model: type[BaseModel], name: str) -> object:
-    info = model.model_fields[name]
-    if not info.metadata:
-        return info.annotation
-    return Annotated[info.annotation, *info.metadata]
 
 
 @dataclass(eq=False)
@@ -237,7 +131,7 @@ class Section(_Node):
         """Give every nested section and list a node, so that it can be edited."""
         super().__post_init__()
         for name, info in self.model.model_fields.items():
-            kind = _kind_of(self.model, name)
+            kind = kind_of(self.model, name)
             if kind is not None:
                 on = info.default is not None
                 self.nodes[name] = _new_node(self, name, kind, starts_on=on)
@@ -277,7 +171,7 @@ class Section(_Node):
         """Set the plain setting *name*, turning its section on."""
         self.check_held()
         self.check_read(name)
-        checked = _checked(_field_type(self.model, name), value, self.where_of(name))
+        checked = check_value(field_type(self.model, name), value, self.where_of(name))
         if isinstance(self.parent, Items) and self.parent.kind.name == name:
             self.parent.rename(self, str(checked))
         self.values[name] = checked
@@ -323,7 +217,7 @@ class Section(_Node):
 class Items(_Node):
     """A list or a map of sections, or of further items."""
 
-    kind: _ItemsKind = field(kw_only=True)
+    kind: ItemsKind = field(kw_only=True)
     held: list[Node] = field(default_factory=list["Node"], init=False)
     started: list[Node] | None = field(default=None, init=False)
     """The order before a swap that is not finished: an item then has no place."""
@@ -355,7 +249,7 @@ class Items(_Node):
         for at, (name, item) in enumerate(pairs):
             node = had.pop(str(at) if nameless else name, None)
             if node is None:
-                node = _new_node(self, name, _annotated_kind(self.kind.item))
+                node = _new_node(self, name, annotated_kind(self.kind.item))
             self.held.append(node)
             node.fill(item)
         for node in had.values():
@@ -446,7 +340,7 @@ class Items(_Node):
     def _key(self, name: object) -> object:
         if self.kind.key is None:
             return name
-        return _checked(self.kind.key, name, self.where)
+        return check_value(self.kind.key, name, self.where)
 
     def _free(self, name: str) -> None:
         if name in self.names:
@@ -469,7 +363,7 @@ class Items(_Node):
         """Add an item with *settings*, next to *other* when *place* names one."""
         self.check_settled()
         key = "" if name is None else str(self._key(name))
-        node = _new_node(self, key, _annotated_kind(self.kind.item))
+        node = _new_node(self, key, annotated_kind(self.kind.item))
         if name is not None:
             self._free(key)
         at = {"first": 0, "last": len(self.held)}.get(place)
@@ -527,100 +421,16 @@ class Items(_Node):
         return bool(self.unread) or any(node.partly_read for node in self.held)
 
 
-def _new_node(parent: Node, name: str, kind: _Kind, *, starts_on: bool = True) -> Node:
+def _new_node(
+    parent: Node, name: str, kind: FieldKind, *, starts_on: bool = True
+) -> Node:
     match kind:
         case None:
             raise TypeError(f"{parent.where}: {name} is a plain value")
-        case _ItemsKind():
+        case ItemsKind():
             return Items(parent, name, starts_on, kind=kind)
         case _:
             return Section(parent, name, starts_on, model=kind)
-
-
-def object_node(
-    label: str, value: BaseModel, unread: Mapping[FieldPath, str] | None = None
-) -> Section:
-    """The settings of *value*, an object that errors name as *label*."""
-    node = Section(None, label, model=type(value))
-    refresh(node, value, unread)
-    return node
-
-
-def refresh(
-    node: Section, value: BaseModel, unread: Mapping[FieldPath, str] | None = None
-) -> None:
-    """Hold *value* in *node*, an object, less what *unread* says was not read."""
-    node.fill(value)
-    for path, reason in (unread or {}).items():
-        if path:
-            _mark_unread(node, path, reason)
-        else:
-            node.lose(reason)
-    node.known = frozenset(_problems(node))
-
-
-def _mark_unread(node: Node, path: FieldPath, reason: str) -> None:
-    """Note *reason* on the last node *path* reaches, by the next name in it."""
-    name, *rest = path
-    below = (
-        node.nodes.get(name)
-        if isinstance(node, Section)
-        else next((item for item in node.held if item.name == name), None)
-    )
-    if below is None or not rest:
-        node.unread[name] = reason
-    else:
-        _mark_unread(below, tuple(rest), reason)
-
-
-def _problems(node: Section) -> list[str]:
-    try:
-        _ = node.model.model_validate(node.plain())
-    except ValidationError as error:
-        return [str(problem) for problem in validation_problems(error, None)]
-    return []
-
-
-def edited[M: BaseModel](node: Section, model: type[M]) -> M:
-    """The settings of *node* as a *model*, which checks those that span several.
-
-    What the model refuses only for want of a setting not read is let through.
-    """
-    if not node.partly_read:
-        try:
-            return model.model_validate(node.plain())
-        except ValidationError as error:
-            raise _refusal(node.name, error) from None
-    if new := [p for p in _problems(node) if p not in node.known]:
-        raise DraftError(f"{node.name}: {'; '.join(new)}")
-    return model.model_construct(None, **_parts(node))
-
-
-def unread_settings(value: BaseModel) -> tuple[str, ...]:
-    """The settings of *value* it cannot do without that could not be read."""
-    stated = dict(value)
-    fields = type(value).model_fields.items()
-    return tuple(n for n, info in fields if info.is_required() and n not in stated)
-
-
-def _parts(section: Section) -> dict[str, object]:
-    """The fields of *section*'s model, as built when some could not be read."""
-    parts = dict(section.values)
-    for name, node in section.nodes.items():
-        parts[name] = (
-            _partly_built(node)
-            if node.on and node.partly_read
-            else _checked(_field_type(section.model, name), node.plain(), node.where)
-        )
-    return parts
-
-
-def _partly_built(node: Node) -> object:
-    if isinstance(node, Section):
-        return node.model.model_construct(None, **_parts(node))
-    if node.kind.key is None:
-        return tuple(_partly_built(item) for item in node.stated)
-    return {item.name: _partly_built(item) for item in node.stated}
 
 
 def as_section(node: Node) -> Section:

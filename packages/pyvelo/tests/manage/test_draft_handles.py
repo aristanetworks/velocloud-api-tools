@@ -6,8 +6,9 @@ import pytest
 from config_strategies import Drawn, documents
 from hypothesis import given
 from pyvelo.manage.draft import DraftError, EdgeHandle, ProfileHandle
+from pyvelo.manage.draft.building import edited, object_node
 from pyvelo.manage.draft.handles import FirewallRulesHandle
-from pyvelo.manage.draft.nodes import Section, edited, object_node
+from pyvelo.manage.draft.nodes import Section
 from pyvelo.manage.model import Edge, Profile
 from pyvelo.manage.model.common import lan_ports
 from pyvelo.manage.model.edge_overrides import EdgeInterface

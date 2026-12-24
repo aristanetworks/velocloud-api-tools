@@ -10,7 +10,7 @@ from pyvelo.client.schemas.configuration import GetApplicationsResult
 from pyvelo.client.schemas.enterprise import GetEnterprise
 from pyvelo.core.json import Json
 from pyvelo.manage.bindings.base import Names
-from pyvelo.manage.draft.nodes import DraftError
+from pyvelo.manage.draft.fields import DraftError
 from pyvelo.manage.model import KIND_NOUNS, ResourceKey, kind_noun
 from pyvelo.manage.model.common import names_of
 from pyvelo.manage.observe import (

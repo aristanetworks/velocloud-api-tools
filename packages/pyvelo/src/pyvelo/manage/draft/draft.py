@@ -7,16 +7,16 @@ from pathlib import Path, PurePosixPath
 from typing import Final, NamedTuple, final, override
 
 from pyvelo.client.protocol import VcoClientProtocol
-from pyvelo.manage.draft.handles import EdgeHandle, ProfileHandle
-from pyvelo.manage.draft.loading import Enterprise, label_of, recorded_ids
-from pyvelo.manage.draft.nodes import (
-    DraftError,
-    Section,
+from pyvelo.manage.draft.building import (
     edited,
     object_node,
     refresh,
     unread_settings,
 )
+from pyvelo.manage.draft.fields import DraftError
+from pyvelo.manage.draft.handles import EdgeHandle, ProfileHandle
+from pyvelo.manage.draft.loading import Enterprise, label_of, recorded_ids
+from pyvelo.manage.draft.nodes import Section
 from pyvelo.manage.draft.planning import (
     Change,
     DraftPlan,

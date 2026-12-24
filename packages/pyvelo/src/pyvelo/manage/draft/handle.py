@@ -8,8 +8,8 @@ object has, and the reading and writing are functions here rather than methods.
 from collections.abc import Callable, Iterator
 from typing import Any, override
 
+from pyvelo.manage.draft.fields import DraftError
 from pyvelo.manage.draft.nodes import (
-    DraftError,
     Items,
     Node,
     Place,

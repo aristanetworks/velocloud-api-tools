@@ -12,9 +12,9 @@ from pyvelo.manage.compare import (
     FieldOutcome,
     same_value,
 )
+from pyvelo.manage.draft.fields import LIFTED, is_named_list, setting_text
 from pyvelo.manage.draft.listed import entry_lines, move_lines, moved, place
 from pyvelo.manage.draft.loading import label_of
-from pyvelo.manage.draft.nodes import LIFTED, is_named_list, setting_text
 from pyvelo.manage.flatten import FieldPath, Flat, render_value
 from pyvelo.manage.model import RESOURCES, ResourceKey
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
