@@ -204,3 +204,29 @@ async def test_a_service_turned_off_outside_the_run_does_not_block_other_changes
     since = len(fake.calls)
     assert (await run(fake, load(files), state)).refused is None
     assert writes(fake, since) == [UPDATE]
+
+
+async def test_a_switch_of_service_is_refused_only_when_the_files_ask_for_it(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    objects = fake.store.objects
+    second = copy.deepcopy(next(r for r in objects.values() if r["name"] == SERVICE))
+    second |= {"id": 9001, "name": "second", "logicalId": "service-9001"}
+    objects[9001] = second
+    files = copy_hub_and_spokes(tmp_path)
+    edit(files, SPOKE_FILE, SERVICE, "second")
+    since = len(fake.calls)
+    report = await run(fake, load(files), state)
+    assert report.refused is not None
+    assert f"does not change {SERVICE} to another service in one step" in report.refused
+    assert writes(fake, since) == []
+
+    settings = device_settings_row(fake, configuration_named(fake, "ut1-spoke"))
+    settings["data"]["segments"][0]["css"]["provider"]["logicalId"] = "service-9001"
+    row = settings["refs"]["deviceSettings:css:provider"]
+    row |= {"name": "second", "logicalId": "service-9001"}
+    edit(files, SPOKE_FILE, "second", SERVICE)
+    edit(files, SPOKE_FILE, "          priority: high\n", "          priority: low\n")
+    assert (await run(fake, load(files), state)).refused is None
+    assert writes(fake, since) == [UPDATE]

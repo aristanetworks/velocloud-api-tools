@@ -66,6 +66,21 @@ class VpnHandle(SwitchedHandle):
         write(self, value, "conditional_backhaul")
 
 
+class CloudSecurityHandle(SwitchedHandle):
+    """A cloud security service for a segment."""
+
+    __slots__: tuple[str, ...] = ()
+
+    @property
+    def service(self) -> str:
+        """The cloud security service to use, by name."""
+        return read(self, "service")
+
+    @service.setter
+    def service(self, value: str) -> None:
+        write(self, value, "service")
+
+
 class GroupRefSettings(TypedDict):
     """Groups, by name: an address group, a service group or both."""
 
@@ -1039,6 +1054,11 @@ class SegmentHandle(Handle):
         return VpnHandle(node_under(self, "vpn"))
 
     @property
+    def cloud_security(self) -> CloudSecurityHandle:
+        """Sending traffic to a cloud security service."""
+        return CloudSecurityHandle(node_under(self, "cloud_security"))
+
+    @property
     def firewall(self) -> FirewallRulesHandle:
         """Firewall rules, applied in the order listed."""
         return FirewallRulesHandle(node_under(self, "firewall"))
@@ -1063,6 +1083,11 @@ class ProfileHandle(Handle):
     def vpn(self) -> VpnHandle:
         """Branch-to-branch and hub VPN."""
         return SegmentHandle(segment_of(self)).vpn
+
+    @property
+    def cloud_security(self) -> CloudSecurityHandle:
+        """Sending traffic to a cloud security service."""
+        return SegmentHandle(segment_of(self)).cloud_security
 
     @property
     def firewall(self) -> FirewallRulesHandle:

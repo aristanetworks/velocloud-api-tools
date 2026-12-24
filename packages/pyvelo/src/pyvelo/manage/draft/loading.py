@@ -81,6 +81,11 @@ class Enterprise:
             self.catalogue, self._profiles, self._edges, self.listing.groups
         )
 
+    def keep(self, read: Snapshot) -> None:
+        """Take the profiles and edges of *read*, a later reading, as they are now."""
+        self._profiles.update(read.profiles)
+        self._edges.update(read.edges)
+
     async def read(self, key: ResourceKey) -> Observation:
         """*key*'s object, read once; refused when no one object has its name."""
         if key not in self.ids:
