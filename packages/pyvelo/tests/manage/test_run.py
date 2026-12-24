@@ -1,4 +1,6 @@
+from collections.abc import Mapping
 from dataclasses import replace
+from enum import StrEnum
 from ipaddress import IPv4Interface
 from pathlib import Path
 from typing import Any, Final, NamedTuple
@@ -17,6 +19,7 @@ from execute_helpers import (
     observed_documents,
     record_all,
     record_in,
+    rename_group,
     run,
     run_on,
     store_text,
@@ -24,6 +27,9 @@ from execute_helpers import (
     writes,
 )
 from fake_vco import CLONE, PROVISION, SECRETS, UPDATE, FakeVco
+from fake_vco_groups import DELETE_GROUP
+from fake_vco_hubs import DELETE_PROFILE
+from fake_vco_ui import ui_rename_profile
 from lab_stages import SPOKE_EDGES_STAGE
 from lab_vco import LOGICAL_ID, OTHER_LOGICAL_ID, RELEASE, VERSION_READ
 from pyvelo.client.enums.enterprise import ObjectGroupType
@@ -34,9 +40,10 @@ from pyvelo.manage.compare import Action, RefusalKind
 from pyvelo.manage.flatten import FieldPath, flatten
 from pyvelo.manage.guard import Guarded
 from pyvelo.manage.load import Documents
-from pyvelo.manage.model import Edge, ResourceKey
+from pyvelo.manage.model import RESOURCES, Edge, ResourceKey
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
 from pyvelo.manage.model.edge_overrides import EdgeInterface
+from pyvelo.manage.ownership import Kind
 from pyvelo.manage.pending import Claims
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.run import apply
@@ -48,7 +55,18 @@ from pyvelo.manage.state import EMPTY, Building, State, StateError, StateSaveErr
 from pyvelo.manage.state_files import opened_store
 from pyvelo.manage.state_store import Store
 from pyvelo.manage.steps import ResourceSteps, render_step, steps_for
-from schedule_documents import DOCS, GROUP_ONLY, SEEN, retiring, with_edge
+from rule_match_cases import WEB_SERVICES
+from schedule_documents import (
+    DOCS,
+    GROUP_ONLY,
+    SEEN,
+    WEB_GROUP_KEY,
+    leaving,
+    retiring,
+    with_edge,
+    with_profile,
+    with_spoke_rules,
+)
 from schedule_helpers import (
     GROUP,
     HUB,
@@ -665,3 +683,222 @@ async def test_a_claimed_create_is_not_guarded() -> None:
     assert report.guarded == ()
     assert report.ok
     assert store.state.building == {}
+
+
+class Recorded(StrEnum):
+    UNFINISHED = "an unfinished create"
+    VALUES = "recorded values"
+    LINE_ONLY = "an ID with no mark and no values"
+    REPLACED = "its name on an object with another ID"
+
+
+class Outcome(StrEnum):
+    DELETED = "deleted"
+    FORGOTTEN = "forgotten"
+    REFUSED = "refused"
+
+
+class Dropped(NamedTuple):
+    key: ResourceKey
+    delete: str
+
+
+UNUSED_PROFILE: Final = ResourceKey("Profile", "ut1-unused")
+DROPPED: Final[Mapping[Kind, Dropped]] = {
+    "AddressGroup": Dropped(GROUP_X, DELETE_GROUP),
+    "ServiceGroup": Dropped(WEB_GROUP_KEY, DELETE_GROUP),
+    "Profile": Dropped(UNUSED_PROFILE, DELETE_PROFILE),
+    "Edge": Dropped(SPOKE_2, "edge/deleteEdge"),
+}
+EVERY_KIND: Final = with_profile(
+    replace(with_group(DOCS, GROUP_X.name, None), service_groups={"web": WEB_SERVICES}),
+    DOCS.profiles[HUB.name].model_copy(update={"name": UNUSED_PROFILE.name}),
+)
+LISTINGS: Final = {
+    "not listed": lambda docs, key: docs.without((key,)),
+    "retire": retiring,
+    "stop_managing": leaving,
+}
+CELLS: Final = {
+    Recorded.UNFINISHED: (Outcome.DELETED, Outcome.DELETED, Outcome.REFUSED),
+    Recorded.VALUES: (Outcome.REFUSED, Outcome.DELETED, Outcome.FORGOTTEN),
+    Recorded.LINE_ONLY: (Outcome.REFUSED, Outcome.REFUSED, Outcome.FORGOTTEN),
+    Recorded.REPLACED: (Outcome.REFUSED, Outcome.REFUSED, Outcome.FORGOTTEN),
+}
+
+
+def state_with(state: State, key: ResourceKey, recorded: Recorded) -> State:
+    if recorded is Recorded.VALUES:
+        return state
+    if recorded is Recorded.REPLACED:
+        return replace(state, ids={**state.ids, key: 987654})
+    values = {k: flat for k, flat in state.previous.items() if k != key}
+    marked = {key} if recorded is Recorded.UNFINISHED else set[ResourceKey]()
+    return replace(state, previous=values, unfinished=frozenset(marked))
+
+
+@pytest.mark.parametrize(
+    ("recorded", "listing", "expected"),
+    [
+        (recorded, listing, outcome)
+        for recorded, outcomes in CELLS.items()
+        for listing, outcome in zip(LISTINGS, outcomes, strict=True)
+    ],
+)
+@pytest.mark.parametrize("kind", RESOURCES)
+async def test_each_cell_of_the_deletion_rule(
+    kind: Kind, recorded: Recorded, listing: str, expected: Outcome
+) -> None:
+    fake, applied = FakeVco(), Store()
+    assert (await run_on(fake, EVERY_KIND, applied)).ok
+    key, delete = DROPPED[kind]
+    made = applied.state.ids[key]
+    store = Store(state_with(applied.state, key, recorded))
+    before, since = store.state, len(fake.calls)
+    report = await run_on(fake, LISTINGS[listing](EVERY_KIND, key), store)
+    assert report.ok is (expected is not Outcome.REFUSED), render_report(report)
+    assert writes(fake, since) == ([delete] if expected is Outcome.DELETED else [])
+    held = {**fake.store.objects, **fake.store.configurations, **fake.store.edges}
+    assert (made in held) is (expected is not Outcome.DELETED)
+    assert report.forgotten == ((key,) if expected is Outcome.FORGOTTEN else ())
+    if expected is Outcome.REFUSED:
+        assert store.state == before
+    else:
+        assert store.state.contents() == before.without((key,)).contents()
+
+
+async def recorded_u1() -> tuple[FakeVco, Store]:
+    fake, store = FakeVco(SPOKE_EDGES_STAGE), Store()
+    await record_all(fake, U1, store)
+    return fake, store
+
+
+async def test_an_unfinished_create_cannot_stop_being_managed() -> None:
+    fake, store = await recorded_u1()
+    keys = (SPOKE_1, SPOKE_2)
+    values = {k: flat for k, flat in store.state.previous.items() if k not in keys}
+    store = Store(replace(store.state, previous=values, unfinished=frozenset(keys)))
+    report = await run_on(fake, leaving(U1, *keys), store)
+    assert report.refused == "\n".join(
+        f"{key.label}: its create has not finished; apply the files that state it, or"
+        " list it under retire to delete it"
+        for key in keys
+    )
+
+
+async def test_a_claimed_create_cannot_stop_being_managed() -> None:
+    fake, store = FakeVco(), Store()
+    fake.lose_next(INSERT_GROUP)
+    assert not (await run_on(fake, GROUP_ONLY, store)).ok
+    report = await run_on(fake, leaving(GROUP_ONLY, GROUP), store)
+    assert report.refused is not None
+    assert "its create has not finished" in report.refused
+    assert store.state.unfinished == {GROUP}
+
+
+async def test_an_unfinished_create_that_is_gone_can_stop_being_managed() -> None:
+    store = Store()
+    assigned(store).set_id(GROUP, 4242)
+    report = await run_on(FakeVco(), leaving(GROUP_ONLY, GROUP), store)
+    assert report.ok
+    assert report.forgotten == (GROUP,)
+    assert store.id_lines() == {}
+
+
+async def test_a_refused_run_keeps_managing_the_object(tmp_path: Path) -> None:
+    fake = FakeVco(SPOKE_EDGES_STAGE)
+    await record_in(fake, U1, tmp_path)
+    before = contents(tmp_path)
+    pro = U1.edges[SPOKE_1.name].model_copy(update={"licence": "pro"})
+    report = await run(fake, leaving(with_edge(U1, pro), SPOKE_2), tmp_path)
+    assert report.refused is not None
+    assert contents(tmp_path) == before
+    assert (report.forgotten, report.removable) == ((), ())
+
+
+async def test_an_edge_no_longer_managed_still_blocks_its_profiles_delete() -> None:
+    fake, store = await recorded_u1()
+    before = store.state
+    docs = leaving(retiring(U1, SPOKE, SPOKE_1), SPOKE_2)
+    report = await run_on(fake, docs, store)
+    assert report.refused is not None
+    assert (
+        "Profile ut1-spoke is still used in the VCO by Edge ut1-spoke-2, which these"
+        " files do not manage"
+    ) in report.refused
+    assert writes(fake) == []
+    assert store.state == before
+
+
+async def test_a_run_that_only_forgets_records_the_commit_and_then_nothing_changes(
+    tmp_path: Path,
+) -> None:
+    fake, docs = FakeVco(SPOKE_EDGES_STAGE), leaving(U1, SPOKE_2)
+    await record_in(fake, U1, tmp_path)
+    assert stored(tmp_path).applied is None
+    first = await run(fake, docs, tmp_path)
+    assert first.forgotten == (SPOKE_2,)
+    assert stored(tmp_path).applied == "test"
+    after = contents(tmp_path)
+    second = await run(fake, docs, tmp_path)
+    assert second.ok
+    assert second.forgotten == ()
+    assert contents(tmp_path) == after
+    assert writes(fake) == []
+
+
+async def test_a_used_entry_is_reported_as_removable() -> None:
+    fake, store = await recorded_u1()
+    never = ResourceKey("Profile", "never-there")
+    docs = leaving(retiring(U1, SPOKE_1), SPOKE_2, never)
+    stopped = await run_on(fake, docs, store, limit=0)
+    assert stopped.removable == (("stop_managing", never), ("stop_managing", SPOKE_2))
+    report = await run_on(fake, docs, store)
+    assert report.ok
+    text = render_report(report)
+    assert [line for line in text.splitlines() if "removed" in line] == [
+        f"{name} in target.yaml names {key.label}, which is not managed; the entry can"
+        " be removed"
+        for name, key in (
+            ("retire", SPOKE_1),
+            ("stop_managing", never),
+            ("stop_managing", SPOKE_2),
+        )
+    ]
+
+
+async def test_a_forgotten_object_stated_again_is_refused() -> None:
+    fake, store = await recorded_u1()
+    assert (await run_on(fake, leaving(U1, SPOKE_2), store)).ok
+    report = await run_on(fake, U1, store)
+    assert report.refused == f"refused: {SPOKE_2.label}: {RefusalKind.NOT_OURS}"
+    assert writes(fake) == []
+
+
+@pytest.mark.parametrize("limit", [None, 0])
+async def test_a_rule_can_drop_a_group_renamed_outside_that_stops_being_managed(
+    limit: int | None,
+) -> None:
+    fake, store = FakeVco(), Store()
+    assert (await run_on(fake, DOCS, store)).ok
+    await rename_group(fake, "elsewhere")
+    docs = leaving(with_spoke_rules(firewall=()), GROUP)
+    first = await run_on(fake, docs, store, limit=limit)
+    assert first.forgotten == (GROUP,)
+    assert first.ok is (limit is None)
+    since = len(fake.calls)
+    assert (await run_on(fake, docs, store)).ok
+    assert writes(fake, since) == ([] if limit is None else [UPDATE])
+    assert (await group_row(fake, "elsewhere"))[0] not in store.state.ids.values()
+
+
+async def test_an_edge_can_leave_a_profile_that_stops_being_managed() -> None:
+    fake, store = FakeVco(), Store()
+    assert (await run_on(fake, EVERY_KIND, store)).ok
+    ui_rename_profile(fake.store, store.state.ids[HUB], "hub-elsewhere")
+    hub = EVERY_KIND.edges[HUB_1.name].model_copy(
+        update={"profile": UNUSED_PROFILE.name}
+    )
+    report = await run_on(fake, leaving(with_edge(EVERY_KIND, hub), HUB), store)
+    assert report.ok, render_report(report)
+    assert report.forgotten == (HUB,)

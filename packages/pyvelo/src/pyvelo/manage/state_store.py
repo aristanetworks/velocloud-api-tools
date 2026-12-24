@@ -9,7 +9,8 @@ import uuid
 from collections.abc import Callable, Collection, Container, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
-from typing import Protocol, final
+from types import MappingProxyType
+from typing import Final, Protocol, final
 
 from pyvelo.core.json import Json, copy_json, whole
 from pyvelo.manage.flatten import FieldPath, Flat, render_path
@@ -33,6 +34,8 @@ from pyvelo.manage.state import (
 )
 from pyvelo.manage.state_text import check_key
 from pyvelo.wire.fills import FILLED_MODULES
+
+_NO_REFERRERS: Final[Mapping[ResourceKey, Flat]] = MappingProxyType({})
 
 
 class Layer(Protocol):
@@ -103,7 +106,7 @@ class Store:
     def drop_pending(self, key: ResourceKey) -> None:
         """Forget *key* if it is a pending create."""
         self._change(
-            lambda state: _without(state, key) if key in state.pending else state
+            lambda state: state.without((key,)) if key in state.pending else state
         )
 
     def set_id(self, key: ResourceKey, vco_id: int) -> None:
@@ -134,9 +137,13 @@ class Store:
         """
         self._change(lambda state: _renamed(state, old, new, referrers))
 
-    def forget(self, key: ResourceKey) -> None:
-        """Drop everything held for *key*."""
-        self._change(lambda state: _without(state, key))
+    def forget(
+        self,
+        key: ResourceKey,
+        referrers: Mapping[ResourceKey, Flat] = _NO_REFERRERS,
+    ) -> None:
+        """Drop everything held for *key* and replace each referrer's values."""
+        self._change(lambda state: _with_values(state.without((key,)), referrers))
 
     def set_applied(self, commit: str) -> None:
         """Record the commit last applied."""
@@ -363,18 +370,6 @@ def _with_completion(state: State, key: ModuleKey, completion: Completion) -> St
         raise StateError(f"{what} cannot be stored: it is empty")
     _ = _as_stored(completion.release, what)
     return replace(state, completed={**state.completed, key: completion})
-
-
-def _without(state: State, key: ResourceKey) -> State:
-    return replace(
-        state,
-        ids=_less(state.ids, key),
-        pending=state.pending - {key},
-        previous=_less(state.previous, key),
-        building=_less(state.building, key),
-        completed={m: c for m, c in state.completed.items() if m.resource != key},
-        unfinished=state.unfinished - {key},
-    )
 
 
 def _check_rename(state: State, old: ResourceKey, new: ResourceKey) -> None:

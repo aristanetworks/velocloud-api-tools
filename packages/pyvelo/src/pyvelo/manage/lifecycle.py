@@ -178,11 +178,12 @@ class Refusal:
             return (
                 f"{self.key.label}: replaced outside the run: its ID line holds"
                 f" {self.recorded}, but the VCO object with its name has ID"
-                f" {self.found}; restore the object or drop its line"
+                f" {self.found}; restore the object, or take it out of the files"
+                " and list it under stop_managing"
             )
         return (
-            f"{self.key.label}: the object this run created (ID {self.recorded}) is"
-            " gone; restore it or drop its line"
+            f"{self.key.label}: its ID line holds {self.recorded}, but no object in"
+            " the VCO has that ID; restore the object, or take it out of the files"
         )
 
 

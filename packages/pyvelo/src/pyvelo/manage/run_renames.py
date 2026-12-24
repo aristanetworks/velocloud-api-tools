@@ -27,7 +27,7 @@ from pyvelo.manage.state import ModuleKey, State
 from pyvelo.manage.state_store import Store
 
 
-def _referrers(
+def referrers_of(
     previous: Mapping[ResourceKey, Flat], moved: Moved
 ) -> dict[ResourceKey, frozenset[ResourceKey]]:
     """The keys of the stored states naming each *moved* resource, by its old key."""
@@ -42,9 +42,10 @@ def _referrers(
     }
 
 
-def _rewritten(
+def rewritten(
     previous: Mapping[ResourceKey, Flat], moved: Moved
 ) -> dict[ResourceKey, Flat]:
+    """*previous* with each stored state naming the *moved* resources' new keys."""
     return {key: renamed_flat(flat, key.kind, moved) for key, flat in previous.items()}
 
 
@@ -65,8 +66,8 @@ def resolved(
     shown = {old: new for old, new in found.moved.items() if new in found.shown}
     if not shown:
         return found
-    referrers = _referrers(state.previous, shown)
-    rewritten = _rewritten(
+    referrers = referrers_of(state.previous, shown)
+    values = rewritten(
         {k: state.previous[k] for keys in referrers.values() for k in keys}, shown
     )
     left = set(shown)
@@ -76,7 +77,7 @@ def resolved(
             old,
             shown[old],
             {
-                k if k in left else moved_key(k, shown): rewritten[k]
+                k if k in left else moved_key(k, shown): values[k]
                 for k in referrers[old]
             },
         )
@@ -98,7 +99,7 @@ def rekeyed_run(
 ) -> Rekeyed:
     """*state*, *seen* and *snapshot* with *renames* made, and the renames to send."""
     moved = renames.moved
-    referrers = _referrers(state.previous, moved)
+    referrers = referrers_of(state.previous, moved)
     renaming = {
         new: PendingRename(old, frozenset(moved_key(k, moved) for k in referrers[old]))
         for old, new in moved.items()
@@ -108,7 +109,7 @@ def rekeyed_run(
     after = replace(
         state,
         ids=ids,
-        previous=_rewritten(rekeyed(state.previous, moved), moved),
+        previous=rewritten(rekeyed(state.previous, moved), moved),
         building=rekeyed(state.building, moved),
         completed={
             ModuleKey(moved_key(m.resource, moved), m.module): done

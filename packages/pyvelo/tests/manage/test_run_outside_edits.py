@@ -174,7 +174,7 @@ async def test_a_recorded_group_replaced_outside_refuses_the_run_naming_both_ids
     assert report.refused == (
         f"AddressGroup ut1-dc-servers: replaced outside the run: its ID line holds"
         f" {made}, but the VCO object with its name has ID {other.id_}; restore the"
-        " object or drop its line"
+        " object, or take it out of the files and list it under stop_managing"
     )
     assert report.refusals == (Refusal(GROUP, Life.REPLACED, made, other.id_),)
     assert writes(fake) == [INSERT, INSERT, DELETE_GROUP, INSERT]
@@ -204,20 +204,27 @@ async def test_a_profile_renamed_outside_while_being_built_is_guarded(
     )
 
 
+@pytest.mark.parametrize("marked", [True, False])
 async def test_a_create_over_an_id_line_whose_object_is_gone_is_refused(
-    tmp_path: Path,
+    tmp_path: Path, *, marked: bool
 ) -> None:
     fake = FakeVco()
     with opened_store(tmp_path, "lab") as store:
         assigned(store).set_id(GROUP, 4242)
+    if not marked:
+        ids = tmp_path / "lab" / "ids.yaml"
+        _ = ids.write_text(ids.read_text().replace(" unfinished", ""))
+    assert (GROUP in stored(tmp_path).unfinished) is marked
     report = await run(fake, GROUP_ONLY, tmp_path)
     assert report.refused == (
-        "AddressGroup ut1-dc-servers: the object this run created (ID 4242) is gone;"
-        " restore it or drop its line"
+        "AddressGroup ut1-dc-servers: its ID line holds 4242, but no object in the"
+        " VCO has that ID; restore the object, or take it out of the files"
     )
     assert report.refusals == (Refusal(GROUP, Life.LOST_UNMARKED, 4242, None),)
     assert writes(fake) == []
     assert stored(tmp_path).id_lines() == {GROUP: 4242}
+    assert (await run(fake, GROUP_ONLY.without((GROUP,)), tmp_path)).ok
+    assert stored(tmp_path).id_lines() == {}
 
 
 async def test_held_drift_is_printed_and_the_run_is_not_ok(tmp_path: Path) -> None:

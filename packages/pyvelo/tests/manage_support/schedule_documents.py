@@ -11,7 +11,7 @@ from pyvelo.manage.model import Edge, Profile, ResourceKey, ServiceGroup
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
 from pyvelo.manage.model.edge import Neighbor
 from pyvelo.manage.model.profile import BusinessPolicyRule, FirewallRule
-from pyvelo.manage.model.target import LIST_FIELDS, NamedObjects
+from pyvelo.manage.model.target import LIST_FIELDS, ListName, NamedObjects
 from pyvelo.manage.model.vlan import DhcpServer
 from rule_match_cases import WEB_SERVICES
 from schedule_helpers import GROUP, HUB_1, HUB_AND_SPOKES, SPOKE, load, observed
@@ -38,15 +38,25 @@ SPOKE_PROFILE_SETTINGS: Final = [
 ]
 
 
-def retiring(docs: Documents, *keys: ResourceKey) -> Documents:
-    retire = NamedObjects.model_validate(
+def _listing(
+    docs: Documents, name: ListName, keys: tuple[ResourceKey, ...]
+) -> Documents:
+    listed = NamedObjects.model_validate(
         {
             field: [k.name for k in keys if k.kind == kind]
             for kind, field in LIST_FIELDS.items()
         }
     )
-    target = docs.target.model_copy(update={"retire": retire})
+    target = docs.target.model_copy(update={name: listed})
     return replace(docs.without(keys), target=target)
+
+
+def retiring(docs: Documents, *keys: ResourceKey) -> Documents:
+    return _listing(docs, "retire", keys)
+
+
+def leaving(docs: Documents, *keys: ResourceKey) -> Documents:
+    return _listing(docs, "stop_managing", keys)
 
 
 def with_edge(docs: Documents, edge: Edge) -> Documents:

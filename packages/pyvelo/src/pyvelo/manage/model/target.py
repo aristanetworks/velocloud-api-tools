@@ -22,6 +22,9 @@ LIST_FIELDS: Final[Mapping[Kind, str]] = {
 }
 """The field of `NamedObjects` that names the objects of each kind."""
 
+type ListName = Literal["retire", "stop_managing"]
+"""A field of `Target` that names objects the files no longer state."""
+
 
 type FolderName = Annotated[
     str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9 ._-]*$")
@@ -76,3 +79,13 @@ class Target(UserModel):
     """The Edge licence that new Edges get, by name."""
     retire: NamedObjects = NamedObjects()
     """Objects the next apply deletes; one the files still state is a problem."""
+    stop_managing: NamedObjects = NamedObjects()
+    """Objects to leave in the VCO and no longer manage; one the files still state is \
+a problem."""
+
+    def lists(self) -> dict[ListName, frozenset[ResourceKey]]:
+        """The objects each list names."""
+        return {
+            "retire": self.retire.keys(),
+            "stop_managing": self.stop_managing.keys(),
+        }

@@ -30,7 +30,7 @@ from pyvelo.manage.model.vlan import Vlan
 from pyvelo.manage.run_report import RunReport, render_report
 from pyvelo.manage.selection import Named, SelectionRefused
 from pyvelo.manage.yaml_write import WriteRefused
-from schedule_documents import DOCS, retiring, with_guest_lease
+from schedule_documents import DOCS, leaving, retiring, with_guest_lease
 from schedule_helpers import (
     GROUP,
     HUB,
@@ -413,3 +413,17 @@ async def test_a_refused_file_leaves_every_file_of_the_adopt_as_it_was(
     with pytest.raises(WriteRefused, match="drop a comment line"):
         _ = await adopted(fake, load(folder), folder, state, *named)
     assert [file.read_text() for file in files] == before
+
+
+async def test_adopting_an_object_no_longer_managed_is_refused(tmp_path: Path) -> None:
+    fake, state = await u1_applied(tmp_path)
+    edit_corp_address(fake, edge_configuration(fake, state, SPOKE_2), "10.2.10.5")
+    before = store_text(state)
+    docs = leaving(DOCS, SPOKE_2)
+    with pytest.raises(SelectionRefused) as refused:
+        _ = await adopted(fake, docs, tmp_path / "unused", state, Named(SPOKE_2))
+    assert str(refused.value) == (
+        "refused: Edge ut1-spoke-2: listed under stop_managing, so it is not"
+        " compared; nothing to adopt"
+    )
+    assert store_text(state) == before

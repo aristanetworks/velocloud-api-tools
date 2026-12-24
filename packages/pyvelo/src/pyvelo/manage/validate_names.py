@@ -1,4 +1,4 @@
-"""Checks on names across files: the retire list and `renamed_from`."""
+"""Checks on names across files: the lists in target.yaml and `renamed_from`."""
 
 from collections import defaultdict
 from collections.abc import Iterator
@@ -12,14 +12,22 @@ from pyvelo.manage.plan import resource_order
 from pyvelo.manage.problems import Problem
 
 
-def _retire_problems(documents: Documents) -> Iterator[Problem]:
-    for key in sorted(documents.target.retire.keys(), key=resource_order):
-        file = documents.files.get(key)
-        if file is not None:
-            location = render_path(("retire", LIST_FIELDS[key.kind]))
-            yield Problem(
-                TARGET_FILE, location, f"retired and still in {file}; remove one"
-            )
+def _list_problems(documents: Documents) -> Iterator[Problem]:
+    lists = documents.target.lists()
+    for name, keys in lists.items():
+        for key in sorted(keys, key=resource_order):
+            if (file := documents.files.get(key)) is not None:
+                yield Problem(
+                    TARGET_FILE,
+                    render_path((name, LIST_FIELDS[key.kind])),
+                    f"listed under {name} and still in {file}; remove one",
+                )
+    for key in sorted(frozenset.intersection(*lists.values()), key=resource_order):
+        yield Problem(
+            TARGET_FILE,
+            render_path(("stop_managing", LIST_FIELDS[key.kind], key.name)),
+            f"listed under both {' and '.join(lists)}; remove one",
+        )
 
 
 def _rename_problems(documents: Documents) -> Iterator[Problem]:
@@ -27,7 +35,7 @@ def _rename_problems(documents: Documents) -> Iterator[Problem]:
     renames = tuple(documents.renames())
     for new, old in renames:
         renamed_to[old].append(new.name)
-    retired = documents.target.retire.keys()
+    lists = documents.target.lists()
     for new, old in renames:
         stated = documents.get(old)
         if (
@@ -47,13 +55,14 @@ def _rename_problems(documents: Documents) -> Iterator[Problem]:
                 renamed_to=renamed_to[old],
             )
         ) is None:
-            if old not in retired:
+            listed = next((name for name, keys in lists.items() if old in keys), None)
+            if listed is None:
                 continue
-            message = f"{old.name} is on the retire list; remove one"
+            message = f"{old.name} is on the {listed} list; remove one"
         yield Problem(documents.files[new], "renamed_from", message)
 
 
 def name_problems(documents: Documents) -> Iterator[Problem]:
-    """Retire-list and rename problems across *documents*."""
-    yield from _retire_problems(documents)
+    """List and rename problems across *documents*."""
+    yield from _list_problems(documents)
     yield from _rename_problems(documents)

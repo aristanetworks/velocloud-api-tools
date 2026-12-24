@@ -282,10 +282,10 @@ def test_sorted_set_sorts_and_refuses_duplicates() -> None:
         adapter.validate_python(["10.1.0.0/16", "10.1.0.0/16"])
 
 
-def test_target_retire_defaults_empty() -> None:
+def test_a_targets_lists_default_empty() -> None:
     target = Target.model_validate(load("target.yaml"))
-    assert target.retire == NamedObjects()
-    assert target.retire.keys() == frozenset()
+    assert (target.retire, target.stop_managing) == (NamedObjects(), NamedObjects())
+    assert target.lists() == {"retire": frozenset(), "stop_managing": frozenset()}
 
 
 def test_retire_lists_are_sorted_sets() -> None:

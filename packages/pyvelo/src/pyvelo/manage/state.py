@@ -96,6 +96,24 @@ class State:
         """This state without its commit and its enterprise."""
         return replace(self, applied=None, enterprise=None)
 
+    def without(self, keys: Collection[ResourceKey]) -> "State":
+        """This state with nothing held for *keys*."""
+
+        def kept[V](held: Mapping[ResourceKey, V]) -> dict[ResourceKey, V]:
+            return {key: value for key, value in held.items() if key not in keys}
+
+        return replace(
+            self,
+            ids=kept(self.ids),
+            pending=self.pending.difference(keys),
+            previous=kept(self.previous),
+            building=kept(self.building),
+            completed={
+                m: done for m, done in self.completed.items() if m.resource not in keys
+            },
+            unfinished=self.unfinished.difference(keys),
+        )
+
 
 EMPTY: Final = State(None, {}, frozenset(), {}, {})
 

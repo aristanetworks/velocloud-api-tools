@@ -15,7 +15,8 @@ from pyvelo.manage.completion import CompletionError
 from pyvelo.manage.execute_context import Context, PendingRename
 from pyvelo.manage.flatten import FieldPath, Flat, render_path, within
 from pyvelo.manage.guard import Guarded
-from pyvelo.manage.identity import ids_by_name, locate_all
+from pyvelo.manage.identity import followed, ids_by_name, locate_all
+from pyvelo.manage.leaving import UnfinishedError, leaving
 from pyvelo.manage.life import Life
 from pyvelo.manage.lifecycle import LifecycleError, Refusal, life_of
 from pyvelo.manage.lives import Lives, facts_of, lives
@@ -83,6 +84,8 @@ class Planned:
     guarded: tuple[Guarded, ...]
     renames: Renames
     lives: Lives
+    forgotten: tuple[ResourceKey, ...]
+    """The listed objects the run stops managing."""
 
     @property
     def context(self) -> Context:
@@ -133,7 +136,8 @@ def _claim(state: State, snapshot: Snapshot, seen: Seen, store: Store) -> Claims
 def _forget_gone(
     state: State, documents: Documents, snapshot: Snapshot, store: Store
 ) -> None:
-    located = locate_all(state.ids, snapshot, state.ids)
+    left = documents.target.stop_managing.keys()
+    located = locate_all(state.ids.keys() - left, snapshot, state.ids)
     for key, where in located.items():
         if life_of(facts_of(key, state, documents, where)) is Life.GONE:
             store.forget(key)
@@ -237,8 +241,9 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
 
     *rolled_back* takes the VCO's value as last applied at its fields, and each of
     its guarded resources' readings as their building files, before planning; the
-    store keeps those building files only when the run is not refused. With
-    *stamps_comments*, a run that adds a comment looks up its author first.
+    store keeps those building files, and forgets the objects no longer managed,
+    only when the run is not refused. With *stamps_comments*, a run that adds a
+    comment looks up its author first.
     """
     renaming: dict[ResourceKey, PendingRename] = {}
     try:
@@ -263,13 +268,17 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     try:
         renames = resolved(documents, state, store, snapshot)
         _forget_gone(state, documents, snapshot, store)
+        left = leaving(documents, store.state, snapshot)
+        if left.keys:
+            snapshot = followed(snapshot, left.state.ids)
+            seen = read_snapshot(snapshot)
         state, seen, snapshot, sending = rekeyed_run(
-            renames, store.state, seen, snapshot
+            renames, left.state, seen, snapshot
         )
         rebuilt = _rebuilt(seen, rolled_back)
         state = replace(state, building={**state.building, **rebuilt})
         found = lives(state, documents, seen, snapshot)
-    except (RenameError, LifecycleError) as error:
+    except (RenameError, UnfinishedError, LifecycleError) as error:
         return RunReport(None, None, str(error), made, None)
     if found.refused:
         refused = "\n".join(r.render() for r in found.refused)
@@ -318,10 +327,13 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
         return RunReport(
             planned, None, str(error), made, None, guarded, files=documents.files
         )
+    left.forget_in(store)
     for key, building in rebuilt.items():
         store.write_building(key, building)
     renaming.update(sending)
-    return Planned(planned, scheduled, prepared, made, guarded, renames, found)
+    return Planned(
+        planned, scheduled, prepared, made, guarded, renames, found, left.keys
+    )
 
 
 class Selected(NamedTuple):

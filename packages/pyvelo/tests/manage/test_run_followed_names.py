@@ -87,8 +87,8 @@ async def test_two_recorded_objects_that_swap_names_outside_refuse_the_run(
     assert report.refused is not None
     assert set(report.refused.splitlines()) == {
         f"Profile {key.name}: replaced outside the run: its ID line holds {own}, but"
-        f" the VCO object with its name has ID {other}; restore the object or drop"
-        " its line"
+        f" the VCO object with its name has ID {other}; restore the object, or"
+        " take it out of the files and list it under stop_managing"
         for key, own, other in ((HUB, hub, spoke), (SPOKE, spoke, hub))
     }
     assert writes(fake) == sent

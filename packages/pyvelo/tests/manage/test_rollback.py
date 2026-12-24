@@ -29,6 +29,7 @@ from schedule_documents import (
     GROUP_OF_EACH_KIND,
     MEMBERS_ADDED,
     WEB_GROUP_KEY,
+    leaving,
     retiring,
     with_guest_lease,
     with_local_as,
@@ -196,3 +197,27 @@ async def test_rolling_back_a_resource_renamed_while_built_renames_it_back(
     assert fake.store.configurations[made]["name"] == SPOKE.name
     assert fake.count(CLONE) == clones
     assert await converged(fake, DOCS, tmp_path)
+
+
+async def test_rolling_back_never_writes_an_object_no_longer_managed(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    stack = edge_configuration(fake, state, SPOKE_2)
+    edit_corp_address(fake, stack, "10.2.10.5")
+    shorten_guest_lease(fake, ids_of(state)[SPOKE])
+    docs = leaving(DOCS, SPOKE_2)
+    before, sent = store_text(state), len(writes(fake))
+    with pytest.raises(SelectionRefused) as refused:
+        _ = await rolled(fake, docs, state, Named(SPOKE, GUEST_DHCP), Named(SPOKE_2))
+    assert str(refused.value) == (
+        "refused: Edge ut1-spoke-2: listed under stop_managing, so it is not"
+        " compared; nothing to rollback"
+    )
+    assert store_text(state) == before
+    assert len(writes(fake)) == sent
+    report = await rolled(fake, docs, state, Named(SPOKE, GUEST_DHCP))
+    assert report.ok
+    assert report.forgotten == (SPOKE_2,)
+    assert writes(fake)[sent:] == [UPDATE]
+    assert first_network(fake, stack)["cidrIp"] == "10.2.10.5"
