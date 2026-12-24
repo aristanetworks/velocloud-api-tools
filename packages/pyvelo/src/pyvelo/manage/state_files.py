@@ -58,11 +58,13 @@ def opened_store(root: Path, target: str) -> Generator[Store]:
     texts = _texts_in(home, target)
     journal = _journal(texts, target)
     state = _state_of(_laid_over(texts, journal), target)
+    stopped = _JOURNAL in texts
     with saving():
-        if _JOURNAL in texts:
+        if stopped:
             _sync_leftovers(home, journal)
-            _finish(home, journal)
         _sweep(home)
+        if stopped:
+            _finish(home, journal)
     yield Store(state, _FolderLayer(home))
 
 
@@ -263,9 +265,9 @@ def _sync_leftovers(home: Path, changes: _Changes) -> None:
     for name, text in changes.items():
         if text is not None:
             folders.update(home / parent for parent in PurePosixPath(name).parents)
-    for folder in sorted(folders):
-        folder.mkdir(parents=True, exist_ok=True)
-        _sync_folder(folder)
+    for folder in folders:
+        if folder.exists():
+            _sync_folder(folder)
 
 
 def _carry_out(home: Path, changes: _Changes) -> None:
@@ -291,11 +293,16 @@ def _sync_folder(path: Path) -> None:
         os.close(descriptor)
 
 
-def _write(path: Path, text: str) -> None:
-    created = [p for p in reversed(path.parents) if not p.exists()]
-    path.parent.mkdir(parents=True, exist_ok=True)
+def _make_folder(path: Path) -> None:
+    """Create *path* and what is missing above it, each synced into its parent."""
+    created = [p for p in (*reversed(path.parents), path) if not p.exists()]
+    path.mkdir(parents=True, exist_ok=True)
     for folder in created:
         _sync_folder(folder.parent)
+
+
+def _write(path: Path, text: str) -> None:
+    _make_folder(path.parent)
     handle, name = tempfile.mkstemp(dir=path.parent, prefix=".tmp-")
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as stream:

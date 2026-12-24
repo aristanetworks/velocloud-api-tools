@@ -195,22 +195,46 @@ def test_a_stopped_first_save_is_finished(tmp_path: Path) -> None:
     assert [*contents(tmp_path)] == ["lab/ids.yaml"]
 
 
-@pytest.mark.parametrize("stop", [2, 4], ids=["after the journal", "in a new folder"])
-def test_what_a_stopped_save_left_is_synced_before_it_is_finished(
-    tmp_path: Path, stop: int
-) -> None:
-    written(tmp_path, building)
+def finish_a_first_record(root: Path, stop: int) -> list[str]:
+    written(root, building)
     with pytest.raises(KeyboardInterrupt), stopped_before(stop):
-        written(tmp_path, lambda s: s.record(SPOKE, VALUES))
-    with disk_operations(tmp_path) as calls:
-        assert opened(tmp_path).previous == {SPOKE: VALUES}
-    synced = [*takewhile(lambda call: call.startswith("sync"), calls)]
-    assert sorted(synced) == [
+        written(root, lambda s: s.record(SPOKE, VALUES))
+    with disk_operations(root) as calls:
+        assert opened(root).previous == {SPOKE: VALUES}
+    return calls
+
+
+def test_a_journal_a_stop_left_is_synced_before_any_change(tmp_path: Path) -> None:
+    calls = finish_a_first_record(tmp_path, 2)
+    synced = takewhile(lambda call: call.startswith("sync"), calls)
+    assert sorted(synced) == ["sync ./", "sync lab/"]
+
+
+def test_folders_a_stop_left_are_synced_then_its_temporary_files_go(
+    tmp_path: Path,
+) -> None:
+    calls = finish_a_first_record(tmp_path, 4)
+    assert sorted(calls[:4]) == [
         "sync ./",
         "sync lab/",
         "sync lab/resources/",
         "sync lab/resources/profiles/",
     ]
+    assert calls[4].startswith("unlink .tmp-")
+
+
+def test_folders_made_while_finishing_are_synced_before_the_journal_goes(
+    tmp_path: Path,
+) -> None:
+    calls = finish_a_first_record(tmp_path, 2)
+    made = calls.index("mkdir lab/resources/")
+    assert calls[made : made + 4] == [
+        "mkdir lab/resources/",
+        "mkdir lab/resources/profiles/",
+        "sync lab/",
+        "sync lab/resources/",
+    ]
+    assert made + 4 < calls.index("unlink saving.json")
 
 
 def test_a_disk_error_while_finishing_a_save_is_a_failed_save(
@@ -458,7 +482,11 @@ def test_a_failed_save_leaves_the_old_file(
 @contextmanager
 def disk_operations(root: Path) -> Generator[list[str]]:
     calls: list[str] = []
-    replace, unlink = os.replace, Path.unlink
+    replace, unlink, mkdir = os.replace, Path.unlink, os.mkdir
+
+    def made(path: Path, mode: int) -> None:
+        mkdir(path, mode)
+        calls.append(f"mkdir {path.relative_to(root)}/")
 
     def replaced(source: str, target: Path) -> None:
         calls.append(f"replace {target.name}")
@@ -478,6 +506,7 @@ def disk_operations(root: Path) -> Generator[list[str]]:
         )
 
     with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(os, "mkdir", made)
         patch.setattr(os, "replace", replaced)
         patch.setattr(Path, "unlink", unlinked)
         patch.setattr(os, "fsync", synced)
