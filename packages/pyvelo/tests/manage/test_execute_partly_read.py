@@ -16,7 +16,7 @@ from lab_stages import SPOKE_EDGES_STAGE
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
 from pyvelo.manage.state_folder import FolderStore
-from schedule_documents import with_edge, with_guest_lease, with_profile
+from schedule_documents import with_guest_lease, with_local_as, with_profile
 from schedule_helpers import HUB_1, SPOKE
 
 
@@ -71,13 +71,7 @@ async def test_an_unreadable_port_of_an_edge_holds_its_other_settings(
     _ = await _recorded(fake, tmp_path)
     row = device_settings_row(fake, edge_configuration(fake, tmp_path, HUB_1))
     make_port_unreadable(row)
-    hub = U1.edges[HUB_1.name]
-    segment = hub.segments[GLOBAL_SEGMENT]
-    assert segment.bgp is not None
-    bgp = segment.bgp.model_copy(update={"local_as": 65001})
-    changed = {GLOBAL_SEGMENT: segment.model_copy(update={"bgp": bgp})}
-    docs = with_edge(U1, hub.model_copy(update={"segments": changed}))
-    report = await run(fake, docs, tmp_path)
+    report = await run(fake, with_local_as(U1, 65001), tmp_path)
     assert report.schedule is not None
     assert {hold.field for hold in report.schedule.held} == {("interfaces",)}
     assert sent_since(fake) == []

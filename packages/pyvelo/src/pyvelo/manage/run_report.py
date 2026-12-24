@@ -3,27 +3,47 @@
 unverified = a resource whose first reading came from the VCO, not a verified step.
 """
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
-from typing import NamedTuple
+from typing import Final, Literal, NamedTuple
 
-from pyvelo.manage.compare import same_value
+from pyvelo.manage.changes import Wording, changes_of, headed, text_lines
+from pyvelo.manage.compare import Action, FieldChange, same_value
 from pyvelo.manage.drift_report import drift_lines, drifted
 from pyvelo.manage.execute import Executed
 from pyvelo.manage.execute_context import call_fields
+from pyvelo.manage.execute_record import read_back
 from pyvelo.manage.flatten import FieldPath, render_path
 from pyvelo.manage.guard import Guarded
 from pyvelo.manage.life import Life
 from pyvelo.manage.lifecycle import scheduled_life
 from pyvelo.manage.model import ResourceKey
-from pyvelo.manage.operations import is_rename
+from pyvelo.manage.operations import is_create, is_delete, is_rename
 from pyvelo.manage.pending import Claims
 from pyvelo.manage.plan import Plan, resource_order
 from pyvelo.manage.renames import Renames
 from pyvelo.manage.schedule import Schedule
 from pyvelo.manage.schedule_io import render_schedule
 from pyvelo.manage.steps import Call, Step, binding_field, is_held_key
+
+_IN_FILES: Final = Wording(
+    lambda _, path: render_path(path),
+    "the file has the new order",
+    "the file has the new list",
+)
+
+
+type Made = Literal[Action.CREATE, Action.REMOVE]
+
+
+class Written(NamedTuple):
+    """What a run did to one object, as read back from the VCO."""
+
+    key: ResourceKey
+    action: Made | Literal[Action.UPDATE]
+    changes: tuple[FieldChange, ...] = ()
+    """The settings an update changed."""
 
 
 class Stuck(NamedTuple):
@@ -38,6 +58,29 @@ def _step_fields(step: Step) -> frozenset[FieldPath]:
     if isinstance(step, Call):
         return call_fields(step.operation)
     return frozenset(binding_field(c.path) for c in step.changes)
+
+
+def written_of(
+    planned: Plan, steps: Sequence[Step], executed: Executed
+) -> tuple[Written, ...]:
+    """What the run of *steps* had done to each object at its last verified step.
+
+    A setting counts by its reading, so one that another object's write removed does.
+    """
+    made: dict[ResourceKey, Made] = {}
+    for step in steps[: executed.done]:
+        if isinstance(step, Call) and is_create(step.operation):
+            made[step.resource] = Action.CREATE
+        elif isinstance(step, Call) and is_delete(step.operation):
+            made[step.resource] = Action.REMOVE
+    found: list[Written] = []
+    for comparison in planned.resources:
+        key = comparison.key
+        if (action := made.get(key)) is not None:
+            found.append(Written(key, action))
+        elif changes := read_back(comparison.changes, executed.seen.get(key)):
+            found.append(Written(key, Action.UPDATE, changes))
+    return tuple(found)
 
 
 def stuck_of(
@@ -92,6 +135,8 @@ class RunReport:
         default_factory=dict[ResourceKey, PurePosixPath]
     )
     """The file each resource the files state came from."""
+    written: tuple[Written, ...] = ()
+    """What the run did to each object, as read back from the VCO."""
 
     @property
     def ok(self) -> bool:
@@ -112,6 +157,23 @@ def _stuck_line(stuck: Stuck) -> str:
         f"{stuck.key.label}: stuck: the files change {fields}, which cannot be"
         " read, and no step is planned for it"
     )
+
+
+def _written_lines(written: Sequence[Written]) -> Iterator[str]:
+    """A line per object made or deleted and per setting changed, by object."""
+    lines: list[str] = []
+    for key, action, changes in written:
+        match action:
+            case Action.CREATE:
+                shown = ["+ created"]
+            case Action.REMOVE:
+                shown = ["- deleted"]
+            case Action.UPDATE:
+                shown = text_lines(changes_of(key, key.label, changes, _IN_FILES))
+        if shown:
+            lines += headed(key.label, shown)
+    if lines:
+        yield from headed("changed", lines)
 
 
 def _claim_lines(made: Claims) -> Iterator[str]:
@@ -139,9 +201,9 @@ def _rename_lines(report: RunReport) -> Iterator[str]:
 
 
 def render_report(report: RunReport) -> str:
-    """The schedule, the refusal or stop, what is held or stuck, then the claims."""
+    """The schedule, what changed, why it ended, what is held or stuck, the claims."""
     text = "" if report.schedule is None else render_schedule(report.schedule)
-    lines: list[str] = []
+    lines = [*_written_lines(report.written)]
     if report.refused is not None:
         lines.append(report.refused)
     stop = None if report.executed is None else report.executed.stop

@@ -157,7 +157,14 @@ def test_a_ui_vlan_address_edit_is_adopted_then_rolled_back(
     settings = device_settings_row(chain.fake, config)
     edited = copy.deepcopy(settings["data"])
     status, out, sent = chain.command("rollback", *named, "--commit", "c3")
-    assert (status, out) == (0, "build\n  1. write Edge ut1-spoke-1 deviceSettings\n")
+    assert (status, out) == (
+        0,
+        (
+            "build\n  1. write Edge ut1-spoke-1 deviceSettings\n"
+            "changed\n  Edge ut1-spoke-1\n"
+            "    ~ vlans.corp.address: 10.1.10.9/24 -> 10.1.10.5/24\n"
+        ),
+    )
     assert [(m, p["id"]) for m, p in sent] == [(UPDATE, settings["id"])]
     edited["lan"]["networks"][0]["cidrIp"] = "10.1.10.5"
     assert device_settings_row(chain.fake, config)["data"] == edited
@@ -210,6 +217,8 @@ def test_a_ui_profile_rename_is_adopted_then_rolled_back(
         0,
         (
             "build\n  1. rename Profile spoke-other to spoke-elsewhere\n"
+            "changed\n  Profile spoke-elsewhere\n"
+            "    ~ name: spoke-other -> spoke-elsewhere\n"
             "renamed_from on Profile spoke-elsewhere is applied and can be removed\n"
         ),
     )

@@ -2,10 +2,16 @@
 
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, replace
-from typing import override
+from typing import Final, override
 
 from pyvelo.core.json import ABSENT
-from pyvelo.manage.changes import Change, change_lines, changes_of, indented
+from pyvelo.manage.changes import (
+    Change,
+    Wording,
+    change_lines,
+    changes_of,
+    indented,
+)
 from pyvelo.manage.compare import OUTSIDE, Action, FieldChange, FieldOutcome, same_value
 from pyvelo.manage.draft.fields import code_text
 from pyvelo.manage.draft.loading import label_of
@@ -50,6 +56,11 @@ class DraftPlan:
 
 def _setting(key: ResourceKey, path: FieldPath) -> str:
     return code_text(RESOURCES[key.kind], path)
+
+
+_IN_CODE: Final = Wording(
+    _setting, "plan.changes has both orders", "plan.changes has both lists"
+)
 
 
 def _notes(plan: Plan, edited: Collection[ResourceKey]) -> Iterator[str]:
@@ -127,7 +138,7 @@ def draft_plan(
         for found in plan.resources
         if found.key in edited
         for change in changes_of(
-            found.key, label_of(found.key), found.changes, _setting
+            found.key, label_of(found.key), found.changes, _IN_CODE
         )
     )
     return DraftPlan(
