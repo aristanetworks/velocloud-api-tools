@@ -13,15 +13,17 @@ from typing import Final, NamedTuple
 from pyvelo.manage.bindings.base import is_module
 from pyvelo.manage.changes import names_in
 from pyvelo.manage.compare import OUTSIDE, RENAMED_OUTSIDE, FieldChange, FieldOutcome
-from pyvelo.manage.flatten import FieldPath, render_bare, render_path
+from pyvelo.manage.flatten import FieldPath, render_bare, render_path, starts_with
 from pyvelo.manage.guard import Guarded
 from pyvelo.manage.listed import MOST_LINES, moves, place, too_many_moves
 from pyvelo.manage.model import RESOURCES, ResourceKey
 from pyvelo.manage.model.common import NAME
 from pyvelo.manage.model_path import is_ordered
+from pyvelo.manage.operations.roles import is_hub_role
 from pyvelo.manage.plan import Plan
+from pyvelo.manage.schedule import Schedule
 from pyvelo.manage.snapshot import MODULE_NAMES
-from pyvelo.manage.steps import binding_field, source_of
+from pyvelo.manage.steps import Call, binding_field, render_step, source_of
 from pyvelo.manage.units import Unit, moved_units
 
 _GUARDED: Final = (
@@ -164,3 +166,24 @@ def drift_lines(
         by_resource.setdefault(drift.key, []).append(drift)
     for found in by_resource.values():
         yield from _resource_lines(found, files)
+
+
+def role_lines(
+    plan: Plan, schedule: Schedule, files: Mapping[ResourceKey, PurePosixPath]
+) -> Iterator[str]:
+    """A line per hub whose role differs from a VPN list that the run leaves alone."""
+    applied = {
+        (r.key, c.path)
+        for r in plan.resources
+        for c in r.changes
+        if c.outcome is FieldOutcome.APPLY
+    }
+    for step in schedule.steps:
+        if not isinstance(step, Call) or not is_hub_role(step.operation):
+            continue
+        key, at = step.resource, ("segments", step.operation.segment, "vpn")
+        if not any(k == key and starts_with(path, at) for k, path in applied):
+            yield (
+                f"{_at(key, at, files)}: the role of {step.operation.hub.name} differs"
+                f" from the list; the next apply sends: {render_step(step)}"
+            )

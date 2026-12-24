@@ -36,7 +36,7 @@ from pyvelo.manage.operations.rename import RENAMES
 from pyvelo.manage.ownership import Kind
 from pyvelo.manage.read import Observation
 from pyvelo.manage.snapshot import MODULE_NAMES, Module
-from pyvelo.manage.steps_calls import field_outcomes
+from pyvelo.manage.steps_calls import field_outcomes, hub_lists
 from pyvelo.wire.fills import Block, block_name
 
 SOURCE_ORDER: Final[tuple[Module, ...]] = ("deviceSettings", "QOS", "firewall", "WAN")
@@ -47,7 +47,7 @@ _SEGMENT_SOURCES: Final[Mapping[Kind, Mapping[str, Source]]] = {
     kind: {b.field: b.source for b in r.segment} for kind, r in BY_KIND.items()
 }
 _UNBOUND: Final = frozenset({"kind", "name", "version"})
-_BUILDING: Final = frozenset({Action.CREATE, Action.UPDATE, Action.DRIFT})
+_NO_STEPS: Final = frozenset({Action.FORGET, Action.MISSING, Action.REFUSE})
 
 
 @dataclass(frozen=True)
@@ -244,7 +244,7 @@ def steps_for(
     if comparison.action is Action.REMOVE:
         return ResourceSteps(remove=(Call(delete_operation(key)),))
     new = comparison.life in NOT_YET_RECORDED
-    if comparison.action not in _BUILDING and not new:
+    if comparison.action in _NO_STEPS and not new:
         return ResourceSteps()
     holds = observed.held if observed else {}
     apply: list[FieldChange] = []
@@ -263,8 +263,9 @@ def steps_for(
             kept = replace(change, outcome=FieldOutcome.HELD, reason=holds[path])
             held.append(Hold(key, kept, HoldCause.SAME_MODULE, path))
     applied = {binding_field(c.path) for c in apply}
-    fields = applied | {binding_field(h.change.path) for h in held}
-    found = field_outcomes(key, desired, observed, fields)
+    vpns = hub_lists(key, desired, observed, apply)
+    fields = applied | vpns.keys() | {binding_field(h.change.path) for h in held}
+    found = field_outcomes(key, desired, observed, fields, vpns)
     refused = {
         f: [r for r in results if isinstance(r, Refused)]
         for f, results in found.items()
@@ -272,7 +273,7 @@ def steps_for(
     calls = [
         Call(result)
         for field, results in found.items()
-        if field in applied
+        if field in applied or field in vpns
         for result in results
         if not isinstance(result, Refused)
     ]

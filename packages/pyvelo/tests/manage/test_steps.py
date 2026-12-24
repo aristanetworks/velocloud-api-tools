@@ -22,6 +22,7 @@ from pyvelo.manage.model.wan_link import WanLink
 from pyvelo.manage.operations import Outcomes, Refused
 from pyvelo.manage.operations.delete import DeleteEdge
 from pyvelo.manage.read import Observation, observed_flat
+from pyvelo.manage.renames import renamed_observation
 from pyvelo.manage.steps import (
     Call,
     Hold,
@@ -342,6 +343,7 @@ def test_an_emptied_segment_writes_the_removals_of_its_fields() -> None:
         "write Profile ut1-spoke device settings",
         "write Profile ut1-spoke business policy",
         "write Profile ut1-spoke firewall",
+        "disable backhaul ut1-hub-1 on Profile ut1-spoke (Global Segment)",
     ]
     written = [c.path for s in steps.remove if isinstance(s, Write) for c in s.changes]
     assert ("segments", GLOBAL_SEGMENT) not in written
@@ -391,9 +393,10 @@ def test_a_hold_on_an_identity_field_holds_every_write() -> None:
 
 def renamed_steps(key: ResourceKey, wanted: Resource) -> list[str]:
     named = wanted.model_copy(update={"name": f"{key.name}-x"})
-    seen = SEEN[key]
+    new = ResourceKey(key.kind, named.name)
+    seen = renamed_observation(SEEN[key], {key: new})
     comparison = compare_resource(
-        ResourceKey(key.kind, named.name),
+        new,
         flatten(seen.value),
         flatten(named),
         observed_flat(seen),

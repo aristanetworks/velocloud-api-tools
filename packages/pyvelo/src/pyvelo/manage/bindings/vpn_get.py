@@ -157,10 +157,7 @@ def _roles_problem(
         roles = names.hub_roles.get(str(listed[0])) if len(listed) == 1 else None
         if roles is None:
             return Unrepresentable(f"hub {hub!r} has no hub service")
-        expected: dict[str, Json] = {
-            "backHaulEdge": hub in vpn.backhaul,
-            "edgeToEdgeBridge": False,
-        }
+        expected: dict[str, Json] = {"edgeToEdgeBridge": False}
         if hub in vpn.hubs:
             expected["edgeHub"] = True
         if problem := expect(f"hub {hub!r} service roles", roles, expected):

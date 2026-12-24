@@ -286,14 +286,16 @@ async def test_turning_off_a_spokes_vpn_that_lists_a_hub_converges(
     assert fake.count(DISABLE_HUB) == 0
 
 
-async def test_turning_a_spokes_vpn_back_on_sends_no_role_call(tmp_path: Path) -> None:
+async def test_turning_a_spokes_vpn_back_on_gives_the_backhaul_role_again(
+    tmp_path: Path,
+) -> None:
     fake, state = await u1_applied(tmp_path)
     files = copy_hub_and_spokes(tmp_path)
     turn_spoke_vpn_off(files)
     await applies_and_converges(fake, load(files), state)
-    roles = [fake.count(m) for m in (ENABLE_HUB, ENABLE_BACKHAUL)]
+    assert [fake.count(m) for m in (ENABLE_HUB, ENABLE_BACKHAUL)] == [1, 1]
     await applies_and_converges(fake, load(copy_hub_and_spokes(tmp_path / "on")), state)
-    assert [fake.count(m) for m in (ENABLE_HUB, ENABLE_BACKHAUL)] == roles
+    assert [fake.count(m) for m in (ENABLE_HUB, ENABLE_BACKHAUL)] == [1, 2]
 
 
 async def test_a_dropped_profile_not_retired_is_refused(tmp_path: Path) -> None:

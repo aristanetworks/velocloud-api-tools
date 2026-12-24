@@ -15,6 +15,7 @@ from pyvelo.client.schemas.enterprise import UpdateObjectGroup
 from pyvelo.manage.bindings.calls.ids import (
     OperationError,
     group_row,
+    hub_id,
     id_of,
     updated_data,
     wire_named,
@@ -58,7 +59,7 @@ def _role_request[R: (EnableEdgeHub, EnableEdgeBackHaul, DisableEdgeBackHaul)](
     if not isinstance(found, int):
         raise OperationError(f"segment {op.segment!r} has no enterprise object ID")
     return request(
-        id_=id_of(snapshot, op.hub),
+        id_=hub_id(snapshot, op.hub),
         configuration_id=vco_id(wire.record),
         module_id=vco_id(module),
         segment_object_id=found,

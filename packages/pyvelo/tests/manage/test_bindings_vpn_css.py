@@ -150,26 +150,21 @@ def test_a_missing_conditional_backhaul_reads_as_false() -> None:
     assert vpn(changed("09-backhaul", change)) == Vpn(hubs=(HUB,), backhaul=(HUB,))
 
 
-def test_backhaul_through_a_hub_without_the_role_is_unrepresentable() -> None:
+@pytest.mark.parametrize(
+    ("stage", "role", "backhaul"),
+    [("09-backhaul", False, (HUB,)), ("08-hub-designated", True, ())],
+    ids=["listed without the role", "role without being listed"],
+)
+def test_the_backhaul_list_is_read_as_it_is_when_the_role_differs(
+    stage: str, *, role: bool, backhaul: tuple[str, ...]
+) -> None:
     def change(services: Any) -> None:
-        services[0]["data"]["roles"]["backHaulEdge"] = False
+        services[0]["data"]["roles"]["backHaulEdge"] = role
 
-    wire, _ = profile_at("09-backhaul")
-    names = with_services("09-backhaul", change)
-    assert vpn((wire, names)) == Unrepresentable(
-        "hub 'ut1-hub-1' service roles: backHaulEdge is false, not true"
-    )
-
-
-def test_a_backhaul_role_without_backhaul_listed_is_unrepresentable() -> None:
-    def change(services: Any) -> None:
-        services[0]["data"]["roles"]["backHaulEdge"] = True
-
-    wire, _ = profile_at("08-hub-designated")
-    names = with_services("08-hub-designated", change)
-    assert vpn((wire, names)) == Unrepresentable(
-        "hub 'ut1-hub-1' service roles: backHaulEdge is true, not false"
-    )
+    wire, _ = profile_at(stage)
+    found = vpn((wire, with_services(stage, change)))
+    assert isinstance(found, Vpn)
+    assert (found.hubs, found.backhaul) == ((HUB,), backhaul)
 
 
 def test_a_hub_whose_service_is_no_hub_is_unrepresentable() -> None:

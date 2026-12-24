@@ -73,7 +73,7 @@ class DraftPlan:
         """The refusals, or the changes by object, then the writes."""
         if self.refused:
             return "\n".join(["refused; nothing can be sent", *indented(self.refused)])
-        if not self.changes:
+        if not self.changes and not self.calls:
             return "no changes"
         lines = [*change_lines(self.changes), "writes", *indented(self.calls)]
         if self.affected_edges:

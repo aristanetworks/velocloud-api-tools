@@ -1,13 +1,19 @@
 """One-off edits of profiles and edges: load, edit through handles, plan, apply."""
 
-from collections.abc import AsyncGenerator, Generator, Mapping, Sequence
+from collections.abc import (
+    AsyncGenerator,
+    Collection,
+    Generator,
+    Mapping,
+    Sequence,
+)
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Final, NamedTuple, final, override
 
 from pyvelo.client.protocol import VcoClientProtocol
-from pyvelo.manage.changes import Change, change_lines
+from pyvelo.manage.changes import Change, change_lines, indented
 from pyvelo.manage.draft.affected import (
     rewritten_edges,
     stranded_rules,
@@ -48,6 +54,7 @@ from pyvelo.manage.model import (
 )
 from pyvelo.manage.model.profile import Vpn
 from pyvelo.manage.observe import ObserveError
+from pyvelo.manage.operations.roles import is_hub_role
 from pyvelo.manage.plan import resource_order
 from pyvelo.manage.plan_run import plan_run, unix_ms
 from pyvelo.manage.profile_refusals import profile_refusals
@@ -58,6 +65,7 @@ from pyvelo.manage.schedule import Schedule
 from pyvelo.manage.snapshot import EdgeWire, Snapshot
 from pyvelo.manage.state import State, StateError, StateSaveError
 from pyvelo.manage.state_store import Store
+from pyvelo.manage.steps import Call
 from pyvelo.manage.validate import validate
 
 _NAME: Final = "draft"
@@ -76,13 +84,17 @@ class Applied:
 
     changes: tuple[Change, ...]
     """Each setting changed, with its value before and after."""
+    calls: tuple[str, ...] = ()
+    """Each write, in the order sent."""
 
     @override
     def __str__(self) -> str:
-        """How many settings changed, then each."""
-        if not self.changes:
+        """Each setting changed, or each write when no setting did."""
+        if not self.changes and not self.calls:
             return "nothing to change; nothing sent"
-        return "\n".join(["applied", *change_lines(self.changes)])
+        return "\n".join(
+            ["applied", *(change_lines(self.changes) or indented(self.calls))]
+        )
 
 
 class _Shown(NamedTuple):
@@ -98,6 +110,19 @@ class _Run(NamedTuple):
     schedule: Schedule
     context: Context
     store: Store
+
+
+def _of_edited(schedule: Schedule, edited: Collection[ResourceKey]) -> Schedule:
+    """*schedule* without the hub role calls of profiles the draft did not open."""
+    return replace(
+        schedule,
+        steps=tuple(
+            step
+            for step in schedule.steps
+            if step.resource in edited
+            or not (isinstance(step, Call) and is_hub_role(step.operation))
+        ),
+    )
 
 
 def _replanned(shown: DraftPlan, plan: DraftPlan) -> str:
@@ -147,7 +172,7 @@ class Draft:
         changed in the VCO since, and when the plan was itself refused.
         """
         shown = self._applicable()
-        if not shown.changes:
+        if not shown.changes and not shown.calls:
             return Applied(())
         self._refuse_newly_managed()
         _, plan, run = await self._planned(sends=True)
@@ -161,7 +186,7 @@ class Draft:
             self._read[key] = found
             if key in self._nodes:
                 refresh(self._nodes[key], found.value, found.held)
-        return Applied(plan.changes)
+        return Applied(plan.changes, plan.calls)
 
     def _applicable(self) -> DraftPlan:
         """The plan last shown; refused when it cannot be sent."""
@@ -363,7 +388,7 @@ class Draft:
             )
             refused = why or (planned.refused or "the engine refused the plan",)
             return values, DraftPlan(refused=refused), None
-        schedule = full_schedule(planned)
+        schedule = _of_edited(full_schedule(planned), values)
         plan = draft_plan(planned.plan, schedule, self._readings(values))
         if plan.changes:
             plan = await self._with_edges(

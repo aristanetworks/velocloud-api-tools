@@ -1,4 +1,9 @@
-"""Operations of a segment's VPN: listing hubs and their backhaul role."""
+"""Operations of a segment's VPN: listing hubs and their backhaul role.
+
+Lists: the hubs and backhaul hubs a VPN names, saved by the profile's write.
+Roles: what the VCO's hub objects show, changed only by role calls. A role is enabled
+before the write that lists the hub, and disabled after the write that stops listing it.
+"""
 
 from typing import Final, TypeIs
 
@@ -7,6 +12,7 @@ from pyvelo.manage.bindings.vpn_get import hub_key
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.profile import Vpn
 from pyvelo.manage.operations import Outcomes
+from pyvelo.manage.operations.record import Shown
 from pyvelo.manage.operations.roles import DisableBackhaul, EnableBackhaul, EnableHub
 
 
@@ -14,32 +20,45 @@ def _is_vpn(value: object) -> TypeIs[Vpn]:
     return isinstance(value, Vpn)
 
 
-def _vpn(
-    resource: ResourceKey, segment: str, before: Vpn | None, after: Vpn | None
-) -> Outcomes:
-    """The calls from *before* to *after*, some of which a hub object may show done.
+def shown_vpn(shown: Shown, profile: ResourceKey, segment: str) -> Vpn:
+    """The hubs and backhaul hubs that the roles *shown* give *profile*'s segment."""
+    roles = [
+        op
+        for op in shown
+        if isinstance(op, EnableHub | EnableBackhaul)
+        and (op.resource, op.segment) == (profile, segment)
+    ]
+    return Vpn(
+        hubs=tuple(sorted(r.hub.name for r in roles if isinstance(r, EnableHub))),
+        backhaul=tuple(
+            sorted(r.hub.name for r in roles if isinstance(r, EnableBackhaul))
+        ),
+    )
 
-    A hub keeps its backhaul role while the VPN is off, so *before* cannot tell it.
+
+def _vpn(
+    resource: ResourceKey, segment: str, roles: Vpn | None, lists: Vpn | None
+) -> Outcomes:
+    """The calls that take the hubs from *roles* to what *lists* names.
+
+    A hub dropped from a VPN that is on needs none: the write deletes its object.
     """
-    if after is None:
-        return []
-    old_hubs = before.hubs if before is not None else ()
-    old_backhaul = before.backhaul if before is not None else ()
+    roles, after = roles or Vpn(), lists or Vpn()
     return [
         *(
             EnableHub(resource, hub_key(h), segment)
             for h in after.hubs
-            if h not in old_hubs
+            if h not in roles.hubs
         ),
         *(
             EnableBackhaul(resource, hub_key(h), segment)
             for h in after.backhaul
-            if h not in old_backhaul
+            if h not in roles.backhaul
         ),
         *(
             DisableBackhaul(resource, hub_key(h), segment)
-            for h in after.hubs
-            if h not in after.backhaul
+            for h in roles.backhaul
+            if h not in after.backhaul and (lists is None or h in lists.hubs)
         ),
     ]
 

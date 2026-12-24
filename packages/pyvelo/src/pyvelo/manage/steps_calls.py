@@ -1,7 +1,7 @@
 """The calls a resource's changed fields need, by the field operations table."""
 
-from collections.abc import Collection
-from typing import Final
+from collections.abc import Collection, Iterable, Mapping
+from typing import Final, NamedTuple
 
 from pyvelo.manage.bindings.field_ops import FieldOperations, checked_operations
 from pyvelo.manage.bindings.resources_ops import (
@@ -11,13 +11,17 @@ from pyvelo.manage.bindings.resources_ops import (
     licence_operations,
     prefix_operations,
 )
-from pyvelo.manage.bindings.vpn_ops import vpn_operations
-from pyvelo.manage.flatten import FieldPath
+from pyvelo.manage.bindings.vpn_ops import shown_vpn, vpn_operations
+from pyvelo.manage.compare import FieldChange
+from pyvelo.manage.flatten import FieldPath, under, within
 from pyvelo.manage.location import Location
-from pyvelo.manage.model import Resource, ResourceKey, segments_of
+from pyvelo.manage.model import Profile, Resource, ResourceKey, segments_of
+from pyvelo.manage.model.profile import Vpn
 from pyvelo.manage.operations import Outcomes, Refused
+from pyvelo.manage.operations.roles import is_hub_role
 from pyvelo.manage.ownership import Kind
-from pyvelo.manage.read import Observation
+from pyvelo.manage.read import Observation, observed_flat
+from pyvelo.manage.state import with_changes
 
 FIELD_OPERATIONS: Final = checked_operations(
     {
@@ -45,20 +49,61 @@ def _field_operations(kind: Kind, at: Location) -> FieldOperations | None:
     return entry if entry is not None and entry.on_segment == on_segment else None
 
 
+class HubLists(NamedTuple):
+    """A segment's VPN as its hub objects' roles show it, and as the run leaves it."""
+
+    roles: Vpn
+    lists: Vpn | None
+
+
+def hub_lists(
+    key: ResourceKey,
+    desired: Resource | None,
+    observed: Observation | None,
+    changes: Iterable[FieldChange],
+) -> dict[FieldPath, HubLists]:
+    """The roles and lists of each segment's VPN, by its field, but one held unread.
+
+    *changes* is what the run writes over *observed*; a new profile gets *desired*.
+    """
+    if not isinstance(desired, Profile):
+        return {}
+    shown = observed.shown if observed is not None else frozenset()
+    held = observed.held if observed is not None else ()
+    left = None if observed is None else with_changes(observed_flat(observed), changes)
+    found: dict[FieldPath, HubLists] = {}
+    for segment in {*desired.segments, *(r.segment for r in shown if is_hub_role(r))}:
+        at: FieldPath = ("segments", segment, "vpn")
+        if within(at, held):
+            continue
+        if left is None:
+            lists = desired.segments[segment].vpn
+        else:
+            own = {p[-1]: v for p, v in under(left.leaves, (at,)).items()}
+            lists = Vpn.model_validate(own) if own else None
+        found[at] = HubLists(shown_vpn(shown, key, segment), lists)
+    return found
+
+
 def field_outcomes(
     key: ResourceKey,
     desired: Resource | None,
     observed: Observation | None,
     fields: Collection[FieldPath],
+    vpns: Mapping[FieldPath, HubLists],
 ) -> dict[FieldPath, Outcomes]:
-    """The calls each of *fields* needs, without those *observed* shows done."""
+    """The calls each of *fields* needs, without those *observed* shows done.
+
+    A field in *vpns* goes from its roles to its lists, not from observed to desired.
+    """
     seen = observed.value if observed is not None else None
     shown = observed.shown if observed is not None else frozenset()
     found: dict[FieldPath, Outcomes] = {}
     for field in sorted(fields):
         at = Location.of(field)
         if at is not None and (entry := _field_operations(key.kind, at)) is not None:
-            before, after = _value(seen, at), _value(desired, at)
+            values = _value(seen, at), _value(desired, at)
+            before, after = vpns.get(field, values)
             found[field] = [
                 r
                 for r in entry(key, at.segment, before, after)

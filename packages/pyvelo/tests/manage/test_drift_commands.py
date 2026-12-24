@@ -19,7 +19,7 @@ from lab_stages import SPOKE_EDGES_STAGE
 from pyvelo.client.schemas.enterprise import UpdateObjectGroup
 from pyvelo.manage.__main__ import main
 from pyvelo.manage.state_files import opened_store
-from schedule_helpers import GROUP, HUB_AND_SPOKES, SPOKE
+from schedule_helpers import GROUP, HUB_AND_SPOKES, SPOKE, copy_hub_and_spokes
 from state_helpers import AFTER_FIRST_SAVE, needs_permissions, stopped_before, stored
 
 APPLIED: Final = (
@@ -289,3 +289,22 @@ def test_a_file_where_the_state_folder_should_be_refuses_the_command(
     assert main(state_command(tmp_path, verb), client=fake.client()) == 3
     assert capsys.readouterr() == ("refused: lab: Not a directory\n", "")
     assert fake.calls == []
+
+
+def test_drift_names_a_hub_whose_role_differs_from_the_backhaul_list(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake, folder, state = FakeVco(), copy_hub_and_spokes(tmp_path), tmp_path / "state"
+    common = [str(folder), "--state", str(state)]
+    assert main(["apply", *common, "--commit", "c1"], client=fake.client()) == 0
+    (hub,) = (r for r in fake.store.objects.values() if r["type"] == "edgeHub")
+    hub["data"]["roles"]["backHaulEdge"] = False
+    _ = capsys.readouterr()
+    assert main(["drift", *common], client=fake.client()) == 5
+    assert capsys.readouterr().out == (
+        'profiles/ut1-spoke.yaml segments["Global Segment"].vpn (device settings): the'
+        " role of ut1-hub-1 differs from the list; the next apply sends: enable"
+        " backhaul ut1-hub-1 on Profile ut1-spoke (Global Segment)\n"
+    )
+    assert main(["apply", *common, "--commit", "c2"], client=fake.client()) == 0
+    assert main(["drift", *common], client=fake.client()) == 0

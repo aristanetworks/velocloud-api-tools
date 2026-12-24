@@ -71,8 +71,8 @@ async def test_hubs_are_read_and_replaced_by_assignment(fake: FakeVco) -> None:
         ENABLE_HUB,
         ENABLE_BACKHAUL,
         UPDATE,
-        DISABLE_BACKHAUL,
         UPDATE,
+        DISABLE_BACKHAUL,
     ]
 
 
