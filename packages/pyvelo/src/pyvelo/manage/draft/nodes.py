@@ -19,11 +19,13 @@ from pyvelo.manage.draft.fields import (
     ItemsKind,
     annotated_kind,
     check_value,
-    field_type,
+    code_text,
+    key_adapter,
     kind_of,
 )
-from pyvelo.manage.flatten import FieldPath, render_path
+from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.model.common import names_of
+from pyvelo.manage.read import field_adapter
 
 type Node = Section | Items
 type Settings = Mapping[str, object | Settings]
@@ -82,16 +84,19 @@ class _Node:
     @property
     def where(self) -> str:
         """Where it lies, as an error names it: the object, then the path."""
-        if self.parent is None:
-            return self.name
-        top = self.parent
+        return self._named(self.path)
+
+    def _named(self, path: FieldPath) -> str:
+        top: _Node = self
         while top.parent is not None:
             top = top.parent
-        return f"{top.name}: {render_path(self.path)}"
+        if not path or not isinstance(top, Section):
+            return top.name
+        return f"{top.name}: {code_text(top.model, path)}"
 
     def where_of(self, name: str) -> str:
         """Where the setting or item *name* of it lies."""
-        return f"{self.where}.{name}" if self.parent else f"{self.where}: {name}"
+        return self._named((*self.path, name))
 
     def check_held(self) -> None:
         """Refuse an edit or a read of what was removed or could not be read."""
@@ -171,7 +176,9 @@ class Section(_Node):
         """Set the plain setting *name*, turning its section on."""
         self.check_held()
         self.check_read(name)
-        checked = check_value(field_type(self.model, name), value, self.where_of(name))
+        checked = check_value(
+            field_adapter(self.model, name), value, self.where_of(name)
+        )
         if isinstance(self.parent, Items) and self.parent.kind.name == name:
             self.parent.rename(self, str(checked))
         self.values[name] = checked
@@ -340,7 +347,7 @@ class Items(_Node):
     def _key(self, name: object) -> object:
         if self.kind.key is None:
             return name
-        return check_value(self.kind.key, name, self.where)
+        return check_value(key_adapter(self.kind.key), name, self.where)
 
     def _free(self, name: str) -> None:
         if name in self.names:

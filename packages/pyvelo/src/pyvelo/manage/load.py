@@ -78,6 +78,23 @@ class Documents:
     edges: Mapping[str, Edge]
     files: Mapping[ResourceKey, PurePosixPath]
 
+    @classmethod
+    def of(
+        cls,
+        target: Target,
+        resources: Mapping[ResourceKey, Resource],
+        files: Mapping[ResourceKey, PurePosixPath],
+    ) -> Self:
+        """*resources*, sorted by kind."""
+        return cls(
+            target=target,
+            address_groups=_of_kind(resources, AddressGroup),
+            service_groups=_of_kind(resources, ServiceGroup),
+            profiles=_of_kind(resources, Profile),
+            edges=_of_kind(resources, Edge),
+            files=files,
+        )
+
     def _groups(self) -> dict[Kind, Mapping[str, Resource]]:
         return {
             "AddressGroup": self.address_groups,
@@ -278,11 +295,4 @@ def load_documents(root: Path) -> Documents:
         problems.append(Problem(TARGET_FILE, "", "file is missing"))
     if problems or target is None:
         raise DocumentError(tuple(problems))
-    return Documents(
-        target=target,
-        address_groups=_of_kind(found, AddressGroup),
-        service_groups=_of_kind(found, ServiceGroup),
-        profiles=_of_kind(found, Profile),
-        edges=_of_kind(found, Edge),
-        files=files,
-    )
+    return Documents.of(target, found, files)

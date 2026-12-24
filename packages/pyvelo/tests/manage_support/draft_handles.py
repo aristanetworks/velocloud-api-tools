@@ -17,10 +17,9 @@ import pyvelo.manage.draft
 from pydantic import BaseModel
 from pydantic.fields import FieldInfo
 from pyvelo.core.fields import is_union
-from pyvelo.manage.draft.fields import LIFTED
 from pyvelo.manage.flatten import is_model, item_type, shape_of, unwrap
 from pyvelo.manage.model.edge import EdgeSegment
-from pyvelo.manage.model.profile import Segment
+from pyvelo.manage.model.profile import LIFTED, Segment
 from pyvelo.manage.ownership import KeyedMap, Ordered
 
 TARGET: Final = Path(pyvelo.manage.draft.__path__[0], "handles.py")

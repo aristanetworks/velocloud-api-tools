@@ -482,3 +482,15 @@ async def test_the_folder_of_one_target_is_not_taken_for_the_state_folder(
     with pytest.raises(DraftError, match="holds no state"):
         async with edit(fake.client(), state=tmp_path / U1.target.name):
             pass
+
+
+async def test_a_plan_says_who_a_comment_added_to_a_rule_is_saved_as(
+    fake: FakeVco,
+) -> None:
+    async with edit(fake.client()) as draft:
+        firewall = (await draft.profile(PROFILE)).firewall
+        name = firewall.names()[0]
+        firewall[name].comments = [*(firewall[name].comments or ()), "ticket 2"]
+        (note,) = (await draft.plan()).notes
+    assert f'firewall["{name}"]' in note
+    assert "your name and today's date" in note

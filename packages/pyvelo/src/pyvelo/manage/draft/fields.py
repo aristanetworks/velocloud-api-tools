@@ -4,20 +4,20 @@ Kind of a field: a section's model, items (a list or a map of them), or a plain 
 """
 
 import functools
-import json
-from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Annotated, Final, cast, get_args, get_origin
+from typing import Final, cast, get_args, get_origin
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
 from pyvelo.manage.flatten import FieldPath, is_model, item_type, shape_of
 from pyvelo.manage.load import validation_problems
-from pyvelo.manage.model.profile import FirewallRule
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.model.profile import LIFTED, FirewallRule
+from pyvelo.manage.model_path import known_steps, setting_text
 from pyvelo.manage.ownership import Granular, KeyedMap, Ordered
 
-LIFTED: Final[Mapping[type[BaseModel], str]] = {FirewallRule: "match"}
-"""A field whose own settings a handle has on the model that holds it."""
+_GLOBAL: Final = f'segments["{GLOBAL_SEGMENT}"].'
+_MATCH: Final = LIFTED[FirewallRule]
 
 
 class DraftError(ValueError):
@@ -64,36 +64,10 @@ def annotated_kind(annotation: object, metadata: tuple[object, ...] = ()) -> Fie
     return None if annotated_kind(kind.item) is None else kind
 
 
-def setting_text(model: type[BaseModel], path: FieldPath) -> str:
-    """*path* in *model* as code writes it: bgp.neighbors["192.0.2.1"].remote_as."""
-    return _walked(model, path)[0]
-
-
-def _walked(model: type[BaseModel], path: FieldPath) -> tuple[str, FieldKind]:
-    """*path* in *model* as code writes it, and what it holds."""
-    text = ""
-    kind: FieldKind = model
-    for name in path:
-        if isinstance(kind, ItemsKind):
-            text += f"[{json.dumps(name, ensure_ascii=False)}]"
-            kind = annotated_kind(kind.item)
-        else:
-            text += f".{name}" if text else name
-            known = kind is not None and name in kind.model_fields
-            kind = kind_of(kind, name) if kind is not None and known else None
-    return text, kind
-
-
-def is_named_list(model: type[BaseModel], path: FieldPath) -> bool:
-    """Whether *path* in *model* is a list of items with names, such as rules."""
-    kind = _walked(model, path)[1]
-    return isinstance(kind, ItemsKind) and kind.name is not None
-
-
-def check_value(annotation: object, value: object, where: str) -> object:
-    """*value* as *annotation* takes it; refused, naming *where*, when it does not."""
+def check_value(adapter: TypeAdapter[object], value: object, where: str) -> object:
+    """*value* as *adapter* takes it; refused, naming *where*, when it does not."""
     try:
-        return _adapter(annotation).validate_python(value)
+        return adapter.validate_python(value)
     except ValidationError as error:
         raise refusal(where, error) from None
 
@@ -105,15 +79,19 @@ def refusal(where: str, error: ValidationError) -> DraftError:
 
 
 @functools.cache
-def _adapter(annotation: object) -> TypeAdapter[object]:
+def key_adapter(annotation: object) -> TypeAdapter[object]:
+    """The adapter that validates a map's key, annotated *annotation*."""
     # An annotation read from a model at run time has no static type.
     return TypeAdapter(cast("type[object]", annotation))
 
 
-@functools.cache
-def field_type(model: type[BaseModel], name: str) -> object:
-    """The annotation of the field *name* of *model*, with its constraints."""
-    info = model.model_fields[name]
-    if not info.metadata:
-        return info.annotation
-    return Annotated[info.annotation, *info.metadata]
+def code_text(model: type[BaseModel], path: FieldPath) -> str:
+    """*path* in *model* as a draft's code writes it: firewall["a"].source.
+
+    Without the Global Segment it may lie in, and without the match of a rule.
+    """
+    steps = known_steps(model, path)
+    below = len(steps)
+    if steps and steps[-1].role == "item" and path[below : below + 1] == (_MATCH,):
+        path = (*path[:below], *path[below + 1 :])
+    return setting_text(model, path).removeprefix(_GLOBAL)

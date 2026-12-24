@@ -1,7 +1,10 @@
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from pyvelo.manage.flatten import parse_path, render_path
+from pyvelo.manage.flatten import FieldPath, parse_path, render_path
+from pyvelo.manage.model import RESOURCES
+from pyvelo.manage.model_path import setting_text
+from pyvelo.manage.ownership import Kind
 
 
 def test_render_path_examples() -> None:
@@ -31,3 +34,20 @@ def test_parse_path_rejects_malformed_text(text: str) -> None:
 def test_root_path_is_empty_text() -> None:
     assert render_path(()) == ""
     assert parse_path("") == ()
+
+
+@pytest.mark.parametrize(
+    ("kind", "path", "text"),
+    [
+        ("Profile", ("interfaces", "GE1", "mode"), 'interfaces["GE1"].mode'),
+        ("Edge", ("overrides", "interfaces", "GE1"), 'overrides.interfaces["GE1"]'),
+        ("Edge", ("wan_links", "isp-a", "mode"), 'wan_links["isp-a"].mode'),
+        ("AddressGroup", ("prefixes", "10.9.0.0/16"), 'prefixes["10.9.0.0/16"]'),
+        ("Profile", ("segments", "S", "firewall", "a"), 'segments["S"].firewall["a"]'),
+    ],
+)
+def test_an_entry_is_written_in_brackets_and_reads_back(
+    kind: Kind, path: FieldPath, text: str
+) -> None:
+    assert setting_text(RESOURCES[kind], path) == text
+    assert parse_path(text) == path

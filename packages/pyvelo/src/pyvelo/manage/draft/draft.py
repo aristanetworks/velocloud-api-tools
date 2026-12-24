@@ -7,6 +7,7 @@ from pathlib import Path, PurePosixPath
 from typing import Final, NamedTuple, final, override
 
 from pyvelo.client.protocol import VcoClientProtocol
+from pyvelo.manage.changes import Change, change_lines
 from pyvelo.manage.draft.building import (
     edited,
     object_node,
@@ -18,9 +19,7 @@ from pyvelo.manage.draft.handles import EdgeHandle, ProfileHandle
 from pyvelo.manage.draft.loading import Enterprise, label_of, recorded_ids
 from pyvelo.manage.draft.nodes import Section
 from pyvelo.manage.draft.planning import (
-    Change,
     DraftPlan,
-    change_lines,
     draft_plan,
     outside_changes,
 )
@@ -30,12 +29,10 @@ from pyvelo.manage.flatten import Flat, flatten
 from pyvelo.manage.load import Documents
 from pyvelo.manage.markers import references
 from pyvelo.manage.model import (
-    AddressGroup,
     Edge,
     Profile,
     Resource,
     ResourceKey,
-    ServiceGroup,
     Target,
 )
 from pyvelo.manage.observe import ObserveError
@@ -231,16 +228,11 @@ class Draft:
         return found
 
     def _documents(self, resources: Mapping[ResourceKey, Resource]) -> Documents:
-        return Documents(
-            target=Target(
-                kind="Target", name=_NAME, vco=_NAME, enterprise=self._enterprise.name
-            ),
-            address_groups=_of_kind(resources, AddressGroup),
-            service_groups=_of_kind(resources, ServiceGroup),
-            profiles=_of_kind(resources, Profile),
-            edges=_of_kind(resources, Edge),
-            files={key: PurePosixPath(label_of(key)) for key in resources},
+        target = Target(
+            kind="Target", name=_NAME, vco=_NAME, enterprise=self._enterprise.name
         )
+        files = {key: PurePosixPath(label_of(key)) for key in resources}
+        return Documents.of(target, resources, files)
 
     def _readings(self, values: _Values) -> dict[ResourceKey, Flat]:
         return {key: flatten(self._read[key].value) for key in values}
@@ -285,12 +277,6 @@ class Draft:
         schedule = full_schedule(planned)
         plan = draft_plan(planned.plan, schedule, self._readings(values))
         return values, plan, _Run(schedule, planned.context, store)
-
-
-def _of_kind[R: Resource](
-    resources: Mapping[ResourceKey, Resource], kind: type[R]
-) -> dict[str, R]:
-    return {k.name: v for k, v in resources.items() if isinstance(v, kind)}
 
 
 @asynccontextmanager

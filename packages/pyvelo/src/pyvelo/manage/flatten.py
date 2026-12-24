@@ -95,6 +95,11 @@ def render_value(value: Value) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
+def render_bare(value: Value) -> str:
+    """*value* for a person to read: a string bare, anything else as JSON."""
+    return value if isinstance(value, str) else render_value(value)
+
+
 def parse_path(text: str) -> FieldPath:
     """The field path that `render_path` writes as *text*."""
     segments: list[str] = []

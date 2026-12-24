@@ -153,7 +153,7 @@ def test_a_removed_rule_refuses_edits_even_when_its_name_is_used_again(
     rule = branch.firewall["block-a"]
     branch.firewall.remove("block-a")
     _ = branch.firewall.add_first("block-a", action="allow")
-    with pytest.raises(DraftError, match="block-a was removed from the draft"):
+    with pytest.raises(DraftError, match=r'"block-a"\] was removed'):
         rule.action = "allow"
     with pytest.raises(DraftError, match="was removed from the draft"):
         _ = rule.action
@@ -336,3 +336,15 @@ def test_a_removed_rule_has_no_position(lettered: FirewallRulesHandle) -> None:
         _ = rule.position
     with pytest.raises(DraftError, match="was removed"):
         rule.position = 1
+
+
+def test_an_error_names_a_setting_as_code_writes_it(
+    branch: ProfileHandle, edge: EdgeHandle
+) -> None:
+    rule = branch.firewall["block-a"]
+    assert repr(rule) == '<profile Branch: firewall["block-a"]>'
+    with pytest.raises(DraftError) as refused:
+        rule.source = "nowhere"
+    assert str(refused.value).startswith('profile Branch: firewall["block-a"].source: ')
+    with pytest.raises(DraftError, match=r"^edge Site: bgp\.local_as: "):
+        edge.bgp.local_as = -1

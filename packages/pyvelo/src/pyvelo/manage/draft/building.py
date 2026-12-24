@@ -8,10 +8,11 @@ from collections.abc import Mapping
 
 from pydantic import BaseModel, ValidationError
 
-from pyvelo.manage.draft.fields import DraftError, check_value, field_type, refusal
+from pyvelo.manage.draft.fields import DraftError, check_value, refusal
 from pyvelo.manage.draft.nodes import Node, Section
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.load import validation_problems
+from pyvelo.manage.read import field_adapter
 
 
 def object_node(
@@ -87,7 +88,9 @@ def _parts(section: Section) -> dict[str, object]:
         parts[name] = (
             _partly_built(node)
             if node.on and node.partly_read
-            else check_value(field_type(section.model, name), node.plain(), node.where)
+            else check_value(
+                field_adapter(section.model, name), node.plain(), node.where
+            )
         )
     return parts
 

@@ -1,6 +1,8 @@
 """Reading a field path against the user model: what each segment names."""
 
-from collections.abc import Iterable, Sequence
+import contextlib
+import json
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -61,9 +63,38 @@ def model_steps(model: type[BaseModel], path: FieldPath) -> tuple[PathStep, ...]
     """What each segment of *path* names, read from *model*'s fields and shapes."""
     if not path:
         raise PathRefused(path, "the path is empty")
+    return tuple(_steps(model, path))
+
+
+def known_steps(model: type[BaseModel], path: FieldPath) -> tuple[PathStep, ...]:
+    """The steps of *path* in *model*, up to any part below a value written whole."""
+    steps: list[PathStep] = []
+    with contextlib.suppress(PathRefused):
+        steps.extend(_steps(model, path))
+    return tuple(steps)
+
+
+def setting_text(model: type[BaseModel], path: FieldPath) -> str:
+    """*path* with each entry in brackets: bgp.neighbors["192.0.2.1"].remote_as."""
+    steps = known_steps(model, path)
+    text = "".join(
+        f".{name}"
+        if n >= len(steps) or steps[n].role == "field"
+        else f"[{json.dumps(name, ensure_ascii=False)}]"
+        for n, name in enumerate(path)
+    )
+    return text.removeprefix(".")
+
+
+def is_ordered(model: type[BaseModel], path: FieldPath) -> bool:
+    """Whether *path* in *model* is a list of named items whose order counts."""
+    steps = known_steps(model, path)
+    return len(steps) == len(path) > 0 and isinstance(steps[-1].shape, Ordered)
+
+
+def _steps(model: type[BaseModel], path: FieldPath) -> Iterator[PathStep]:
     core: object = model
     shape: Shape = Granular()
-    steps: list[PathStep] = []
     for segment in path:
         role: Role
         match shape:
@@ -90,8 +121,7 @@ def model_steps(model: type[BaseModel], path: FieldPath) -> tuple[PathStep, ...]
                 core, shape, role = item_type(core), Atomic(), "item"
             case _:
                 raise PathRefused(path, "it lies under a value written whole")
-        steps.append(PathStep(segment, role, shape))
-    return tuple(steps)
+        yield PathStep(segment, role, shape)
 
 
 def is_order(steps: Sequence[PathStep], value: Value) -> bool:

@@ -4,7 +4,7 @@ from itertools import pairwise
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from pyvelo.manage.draft.listed import entry_lines, move_lines, moved
+from pyvelo.manage.listed import entry_lines, move_lines, moved
 
 RULES = [f"rule-{n:03}" for n in range(1, 301)]
 

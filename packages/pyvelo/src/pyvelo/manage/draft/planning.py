@@ -2,93 +2,19 @@
 
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, replace
-from typing import Final, override
+from typing import override
 
-from pyvelo.core.json import ABSENT, Json, Value, is_dict, is_list
-from pyvelo.manage.compare import (
-    OUTSIDE,
-    Action,
-    FieldChange,
-    FieldOutcome,
-    same_value,
-)
-from pyvelo.manage.draft.fields import LIFTED, is_named_list, setting_text
-from pyvelo.manage.draft.listed import entry_lines, move_lines, moved, place
+from pyvelo.core.json import ABSENT
+from pyvelo.manage.changes import Change, change_lines, changes_of, indented
+from pyvelo.manage.compare import OUTSIDE, Action, FieldChange, FieldOutcome, same_value
+from pyvelo.manage.draft.fields import code_text
 from pyvelo.manage.draft.loading import label_of
-from pyvelo.manage.flatten import FieldPath, Flat, render_value
+from pyvelo.manage.flatten import FieldPath, Flat
 from pyvelo.manage.model import RESOURCES, ResourceKey
-from pyvelo.manage.model.common import GLOBAL_SEGMENT
-from pyvelo.manage.model.profile import FirewallRule
 from pyvelo.manage.plan import Plan
+from pyvelo.manage.rule_comments import comments_added
 from pyvelo.manage.schedule import Schedule
 from pyvelo.manage.steps import HoldCause, Write, render_step
-
-_GLOBAL: Final = f'segments["{GLOBAL_SEGMENT}"].'
-_MATCH: Final = LIFTED[FirewallRule]
-
-
-@dataclass(frozen=True)
-class Change:
-    """One setting a draft changes: where, and its value before and after."""
-
-    object: str
-    """The profile or edge, such as profile Branch."""
-    setting: str
-    """The setting, as it is written in code: bgp.local_as."""
-    before: Value
-    """The VCO's value; ABSENT when it has none."""
-    after: Value
-    """The draft's value; ABSENT when it removes it."""
-
-    @override
-    def __str__(self) -> str:
-        """One line: + for added, - for removed, ~ for changed."""
-        if self.before is ABSENT:
-            return f"+ {self.setting}: {_shown(self.after)}"
-        if self.after is ABSENT:
-            return f"- {self.setting} (was {_shown(self.before)})"
-        return f"~ {self.setting}: {_shown(self.before)} -> {_shown(self.after)}"
-
-
-@dataclass(frozen=True)
-class AddedItem(Change):
-    """An item added to a list where the order counts."""
-
-    place: str
-    """Where it goes: first, or after another."""
-
-    @override
-    def __str__(self) -> str:
-        """One line, with its place."""
-        return f"+ {self.setting}, {self.place}: {_shown(self.after)}"
-
-
-@dataclass(frozen=True)
-class OrderChange(Change):
-    """Items of a list in another order: the names before and after."""
-
-    @override
-    def __str__(self) -> str:
-        """A line per item, or block of them, that moved."""
-        return "\n".join(
-            move_lines(self.setting, _names(self.before), _names(self.after))
-        )
-
-
-@dataclass(frozen=True)
-class EntriesChange(Change):
-    """A list of entries without names: all of them before and after."""
-
-    @override
-    def __str__(self) -> str:
-        """A line per entry removed or added."""
-        before = self.before if is_list(self.before) else []
-        after = self.after if is_list(self.after) else []
-        return "\n".join(entry_lines(self.setting, before, after, _shown))
-
-
-def _names(value: Value) -> list[str]:
-    return [str(name) for name in value] if is_list(value) else []
 
 
 @dataclass(frozen=True)
@@ -110,112 +36,30 @@ class DraftPlan:
     def __str__(self) -> str:
         """The refusals, or the changes by object, then the writes."""
         if self.refused:
-            return "\n".join(["refused; nothing can be sent", *_indented(self.refused)])
+            return "\n".join(["refused; nothing can be sent", *indented(self.refused)])
         if not self.changes:
             return "no changes"
-        lines = [*change_lines(self.changes), "writes", *_indented(self.calls)]
+        lines = [*change_lines(self.changes), "writes", *indented(self.calls)]
         if self.notes:
-            lines += ["note", *_indented(self.notes)]
+            lines += ["note", *indented(self.notes)]
         if self.filled:
             lines += ["also adds these defaults, as a save in the VCO does"]
-            lines += _indented(self.filled)
+            lines += indented(self.filled)
         return "\n".join(lines)
 
 
-def change_lines(changes: Collection[Change]) -> list[str]:
-    """*changes* as text, under the object each is of."""
-    lines: list[str] = []
-    for name in dict.fromkeys(change.object for change in changes):
-        lines.append(name)
-        for change in changes:
-            if change.object == name:
-                lines += _indented(str(change).splitlines())
-    return lines
-
-
-def _indented(lines: Collection[str] | Iterator[str]) -> list[str]:
-    return [f"  {line}" for line in lines]
-
-
-def _shown(value: Value) -> str:
-    if is_dict(value):
-        stated = {
-            name: item
-            for name, item in _flat_rule(value).items()
-            if name != "name" and item not in (None, [], {})
-        }
-        return ", ".join(f"{name} {_shown(v)}" for name, v in stated.items())
-    if is_list(value) and all(isinstance(item, str) for item in value):
-        return ", ".join(map(str, value)) or "(none)"
-    return value if isinstance(value, str) else render_value(value)
-
-
-def _flat_rule(value: Mapping[str, Json]) -> dict[str, Json]:
-    match = value.get(_MATCH)
-    rest = {name: item for name, item in value.items() if name != _MATCH}
-    return {**rest, **match} if is_dict(match) else dict(value)
-
-
 def _setting(key: ResourceKey, path: FieldPath) -> str:
-    """*path* in *key* as code writes it, without the Global Segment it may lie in."""
-    text = setting_text(RESOURCES[key.kind], path)
-    return text.removeprefix(_GLOBAL)
+    return code_text(RESOURCES[key.kind], path)
 
 
-def _or_absent(value: Json) -> Value:
-    return ABSENT if value is None else value
-
-
-def _split(change: Change) -> Iterator[Change]:
-    """*change*, or one per setting when both of its values are the settings of one."""
-    if not (is_dict(change.before) and is_dict(change.after)):
-        yield change
-        return
-    before, after = _flat_rule(change.before), _flat_rule(change.after)
-    for name in dict.fromkeys([*before, *after]):
-        was, now = (_or_absent(v.get(name)) for v in (before, after))
-        if was != now:
-            yield Change(change.object, f"{change.setting}.{name}", was, now)
-
-
-def _changes(plan: Plan, edited: Collection[ResourceKey]) -> Iterator[Change]:
-    applied = [
-        (key, change)
-        for key, change in _of(plan, edited)
-        if change.outcome is FieldOutcome.APPLY
-    ]
-    orders = {
-        (key, change.path): _names(change.desired)
-        for key, change in applied
-        if is_named_list(RESOURCES[key.kind], change.path)
-    }
-    for key, change in applied:
-        label, setting = label_of(key), _setting(key, change.path)
-        before, after = change.observed, change.desired
-        if (key, change.path) in orders:
-            if moved(_names(before), _names(after)):
-                yield OrderChange(label, setting, before, after)
-        elif before is ABSENT and (names := orders.get((key, change.path[:-1]))):
-            at = place(names, names.index(change.path[-1]) + 1)
-            yield AddedItem(label, setting, before, after, at)
-        elif _has_entries(before) or _has_entries(after):
-            yield EntriesChange(label, setting, before, after)
-        elif {} not in (before, after):
-            yield from _split(Change(label, setting, before, after))
-
-
-def _has_entries(value: Value) -> bool:
-    return is_list(value) and any(is_dict(entry) for entry in value)
-
-
-def _notes(changes: Collection[Change]) -> Iterator[str]:
-    """That a new or renamed rule's comments are saved as the caller's, now."""
-    for change in changes:
-        rule = change.after if change.before is ABSENT else None
-        if is_dict(rule) and rule.get("comments"):
+def _notes(plan: Plan, edited: Collection[ResourceKey]) -> Iterator[str]:
+    """Whose name and which date the VCO saves with each comment that is new."""
+    for key, change in comments_added(plan.resources):
+        if key in edited:
+            new = ", a new or renamed rule," if change.observed is ABSENT else ""
             yield (
-                f"{change.object}: the comments of {change.setting}, a new or renamed"
-                " rule, are saved with your name and today's date"
+                f"{label_of(key)}: the comments added to {_setting(key, change.path)}"
+                f"{new} are saved with your name and today's date"
             )
 
 
@@ -278,7 +122,14 @@ def draft_plan(
     if refused:
         return DraftPlan(refused=refused)
     writes = [step for step in schedule.steps if isinstance(step, Write)]
-    changes = tuple(_changes(plan, edited))
+    changes = tuple(
+        change
+        for found in plan.resources
+        if found.key in edited
+        for change in changes_of(
+            found.key, label_of(found.key), found.changes, _setting
+        )
+    )
     return DraftPlan(
         changes,
         tuple(
@@ -293,5 +144,5 @@ def draft_plan(
             for write in writes
             if write.completes
         ),
-        tuple(_notes(changes)),
+        tuple(_notes(plan, edited)),
     )
