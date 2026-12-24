@@ -34,6 +34,13 @@ OBJECT_GROUP_TYPES: Final[Mapping[ObjectGroupKind, ObjectGroupType]] = {
 }
 """The VCO object group type of each object group kind."""
 type Module = Literal["deviceSettings", "QOS", "firewall", "WAN"]
+MODULE_NAMES: Final[Mapping[Module, str]] = {
+    "deviceSettings": "device settings",
+    "QOS": "business policy",
+    "firewall": "firewall",
+    "WAN": "WAN links",
+}
+"""What a VeloCloud user calls each module; for text a person reads, never the wire."""
 
 PROFILE_MODULES: Final[frozenset[Module]] = frozenset(
     {"deviceSettings", "QOS", "firewall"}
@@ -133,13 +140,19 @@ def modules_by_name(rows: Iterable[Json]) -> dict[str, dict[str, Json]]:
     return by_name(map(_object, rows))
 
 
+def _shown(names: Iterable[Module]) -> str:
+    return ", ".join(MODULE_NAMES[name] for name in sorted(names))
+
+
 def _required(
-    modules: Mapping[str, dict[str, Json]], names: frozenset[str]
+    modules: Mapping[str, dict[str, Json]], names: frozenset[Module]
 ) -> dict[str, dict[str, Json]]:
-    if missing := sorted(names - modules.keys()):
-        raise ValueError(f"its configuration lacks module {', '.join(missing)}")
-    if empty := sorted(n for n in names if not is_dict(modules[n].get("data"))):
-        raise ValueError(f"its module {', '.join(empty)} holds no data object")
+    missing: list[Module] = [n for n in names if n not in modules]
+    if missing:
+        raise ValueError(f"its configuration lacks module {_shown(missing)}")
+    empty: list[Module] = [n for n in names if not is_dict(modules[n].get("data"))]
+    if empty:
+        raise ValueError(f"its module {_shown(empty)} holds no data object")
     return {name: modules[name] for name in names}
 
 

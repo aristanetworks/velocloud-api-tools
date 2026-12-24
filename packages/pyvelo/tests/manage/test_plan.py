@@ -214,12 +214,14 @@ V6_LISTS: Final = tuple(
 
 
 def lacks(module: str, *blocks: str) -> str:
-    return f"Profile {module} lacks blocks a UI save adds: {', '.join(blocks)}\n"
+    return (
+        f"Profile {module} lacks defaults a save in the VCO adds: {', '.join(blocks)}\n"
+    )
 
 
 STAGE_18_LACKS: Final = (
     lacks(
-        "ut1-hub deviceSettings",
+        "ut1-hub device settings",
         *(
             ROUTED + block
             for block in (
@@ -246,7 +248,7 @@ STAGE_18_LACKS: Final = (
             )
         ),
     )
-    + lacks("ut1-hub QOS", "qoe")
+    + lacks("ut1-hub business policy", "qoe")
     + lacks(
         "ut1-hub firewall",
         "atp_enabled",
@@ -266,7 +268,7 @@ STAGE_18_LACKS: Final = (
         "segments.outbound.securityServiceGroup (1 row)",
     )
     + lacks(
-        "ut1-spoke deviceSettings",
+        "ut1-spoke device settings",
         *(
             ROUTED + block
             for block in (
@@ -294,7 +296,10 @@ STAGE_18_LACKS: Final = (
         ),
     )
     + lacks("ut1-spoke firewall", *V6_LISTS, "segments.outbound.loggingEnabled (1 row)")
-    + "5 profile modules lack blocks a UI save adds; a completing run adds them\n"
+    + (
+        "5 profile modules lack defaults a save in the VCO adds; a completing run"
+        " adds them\n"
+    )
 )
 
 
@@ -308,9 +313,32 @@ def test_observe_command_prints_observations_and_compliance(
     observations = read_snapshot(snapshot(stage))
     assert any(o.held for o in observations.values()) is (status == 4)
     assert (
-        main(["observe", str(HUB_AND_SPOKES)], client=LabVco(stage).client()) == status
+        main(
+            ["observe", str(HUB_AND_SPOKES), "--show-defaults"],
+            client=LabVco(stage).client(),
+        )
+        == status
     )
     assert capsys.readouterr().out == render_observations(observations) + compliance
+
+
+def test_observe_command_counts_the_defaults_a_profile_lacks(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    vco = LabVco("18-spoke2-guest-override")
+    assert main(["observe", str(HUB_AND_SPOKES)], client=vco.client()) == 0
+    assert [
+        line for line in capsys.readouterr().out.splitlines() if " lacks " in line
+    ] == [
+        f"Profile {settings} a save in the VCO adds"
+        for settings in (
+            "ut1-hub device settings lacks 20 defaults",
+            "ut1-hub business policy lacks 1 default",
+            "ut1-hub firewall lacks 17 defaults",
+            "ut1-spoke device settings lacks 20 defaults",
+            "ut1-spoke firewall lacks 4 defaults",
+        )
+    ]
 
 
 def test_observe_command_refuses_another_enterprise(

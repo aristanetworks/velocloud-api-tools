@@ -60,9 +60,9 @@ def test_drift_prints_each_outside_change_and_writes_nothing(
     assert capsys.readouterr().out == (
         f"{GROUP_FILE} name: renamed outside the run to elsewhere, was"
         " ut1-dc-servers\n"
-        f'{GROUP_FILE} prefixes["10.7.0.0/16"] (object): last applied and files'
+        f'{GROUP_FILE} prefixes["10.7.0.0/16"]: last applied and files'
         " absent, VCO true\n"
-        f'{GROUP_FILE} prefixes["10.99.0.0/16"] (object): last applied and files'
+        f'{GROUP_FILE} prefixes["10.99.0.0/16"]: last applied and files'
         " true, VCO absent\n"
     )
     assert store_text(state) == stored
@@ -85,7 +85,7 @@ def test_drift_prints_a_conflict_with_its_refusal(
     assert capsys.readouterr().out == (
         "refused: Profile ut1-spoke vlans.guest.dhcp: last applied, files and"
         " VCO all differ\n"
-        "profiles/ut1-spoke.yaml vlans.guest.dhcp (deviceSettings): last applied"
+        "profiles/ut1-spoke.yaml vlans.guest.dhcp (device settings): last applied"
         ' {"lease":"4h","mode":"server","options":[]},'
         ' files {"lease":"12h","mode":"server","options":[]},'
         ' VCO {"lease":"1h","mode":"server","options":[]}\n'

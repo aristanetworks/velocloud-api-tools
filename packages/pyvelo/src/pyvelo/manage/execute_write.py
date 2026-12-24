@@ -7,7 +7,7 @@ from typing import NamedTuple
 from pydantic import ValidationError
 
 from pyvelo.core.json import Json, same_json
-from pyvelo.manage.bindings.base import Names, Source
+from pyvelo.manage.bindings.base import Names
 from pyvelo.manage.bindings.desired import Desired, PutError
 from pyvelo.manage.bindings.edge_lan import EdgeLan
 from pyvelo.manage.bindings.helpers import edge_profile_data, module_data
@@ -56,13 +56,6 @@ class ModuleWrite:
     """The keys the reading held before the write and the write left as they were."""
 
 
-def module_of(source: Source) -> Module:
-    """*source* as a module; PutError for a record or object."""
-    if source in ("record", "object"):
-        raise PutError(f"{source} is not a module")
-    return source
-
-
 def _wire(snapshot: Snapshot, key: ResourceKey) -> ProfileWire | EdgeWire:
     try:
         wire = wire_of(snapshot, key)
@@ -100,7 +93,7 @@ def _released(held: Iterable[FieldPath], step: Write) -> frozenset[FieldPath]:
 
 
 def _put(step: Write, fetched: Snapshot, context: Context) -> _Put | _Creation:
-    key, source = step.resource, module_of(step.source)
+    key, source = step.resource, step.source
     read = _wire(fetched, key)
     ctx = Desired.of(fetched, context.version(), comment_stamp=context.comment_stamp)
     if step.creation:
@@ -178,13 +171,13 @@ def put_data(step: Write, fetched: Snapshot, context: Context) -> PutModule | No
         put = _put(step, fetched, context)
     except (PutError, ValidationError):
         return None
-    _, data, refs = module_payload(put.after, module_of(step.source))
+    _, data, refs = module_payload(put.after, step.source)
     return PutModule(data, refs)
 
 
 def build_write(step: Write, fetched: Snapshot, context: Context) -> ModuleWrite:
     """*step*'s update over the *fetched* wire, with the fill it carries."""
-    key, source = step.resource, module_of(step.source)
+    key, source = step.resource, step.source
     put = _put(step, fetched, context)
     # The fill goes after the put: bindings rebuild rows from templates lacking it.
     if isinstance(put, _Creation):

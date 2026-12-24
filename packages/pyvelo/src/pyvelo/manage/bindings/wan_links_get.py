@@ -36,7 +36,7 @@ from pyvelo.manage.model.wan_link import (
     WanLink,
     wan_link_problems,
 )
-from pyvelo.manage.snapshot import EdgeWire
+from pyvelo.manage.snapshot import MODULE_NAMES, EdgeWire
 from pyvelo.wire.routed_rows import PORT_OVERLAYS, PortRole
 
 type LinkDiscovery = Literal["AUTO_DISCOVERED", "USER_DEFINED"]
@@ -324,7 +324,9 @@ def _wan_links(lan: EdgeLan) -> Read[dict[str, WanLink] | None]:
     rows = wan_link_rows(lan.wire)
     kinds = [row.get("discovery") for row in rows]
     if unknown := [k for k in kinds if k not in get_args(LinkDiscovery.__value__)]:
-        return Unrepresentable(f"WAN: a link has discovery {render_value(unknown[0])}")
+        return Unrepresentable(
+            f"{MODULE_NAMES['WAN']}: a link has discovery {render_value(unknown[0])}"
+        )
     users = [
         row for row, kind in zip(rows, kinds, strict=True) if kind == "USER_DEFINED"
     ]

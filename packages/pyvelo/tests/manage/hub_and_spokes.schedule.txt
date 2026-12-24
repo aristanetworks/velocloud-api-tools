@@ -1,23 +1,23 @@
 build
   1. create AddressGroup ut1-dc-servers
   2. create Profile ut1-hub
-  3. write Profile ut1-hub firewall (creation settings) (completes: adds the blocks a UI save adds)
-  4. write Profile ut1-hub deviceSettings (completes: adds the blocks a UI save adds)
-  5. write Profile ut1-hub QOS (completes: adds the blocks a UI save adds)
-  6. write Profile ut1-hub firewall (completes: adds the blocks a UI save adds)
+  3. write Profile ut1-hub firewall (creation settings) (also adds defaults, as a save in the VCO does)
+  4. write Profile ut1-hub device settings (also adds defaults, as a save in the VCO does)
+  5. write Profile ut1-hub business policy (also adds defaults, as a save in the VCO does)
+  6. write Profile ut1-hub firewall (also adds defaults, as a save in the VCO does)
   7. provision Edge ut1-hub-1 on ut1-hub (edge6X0, licence lab-licence)
   8. turn device secrets off on Edge ut1-hub-1
-  9. write Edge ut1-hub-1 deviceSettings
+  9. write Edge ut1-hub-1 device settings
   10. create Profile ut1-spoke
-  11. write Profile ut1-spoke firewall (creation settings) (completes: adds the blocks a UI save adds)
+  11. write Profile ut1-spoke firewall (creation settings) (also adds defaults, as a save in the VCO does)
   12. enable hub ut1-hub-1 on Profile ut1-spoke (Global Segment)
   13. enable backhaul ut1-hub-1 on Profile ut1-spoke (Global Segment)
-  14. write Profile ut1-spoke deviceSettings (completes: adds the blocks a UI save adds)
-  15. write Profile ut1-spoke QOS (completes: adds the blocks a UI save adds)
-  16. write Profile ut1-spoke firewall (completes: adds the blocks a UI save adds)
+  14. write Profile ut1-spoke device settings (also adds defaults, as a save in the VCO does)
+  15. write Profile ut1-spoke business policy (also adds defaults, as a save in the VCO does)
+  16. write Profile ut1-spoke firewall (also adds defaults, as a save in the VCO does)
   17. provision Edge ut1-spoke-1 on ut1-spoke (edge6X0, licence lab-licence)
   18. turn device secrets off on Edge ut1-spoke-1
-  19. write Edge ut1-spoke-1 deviceSettings
+  19. write Edge ut1-spoke-1 device settings
   20. provision Edge ut1-spoke-2 on ut1-spoke (edge6X0, licence lab-licence)
   21. turn device secrets off on Edge ut1-spoke-2
-  22. write Edge ut1-spoke-2 deviceSettings
+  22. write Edge ut1-spoke-2 device settings

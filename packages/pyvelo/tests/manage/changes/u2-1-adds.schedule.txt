@@ -1,7 +1,7 @@
 build
-  1. write Edge ut1-hub-1 deviceSettings
-  2. write Profile ut1-spoke deviceSettings
-  3. write Profile ut1-spoke QOS
+  1. write Edge ut1-hub-1 device settings
+  2. write Profile ut1-spoke device settings
+  3. write Profile ut1-spoke business policy
   4. write Profile ut1-spoke firewall
-  5. write Edge ut1-spoke-1 deviceSettings
-  6. write Edge ut1-spoke-2 deviceSettings
+  5. write Edge ut1-spoke-1 device settings
+  6. write Edge ut1-spoke-2 device settings

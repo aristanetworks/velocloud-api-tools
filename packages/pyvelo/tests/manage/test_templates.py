@@ -1,11 +1,12 @@
 import pytest
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.manage.bindings.put_helpers import segment_entry
+from pyvelo.manage.snapshot import Module
 from pyvelo.wire import TemplateName, template
 from templates_at import REDACTED, TEMPLATES, captured, key_paths, root
 
 
-def _items(stage: str, module: str, rows: str) -> list[dict[str, Json]]:
+def _items(stage: str, module: Module, rows: str) -> list[dict[str, Json]]:
     data = root(stage, "ut1-spoke", module)
     assert is_dict(data)
     found = segment_entry(data, "Global Segment", module)[rows]

@@ -63,7 +63,13 @@ async def test_an_edge_edit_is_one_write_of_that_setting(fake: FakeVco) -> None:
         assert (change.object, change.setting) == (f"edge {EDGE}", "bgp.local_as")
         assert (change.before, change.after) == (was, 65001)
         assert writes(fake) == []
-        assert plan.filled
+        (added,) = plan.filled
+        assert (added.object, added.settings) == (f"edge {EDGE}", "device settings")
+        assert "routedInterfaces.trusted" in added.names
+        assert str(plan).endswith(
+            "also adds defaults, as a save in the VCO does\n"
+            f"  edge {EDGE} device settings: {len(added.names)} defaults"
+        )
         applied = await draft.apply()
         assert applied.changes == plan.changes
         assert edge.bgp.local_as == 65001

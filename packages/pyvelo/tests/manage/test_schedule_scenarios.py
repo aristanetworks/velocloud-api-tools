@@ -48,8 +48,8 @@ from schedule_helpers import (
 )
 
 MANAGED_AT_HUB_DESIGNATED = (GROUP, HUB, HUB_1)
-PROFILE_WRITE = "write Profile ut1-spoke deviceSettings"
-EDGE_WRITES = [f"write Edge {e.name} deviceSettings" for e in (SPOKE_1, SPOKE_2)]
+PROFILE_WRITE = "write Profile ut1-spoke device settings"
+EDGE_WRITES = [f"write Edge {e.name} device settings" for e in (SPOKE_1, SPOKE_2)]
 
 
 def holding_spoke_2_vlans(before: Documents, after: Documents) -> Schedule:
@@ -175,7 +175,7 @@ def test_moving_an_edge_to_another_profile(root: Path) -> None:
     result = scheduled(load(root), observed(before))
     assert rendered(result.steps) == [
         "assign Edge ut1-spoke-1 to ut1-spoke-b",
-        "write Edge ut1-spoke-1 deviceSettings",
+        "write Edge ut1-spoke-1 device settings",
     ]
     assert result.steps[1] == Write(
         SPOKE_1,
@@ -221,7 +221,7 @@ def test_two_hubs_listed_on_each_others_profiles(tmp_path: Path) -> None:
     profile_writes = [
         f"write Profile {p} {s}"
         for p in ("hub-a", "hub-b")
-        for s in ("deviceSettings", "QOS", "firewall")
+        for s in ("device settings", "business policy", "firewall")
     ]
     assert rendered(schedule(plan_offline(docs), docs, {}).steps) == [
         "create Profile hub-a",
@@ -236,8 +236,8 @@ def test_two_hubs_listed_on_each_others_profiles(tmp_path: Path) -> None:
         *profile_writes[:3],
         "enable hub hub-a-1 on Profile hub-b (Global Segment)",
         *profile_writes[3:],
-        "write Edge hub-a-1 deviceSettings",
-        "write Edge hub-b-1 deviceSettings",
+        "write Edge hub-a-1 device settings",
+        "write Edge hub-b-1 device settings",
     ]
 
 
@@ -251,10 +251,10 @@ def test_a_hub_on_the_profile_that_lists_it(tmp_path: Path) -> None:
         "provision Edge solo-1 on solo (edge6X0, licence lab-licence)",
         "turn device secrets off on Edge solo-1",
         "enable hub solo-1 on Profile solo (Global Segment)",
-        "write Profile solo deviceSettings",
-        "write Profile solo QOS",
+        "write Profile solo device settings",
+        "write Profile solo business policy",
         "write Profile solo firewall",
-        "write Edge solo-1 deviceSettings",
+        "write Edge solo-1 device settings",
     ]
 
 

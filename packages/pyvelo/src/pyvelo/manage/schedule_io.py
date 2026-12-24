@@ -39,7 +39,7 @@ def _why(hold: Hold) -> str:
             return f"{reason}"
 
 
-def _lines(schedule: Schedule) -> Iterator[str]:
+def _lines(schedule: Schedule, *, show_defaults: bool) -> Iterator[str]:
     for phase in ("build", "remove"):
         numbered = [
             (n, step) for n, step in enumerate(schedule.steps, 1) if step.phase == phase
@@ -47,14 +47,16 @@ def _lines(schedule: Schedule) -> Iterator[str]:
         if numbered:
             yield phase
         for n, step in numbered:
-            yield f"  {n}. {render_step(step)}"
+            yield f"  {n}. {render_step(step, show_defaults=show_defaults)}"
     for hold in schedule.held:
         yield f"? {hold.resource.label} {render_path(hold.change.path)}: {_why(hold)}"
     for problem in schedule.reported:
         yield f"reported: {problem}"
 
 
-def render_schedule(schedule: Schedule) -> str:
+def render_schedule(schedule: Schedule, *, show_defaults: bool = False) -> str:
     """*schedule* as text: steps per phase, what is held and reported, compliance."""
-    steps = "".join(f"{line}\n" for line in _lines(schedule))
-    return steps + render_compliance(schedule.compliance)
+    steps = "".join(
+        f"{line}\n" for line in _lines(schedule, show_defaults=show_defaults)
+    )
+    return steps + render_compliance(schedule.compliance, show_defaults=show_defaults)

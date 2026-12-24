@@ -48,6 +48,14 @@ def _selecting(verb: argparse.ArgumentParser) -> None:
     verb.add_argument("--state", type=Path, required=True)
 
 
+def _showing_defaults(verb: argparse.ArgumentParser) -> None:
+    verb.add_argument(
+        "--show-defaults",
+        action="store_true",
+        help="name each default a save in the VCO adds, instead of a count",
+    )
+
+
 class _Named(NamedTuple):
     """The resources and fields a command line names, or whether it says `--all`."""
 
@@ -70,10 +78,12 @@ def _parser() -> argparse.ArgumentParser:
         "observe", help="print what the VCO holds for the resources the files name"
     )
     observed.add_argument("directory", type=Path)
+    _showing_defaults(observed)
     applied = commands.add_parser("apply", help="apply the files to the VCO")
     applied.add_argument("directory", type=Path)
     applied.add_argument("--state", type=Path, required=True)
     applied.add_argument("--commit", required=True)
+    _showing_defaults(applied)
     drift = commands.add_parser(
         "drift", help="print what changed in the VCO since the last apply"
     )
@@ -130,7 +140,9 @@ def _reached[T](
         return None
 
 
-def _print_observed(documents: Documents, client: VcoClientProtocol | None) -> int:
+def _print_observed(
+    documents: Documents, client: VcoClientProtocol | None, *, show_defaults: bool
+) -> int:
     try:
         snapshot = asyncio.run(_observe(documents, client))
     except (ObserveError, VcoCredentialsError) as error:
@@ -139,21 +151,26 @@ def _print_observed(documents: Documents, client: VcoClientProtocol | None) -> i
     observations = read_snapshot(snapshot)
     sys.stdout.write(render_observations(observations))
     compliance = observed_compliance(snapshot, documents)
-    sys.stdout.write(render_compliance(compliance))
+    sys.stdout.write(render_compliance(compliance, show_defaults=show_defaults))
     return _HELD if any(o.held for o in observations.values()) else 0
 
 
-def _reported(report: RunReport | None) -> int:
+def _reported(report: RunReport | None, *, show_defaults: bool = False) -> int:
     if report is None:
         return 1
-    sys.stdout.write(render_report(report))
+    sys.stdout.write(render_report(report, show_defaults=show_defaults))
     if report.ok:
         return 0
     return _REFUSED if report.refused is not None else _NOT_DONE
 
 
 def _apply(
-    documents: Documents, state: Path, commit: str, client: VcoClientProtocol | None
+    documents: Documents,
+    state: Path,
+    commit: str,
+    client: VcoClientProtocol | None,
+    *,
+    show_defaults: bool,
 ) -> int:
     store = FolderStore(state, documents.target.name)
     return _reported(
@@ -161,7 +178,8 @@ def _apply(
             client,
             lambda vco: apply(documents, vco, store, commit=commit),
             read_only=False,
-        )
+        ),
+        show_defaults=show_defaults,
     )
 
 
@@ -267,8 +285,16 @@ def main(
         sys.stderr.write(f"{error}\n")
         return 1
     commands: Mapping[str, Callable[[], int]] = {
-        "observe": lambda: _print_observed(documents, client),
-        "apply": lambda: _apply(documents, args.state, args.commit, client),
+        "observe": lambda: _print_observed(
+            documents, client, show_defaults=args.show_defaults
+        ),
+        "apply": lambda: _apply(
+            documents,
+            args.state,
+            args.commit,
+            client,
+            show_defaults=args.show_defaults,
+        ),
         "drift": lambda: _drift(documents, args.state, client),
         "rollback": lambda: _rollback(
             documents, args.state, _named(args), args.commit, client

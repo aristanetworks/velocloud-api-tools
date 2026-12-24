@@ -24,7 +24,7 @@ from pyvelo.manage.bindings.helpers import (
 )
 from pyvelo.manage.bindings.resources_get import edge_family
 from pyvelo.manage.identity import ConfiguredWire
-from pyvelo.manage.snapshot import EdgeWire
+from pyvelo.manage.snapshot import MODULE_NAMES, EdgeWire, Module
 from pyvelo.wire import TemplateName, template
 
 
@@ -63,22 +63,24 @@ def replace_row(row: dict[str, Json], new: Mapping[str, Json]) -> None:
 
 
 def with_module[W: ConfiguredWire](
-    wire: W, name: str, change: Callable[[dict[str, Json]], None]
+    wire: W, name: Module, change: Callable[[dict[str, Json]], None]
 ) -> W:
     """A new wire whose module *name* is a copy that *change* edits; others shared."""
     if name not in wire.modules:
-        raise PutError(f"module {name} is not read")
+        raise PutError(f"module {MODULE_NAMES[name]} is not read")
     module = copy_json(wire.modules[name])
     change(module)
     return dataclasses.replace(wire, modules={**wire.modules, name: module})
 
 
-def segment_entry(data: dict[str, Json], segment: str, module: str) -> dict[str, Json]:
+def segment_entry(
+    data: dict[str, Json], segment: str, module: Module
+) -> dict[str, Json]:
     """The entry for *segment* in module *module*'s data."""
     for entry in as_list(data.get("segments")):
         if is_dict(entry) and segment_name(entry) == segment:
             return entry
-    raise PutError(f"module {module} has no segment {segment!r}")
+    raise PutError(f"module {MODULE_NAMES[module]} has no segment {segment!r}")
 
 
 def segment_id(wire: ConfiguredWire, segment: str) -> int:

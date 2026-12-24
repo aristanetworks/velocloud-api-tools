@@ -29,12 +29,12 @@ from schedule_documents import DOCS, with_edge, with_new_neighbor, with_profile
 from schedule_helpers import HUB_1, SPOKE
 
 SKIPPED: Final = (
-    "deviceSettings of Profile ut1-spoke changed outside the run as it was written;"
+    "device settings of Profile ut1-spoke changed outside the run as it was written;"
     " the VCO skipped the data"
 )
 EDGES_MAY_DIFFER: Final = "; edges on the profile may have changed all the same"
 REFUSED: Final = (
-    "the VCO refused the write: deviceSettings of Profile ut1-spoke changed outside"
+    "the VCO refused the write: device settings of Profile ut1-spoke changed outside"
     " the run since it was read; nothing stored"
 )
 
@@ -249,7 +249,7 @@ async def test_a_skipped_edge_write_says_nothing_of_other_edges(
     assert executed is not None
     assert executed.stop is not None
     assert executed.stop.reason == (
-        "deviceSettings of Edge ut1-hub-1 changed outside the run as it was written;"
+        "device settings of Edge ut1-hub-1 changed outside the run as it was written;"
         " the VCO skipped the data but stored the refs sent"
     )
 
@@ -260,5 +260,5 @@ async def test_a_module_read_with_no_version_is_not_written(tmp_path: Path) -> N
     executed = (await run(fake, LEASE_8, tmp_path)).executed
     assert executed is not None
     assert executed.stop is not None
-    assert "deviceSettings was read with no version" in executed.stop.reason
+    assert "device settings was read with no version" in executed.stop.reason
     assert not updates(fake)

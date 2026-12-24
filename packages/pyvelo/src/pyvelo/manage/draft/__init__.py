@@ -4,9 +4,10 @@ from pyvelo.manage.changes import Change
 from pyvelo.manage.draft.draft import Applied, ApplyStoppedError, Draft, edit
 from pyvelo.manage.draft.fields import DraftError
 from pyvelo.manage.draft.handles import EdgeHandle, ProfileHandle
-from pyvelo.manage.draft.planning import DraftPlan
+from pyvelo.manage.draft.planning import AddedDefaults, DraftPlan
 
 __all__ = [
+    "AddedDefaults",
     "Applied",
     "ApplyStoppedError",
     "Change",

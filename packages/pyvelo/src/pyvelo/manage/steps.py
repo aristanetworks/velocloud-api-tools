@@ -17,7 +17,7 @@ from typing import Final
 from pyvelo.core.json import ABSENT, Json
 from pyvelo.manage import operations as ops
 from pyvelo.manage.bindings import BY_KIND
-from pyvelo.manage.bindings.base import OPERATED, Source
+from pyvelo.manage.bindings.base import Source, is_module
 from pyvelo.manage.bindings.resources_ops import (
     CREATION_CALLS,
     CREATION_WRITES,
@@ -35,9 +35,9 @@ from pyvelo.manage.operations.record import Phase
 from pyvelo.manage.operations.rename import RENAMES
 from pyvelo.manage.ownership import Kind
 from pyvelo.manage.read import Observation
-from pyvelo.manage.snapshot import Module
+from pyvelo.manage.snapshot import MODULE_NAMES, Module
 from pyvelo.manage.steps_calls import field_outcomes
-from pyvelo.wire.fills import Block
+from pyvelo.wire.fills import Block, block_name
 
 SOURCE_ORDER: Final[tuple[Module, ...]] = ("deviceSettings", "QOS", "firewall", "WAN")
 _RESOURCE_SOURCES: Final[Mapping[Kind, Mapping[str, Source]]] = {
@@ -75,7 +75,7 @@ class Write:
     """One write of a resource's module with these changes."""
 
     resource: ResourceKey
-    source: Source
+    source: Module
     changes: tuple[FieldChange, ...]
     phase: Phase
     creation: bool = False
@@ -200,10 +200,10 @@ def _writes(
         *_RESOURCE_SOURCES[key.kind].values(),
         *_SEGMENT_SOURCES[key.kind].values(),
     } - set(left)
-    by_source: dict[Source, list[FieldChange]] = {}
+    by_source: dict[Module, list[FieldChange]] = {}
     for change in apply:
         source = source_of(key.kind, binding_field(change.path))
-        if source is not None and source not in OPERATED:
+        if is_module(source):
             by_source.setdefault(source, []).append(change)
     writes: list[Write] = []
     for source in SOURCE_ORDER:
@@ -293,19 +293,28 @@ def steps_for(
     )
 
 
-def render_step(step: Step) -> str:
-    """*step* as one line of text."""
+def render_step(step: Step, *, show_defaults: bool = False) -> str:
+    """*step* as one line; *show_defaults* names the defaults it adds, not a count."""
     if isinstance(step, Call):
         return ops.describe(step.operation)
     creation = " (creation settings)" if step.creation else ""
-    return f"write {step.resource.label} {step.source}{creation}{_completes(step)}"
+    adds = _added(step, show_defaults=show_defaults)
+    return f"write {step.resource.label} {MODULE_NAMES[step.source]}{creation}{adds}"
 
 
-def _completes(step: Write) -> str:
+def count_of_defaults(count: int) -> str:
+    """*count* defaults, as text."""
+    return "1 default" if count == 1 else f"{count} defaults"
+
+
+def _added(step: Write, *, show_defaults: bool) -> str:
     match step.completes:
-        case None:
-            return " (completes: adds the blocks a UI save adds)"
         case ():
             return ""
+        case None:
+            added = "defaults"
+        case blocks if show_defaults:
+            added = ", ".join(map(block_name, blocks))
         case blocks:
-            return f" (completes: added {', '.join('.'.join(b) for b in blocks)})"
+            added = count_of_defaults(len(blocks))
+    return f" (also adds {added}, as a save in the VCO does)"

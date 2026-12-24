@@ -39,11 +39,11 @@ OVERRIDES_YAML: Final = (
     "overrides:\n  interfaces:\n    GE2: {mode: trunk, vlans: [corp, guest]}\n"
 )
 TAKEN_OVER: Final = (
-    "edges/ut1-spoke-2.yaml interfaces.GE2 (deviceSettings): last applied and files"
+    "edges/ut1-spoke-2.yaml interfaces.GE2 (device settings): last applied and files"
     " inherited from the profile, VCO overridden"
 )
 GIVEN_BACK: Final = (
-    "edges/ut1-spoke-2.yaml interfaces.GE2 (deviceSettings): last applied and files"
+    "edges/ut1-spoke-2.yaml interfaces.GE2 (device settings): last applied and files"
     " overridden, VCO inherited from the profile"
 )
 

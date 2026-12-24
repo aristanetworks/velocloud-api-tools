@@ -198,9 +198,9 @@ async def test_a_held_field_change_is_printed_with_both_values(
     report = await run(fake, GROUP_ONLY, tmp_path)
     assert not report.ok
     assert render_report(report) == (
-        f'{GROUP_FILE} prefixes["10.7.0.0/16"] (object): last applied and files'
+        f'{GROUP_FILE} prefixes["10.7.0.0/16"]: last applied and files'
         " absent, VCO true\n"
-        f'{GROUP_FILE} prefixes["10.99.0.0/16"] (object): last applied and files'
+        f'{GROUP_FILE} prefixes["10.99.0.0/16"]: last applied and files'
         " true, VCO absent\n"
     )
 
@@ -286,7 +286,7 @@ async def test_a_conflicting_change_refuses_the_run_and_prints_as_a_drift_line(
     )
     assert render_report(report) == (
         f"{report.refused}\nprofiles/ut1-spoke.yaml vlans.guest.dhcp"
-        ' (deviceSettings): last applied {"lease":"4h","mode":"server","options":[]},'
+        ' (device settings): last applied {"lease":"4h","mode":"server","options":[]},'
         ' files {"lease":"12h","mode":"server","options":[]},'
         ' VCO {"lease":"1h","mode":"server","options":[]}\n'
     )

@@ -24,7 +24,14 @@ from pyvelo.manage.bindings.puts import (
 from pyvelo.manage.identity import ConfiguredWire, wire_of
 from pyvelo.manage.model import Edge, Profile, ResourceKey
 from pyvelo.manage.owned import kept
-from pyvelo.manage.snapshot import EdgeWire, Module, ProfileWire, Snapshot, vco_id
+from pyvelo.manage.snapshot import (
+    MODULE_NAMES,
+    EdgeWire,
+    Module,
+    ProfileWire,
+    Snapshot,
+    vco_id,
+)
 
 CREATION_PUTS: Final[Mapping[Module, Callable[[ProfileWire, Desired], ProfileWire]]] = {
     "firewall": put_creation_settings
@@ -107,7 +114,7 @@ def module_payload(
     module = wire.modules[source]
     data, refs = module["data"], module.get("refs") or {}
     if not is_dict(data) or not is_dict(refs):
-        raise PutError(f"module {source} holds no data or refs object")
+        raise PutError(f"module {MODULE_NAMES[source]} holds no data or refs object")
     return vco_id(module), data, refs
 
 
@@ -115,7 +122,7 @@ def module_version(wire: ConfiguredWire, source: Module) -> str:
     """The version module *source* was read at."""
     version = wire.modules[source].get("version")
     if not isinstance(version, str):
-        raise PutError(f"module {source} was read with no version")
+        raise PutError(f"module {MODULE_NAMES[source]} was read with no version")
     return version
 
 

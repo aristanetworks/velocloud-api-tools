@@ -26,8 +26,8 @@ from schedule_helpers import (
     write,
 )
 
-HUB_SETTINGS: Final = "write Profile ut1-hub deviceSettings"
-SPOKE_SETTINGS: Final = "write Profile ut1-spoke deviceSettings"
+HUB_SETTINGS: Final = "write Profile ut1-hub device settings"
+SPOKE_SETTINGS: Final = "write Profile ut1-spoke device settings"
 LAB: Final = ResourceKey("Profile", "ut1-lab")
 GE5: Final[FieldPath] = ("models", "edge6X0", "interfaces", "GE5")
 
@@ -80,7 +80,7 @@ async def stopped_at_a_lost_hub_write(fake: FakeVco, state: Path) -> None:
     first = await run(fake, DOCS, state)
     assert first.executed is not None
     assert first.executed.stop is not None
-    assert first.executed.stop.rendered.startswith(f"{HUB_SETTINGS} (completes: ")
+    assert first.executed.stop.rendered.startswith(f"{HUB_SETTINGS} (also adds ")
     assert first.executed.stop.reason.startswith(
         "the step was sent, but its answer was lost"
     )

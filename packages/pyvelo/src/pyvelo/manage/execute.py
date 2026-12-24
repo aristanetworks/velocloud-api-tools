@@ -32,13 +32,13 @@ from pyvelo.manage.execute_record import (
     store_write_before,
     store_write_unsent,
 )
-from pyvelo.manage.execute_write import ModuleWrite, build_write, module_of
+from pyvelo.manage.execute_write import ModuleWrite, build_write
 from pyvelo.manage.flatten import FieldPath, flatten, under
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.observe import ObserveError
 from pyvelo.manage.operations.change import GroupUpdate
 from pyvelo.manage.read import Seen, building_of, read_snapshot
-from pyvelo.manage.snapshot import Module, Snapshot
+from pyvelo.manage.snapshot import MODULE_NAMES, Module, Snapshot
 from pyvelo.manage.state import Sending, StateStore
 from pyvelo.manage.steps import Call, Step, Write, render_step
 from pyvelo.manage.store_writes import StoreWrite
@@ -94,6 +94,10 @@ class Executed:
 
 class _Stopped(Exception):  # noqa: N818 (a stop, not an error)
     """A step's reason to stop."""
+
+
+def _module_label(step: Write) -> str:
+    return f"{MODULE_NAMES[step.source]} of {step.resource.label}"
 
 
 def _lost(error: Exception) -> _Stopped:
@@ -212,7 +216,7 @@ class _Run:
     def _outside(self, fetched: Snapshot, index: int) -> None:
         for later in self.steps[index:]:
             if isinstance(later, Write):
-                key, source = later.resource, module_of(later.source)
+                key, source = later.resource, later.source
                 if module_changed(self.context.snapshot, fetched, key, source):
                     self.context.changed.add((key, source))
 
@@ -221,11 +225,10 @@ class _Run:
         fetched = await self._read(sent=False)
         try:
             self._outside(fetched, index)
-            source = module_of(step.source)
-            if (key, source) in self.context.changed:
+            if (key, step.source) in self.context.changed:
                 raise _Stopped(
-                    f"{source} of {key.label} changed outside the run since it was"
-                    " read; nothing sent"
+                    f"{_module_label(step)} changed outside the run since it was read;"
+                    " nothing sent"
                 )
             return build_write(step, fetched, self.context), fetched
         except (PutError, ValidationError) as error:
@@ -239,7 +242,7 @@ class _Run:
         error: ConfigConflictError,
     ) -> _Stopped:
         """The stop for a module that changed between *fetched* and the write."""
-        key, module = step.resource, f"{step.source} of {step.resource.label}"
+        key, module = step.resource, _module_label(step)
         if not error.skipped:
             return _Stopped(
                 f"the VCO refused the write: {module} changed outside the run since it"
@@ -291,9 +294,8 @@ class _Run:
         found = self.seen.get(key)
         if found is None:
             raise _Stopped(f"{key.label} reads differently after the write: it is gone")
-        source = module_of(step.source)
         if problems := write_problems(
-            found, built.value, source, preserved=built.preserved
+            found, built.value, step.source, preserved=built.preserved
         ):
             raise _Stopped(
                 f"{key.label} reads differently after the write: {', '.join(problems)}"

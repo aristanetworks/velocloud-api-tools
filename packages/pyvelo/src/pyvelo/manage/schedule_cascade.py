@@ -8,13 +8,14 @@ from collections.abc import Mapping
 from dataclasses import replace
 
 from pyvelo.core.json import ABSENT, Json
-from pyvelo.manage.bindings.base import Source
+from pyvelo.manage.bindings.base import Source, is_module
 from pyvelo.manage.compare import FieldChange, FieldOutcome, ResourceComparison
 from pyvelo.manage.flatten import FieldPath, flatten, starts_with, under
 from pyvelo.manage.markers import keys_of_sites, via_name
 from pyvelo.manage.model import Resource, ResourceKey, Wanted
 from pyvelo.manage.read import Observation, Seen, observed_flat
 from pyvelo.manage.safety import removed_keys
+from pyvelo.manage.snapshot import Module
 from pyvelo.manage.steps import (
     SOURCE_ORDER,
     Hold,
@@ -101,7 +102,7 @@ def _resent(
 def _with_write(
     steps: ResourceSteps,
     key: ResourceKey,
-    source: Source,
+    source: Module,
     resent: Mapping[FieldPath, Json],
 ) -> ResourceSteps:
     built = next(
@@ -145,7 +146,7 @@ def add_rewrites(
     for site in keys_of_sites():
         kind, path, marker = site.referrer, site.path, site.marker
         source = source_of(kind, binding_field(path))
-        if source is None:
+        if not is_module(source):
             continue
         changed = {
             key.name

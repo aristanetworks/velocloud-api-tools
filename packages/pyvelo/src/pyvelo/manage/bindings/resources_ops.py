@@ -4,7 +4,6 @@ from collections.abc import Callable, Mapping
 from ipaddress import IPv4Network
 from typing import Final, TypeIs
 
-from pyvelo.manage.bindings.base import Source
 from pyvelo.manage.bindings.field_ops import FieldOperations, ResourceFieldOperations
 from pyvelo.manage.model import (
     AddressGroup,
@@ -40,6 +39,7 @@ from pyvelo.manage.operations.delete import (
     DeleteServiceGroup,
 )
 from pyvelo.manage.ownership import Kind
+from pyvelo.manage.snapshot import Module
 
 
 def _changed[T](before: T | None, after: T | None) -> T | None:
@@ -66,7 +66,7 @@ def _is_tuple_of[T](item: type[T]) -> Callable[[object], TypeIs[tuple[T, ...]]]:
 CREATION_CALLS: Final[Mapping[Kind, tuple[Callable[[ResourceKey], Operation], ...]]] = {
     "Edge": (SetDeviceSecretsOff,)
 }
-CREATION_WRITES: Final[Mapping[Kind, tuple[Source, ...]]] = {"Profile": ("firewall",)}
+CREATION_WRITES: Final[Mapping[Kind, tuple[Module, ...]]] = {"Profile": ("firewall",)}
 
 
 def create_operation(key: ResourceKey, resource: Resource) -> Operation:

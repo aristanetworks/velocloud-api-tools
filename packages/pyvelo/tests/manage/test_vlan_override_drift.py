@@ -57,7 +57,7 @@ async def test_a_take_over_made_in_the_vco_is_one_drift_line(tmp_path: Path) -> 
     ui_take_over(fake, state)
     assert await lines(fake, DOCS, state) == [
         (
-            "edges/ut1-spoke-2.yaml vlans.guest (deviceSettings): last applied and"
+            "edges/ut1-spoke-2.yaml vlans.guest (device settings): last applied and"
             " files inherited from the profile, VCO overridden"
         )
     ]
@@ -70,7 +70,7 @@ async def test_a_give_back_made_in_the_vco_is_one_drift_line(tmp_path: Path) -> 
     ui_give_back(fake, state)
     assert await lines(fake, docs, state) == [
         (
-            "edges/ut1-spoke-2.yaml vlans.guest (deviceSettings): last applied and"
+            "edges/ut1-spoke-2.yaml vlans.guest (device settings): last applied and"
             " files overridden, VCO inherited from the profile"
         )
     ]
@@ -198,7 +198,7 @@ async def test_a_vlan_made_in_the_vco_is_drift_under_local_vlans(
     ui_add_edge_only(fake, state)
     found = await lines(fake, DOCS, state)
     assert (
-        "edges/ut1-spoke-2.yaml local_vlans.edgeonly.address (deviceSettings): last"
+        "edges/ut1-spoke-2.yaml local_vlans.edgeonly.address (device settings): last"
         " applied and files absent, VCO 10.1.50.1/24"
     ) in found
     assert all(

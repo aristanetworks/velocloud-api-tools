@@ -31,7 +31,7 @@ from pyvelo.manage.model.wan_link import (
     StaticSla,
     WanLink,
 )
-from pyvelo.manage.snapshot import EdgeWire
+from pyvelo.manage.snapshot import MODULE_NAMES, EdgeWire, Module
 
 type _Write = Callable[[dict[str, Json], WanLink], None]
 
@@ -266,7 +266,7 @@ def _used_ids(rows: Iterable[dict[str, Json]]) -> dict[str, str]:
 def _refuse_dangling(
     held: Mapping[str, str],
     written: Iterable[dict[str, Json]],
-    others: Mapping[str, dict[str, Json]],
+    others: Mapping[Module, dict[str, Json]],
 ) -> None:
     removed = held.keys() - _used_ids(written).keys()
     if not removed:
@@ -274,8 +274,8 @@ def _refuse_dangling(
     for module, settings in others.items():
         if used := sorted(removed & set(json_strings(settings))):
             raise PutError(
-                f"{held[used[0]]} would be removed, but the edge's {module} module"
-                " still uses it; remove that use first"
+                f"{held[used[0]]} would be removed, but the edge's"
+                f" {MODULE_NAMES[module]} module still uses it; remove that use first"
             )
 
 
@@ -288,7 +288,7 @@ def put_wan_links(
     def change(module: dict[str, Json]) -> None:
         data = module.get("data")
         if not is_dict(data):
-            raise PutError("the WAN module holds no data object")
+            raise PutError(f"the {MODULE_NAMES['WAN']} module holds no data object")
         rows = rows_at(data, "links")
         held = _used_ids(rows)
         discovered = link_ports(rows, "AUTO_DISCOVERED")
@@ -308,9 +308,9 @@ def put_wan_links(
             held,
             written,
             {
-                other: settings
-                for other, settings in wire.modules.items()
-                if other != "WAN"
+                other: wire.modules[other]
+                for other in MODULE_NAMES
+                if other != "WAN" and other in wire.modules
             },
         )
         if written or "links" in data:

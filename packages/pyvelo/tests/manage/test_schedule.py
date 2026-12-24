@@ -178,8 +178,8 @@ def test_a_rewrite_skips_an_edge_whose_module_is_held() -> None:
     seen = {**SEEN, SPOKE_2: Observation(SEEN[SPOKE_2].value, held)}
     result = scheduled(docs, seen)
     assert rendered(result.steps) == [
-        "write Profile ut1-spoke deviceSettings",
-        "write Edge ut1-spoke-1 deviceSettings",
+        "write Profile ut1-spoke device settings",
+        "write Edge ut1-spoke-1 device settings",
     ]
     assert [
         (h.resource, h.change.path, h.cause, h.field, h.after, h.change.reason)

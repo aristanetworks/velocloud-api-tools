@@ -27,7 +27,7 @@ Names: the names of the edges, address groups, applications and categories that 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from functools import cached_property
-from typing import Final, Generic, Literal, Protocol, Self, TypeVar
+from typing import Final, Generic, Literal, Protocol, Self, TypeIs, TypeVar
 
 from pyvelo.core.json import Json, is_dict
 from pyvelo.manage.snapshot import EdgeWire, Module, Snapshot
@@ -76,6 +76,11 @@ type Operated = Literal["record", "object"]
 type Source = Module | Operated
 
 OPERATED: Final[frozenset[Operated]] = frozenset({"record", "object"})
+
+
+def is_module(source: Source | None) -> TypeIs[Module]:
+    """Whether *source* is a module, which a write sends."""
+    return source is not None and source not in OPERATED
 
 
 def _refusal(family: str, reason: str, edges: list[str]) -> str:

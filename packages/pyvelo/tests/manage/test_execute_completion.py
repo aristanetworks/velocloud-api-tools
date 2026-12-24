@@ -105,7 +105,7 @@ def global_segment(row: Row) -> Row:
 def completes_lines(report: RunReport) -> list[str]:
     assert report.schedule is not None
     return [
-        render_step(s)
+        render_step(s, show_defaults=True)
         for s in report.schedule.steps
         if isinstance(s, Write) and s.completes != ()
     ]
@@ -133,20 +133,21 @@ async def test_u1_from_empty_completes_each_profile_module_and_then_converges(
     assert report.ok
     assert [line.split(" (")[0] for line in completes_lines(report)] == [
         "write Profile ut1-hub firewall",
-        "write Profile ut1-hub deviceSettings",
-        "write Profile ut1-hub QOS",
+        "write Profile ut1-hub device settings",
+        "write Profile ut1-hub business policy",
         "write Profile ut1-hub firewall",
         "write Profile ut1-spoke firewall",
-        "write Profile ut1-spoke deviceSettings",
-        "write Profile ut1-spoke QOS",
+        "write Profile ut1-spoke device settings",
+        "write Profile ut1-spoke business policy",
         "write Profile ut1-spoke firewall",
     ]
     assert completes_lines(report)[0] == (
         "write Profile ut1-hub firewall (creation settings)"
-        " (completes: adds the blocks a UI save adds)"
+        " (also adds defaults, as a save in the VCO does)"
     )
     assert completes_lines(report)[2] == (
-        "write Profile ut1-hub QOS (completes: adds the blocks a UI save adds)"
+        "write Profile ut1-hub business policy (also adds defaults, as a save in the"
+        " VCO does)"
     )
     for profile in (HUB.name, SPOKE.name):
         for module in FILLED_MODULES:
@@ -181,7 +182,10 @@ async def test_a_write_of_a_read_module_names_the_blocks_it_adds(
     report = await run(fake, LEASE_8, tmp_path)
     assert report.ok
     assert completes_lines(report) == [
-        "write Profile ut1-spoke deviceSettings (completes: added ha, snmp)"
+        (
+            "write Profile ut1-spoke device settings (also adds ha, snmp, as a save"
+            " in the VCO does)"
+        )
     ]
     assert lacking(fake, SPOKE.name, "deviceSettings") == ()
     assert completed_in(tmp_path) == {SPOKE_SETTINGS}
@@ -229,7 +233,10 @@ async def test_a_record_of_another_fill_is_filled_in_an_ordinary_write(
     report = await run(fake, LEASE_8, tmp_path)
     assert report.ok
     assert completes_lines(report) == [
-        "write Profile ut1-spoke deviceSettings (completes: added ha, snmp)"
+        (
+            "write Profile ut1-spoke device settings (also adds ha, snmp, as a save"
+            " in the VCO does)"
+        )
     ]
     assert lacking(fake, SPOKE.name, "deviceSettings") == ()
     stored = FolderStore(tmp_path, DOCS.target.name).load().completed
@@ -256,7 +263,7 @@ async def test_a_routed_row_of_a_module_recorded_complete_is_listed_not_filled(
         ("models", "edge6X0", "routedInterfaces[0]", "trusted"),
     )
     assert (
-        "Profile ut1-spoke deviceSettings lacks blocks a UI save adds:"
+        "Profile ut1-spoke device settings lacks defaults a save in the VCO adds:"
         " models.routedInterfaces.trusted (1 row)\n"
     ) in rendered(report)
 
@@ -324,8 +331,8 @@ async def test_a_filled_write_names_the_blocks_of_a_row_its_put_makes(
     assert report.ok
     assert completes_lines(report) == [
         (
-            "write Profile ut1-spoke deviceSettings (completes: added ha, snmp,"
-            f" {GE1_ROUTED_BLOCKS})"
+            "write Profile ut1-spoke device settings (also adds ha, snmp,"
+            f" {GE1_ROUTED_BLOCKS}, as a save in the VCO does)"
         )
     ]
     assert lacking(fake, SPOKE.name, "deviceSettings") == ()
@@ -343,10 +350,13 @@ async def test_a_recorded_write_names_only_the_blocks_of_a_row_its_put_makes(
     report = await run(fake, docs, tmp_path)
     assert report.ok
     assert completes_lines(report) == [
-        f"write Profile ut1-spoke deviceSettings (completes: added {GE1_ROUTED_BLOCKS})"
+        (
+            f"write Profile ut1-spoke device settings (also adds {GE1_ROUTED_BLOCKS},"
+            " as a save in the VCO does)"
+        )
     ]
     assert (
-        "Profile ut1-spoke deviceSettings lacks blocks a UI save adds:"
+        "Profile ut1-spoke device settings lacks defaults a save in the VCO adds:"
         " models.routedInterfaces.trusted (1 row)\n"
     ) in rendered(report)
 
@@ -425,15 +435,17 @@ async def test_a_completed_profile_that_stops_stating_backhaul_empties_it(
 
 
 LISTED: Final = (
-    "Profile ut1-hub QOS lacks blocks a UI save adds: qoe\n"
-    "Profile ut1-spoke deviceSettings lacks blocks a UI save adds: ha, snmp\n"
-    "2 profile modules lack blocks a UI save adds; a completing run adds them\n"
+    "Profile ut1-hub business policy lacks defaults a save in the VCO adds: qoe\n"
+    "Profile ut1-spoke device settings lacks defaults a save in the VCO adds: ha,"
+    " snmp\n"
+    "2 profile modules lack defaults a save in the VCO adds; a completing run adds"
+    " them\n"
 )
 
 
 def rendered(report: RunReport) -> str:
     assert report.schedule is not None
-    return render_schedule(report.schedule)
+    return render_schedule(report.schedule, show_defaults=True)
 
 
 async def test_an_ordinary_run_lists_modules_lacking_blocks_and_fills_none(
@@ -458,8 +470,10 @@ async def test_a_completing_run_writes_each_lacking_module_and_records_every_mod
     assert report.ok
     assert rendered(report) == (
         "build\n"
-        "  1. write Profile ut1-hub QOS (completes: added qoe)\n"
-        "  2. write Profile ut1-spoke deviceSettings (completes: added ha, snmp)\n"
+        "  1. write Profile ut1-hub business policy (also adds qoe,"
+        " as a save in the VCO does)\n"
+        "  2. write Profile ut1-spoke device settings (also adds ha, snmp,"
+        " as a save in the VCO does)\n"
     )
     assert writes(fake) == [UPDATE, UPDATE]
     for module in FILLED_MODULES:
@@ -518,13 +532,18 @@ async def test_a_completing_run_lists_a_held_module_and_completes_the_rest(
     lines = rendered(report).splitlines()
     assert lines[:2] == [
         "build",
-        "  1. write Profile ut1-spoke deviceSettings (completes: added snmp)",
+        (
+            "  1. write Profile ut1-spoke device settings (also adds snmp, as a save"
+            " in the VCO does)"
+        ),
     ]
     assert lines[-2].startswith(
-        "Profile ut1-hub QOS lacks blocks a UI save adds: qoe (held: "
+        "Profile ut1-hub business policy lacks defaults a save in the VCO adds: qoe"
+        " (held: "
     )
     assert lines[-1] == (
-        "1 profile module lacks blocks a UI save adds; a completing run leaves held"
+        "1 profile module lacks defaults a save in the VCO adds; a completing run"
+        " leaves held"
         " modules as they are"
     )
     assert writes(fake) == [UPDATE]
@@ -590,17 +609,20 @@ async def test_a_firewall_module_lacking_blocks_is_listed_then_completed(
     await record_all(fake, U1, FolderStore(tmp_path, DOCS.target.name))
     report = await run(fake, U1, tmp_path)
     assert (
-        "Profile ut1-spoke firewall lacks blocks a UI save adds:"
+        "Profile ut1-spoke firewall lacks defaults a save in the VCO adds:"
         " services.ssh.allowSelectedIpV6"
     ) in rendered(report).splitlines()
     assert writes(fake) == []
     report = await run(fake, U1, tmp_path, complete=True)
     assert report.ok
     assert completes_lines(report) == [
-        "write Profile ut1-hub QOS (completes: added qoe)",
+        (
+            "write Profile ut1-hub business policy (also adds qoe, as a save in the"
+            " VCO does)"
+        ),
         (
             "write Profile ut1-spoke firewall"
-            " (completes: added services.ssh.allowSelectedIpV6)"
+            " (also adds services.ssh.allowSelectedIpV6, as a save in the VCO does)"
         ),
     ]
     assert lacking(fake, SPOKE.name, "firewall") == ()

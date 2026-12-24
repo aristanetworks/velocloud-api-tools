@@ -109,7 +109,7 @@ def test_with_module_refuses_a_module_the_wire_lacks() -> None:
     lacking = dataclasses.replace(
         wire, modules={k: v for k, v in wire.modules.items() if k != "QOS"}
     )
-    with pytest.raises(PutError, match="module QOS is not read"):
+    with pytest.raises(PutError, match="module business policy is not read"):
         with_module(lacking, "QOS", lambda _: None)
 
 
@@ -278,7 +278,7 @@ def test_desired_refuses_an_ambiguous_application_name() -> None:
 def test_segment_entry_refuses_an_unknown_segment() -> None:
     data = root("20-spoke1-css-automation", "ut1-spoke", "QOS")
     assert is_dict(data)
-    with pytest.raises(PutError, match="QOS has no segment 'nope'"):
+    with pytest.raises(PutError, match="business policy has no segment 'nope'"):
         segment_entry(data, "nope", "QOS")
 
 
