@@ -352,7 +352,7 @@ async def test_a_profile_without_device_settings_is_named() -> None:
     modules = {k: v for k, v in wire.modules.items() if k != "deviceSettings"}
     profiles = {**found.profiles, "ut1-spoke": replace(wire, modules=modules)}
     found = replace(found, profiles=profiles)
-    with pytest.raises(OperationError, match="'ut1-spoke' has no deviceSettings"):
+    with pytest.raises(OperationError, match="'ut1-spoke' has no device settings"):
         _ = await send(
             fake.client(),
             EnableHub(SPOKE, HUB_1, GLOBAL_SEGMENT),

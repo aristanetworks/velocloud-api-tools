@@ -180,7 +180,7 @@ def test_rollback_of_one_field_keeps_drift_on_another(
     assert main(udp, client=fake.client()) == 5
     out = capsys.readouterr().out
     assert out.startswith("build\n  1. update ServiceGroup web udp\n")
-    assert f"{WEB_FILE} icmp (object)" in out
+    assert f"{WEB_FILE} icmp: " in out
     assert asyncio.run(port_groups(fake)) == [("web", [TCP_443, UDP_53, ECHO])]
 
 
@@ -194,6 +194,6 @@ def test_apply_of_one_field_keeps_drift_on_another(
     assert main(["apply", *common, "--commit", "c2"], client=fake.client()) == 5
     out = capsys.readouterr().out
     assert out.startswith("build\n  1. update ServiceGroup web tcp\n")
-    assert f"{WEB_FILE} icmp (object)" in out
+    assert f"{WEB_FILE} icmp: " in out
     tcp = {**TCP_443, "port_low": 8443, "port_high": 8443}
     assert asyncio.run(port_groups(fake)) == [("web", [tcp, UDP_53, ECHO])]
