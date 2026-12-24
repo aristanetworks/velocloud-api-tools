@@ -174,10 +174,14 @@ class _Run:
         op, key, context = step.operation, step.resource, self.context
         fields = call_fields(op).union(*map(call_fields, also))
         self._before(step, Sending(fields, under(leaves, fields)))
-        ids = self.store.id_lines() if ops.is_rename(op) else {}
         try:
             made = await send(
-                context.client, op, context.snapshot, ctx, ids=ids, also=also
+                context.client,
+                op,
+                context.snapshot,
+                ctx,
+                ids=self.store.id_lines(),
+                also=also,
             )
         except _MAYBE_SENT as error:
             self.sent += 1

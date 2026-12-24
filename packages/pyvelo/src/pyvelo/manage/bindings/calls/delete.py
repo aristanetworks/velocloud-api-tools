@@ -1,5 +1,6 @@
-"""The calls that delete a resource."""
+"""The calls that delete a resource, each sent to the object with its recorded ID."""
 
+from collections.abc import Mapping
 from typing import Final, assert_never
 
 from pyvelo.client.exceptions import VcoOperationError
@@ -7,8 +8,8 @@ from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import DeleteConfiguration
 from pyvelo.client.schemas.edge import DeleteEdge as DeleteEdgeRequest
 from pyvelo.client.schemas.enterprise import DeleteObjectGroup
-from pyvelo.manage.bindings.calls.ids import OperationError, group_row, id_of
-from pyvelo.manage.model import kind_noun
+from pyvelo.manage.bindings.calls.ids import OperationError, id_of
+from pyvelo.manage.model import ResourceKey, kind_noun
 from pyvelo.manage.operations.delete import (
     Delete,
     DeleteAddressGroup,
@@ -16,38 +17,51 @@ from pyvelo.manage.operations.delete import (
     DeleteProfile,
     DeleteServiceGroup,
 )
-from pyvelo.manage.snapshot import Snapshot, vco_id
+from pyvelo.manage.snapshot import Snapshot
 
 _IN_USE_CODE: Final = -32603
 
 
+def _recorded_id(
+    key: ResourceKey, snapshot: Snapshot, ids: Mapping[ResourceKey, int | None]
+) -> int:
+    """*key*'s VCO ID; refused when its name is now on an object not recorded."""
+    number = id_of(snapshot, key)
+    if number != ids.get(key):
+        raise OperationError(
+            f"the {kind_noun(key.kind)} named {key.name!r} is not the one recorded;"
+            " not deleted"
+        )
+    return number
+
+
 async def send_delete(
-    client: VcoClientProtocol, op: Delete, snapshot: Snapshot, enterprise: int
+    client: VcoClientProtocol,
+    op: Delete,
+    snapshot: Snapshot,
+    enterprise: int,
+    ids: Mapping[ResourceKey, int | None],
 ) -> None:
-    """Make *op*'s call."""
+    """Make *op*'s call to the object with the recorded ID."""
+    number = _recorded_id(op.resource, snapshot, ids)
     match op:
         case DeleteEdge():
             await client.edge.delete_edge.send(
-                DeleteEdgeRequest(
-                    id_=id_of(snapshot, op.resource), enterprise_id=enterprise
-                )
+                DeleteEdgeRequest(id_=number, enterprise_id=enterprise)
             )
         case DeleteProfile():
             _ = await client.configuration.delete_enterprise_profile.send(
-                DeleteConfiguration(
-                    id_=id_of(snapshot, op.resource), enterprise_id=enterprise
-                )
+                DeleteConfiguration(id_=number, enterprise_id=enterprise)
             )
         case DeleteAddressGroup() | DeleteServiceGroup():
-            group = vco_id(group_row(snapshot, op.resource))
             try:
                 _ = await client.enterprise.delete_object_group.send(
-                    DeleteObjectGroup(id_=group, enterprise_id=enterprise)
+                    DeleteObjectGroup(id_=number, enterprise_id=enterprise)
                 )
             except VcoOperationError as error:
                 if (error.code, error.error) != (
                     _IN_USE_CODE,
-                    f"Object with id:{group} is in use",
+                    f"Object with id:{number} is in use",
                 ):
                     raise
                 raise OperationError(

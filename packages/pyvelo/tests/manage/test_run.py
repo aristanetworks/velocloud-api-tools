@@ -733,6 +733,7 @@ class Dropped(NamedTuple):
     delete: str
 
 
+OTHER_ID: Final = 987654
 UNUSED_PROFILE: Final = ResourceKey("Profile", "ut1-unused")
 DROPPED: Final[Mapping[Kind, Dropped]] = {
     "AddressGroup": Dropped(GROUP_X, DELETE_GROUP),
@@ -762,7 +763,7 @@ def state_with(state: State, key: ResourceKey, recorded: Recorded) -> State:
     if recorded is Recorded.VALUES:
         return state
     if recorded is Recorded.REPLACED:
-        return replace(state, ids={**state.ids, key: 987654})
+        return replace(state, ids={**state.ids, key: OTHER_ID})
     left, marked = unrecorded(state, key), frozenset({key})
     if recorded is Recorded.CLAIMED:
         return replace(left, unfinished=marked, claimed=marked)
@@ -856,6 +857,27 @@ async def test_a_claim_saved_by_a_stopped_run_still_needs_a_retire_entry(
     dropped = await run(fake, GROUP_ONLY.without((GROUP,)), tmp_path)
     assert dropped.refused == f"{GROUP.label}: {RefusalKind.CLAIMED}"
     assert writes(fake, since) == []
+
+
+async def test_an_object_that_replaced_the_recorded_one_mid_run_is_not_deleted() -> (
+    None
+):
+    fake, store = FakeVco(), Store()
+    both = with_group(GROUP_ONLY, GROUP_X.name, None)
+    assert (await run_on(fake, both, store)).ok
+    objects, made = fake.store.objects, set(store.state.ids.values())
+
+    def replace_the_other(_params: dict[str, Json], _answer: Json) -> None:
+        (number,) = made & objects.keys()
+        objects[OTHER_ID] = {**objects.pop(number), "id": OTHER_ID}
+
+    fake.after[DELETE_GROUP] = replace_the_other
+    report = await run_on(fake, retiring(both, GROUP, GROUP_X), store)
+    assert report.executed is not None
+    assert report.executed.stop is not None
+    assert "is not the one recorded; not deleted" in report.executed.stop.reason
+    assert fake.count(DELETE_GROUP) == 1
+    assert OTHER_ID in objects
 
 
 def give_other_contents(fake: FakeVco, number: int) -> None:

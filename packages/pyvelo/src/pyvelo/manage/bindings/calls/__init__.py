@@ -62,14 +62,14 @@ async def send(  # noqa: PLR0913 (the call's inputs, ID lines and later updates)
 ) -> int | None:
     """Make *op*'s one call; the new VCO ID for a create, else None.
 
-    *ids* is the store's ID lines; a rename is sent only to the object recorded.
+    *ids* is the store's ID lines; renames and deletes go only to the object recorded.
     *also* is the run's later updates of *op*'s object group, sent with it.
     """
     enterprise = enterprise_of(snapshot)
     if is_create(op):
         return await send_create(client, op, snapshot, ctx, enterprise)
     if is_delete(op):
-        await send_delete(client, op, snapshot, enterprise)
+        await send_delete(client, op, snapshot, enterprise, ids)
         return None
     if is_rename(op):
         await send_rename(client, op, snapshot, enterprise, ids)
