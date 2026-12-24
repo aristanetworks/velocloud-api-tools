@@ -5,7 +5,7 @@ from execute_helpers import converged, run, store_text
 from fake_vco import CLONE, FakeVco
 from fake_vco_hubs import DELETE_PROFILE
 from pyvelo.manage.load import Documents
-from schedule_documents import DOCS
+from schedule_documents import DOCS, retiring
 from schedule_edits import SPOKE_EDGE_FILES, SPOKE_FILE, without_files
 from schedule_helpers import SPOKE, copy_hub_and_spokes
 
@@ -60,13 +60,13 @@ async def test_a_create_that_sent_nothing_creates_again(tmp_path: Path) -> None:
     assert await converged(fake, DOCS, tmp_path)
 
 
-async def test_a_pending_create_no_longer_in_the_files_is_deleted(
+async def test_a_pending_create_no_longer_in_the_files_is_deleted_when_retired(
     tmp_path: Path,
 ) -> None:
     fake, state = FakeVco(), tmp_path / "state"
     fake.lose_next(CLONE, nth=2)
     await stopped_at_the_spoke_clone(fake, state)
-    after = without_spoke(tmp_path)
+    after = retiring(without_spoke(tmp_path), SPOKE)
     resumed = await run(fake, after, state)
     assert set(resumed.claims.claimed) == {SPOKE}
     assert resumed.ok
@@ -83,7 +83,7 @@ async def test_a_lost_delete_of_a_create_no_longer_in_the_files_is_finished(
     fake, state = FakeVco(), tmp_path / "state"
     fake.lose_next(CLONE, nth=2)
     await stopped_at_the_spoke_clone(fake, state)
-    after = without_spoke(tmp_path)
+    after = retiring(without_spoke(tmp_path), SPOKE)
     fake.lose_next(DELETE_PROFILE)
     lost = await run(fake, after, state)
     assert not lost.ok

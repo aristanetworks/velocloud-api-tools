@@ -532,7 +532,8 @@ def test_an_abandoned_create_needs_no_retire_entry(
         life=Life.ABANDONED,
         retired=retired,
     )
-    assert (result.action, result.reason) == (Action.REMOVE, ABANDONED)
+    reason = None if retired else ABANDONED
+    assert (result.action, result.reason) == (Action.REMOVE, reason)
 
 
 @pytest.mark.parametrize("kind", RESOURCES)

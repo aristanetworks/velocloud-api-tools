@@ -31,7 +31,7 @@ _PLAIN_COMPLETION = re.compile(rf"[0-9][0-9A-Za-z.]* {_DAY}(?: fill {_DAY})?")
 _FILL_SUFFIX = re.compile(rf" fill ({_DAY})\Z")
 _LONGEST_KEY: Final = 1024
 """The longest key PyYAML reads back, counted with its quotes and escapes."""
-_UNFINISHED_ID = re.compile("(0|-?[1-9][0-9]*) unfinished")
+_MARKED_ID = re.compile("(0|-?[1-9][0-9]*) (unfinished|claimed)")
 _KEYWORDS = frozenset({"true", "false", "null", "yes", "no", "on", "off", "y", "n"})
 
 
@@ -186,11 +186,12 @@ def _resource_key(label: str) -> ResourceKey:
 
 
 class IdLines(NamedTuple):
-    """What an ids file holds: each ID, the pending creates and the unfinished ones."""
+    """What an ids file holds: each ID, and the pending, unfinished and claimed."""
 
     ids: Mapping[ResourceKey, int]
     pending: frozenset[ResourceKey]
     unfinished: frozenset[ResourceKey]
+    claimed: frozenset[ResourceKey]
 
 
 def ids_of(data: dict[str, Json]) -> IdLines:
@@ -198,23 +199,27 @@ def ids_of(data: dict[str, Json]) -> IdLines:
     ids: dict[ResourceKey, int] = {}
     pending: set[ResourceKey] = set()
     unfinished: set[ResourceKey] = set()
+    claimed: set[ResourceKey] = set()
     for label, value in data.items():
         key = _resource_key(label)
         if value == "pending":
             pending.add(key)
         elif type(value) is int:
             ids[key] = value
-        elif isinstance(value, str) and (marked := _UNFINISHED_ID.fullmatch(value)):
+        elif isinstance(value, str) and (marked := _MARKED_ID.fullmatch(value)):
             ids[key] = int(marked[1])
             unfinished.add(key)
+            if marked[2] == "claimed":
+                claimed.add(key)
         else:
             raise BadLineError(
                 label,
-                f"expected an ID, an ID marked unfinished, or pending for {label!r}",
+                "expected an ID, an ID marked unfinished or claimed, or pending for"
+                f" {label!r}",
             )
     if (shared := shared_id(ids.items())) is not None:
         raise BadLineError(shared.key.label, shared.reason)
-    return IdLines(ids, frozenset(pending), frozenset(unfinished))
+    return IdLines(ids, frozenset(pending), frozenset(unfinished), frozenset(claimed))
 
 
 def ids_text(lines: IdLines) -> str:
@@ -223,6 +228,8 @@ def ids_text(lines: IdLines) -> str:
     def line(key: ResourceKey) -> str:
         if key in lines.pending:
             return "pending"
+        if key in lines.claimed:
+            return f"{lines.ids[key]} claimed"
         mark = " unfinished" if key in lines.unfinished else ""
         return f"{lines.ids[key]}{mark}"
 

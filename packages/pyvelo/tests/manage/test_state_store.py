@@ -64,6 +64,42 @@ def test_a_create_goes_from_pending_to_an_id(store: Store) -> None:
     assert store.id_lines() == {GROUP: 7}
 
 
+CLAIMED: Final = replace(
+    unfinished(State(None, {SPOKE: 1}, frozenset(), {}, {})),
+    claimed=frozenset({SPOKE}),
+)
+
+
+def test_an_id_found_by_name_marks_a_pending_create_claimed(store: Store) -> None:
+    store.set_pending(SPOKE)
+    store.claim(SPOKE, 1)
+    assert store.state == CLAIMED
+    store.set_id(SPOKE, 1)
+    assert store.state == CLAIMED
+
+
+def test_a_rename_keeps_a_create_claimed(store: Store) -> None:
+    store.claim(SPOKE, 1)
+    store.rename(SPOKE, NEW, {})
+    assert (store.state.unfinished, store.state.claimed) == ({NEW}, {NEW})
+
+
+@pytest.mark.parametrize(
+    "act", [lambda s: s.record(SPOKE, flat({})), lambda s: s.forget(SPOKE)]
+)
+def test_recording_or_forgetting_ends_a_claim(store: Store, act: Act) -> None:
+    store.claim(SPOKE, 1)
+    act(store)
+    assert (store.state.unfinished, store.state.claimed) == (frozenset(), frozenset())
+
+
+def test_a_claim_leaves_a_recorded_resource_finished(store: Store) -> None:
+    store.set_id(SPOKE, 1)
+    store.record(SPOKE, flat({}))
+    store.claim(SPOKE, 1)
+    assert (store.state.unfinished, store.state.claimed) == (frozenset(), frozenset())
+
+
 def test_a_dropped_create_leaves_nothing(store: Store) -> None:
     store.set_pending(GROUP)
     store.write_building(GROUP, STEP)
@@ -245,13 +281,17 @@ REFUSED: Final[Mapping[str, tuple[Act, str]]] = {
     ),
     "a start with an unfinished create and no ID": (
         started_from(unfinished(State(None, {}, frozenset({SPOKE}), {}, {}), SPOKE)),
-        "Profile ut1-spoke: marked unfinished, but it has no ID",
+        "Profile ut1-spoke: marked unfinished or claimed, but it has no ID",
     ),
     "a start with an unfinished create and values": (
         started_from(
             unfinished(State(None, {SPOKE: 1}, frozenset(), {SPOKE: flat({})}, {}))
         ),
-        "Profile ut1-spoke: marked unfinished, but it has recorded values",
+        "Profile ut1-spoke: marked unfinished or claimed, but it has recorded values",
+    ),
+    "a start with a claimed create that is finished": (
+        started_from(replace(CLAIMED, unfinished=frozenset())),
+        "Profile ut1-spoke: claimed, but it is not unfinished",
     ),
     "a start with one ID twice": (
         started_from(owned(State(None, {SPOKE: 1, HUB: 1}, frozenset(), {}, {}))),

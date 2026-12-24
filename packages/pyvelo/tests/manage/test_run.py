@@ -1,4 +1,4 @@
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from enum import StrEnum
 from ipaddress import IPv4Interface
@@ -716,6 +716,7 @@ async def test_a_claimed_create_is_not_guarded() -> None:
 
 class Recorded(StrEnum):
     UNFINISHED = "an unfinished create"
+    CLAIMED = "a create found again by its name"
     VALUES = "recorded values"
     LINE_ONLY = "an ID with no mark and no values"
     REPLACED = "its name on an object with another ID"
@@ -750,6 +751,7 @@ LISTINGS: Final = {
 }
 CELLS: Final = {
     Recorded.UNFINISHED: (Outcome.DELETED, Outcome.DELETED, Outcome.REFUSED),
+    Recorded.CLAIMED: (Outcome.REFUSED, Outcome.DELETED, Outcome.FORGOTTEN),
     Recorded.VALUES: (Outcome.REFUSED, Outcome.DELETED, Outcome.FORGOTTEN),
     Recorded.LINE_ONLY: (Outcome.REFUSED, Outcome.REFUSED, Outcome.FORGOTTEN),
     Recorded.REPLACED: (Outcome.REFUSED, Outcome.REFUSED, Outcome.FORGOTTEN),
@@ -761,8 +763,10 @@ def state_with(state: State, key: ResourceKey, recorded: Recorded) -> State:
         return state
     if recorded is Recorded.REPLACED:
         return replace(state, ids={**state.ids, key: 987654})
-    marked = {key} if recorded is Recorded.UNFINISHED else set[ResourceKey]()
-    return replace(unrecorded(state, key), unfinished=frozenset(marked))
+    left, marked = unrecorded(state, key), frozenset({key})
+    if recorded is Recorded.CLAIMED:
+        return replace(left, unfinished=marked, claimed=marked)
+    return replace(left, unfinished=marked) if recorded is Recorded.UNFINISHED else left
 
 
 @pytest.mark.parametrize(
@@ -813,14 +817,73 @@ async def test_an_unfinished_create_cannot_stop_being_managed() -> None:
     )
 
 
-async def test_a_claimed_create_cannot_stop_being_managed() -> None:
+@pytest.mark.parametrize(
+    ("listing", "sent"), [(leaving, []), (retiring, [DELETE_GROUP])]
+)
+async def test_a_group_made_outside_under_a_pending_name_is_deleted_only_if_retired(
+    listing: Callable[..., Documents], sent: list[str], tmp_path: Path
+) -> None:
+    fake = FakeVco()
+    with pytest.raises(StateSaveError), stopped_before(AFTER_FIRST_SAVE, DISK_FULL):
+        _ = await run(fake, GROUP_ONLY, tmp_path)
+    number, data = await group_row(fake, GROUP.name)
+    del fake.store.objects[number]
+    theirs = {"name": GROUP.name, "data": [{**data[0], "ip": "10.7.0.0"}]}
+    _ = fake.store.handle(INSERT_GROUP, theirs)
+    made, _ = await group_row(fake, GROUP.name)
+    since = len(fake.calls)
+    for _attempt in range(2):
+        dropped = await run(fake, GROUP_ONLY.without((GROUP,)), tmp_path)
+        assert dropped.refused == f"{GROUP.label}: {RefusalKind.CLAIMED}"
+        assert stored(tmp_path).claimed == {GROUP}
+    assert writes(fake, since) == []
+    assert made in fake.store.objects
+    assert (await run(fake, listing(GROUP_ONLY, GROUP), tmp_path)).ok
+    assert writes(fake, since) == sent
+    assert (made in fake.store.objects) is (not sent)
+    assert stored(tmp_path).ids == {}
+
+
+async def test_a_claim_saved_by_a_stopped_run_still_needs_a_retire_entry(
+    tmp_path: Path,
+) -> None:
+    fake = FakeVco()
+    fake.lose_next(INSERT_GROUP)
+    assert not (await run(fake, GROUP_ONLY, tmp_path)).ok
+    with pytest.raises(StateSaveError), stopped_before(2, DISK_FULL):
+        _ = await run(fake, GROUP_ONLY, tmp_path)
+    since = len(fake.calls)
+    dropped = await run(fake, GROUP_ONLY.without((GROUP,)), tmp_path)
+    assert dropped.refused == f"{GROUP.label}: {RefusalKind.CLAIMED}"
+    assert writes(fake, since) == []
+
+
+def give_other_contents(fake: FakeVco, number: int) -> None:
+    row = fake.store.objects[number]
+    row["data"] = [{**row["data"][0], "ip": "10.7.0.0"}]
+
+
+def give_another_name(fake: FakeVco, number: int) -> None:
+    fake.store.objects[number]["name"] = "elsewhere"
+
+
+@pytest.mark.parametrize("change", [give_other_contents, give_another_name])
+async def test_a_claimed_object_changed_since_still_refuses_the_whole_run(
+    change: Callable[[FakeVco, int], None],
+) -> None:
     fake, store = FakeVco(), Store()
     fake.lose_next(INSERT_GROUP)
     assert not (await run_on(fake, GROUP_ONLY, store)).ok
-    report = await run_on(fake, leaving(GROUP_ONLY, GROUP), store)
-    assert report.refused is not None
-    assert "its create has not finished" in report.refused
-    assert store.state.unfinished == {GROUP}
+    assert not (await run_on(fake, GROUP_ONLY.without((GROUP,)), store)).ok
+    change(fake, store.state.ids[GROUP])
+    since = len(fake.calls)
+    docs = with_group(GROUP_ONLY, GROUP_X.name, None).without((GROUP,))
+    report = await run_on(fake, docs, store)
+    assert report.refused == f"{GROUP.label}: {RefusalKind.CLAIMED}"
+    assert writes(fake, since) == []
+    assert store.state.claimed == {GROUP}
+    left = await run_on(fake, leaving(docs, GROUP), store)
+    assert (left.ok, left.forgotten) == (True, (GROUP,))
 
 
 async def test_an_unfinished_create_that_is_gone_can_stop_being_managed() -> None:

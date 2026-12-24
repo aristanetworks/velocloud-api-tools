@@ -126,7 +126,7 @@ def _claim(state: State, snapshot: Snapshot, seen: Seen, store: Store) -> Claims
     }
     made = claims(state.pending, found, state.ids)
     for key, number in made.claimed.items():
-        store.set_id(key, number)
+        store.claim(key, number)
         store.write_building(key, building_of(seen[key]))
     for key in made.dropped:
         store.drop_pending(key)

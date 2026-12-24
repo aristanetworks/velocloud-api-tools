@@ -1,4 +1,4 @@
-"""Creates sent whose answer was lost, claimed by name or dropped."""
+"""Creates whose answer was lost: claimed by name alone, or dropped."""
 
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
