@@ -133,7 +133,7 @@ def _claim(state: State, snapshot: Snapshot, seen: Seen, store: Store) -> Claims
 def _forget_gone(
     state: State, documents: Documents, snapshot: Snapshot, store: Store
 ) -> None:
-    located = locate_all(state.engine_created, snapshot, state.ids)
+    located = locate_all(state.ids, snapshot, state.ids)
     for key, where in located.items():
         if life_of(facts_of(key, state, documents, where)) is Life.GONE:
             store.forget(key)
@@ -286,7 +286,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
         observed_flats(seen),
     )
     seen = with_waiting_links(seen, desired, previous)
-    planned = plan_from(desired, previous, seen, state.engine_created, found.compared)
+    planned = plan_from(desired, previous, seen, state.unfinished, found.compared)
     stated = {key for key, _ in documents.resources()}
     managed = stated | {*state.ids, *renames.moved}
     try:

@@ -42,7 +42,7 @@ from pyvelo.manage.state_store import Store
 from pyvelo.manage.steps import Call, Write, steps_for
 from schedule_documents import DEFAULTED, DOCS, with_guest_lease, with_profile
 from schedule_helpers import GROUP, HUB, SPOKE, planned_from
-from state_helpers import assigned, owned
+from state_helpers import assigned, owned, unfinished
 
 GUEST_DHCP: Final[FieldPath] = ("vlans", "guest", "dhcp")
 
@@ -202,7 +202,7 @@ def test_a_verified_delete_drops_its_lines() -> None:
     store.write_building(GROUP, Building({("name",): "ut1-dc-servers"}))
     delete = Call(DeleteAddressGroup(GROUP))
     record_step(delete, last=True, context=context, store=store, observations=seen)
-    assert store.state == owned(State(None, {SPOKE: 11871}, frozenset(), {}, {}))
+    assert store.state == unfinished(State(None, {SPOKE: 11871}, frozenset(), {}, {}))
     assert GROUP not in context.previous
 
 

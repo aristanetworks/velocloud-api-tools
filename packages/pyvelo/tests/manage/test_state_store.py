@@ -41,6 +41,7 @@ from state_helpers import (
     hold,
     owned,
     stored,
+    unfinished,
 )
 
 EDGE: Final = ResourceKey("Edge", "ut1-spoke-1")
@@ -59,7 +60,7 @@ def test_a_create_goes_from_pending_to_an_id(store: Store) -> None:
     assert store.state == owned(State(None, {}, frozenset({GROUP}), {}, {}))
     assert store.id_lines() == {GROUP: None}
     store.set_id(GROUP, 7)
-    assert store.state == owned(State(None, {GROUP: 7}, frozenset(), {}, {}))
+    assert store.state == unfinished(State(None, {GROUP: 7}, frozenset(), {}, {}))
     assert store.id_lines() == {GROUP: 7}
 
 
@@ -73,7 +74,7 @@ def test_a_dropped_create_leaves_nothing(store: Store) -> None:
 def test_dropping_a_create_keeps_a_known_id(store: Store) -> None:
     store.set_id(GROUP, 7)
     store.drop_pending(GROUP)
-    assert store.state == owned(State(None, {GROUP: 7}, frozenset(), {}, {}))
+    assert store.state == unfinished(State(None, {GROUP: 7}, frozenset(), {}, {}))
 
 
 def test_recording_values_ends_the_building(store: Store) -> None:
@@ -89,7 +90,7 @@ def test_a_completion_and_a_commit_are_held(store: Store) -> None:
     store.set_id(SPOKE, 1)
     store.set_completed(ModuleKey(SPOKE, "QOS"), ON)
     store.set_applied("abc")
-    held = owned(
+    held = unfinished(
         State("abc", {SPOKE: 1}, frozenset(), {}, {}, {ModuleKey(SPOKE, "QOS"): ON})
     )
     assert store.state == held
@@ -132,6 +133,58 @@ def test_a_rename_moves_everything_and_rewrites_its_referrers(store: Store) -> N
             {ModuleKey(NEW, "QOS"): ON, ModuleKey(HUB, "QOS"): ON},
         )
     )
+
+
+def test_a_rename_keeps_a_create_unfinished(store: Store) -> None:
+    store.set_id(SPOKE, 1)
+    store.rename(SPOKE, NEW, {})
+    assert store.state == unfinished(State(None, {NEW: 1}, frozenset(), {}, {}))
+
+
+def test_forgetting_an_unfinished_create_leaves_nothing(store: Store) -> None:
+    store.set_id(SPOKE, 1)
+    store.forget(SPOKE)
+    assert store.state == owned(EMPTY)
+
+
+def test_values_a_rename_records_finish_a_create(store: Store) -> None:
+    store.set_id(SPOKE, 1)
+    store.set_id(EDGE, 2)
+    store.rename(SPOKE, NEW, {EDGE: flat({("profile",): NEW.name})})
+    assert store.state.unfinished == {NEW}
+
+
+def test_a_repeated_id_leaves_a_recorded_resource_finished(store: Store) -> None:
+    store.set_id(SPOKE, 1)
+    store.record(SPOKE, flat({}))
+    for number in (1, 2):
+        store.set_id(SPOKE, number)
+        assert store.state.unfinished == frozenset()
+
+
+def test_an_id_for_a_pending_create_with_values_is_not_unfinished(store: Store) -> None:
+    store.set_pending(SPOKE)
+    store.record(SPOKE, flat({}))
+    store.set_id(SPOKE, 1)
+    assert store.state.unfinished == frozenset()
+
+
+def test_a_repeated_id_does_not_mark_a_line_added_by_hand() -> None:
+    held = owned(State(None, {SPOKE: 1}, frozenset(), {}, {}))
+    store = Store(held)
+    store.set_id(SPOKE, 1)
+    assert store.state == held
+
+
+def test_a_create_is_finished_in_the_save_of_its_values() -> None:
+    layer = RecordingLayer()
+    store = assigned(Store(layer=layer))
+    store.set_id(SPOKE, 1)
+    layer.saves.clear()
+    store.record(SPOKE, flat({("a",): 1}))
+    ((before, after),) = layer.saves
+    assert (before.unfinished, after.unfinished) == ({SPOKE}, frozenset())
+    assert after.previous.keys() == {SPOKE}
 
 
 def test_a_rename_moves_a_pending_create(store: Store) -> None:
@@ -189,6 +242,16 @@ REFUSED: Final[Mapping[str, tuple[Act, str]]] = {
     "a start with an ID and a pending create": (
         started_from(owned(State(None, {SPOKE: 1}, frozenset({SPOKE}), {}, {}))),
         "Profile ut1-spoke: a create is pending, but it has the ID 1",
+    ),
+    "a start with an unfinished create and no ID": (
+        started_from(unfinished(State(None, {}, frozenset({SPOKE}), {}, {}), SPOKE)),
+        "Profile ut1-spoke: marked unfinished, but it has no ID",
+    ),
+    "a start with an unfinished create and values": (
+        started_from(
+            unfinished(State(None, {SPOKE: 1}, frozenset(), {SPOKE: flat({})}, {}))
+        ),
+        "Profile ut1-spoke: marked unfinished, but it has recorded values",
     ),
     "a start with one ID twice": (
         started_from(owned(State(None, {SPOKE: 1, HUB: 1}, frozenset(), {}, {}))),
@@ -362,7 +425,9 @@ def test_a_refused_operation_changes_nothing(
 def test_objects_of_two_kinds_may_have_one_number(store: Store) -> None:
     store.set_id(SPOKE, 7)
     store.set_id(EDGE, 7)
-    assert store.state == owned(State(None, {SPOKE: 7, EDGE: 7}, frozenset(), {}, {}))
+    assert store.state == unfinished(
+        State(None, {SPOKE: 7, EDGE: 7}, frozenset(), {}, {})
+    )
 
 
 def test_the_longest_keys_are_held(store: Store) -> None:

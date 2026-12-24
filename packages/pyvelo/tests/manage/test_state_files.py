@@ -46,6 +46,7 @@ from state_helpers import (
     stopped_before,
     stops_of,
     stored,
+    unfinished,
 )
 
 VALUES: Final = flat({("a",): 1})
@@ -248,7 +249,7 @@ def test_a_journal_a_stop_left_is_synced_before_any_change(tmp_path: Path) -> No
 def test_folders_a_stop_left_are_synced_then_its_temporary_files_go(
     tmp_path: Path,
 ) -> None:
-    calls = finish_a_first_record(tmp_path, 4)
+    calls = finish_a_first_record(tmp_path, 5)
     assert sorted(calls[:4]) == [
         "sync ./",
         "sync lab/",
@@ -363,7 +364,7 @@ def test_layout(tmp_path: Path) -> None:
         "lab/ids.yaml": (
             "AddressGroup ut1-dc-servers: 90001\n"
             "Profile ut1-spoke: pending\n"
-            "Edge ut1-spoke-2: 8\n"
+            "Edge ut1-spoke-2: 8 unfinished\n"
         ),
         "lab/resources/objects/address-groups/ut1-dc-servers.yaml": "a: 1\n",
         SPOKE_FILE: "a: 1\n",
@@ -488,8 +489,18 @@ def test_a_new_state_folder_may_lie_below_one_that_cannot_be_read(
 
 
 REFUSED_FILES: Final = (
-    ("ids.yaml", "Profile ut1-spoke: soon\n", ":1: expected an ID or pending"),
-    ("ids.yaml", "Edge a: false\n", ":1: expected an ID or pending"),
+    (
+        "ids.yaml",
+        "Profile ut1-spoke: soon\n",
+        ":1: expected an ID, an ID marked unfinished, or pending",
+    ),
+    (
+        "ids.yaml",
+        "Edge a: false\n",
+        ":1: expected an ID, an ID marked unfinished, or pending",
+    ),
+    ("ids.yaml", "Edge a: 5 soon\n", ":1: expected an ID, an ID marked unfinished"),
+    ("ids.yaml", "Edge a: pending unfinished\n", ":1: expected an ID, an ID marked"),
     ("ids.yaml", "Profile: 5\n", ":1: expected a kind and a name"),
     ("ids.yaml", "Edge b: 5\nProfile a: 7\nProfile b: 7\n", ":3: 7 is already the ID"),
     ("enterprise.yaml", "logical_id: lab\n", ":1: expected a logical ID"),
@@ -530,7 +541,7 @@ REFUSED_FILES: Final = (
 def test_a_refused_file_is_named(
     tmp_path: Path, read: Callable[[Path], State], name: str, text: str, reason: str
 ) -> None:
-    written(tmp_path, lambda s: s.set_id(SPOKE, 1))
+    written(tmp_path, recorded)
     path = tmp_path / "lab" / name
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
@@ -691,3 +702,36 @@ def test_a_temporary_file_left_by_a_stop_is_swept_on_opening(tmp_path: Path) -> 
     leftover.write_text("a")
     _ = opened(tmp_path)
     assert not leftover.exists()
+
+
+IDS_TEXT: Final = (
+    "AddressGroup ut1-dc-servers: pending\n"
+    "Profile ut1-hub: 2\n"
+    "Profile ut1-spoke: 1 unfinished\n"
+)
+
+
+def three_kinds_of_line(store: Store) -> None:
+    store.set_id(SPOKE, 1)
+    store.set_id(HUB, 2)
+    store.record(HUB, VALUES)
+    store.set_pending(GROUP)
+
+
+def test_each_kind_of_id_line_reads_back_as_written(tmp_path: Path) -> None:
+    written(tmp_path, three_kinds_of_line)
+    assert (tmp_path / "lab/ids.yaml").read_text() == IDS_TEXT
+    held = State(None, {HUB: 2, SPOKE: 1}, frozenset({GROUP}), {HUB: VALUES}, {})
+    assert stored(tmp_path) == unfinished(held, SPOKE)
+
+
+@pytest.mark.parametrize("read", READERS.values(), ids=READERS)
+def test_an_unfinished_line_for_a_resource_with_values_is_refused(
+    tmp_path: Path, read: Callable[[Path], State]
+) -> None:
+    written(tmp_path, three_kinds_of_line)
+    ids = tmp_path / "lab/ids.yaml"
+    _ = ids.write_text(IDS_TEXT.replace("ut1-hub: 2", "ut1-hub: 2 unfinished"))
+    message = "lab/ids.yaml:2: marked unfinished, but it has recorded values"
+    with pytest.raises(StateError, match=f"^{re.escape(message)}$"):
+        _ = read(tmp_path)

@@ -172,7 +172,7 @@ def lives_of(
     docs: Documents,
     recorded: Collection[ResourceKey],
     read: Collection[ResourceKey],
-    engine_created: Collection[ResourceKey],
+    with_ids: Collection[ResourceKey],
 ) -> dict[ResourceKey, Life]:
     keys = {key for key, _ in docs.resources()} | set(recorded) | set(read)
     return {
@@ -181,8 +181,9 @@ def lives_of(
                 Facts(
                     stated=docs.get(key) is not None,
                     read=Read.READ if key in read else Read.NOT_READ,
-                    line=Line.ID if key in engine_created else Line.NONE,
+                    line=Line.ID if key in with_ids else Line.NONE,
                     recorded=key in recorded,
+                    unfinished=key in with_ids and key not in recorded,
                     guard=Guard.NONE,
                     waits=False,
                 )
@@ -197,10 +198,10 @@ def planned_from(
     docs: Documents,
     previous: Mapping[ResourceKey, Flat],
     seen: Seen,
-    engine_created: Collection[ResourceKey],
+    with_ids: Collection[ResourceKey],
 ) -> Plan:
-    lives = lives_of(docs, previous.keys(), seen.keys(), engine_created)
-    return plan_from(docs, previous, seen, engine_created, lives)
+    lives = lives_of(docs, previous.keys(), seen.keys(), with_ids)
+    return plan_from(docs, previous, seen, set(with_ids) - previous.keys(), lives)
 
 
 def planned(docs: Documents, seen: Seen, recorded: Seen | None = None) -> Plan:

@@ -17,13 +17,13 @@ def plan_from(
     desired: Documents,
     previous: Mapping[ResourceKey, Flat],
     observations: Seen,
-    engine_created: Collection[ResourceKey],
+    unfinished: Collection[ResourceKey],
     lives: Mapping[ResourceKey, Life],
 ) -> Plan:
     """The plan for *desired* against what *observations* read and hold."""
     observed = observed_flats(observations)
     held = holds_of(observations)
-    return plan(desired, previous, observed, engine_created, held, lives=lives)
+    return plan(desired, previous, observed, unfinished, held, lives=lives)
 
 
 def _why(hold: Hold) -> str:

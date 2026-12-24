@@ -11,7 +11,7 @@ from dataclasses import dataclass, replace
 from pydantic import BaseModel
 
 from pyvelo.core.json import ABSENT, Absent, Value
-from pyvelo.manage.compare import same_value
+from pyvelo.manage.compare import RefusalKind, same_value
 from pyvelo.manage.file_names import file_stem
 from pyvelo.manage.flatten import FieldPath, Flat, flatten
 from pyvelo.manage.identity import Located, Missing, Renamed, Replaced, locate_all
@@ -94,7 +94,7 @@ def resolve(
             refused.append(f"finish building {new.label} before renaming onto it")
         elif new in state.previous and old not in state.ids:
             done.add(new)
-        elif old in state.pending or old in state.created_not_applied:
+        elif old in state.pending or old in state.unfinished:
             refused.append(f"finish building {old.label} before renaming it")
         elif old not in state.ids:
             refused.append(
@@ -108,6 +108,8 @@ def resolve(
             problem := _located_problem(old, new, located[old], located[new])
         ) is not None:
             refused.append(problem)
+        elif old not in state.previous:
+            refused.append(f"{old.label}: {RefusalKind.UNRECORDED}")
         else:
             moved[old] = new
     shown = {

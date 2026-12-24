@@ -4,7 +4,7 @@ from typing import Final
 
 from lab_stages import renamed_in_vco, snapshot
 from pyvelo.core.json import Json
-from pyvelo.manage.compare import Action, FieldOutcome
+from pyvelo.manage.compare import Action, FieldOutcome, RefusalKind
 from pyvelo.manage.flatten import FieldPath, Flat, flatten
 from pyvelo.manage.identity import followed
 from pyvelo.manage.load import Documents
@@ -73,6 +73,7 @@ def _state(
         frozenset(pending),
         {key: Flat({}, frozenset()) for key in previous},
         {key: Building({}) for key in building},
+        unfinished=frozenset(building),
     )
 
 
@@ -168,6 +169,13 @@ def test_a_building_old_name_the_vco_shows_renamed_is_refused() -> None:
     found = followed(renamed_in_vco(snapshot(STAGE), SPOKE, SPOKE_X.name), ids)
     assert resolve(RENAMED, state, found) == (
         "finish building Profile ut1-spoke before renaming it",
+    )
+
+
+def test_an_old_name_with_nothing_recorded_is_refused() -> None:
+    state = _state({SPOKE: SPOKE_ID})
+    assert resolve(RENAMED, state, snapshot(STAGE)) == (
+        f"Profile ut1-spoke: {RefusalKind.UNRECORDED}",
     )
 
 

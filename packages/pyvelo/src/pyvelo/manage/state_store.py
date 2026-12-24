@@ -29,6 +29,7 @@ from pyvelo.manage.state import (
     lacks_enterprise,
     same_state,
     shared_id,
+    unfinished_fault,
 )
 from pyvelo.manage.state_text import check_key
 from pyvelo.wire.fills import FILLED_MODULES
@@ -106,7 +107,10 @@ class Store:
         )
 
     def set_id(self, key: ResourceKey, vco_id: int) -> None:
-        """Record the ID the VCO gave *key*."""
+        """Record the ID the VCO gave *key*, whose create is now unfinished.
+
+        A resource that already has an ID or values keeps its mark, or its lack of one.
+        """
         self._change(lambda state: _with_id(state, key, vco_id))
 
     def write_building(self, key: ResourceKey, building: Building) -> None:
@@ -114,7 +118,7 @@ class Store:
         self._change(lambda state: _with_building(state, key, building))
 
     def record(self, key: ResourceKey, flat: Flat) -> None:
-        """Replace *key*'s values, which ends its building."""
+        """Replace *key*'s values, which finishes its create and ends its building."""
         self._change(lambda state: _recorded(state, key, flat))
 
     def set_completed(self, key: ModuleKey, completion: Completion) -> None:
@@ -235,6 +239,7 @@ def _mapped(state: State, leaves: _MapLeaves) -> State:
         },
         dict(state.completed),
         state.enterprise,
+        state.unfinished,
     )
 
 
@@ -278,6 +283,10 @@ def _check_state(state: State) -> None:
     for key in state.pending:
         _check_no_id(key, state.ids)
     _check_ids(state.ids.items())
+    for key in state.unfinished:
+        fault = unfinished_fault(key, ids=state.ids, recorded=state.previous)
+        if fault is not None:
+            raise StateError(f"{key.label}: {fault}")
     for key in (*state.previous, *state.building):
         _check_line(key, lines)
     for module in state.completed:
@@ -308,7 +317,13 @@ def _with_id(state: State, key: ResourceKey, vco_id: int) -> State:
     _check_name(key)
     ids = {**_less(state.ids, key), key: vco_id}
     _check_ids(ids.items())
-    return replace(state, ids=ids, pending=state.pending - {key})
+    known = key in state.ids or key in state.previous
+    return replace(
+        state,
+        ids=ids,
+        pending=state.pending - {key},
+        unfinished=state.unfinished if known else state.unfinished | {key},
+    )
 
 
 def _with_building(state: State, key: ResourceKey, building: Building) -> State:
@@ -328,7 +343,11 @@ def _with_values(state: State, values: Mapping[ResourceKey, Flat]) -> State:
         key: Flat(_stored_leaves(key, flat.leaves), frozenset())
         for key, flat in values.items()
     }
-    return replace(state, previous={**state.previous, **stored})
+    return replace(
+        state,
+        previous={**state.previous, **stored},
+        unfinished=state.unfinished - stored.keys(),
+    )
 
 
 def _recorded(state: State, key: ResourceKey, flat: Flat) -> State:
@@ -354,6 +373,7 @@ def _without(state: State, key: ResourceKey) -> State:
         previous=_less(state.previous, key),
         building=_less(state.building, key),
         completed={m: c for m, c in state.completed.items() if m.resource != key},
+        unfinished=state.unfinished - {key},
     )
 
 
@@ -391,6 +411,7 @@ def _renamed(
             ModuleKey(named(key.resource), key.module): completion
             for key, completion in state.completed.items()
         },
+        unfinished=frozenset(map(named, state.unfinished)),
     )
     return _with_values(moved, referrers)
 

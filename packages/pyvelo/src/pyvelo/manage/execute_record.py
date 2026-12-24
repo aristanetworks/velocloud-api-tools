@@ -276,12 +276,13 @@ def _unshown(
         return ()
     open_: list[FieldPath] = [c.path for c in applied]
     if found is not None:
+        previous = context.previous.get(key)
         again = compare_resource(
             key,
-            context.previous.get(key),
+            previous,
             flatten(desired),
             observed_flat(found),
-            engine_created=True,
+            unfinished=previous is None,
             life=comparison.life,
             held=found.held,
         )

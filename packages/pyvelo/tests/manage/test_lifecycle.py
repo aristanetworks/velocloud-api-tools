@@ -42,10 +42,10 @@ SOME: Final = Flat({("a",): 1}, frozenset())
 EVERY: Final = tuple(
     Facts(*values)
     for values in product(
-        (False, True), Read, Line, (False, True), Guard, (False, True)
+        (False, True), Read, Line, (False, True), (False, True), Guard, (False, True)
     )
 )
-UNRECORDED: Final = frozenset(
+UNFINISHED: Final = frozenset(
     {Life.UNMARKED, Life.BUILDING, Life.GUARDED, Life.ABANDONED, Life.LOST_UNMARKED}
 )
 STANDS_FOR: Final = {
@@ -57,59 +57,80 @@ STANDS_FOR: Final = {
 N, R, RN, RP = Read.NOT_READ, Read.READ, Read.RENAMED, Read.REPLACED
 
 LIVES: Final = (
-    ((False, N, Line.NONE, False, Guard.NONE, False), Life.ABSENT),
-    ((False, R, Line.NONE, False, Guard.NONE, False), Life.FOREIGN),
-    ((True, R, Line.NONE, False, Guard.NONE, False), Life.NOT_OURS),
-    ((True, N, Line.NONE, False, Guard.NONE, False), Life.TO_CREATE),
-    ((True, N, Line.NONE, False, Guard.DIFFERS, False), Life.TO_CREATE),
-    ((True, R, Line.PENDING, False, Guard.NONE, False), Life.PENDING),
-    ((True, R, Line.ID, False, Guard.NONE, False), Life.UNMARKED),
-    ((True, R, Line.ID, False, Guard.PASSES, False), Life.BUILDING),
-    ((True, R, Line.ID, False, Guard.DIFFERS, False), Life.GUARDED),
-    ((False, R, Line.ID, False, Guard.DIFFERS, False), Life.GUARDED),
-    ((True, N, Line.ID, False, Guard.DIFFERS, False), Life.GUARDED),
-    ((True, R, Line.ID, False, Guard.DIFFERS, True), Life.GUARDED),
-    ((True, R, Line.ID, True, Guard.NONE, True), Life.WAITING),
-    ((True, N, Line.NONE, False, Guard.NONE, True), Life.WAITING),
-    ((False, R, Line.ID, False, Guard.NONE, False), Life.ABANDONED),
-    ((False, R, Line.ID, False, Guard.PASSES, False), Life.ABANDONED),
-    ((False, N, Line.ID, True, Guard.NONE, False), Life.GONE),
-    ((False, N, Line.ID, False, Guard.DIFFERS, False), Life.GONE),
-    ((True, R, Line.ID, True, Guard.NONE, False), Life.RECORDED),
-    ((True, R, Line.ID, True, Guard.DIFFERS, False), Life.RECORDED),
-    ((True, N, Line.ID, True, Guard.NONE, False), Life.MISSING),
-    ((False, R, Line.ID, True, Guard.NONE, False), Life.REMOVING),
-    ((True, N, Line.ID, False, Guard.NONE, False), Life.LOST_UNMARKED),
-    ((True, N, Line.ID, False, Guard.PASSES, False), Life.LOST_UNMARKED),
+    ((False, N, Line.NONE, False, False, Guard.NONE, False), Life.ABSENT),
+    ((False, R, Line.NONE, False, False, Guard.NONE, False), Life.FOREIGN),
+    ((True, R, Line.NONE, False, False, Guard.NONE, False), Life.NOT_OURS),
+    ((True, N, Line.NONE, False, False, Guard.NONE, False), Life.TO_CREATE),
+    ((True, N, Line.NONE, False, False, Guard.DIFFERS, False), Life.TO_CREATE),
+    ((True, R, Line.PENDING, False, False, Guard.NONE, False), Life.PENDING),
+    ((True, R, Line.ID, False, True, Guard.NONE, False), Life.UNMARKED),
+    ((True, R, Line.ID, False, True, Guard.PASSES, False), Life.BUILDING),
+    ((True, R, Line.ID, False, True, Guard.DIFFERS, False), Life.GUARDED),
+    ((False, R, Line.ID, False, True, Guard.DIFFERS, False), Life.GUARDED),
+    ((True, N, Line.ID, False, True, Guard.DIFFERS, False), Life.GUARDED),
+    ((True, R, Line.ID, False, True, Guard.DIFFERS, True), Life.GUARDED),
+    ((True, R, Line.ID, True, False, Guard.NONE, True), Life.WAITING),
+    ((True, N, Line.NONE, False, False, Guard.NONE, True), Life.WAITING),
+    ((False, R, Line.ID, False, True, Guard.NONE, False), Life.ABANDONED),
+    ((False, R, Line.ID, False, True, Guard.PASSES, False), Life.ABANDONED),
+    ((False, N, Line.ID, True, False, Guard.NONE, False), Life.GONE),
+    ((False, N, Line.ID, False, True, Guard.DIFFERS, False), Life.GONE),
+    ((True, R, Line.ID, True, False, Guard.NONE, False), Life.RECORDED),
+    ((True, R, Line.ID, True, False, Guard.DIFFERS, False), Life.RECORDED),
+    ((True, N, Line.ID, True, False, Guard.NONE, False), Life.MISSING),
+    ((False, R, Line.ID, True, False, Guard.NONE, False), Life.REMOVING),
+    ((True, N, Line.ID, False, True, Guard.NONE, False), Life.LOST_UNMARKED),
+    ((True, N, Line.ID, False, True, Guard.PASSES, False), Life.LOST_UNMARKED),
     (
-        (True, R, Line.PENDING, True, Guard.NONE, False),
+        (True, R, Line.PENDING, True, False, Guard.NONE, False),
         "a pending create with a recorded state",
     ),
     (
-        (True, R, Line.PENDING, False, Guard.PASSES, False),
+        (True, R, Line.PENDING, False, False, Guard.PASSES, False),
         "a pending create with a building file",
     ),
     (
-        (True, R, Line.NONE, True, Guard.NONE, False),
+        (True, R, Line.NONE, True, False, Guard.NONE, False),
         "a recorded state with no ID line",
     ),
-    ((False, R, Line.NONE, False, Guard.NONE, True), "waits, but is not stated"),
-    ((True, RN, Line.ID, True, Guard.NONE, False), Life.RENAMED),
-    ((True, RN, Line.ID, False, Guard.NONE, False), Life.GUARDED),
-    ((True, RN, Line.ID, False, Guard.PASSES, False), Life.GUARDED),
-    ((False, RN, Line.ID, False, Guard.NONE, False), Life.GUARDED),
-    ((False, RN, Line.ID, True, Guard.NONE, False), Life.REMOVING),
-    ((True, RN, Line.ID, True, Guard.NONE, True), Life.WAITING),
-    ((True, RP, Line.ID, True, Guard.NONE, False), Life.REPLACED),
-    ((True, RP, Line.ID, False, Guard.PASSES, False), Life.REPLACED),
-    ((False, RP, Line.ID, False, Guard.NONE, False), Life.REPLACED),
-    ((True, RP, Line.ID, True, Guard.NONE, True), Life.REPLACED),
+    ((False, R, Line.NONE, False, False, Guard.NONE, True), "waits, but is not stated"),
+    ((True, RN, Line.ID, True, False, Guard.NONE, False), Life.RENAMED),
+    ((True, RN, Line.ID, False, True, Guard.NONE, False), Life.GUARDED),
+    ((True, RN, Line.ID, False, True, Guard.PASSES, False), Life.GUARDED),
+    ((False, RN, Line.ID, False, True, Guard.NONE, False), Life.GUARDED),
+    ((False, RN, Line.ID, True, False, Guard.NONE, False), Life.REMOVING),
+    ((True, RN, Line.ID, True, False, Guard.NONE, True), Life.WAITING),
+    ((True, RP, Line.ID, True, False, Guard.NONE, False), Life.REPLACED),
+    ((True, RP, Line.ID, False, True, Guard.PASSES, False), Life.REPLACED),
+    ((False, RP, Line.ID, False, True, Guard.NONE, False), Life.REPLACED),
+    ((True, RP, Line.ID, True, False, Guard.NONE, True), Life.REPLACED),
+    ((False, R, Line.ID, False, False, Guard.NONE, False), Life.UNRECORDED),
+    ((True, R, Line.ID, False, False, Guard.NONE, False), Life.UNRECORDED),
+    ((True, R, Line.ID, False, False, Guard.NONE, True), Life.UNRECORDED),
+    ((True, R, Line.ID, False, False, Guard.DIFFERS, False), Life.UNRECORDED),
+    ((False, RN, Line.ID, False, False, Guard.NONE, False), Life.UNRECORDED),
+    ((True, RN, Line.ID, False, False, Guard.NONE, False), Life.UNRECORDED),
+    ((False, RP, Line.ID, False, False, Guard.NONE, False), Life.REPLACED),
+    ((False, N, Line.ID, False, False, Guard.NONE, False), Life.GONE),
+    ((True, N, Line.ID, False, False, Guard.NONE, False), Life.LOST_UNMARKED),
     (
-        (True, RN, Line.NONE, False, Guard.NONE, False),
+        (True, R, Line.NONE, False, True, Guard.NONE, False),
+        "an unfinished create with no ID",
+    ),
+    (
+        (True, R, Line.PENDING, False, True, Guard.NONE, False),
+        "an unfinished create with no ID",
+    ),
+    (
+        (True, R, Line.ID, True, True, Guard.NONE, False),
+        "an unfinished create with a recorded state",
+    ),
+    (
+        (True, RN, Line.NONE, False, False, Guard.NONE, False),
         "a reading by recorded ID with no ID line",
     ),
     (
-        (True, RP, Line.PENDING, False, Guard.NONE, False),
+        (True, RP, Line.PENDING, False, False, Guard.NONE, False),
         "a reading by recorded ID with no ID line",
     ),
 )
@@ -122,7 +143,7 @@ def outcome(facts: Facts) -> Life | str:
 
 @pytest.mark.parametrize(("inputs", "expected"), LIVES)
 def test_each_row_gives_its_life(
-    inputs: tuple[bool, Read, Line, bool, Guard, bool], expected: Life | str
+    inputs: tuple[bool, Read, Line, bool, bool, Guard, bool], expected: Life | str
 ) -> None:
     assert outcome(Facts(*inputs)) == expected
 
@@ -156,23 +177,36 @@ def test_a_recorded_resource_with_a_held_field_no_step_writes_is_stuck(
     assert scheduled_life(life, held=held, stepped=stepped) is expected
 
 
-def test_the_named_sets_are_the_lives_with_an_id_and_no_state() -> None:
-    unrecorded = {
+def test_the_named_sets_are_the_lives_of_an_unfinished_create() -> None:
+    unfinished = {
         life_of(f)
         for f in EVERY
-        if f.line is Line.ID and not f.recorded and not f.waits
+        if f.unfinished and f.line is Line.ID and not f.recorded and not f.waits
     } - {Life.GONE, Life.REPLACED}
-    assert unrecorded == UNRECORDED
-    assert UNRECORDED - {Life.GUARDED, Life.ABANDONED} | {Life.TO_CREATE} == (
+    assert unfinished == UNFINISHED
+    assert UNFINISHED - {Life.GUARDED, Life.ABANDONED} | {Life.TO_CREATE} == (
         UNDER_CONSTRUCTION
     )
 
 
+def test_only_an_unfinished_create_is_abandoned_or_being_built() -> None:
+    ids_alone = [
+        f for f in EVERY if f.line is Line.ID and not f.recorded and not f.unfinished
+    ]
+    lives = {life_of(f) for f in ids_alone if f.read in {R, RN}}
+    assert {life for life in lives if isinstance(life, Life)} == {Life.UNRECORDED}
+    unread = {life_of(f) for f in ids_alone if f.read is N}
+    assert not unread & {Life.ABANDONED, Life.BUILDING, Life.UNMARKED, Life.GUARDED}
+
+
 def test_a_stated_resource_that_waits_is_waiting_unless_pending_or_guarded() -> None:
     found = {life_of(f) for f in EVERY if f.waits and f.stated}
-    assert found - {Life.WAITING} <= {Life.PENDING, Life.GUARDED, Life.REPLACED} | {
-        life for life in found if isinstance(life, Impossible)
-    }
+    assert found - {Life.WAITING} <= {
+        Life.PENDING,
+        Life.GUARDED,
+        Life.REPLACED,
+        Life.UNRECORDED,
+    } | {life for life in found if isinstance(life, Impossible)}
 
 
 POSSIBLE: Final = tuple(f for f in EVERY if isinstance(life_of(f), Life))
@@ -189,7 +223,7 @@ def test_the_comparison_and_the_recorder_see_the_life_the_table_gives(
         SOME if facts.recorded else None,
         SOME if facts.stated else None,
         None if facts.read is Read.NOT_READ else SOME,
-        engine_created=facts.line is Line.ID,
+        unfinished=facts.unfinished,
         life=life,
     )
     assert comparison.life is life

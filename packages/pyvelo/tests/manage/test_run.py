@@ -1,17 +1,21 @@
 from dataclasses import replace
 from ipaddress import IPv4Interface
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, NamedTuple
 
 import pytest
 from execute_helpers import (
     GROUP_X,
+    LEASE_8,
     READ,
+    U1,
+    fail_read_after,
     first_network,
     group_folder,
     group_row,
     lower_default_rule,
     observed_documents,
+    record_all,
     record_in,
     run,
     run_on,
@@ -19,16 +23,17 @@ from execute_helpers import (
     with_group,
     writes,
 )
-from fake_vco import CLONE, SECRETS, UPDATE, FakeVco
+from fake_vco import CLONE, PROVISION, SECRETS, UPDATE, FakeVco
 from lab_stages import SPOKE_EDGES_STAGE
 from lab_vco import LOGICAL_ID, OTHER_LOGICAL_ID, RELEASE, VERSION_READ
 from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.schemas.enterprise import InsertObjectGroup
 from pyvelo.core.json import Json
 from pyvelo.manage.__main__ import main
-from pyvelo.manage.compare import Action
+from pyvelo.manage.compare import Action, RefusalKind
 from pyvelo.manage.flatten import FieldPath, flatten
 from pyvelo.manage.guard import Guarded
+from pyvelo.manage.load import Documents
 from pyvelo.manage.model import Edge, ResourceKey
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
 from pyvelo.manage.model.edge_overrides import EdgeInterface
@@ -43,7 +48,7 @@ from pyvelo.manage.state import EMPTY, Building, State, StateError, StateSaveErr
 from pyvelo.manage.state_files import opened_store
 from pyvelo.manage.state_store import Store
 from pyvelo.manage.steps import ResourceSteps, render_step, steps_for
-from schedule_documents import DOCS, GROUP_ONLY, SEEN, with_edge
+from schedule_documents import DOCS, GROUP_ONLY, SEEN, retiring, with_edge
 from schedule_helpers import (
     GROUP,
     HUB,
@@ -275,6 +280,10 @@ async def test_a_profile_made_outside_during_the_run_stops_it_at_its_create() ->
     state = store.state
     assert (state.previous.keys(), state.building) == ({GROUP}, {})
     assert HUB not in store.id_lines()
+    assert state.unfinished == frozenset()
+    sent = len(writes(fake))
+    assert (await run_on(fake, GROUP_ONLY, store)).ok
+    assert len(writes(fake)) == sent
 
 
 async def test_a_reading_the_state_cannot_hold_after_a_step_is_a_failed_save() -> None:
@@ -301,10 +310,85 @@ async def test_a_claim_stopped_before_its_reading_is_finished_by_the_next_run(
     with pytest.raises(StateSaveError, match="disk full"), stopped_before(2, DISK_FULL):
         _ = await run(fake, GROUP_ONLY, tmp_path)
     claimed = stored(tmp_path)
-    assert (set(claimed.ids), claimed.building) == ({GROUP}, {})
+    assert (claimed.unfinished, claimed.building) == ({GROUP}, {})
     assert (await run(fake, GROUP_ONLY, tmp_path)).ok
     assert GROUP in stored(tmp_path).previous
     assert writes(fake) == [INSERT_GROUP]
+
+
+class StoppedCreate(NamedTuple):
+    create: str
+    nth: int
+    key: ResourceKey
+    stated: Documents
+    without: Documents
+    delete: str
+
+
+STOPPED_CREATES: Final = (
+    StoppedCreate(
+        INSERT_GROUP,
+        1,
+        GROUP,
+        GROUP_ONLY,
+        GROUP_ONLY.without((GROUP,)),
+        "enterprise/deleteObjectGroup",
+    ),
+    StoppedCreate(
+        CLONE,
+        2,
+        SPOKE,
+        DOCS,
+        DOCS.without((SPOKE, SPOKE_1, SPOKE_2)),
+        "configuration/deleteConfiguration",
+    ),
+    StoppedCreate(
+        PROVISION, 3, SPOKE_2, DOCS, DOCS.without((SPOKE_2,)), "edge/deleteEdge"
+    ),
+)
+
+
+@pytest.mark.parametrize("case", STOPPED_CREATES, ids=lambda case: case.key.kind)
+async def test_a_create_whose_run_stopped_is_still_deleted_when_no_longer_stated(
+    tmp_path: Path, case: StoppedCreate
+) -> None:
+    fake, key = FakeVco(), case.key
+    fail_read_after(fake, case.create, case.nth)
+    assert not (await run(fake, case.stated, tmp_path)).ok
+    state = stored(tmp_path)
+    assert state.unfinished == {key}
+    line = f"{key.label}: {state.ids[key]} unfinished"
+    assert line in store_text(tmp_path)["lab/ids.yaml"].splitlines()
+    since = len(fake.calls)
+    _ = await run(fake, case.without, tmp_path)
+    assert writes(fake, since).count(case.delete) == 1
+    assert key not in stored(tmp_path).ids
+
+
+HAND_LINES: Final = (
+    (SPOKE_2, LEASE_8),
+    (SPOKE_2, LEASE_8.without((SPOKE_2,))),
+    (SPOKE_2, retiring(LEASE_8, SPOKE_2)),
+    (GROUP, GROUP_ONLY),
+    (GROUP, GROUP_ONLY.without((GROUP,))),
+)
+
+
+@pytest.mark.parametrize(("key", "documents"), HAND_LINES)
+async def test_a_line_added_by_hand_never_deletes(
+    key: ResourceKey, documents: Documents
+) -> None:
+    fake, applied = FakeVco(SPOKE_EDGES_STAGE), Store()
+    await record_all(fake, U1, applied)
+    held = applied.state
+    values = {k: flat for k, flat in held.previous.items() if k != key}
+    store = Store(replace(held, previous=values))
+    before = store.state
+    report = await run_on(fake, documents, store)
+    assert report.refused is not None
+    assert f"{key.label}: {RefusalKind.UNRECORDED}" in report.refused
+    assert writes(fake) == []
+    assert store.state == before
 
 
 async def test_u1_applies_and_converges(tmp_path: Path) -> None:

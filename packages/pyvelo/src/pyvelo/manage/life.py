@@ -25,6 +25,8 @@ class Life(StrEnum):
     RENAMED = "renamed outside"
     REPLACED = "replaced outside"
     STUCK = "stuck"
+    UNRECORDED = "unrecorded"
+    """An ID with no mark and no recorded values, its object read."""
 
 
 UNDER_CONSTRUCTION: Final = frozenset(

@@ -195,7 +195,7 @@ def test_empty_default_rules_plan_as_unstated_ones_do() -> None:
         stated = segment.model_copy(update={"default_rules": rules})
         wanted = flatten(hub.model_copy(update={"segments": {GLOBAL_SEGMENT: stated}}))
         return compare_resource(
-            HUB, seen, wanted, seen, engine_created=True, life=Life.RECORDED
+            HUB, seen, wanted, seen, unfinished=False, life=Life.RECORDED
         ).changes
 
     empty, unstated = planned({}), planned(None)
@@ -212,7 +212,7 @@ def apply_changes(
         flatten(v1),
         flatten(v2),
         flatten(v1),
-        engine_created=False,
+        unfinished=False,
         life=Life.RECORDED,
     )
     fields = set(binding_fields(v1, source)) | set(binding_fields(v2, source))
@@ -253,11 +253,11 @@ def test_a_rules_only_segment_left_unstated_is_unchanged_or_released(
     wanted = flatten(hub.model_copy(update={"segments": stated}))
     for previous in (None, state_after(None, wanted, ())):
         comparison = compare_resource(
-            HUB, previous, wanted, seen, engine_created=True, life=Life.RECORDED
+            HUB, previous, wanted, seen, unfinished=previous is None, life=Life.RECORDED
         )
         assert comparison.changes == ()
     comparison = compare_resource(
-        HUB, seen, wanted, seen, engine_created=True, life=Life.RECORDED
+        HUB, seen, wanted, seen, unfinished=False, life=Life.RECORDED
     )
     assert comparison.changes
     assert {c.outcome for c in comparison.changes} == {FieldOutcome.RELEASED}

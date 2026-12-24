@@ -2,7 +2,8 @@
 
 life = where a resource stands between its files, the store and the VCO;
 line = its ids line: none, a pending create, or a VCO ID; recorded = it has a
-last-applied state; guard = whether its building reading still matches the VCO;
+last-applied state; unfinished = its create is marked as not finished;
+guard = whether its building reading still matches the VCO;
 read = how the VCO's object was found: by its recorded ID, or by name with no ID.
 """
 
@@ -51,6 +52,7 @@ class Facts:
     read: Read
     line: Line
     recorded: bool
+    unfinished: bool
     guard: Guard
     waits: bool
     """The files reference a guarded resource, directly or through others."""
@@ -96,6 +98,14 @@ _LIVES: Final[tuple[Rule[Facts, Life | Impossible], ...]] = (
         lambda f: f.line is Line.PENDING and f.guard is not Guard.NONE,
         Impossible("a pending create with a building file"),
     ),
+    (
+        lambda f: f.unfinished and f.line is not Line.ID,
+        Impossible("an unfinished create with no ID"),
+    ),
+    (
+        lambda f: f.unfinished and f.recorded,
+        Impossible("an unfinished create with a recorded state"),
+    ),
     (lambda f: f.line is Line.PENDING, Life.PENDING),
     (
         lambda f: f.line is Line.NONE and f.recorded,
@@ -108,10 +118,14 @@ _LIVES: Final[tuple[Rule[Facts, Life | Impossible], ...]] = (
     ),
     (
         lambda f: (
-            not f.recorded
-            and f.line is Line.ID
-            and (f.guard is Guard.DIFFERS or f.read is Read.RENAMED)
+            f.line is Line.ID
+            and not (f.recorded or f.unfinished)
+            and f.read is not Read.NOT_READ
         ),
+        Life.UNRECORDED,
+    ),
+    (
+        lambda f: f.unfinished and (f.guard is Guard.DIFFERS or f.read is Read.RENAMED),
         Life.GUARDED,
     ),
     (lambda f: f.waits, Life.WAITING),

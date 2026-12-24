@@ -17,9 +17,7 @@ def observed_with(licence: str) -> Flat:
 
 def licence_changes(docs: Documents, observed: Flat) -> list[FieldChange]:
     lives = {key: Life.RECORDED for key, _ in docs.resources()}
-    result = plan(
-        docs, {SPOKE_1: observed}, {SPOKE_1: observed}, {SPOKE_1}, lives=lives
-    )
+    result = plan(docs, {SPOKE_1: observed}, {SPOKE_1: observed}, (), lives=lives)
     return [
         change
         for comparison in result.resources

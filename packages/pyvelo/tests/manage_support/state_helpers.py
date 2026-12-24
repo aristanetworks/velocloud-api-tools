@@ -42,6 +42,10 @@ def owned(state: State) -> State:
     return replace(state, enterprise=LOGICAL_ID)
 
 
+def unfinished(state: State, *keys: ResourceKey) -> State:
+    return replace(owned(state), unfinished=frozenset(keys or state.ids))
+
+
 def assigned(store: Store) -> Store:
     store.assign_enterprise(LOGICAL_ID)
     return store

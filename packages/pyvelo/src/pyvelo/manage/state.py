@@ -1,7 +1,8 @@
 """Legend for the stored state.
 
-applied = commit last applied; ids = VCO IDs the engine created;
+applied = commit last applied; ids = the VCO ID of each resource;
 pending = a create sent, ID not yet known; previous = last applied leaves;
+unfinished = created by the engine, with an ID but no applied leaves yet;
 building = a new resource's reading so far; sending = the step in flight;
 completed = the profile modules the engine completed with a release's fill;
 enterprise = the logical ID of the enterprise the state belongs to.
@@ -85,16 +86,7 @@ class State:
         default_factory=dict[ModuleKey, Completion]
     )
     enterprise: uuid.UUID | None = None
-
-    @property
-    def engine_created(self) -> frozenset[ResourceKey]:
-        """The resources the engine created: those with a recorded ID."""
-        return frozenset(self.ids)
-
-    @property
-    def created_not_applied(self) -> frozenset[ResourceKey]:
-        """The engine-created resources with no previous state recorded."""
-        return self.engine_created - self.previous.keys()
+    unfinished: frozenset[ResourceKey] = frozenset()
 
     def id_lines(self) -> dict[ResourceKey, int | None]:
         """Each VCO ID, or None for a pending create."""
@@ -115,6 +107,20 @@ NO_LINE: Final = "no ID line"
 def has_line(key: ResourceKey, lines: Container[ResourceKey]) -> bool:
     """Whether *lines*, the resources with an ID or a pending create, include *key*."""
     return key in lines
+
+
+def unfinished_fault(
+    key: ResourceKey, *, ids: Container[ResourceKey], recorded: Container[ResourceKey]
+) -> str | None:
+    """Why *key* cannot be marked unfinished, if it cannot.
+
+    *ids* = the resources with an ID; *recorded* = those with recorded values.
+    """
+    if key not in ids:
+        return "marked unfinished, but it has no ID"
+    if key in recorded:
+        return "marked unfinished, but it has recorded values"
+    return None
 
 
 def is_completable(key: ModuleKey) -> bool:
@@ -170,6 +176,7 @@ def same_state(a: State, b: State) -> bool:
         and a.enterprise == b.enterprise
         and a.ids == b.ids
         and a.pending == b.pending
+        and a.unfinished == b.unfinished
         and a.completed == b.completed
         and _same_entries(
             a.previous, b.previous, lambda x, y: _same_leaves(x.leaves, y.leaves)

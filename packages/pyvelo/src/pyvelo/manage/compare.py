@@ -39,6 +39,10 @@ class RefusalKind(StrEnum):
     NOT_RETIRED = (
         "no longer in the files; to delete it, list it under retire in target.yaml"
     )
+    UNRECORDED = (
+        "has an ID line but no recorded values, so pyvelo cannot tell what it applied;"
+        " take it out of the files and list it under stop_managing in target.yaml"
+    )
 
 
 RENAMED_OUTSIDE: Final = "renamed outside the run to {}"
@@ -130,7 +134,7 @@ def compare_resource(  # noqa: PLR0913 (key, three values and four keyword optio
     desired: Flat | None,
     observed: Flat | None,
     *,
-    engine_created: bool,
+    unfinished: bool,
     life: Life,
     held: Mapping[FieldPath, str] | None = None,
     retired: bool = False,
@@ -139,21 +143,25 @@ def compare_resource(  # noqa: PLR0913 (key, three values and four keyword optio
     held = held or {}
     recorded = previous
     listed = key.kind in LISTED_KINDS and recorded is not None
-    if listed and desired is None and observed is not None and not retired:
-        return ResourceComparison(key, Action.REFUSE, (), life, RefusalKind.NOT_RETIRED)
-    unrecorded = engine_created and previous is None and observed is not None
-    if desired is None and previous is None:
-        if not unrecorded:
-            return ResourceComparison(key, Action.NONE, (), life)
+    refused = (
+        RefusalKind.UNRECORDED
+        if life is Life.UNRECORDED
+        else _unplanned(
+            recorded,
+            desired,
+            observed,
+            unfinished=unfinished,
+            unlisted=listed and not retired,
+        )
+    )
+    if refused is not None:
+        return ResourceComparison(key, Action.REFUSE, (), life, refused)
+    if previous is None and (desired is not None or unfinished):
         previous = observed
+    if desired is None and previous is None:
+        return ResourceComparison(key, Action.NONE, (), life)
     if observed is None and previous is not None and desired is not None:
         return ResourceComparison(key, Action.MISSING, (), life, _MISSING)
-    if observed is not None and previous is None and desired is not None:
-        if not engine_created:
-            return ResourceComparison(
-                key, Action.REFUSE, (), life, RefusalKind.NOT_OURS
-            )
-        previous = observed
     fixed = (
         desired.fixed if desired is not None and observed is not None else frozenset()
     )
@@ -173,11 +181,29 @@ def compare_resource(  # noqa: PLR0913 (key, three values and four keyword optio
     if action is not Action.REMOVE:
         return ResourceComparison(key, action, changes, life, refusal)
     reason: str | None = None
-    if unrecorded:
+    if recorded is None:
         reason = _ABANDONED
     elif renamed is not None:
         reason = _RENAMED_RETIRED.format(renamed.observed)
     return ResourceComparison(key, action, as_removed, life, reason)
+
+
+def _unplanned(
+    recorded: Flat | None,
+    desired: Flat | None,
+    observed: Flat | None,
+    *,
+    unfinished: bool,
+    unlisted: bool,
+) -> RefusalKind | None:
+    """Why the resource is refused before its fields are compared, if it is."""
+    if observed is None:
+        return None
+    if desired is None:
+        return RefusalKind.NOT_RETIRED if unlisted else None
+    if recorded is None and not unfinished:
+        return RefusalKind.NOT_OURS
+    return None
 
 
 def reapplied(

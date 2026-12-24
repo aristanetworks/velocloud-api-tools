@@ -76,7 +76,7 @@ async def context_for(fake: FakeVco, docs: Documents, store: Store) -> Context:
         docs,
         state.previous,
         seen,
-        state.engine_created,
+        state.unfinished,
         lives(state, docs, seen, found).compared,
     )
     steps = schedule(planned, docs, seen).steps
