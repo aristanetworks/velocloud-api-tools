@@ -69,6 +69,10 @@ class Context:
         default_factory=dict[ResourceKey, PendingRename]
     )
     """The renames still to verify, by the new key."""
+    released: Mapping[ResourceKey, frozenset[FieldPath]] = field(
+        default_factory=dict[ResourceKey, frozenset[FieldPath]]
+    )
+    """The unread units a roll back writes whole, by resource."""
     comment_stamp: CommentStamp | None = None
     """The date and author of the comments the run adds; None when it adds none."""
 

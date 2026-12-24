@@ -319,6 +319,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
             observations=seen,
             complete=complete,
         )
+        prepared.context.released = rolled_back.released
         if stamps_comments:
             prepared.context.comment_stamp = await _comment_stamp(
                 client, planned, prepared.context.scheduled

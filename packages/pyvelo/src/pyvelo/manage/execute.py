@@ -213,6 +213,8 @@ class _Run:
                 raise _Stopped(
                     f"cannot build the call: {error}; nothing sent"
                 ) from error
+        if is_hub_role(op) and (found := self.seen.get(step.resource)) is not None:
+            sends = not op.done(found.shown)
         before = context.snapshot
         made = await self._send(step, ctx, leaves, also) if sends else None
         # The call itself changes only the refs, which show the hub and its roles.

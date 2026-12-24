@@ -266,7 +266,8 @@ def _drift(documents: Documents, state: Path, client: VcoClientProtocol | None) 
         return 1
     lines = [*drift_lines(planned.plan, planned.guarded, documents.files)]
     if isinstance(planned, Planned):
-        lines += role_lines(planned.plan, planned.scheduled, documents.files)
+        seen = read_snapshot(planned.context.snapshot)
+        lines += role_lines(planned.plan, planned.scheduled, seen, documents.files)
     status = _NOT_DONE if lines else 0
     if isinstance(planned, Planned):
         lines += (

@@ -89,12 +89,11 @@ class Applied:
 
     @override
     def __str__(self) -> str:
-        """Each setting changed, or each write when no setting did."""
+        """Each setting changed, then each write."""
         if not self.changes and not self.calls:
             return "nothing to change; nothing sent"
-        return "\n".join(
-            ["applied", *(change_lines(self.changes) or indented(self.calls))]
-        )
+        lines = ["applied", *change_lines(self.changes)]
+        return "\n".join([*lines, "writes", *indented(self.calls)])
 
 
 class _Shown(NamedTuple):

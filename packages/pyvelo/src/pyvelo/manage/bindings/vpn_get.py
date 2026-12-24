@@ -25,6 +25,7 @@ from pyvelo.manage.bindings.helpers import (
 from pyvelo.manage.identity import ConfiguredWire
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.profile import Vpn
+from pyvelo.manage.operations.record import Shown
 from pyvelo.manage.operations.roles import EnableBackhaul, EnableHub
 from pyvelo.manage.snapshot import ProfileWire
 
@@ -223,3 +224,19 @@ def _vpns(wire: ProfileWire, names: Names) -> Read[dict[str, Read[Vpn | None]]]:
 
 
 VPN: Final = KeyedBinding[ProfileWire, Vpn | None]("vpn", _vpns, "deviceSettings")
+
+
+def shown_vpn(shown: Shown, profile: ResourceKey, segment: str) -> Vpn:
+    """The hubs and backhaul hubs that the roles *shown* give *profile*'s segment."""
+    roles = [
+        op
+        for op in shown
+        if isinstance(op, EnableHub | EnableBackhaul)
+        and (op.resource, op.segment) == (profile, segment)
+    ]
+    return Vpn(
+        hubs=tuple(sorted(r.hub.name for r in roles if isinstance(r, EnableHub))),
+        backhaul=tuple(
+            sorted(r.hub.name for r in roles if isinstance(r, EnableBackhaul))
+        ),
+    )

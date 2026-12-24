@@ -32,6 +32,7 @@ SWITCHED_OVERRIDES: Final = "overrides-switched"
 CHAINS: Final = (
     "s3e-chain",
     "s3e-two-hubs",
+    "hub-roles-chain",
     "change-chain",
     *(
         pytest.param(

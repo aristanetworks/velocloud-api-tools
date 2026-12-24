@@ -263,7 +263,8 @@ def steps_for(
             kept = replace(change, outcome=FieldOutcome.HELD, reason=holds[path])
             held.append(Hold(key, kept, HoldCause.SAME_MODULE, path))
     applied = {binding_field(c.path) for c in apply}
-    vpns = hub_lists(key, desired, observed, apply)
+    rewritten = any(source_of(key.kind, f) == "deviceSettings" for f in applied)
+    vpns = hub_lists(key, desired, observed, apply, rewritten=rewritten)
     fields = applied | vpns.keys() | {binding_field(h.change.path) for h in held}
     found = field_outcomes(key, desired, observed, fields, vpns)
     refused = {

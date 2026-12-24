@@ -4,7 +4,7 @@ import dataclasses
 import functools
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
-from typing import Final
+from typing import Final, NamedTuple
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 from pydantic.fields import FieldInfo
@@ -22,7 +22,7 @@ from pyvelo.manage.bindings.base import (
 )
 from pyvelo.manage.bindings.edge_lan import EdgeLan, EdgeReadingField
 from pyvelo.manage.bindings.helpers import refusal
-from pyvelo.manage.bindings.vpn_get import hub_objects, shown_roles
+from pyvelo.manage.bindings.vpn_get import hub_objects, shown_roles, shown_vpn
 from pyvelo.manage.flatten import (
     FieldPath,
     Flat,
@@ -301,12 +301,40 @@ def observed_flats(seen: Seen) -> dict[ResourceKey, Flat]:
     return {key: observed_flat(o) for key, o in seen.items()}
 
 
+class RoleDifference(NamedTuple):
+    """A hub whose backhaul role differs from its segment's backhaul list."""
+
+    segment: str
+    hub: str
+    has_role: bool
+
+
+def role_differences(
+    key: ResourceKey, observation: Observation
+) -> Iterator[RoleDifference]:
+    """Each hub of the profile *key* whose backhaul role differs from the list."""
+    if not isinstance(observation.value, Profile):
+        return
+    for name, segment in sorted(observation.value.segments.items()):
+        if within(("segments", name, "vpn", "backhaul"), observation.held):
+            continue
+        listed = {*segment.vpn.backhaul} if segment.vpn is not None else set[str]()
+        having = {*shown_vpn(observation.shown, key, name).backhaul}
+        for hub in sorted(listed ^ having):
+            yield RoleDifference(name, hub, hub in having)
+
+
 def _lines(key: ResourceKey, observation: Observation) -> Iterator[str]:
     yield key.label
     for path, value in sorted(observed_flat(observation).leaves.items()):
         yield f"  {render_path(path)} = {render_value(value)}"
-    for path, reason in sorted(observation.held.items()):
-        yield f"  ? {render_path(path) or '(all)'}: {reason}"
+    for held, reason in sorted(observation.held.items()):
+        yield f"  ? {render_path(held) or '(all)'}: {reason}"
+    for segment, hub, has in role_differences(key, observation):
+        path: FieldPath = ("segments", segment, "vpn", "backhaul")
+        differs = "has the backhaul role" if has else "lacks the backhaul role"
+        listed = "is not listed" if has else "is listed"
+        yield f"  ! {render_path(path)}: {hub} {differs} but {listed}"
 
 
 def render_observations(observations: Seen) -> str:

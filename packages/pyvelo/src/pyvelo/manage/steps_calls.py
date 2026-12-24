@@ -11,9 +11,17 @@ from pyvelo.manage.bindings.resources_ops import (
     licence_operations,
     prefix_operations,
 )
-from pyvelo.manage.bindings.vpn_ops import shown_vpn, vpn_operations
+from pyvelo.manage.bindings.vpn_get import shown_vpn
+from pyvelo.manage.bindings.vpn_ops import vpn_operations
 from pyvelo.manage.compare import FieldChange
-from pyvelo.manage.flatten import FieldPath, under, within
+from pyvelo.manage.flatten import (
+    FieldPath,
+    Flat,
+    flatten,
+    starts_with,
+    under,
+    within,
+)
 from pyvelo.manage.location import Location
 from pyvelo.manage.model import Profile, Resource, ResourceKey, segments_of
 from pyvelo.manage.model.profile import Vpn
@@ -56,32 +64,68 @@ class HubLists(NamedTuple):
     lists: Vpn | None
 
 
+def _vpn_of(flat: Flat, at: FieldPath) -> Vpn | None:
+    own = {path[-1]: value for path, value in under(flat.leaves, (at,)).items()}
+    return Vpn.model_validate(own) if own else None
+
+
+def _hub_lists(
+    shown: Vpn, left: Vpn | None, wanted: Vpn, *, rewritten: bool
+) -> HubLists:
+    """The roles to change to reach *left*, leaving out a role the write takes away.
+
+    A write of the settings with the VPN on deletes the hub object of every hub that
+    it does not list, and the object's roles with it.
+    """
+    after = left or Vpn()
+    deletes = rewritten and left is not None
+    kept = {*after.hubs} if deletes else {*shown.hubs, *shown.backhaul}
+    disputed = ({*after.hubs} ^ {*wanted.hubs}) | (
+        {*after.backhaul} ^ {*wanted.backhaul}
+    )
+
+    def settled(roles: Iterable[str], listed: Iterable[str]) -> tuple[str, ...]:
+        return tuple(sorted(({*roles} - disputed) | ({*listed} & disputed)))
+
+    roles = Vpn(
+        hubs=settled(shown.hubs, after.hubs),
+        backhaul=settled({*shown.backhaul} & kept, after.backhaul),
+    )
+    return HubLists(roles, left)
+
+
 def hub_lists(
     key: ResourceKey,
     desired: Resource | None,
     observed: Observation | None,
-    changes: Iterable[FieldChange],
+    changes: Collection[FieldChange],
+    *,
+    rewritten: bool,
 ) -> dict[FieldPath, HubLists]:
-    """The roles and lists of each segment's VPN, by its field, but one held unread.
+    """The roles and lists of each segment's VPN, by its field, but one left unread.
 
-    *changes* is what the run writes over *observed*; a new profile gets *desired*.
+    *changes* is what the run writes over *observed*, *rewritten* whether that writes
+    the device settings. A hub that the files and the VCO still list differently
+    after the run keeps its role: that is drift to settle.
     """
     if not isinstance(desired, Profile):
         return {}
     shown = observed.shown if observed is not None else frozenset()
     held = observed.held if observed is not None else ()
-    left = None if observed is None else with_changes(observed_flat(observed), changes)
+    before = Flat({}, frozenset()) if observed is None else observed_flat(observed)
+    after = flatten(desired) if observed is None else with_changes(before, changes)
     found: dict[FieldPath, HubLists] = {}
     for segment in {*desired.segments, *(r.segment for r in shown if is_hub_role(r))}:
         at: FieldPath = ("segments", segment, "vpn")
-        if within(at, held):
+        if within(at, held) and not any(starts_with(c.path, at) for c in changes):
             continue
-        if left is None:
-            lists = desired.segments[segment].vpn
-        else:
-            own = {p[-1]: v for p, v in under(left.leaves, (at,)).items()}
-            lists = Vpn.model_validate(own) if own else None
-        found[at] = HubLists(shown_vpn(shown, key, segment), lists)
+        stated = desired.segments.get(segment)
+        found[at] = _hub_lists(
+            shown_vpn(shown, key, segment),
+            _vpn_of(after, at),
+            (stated.vpn if stated is not None else None) or Vpn(),
+            rewritten=rewritten,
+        )
     return found
 
 

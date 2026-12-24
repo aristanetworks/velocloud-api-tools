@@ -1,6 +1,6 @@
 import copy
 from collections.abc import AsyncIterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Final, NamedTuple, Protocol
 
@@ -25,10 +25,13 @@ from fake_vco import (
 from lab_stages import SPOKE_EDGES_STAGE
 from pyvelo.manage.draft import ApplyStoppedError, edit
 from pyvelo.manage.load import Documents
+from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
 from pyvelo.manage.model.profile import Vpn
+from pyvelo.manage.operations.roles import EnableBackhaul
+from pyvelo.manage.read import render_observations
 from schedule_documents import DOCS, with_profile
-from schedule_helpers import SPOKE
+from schedule_helpers import SPOKE, observed
 
 HUB: Final = "ut1-hub-1"
 OTHER: Final = "ut1-spoke-2"
@@ -83,6 +86,11 @@ CASES: Final = {
         OFF, BACKHAUL, (ENABLE_BACKHAUL, UPDATE)
     ),
     "vpn on without backhaul: write alone": Case(OFF, HUB_ONLY, (UPDATE,)),
+    "swap hubs: enables, then write": Case(
+        BACKHAUL,
+        Vpn(hubs=(OTHER,), backhaul=(OTHER,)),
+        (ENABLE_HUB, ENABLE_BACKHAUL, UPDATE),
+    ),
 }
 
 
@@ -261,7 +269,7 @@ async def test_a_draft_shows_a_role_to_change_when_nothing_was_edited(
         assert plan.calls == (call,)
         assert str(plan) == f"writes\n  {call}"
         applied = await draft.apply()
-        assert str(applied) == f"applied\n  {call}"
+        assert str(applied) == f"applied\nwrites\n  {call}"
         assert str(await draft.plan()) == "no changes"
 
 
@@ -281,19 +289,134 @@ async def test_a_draft_leaves_the_roles_of_a_profile_it_did_not_open(
     assert backhaul_roles(fake) == {HUB}
 
 
-async def test_a_role_follows_the_list_in_the_vco_while_the_files_differ_from_it(
+@pytest.mark.parametrize("role", [True, False])
+async def test_a_hub_the_files_and_the_vco_list_differently_keeps_its_role(
+    tmp_path: Path, *, role: bool
+) -> None:
+    fake = FakeVco(SPOKE_EDGES_STAGE)
+    await record_in(fake, DOCS, tmp_path)
+    await at(fake, Files(fake, tmp_path), BACKHAUL)
+    spoke_vpn(fake)["backHaulEdges"] = []
+    set_role(fake, on=role)
+    since = len(fake.calls)
+    report = await run(fake, documents(BACKHAUL), tmp_path)
+    assert not report.ok
+    assert writes(fake, since) == []
+
+
+async def test_a_hub_someone_else_listed_without_backhaul_keeps_its_role(
     tmp_path: Path,
 ) -> None:
     fake = FakeVco(SPOKE_EDGES_STAGE)
     await record_in(fake, DOCS, tmp_path)
     files = Files(fake, tmp_path)
-    await at(fake, files, BACKHAUL)
-    spoke_vpn(fake)["backHaulEdges"] = []
-    set_role(fake, on=False)
+    await at(fake, files, HUB_ONLY)
+    await at(fake, Draft(fake), both())
+    for row in fake.store.objects.values():
+        if (
+            row["type"] == "edgeHub"
+            and fake.store.edges[row["edgeId"]]["name"] == OTHER
+        ):
+            row["data"]["roles"]["backHaulEdge"] = True
     since = len(fake.calls)
-    report = await run(fake, documents(BACKHAUL), tmp_path)
-    assert not report.ok
+    assert not (await run(fake, documents(HUB_ONLY), tmp_path)).ok
     assert writes(fake, since) == []
+    assert backhaul_roles(fake) == {OTHER}
+
+
+async def test_no_role_is_given_to_a_hub_someone_else_took_off_the_list(
+    tmp_path: Path,
+) -> None:
+    fake = FakeVco(SPOKE_EDGES_STAGE)
+    await record_in(fake, DOCS, tmp_path)
+    await at(fake, Files(fake, tmp_path), HUB_ONLY)
+    await at(fake, Draft(fake), Vpn())
+    since = len(fake.calls)
+    assert not (await run(fake, documents(BACKHAUL), tmp_path)).ok
+    assert writes(fake, since) == []
+
+
+async def test_a_hub_someone_else_listed_does_not_stop_the_rest_of_the_run(
+    tmp_path: Path,
+) -> None:
+    fake = FakeVco(SPOKE_EDGES_STAGE)
+    edges = {name: edge for name, edge in DOCS.edges.items() if name != OTHER}
+    docs = copy.replace(documents(HUB_ONLY), edges=edges)
+    await at(fake, Draft(fake), HUB_ONLY)
+    await record_in(fake, docs, tmp_path)
+    assert (await run(fake, docs, tmp_path)).ok
+    await at(fake, Draft(fake), both(OTHER))
+    for row in fake.store.objects.values():
+        if row["type"] == "edgeHub":
+            row["data"]["roles"]["backHaulEdge"] = False
+    since = len(fake.calls)
+    report = await run(fake, docs, tmp_path)
+    assert report.refused is None
+    assert writes(fake, since) == []
+
+
+async def test_a_role_given_to_a_hub_that_was_never_listed_is_taken_away(
+    way: tuple[FakeVco, Way],
+) -> None:
+    fake, by = way
+    await at(fake, by, HUB_ONLY)
+    since = len(fake.calls)
+    fail_read_after(fake, ENABLE_BACKHAUL, 1)
+    assert await by.apply(both(OTHER)) is not None
+    await at(fake, by, HUB_ONLY)
+    assert writes(fake, since) == [ENABLE_HUB, ENABLE_BACKHAUL, DISABLE_BACKHAUL]
+
+
+async def test_a_role_left_on_an_unlisted_hub_goes_with_the_next_settings_write(
+    way: tuple[FakeVco, Way],
+) -> None:
+    fake, by = way
+    await at(fake, by, HUB_ONLY)
+    since = len(fake.calls)
+    fail_read_after(fake, ENABLE_BACKHAUL, 1)
+    assert await by.apply(both(OTHER)) is not None
+    await at(fake, by, BACKHAUL)
+    assert writes(fake, since) == [
+        ENABLE_HUB,
+        ENABLE_BACKHAUL,
+        ENABLE_BACKHAUL,
+        UPDATE,
+    ]
+
+
+async def test_a_role_left_from_a_vpn_that_was_off_does_not_stop_the_vpn_coming_on(
+    way: tuple[FakeVco, Way],
+) -> None:
+    fake, by = way
+    await at(fake, by, OFF)
+    set_role(fake, on=True)
+    await at(fake, by, Vpn(hubs=(OTHER,)))
+    assert spoke_vpn(fake)["enabled"] is True
+
+
+async def test_a_vpn_that_stops_being_readable_before_its_write_stops_the_run(
+    tmp_path: Path,
+) -> None:
+    fake = FakeVco(SPOKE_EDGES_STAGE)
+    await record_in(fake, DOCS, tmp_path)
+    await at(fake, Files(fake, tmp_path), BACKHAUL)
+    method = "enterprise/getEnterpriseServices"
+    reads = fake.count(method)
+
+    def give_the_bridge_role() -> None:
+        if fake.count(method) == reads + 1:
+            fake.edit_before_next(method, give_the_bridge_role)
+            return
+        for row in fake.store.objects.values():
+            if row["type"] == "edgeHub":
+                row["data"]["roles"]["edgeToEdgeBridge"] = True
+
+    fake.edit_before_next(method, give_the_bridge_role)
+    since = len(fake.calls)
+    report = await run(fake, documents(both(HUB)), tmp_path)
+    assert not report.ok
+    assert UPDATE not in writes(fake, since)
+    assert len(spoke_vpn(fake)["edgeToEdgeHub"]["vpnHubs"]) == 1
 
 
 async def test_a_role_is_taken_away_before_its_hub_is_deleted(tmp_path: Path) -> None:
@@ -332,3 +455,14 @@ async def test_a_role_of_a_hub_the_files_do_not_manage_is_taken_away(
     assert writes(fake, since) == [DISABLE_BACKHAUL]
     (sent,) = (p for m, p in fake.calls[since:] if m == DISABLE_BACKHAUL)
     assert sent["id"] == hub
+
+
+def test_a_reading_shows_a_role_that_differs_from_the_backhaul_list() -> None:
+    settings = observed(DOCS)[SPOKE]
+    hub = ResourceKey("Edge", HUB)
+    role = EnableBackhaul(SPOKE, hub, GLOBAL_SEGMENT)
+    text = render_observations({SPOKE: replace(settings, shown=frozenset({role}))})
+    assert f"{HUB} has the backhaul role" not in text
+    text = render_observations({SPOKE: replace(settings, shown=frozenset())})
+    line = f'segments["{GLOBAL_SEGMENT}"].vpn.backhaul: {HUB} lacks the backhaul role'
+    assert f"  ! {line} but is listed\n" in text
