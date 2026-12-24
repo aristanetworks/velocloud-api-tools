@@ -371,6 +371,7 @@ HAND_LINES: Final = (
     (SPOKE_2, retiring(LEASE_8, SPOKE_2)),
     (GROUP, GROUP_ONLY),
     (GROUP, GROUP_ONLY.without((GROUP,))),
+    (GROUP, retiring(GROUP_ONLY, GROUP)),
 )
 
 

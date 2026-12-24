@@ -7,7 +7,7 @@ from pyvelo.manage.flatten import render_path
 from pyvelo.manage.load import TARGET_FILE, Documents
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.common import rename_message
-from pyvelo.manage.model.target import RETIRE_FIELDS
+from pyvelo.manage.model.target import LIST_FIELDS
 from pyvelo.manage.plan import resource_order
 from pyvelo.manage.problems import Problem
 
@@ -16,7 +16,7 @@ def _retire_problems(documents: Documents) -> Iterator[Problem]:
     for key in sorted(documents.target.retire.keys(), key=resource_order):
         file = documents.files.get(key)
         if file is not None:
-            location = render_path(("retire", RETIRE_FIELDS[key.kind]))
+            location = render_path(("retire", LIST_FIELDS[key.kind]))
             yield Problem(
                 TARGET_FILE, location, f"retired and still in {file}; remove one"
             )

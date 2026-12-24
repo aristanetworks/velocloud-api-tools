@@ -29,7 +29,7 @@ from pyvelo.manage.model.policy import (
     PolicyRoutes,
     Steering,
 )
-from pyvelo.manage.model.target import Retire
+from pyvelo.manage.model.target import LIST_FIELDS, NamedObjects
 from pyvelo.manage.model.vlan import DhcpServer, PerEdge
 from pyvelo.manage.ownership import Kind
 from pyvelo.manage.problems import Problem
@@ -284,20 +284,34 @@ def test_sorted_set_sorts_and_refuses_duplicates() -> None:
 
 def test_target_retire_defaults_empty() -> None:
     target = Target.model_validate(load("target.yaml"))
-    assert target.retire == Retire()
+    assert target.retire == NamedObjects()
     assert target.retire.keys() == frozenset()
 
 
 def test_retire_lists_are_sorted_sets() -> None:
-    retire = Retire.model_validate({"profiles": ["b", "a"], "edges": ["e-1"]})
+    retire = NamedObjects.model_validate(
+        {
+            "profiles": ["b", "a"],
+            "edges": ["e-1"],
+            "address_groups": ["servers"],
+            "service_groups": ["web"],
+        }
+    )
     assert retire.profiles == ("a", "b")
     assert retire.keys() == {
         ResourceKey("Profile", "a"),
         ResourceKey("Profile", "b"),
         ResourceKey("Edge", "e-1"),
+        ResourceKey("AddressGroup", "servers"),
+        ResourceKey("ServiceGroup", "web"),
     }
     with pytest.raises(ValidationError, match="a"):
-        Retire.model_validate({"profiles": ["a", "a"]})
+        NamedObjects.model_validate({"profiles": ["a", "a"]})
+
+
+def test_every_kind_can_be_listed() -> None:
+    assert LIST_FIELDS.keys() == RESOURCES.keys()
+    assert set(LIST_FIELDS.values()) == NamedObjects.model_fields.keys()
 
 
 def test_markers_reach_flatten() -> None:

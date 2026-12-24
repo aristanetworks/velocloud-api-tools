@@ -21,16 +21,20 @@ from execute_helpers import (
 from fake_vco import CLONE, UPDATE, FakeVco
 from fake_vco_renames import RENAME_PROFILE
 from fake_vco_ui import ui_rename_profile
+from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.common import NAME
 from pyvelo.manage.selection import Named, SelectionRefused
 from schedule_documents import (
     DOCS,
+    GROUP_OF_EACH_KIND,
+    MEMBERS_ADDED,
+    WEB_GROUP_KEY,
     retiring,
     with_guest_lease,
     with_local_as,
     with_profile,
 )
-from schedule_helpers import HUB_1, SPOKE, SPOKE_2
+from schedule_helpers import GROUP, HUB_1, SPOKE, SPOKE_2
 from state_helpers import stored
 
 ADDRESS: Final = ("vlans", "corp", "address")
@@ -99,6 +103,21 @@ async def test_rolling_back_a_retired_resource_changed_in_the_vco_deletes_it(
     assert made not in fake.store.edges
     assert SPOKE_2 not in ids_of(state)
     assert await converged(fake, docs, state)
+
+
+@pytest.mark.parametrize("key", [GROUP, WEB_GROUP_KEY], ids=lambda key: key.kind)
+async def test_rolling_back_a_retired_group_changed_in_the_vco_deletes_it(
+    tmp_path: Path, key: ResourceKey
+) -> None:
+    fake = FakeVco()
+    assert (await run(fake, GROUP_OF_EACH_KIND, tmp_path)).ok
+    made = ids_of(tmp_path)[key]
+    fake.store.objects[made]["data"].append(MEMBERS_ADDED[key])
+    docs = retiring(GROUP_OF_EACH_KIND, key)
+    assert (await run(fake, docs, tmp_path)).refused is not None
+    assert (await rolled(fake, docs, tmp_path, Named(key))).ok
+    assert made not in fake.store.objects
+    assert await converged(fake, docs, tmp_path)
 
 
 async def test_rolling_back_a_guarded_resource_builds_it_from_the_files(

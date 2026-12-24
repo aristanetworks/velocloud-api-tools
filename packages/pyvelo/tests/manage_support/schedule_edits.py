@@ -2,7 +2,8 @@ from pathlib import Path
 from typing import Final
 
 from pyvelo.manage.load import Documents
-from schedule_helpers import HUB_AND_SPOKES, drop, edit, load, write
+from schedule_documents import retiring
+from schedule_helpers import GROUP, HUB_AND_SPOKES, drop, edit, load, write
 
 SPOKE_FILE: Final = "profiles/ut1-spoke.yaml"
 SPOKE_EDGE_FILES: Final = ("edges/ut1-spoke-1.yaml", "edges/ut1-spoke-2.yaml")
@@ -80,7 +81,7 @@ def turn_spoke_vpn_off(root: Path) -> None:
 
 def remove_block_x(root: Path) -> Documents:
     edit(root, SPOKE_FILE, BLOCK_X, "")
-    return without_files(root, GROUP_FILE)
+    return retiring(without_files(root, GROUP_FILE), GROUP)
 
 
 def hub_files(root: Path, profile: str, hub: str, listed: str) -> None:

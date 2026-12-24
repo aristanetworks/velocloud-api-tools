@@ -517,20 +517,36 @@ def test_an_unstated_field_not_owned_when_stated_is_drift() -> None:
     assert result.action is Action.DRIFT
 
 
-PROFILE = ResourceKey("Profile", "branch")
-GROUP = ResourceKey("AddressGroup", "servers")
-
-
-def test_an_abandoned_create_needs_no_retire_entry() -> None:
+@pytest.mark.parametrize("kind", RESOURCES)
+@pytest.mark.parametrize("retired", [False, True])
+def test_an_abandoned_create_needs_no_retire_entry(
+    kind: Kind, *, retired: bool
+) -> None:
     result = compare_resource(
-        PROFILE, None, None, flat({("a",): 1}), unfinished=True, life=Life.ABANDONED
+        ResourceKey(kind, "old"),
+        None,
+        None,
+        flat({("a",): 1}),
+        unfinished=True,
+        life=Life.ABANDONED,
+        retired=retired,
     )
     assert (result.action, result.reason) == (Action.REMOVE, ABANDONED)
 
 
-def test_a_dropped_resource_gone_from_the_vco_is_forgotten_unlisted() -> None:
+@pytest.mark.parametrize("kind", RESOURCES)
+@pytest.mark.parametrize("retired", [False, True])
+def test_a_dropped_resource_gone_from_the_vco_is_forgotten_listed_or_not(
+    kind: Kind, *, retired: bool
+) -> None:
     result = compare_resource(
-        PROFILE, flat({("a",): 1}), None, None, unfinished=False, life=Life.GONE
+        ResourceKey(kind, "old"),
+        flat({("a",): 1}),
+        None,
+        None,
+        unfinished=False,
+        life=Life.GONE,
+        retired=retired,
     )
     assert result.action is Action.FORGET
 
@@ -541,22 +557,26 @@ EDITED: Final = Flat({("name",): "old", ("a",): 2}, frozenset())
 RENAMED: Final = Flat({("name",): "elsewhere", ("a",): 1}, frozenset())
 RENAMED_EDITED: Final = Flat({("name",): "elsewhere", ("a",): 2}, frozenset())
 REMOVALS: Final = (
-    ("Profile", APPLIED, True, Action.REMOVE, None),
-    ("Edge", APPLIED, True, Action.REMOVE, None),
-    ("Profile", APPLIED, False, Action.REFUSE, RefusalKind.NOT_RETIRED),
-    ("Edge", APPLIED, False, Action.REFUSE, RefusalKind.NOT_RETIRED),
-    ("AddressGroup", APPLIED, False, Action.REMOVE, None),
-    ("Profile", EDITED, True, Action.REFUSE, RefusalKind.RETIRED_CHANGED),
-    ("Profile", RENAMED, True, Action.REMOVE, RENAMED_RETIRED),
-    ("Edge", RENAMED, True, Action.REMOVE, RENAMED_RETIRED),
-    ("Edge", RENAMED, False, Action.REFUSE, RefusalKind.NOT_RETIRED),
-    ("Edge", RENAMED_EDITED, True, Action.REFUSE, RefusalKind.RETIRED_CHANGED),
-    ("AddressGroup", RENAMED, False, Action.REFUSE, RefusalKind.RETIRED_CHANGED),
+    (APPLIED, False, Action.REFUSE, RefusalKind.NOT_RETIRED),
+    (APPLIED, True, Action.REMOVE, None),
+    (EDITED, False, Action.REFUSE, RefusalKind.NOT_RETIRED),
+    (EDITED, True, Action.REFUSE, RefusalKind.RETIRED_CHANGED),
+    (RENAMED, False, Action.REFUSE, RefusalKind.NOT_RETIRED),
+    (RENAMED, True, Action.REMOVE, RENAMED_RETIRED),
+    (RENAMED_EDITED, True, Action.REFUSE, RefusalKind.RETIRED_CHANGED),
 )
 
 
-@pytest.mark.parametrize(("kind", "observed", "retired", "action", "reason"), REMOVALS)
-def test_a_removing_resource_is_deleted_as_its_kind_and_the_retire_list_say(
+def test_the_refusal_of_an_unlisted_object_names_both_ways_out() -> None:
+    assert RefusalKind.NOT_RETIRED == (
+        "no longer in the files; list it in target.yaml under retire to delete it,"
+        " or under stop_managing to leave it in the VCO"
+    )
+
+
+@pytest.mark.parametrize("kind", RESOURCES)
+@pytest.mark.parametrize(("observed", "retired", "action", "reason"), REMOVALS)
+def test_an_object_of_any_kind_is_deleted_only_when_the_retire_list_names_it(
     kind: Kind, observed: Flat, *, retired: bool, action: Action, reason: str | None
 ) -> None:
     found = compare_resource(

@@ -392,19 +392,24 @@ def test_an_edge_file_on_an_abandoned_profile_is_invalid(root: Path) -> None:
     ) in validate(load_documents(root))
 
 
-def test_a_retired_profile_still_in_the_files_is_a_problem(root: Path) -> None:
+@pytest.mark.parametrize(
+    ("field", "file"),
+    [
+        ("profiles", "profiles/ut1-spoke.yaml"),
+        ("address_groups", "objects/address-groups/ut1-dc-servers.yaml"),
+    ],
+)
+def test_a_retired_object_still_in_the_files_is_a_problem(
+    root: Path, field: str, file: str
+) -> None:
     edit(
         root,
         TARGET,
         "licence: lab-licence",
-        "licence: lab-licence\nretire:\n  profiles: [ut1-spoke]",
+        f"licence: lab-licence\nretire:\n  {field}: [{PurePosixPath(file).stem}]",
     )
     assert found(root) == (
-        Problem(
-            TARGET,
-            "retire.profiles",
-            "retired and still in profiles/ut1-spoke.yaml; remove one",
-        ),
+        Problem(TARGET, f"retire.{field}", f"retired and still in {file}; remove one"),
     )
 
 

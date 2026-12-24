@@ -3,6 +3,7 @@ from ipaddress import IPv4Network
 from pathlib import Path
 from typing import Final
 
+import pytest
 from execute_helpers import (
     GROUP_FILE,
     converged,
@@ -17,6 +18,7 @@ from execute_helpers import (
     writes,
 )
 from fake_vco import CLONE, FakeVco
+from fake_vco_groups import DELETE_GROUP
 from fake_vco_ui import ui_rename_profile
 from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.schemas.enterprise import (
@@ -24,17 +26,21 @@ from pyvelo.client.schemas.enterprise import (
     InsertObjectGroup,
     UpdateObjectGroup,
 )
-from pyvelo.manage.compare import Action, FieldOutcome
+from pyvelo.manage.compare import Action, FieldOutcome, RefusalKind
 from pyvelo.manage.life import Life
 from pyvelo.manage.lifecycle import Refusal
 from pyvelo.manage.load import Documents
+from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
 from pyvelo.manage.plan import Plan, render_plan
 from pyvelo.manage.run_report import render_report
 from pyvelo.manage.state_files import opened_store
 from schedule_documents import (
     DOCS,
+    GROUP_OF_EACH_KIND,
     GROUP_ONLY,
+    MEMBERS_ADDED,
+    WEB_GROUP_KEY,
     retiring,
     with_guest_lease,
     with_profile,
@@ -98,8 +104,43 @@ async def test_a_group_renamed_outside_and_dropped_from_the_files_is_not_deleted
     _ = await applied_group(fake, tmp_path)
     await rename_group(fake, "elsewhere")
     report = await run(fake, replace(GROUP_ONLY, address_groups={}), tmp_path)
-    assert report.refused is not None
+    assert report.refused == f"refused: {GROUP.label}: {RefusalKind.NOT_RETIRED}"
     assert writes(fake) == [INSERT, UPDATE]
+
+
+@pytest.mark.parametrize("key", [GROUP, WEB_GROUP_KEY], ids=lambda key: key.kind)
+async def test_a_retired_group_renamed_outside_is_deleted(
+    tmp_path: Path, key: ResourceKey
+) -> None:
+    fake = FakeVco()
+    assert (await run(fake, GROUP_OF_EACH_KIND, tmp_path)).ok
+    made, since = ids_of(tmp_path)[key], len(fake.calls)
+    fake.store.objects[made]["name"] = "elsewhere"
+    docs = retiring(GROUP_OF_EACH_KIND, key)
+    report = await run(fake, docs, tmp_path)
+    assert report.ok
+    assert report.plan is not None
+    (removed,) = report.plan.resources
+    assert removed.reason == "renamed outside the run to elsewhere; retired, so deleted"
+    assert writes(fake, since) == [DELETE_GROUP]
+    assert made not in fake.store.objects
+    assert await converged(fake, docs, tmp_path)
+
+
+@pytest.mark.parametrize("key", [GROUP, WEB_GROUP_KEY], ids=lambda key: key.kind)
+async def test_a_retired_group_with_a_member_added_outside_is_refused(
+    tmp_path: Path, key: ResourceKey
+) -> None:
+    fake = FakeVco()
+    assert (await run(fake, GROUP_OF_EACH_KIND, tmp_path)).ok
+    made, since = ids_of(tmp_path)[key], len(fake.calls)
+    fake.store.objects[made]["data"].append(MEMBERS_ADDED[key])
+    report = await run(fake, retiring(GROUP_OF_EACH_KIND, key), tmp_path)
+    assert report.refused is not None
+    refusal = f"refused: {key.label}: {RefusalKind.RETIRED_CHANGED}"
+    assert refusal in report.refused.splitlines()
+    assert writes(fake, since) == []
+    assert made in fake.store.objects
 
 
 async def test_a_recorded_group_replaced_outside_refuses_the_run_naming_both_ids(
@@ -136,7 +177,7 @@ async def test_a_recorded_group_replaced_outside_refuses_the_run_naming_both_ids
         " object or drop its line"
     )
     assert report.refusals == (Refusal(GROUP, Life.REPLACED, made, other.id_),)
-    assert writes(fake) == [INSERT, INSERT, "enterprise/deleteObjectGroup", INSERT]
+    assert writes(fake) == [INSERT, INSERT, DELETE_GROUP, INSERT]
     assert store_text(tmp_path) == stored
 
 
@@ -274,7 +315,7 @@ async def test_a_recorded_profile_renamed_outside_is_not_named_as_unmanaged(
     segment = spoke.segments[GLOBAL_SEGMENT].model_copy(update={"firewall": ()})
     unruled = spoke.model_copy(update={"segments": {GLOBAL_SEGMENT: segment}})
     docs = replace(DOCS, profiles={**DOCS.profiles, SPOKE.name: unruled})
-    report = await run(fake, docs.without((GROUP,)), root)
+    report = await run(fake, retiring(docs, GROUP), root)
     assert "which these files do not manage" not in (report.refused or "")
 
 

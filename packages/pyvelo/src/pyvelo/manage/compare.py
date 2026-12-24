@@ -15,7 +15,6 @@ from pyvelo.manage.flatten import FieldPath, Flat, starts_with
 from pyvelo.manage.life import Life
 from pyvelo.manage.model import RESOURCES, ResourceKey
 from pyvelo.manage.model.common import NAME
-from pyvelo.manage.model.target import LISTED_KINDS
 from pyvelo.manage.owned import Owned, owned
 
 _FIXED = "fixed after creation; only the VCO changes it, then the files follow"
@@ -37,7 +36,8 @@ class RefusalKind(StrEnum):
     )
     HELD_DELETE = "holds what the files cannot state; deleting it is refused"
     NOT_RETIRED = (
-        "no longer in the files; to delete it, list it under retire in target.yaml"
+        "no longer in the files; list it in target.yaml under retire to delete it,"
+        " or under stop_managing to leave it in the VCO"
     )
     UNRECORDED = (
         "has an ID line but no recorded values, so pyvelo cannot tell what it applied;"
@@ -142,7 +142,6 @@ def compare_resource(  # noqa: PLR0913 (key, three values and four keyword optio
     """The action for one resource and the changes behind it."""
     held = held or {}
     recorded = previous
-    listed = key.kind in LISTED_KINDS and recorded is not None
     refused = (
         RefusalKind.UNRECORDED
         if life is Life.UNRECORDED
@@ -151,7 +150,7 @@ def compare_resource(  # noqa: PLR0913 (key, three values and four keyword optio
             desired,
             observed,
             unfinished=unfinished,
-            unlisted=listed and not retired,
+            retired=retired,
         )
     )
     if refused is not None:
@@ -173,7 +172,7 @@ def compare_resource(  # noqa: PLR0913 (key, three values and four keyword optio
         stand_in=previous is not recorded,
     )
     changes = tuple(sorted(_changes(rule, fixed, held), key=_path))
-    renamed = _name_conflict(changes) if listed and desired is None else None
+    renamed = _name_conflict(changes) if desired is None else None
     as_removed = changes if renamed is None else tuple(map(_dropping_name, changes))
     action, refusal = _action(
         desired, observed, {c.outcome for c in as_removed}, holds=bool(held)
@@ -194,12 +193,13 @@ def _unplanned(
     observed: Flat | None,
     *,
     unfinished: bool,
-    unlisted: bool,
+    retired: bool,
 ) -> RefusalKind | None:
     """Why the resource is refused before its fields are compared, if it is."""
     if observed is None:
         return None
     if desired is None:
+        unlisted = recorded is not None and not retired
         return RefusalKind.NOT_RETIRED if unlisted else None
     if recorded is None and not unfinished:
         return RefusalKind.NOT_OURS

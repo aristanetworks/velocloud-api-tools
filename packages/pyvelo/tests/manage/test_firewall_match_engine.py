@@ -10,7 +10,7 @@ from pyvelo.manage.model.common import PortRange
 from pyvelo.manage.model.profile import FirewallMatch, FirewallRule, GroupRef
 from pyvelo.manage.model.service_group import IcmpMatch
 from rule_match_cases import DC_SERVERS, WEB_GROUP, WEB_SERVICES
-from schedule_documents import with_spoke_rules
+from schedule_documents import WEB_GROUP_KEY, retiring, with_spoke_rules
 
 PING: Final = ServiceGroup(kind="ServiceGroup", name="ping", icmp=(IcmpMatch(type=8),))
 PING_REF: Final = GroupRef(service_group="ping")
@@ -71,7 +71,9 @@ async def test_firewall_rules_on_every_match_field_are_added_changed_and_removed
     assert changed == [INSERT_GROUP, UPDATE]
 
     dropped = await applied_writes(
-        fake, with_spoke_rules(PING, firewall=WITHOUT_WEB), root
+        fake,
+        retiring(with_spoke_rules(PING, firewall=WITHOUT_WEB), WEB_GROUP_KEY),
+        root,
     )
     assert dropped == [UPDATE, DELETE_GROUP]
 

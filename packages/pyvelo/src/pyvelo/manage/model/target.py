@@ -14,8 +14,13 @@ from pyvelo.manage.model.common import (
 )
 from pyvelo.manage.ownership import Kind
 
-RETIRE_FIELDS: Final[Mapping[Kind, str]] = {"Profile": "profiles", "Edge": "edges"}
-"""The retire list's field for each kind it can name."""
+LIST_FIELDS: Final[Mapping[Kind, str]] = {
+    "AddressGroup": "address_groups",
+    "ServiceGroup": "service_groups",
+    "Profile": "profiles",
+    "Edge": "edges",
+}
+"""The field of `NamedObjects` that names the objects of each kind."""
 
 
 type FolderName = Annotated[
@@ -24,29 +29,34 @@ type FolderName = Annotated[
 """A name that is safe as a folder name; the state of a target is kept under it."""
 
 
-class Retire(UserModel):
-    """Profiles and edges these files created that the next apply deletes."""
+class NamedObjects(UserModel):
+    """Objects by kind and name; the files no longer state any of them."""
 
     profiles: SortedSet[ObjectName] = ()
-    """Profiles to delete, by name; each is gone from profiles/."""
+    """Profiles, by name; each is gone from profiles/."""
     edges: SortedSet[EdgeName] = ()
-    """Edges to delete, by name; each is gone from edges/."""
+    """Edges, by name; each is gone from edges/."""
+    address_groups: SortedSet[ObjectName] = ()
+    """Address groups, by name; each is gone from objects/address-groups/."""
+    service_groups: SortedSet[ObjectName] = ()
+    """Service groups, by name; each is gone from objects/service-groups/."""
 
     def _by_kind(self) -> dict[Kind, tuple[str, ...]]:
-        names = {"profiles": self.profiles, "edges": self.edges}
-        return {kind: names[field] for kind, field in RETIRE_FIELDS.items()}
+        names = {
+            "profiles": self.profiles,
+            "edges": self.edges,
+            "address_groups": self.address_groups,
+            "service_groups": self.service_groups,
+        }
+        return {kind: names[field] for kind, field in LIST_FIELDS.items()}
 
     def keys(self) -> frozenset[ResourceKey]:
-        """The key of every retired resource."""
+        """The key of every object named."""
         return frozenset(
             ResourceKey(kind, name)
             for kind, names in self._by_kind().items()
             for name in names
         )
-
-
-LISTED_KINDS: Final = frozenset(RETIRE_FIELDS)
-"""The kinds deleted only when the retire list names them."""
 
 
 class Target(UserModel):
@@ -64,5 +74,5 @@ class Target(UserModel):
     """The enterprise name as the VCO shows it."""
     licence: str | None = None
     """The Edge licence that new Edges get, by name."""
-    retire: Retire = Retire()
-    """Profiles and edges to delete; one the files still state is a problem."""
+    retire: NamedObjects = NamedObjects()
+    """Objects the next apply deletes; one the files still state is a problem."""

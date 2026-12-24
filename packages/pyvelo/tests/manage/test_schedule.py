@@ -201,8 +201,8 @@ def test_a_rewrite_skips_an_edge_whose_module_is_held() -> None:
     )
 
 
-def test_an_address_group_left_out_of_the_files_is_removed() -> None:
-    docs = DEFAULTED.without((GROUP,))
+def test_a_retired_address_group_is_removed() -> None:
+    docs = retiring(DEFAULTED, GROUP)
     actions = {c.key: c.action for c in planned(docs, SEEN).resources}
     assert actions[GROUP] is Action.REMOVE
 

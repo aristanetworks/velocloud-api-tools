@@ -8,7 +8,7 @@ from fake_vco_groups import DELETE_GROUP, INSERT_GROUP
 from pyvelo.manage.model.common import PortRange
 from pyvelo.manage.model.policy import PolicyMatch
 from rule_match_cases import DC_SERVERS, NET_62, WEB_GROUP, WEB_SERVICES, rule
-from schedule_documents import with_spoke_rules
+from schedule_documents import WEB_GROUP_KEY, retiring, with_spoke_rules
 
 FIRST: Final = (
     rule(PolicyMatch(source=DC_SERVERS, destination=WEB_GROUP), "dc-web"),
@@ -59,7 +59,9 @@ async def test_policy_rules_on_every_match_field_are_added_changed_and_removed(
     assert changed == [UPDATE]
 
     dropped = await applied_writes(
-        fake, with_spoke_rules(business_policy=WITHOUT_WEB), root
+        fake,
+        retiring(with_spoke_rules(business_policy=WITHOUT_WEB), WEB_GROUP_KEY),
+        root,
     )
     assert dropped == [UPDATE, DELETE_GROUP]
 
