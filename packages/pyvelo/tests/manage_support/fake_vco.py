@@ -182,6 +182,11 @@ class FakeVco:
             row.update({key: held[key] for key in PENDING if key in held})
             if "licenses" in held:
                 row["licenses"] = held["licenses"]
+            stack = self.store.stacks.get(row["id"])
+            if stack and "configuration" in as_list(params.get("with")):
+                profile = stack.profile
+                name = self.store.configurations[profile]["name"]
+                row["configuration"] = {"enterprise": {"id": profile, "name": name}}
             if recent:
                 row["recentLinks"] = copy.deepcopy(held.get("recentLinks", []))
         return answer

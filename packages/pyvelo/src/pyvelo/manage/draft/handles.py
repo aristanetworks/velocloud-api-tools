@@ -33,6 +33,39 @@ from pyvelo.manage.model.common import PortRange
 from pyvelo.manage.model.rule_match import GroupRef
 
 
+class VpnHandle(SwitchedHandle):
+    """VPN for a segment."""
+
+    __slots__: tuple[str, ...] = ()
+
+    @property
+    def hubs(self) -> tuple[str, ...]:
+        """The hub Edges this profile's Edges build VPN tunnels to, by name."""
+        return read(self, "hubs")
+
+    @hubs.setter
+    def hubs(self, value: tuple[str, ...] | list[str]) -> None:
+        write(self, value, "hubs")
+
+    @property
+    def backhaul(self) -> tuple[str, ...]:
+        """The hub Edges that internet traffic is backhauled through, by name."""
+        return read(self, "backhaul")
+
+    @backhaul.setter
+    def backhaul(self, value: tuple[str, ...] | list[str]) -> None:
+        write(self, value, "backhaul")
+
+    @property
+    def conditional_backhaul(self) -> bool:
+        """Whether internet traffic falls back to the hubs when direct links fail."""
+        return read(self, "conditional_backhaul")
+
+    @conditional_backhaul.setter
+    def conditional_backhaul(self, value: bool) -> None:
+        write(self, value, "conditional_backhaul")
+
+
 class GroupRefSettings(TypedDict):
     """Groups, by name: an address group, a service group or both."""
 
@@ -1001,6 +1034,11 @@ class SegmentHandle(Handle):
     __slots__: tuple[str, ...] = ()
 
     @property
+    def vpn(self) -> VpnHandle:
+        """Branch-to-branch and hub VPN."""
+        return VpnHandle(node_under(self, "vpn"))
+
+    @property
     def firewall(self) -> FirewallRulesHandle:
         """Firewall rules, applied in the order listed."""
         return FirewallRulesHandle(node_under(self, "firewall"))
@@ -1020,6 +1058,11 @@ class ProfileHandle(Handle):
     """The settings of one profile that a draft can edit."""
 
     __slots__: tuple[str, ...] = ()
+
+    @property
+    def vpn(self) -> VpnHandle:
+        """Branch-to-branch and hub VPN."""
+        return SegmentHandle(segment_of(self)).vpn
 
     @property
     def firewall(self) -> FirewallRulesHandle:

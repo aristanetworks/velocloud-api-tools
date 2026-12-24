@@ -12,15 +12,14 @@ from typing import Final, Literal, NamedTuple
 
 from pydantic import BaseModel
 
-from pyvelo.core.json import is_dict
 from pyvelo.manage.bindings.base import Read, Unrepresentable
 from pyvelo.manage.bindings.cloud_security_get import automated, dormant_css_problem
 from pyvelo.manage.bindings.cloud_security_put import automated_service
 from pyvelo.manage.bindings.desired import Desired, PutError
 from pyvelo.manage.bindings.helpers import (
     as_object,
+    device_segments,
     module_data,
-    per_segment,
     rows_at,
 )
 from pyvelo.manage.bindings.hub_use import HubUse, hub_uses
@@ -109,12 +108,8 @@ def _choices(name: str, names: list[str]) -> str:
 
 def _dormant(profile: Profile, wire: ProfileWire) -> Iterator[tuple[FieldPath, str]]:
     """Each setting *profile* turns on over dormant settings it cannot state."""
-    entries = per_segment(wire, "deviceSettings", lambda _, entry: entry)
-    if isinstance(entries, Unrepresentable):
-        return
-    for name, segment in profile.segments.items():
-        entry = entries.get(name)
-        if not is_dict(entry):
+    for name, entry in device_segments(wire).items():
+        if (segment := profile.segments.get(name)) is None:
             continue
         for field, wanted, problem in (
             ("vpn", segment.vpn, dormant_vpn_problem(entry)),
