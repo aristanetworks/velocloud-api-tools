@@ -45,6 +45,7 @@ _GUARDED: Final = (
     "being built and changed outside the run; roll it back or undo the edit in the VCO"
 )
 _RETIRED: Final = "retired; to keep it, restore its file"
+_LEFT: Final = "listed under stop_managing, so it is not compared"
 _HELD_UNIT: Final = "cannot be read: {}; only roll back settles it, writing it whole"
 _RENAMED_WHILE_BUILT: Final[Mapping[Verb, str]] = {
     "rollback": "rolling that back is not supported yet",
@@ -179,6 +180,7 @@ def chosen(  # noqa: PLR0913 (what is named, by which verb, and the plan's findi
     """
     comparisons = {c.key: c for c in plan.resources}
     guards = {g.key: g for g in guarded}
+    left = documents.target.stop_managing.keys()
     named = (
         selection if isinstance(selection, tuple) else _everything(plan, guarded, verb)
     )
@@ -189,6 +191,9 @@ def chosen(  # noqa: PLR0913 (what is named, by which verb, and the plan's findi
     released: dict[ResourceKey, frozenset[FieldPath]] = {}
     problems: list[str] = []
     for one in named:
+        if one.key in left:
+            problems.append(f"{one.key.label}: {_LEFT}; nothing to {verb}")
+            continue
         guard, comparison = guards.get(one.key), comparisons.get(one.key)
         if guard is not None:
             settled = _guarded(one, verb, guard)

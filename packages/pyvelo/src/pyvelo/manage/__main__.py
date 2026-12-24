@@ -266,7 +266,13 @@ def _drift(documents: Documents, state: Path, client: VcoClientProtocol | None) 
         return 1
     lines = [*drift_lines(planned.plan, planned.guarded, documents.files)]
     status = _NOT_DONE if lines else 0
-    if not isinstance(planned, Planned) and planned.refused is not None:
+    if isinstance(planned, Planned):
+        lines += (
+            f"{key.label}: listed under stop_managing; the next apply stops managing it"
+            " and sends nothing for it"
+            for key in planned.forgotten
+        )
+    elif planned.refused is not None:
         lines.insert(0, planned.refused)
         status = _REFUSED
     sys.stdout.write("".join(f"{line}\n" for line in lines))

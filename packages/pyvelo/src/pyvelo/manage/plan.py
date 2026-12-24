@@ -89,7 +89,7 @@ def plan(  # noqa: PLR0913 (the files, three readings, the holds and the lives)
     desired: Documents,
     previous: Mapping[ResourceKey, Flat],
     observed: Mapping[ResourceKey, Flat],
-    engine_created: Collection[ResourceKey],
+    unfinished: Collection[ResourceKey],
     held: Mapping[ResourceKey, Mapping[FieldPath, str]] | None = None,
     *,
     lives: Mapping[ResourceKey, Life],
@@ -105,7 +105,7 @@ def plan(  # noqa: PLR0913 (the files, three readings, the holds and the lives)
             previous.get(key),
             wanted.get(key),
             observed.get(key),
-            engine_created=key in engine_created,
+            unfinished=key in unfinished,
             life=lives[key],
             held=(held or {}).get(key),
             retired=key in retired,
@@ -129,9 +129,14 @@ def plan_offline(desired: Documents) -> Plan:
     return plan(desired, {}, {}, (), lives=lives)
 
 
+def refuses_whole(comparison: ResourceComparison) -> bool:
+    """Whether *comparison* refuses its resource, not only a field of it."""
+    return comparison.action in {Action.REFUSE, Action.MISSING}
+
+
 def refuses(comparison: ResourceComparison) -> bool:
     """Whether *comparison* refuses its resource or holds a conflicting field."""
-    return comparison.action is Action.REFUSE or any(
+    return refuses_whole(comparison) or any(
         c.outcome is FieldOutcome.CONFLICT for c in comparison.changes
     )
 

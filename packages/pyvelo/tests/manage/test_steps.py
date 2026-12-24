@@ -63,7 +63,7 @@ def created(key: ResourceKey, seen: Observation | None = None) -> ResourceCompar
         None,
         flatten(desired(key)),
         found,
-        engine_created=True,
+        unfinished=True,
         life=Life.TO_CREATE if seen is None else Life.BUILDING,
         held=held,
     )
@@ -77,7 +77,7 @@ def updated(
         flatten(SEEN[key].value),
         flatten(wanted),
         observed_flat(seen),
-        engine_created=True,
+        unfinished=False,
         life=Life.RECORDED,
         held=seen.held,
     )
@@ -208,7 +208,7 @@ def test_provisioning_an_edge_that_states_wan_links_writes_its_wan_module() -> N
         None,
         flatten(wanted),
         None,
-        engine_created=True,
+        unfinished=True,
         life=Life.TO_CREATE,
     )
     assert rendered(steps_for(comparison, wanted, None).build)[-2:] == [
@@ -291,10 +291,10 @@ def test_a_licence_change_under_a_whole_hold_is_still_refused() -> None:
 def test_removed_resource_is_one_delete() -> None:
     seen = flatten(SEEN[SPOKE_1].value)
     removed = compare_resource(
-        SPOKE_1, seen, None, seen, engine_created=True, life=Life.REMOVING, retired=True
+        SPOKE_1, seen, None, seen, unfinished=False, life=Life.REMOVING, retired=True
     )
     abandoned = compare_resource(
-        SPOKE_1, None, None, seen, engine_created=True, life=Life.ABANDONED
+        SPOKE_1, None, None, seen, unfinished=True, life=Life.ABANDONED
     )
     assert (removed.action, abandoned.action) == (Action.REMOVE, Action.REMOVE)
     for comparison in (removed, abandoned):
@@ -397,7 +397,7 @@ def renamed_steps(key: ResourceKey, wanted: Resource) -> list[str]:
         flatten(seen.value),
         flatten(named),
         observed_flat(seen),
-        engine_created=True,
+        unfinished=False,
         life=Life.RECORDED,
         held=seen.held,
     )

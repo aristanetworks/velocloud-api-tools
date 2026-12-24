@@ -9,26 +9,29 @@ from execute_helpers import (
     chain,
     converged,
     edge_configuration_named,
+    ids_of,
     others,
     run,
     store_text,
     u1_applied,
+    with_group,
     writes,
 )
-from fake_vco import ENABLE_HUB, PROVISION, UPDATE, FakeVco, held
+from fake_vco import DELETE_EDGE, ENABLE_HUB, PROVISION, UPDATE, FakeVco, held
+from fake_vco_groups import DELETE_GROUP
 from pyvelo.core.json import Json
+from pyvelo.manage.compare import RefusalKind
 from pyvelo.manage.load import Documents, load_documents
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.schedule_io import render_schedule
 from pyvelo.manage.steps import render_step
 from pyvelo.manage.validate import validate
-from schedule_documents import DOCS
+from schedule_documents import DOCS, GROUP_OF_EACH_KIND, WEB_GROUP_KEY, retiring
 from schedule_edits import SPOKE_FILE, add_hub_2, only_the_target
-from schedule_helpers import copy_hub_and_spokes, drop, edit, load, write
+from schedule_helpers import GROUP, copy_hub_and_spokes, drop, edit, load, write
 
 HUB_2_FILE: Final = "edges/ut1-hub-2.yaml"
 SPOKE_3_FILE: Final = "edges/ut1-spoke-3.yaml"
-DELETE_EDGE: Final = "edge/deleteEdge"
 HUB_PROFILE: Final = ResourceKey("Profile", "ut1-hub")
 
 
@@ -197,6 +200,35 @@ async def test_retiring_a_hub_unlists_it_first(tmp_path: Path) -> None:
     assert await converged(fake, docs, state)
 
 
+def with_another_change(docs: Documents, key: ResourceKey) -> Documents:
+    if key == GROUP:
+        web = docs.service_groups[WEB_GROUP_KEY.name]
+        return replace(
+            docs,
+            service_groups={web.name: web.model_copy(update={"udp": ()})},
+        )
+    return with_group(docs, GROUP.name, None)
+
+
+@pytest.mark.parametrize("key", [GROUP, WEB_GROUP_KEY], ids=lambda key: key.kind)
+async def test_a_group_taken_out_of_the_files_is_kept(
+    tmp_path: Path, key: ResourceKey
+) -> None:
+    fake, docs = FakeVco(), GROUP_OF_EACH_KIND
+    assert (await run(fake, docs, tmp_path)).ok
+    since, before = len(fake.calls), store_text(tmp_path)
+    changed = with_another_change(docs, key)
+    kept = await run(fake, changed.without((key,)), tmp_path)
+    assert kept.refused == f"refused: {key.label}: {RefusalKind.NOT_RETIRED}"
+    assert writes(fake, since) == []
+    assert store_text(tmp_path) == before
+    listed = retiring(docs, key)
+    assert (await run(fake, listed, tmp_path)).ok
+    assert writes(fake, since) == [DELETE_GROUP]
+    assert key not in ids_of(tmp_path)
+    assert await converged(fake, listed, tmp_path)
+
+
 async def test_retire_all_with_the_list(tmp_path: Path) -> None:
     fake, state = await u1_applied(tmp_path)
     reports = [a.report async for a in chain(fake, state, sets_in_order())]
@@ -207,6 +239,7 @@ async def test_retire_all_with_the_list(tmp_path: Path) -> None:
         target.write(
             f"retire:\n  profiles: [{', '.join(sorted(last.profiles))}]\n"
             f"  edges: [{', '.join(sorted(last.edges))}]\n"
+            f"  address_groups: [{', '.join(sorted(last.address_groups))}]\n"
         )
     docs = load(files)
     report = await run(fake, docs, state)

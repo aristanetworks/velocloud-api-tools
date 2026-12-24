@@ -15,6 +15,7 @@ from pyvelo.manage.model.common import GLOBAL_SEGMENT
 from pyvelo.manage.model.profile import FirewallRule
 from pyvelo.manage.run_report import RunReport, render_report
 from schedule_documents import (
+    leaving,
     retiring,
     with_local_as,
     with_profile,
@@ -270,3 +271,13 @@ async def test_an_order_changed_on_both_sides_prints_each(tmp_path: Path) -> Non
         f'{DRIFTED}in the files, rule-001 moved from 1 to 4, now after "rule-004"',
         f"{DRIFTED}in the VCO, rule-004 moved from 4 to 1, now first",
     ]
+
+
+async def test_a_forgotten_object_is_not_shown_as_deleted(tmp_path: Path) -> None:
+    fake = await recorded(tmp_path)
+    report = await run(fake, leaving(U1, SPOKE_2), tmp_path)
+    assert report.ok
+    assert changed(report) == []
+    assert "Edge ut1-spoke-2: no longer managed; nothing was sent for it\n" in (
+        render_report(report)
+    )

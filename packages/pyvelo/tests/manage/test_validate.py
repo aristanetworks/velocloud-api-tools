@@ -1,6 +1,6 @@
 from dataclasses import replace
 from pathlib import Path, PurePosixPath
-from typing import Final
+from typing import Final, get_args
 
 import pytest
 from config_strategies import Drawn, documents, targets
@@ -9,9 +9,10 @@ from hypothesis import given
 from pyvelo.manage.load import load_documents
 from pyvelo.manage.markers import references
 from pyvelo.manage.model import ResourceKey, Target
+from pyvelo.manage.model.target import ListName
 from pyvelo.manage.problems import DocumentError, Problem
 from pyvelo.manage.validate import check, dangling, validate
-from schedule_helpers import copy_hub_and_spokes, drop, edit
+from schedule_helpers import copy_hub_and_spokes, drop, edit, write
 
 SPOKE_1 = PurePosixPath("edges/ut1-spoke-1.yaml")
 SPOKE_2 = PurePosixPath("edges/ut1-spoke-2.yaml")
@@ -19,11 +20,17 @@ SPOKE = PurePosixPath("profiles/ut1-spoke.yaml")
 HUB = PurePosixPath("profiles/ut1-hub.yaml")
 HUB_1 = PurePosixPath("edges/ut1-hub-1.yaml")
 TARGET = PurePosixPath("target.yaml")
+LISTS = get_args(ListName.__value__)
 
 
 @pytest.fixture
 def root(tmp_path: Path) -> Path:
     return copy_hub_and_spokes(tmp_path)
+
+
+def list_objects(root: Path, name: str, field: str, names: str) -> None:
+    with (root / TARGET).open("a") as file:
+        _ = file.write(f"{name}:\n  {field}: [{names}]\n")
 
 
 def found(root: Path) -> tuple[Problem, ...]:
@@ -392,30 +399,98 @@ def test_an_edge_file_on_an_abandoned_profile_is_invalid(root: Path) -> None:
     ) in validate(load_documents(root))
 
 
-def test_a_retired_profile_still_in_the_files_is_a_problem(root: Path) -> None:
-    edit(
-        root,
-        TARGET,
-        "licence: lab-licence",
-        "licence: lab-licence\nretire:\n  profiles: [ut1-spoke]",
+@pytest.mark.parametrize(
+    ("field", "file"),
+    [
+        ("profiles", "profiles/ut1-spoke.yaml"),
+        ("address_groups", "objects/address-groups/ut1-dc-servers.yaml"),
+    ],
+)
+@pytest.mark.parametrize("name", LISTS)
+def test_a_listed_object_still_in_the_files_is_a_problem(
+    root: Path, name: str, field: str, file: str
+) -> None:
+    list_objects(root, name, field, PurePosixPath(file).stem)
+    message = f"listed under {name} and still in {file}; remove one"
+    assert found(root) == (Problem(TARGET, f"{name}.{field}", message),)
+
+
+@pytest.mark.parametrize("name", LISTS)
+def test_a_listed_name_that_matches_nothing_is_accepted(root: Path, name: str) -> None:
+    list_objects(root, name, "edges", "gone-1")
+    assert found(root) == ()
+
+
+def test_each_object_on_both_lists_is_a_problem(root: Path) -> None:
+    list_objects(root, "retire", "edges", "gone-1, gone-2, gone-3")
+    list_objects(root, "stop_managing", "edges", "gone-1, gone-2")
+    message = "listed under both retire and stop_managing; remove one"
+    assert found(root) == tuple(
+        Problem(TARGET, f"stop_managing.edges.{gone}", message)
+        for gone in ("gone-1", "gone-2")
     )
-    assert found(root) == (
-        Problem(
-            TARGET,
-            "retire.profiles",
-            "retired and still in profiles/ut1-spoke.yaml; remove one",
+
+
+RULES = 'segments["Global Segment"]'
+REFERENCES = (
+    ("profiles", SPOKE, (f"{SPOKE_1} profile", f"{SPOKE_2} profile")),
+    (
+        "edges",
+        HUB_1,
+        (
+            f"{SPOKE} {RULES}.vpn.hubs",
+            f"{SPOKE} {RULES}.vpn.backhaul",
+            f"{SPOKE} {RULES}.business_policy.web.action.backhaul_hubs",
         ),
-    )
+    ),
+    (
+        "address_groups",
+        PurePosixPath("objects/address-groups/ut1-dc-servers.yaml"),
+        (
+            f"{SPOKE} {RULES}.firewall.block-x.match.destination.address_group",
+            f"{SPOKE} {RULES}.business_policy.web.match.destination.address_group",
+        ),
+    ),
+    (
+        "service_groups",
+        PurePosixPath("objects/service-groups/web.yaml"),
+        (
+            f"{SPOKE} {RULES}.firewall.block-x.match.destination.service_group",
+            f"{SPOKE} {RULES}.business_policy.web.match.destination.service_group",
+        ),
+    ),
+)
 
 
-def test_a_retired_name_that_matches_nothing_is_accepted(root: Path) -> None:
+@pytest.mark.parametrize("name", LISTS)
+@pytest.mark.parametrize(
+    ("field", "file", "referrers"), REFERENCES, ids=[r[0] for r in REFERENCES]
+)
+def test_an_object_other_files_still_name_cannot_be_listed(
+    root: Path, name: str, field: str, file: PurePosixPath, referrers: tuple[str, ...]
+) -> None:
+    groups = "{address_group: ut1-dc-servers, service_group: web}"
+    edit(root, SPOKE, "{address_group: ut1-dc-servers}", groups)
     edit(
         root,
-        TARGET,
-        "licence: lab-licence",
-        "licence: lab-licence\nretire:\n  edges: [gone-1]",
+        SPOKE,
+        "    business_policy:\n",
+        "    business_policy:\n"
+        "      - name: web\n"
+        f"        match: {{destination: {groups}}}\n"
+        "        action: {scope: internet, priority: high, routes:"
+        " {internet: backhaul}, backhaul_hubs: [ut1-hub-1]}\n",
+    )
+    write(
+        root,
+        "objects/service-groups/web.yaml",
+        "kind: ServiceGroup\nname: web\ntcp: [443]\n",
     )
     assert found(root) == ()
+    drop(root, file)
+    list_objects(root, name, field, file.stem)
+    unknown = [p for p in found(root) if f"named {file.stem};" in p.message]
+    assert sorted(f"{p.file} {p.location}" for p in unknown) == sorted(referrers)
 
 
 GROUP_FILE = PurePosixPath("objects/address-groups/ut1-dc-servers.yaml")
@@ -429,15 +504,6 @@ def rename_problem(file: PurePosixPath, message: str) -> Problem:
     return Problem(file, "renamed_from", message)
 
 
-def retire_edges(root: Path, names: str) -> None:
-    edit(
-        root,
-        TARGET,
-        "licence: lab-licence",
-        f"licence: lab-licence\nretire:\n  edges: [{names}]",
-    )
-
-
 def test_a_valid_rename_has_no_problem(root: Path) -> None:
     rename(root, SPOKE_1, "ut1-spoke-1", "ut1-spoke-old")
     rename(root, SPOKE, "ut1-spoke", "ut1-spoke-older")
@@ -445,11 +511,12 @@ def test_a_valid_rename_has_no_problem(root: Path) -> None:
     assert found(root) == ()
 
 
-def test_a_valid_rename_beside_an_unrelated_retire_list_has_no_problem(
-    root: Path,
+@pytest.mark.parametrize("name", LISTS)
+def test_a_valid_rename_beside_an_unrelated_list_has_no_problem(
+    root: Path, name: str
 ) -> None:
     rename(root, SPOKE_1, "ut1-spoke-1", "ut1-spoke-old")
-    retire_edges(root, "gone-1")
+    list_objects(root, name, "edges", "gone-1")
     assert found(root) == ()
 
 
@@ -521,11 +588,12 @@ def test_a_chain_of_renames_is_a_problem(root: Path) -> None:
     )
 
 
-def test_a_rename_from_a_retired_name_is_a_problem(root: Path) -> None:
+@pytest.mark.parametrize("name", LISTS)
+def test_a_rename_from_a_listed_name_is_a_problem(root: Path, name: str) -> None:
     rename(root, SPOKE_1, "ut1-spoke-1", "ut1-old")
-    retire_edges(root, "ut1-old")
+    list_objects(root, name, "edges", "ut1-old")
     assert found(root) == (
-        rename_problem(SPOKE_1, "ut1-old is on the retire list; remove one"),
+        rename_problem(SPOKE_1, f"ut1-old is on the {name} list; remove one"),
     )
 
 
@@ -721,3 +789,10 @@ def test_a_switched_override_naming_an_unknown_vlan_is_refused(root: Path) -> No
             " corp, guest, voice",
         ),
     )
+
+
+def test_a_profile_an_edge_still_uses_cannot_stop_being_managed(root: Path) -> None:
+    drop(root, HUB)
+    list_objects(root, "stop_managing", "profiles", HUB.stem)
+    message = "no Profile named ut1-hub; name one of: ut1-spoke"
+    assert Problem(HUB_1, "profile", message) in found(root)

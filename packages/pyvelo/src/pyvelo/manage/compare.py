@@ -15,11 +15,9 @@ from pyvelo.manage.flatten import FieldPath, Flat, starts_with
 from pyvelo.manage.life import Life
 from pyvelo.manage.model import RESOURCES, ResourceKey
 from pyvelo.manage.model.common import NAME
-from pyvelo.manage.model.target import LISTED_KINDS
 from pyvelo.manage.owned import Owned, owned
 
 _FIXED = "fixed after creation; only the VCO changes it, then the files follow"
-_MISSING = "deleted in the VCO; retire it in target.yaml or restore it"
 _ABANDONED = "created by an unfinished run and no longer in the files; deleted"
 
 
@@ -35,9 +33,26 @@ class RefusalKind(StrEnum):
         "changed in the VCO since the last apply; roll back to delete it, or restore"
         " its file to keep it"
     )
-    HELD_DELETE = "holds what the files cannot state; deleting it is refused"
+    HELD_DELETE = (
+        "holds what the files cannot state, so it is not deleted; move it from retire"
+        " to stop_managing in target.yaml to leave it in the VCO"
+    )
+    UNFINISHED_HELD_DELETE = (
+        "its create has not finished and it holds what the files cannot state, so it is"
+        " not deleted; put its file back and apply to finish it, or delete it in the"
+        " VCO"
+    )
     NOT_RETIRED = (
-        "no longer in the files; to delete it, list it under retire in target.yaml"
+        "no longer in the files; list it in target.yaml under retire to delete it,"
+        " or under stop_managing to leave it in the VCO"
+    )
+    MISSING = (
+        "deleted in the VCO; take its file out and apply, then put it back to create"
+        " the object again"
+    )
+    UNRECORDED = (
+        "has an ID line but no recorded values, so pyvelo cannot tell what it applied;"
+        " take it out of the files and list it under stop_managing in target.yaml"
     )
 
 
@@ -130,7 +145,7 @@ def compare_resource(  # noqa: PLR0913 (key, three values and four keyword optio
     desired: Flat | None,
     observed: Flat | None,
     *,
-    engine_created: bool,
+    unfinished: bool,
     life: Life,
     held: Mapping[FieldPath, str] | None = None,
     retired: bool = False,
@@ -138,22 +153,16 @@ def compare_resource(  # noqa: PLR0913 (key, three values and four keyword optio
     """The action for one resource and the changes behind it."""
     held = held or {}
     recorded = previous
-    listed = key.kind in LISTED_KINDS and recorded is not None
-    if listed and desired is None and observed is not None and not retired:
-        return ResourceComparison(key, Action.REFUSE, (), life, RefusalKind.NOT_RETIRED)
-    unrecorded = engine_created and previous is None and observed is not None
+    refused = _early_refusal(
+        recorded, desired, observed, life=life, unfinished=unfinished, retired=retired
+    )
+    if refused is not None:
+        action = Action.MISSING if refused is RefusalKind.MISSING else Action.REFUSE
+        return ResourceComparison(key, action, (), life, refused)
+    if previous is None and (desired is not None or unfinished):
+        previous = observed
     if desired is None and previous is None:
-        if not unrecorded:
-            return ResourceComparison(key, Action.NONE, (), life)
-        previous = observed
-    if observed is None and previous is not None and desired is not None:
-        return ResourceComparison(key, Action.MISSING, (), life, _MISSING)
-    if observed is not None and previous is None and desired is not None:
-        if not engine_created:
-            return ResourceComparison(
-                key, Action.REFUSE, (), life, RefusalKind.NOT_OURS
-            )
-        previous = observed
+        return ResourceComparison(key, Action.NONE, (), life)
     fixed = (
         desired.fixed if desired is not None and observed is not None else frozenset()
     )
@@ -165,19 +174,46 @@ def compare_resource(  # noqa: PLR0913 (key, three values and four keyword optio
         stand_in=previous is not recorded,
     )
     changes = tuple(sorted(_changes(rule, fixed, held), key=_path))
-    renamed = _name_conflict(changes) if listed and desired is None else None
+    renamed = _name_conflict(changes) if desired is None else None
     as_removed = changes if renamed is None else tuple(map(_dropping_name, changes))
     action, refusal = _action(
-        desired, observed, {c.outcome for c in as_removed}, holds=bool(held)
+        desired,
+        observed,
+        {c.outcome for c in as_removed},
+        holds=bool(held),
+        recorded=recorded is not None,
     )
     if action is not Action.REMOVE:
         return ResourceComparison(key, action, changes, life, refusal)
     reason: str | None = None
-    if unrecorded:
+    if recorded is None:
         reason = _ABANDONED
     elif renamed is not None:
         reason = _RENAMED_RETIRED.format(renamed.observed)
     return ResourceComparison(key, action, as_removed, life, reason)
+
+
+def _early_refusal(  # noqa: PLR0913 (three values and three keyword options)
+    recorded: Flat | None,
+    desired: Flat | None,
+    observed: Flat | None,
+    *,
+    life: Life,
+    unfinished: bool,
+    retired: bool,
+) -> RefusalKind | None:
+    """Why the resource is refused before its fields are compared, if it is."""
+    if life is Life.UNRECORDED:
+        return RefusalKind.UNRECORDED
+    if observed is None:
+        gone = recorded is not None and desired is not None
+        return RefusalKind.MISSING if gone else None
+    if desired is None:
+        unlisted = recorded is not None and not retired
+        return RefusalKind.NOT_RETIRED if unlisted else None
+    if recorded is None and not unfinished:
+        return RefusalKind.NOT_OURS
+    return None
 
 
 def reapplied(
@@ -219,12 +255,17 @@ def _action(
     outcomes: set[FieldOutcome],
     *,
     holds: bool,
+    recorded: bool,
 ) -> tuple[Action, RefusalKind | None]:
     if desired is None and observed is None:
         return Action.FORGET, None
     if desired is None:
         if holds:
-            return Action.REFUSE, RefusalKind.HELD_DELETE
+            return Action.REFUSE, (
+                RefusalKind.HELD_DELETE
+                if recorded
+                else RefusalKind.UNFINISHED_HELD_DELETE
+            )
         held = outcomes & _HELD
         return (
             (Action.REFUSE, RefusalKind.RETIRED_CHANGED)

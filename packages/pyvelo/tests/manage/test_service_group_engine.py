@@ -7,17 +7,18 @@ from typing import Final
 import pytest
 from execute_helpers import applied_writes, sent_since, writes
 from fake_vco import FakeVco
+from fake_vco_groups import DELETE_GROUP
 from fake_vco_renames import UPDATE_GROUP
 from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.schemas.enterprise import GetObjectGroups, UpdateObjectGroup
 from pyvelo.core.json import Json
 from pyvelo.manage.__main__ import main
 from pyvelo.manage.load import Documents, load_documents
-from pyvelo.manage.model import ServiceGroup
+from pyvelo.manage.model import ResourceKey, ServiceGroup
 from pyvelo.manage.model.common import PortRange
 from pyvelo.manage.model.service_group import IcmpMatch
 from rule_match_cases import WEB_SERVICES
-from schedule_documents import GROUP_ONLY
+from schedule_documents import GROUP_ONLY, retiring
 from schedule_helpers import HUB_AND_SPOKES
 
 WEB_FILE: Final = "objects/service-groups/web.yaml"
@@ -69,9 +70,8 @@ async def test_a_service_group_is_created_changed_renamed_and_deleted(
     assert [p["name"] for _, p in sent_since(fake, since)] == ["web-2"]
     assert await port_groups(fake) == [("web-2", [ports, UDP_53, ECHO])]
 
-    assert await applied_writes(fake, only(), tmp_path) == [
-        "enterprise/deleteObjectGroup"
-    ]
+    listed = retiring(only(), ResourceKey("ServiceGroup", "web-2"))
+    assert await applied_writes(fake, listed, tmp_path) == [DELETE_GROUP]
     assert await port_groups(fake) == []
 
 

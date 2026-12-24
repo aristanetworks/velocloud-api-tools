@@ -27,25 +27,34 @@ from pyvelo.manage.state import ModuleKey, State
 from pyvelo.manage.state_store import Store
 
 
-def _referrers(
-    previous: Mapping[ResourceKey, Flat], moved: Moved
-) -> dict[ResourceKey, frozenset[ResourceKey]]:
-    """The keys of the stored states naming each *moved* resource, by its old key."""
+class Referrers(NamedTuple):
+    """The stored states that name moved resources."""
+
+    keys: Mapping[ResourceKey, frozenset[ResourceKey]]
+    """Per moved resource, by its old key, the keys of the states naming it."""
+    values: Mapping[ResourceKey, Flat]
+    """Those states, naming the new keys."""
+
+
+def referrers_of(previous: Mapping[ResourceKey, Flat], moved: Moved) -> Referrers:
+    """The states in *previous* that name a *moved* resource."""
     if not moved:
-        return {}
+        return Referrers({}, {})
     named = {
         key: references(resource_of(key.kind, flat.leaves))
         for key, flat in previous.items()
     }
-    return {
-        old: frozenset(k for k, refs in named.items() if old in refs) for old in moved
-    }
-
-
-def _rewritten(
-    previous: Mapping[ResourceKey, Flat], moved: Moved
-) -> dict[ResourceKey, Flat]:
-    return {key: renamed_flat(flat, key.kind, moved) for key, flat in previous.items()}
+    return Referrers(
+        {
+            old: frozenset(k for k, refs in named.items() if old in refs)
+            for old in moved
+        },
+        {
+            key: renamed_flat(previous[key], key.kind, moved)
+            for key, refs in named.items()
+            if refs & moved.keys()
+        },
+    )
 
 
 class RenameError(ValueError):
@@ -65,10 +74,7 @@ def resolved(
     shown = {old: new for old, new in found.moved.items() if new in found.shown}
     if not shown:
         return found
-    referrers = _referrers(state.previous, shown)
-    rewritten = _rewritten(
-        {k: state.previous[k] for keys in referrers.values() for k in keys}, shown
-    )
+    referrers = referrers_of(state.previous, shown)
     left = set(shown)
     for old in sorted(shown, key=resource_order):
         left.remove(old)
@@ -76,8 +82,8 @@ def resolved(
             old,
             shown[old],
             {
-                k if k in left else moved_key(k, shown): rewritten[k]
-                for k in referrers[old]
+                k if k in left else moved_key(k, shown): referrers.values[k]
+                for k in referrers.keys[old]
             },
         )
     return found
@@ -98,9 +104,11 @@ def rekeyed_run(
 ) -> Rekeyed:
     """*state*, *seen* and *snapshot* with *renames* made, and the renames to send."""
     moved = renames.moved
-    referrers = _referrers(state.previous, moved)
+    referrers = referrers_of(state.previous, moved)
     renaming = {
-        new: PendingRename(old, frozenset(moved_key(k, moved) for k in referrers[old]))
+        new: PendingRename(
+            old, frozenset(moved_key(k, moved) for k in referrers.keys[old])
+        )
         for old, new in moved.items()
         if old in state.ids
     }
@@ -108,7 +116,7 @@ def rekeyed_run(
     after = replace(
         state,
         ids=ids,
-        previous=_rewritten(rekeyed(state.previous, moved), moved),
+        previous=rekeyed({**state.previous, **referrers.values}, moved),
         building=rekeyed(state.building, moved),
         completed={
             ModuleKey(moved_key(m.resource, moved), m.module): done

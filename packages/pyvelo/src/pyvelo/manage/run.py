@@ -11,7 +11,12 @@ from pyvelo.manage.life import Life
 from pyvelo.manage.load import Documents
 from pyvelo.manage.plan import resource_order
 from pyvelo.manage.plan_run import Planned, plan_run, selected, unix_ms
-from pyvelo.manage.run_report import RunReport, stuck_of, written_of
+from pyvelo.manage.run_report import (
+    RunReport,
+    removable_entries,
+    stuck_of,
+    written_of,
+)
 from pyvelo.manage.schedule import Schedule
 from pyvelo.manage.selection import (
     NOTHING_CHOSEN,
@@ -70,7 +75,7 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
         return planned
     unverified = (
         *sorted(planned.claims.claimed, key=resource_order),
-        *sorted(planned.lives.keys(Life.UNMARKED), key=resource_order),
+        *sorted(planned.lives.keys(Life.UNREAD), key=resource_order),
     )
     stuck = stuck_of(planned.scheduled, planned.lives.by_key)
     scheduled = full_schedule(planned)
@@ -87,6 +92,8 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
         planned.renames,
         documents.files,
         written_of(planned.plan, scheduled.steps, executed),
+        forgotten=planned.forgotten,
+        removable=removable_entries(documents.target, store.id_lines()),
     )
     if report.ok and not same_state(store.state.contents(), before):
         with refusals_as_failed_saves():

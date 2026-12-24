@@ -122,6 +122,7 @@ def facts_of(  # noqa: PLR0913 (one resource's inputs)
         read=_read_of(located),
         line=Line.ID if key in state.ids else line,
         recorded=key in state.previous,
+        unfinished=key in state.unfinished,
         guard=guard,
         waits=waits,
     )
@@ -130,10 +131,10 @@ def facts_of(  # noqa: PLR0913 (one resource's inputs)
 def _renamed(
     guards: Sequence[Guarded],
     located: Mapping[ResourceKey, Located],
-    unrecorded: Collection[ResourceKey],
+    unfinished: Collection[ResourceKey],
 ) -> tuple[Guarded, ...]:
     by_key = {g.key: g for g in guards}
-    for key in unrecorded:
+    for key in unfinished:
         if isinstance(found := located.get(key), Renamed):
             guard = by_key.get(key, Guarded(key, (NAME,)))
             by_key[key] = replace(guard, renamed_to=found.new)
@@ -143,17 +144,18 @@ def _renamed(
 def lives(state: State, documents: Documents, seen: Seen, snapshot: Snapshot) -> Lives:
     """Each resource's life, after the claim and the forget; impossible inputs raise."""
     observed = observed_flats(seen)
-    unrecorded = state.created_not_applied
-    fresh = refreshed(state, observed, documents, unrecorded)
+    fresh = refreshed(state, observed, documents, state.unfinished)
     after = replace(state, building={**state.building, **fresh})
     stated = {key for key, _ in documents.resources()}
     keys = (
         stated | seen.keys() | state.ids.keys() | state.pending | state.previous.keys()
     )
     located = locate_all(keys, snapshot, state.ids)
-    guards = _renamed(guarded(after, observed, unrecorded), located, unrecorded)
+    guards = _renamed(
+        guarded(after, observed, state.unfinished), located, state.unfinished
+    )
     held = blocked(guards, documents)
-    verdicts = {key: Guard.PASSES for key in unrecorded if key in after.building}
+    verdicts = {key: Guard.PASSES for key in state.unfinished if key in after.building}
     verdicts |= {g.key: Guard.DIFFERS for g in held if g.needs is None}
     waiting = {g.key for g in held if g.needs is not None}
     by_key: dict[ResourceKey, Life] = {}

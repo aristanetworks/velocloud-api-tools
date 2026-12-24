@@ -138,7 +138,7 @@ def test_render_plan_drift_and_converged_headers() -> None:
         (Action.UPDATE, FieldOutcome.CONFLICT, True),
         (Action.DRIFT, FieldOutcome.DRIFT, False),
         (Action.UPDATE, FieldOutcome.APPLY, False),
-        (Action.MISSING, None, False),
+        (Action.MISSING, None, True),
     ],
 )
 def test_holds_refusals(
@@ -380,9 +380,9 @@ def test_plan_passes_held_paths_per_resource() -> None:
     old = Flat({**now[edge].leaves, path: "old"}, now[edge].fixed)
     before = {**now, edge: old}
     lives = lives_of(documents, before.keys(), before.keys(), before.keys())
-    free = plan(documents, before, before, before, lives=lives)
+    free = plan(documents, before, before, (), lives=lives)
     held = plan(
-        documents, before, before, before, held={edge: {("vlans",): "r"}}, lives=lives
+        documents, before, before, (), held={edge: {("vlans",): "r"}}, lives=lives
     )
     [free_edge] = [c for c in free.resources if c.key == edge]
     [held_edge] = [c for c in held.resources if c.key == edge]
@@ -405,7 +405,7 @@ def test_plan_removes_an_abandoned_create() -> None:
     created = observed_flat(read_snapshot(snapshot("07-spoke-profile-created"))[spoke])
     observed = {**flats, spoke: created}
     lives = lives_of(kept, flats.keys(), observed.keys(), observed.keys())
-    result = plan(kept, flats, observed, {*flats, spoke}, lives=lives)
+    result = plan(kept, flats, observed, {spoke}, lives=lives)
     assert render_plan(result).splitlines()[0] == (
         "remove Profile ut1-spoke:"
         " created by an unfinished run and no longer in the files; deleted"

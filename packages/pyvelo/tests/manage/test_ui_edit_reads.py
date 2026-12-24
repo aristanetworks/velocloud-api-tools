@@ -43,7 +43,7 @@ def drift(
         recorded,
         recorded,
         observed_flat(after),
-        engine_created=True,
+        unfinished=False,
         life=life,
         held=after.held,
     )

@@ -3,12 +3,12 @@ from typing import Final
 
 from execute_helpers import converged, run, store_text
 from fake_vco import CLONE, FakeVco
+from fake_vco_hubs import DELETE_PROFILE
 from pyvelo.manage.load import Documents
 from schedule_documents import DOCS
 from schedule_edits import SPOKE_EDGE_FILES, SPOKE_FILE, without_files
 from schedule_helpers import SPOKE, copy_hub_and_spokes
 
-DELETE: Final = "configuration/deleteConfiguration"
 PENDING: Final = "Profile ut1-spoke: pending"
 
 
@@ -70,7 +70,7 @@ async def test_a_pending_create_no_longer_in_the_files_is_deleted(
     resumed = await run(fake, after, state)
     assert set(resumed.claims.claimed) == {SPOKE}
     assert resumed.ok
-    assert fake.count(DELETE) == 1
+    assert fake.count(DELETE_PROFILE) == 1
     assert fake.count(CLONE) == 2
     assert spoke_lines(state) == []
     assert SPOKE.name not in {c["name"] for c in fake.store.configurations.values()}
@@ -84,14 +84,14 @@ async def test_a_lost_delete_of_a_create_no_longer_in_the_files_is_finished(
     fake.lose_next(CLONE, nth=2)
     await stopped_at_the_spoke_clone(fake, state)
     after = without_spoke(tmp_path)
-    fake.lose_next(DELETE)
+    fake.lose_next(DELETE_PROFILE)
     lost = await run(fake, after, state)
     assert not lost.ok
     assert SPOKE.name not in {c["name"] for c in fake.store.configurations.values()}
     resumed = await run(fake, after, state)
     assert resumed.guarded == ()
     assert resumed.ok
-    assert fake.count(DELETE) == 1
+    assert fake.count(DELETE_PROFILE) == 1
     assert spoke_lines(state) == []
     assert store_text(state)["lab/applied.yaml"] == 'commit: "test"\n'
     assert await converged(fake, after, state)
@@ -107,7 +107,7 @@ async def test_a_create_that_sent_nothing_no_longer_stated_leaves_nothing(
     resumed = await run(fake, after, state)
     assert resumed.claims.dropped == frozenset()
     assert resumed.ok
-    assert fake.count(DELETE) == 0
+    assert fake.count(DELETE_PROFILE) == 0
     assert fake.count(CLONE) == 2
     assert spoke_lines(state) == []
     assert await converged(fake, after, state)

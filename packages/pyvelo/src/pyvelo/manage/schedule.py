@@ -22,7 +22,13 @@ from pyvelo.manage.load import Documents
 from pyvelo.manage.markers import references
 from pyvelo.manage.model import ResourceKey, Wanted
 from pyvelo.manage.operations import needs
-from pyvelo.manage.plan import Plan, holds_refusals, plan_offline, resource_order
+from pyvelo.manage.plan import (
+    Plan,
+    holds_refusals,
+    plan_offline,
+    refuses_whole,
+    resource_order,
+)
 from pyvelo.manage.read import Seen, observed_flats
 from pyvelo.manage.referrers import Foreign
 from pyvelo.manage.safety import ScheduleRefused, check_steps, schedule_inputs
@@ -177,7 +183,7 @@ def _remove(found: Found, observed: Seen) -> list[Step]:
 
 def _plan_problems(plan: Plan) -> Iterator[str]:
     for comparison in plan.resources:
-        if comparison.action is Action.REFUSE:
+        if refuses_whole(comparison):
             yield f"{comparison.key.label}: {comparison.reason}"
     for comparison in plan.resources:
         for change in comparison.changes:

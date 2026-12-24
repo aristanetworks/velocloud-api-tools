@@ -46,9 +46,9 @@ def test_a_recorded_id_that_is_gone_is_missing() -> None:
 
 def test_a_name_held_under_another_id_is_a_replacement() -> None:
     found = snapshot("17-spoke-edges")
-    assert locate(SPOKE, found, {SPOKE: 99999}) == Replaced(99999, 11871)
+    assert locate(SPOKE, found, {SPOKE: 99999}) == Replaced(99999, 11871, None)
     hub = ResourceKey("Profile", "ut1-hub")
-    assert locate(hub, found, {hub: 11871}) == Replaced(11871, 11869)
+    assert locate(hub, found, {hub: 11871}) == Replaced(11871, 11869, SPOKE.name)
 
 
 def spoke_renamed_to(new: str) -> Snapshot:

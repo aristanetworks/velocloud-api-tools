@@ -21,16 +21,21 @@ from execute_helpers import (
 from fake_vco import CLONE, UPDATE, FakeVco
 from fake_vco_renames import RENAME_PROFILE
 from fake_vco_ui import ui_rename_profile
+from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.model.common import NAME
 from pyvelo.manage.selection import Named, SelectionRefused
 from schedule_documents import (
     DOCS,
+    GROUP_OF_EACH_KIND,
+    MEMBERS_ADDED,
+    WEB_GROUP_KEY,
+    leaving,
     retiring,
     with_guest_lease,
     with_local_as,
     with_profile,
 )
-from schedule_helpers import HUB_1, SPOKE, SPOKE_2
+from schedule_helpers import GROUP, HUB_1, SPOKE, SPOKE_2
 from state_helpers import stored
 
 ADDRESS: Final = ("vlans", "corp", "address")
@@ -99,6 +104,21 @@ async def test_rolling_back_a_retired_resource_changed_in_the_vco_deletes_it(
     assert made not in fake.store.edges
     assert SPOKE_2 not in ids_of(state)
     assert await converged(fake, docs, state)
+
+
+@pytest.mark.parametrize("key", [GROUP, WEB_GROUP_KEY], ids=lambda key: key.kind)
+async def test_rolling_back_a_retired_group_changed_in_the_vco_deletes_it(
+    tmp_path: Path, key: ResourceKey
+) -> None:
+    fake = FakeVco()
+    assert (await run(fake, GROUP_OF_EACH_KIND, tmp_path)).ok
+    made = ids_of(tmp_path)[key]
+    fake.store.objects[made]["data"].append(MEMBERS_ADDED[key])
+    docs = retiring(GROUP_OF_EACH_KIND, key)
+    assert (await run(fake, docs, tmp_path)).refused is not None
+    assert (await rolled(fake, docs, tmp_path, Named(key))).ok
+    assert made not in fake.store.objects
+    assert await converged(fake, docs, tmp_path)
 
 
 async def test_rolling_back_a_guarded_resource_builds_it_from_the_files(
@@ -177,3 +197,27 @@ async def test_rolling_back_a_resource_renamed_while_built_renames_it_back(
     assert fake.store.configurations[made]["name"] == SPOKE.name
     assert fake.count(CLONE) == clones
     assert await converged(fake, DOCS, tmp_path)
+
+
+async def test_rolling_back_never_writes_an_object_no_longer_managed(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    stack = edge_configuration(fake, state, SPOKE_2)
+    edit_corp_address(fake, stack, "10.2.10.5")
+    shorten_guest_lease(fake, ids_of(state)[SPOKE])
+    docs = leaving(DOCS, SPOKE_2)
+    before, sent = store_text(state), len(writes(fake))
+    with pytest.raises(SelectionRefused) as refused:
+        _ = await rolled(fake, docs, state, Named(SPOKE, GUEST_DHCP), Named(SPOKE_2))
+    assert str(refused.value) == (
+        "refused: Edge ut1-spoke-2: listed under stop_managing, so it is not"
+        " compared; nothing to rollback"
+    )
+    assert store_text(state) == before
+    assert len(writes(fake)) == sent
+    report = await rolled(fake, docs, state, Named(SPOKE, GUEST_DHCP))
+    assert report.ok
+    assert report.forgotten == (SPOKE_2,)
+    assert writes(fake)[sent:] == [UPDATE]
+    assert first_network(fake, stack)["cidrIp"] == "10.2.10.5"

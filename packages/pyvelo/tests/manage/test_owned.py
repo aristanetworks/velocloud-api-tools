@@ -404,7 +404,7 @@ def differences(c: Case, i: Inputs, row: Row) -> list[str]:
         i.previous,
         i.desired,
         i.observed,
-        engine_created=c.kind != "not ours",
+        unfinished=i.previous is None and c.kind != "not ours",
         life=Life.RECORDED,
         held=i.held,
         retired=True,

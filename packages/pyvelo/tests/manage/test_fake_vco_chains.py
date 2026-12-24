@@ -17,7 +17,9 @@ from lab_vco import RELEASE
 from manage_testing import make_transport
 from pyvelo.client import VcoClient
 from pyvelo.manage.__main__ import main
+from pyvelo.manage.load import folder_of
 from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.model.target import LIST_FIELDS
 from pyvelo.manage.run import apply
 from pyvelo.manage.state_store import Store
 from schedule_helpers import HUB_AND_SPOKES, SPOKE_1, load, write
@@ -109,10 +111,11 @@ def files_of(run: LabRun, root: Path, dropped: Iterable[str]) -> Path:
     for path, text in run.files.items():
         write(root, path, text)
     target = yaml.safe_load((HUB_AND_SPOKES / "target.yaml").read_text())
-    paths = [PurePosixPath(p) for p in dropped]
+    renamed = {yaml.safe_load(text).get("renamed_from") for text in run.files.values()}
+    paths = [p for p in map(PurePosixPath, dropped) if p.stem not in renamed]
     target["retire"] = {
-        folder: sorted(p.stem for p in paths if p.parent.name == folder)
-        for folder in ("profiles", "edges")
+        field.name: sorted(p.stem for p in paths if p.parent == folder_of(kind))
+        for kind, field in LIST_FIELDS.items()
     }
     write(root, "target.yaml", yaml.safe_dump(target))
     return root

@@ -61,6 +61,7 @@ SETS: Final = (
         "u4-3-group-delete",
         frozenset(
             {
+                "target.yaml",
                 "objects/address-groups/ut1-guest-blocked.yaml",
                 "profiles/ut1-spoke.yaml",
             }

@@ -6,7 +6,7 @@ import uuid
 from collections.abc import Callable, Mapping
 from datetime import date
 from pathlib import PurePosixPath
-from typing import Final, final
+from typing import Final, NamedTuple, final
 
 from pyvelo.core.json import Json, is_dict, is_list
 from pyvelo.manage.flatten import FieldPath, parse_path, render_path
@@ -31,6 +31,7 @@ _PLAIN_COMPLETION = re.compile(rf"[0-9][0-9A-Za-z.]* {_DAY}(?: fill {_DAY})?")
 _FILL_SUFFIX = re.compile(rf" fill ({_DAY})\Z")
 _LONGEST_KEY: Final = 1024
 """The longest key PyYAML reads back, counted with its quotes and escapes."""
+_UNFINISHED_ID = re.compile("(0|-?[1-9][0-9]*) unfinished")
 _KEYWORDS = frozenset({"true", "false", "null", "yes", "no", "on", "off", "y", "n"})
 
 
@@ -184,28 +185,50 @@ def _resource_key(label: str) -> ResourceKey:
     return ResourceKey(known, name)
 
 
-def ids_of(data: dict[str, Json]) -> dict[ResourceKey, int | None]:
-    """The IDs, and pending creates as `None`, an ids file holds."""
-    lines: dict[ResourceKey, int | None] = {}
+class IdLines(NamedTuple):
+    """What an ids file holds: each ID, the pending creates and the unfinished ones."""
+
+    ids: Mapping[ResourceKey, int]
+    pending: frozenset[ResourceKey]
+    unfinished: frozenset[ResourceKey]
+
+
+def ids_of(data: dict[str, Json]) -> IdLines:
+    """The lines an ids file holds."""
+    ids: dict[ResourceKey, int] = {}
+    pending: set[ResourceKey] = set()
+    unfinished: set[ResourceKey] = set()
     for label, value in data.items():
         key = _resource_key(label)
         if value == "pending":
-            lines[key] = None
+            pending.add(key)
         elif type(value) is int:
-            lines[key] = value
+            ids[key] = value
+        elif isinstance(value, str) and (marked := _UNFINISHED_ID.fullmatch(value)):
+            ids[key] = int(marked[1])
+            unfinished.add(key)
         else:
-            raise BadLineError(label, f"expected an ID or pending for {label!r}")
-    known = ((key, number) for key, number in lines.items() if number is not None)
-    if (shared := shared_id(known)) is not None:
+            raise BadLineError(
+                label,
+                f"expected an ID, an ID marked unfinished, or pending for {label!r}",
+            )
+    if (shared := shared_id(ids.items())) is not None:
         raise BadLineError(shared.key.label, shared.reason)
-    return lines
+    return IdLines(ids, frozenset(pending), frozenset(unfinished))
 
 
-def ids_text(lines: Mapping[ResourceKey, int | None]) -> str:
+def ids_text(lines: IdLines) -> str:
     """*lines* as an ids file's text, in the order plans list resources."""
+
+    def line(key: ResourceKey) -> str:
+        if key in lines.pending:
+            return "pending"
+        mark = " unfinished" if key in lines.unfinished else ""
+        return f"{lines.ids[key]}{mark}"
+
     return "".join(
-        f"{key_text(key.label)}: {'pending' if lines[key] is None else lines[key]}\n"
-        for key in sorted(lines, key=resource_order)
+        f"{key_text(key.label)}: {line(key)}\n"
+        for key in sorted(lines.ids.keys() | lines.pending, key=resource_order)
     )
 
 

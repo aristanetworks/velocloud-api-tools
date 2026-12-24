@@ -30,11 +30,13 @@ from pyvelo.manage.state import (
     StateError,
     has_line,
     lacks_enterprise,
+    unfinished_fault,
 )
 from pyvelo.manage.state_lock import run_lock, save_lock
 from pyvelo.manage.state_store import Store, saving
 from pyvelo.manage.state_text import (
     BadLineError,
+    IdLines,
     commit_of,
     commit_text,
     completed_of,
@@ -175,7 +177,11 @@ def _sending_text(building: Building) -> str | None:
 _LISTINGS: Final = (
     _Listing(_ENTERPRISE, lambda state: state.enterprise, _enterprise_text),
     _Listing(_APPLIED, lambda state: state.applied, _applied_text),
-    _Listing(_IDS, State.id_lines, lambda lines: ids_text(lines) or None),
+    _Listing(
+        _IDS,
+        lambda state: IdLines(state.ids, state.pending, state.unfinished),
+        lambda lines: ids_text(lines) or None,
+    ),
     _Listing(
         _COMPLETED,
         lambda state: state.completed,
@@ -278,7 +284,20 @@ class _Reader:
 
 def _state_of(texts: _Texts, target: str) -> State:
     reader = _Reader(texts, target)
-    lines = reader.listing(_IDS, ids_of, {})
+
+    def id_lines(data: dict[str, Json]) -> IdLines:
+        held = ids_of(data)
+        recorded = {key for key in held.ids if _file(_RESOURCES, key) in texts}
+        for key in (k for k in held.ids if k in held.unfinished):
+            fault = unfinished_fault(key, ids=held.ids, recorded=recorded)
+            if fault is not None:
+                raise BadLineError(key.label, fault)
+        return held
+
+    ids, pending, unfinished = reader.listing(
+        _IDS, id_lines, IdLines({}, frozenset(), frozenset())
+    )
+    lines = ids.keys() | pending
 
     def completions(data: dict[str, Json]) -> dict[ModuleKey, Completion]:
         completed = completed_of(data)
@@ -292,8 +311,8 @@ def _state_of(texts: _Texts, target: str) -> State:
     sendings = reader.part(_SENDING, sending_of, lines)
     state = State(
         reader.listing(_APPLIED, commit_of, None),
-        {key: number for key, number in lines.items() if number is not None},
-        frozenset(key for key, number in lines.items() if number is None),
+        ids,
+        pending,
         {key: Flat(leaves, frozenset()) for key, leaves in values.items()},
         {
             key: Building(readings.get(key, {}), sendings.get(key))
@@ -301,6 +320,7 @@ def _state_of(texts: _Texts, target: str) -> State:
         },
         reader.listing(_COMPLETED, completions, {}),
         reader.listing(_ENTERPRISE, enterprise_of, None),
+        unfinished,
     )
     if lacks_enterprise(state):
         raise StateError(

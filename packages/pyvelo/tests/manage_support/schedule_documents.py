@@ -1,22 +1,33 @@
+from collections.abc import Mapping
 from dataclasses import replace
 from datetime import timedelta
 from ipaddress import IPv4Address
 from typing import Final
 
+from pyvelo.core.json import Json
 from pyvelo.manage.defaults import with_defaults
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import Edge, Profile, ResourceKey, ServiceGroup
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
 from pyvelo.manage.model.edge import Neighbor
 from pyvelo.manage.model.profile import BusinessPolicyRule, FirewallRule
-from pyvelo.manage.model.target import Retire
+from pyvelo.manage.model.target import LIST_FIELDS, ListName, NamedObjects
 from pyvelo.manage.model.vlan import DhcpServer
-from schedule_helpers import HUB_1, HUB_AND_SPOKES, SPOKE, load, observed
+from rule_match_cases import WEB_SERVICES
+from schedule_helpers import GROUP, HUB_1, HUB_AND_SPOKES, SPOKE, load, observed
 
 DOCS: Final = load(HUB_AND_SPOKES)
 DEFAULTED: Final = with_defaults(DOCS, {})
 SEEN: Final = observed(DOCS)
 GROUP_ONLY: Final = replace(DOCS, profiles={}, edges={})
+WEB_GROUP_KEY: Final = ResourceKey("ServiceGroup", WEB_SERVICES.name)
+GROUP_OF_EACH_KIND: Final = replace(
+    GROUP_ONLY, service_groups={WEB_SERVICES.name: WEB_SERVICES}
+)
+MEMBERS_ADDED: Final[Mapping[ResourceKey, dict[str, Json]]] = {
+    GROUP: {"ip": "10.9.0.0", "rule_type": "prefix", "mask": "255.255.0.0"},
+    WEB_GROUP_KEY: {"proto": 6, "port_low": 8443, "port_high": 8443},
+}
 SPOKE_PROFILE_SETTINGS: Final = [
     "write Profile ut1-spoke firewall (creation settings)",
     "enable hub ut1-hub-1 on Profile ut1-spoke (Global Segment)",
@@ -27,13 +38,25 @@ SPOKE_PROFILE_SETTINGS: Final = [
 ]
 
 
-def retiring(docs: Documents, *keys: ResourceKey) -> Documents:
-    retire = Retire(
-        profiles=tuple(sorted(k.name for k in keys if k.kind == "Profile")),
-        edges=tuple(sorted(k.name for k in keys if k.kind == "Edge")),
+def _listing(
+    docs: Documents, name: ListName, keys: tuple[ResourceKey, ...]
+) -> Documents:
+    listed = NamedObjects.model_validate(
+        {
+            field.name: [k.name for k in keys if k.kind == kind]
+            for kind, field in LIST_FIELDS.items()
+        }
     )
-    target = docs.target.model_copy(update={"retire": retire})
+    target = docs.target.model_copy(update={name: listed})
     return replace(docs.without(keys), target=target)
+
+
+def retiring(docs: Documents, *keys: ResourceKey) -> Documents:
+    return _listing(docs, "retire", keys)
+
+
+def leaving(docs: Documents, *keys: ResourceKey) -> Documents:
+    return _listing(docs, "stop_managing", keys)
 
 
 def with_edge(docs: Documents, edge: Edge) -> Documents:

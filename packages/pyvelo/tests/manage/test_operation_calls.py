@@ -7,6 +7,7 @@ from typing import Any, Final, cast
 import pytest
 from fake_vco import (
     CLONE,
+    DELETE_EDGE,
     ENABLE_BACKHAUL,
     ENABLE_HUB,
     MOVE,
@@ -17,6 +18,8 @@ from fake_vco import (
     snapshot_of,
 )
 from fake_vco_behaviours import NotModelled
+from fake_vco_groups import DELETE_GROUP, INSERT_GROUP
+from fake_vco_hubs import DELETE_PROFILE
 from fake_vco_renames import RENAME_EDGE, RENAME_PROFILE, UPDATE_GROUP
 from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.exceptions import VcoOperationError
@@ -198,7 +201,7 @@ async def test_create_address_group_returns_the_new_id() -> None:
     )
     method, params = fake.calls[-1]
     assert (method, params["name"], params["type"]) == (
-        "enterprise/insertObjectGroup",
+        INSERT_GROUP,
         "ut1-new-group",
         "address_group",
     )
@@ -294,16 +297,16 @@ async def test_update_address_group_sends_its_id_and_prefixes() -> None:
 @pytest.mark.parametrize(
     ("stage", "op", "method"),
     [
-        ("17-spoke-edges", DeleteEdge(SPOKE_1), "edge/deleteEdge"),
+        ("17-spoke-edges", DeleteEdge(SPOKE_1), DELETE_EDGE),
         (
             "07-spoke-profile-created",
             DeleteProfile(SPOKE),
-            "configuration/deleteConfiguration",
+            DELETE_PROFILE,
         ),
         (
             "07-spoke-profile-created",
             DeleteAddressGroup(GROUP),
-            "enterprise/deleteObjectGroup",
+            DELETE_GROUP,
         ),
     ],
 )
@@ -319,7 +322,7 @@ async def test_deletes_send_the_resources_id(
 async def test_another_failure_deleting_a_group_is_not_mapped() -> None:
     fake = FakeVco("07-spoke-profile-created")
     found = await snapshot_of(fake, DOCS)
-    fake.fail_next("enterprise/deleteObjectGroup")
+    fake.fail_next(DELETE_GROUP)
     with pytest.raises(VcoOperationError, match="simulated failure"):
         _ = await send(
             fake.client(),
@@ -650,6 +653,4 @@ async def test_a_service_group_rename_sends_its_rows_as_read() -> None:
 
 async def test_a_service_group_delete_sends_its_id() -> None:
     fake, number = await service_group_call(DeleteServiceGroup(WEB_KEY))
-    assert fake.calls == [
-        ("enterprise/deleteObjectGroup", {"id": number, "enterpriseId": 1})
-    ]
+    assert fake.calls == [(DELETE_GROUP, {"id": number, "enterpriseId": 1})]

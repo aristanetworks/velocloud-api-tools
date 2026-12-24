@@ -3,3 +3,5 @@ name: lab
 vco: vco.example.net
 enterprise: example
 licence: lab-licence
+retire:
+  address_groups: [ut1-guest-blocked]

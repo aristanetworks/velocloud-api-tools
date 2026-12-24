@@ -12,7 +12,7 @@ class Life(StrEnum):
     NOT_OURS = "not ours"
     TO_CREATE = "to create"
     PENDING = "pending"
-    UNMARKED = "unmarked"
+    UNREAD = "unread"
     BUILDING = "being built"
     GUARDED = "guarded"
     WAITING = "waiting"
@@ -21,14 +21,16 @@ class Life(StrEnum):
     RECORDED = "recorded"
     MISSING = "missing"
     REMOVING = "removing"
-    LOST_UNMARKED = "lost while unmarked"
+    LOST = "lost"
     RENAMED = "renamed outside"
     REPLACED = "replaced outside"
     STUCK = "stuck"
+    UNRECORDED = "unrecorded"
+    """An ID with no mark and no recorded values, its object read."""
 
 
 UNDER_CONSTRUCTION: Final = frozenset(
-    {Life.TO_CREATE, Life.UNMARKED, Life.BUILDING, Life.LOST_UNMARKED}
+    {Life.TO_CREATE, Life.UNREAD, Life.BUILDING, Life.LOST}
 )
 NOT_YET_RECORDED: Final = UNDER_CONSTRUCTION | {Life.GUARDED}
 LEAVING: Final = frozenset({Life.ABANDONED, Life.REMOVING})

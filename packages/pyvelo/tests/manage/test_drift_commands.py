@@ -65,6 +65,27 @@ def test_drift_prints_each_outside_change_and_writes_nothing(
     assert store_text(state) == before
 
 
+def test_drift_says_which_object_stops_being_managed_and_writes_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake, folder, state = FakeVco(), group_folder(tmp_path), tmp_path / "state"
+    common = [str(folder), "--state", str(state)]
+    assert main(["apply", *common, "--commit", "c1"], client=fake.client()) == 0
+    asyncio.run(edit_group(fake))
+    (folder / GROUP_FILE).unlink()
+    with (folder / "target.yaml").open("a") as file:
+        _ = file.write(f"stop_managing:\n  address_groups: [{GROUP.name}]\n")
+    before, sent = store_text(state), writes(fake)
+    _ = capsys.readouterr()
+    assert main(["drift", *common], client=fake.client()) == 0
+    assert capsys.readouterr().out == (
+        "AddressGroup ut1-dc-servers: listed under stop_managing; the next apply stops"
+        " managing it and sends nothing for it\n"
+    )
+    assert store_text(state) == before
+    assert writes(fake) == sent
+
+
 def test_drift_prints_a_conflict_with_its_refusal(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

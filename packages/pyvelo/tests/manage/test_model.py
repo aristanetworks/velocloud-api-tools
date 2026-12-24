@@ -29,7 +29,7 @@ from pyvelo.manage.model.policy import (
     PolicyRoutes,
     Steering,
 )
-from pyvelo.manage.model.target import Retire
+from pyvelo.manage.model.target import LIST_FIELDS, NamedObjects
 from pyvelo.manage.model.vlan import DhcpServer, PerEdge
 from pyvelo.manage.ownership import Kind
 from pyvelo.manage.problems import Problem
@@ -282,22 +282,41 @@ def test_sorted_set_sorts_and_refuses_duplicates() -> None:
         adapter.validate_python(["10.1.0.0/16", "10.1.0.0/16"])
 
 
-def test_target_retire_defaults_empty() -> None:
+def test_a_targets_lists_default_empty() -> None:
     target = Target.model_validate(load("target.yaml"))
-    assert target.retire == Retire()
-    assert target.retire.keys() == frozenset()
+    assert (target.retire, target.stop_managing) == (NamedObjects(), NamedObjects())
+    assert target.lists() == {"retire": frozenset(), "stop_managing": frozenset()}
 
 
 def test_retire_lists_are_sorted_sets() -> None:
-    retire = Retire.model_validate({"profiles": ["b", "a"], "edges": ["e-1"]})
+    retire = NamedObjects.model_validate(
+        {
+            "profiles": ["b", "a"],
+            "edges": ["e-1"],
+            "address_groups": ["servers"],
+            "service_groups": ["web"],
+        }
+    )
     assert retire.profiles == ("a", "b")
     assert retire.keys() == {
         ResourceKey("Profile", "a"),
         ResourceKey("Profile", "b"),
         ResourceKey("Edge", "e-1"),
+        ResourceKey("AddressGroup", "servers"),
+        ResourceKey("ServiceGroup", "web"),
     }
     with pytest.raises(ValidationError, match="a"):
-        Retire.model_validate({"profiles": ["a", "a"]})
+        NamedObjects.model_validate({"profiles": ["a", "a"]})
+
+
+def test_every_kind_can_be_listed() -> None:
+    assert LIST_FIELDS.keys() == RESOURCES.keys()
+    names = [field.name for field in LIST_FIELDS.values()]
+    assert set(names) == NamedObjects.model_fields.keys()
+    listed = NamedObjects.model_validate({name: [f"a-{name}"] for name in names})
+    assert listed.keys() == {
+        ResourceKey(kind, f"a-{field.name}") for kind, field in LIST_FIELDS.items()
+    }
 
 
 def test_markers_reach_flatten() -> None:

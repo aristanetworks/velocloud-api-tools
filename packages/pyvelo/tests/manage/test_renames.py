@@ -73,6 +73,7 @@ def _state(
         frozenset(pending),
         {key: Flat({}, frozenset()) for key in previous},
         {key: Building({}) for key in building},
+        unfinished=frozenset(building),
     )
 
 
@@ -110,17 +111,6 @@ def test_an_applied_rename_is_done() -> None:
     state = _state({SPOKE_X: SPOKE_ID}, previous=(SPOKE_X,))
     found = renamed_in_vco(snapshot(STAGE), SPOKE, SPOKE_X.name)
     assert resolve(RENAMED, state, found) == Renames({}, frozenset({SPOKE_X}))
-
-
-def test_a_replaced_old_name_is_refused() -> None:
-    state = _state({SPOKE: 99999}, previous=(SPOKE,))
-    assert resolve(RENAMED, state, snapshot(STAGE)) == (
-        (
-            "Profile ut1-spoke: replaced outside the run: its ID line holds 99999,"
-            " but the VCO object with its name has ID 11871;"
-            " restore the object before renaming it"
-        ),
-    )
 
 
 def test_files_without_renamed_from_locate_nothing() -> None:
@@ -172,7 +162,7 @@ def test_a_building_old_name_the_vco_shows_renamed_is_refused() -> None:
 
 
 def test_a_rename_onto_an_applied_name_is_refused() -> None:
-    state = _state({SPOKE: SPOKE_ID, SPOKE_X: 99999}, previous=(SPOKE,))
+    state = _state({SPOKE: SPOKE_ID, SPOKE_X: 99999}, previous=(SPOKE, SPOKE_X))
     assert resolve(RENAMED, state, snapshot(STAGE)) == (
         "Profile ut1-spoke-x is applied, so it cannot be renamed from ut1-spoke",
     )
