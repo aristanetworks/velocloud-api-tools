@@ -393,7 +393,7 @@ RESUMES: Final = (
     (
         Life.ABANDONED,
         "test_execute_pending",
-        "test_a_pending_create_no_longer_in_the_files_is_deleted",
+        "test_a_pending_create_no_longer_in_the_files_is_deleted_when_retired",
     ),
     (
         Life.UNREAD,

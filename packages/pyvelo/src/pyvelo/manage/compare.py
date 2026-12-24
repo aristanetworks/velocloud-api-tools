@@ -46,6 +46,12 @@ class RefusalKind(StrEnum):
         "no longer in the files; list it in target.yaml under retire to delete it,"
         " or under stop_managing to leave it in the VCO"
     )
+    CLAIMED = (
+        "an apply stopped before it learned the ID of the object it was creating; this"
+        " one was found by its name, so someone else may have made it; list it in"
+        " target.yaml under retire to delete it, or under stop_managing to leave it in"
+        " the VCO"
+    )
     MISSING = (
         "deleted in the VCO; take its file out and apply, then put it back to create"
         " the object again"
@@ -186,7 +192,7 @@ def compare_resource(  # noqa: PLR0913 (key, three values and four keyword optio
     if action is not Action.REMOVE:
         return ResourceComparison(key, action, changes, life, refusal)
     reason: str | None = None
-    if recorded is None:
+    if recorded is None and not retired:
         reason = _ABANDONED
     elif renamed is not None:
         reason = _RENAMED_RETIRED.format(renamed.observed)

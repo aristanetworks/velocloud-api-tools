@@ -117,6 +117,10 @@ class Store:
         """
         self._change(lambda state: _with_id(state, key, vco_id))
 
+    def claim(self, key: ResourceKey, vco_id: int) -> None:
+        """Record the ID found by name for *key*, whose create's answer was lost."""
+        self._change(lambda state: _with_claim(state, key, vco_id))
+
     def write_building(self, key: ResourceKey, building: Building) -> None:
         """Replace *key*'s reading so far and its step in flight."""
         self._change(lambda state: _with_building(state, key, building))
@@ -248,6 +252,7 @@ def _mapped(state: State, leaves: _MapLeaves) -> State:
         dict(state.completed),
         state.enterprise,
         state.unfinished,
+        state.claimed,
     )
 
 
@@ -295,6 +300,8 @@ def _check_state(state: State) -> None:
         fault = unfinished_fault(key, ids=state.ids, recorded=state.previous)
         if fault is not None:
             raise StateError(f"{key.label}: {fault}")
+    for key in state.claimed - state.unfinished:
+        raise StateError(f"{key.label}: claimed, but it is not unfinished")
     for key in (*state.previous, *state.building):
         _check_line(key, lines)
     for module in state.completed:
@@ -330,6 +337,11 @@ def _with_id(state: State, key: ResourceKey, vco_id: int) -> State:
     )
 
 
+def _with_claim(state: State, key: ResourceKey, vco_id: int) -> State:
+    after = _with_id(state, key, vco_id)
+    return replace(after, claimed=after.claimed | (after.unfinished & {key}))
+
+
 def _with_building(state: State, key: ResourceKey, building: Building) -> State:
     _check_line(key, state.id_lines())
     if building.sending is not None:
@@ -351,6 +363,7 @@ def _with_values(state: State, values: Mapping[ResourceKey, Flat]) -> State:
         state,
         previous={**state.previous, **stored},
         unfinished=state.unfinished - stored.keys(),
+        claimed=state.claimed - stored.keys(),
     )
 
 
@@ -404,6 +417,7 @@ def _renamed(
             for key, completion in state.completed.items()
         },
         unfinished=frozenset(map(named, state.unfinished)),
+        claimed=frozenset(map(named, state.claimed)),
     )
     return _with_values(moved, referrers)
 

@@ -1,4 +1,5 @@
 import copy
+from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import replace
 from ipaddress import IPv4Network
@@ -82,6 +83,11 @@ def prefix_pairs(params: dict[str, Any]) -> list[tuple[str, str]]:
     return [(r["ip"], r["mask"]) for r in cast("list[dict[str, str]]", params["data"])]
 
 
+def recorded(found: Snapshot, op: Operation) -> dict[ResourceKey, int | None]:
+    key = op.resource
+    return {key: ids_by_name(key.kind, found).get(key.name)}
+
+
 async def sent(stage: str, op: Operation) -> tuple[FakeVco, int | None]:
     fake = FakeVco(stage)
     found = await snapshot_of(fake, DOCS)
@@ -91,7 +97,7 @@ async def sent(stage: str, op: Operation) -> tuple[FakeVco, int | None]:
         op,
         found,
         Desired.of(found, "v", comment_stamp=None),
-        ids={},
+        ids=recorded(found, op),
     )
     return fake, made
 
@@ -323,14 +329,33 @@ async def test_another_failure_deleting_a_group_is_not_mapped() -> None:
     fake = FakeVco("07-spoke-profile-created")
     found = await snapshot_of(fake, DOCS)
     fake.fail_next(DELETE_GROUP)
+    op = DeleteAddressGroup(GROUP)
     with pytest.raises(VcoOperationError, match="simulated failure"):
+        _ = await send(
+            fake.client(),
+            op,
+            found,
+            Desired.of(found, "v", comment_stamp=None),
+            ids=recorded(found, op),
+        )
+
+
+@pytest.mark.parametrize("held", [{}, {GROUP: None}, {GROUP: 987654}])
+async def test_a_delete_is_not_sent_to_an_object_that_is_not_recorded(
+    held: Mapping[ResourceKey, int | None],
+) -> None:
+    fake = FakeVco("07-spoke-profile-created")
+    found = await snapshot_of(fake, DOCS)
+    fake.calls.clear()
+    with pytest.raises(OperationError, match="is not the one recorded; not deleted"):
         _ = await send(
             fake.client(),
             DeleteAddressGroup(GROUP),
             found,
             Desired.of(found, "v", comment_stamp=None),
-            ids={},
+            ids=held,
         )
+    assert fake.calls == []
 
 
 async def test_an_unknown_hub_is_named() -> None:

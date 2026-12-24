@@ -3,7 +3,7 @@ import os
 import re
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from functools import cached_property
 from itertools import takewhile
@@ -134,6 +134,7 @@ STOPS: Final = (
     StopCase("forget", fill, lambda s: s.forget(SPOKE)),
     StopCase("set_pending", hold, lambda s: s.set_pending(GROUP)),
     StopCase("set_id", lambda s: s.set_pending(GROUP), lambda s: s.set_id(GROUP, 7)),
+    StopCase("claim", lambda s: s.set_pending(GROUP), lambda s: s.claim(GROUP, 7)),
     StopCase(
         "set_completed",
         recorded,
@@ -492,14 +493,15 @@ REFUSED_FILES: Final = (
     (
         "ids.yaml",
         "Profile ut1-spoke: soon\n",
-        ":1: expected an ID, an ID marked unfinished, or pending",
+        ":1: expected an ID, an ID marked unfinished or claimed, or pending",
     ),
     (
         "ids.yaml",
         "Edge a: false\n",
-        ":1: expected an ID, an ID marked unfinished, or pending",
+        ":1: expected an ID, an ID marked unfinished or claimed, or pending",
     ),
     ("ids.yaml", "Edge a: 5 soon\n", ":1: expected an ID, an ID marked unfinished"),
+    ("ids.yaml", "Edge a: claimed\n", ":1: expected an ID, an ID marked"),
     ("ids.yaml", "Edge a: pending unfinished\n", ":1: expected an ID, an ID marked"),
     ("ids.yaml", "Profile: 5\n", ":1: expected a kind and a name"),
     ("ids.yaml", "Edge b: 5\nProfile a: 7\nProfile b: 7\n", ":3: 7 is already the ID"),
@@ -708,10 +710,12 @@ IDS_TEXT: Final = (
     "AddressGroup ut1-dc-servers: pending\n"
     "Profile ut1-hub: 2\n"
     "Profile ut1-spoke: 1 unfinished\n"
+    "Edge ut1-spoke-2: 8 claimed\n"
 )
 
 
-def three_kinds_of_line(store: Store) -> None:
+def each_kind_of_line(store: Store) -> None:
+    store.claim(HELD_EDGE, 8)
     store.set_id(SPOKE, 1)
     store.set_id(HUB, 2)
     store.record(HUB, VALUES)
@@ -719,19 +723,23 @@ def three_kinds_of_line(store: Store) -> None:
 
 
 def test_each_kind_of_id_line_reads_back_as_written(tmp_path: Path) -> None:
-    written(tmp_path, three_kinds_of_line)
+    written(tmp_path, each_kind_of_line)
     assert (tmp_path / "lab/ids.yaml").read_text() == IDS_TEXT
-    held = State(None, {HUB: 2, SPOKE: 1}, frozenset({GROUP}), {HUB: VALUES}, {})
-    assert stored(tmp_path) == unfinished(held, SPOKE)
+    ids = {HUB: 2, SPOKE: 1, HELD_EDGE: 8}
+    held = State(None, ids, frozenset({GROUP}), {HUB: VALUES}, {})
+    assert stored(tmp_path) == replace(
+        unfinished(held, SPOKE, HELD_EDGE), claimed=frozenset({HELD_EDGE})
+    )
 
 
+@pytest.mark.parametrize("mark", ["unfinished", "claimed"])
 @pytest.mark.parametrize("read", READERS.values(), ids=READERS)
-def test_an_unfinished_line_for_a_resource_with_values_is_refused(
-    tmp_path: Path, read: Callable[[Path], State]
+def test_a_marked_line_for_a_resource_with_values_is_refused(
+    tmp_path: Path, read: Callable[[Path], State], mark: str
 ) -> None:
-    written(tmp_path, three_kinds_of_line)
+    written(tmp_path, each_kind_of_line)
     ids = tmp_path / "lab/ids.yaml"
-    _ = ids.write_text(IDS_TEXT.replace("ut1-hub: 2", "ut1-hub: 2 unfinished"))
-    message = "lab/ids.yaml:2: marked unfinished, but it has recorded values"
+    _ = ids.write_text(IDS_TEXT.replace("ut1-hub: 2", f"ut1-hub: 2 {mark}"))
+    message = "lab/ids.yaml:2: marked unfinished or claimed, but it has recorded values"
     with pytest.raises(StateError, match=f"^{re.escape(message)}$"):
         _ = read(tmp_path)

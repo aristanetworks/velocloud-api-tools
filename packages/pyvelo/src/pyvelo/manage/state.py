@@ -2,7 +2,8 @@
 
 applied = commit last applied; ids = the VCO ID of each resource;
 pending = a create sent, ID not yet known; previous = last applied leaves;
-unfinished = created by the engine, with an ID but no applied leaves yet;
+unfinished = a create with an ID but no applied leaves yet;
+claimed = an unfinished create whose ID was found only by its name;
 building = a new resource's reading so far; sending = the step in flight;
 completed = the profile modules the engine completed with a release's fill;
 enterprise = the logical ID of the enterprise the state belongs to.
@@ -92,6 +93,7 @@ class State:
     )
     enterprise: uuid.UUID | None = None
     unfinished: frozenset[ResourceKey] = frozenset()
+    claimed: frozenset[ResourceKey] = frozenset()
 
     def id_lines(self) -> dict[ResourceKey, int | None]:
         """Each VCO ID, or None for a pending create."""
@@ -113,6 +115,7 @@ class State:
                 m: done for m, done in self.completed.items() if m.resource not in keys
             },
             unfinished=self.unfinished.difference(keys),
+            claimed=self.claimed.difference(keys),
         )
 
 
@@ -131,14 +134,14 @@ def has_line(key: ResourceKey, lines: Container[ResourceKey]) -> bool:
 def unfinished_fault(
     key: ResourceKey, *, ids: Container[ResourceKey], recorded: Container[ResourceKey]
 ) -> str | None:
-    """Why *key* cannot be marked unfinished, if it cannot.
+    """Why *key* cannot be marked unfinished or claimed, if it cannot.
 
     *ids* = the resources with an ID; *recorded* = those with recorded values.
     """
     if key not in ids:
-        return "marked unfinished, but it has no ID"
+        return "marked unfinished or claimed, but it has no ID"
     if key in recorded:
-        return "marked unfinished, but it has recorded values"
+        return "marked unfinished or claimed, but it has recorded values"
     return None
 
 
@@ -196,6 +199,7 @@ def same_state(a: State, b: State) -> bool:
         and a.ids == b.ids
         and a.pending == b.pending
         and a.unfinished == b.unfinished
+        and a.claimed == b.claimed
         and a.completed == b.completed
         and _same_entries(
             a.previous, b.previous, lambda x, y: _same_leaves(x.leaves, y.leaves)

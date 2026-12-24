@@ -22,7 +22,7 @@ from pyvelo.manage.state_store import Store
 
 
 class UnfinishedError(ValueError):
-    """Listed objects whose creates have not finished, one per line."""
+    """Objects whose creates have not finished, and what each needs, one per line."""
 
 
 @dataclass(frozen=True)
@@ -78,7 +78,8 @@ def _unfinished_problems(
     names = {
         key: found.new if isinstance(found, Renamed) else None
         for key, found in located.items()
-        if key in state.unfinished and isinstance(found, Found | Renamed)
+        if key in state.unfinished - state.claimed
+        and isinstance(found, Found | Renamed)
     }
     if not names:
         return
@@ -92,17 +93,32 @@ def _unfinished_problems(
         )
 
 
+def _claimed_problems(
+    documents: Documents, state: State, snapshot: Snapshot
+) -> Iterator[str]:
+    """Each object claimed by name that the files neither state nor list."""
+    listed = documents.target.retire.keys() | documents.target.stop_managing.keys()
+    left = {k for k in state.claimed - listed if documents.get(k) is None}
+    located = locate_all(left, snapshot, state.ids)
+    for key in sorted(left, key=resource_order):
+        if isinstance(located[key], Found | Renamed):
+            yield f"{key.label}: {RefusalKind.CLAIMED}"
+
+
 def unmanaged(
     documents: Documents, state: State, snapshot: Snapshot, seen: Seen
 ) -> Unmanaged:
-    """What the run stops managing; an unfinished create raises `UnfinishedError`.
+    """What the run stops managing; a create left unfinished raises `UnfinishedError`.
 
-    An unfinished create whose object is gone or replaced has nothing left to finish.
+    One whose object is gone, replaced or claimed by name can be left unfinished.
     """
     listed = documents.target.stop_managing.keys() & state.ids.keys()
     keys = sorted(listed, key=resource_order)
     located = locate_all(keys, snapshot, state.ids)
-    if problems := tuple(_unfinished_problems(located, state, seen)):
+    if problems := (
+        *_unfinished_problems(located, state, seen),
+        *_claimed_problems(documents, state, snapshot),
+    ):
         raise UnfinishedError("\n".join(problems))
     rest = state.without(listed)
     shown = {

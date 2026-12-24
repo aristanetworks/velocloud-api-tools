@@ -179,7 +179,9 @@ _LISTINGS: Final = (
     _Listing(_APPLIED, lambda state: state.applied, _applied_text),
     _Listing(
         _IDS,
-        lambda state: IdLines(state.ids, state.pending, state.unfinished),
+        lambda state: IdLines(
+            state.ids, state.pending, state.unfinished, state.claimed
+        ),
         lambda lines: ids_text(lines) or None,
     ),
     _Listing(
@@ -294,8 +296,8 @@ def _state_of(texts: _Texts, target: str) -> State:
                 raise BadLineError(key.label, fault)
         return held
 
-    ids, pending, unfinished = reader.listing(
-        _IDS, id_lines, IdLines({}, frozenset(), frozenset())
+    ids, pending, unfinished, claimed = reader.listing(
+        _IDS, id_lines, IdLines({}, frozenset(), frozenset(), frozenset())
     )
     lines = ids.keys() | pending
 
@@ -321,6 +323,7 @@ def _state_of(texts: _Texts, target: str) -> State:
         reader.listing(_COMPLETED, completions, {}),
         reader.listing(_ENTERPRISE, enterprise_of, None),
         unfinished,
+        claimed,
     )
     if lacks_enterprise(state):
         raise StateError(
