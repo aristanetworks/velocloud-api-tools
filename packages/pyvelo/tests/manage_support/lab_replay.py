@@ -332,6 +332,13 @@ def _hub_usage_read(exchange: Exchange) -> bool:
     return "edgeQOSUsage" in as_list(exchange.params.get("with"))
 
 
+def _other_edges_read(exchange: Exchange) -> bool:
+    # Made only beside edges no file states; the lab has some, recordings omit them.
+    return exchange.method == "enterprise/getEnterpriseEdgeList" and (
+        "configuration" in as_list(exchange.params.get("with"))
+    )
+
+
 ADDED_READS: Final = (_service_group_read, _hub_usage_read)
 
 
@@ -389,7 +396,7 @@ def exchange_differences(
 
     def compared(exchange: Exchange) -> bool:
         return exchange.method not in UNRECORDED and not any(
-            added(exchange) for added in unrecorded
+            left_out(exchange) for left_out in (_other_edges_read, *unrecorded)
         )
 
     lab = tuple(e for e in lab if compared(e))

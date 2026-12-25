@@ -146,7 +146,7 @@ class DefaultRuleAction(UserModel):
     routes: PolicyRoutes = PolicyRoutes()
     """How the traffic is forwarded to each kind of destination."""
     backhaul_hubs: tuple[Annotated[EdgeName, Ref("Edge")], ...] = ()
-    """With internet backhaul: the segment's VPN hubs to backhaul through, by name."""
+    """With internet backhaul: which hubs of the segment's vpn.backhaul, by name."""
     steering: Steering = Steering()
     """Which links carry the traffic."""
 

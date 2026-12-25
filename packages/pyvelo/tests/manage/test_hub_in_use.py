@@ -1,3 +1,4 @@
+import copy
 from pathlib import Path
 from typing import Any, Final, Protocol, final
 
@@ -10,6 +11,7 @@ from fake_vco import (
     UPDATE,
     FakeVco,
     held,
+    snapshot_of,
 )
 from hub_role_ways import (
     HUB,
@@ -29,7 +31,7 @@ from hub_role_ways import (
     set_role,
     spoke_vpn,
 )
-from pyvelo.manage.bindings.backhaul_refs import BACKHAUL_REF
+from pyvelo.manage.bindings.backhaul_refs import BACKHAUL_REF, backhaul_refs
 from pyvelo.manage.bindings.helpers import as_list
 from pyvelo.manage.draft import edit
 from pyvelo.manage.model.policy import DefaultRuleName
@@ -344,3 +346,39 @@ async def test_a_missing_reference_is_added_only_with_another_change(
         _ = await draft.apply()
     assert sent(fake, since) == [f"rules: web {HUB}"]
     assert policy_rows(fake) == [HUB]
+
+
+@pytest.mark.parametrize("change", ["unread rule", "unknown segment", "no rule"])
+async def test_only_a_reference_that_no_rule_needs_is_removed(
+    fake: FakeVco, change: str
+) -> None:
+    await at(fake, Draft(fake), Wanted(LISTED, {"web": (HUB,)}))
+    found = (await snapshot_of(fake, DOCS)).profiles[SPOKE.name]
+    policy: Any = found.modules["QOS"]
+    rules = policy["data"]["segments"][0]["rules"]
+    (web,) = (rule for rule in rules if rule["name"] == "web")
+    route = web["action"]["edge2CloudRouteAction"]
+    if change == "unread rule":
+        web["action"]["unknownRoute"] = route.pop("routeCfg")
+    else:
+        rules.remove(web)
+    if change == "unknown segment":
+        policy["refs"][BACKHAUL_REF]["segmentLogicalId"] = "gone"
+    policy["refs"]["objectGroup:addressGroup"] = {"name": "another family"}
+    before = copy.deepcopy(policy["refs"])
+    module = copy.deepcopy(policy)
+    module["data"]["segments"][0]["defaults"][0]["name"] = "changed"
+    backhaul_refs(found, module)
+    if change == "no rule":
+        del before[BACKHAUL_REF]
+    assert module["refs"] == before
+
+
+async def test_rules_put_back_as_read_add_no_reference(fake: FakeVco) -> None:
+    await at(fake, Draft(fake), Wanted(LISTED, {"web": (HUB,)}))
+    found = (await snapshot_of(fake, DOCS)).profiles[SPOKE.name]
+    policy = found.modules["QOS"]
+    policy["refs"] = None
+    module = copy.deepcopy(policy)
+    backhaul_refs(found, module)
+    assert module == policy

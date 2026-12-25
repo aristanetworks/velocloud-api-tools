@@ -66,7 +66,12 @@ __all__ = [
 
 
 class Vpn(UserModel):
-    """VPN for a segment."""
+    """VPN for a segment.
+
+    A hub that a business policy rule uses cannot be dropped or lose backhaul. When it
+    only loses backhaul, an Edge's own rule is found only if the VCO lists the Edge as
+    using the hub: not if the rule was saved through the API without a reference to it.
+    """
 
     hubs: tuple[Annotated[EdgeName, Ref("Edge")], ...] = ()
     """The hub Edges this profile's Edges build VPN tunnels to, by name."""

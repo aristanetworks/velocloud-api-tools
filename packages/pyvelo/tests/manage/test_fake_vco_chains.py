@@ -33,6 +33,7 @@ CHAINS: Final = (
     "s3e-chain",
     "s3e-two-hubs",
     "hub-roles-chain",
+    "hub-rules-chain",
     "change-chain",
     *(
         pytest.param(
