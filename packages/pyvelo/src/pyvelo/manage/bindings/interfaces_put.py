@@ -81,7 +81,8 @@ def _placed(
                     f"models.{family} {port}: changing a routed port between"
                     " LAN and WAN is not supported yet"
                 )
-            row = as_object(rebuilt(template, row))
+            kept = {k: v for k, v in row.items() if k == "subinterfaces"}
+            row = as_object(rebuilt(template, row)) | kept
             rows[:] = with_named(rows, port, row)
         return row
     if named_row(others, port) is None:
