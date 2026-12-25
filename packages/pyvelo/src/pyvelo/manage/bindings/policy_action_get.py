@@ -82,7 +82,6 @@ ROUTE_FILLER: Final[dict[str, Json]] = {
     "icmpLogicalId": None,
     "linkCosLogicalId": None,
     "linkInnerDscpTag": None,
-    "subinterfaceId": -1,
     "wanLinkName": "",
     "vlanId": -1,
 }

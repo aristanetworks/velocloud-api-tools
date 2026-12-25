@@ -483,6 +483,15 @@ class SteeringHandle(Handle):
         write(self, value, "port")
 
     @property
+    def subinterface(self) -> int | None:
+        """With a port, for direct traffic: its subinterface to steer to, by ID."""
+        return read(self, "subinterface")
+
+    @subinterface.setter
+    def subinterface(self, value: int | None) -> None:
+        write(self, value, "subinterface")
+
+    @property
     def loss_pct(self) -> Decimal | None:
         """With error correction: the packet loss, in percent, that turns it on."""
         return read(self, "loss_pct")
@@ -670,6 +679,8 @@ class SteeringSettings(TypedDict):
     """The links to steer to, by group; every mode but auto needs this or port."""
     port: NotRequired[str | None]
     """The link to steer to, by the profile's port name, such as GE3."""
+    subinterface: NotRequired[int | None]
+    """With a port, for direct traffic: its subinterface to steer to, by ID."""
     loss_pct: NotRequired[Decimal | float | str | None]
     """With error correction: the packet loss, in percent, that turns it on."""
     jitter_ms: NotRequired[int | None]

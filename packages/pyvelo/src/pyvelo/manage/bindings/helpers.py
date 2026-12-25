@@ -76,6 +76,11 @@ def module_data(wire: ConfiguredWire, name: Module) -> dict[str, Json]:
     return data
 
 
+def stored_models(wire: ConfiguredWire) -> dict[str, Json]:
+    """The port settings of each device family in *wire*'s device settings."""
+    return as_object(module_data(wire, "deviceSettings").get("models"))
+
+
 def edge_profile_data(wire: EdgeWire, module: EdgeModule) -> dict[str, Json]:
     """The data of *module* in *wire*'s profile; empty when it has no profile."""
     return {} if wire.profile is None else module_data(wire.profile, module)

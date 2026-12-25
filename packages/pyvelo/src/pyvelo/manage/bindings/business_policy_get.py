@@ -39,7 +39,7 @@ from pyvelo.manage.bindings.rules_get import (
     read_rules,
     read_traffic,
 )
-from pyvelo.manage.flatten import render_value
+from pyvelo.manage.flatten import render_path, render_value
 from pyvelo.manage.model.common import ANY_NUMBER
 from pyvelo.manage.model.policy import (
     DEFAULT_RULES,
@@ -49,6 +49,7 @@ from pyvelo.manage.model.policy import (
     DefaultRuleName,
     PolicyAction,
     PolicyMatch,
+    scope_problems,
 )
 from pyvelo.manage.snapshot import ProfileWire
 
@@ -221,7 +222,12 @@ def read_default(
     if isinstance(read, Unrepresentable):
         return read
     parts = read[1]
-    return built(label, lambda: DefaultRuleAction(**parts))
+    action = built(label, lambda: DefaultRuleAction(**parts))
+    if isinstance(action, Unrepresentable):
+        return action
+    for path, message in scope_problems(scope, action):
+        return Unrepresentable(f"{label}: {render_path(path)}: {message}")
+    return action
 
 
 def _defaults(

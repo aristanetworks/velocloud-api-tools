@@ -9,6 +9,7 @@ from pyvelo.manage.bindings.policy_action_get import ROUTE_ACTIONS
 from pyvelo.manage.bindings.policy_steering_get import (
     LINK_POLICIES,
     NO_SLA,
+    NO_SUBINTERFACE,
     OFF_LOSS,
     SERVICE_GROUPS,
 )
@@ -46,6 +47,10 @@ def write_steering(
             interface=target,
             wanlink=target,
         )
+        if steering.subinterface is not None:
+            route["subinterfaceId"] = steering.subinterface
+        elif "subinterfaceId" in route:
+            route["subinterfaceId"] = NO_SUBINTERFACE
     if steering.loss_pct is not None:
         jitter = steering.jitter_ms if service_class == "realtime" else None
         action["sla"] = {

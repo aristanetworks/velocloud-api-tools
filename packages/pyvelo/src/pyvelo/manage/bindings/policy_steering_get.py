@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Final
 
-from pyvelo.core.json import Json
+from pyvelo.core.json import Json, whole
 from pyvelo.manage.bindings.base import Read, Unrepresentable
 from pyvelo.manage.bindings.helpers import as_object, built, expect, unknown_key
 from pyvelo.manage.flatten import render_value
@@ -29,7 +29,15 @@ SERVICE_GROUPS: Final[dict[str, TransportGroup | None]] = {
     "PUBLIC_WIRELESS": "public-wireless",
     "PRIVATE_WIRED": "private-wired",
 }
-STEERING_KEYS: Final = ("linkPolicy", "serviceGroup", "interface", "wanlink")
+NO_SUBINTERFACE: Final = -1
+STEERING_KEYS: Final = (
+    "linkPolicy",
+    "serviceGroup",
+    "interface",
+    "wanlink",
+    "subinterfaceId",
+)
+IF_ABSENT: Final[dict[str, Json]] = {"subinterfaceId": NO_SUBINTERFACE}
 NO_SLA: Final[dict[str, Json]] = {"jitterMs": "0", "latencyMs": "0", "lossPct": "0.0"}
 OFF_LOSS: Final = ("0.0", "0")
 SPELLINGS: Final = {
@@ -44,6 +52,7 @@ class _Target:
     mode: SteeringMode
     transport_group: TransportGroup | None
     port: str | None
+    subinterface: int | None
 
 
 @dataclass(frozen=True)
@@ -76,7 +85,9 @@ def _target(
     label: str, action: dict[str, Json], routes: tuple[str, ...]
 ) -> Read[_Target]:
     copies = {
-        key: [as_object(action.get(key)).get(k) for k in STEERING_KEYS]
+        key: [
+            as_object(action.get(key)).get(k, IF_ABSENT.get(k)) for k in STEERING_KEYS
+        ]
         for key in routes
     }
     first, *rest = copies.values()
@@ -85,7 +96,7 @@ def _target(
             f"{label}: the route actions steer differently:"
             f" {render_value(dict[str, Json](copies))}"
         )
-    link_policy, group, interface, wanlink = first
+    link_policy, group, interface, wanlink, stated = first
     mode = LINK_POLICIES.get(link_policy) if isinstance(link_policy, str) else None
     if mode is None or not isinstance(group, str) or group not in SERVICE_GROUPS:
         return Unrepresentable(
@@ -96,8 +107,12 @@ def _target(
             f"{label}: steering interface {render_value(interface)}"
             f" is not wanlink {render_value(wanlink)}"
         )
+    number = whole(stated)
+    if number is None:
+        return Unrepresentable(f"{label}: subinterfaceId is {render_value(stated)}")
     port = None if interface == "auto" else interface
-    return _Target(mode, SERVICE_GROUPS[group], port)
+    subinterface = None if number == NO_SUBINTERFACE else number
+    return _Target(mode, SERVICE_GROUPS[group], port, subinterface)
 
 
 def _thresholds(
@@ -141,6 +156,7 @@ def read_steering(
             mode=target.mode,
             transport_group=target.transport_group,
             port=target.port,
+            subinterface=target.subinterface,
             loss_pct=thresholds.loss_pct,
             jitter_ms=thresholds.jitter_ms,
         ),

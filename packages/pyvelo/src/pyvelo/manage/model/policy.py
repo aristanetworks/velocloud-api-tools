@@ -103,6 +103,8 @@ class Steering(UserModel):
     """The links to steer to, by group; every mode but auto needs this or port."""
     port: str | None = None
     """The link to steer to, by the profile's port name, such as GE3."""
+    subinterface: Annotated[int, Field(ge=1, le=4094)] | None = None
+    """With a port, for direct traffic: its subinterface to steer to, by ID."""
     loss_pct: _Percent | None = None
     """With error correction: the packet loss, in percent, that turns it on."""
     jitter_ms: Annotated[int, Field(ge=0)] | None = None
@@ -119,6 +121,7 @@ class Steering(UserModel):
                 for name, value in {
                     "transport_group": self.transport_group,
                     "port": self.port,
+                    "subinterface": self.subinterface,
                 }.items()
                 if value is not None
             ]
@@ -132,6 +135,21 @@ class Steering(UserModel):
                     ),
                 )
             )
+        if self.mode != "auto" and self.subinterface is not None:
+            if self.port is None:
+                problems.append(
+                    (
+                        ("subinterface",),
+                        "only a port has subinterfaces; give its port",
+                    )
+                )
+            elif self.mode == "error-correction":
+                problems.append(
+                    (
+                        ("subinterface",),
+                        "error-correction cannot steer to a subinterface",
+                    )
+                )
         thresholds = {"loss_pct": self.loss_pct, "jitter_ms": self.jitter_ms}
         if self.mode != "error-correction":
             problems += [
@@ -216,6 +234,15 @@ def scope_problems(scope: Scope, action: DefaultRuleAction) -> list[FieldProblem
         )
     if scope == "edge" and action.routes.edges != "multi-path":
         problems.append((("routes", "edges"), "scope edge needs multi-path"))
+    if action.steering.subinterface is not None and (
+        scope == "edge" or action.routes.internet != "direct"
+    ):
+        problems.append(
+            (
+                ("steering", "subinterface"),
+                "only direct internet traffic steers to a subinterface",
+            )
+        )
     return problems
 
 
