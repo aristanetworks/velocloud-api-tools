@@ -1,5 +1,6 @@
 """Flatten a user-model value to its leaves by field path."""
 
+import functools
 import json
 import re
 from collections.abc import Iterable, Mapping
@@ -253,6 +254,7 @@ def item_type(core: object) -> object:
     return args[-1] if args else object
 
 
+@functools.cache
 def unwrap(annotation: object) -> tuple[object, tuple[object, ...]]:
     """*annotation* without aliases, Annotated and None, and the markers found."""
     metadata: list[object] = []
