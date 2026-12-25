@@ -1,14 +1,13 @@
 import json
-import uuid
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Final
 
 import pytest
+from draft_helpers import REOPEN, keep, module
 from execute_helpers import (
     U1,
     configuration_named,
-    edge_configuration_named,
     edge_named,
     first_network,
     ids_of,
@@ -30,7 +29,6 @@ from pyvelo.manage.draft import (
     edit,
 )
 from pyvelo.manage.model import ResourceKey
-from pyvelo.manage.state_files import opened_store
 from pyvelo.manage.state_store import Store
 from state_helpers import Act, needs_permissions
 
@@ -39,21 +37,6 @@ EDGE: Final = "ut1-hub-1"
 SPOKE_EDGE: Final = "ut1-spoke-1"
 GROUP: Final = "ut1-dc-servers"
 EDGE_KEY: Final = ResourceKey("Edge", EDGE)
-REOPEN: Final = "in the VCO since the draft read it; open a new draft"
-
-
-def module(fake: FakeVco, name: str, which: str) -> Row:
-    is_edge = any(row["name"] == name for row in fake.store.edges.values())
-    find = edge_configuration_named if is_edge else configuration_named
-    return fake.store.module_row(find(fake, name), which)
-
-
-def keep(
-    root: Path, act: Act, *, target: str = "lab", enterprise: uuid.UUID = LOGICAL_ID
-) -> None:
-    with opened_store(root, target) as store:
-        store.assign_enterprise(enterprise)
-        act(store)
 
 
 def keep_another_object(root: Path) -> None:

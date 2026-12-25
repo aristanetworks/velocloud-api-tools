@@ -23,14 +23,17 @@ from pyvelo.manage.draft.handle import (
     RulesHandle,
     SwitchedHandle,
     add,
+    add_entries,
     node_under,
     read,
+    remove_entries,
     segment_of,
     write,
 )
 from pyvelo.manage.draft.nodes import Node
 from pyvelo.manage.model.common import PortRange
 from pyvelo.manage.model.rule_match import GroupRef
+from pyvelo.manage.model.service_group import CodeRange, IcmpMatch
 
 
 class VpnHandle(SwitchedHandle):
@@ -1332,3 +1335,223 @@ class EdgeHandle(Handle):
     def segment(self, name: str) -> EdgeSegmentHandle:
         """The settings of the segment *name*; those above are the Global Segment's."""
         return EdgeSegmentHandle(segment_of(self, name))
+
+
+class AddressGroupHandle(Handle):
+    """A named group of IPv4 prefixes and domains; at least one entry in all."""
+
+    __slots__: tuple[str, ...] = ()
+
+    @property
+    def name(self) -> str:
+        """The group's name, which rules use to refer to it."""
+        return read(self, "name")
+
+    @property
+    def prefixes(self) -> tuple[IPv4Network, ...]:
+        """IPv4 prefixes such as 10.99.0.0/16, each once; none with host bits set."""
+        return read(self, "prefixes")
+
+    @prefixes.setter
+    def prefixes(
+        self,
+        value: tuple[IPv4Network | str, ...]
+        | list[IPv4Network | str]
+        | list[IPv4Network]
+        | list[str],
+    ) -> None:
+        write(self, value, "prefixes")
+
+    @property
+    def domains(self) -> tuple[str, ...]:
+        """Host names in the group, such as login.example.com; case kept, no
+        wildcards.
+        """
+        return read(self, "domains")
+
+    @domains.setter
+    def domains(self, value: tuple[str, ...] | list[str]) -> None:
+        write(self, value, "domains")
+
+    def add(
+        self,
+        *,
+        prefixes: tuple[IPv4Network | str, ...]
+        | list[IPv4Network | str]
+        | list[IPv4Network]
+        | list[str] = (),
+        domains: tuple[str, ...] | list[str] = (),
+    ) -> None:
+        """Add entries; one that is already there is left as it is.
+
+        prefixes: IPv4 prefixes such as 10.99.0.0/16, each once; none with host
+            bits set.
+        domains: Host names in the group, such as login.example.com; case kept, no
+            wildcards.
+        """
+        add_entries(self, {"prefixes": prefixes, "domains": domains})
+
+    def remove(
+        self,
+        *,
+        prefixes: tuple[IPv4Network | str, ...]
+        | list[IPv4Network | str]
+        | list[IPv4Network]
+        | list[str] = (),
+        domains: tuple[str, ...] | list[str] = (),
+    ) -> None:
+        """Remove entries; one that is not there is refused.
+
+        prefixes: IPv4 prefixes such as 10.99.0.0/16, each once; none with host
+            bits set.
+        domains: Host names in the group, such as login.example.com; case kept, no
+            wildcards.
+        """
+        remove_entries(self, {"prefixes": prefixes, "domains": domains})
+
+
+class CodeRangeSettings(TypedDict):
+    """A range of ICMP codes, such as {low: 0, high: 5}."""
+
+    low: int
+    """The lowest code, 0-254."""
+    high: int
+    """The highest code, 0-254; above low."""
+
+
+class IcmpMatchSettings(TypedDict):
+    """An ICMP type, with one code or a range of codes."""
+
+    type: int
+    """The ICMP type, 0-254, such as 8 for echo request."""
+    code: NotRequired[int | CodeRange | CodeRangeSettings | None]
+    """One code or a range of codes, 0-254; None matches any code of the type."""
+
+
+class ServiceGroupHandle(Handle):
+    """A named group of ports and ICMP types; 1 to 256 entries in all."""
+
+    __slots__: tuple[str, ...] = ()
+
+    @property
+    def name(self) -> str:
+        """The group's name, which rules use to refer to it; unique ignoring case."""
+        return read(self, "name")
+
+    @property
+    def tcp(self) -> tuple[int | PortRange, ...]:
+        """TCP ports and ranges, such as 443 or {low: 8000, high: 8100}."""
+        return read(self, "tcp")
+
+    @tcp.setter
+    def tcp(
+        self,
+        value: tuple[int | PortRange | PortRangeSettings, ...]
+        | list[int | PortRange | PortRangeSettings]
+        | list[int | PortRange]
+        | list[int]
+        | list[PortRange],
+    ) -> None:
+        write(self, value, "tcp")
+
+    @property
+    def udp(self) -> tuple[int | PortRange, ...]:
+        """UDP ports and ranges, such as 53 or {low: 5060, high: 5061}."""
+        return read(self, "udp")
+
+    @udp.setter
+    def udp(
+        self,
+        value: tuple[int | PortRange | PortRangeSettings, ...]
+        | list[int | PortRange | PortRangeSettings]
+        | list[int | PortRange]
+        | list[int]
+        | list[PortRange],
+    ) -> None:
+        write(self, value, "udp")
+
+    @property
+    def icmp(self) -> tuple[IcmpMatch, ...]:
+        """ICMP types, each with an optional code or code range."""
+        return read(self, "icmp")
+
+    @icmp.setter
+    def icmp(
+        self,
+        value: tuple[IcmpMatch | IcmpMatchSettings, ...]
+        | list[IcmpMatch | IcmpMatchSettings]
+        | list[IcmpMatch],
+    ) -> None:
+        write(self, value, "icmp")
+
+    @property
+    def icmpv6(self) -> tuple[IcmpMatch, ...]:
+        """ICMPv6 types, each with an optional code or code range."""
+        return read(self, "icmpv6")
+
+    @icmpv6.setter
+    def icmpv6(
+        self,
+        value: tuple[IcmpMatch | IcmpMatchSettings, ...]
+        | list[IcmpMatch | IcmpMatchSettings]
+        | list[IcmpMatch],
+    ) -> None:
+        write(self, value, "icmpv6")
+
+    def add(
+        self,
+        *,
+        tcp: tuple[int | PortRange | PortRangeSettings, ...]
+        | list[int | PortRange | PortRangeSettings]
+        | list[int | PortRange]
+        | list[int]
+        | list[PortRange] = (),
+        udp: tuple[int | PortRange | PortRangeSettings, ...]
+        | list[int | PortRange | PortRangeSettings]
+        | list[int | PortRange]
+        | list[int]
+        | list[PortRange] = (),
+        icmp: tuple[IcmpMatch | IcmpMatchSettings, ...]
+        | list[IcmpMatch | IcmpMatchSettings]
+        | list[IcmpMatch] = (),
+        icmpv6: tuple[IcmpMatch | IcmpMatchSettings, ...]
+        | list[IcmpMatch | IcmpMatchSettings]
+        | list[IcmpMatch] = (),
+    ) -> None:
+        """Add entries; one that is already there is left as it is.
+
+        tcp: TCP ports and ranges, such as 443 or {low: 8000, high: 8100}.
+        udp: UDP ports and ranges, such as 53 or {low: 5060, high: 5061}.
+        icmp: ICMP types, each with an optional code or code range.
+        icmpv6: ICMPv6 types, each with an optional code or code range.
+        """
+        add_entries(self, {"tcp": tcp, "udp": udp, "icmp": icmp, "icmpv6": icmpv6})
+
+    def remove(
+        self,
+        *,
+        tcp: tuple[int | PortRange | PortRangeSettings, ...]
+        | list[int | PortRange | PortRangeSettings]
+        | list[int | PortRange]
+        | list[int]
+        | list[PortRange] = (),
+        udp: tuple[int | PortRange | PortRangeSettings, ...]
+        | list[int | PortRange | PortRangeSettings]
+        | list[int | PortRange]
+        | list[int]
+        | list[PortRange] = (),
+        icmp: tuple[IcmpMatch | IcmpMatchSettings, ...]
+        | list[IcmpMatch | IcmpMatchSettings]
+        | list[IcmpMatch] = (),
+        icmpv6: tuple[IcmpMatch | IcmpMatchSettings, ...]
+        | list[IcmpMatch | IcmpMatchSettings]
+        | list[IcmpMatch] = (),
+    ) -> None:
+        """Remove entries; one that is not there is refused.
+
+        tcp: TCP ports and ranges, such as 443 or {low: 8000, high: 8100}.
+        udp: UDP ports and ranges, such as 53 or {low: 5060, high: 5061}.
+        icmp: ICMP types, each with an optional code or code range.
+        icmpv6: ICMPv6 types, each with an optional code or code range.
+        """
+        remove_entries(self, {"tcp": tcp, "udp": udp, "icmp": icmp, "icmpv6": icmpv6})

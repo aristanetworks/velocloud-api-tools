@@ -60,10 +60,8 @@ def wires_of(kind: Kind, snapshot: Snapshot) -> Mapping[str, Wire]:
             return snapshot.profiles
         case "Edge":
             return snapshot.edges
-        case "AddressGroup":
-            return snapshot.address_groups
-        case "ServiceGroup":
-            return snapshot.service_groups
+        case "AddressGroup" | "ServiceGroup":
+            return snapshot.object_groups[kind]
 
 
 def wire_of(snapshot: Snapshot, key: ResourceKey) -> Wire:

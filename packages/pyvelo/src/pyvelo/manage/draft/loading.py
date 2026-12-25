@@ -2,7 +2,7 @@
 
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Final, NamedTuple, Self
 
@@ -11,9 +11,8 @@ from pyvelo.client.schemas.configuration import GetApplicationsResult
 from pyvelo.core.identity import EnterpriseIdentity
 from pyvelo.core.json import Json
 from pyvelo.manage.bindings.base import Names
-from pyvelo.manage.draft.fields import DraftError
+from pyvelo.manage.draft.fields import DraftError, some_of
 from pyvelo.manage.model import KIND_NOUNS, ResourceKey, kind_noun
-from pyvelo.manage.model.common import names_of
 from pyvelo.manage.observe import (
     Listing,
     catalogue_of,
@@ -28,7 +27,7 @@ from pyvelo.manage.snapshot import EdgeWire, ProfileWire, Snapshot, vco_id, vco_
 from pyvelo.manage.state import StateError
 from pyvelo.manage.state_files import read_state
 
-_MOST_NAMED: Final = 30
+OPEN_NEW: Final = "open a new draft"
 
 
 def label_of(key: ResourceKey) -> str:
@@ -69,9 +68,8 @@ class Enterprise:
     def missing(self, key: ResourceKey) -> str:
         """That there is no *key*, and which names there are."""
         names = sorted(vco_name(row) for row in self._rows(key.kind))
-        more = len(names) - _MOST_NAMED
-        shown = names_of(names[:_MOST_NAMED]) + (f" and {more} more" * (more > 0))
-        return f"no {kind_noun(key.kind)} is named {key.name!r}; there is: {shown}"
+        noun = kind_noun(key.kind)
+        return f"no {noun} is named {key.name!r}; there is: {some_of(names)}"
 
     def snapshot(self) -> Snapshot:
         """What the lists show, and the objects read so far."""
@@ -80,9 +78,17 @@ class Enterprise:
         )
 
     def keep(self, read: Snapshot) -> None:
-        """Take the profiles and edges of *read*, a later reading, as they are now."""
+        """Take the objects of *read*, a later reading, as they are now."""
         self._profiles.update(read.profiles)
         self._edges.update(read.edges)
+        now = read.object_groups
+        self.listing = replace(
+            self.listing,
+            groups={
+                kind: [now[kind].get(vco_name(row), row) for row in rows]
+                for kind, rows in self.listing.groups.items()
+            },
+        )
 
     async def read(self, key: ResourceKey) -> Observation:
         """*key*'s object, read once; refused when no one object has its name."""

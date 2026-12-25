@@ -13,10 +13,12 @@ from pyvelo.manage.flatten import (
     FieldPath,
     is_model,
     item_type,
+    marked,
     render_path,
     shape_of,
     tagged_field,
 )
+from pyvelo.manage.model.common import SortedEntries
 from pyvelo.manage.ownership import (
     Atomic,
     Granular,
@@ -100,6 +102,18 @@ def is_ordered(model: type[BaseModel], path: FieldPath) -> bool:
     """Whether *path* in *model* is a list of named items whose order counts."""
     steps = known_steps(model, path)
     return len(steps) == len(path) > 0 and isinstance(steps[-1].shape, Ordered)
+
+
+def is_member(model: type[BaseModel], path: FieldPath) -> bool:
+    """Whether *path* in *model* is a member of a list whose order does not count."""
+    steps = known_steps(model, path)
+    return len(steps) == len(path) > 0 and steps[-1].role == "member"
+
+
+def is_unordered(annotation: object, metadata: Iterable[object] = ()) -> bool:
+    """Whether what is annotated *annotation* is a list whose order does not count."""
+    _, marks = marked(annotation, metadata)
+    return any(isinstance(mark, SortedEntries) for mark in marks)
 
 
 def _steps(model: type[BaseModel], path: FieldPath) -> Iterator[PathStep]:

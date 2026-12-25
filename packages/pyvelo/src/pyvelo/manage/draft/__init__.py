@@ -1,13 +1,19 @@
-"""One-off typed edits of a profile or an edge that no configuration files manage."""
+"""One-off typed edits of objects that no configuration files manage."""
 
 from pyvelo.manage.changes import Change
 from pyvelo.manage.draft.draft import Applied, ApplyStoppedError, Draft, edit
 from pyvelo.manage.draft.fields import DraftError
-from pyvelo.manage.draft.handles import EdgeHandle, ProfileHandle
+from pyvelo.manage.draft.handles import (
+    AddressGroupHandle,
+    EdgeHandle,
+    ProfileHandle,
+    ServiceGroupHandle,
+)
 from pyvelo.manage.draft.planning import AddedDefaults, DraftPlan
 
 __all__ = [
     "AddedDefaults",
+    "AddressGroupHandle",
     "Applied",
     "ApplyStoppedError",
     "Change",
@@ -16,5 +22,6 @@ __all__ = [
     "DraftPlan",
     "EdgeHandle",
     "ProfileHandle",
+    "ServiceGroupHandle",
     "edit",
 ]

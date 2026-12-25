@@ -1,10 +1,9 @@
-"""One-off edits of profiles and edges: load, edit through handles, plan, apply."""
+"""One-off edits of profiles, edges and groups: load, edit, plan, apply."""
 
 from collections.abc import (
     AsyncGenerator,
     Generator,
     Mapping,
-    Sequence,
 )
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, replace
@@ -24,8 +23,14 @@ from pyvelo.manage.draft.building import (
     unread_settings,
 )
 from pyvelo.manage.draft.fields import DraftError, code_text, in_code
-from pyvelo.manage.draft.handles import EdgeHandle, ProfileHandle
+from pyvelo.manage.draft.handles import (
+    AddressGroupHandle,
+    EdgeHandle,
+    ProfileHandle,
+    ServiceGroupHandle,
+)
 from pyvelo.manage.draft.loading import (
+    OPEN_NEW,
     Enterprise,
     Managed,
     label_of,
@@ -34,9 +39,12 @@ from pyvelo.manage.draft.loading import (
 from pyvelo.manage.draft.nodes import Section
 from pyvelo.manage.draft.planning import (
     DraftPlan,
+    SentCalls,
     draft_plan,
     lost_objects,
     outside_changes,
+    renamed_groups,
+    sent_calls,
 )
 from pyvelo.manage.execute import Stop, execute
 from pyvelo.manage.execute_context import Context
@@ -44,7 +52,7 @@ from pyvelo.manage.flatten import Flat, flatten
 from pyvelo.manage.load import Documents
 from pyvelo.manage.markers import references
 from pyvelo.manage.model import (
-    Edge,
+    RESOURCES,
     Profile,
     Resource,
     ResourceKey,
@@ -67,7 +75,7 @@ from pyvelo.manage.validate import validate
 _NAME: Final = "draft"
 _STOPPED: Final = "the draft's last apply stopped partway"
 
-type _Values = Mapping[ResourceKey, Profile | Edge]
+type _Values = Mapping[ResourceKey, Resource]
 
 
 class ApplyStoppedError(DraftError):
@@ -117,7 +125,7 @@ def _replanned(shown: DraftPlan, plan: DraftPlan) -> str:
 
 @final
 class Draft:
-    """Edits of profiles and edges, collected and then sent together."""
+    """Edits of profiles, edges and object groups, collected and sent together."""
 
     def __init__(
         self, client: VcoClientProtocol, enterprise: Enterprise, state: Path | None
@@ -139,6 +147,14 @@ class Draft:
     async def edge(self, name: str) -> EdgeHandle:
         """The edge named *name*, to read and edit; its profile is not edited."""
         return EdgeHandle(await self._opened(ResourceKey("Edge", name)))
+
+    async def address_group(self, name: str) -> AddressGroupHandle:
+        """The address group named *name*, to read and edit; many rules can use it."""
+        return AddressGroupHandle(await self._opened(ResourceKey("AddressGroup", name)))
+
+    async def service_group(self, name: str) -> ServiceGroupHandle:
+        """The service group named *name*, to read and edit; many rules can use it."""
+        return ServiceGroupHandle(await self._opened(ResourceKey("ServiceGroup", name)))
 
     async def plan(self) -> DraftPlan:
         """What the edits so far would change and send; nothing is sent."""
@@ -162,12 +178,14 @@ class Draft:
             self._shown = None
             raise DraftError(_replanned(shown, plan))
         self._shown = None
-        await self._send(run, plan.calls)
+        await self._send(run)
         self._enterprise.keep(run.context.snapshot)
         for key, found in read_snapshot(run.context.snapshot).items():
             self._read[key] = found
             if key in self._nodes:
                 refresh(self._nodes[key], found.value, found.held)
+        if renamed := renamed_groups(run.context.snapshot, run.store.state.ids):
+            self.close("; ".join(renamed))
         return Applied(plan.changes, plan.calls)
 
     def _applicable(self) -> DraftPlan:
@@ -183,8 +201,8 @@ class Draft:
             raise DraftError(str(shown.plan))
         return shown.plan
 
-    async def _send(self, run: _Run, calls: Sequence[str]) -> None:
-        """Run the steps of *run*, shown as *calls*; a stop closes the draft."""
+    async def _send(self, run: _Run) -> None:
+        """Run the steps of *run*; a stop closes the draft."""
         try:
             executed = await execute(run.schedule.steps, run.context, run.store)
         except StateSaveError as error:
@@ -194,7 +212,7 @@ class Draft:
                 " the VCO; open a new draft."
             ) from error
         if executed.stop is not None:
-            raise self._stopped(executed.stop, calls)
+            raise self._stopped(executed.stop, sent_calls(run.schedule.steps))
 
     def _managed_now(self) -> Managed:
         if self._state is None:
@@ -226,21 +244,21 @@ class Draft:
 
     def _check_open(self) -> None:
         if self._closed is not None:
-            raise DraftError(f"{self._closed}; open a new draft")
+            raise DraftError(f"{self._closed}; {OPEN_NEW}")
 
-    def _stopped(self, stop: Stop, calls: Sequence[str]) -> ApplyStoppedError:
+    def _stopped(self, stop: Stop, calls: SentCalls) -> ApplyStoppedError:
         self.close(_STOPPED)
-        if stop.step > len(calls):
-            at = f"stopped after all {len(calls)} writes ({stop.rendered})"
+        count = len(calls.lines)
+        if stop.step > len(calls.numbers):
+            at = f"stopped after all {count} writes ({stop.rendered})"
             before = "They were sent and checked"
         else:
-            at = (
-                f"stopped at write {stop.step} of {len(calls)} ({calls[stop.step - 1]})"
-            )
+            number = calls.numbers[stop.step - 1]
+            at = f"stopped at write {number} of {count} ({calls.lines[number - 1]})"
             before = (
                 "Nothing was written before it"
-                if stop.step == 1
-                else f"Writes before it that were sent and checked: {stop.step - 1}"
+                if number == 1
+                else f"Writes before it that were sent and checked: {number - 1}"
             )
         return ApplyStoppedError(f"{at}: {stop.reason}. {before}.")
 
@@ -270,10 +288,9 @@ class Draft:
         node = self._nodes[key] = object_node(label, found.value, found.held)
         return node
 
-    def _values(self) -> dict[ResourceKey, Profile | Edge]:
+    def _values(self) -> dict[ResourceKey, Resource]:
         return {
-            key: edited(node, Profile if key.kind == "Profile" else Edge)
-            for key, node in self._nodes.items()
+            key: edited(node, RESOURCES[key.kind]) for key, node in self._nodes.items()
         }
 
     async def _with_references(self, values: _Values) -> Mapping[ResourceKey, Resource]:
@@ -375,6 +392,9 @@ class Draft:
             )
             why = why or tuple(f"{label_of(u.profile)}: {u}" for u in planned.in_use)
             refused = why or (planned.refused or "the engine refused the plan",)
+            return values, DraftPlan(refused=refused), None
+        if renamed := renamed_groups(planned.context.snapshot, ids):
+            refused = tuple(f"{why}; {OPEN_NEW}" for why in renamed)
             return values, DraftPlan(refused=refused), None
         schedule = full_schedule(planned)
         plan = draft_plan(planned.plan, schedule, self._readings(values))

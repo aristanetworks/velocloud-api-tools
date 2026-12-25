@@ -14,7 +14,13 @@ from pyvelo.manage.flatten import FieldPath, is_model, render_bare, shape_of
 from pyvelo.manage.listed import entry_lines, move_lines, moved, place
 from pyvelo.manage.model import RESOURCES, ResourceKey
 from pyvelo.manage.model.profile import LIFTED
-from pyvelo.manage.model_path import is_ordered, item_model, known_steps
+from pyvelo.manage.model_path import (
+    is_member,
+    is_ordered,
+    is_unordered,
+    item_model,
+    known_steps,
+)
 
 _LIFTED: Final = frozenset(chain.from_iterable(LIFTED.values()))
 
@@ -34,7 +40,7 @@ class Change:
     """One setting that changes: where, and its value before and after."""
 
     object: str
-    """The profile or edge, such as profile Branch."""
+    """The object, such as profile Branch."""
     setting: str
     """The setting, as the caller writes it: bgp.local_as."""
     before: Value
@@ -63,6 +69,18 @@ class AddedItem(Change):
     def __str__(self) -> str:
         """One line, with its place."""
         return f"+ {self.setting}, {self.place}: {_shown(self.after)}"
+
+
+@dataclass(frozen=True)
+class MemberChange(Change):
+    """A member of a list whose order does not count, added or removed."""
+
+    @override
+    def __str__(self) -> str:
+        """One line: the list, then the member."""
+        if self.before is ABSENT:
+            return f"+ {self.setting}: {_shown(self.after)}"
+        return f"- {self.setting}: {_shown(self.before)}"
 
 
 @dataclass(frozen=True)
@@ -208,6 +226,11 @@ def _item_setting(
     return wording.setting(key, (*path, name))
 
 
+def _annotated(model: type[BaseModel], name: str) -> tuple[object, list[object]]:
+    info = model.model_fields[name]
+    return info.annotation, list(info.metadata)
+
+
 def changes_of(
     key: ResourceKey, label: str, found: Iterable[FieldChange], wording: Wording
 ) -> Iterator[Change]:
@@ -227,6 +250,17 @@ def changes_of(
                 yield OrderChange(
                     label, setting, before, after, named, wording.whole_order
                 )
+        elif is_member(model, path):
+            old, new = (ABSENT if v is ABSENT else path[-1] for v in (before, after))
+            yield MemberChange(label, wording.setting(key, path[:-1]), old, new)
+        elif len(path) == 1 and is_unordered(*_annotated(model, path[0])):
+            old, new = (v if is_list(v) else [] for v in (before, after))
+            yield from (
+                MemberChange(label, setting, e, ABSENT) for e in old if e not in new
+            )
+            yield from (
+                MemberChange(label, setting, ABSENT, e) for e in new if e not in old
+            )
         elif before is ABSENT and (names := orders.get(path[:-1])):
             at = place(names, names.index(path[-1]) + 1)
             yield AddedItem(label, setting, before, after, at)
