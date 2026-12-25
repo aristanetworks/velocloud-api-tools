@@ -5,7 +5,7 @@ Dormant settings: what the VCO keeps for a VPN or cloud security that is off; tu
     it on brings them back, so those the model cannot state would come on unseen.
 """
 
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from collections.abc import Set as AbstractSet
 from difflib import get_close_matches
 from typing import Final, Literal, NamedTuple
@@ -31,7 +31,7 @@ from pyvelo.manage.compare import FieldOutcome
 from pyvelo.manage.flatten import FieldPath
 from pyvelo.manage.hubs_in_use import LostHub
 from pyvelo.manage.load import Documents
-from pyvelo.manage.model import Edge, Profile, ResourceKey
+from pyvelo.manage.model import Profile, ResourceKey
 from pyvelo.manage.model.common import names_of
 from pyvelo.manage.model.policy import DefaultRuleAction, rule_actions
 from pyvelo.manage.model.profile import Segment, Vpn
@@ -170,29 +170,19 @@ def fields_applied(plan: Plan) -> Fields:
     }
 
 
-def _taken(
-    was: Iterable[str], now: Iterable[str], edges: Mapping[str, Edge]
-) -> list[str]:
-    """The hubs in *was* that *now* does not name, by this name or a new one."""
-    kept = {*now, *(edges[hub].renamed_from for hub in now if hub in edges)}
-    return [hub for hub in was if hub not in kept]
-
-
-def lost_hubs(
-    profile: Profile, before: Profile, edges: Mapping[str, Edge]
-) -> Iterator[LostHub]:
-    """Each hub that *profile* no longer lists, or no longer lists for backhaul."""
-    for name, segment in profile.segments.items():
-        old, now = before.segments.get(name), segment.vpn or Vpn()
-        if old is None or old.vpn is None:
+def lost_hubs(profile: Profile, before: Profile) -> Iterator[LostHub]:
+    """Each hub that a list of *before* holds and that list of *profile* does not."""
+    for name, old in before.segments.items():
+        if old.vpn is None:
             continue
-        dropped = _taken(old.vpn.hubs, now.hubs, edges)
-        yield from (LostHub(name, hub, "hubs") for hub in dropped)
-        yield from (
-            LostHub(name, hub, "backhaul")
-            for hub in _taken(old.vpn.backhaul, now.backhaul, edges)
-            if hub not in dropped
-        )
+        segment = profile.segments.get(name)
+        now = (segment.vpn if segment else None) or Vpn()
+        for hub in old.vpn.hubs:
+            if hub not in now.hubs:
+                yield LostHub(name, hub, "hubs")
+        for hub in old.vpn.backhaul:
+            if hub not in now.backhaul:
+                yield LostHub(name, hub, "backhaul")
 
 
 def _actions(profile: Profile | None) -> dict[FieldPath, DefaultRuleAction]:

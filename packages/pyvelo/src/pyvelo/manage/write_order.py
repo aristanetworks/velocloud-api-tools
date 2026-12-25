@@ -6,7 +6,7 @@ from dataclasses import replace
 from pydantic import ValidationError
 
 from pyvelo.manage import operations as ops
-from pyvelo.manage.flatten import FieldPath, Flat, render_path
+from pyvelo.manage.flatten import FieldPath, Flat, render_path, within
 from pyvelo.manage.hub_swap import in_two_writes, lost_in_use, without_backhaul
 from pyvelo.manage.load import field_problems
 from pyvelo.manage.model import ResourceKey
@@ -30,7 +30,7 @@ def _problems(flat: Flat) -> _Problems:
 
 
 def _still_used(observed: Observation, steps: ResourceSteps) -> _Problems:
-    """Why each rule that the run leaves on a hub it takes away must change first.
+    """Why each rule that the run leaves on a hub without backhaul must change first.
 
     Not for a policy the run cannot write: that is refused with the reason it cannot.
     """
@@ -44,7 +44,13 @@ def _still_used(observed: Observation, steps: ResourceSteps) -> _Problems:
         for call in (*steps.build, *steps.remove)
         if isinstance(call, Call) and isinstance(call.operation, DisableBackhaul)
     }
-    return lost_in_use(before, after, disabled)
+    known = without_backhaul(before)
+    added = {
+        path: f"{why} in the VCO"
+        for path, why in without_backhaul(after).items()
+        if path not in known and not within(("segments", path[1], "vpn"), observed.held)
+    }
+    return added | lost_in_use(before, after, disabled)
 
 
 def _between(observed: Observation, steps: Sequence[Step]) -> _Problems:

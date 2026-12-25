@@ -170,7 +170,7 @@ def _with_landed_swaps(seen: Seen, store: Store) -> State:
 
 def _hubs_to_lose(
     documents: Documents, seen: Seen, planned: Plan, steps: Collection[Step]
-) -> dict[ResourceKey, frozenset[LostHub]]:
+) -> dict[ResourceKey, list[LostHub]]:
     """Each hub that *steps* take off a profile's lists or take backhaul from."""
     found = dict[ResourceKey, set[LostHub]]()
     applied = {
@@ -185,15 +185,24 @@ def _hubs_to_lose(
         if isinstance(profile, Profile) and isinstance(before, Profile):
             found[key] = {
                 lost
-                for lost in lost_hubs(profile, before, documents.edges)
+                for lost in lost_hubs(profile, before)
                 if (key, ("segments", lost.segment, "vpn", lost.listing)) in applied
             }
     for step in steps:
         if isinstance(step, Call) and isinstance(step.operation, DisableBackhaul):
-            role, hubs = step.operation, found.setdefault(step.resource, set())
-            if LostHub(role.segment, role.hub.name, "hubs") not in hubs:
-                hubs.add(LostHub(role.segment, role.hub.name, "backhaul"))
-    return {key: frozenset(hubs) for key, hubs in found.items() if hubs}
+            role = step.operation
+            found.setdefault(step.resource, set()).add(
+                LostHub(role.segment, role.hub.name, "backhaul")
+            )
+    return {
+        key: sorted(
+            lost
+            for lost in hubs
+            if lost.listing == "hubs" or lost._replace(listing="hubs") not in hubs
+        )
+        for key, hubs in found.items()
+        if hubs
+    }
 
 
 def _policies_unwritten(seen: Seen) -> dict[ResourceKey, str]:

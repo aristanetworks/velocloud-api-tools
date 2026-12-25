@@ -23,7 +23,7 @@ from pyvelo.manage.bindings.hub_use import hub_uses
 from pyvelo.manage.bindings.vpn_get import HUB_REF
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.observe import ObserveError, checked_read, read_edge
-from pyvelo.manage.own_rules import edges_on, known_policy
+from pyvelo.manage.own_rules import edges_on, is_on, known_policy
 from pyvelo.manage.snapshot import EdgeWire, Snapshot, vco_id, vco_name
 
 _USAGE: Final = "which edges use the VPN hubs"
@@ -148,18 +148,23 @@ async def _edges_by_service(
 
 
 async def _edges_using(
-    client: VcoClientProtocol, snapshot: Snapshot, records: Iterable[dict[str, Json]]
+    client: VcoClientProtocol,
+    snapshot: Snapshot,
+    profile: ResourceKey,
+    records: Iterable[dict[str, Json]],
 ) -> tuple[EdgeWire, ...]:
-    """The edge of each of *records*, once; reads those *snapshot* lacks."""
+    """The edge of each of *records* on *profile*, once; reads those *snapshot* lacks.
+
+    An edge moved to another profile can still be listed for the hub of the old one.
+    """
     read = {vco_id(edge.record): edge for edge in snapshot.edges.values()}
     enterprise_id = enterprise_of(snapshot)
-    return tuple(
-        [
-            read.get(number)
-            or await read_edge(client, record, enterprise_id, snapshot.profiles)
-            for number, record in {vco_id(r): r for r in records}.items()
-        ]
-    )
+    edges = [
+        read.get(number)
+        or await read_edge(client, record, enterprise_id, snapshot.profiles)
+        for number, record in {vco_id(r): r for r in records}.items()
+    ]
+    return tuple(edge for edge in edges if is_on(edge, snapshot, profile))
 
 
 async def hubs_in_use(
@@ -186,12 +191,10 @@ async def hubs_in_use(
     for key, hubs in lost.items():
         if (reason := unwritten.get(key)) is not None:
             found += _by_the_profile(snapshot, key, hubs, reason)
-        if key in edges:
-            found += _by_edges(snapshot, key, hubs, edges[key])
-            continue
-        for each in hubs:
-            services = _services(snapshot, key, each)
-            named = [record for s in services for record in using.get(s, ())]
-            own = await _edges_using(client, snapshot, named)
-            found += _by_edges(snapshot, key, [each], own)
+        on = edges.get(key)
+        if on is None:
+            services = {s for each in hubs for s in _services(snapshot, key, each)}
+            named = [record for s in sorted(services) for record in using.get(s, ())]
+            on = await _edges_using(client, snapshot, key, named)
+        found += _by_edges(snapshot, key, hubs, on)
     return HubsInUse(edges, tuple(found))

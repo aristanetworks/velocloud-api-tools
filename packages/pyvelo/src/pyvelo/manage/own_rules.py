@@ -39,6 +39,12 @@ def _profile_id(row: Mapping[str, Json]) -> Json:
     return as_object(configuration.get("enterprise")).get("id")
 
 
+def is_on(edge: EdgeWire, snapshot: Snapshot, profile: ResourceKey) -> bool:
+    """Whether *edge* is on *profile*."""
+    number = vco_id(snapshot.profiles[profile.name].record)
+    return edge.profile is not None and vco_id(edge.profile.record) == number
+
+
 async def edges_on(
     client: VcoClientProtocol, snapshot: Snapshot, profile: ResourceKey
 ) -> tuple[EdgeWire, ...]:
@@ -46,11 +52,7 @@ async def edges_on(
     number = vco_id(snapshot.profiles[profile.name].record)
     read = {str(edge.record["logicalId"]): edge for edge in snapshot.edges.values()}
     if snapshot.edge_names.keys() <= read.keys():
-        return tuple(
-            edge
-            for edge in read.values()
-            if edge.profile is not None and vco_id(edge.profile.record) == number
-        )
+        return tuple(e for e in read.values() if is_on(e, snapshot, profile))
     enterprise_id = enterprise_of(snapshot)
     rows = await checked_read(
         "the edge list",

@@ -1,8 +1,10 @@
 import copy
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Final, Protocol, final
 
 import pytest
+from drift_helpers import rolled
 from execute_helpers import configuration_named, record_in, run, writes
 from fake_vco import (
     EDGE_LIST,
@@ -32,10 +34,13 @@ from hub_role_ways import (
     spoke_vpn,
 )
 from pyvelo.manage.bindings.backhaul_refs import BACKHAUL_REF, backhaul_refs
-from pyvelo.manage.bindings.helpers import as_list
+from pyvelo.manage.bindings.helpers import SEGMENT_REF, as_list
+from pyvelo.manage.bindings.vpn_get import HUB_REF
 from pyvelo.manage.draft import edit
+from pyvelo.manage.model.common import GLOBAL_SEGMENT
 from pyvelo.manage.model.policy import DefaultRuleName
 from pyvelo.manage.model.profile import Vpn
+from pyvelo.manage.selection import Named
 from pyvelo.manage.validate import validate
 from schedule_documents import DOCS
 from schedule_helpers import SPOKE
@@ -382,3 +387,137 @@ async def test_rules_put_back_as_read_add_no_reference(fake: FakeVco) -> None:
     module = copy.deepcopy(policy)
     backhaul_refs(found, module)
     assert module == policy
+
+
+@pytest.mark.parametrize("field", ["hubs", "backhaul"])
+async def test_a_roll_back_of_one_list_keeps_a_hub_that_an_edges_own_rule_uses(
+    fake: FakeVco, tmp_path: Path, field: str
+) -> None:
+    await RefusingFiles(fake, tmp_path).set_up(Wanted(Vpn()))
+    await at(fake, Draft(fake), Wanted(LISTED))
+    own_backhaul_rule(fake, EDGE)
+    since = len(fake.calls)
+    named = Named(SPOKE, ("segments", GLOBAL_SEGMENT, "vpn", field))
+    report = await rolled(fake, documents(Wanted(Vpn())), tmp_path, named)
+    assert report.refused is not None
+    assert OWN_RULE in report.refused
+    assert writes(fake, since) == []
+
+
+def add_guest_vpn(fake: FakeVco) -> None:
+    profile = configuration_named(fake, SPOKE.name)
+    settings = fake.store.module_row(profile, "deviceSettings")
+    places = (
+        settings,
+        fake.store.module_row(profile, "QOS"),
+        fake.store.module_row(configuration_of_edge(fake, EDGE), "QOS"),
+    )
+    for module in places:
+        guest = copy.deepcopy(module["data"]["segments"][0])
+        guest["segment"] |= {
+            "name": "Guest",
+            "segmentId": 1,
+            "segmentLogicalId": "guest",
+        }
+        module["data"]["segments"].append(guest)
+    guest_vpn = settings["data"]["segments"][1]
+    guest_vpn["vpn"]["backHaulEdges"] = []
+    guest_vpn.pop("css", None)
+    number = max(fake.store.objects) + 1
+    (service,) = (r for r in fake.store.objects.values() if r["type"] == "edgeHub")
+    added: dict[str, Any] = copy.deepcopy(service) | {
+        "id": number,
+        "logicalId": "guest-hub",
+    }
+    added["data"]["roles"]["backHaulEdge"] = False
+    fake.store.objects[number] = added
+    (segment, *_) = hub_rows(fake, profile, "deviceSettings", SEGMENT_REF)
+    (hub,) = hub_rows(fake, profile, "deviceSettings", HUB_REF)
+    settings["refs"][SEGMENT_REF] = [
+        *hub_rows(fake, profile, "deviceSettings", SEGMENT_REF),
+        segment | {"name": "Guest", "logicalId": "guest", "enterpriseObjectId": 777},
+    ]
+    settings["refs"][HUB_REF] = [
+        hub,
+        copy.deepcopy(hub)
+        | {
+            "logicalId": "guest-hub",
+            "enterpriseObjectId": number,
+            "segmentLogicalId": "guest",
+            "segmentObjectId": 777,
+        },
+    ]
+
+
+async def test_a_roll_back_keeps_a_hub_of_a_segment_that_no_file_states(
+    fake: FakeVco, tmp_path: Path
+) -> None:
+    await RefusingFiles(fake, tmp_path).set_up(Wanted(LISTED))
+    own_backhaul_rule(fake, EDGE)
+    add_guest_vpn(fake)
+    since = len(fake.calls)
+    named = Named(SPOKE, ("segments", "Guest", "vpn"))
+    report = await rolled(fake, documents(Wanted(LISTED)), tmp_path, named)
+    assert report.refused is not None
+    assert OWN_RULE in report.refused
+    assert writes(fake, since) == []
+
+
+async def test_a_reference_to_a_hubs_earlier_service_is_replaced(
+    fake: FakeVco,
+) -> None:
+    await at(fake, Draft(fake), Wanted(LISTED, {"web": (HUB,)}))
+    found = (await snapshot_of(fake, DOCS)).profiles[SPOKE.name]
+    policy: Any = found.modules["QOS"]
+    now = policy["refs"][BACKHAUL_REF]["logicalId"]
+    policy["refs"][BACKHAUL_REF] |= {"logicalId": "earlier", "enterpriseObjectId": 1}
+    module = copy.deepcopy(policy)
+    module["data"]["segments"][0]["defaults"][0]["name"] = "changed"
+    backhaul_refs(found, module)
+    assert module["refs"][BACKHAUL_REF]["logicalId"] == now
+
+
+@pytest.mark.parametrize("left", [both(OTHER), Vpn(hubs=(OTHER,), backhaul=(OTHER,))])
+async def test_no_rule_is_added_on_a_hub_that_someone_else_took_backhaul_from(
+    fake: FakeVco, tmp_path: Path, left: Vpn
+) -> None:
+    files = RefusingFiles(fake, tmp_path)
+    await files.set_up(Wanted(both(HUB, OTHER)))
+    await at(fake, Draft(fake), Wanted(left))
+    since = len(fake.calls)
+    refused = await files.refusal(Wanted(both(HUB, OTHER), {"web": (HUB,)}))
+    assert f'rule "web": {HUB} is not a backhaul hub in the VCO' in refused
+    assert writes(fake, since) == []
+
+
+async def test_an_edge_moved_to_another_profile_does_not_keep_the_hub(
+    fake: FakeVco,
+) -> None:
+    await at(fake, Draft(fake), Wanted(LISTED))
+    own_backhaul_rule(fake, EDGE)
+    numbers = {row["name"]: number for number, row in fake.store.edges.items()}
+    moved, hub = numbers[EDGE], fake.store.stacks[numbers[HUB]]
+    fake.store.stacks[moved] = fake.store.stacks[moved]._replace(profile=hub.profile)
+    await at(fake, Draft(fake), Wanted(NO_BACKHAUL))
+    assert backhaul_roles(fake) == set()
+
+
+@pytest.mark.parametrize("vpn", [NO_BACKHAUL, Vpn(hubs=(OTHER,))])
+@pytest.mark.parametrize("renamed", [HUB, EDGE])
+async def test_an_edge_renamed_in_the_same_run_still_keeps_the_hub(
+    fake: FakeVco, tmp_path: Path, vpn: Vpn, renamed: str
+) -> None:
+    await RefusingFiles(fake, tmp_path).set_up(Wanted(LISTED))
+    own_backhaul_rule(fake, EDGE)
+    if renamed in vpn.hubs:
+        vpn = Vpn(hubs=("new",))
+    docs = documents(Wanted(vpn))
+    edges = {name: edge for name, edge in docs.edges.items() if name != renamed}
+    edges["new"] = docs.edges[renamed].model_copy(
+        update={"name": "new", "renamed_from": renamed}
+    )
+    since = len(fake.calls)
+    report = await run(fake, replace(docs, edges=edges), tmp_path)
+    assert report.refused is not None
+    assert f'own business policy rule "{OWN}"' in report.refused
+    assert writes(fake, since) == []
