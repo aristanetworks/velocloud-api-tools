@@ -36,7 +36,7 @@ from pyvelo.manage.model.edge import Edge
 from pyvelo.manage.model.profile import Routed
 from pyvelo.manage.model.wan_link import linked_ports
 from pyvelo.manage.observe import ObserveError, checked_read, read_edge
-from pyvelo.manage.plan import Plan
+from pyvelo.manage.plan import Plan, removed_edges
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.snapshot import EdgeWire, Snapshot, vco_id, vco_name
 from pyvelo.wire.families import family_of
@@ -371,12 +371,7 @@ async def stranding_problems(
         return []
     if snapshot.enterprise_id is None:
         raise ObserveError("cannot read the profile's edges: no enterprise was read")
-    removed = frozenset(
-        comparison.key.name
-        for comparison in plan.resources
-        if comparison.key.kind == "Edge" and comparison.action is Action.REMOVE
-    )
-    reads = _Reads(client, snapshot, snapshot.enterprise_id, removed)
+    reads = _Reads(client, snapshot, snapshot.enterprise_id, removed_edges(plan))
     problems: list[Problem] = []
     for _, grouped in groupby(changes, key=lambda change: change.profile):
         its = list(grouped)

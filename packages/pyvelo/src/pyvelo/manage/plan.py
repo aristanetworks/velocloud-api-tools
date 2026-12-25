@@ -35,6 +35,15 @@ class Plan:
     resources: tuple[ResourceComparison, ...]
 
 
+def removed_edges(plan: Plan) -> frozenset[str]:
+    """The names of the edges that *plan* deletes."""
+    return frozenset(
+        found.key.name
+        for found in plan.resources
+        if found.key.kind == "Edge" and found.action is Action.REMOVE
+    )
+
+
 def resource_order(key: ResourceKey) -> tuple[int, str]:
     """The sort key that lists address groups, then profiles, then edges, by name."""
     return tuple(RESOURCES).index(key.kind), key.name

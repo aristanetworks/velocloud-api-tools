@@ -2,8 +2,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Final
 
-from execute_helpers import configuration_named, edge_named, run, u1_applied
-from fake_vco import EDGE_LIST, PROVISION, FakeVco, held, rpc
+from execute_helpers import edge_named, provision_spoke, run, u1_applied
+from fake_vco import EDGE_LIST, FakeVco, held
 from fill_helpers import row_named
 from pyvelo.client.enums.edge import EdgeState
 from pyvelo.core.json import Json, is_dict
@@ -52,13 +52,7 @@ def set_state(
 def other_edge(
     fake: FakeVco, name: str, state: EdgeState, recent: Sequence[str] = ()
 ) -> int:
-    params = {
-        "configurationId": configuration_named(fake, "ut1-spoke"),
-        "name": name,
-        "modelNumber": "edge6X0",
-        "edgeLicenseId": fake.store.object_store.licenses[0]["id"],
-    }
-    found = rpc(fake, PROVISION, params)["result"]["id"]
+    found = provision_spoke(fake, name)
     set_state(fake, name, state, recent)
     return found
 

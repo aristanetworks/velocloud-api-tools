@@ -4,7 +4,7 @@ The VCO does both without a word, and stores a rule that steers to none.
 Usable: enabled, on an enabled routed port.
 """
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -33,7 +33,7 @@ class _Use(NamedTuple):
     number: int
 
 
-class _PortRow(NamedTuple):
+class PortRow(NamedTuple):
     """A port that the profile stores as routed in *family*, and its subinterfaces."""
 
     family: str
@@ -41,6 +41,11 @@ class _PortRow(NamedTuple):
     enabled: bool
     stored: tuple[int, ...]
     usable: frozenset[int]
+
+    @property
+    def path(self) -> FieldPath:
+        """The path of the port's setting in the profile."""
+        return ("models", self.family, "interfaces", self.port)
 
 
 @dataclass(frozen=True)
@@ -56,7 +61,7 @@ class ProfileWrite:
     rules_held: bool
     """Whether the run leaves the business policy as stored."""
 
-    def mode(self, row: _PortRow) -> Json:
+    def mode(self, row: PortRow) -> Json:
         """The mode of *row*'s port after the run, or None if the run removes it."""
         family = ("models", row.family)
         leaves = () if self.ports_held else (*self.before, *self.after)
@@ -66,7 +71,7 @@ class ProfileWrite:
         return as_object(port).get("mode")
 
 
-def _port_rows(wire: ProfileWire | None, port: str | None = None) -> Iterator[_PortRow]:
+def _port_rows(wire: ProfileWire | None, port: str | None = None) -> Iterator[PortRow]:
     """Each stored routed row of *port*, or of every port."""
     if wire is None:
         return
@@ -81,7 +86,7 @@ def _port_rows(wire: ProfileWire | None, port: str | None = None) -> Iterator[_P
                 for sub in rows_at(row, "subinterfaces")
                 if (number := whole(sub.get("subinterfaceId"))) is not None
             }
-            yield _PortRow(
+            yield PortRow(
                 family,
                 name,
                 row.get("disabled") is not True,
@@ -154,9 +159,8 @@ def _taken(use: _Use, write: ProfileWrite) -> Iterator[tuple[FieldPath, str]]:
             continue
         if (mode := write.mode(row)) == "routed":
             continue
-        port = ("models", row.family, "interfaces", use.port)
         yield (
-            ("models",) if mode is None else port,
+            ("models",) if mode is None else row.path,
             (
                 f"this takes subinterface {use.number} of {use.port} out of use;"
                 f' business policy rule "{use.rule}" steers to it'
@@ -164,17 +168,26 @@ def _taken(use: _Use, write: ProfileWrite) -> Iterator[tuple[FieldPath, str]]:
         )
 
 
+def made_switched(write: ProfileWrite) -> Iterator[PortRow]:
+    """Each stored routed port that *write* makes switched."""
+    for row in _port_rows(write.wire):
+        if write.mode(row) in {"access", "trunk"}:
+            yield row
+
+
+def deleted_by_switching(holder: str, numbers: Iterable[int]) -> str:
+    """Why a port cannot be made switched: *holder* has the subinterfaces *numbers*."""
+    return (
+        f"a switched port has no subinterfaces, and {holder}"
+        f" {names_of(map(str, numbers))}; delete them in the VCO first"
+    )
+
+
 def _deleted(write: ProfileWrite) -> Iterator[tuple[FieldPath, str]]:
     """Each port made switched that has subinterfaces; not those of a removed family."""
-    for row in _port_rows(write.wire):
-        if row.stored and write.mode(row) in {"access", "trunk"}:
-            yield (
-                ("models", row.family, "interfaces", row.port),
-                (
-                    f"a switched port has no subinterfaces, and {row.port} has"
-                    f" {names_of(map(str, row.stored))}; delete them in the VCO first"
-                ),
-            )
+    for row in made_switched(write):
+        if row.stored:
+            yield row.path, deleted_by_switching(f"{row.port} has", row.stored)
 
 
 def subinterface_problems(write: ProfileWrite) -> Iterator[tuple[FieldPath, str]]:

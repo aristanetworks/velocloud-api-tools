@@ -14,6 +14,7 @@ from pyvelo.manage.bindings.desired import CommentStamp
 from pyvelo.manage.bindings.switched_rows import override_refusal
 from pyvelo.manage.compare import FieldOutcome, same_at
 from pyvelo.manage.completion import CompletionError
+from pyvelo.manage.edge_subinterfaces import edge_subinterface_problems
 from pyvelo.manage.execute_context import Context, PendingRename
 from pyvelo.manage.flatten import FieldPath, Flat, render_path, within
 from pyvelo.manage.guard import Guarded
@@ -304,7 +305,7 @@ def _refuse_before_any_call(
     documents: Documents,
     snapshot: Snapshot,
     unwritable: Iterable[ProfileRefusal],
-    stranding: Iterable[Problem],
+    by_edges: Iterable[Problem],
 ) -> None:
     """Refuse what no write can state, or edges on the profile block."""
     profiles = (
@@ -314,7 +315,7 @@ def _refuse_before_any_call(
         for found in unwritable
     )
     profile_vlans = profile_vlan_problems(documents, snapshot)
-    blocked = map(str, (*profiles, *profile_vlans, *stranding))
+    blocked = map(str, (*profiles, *profile_vlans, *by_edges))
     if refused := (*_take_over_problems(documents, snapshot), *blocked):
         raise ScheduleRefused("refused", refused)
 
@@ -394,7 +395,10 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     managed = stated | {*state.ids, *renames.moved}
     try:
         check_comments(planned.resources)
-        stranding = await stranding_problems(client, desired, snapshot, planned)
+        by_edges = [
+            *await stranding_problems(client, desired, snapshot, planned),
+            *await edge_subinterface_problems(client, desired, seen, snapshot, planned),
+        ]
         _refuse_before_any_call(
             desired,
             snapshot,
@@ -404,7 +408,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
                 snapshot,
                 plan=planned,
             ),
-            stranding,
+            by_edges,
         )
         scheduled = _unblocked(
             schedule(
