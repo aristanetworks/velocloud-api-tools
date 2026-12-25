@@ -26,6 +26,7 @@ from pyvelo.manage.draft.fields import DraftError, code_text, in_code
 from pyvelo.manage.draft.handles import (
     AddressGroupHandle,
     EdgeHandle,
+    NewGroups,
     ProfileHandle,
     ServiceGroupHandle,
 )
@@ -33,15 +34,18 @@ from pyvelo.manage.draft.loading import (
     OPEN_NEW,
     Enterprise,
     Managed,
+    group_named,
     label_of,
     managed_objects,
+    opener_of,
 )
-from pyvelo.manage.draft.nodes import Section
+from pyvelo.manage.draft.nodes import Section, Settings
 from pyvelo.manage.draft.planning import (
     DraftPlan,
     SentCalls,
     draft_plan,
     lost_objects,
+    names_taken,
     outside_changes,
     renamed_groups,
     sent_calls,
@@ -124,7 +128,7 @@ def _replanned(shown: DraftPlan, plan: DraftPlan) -> str:
 
 
 @final
-class Draft:
+class Draft(NewGroups):
     """Edits of profiles, edges and object groups, collected and sent together."""
 
     def __init__(
@@ -156,6 +160,25 @@ class Draft:
         """The service group named *name*, to read and edit; many rules can use it."""
         return ServiceGroupHandle(await self._opened(ResourceKey("ServiceGroup", name)))
 
+    @override
+    def _add_group(self, key: ResourceKey, settings: Settings) -> Section:
+        self._check_open()
+        label = label_of(key)
+        node = Section(None, label, model=RESOURCES[key.kind])
+        node.write("name", key.name)
+        if held := group_named(key.name, [*self._enterprise.groups, *self._nodes]):
+            told = (
+                f"open it with {opener_of(held.kind)}({held.name!r})"
+                if held.kind == key.kind
+                else "address groups and service groups cannot share a name"
+            )
+            raise DraftError(f"{label}: {label_of(held)} has this name; {told}")
+        if self._is_managed(key):
+            raise DraftError(self._managed_text(key))
+        node.write_all(settings)
+        self._nodes[key] = node
+        return node
+
     async def plan(self) -> DraftPlan:
         """What the edits so far would change and send; nothing is sent."""
         self._check_open()
@@ -179,7 +202,7 @@ class Draft:
             raise DraftError(_replanned(shown, plan))
         self._shown = None
         await self._send(run)
-        self._enterprise.keep(run.context.snapshot)
+        self._enterprise.keep(run.context.snapshot, run.store.state.ids)
         for key, found in read_snapshot(run.context.snapshot).items():
             self._read[key] = found
             if key in self._nodes:
@@ -220,14 +243,24 @@ class Draft:
         return managed_objects(self._state, self._enterprise.identity.logical_id)
 
     def _is_managed(self, key: ResourceKey) -> bool:
-        return self._managed.holds(key, self._enterprise.ids[key])
+        if (number := self._enterprise.ids.get(key)) is None:
+            return group_named(key.name, self._managed.pending) is not None
+        return self._managed.holds(key, number)
+
+    def _managed_text(self, key: ResourceKey, since: str = "") -> str:
+        files = "configuration files"
+        if key in self._read:
+            return f"{label_of(key)} is {since}managed by {files}; change it there"
+        return (
+            f"{label_of(key)}: {files} are {since}creating a group of this name;"
+            " change it there"
+        )
 
     def _refuse_newly_managed(self) -> None:
         self._managed = self._managed_now()
         if managed := [key for key in self._nodes if self._is_managed(key)]:
             found = "\n".join(
-                f"{label_of(key)} is now managed by configuration files; change it"
-                " there; nothing was sent"
+                f"{self._managed_text(key, 'now ')}; nothing was sent"
                 for key in managed
             )
             raise DraftError(f"{found}. Open a new draft for the other edits.")
@@ -236,7 +269,7 @@ class Draft:
         """Whether an object differs from the plan or, opened later, its reading."""
         planned = {key: found.value for key, found in self._read.items()}
         planned |= shown.values
-        return any(planned[key] != value for key, value in self._values().items())
+        return any(planned.get(key) != value for key, value in self._values().items())
 
     def close(self, why: str) -> None:
         """Refuse any further use of the draft, saying *why*."""
@@ -264,6 +297,8 @@ class Draft:
 
     async def _load(self, key: ResourceKey) -> Observation:
         if key not in self._read:
+            if not self._enterprise.lists(key):
+                raise DraftError(self._enterprise.missing(key, self._new))
             with _as_draft_error():
                 found = await self._enterprise.read(key)
             if unread := unread_settings(found.value):
@@ -280,13 +315,16 @@ class Draft:
             return self._nodes[key]
         found, label = await self._load(key), label_of(key)
         if self._is_managed(key):
-            raise DraftError(
-                f"{label} is managed by configuration files; change it there"
-            )
+            raise DraftError(self._managed_text(key))
         if (reason := found.held.get(())) is not None:
             raise DraftError(f"{label} cannot be read, so not edited: {reason}")
         node = self._nodes[key] = object_node(label, found.value, found.held)
         return node
+
+    @property
+    def _new(self) -> tuple[ResourceKey, ...]:
+        """The objects added to the draft and not created yet."""
+        return tuple(key for key in self._nodes if key not in self._read)
 
     def _values(self) -> dict[ResourceKey, Resource]:
         return {
@@ -334,21 +372,27 @@ class Draft:
         return found
 
     def _readings(self, values: _Values) -> dict[ResourceKey, Flat]:
-        return {key: flatten(self._read[key].value) for key in values}
+        return {
+            key: flatten(found.value)
+            if (found := self._read.get(key))
+            else Flat({}, frozenset())
+            for key in values
+        }
 
     def _refused(
         self, values: _Values, resources: Mapping[ResourceKey, Resource]
     ) -> tuple[str, ...]:
         """What the edits make wrong: names of nothing, and checks across objects."""
         missing = [
-            f"{label_of(key)}: {self._enterprise.missing(named)}"
+            f"{label_of(key)}: {self._enterprise.missing(named, self._new)}"
             for key, value in values.items()
             for named in sorted(references(value), key=resource_order)
             if named not in resources
         ]
         if missing:
             return tuple(missing)
-        as_read = {key: self._read[key].value for key in resources}
+        read = self._read.items()
+        as_read = {key: found.value for key, found in read if key in resources}
         known = set(validate(self._documents(self._checkable(as_read))))
         documents = self._documents(resources)
         problems = validate(self._documents(self._checkable(resources)))
@@ -367,8 +411,9 @@ class Draft:
         if refused := self._refused(values, resources):
             return values, DraftPlan(refused=refused), None
         documents = self._documents(resources)
-        ids = {key: self._enterprise.ids[key] for key in resources}
-        readings = {key: observed_flat(self._read[key]) for key in resources}
+        stored = [key for key in resources if key in self._read]
+        ids = {key: self._enterprise.ids[key] for key in stored}
+        readings = {key: observed_flat(self._read[key]) for key in stored}
         logical_id = self._enterprise.identity.logical_id
         state = State(None, ids, frozenset(), readings, {}, enterprise=logical_id)
         try:
@@ -393,8 +438,10 @@ class Draft:
             why = why or tuple(f"{label_of(u.profile)}: {u}" for u in planned.in_use)
             refused = why or (planned.refused or "the engine refused the plan",)
             return values, DraftPlan(refused=refused), None
-        if renamed := renamed_groups(planned.context.snapshot, ids):
-            refused = tuple(f"{why}; {OPEN_NEW}" for why in renamed)
+        snapshot = planned.context.snapshot
+        renamed = renamed_groups(snapshot, ids)
+        if moved := (*renamed, *names_taken(snapshot.as_read, self._new)):
+            refused = tuple(f"{why}; {OPEN_NEW}" for why in moved)
             return values, DraftPlan(refused=refused), None
         schedule = full_schedule(planned)
         plan = draft_plan(planned.plan, schedule, self._readings(values))
@@ -409,8 +456,9 @@ class Draft:
         affected, notes = list[str](), [*plan.notes]
         snapshot = planned.context.snapshot
         for key, value in values.items():
-            before = self._read[key].value
-            if not (isinstance(before, Profile) and isinstance(value, Profile)):
+            if not isinstance(value, Profile):
+                continue
+            if not isinstance(before := self._read[key].value, Profile):
                 continue
             wire = snapshot.profiles[key.name]
             if not (change := conditional_changes(before, value, wire)):

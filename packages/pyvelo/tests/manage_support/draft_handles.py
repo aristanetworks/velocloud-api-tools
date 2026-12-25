@@ -19,11 +19,12 @@ from pydantic import BaseModel
 from pydantic.fields import FieldInfo
 from pyvelo.core.fields import is_union
 from pyvelo.manage.draft.fields import only_choices
+from pyvelo.manage.draft.loading import opener_of
 from pyvelo.manage.flatten import is_model, item_type, shape_of, unwrap
-from pyvelo.manage.model import AddressGroup, ServiceGroup
+from pyvelo.manage.model import RESOURCES, kind_noun
 from pyvelo.manage.model.edge import EdgeSegment
 from pyvelo.manage.model.profile import LIFTED, Segment
-from pyvelo.manage.ownership import Granular, KeyedMap, Ordered
+from pyvelo.manage.ownership import Granular, KeyedMap, ObjectGroupKind, Ordered
 
 TARGET: Final = Path(pyvelo.manage.draft.__path__[0], "handles.py")
 
@@ -35,7 +36,7 @@ _SEGMENTS: Final[Mapping[str, tuple[type[BaseModel], tuple[str, ...]]]] = {
     "Edge": (EdgeSegment, ("bgp",)),
 }
 """Each object a draft edits: its segment's model, and the settings offered so far."""
-_GROUPS: Final[tuple[type[BaseModel], ...]] = (AddressGroup, ServiceGroup)
+_GROUPS: Final[tuple[ObjectGroupKind, ...]] = get_args(ObjectGroupKind.__value__)
 _NOT_EDITED: Final = frozenset({"version", "renamed_from"})
 """What a file states of a group and a draft does not offer."""
 _ALSO_FROM: Final[tuple[tuple[object, str], ...]] = (
@@ -200,8 +201,7 @@ class _Writer:
 
     def group(self, model: type[BaseModel]) -> None:
         """The handle class of *model*, an object group."""
-        settings = [s for s in _settings(model) if s.name not in _NOT_EDITED]
-        name, entries = settings[0], settings[1:]
+        name, *entries = _group_settings(model)
         assert name.name == "name"
         shown = [self._property(name, edited=False), *map(self._property, entries)]
         arguments = ", ".join(map(self._argument, entries))
@@ -214,6 +214,30 @@ class _Writer:
             )
         self._class(
             f"{model.__name__}Handle", "Handle", _first(model), "\n\n".join(shown)
+        )
+
+    def new_groups(self) -> None:
+        """The methods of a draft that add each kind of object group."""
+        shown: list[str] = []
+        for kind in _GROUPS:
+            entries = _group_settings(RESOURCES[kind])[1:]
+            noun = kind_noun(kind)
+            article = "an" if noun[0] in "aeiou" else "a"
+            text = f"Add {article} {noun} named *name*; `apply` creates it."
+            explained = "\n".join(f"{s.name}: {s.text}" for s in entries)
+            shown.append(
+                f"    def new_{opener_of(kind)}(self, name: str, *,"
+                f" {', '.join(map(self._argument, entries))})"
+                f" -> {kind}Handle:\n"
+                f"{_docstring(f'{text}\n\n{explained}', '        ')}\n"
+                f'        key = ResourceKey("{kind}", name)\n'
+                f"        return {kind}Handle("
+                f"self._add_group(key, {{{_values(entries)}}}))"
+            )
+        text = "What adds object groups to a draft."
+        body = "\n\n".join(shown)
+        self.classes["NewGroups"] = (
+            f'class NewGroups(AddsGroups, ABC):\n    """{text}"""\n\n{body}'
         )
 
     def _property(self, setting: _Setting, *, edited: bool = True) -> str:
@@ -380,6 +404,10 @@ class _Writer:
         self._class(f"{kind}Handle", "Handle", text, "\n\n".join([*shortcuts, named]))
 
 
+def _group_settings(model: type[BaseModel]) -> list[_Setting]:
+    return [s for s in _settings(model) if s.name not in _NOT_EDITED]
+
+
 def _values(settings: list[_Setting]) -> str:
     """The settings an item is added with, as a mapping nested as its model is."""
     nested: dict[str, list[str]] = {}
@@ -415,19 +443,23 @@ def source() -> str:
     writer = _Writer()
     for kind, (segment, fields) in _SEGMENTS.items():
         writer.top(kind, segment, fields)
-    for model in _GROUPS:
-        writer.group(model)
+    for kind in _GROUPS:
+        writer.group(RESOURCES[kind])
+    writer.new_groups()
     imports = [
+        "from abc import ABC",
         "from decimal import Decimal",
         "from ipaddress import IPv4Address, IPv4Network",
         "from typing import Literal, NotRequired, TypedDict",
-        "from pyvelo.manage.draft.handle import FixedHandle, Handle, ListHandle",
+        "from pyvelo.manage.draft.handle import AddsGroups, FixedHandle",
+        "from pyvelo.manage.draft.handle import Handle, ListHandle",
         "from pyvelo.manage.draft.handle import MapHandle",
         "from pyvelo.manage.draft.handle import RuleHandle, RulesHandle",
         "from pyvelo.manage.draft.handle import SwitchedHandle, add",
         "from pyvelo.manage.draft.handle import add_entries, remove_entries",
         "from pyvelo.manage.draft.handle import node_under, read, segment_of, write",
         "from pyvelo.manage.draft.nodes import Node",
+        "from pyvelo.manage.model.common import ResourceKey",
         *(f"from {m.__module__} import {m.__name__}" for m in writer.models),
     ]
     text = _HEAD + "\n".join(imports) + "\n\n" + "\n\n\n".join(writer.classes.values())

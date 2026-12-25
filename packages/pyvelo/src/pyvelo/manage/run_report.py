@@ -8,7 +8,14 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Final, Literal, NamedTuple
 
-from pyvelo.manage.changes import Wording, changes_of, headed, text_lines
+from pyvelo.manage.changes import (
+    CREATED,
+    DELETED,
+    Wording,
+    changes_of,
+    headed,
+    text_lines,
+)
 from pyvelo.manage.compare import Action, FieldChange, same_value
 from pyvelo.manage.drift_report import drift_lines, drifted
 from pyvelo.manage.execute import Executed
@@ -208,9 +215,9 @@ def _written_lines(written: Sequence[Written]) -> Iterator[str]:
     for key, action, changes in written:
         match action:
             case Action.CREATE:
-                shown = ["+ created"]
+                shown = [CREATED]
             case Action.REMOVE:
-                shown = ["- deleted"]
+                shown = [DELETED]
             case Action.UPDATE:
                 shown = text_lines(changes_of(key, key.label, changes, _IN_FILES))
         if shown:

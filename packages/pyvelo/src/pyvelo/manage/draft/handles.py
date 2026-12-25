@@ -10,11 +10,13 @@ property that states them, so each is spelled out.
 # A setting takes more than it reads as, such as text for a prefix.
 # pyright: reportPropertyTypeMismatch=false
 
+from abc import ABC
 from decimal import Decimal
 from ipaddress import IPv4Address, IPv4Network
 from typing import Literal, NotRequired, TypedDict
 
 from pyvelo.manage.draft.handle import (
+    AddsGroups,
     FixedHandle,
     Handle,
     ListHandle,
@@ -31,7 +33,7 @@ from pyvelo.manage.draft.handle import (
     write,
 )
 from pyvelo.manage.draft.nodes import Node
-from pyvelo.manage.model.common import PortRange
+from pyvelo.manage.model.common import PortRange, ResourceKey
 from pyvelo.manage.model.rule_match import GroupRef
 from pyvelo.manage.model.service_group import CodeRange, IcmpMatch
 
@@ -1344,7 +1346,7 @@ class AddressGroupHandle(Handle):
 
     @property
     def name(self) -> str:
-        """The group's name, which rules use to refer to it."""
+        """The group's name, which rules use to refer to it; unique ignoring case."""
         return read(self, "name")
 
     @property
@@ -1555,3 +1557,64 @@ class ServiceGroupHandle(Handle):
         icmpv6: ICMPv6 types, each with an optional code or code range.
         """
         remove_entries(self, {"tcp": tcp, "udp": udp, "icmp": icmp, "icmpv6": icmpv6})
+
+
+class NewGroups(AddsGroups, ABC):
+    """What adds object groups to a draft."""
+
+    def new_address_group(
+        self,
+        name: str,
+        *,
+        prefixes: tuple[IPv4Network | str, ...]
+        | list[IPv4Network | str]
+        | list[IPv4Network]
+        | list[str] = (),
+        domains: tuple[str, ...] | list[str] = (),
+    ) -> AddressGroupHandle:
+        """Add an address group named *name*; `apply` creates it.
+
+        prefixes: IPv4 prefixes such as 10.99.0.0/16, each once; none with host
+            bits set.
+        domains: Host names in the group, such as login.example.com; case kept, no
+            wildcards.
+        """
+        key = ResourceKey("AddressGroup", name)
+        return AddressGroupHandle(
+            self._add_group(key, {"prefixes": prefixes, "domains": domains})
+        )
+
+    def new_service_group(
+        self,
+        name: str,
+        *,
+        tcp: tuple[int | PortRange | PortRangeSettings, ...]
+        | list[int | PortRange | PortRangeSettings]
+        | list[int | PortRange]
+        | list[int]
+        | list[PortRange] = (),
+        udp: tuple[int | PortRange | PortRangeSettings, ...]
+        | list[int | PortRange | PortRangeSettings]
+        | list[int | PortRange]
+        | list[int]
+        | list[PortRange] = (),
+        icmp: tuple[IcmpMatch | IcmpMatchSettings, ...]
+        | list[IcmpMatch | IcmpMatchSettings]
+        | list[IcmpMatch] = (),
+        icmpv6: tuple[IcmpMatch | IcmpMatchSettings, ...]
+        | list[IcmpMatch | IcmpMatchSettings]
+        | list[IcmpMatch] = (),
+    ) -> ServiceGroupHandle:
+        """Add a service group named *name*; `apply` creates it.
+
+        tcp: TCP ports and ranges, such as 443 or {low: 8000, high: 8100}.
+        udp: UDP ports and ranges, such as 53 or {low: 5060, high: 5061}.
+        icmp: ICMP types, each with an optional code or code range.
+        icmpv6: ICMPv6 types, each with an optional code or code range.
+        """
+        key = ResourceKey("ServiceGroup", name)
+        return ServiceGroupHandle(
+            self._add_group(
+                key, {"tcp": tcp, "udp": udp, "icmp": icmp, "icmpv6": icmpv6}
+            )
+        )

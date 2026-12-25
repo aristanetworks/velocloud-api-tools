@@ -55,6 +55,8 @@ _DRAFT: Final = {
     "apply",
     "close",
     "edge",
+    "new_address_group",
+    "new_service_group",
     "plan",
     "profile",
     "service_group",
@@ -224,6 +226,8 @@ _ADDS: Final = [
     ("guests.remove(", (AddressGroup,)),
     ("services.add(", (ServiceGroup,)),
     ("services.remove(", (ServiceGroup,)),
+    ('draft.new_address_group("a", ', (AddressGroup,)),
+    ('draft.new_service_group("a", ', (ServiceGroup,)),
 ]
 
 
@@ -293,6 +297,10 @@ def test_choices_are_offered_inside_a_call_and_a_mapping(
         'branch.default_rules["Default-Other"].priority = "low"',
         'branch.default_rules.remove("Default-Any-Other")',
         'guests.name = "visitors"',
+        'draft.new_address_group(prefixes=["10.30.0.0/16"])',
+        'draft.new_address_group("a", ["10.30.0.0/16"])',
+        'draft.new_service_group("a", tcp=443)',
+        'draft.new_service_group("a", ports=[443])',
         "guests.prefixes = 5",
         "guests.prefixes = [5]",
         'guests.domains = "login.example.com"',
@@ -359,5 +367,7 @@ branch.firewall.add_first("block-guest", action="deny", source="10.20.0.0/16")
     services.remove(tcp=single, icmp=[*services.icmp])
     entries = [port for port in services.tcp if port != 443]
     services.tcp = entries
+    draft.new_address_group("visitors", domains=["login.example.com"])
+    draft.new_service_group("web", tcp=[80, 443]).add(udp=[443])
     print(guests.name, services.tcp, services.icmp)"""
     assert editor.problems(lines) == []

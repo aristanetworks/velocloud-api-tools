@@ -7,14 +7,23 @@ from typing import Final, NamedTuple, override
 from pyvelo.core.json import ABSENT
 from pyvelo.manage.changes import (
     Change,
+    CreatedObject,
     Wording,
     change_lines,
     changes_of,
     indented,
 )
-from pyvelo.manage.compare import OUTSIDE, Action, FieldChange, FieldOutcome, same_value
+from pyvelo.manage.compare import (
+    OUTSIDE,
+    Action,
+    FieldChange,
+    FieldOutcome,
+    RefusalKind,
+    ResourceComparison,
+    same_value,
+)
 from pyvelo.manage.draft.fields import code_text, only_choices
-from pyvelo.manage.draft.loading import OPEN_NEW, label_of
+from pyvelo.manage.draft.loading import OPEN_NEW, group_keys, group_named, label_of
 from pyvelo.manage.execute_context import call_fields
 from pyvelo.manage.flatten import FieldPath, Flat, is_model
 from pyvelo.manage.life import Life
@@ -27,7 +36,14 @@ from pyvelo.manage.plan import Plan
 from pyvelo.manage.rule_comments import comments_added
 from pyvelo.manage.schedule import Schedule
 from pyvelo.manage.snapshot import MODULE_NAMES, Snapshot, vco_id, vco_name
-from pyvelo.manage.steps import HoldCause, Step, Write, count_of_defaults, render_step
+from pyvelo.manage.steps import (
+    HoldCause,
+    Step,
+    Write,
+    count_of_defaults,
+    render_step,
+    source_of,
+)
 from pyvelo.wire.fills import block_name
 
 _SINCE: Final = "in the VCO since the draft read it"
@@ -159,6 +175,37 @@ def renamed_groups(
     )
 
 
+def _changes(found: ResourceComparison) -> Iterator[Change]:
+    key, label = found.key, label_of(found.key)
+    offered = [change for change in found.changes if _offered(key, change)]
+    if found.action is Action.CREATE:
+        yield CreatedObject(label, "name", ABSENT, key.name)
+        offered = [c for c in offered if source_of(key.kind, c.path) is not None]
+    yield from changes_of(key, label, offered, _IN_CODE)
+
+
+def names_taken(snapshot: Snapshot, new: Iterable[ResourceKey]) -> tuple[str, ...]:
+    """Why *new* groups cannot be created: *snapshot* now lists their names."""
+    listed = group_keys(
+        {
+            "AddressGroup": snapshot.address_group_names.values(),
+            "ServiceGroup": snapshot.service_group_names.values(),
+        }
+    )
+    return tuple(
+        f"{label_of(key)}: the VCO now has {label_of(held)} under this name"
+        for key in new
+        if (held := group_named(key.name, listed)) is not None
+    )
+
+
+def _told(found: ResourceComparison) -> str:
+    """Why *found* is refused, as a draft says it."""
+    if found.refusal is RefusalKind.NOT_OURS:
+        return f"created {_REOPEN}"
+    return found.reason or found.action
+
+
 def lost_objects(refusals: Iterable[Refusal]) -> tuple[str, ...]:
     """Why no plan could be made: each object that is no longer the one read."""
     return tuple(f"{label_of(r.key)}: {_LOST[r.life]} {_REOPEN}" for r in refusals)
@@ -188,7 +235,7 @@ def outside_changes(plan: Plan, edited: Mapping[ResourceKey, Flat]) -> tuple[str
         if found.action is Action.MISSING
     ]
     refused = [
-        f"{label_of(found.key)}: {found.reason or found.action}"
+        f"{label_of(found.key)}: {_told(found)}"
         for found in plan.resources
         if found.key in edited and found.action is Action.REFUSE
     ]
@@ -254,12 +301,7 @@ def draft_plan(
         change
         for found in plan.resources
         if found.key in edited
-        for change in changes_of(
-            found.key,
-            label_of(found.key),
-            tuple(c for c in found.changes if _offered(found.key, c)),
-            _IN_CODE,
-        )
+        for change in _changes(found)
     )
     return DraftPlan(
         changes,
