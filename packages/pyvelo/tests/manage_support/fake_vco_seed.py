@@ -1,4 +1,3 @@
-import copy
 import json
 from pathlib import Path
 from typing import Any, Final, cast
@@ -13,7 +12,7 @@ from lab_stages import (
     stage_json,
 )
 from manage_testing import ModuleStore
-from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.core.json import Json, copy_json, is_dict, is_list
 from pyvelo.manage.bindings.helpers import as_object, rows_at
 
 type Row = dict[str, Any]
@@ -79,7 +78,7 @@ def _edge(store: ModuleStore, entry: Row, profiles: dict[str, Row]) -> None:
         name=record["name"],
         model_number=record["modelNumber"],
     )
-    licences = copy.deepcopy(record.get("licenses") or [])
+    licences = copy_json(record.get("licenses") or [])
     store.edges[record["id"]]["licenses"] = licences
     if licences:
         store.edges[record["id"]]["edgeLicenseId"] = licences[0]["id"]

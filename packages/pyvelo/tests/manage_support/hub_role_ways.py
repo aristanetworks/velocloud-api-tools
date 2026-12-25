@@ -1,4 +1,3 @@
-import copy
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -14,6 +13,7 @@ from fake_vco import (
     held,
 )
 from fake_vco_seed import Row
+from pyvelo.core.json import copy_json
 from pyvelo.manage.bindings.backhaul_refs import BACKHAUL_REF
 from pyvelo.manage.bindings.vpn_get import HUB_REF
 from pyvelo.manage.draft import ApplyStoppedError, edit
@@ -227,7 +227,7 @@ def own_rule(fake: FakeVco, edge: str, **settings: Any) -> Row:
     store = fake.store
     (number,) = (n for n, row in store.edges.items() if row["name"] == edge)
     config, profile = store.stacks[number]
-    module = copy.deepcopy(store.module_row(profile, "QOS"))
+    module = copy_json(store.module_row(profile, "QOS"))
     module |= {"id": max(store.rows) + 1, "configurationId": config}
     (segment,) = module["data"]["segments"]
     segment["rules"], segment["defaults"] = segment["rules"][:1], []

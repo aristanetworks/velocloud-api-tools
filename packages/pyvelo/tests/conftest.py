@@ -3,6 +3,7 @@
 JSON-RPC response builders, mock VCO client, segment resolver factory.
 """
 
+import gc
 from typing import cast
 
 import pytest
@@ -44,6 +45,12 @@ def pytest_xdist_auto_num_workers(config: pytest.Config) -> int | None:
     if any(_selects(expression, marks) for marks in _LIVE_MARKS):
         return 0
     return None
+
+
+def pytest_collection_finish() -> None:
+    """Keep the garbage collector from scanning the collected tests again and again."""
+    _ = gc.collect()
+    gc.freeze()
 
 
 def _selects(expression: Expression, marks: set[str]) -> bool:
