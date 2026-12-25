@@ -76,7 +76,8 @@ async def test_a_loss_threshold_reads_back_as_written(
 ) -> None:
     async with edit(fake.client()) as draft:
         rule = (await draft.profile(PROFILE)).business_policy[RULE]
-        rule.steering.mode, rule.steering.loss_pct = "error-correction", loss
+        rule.steering.mode, rule.steering.port = "error-correction", "GE3"
+        rule.steering.loss_pct = loss
         _ = await draft.plan()
         _ = await draft.apply()
         assert rule.steering.loss_pct == Decimal(str(loss))
@@ -89,6 +90,11 @@ async def test_refusals_name_the_rule_and_setting_as_the_code_does(
     async with edit(fake.client()) as draft:
         rule = (await draft.profile(PROFILE)).business_policy[RULE]
         at = f'profile {PROFILE}: business_policy["{RULE}"]'
+        rule.steering.mode = "preferred"
+        with pytest.raises(DraftError) as untargeted:
+            _ = await draft.plan()
+        assert str(untargeted.value).startswith(f"{at}.steering.mode: ")
+        rule.steering.mode = "auto"
         rule.steering.transport_group = "public-wired"
         with pytest.raises(DraftError) as steering:
             _ = await draft.plan()

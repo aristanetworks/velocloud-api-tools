@@ -129,7 +129,7 @@ FIREWALL_ACTIONS: Final = st.sampled_from(("allow", "deny"))
 STEERING_MODES: Final = st.sampled_from(
     ("auto", "preferred", "mandatory", "available", "error-correction")
 )
-TRANSPORT_GROUPS: Final = st.none() | st.sampled_from(("public-wired", "private-wired"))
+TRANSPORT_GROUPS: Final = st.sampled_from(("public-wired", "private-wired"))
 JITTER_MS: Final = st.integers(0, 100)
 LOSS_HUNDREDTHS: Final = st.integers(0, 1000)
 SERVICE_CLASS_NAMES: Final = ("transactional", "bulk", "realtime")

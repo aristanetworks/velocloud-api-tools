@@ -464,7 +464,7 @@ class SteeringHandle(Handle):
     def transport_group(
         self,
     ) -> Literal["public-wired", "public-wireless", "private-wired"] | None:
-        """The links to steer to, by transport group; None means any link."""
+        """The links to steer to, by group; every mode but auto needs this or port."""
         return read(self, "transport_group")
 
     @transport_group.setter
@@ -667,7 +667,7 @@ class SteeringSettings(TypedDict):
     transport_group: NotRequired[
         Literal["public-wired", "public-wireless", "private-wired"] | None
     ]
-    """The links to steer to, by transport group; None means any link."""
+    """The links to steer to, by group; every mode but auto needs this or port."""
     port: NotRequired[str | None]
     """The link to steer to, by the profile's port name, such as GE3."""
     loss_pct: NotRequired[Decimal | float | str | None]
