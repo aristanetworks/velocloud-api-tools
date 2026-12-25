@@ -678,9 +678,9 @@ def test_route_actions_steering_differently_are_unrepresentable() -> None:
 
     assert stepped("00-baseline", change) == Unrepresentable(
         "business policy rule 'critical-app': the route actions steer differently:"
-        ' {"edge2CloudRouteAction":["preferred","ALL","auto","auto"],'
-        '"edge2DataCenterRouteAction":["auto","ALL","auto","auto"],'
-        '"edge2EdgeRouteAction":["auto","ALL","auto","auto"]}'
+        ' {"edge2CloudRouteAction":["preferred","ALL","auto","auto",-1],'
+        '"edge2DataCenterRouteAction":["auto","ALL","auto","auto",-1],'
+        '"edge2EdgeRouteAction":["auto","ALL","auto","auto",-1]}'
     )
 
 
@@ -693,6 +693,37 @@ def test_steering_stored_without_a_target_is_unrepresentable() -> None:
     assert stepped("00-baseline", change) == Unrepresentable(
         "business policy rule 'critical-app': mode: preferred steers to a target;"
         " give a transport_group or a port"
+    )
+
+
+def to_subinterface(number: int, port: str = "GE3") -> Change:
+    def change(segment: Any) -> None:
+        action = policy_rule(segment, "critical-app")["action"]
+        action["edge2CloudRouteAction"]["routePolicy"] = "direct"
+        for route in ROUTE_ACTIONS:
+            action[route] |= {
+                "linkPolicy": "fixed",
+                "interface": port,
+                "wanlink": port,
+                "subinterfaceId": number,
+                "linkOuterDscpTag": None,
+            }
+
+    return change
+
+
+def test_a_subinterface_reads_as_part_of_the_steering_target() -> None:
+    rule = rules_of(stepped("00-baseline", to_subinterface(100)))["critical-app"]
+    assert rule.action.steering == Steering(
+        mode="mandatory", port="GE3", subinterface=100
+    )
+
+
+def test_a_subinterface_of_no_port_is_unrepresentable() -> None:
+    assert stepped("00-baseline", to_subinterface(100, "auto")) == Unrepresentable(
+        "business policy rule 'critical-app': mode: mandatory steers to a target;"
+        " give a transport_group or a port; subinterface: only a port has"
+        " subinterfaces; give its port"
     )
 
 

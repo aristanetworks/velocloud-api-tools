@@ -22,9 +22,9 @@ from pyvelo.manage.bindings.desired import Desired, PutError
 from pyvelo.manage.bindings.helpers import (
     as_object,
     device_segments,
-    module_data,
     rows_at,
     segment_refs,
+    stored_models,
 )
 from pyvelo.manage.bindings.vpn_get import dormant_vpn_problem, hub_services
 from pyvelo.manage.compare import FieldOutcome
@@ -39,6 +39,7 @@ from pyvelo.manage.plan import Plan
 from pyvelo.manage.read import Seen
 from pyvelo.manage.snapshot import ProfileWire, Snapshot
 from pyvelo.manage.steps import binding_field, holding, source_of
+from pyvelo.manage.subinterface_refusals import subinterface_problems
 
 _MOST_LISTED: Final = 30
 _REVIVES: Final = "turning it on would bring back settings pyvelo cannot manage"
@@ -195,11 +196,14 @@ def _actions(profile: Profile | None) -> dict[FieldPath, DefaultRuleAction]:
     }
 
 
+def _ports_unread(held: Collection[FieldPath]) -> bool:
+    return any(path[0] == "models" for path in held if path)
+
+
 def _stored_ports(wire: ProfileWire) -> set[str]:
-    models = as_object(module_data(wire, "deviceSettings").get("models")).values()
     return {
         name
-        for model in map(as_object, models)
+        for model in stored_models(wire).values()
         for port in (
             *rows_at(model, "routedInterfaces"),
             *rows_at(model, "lan", "interfaces"),
@@ -226,7 +230,7 @@ def _not_stored(
     Only those of a VPN or ports that cannot be read; the model checks the rest.
     """
     logical_ids = {name: number for number, name in edge_names.items()}
-    unread_ports = any(path[0] == "models" for path in held if path)
+    unread_ports = _ports_unread(held)
     had = _actions(before)
     for path, action in _actions(profile).items():
         if action == had.get(path):
@@ -271,7 +275,18 @@ def profile_refusals(
         held = {} if seen is None else seen.held
         before = seen.value if seen and isinstance(seen.value, Profile) else None
         found = [*_unknown(profile, before, families)]
-        if (wire := snapshot.profiles.get(profile.name)) is not None:
+        wire = snapshot.profiles.get(profile.name)
+        if wire is not None or before is None:
+            found += subinterface_problems(
+                profile,
+                before,
+                wire,
+                actions=_actions(profile),
+                actions_before=_actions(before),
+                ports_held=_ports_unread(held),
+                rules_held=holding("Profile", held, "QOS") is not None,
+            )
+        if wire is not None:
             found += _dormant(profile, wire)
             found += _switched(profile, wire)
             found += _not_stored(profile, before, wire, held, snapshot.edge_names)

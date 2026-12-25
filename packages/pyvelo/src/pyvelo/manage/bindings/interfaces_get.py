@@ -5,7 +5,12 @@ from typing import Final
 
 from pyvelo.core.json import Json, is_dict
 from pyvelo.manage.bindings.base import Binding, Names, Read, Unrepresentable
-from pyvelo.manage.bindings.helpers import built, module_data, rows_at, segment_ids
+from pyvelo.manage.bindings.helpers import (
+    built,
+    rows_at,
+    segment_ids,
+    stored_models,
+)
 from pyvelo.manage.bindings.interface_rows import (
     UNMODELLED_TYPES,
     RowContext,
@@ -74,8 +79,7 @@ def row_context(wire: ProfileWire) -> RowContext:
 def _models(wire: ProfileWire, names: Names) -> Read[dict[str, ModelSettings]]:
     """The profile's port settings by family; one unreadable family holds them all."""
     del names
-    models = module_data(wire, "deviceSettings").get("models")
-    blocks = models if is_dict(models) else {}
+    blocks = stored_models(wire)
     if unknown := sorted(set(blocks) - FAMILIES):
         return Unrepresentable(f"models: no known device family {', '.join(unknown)}")
     at = row_context(wire)

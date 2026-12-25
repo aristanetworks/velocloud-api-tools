@@ -2,7 +2,7 @@ import copy
 import json
 from datetime import timedelta
 from ipaddress import IPv4Network
-from typing import Annotated, Any, Literal, cast, get_args
+from typing import Annotated, Any, Final, Literal, cast, get_args
 
 import pytest
 import yaml
@@ -347,6 +347,7 @@ def test_a_policy_action_states_its_defaults() -> None:
             "mode": "auto",
             "transport_group": None,
             "port": None,
+            "subinterface": None,
             "loss_pct": None,
             "jitter_ms": None,
         },
@@ -546,6 +547,7 @@ def test_the_profile_schema_lists_the_policy_fields() -> None:
         "mode",
         "transport_group",
         "port",
+        "subinterface",
         "loss_pct",
         "jitter_ms",
     }
@@ -584,9 +586,10 @@ def test_an_ipv6_only_match_refused() -> None:
 
 
 @pytest.mark.parametrize(
-    "target", [{"transport_group": "public-wired"}, {"port": "GE3"}]
+    "target",
+    [{"transport_group": "public-wired"}, {"port": "GE3"}, {"subinterface": 9}],
 )
-def test_a_target_under_auto_steering_refused(target: dict[str, str]) -> None:
+def test_a_target_under_auto_steering_refused(target: dict[str, object]) -> None:
     (name,) = target
     assert problems(Steering, target) == [
         f"{name}: mode auto steers to no target; drop {name}"
@@ -605,6 +608,57 @@ def test_a_target_under_auto_steering_refused(target: dict[str, str]) -> None:
 def test_steering_without_a_target_refused(steering: dict[str, str]) -> None:
     assert problems(Steering, steering) == [
         f"mode: {steering['mode']} steers to a target; give a transport_group or a port"
+    ]
+
+
+TO_SUBINTERFACE: Final[dict[str, Any]] = {
+    "mode": "mandatory",
+    "port": "GE3",
+    "subinterface": 100,
+}
+
+
+@pytest.mark.parametrize(
+    ("steering", "told"),
+    [
+        (
+            {"mode": "mandatory", "transport_group": "public-wired"},
+            "subinterface: only a port has subinterfaces; give its port",
+        ),
+        (
+            {"mode": "error-correction", "port": "GE3", "loss_pct": "4.00"},
+            "subinterface: error-correction cannot steer to a subinterface",
+        ),
+    ],
+)
+def test_a_subinterface_that_steering_cannot_use_refused(
+    steering: dict[str, str], told: str
+) -> None:
+    assert problems(Steering, {**steering, "subinterface": 100}) == [told]
+
+
+@pytest.mark.parametrize("number", [0, 4095])
+def test_a_subinterface_outside_the_vlan_range_refused(number: int) -> None:
+    (told,) = problems(Steering, TO_SUBINTERFACE | {"subinterface": number})
+    assert told.startswith("subinterface: ")
+
+
+@pytest.mark.parametrize("scope", ["any", "internet"])
+def test_direct_traffic_steers_to_a_subinterface(scope: str) -> None:
+    data = {"priority": "high", "scope": scope, "routes": {"internet": "direct"}}
+    action = PolicyAction.model_validate({**data, "steering": TO_SUBINTERFACE})
+    assert (action.steering.port, action.steering.subinterface) == ("GE3", 100)
+
+
+@pytest.mark.parametrize(
+    ("scope", "internet"), [("any", "multi-path"), ("edge", "direct")]
+)
+def test_traffic_that_is_not_direct_steering_to_a_subinterface_refused(
+    scope: str, internet: str
+) -> None:
+    data = {"priority": "high", "scope": scope, "routes": {"internet": internet}}
+    assert problems(PolicyAction, {**data, "steering": TO_SUBINTERFACE}) == [
+        "steering.subinterface: only direct internet traffic steers to a subinterface"
     ]
 
 
