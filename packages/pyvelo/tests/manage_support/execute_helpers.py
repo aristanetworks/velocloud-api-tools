@@ -1,5 +1,6 @@
+import pickle
 import shutil
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
 from dataclasses import replace
 from ipaddress import IPv4Network
 from pathlib import Path
@@ -209,10 +210,48 @@ def others(fake: FakeVco, docs: Documents) -> dict[str, Json]:
     return found
 
 
+class _Prepared(NamedTuple):
+    fake: bytes
+    files: Mapping[Path, bytes]
+
+
+_PREPARED: Final[dict[bytes, _Prepared]] = {}
+
+
+async def prepared(
+    inputs: object, root: Path, prepare: Callable[[], Awaitable[FakeVco]]
+) -> FakeVco:
+    key = pickle.dumps(inputs)
+    if (held := _PREPARED.get(key)) is None:
+        fake = await prepare()
+        files = {
+            path.relative_to(root): path.read_bytes()
+            for path in root.rglob("*")
+            if path.is_file()
+        }
+        held = _PREPARED[key] = _Prepared(pickle.dumps(fake), files)
+    else:
+        for name, content in held.files.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            _ = path.write_bytes(content)
+    fresh = pickle.loads(held.fake)
+    assert isinstance(fresh, FakeVco)
+    return fresh
+
+
+async def applied_to_an_empty_vco(docs: Documents, root: Path) -> FakeVco:
+    async def prepare() -> FakeVco:
+        fake = FakeVco()
+        assert (await run(fake, docs, root)).ok
+        return fake
+
+    return await prepared(docs, root, prepare)
+
+
 async def u1_applied(tmp_path: Path) -> tuple[FakeVco, Path]:
-    fake, root = FakeVco(), tmp_path / "state"
-    assert (await run(fake, DOCS, root)).ok
-    return fake, root
+    root = tmp_path / "state"
+    return await applied_to_an_empty_vco(DOCS, root), root
 
 
 class Applied(NamedTuple):

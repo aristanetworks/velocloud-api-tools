@@ -1,5 +1,4 @@
 import copy
-from collections.abc import AsyncIterator
 from dataclasses import replace
 from pathlib import Path
 from typing import Final, NamedTuple
@@ -24,13 +23,13 @@ from hub_role_ways import (
     HUB,
     OTHER,
     Draft,
-    Files,
+    Start,
     Wanted,
-    Way,
     at,
     backhaul_roles,
     both,
     documents,
+    files_at,
     set_role,
     spoke_vpn,
 )
@@ -93,24 +92,11 @@ CASES: Final = {
 }
 
 
-@pytest.fixture(params=["files", "draft"])
-async def way(
-    request: pytest.FixtureRequest, tmp_path: Path
-) -> AsyncIterator[tuple[FakeVco, Way]]:
-    fake = FakeVco(SPOKE_EDGES_STAGE)
-    if request.param == "files":
-        await record_in(fake, DOCS, tmp_path)
-        yield fake, Files(fake, tmp_path)
-    else:
-        yield fake, Draft(fake)
-
-
 @pytest.mark.parametrize("case", CASES.values(), ids=CASES.keys())
 async def test_hub_roles_are_enabled_before_the_write_and_disabled_after_it(
-    way: tuple[FakeVco, Way], case: Case
+    start: Start, case: Case
 ) -> None:
-    fake, by = way
-    await at(fake, by, Wanted(case.before))
+    fake, by = await start(Wanted(case.before))
     since = len(fake.calls)
     await at(fake, by, Wanted(case.after))
     assert writes(fake, since) == [*case.calls]
@@ -125,10 +111,9 @@ STOPS: Final = [
 
 @pytest.mark.parametrize(("case", "sent"), STOPS)
 async def test_a_run_after_a_stop_sends_only_the_calls_that_were_left(
-    way: tuple[FakeVco, Way], case: Case, sent: int
+    start: Start, case: Case, sent: int
 ) -> None:
-    fake, by = way
-    await at(fake, by, Wanted(case.before))
+    fake, by = await start(Wanted(case.before))
     since, last = len(fake.calls), case.calls[sent - 1]
     fail_read_after(fake, last, case.calls[:sent].count(last))
     stopped = await by.apply(Wanted(case.after))
@@ -140,10 +125,9 @@ async def test_a_run_after_a_stop_sends_only_the_calls_that_were_left(
 
 
 async def test_a_write_that_did_not_clear_the_list_keeps_the_role(
-    way: tuple[FakeVco, Way],
+    start: Start,
 ) -> None:
-    fake, by = way
-    await at(fake, by, Wanted(BACKHAUL))
+    fake, by = await start(Wanted(BACKHAUL))
     since = len(fake.calls)
     fake.leave_unchanged(UPDATE)
     stopped = await by.apply(Wanted(HUB_ONLY))
@@ -162,10 +146,9 @@ async def test_a_write_that_did_not_clear_the_list_keeps_the_role(
     ids=["vpn off, role left", "not listed, role left", "listed, role gone"],
 )
 async def test_a_role_that_differs_from_the_list_is_a_call_to_make(
-    way: tuple[FakeVco, Way], vpn: Vpn | None, *, role: bool, call: str
+    start: Start, vpn: Vpn | None, *, role: bool, call: str
 ) -> None:
-    fake, by = way
-    await at(fake, by, Wanted(vpn))
+    fake, by = await start(Wanted(vpn))
     set_role(fake, on=role)
     since = len(fake.calls)
     await at(fake, by, Wanted(vpn))
@@ -209,9 +192,7 @@ async def test_a_draft_leaves_the_roles_of_a_profile_it_did_not_open(
 async def test_a_hub_the_files_and_the_vco_list_differently_keeps_its_role(
     tmp_path: Path, *, role: bool
 ) -> None:
-    fake = FakeVco(SPOKE_EDGES_STAGE)
-    await record_in(fake, DOCS, tmp_path)
-    await at(fake, Files(fake, tmp_path), Wanted(BACKHAUL))
+    fake, _ = await files_at(tmp_path, Wanted(BACKHAUL))
     spoke_vpn(fake)["backHaulEdges"] = []
     set_role(fake, on=role)
     since = len(fake.calls)
@@ -223,10 +204,7 @@ async def test_a_hub_the_files_and_the_vco_list_differently_keeps_its_role(
 async def test_a_hub_someone_else_listed_without_backhaul_keeps_its_role(
     tmp_path: Path,
 ) -> None:
-    fake = FakeVco(SPOKE_EDGES_STAGE)
-    await record_in(fake, DOCS, tmp_path)
-    files = Files(fake, tmp_path)
-    await at(fake, files, Wanted(HUB_ONLY))
+    fake, _ = await files_at(tmp_path, Wanted(HUB_ONLY))
     await at(fake, Draft(fake), Wanted(both()))
     for row in fake.store.objects.values():
         if (
@@ -243,9 +221,7 @@ async def test_a_hub_someone_else_listed_without_backhaul_keeps_its_role(
 async def test_no_role_is_given_to_a_hub_someone_else_took_off_the_list(
     tmp_path: Path,
 ) -> None:
-    fake = FakeVco(SPOKE_EDGES_STAGE)
-    await record_in(fake, DOCS, tmp_path)
-    await at(fake, Files(fake, tmp_path), Wanted(HUB_ONLY))
+    fake, _ = await files_at(tmp_path, Wanted(HUB_ONLY))
     await at(fake, Draft(fake), Wanted(Vpn()))
     since = len(fake.calls)
     assert not (await run(fake, documents(Wanted(BACKHAUL)), tmp_path)).ok
@@ -272,10 +248,9 @@ async def test_a_hub_someone_else_listed_does_not_stop_the_rest_of_the_run(
 
 
 async def test_a_role_given_to_a_hub_that_was_never_listed_is_taken_away(
-    way: tuple[FakeVco, Way],
+    start: Start,
 ) -> None:
-    fake, by = way
-    await at(fake, by, Wanted(HUB_ONLY))
+    fake, by = await start(Wanted(HUB_ONLY))
     since = len(fake.calls)
     fail_read_after(fake, ENABLE_BACKHAUL, 1)
     assert await by.apply(Wanted(both(OTHER))) is not None
@@ -284,10 +259,9 @@ async def test_a_role_given_to_a_hub_that_was_never_listed_is_taken_away(
 
 
 async def test_a_role_left_on_an_unlisted_hub_goes_with_the_next_settings_write(
-    way: tuple[FakeVco, Way],
+    start: Start,
 ) -> None:
-    fake, by = way
-    await at(fake, by, Wanted(HUB_ONLY))
+    fake, by = await start(Wanted(HUB_ONLY))
     since = len(fake.calls)
     fail_read_after(fake, ENABLE_BACKHAUL, 1)
     assert await by.apply(Wanted(both(OTHER))) is not None
@@ -301,10 +275,9 @@ async def test_a_role_left_on_an_unlisted_hub_goes_with_the_next_settings_write(
 
 
 async def test_a_role_left_from_a_vpn_that_was_off_does_not_stop_the_vpn_coming_on(
-    way: tuple[FakeVco, Way],
+    start: Start,
 ) -> None:
-    fake, by = way
-    await at(fake, by, Wanted(OFF))
+    fake, by = await start(Wanted(OFF))
     set_role(fake, on=True)
     await at(fake, by, Wanted(Vpn(hubs=(OTHER,))))
     assert spoke_vpn(fake)["enabled"] is True
@@ -313,9 +286,7 @@ async def test_a_role_left_from_a_vpn_that_was_off_does_not_stop_the_vpn_coming_
 async def test_a_vpn_that_stops_being_readable_before_its_write_stops_the_run(
     tmp_path: Path,
 ) -> None:
-    fake = FakeVco(SPOKE_EDGES_STAGE)
-    await record_in(fake, DOCS, tmp_path)
-    await at(fake, Files(fake, tmp_path), Wanted(BACKHAUL))
+    fake, _ = await files_at(tmp_path, Wanted(BACKHAUL))
     method = "enterprise/getEnterpriseServices"
     reads = fake.count(method)
 
@@ -336,9 +307,7 @@ async def test_a_vpn_that_stops_being_readable_before_its_write_stops_the_run(
 
 
 async def test_a_role_is_taken_away_before_its_hub_is_deleted(tmp_path: Path) -> None:
-    fake = FakeVco(SPOKE_EDGES_STAGE)
-    await record_in(fake, DOCS, tmp_path)
-    await at(fake, Files(fake, tmp_path), Wanted(BACKHAUL))
+    fake, _ = await files_at(tmp_path, Wanted(BACKHAUL))
     docs = documents(Wanted(OFF))
     retire = docs.target.retire.model_copy(update={"edges": (HUB,)})
     target = docs.target.model_copy(update={"retire": retire})

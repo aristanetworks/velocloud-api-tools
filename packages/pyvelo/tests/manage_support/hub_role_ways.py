@@ -1,9 +1,18 @@
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
-from typing import Any, Final, Protocol
+from typing import Any, Final, Literal, Protocol
 
-from execute_helpers import U1, configuration_named, run, sent_since, writes
+from execute_helpers import (
+    U1,
+    configuration_named,
+    prepared,
+    record_in,
+    run,
+    sent_since,
+    writes,
+)
 from fake_vco import (
     DISABLE_BACKHAUL,
     ENABLE_BACKHAUL,
@@ -13,6 +22,7 @@ from fake_vco import (
     held,
 )
 from fake_vco_seed import Row
+from lab_stages import SPOKE_EDGES_STAGE
 from pyvelo.core.json import copy_json
 from pyvelo.manage.bindings.backhaul_refs import BACKHAUL_REF
 from pyvelo.manage.bindings.vpn_get import HUB_REF
@@ -187,6 +197,28 @@ async def at(fake: FakeVco, way: Way, wanted: Wanted) -> None:
     assert backhaul_roles(fake) == set(
         () if wanted.vpn is None else wanted.vpn.backhaul
     )
+
+
+type WayName = Literal["files", "draft"]
+type Start = Callable[[Wanted], Awaitable[tuple[FakeVco, Way]]]
+
+
+async def started(name: WayName, root: Path, wanted: Wanted) -> tuple[FakeVco, Way]:
+    def way(fake: FakeVco) -> Way:
+        return Files(fake, root) if name == "files" else Draft(fake)
+
+    async def prepare() -> FakeVco:
+        fake = FakeVco(SPOKE_EDGES_STAGE)
+        if name == "files":
+            await record_in(fake, DOCS, root)
+        await at(fake, way(fake), wanted)
+        return fake
+
+    fake = await prepared((name, wanted), root, prepare)
+    return fake, way(fake)
+
+
+files_at: Final = partial(started, "files")
 
 
 def _rule_hubs(rows: Sequence[dict[str, Any]]) -> Iterator[str]:

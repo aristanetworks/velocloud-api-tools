@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Final
 
-from execute_helpers import converged, others, run, store_text
+from execute_helpers import applied_to_an_empty_vco, converged, others, run, store_text
 from fake_vco import CLONE, FakeVco, snapshot_of
 from pyvelo.manage.compare import Action
 from pyvelo.manage.model import Profile
@@ -71,8 +71,7 @@ async def test_interrupted_u1_removes_the_new_profiles_template(
 
 
 async def test_retire_all(tmp_path: Path) -> None:
-    fake = FakeVco()
-    assert (await run(fake, DOCS, tmp_path)).ok
+    fake = await applied_to_an_empty_vco(DOCS, tmp_path)
     report = await run(fake, RETIRED, tmp_path)
     assert report.ok
     assert report.schedule is not None

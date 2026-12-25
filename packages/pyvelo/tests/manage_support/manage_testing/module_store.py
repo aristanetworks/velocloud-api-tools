@@ -43,7 +43,6 @@ them; see ``ModuleStore``.
 
 import copy
 import functools
-import itertools
 import json
 import uuid
 from collections.abc import Callable, Mapping
@@ -258,10 +257,10 @@ class ModuleStore:
         self.edges = {}
         self.vpn_check = vpn_check
         self.fail_calls = set()
-        self._ref_ids: itertools.count[int] = itertools.count(1)
+        self._ref_count: int = 0
         self._writes: int = 0
         self._rule_count: int = 0
-        self._versions: itertools.count[int] = itertools.count(_FIRST_VERSION)
+        self._last_version: int = _FIRST_VERSION - 1
         self._methods: dict[str, Callable[[dict[str, Any]], object]] = {
             "configuration/updateConfigurationModule": self._update,
             "configuration/insertConfigurationModule": self._insert,
@@ -1207,9 +1206,9 @@ class ModuleStore:
             return None
         target = self.objects.get(sent["enterpriseObjectId"])
         if target is None:
-            return {**sent, "id": next(self._ref_ids)}
+            return {**sent, "id": self._new_ref_id()}
         stored: dict[str, Any] = {
-            "id": next(self._ref_ids),
+            "id": self._new_ref_id(),
             "configurationId": sent["configurationId"],
             "moduleId": sent["moduleId"],
             "enterpriseObjectId": sent["enterpriseObjectId"],
@@ -1279,7 +1278,12 @@ class ModuleStore:
         return self._writes in self.fail_writes
 
     def _new_version(self) -> str:
-        return str(next(self._versions))
+        self._last_version += 1
+        return str(self._last_version)
+
+    def _new_ref_id(self) -> int:
+        self._ref_count += 1
+        return self._ref_count
 
     def _returns_data(self, params: Mapping[str, Any]) -> bool:
         return bool(params.get("returnData")) and self.return_data
