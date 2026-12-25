@@ -158,7 +158,7 @@ def _unknown(
             yield path, f"{error}{_choices(use.name, names)}"
 
 
-def _applied(plan: Plan) -> dict[ResourceKey, list[FieldChange]]:
+def applied_changes(plan: Plan) -> dict[ResourceKey, list[FieldChange]]:
     """What *plan* changes in the VCO, by resource."""
     return {
         found.key: [c for c in found.changes if c.outcome is FieldOutcome.APPLY]
@@ -166,7 +166,7 @@ def _applied(plan: Plan) -> dict[ResourceKey, list[FieldChange]]:
     }
 
 
-def _written(
+def profile_write(
     profile: Profile,
     seen: Observation | None,
     wire: ProfileWire | None,
@@ -279,7 +279,7 @@ def profile_refusals(
     *plan* limits it to the fields it changes; None takes each that differs from the
     VCO.
     """
-    applied = None if plan is None else _applied(plan)
+    applied = None if plan is None else applied_changes(plan)
     families = _families(Desired.of(snapshot, "", comment_stamp=None))
     for profile in documents.profiles.values():
         key = ResourceKey("Profile", profile.name)
@@ -290,7 +290,7 @@ def profile_refusals(
         wire = snapshot.profiles.get(profile.name)
         if wire is not None or before is None:
             changes = None if applied is None else applied.get(key, [])
-            found += subinterface_problems(_written(profile, seen, wire, changes))
+            found += subinterface_problems(profile_write(profile, seen, wire, changes))
         if wire is not None:
             found += _dormant(profile, wire)
             found += _switched(profile, wire)

@@ -7,6 +7,8 @@ import pytest
 from execute_helpers import (
     configuration_named,
     device_settings_row,
+    edge_named,
+    provision_spoke,
     run,
     u1_applied,
     writes,
@@ -400,3 +402,103 @@ async def test_a_draft_steers_a_default_rule_to_a_subinterface(tmp_path: Path) -
         assert "GE3 has no enabled subinterface 200" in why
         rule.steering.subinterface = 100
         assert (await draft.plan()).refused == ()
+
+
+OWN: Final = subinterface(300, override=True)
+
+
+def edge_port(fake: FakeVco, name: str = "ut1-spoke-1") -> Row:
+    settings = held(
+        fake, fake.store.stacks[edge_named(fake, name)].edge, "deviceSettings"
+    )
+    (row,) = (r for r in settings["data"]["routedInterfaces"] if r["name"] == "GE3")
+    return row
+
+
+@pytest.mark.parametrize("edge", ["ut1-spoke-1", "unmanaged"])
+async def test_a_port_is_not_made_switched_under_an_edge_s_own_subinterface(
+    tmp_path: Path, edge: str
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    _ = provision_spoke(fake, "unmanaged")
+    edge_port(fake, edge)["subinterfaces"] = [OWN]
+    files = copy_hub_and_spokes(tmp_path)
+    edit(files, SPOKE_FILE, GE3, ACCESS)
+    since = len(fake.calls)
+    report = await run(fake, load(files), state)
+    assert (report.refused or "").endswith(
+        "models.edge6X0.interfaces.GE3: a switched port has no subinterfaces, and edge"
+        f" {edge} has its own on GE3: 300; delete them in the VCO first"
+    )
+    assert writes(fake, since) == []
+
+
+async def test_a_deleted_edge_s_subinterface_does_not_stop_a_switched_port(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    monkeypatch.setattr(fake_vco_behaviours, "_refreshed_routed", lambda rows, _: rows)
+    edge_port(fake, "ut1-spoke-2")["subinterfaces"] = [OWN]
+    files = copy_hub_and_spokes(tmp_path)
+    edit(files, SPOKE_FILE, GE3, ACCESS)
+    (files / "edges/ut1-spoke-2.yaml").unlink()
+    with (files / "target.yaml").open("a") as target:
+        _ = target.write("retire:\n  edges: [ut1-spoke-2]\n")
+    assert (await run(fake, load(files), state)).refused is None
+
+
+@pytest.mark.parametrize(
+    ("port", "changed"),
+    [
+        (
+            ACCESS,
+            {"override": True, "subinterfaces": [OWN]},
+        ),
+        (ACCESS, {"subinterfaces": [subinterface(100)]}),
+        (DISABLED, {"subinterfaces": [OWN]}),
+    ],
+    ids=["edge overrides the port", "inherited subinterface", "port disabled"],
+)
+async def test_a_port_change_that_deletes_no_edge_subinterface_is_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, port: str, changed: Row
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    monkeypatch.setattr(fake_vco_behaviours, "_refreshed_routed", lambda rows, _: rows)
+    edge_port(fake).update(changed)
+    files = copy_hub_and_spokes(tmp_path)
+    edit(files, SPOKE_FILE, GE3, port)
+    report = await run(fake, load(files), state)
+    assert report.refused is None
+
+
+GE1_OFF: Final = (
+    "      GE1: {mode: access, vlan: corp}\n",
+    "      GE1: {mode: disabled}\n",
+)
+
+
+async def test_enabling_a_switched_port_reads_no_other_edge(tmp_path: Path) -> None:
+    fake, state = await u1_applied(tmp_path)
+    files = copy_hub_and_spokes(tmp_path)
+    edit(files, SPOKE_FILE, *GE1_OFF)
+    assert (await run(fake, load(files), state)).ok
+    other = provision_spoke(fake, "unmanaged")
+    edit(files, SPOKE_FILE, *reversed(GE1_OFF))
+    since = len(fake.calls)
+    assert (await run(fake, load(files), state)).refused is None
+    assert other not in [params.get("edgeId") for _, params in fake.calls[since:]]
+
+
+async def test_an_edge_s_subinterface_does_not_stop_a_run_that_holds_the_ports(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    edge_port(fake)["subinterfaces"] = [OWN]
+    settings = device_settings_row(fake, configuration_named(fake, PROFILE))
+    settings["data"]["segments"][0]["css"]["provider"] = {"unknown": 1}
+    files = copy_hub_and_spokes(tmp_path)
+    edit(files, SPOKE_FILE, GE3, ACCESS)
+    edit(files, SPOKE_FILE, "priority: high", "priority: low")
+    since = len(fake.calls)
+    assert (await run(fake, load(files), state)).refused is None
+    assert len(writes(fake, since)) == 1
