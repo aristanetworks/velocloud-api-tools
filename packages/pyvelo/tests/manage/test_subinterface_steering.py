@@ -17,7 +17,7 @@ from fake_vco import FakeVco, held
 from fake_vco_seed import Row
 from pyvelo.manage.bindings.policy_action_get import ROUTE_ACTIONS
 from pyvelo.manage.draft import edit as draft_edit
-from schedule_edits import SPOKE_FILE
+from schedule_edits import SPOKE_FILE, add_spoke_b, move_spoke_1
 from schedule_helpers import copy_hub_and_spokes, edit, load
 
 PROFILE: Final = "ut1-spoke"
@@ -502,3 +502,119 @@ async def test_an_edge_s_subinterface_does_not_stop_a_run_that_holds_the_ports(
     since = len(fake.calls)
     assert (await run(fake, load(files), state)).refused is None
     assert len(writes(fake, since)) == 1
+
+
+SPOKE_B_FILE: Final = "profiles/ut1-spoke-b.yaml"
+MOVE_REFUSED: Final = (
+    "edges/ut1-spoke-1.yaml:profile: GE3 is switched on profile ut1-spoke-b, so moving"
+    " there would delete the edge's own subinterfaces on it: 300; delete them in the"
+    " VCO first"
+)
+
+
+@pytest.mark.parametrize("made", ["before", "in the same run", "switched as it moves"])
+async def test_an_edge_is_not_moved_where_it_loses_its_own_subinterface(
+    tmp_path: Path, made: str
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    files = copy_hub_and_spokes(tmp_path)
+    add_spoke_b(files)
+    if made != "switched as it moves":
+        edit(files, SPOKE_B_FILE, GE3, ACCESS)
+    if made != "in the same run":
+        assert (await run(fake, load(files), state)).ok
+    if made == "switched as it moves":
+        edit(files, SPOKE_B_FILE, GE3, ACCESS)
+    edge_port(fake)["subinterfaces"] = [OWN]
+    move_spoke_1(files)
+    since = len(fake.calls)
+    report = await run(fake, load(files), state)
+    assert (report.refused or "").endswith(MOVE_REFUSED)
+    assert writes(fake, since) == []
+    assert edge_port(fake)["subinterfaces"] == [OWN]
+
+
+@pytest.mark.parametrize("there", ["routed", "made routed as it moves"])
+async def test_an_edge_moves_with_its_own_subinterface_where_the_port_is_routed(
+    tmp_path: Path, there: str
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    files = copy_hub_and_spokes(tmp_path)
+    add_spoke_b(files)
+    if there != "routed":
+        edit(files, SPOKE_B_FILE, GE3, ACCESS)
+        assert (await run(fake, load(files), state)).ok
+        edit(files, SPOKE_B_FILE, ACCESS, GE3)
+    edge_port(fake)["subinterfaces"] = [OWN]
+    move_spoke_1(files)
+    report = await run(fake, load(files), state)
+    assert report.ok, report.refused
+    assert edge_port(fake)["subinterfaces"] == [OWN]
+
+
+@pytest.mark.parametrize("disabled", ["before", "as it moves"])
+async def test_an_edge_is_not_moved_to_a_switched_port_that_is_disabled(
+    tmp_path: Path, disabled: str
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    files = copy_hub_and_spokes(tmp_path)
+    add_spoke_b(files)
+    edit(files, SPOKE_B_FILE, GE3, ACCESS)
+    assert (await run(fake, load(files), state)).ok
+    edit(files, SPOKE_B_FILE, ACCESS, DISABLED)
+    if disabled == "before":
+        assert (await run(fake, load(files), state)).ok
+    edge_port(fake)["subinterfaces"] = [OWN]
+    move_spoke_1(files)
+    since = len(fake.calls)
+    report = await run(fake, load(files), state)
+    assert (report.refused or "").endswith(MOVE_REFUSED)
+    assert writes(fake, since) == []
+
+
+async def test_an_edge_moves_with_its_own_subinterface_to_a_disabled_routed_port(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    files = copy_hub_and_spokes(tmp_path)
+    add_spoke_b(files)
+    edit(files, SPOKE_B_FILE, GE3, DISABLED)
+    edge_port(fake)["subinterfaces"] = [OWN]
+    move_spoke_1(files)
+    report = await run(fake, load(files), state)
+    assert report.ok, report.refused
+    assert edge_port(fake)["subinterfaces"] == [OWN]
+
+
+async def test_an_edge_is_not_moved_to_a_new_profile_with_its_switched_port_disabled(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    files = copy_hub_and_spokes(tmp_path)
+    add_spoke_b(files)
+    edit(files, SPOKE_B_FILE, *GE1_OFF)
+    settings = held(fake, fake.store.stacks[edge_named(fake, "ut1-spoke-1")].edge)
+    settings["data"]["routedInterfaces"].append({"name": "GE1", "subinterfaces": [OWN]})
+    move_spoke_1(files)
+    since = len(fake.calls)
+    report = await run(fake, load(files), state)
+    assert "GE1 is switched on profile ut1-spoke-b" in (report.refused or "")
+    assert writes(fake, since) == []
+
+
+async def test_an_edge_is_not_moved_to_a_switched_port_of_a_held_profile(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    files = copy_hub_and_spokes(tmp_path)
+    add_spoke_b(files)
+    edit(files, SPOKE_B_FILE, GE3, ACCESS)
+    assert (await run(fake, load(files), state)).ok
+    settings = device_settings_row(fake, configuration_named(fake, "ut1-spoke-b"))
+    settings["data"]["segments"][0]["css"]["provider"] = {"unknown": 1}
+    edge_port(fake)["subinterfaces"] = [OWN]
+    move_spoke_1(files)
+    since = len(fake.calls)
+    report = await run(fake, load(files), state)
+    assert (report.refused or "").endswith(MOVE_REFUSED)
+    assert writes(fake, since) == []
