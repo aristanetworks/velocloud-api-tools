@@ -99,7 +99,8 @@ def refs(wire: ConfiguredWire, module: Module, ref: str) -> list[dict[str, Json]
     return module_refs(wire.modules.get(module, {}), ref)
 
 
-def _embedded_name(segment: dict[str, Json]) -> str | None:
+def embedded_segment_name(segment: Mapping[str, Json]) -> str | None:
+    """The name of the segment *segment* embeds; None when it embeds none."""
     embedded = segment.get("segment")
     name = embedded.get("name") if is_dict(embedded) else None
     return name if isinstance(name, str) else None
@@ -107,7 +108,7 @@ def _embedded_name(segment: dict[str, Json]) -> str | None:
 
 def segment_name(segment: dict[str, Json]) -> str:
     """The name of the segment a module's segment entry embeds."""
-    name = _embedded_name(segment)
+    name = embedded_segment_name(segment)
     if name is None:
         raise TypeError(f"a segment entry without a segment name: {segment!r}")
     return name
@@ -125,7 +126,7 @@ def per_segment[T](
     for entry in as_list(entries):
         if not is_dict(entry):
             continue
-        name = _embedded_name(entry)
+        name = embedded_segment_name(entry)
         if name is None:
             return Unrepresentable(
                 f"{MODULE_NAMES[module]}: a segment entry has no segment name"

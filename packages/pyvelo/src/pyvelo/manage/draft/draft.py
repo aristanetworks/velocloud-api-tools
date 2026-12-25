@@ -3,10 +3,12 @@
 from collections.abc import (
     AsyncGenerator,
     Generator,
+    Iterable,
     Mapping,
 )
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Final, NamedTuple, final, override
 
@@ -23,6 +25,8 @@ from pyvelo.manage.draft.building import (
     unread_settings,
 )
 from pyvelo.manage.draft.fields import DraftError, code_text, in_code
+from pyvelo.manage.draft.groups import GroupUsers, delete_refusals, uses_left
+from pyvelo.manage.draft.handle import GroupActions
 from pyvelo.manage.draft.handles import (
     AddressGroupHandle,
     EdgeHandle,
@@ -43,6 +47,7 @@ from pyvelo.manage.draft.nodes import Section, Settings
 from pyvelo.manage.draft.planning import (
     DraftPlan,
     SentCalls,
+    already_gone,
     draft_plan,
     lost_objects,
     names_taken,
@@ -53,6 +58,7 @@ from pyvelo.manage.draft.planning import (
 from pyvelo.manage.execute import Stop, execute
 from pyvelo.manage.execute_context import Context
 from pyvelo.manage.flatten import Flat, flatten
+from pyvelo.manage.group_use import FoundUses, group_uses
 from pyvelo.manage.load import Documents
 from pyvelo.manage.markers import references
 from pyvelo.manage.model import (
@@ -63,6 +69,7 @@ from pyvelo.manage.model import (
     Target,
 )
 from pyvelo.manage.model.profile import Vpn
+from pyvelo.manage.model.target import NamedObjects
 from pyvelo.manage.observe import ObserveError
 from pyvelo.manage.own_rules import edges_on
 from pyvelo.manage.plan import resource_order
@@ -109,6 +116,7 @@ class _Shown(NamedTuple):
 
     plan: DraftPlan
     values: _Values
+    deleted: frozenset[ResourceKey]
 
 
 class _Run(NamedTuple):
@@ -141,6 +149,7 @@ class Draft(NewGroups):
         self._managed = self._managed_now()
         self._read: dict[ResourceKey, Observation] = {}
         self._nodes: dict[ResourceKey, Section] = {}
+        self._deleted: frozenset[ResourceKey] = frozenset()
         self._shown: _Shown | None = None
         self._closed: str | None = None
 
@@ -154,11 +163,53 @@ class Draft(NewGroups):
 
     async def address_group(self, name: str) -> AddressGroupHandle:
         """The address group named *name*, to read and edit; many rules can use it."""
-        return AddressGroupHandle(await self._opened(ResourceKey("AddressGroup", name)))
+        key = ResourceKey("AddressGroup", name)
+        return AddressGroupHandle(await self._opened(key), self._group_actions(key))
 
     async def service_group(self, name: str) -> ServiceGroupHandle:
         """The service group named *name*, to read and edit; many rules can use it."""
-        return ServiceGroupHandle(await self._opened(ResourceKey("ServiceGroup", name)))
+        key = ResourceKey("ServiceGroup", name)
+        return ServiceGroupHandle(await self._opened(key), self._group_actions(key))
+
+    @override
+    def _group_actions(self, key: ResourceKey) -> GroupActions:
+        return GroupActions(partial(self._users, key), partial(self._delete, key))
+
+    async def _users(self, key: ResourceKey) -> GroupUsers:
+        self._check_open()
+        found = FoundUses((), ())
+        if key in self._read:
+            if moved := await self._moved_groups([key]):
+                raise DraftError(*moved)
+            found = await self._stored_uses([key])
+        return GroupUsers(key, found.uses, found.not_checked, self._has_edits())
+
+    async def _moved_groups(self, groups: Iterable[ResourceKey]) -> tuple[str, ...]:
+        with _as_draft_error():
+            told = [await self._enterprise.moved_group(key) for key in groups]
+        return tuple(why for why in told if why is not None)
+
+    async def _stored_uses(self, groups: Iterable[ResourceKey]) -> FoundUses:
+        by_id = {self._enterprise.group_id(key): key for key in groups}
+        number = self._enterprise.identity.enterprise_id
+        with _as_draft_error():
+            return await group_uses(self._client, number, by_id)
+
+    def _has_edits(self) -> bool:
+        try:
+            values = self._values()
+        except DraftError:
+            return True
+        stored = {key: found.value for key, found in self._read.items()}
+        return bool(self._deleted) or any(
+            stored.get(key) != value for key, value in values.items()
+        )
+
+    def _delete(self, key: ResourceKey) -> None:
+        self._check_open()
+        self._nodes.pop(key).removed = True
+        if key in self._read:
+            self._deleted |= {key}
 
     @override
     def _add_group(self, key: ResourceKey, settings: Settings) -> Section:
@@ -166,13 +217,18 @@ class Draft(NewGroups):
         label = label_of(key)
         node = Section(None, label, model=RESOURCES[key.kind])
         node.write("name", key.name)
-        if held := group_named(key.name, [*self._enterprise.groups, *self._nodes]):
+        if held := group_named(key.name, self._group_names()):
             told = (
                 f"open it with {opener_of(held.kind)}({held.name!r})"
                 if held.kind == key.kind
                 else "address groups and service groups cannot share a name"
             )
             raise DraftError(f"{label}: {label_of(held)} has this name; {told}")
+        if held := group_named(key.name, self._deleted):
+            raise DraftError(
+                f"{label}: {label_of(held)} is deleted in this draft; apply that"
+                " before you use its name again"
+            )
         if self._is_managed(key):
             raise DraftError(self._managed_text(key))
         node.write_all(settings)
@@ -183,7 +239,7 @@ class Draft(NewGroups):
         """What the edits so far would change and send; nothing is sent."""
         self._check_open()
         values, plan, _ = await self._planned(sends=False)
-        self._shown = _Shown(plan, values)
+        self._shown = _Shown(plan, values, self._deleted)
         return plan
 
     async def apply(self) -> Applied:
@@ -202,7 +258,10 @@ class Draft(NewGroups):
             raise DraftError(_replanned(shown, plan))
         self._shown = None
         await self._send(run)
-        self._enterprise.keep(run.context.snapshot, run.store.state.ids)
+        self._enterprise.keep(run.context.snapshot, run.store.state.ids, self._deleted)
+        for key in self._deleted:
+            del self._read[key]
+        self._deleted = frozenset()
         for key, found in read_snapshot(run.context.snapshot).items():
             self._read[key] = found
             if key in self._nodes:
@@ -258,7 +317,8 @@ class Draft(NewGroups):
 
     def _refuse_newly_managed(self) -> None:
         self._managed = self._managed_now()
-        if managed := [key for key in self._nodes if self._is_managed(key)]:
+        held = (*self._nodes, *self._deleted)
+        if managed := [key for key in held if self._is_managed(key)]:
             found = "\n".join(
                 f"{self._managed_text(key, 'now ')}; nothing was sent"
                 for key in managed
@@ -269,7 +329,10 @@ class Draft(NewGroups):
         """Whether an object differs from the plan or, opened later, its reading."""
         planned = {key: found.value for key, found in self._read.items()}
         planned |= shown.values
-        return any(planned.get(key) != value for key, value in self._values().items())
+        now = self._values()
+        if shown.deleted != self._deleted or shown.values.keys() - now.keys():
+            return True
+        return any(planned.get(key) != value for key, value in now.items())
 
     def close(self, why: str) -> None:
         """Refuse any further use of the draft, saying *why*."""
@@ -313,6 +376,8 @@ class Draft(NewGroups):
         self._check_open()
         if key in self._nodes:
             return self._nodes[key]
+        if key in self._deleted:
+            raise DraftError(f"{label_of(key)} was deleted in this draft")
         found, label = await self._load(key), label_of(key)
         if self._is_managed(key):
             raise DraftError(self._managed_text(key))
@@ -320,6 +385,11 @@ class Draft(NewGroups):
             raise DraftError(f"{label} cannot be read, so not edited: {reason}")
         node = self._nodes[key] = object_node(label, found.value, found.held)
         return node
+
+    def _group_names(self) -> list[ResourceKey]:
+        """The groups of the VCO and the draft, less those deleted here."""
+        stored = (key for key in self._enterprise.groups if key not in self._deleted)
+        return [*stored, *self._nodes]
 
     @property
     def _new(self) -> tuple[ResourceKey, ...]:
@@ -337,17 +407,24 @@ class Draft(NewGroups):
         waiting = list(values)
         while waiting:
             for key in sorted(references(found[waiting.pop()]), key=resource_order):
-                if key not in found and self._enterprise.lists(key):
+                if key in found or key in self._deleted:
+                    continue
+                if self._enterprise.lists(key):
                     found[key] = (await self._load(key)).value
                     waiting.append(key)
         return found
 
-    def _documents(self, resources: Mapping[ResourceKey, Resource]) -> Documents:
+    def _documents(
+        self,
+        resources: Mapping[ResourceKey, Resource],
+        retired: Iterable[ResourceKey] = (),
+    ) -> Documents:
         target = Target(
             kind="Target",
             name=_NAME,
             vco=_NAME,
             enterprise=self._enterprise.identity.name,
+            retire=NamedObjects.of(retired),
         )
         files = {key: PurePosixPath(label_of(key)) for key in resources}
         return Documents.of(target, resources, files)
@@ -371,12 +448,12 @@ class Draft(NewGroups):
             found[key] = value.model_copy(update={"segments": segments})
         return found
 
-    def _readings(self, values: _Values) -> dict[ResourceKey, Flat]:
+    def _readings(self, keys: Iterable[ResourceKey]) -> dict[ResourceKey, Flat]:
         return {
             key: flatten(found.value)
             if (found := self._read.get(key))
             else Flat({}, frozenset())
-            for key in values
+            for key in keys
         }
 
     def _refused(
@@ -408,10 +485,21 @@ class Draft(NewGroups):
     async def _planned(self, *, sends: bool) -> tuple[_Values, DraftPlan, _Run | None]:
         values = self._values()
         resources = await self._with_references(values)
-        if refused := self._refused(values, resources):
+        read = self._read.items()
+        before = {key: found.value for key, found in read if key in resources}
+        in_use = uses_left(self._deleted, before, resources)
+        refused = () if in_use else self._refused(values, resources)
+        if not refused:
+            refused = await self._moved_groups(self._deleted)
+        if not refused and self._deleted:
+            found = await self._stored_uses(self._deleted)
+            left = uses_left(self._deleted, before, resources, found.uses)
+            refused = delete_refusals(left, found, before)
+        if refused:
             return values, DraftPlan(refused=refused), None
-        documents = self._documents(resources)
-        stored = [key for key in resources if key in self._read]
+        documents = self._documents(resources, self._deleted)
+        stored = [key for key in (*resources, *self._deleted) if key in self._read]
+        opened = self._readings([*values, *self._deleted])
         ids = {key: self._enterprise.ids[key] for key in stored}
         readings = {key: observed_flat(self._read[key]) for key in stored}
         logical_id = self._enterprise.identity.logical_id
@@ -433,18 +521,22 @@ class Draft(NewGroups):
             why = (
                 lost_objects(planned.refusals)
                 if found is None
-                else outside_changes(found, self._readings(values))
+                else outside_changes(found, opened)
             )
             why = why or tuple(f"{label_of(u.profile)}: {u}" for u in planned.in_use)
             refused = why or (planned.refused or "the engine refused the plan",)
             return values, DraftPlan(refused=refused), None
         snapshot = planned.context.snapshot
-        renamed = renamed_groups(snapshot, ids)
-        if moved := (*renamed, *names_taken(snapshot.as_read, self._new)):
+        moved = (
+            *renamed_groups(snapshot, ids),
+            *names_taken(snapshot.as_read, self._new),
+            *already_gone(planned.plan, self._deleted),
+        )
+        if moved:
             refused = tuple(f"{why}; {OPEN_NEW}" for why in moved)
             return values, DraftPlan(refused=refused), None
         schedule = full_schedule(planned)
-        plan = draft_plan(planned.plan, schedule, self._readings(values))
+        plan = draft_plan(planned.plan, schedule, opened)
         if plan.changes:
             plan = await self._with_edges(plan, values, planned, names=not sends)
         return values, plan, _Run(schedule, planned.context, store)

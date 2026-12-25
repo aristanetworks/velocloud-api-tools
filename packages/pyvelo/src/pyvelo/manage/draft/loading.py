@@ -1,7 +1,7 @@
 """Reading the objects a draft edits, and those they refer to, from one enterprise."""
 
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Final, NamedTuple, Self
@@ -16,6 +16,7 @@ from pyvelo.manage.model import KIND_NOUNS, ResourceKey, kind_noun
 from pyvelo.manage.observe import (
     Listing,
     catalogue_of,
+    list_object_groups,
     list_objects,
     read_edge,
     read_own_enterprise,
@@ -23,11 +24,20 @@ from pyvelo.manage.observe import (
 )
 from pyvelo.manage.ownership import Kind, ObjectGroupKind, is_object_group
 from pyvelo.manage.read import Observation, read_resource
-from pyvelo.manage.snapshot import EdgeWire, ProfileWire, Snapshot, vco_id, vco_name
+from pyvelo.manage.snapshot import (
+    EdgeWire,
+    ProfileWire,
+    Snapshot,
+    by_name,
+    vco_id,
+    vco_name,
+)
 from pyvelo.manage.state import StateError
 from pyvelo.manage.state_files import read_state
 
 OPEN_NEW: Final = "open a new draft"
+SINCE: Final = "in the VCO since the draft read it"
+REOPEN: Final = f"{SINCE}; {OPEN_NEW}"
 
 
 def label_of(key: ResourceKey) -> str:
@@ -90,6 +100,27 @@ class Enterprise:
         groups = self.listing.groups.items()
         return group_keys({kind: map(vco_name, rows) for kind, rows in groups})
 
+    def group_id(self, key: ResourceKey) -> str:
+        """The logical ID of the object group *key*; DraftError if it is not listed."""
+        for row in self._rows(key.kind):
+            if vco_name(row) == key.name:
+                return str(row["logicalId"])
+        raise DraftError(self.missing(key))
+
+    async def moved_group(self, key: ResourceKey) -> str | None:
+        """How the object group *key* is no longer the one read; None when it is."""
+        if not is_object_group(kind := key.kind):
+            raise TypeError(f"{label_of(key)} is not an object group")
+        rows = await list_object_groups(self.client, self.listing.enterprise_id, kind)
+        names = {vco_id(row): vco_name(row) for row in rows}
+        if (name := names.get(self.ids[key])) == key.name:
+            return None
+        if name is not None:
+            change = "renamed"
+        else:
+            change = "replaced" if key.name in names.values() else "deleted"
+        return f"{label_of(key)}: {change} {REOPEN}"
+
     def missing(self, key: ResourceKey, new: Iterable[ResourceKey] = ()) -> str:
         """That there is no *key*, and which names there are, *new* ones included."""
         added = (each.name for each in new if each.kind == key.kind)
@@ -103,16 +134,25 @@ class Enterprise:
             self.catalogue, self._profiles, self._edges, self.listing.groups
         )
 
-    def keep(self, read: Snapshot, ids: Mapping[ResourceKey, int]) -> None:
+    def keep(
+        self,
+        read: Snapshot,
+        ids: Mapping[ResourceKey, int],
+        deleted: Collection[ResourceKey],
+    ) -> None:
         """Take the objects of *read*, a later reading, and *ids*, as they are now."""
-        self.ids.update(ids)
+        self.ids = {k: n for k, n in {**self.ids, **ids}.items() if k not in deleted}
         self._profiles.update(read.profiles)
         self._edges.update(read.edges)
         now = read.object_groups
         self.listing = replace(
             self.listing,
             groups={
-                kind: [*{**{vco_name(row): row for row in rows}, **now[kind]}.values()]
+                kind: [
+                    row
+                    for name, row in (by_name(rows) | dict(now[kind])).items()
+                    if ResourceKey(kind, name) not in deleted
+                ]
                 for kind, rows in self.listing.groups.items()
             },
         )

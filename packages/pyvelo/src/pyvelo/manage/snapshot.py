@@ -45,6 +45,8 @@ MODULE_NAMES: Final[Mapping[Module, str]] = {
 PROFILE_MODULES: Final[frozenset[Module]] = frozenset(
     {"deviceSettings", "QOS", "firewall"}
 )
+type RuleModule = Literal["firewall", "QOS"]
+RULE_MODULES: Final[tuple[RuleModule, ...]] = ("firewall", "QOS")
 EDGE_MODULES: Final[frozenset[Module]] = frozenset({"deviceSettings", "firewall"})
 EDGE_MODULES_IF_PRESENT: Final[frozenset[Module]] = frozenset({"QOS", "WAN"})
 
@@ -196,6 +198,30 @@ def _listed_modules(configuration: Mapping[str, Json]) -> dict[str, dict[str, Js
     return modules_by_name(_rows(configuration["modules"]))
 
 
+def _own_and_profile(
+    stack: Sequence[Mapping[str, Json]],
+) -> tuple[Mapping[str, Json], Mapping[str, Json]]:
+    match stack:
+        case [own, profile]:
+            return own, profile
+        case _:
+            raise ValueError(
+                f"its configuration stack holds {len(stack)} configurations"
+            )
+
+
+def own_rule_modules(
+    stack: Sequence[Mapping[str, Json]],
+) -> dict[str, dict[str, Json]]:
+    """The modules with rules that an edge has of its own, by name.
+
+    One that its configuration does not list is left out: it has no such rules.
+    """
+    own, _ = _own_and_profile(stack)
+    modules = _listed_modules(own)
+    return _required(modules, frozenset(RULE_MODULES) & modules.keys())
+
+
 def edge_from_stack(
     record: Mapping[str, Json],
     stack: Sequence[Mapping[str, Json]],
@@ -205,13 +231,7 @@ def edge_from_stack(
 
     Its profile is the one in *profiles* of that name, else the stack's.
     """
-    match stack:
-        case [own, profile]:
-            pass
-        case _:
-            raise ValueError(
-                f"its configuration stack holds {len(stack)} configurations"
-            )
+    own, profile = _own_and_profile(stack)
     found = profiles.get(vco_name(profile))
     if found is None:
         found = profile_wire(profile, _listed_modules(profile))

@@ -68,7 +68,7 @@ _POLICY_RULE: Final = 'branch.business_policy["web"]'
 _DEFAULT_RULE: Final = 'branch.default_rules["Default-Any-Other"]'
 _NEIGHBOR: Final = 'edge.bgp.neighbors["192.0.2.1"]'
 _FILTER_RULE: Final = 'edge.bgp.filters["corp"][0]'
-_GROUP: Final = frozenset({"add", "remove"})
+_GROUP: Final = frozenset({"add", "remove", "used_by", "delete"})
 _FILE_ONLY: Final = frozenset({"kind", "version", "renamed_from"})
 _TEXT_TYPES: Final[tuple[object, ...]] = (IPv4Address, IPv4Network)
 
@@ -301,6 +301,8 @@ def test_choices_are_offered_inside_a_call_and_a_mapping(
         'draft.new_address_group("a", ["10.30.0.0/16"])',
         'draft.new_service_group("a", tcp=443)',
         'draft.new_service_group("a", ports=[443])',
+        "guests.delete(5)",
+        "guests.used_by().uses",
         "guests.prefixes = 5",
         "guests.prefixes = [5]",
         'guests.domains = "login.example.com"',
@@ -369,5 +371,7 @@ branch.firewall.add_first("block-guest", action="deny", source="10.20.0.0/16")
     services.tcp = entries
     draft.new_address_group("visitors", domains=["login.example.com"])
     draft.new_service_group("web", tcp=[80, 443]).add(udp=[443])
+    print(await guests.used_by(), (await services.used_by()).uses)
+    services.delete()
     print(guests.name, services.tcp, services.icmp)"""
     assert editor.problems(lines) == []

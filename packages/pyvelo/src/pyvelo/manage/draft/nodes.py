@@ -118,7 +118,8 @@ class _Node:
     def check_held(self) -> None:
         """Refuse an edit or a read of what was removed or could not be read."""
         if self.removed:
-            raise DraftError(f"{self.where} was removed from the draft")
+            how = "removed from the draft" if self.parent else "deleted in this draft"
+            raise DraftError(f"{self.where} was {how}")
         if self.lost is not None:
             raise DraftError(f"{self.where} cannot be read: {self.lost}")
         if self.parent is not None:

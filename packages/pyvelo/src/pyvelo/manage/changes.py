@@ -76,13 +76,13 @@ DELETED: Final = "- deleted"
 
 
 @dataclass(frozen=True)
-class CreatedObject(Change):
-    """A new object, by its name; its settings follow as changes of their own."""
+class WholeObject(Change):
+    """An object created or deleted, by its name; its settings follow as changes."""
 
     @override
     def __str__(self) -> str:
-        """That it is new."""
-        return CREATED
+        """Which of the two."""
+        return CREATED if self.before is ABSENT else DELETED
 
 
 @dataclass(frozen=True)

@@ -1,7 +1,7 @@
 """The VCO and enterprise a configuration is applied to."""
 
-from collections.abc import Callable, Mapping
-from typing import Annotated, Final, Literal, NamedTuple
+from collections.abc import Callable, Iterable, Mapping
+from typing import Annotated, Final, Literal, NamedTuple, Self
 
 from pydantic import StringConstraints
 
@@ -35,6 +35,14 @@ class NamedObjects(UserModel):
     """Address groups, by name; each is gone from objects/address-groups/."""
     service_groups: SortedSet[ObjectName] = ()
     """Service groups, by name; each is gone from objects/service-groups/."""
+
+    @classmethod
+    def of(cls, keys: Iterable[ResourceKey]) -> Self:
+        """The objects of *keys*."""
+        names: dict[str, list[str]] = {}
+        for key in keys:
+            names.setdefault(LIST_FIELDS[key.kind].name, []).append(key.name)
+        return cls.model_validate(names)
 
     def keys(self) -> frozenset[ResourceKey]:
         """The key of every object named."""

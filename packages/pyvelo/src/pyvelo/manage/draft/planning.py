@@ -7,7 +7,7 @@ from typing import Final, NamedTuple, override
 from pyvelo.core.json import ABSENT
 from pyvelo.manage.changes import (
     Change,
-    CreatedObject,
+    WholeObject,
     Wording,
     change_lines,
     changes_of,
@@ -23,7 +23,7 @@ from pyvelo.manage.compare import (
     same_value,
 )
 from pyvelo.manage.draft.fields import code_text, only_choices
-from pyvelo.manage.draft.loading import OPEN_NEW, group_keys, group_named, label_of
+from pyvelo.manage.draft.loading import REOPEN, SINCE, group_keys, group_named, label_of
 from pyvelo.manage.execute_context import call_fields
 from pyvelo.manage.flatten import FieldPath, Flat, is_model
 from pyvelo.manage.life import Life
@@ -46,8 +46,6 @@ from pyvelo.manage.steps import (
 )
 from pyvelo.wire.fills import block_name
 
-_SINCE: Final = "in the VCO since the draft read it"
-_REOPEN: Final = f"{_SINCE}; {OPEN_NEW}"
 _LOST: Final[Mapping[Refusing, str]] = {
     Life.REPLACED: "replaced",
     Life.LOST: "deleted",
@@ -169,7 +167,7 @@ def renamed_groups(
         for row in rows.values()
     }
     return tuple(
-        f"{label_of(key)}: renamed {_SINCE}"
+        f"{label_of(key)}: renamed {SINCE}"
         for key, number in ids.items()
         if names.get((key.kind, number), key.name) != key.name
     )
@@ -178,8 +176,10 @@ def renamed_groups(
 def _changes(found: ResourceComparison) -> Iterator[Change]:
     key, label = found.key, label_of(found.key)
     offered = [change for change in found.changes if _offered(key, change)]
-    if found.action is Action.CREATE:
-        yield CreatedObject(label, "name", ABSENT, key.name)
+    if found.action in {Action.CREATE, Action.REMOVE}:
+        new = found.action is Action.CREATE
+        names = (ABSENT, key.name) if new else (key.name, ABSENT)
+        yield WholeObject(label, "name", *names)
         offered = [c for c in offered if source_of(key.kind, c.path) is not None]
     yield from changes_of(key, label, offered, _IN_CODE)
 
@@ -199,16 +199,28 @@ def names_taken(snapshot: Snapshot, new: Iterable[ResourceKey]) -> tuple[str, ..
     )
 
 
+def already_gone(plan: Plan, deleted: Iterable[ResourceKey]) -> tuple[str, ...]:
+    """Which *deleted* objects someone else has deleted: *plan* leaves them out."""
+    planned = {found.key for found in plan.resources}
+    return tuple(
+        f"{label_of(key)}: deleted {SINCE}" for key in deleted if key not in planned
+    )
+
+
 def _told(found: ResourceComparison) -> str:
     """Why *found* is refused, as a draft says it."""
-    if found.refusal is RefusalKind.NOT_OURS:
-        return f"created {_REOPEN}"
-    return found.reason or found.action
+    match found.refusal:
+        case RefusalKind.NOT_OURS:
+            return f"created {REOPEN}"
+        case RefusalKind.HELD_DELETE:
+            return "not deleted, as some of its entries cannot be read"
+        case _:
+            return found.reason or found.action
 
 
 def lost_objects(refusals: Iterable[Refusal]) -> tuple[str, ...]:
     """Why no plan could be made: each object that is no longer the one read."""
-    return tuple(f"{label_of(r.key)}: {_LOST[r.life]} {_REOPEN}" for r in refusals)
+    return tuple(f"{label_of(r.key)}: {_LOST[r.life]} {REOPEN}" for r in refusals)
 
 
 def outside_changes(plan: Plan, edited: Mapping[ResourceKey, Flat]) -> tuple[str, ...]:
@@ -225,21 +237,28 @@ def outside_changes(plan: Plan, edited: Mapping[ResourceKey, Flat]) -> tuple[str
         and not same_value(change.desired, edited[key].leaves.get(change.path, ABSENT))
     ]
     changed = [
-        f"{label_of(key)}: {_setting(key, change.path)} changed {_REOPEN}"
+        f"{label_of(key)}: {_setting(key, change.path)} changed {REOPEN}"
         for key, change in _of(plan, edited)
         if change.outcome in OUTSIDE
     ]
     gone = [
-        f"{label_of(found.key)}: deleted {_REOPEN}"
+        f"{label_of(found.key)}: deleted {REOPEN}"
         for found in plan.resources
         if found.action is Action.MISSING
+    ]
+    renamed = [
+        f"{label_of(found.key)}: renamed {REOPEN}"
+        for found in plan.resources
+        if found.action is Action.REMOVE and found.reason is not None
     ]
     refused = [
         f"{label_of(found.key)}: {_told(found)}"
         for found in plan.resources
-        if found.key in edited and found.action is Action.REFUSE
+        if found.key in edited
+        and found.action is Action.REFUSE
+        and found.refusal is not RefusalKind.RETIRED_CHANGED
     ]
-    return (*unread, *changed, *gone, *refused)
+    return (*unread, *changed, *gone, *renamed, *refused)
 
 
 def _held(schedule: Schedule, edited: Collection[ResourceKey]) -> tuple[str, ...]:

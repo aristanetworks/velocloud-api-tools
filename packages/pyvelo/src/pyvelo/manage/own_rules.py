@@ -4,13 +4,12 @@ from collections.abc import Iterator, Mapping
 
 from pyvelo.client.enums.edge import GetEnterpriseEdgeListWith
 from pyvelo.client.protocol import VcoClientProtocol
-from pyvelo.client.schemas.enterprise import GetEnterpriseEdgeList
 from pyvelo.core.json import Json, is_dict
 from pyvelo.manage.bindings.base import Read, Unrepresentable
 from pyvelo.manage.bindings.calls.ids import enterprise_of
 from pyvelo.manage.bindings.helpers import as_list, as_object, per_segment
 from pyvelo.manage.model import ResourceKey
-from pyvelo.manage.observe import ObserveError, checked_read, read_edge
+from pyvelo.manage.observe import ObserveError, list_edges, read_edge
 from pyvelo.manage.snapshot import EdgeWire, Snapshot, vco_id, vco_name
 
 
@@ -54,14 +53,8 @@ async def edges_on(
     if snapshot.edge_names.keys() <= read.keys():
         return tuple(e for e in read.values() if is_on(e, snapshot, profile))
     enterprise_id = enterprise_of(snapshot)
-    rows = await checked_read(
-        "the edge list",
-        client.enterprise.get_enterprise_edge_list_rows(
-            GetEnterpriseEdgeList(
-                enterprise_id=enterprise_id,
-                with_=[GetEnterpriseEdgeListWith.CONFIGURATION],
-            )
-        ),
+    rows = await list_edges(
+        client, enterprise_id, [GetEnterpriseEdgeListWith.CONFIGURATION]
     )
     return tuple(
         [
