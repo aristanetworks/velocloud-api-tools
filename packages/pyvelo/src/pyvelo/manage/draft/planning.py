@@ -2,7 +2,7 @@
 
 from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
-from typing import Final, override
+from typing import Final, NamedTuple, override
 
 from pyvelo.core.json import ABSENT
 from pyvelo.manage.changes import (
@@ -14,20 +14,24 @@ from pyvelo.manage.changes import (
 )
 from pyvelo.manage.compare import OUTSIDE, Action, FieldChange, FieldOutcome, same_value
 from pyvelo.manage.draft.fields import code_text, only_choices
-from pyvelo.manage.draft.loading import label_of
+from pyvelo.manage.draft.loading import OPEN_NEW, label_of
+from pyvelo.manage.execute_context import call_fields
 from pyvelo.manage.flatten import FieldPath, Flat, is_model
 from pyvelo.manage.life import Life
 from pyvelo.manage.lifecycle import Refusal, Refusing
 from pyvelo.manage.model import RESOURCES, ResourceKey
 from pyvelo.manage.model_path import known_steps
+from pyvelo.manage.operations import is_group_update
+from pyvelo.manage.ownership import is_object_group
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.rule_comments import comments_added
 from pyvelo.manage.schedule import Schedule
-from pyvelo.manage.snapshot import MODULE_NAMES
-from pyvelo.manage.steps import HoldCause, Write, count_of_defaults, render_step
+from pyvelo.manage.snapshot import MODULE_NAMES, Snapshot, vco_id, vco_name
+from pyvelo.manage.steps import HoldCause, Step, Write, count_of_defaults, render_step
 from pyvelo.wire.fills import block_name
 
-_REOPEN: Final = "in the VCO since the draft read it; open a new draft"
+_SINCE: Final = "in the VCO since the draft read it"
+_REOPEN: Final = f"{_SINCE}; {OPEN_NEW}"
 _LOST: Final[Mapping[Refusing, str]] = {
     Life.REPLACED: "replaced",
     Life.LOST: "deleted",
@@ -39,7 +43,7 @@ class AddedDefaults:
     """The defaults one write also adds, as a save in the VCO's own pages does."""
 
     object: str
-    """The profile or edge, such as profile Branch."""
+    """The object, such as profile Branch."""
     settings: str
     """The group of settings written, such as business policy."""
     names: tuple[str, ...]
@@ -110,6 +114,19 @@ def _notes(plan: Plan, edited: Collection[ResourceKey]) -> Iterator[str]:
             )
 
 
+def _shared(plan: Plan, edited: Collection[ResourceKey]) -> Iterator[str]:
+    for found in plan.resources:
+        if (
+            found.key in edited
+            and is_object_group(found.key.kind)
+            and found.action is Action.UPDATE
+        ):
+            yield (
+                f"{label_of(found.key)}: shared, so the change reaches every rule that"
+                " uses it"
+            )
+
+
 def _offered(key: ResourceKey, change: FieldChange) -> bool:
     """Whether a draft offers the setting; one with a single choice it fills in."""
     steps = known_steps(RESOURCES[key.kind], change.path[:-1])
@@ -124,6 +141,22 @@ def _of(
         if found.key in edited:
             changes = (c for c in found.changes if _offered(found.key, c))
             yield from ((found.key, change) for change in changes)
+
+
+def renamed_groups(
+    snapshot: Snapshot, ids: Mapping[ResourceKey, int]
+) -> tuple[str, ...]:
+    """That an object group of *ids* has another name in *snapshot*, for each."""
+    names = {
+        (kind, vco_id(row)): vco_name(row)
+        for kind, rows in snapshot.as_read.object_groups.items()
+        for row in rows.values()
+    }
+    return tuple(
+        f"{label_of(key)}: renamed {_SINCE}"
+        for key, number in ids.items()
+        if names.get((key.kind, number), key.name) != key.name
+    )
 
 
 def lost_objects(refusals: Iterable[Refusal]) -> tuple[str, ...]:
@@ -172,6 +205,37 @@ def _held(schedule: Schedule, edited: Collection[ResourceKey]) -> tuple[str, ...
     )
 
 
+class SentCalls(NamedTuple):
+    """The calls that steps send: an object group's updates go out as one."""
+
+    lines: tuple[str, ...]
+    """Each call, in the order sent."""
+    numbers: tuple[int, ...]
+    """The number, from 1, of the call that sends each step."""
+
+
+def sent_calls(steps: Iterable[Step]) -> SentCalls:
+    """The calls that *steps* send."""
+    lines: list[str] = []
+    numbers: list[int] = []
+    updated: dict[ResourceKey, int] = {}
+    for step in steps:
+        if isinstance(step, Write):
+            lines.append(render_step(replace(step, completes=())))
+        elif not is_group_update(step.operation):
+            lines.append(render_step(step))
+        elif step.resource not in updated:
+            lines.append(render_step(step))
+            updated[step.resource] = len(lines)
+        else:
+            fields = ", ".join(path[-1] for path in call_fields(step.operation))
+            lines[updated[step.resource] - 1] += f", {fields}"
+            numbers.append(updated[step.resource])
+            continue
+        numbers.append(len(lines))
+    return SentCalls(tuple(lines), tuple(numbers))
+
+
 def draft_plan(
     plan: Plan, schedule: Schedule, edited: Mapping[ResourceKey, Flat]
 ) -> DraftPlan:
@@ -199,12 +263,7 @@ def draft_plan(
     )
     return DraftPlan(
         changes,
-        tuple(
-            render_step(
-                replace(step, completes=()) if isinstance(step, Write) else step
-            )
-            for step in schedule.steps
-        ),
+        sent_calls(schedule.steps).lines,
         tuple(
             AddedDefaults(
                 label_of(write.resource),
@@ -214,5 +273,5 @@ def draft_plan(
             for write in writes
             if write.completes
         ),
-        tuple(_notes(plan, edited)),
+        (*_notes(plan, edited), *_shared(plan, edited)),
     )

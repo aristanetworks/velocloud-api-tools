@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import Final
 
 from change_sets import sets_in_order
+from draft_helpers import stored_object
 from execute_helpers import chain, converged, run, store_text, u1_applied
 from fake_vco import UPDATE, FakeVco, rpc
 from fake_vco_behaviours import Row, group_ids_used
@@ -28,7 +29,7 @@ def only_rules_on(data: Row, group: str) -> Row:
 
 
 def add_foreign_rule(fake: FakeVco) -> None:
-    (group,) = (o for o in fake.store.objects.values() if o["name"] == GROUP)
+    group = stored_object(fake, GROUP)
     (spoke,) = (
         c for c in fake.store.configurations.values() if c["name"] == "ut1-spoke"
     )

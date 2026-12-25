@@ -143,7 +143,7 @@ def test_rollback_selected_with_service_group_writes_the_files_back(
     assert capsys.readouterr().out == (
         "build\n  1. update ServiceGroup web icmp\n  2. update ServiceGroup web udp\n"
         "changed\n  ServiceGroup web\n"
-        "    - icmp entry 1: type 8\n    ~ udp: (none) -> 53\n"
+        "    - icmp: type 8\n    + udp: 53\n"
     )
     assert asyncio.run(port_groups(fake)) == [("web", [TCP_443, UDP_53])]
     assert main(["drift", *common], client=fake.client()) == 0

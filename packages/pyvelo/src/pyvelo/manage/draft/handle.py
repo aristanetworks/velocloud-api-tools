@@ -5,7 +5,7 @@ under a name with double underscores on both sides, which sorts with those every
 object has, and the reading and writing are functions here rather than methods.
 """
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from typing import Any, override
 
 from pyvelo.manage.draft.fields import DraftError
@@ -232,6 +232,16 @@ def add(
 ) -> Node:
     """Add an item to what *handle* views."""
     return _items(handle).add(name, settings, place, other)
+
+
+def add_entries(handle: Handle, given: Mapping[str, object]) -> None:
+    """Add entries to the lists of what *handle* views, by setting."""
+    section_at(handle.__node__, ()).add_entries(given)
+
+
+def remove_entries(handle: Handle, given: Mapping[str, object]) -> None:
+    """Remove entries from the lists of what *handle* views, by setting."""
+    section_at(handle.__node__, ()).remove_entries(given)
 
 
 def segment_of(handle: Handle, name: str = GLOBAL_SEGMENT) -> Section:

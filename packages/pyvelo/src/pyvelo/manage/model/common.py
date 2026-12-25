@@ -131,9 +131,13 @@ def is_domain_name(value: str) -> bool:
     return len(value) <= _DOMAIN_LENGTH and all(map(_DOMAIN_LABEL.fullmatch, labels))
 
 
+class SortedEntries(AfterValidator):
+    """Marks a list whose order does not count; it sorts it and refuses repeats."""
+
+
 def sorted_entries[T, K: (str, IPv4Network, tuple[int, ...])](
     key: Callable[[T], K], text: Callable[[T], str]
-) -> AfterValidator:
+) -> SortedEntries:
     """A check that sorts a tuple by *key* and refuses an entry listed twice."""
 
     def check(entries: tuple[T, ...]) -> tuple[T, ...]:
@@ -141,7 +145,7 @@ def sorted_entries[T, K: (str, IPv4Network, tuple[int, ...])](
             raise ValueError(problem)
         return tuple(sorted(entries, key=key))
 
-    return AfterValidator(check)
+    return SortedEntries(check)
 
 
 type Name = Annotated[str, StringConstraints(pattern=_NAME)]

@@ -4,21 +4,39 @@ Kind of a field: a section's model, items (a list or a map of them), or a plain 
 """
 
 import functools
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, Literal, cast, get_args, get_origin
 
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
-from pyvelo.manage.flatten import FieldPath, is_model, item_type, shape_of, unwrap
+from pyvelo.manage.flatten import (
+    FieldPath,
+    is_model,
+    item_type,
+    shape_of,
+    unwrap,
+)
 from pyvelo.manage.load import validation_problems
-from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.model.common import GLOBAL_SEGMENT, names_of
 from pyvelo.manage.model.profile import LIFTED
-from pyvelo.manage.model_path import item_model, known_steps, setting_text
+from pyvelo.manage.model_path import (
+    is_unordered,
+    item_model,
+    known_steps,
+    setting_text,
+)
 from pyvelo.manage.ownership import Granular, KeyedMap, Ordered
 from pyvelo.manage.problems import Problem
 
 _GLOBAL: Final = f'segments["{GLOBAL_SEGMENT}"].'
+_MOST_NAMED: Final = 30
+
+
+def some_of(names: Sequence[str]) -> str:
+    """*names* as text; the first of them and a count when there are many."""
+    more = len(names) - _MOST_NAMED
+    return names_of(names[:_MOST_NAMED]) + (f" and {more} more" * (more > 0))
 
 
 class DraftError(ValueError):
@@ -50,6 +68,8 @@ def kind_of(model: type[BaseModel], name: str) -> FieldKind:
 
 def annotated_kind(annotation: object, metadata: tuple[object, ...] = ()) -> FieldKind:
     """What a value annotated *annotation* holds."""
+    if is_unordered(annotation, metadata):
+        return None
     core, shape = shape_of(annotation, metadata)
     match shape:
         case Granular() if is_model(core):
@@ -88,8 +108,8 @@ def check_value(adapter: TypeAdapter[object], value: object, where: str) -> obje
 
 
 @functools.cache
-def key_adapter(annotation: object) -> TypeAdapter[object]:
-    """The adapter that validates a map's key, annotated *annotation*."""
+def part_adapter(annotation: object) -> TypeAdapter[object]:
+    """The adapter that validates a map's key or a list's entry."""
     # An annotation read from a model at run time has no static type.
     return TypeAdapter(cast("type[object]", annotation))
 

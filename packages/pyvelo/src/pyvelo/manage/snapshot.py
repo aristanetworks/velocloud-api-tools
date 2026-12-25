@@ -97,6 +97,14 @@ class Snapshot:
     """The read before `identity.followed` followed renames; a `replace` keeps it."""
 
     @property
+    def object_groups(self) -> Mapping[ObjectGroupKind, Mapping[str, dict[str, Json]]]:
+        """The object groups of each kind, by name."""
+        return {
+            "AddressGroup": self.address_groups,
+            "ServiceGroup": self.service_groups,
+        }
+
+    @property
     def as_read(self) -> "Snapshot":
         """The snapshot as the VCO showed it, before any rename was followed."""
         return self if self.raw is None else self.raw

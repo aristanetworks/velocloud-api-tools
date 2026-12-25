@@ -8,6 +8,7 @@ from language_server import Editor
 from pydantic import BaseModel, TypeAdapter
 from pydantic.fields import FieldInfo
 from pyvelo.manage.flatten import unwrap
+from pyvelo.manage.model import AddressGroup, ServiceGroup
 from pyvelo.manage.model.edge import Bgp, FilterRule, Neighbor
 from pyvelo.manage.model.policy import (
     BusinessPolicyRule,
@@ -27,10 +28,19 @@ from pyvelo.manage.model.profile import (
 )
 
 _HEAD: Final = """\
-from pyvelo.manage.draft import EdgeHandle, ProfileHandle
+from pyvelo.manage.draft import (
+    AddressGroupHandle, Draft, EdgeHandle, ProfileHandle, ServiceGroupHandle
+)
 
 
-def edit(branch: ProfileHandle, edge: EdgeHandle) -> None:
+async def edit(
+    draft: Draft,
+    branch: ProfileHandle,
+    edge: EdgeHandle,
+    guests: AddressGroupHandle,
+    services: ServiceGroupHandle,
+    names: list[str],
+) -> None:
     """
 _NAMED: Final = {"add_after", "add_before", "add_first", "add_last", "names", "remove"}
 _PROFILE: Final = {
@@ -40,6 +50,15 @@ _PROFILE: Final = {
     "firewall",
     "vpn",
 }
+_DRAFT: Final = {
+    "address_group",
+    "apply",
+    "close",
+    "edge",
+    "plan",
+    "profile",
+    "service_group",
+}
 _BY_NAME: Final = {"add", "items", "names", "remove"}
 _BY_POSITION: Final = {"add_first", "add_last", "remove"}
 _RULE: Final = 'branch.firewall["block-guest"]'
@@ -47,6 +66,8 @@ _POLICY_RULE: Final = 'branch.business_policy["web"]'
 _DEFAULT_RULE: Final = 'branch.default_rules["Default-Any-Other"]'
 _NEIGHBOR: Final = 'edge.bgp.neighbors["192.0.2.1"]'
 _FILTER_RULE: Final = 'edge.bgp.filters["corp"][0]'
+_GROUP: Final = frozenset({"add", "remove"})
+_FILE_ONLY: Final = frozenset({"kind", "version", "renamed_from"})
 _TEXT_TYPES: Final[tuple[object, ...]] = (IPv4Address, IPv4Network)
 
 
@@ -89,6 +110,8 @@ _PLACES: Final = (
     _Place("edge.bgp", (Bgp,), methods=frozenset({"is_on", "turn_off"})),
     _Place(_NEIGHBOR, (Neighbor,)),
     _Place(_FILTER_RULE, (FilterRule,)),
+    _Place("guests", (AddressGroup,), _GROUP, _FILE_ONLY),
+    _Place("services", (ServiceGroup,), _GROUP, _FILE_ONLY),
 )
 _SETTINGS: Final = [
     (place.handle, name, info) for place in _PLACES for name, info in place.settings()
@@ -102,7 +125,8 @@ def _choices(info: FieldInfo) -> list[str]:
 
 def _described(info: FieldInfo) -> str:
     assert info.description is not None
-    text = info.description.replace("absent", "None")
+    text = info.description.removesuffix("; absent: none.")
+    text = text.removesuffix(".").replace("absent", "None") + "."
     return text[0].upper() + text[1:]
 
 
@@ -142,12 +166,14 @@ def test_a_handle_offers_its_settings_and_nothing_else(
         ("edge", {"bgp", "segment"}),
         ('branch.segment("Global Segment")', _PROFILE),
         ('edge.segment("Global Segment")', {"bgp"}),
+        ("draft", _DRAFT),
     ],
 )
 def test_a_group_of_settings_offers_only_its_methods(
     editor: Editor, handle: str, methods: set[str]
 ) -> None:
-    assert set(editor.offered(f"{handle}.|")) == methods
+    offered = {n for n in editor.offered(f"{handle}.|") if not n.startswith("_")}
+    assert offered == methods
 
 
 @pytest.mark.parametrize(("handle", "name", "info"), _SETTINGS)
@@ -194,6 +220,10 @@ _ADDS: Final = [
     ('branch.firewall.add_after("b", "a", ', (FirewallRule, FirewallMatch)),
     ('edge.bgp.neighbors.add("192.0.2.1", ', (Neighbor,)),
     ('edge.bgp.filters["corp"].add_last(', (FilterRule,)),
+    ("guests.add(", (AddressGroup,)),
+    ("guests.remove(", (AddressGroup,)),
+    ("services.add(", (ServiceGroup,)),
+    ("services.remove(", (ServiceGroup,)),
 ]
 
 
@@ -205,7 +235,7 @@ def test_adding_explains_each_setting(
     parameters, text = editor.signature(f"{call}|)")
     types = {p.partition(":")[0]: p for p in parameters}
     fields = {n: i for m in models for n, i in m.model_fields.items()}
-    for name in fields.keys() - {"name", *LIFTED.get(models[0], ())}:
+    for name in fields.keys() - {"name", *_FILE_ONLY, *LIFTED.get(models[0], ())}:
         assert f"{name}=" in offered
         assert ": " in types[name]
         assert not re.search(r"\b(Any|Unknown|object)\b", types[name])
@@ -227,6 +257,8 @@ def test_adding_explains_each_setting(
         ('branch.default_rules["|"]', set(get_args(DefaultRuleName.__value__))),
         (f'{_RULE}.source = {{"|"}}', {"address_group", "service_group"}),
         (f'{_RULE}.source_ports = {{"|"}}', {"low", "high"}),
+        ('services.add(tcp=[{"|"}])', {"low", "high"}),
+        ('services.add(icmp=[{"|"}])', {"type", "code"}),
     ],
 )
 def test_choices_are_offered_inside_a_call_and_a_mapping(
@@ -260,6 +292,18 @@ def test_choices_are_offered_inside_a_call_and_a_mapping(
         'branch.business_policy.add_last("a", routes={"internt": "direct"})',
         'branch.default_rules["Default-Other"].priority = "low"',
         'branch.default_rules.remove("Default-Any-Other")',
+        'guests.name = "visitors"',
+        "guests.prefixes = 5",
+        "guests.prefixes = [5]",
+        'guests.domains = "login.example.com"',
+        'guests.add(prefixes="10.30.0.0/16")',
+        'guests.add(prefix=["10.30.0.0/16"])',
+        'guests.add(["10.30.0.0/16"])',
+        "guests.remove(domains=[5])",
+        "services.add(tcp=443)",
+        'services.add(tcp=["443"])',
+        'services.add(tcp=[{"low": 80, "hihg": 90}])',
+        'services.remove(icmp=[{"tpye": 8}])',
     ],
 )
 def test_wrong_code_is_marked(editor: Editor, line: str) -> None:
@@ -299,5 +343,21 @@ branch.firewall.add_first("block-guest", action="deny", source="10.20.0.0/16")
     {_NEIGHBOR}.remote_as = 65200
     {_NEIGHBOR}.inbound = ["corp"]
     edge.bgp.filters.add("corp").add_last(prefix="10.0.0.0/8", action="permit")
-    print([each.name for each in branch.firewall], edge.bgp.neighbors.items())"""
+    print([each.name for each in branch.firewall], edge.bgp.neighbors.items())
+    guests = await draft.address_group("guests")
+    guests.add(prefixes=["10.30.0.0/16"], domains=["login.example.com"])
+    guests.add(prefixes=names)
+    guests.remove(prefixes=guests.prefixes)
+    guests.remove(prefixes=[p for p in guests.prefixes if p.prefixlen > 24])
+    guests.prefixes = ["10.30.0.0/16", "10.40.0.0/16"]
+    guests.domains = names
+    services = await draft.service_group("web")
+    services.add(tcp=[80, 443, {{"low": 8000, "high": 8100}}], icmp=[{{"type": 8}}])
+    services.remove(udp=[53], icmpv6=[{{"type": 1, "code": {{"low": 0, "high": 5}}}}])
+    services.tcp = [443]
+    single = [port for port in services.tcp if isinstance(port, int)]
+    services.remove(tcp=single, icmp=[*services.icmp])
+    entries = [port for port in services.tcp if port != 443]
+    services.tcp = entries
+    print(guests.name, services.tcp, services.icmp)"""
     assert editor.problems(lines) == []

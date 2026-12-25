@@ -20,6 +20,7 @@ from pydantic.fields import FieldInfo
 from pyvelo.core.fields import is_union
 from pyvelo.manage.draft.fields import only_choices
 from pyvelo.manage.flatten import is_model, item_type, shape_of, unwrap
+from pyvelo.manage.model import AddressGroup, ServiceGroup
 from pyvelo.manage.model.edge import EdgeSegment
 from pyvelo.manage.model.profile import LIFTED, Segment
 from pyvelo.manage.ownership import Granular, KeyedMap, Ordered
@@ -34,6 +35,9 @@ _SEGMENTS: Final[Mapping[str, tuple[type[BaseModel], tuple[str, ...]]]] = {
     "Edge": (EdgeSegment, ("bgp",)),
 }
 """Each object a draft edits: its segment's model, and the settings offered so far."""
+_GROUPS: Final[tuple[type[BaseModel], ...]] = (AddressGroup, ServiceGroup)
+_NOT_EDITED: Final = frozenset({"version", "renamed_from"})
+"""What a file states of a group and a draft does not offer."""
 _ALSO_FROM: Final[tuple[tuple[object, str], ...]] = (
     (IPv4Address, "str"),
     (IPv4Network, "str"),
@@ -45,6 +49,10 @@ _PLACES: Final[Mapping[str, tuple[str, str]]] = {
     "last": ("", "below all others"),
     "before": ("other: str, ", "just above *other*"),
     "after": ("other: str, ", "just below *other*"),
+}
+_ENTRY_METHODS: Final[Mapping[str, str]] = {
+    "add": "Add entries; one that is already there is left as it is.",
+    "remove": "Remove entries; one that is not there is refused.",
 }
 _HEAD: Final = '''\
 """The handles of a draft: one class per model, with one property per setting.
@@ -76,7 +84,8 @@ class _Setting:
         optional_map = isinstance(shape, KeyedMap) and self.info.default is None
         if is_model(core) or optional_map:
             return f"{self.info.description.partition(';')[0].rstrip('.')}."
-        text = self.info.description.replace("absent", "None")
+        text = self.info.description.removesuffix("; absent: none.")
+        text = text.removesuffix(".").replace("absent", "None") + "."
         return text[0].upper() + text[1:]
 
     @property
@@ -140,8 +149,13 @@ class _Writer:
             if core is known:
                 return f"{self.read_type(core)} | {also}"
         if get_origin(core) is tuple:
-            item = self.write_type(item_type(core))
-            return f"tuple[{item}, ...] | list[{item}]"
+            held = item_type(core)
+            item, inner = self.write_type(held), unwrap(held)[0]
+            members = get_args(inner) if is_union(inner) else (inner,)
+            also = [text for known, text in _ALSO_FROM if known in members]
+            alone = [self.read_type(held), *map(self.read_type, members), *also]
+            lists = " | ".join(f"list[{one}]" for one in dict.fromkeys([item, *alone]))
+            return f"tuple[{item}, ...] | {lists}"
         if is_union(core):
             return " | ".join(self.write_type(member) for member in get_args(core))
         if is_model(core):
@@ -184,7 +198,25 @@ class _Writer:
     def _properties(self, model: type[BaseModel]) -> str:
         return "\n\n".join(self._property(setting) for setting in _settings(model))
 
-    def _property(self, setting: _Setting) -> str:
+    def group(self, model: type[BaseModel]) -> None:
+        """The handle class of *model*, an object group."""
+        settings = [s for s in _settings(model) if s.name not in _NOT_EDITED]
+        name, entries = settings[0], settings[1:]
+        assert name.name == "name"
+        shown = [self._property(name, edited=False), *map(self._property, entries)]
+        arguments = ", ".join(map(self._argument, entries))
+        explained = "\n".join(f"{s.name}: {s.text}" for s in entries)
+        for method, text in _ENTRY_METHODS.items():
+            shown.append(
+                f"    def {method}(self, *, {arguments}) -> None:\n"
+                f"{_docstring(f'{text}\n\n{explained}', '        ')}\n"
+                f"        {method}_entries(self, {{{_values(entries)}}})"
+            )
+        self._class(
+            f"{model.__name__}Handle", "Handle", _first(model), "\n\n".join(shown)
+        )
+
+    def _property(self, setting: _Setting, *, edited: bool = True) -> str:
         view = self._view(setting)
         kind = view or self._optional(setting, self.read_type(setting.info.annotation))
         head = (
@@ -193,9 +225,12 @@ class _Writer:
         )
         if view:
             return f"{head}        return {view}(node_under(self, {setting.arguments}))"
+        reads = f"{head}        return read(self, {setting.arguments})"
+        if not edited:
+            return reads
         written = self._optional(setting, self.write_type(setting.info.annotation))
         return (
-            f"{head}        return read(self, {setting.arguments})\n\n"
+            f"{reads}\n\n"
             f"    @{setting.name}.setter\n"
             f"    def {setting.name}(self, value: {written}) -> None:\n"
             f"        write(self, value, {setting.arguments})"
@@ -380,6 +415,8 @@ def source() -> str:
     writer = _Writer()
     for kind, (segment, fields) in _SEGMENTS.items():
         writer.top(kind, segment, fields)
+    for model in _GROUPS:
+        writer.group(model)
     imports = [
         "from decimal import Decimal",
         "from ipaddress import IPv4Address, IPv4Network",
@@ -388,6 +425,7 @@ def source() -> str:
         "from pyvelo.manage.draft.handle import MapHandle",
         "from pyvelo.manage.draft.handle import RuleHandle, RulesHandle",
         "from pyvelo.manage.draft.handle import SwitchedHandle, add",
+        "from pyvelo.manage.draft.handle import add_entries, remove_entries",
         "from pyvelo.manage.draft.handle import node_under, read, segment_of, write",
         "from pyvelo.manage.draft.nodes import Node",
         *(f"from {m.__module__} import {m.__name__}" for m in writer.models),

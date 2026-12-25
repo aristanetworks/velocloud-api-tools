@@ -12,7 +12,7 @@ from typing import Literal, TypeIs, override
 
 from pydantic import BaseModel
 
-from pyvelo.core.narrowing import is_dict
+from pyvelo.core.narrowing import is_dict, is_list
 from pyvelo.manage.draft.fields import (
     DraftError,
     FieldKind,
@@ -20,12 +20,14 @@ from pyvelo.manage.draft.fields import (
     annotated_kind,
     check_value,
     code_text,
-    key_adapter,
     kind_of,
     only_choices,
+    part_adapter,
+    some_of,
 )
-from pyvelo.manage.flatten import FieldPath
-from pyvelo.manage.model.common import names_of
+from pyvelo.manage.flatten import FieldPath, item_type, unwrap
+from pyvelo.manage.model.common import NumberRange, names_of
+from pyvelo.manage.model.service_group import IcmpMatch
 from pyvelo.manage.read import field_adapter
 
 type Node = Section | Items
@@ -40,6 +42,20 @@ def _is_settings(value: object) -> TypeIs[Settings]:
 
 def _is_listed(value: object) -> TypeIs[tuple[BaseModel, ...]]:
     return type(value) is tuple and all(isinstance(item, BaseModel) for item in value)
+
+
+def _is_entries(value: object) -> TypeIs[tuple[object, ...]]:
+    return type(value) is tuple
+
+
+def _same(entry: object) -> object:
+    """What two entries that mean the same share: host names ignore case."""
+    return entry.lower() if isinstance(entry, str) else entry
+
+
+def _text(entry: object) -> str:
+    """*entry* of a list as a file writes it."""
+    return entry.text if isinstance(entry, NumberRange | IcmpMatch) else str(entry)
 
 
 @dataclass(eq=False)
@@ -180,13 +196,58 @@ class Section(_Node):
         if name not in self.model.model_fields:
             known = names_of(self.model.model_fields)
             raise DraftError(f"{self.where} has no setting {name!r}; it has: {known}")
-        checked = check_value(
-            field_adapter(self.model, name), value, self.where_of(name)
-        )
+        checked = self._checked(name, value)
         if isinstance(self.parent, Items) and self.parent.kind.name == name:
             self.parent.rename(self, str(checked))
         self.values[name] = checked
         self.turn_on()
+
+    def _checked(self, name: str, value: object) -> object:
+        return check_value(field_adapter(self.model, name), value, self.where_of(name))
+
+    def _held_entries(self, name: str) -> dict[object, object]:
+        held = self.read(name)
+        if not _is_entries(held):
+            raise TypeError(f"{self.where_of(name)} holds no list")
+        return {_same(entry): entry for entry in held}
+
+    def _given_entries(self, name: str, value: object) -> dict[object, object]:
+        if not (is_list(value) or _is_entries(value)):
+            _ = self._checked(name, value)
+            raise DraftError(f"{self.where_of(name)} takes a list, not {value!r}")
+        adapter = part_adapter(
+            item_type(unwrap(self.model.model_fields[name].annotation)[0])
+        )
+        where = self.where_of(name)
+        found = (check_value(adapter, each, f"{where}: {each!r}") for each in value)
+        return {_same(entry): entry for entry in found}
+
+    def add_entries(self, given: Mapping[str, object]) -> None:
+        """Add to the list of each setting what *given* has for it and it lacks."""
+        self.check_held()
+        both = dict[str, tuple[object, ...]]()
+        for name, value in given.items():
+            if added := self._given_entries(name, value):
+                both[name] = tuple((added | self._held_entries(name)).values())
+        for name, entries in both.items():
+            self.write(name, entries)
+
+    def remove_entries(self, given: Mapping[str, object]) -> None:
+        """Take what *given* has for each setting off its list; each must be there."""
+        self.check_held()
+        left = dict[str, tuple[object, ...]]()
+        for name, value in given.items():
+            if not (gone := self._given_entries(name, value)):
+                continue
+            held = self._held_entries(name)
+            if missing := [_text(e) for k, e in gone.items() if k not in held]:
+                raise DraftError(
+                    f"{self.where_of(name)} has no {some_of(missing)}; there is:"
+                    f" {some_of([*map(_text, held.values())])}"
+                )
+            left[name] = tuple(e for k, e in held.items() if k not in gone)
+        for name, entries in left.items():
+            self.write(name, entries)
 
     def write_all(self, settings: Settings) -> None:
         """Set each of *settings* that has a value, nested ones in their section."""
@@ -354,7 +415,7 @@ class Items(_Node):
     def _key(self, name: object) -> object:
         if self.kind.key is None:
             return name
-        return check_value(key_adapter(self.kind.key), name, self.where)
+        return check_value(part_adapter(self.kind.key), name, self.where)
 
     def _free(self, name: str) -> None:
         if name in self.names:
