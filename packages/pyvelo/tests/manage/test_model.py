@@ -385,19 +385,19 @@ def test_transport_group_and_port_together_refused() -> None:
 
 
 def test_a_threshold_without_error_correction_refused() -> None:
-    assert problems(Steering, {"mode": "preferred", "loss_pct": "4.00"}) == [
-        "loss_pct: only error-correction has thresholds; drop loss_pct"
-    ]
+    assert problems(
+        Steering, {"mode": "preferred", "port": "GE3", "loss_pct": "4.00"}
+    ) == ["loss_pct: only error-correction has thresholds; drop loss_pct"]
 
 
 def test_error_correction_without_loss_refused() -> None:
-    assert problems(Steering, {"mode": "error-correction"}) == [
+    assert problems(Steering, {"mode": "error-correction", "port": "GE3"}) == [
         "loss_pct: error-correction needs the loss that turns it on"
     ]
 
 
 def test_realtime_error_correction_without_jitter_refused() -> None:
-    steering = {"mode": "error-correction", "loss_pct": "2.00"}
+    steering = {"mode": "error-correction", "port": "GE3", "loss_pct": "2.00"}
     data = {"priority": "high", "service_class": "realtime", "steering": steering}
     assert problems(PolicyAction, data) == [
         (
@@ -408,7 +408,12 @@ def test_realtime_error_correction_without_jitter_refused() -> None:
 
 
 def test_jitter_on_transactional_traffic_refused() -> None:
-    steering = {"mode": "error-correction", "loss_pct": "4.00", "jitter_ms": 15}
+    steering = {
+        "mode": "error-correction",
+        "port": "GE3",
+        "loss_pct": "4.00",
+        "jitter_ms": 15,
+    }
     assert problems(PolicyAction, {"priority": "high", "steering": steering}) == [
         (
             "steering.jitter_ms: only realtime traffic has a jitter threshold, not"
@@ -418,7 +423,7 @@ def test_jitter_on_transactional_traffic_refused() -> None:
 
 
 def test_error_correction_on_bulk_traffic_refused() -> None:
-    steering = {"mode": "error-correction", "loss_pct": "4.00"}
+    steering = {"mode": "error-correction", "port": "GE3", "loss_pct": "4.00"}
     data = {"priority": "high", "service_class": "bulk", "steering": steering}
     assert problems(PolicyAction, data) == [
         "steering.mode: bulk traffic cannot use error-correction"
@@ -567,7 +572,9 @@ def test_the_profile_schema_lists_the_policy_fields() -> None:
 def test_thresholds_out_of_range_refused(
     threshold: dict[str, object], message: str
 ) -> None:
-    assert problems(Steering, {"mode": "error-correction", **threshold}) == [message]
+    assert problems(
+        Steering, {"mode": "error-correction", "port": "GE3", **threshold}
+    ) == [message]
 
 
 def test_an_ipv6_only_match_refused() -> None:
@@ -586,6 +593,21 @@ def test_a_target_under_auto_steering_refused(target: dict[str, str]) -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    "steering",
+    [
+        {"mode": "preferred"},
+        {"mode": "error-correction", "loss_pct": "4.00"},
+        {"mode": "mandatory"},
+        {"mode": "available"},
+    ],
+)
+def test_steering_without_a_target_refused(steering: dict[str, str]) -> None:
+    assert problems(Steering, steering) == [
+        f"mode: {steering['mode']} steers to a target; give a transport_group or a port"
+    ]
+
+
 def test_a_backhaul_hub_listed_twice_refused() -> None:
     data = {
         "priority": "high",
@@ -601,7 +623,7 @@ def test_a_backhaul_hub_listed_twice_refused() -> None:
 def test_error_correction_on_a_default_rule_refused() -> None:
     data = load("profiles/ut1-spoke.yaml")
     defaults: dict[str, Any] = {name: {"priority": "normal"} for name in DEFAULT_RULES}
-    steering = {"mode": "error-correction", "loss_pct": "4.00"}
+    steering = {"mode": "error-correction", "port": "GE3", "loss_pct": "4.00"}
     defaults["Default-Any-Other"] = {"priority": "normal", "steering": steering}
     data["segments"]["Global Segment"]["default_rules"] = defaults
     assert problems(Profile, data) == [
@@ -613,7 +635,7 @@ def test_error_correction_on_a_default_rule_refused() -> None:
 
 
 def test_a_loss_threshold_with_three_decimal_places_refused() -> None:
-    steering = {"mode": "error-correction", "loss_pct": "4.567"}
+    steering = {"mode": "error-correction", "port": "GE3", "loss_pct": "4.567"}
     assert problems(Steering, steering) == [
         "loss_pct: Decimal input should have no more than 2 decimal places"
     ]

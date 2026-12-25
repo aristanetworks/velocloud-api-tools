@@ -684,6 +684,18 @@ def test_route_actions_steering_differently_are_unrepresentable() -> None:
     )
 
 
+def test_steering_stored_without_a_target_is_unrepresentable() -> None:
+    def change(segment: Any) -> None:
+        for route in ROUTE_ACTIONS:
+            action = policy_rule(segment, "critical-app")["action"]
+            action[route]["linkPolicy"] = "preferred"
+
+    assert stepped("00-baseline", change) == Unrepresentable(
+        "business policy rule 'critical-app': mode: preferred steers to a target;"
+        " give a transport_group or a port"
+    )
+
+
 def test_a_latency_threshold_is_unrepresentable() -> None:
     def change(segment: Any) -> None:
         policy_rule(segment, "critical-app")["action"]["sla"]["latencyMs"] = "50"

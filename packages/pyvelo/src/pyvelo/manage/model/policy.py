@@ -3,8 +3,9 @@
 Scope: the destinations a rule applies to: any, the internet, or other Edges.
 Routes: how traffic goes to each kind of destination; auto lets the VCO choose.
 Steering: which of an Edge's links carry matched traffic.
-Error correction: steering that corrects errors once a link's loss (and, for
-    realtime traffic, jitter) passes a threshold.
+Error correction: preferred steering that first corrects errors, once the loss
+    (and, for realtime traffic, jitter) of the preferred links passes a threshold,
+    before it moves the traffic to others.
 Default rules: the four fixed Default-* rules after a segment's own rules; their
     match and scope are fixed, their action is not.
 """
@@ -99,7 +100,7 @@ class Steering(UserModel):
     mode: SteeringMode = "auto"
     """auto, preferred, error-correction, mandatory or available."""
     transport_group: TransportGroup | None = None
-    """The links to steer to, by transport group; absent means any link."""
+    """The links to steer to, by group; every mode but auto needs this or port."""
     port: str | None = None
     """The link to steer to, by the profile's port name, such as GE3."""
     loss_pct: _Percent | None = None
@@ -121,6 +122,16 @@ class Steering(UserModel):
                 }.items()
                 if value is not None
             ]
+        elif self.transport_group is None and self.port is None:
+            problems.append(
+                (
+                    ("mode",),
+                    (
+                        f"{self.mode} steers to a target;"
+                        " give a transport_group or a port"
+                    ),
+                )
+            )
         thresholds = {"loss_pct": self.loss_pct, "jitter_ms": self.jitter_ms}
         if self.mode != "error-correction":
             problems += [
