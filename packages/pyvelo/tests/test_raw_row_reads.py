@@ -9,10 +9,12 @@ from pyvelo.client.enums.enterprise import ObjectGroupType
 from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
 from pyvelo.client.schemas.enterprise import (
     GetEnterpriseEdgeList,
+    GetEnterpriseEdges,
     GetEnterpriseServices,
     GetObjectGroups,
 )
 from pyvelo.client.schemas.profiles import GetEnterpriseConfigurations
+from pyvelo.core.filters import F
 from pyvelo.testing import make_jsonrpc_response
 
 from ._client_support import make_client
@@ -71,6 +73,20 @@ READS: list[ReadCase] = [
             "limit": 2000,
             "_filterSpec": True,
             "sortBy": [{"attribute": "id", "type": "ASC"}],
+        },
+    ),
+    ReadCase(
+        "enterprise/getEnterpriseEdges",
+        {"data": ROWS, "metaData": {"more": False}},
+        lambda c, enterprise_id: c.enterprise.get_enterprise_edge_rows(
+            GetEnterpriseEdges(enterprise_id=enterprise_id, limit=100),
+            F.edge_state == "CONNECTED",
+        ),
+        {
+            "enterpriseId": 1,
+            "limit": 100,
+            "_filterSpec": True,
+            "filters": {"field": "edgeState", "operator": "is", "value": "CONNECTED"},
         },
     ),
     ReadCase(

@@ -101,7 +101,11 @@ class GroupHandle(Handle):
         self.__actions__ = actions
 
     async def used_by(self) -> GroupUsers:
-        """Each rule that uses the group now; this reads every profile and edge."""
+        """Each rule that uses the group now, on every profile and edge.
+
+        An edge that lists the group in no rule is not found; the VCO still refuses
+        to delete the group then.
+        """
         self.__node__.check_held()
         return await self.__actions__.find_users()
 
