@@ -8,19 +8,17 @@ import uuid
 from typing import Any, overload
 
 import pytest
-from profile_state import profile_state
 from pydantic import MISSING
 from pyvelo.client.exceptions import FixedListError, LossyFieldError
 from pyvelo.client.models.configuration.qos.root import QosData
 from pyvelo.client.models.configuration.qos.rule import QosRule
 from pyvelo.client.module_write import plan_module
 from pyvelo.client.schemas.configuration import QosConfigurationModule
-from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.core import ConfigContext, Edge, Profile
 from pyvelo.core.fixed_list import fixed_list_violations
 from pyvelo.core.path import Path
 from pyvelo.testing import make_module_json
-from segment_helpers import GLOBAL, GUEST, ds_entry, firewall_entry, qos_entry
+from segment_helpers import GLOBAL, GUEST, qos_entry
 
 DEFAULTS = 'segments["Guest"].defaults'
 FIRST = f'{DEFAULTS}["Default-Internet-UDP"]'
@@ -300,25 +298,3 @@ async def test_the_shape_the_refusal_gives_is_accepted_by_the_module_it_names() 
         '{"segments": {"<segment>": {"defaults": {"<rule>": {"action": {...}}}}}}'
         in text
     )
-    # The same shape, for the rule and the segment the refusal names.
-    patch = {
-        "segments": {
-            "Guest": {
-                "defaults": {
-                    "Default-Internet-UDP": {"action": {"route_type": "edge2Any"}}
-                }
-            }
-        }
-    }
-    state = await profile_state(
-        [ds_entry(GLOBAL), ds_entry(GUEST)],
-        [qos_entry(GLOBAL), qos_entry(GUEST)],
-        [firewall_entry(GLOBAL), firewall_entry(GUEST)],
-    )
-
-    _ = await ConfigPipeline(client=None).apply(
-        state, module=caught.value.module_name, patch=patch
-    )
-
-    rule = state.profile.qos.segments[1].defaults[0]  # pyright: ignore[reportIndexIssue]
-    assert (rule.name, rule.action.route_type) == ("Default-Internet-UDP", "edge2Any")  # pyright: ignore[reportAttributeAccessIssue]

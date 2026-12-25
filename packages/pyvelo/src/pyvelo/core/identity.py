@@ -209,11 +209,8 @@ class ResolverNotLoadedError(ResolutionError):
             candidates=[],
             message=(
                 f"The {type_name} lookups are not loaded, so a {label} cannot be "
-                "found yet. With a ConfigState, a save, a dry run and apply load "
-                f"them themselves; `await pipeline.load_resolvers(state, {type_name})` "
-                "loads them now. With plan_module or update_module, pass "
-                f"resolvers= a registry in which a loaded resolver for {type_name} "
-                "is registered."
+                f"found yet. Load the resolver for {type_name} with "
+                "`await resolver.load(context)` and register it."
             ),
         )
 

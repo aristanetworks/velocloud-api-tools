@@ -381,10 +381,7 @@ def test_every_error_of_the_module_round_trips() -> None:
             refs_as_read={"a": []},
         ),
     ]
-    # Test support may subclass an error (a live test's refusal); every
-    # subclass the libraries define is listed here, whichever package has it.
-    library = {sub for sub in subclasses(VcoError) if sub.__module__ != "live_support"}
-    assert {type(error) for error in errors} == library | {VcoError}
+    assert {type(error) for error in errors} == {*subclasses(VcoError), VcoError}
     for error in errors:
         for copied in copies(error):
             assert type(copied) is type(error)
@@ -458,7 +455,7 @@ def test_a_resolver_not_loaded_error_keeps_its_class_message_and_identity_type_t
         assert type(copied) is ResolverNotLoadedError
         assert copied.args == error.args
         assert str(copied) == str(error)
-        assert "load_resolvers(state, NetworkServiceIdentity)" in str(copied)
+        assert "resolver for NetworkServiceIdentity" in str(copied)
         assert copied.identity_type is NetworkServiceIdentity
         assert (copied.name, copied.candidates) == ("", [])
         assert copied.__notes__ == ["while resolving a ref"]

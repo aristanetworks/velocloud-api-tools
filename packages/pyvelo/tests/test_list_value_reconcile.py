@@ -12,7 +12,6 @@ import uuid
 from typing import Annotated, Any, Literal
 
 import pytest
-from profile_state import profile_state
 from pydantic import MISSING, Field
 from pyvelo.client.models.configuration.device_settings.root import DeviceSettingsData
 from pyvelo.client.models.configuration.device_settings.segment import (
@@ -29,7 +28,6 @@ from pyvelo.client.schemas.configuration import (
     QosConfigurationModule,
     WanConfigurationModule,
 )
-from pyvelo.config.pipeline import ConfigPipeline
 from pyvelo.core import (
     HIDDEN,
     ByPresence,
@@ -54,7 +52,6 @@ from segment_helpers import (
     GLOBAL,
     GUEST,
     ds_entry,
-    firewall_entry,
     identity,
     profile_rows,
     qos_entry,
@@ -650,32 +647,3 @@ def test_a_fixed_list_value_still_changes_only_actions() -> None:
         _ = matched.data.merge_patch({"segments": {"Guest": {"defaults": value}}})
     assert raised.value.kind == "fixed_list"
     assert "changes match of" in raised.value.message
-
-
-# --- a profile's segments -------------------------------------------------------
-
-
-async def test_a_list_value_that_adds_a_segment_assigns_it() -> None:
-    state = await profile_state(
-        [ds_entry(GLOBAL)], [qos_entry(GLOBAL)], [firewall_entry(GLOBAL)]
-    )
-    qos = state.module("QOS")
-    assert isinstance(qos, QosConfigurationModule)
-    (held,) = qos.data.segments
-    value = [
-        held.model_dump(mode="json", by_alias=False, exclude_unset=True),
-        {"segment": {"name": "Guest"}, "rules": []},
-    ]
-
-    _ = await ConfigPipeline(client=None).apply(
-        state, module="QOS", patch={"segments": value}
-    )
-
-    segments = qos.data.segments
-    assert [s.segment.name for s in segments] == ["Global Segment", "Guest"]
-    assert segments[0] is held
-    names = {
-        m.name: [s["segment"]["name"] for s in m.data["segments"]]
-        for m in state.plan().modules
-    }
-    assert names["deviceSettings"] == ["Global Segment", "Guest"]

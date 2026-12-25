@@ -18,7 +18,7 @@ from pyvelo.client._event_age import (  # pyright: ignore[reportPrivateUsage]
 )
 from pyvelo.client.exceptions import VcoOperationError
 from pyvelo.client.schemas.event import GetEnterpriseEventsItem
-from pyvelo.testing import MockVcoClient, MockVcoClientFactory
+from pyvelo.testing import MockVcoClientFactory
 
 _NOW = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
 
@@ -298,12 +298,6 @@ async def test_the_client_probes_one_page_and_keeps_the_bracket(
     assert sent[0]["enterpriseId"] == 7
     assert sent[0]["filter"] == {"rules": [], "limit": 2048}
     assert "nextPageLink" not in sent[0]
-
-
-def test_a_mock_client_has_its_own_cache() -> None:
-    first, second = MockVcoClient(), MockVcoClient()
-    assert isinstance(first.event._event_age, EventAgeCache)  # pyright: ignore[reportPrivateUsage]
-    assert first.event._event_age is not second.event._event_age  # pyright: ignore[reportPrivateUsage]
 
 
 @pytest.mark.parametrize("no_evidence", [NoBracket.NO_ROWS, NoBracket.OLD_ROWS_ONLY])

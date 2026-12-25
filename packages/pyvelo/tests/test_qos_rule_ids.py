@@ -8,7 +8,6 @@ default or a rule a patch adds.
 import copy
 from typing import Any, cast
 
-import pytest
 from pydantic import MISSING
 from pyvelo.client.models.configuration.profile_segments import new_segment_entry
 from pyvelo.client.models.configuration.qos.rule import QosRule
@@ -16,9 +15,6 @@ from pyvelo.client.module_check import check_module_write
 from pyvelo.client.module_plan import ModulePlan, ModuleWrite
 from pyvelo.client.module_write import plan_module
 from pyvelo.client.schemas.configuration import QosConfigurationModule
-from pyvelo.config.pipeline import (
-    _qos_rules_json,  # pyright: ignore[reportPrivateUsage]
-)
 from pyvelo.core import Profile, add, is_server_owned
 from pyvelo.testing import as_stored
 from segment_helpers import GLOBAL, GUEST, ds_entry, identity, profile_rows, qos_entry
@@ -168,19 +164,3 @@ def test_rule_ids_the_vco_fills_are_no_unapplied_write() -> None:
         ),
         ("segments[Guest].rules[New].ruleLogicalId", VCO_ID),
     ]
-
-
-def test_qos_rules_without_ids_are_accepted_and_one_id_twice_is_refused() -> None:
-    rules = _qos_rules_json([template_rule("A"), template_rule("B")])
-    assert rules is not None
-    assert [r["name"] for r in rules] == ["A", "B"]
-    assert all("ruleLogicalId" not in r for r in rules)
-    with pytest.raises(ValueError, match="rule_logical_id"):
-        _ = _qos_rules_json(
-            [
-                template_rule("A", ruleLogicalId="same"),
-                template_rule("B", ruleLogicalId="same"),
-            ]
-        )
-    with pytest.raises(ValueError, match="name"):
-        _ = _qos_rules_json([template_rule("A"), template_rule("A")])

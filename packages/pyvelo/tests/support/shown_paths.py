@@ -1,6 +1,6 @@
 """What a path pyvelo shows reaches, and whether it reads back as it was written.
 
-Test modules import this as they import ``hub_state``
+Test modules import this as they import ``hub_helpers``
 (``from shown_paths import reached, round_trips``).
 
 A shown path names a field by its attribute and an item by the selector that

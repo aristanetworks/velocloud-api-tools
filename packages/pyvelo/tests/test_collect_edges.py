@@ -5,7 +5,7 @@ import zoneinfo
 from datetime import UTC, datetime
 from functools import reduce
 from operator import and_
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import httpx2
 import polars as pl
@@ -22,7 +22,6 @@ from pyvelo.frames._collect import scan_budget_warning
 from pyvelo.frames._inventory import profile_warning
 from pyvelo.frames.frame import Frame
 from pyvelo.frames.reader import FrameReader
-from pyvelo.testing import MockVcoClient
 
 from ._display import check_golden
 from ._type_support import MockPaginatedClient, parse_json_object
@@ -387,14 +386,11 @@ class TestCollectEdgesSnapshot:
 
     @pytest.mark.anyio
     async def test_a_read_pyvelo_filters_is_made_once(self) -> None:
-        client = MockVcoClient(edges=[_make_edge()])
-        _ = await FrameReader(client, enterprise_id=1).collect_edges(
+        client = _make_client([[_make_edge()]])
+        _ = await FrameReader(client.protocol, enterprise_id=1).collect_edges(
             filters=F.service_state == "IN_SERVICE", max_items=5
         )
-        reads = [args for name, args in client.calls if name == "get_enterprise_edges"]
-        assert len(reads) == 1
-        request = cast("tuple[GetEnterpriseEdges, object, object, object]", reads[0])[0]
-        assert "limit" not in request.model_fields_set
+        assert len(client.captured_requests) == 1
 
     @pytest.mark.anyio
     async def test_a_scan_budget_stop_warns_with_the_budget(

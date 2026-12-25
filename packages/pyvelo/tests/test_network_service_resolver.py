@@ -113,7 +113,7 @@ async def test_before_its_load_the_resolver_says_it_is_not_loaded(
     with pytest.raises(ResolverNotLoadedError) as caught:
         _ = registry.lookup(NetworkServiceIdentity, "dns-a")
     assert caught.value.identity_type is NetworkServiceIdentity
-    assert "load_resolvers(state, NetworkServiceIdentity)" in str(caught.value)
+    assert "resolver for NetworkServiceIdentity" in str(caught.value)
     assert not resolver.loaded
     with pytest.raises(ResolverNotLoadedError):
         _ = registry.lookup(NetworkServiceName("dns-a"))
@@ -132,11 +132,8 @@ def test_the_not_loaded_message_names_the_type_and_the_label() -> None:
 
     assert message == (
         "The NetworkServiceIdentity lookups are not loaded, so a network service "
-        "cannot be found yet. With a ConfigState, a save, a dry run and apply load "
-        "them themselves; `await pipeline.load_resolvers(state, "
-        "NetworkServiceIdentity)` loads them now. With plan_module or "
-        "update_module, pass resolvers= a registry in which a loaded resolver for "
-        "NetworkServiceIdentity is registered."
+        "cannot be found yet. Load the resolver for NetworkServiceIdentity with "
+        "`await resolver.load(context)` and register it."
     )
     error = ResolverNotLoadedError(NetworkServiceIdentity)
     assert (error.name, error.candidates) == ("", [])
