@@ -1,6 +1,8 @@
+import copy
 from pathlib import Path
 from typing import Final
 
+import fake_vco_behaviours
 import pytest
 from execute_helpers import (
     configuration_named,
@@ -105,11 +107,10 @@ async def test_a_new_profile_steering_to_a_subinterface_is_refused(
 @pytest.mark.parametrize(
     "port",
     [
-        "      GE3: {mode: routed, role: lan, addressing: dhcp}\n",
         "      GE3: {mode: access, vlan: corp}\n",
         "      GE3: {mode: disabled}\n",
     ],
-    ids=["LAN", "switched", "disabled"],
+    ids=["switched", "disabled"],
 )
 async def test_a_port_change_that_takes_a_used_subinterface_is_refused(
     tmp_path: Path, port: str
@@ -123,10 +124,10 @@ async def test_a_port_change_that_takes_a_used_subinterface_is_refused(
     since = len(fake.calls)
     report = await run(fake, load(files), state)
     assert report.refused is not None
-    assert report.refused.endswith(
+    assert (
         "models.edge6X0.interfaces.GE3: this takes subinterface 100 of GE3 out of use;"
         ' business policy rule "critical-app" steers to it'
-    )
+    ) in report.refused
     assert writes(fake, since) == []
 
 
@@ -144,8 +145,8 @@ async def test_a_rule_steering_to_a_disabled_port_s_subinterface_is_refused(
     report = await run(fake, load(files), state)
     assert report.refused is not None
     assert report.refused.endswith(
-        ".steering.subinterface: the profile's GE3 is disabled, switched or changes"
-        " role, so its subinterface 100 is not usable"
+        ".steering.subinterface: GE3 is not an enabled routed port of the profile, so"
+        " its subinterface 100 is not usable"
     )
     assert writes(fake, since) == []
 
@@ -259,7 +260,7 @@ async def test_a_disabled_port_is_refused_where_the_ports_cannot_be_read(
         rule.steering.mode, rule.steering.port = "mandatory", "GE3"
         rule.steering.subinterface = 100
         (why,) = (await draft.plan()).refused
-    assert why.endswith("so its subinterface 100 is not usable")
+    assert why.endswith("its subinterface 100 is not usable")
 
 
 async def test_a_default_rule_the_model_refuses_holds_only_the_policy(
@@ -271,4 +272,131 @@ async def test_a_default_rule_the_model_refuses_holds_only_the_policy(
     async with draft_edit(fake.client()) as draft:
         profile = await draft.profile(PROFILE)
         profile.firewall["block-x"].action = "allow"
+        assert (await draft.plan()).refused == ()
+
+
+LAN: Final = GE3.replace("wan", "lan")
+
+
+@pytest.mark.parametrize("steered", [False, True], ids=["unused", "used"])
+async def test_a_port_keeps_its_subinterfaces_between_wan_and_lan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, steered: bool
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    monkeypatch.setattr(fake_vco_behaviours, "_refreshed_routed", lambda rows, _: rows)
+    rows = subinterface(100), subinterface(101, subinterfaceType="SECONDARY_IP")
+    give(fake, *rows)
+    files = copy_hub_and_spokes(tmp_path)
+    if steered:
+        edit(files, SPOKE_FILE, ROUTES, STEERED)
+        assert (await run(fake, load(files), state)).ok
+    for old, new, overlay in (
+        (GE3, LAN, "DISABLED"),
+        (LAN, GE3, "AUTO_DISCOVERED"),
+    ):
+        edit(files, SPOKE_FILE, old, new)
+        assert (await run(fake, load(files), state)).ok
+        (port,) = ports(fake, "GE3")
+        assert (port["wanOverlay"], port["subinterfaces"]) == (overlay, list(rows))
+
+
+async def test_a_port_with_subinterfaces_is_not_made_switched(tmp_path: Path) -> None:
+    fake, state = await u1_applied(tmp_path)
+    give(fake, subinterface(100, disabled=True), subinterface(200))
+    files = copy_hub_and_spokes(tmp_path)
+    edit(files, SPOKE_FILE, GE3, "      GE3: {mode: access, vlan: corp}\n")
+    since = len(fake.calls)
+    report = await run(fake, load(files), state)
+    assert report.refused is not None
+    assert report.refused.endswith(
+        "models.edge6X0.interfaces.GE3: a switched port has no subinterfaces, and GE3"
+        " has 100, 200; delete them in the VCO first"
+    )
+    assert writes(fake, since) == []
+
+
+OFF_GE4: Final = GE3.replace("GE3", "GE4"), DISABLED.replace("GE3", "GE4")
+ACCESS: Final = "      GE3: {mode: access, vlan: corp}\n"
+
+
+async def test_a_port_made_routed_in_the_vco_does_not_stop_other_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    monkeypatch.setattr(fake_vco_behaviours, "_refreshed_routed", lambda rows, _: rows)
+    routed = copy.deepcopy(ports(fake, "GE3")[0])
+    files = copy_hub_and_spokes(tmp_path)
+    edit(files, SPOKE_FILE, GE3, ACCESS)
+    assert (await run(fake, load(files), state)).ok
+    settings = device_settings_row(fake, configuration_named(fake, PROFILE))
+    (family,) = settings["data"]["models"].values()
+    lan = family["lan"]
+    lan["interfaces"] = [p for p in lan["interfaces"] if p["name"] != "GE3"]
+    family["routedInterfaces"].append(routed | {"subinterfaces": [subinterface(100)]})
+    edit(files, SPOKE_FILE, *OFF_GE4)
+    report = await run(fake, load(files), state)
+    assert report.refused is None
+    assert ports(fake, "GE3")[0]["subinterfaces"] == [subinterface(100)]
+
+
+async def test_a_rule_steering_to_a_port_disabled_in_the_vco_is_refused(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    give(fake, subinterface(100))
+    for port in ports(fake, "GE3"):
+        port["disabled"] = True
+    files = copy_hub_and_spokes(tmp_path)
+    edit(files, SPOKE_FILE, ROUTES, STEERED)
+    since = len(fake.calls)
+    report = await run(fake, load(files), state)
+    assert "subinterface 100 is not usable" in (report.refused or "")
+    assert writes(fake, since) == []
+
+
+async def test_a_port_that_a_rule_changed_in_the_vco_uses_is_kept(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    give(fake, subinterface(100))
+    steer(policy(fake)["rules"][0]["action"], "direct")
+    files = copy_hub_and_spokes(tmp_path)
+    edit(files, SPOKE_FILE, GE3, DISABLED)
+    since = len(fake.calls)
+    report = await run(fake, load(files), state)
+    assert LOST in (report.refused or "")
+    assert writes(fake, since) == []
+
+
+async def test_a_port_change_that_is_held_enables_no_subinterface(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    give(fake, subinterface(100))
+    for port in ports(fake, "GE3"):
+        port["disabled"] = True
+    files = copy_hub_and_spokes(tmp_path)
+    edit(files, SPOKE_FILE, GE3, DISABLED)
+    assert (await run(fake, load(files), state)).ok
+    settings = device_settings_row(fake, configuration_named(fake, PROFILE))
+    settings["data"]["segments"][0]["css"]["provider"] = {"unknown": 1}
+    edit(files, SPOKE_FILE, DISABLED, GE3)
+    edit(files, SPOKE_FILE, ROUTES, STEERED)
+    since = len(fake.calls)
+    report = await run(fake, load(files), state)
+    assert "subinterface 100 is not usable" in (report.refused or "")
+    assert writes(fake, since) == []
+
+
+async def test_a_draft_steers_a_default_rule_to_a_subinterface(tmp_path: Path) -> None:
+    fake, _ = await u1_applied(tmp_path)
+    give(fake, subinterface(100))
+    async with draft_edit(fake.client()) as draft:
+        rule = (await draft.profile(PROFILE)).default_rules["Default-Internet-UDP"]
+        rule.routes.internet = "direct"
+        rule.steering.mode, rule.steering.port = "mandatory", "GE3"
+        rule.steering.subinterface = 200
+        (why,) = (await draft.plan()).refused
+        assert "GE3 has no enabled subinterface 200" in why
+        rule.steering.subinterface = 100
         assert (await draft.plan()).refused == ()

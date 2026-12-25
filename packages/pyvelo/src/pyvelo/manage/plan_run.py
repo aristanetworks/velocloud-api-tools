@@ -36,7 +36,6 @@ from pyvelo.manage.plan import Plan
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.profile_refusals import (
     ProfileRefusal,
-    fields_applied,
     lost_hubs,
     profile_refusals,
 )
@@ -403,7 +402,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
                 desired,
                 seen,
                 snapshot,
-                applied=fields_applied(planned),
+                plan=planned,
             ),
             stranding,
         )

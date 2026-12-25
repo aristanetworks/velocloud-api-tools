@@ -5,8 +5,7 @@ Dormant settings: what the VCO keeps for a VPN or cloud security that is off; tu
     it on brings them back, so those the model cannot state would come on unseen.
 """
 
-from collections.abc import Callable, Collection, Iterator, Mapping
-from collections.abc import Set as AbstractSet
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from difflib import get_close_matches
 from typing import Final, Literal, NamedTuple
 
@@ -27,8 +26,8 @@ from pyvelo.manage.bindings.helpers import (
     stored_models,
 )
 from pyvelo.manage.bindings.vpn_get import dormant_vpn_problem, hub_services
-from pyvelo.manage.compare import FieldOutcome
-from pyvelo.manage.flatten import FieldPath
+from pyvelo.manage.compare import FieldChange, FieldOutcome
+from pyvelo.manage.flatten import FieldPath, Flat, flatten
 from pyvelo.manage.hubs_in_use import LostHub
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import Profile, ResourceKey
@@ -36,10 +35,11 @@ from pyvelo.manage.model.common import names_of
 from pyvelo.manage.model.policy import DefaultRuleAction, rule_actions
 from pyvelo.manage.model.profile import Segment, Vpn
 from pyvelo.manage.plan import Plan
-from pyvelo.manage.read import Seen
+from pyvelo.manage.read import Observation, Seen, observed_flat
 from pyvelo.manage.snapshot import ProfileWire, Snapshot
+from pyvelo.manage.state import with_changes
 from pyvelo.manage.steps import binding_field, holding, source_of
-from pyvelo.manage.subinterface_refusals import subinterface_problems
+from pyvelo.manage.subinterface_refusals import ProfileWrite, subinterface_problems
 
 _MOST_LISTED: Final = 30
 _REVIVES: Final = "turning it on would bring back settings pyvelo cannot manage"
@@ -158,17 +158,31 @@ def _unknown(
             yield path, f"{error}{_choices(use.name, names)}"
 
 
-type Fields = AbstractSet[tuple[ResourceKey, FieldPath]]
-
-
-def fields_applied(plan: Plan) -> Fields:
-    """The fields that *plan* changes in the VCO."""
+def _applied(plan: Plan) -> dict[ResourceKey, list[FieldChange]]:
+    """What *plan* changes in the VCO, by resource."""
     return {
-        (found.key, binding_field(change.path))
+        found.key: [c for c in found.changes if c.outcome is FieldOutcome.APPLY]
         for found in plan.resources
-        for change in found.changes
-        if change.outcome is FieldOutcome.APPLY
     }
+
+
+def _written(
+    profile: Profile,
+    seen: Observation | None,
+    wire: ProfileWire | None,
+    changes: Iterable[FieldChange] | None,
+) -> ProfileWrite:
+    """The write of *changes* to *profile*, or of all of it when that is None."""
+    before = Flat({}, frozenset()) if seen is None else observed_flat(seen)
+    after = flatten(profile) if changes is None else with_changes(before, changes)
+    held = {} if seen is None else seen.held
+    return ProfileWrite(
+        wire,
+        before.leaves,
+        after.leaves,
+        ports_held=holding("Profile", held, "deviceSettings") is not None,
+        rules_held=holding("Profile", held, "QOS") is not None,
+    )
 
 
 def lost_hubs(profile: Profile, before: Profile) -> Iterator[LostHub]:
@@ -194,10 +208,6 @@ def _actions(profile: Profile | None) -> dict[FieldPath, DefaultRuleAction]:
             ("segments", name), segment.business_policy, segment.default_rules
         )
     }
-
-
-def _ports_unread(held: Collection[FieldPath]) -> bool:
-    return any(path[0] == "models" for path in held if path)
 
 
 def _stored_ports(wire: ProfileWire) -> set[str]:
@@ -230,7 +240,7 @@ def _not_stored(
     Only those of a VPN or ports that cannot be read; the model checks the rest.
     """
     logical_ids = {name: number for number, name in edge_names.items()}
-    unread_ports = _ports_unread(held)
+    unread_ports = any(path[0] == "models" for path in held if path)
     had = _actions(before)
     for path, action in _actions(profile).items():
         if action == had.get(path):
@@ -262,12 +272,14 @@ def profile_refusals(
     observed: Seen,
     snapshot: Snapshot,
     *,
-    applied: Fields | None = None,
+    plan: Plan | None = None,
 ) -> Iterator[ProfileRefusal]:
     """What the changed profiles of *documents* ask for that cannot be written.
 
-    *applied* limits it to those fields; None takes each that differs from the VCO.
+    *plan* limits it to the fields it changes; None takes each that differs from the
+    VCO.
     """
+    applied = None if plan is None else _applied(plan)
     families = _families(Desired.of(snapshot, "", comment_stamp=None))
     for profile in documents.profiles.values():
         key = ResourceKey("Profile", profile.name)
@@ -277,20 +289,18 @@ def profile_refusals(
         found = [*_unknown(profile, before, families)]
         wire = snapshot.profiles.get(profile.name)
         if wire is not None or before is None:
-            found += subinterface_problems(
-                profile,
-                before,
-                wire,
-                actions=_actions(profile),
-                actions_before=_actions(before),
-                ports_held=_ports_unread(held),
-                rules_held=holding("Profile", held, "QOS") is not None,
-            )
+            changes = None if applied is None else applied.get(key, [])
+            found += subinterface_problems(_written(profile, seen, wire, changes))
         if wire is not None:
             found += _dormant(profile, wire)
             found += _switched(profile, wire)
             found += _not_stored(profile, before, wire, held, snapshot.edge_names)
+        sent = (
+            None
+            if applied is None
+            else {binding_field(change.path) for change in applied.get(key, [])}
+        )
         for path, message in found:
-            unsent = applied is not None and (key, binding_field(path)) not in applied
+            unsent = sent is not None and binding_field(path) not in sent
             if not unsent and not _held(path, held):
                 yield ProfileRefusal(key, path, message)
