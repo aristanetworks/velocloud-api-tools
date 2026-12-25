@@ -6,32 +6,24 @@ import json
 import re
 import traceback
 import types
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from typing import Annotated, Any, Literal, cast, get_args
 
 import pytest
 import pyvelo.core
+from manage_testing import ModuleStore
 from pydantic import MISSING, Discriminator, Field, ValidationError
 from pyvelo.client.enums.profiles import GetConfigurationWith
-from pyvelo.client.exceptions import (
-    ModuleWriteError,
-    WriteNotAppliedError,
-    WriteOutcomeUnknownError,
-)
 from pyvelo.client.models.configuration.control_plane.root import ControlPlaneData
 from pyvelo.client.models.configuration.device_settings.root import DeviceSettingsData
 from pyvelo.client.models.configuration.firewall.root import FirewallData
 from pyvelo.client.models.configuration.qos.root import QosData
 from pyvelo.client.models.configuration.wan.root import WanData
 from pyvelo.client.models.enterprise import service_data
-from pyvelo.client.module_check import check_module_write
-from pyvelo.client.module_plan import ModuleWrite
-from pyvelo.client.module_write import plan_module
 from pyvelo.client.schemas.configuration import (
     DeviceSettingsConfigurationModule,
     FirewallConfigurationModule,
     GetConfiguration,
-    WanConfigurationModule,
 )
 from pyvelo.core import (
     Alias,
@@ -44,7 +36,6 @@ from pyvelo.core import (
     Positional,
     Secret,
     VcoModel,
-    add,
     hide_secrets,
     is_secret,
     list_kind,
@@ -55,23 +46,13 @@ from pyvelo.core.field_kind import Edge, field_kind
 from pyvelo.core.merge import (
     _validate_field,  # pyright: ignore[reportPrivateUsage]
 )
-from pyvelo.core.names import named_value
 from pyvelo.core.narrowing import is_dict
-from pyvelo.core.response_check import PlannedChange, ServerChange
 from pyvelo.core.secrets import declares_secret
 from pyvelo.core.show import shown, shown_together
 from pyvelo.core.validation import (
     list_spec,
 )
-from pyvelo.testing import (
-    MockVcoClientFactory,
-    ModuleStore,
-    as_stored,
-    make_module_json,
-    store_of,
-)
-
-from ._type_support import require_present
+from pyvelo.testing import MockVcoClientFactory, make_module_json
 
 OLD, NEW, OTHER = "OLD-md5-made-up", "NEW-md5-made-up", "THIRD-md5-made-up"
 ROOTS = (
@@ -179,52 +160,6 @@ async def test_a_row_that_does_not_parse_raises_without_its_values(
     assert "input_value" not in text
     # The values are still there for a program that asks for them.
     assert exc.value.errors()[0]["input"]["md5Password"] == OLD
-
-
-async def test_a_write_whose_answer_does_not_parse_raises_without_its_values(
-    mock_vco_client: MockVcoClientFactory,
-) -> None:
-    def without_its_as(new: dict[str, Any], _old: dict[str, Any] | None) -> None:
-        del new["data"]["segments"][0]["bgp"]["neighbors"][0]["neighborAS"]
-
-    module = ds(settings(neighbor()))
-    require_present(module.data.segments[0].bgp).asn = "65010"
-    store = store_of(module)
-    store.on_store.append(without_its_as)
-    client = await mock_vco_client(store)
-    with pytest.raises(WriteOutcomeUnknownError) as exc:
-        _ = await client.configuration.write_module(module, plan_module(module))
-    assert isinstance(exc.value.__cause__, ValidationError)
-    # The traceback prints the cause under the error.
-    text = "".join(traceback.format_exception(exc.value))
-    assert "neighborAS" in text
-    assert "Field required" in text
-    assert OLD not in text
-    assert "input_value" not in text
-
-
-async def test_a_write_whose_row_read_back_does_not_parse_raises_without_its_values(
-    mock_vco_client: MockVcoClientFactory,
-) -> None:
-    def without_its_as(new: dict[str, Any], _old: dict[str, Any] | None) -> None:
-        del new["data"]["segments"][0]["bgp"]["neighbors"][0]["neighborAS"]
-
-    module = ds(settings(neighbor()))
-    require_present(module.data.segments[0].bgp).asn = "65010"
-    store = store_of(module, return_data=False)
-    store.on_store.append(without_its_as)
-    client = await mock_vco_client(store)
-    with pytest.raises(WriteOutcomeUnknownError) as exc:
-        _ = await client.configuration.write_module(module, plan_module(module))
-    assert exc.value.detail == "the module row read back does not parse"
-    cause = exc.value.__cause__
-    assert isinstance(cause, ValidationError)
-    text = "".join(traceback.format_exception(exc.value))
-    assert "neighborAS" in text
-    assert "Field required" in text
-    assert OLD not in text
-    assert "input_value" not in text
-    assert cause.errors()[0]["input"]["md5Password"] == OLD
 
 
 class TaggedA(VcoModel):
@@ -547,14 +482,6 @@ def test_hide_secrets_without_a_model_hides_nothing() -> None:
     assert hide_secrets(None, Path(("a", "password")), "kept") == "kept"
 
 
-def rotated() -> DeviceSettingsConfigurationModule:
-    """Device settings whose one BGP neighbor gets a new password."""
-    module = ds(settings(neighbor(OLD)))
-    bgp = require_present(module.data.segments[0].bgp)
-    bgp.neighbors[0].md5_password = NEW
-    return module
-
-
 def test_shown_hides_the_secrets_of_the_model_at_the_path() -> None:
     path = Path((*NEIGHBOR.parts, "md5Password"))
     assert shown(OLD) == f'"{OLD}"'
@@ -568,281 +495,6 @@ def test_shown_hides_the_secrets_of_the_model_at_the_path() -> None:
     assert shown(item, model=DeviceSettingsData, path=NEIGHBOR) == (
         '{"md5Password": "***", "neighborIp": "192.0.2.1"}'
     )
-
-
-def test_a_plan_shows_no_secret_and_keeps_it_on_the_change() -> None:
-    plan = plan_module(rotated())
-    (change,) = plan.changes
-    assert (change.before, change.after) == (OLD, NEW)
-    text = plan.render()
-    assert OLD not in text
-    assert NEW not in text
-    assert f'{NEIGHBOR}.md5_password: "***" -> "***"' in text
-    assert plan.model is DeviceSettingsData
-
-
-def test_a_plan_made_from_a_dict_hides_secrets_too() -> None:
-    module = ds({**settings(), "snmp": {"snmpv2c": {"community": OLD}}})
-    plan = plan_module(module, {**settings(), "snmp": {"snmpv2c": {"community": NEW}}})
-    assert plan.model is DeviceSettingsData
-    text = plan.render()
-    assert OLD not in text
-    assert NEW not in text
-    assert 'snmp.v2c.community: "***" -> "***"' in text
-
-
-def test_a_shown_change_hides_the_secret_and_the_change_keeps_it() -> None:
-    plan = plan_module(rotated())
-    (change,) = plan.changes
-    seen = plan.shown_change(change)
-    assert (change.before, change.after) == (OLD, NEW)
-    assert (seen.before, seen.after) == ("***", "***")
-
-
-def neighbor_added() -> DeviceSettingsConfigurationModule:
-    """Device settings with a BGP neighbor added, its password ``NEW``."""
-    module = ds(settings(neighbor(OLD)))
-    bgp = require_present(module.data.segments[0].bgp)
-    _ = bgp.merge_patch(
-        {
-            "neighbors": {
-                "+": add(
-                    {
-                        "neighbor_ip": "192.0.2.9",
-                        "neighbor_as": "65002",
-                        "md5_password": NEW,
-                    }
-                )
-            }
-        }
-    )
-    return module
-
-
-def test_a_shown_change_hides_a_secret_inside_an_added_item() -> None:
-    plan = plan_module(neighbor_added())
-    shown = [plan.shown_change(change) for change in plan.changes]
-    assert NEW in json.dumps([change.after for change in plan.changes], default=str)
-    assert NEW not in json.dumps([seen.after for seen in shown], default=str)
-    assert any(
-        is_dict(seen.after) and seen.after.get("md5_password") == "***"
-        for seen in shown
-    )
-
-
-@pytest.mark.parametrize("module", [rotated, neighbor_added])
-def test_a_shown_change_holds_what_the_plan_line_prints(
-    module: Callable[[], DeviceSettingsConfigurationModule],
-) -> None:
-    """Printed with no model to find a secret by, a shown change is its line.
-
-    The line hides the secrets of the shown values by the model and the path
-    (a line of an added item is cut before its password): in a shown change
-    there is none left to hide.
-    """
-    plan = plan_module(module())
-    lines: list[str] = []
-    for change in plan.changes:
-        seen = plan.shown_change(change)
-        for value in (seen.before, seen.after):
-            assert hide_secrets(plan.model, change.path, value) == value
-        if seen.before is MISSING:
-            place = "" if seen.place is None else f" ({seen.place})"
-            lines.append(f"  + {seen.path}{place}: {shown(seen.after)}")
-        else:
-            old, new = shown_together(seen.before, seen.after)
-            lines.append(f"  ~ {seen.path}: {old} -> {new}")
-    printed = plan.render().splitlines()
-    assert [line for line in printed if line.startswith(("  + ", "  ~ "))] == lines
-
-
-def test_the_repr_of_a_plan_and_of_a_write_hold_no_data() -> None:
-    module = rotated()
-    plan = plan_module(module)
-    assert repr(plan) == (
-        "ModulePlan(name='deviceSettings', operation='update', changes=1)"
-    )
-    write = check_module_write(module, plan, as_stored(module, plan.data))
-    assert isinstance(write, ModuleWrite)
-    assert repr(write) == (
-        "ModuleWrite(name='deviceSettings', operation='update', applied=1, "
-        "left_out=0, server_changes=0)"
-    )
-
-
-def test_a_write_error_shows_no_secret_and_keeps_it_on_the_change() -> None:
-    module = rotated()
-    stored = as_stored(module, settings(neighbor(OTHER)))
-    with pytest.raises(ModuleWriteError) as exc:
-        _ = check_module_write(module, plan_module(module), stored)
-    (lost,) = exc.value.lost_edits
-    assert (lost.as_read, lost.intended, lost.stored) == (OLD, NEW, OTHER)
-    text = "".join(traceback.format_exception(exc.value))
-    assert not any(secret in text for secret in (OLD, NEW, OTHER))
-    assert f"{NEIGHBOR}.md5_password" in text
-    assert text.count("***") == 3
-
-
-def test_a_lost_secret_the_redo_leaves_out_is_shown_hidden_and_kept_in_full() -> None:
-    """A clash on a neighbor's password: another writer stored ``OTHER``."""
-    module = rotated()
-    stored = as_stored(module, settings(neighbor(OTHER)))
-    with pytest.raises(ModuleWriteError) as exc:
-        _ = check_module_write(module, plan_module(module), stored)
-    error = exc.value
-    (lost,) = error.lost_edits
-    assert (lost.as_read, lost.intended, lost.stored) == (OLD, NEW, OTHER)
-    (left_out,) = error.not_redone()
-    assert str(left_out.path) == f"{NEIGHBOR}.md5_password"
-    assert (left_out.as_read, left_out.intended, left_out.stored) == ("***",) * 3
-    patch = error.redo_patch(include_clashes=True)
-    assert NEW in json.dumps(patch)
-    assert "***" not in json.dumps(patch)
-    assert error.not_redone(include_clashes=True) == ()
-
-
-def test_a_write_error_hides_a_secret_under_a_key_it_shows_by_attribute() -> None:
-    """A lost added neighbor, and one only the VCO has: objects with a password.
-
-    The line writes the object's keys by attribute name (``md5_password``),
-    and the secret is found under that name too.
-    """
-    module = ds(settings(neighbor(OLD)))
-    bgp = require_present(module.data.segments[0].bgp)
-    added = {**neighbor(NEW), "neighborIp": "192.0.2.2"}
-    bgp.neighbors.append(type(bgp.neighbors[0]).model_validate(added))
-    bgp.asn = "65010"
-    stored = settings(neighbor(OLD), {**neighbor(OTHER), "neighborIp": "192.0.2.9"})
-    stored["segments"][0]["bgp"]["ASN"] = "65010"
-    with pytest.raises(ModuleWriteError) as exc:
-        _ = check_module_write(module, plan_module(module), as_stored(module, stored))
-    error = exc.value
-    (lost,) = error.lost_edits
-    assert isinstance(lost.intended, dict)
-    assert lost.intended["md5Password"] == NEW
-    text = error.render(limit=None)
-    assert not any(secret in text for secret in (OLD, NEW, OTHER))
-    assert "md5Password" not in text
-    named = named_value(lost.intended, DeviceSettingsData, lost.path)
-    assert isinstance(named, dict)
-    assert named["md5_password"] == NEW
-    hidden = hide_secrets(DeviceSettingsData, lost.path, named)
-    assert isinstance(hidden, dict)
-    assert hidden["md5_password"] == "***"
-
-
-def test_a_write_error_hides_a_secret_in_an_object_its_line_shows_whole() -> None:
-    """An object of one key, the password: short enough that the line is not cut.
-
-    The lines of the test above are cut before the password, so their text
-    alone would read the same with nothing hidden.
-    """
-    change = ServerChange(NEIGHBOR, {"md5Password": OLD}, {"md5Password": OTHER})
-    error = ModuleWriteError(
-        10,
-        "v1",
-        module_name="deviceSettings",
-        plan=plan_module(rotated()),
-        server_changes=[change],
-    )
-    assert error.render().splitlines()[-1] == (
-        '  segments["Global Segment"].bgp.neighbors["192.0.2.1"]: '
-        'read {"md5_password": "***"}, stored {"md5_password": "***"}'
-    )
-    assert (change.as_read, change.stored) == (
-        {"md5Password": OLD},
-        {"md5Password": OTHER},
-    )
-
-
-def test_a_write_error_hides_what_another_writer_stored() -> None:
-    module = ds(settings(neighbor(OLD)))
-    require_present(module.data.segments[0].bgp).asn = "65010"
-    stored = as_stored(module, settings(neighbor(OTHER)))
-    with pytest.raises(ModuleWriteError) as exc:
-        _ = check_module_write(module, plan_module(module), stored)
-    assert [str(c.path) for c in exc.value.server_changes] == [
-        f"{NEIGHBOR}.md5Password"
-    ]
-    assert OLD not in str(exc.value)
-    assert OTHER not in str(exc.value)
-
-
-def test_a_write_error_does_not_show_a_ref_row() -> None:
-    module = ds(settings())
-    row = {"id": 101, "enterpriseObjectId": 5, "data": {"sharedSecret": OLD}}
-    lost = PlannedChange(Path.parse("auth[5]"), MISSING, row, MISSING, part="refs")
-    error = WriteNotAppliedError(
-        1,
-        "v1",
-        module_name="deviceSettings",
-        plan=plan_module(module),
-        module=module,
-        lost_edits=[lost],
-    )
-    (line,) = [line for line in str(error).splitlines() if "auth[5]" in line]
-    assert OLD not in line
-    assert "(nothing)" in line
-    assert "***" in line
-
-
-def test_a_lost_ref_row_the_redo_leaves_out_is_shown_as_its_line_shows_it() -> None:
-    module = ds(settings())
-    row = {"id": 101, "enterpriseObjectId": 5, "data": {"sharedSecret": OLD}}
-    lost = PlannedChange(Path.parse("auth[5]"), OTHER, row, NEW, part="refs")
-    error = WriteNotAppliedError(
-        1,
-        "v1",
-        module_name="deviceSettings",
-        plan=plan_module(module),
-        module=module,
-        lost_edits=[lost],
-    )
-    (left_out,) = error.not_redone()
-    assert (left_out.path, left_out.part) == (lost.path, "refs")
-    assert (left_out.as_read, left_out.intended, left_out.stored) == ("***",) * 3
-    assert error.lost_edits == (lost,)
-    unset = PlannedChange(Path.parse("auth[5]"), MISSING, row, MISSING, part="refs")
-    error.lost_edits = (unset,)
-    (left_out,) = error.not_redone()
-    assert (left_out.as_read, left_out.intended, left_out.stored) == (
-        MISSING,
-        "***",
-        MISSING,
-    )
-
-
-def test_an_error_built_without_its_plan_shows_its_data_entries_as_they_are() -> None:
-    # pyvelo builds each write error that has lost edits with its plan. One
-    # built by hand without it has no model to find a secret by: a data entry
-    # is shown, in the message and in ``not_redone()``, as it is.
-    lost = PlannedChange(Path.parse("segments[#0].bgp.md5Password"), OLD, NEW, OTHER)
-    row = {"id": 101, "enterpriseObjectId": 5, "data": {"sharedSecret": OLD}}
-    lost_row = PlannedChange(Path.parse("auth[5]"), MISSING, row, MISSING, part="refs")
-    error = ModuleWriteError(
-        1, "v1", module_name="deviceSettings", lost_edits=[lost, lost_row]
-    )
-    text = str(error)
-    assert f'md5Password: read "{OLD}", meant "{NEW}", stored "{OTHER}"' in text
-    assert error.not_redone()[0] == lost
-    # A ref row is still "***" whole: no model is needed to know a row.
-    assert 'refs auth[5]: read (nothing), meant "***", stored (nothing)' in text
-    assert error.not_redone()[1].intended == "***"
-
-
-def test_an_unknown_outcome_shows_no_secret_of_what_it_sent() -> None:
-    error = WriteOutcomeUnknownError(
-        1,
-        "v1",
-        "its configuration does not hold the module",
-        answer="counted",
-        module_name="deviceSettings",
-        plan=plan_module(rotated()),
-    )
-    text = str(error)
-    assert OLD not in text
-    assert NEW not in text
-    assert 'md5_password: read "***", meant "***"' in text
 
 
 def rule(n: int) -> dict[str, Any]:
@@ -864,55 +516,6 @@ def firewall(n: int) -> dict[str, Any]:
             }
         ]
     }
-
-
-def logging_on_500_rules() -> FirewallConfigurationModule[Edge]:
-    module = FirewallConfigurationModule[Edge].model_validate(
-        make_module_json("firewall", firewall(500), configuration_id=10)
-    )
-    for item in module.data.segments[0].outbound:
-        item.logging_enabled = True
-    return module
-
-
-def entries(text: str, key: str) -> int:
-    """How many lines of *text* are the entry of a path that ends in *key*."""
-    return sum(1 for line in text.splitlines() if key in line)
-
-
-def test_the_message_of_a_write_error_is_bounded() -> None:
-    module = logging_on_500_rules()
-    other = firewall(500)
-    for item in other["segments"][0]["outbound"]:
-        item["match"]["dport_high"] += 1
-    with pytest.raises(ModuleWriteError) as exc:
-        _ = check_module_write(module, plan_module(module), as_stored(module, other))
-    error = exc.value
-    assert (len(error.lost_edits), len(error.server_changes)) == (500, 500)
-    text = str(error)
-    assert len(text) < 10_000
-    assert entries(text, ".logging_enabled:") == 20
-    assert entries(text, ".match.destination_port_high:") == 20
-    assert "  and 480 more: error.lost_edits has them all" in text.splitlines()
-    assert "  and 480 more: error.server_changes has them all" in text.splitlines()
-    assert entries(error.render(limit=None), ".logging_enabled:") == 500
-    assert " more: " not in error.render(limit=None)
-    assert entries(error.render(limit=1), ".logging_enabled:") == 1
-
-
-def test_the_message_of_an_unknown_outcome_is_bounded() -> None:
-    error = WriteOutcomeUnknownError(
-        1,
-        "v1",
-        "its configuration does not hold the module",
-        answer="counted",
-        module_name="firewall",
-        plan=plan_module(logging_on_500_rules()),
-    )
-    text = str(error)
-    assert entries(text, ".logging_enabled:") == 20
-    assert "  and 480 more: error.plan.changes has them all" in text.splitlines()
-    assert entries(error.render(limit=None), ".logging_enabled:") == 500
 
 
 def test_hide_secrets_walks_a_tuple_as_it_walks_a_list() -> None:
@@ -940,34 +543,6 @@ def test_hide_secrets_does_not_walk_an_object_that_can_hold_no_secret() -> None:
     hidden = hide_secrets(model, Path(("segments",)), segments)
     assert hidden == raw["segments"]
     assert cast("list[object]", hidden)[0] is segments[0]
-
-
-NETWORK_ID = "00000000-0000-0000-0000-0000000000b1"
-
-
-def test_a_wan_network_s_isp_key_is_hidden_in_a_plan() -> None:
-    network = {
-        "internalId": NETWORK_ID,
-        "logicalId": "00:00:00:00:00:02:0000",
-        "name": "LTE",
-        "interface": "CELL1",
-        "type": "WIRELESS",
-        "addressingVersion": "IPv4",
-        "ispKey": OLD,
-    }
-    raw = {"links": [], "networks": [network]}
-    module = WanConfigurationModule.model_validate(make_module_json("WAN", raw))
-    assert plan_module(module).operation == "none"
-    require_present(module.data.networks)[0].isp_key = NEW
-    plan = plan_module(module)
-    (change,) = plan.changes
-    assert (change.before, change.after) == (OLD, NEW)
-    text = plan.render()
-    assert OLD not in text
-    assert NEW not in text
-    assert 'networks[LTE].isp_key: "***" -> "***"' in text
-    path = Path(("networks", Key(f"{NETWORK_ID},IPv4"), "ispKey"))
-    assert hide_secrets(WanData, path, OLD) == "***"
 
 
 class Login(VcoModel):

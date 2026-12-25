@@ -1,8 +1,6 @@
-"""A QoS rule match is written with the address fields of its IP version only.
+"""A QoS rule match holds the address fields of its IP version only.
 
-The Orchestrator refuses a rule that has the fields of the other family
-(FW00000023), as it does for a firewall rule; ``QosRuleMatch`` drops them the way
-``OutboundRuleMatch`` does. A rule as read keeps the keys it had.
+``QosRuleMatch`` drops the fields of the other family, as ``OutboundRuleMatch`` does.
 """
 
 import copy
@@ -10,7 +8,6 @@ from typing import Any
 
 import pytest
 from pyvelo.client.models.configuration.qos.rule import QosRuleMatch
-from pyvelo.client.module_write import plan_module
 from pyvelo.client.schemas.configuration import QosConfigurationModule
 from pyvelo.core import ConfigContext, Edge
 from pyvelo.testing import make_module_json
@@ -67,9 +64,6 @@ def test_the_config_level_of_the_validation_context_is_kept() -> None:
     )
     assert match.config_context is EDGE
     assert address_keys(match) == V4_KEYS
-
-
-# --- through a module write --------------------------------------------------
 
 
 def rule(name: str, match: dict[str, Any]) -> dict[str, Any]:
@@ -129,59 +123,8 @@ MATCHES = [IPV4_AS_READ, IPV4_WITH_IPV6_KEYS, IPV6_AS_READ, IPV4V6_AS_READ, {}]
 
 
 @pytest.mark.parametrize("match", MATCHES, ids=lambda m: str(sorted(m)))
-def test_a_rule_as_read_is_written_back_unchanged(match: dict[str, Any]) -> None:
+def test_a_module_keeps_the_match_of_a_rule_as_read(match: dict[str, Any]) -> None:
     raw_rule = rule("r1", match)
-    plan = plan_module(qos(raw_rule), level=EDGE)
-    assert (plan.operation, plan.changes) == ("none", ())
-    assert plan.data["segments"][0]["rules"] == [raw_rule]
-
-
-@pytest.mark.parametrize("match", MATCHES, ids=lambda m: str(sorted(m)))
-def test_an_edit_next_to_a_match_leaves_its_keys_as_they_were(
-    match: dict[str, Any],
-) -> None:
-    raw_rule = rule("r1", match)
-    mod = qos(raw_rule)
-    mod.data.segments[0].rules[0].match.hostname = "example.invalid"
-    plan = plan_module(mod, level=EDGE)
-    assert [str(c.path) for c in plan.changes] == [
-        'segments["Global Segment"].rules[r1].match.hostname'
-    ]
-    written_match = plan.data["segments"][0]["rules"][0]["match"]
-    assert written_match == {**match, "hostname": "example.invalid"}
-
-
-def test_a_new_rule_copied_from_an_ipv4_rule_has_no_ipv6_fields() -> None:
-    mod = qos(rule("r1", IPV4_AS_READ))
-    rules = mod.data.segments[0].rules
-    added = rules[0].model_copy(deep=True)
-    added.name = "r2"
-    rules.append(added)
-    plan = plan_module(mod, level=EDGE)
-    assert plan.operation == "update"
-    assert [str(c.path) for c in plan.changes] == [
-        'segments["Global Segment"].rules[r2]'
-    ]
-    new_match = plan.data["segments"][0]["rules"][1]["match"]
-    assert ADDRESS_KEYS & set(new_match) == V4_KEYS
-    assert new_match["ipVersion"] == "IPv4"
-
-
-def test_a_new_rule_built_for_ipv6_has_no_ipv4_fields() -> None:
-    mod = qos(rule("r1", IPV4_AS_READ))
-    rules = mod.data.segments[0].rules
-    rules.append(
-        type(rules[0]).model_validate(rule("r2", {"ipVersion": "IPv6"})),
-    )
-    plan = plan_module(mod, level=EDGE)
-    new_match = plan.data["segments"][0]["rules"][1]["match"]
-    assert ADDRESS_KEYS & set(new_match) == V6_KEYS
-
-
-def test_a_new_rule_for_both_families_has_every_address_field() -> None:
-    mod = qos(rule("r1", IPV4_AS_READ))
-    rules = mod.data.segments[0].rules
-    rules.append(type(rules[0]).model_validate(rule("r2", {})))
-    plan = plan_module(mod, level=EDGE)
-    new_match = plan.data["segments"][0]["rules"][1]["match"]
-    assert ADDRESS_KEYS & set(new_match) == ADDRESS_KEYS
+    raw = qos(raw_rule).raw_data
+    assert isinstance(raw, dict)
+    assert raw["segments"][0]["rules"] == [raw_rule]

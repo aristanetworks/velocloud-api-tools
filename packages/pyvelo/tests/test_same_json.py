@@ -1,29 +1,9 @@
-import copy
-from typing import Any
-
 import pytest
 from pydantic import MISSING
-from pyvelo.client.module_write import plan_module
-from pyvelo.client.schemas.configuration import FirewallConfigurationModule
-from pyvelo.core import ConfigContext
-from pyvelo.core.field_kind import Edge
 from pyvelo.core.json import same_json
 from pyvelo.core.path import Path
 from pyvelo.core.rebase import raw_changes, rebase
 from pyvelo.core.response_check import PlannedChange, check_response
-from pyvelo.testing import make_module_json
-
-RAW: dict[str, Any] = {
-    "segments": [],
-    "syslog_forwarding": False,
-    "firewall_logging_enabled": False,
-    "n": 1,
-}
-
-
-def module() -> FirewallConfigurationModule[Edge]:
-    row = make_module_json("firewall", copy.deepcopy(RAW))
-    return FirewallConfigurationModule[Edge].model_validate(row)
 
 
 @pytest.mark.parametrize(
@@ -78,36 +58,6 @@ def test_a_whole_float_in_place_of_its_int_is_no_change() -> None:
     out = rebase({"x": 1, "u": 1}, {"x": 1}, {"x": 1.0})
     assert isinstance(out, dict)
     assert type(out["x"]) is int
-
-
-def test_the_plan_writes_a_number_that_replaces_a_boolean() -> None:
-    plan = plan_module(
-        module(), {**RAW, "syslog_forwarding": 0}, level=ConfigContext.EDGE
-    )
-    assert plan.operation == "update"
-    assert [str(c.path) for c in plan.changes] == ["syslog_forwarding"]
-    assert type(plan.data["syslog_forwarding"]) is int
-    same = plan_module(module(), {**RAW, "n": 1.0}, level=ConfigContext.EDGE)
-    assert (same.operation, same.changes) == ("none", ())
-
-
-def test_a_payload_that_gives_a_boolean_over_a_stored_number_writes_it() -> None:
-    stored = {**RAW, "syslog_forwarding": 1}
-    row = make_module_json("firewall", copy.deepcopy(stored))
-    read = FirewallConfigurationModule[Edge].model_validate(row)
-    plan = plan_module(
-        read, {**RAW, "syslog_forwarding": True}, level=ConfigContext.EDGE
-    )
-    assert plan.operation == "update"
-    assert [(str(c.path), c.before, c.after) for c in plan.changes] == [
-        ("syslog_forwarding", 1, True)
-    ]
-    assert plan.data["syslog_forwarding"] is True
-    by_model = FirewallConfigurationModule[Edge].model_validate(copy.deepcopy(row))
-    by_model.data.syslog_forwarding.set_local(True)
-    same = plan_module(by_model, level=ConfigContext.EDGE)
-    assert (same.operation, same.changes) == ("none", ())
-    assert type(same.data["syslog_forwarding"]) is int
 
 
 def test_the_response_check_holds_the_vco_to_the_type() -> None:

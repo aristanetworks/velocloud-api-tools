@@ -7,16 +7,13 @@ Descriptors, entries of the three modules, profile rows and registries.
 """
 
 import copy
+import json
 import uuid
+from importlib.resources import files
 from typing import Any, Final
 
 import refs_helpers
 from pydantic import MISSING
-from pyvelo.client.models.configuration.profile_segments import (
-    default_rules,
-    new_segment_entry,
-    segment_template,
-)
 from pyvelo.core.identity import SegmentIdentity
 from pyvelo.resolvers.base import ResolverRegistry
 from pyvelo.testing import make_module_json
@@ -39,8 +36,20 @@ VOICE: Final[Segment] = (4, "Voice", "44444444-4444-4444-8444-444444444444", 504
 _OBJECT_IDS: Final = {s[0]: s[3] for s in (GLOBAL, GUEST, VOICE)}
 
 
+_TEMPLATES: Final[dict[str, Any]] = json.loads(
+    files("pyvelo.client.models.configuration")
+    .joinpath("new_segment_templates.json")
+    .read_text(encoding="utf-8")
+)
+
+
+def segment_template(key: str) -> dict[str, Any]:
+    """A copy of the packaged segment entry of the module at *key*."""
+    return copy.deepcopy(_TEMPLATES[key]["segment"])
+
+
 def _template_defaults() -> list[dict[str, Any]]:
-    defaults = default_rules()
+    defaults: list[dict[str, Any]] = segment_template("qos")["defaults"]
     for rule in defaults:
         rule["ruleLogicalId"] = str(uuid.uuid4())
     return defaults
@@ -84,7 +93,11 @@ def qos_entry(
     *defaults* is the template's four, with IDs, unless given: ``None`` puts
     ``"defaults": null`` in the entry and ``MISSING`` leaves the key out.
     """
-    entry = new_segment_entry("QOS", identity(segment), qos_rules=rules or [])
+    entry = {
+        "segment": descriptor(segment),
+        **segment_template("qos"),
+        "rules": copy.deepcopy(rules or []),
+    }
     if defaults is MISSING:
         del entry["defaults"]
     elif defaults is _FACTORY_DEFAULTS:
@@ -99,7 +112,10 @@ def firewall_entry(segment: Segment) -> dict[str, Any]:
 
     One ``AllowAny`` rule, with a ``ruleLogicalId``.
     """
-    entry = new_segment_entry("firewall", identity(segment))
+    entry: dict[str, Any] = {
+        "segment": descriptor(segment),
+        **segment_template("firewall"),
+    }
     (rule,) = entry["outbound"]
     rule["ruleLogicalId"] = str(uuid.uuid4())
     return entry

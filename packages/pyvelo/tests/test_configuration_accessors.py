@@ -189,33 +189,3 @@ class TestModuleAccessors:
         profile = EnterpriseConfigurationProfile(name="Default", modules=[ds])
         result = profile.device_settings
         assert isinstance(result, DeviceSettingsConfigurationModule)
-
-
-class TestMutableData:
-    def test_deep_copy_is_independent(self) -> None:
-        ds = _make_ds_module()
-        data_copy = ds.mutable_data()
-        data_copy.segments.clear()
-        assert len(ds.data.segments) == 1
-
-    def test_qos_mutable_data(self) -> None:
-        qos = _make_qos_module()
-        data_copy = qos.mutable_data()
-        assert isinstance(data_copy, QosData)
-        data_copy.segments.clear()
-        assert len(qos.data.segments) == 1
-
-    def test_firewall_mutable_data(self) -> None:
-        fw = _make_firewall_module()
-        data_copy = fw.mutable_data()
-        assert isinstance(data_copy, FirewallData)
-
-    def test_wan_mutable_data(self) -> None:
-        wan = _make_wan_module()
-        data_copy = wan.mutable_data()
-        assert isinstance(data_copy, WanData)
-
-    def test_missing_fields_survive_deepcopy(self) -> None:
-        ds = _make_ds_module()
-        data_copy = ds.mutable_data()
-        assert data_copy.ntp_server is MISSING

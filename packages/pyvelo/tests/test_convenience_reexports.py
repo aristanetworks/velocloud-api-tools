@@ -7,27 +7,10 @@ from pyvelo.client import exceptions
 from pyvelo.core import base, errors, fields, mending, merge, patch, path, rebase
 
 
-class TestSaveErrorReexports:
-    def test_save_errors_are_importable_from_client_and_top_level(self) -> None:
+class TestErrorReexports:
+    def test_the_errors_are_importable_from_client_and_top_level(self) -> None:
         for module, names in (
-            (
-                exceptions,
-                (
-                    "ComposedModuleError",
-                    "ConfigConflictError",
-                    "DanglingReferenceError",
-                    "FixedListError",
-                    "HubListError",
-                    "LayerUnknownError",
-                    "LossyFieldError",
-                    "ModuleWriteError",
-                    "RefsDroppedError",
-                    "RefsNotLoadedError",
-                    "SegmentSetError",
-                    "WriteNotAppliedError",
-                    "WriteOutcomeUnknownError",
-                ),
-            ),
+            (exceptions, ("ConfigConflictError",)),
             (errors, ("GroupOwnershipError", "UnboundError")),
         ):
             for name in names:

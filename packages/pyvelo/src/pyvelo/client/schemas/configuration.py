@@ -10,8 +10,6 @@ application lists, and configuration delete.
 from __future__ import annotations
 
 import copy
-import datetime as dt
-import json
 import uuid
 from typing import (
     TYPE_CHECKING,
@@ -60,19 +58,10 @@ from pyvelo.client.models.configuration import (
     QosData,
     WanData,
 )
-from pyvelo.client.models.configuration.common import segment_id_of
 from pyvelo.client.models.configuration.control_plane.root import (
     ControlPlaneData,
 )
-from pyvelo.client.models.configuration.profile_segments import (
-    AddedDefaults,
-    AddedSegment,
-    SegmentAddition,
-    insert_defaults,
-    with_additions,
-)
-from pyvelo.client.models.configuration.qos.rule import QosRule
-from pyvelo.client.models.configuration.ref_owners import fill_ref_only
+from pyvelo.client.models.configuration.ref_only import fill_ref_only
 from pyvelo.core import (
     Alias,
     ConfigContext,
@@ -84,7 +73,6 @@ from pyvelo.core import (
     VcoModel,
     VcoTimestamp,
 )
-from pyvelo.core.base import JsonObject, VcoModelBase, field_models
 from pyvelo.core.field_kind import Composed, Edge, Effective, L, Profile
 from pyvelo.core.fields import Resolvable
 from pyvelo.core.identity import EdgeIdentity, ProfileIdentity
@@ -93,6 +81,8 @@ from pyvelo.core.path import Path
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
+
+    from pyvelo.core.base import JsonObject
 
 
 def capture_key(
@@ -130,9 +120,7 @@ class ConfigurationModuleBase(VcoModel):
     _raw_data: object = PrivateAttr(default=MISSING)
     _raw_refs: object = PrivateAttr(default=MISSING)
     _raw_mode: Literal["python", "json"] = PrivateAttr(default="python")
-    _is_new: bool = PrivateAttr(default=False)
     _refs_loaded: bool = PrivateAttr(default=True)
-    _additions: tuple[SegmentAddition, ...] = PrivateAttr(default=())
 
     @model_validator(mode="wrap")
     @classmethod
@@ -183,11 +171,6 @@ class ConfigurationModuleBase(VcoModel):
         return self._raw_mode
 
     @property
-    def is_new(self) -> bool:
-        """True only for modules made by :func:`new_edge_module`."""
-        return self._is_new
-
-    @property
     def refs_loaded(self) -> bool:
         """Whether the read that produced this module promised its refs.
 
@@ -198,180 +181,10 @@ class ConfigurationModuleBase(VcoModel):
         """
         return self._refs_loaded
 
-    @property
-    def additions(self) -> tuple[SegmentAddition, ...]:
-        """The entries the pipeline added to this profile module, in the order added.
-
-        A plan of the module is made against its raw data plus these
-        (``plan_module``), so an added entry nobody edited plans no change.
-        """
-        return self._additions
-
-    def _segments_to_add_to(self) -> tuple[VcoModel, list[Any]]:
-        """The module's data and its ``segments`` list.
-
-        For a profile module that has them.
-
-        Raises ``ValueError`` for a module that is not at the profile level or
-        whose data has no ``segments`` list.
-        """
-        if self.config_context is not ConfigContext.PROFILE:
-            raise ValueError(
-                f"Module {self.id_} is not at the profile level: a segment is "
-                "added to the modules of a profile only."
-            )
-        data: object = getattr(self, "data", MISSING)
-        segments: object = getattr(data, "segments", MISSING)
-        if isinstance(data, VcoModel) and isinstance(segments, list):
-            return data, cast("list[Any]", segments)
-        raise ValueError(
-            f"The data of module {self.id_} has no `segments`, so it has no "
-            "segment to add to."
-        )
-
-    def _parse_as(self, model_type: type[VcoModelBase], raw: object) -> Any:
-        """*raw* parsed as *model_type* the way this module was first parsed.
-
-        It is parsed at the module's config level.
-        """
-        context = {"config_level": self.config_context}
-        if self._raw_mode == "json":
-            return model_type.model_validate_json(json.dumps(raw), context=context)
-        return model_type.model_validate(raw, context=context)
-
-    def add_segment_entry(self, entry: Mapping[str, object]) -> VcoModel:
-        """Add the segment *entry* to this profile module.
-
-        Return its item of ``data.segments``.
-
-        *entry* is the raw entry, as ``new_segment_entry`` makes it. It is
-        recorded as an ``AddedSegment`` (a copy of it), which makes it part of
-        the baseline the module is planned against: written as it is, it is
-        no change. The item is *entry* parsed as the data's ``segments`` item
-        class at this module's config level, and appended to ``data.segments``.
-
-        Raises ``ValueError`` when the module is not at the profile level, has
-        no ``segments``, or its data already holds the entry's ``segmentId``.
-        """
-        data, segments = self._segments_to_add_to()
-        (item_type,) = field_models(type(data).model_fields["segments"])
-        added = copy.deepcopy(dict(entry))
-        item = self._parse_as(item_type, added)
-        segment_id: int = item.segment.segment_id
-        name: str = item.segment.name
-        if segment_id_of(added) != segment_id:
-            raise ValueError(
-                f"The entry for segment {name!r} has no `segment_id`: give its "
-                "`segment` descriptor the segment's ID."
-            )
-        if any(held.segment.segment_id == segment_id for held in segments):
-            raise ValueError(
-                f"Segment {name!r} (segment_id {segment_id}) is already in the "
-                f"data of module {self.id_}."
-            )
-        segments.append(item)
-        self._additions = (*self._additions, AddedSegment(segment_id, name, added))
-        return item
-
-    def add_default_entries(
-        self, segment_id: int, entries: Sequence[Mapping[str, object]]
-    ) -> None:
-        """Insert the raw QoS rules *entries* into a segment's ``defaults``.
-
-        The segment is *segment_id*.
-
-        They are recorded as an ``AddedDefaults``, part of the baseline the
-        module is planned against, and inserted, parsed as ``QosRule``, into
-        the segment's ``defaults`` (an unset one becomes the list) at the
-        place ``with_additions`` gives them in the raw data. QoS modules only.
-
-        Raises ``TypeError`` for another module, and ``ValueError`` when the
-        module is not at the profile level or its data has no such segment.
-        """
-        if getattr(self, "name", None) != "QOS":
-            raise TypeError(
-                "Default entries are a QoS segment's: this is not a QoS module "
-                f"(it is module {self.id_})."
-            )
-        _, segments = self._segments_to_add_to()
-        found = [s for s in segments if s.segment.segment_id == segment_id]
-        if not found:
-            raise ValueError(
-                f"The data of module {self.id_} has no segment with segment_id "
-                f"{segment_id} to add default entries to."
-            )
-        segment = found[0]
-        added = tuple(copy.deepcopy(dict(entry)) for entry in entries)
-        rules = [self._parse_as(QosRule, entry) for entry in added]
-        defaults: object = segment.defaults
-        held: list[Any] = list(defaults) if isinstance(defaults, list) else []
-        # The place is decided on the raw items (a parsed rule has normalized
-        # its match), which stand in the same order as the parsed ones.
-        raw_held = self._raw_defaults_of(segment_id)
-        if len(raw_held) == len(held):
-            placed = insert_defaults(raw_held, added)
-            parsed = {id(raw): item for raw, item in zip(raw_held, held, strict=True)}
-            parsed |= {id(raw): rule for raw, rule in zip(added, rules, strict=True)}
-            segment.defaults = [parsed[id(item)] for item in placed]
-        else:
-            segment.defaults = [*held, *rules]
-        self._additions = (
-            *self._additions,
-            AddedDefaults(segment_id, segment.segment.name, added),
-        )
-
-    def _raw_defaults_of(self, segment_id: int) -> list[object]:
-        """The raw ``defaults`` of segment *segment_id*; empty when it has none.
-
-        They are read from the raw data plus the additions so far.
-        """
-        if self._raw_data is MISSING:
-            return []
-        raw = with_additions(self._raw_data, self._additions)
-        entries: object = raw.get("segments") if isinstance(raw, dict) else None
-        for entry in entries if isinstance(entries, list) else []:
-            if isinstance(entry, dict) and segment_id_of(entry) == segment_id:
-                found: object = entry.get("defaults")
-                return list(found) if isinstance(found, list) else []
-        return []
-
-    def with_data_parsed_from(
-        self, raw_data: object, *, additions: Sequence[SegmentAddition] = ()
-    ) -> Self:
-        """A copy of this module whose ``data`` is *raw_data* parsed.
-
-        Its raw snapshot is this module's.
-
-        The data is parsed at this module's config level, and its ``RefOnly``
-        fields are filled from the refs of the snapshot, as a read does.
-        ``plan_module`` of the copy is then the change from this module's raw
-        data, plus *additions*, to *raw_data*. ``version``, the raw refs and
-        ``refs_loaded`` are this module's. The copy's additions are
-        *additions*, never this module's.
-        """
-        copied = self.model_copy()
-        copied._additions = tuple(additions)
-        data: object = getattr(self, "data", MISSING)
-        if isinstance(data, VcoModel):
-            level = self.config_context
-            parsed = type(data).model_validate_json(
-                json.dumps(raw_data),
-                context={"config_level": level} if level is not None else None,
-            )
-            if self._refs_loaded:
-                fill_ref_only(parsed, self._raw_refs)
-            object.__setattr__(copied, "data", parsed)
-        elif data is not MISSING:
-            object.__setattr__(copied, "data", copy.deepcopy(raw_data))
-        return copied
-
 
 class ControlPlaneConfigurationModule(ConfigurationModuleBase):
     name: Literal["controlPlane"] = "controlPlane"
     data: ControlPlaneData
-
-    def mutable_data(self) -> ControlPlaneData:
-        return copy.deepcopy(self.data)
 
 
 class DeviceSettingsConfigurationModule(ConfigurationModuleBase):
@@ -379,16 +192,10 @@ class DeviceSettingsConfigurationModule(ConfigurationModuleBase):
     data: DeviceSettingsData
     refs: DeviceSettingsRefs | MISSING = Field(default=MISSING, frozen=True)
 
-    def mutable_data(self) -> DeviceSettingsData:
-        return copy.deepcopy(self.data)
-
 
 class WanConfigurationModule(ConfigurationModuleBase):
     name: Literal["WAN"] = "WAN"
     data: WanData
-
-    def mutable_data(self) -> WanData:
-        return copy.deepcopy(self.data)
 
 
 class QosConfigurationModule(ConfigurationModuleBase, Generic[L]):  # noqa: UP046 (one shared constrained L, as a TypeVar)
@@ -405,9 +212,6 @@ class QosConfigurationModule(ConfigurationModuleBase, Generic[L]):  # noqa: UP04
         """
         return self.data.config_context
 
-    def mutable_data(self) -> QosData[L]:
-        return copy.deepcopy(self.data)
-
 
 class FirewallConfigurationModule(ConfigurationModuleBase, Generic[L]):  # noqa: UP046 (one shared constrained L, as a TypeVar)
     name: Literal["firewall"] = "firewall"
@@ -421,9 +225,6 @@ class FirewallConfigurationModule(ConfigurationModuleBase, Generic[L]):  # noqa:
         ``EDGE`` or ``PROFILE``, none for the others.
         """
         return self.data.config_context
-
-    def mutable_data(self) -> FirewallData[L]:
-        return copy.deepcopy(self.data)
 
 
 class GenericConfigurationModule(ConfigurationModuleBase):
@@ -851,45 +652,6 @@ class EnterpriseConfigurationProfile(ConfigurationBase[Profile]):
     _config_context: ConfigContext | None = PrivateAttr(default=ConfigContext.PROFILE)
 
 
-EMPTY_EDGE_MODULE_DATA: dict[ConfigurationModuleName, dict[str, Any]] = {
-    ConfigurationModuleName.FIREWALL: {"segments": []},
-    ConfigurationModuleName.QOS: {"segments": []},
-}
-
-
-def new_edge_module(
-    name: ConfigurationModuleName, configuration_id: int
-) -> FirewallConfigurationModule[Edge] | QosConfigurationModule[Edge]:
-    """Build an empty edge-layer module that does not exist on the VCO yet."""
-    if name not in EMPTY_EDGE_MODULE_DATA:
-        raise ValueError(
-            f"Module {python_module_name(name)!r} cannot be inserted as an empty "
-            "edge layer"
-        )
-    now = dt.datetime.now(dt.UTC)
-    row: dict[str, Any] = {
-        "id": 0,
-        "type": "ENTERPRISE",
-        "created": now,
-        "modified": now,
-        "description": None,
-        "configurationId": configuration_id,
-        "enterpriseLogicalId": None,
-        "schemaVersion": None,
-        "version": None,
-        "metadata": None,
-        "name": name.value,
-        "data": copy.deepcopy(EMPTY_EDGE_MODULE_DATA[name]),
-    }
-    module = (
-        FirewallConfigurationModule[Edge]
-        if name is ConfigurationModuleName.FIREWALL
-        else QosConfigurationModule[Edge]
-    ).model_validate(row)
-    module._is_new = True  # pyright: ignore[reportPrivateUsage]
-    return module
-
-
 class OperatorConfigurationModule(VcoModel):
     is_edge_specific: Tinyint | None | MISSING = MISSING
     name: str | None | MISSING = MISSING
@@ -1173,7 +935,6 @@ class DeleteConfigurationModule(VcoModel):
 
 
 __all__ = [
-    "EMPTY_EDGE_MODULE_DATA",
     "AnyConfigurationModule",
     "AnyStoredModule",
     "Configuration",
@@ -1208,6 +969,5 @@ __all__ = [
     "UpdateConfigurationModuleResult",
     "WanConfigurationModule",
     "module_name",
-    "new_edge_module",
     "row_classes",
 ]

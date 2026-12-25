@@ -1,4 +1,4 @@
-"""With no edit, the planned payload is the raw data as read. Always."""
+"""A valid document with unknown keys loads, and the module keeps it as read."""
 
 import copy
 import json
@@ -7,8 +7,7 @@ import uuid
 from collections.abc import Callable
 
 import pytest
-from pyvelo.client.models.configuration.profile_segments import module_template_value
-from pyvelo.client.module_write import plan_module
+from pyvelo.client.models.configuration.template_defaults import module_template_value
 from pyvelo.client.schemas.configuration import ConfigurationModuleList
 from pyvelo.core import ConfigContext
 from pyvelo.core.field_kind import Edge, Profile
@@ -226,7 +225,7 @@ def wan(rng: random.Random) -> dict[str, object]:
     ],
 )
 @pytest.mark.parametrize("level", [ConfigContext.EDGE, ConfigContext.PROFILE])
-def test_no_edit_round_trip(
+def test_a_module_keeps_its_raw_data_as_read(
     seed: int,
     name: str,
     build: Callable[[random.Random], dict[str, object]],
@@ -251,7 +250,4 @@ def test_no_edit_round_trip(
         rows.model_validate([copy.deepcopy(row)]).root[0],
         rows.model_validate_json(json.dumps([row])).root[0],
     ):
-        plan = plan_module(module, level=level)
-        assert plan.operation == "none"
-        assert plan.data == raw
         assert module.raw_data == raw

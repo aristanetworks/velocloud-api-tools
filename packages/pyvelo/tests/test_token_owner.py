@@ -7,6 +7,7 @@ from typing import Final, final
 
 import httpx2
 import pytest
+from manage_testing import RpcError
 from pyvelo.client.exceptions import VcoTokenOwnerError
 from pyvelo.client.schemas.api_token import (
     EnterpriseOwner,
@@ -16,7 +17,7 @@ from pyvelo.client.schemas.api_token import (
 )
 from pyvelo.client.token_owner import token_owner
 from pyvelo.core.errors import VcoError
-from pyvelo.testing import RpcError, make_jsonrpc_response
+from pyvelo.testing import make_jsonrpc_response
 
 from ._client_support import make_client
 from ._type_support import JsonObject, JsonValue, parse_json_object

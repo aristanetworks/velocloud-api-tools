@@ -19,46 +19,27 @@ from pyvelo.client.models.configuration.device_settings.segment import (
     NsdVcgRoute,
     SegmentBgp,
 )
-from pyvelo.client.models.configuration.profile_segments import new_segment_entry
 from pyvelo.client.models.configuration.qos.rule import QosRule
-from pyvelo.client.module_plan import ModulePlan
-from pyvelo.client.module_write import plan_module
 from pyvelo.client.schemas.configuration import (
     DeviceSettingsConfigurationModule,
     QosConfigurationModule,
     WanConfigurationModule,
 )
 from pyvelo.core import (
-    HIDDEN,
     ByPresence,
-    ConfigContext,
     Default,
     Edge,
     Inheritable,
     KeyField,
     Layered,
-    PatchError,
     Profile,
     VcoModel,
     bind_layers,
-    merge,
 )
-from pyvelo.core.base import item_key
 from pyvelo.core.errors import UnboundError
 from pyvelo.core.field_kind import L
-from pyvelo.core.path import KeyValue
 from pyvelo.testing import make_module_json
-from segment_helpers import (
-    GLOBAL,
-    GUEST,
-    ds_entry,
-    identity,
-    profile_rows,
-    qos_entry,
-)
 
-X = "XXXXXXXXXXXXXXXXXXXXXX"
-Z = "ZZZZZZZZZZZZZZZZZZZZZZ"
 I1 = "11111111-1111-4111-8111-111111111111"
 I2 = "22222222-2222-4222-8222-222222222222"
 K0 = "33333333-3333-4333-8333-333333333333"
@@ -71,238 +52,18 @@ def _is_v4(value: object) -> bool:
 # --- QoS rules: a keyed list with an alt key --------------------------------
 
 
-def template_rule(name: str, **fields: object) -> dict[str, Any]:
-    rule = new_segment_entry("QOS", identity(GLOBAL))["rules"][0]
-    return {**rule, "name": name, **fields}
-
-
-def raw_rules() -> list[dict[str, Any]]:
-    return [
-        template_rule("A", ruleLogicalId=X, vcoOnly=1),
-        template_rule("B"),
-        template_rule("C", ruleLogicalId=Z),
-    ]
-
-
-def qos_module(
-    rules: list[dict[str, Any]] | None = None,
-) -> QosConfigurationModule[Profile]:
-    rows = profile_rows(
-        [ds_entry(GLOBAL), ds_entry(GUEST)],
-        [
-            qos_entry(GLOBAL, rules=[template_rule("G")]),
-            qos_entry(GUEST, rules=raw_rules() if rules is None else rules),
-        ],
-        [],
-    )
-    return QosConfigurationModule[Profile].model_validate(rows[1])
-
-
 def guest_rules(module: QosConfigurationModule[Profile]) -> list[QosRule]:
     return module.data.segments[1].rules
-
-
-def dumped(rules: list[QosRule]) -> list[dict[str, Any]]:
-    return [
-        r.model_dump(mode="json", by_alias=False, exclude_unset=True) for r in rules
-    ]
 
 
 def rules_patch(value: list[dict[str, Any]]) -> dict[str, object]:
     return {"segments": {"Guest": {"rules": value}}}
 
 
-def sent_rules(plan: ModulePlan) -> list[dict[str, Any]]:
-    return plan.data["segments"][1]["rules"]
-
-
 def low(rule: dict[str, Any]) -> dict[str, Any]:
     rule = copy.deepcopy(rule)
     rule["action"]["qos"]["tx_scheduler"]["priority"] = "low"
     return rule
-
-
-def test_a_fetched_list_with_one_rule_changed_is_one_change() -> None:
-    module = qos_module()
-    a, b, c = guest_rules(module)
-    value = dumped([a, b, c])
-    value[1] = low(value[1])
-
-    _ = module.data.merge_patch(rules_patch(value))
-
-    after = guest_rules(module)
-    assert after[0] is a
-    assert after[2] is c
-    assert after[1].action.qos.tx_scheduler.priority == "low"
-    sent = sent_rules(plan_module(module))
-    raw = raw_rules()
-    assert sent[0] == raw[0]
-    assert sent[2] == raw[2]
-    assert "ruleLogicalId" not in sent[1]
-    assert sent[1]["action"]["QoS"]["txScheduler"]["priority"] == "low"
-
-
-def test_an_unedited_list_value_is_no_change() -> None:
-    module = qos_module()
-    _ = module.data.merge_patch(rules_patch(dumped(guest_rules(module))))
-    assert plan_module(module).operation == "none"
-
-
-def test_a_field_the_item_leaves_out_keeps_its_current_value() -> None:
-    module = qos_module()
-    a, b, c = guest_rules(module)
-    match = b.match.model_dump()
-    value = dumped([a, b, c])
-    value[1] = {"name": "B", "action": low(value[1])["action"]}
-
-    _ = module.data.merge_patch(rules_patch(value))
-
-    assert guest_rules(module)[1] is b
-    assert b.match.model_dump() == match
-    assert b.action.qos.tx_scheduler.priority == "low"
-
-
-def test_order_follows_the_value() -> None:
-    module = qos_module()
-    a, b, c = guest_rules(module)
-    _ = module.data.merge_patch(rules_patch(dumped([c, a, b])))
-    after = guest_rules(module)
-    assert [r.name for r in after] == ["C", "A", "B"]
-    assert after[0] is c
-    assert after[1] is a
-    assert after[2] is b
-
-
-def test_an_item_paired_by_its_alt_key_is_a_rename() -> None:
-    module = qos_module()
-    a, b, c = guest_rules(module)
-    value = dumped([a, b, c])
-    value[0]["name"] = "renamed"
-
-    _ = module.data.merge_patch(rules_patch(value))
-
-    after = guest_rules(module)
-    assert after[0] is a
-    assert (a.name, a.rule_logical_id) == ("renamed", X)
-
-    clash = qos_module()
-    value = dumped(guest_rules(clash))
-    value[0]["name"] = "C"
-    with pytest.raises(PatchError, match="another item has the key 'C'") as raised:
-        _ = clash.data.merge_patch(rules_patch(value))
-    assert raised.value.kind == "exists"
-
-
-def test_repeated_names_pair_in_order() -> None:
-    module = qos_module([template_rule("N"), template_rule("N")])
-    first, second = guest_rules(module)
-    value = dumped([first, second])
-    value[1] = low(value[1])
-
-    _ = module.data.merge_patch(rules_patch(value))
-
-    after = guest_rules(module)
-    assert after[0] is first
-    assert after[1] is second
-    assert first.action.qos.tx_scheduler.priority == "high"
-    assert second.action.qos.tx_scheduler.priority == "low"
-
-
-def test_a_key_given_twice_where_one_item_has_it_is_refused() -> None:
-    module = qos_module()
-    a, b, c = guest_rules(module)
-    value = dumped([a, b, c])
-    value.append({**value[1]})
-    with pytest.raises(PatchError) as raised:
-        _ = module.data.merge_patch(rules_patch(value))
-    assert raised.value.kind == "duplicate"
-    assert raised.value.message == (
-        "items #1 and #3 have one key, 'B': item #3 would be an add of a key the "
-        "list already has; give the alt key of the stored item it is for, to "
-        "change that item, or give one fewer item"
-    )
-
-
-def test_a_new_key_given_twice_is_refused_as_a_repeated_key() -> None:
-    # The list holds no Z: both items would be adds, and no stored item is
-    # one of them.
-    module = qos_module()
-    value = [*dumped(guest_rules(module)), template_rule("Z"), template_rule("Z")]
-    with pytest.raises(PatchError) as raised:
-        _ = module.data.merge_patch(rules_patch(value))
-    assert raised.value.kind == "duplicate"
-    assert raised.value.message == (
-        "items #3 and #4 have one key, 'Z': the items of a keyed list have "
-        "distinct keys; give item #4 another key, or leave it out"
-    )
-
-
-def test_a_key_the_list_repeats_given_once_more_is_refused_as_an_add() -> None:
-    # The list holds two items named N: a value with three of them pairs two
-    # and would add the third, a key the list already has.
-    module = qos_module([template_rule("N"), template_rule("N")])
-    value = [*dumped(guest_rules(module)), template_rule("N")]
-    with pytest.raises(PatchError) as raised:
-        _ = module.data.merge_patch(rules_patch(value))
-    assert raised.value.kind == "duplicate"
-    assert raised.value.message.startswith(
-        "items #0 and #2 have one key, 'N': item #2 would be an add of a key the "
-        "list already has"
-    )
-
-
-def test_an_alt_key_given_twice_is_refused() -> None:
-    module = qos_module()
-    a, b, c = guest_rules(module)
-    value = dumped([a, b, c])
-    value[1]["rule_logical_id"] = X
-    with pytest.raises(PatchError, match="have one alt key") as raised:
-        _ = module.data.merge_patch(rules_patch(value))
-    assert raised.value.kind == "duplicate"
-
-
-MANY = 1000
-
-
-def count_item_keys(monkeypatch: pytest.MonkeyPatch) -> list[int]:
-    calls = [0]
-    read = item_key
-
-    def counted(item: object, paths: tuple[str, ...]) -> KeyValue | None:
-        calls[0] += 1
-        return read(item, paths)
-
-    monkeypatch.setattr(merge, "item_key", counted)
-    return calls
-
-
-def test_a_long_list_value_of_adds_reads_each_key_a_bounded_number_of_times(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # Pairing and the check of each add find keys by form: no scan of the
-    # list for each item of the value.
-    module = qos_module()
-    value = [template_rule(f"N{i}") for i in range(MANY)]
-    calls = count_item_keys(monkeypatch)
-
-    _ = module.data.merge_patch(rules_patch(value))
-
-    assert [r.name for r in guest_rules(module)] == [f"N{i}" for i in range(MANY)]
-    assert calls[0] < 20 * MANY
-
-
-def test_a_failed_item_leaves_the_list_unchanged() -> None:
-    module = qos_module()
-    a, b, c = guest_rules(module)
-    before = dumped([a, b, c])
-    value = [low(before[0]), {"name": "New"}]
-
-    with pytest.raises(PatchError):
-        _ = module.data.merge_patch(rules_patch(value))
-
-    assert guest_rules(module) == [a, b, c]
-    assert guest_rules(module)[0] is a
-    assert dumped(guest_rules(module)) == before
 
 
 # --- BGP filters and neighbors: an alt key the library makes ------------------
@@ -369,27 +130,6 @@ def test_an_item_left_out_is_deleted_and_a_new_one_is_added() -> None:
     assert _is_v4(filters[1].id_)
     assert filters[1].is_added
     assert f1 not in filters
-
-
-def test_a_masked_secret_in_a_list_value_keeps_the_stored_secret() -> None:
-    neighbor = {
-        "neighborIp": "10.0.0.1",
-        "neighborAS": "65001",
-        "enableMd5": True,
-        "md5Password": "s3cret",
-    }
-    mod = bgp_module(neighbors=[neighbor])
-    (held,) = bgp_config(mod).neighbors
-    value = [held.model_dump(mode="json", by_alias=False, exclude_unset=True)]
-    value[0]["md5_password"] = HIDDEN
-    value[0]["connect"] = "60"
-
-    _ = mod.data.merge_patch(bgp_patch(neighbors=value))
-
-    assert bgp_config(mod).neighbors[0] is held
-    sent = plan_module(mod, level=ConfigContext.PROFILE).data["segments"][0]["bgp"]
-    assert sent["neighbors"][0]["md5Password"] == "s3cret"
-    assert sent["neighbors"][0]["connect"] == "60"
 
 
 def test_an_alt_key_in_another_text_form_pairs_with_the_item_that_holds_it() -> None:
@@ -618,32 +358,3 @@ def test_a_list_value_on_an_unbound_edge_list_is_new_and_local() -> None:
 
 
 # --- a fixed list ----------------------------------------------------------------
-
-
-def test_a_fixed_list_value_still_changes_only_actions() -> None:
-    module = qos_module()
-    defaults = module.data.segments[1].defaults
-    assert defaults is not MISSING
-    held = list(defaults)
-    value = dumped(held)
-    value[0] = low(value[0])
-    _ = module.data.merge_patch({"segments": {"Guest": {"defaults": value}}})
-    assert list(defaults) == held
-    assert defaults[0] is held[0]
-    assert defaults[0].action.qos.tx_scheduler.priority == "low"
-
-    reordered = qos_module()
-    value = dumped(held)
-    value.reverse()
-    with pytest.raises(PatchError) as raised:
-        _ = reordered.data.merge_patch({"segments": {"Guest": {"defaults": value}}})
-    assert raised.value.kind == "fixed_list"
-    assert "in that order" in raised.value.message
-
-    matched = qos_module()
-    value = dumped(held)
-    value[1]["match"]["destination_port_low"] = 9
-    with pytest.raises(PatchError) as raised:
-        _ = matched.data.merge_patch({"segments": {"Guest": {"defaults": value}}})
-    assert raised.value.kind == "fixed_list"
-    assert "changes match of" in raised.value.message

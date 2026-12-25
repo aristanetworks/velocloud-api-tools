@@ -14,7 +14,7 @@ from pyvelo.client.models.configuration.firewall import (
     NetworkProtectionLocal,
     StatefulLocal,
 )
-from pyvelo.client.models.configuration.profile_segments import module_template_value
+from pyvelo.client.models.configuration.template_defaults import module_template_value
 from pyvelo.core import (
     ByPresence,
     Composed,

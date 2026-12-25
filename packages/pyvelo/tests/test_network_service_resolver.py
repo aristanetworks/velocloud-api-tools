@@ -10,6 +10,7 @@ real client parses them.
 import uuid
 
 import pytest
+from manage_testing import ModuleStore
 from pyvelo.core.identity import (
     NetworkServiceIdentity,
     NetworkServiceLogicalId,
@@ -22,7 +23,7 @@ from pyvelo.core.identity import (
 from pyvelo.resolvers.base import ResolverContext, ResolverRegistry
 from pyvelo.resolvers.network_service import NetworkServiceResolver
 from pyvelo.resolvers.segment import SegmentResolver
-from pyvelo.testing import MockVcoClientFactory, ModuleStore, make_segment_resolver
+from pyvelo.testing import MockVcoClientFactory, make_segment_resolver
 from pyvelo.testing.fixtures import make_network_service_resolver
 
 DNS_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"

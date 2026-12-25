@@ -3,7 +3,6 @@ import json
 
 import pytest
 from pydantic import MISSING, ValidationError
-from pyvelo.client.enums.configuration import ConfigurationModuleName
 from pyvelo.client.models.configuration import FirewallData
 from pyvelo.client.models.configuration.common import SegmentMetadata
 from pyvelo.client.models.configuration.firewall import FirewallSegment
@@ -14,7 +13,6 @@ from pyvelo.client.schemas.configuration import (
     FirewallConfigurationModule,
     GenericConfigurationModule,
     QosConfigurationModule,
-    new_edge_module,
 )
 from pyvelo.core import Owned
 from pyvelo.core.field_kind import Edge
@@ -43,7 +41,6 @@ def test_capture_from_json_through_the_discriminated_union() -> None:
     assert modules[0].raw_data == FW_RAW
     assert modules[0].raw_mode == "json"
     assert modules[0].raw_refs is MISSING
-    assert modules[0].is_new is False
     assert isinstance(modules[1], QosConfigurationModule)
 
 
@@ -132,17 +129,3 @@ def test_capture_tolerates_missing_and_untyped() -> None:
         make_module_json("analyticsSettings", {"anything": [1]})
     )
     assert generic.raw_data == {"anything": [1]}
-
-
-def test_new_edge_module() -> None:
-    mod = new_edge_module(ConfigurationModuleName.FIREWALL, configuration_id=10)
-    assert isinstance(mod, FirewallConfigurationModule)
-    assert (mod.is_new, mod.raw_data, mod.configuration_id) == (
-        True,
-        {"segments": []},
-        10,
-    )
-    assert mod.data.segments == []
-    assert new_edge_module(ConfigurationModuleName.QOS, 10).raw_data == {"segments": []}
-    with pytest.raises(ValueError, match="device_settings"):
-        new_edge_module(ConfigurationModuleName.DEVICE_SETTINGS, 10)

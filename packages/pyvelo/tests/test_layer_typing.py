@@ -126,7 +126,6 @@ def _container_cases(
         edge_cfg.get_module(ConfigurationModuleName.FIREWALL),
         FirewallConfigurationModule[Edge],
     )
-    assert_type(edge_cfg.firewall.mutable_data(), FirewallData[Edge])
     _ = edge_module
 
 
@@ -145,8 +144,6 @@ def _qos_cases(
     assert_type(
         edge_cfg.get_module(ConfigurationModuleName.QOS), QosConfigurationModule[Edge]
     )
-    assert_type(edge_cfg.qos.mutable_data(), QosData[Edge])
-    assert_type(edge_cfg.qos.data.segment("Guest"), QosSegment[Edge])
     assert_type(profile_cfg.qos.data.get_segment(name="Guest"), QosSegment[Profile])
     _ = edge_cfg.qos.data.segments[0].rules  # an Unconverted field reads on each layer
     _ = profile_cfg.qos.data.segments[0].rules

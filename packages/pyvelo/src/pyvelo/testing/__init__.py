@@ -2,9 +2,7 @@
 
 Importable from any test suite that depends on pyvelo. Exposes minimal
 fakes (``FakeSegment``, ``FakeEdge``), a JSON-RPC envelope builder,
-``MockVcoClientFactory``, which builds a client over ``httpx2.MockTransport``, and
-``ModuleStore``, a fake VCO that holds configuration module rows and serves
-their reads and writes to a client built over it.
+and ``MockVcoClientFactory``, which builds a client over ``httpx2.MockTransport``.
 ``network_segment_wire`` builds one item of a ``getEnterpriseNetworkSegments``
 answer in wire keys, which a test parses with ``NetworkSegment.model_validate``
 so that its fake gives a segment as the VCO's answer does;
@@ -24,33 +22,17 @@ from pyvelo.testing.fixtures import (
     make_transport,
     network_segment_wire,
 )
-from pyvelo.testing.module_store import (
-    ModuleStore,
-    RpcError,
-    StoreHook,
-    as_stored,
-    configuration_row,
-    module_row,
-    store_of,
-)
 
 __all__ = [
     "FakeEdge",
     "FakeSegment",
     "FakeSegmentData",
     "MockVcoClientFactory",
-    "ModuleStore",
-    "RpcError",
     "SegmentSpec",
-    "StoreHook",
-    "as_stored",
-    "configuration_row",
     "make_jsonrpc_response",
     "make_module_json",
     "make_network_service_resolver",
     "make_segment_resolver",
     "make_transport",
-    "module_row",
     "network_segment_wire",
-    "store_of",
 ]

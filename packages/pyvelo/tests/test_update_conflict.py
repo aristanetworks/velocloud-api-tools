@@ -16,6 +16,7 @@ from collections.abc import Awaitable, Callable
 
 import httpx2
 import pytest
+from manage_testing import ModuleStore
 from pydantic import MISSING, ValidationError
 from pyvelo.client import VcoClient
 from pyvelo.client.exceptions import (
@@ -35,12 +36,7 @@ from pyvelo.client.schemas.configuration import (
     UpdateConfigurationModule,
 )
 from pyvelo.core import ConfigContext
-from pyvelo.testing import (
-    MockVcoClientFactory,
-    ModuleStore,
-    make_jsonrpc_response,
-    make_module_json,
-)
+from pyvelo.testing import MockVcoClientFactory, make_jsonrpc_response, make_module_json
 
 from ._type_support import JsonObject
 
@@ -345,7 +341,6 @@ async def test_insert_with_return_data_returns_the_module(
     assert isinstance(module, QosConfigurationModule)
     assert module.id_ == 8
     assert store.rows[8]["name"] == "QOS"
-    assert module.is_new is False
 
 
 async def test_insert_without_it_returns_the_id_as_today(

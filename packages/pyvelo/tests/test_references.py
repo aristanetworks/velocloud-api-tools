@@ -7,10 +7,8 @@ import dataclasses
 import uuid
 from typing import Any
 
-import pytest
 import segment_helpers
 from hub_helpers import HUB_A, HUB_B, backhaul_entry, backhaul_rule, ds_with_vpn
-from pyvelo.client.exceptions import DanglingReferenceError
 from pyvelo.client.models.configuration.device_settings.root import DeviceSettingsData
 from pyvelo.client.models.configuration.firewall.root import FirewallData
 from pyvelo.client.models.configuration.qos.root import QosData
@@ -377,72 +375,6 @@ def test_the_text_of_a_reference_to_a_global_set_has_no_segment() -> None:
     assert reference_text(reference) == (
         "deviceSettings lan.networks[100].segment_id: 7 is not a segment"
     )
-
-
-def test_the_error_lists_every_reference() -> None:
-    findings = check_references(
-        [
-            ("deviceSettings", _segment_data(7), None),
-            ("QOS", _hub_data(HUB_B.logical_id), None),
-        ],
-        union(NOW, NOW_HUBS),
-        union(NOW, NOW_HUBS),
-    )
-    error = DanglingReferenceError(findings.dangling)
-    assert error.references == findings.dangling
-    assert len(error.references) == 2
-    text = str(error)
-    for reference in findings.dangling:
-        assert reference_text(reference) in text
-    assert "refused" in text
-    assert "vpn.backhaul_edges" in text
-    assert "segments" in text
-    with pytest.raises(DanglingReferenceError):
-        raise error
-
-
-def test_the_message_names_a_rule_that_backhauls_nowhere_only_for_a_hub() -> None:
-    segment = DanglingReferenceError(
-        [Reference("deviceSettings", Path(("x",)), 7, "segment", None)]
-    )
-    hub = DanglingReferenceError(
-        [Reference("QOS", Path(("x",)), "x", "backhaul_hub", 0)]
-    )
-
-    assert "backhauls nowhere" not in str(segment)
-    assert "backhauls nowhere" in str(hub)
-
-
-def test_the_sources_are_a_sentence_of_their_own() -> None:
-    both = DanglingReferenceError(
-        [
-            Reference("deviceSettings", Path(("x",)), 7, "segment", None),
-            Reference("QOS", Path(("x",)), "x", "backhaul_hub", 0),
-        ]
-    )
-
-    assert (
-        ". Where each comes from: a segment is one of the device settings "
-        "`segments` of the profile; a backhaul hub is one of the segment's "
-        "`vpn.backhaul_edges` in the profile's device settings." in str(both)
-    )
-    assert "reference; " not in str(both)
-
-
-def test_with_no_member_patch_the_only_hubs_sentence_names_the_list_by_attribute() -> (
-    None
-):
-    reference = Reference("business_policy", Path(("x",)), "x", "backhaul_hub", 0)
-
-    text = str(DanglingReferenceError([reference], only_hubs=[reference]))
-
-    assert (
-        "Make the hub a backhaul hub again (one of the segment's "
-        "`vpn.backhaul_edges`); or first give the rule another hub or change its "
-        "`route_policy`, and the next `plan()` offers"
-    ) in text
-    for wire in ("backHaulEdges", "routePolicy"):
-        assert wire not in text
 
 
 # -- the patches that mend a hub reference ------------------------------------------

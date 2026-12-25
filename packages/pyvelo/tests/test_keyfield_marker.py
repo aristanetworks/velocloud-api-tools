@@ -30,11 +30,6 @@ class SegmentMeta(VcoModel):
     segment_id: int = 0
 
 
-class Rule(VcoModel):
-    name: str
-    enabled: bool = True
-
-
 class HasKeyField(VcoModel):
     segments: Annotated[list[SegmentMeta], KeyField("name")] = Field(
         default_factory=list
@@ -44,10 +39,6 @@ class HasKeyField(VcoModel):
 class HasSegmentMeta(VcoModel):
     meta: SegmentMeta
     value: int = 0
-
-
-class HasNestedKeyField(VcoModel):
-    items: Annotated[list[Rule], KeyField("name")] = Field(default_factory=list)
 
 
 class HasDottedKeyField(VcoModel):

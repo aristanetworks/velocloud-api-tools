@@ -185,19 +185,6 @@ class NoCopyResolver:
         return []
 
 
-class WrongIdentityResolver(BaseResolver[FooIdentity]):
-    """The type checker refuses a wrong ``identity_type``.
-
-    One that is not the resolver's identity.
-    """
-
-    identity_type = BarIdentity  # pyright: ignore[reportAssignmentType, reportUnannotatedClassAttribute]
-
-    @override
-    async def _load(self, context: ResolverContext) -> None:
-        _ = context
-
-
 class CountingResolver(BaseResolver[FooIdentity]):
     """Registers ``alpha`` on each load, or fails when told to."""
 
