@@ -16,13 +16,13 @@ from pyvelo.manage.execute_context import call_fields
 from pyvelo.manage.execute_record import read_back
 from pyvelo.manage.flatten import FieldPath, render_path
 from pyvelo.manage.guard import Guarded
+from pyvelo.manage.hubs_in_use import HubInUse
 from pyvelo.manage.life import UNDER_CONSTRUCTION, Life
 from pyvelo.manage.lifecycle import Refusal, scheduled_life
 from pyvelo.manage.load import TARGET_FILE
 from pyvelo.manage.model import ResourceKey, Target
 from pyvelo.manage.model.target import ListName
 from pyvelo.manage.operations import is_create, is_delete, is_rename
-from pyvelo.manage.own_rules import HubInUse
 from pyvelo.manage.pending import Claims
 from pyvelo.manage.plan import Plan, resource_order
 from pyvelo.manage.renames import Renames
@@ -170,7 +170,7 @@ class RunReport:
     refusals: tuple[Refusal, ...] = ()
     """The resources whose life refused the run; *refused* says each as text."""
     in_use: tuple[HubInUse, ...] = ()
-    """The edges' own rules that keep a hub from being dropped, as *refused* says."""
+    """The stored rules that keep a hub's roles from being taken, as *refused* says."""
     forgotten: tuple[ResourceKey, ...] = ()
     """The listed objects the run stopped managing; each stays in the VCO."""
     removable: tuple[ListEntry, ...] = ()

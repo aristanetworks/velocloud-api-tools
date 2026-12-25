@@ -12,7 +12,6 @@ from typing import Final, Literal, NamedTuple
 
 from pydantic import BaseModel
 
-from pyvelo.manage.bindings.base import Read, Unrepresentable
 from pyvelo.manage.bindings.cloud_security_get import (
     PROVIDER_REF,
     automated,
@@ -27,22 +26,21 @@ from pyvelo.manage.bindings.helpers import (
     rows_at,
     segment_refs,
 )
-from pyvelo.manage.bindings.hub_use import HubUse, hub_uses
 from pyvelo.manage.bindings.vpn_get import dormant_vpn_problem, hub_services
 from pyvelo.manage.compare import FieldOutcome
-from pyvelo.manage.flatten import FieldPath, Flat
+from pyvelo.manage.flatten import FieldPath
+from pyvelo.manage.hubs_in_use import LostHub
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import Edge, Profile, ResourceKey
 from pyvelo.manage.model.common import names_of
 from pyvelo.manage.model.policy import DefaultRuleAction, rule_actions
-from pyvelo.manage.model.profile import Segment
+from pyvelo.manage.model.profile import Segment, Vpn
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.read import Seen
 from pyvelo.manage.snapshot import ProfileWire, Snapshot
 from pyvelo.manage.steps import binding_field, holding, source_of
 
 _MOST_LISTED: Final = 30
-_NOT_APPLIED: Final[Mapping[ResourceKey, Flat]] = {}
 _REVIVES: Final = "turning it on would bring back settings pyvelo cannot manage"
 
 
@@ -172,79 +170,29 @@ def fields_applied(plan: Plan) -> Fields:
     }
 
 
-def dropped_hubs(
+def _taken(
+    was: Iterable[str], now: Iterable[str], edges: Mapping[str, Edge]
+) -> list[str]:
+    """The hubs in *was* that *now* does not name, by this name or a new one."""
+    kept = {*now, *(edges[hub].renamed_from for hub in now if hub in edges)}
+    return [hub for hub in was if hub not in kept]
+
+
+def lost_hubs(
     profile: Profile, before: Profile, edges: Mapping[str, Edge]
-) -> Iterator[tuple[str, str]]:
-    """Each hub, after its segment, that *profile* no longer lists by any name."""
+) -> Iterator[LostHub]:
+    """Each hub that *profile* no longer lists, or no longer lists for backhaul."""
     for name, segment in profile.segments.items():
-        old = before.segments.get(name)
-        hubs = () if segment.vpn is None else segment.vpn.hubs
-        kept = {*hubs, *(edges[hub].renamed_from for hub in hubs if hub in edges)}
-        if old is not None and old.vpn is not None:
-            yield from ((name, hub) for hub in old.vpn.hubs if hub not in kept)
-
-
-def _unwritten_rule(
-    segment: str, listing: Literal["hubs", "backhaul"], rule: str, hub: str, reason: str
-) -> tuple[FieldPath, str]:
-    return (
-        ("segments", segment, "vpn", listing),
-        f"the business policy {rule} {hub} and cannot be changed: {reason}",
-    )
-
-
-def _stranded(
-    dropped: Iterable[tuple[str, str]], uses: Read[tuple[HubUse, ...]], reason: str
-) -> Iterator[tuple[FieldPath, str]]:
-    """Each dropped hub that rules which cannot be written, for *reason*, may use."""
-    for segment, hub in dropped:
-        rules = (
-            ["may still use"]
-            if isinstance(uses, Unrepresentable)
-            else [
-                f'rule "{use.rule}" still uses'
-                for use in uses
-                if (use.segment, use.hub) == (segment, hub)
-            ]
-        )
-        for rule in rules:
-            yield _unwritten_rule(segment, "hubs", rule, hub, reason)
-
-
-def _loses_backhaul(before: Segment | None, after: Segment | None, hub: str) -> bool:
-    """Whether *hub* stays listed and leaves the backhaul list."""
-    if before is None or before.vpn is None or after is None or after.vpn is None:
-        return False
-    old, new = before.vpn, after.vpn
-    return hub in old.backhaul and hub in new.hubs and hub not in new.backhaul
-
-
-def _stopped_moves(
-    profile: Profile,
-    before: Profile,
-    uses: Read[tuple[HubUse, ...]],
-    applied: Collection[FieldPath],
-    reason: str,
-) -> Iterator[tuple[FieldPath, str]]:
-    """Each hub that only loses backhaul and that a rule should move off, but cannot.
-
-    A rule may stay on such a hub, so one the files never held, or rules whose hubs
-    cannot be read at all, are no problem. *applied* holds the last applied fields.
-    """
-    if isinstance(uses, Unrepresentable):
-        return
-    wanted = {
-        (path[1], path[3]): action.backhaul_hubs
-        for path, action in _actions(profile).items()
-    }
-    for segment, rule, hub in uses:
-        old, new = before.segments.get(segment), profile.segments.get(segment)
-        if not _loses_backhaul(old, new, hub):
+        old, now = before.segments.get(name), segment.vpn or Vpn()
+        if old is None or old.vpn is None:
             continue
-        deleted = ("segments", segment, "business_policy", rule) in applied
-        if hub not in wanted.get((segment, rule), () if deleted else (hub,)):
-            still = f'rule "{rule}" still uses'
-            yield _unwritten_rule(segment, "backhaul", still, hub, reason)
+        dropped = _taken(old.vpn.hubs, now.hubs, edges)
+        yield from (LostHub(name, hub, "hubs") for hub in dropped)
+        yield from (
+            LostHub(name, hub, "backhaul")
+            for hub in _taken(old.vpn.backhaul, now.backhaul, edges)
+            if hub not in dropped
+        )
 
 
 def _actions(profile: Profile | None) -> dict[FieldPath, DefaultRuleAction]:
@@ -270,6 +218,12 @@ def _stored_ports(wire: ProfileWire) -> set[str]:
     }
 
 
+def _stored_backhaul(wire: ProfileWire, segment: str) -> set[str]:
+    """The logical ID of each hub in *segment*'s stored backhaul list."""
+    vpn = as_object(device_segments(wire).get(segment, {}).get("vpn"))
+    return {str(hub.get("logicalId")) for hub in rows_at(vpn, "backHaulEdges")}
+
+
 def _not_stored(
     profile: Profile,
     before: Profile | None,
@@ -290,11 +244,15 @@ def _not_stored(
         segment, port = path[1], action.steering.port
         if ("segments", segment, "vpn") in held:
             for hub in action.backhaul_hubs:
-                if not hub_services(wire, segment, logical_ids.get(hub, "")):
-                    yield (
-                        (*path, "backhaul_hubs"),
-                        f"{hub} is not a VPN hub of the segment",
-                    )
+                number = logical_ids.get(hub, "")
+                if not hub_services(wire, segment, number):
+                    kind = "VPN"
+                elif number not in _stored_backhaul(wire, segment):
+                    kind = "backhaul"
+                else:
+                    continue
+                why = f"{hub} is not a {kind} hub of the segment"
+                yield (*path, "backhaul_hubs"), why
         if unread_ports and port is not None and port not in _stored_ports(wire):
             yield (*path, "steering", "port"), f"{port} is not a port of the profile"
 
@@ -311,12 +269,10 @@ def profile_refusals(
     snapshot: Snapshot,
     *,
     applied: Fields | None = None,
-    previous: Mapping[ResourceKey, Flat] = _NOT_APPLIED,
 ) -> Iterator[ProfileRefusal]:
     """What the changed profiles of *documents* ask for that cannot be written.
 
     *applied* limits it to those fields; None takes each that differs from the VCO.
-    *previous* holds what was last applied to each.
     """
     families = _families(Desired.of(snapshot, "", comment_stamp=None))
     for profile in documents.profiles.values():
@@ -329,17 +285,6 @@ def profile_refusals(
             found += _dormant(profile, wire)
             found += _switched(profile, wire)
             found += _not_stored(profile, before, wire, held, snapshot.edge_names)
-            if before is not None and (unread := holding("Profile", held, "QOS")):
-                dropped = dropped_hubs(profile, before, documents.edges)
-                uses = hub_uses(wire, snapshot.edge_names)
-                found += _stranded(dropped, uses, held[unread])
-                found += _stopped_moves(
-                    profile,
-                    before,
-                    uses,
-                    previous[key].leaves if key in previous else (),
-                    held[unread],
-                )
         for path, message in found:
             unsent = applied is not None and (key, binding_field(path)) not in applied
             if not unsent and not _held(path, held):

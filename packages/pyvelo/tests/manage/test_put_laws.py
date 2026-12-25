@@ -273,9 +273,10 @@ def written_as_stored(pair: Pair, put: AnyPut, *, lenient: bool) -> list[str]:
         and (kind, pair.key.name, module, pair.before[1], pair.after[1]) in FIRST_SAVES
         else frozenset()
     )
-    return differences(
-        source_module(put, after), source_module(put, written), lenient=paths
-    )
+    stored, sent = source_module(put, after), source_module(put, written)
+    if pair.steps is not None:
+        stored, sent = ({"data": module["data"]} for module in (stored, sent))
+    return differences(stored, sent, lenient=paths)
 
 
 @pytest.mark.parametrize(("pair", "put"), pair_cases(ui=True))

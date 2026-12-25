@@ -3,9 +3,14 @@
 from collections.abc import Iterator, Mapping
 from typing import NamedTuple
 
-from pyvelo.core.json import Json, is_dict
+from pyvelo.core.json import Json
 from pyvelo.manage.bindings.base import Read, Unrepresentable
-from pyvelo.manage.bindings.helpers import as_list, as_object, per_segment
+from pyvelo.manage.bindings.helpers import (
+    as_list,
+    as_object,
+    per_segment,
+    rows_at,
+)
 from pyvelo.manage.identity import ConfiguredWire
 
 
@@ -17,11 +22,17 @@ class HubUse(NamedTuple):
     hub: str
 
 
-def _hub_ids(rule: Mapping[str, Json]) -> Iterator[str]:
+def backhaul_hub_ids(rule: Mapping[str, Json]) -> Iterator[str]:
+    """The logical ID of each hub edge that *rule* backhauls through."""
     route = as_object(as_object(rule.get("action")).get("edge2CloudRouteAction"))
     for entry in as_list(as_object(route.get("routeCfg")).get("backhaulEdges")):
         if isinstance(number := as_object(entry).get("edgeLogicalId"), str):
             yield number
+
+
+def policy_rows(entry: Json) -> list[dict[str, Json]]:
+    """The rules and default rules of *entry*, a segment of the business policy."""
+    return [*rows_at(entry, "rules"), *rows_at(entry, "defaults")]
 
 
 def hub_uses(
@@ -37,12 +48,11 @@ def hub_uses(
     for name, entry in segments.items():
         if isinstance(entry, Unrepresentable):
             return entry
-        for rule in (*as_list(entry.get("rules")), *as_list(entry.get("defaults"))):
-            if is_dict(rule):
-                hubs = (edge_names.get(number) for number in _hub_ids(rule))
-                found += (
-                    HubUse(name, str(rule.get("name")), hub)
-                    for hub in hubs
-                    if hub is not None
-                )
+        for rule in policy_rows(entry):
+            hubs = (edge_names.get(number) for number in backhaul_hub_ids(rule))
+            found += (
+                HubUse(name, str(rule.get("name")), hub)
+                for hub in hubs
+                if hub is not None
+            )
     return tuple(found)

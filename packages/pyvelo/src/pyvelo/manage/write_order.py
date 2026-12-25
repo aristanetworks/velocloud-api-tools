@@ -7,14 +7,15 @@ from pydantic import ValidationError
 
 from pyvelo.manage import operations as ops
 from pyvelo.manage.flatten import FieldPath, Flat, render_path
-from pyvelo.manage.hub_swap import dropped_in_use, in_two_writes, without_backhaul
+from pyvelo.manage.hub_swap import in_two_writes, lost_in_use, without_backhaul
 from pyvelo.manage.load import field_problems
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.operations import Refused
+from pyvelo.manage.operations.roles import DisableBackhaul
 from pyvelo.manage.overlay import resource_of
 from pyvelo.manage.read import Observation, observed_flat
 from pyvelo.manage.state import with_changes
-from pyvelo.manage.steps import Call, ResourceSteps, Step, Write
+from pyvelo.manage.steps import Call, ResourceSteps, Step, Write, holding
 
 type _Problems = dict[FieldPath, str]
 
@@ -29,18 +30,25 @@ def _problems(flat: Flat) -> _Problems:
 
 
 def _still_used(observed: Observation, steps: ResourceSteps) -> _Problems:
-    """Why each rule that the run leaves on a hub it drops must change first."""
+    """Why each rule that the run leaves on a hub it takes away must change first.
+
+    Not for a policy the run cannot write: that is refused with the reason it cannot.
+    """
+    if holding("Profile", observed.held, "QOS") is not None:
+        return {}
     before = after = observed_flat(observed)
     for write in _writes((*steps.build, *steps.remove)):
         after = with_changes(after, write.changes)
-    return dropped_in_use(before, after)
+    disabled = {
+        (call.operation.segment, call.operation.hub.name)
+        for call in (*steps.build, *steps.remove)
+        if isinstance(call, Call) and isinstance(call.operation, DisableBackhaul)
+    }
+    return lost_in_use(before, after, disabled)
 
 
 def _between(observed: Observation, steps: Sequence[Step]) -> _Problems:
-    """What the writes in *steps* make wrong with the profile until the last is sent.
-
-    A rule may keep a hub that only loses backhaul: that is wrong after the last too.
-    """
+    """What the writes in *steps* make wrong with the profile until the last is sent."""
     writes = _writes(steps)
     if not writes:
         return {}
@@ -49,7 +57,6 @@ def _between(observed: Observation, steps: Sequence[Step]) -> _Problems:
     for write in writes[:-1]:
         flat = with_changes(flat, write.changes)
         found |= _problems(flat)
-    known |= without_backhaul(with_changes(flat, writes[-1].changes))
     return {path: why for path, why in found.items() if path not in known}
 
 

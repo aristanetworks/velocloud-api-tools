@@ -40,6 +40,7 @@ from put_frames_vpn import (
 )
 from put_frames_wan import WAN_LINK_KEYS, link_rows, without_links
 from pyvelo.core.json import Json, is_dict
+from pyvelo.manage.bindings.backhaul_refs import BACKHAUL_REF
 from pyvelo.manage.bindings.cloud_security_get import PROVIDER_REF
 from pyvelo.manage.bindings.helpers import as_list, module_refs
 from pyvelo.manage.bindings.rules_get import GROUP_REFS
@@ -126,13 +127,14 @@ PUT_FRAMES: Final[dict[tuple[str, str], Frame]] = {
         segment_rows("rules"),
         POLICY_RULE_KEYS,
         without_in_segments("rules"),
-        GROUP_REFS,
+        GROUP_REFS | {BACKHAUL_REF},
     ),
     ("Profile", "default_rules"): Frame(
         "QOS",
         segment_rows("defaults"),
         DEFAULT_RULE_KEYS,
         without_in_segments("defaults"),
+        frozenset({BACKHAUL_REF}),
     ),
     ("Edge", "vlans"): Frame(
         "deviceSettings", vlan_rows, EDGE_VLAN_KEYS, without_vlans

@@ -23,6 +23,7 @@ from pyvelo.manage.load import Documents
 from pyvelo.manage.markers import references
 from pyvelo.manage.model import ResourceKey, Wanted
 from pyvelo.manage.operations import needs
+from pyvelo.manage.operations.roles import is_hub_role
 from pyvelo.manage.plan import (
     Plan,
     holds_refusals,
@@ -184,6 +185,17 @@ def _remove(found: Found, observed: Seen) -> list[Step]:
     return [s for members in ordered for m in members for s in found[m].remove]
 
 
+def _without_role_calls(steps: ResourceSteps) -> ResourceSteps:
+    def kept(step: Step) -> bool:
+        return not (isinstance(step, Call) and is_hub_role(step.operation))
+
+    return replace(
+        steps,
+        build=tuple(filter(kept, steps.build)),
+        remove=tuple(filter(kept, steps.remove)),
+    )
+
+
 def _plan_problems(plan: Plan) -> Iterator[str]:
     for comparison in plan.resources:
         if refuses_whole(comparison):
@@ -211,8 +223,13 @@ def schedule(
     desired: Documents,
     observed: Seen,
     foreign: Foreign | None = None,
+    *,
+    takes_roles: Collection[ResourceKey] | None = None,
 ) -> Schedule:
-    """*plan* as ordered steps, checked offline; raises ScheduleRefused."""
+    """*plan* as ordered steps, checked offline; raises ScheduleRefused.
+
+    Hub role calls are only for the profiles in *takes_roles*; None is every profile.
+    """
     if holds_refusals(plan):
         _refuse(_plan_problems(plan))
     defaulted = with_defaults(desired, observed_flats(observed))
@@ -220,7 +237,10 @@ def schedule(
     comparisons, wanted = inputs.comparisons, inputs.wanted
 
     def steps(c: ResourceComparison, paths: Iterable[FieldPath] = ()) -> ResourceSteps:
-        return steps_for(c, wanted.get(c.key), observed.get(c.key), set(paths))
+        own = steps_for(c, wanted.get(c.key), observed.get(c.key), set(paths))
+        if takes_roles is None or c.key in takes_roles:
+            return own
+        return _without_role_calls(own)
 
     _refuse(
         f"{key.label}: {problem.message}"

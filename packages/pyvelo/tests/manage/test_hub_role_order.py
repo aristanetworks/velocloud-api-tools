@@ -31,6 +31,7 @@ from hub_role_ways import (
     backhaul_roles,
     both,
     documents,
+    set_role,
     spoke_vpn,
 )
 from lab_stages import SPOKE_EDGES_STAGE
@@ -102,11 +103,6 @@ async def way(
         yield fake, Files(fake, tmp_path)
     else:
         yield fake, Draft(fake)
-
-
-def set_role(fake: FakeVco, *, on: bool) -> None:
-    (row,) = (r for r in fake.store.objects.values() if r["type"] == "edgeHub")
-    row["data"]["roles"]["backHaulEdge"] = on
 
 
 @pytest.mark.parametrize("case", CASES.values(), ids=CASES.keys())

@@ -155,11 +155,6 @@ CASES: Final = {
         Wanted(listed(OTHER), {"web": ()}),
         (*ADD_OTHER, SWAP[-1]),
     ),
-    "a rule keeps a hub that loses backhaul: one write": Case(
-        BEFORE,
-        Wanted(Vpn(hubs=(HUB,)), {"web": (HUB,)}),
-        (f"settings: {HUB} / ", f"disable backhaul {HUB}"),
-    ),
 }
 
 
@@ -421,7 +416,7 @@ async def test_a_swap_is_refused_beside_a_rule_that_cannot_be_read(
     fake, _ = await files_at(tmp_path, BEFORE)
     make_unreadable(fake)
     refused = await refused_untouched(fake, tmp_path, after)
-    assert f'rule "web" still uses {HUB} and cannot be changed' in refused
+    assert f'{HUB} is still used by business policy rule "web", which cannot' in refused
 
 
 @pytest.mark.parametrize("web", [(OTHER,), ()], ids=["swap", "no file rule"])
@@ -457,13 +452,15 @@ async def test_a_hub_someone_else_added_stays_with_the_edges_rule_that_uses_it(
 async def test_a_rule_that_cannot_be_read_does_not_hold_a_hub_that_keeps_its_roles(
     tmp_path: Path,
 ) -> None:
-    fake, _ = await files_at(tmp_path, Wanted(both(OTHER), {"web": (HUB,)}))
+    fake, _ = await files_at(tmp_path, Wanted(both(HUB, OTHER), {"web": (HUB,)}))
     make_unreadable(fake)
     since = len(fake.calls)
-    vpn = both(OTHER).model_copy(update={"conditional_backhaul": True})
-    report = await run(fake, documents(Wanted(vpn, {"web": (OTHER,)})), tmp_path)
+    report = await run(fake, documents(Wanted(both(HUB), {"web": (HUB,)})), tmp_path)
     assert report.refused is None
-    assert sent(fake, since) == [f"settings: {HUB}+{OTHER} / {OTHER}"]
+    assert sent(fake, since) == [
+        f"settings: {HUB}+{OTHER} / {HUB}",
+        f"disable backhaul {OTHER}",
+    ]
 
 
 async def test_a_deleted_rule_that_cannot_be_written_keeps_its_hubs_backhaul(
@@ -472,7 +469,7 @@ async def test_a_deleted_rule_that_cannot_be_written_keeps_its_hubs_backhaul(
     fake, _ = await files_at(tmp_path, Wanted(both(HUB, OTHER), {"web": (HUB,)}))
     make_unreadable(fake)
     refused = await refused_untouched(fake, tmp_path, Wanted(both(OTHER)))
-    assert f'rule "web" still uses {HUB} and cannot be changed' in refused
+    assert f'{HUB} is still used by business policy rule "web", which cannot' in refused
 
 
 def two_segments(first: Wanted, second: Wanted) -> Profile:

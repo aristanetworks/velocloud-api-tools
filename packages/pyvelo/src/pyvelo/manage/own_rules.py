@@ -1,11 +1,6 @@
-"""The business policy rules that an edge has of its own, besides its profile's.
-
-The VCO leaves them naming a hub that the profile drops.
-"""
+"""The business policy rules that an edge has of its own, besides its profile's."""
 
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
-from typing import NamedTuple, override
 
 from pyvelo.client.enums.edge import GetEnterpriseEdgeListWith
 from pyvelo.client.protocol import VcoClientProtocol
@@ -14,39 +9,13 @@ from pyvelo.core.json import Json, is_dict
 from pyvelo.manage.bindings.base import Read, Unrepresentable
 from pyvelo.manage.bindings.calls.ids import enterprise_of
 from pyvelo.manage.bindings.helpers import as_list, as_object, per_segment
-from pyvelo.manage.bindings.hub_use import hub_uses
 from pyvelo.manage.model import ResourceKey
 from pyvelo.manage.observe import ObserveError, checked_read, read_edge
 from pyvelo.manage.snapshot import EdgeWire, Snapshot, vco_id, vco_name
 
 
-class HubInUse(NamedTuple):
-    """An edge's own rule that uses a hub its profile drops."""
-
-    profile: ResourceKey
-    segment: str
-    hub: str
-    edge: str
-    rule: str
-
-    @override
-    def __str__(self) -> str:
-        """Why the hub stays, and what to change first."""
-        return (
-            f"VPN hub {self.hub} is still used by edge {self.edge}'s own business"
-            f' policy rule "{self.rule}"; change that rule first'
-        )
-
-
-@dataclass(frozen=True)
-class RulesInTheWay:
-    """The edges read on each profile that drops a hub, and the rules in the way."""
-
-    edges: Mapping[ResourceKey, tuple[EdgeWire, ...]]
-    in_use: tuple[HubInUse, ...]
-
-
-def _known[T](edge: EdgeWire, found: Read[T]) -> T:
+def known_policy[T](edge: EdgeWire, found: Read[T]) -> T:
+    """*found*, read from *edge*'s business policy; ObserveError if it was not."""
     if isinstance(found, Unrepresentable):
         raise ObserveError(
             f"the business policy of edge {vco_name(edge.record)} cannot be read:"
@@ -60,8 +29,8 @@ def own_rules(edge: EdgeWire) -> Iterator[tuple[str, dict[str, Json]]]:
     if "QOS" not in edge.modules:
         return
     found = per_segment(edge, "QOS", lambda _, entry: as_list(entry.get("rules")))
-    for name, rules in _known(edge, found).items():
-        yield from ((name, rule) for rule in _known(edge, rules) if is_dict(rule))
+    for name, rules in known_policy(edge, found).items():
+        yield from ((name, rule) for rule in known_policy(edge, rules) if is_dict(rule))
 
 
 def _profile_id(row: Mapping[str, Json]) -> Json:
@@ -100,23 +69,3 @@ async def edges_on(
             if _profile_id(row) == number
         ]
     )
-
-
-async def rules_in_the_way(
-    client: VcoClientProtocol,
-    snapshot: Snapshot,
-    dropped: Mapping[ResourceKey, frozenset[tuple[str, str]]],
-) -> RulesInTheWay:
-    """The edges of each profile in *dropped*, and their own rules on its hubs.
-
-    *dropped* holds each hub that a profile no longer lists, after its segment.
-    """
-    edges = {key: await edges_on(client, snapshot, key) for key in dropped}
-    in_use = tuple(
-        HubInUse(key, use.segment, use.hub, vco_name(edge.record), use.rule)
-        for key, hubs in dropped.items()
-        for edge in edges[key]
-        for use in _known(edge, hub_uses(edge, snapshot.edge_names))
-        if (use.segment, use.hub) in hubs
-    )
-    return RulesInTheWay(edges, in_use)

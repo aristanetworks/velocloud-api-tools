@@ -3,7 +3,7 @@
 The first lists the old and new hubs; the second, after the rules, removes the old.
 """
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import replace
 from typing import NamedTuple
 
@@ -48,15 +48,32 @@ def without_backhaul(flat: Flat) -> dict[FieldPath, str]:
     }
 
 
-def dropped_in_use(before: Flat, after: Flat) -> dict[FieldPath, str]:
-    """Why each rule of *after* that uses a hub only *before* lists is wrong."""
-    return {
-        use.rule: f"it still uses VPN hub {use.hub}, which the run drops; change that"
-        " rule first"
-        for use in _uses(after)
-        if use.hub in _listed(before.leaves, use.segment, "hubs")
-        and use.hub not in _listed(after.leaves, use.segment, "hubs")
-    }
+def lost_in_use(
+    before: Flat, after: Flat, disabled: Collection[tuple[str, str]]
+) -> dict[FieldPath, str]:
+    """Why each rule of *after* that uses a hub the run takes away is wrong.
+
+    *disabled* holds each hub, after its segment, whose backhaul role a call takes.
+    """
+
+    def leaves(use: _Use, name: str) -> bool:
+        return use.hub in _listed(before.leaves, use.segment, name) and (
+            use.hub not in _listed(after.leaves, use.segment, name)
+        )
+
+    found = dict[FieldPath, str]()
+    for use in _uses(after):
+        if leaves(use, "hubs"):
+            why = f"it still uses VPN hub {use.hub}, which the run drops"
+        elif leaves(use, "backhaul") or (use.segment, use.hub) in disabled:
+            why = (
+                f"it still backhauls through VPN hub {use.hub}, which the run takes"
+                " backhaul from"
+            )
+        else:
+            continue
+        found[*use.rule, "backhaul_hubs", use.hub] = f"{why}; change that rule first"
+    return found
 
 
 def in_two_writes(

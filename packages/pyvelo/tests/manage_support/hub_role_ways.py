@@ -14,6 +14,8 @@ from fake_vco import (
     held,
 )
 from fake_vco_seed import Row
+from pyvelo.manage.bindings.backhaul_refs import BACKHAUL_REF
+from pyvelo.manage.bindings.vpn_get import HUB_REF
 from pyvelo.manage.draft import ApplyStoppedError, edit
 from pyvelo.manage.draft.draft import Draft as OpenDraft
 from pyvelo.manage.load import Documents
@@ -240,3 +242,38 @@ def backhauled(fake: FakeVco) -> Row:
     vpn = spoke_vpn(fake)
     hub = {"edgeLogicalId": vpn["backHaulEdges"][0]["logicalId"], "name": HUB}
     return {"edge2CloudRouteAction": {"routeCfg": {"backhaulEdges": [hub]}}}
+
+
+def set_role(fake: FakeVco, *, on: bool) -> None:
+    (row,) = (r for r in fake.store.objects.values() if r["type"] == "edgeHub")
+    row["data"]["roles"]["backHaulEdge"] = on
+
+
+def hub_rows(fake: FakeVco, configuration: int, module: str, ref: str) -> list[Row]:
+    held_refs = fake.store.module_row(configuration, module).get("refs") or {}
+    found = held_refs.get(ref, [])
+    return found if isinstance(found, list) else [found]
+
+
+def own_backhaul_rule(fake: FakeVco, edge: str, *, listed: bool = True) -> None:
+    _ = own_rule(fake, edge, **backhauled(fake))
+    if not listed:
+        return
+    store = fake.store
+    (number,) = (n for n, row in store.edges.items() if row["name"] == edge)
+    config, profile = store.stacks[number]
+    module = store.module_row(config, "QOS")
+    (hub,) = (
+        row
+        for row in hub_rows(fake, profile, "deviceSettings", HUB_REF)
+        if row["name"].startswith(f"{HUB}_")
+    )
+    module["refs"] = {
+        BACKHAUL_REF: {
+            **hub,
+            "id": max(store.rows) + 1,
+            "ref": BACKHAUL_REF,
+            "configurationId": config,
+            "moduleId": module["id"],
+        }
+    }

@@ -110,7 +110,9 @@ async def test_a_hub_is_kept_while_the_rule_that_uses_it_cannot_be_written(
     since = len(fake.calls)
     report = await run(fake, load(files), state)
     assert report.refused is not None
-    assert 'rule "web" still uses ut1-hub-1 and cannot be changed' in report.refused
+    assert (
+        'ut1-hub-1 is still used by business policy rule "web", which cannot be changed'
+    ) in report.refused
     assert writes(fake, since) == []
 
 

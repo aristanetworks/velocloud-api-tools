@@ -4,6 +4,7 @@ from collections.abc import Callable, Mapping
 from typing import Final
 
 from pyvelo.core.json import Json, copy_json, is_dict
+from pyvelo.manage.bindings.backhaul_refs import backhaul_refs
 from pyvelo.manage.bindings.base import Unrepresentable
 from pyvelo.manage.bindings.business_policy_get import (
     POLICY_IPV6,
@@ -171,6 +172,7 @@ def put_business_policy(
                 rows_at(entry, "rules"), rules, _place(wire, segment), ctx
             )
         group_refs(module, ctx)
+        backhaul_refs(wire, module)
 
     return with_module(wire, "QOS", change)
 
@@ -210,6 +212,7 @@ def put_default_rules(
             entry["defaults"] = _write_defaults(
                 as_list(entry.get("defaults")), actions, place, ctx
             )
+        backhaul_refs(wire, module)
 
     return with_module(wire, "QOS", change)
 

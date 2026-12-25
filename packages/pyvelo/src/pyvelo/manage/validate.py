@@ -20,11 +20,13 @@ from pyvelo.manage.model.common import (
 )
 from pyvelo.manage.model.edge_overrides import PortOverride, effective_routed
 from pyvelo.manage.model.edge_vlans import VlanOverride
+from pyvelo.manage.model.policy import rule_actions
 from pyvelo.manage.model.profile import (
     Access,
     Interface,
     ModelSettings,
     Routed,
+    Segment,
     Trunk,
     Vpn,
     unknown_vlans,
@@ -275,14 +277,36 @@ def _vpn_problems(at: FieldPath, vpn: Vpn) -> Iterator[tuple[FieldPath, str]]:
         yield (*at, "conditional_backhaul"), told
 
 
+def _backhaul_problems(
+    at: FieldPath, settings: Segment, vpn: Vpn
+) -> Iterator[tuple[FieldPath, str]]:
+    """Each rule of the segment at *at* that uses a hub outside the backhaul list.
+
+    Not a check of the model: a stored profile can be so, and must stay readable.
+    """
+    rules = rule_actions(at, settings.business_policy, settings.default_rules)
+    for path, action in rules:
+        for hub in action.backhaul_hubs:
+            if hub in vpn.hubs and hub not in vpn.backhaul:
+                why = (
+                    f"{hub} is not a backhaul hub of the segment; add it to"
+                    f" vpn.backhaul, or name one of: {names_of(vpn.backhaul)}"
+                )
+                yield (*path, "backhaul_hubs"), why
+
+
 def _hub_problems(documents: Documents) -> Iterator[Problem]:
     for name, profile in documents.profiles.items():
         file = documents.files.get(ResourceKey("Profile", name))
         for segment, settings in profile.segments.items():
             if settings.vpn is None:
                 continue
-            vpn = ("segments", segment, "vpn")
-            for path, message in _vpn_problems(vpn, settings.vpn):
+            at = ("segments", segment)
+            vpn = (*at, "vpn")
+            for path, message in (
+                *_vpn_problems(vpn, settings.vpn),
+                *_backhaul_problems(at, settings, settings.vpn),
+            ):
                 yield Problem(file, render_path(path), message)
             for field, label, hubs in (
                 ("hubs", "a hub", settings.vpn.hubs),
