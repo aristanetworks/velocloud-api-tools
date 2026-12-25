@@ -31,6 +31,8 @@ from put_frames import (
 from put_frames_lan import ignored_blocks_deleted
 from put_strategies import stated, values_for
 from pyvelo.core.json import Json
+from pyvelo.manage.bindings.backhaul_refs import BACKHAUL_REF
+from pyvelo.manage.bindings.put_helpers import put_refs
 from pyvelo.manage.bindings.puts import (
     ADDRESS_GROUP_PUTS,
     ALL_PUTS,
@@ -273,9 +275,11 @@ def written_as_stored(pair: Pair, put: AnyPut, *, lenient: bool) -> list[str]:
         and (kind, pair.key.name, module, pair.before[1], pair.after[1]) in FIRST_SAVES
         else frozenset()
     )
-    return differences(
-        source_module(put, after), source_module(put, written), lenient=paths
-    )
+    stored, sent = source_module(put, after), source_module(put, written)
+    if pair.steps is not None:
+        sent = dict(sent)
+        put_refs(sent, BACKHAUL_REF, [])
+    return differences(stored, sent, lenient=paths)
 
 
 @pytest.mark.parametrize(("pair", "put"), pair_cases(ui=True))

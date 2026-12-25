@@ -17,6 +17,7 @@ from pyvelo.manage.completion import CompletionError
 from pyvelo.manage.execute_context import Context, PendingRename
 from pyvelo.manage.flatten import FieldPath, Flat, render_path, within
 from pyvelo.manage.guard import Guarded
+from pyvelo.manage.hubs_in_use import HubInUse, LostHub, hubs_in_use
 from pyvelo.manage.identity import followed, ids_by_name, locate_all
 from pyvelo.manage.life import Life
 from pyvelo.manage.lifecycle import LifecycleError, Refusal, life_of
@@ -29,14 +30,14 @@ from pyvelo.manage.observe import (
     read_enterprise,
     read_release,
 )
-from pyvelo.manage.own_rules import HubInUse, rules_in_the_way
+from pyvelo.manage.operations.roles import DisableBackhaul
 from pyvelo.manage.pending import Claims, claims
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.profile_refusals import (
     ProfileRefusal,
-    dropped_hubs,
     fields_applied,
+    lost_hubs,
     profile_refusals,
 )
 from pyvelo.manage.profile_vlan_refusals import (
@@ -74,6 +75,7 @@ from pyvelo.manage.selection import (
 from pyvelo.manage.snapshot import EdgeWire, Snapshot
 from pyvelo.manage.state import Building, State, StateError, taken_at
 from pyvelo.manage.state_store import Store
+from pyvelo.manage.steps import Call, Step, holding
 from pyvelo.manage.unmanaged import UnfinishedError, unmanaged
 from pyvelo.manage.wan_link_waits import with_waiting_links
 from pyvelo.manage.wan_overlay_guard import stranding_problems
@@ -166,35 +168,51 @@ def _with_landed_swaps(seen: Seen, store: Store) -> State:
     return store.state
 
 
-def _hubs_to_drop(
-    documents: Documents,
-    seen: Seen,
-    planned: Plan,
-    scheduled: Collection[ResourceKey],
-) -> dict[ResourceKey, frozenset[tuple[str, str]]]:
-    """Each hub that a profile with steps to run drops, after its segment."""
-    found = dict[ResourceKey, frozenset[tuple[str, str]]]()
-    for comparison in planned.resources:
-        key = comparison.key
+def _hubs_to_lose(
+    documents: Documents, seen: Seen, planned: Plan, steps: Collection[Step]
+) -> dict[ResourceKey, list[LostHub]]:
+    """Each hub that *steps* take off a profile's lists or take backhaul from."""
+    found = dict[ResourceKey, set[LostHub]]()
+    applied = {
+        (comparison.key, change.path)
+        for comparison in planned.resources
+        for change in comparison.changes
+        if change.outcome is FieldOutcome.APPLY
+    }
+    for key in dict.fromkeys(step.resource for step in steps):
         profile = documents.get(key)
         before = seen[key].value if key in seen else None
-        if (
-            key not in scheduled
-            or not isinstance(profile, Profile)
-            or not isinstance(before, Profile)
-        ):
-            continue
-        applied = {
-            c.path for c in comparison.changes if c.outcome is FieldOutcome.APPLY
-        }
-        hubs = frozenset(
-            (segment, hub)
-            for segment, hub in dropped_hubs(profile, before, documents.edges)
-            if ("segments", segment, "vpn", "hubs") in applied
+        if isinstance(profile, Profile) and isinstance(before, Profile):
+            found[key] = {
+                lost
+                for lost in lost_hubs(profile, before)
+                if (key, ("segments", lost.segment, "vpn", lost.listing)) in applied
+            }
+    for step in steps:
+        if isinstance(step, Call) and isinstance(step.operation, DisableBackhaul):
+            role = step.operation
+            found.setdefault(step.resource, set()).add(
+                LostHub(role.segment, role.hub.name, "backhaul")
+            )
+    return {
+        key: sorted(
+            lost
+            for lost in hubs
+            if lost.listing == "hubs" or lost._replace(listing="hubs") not in hubs
         )
-        if hubs:
-            found[key] = hubs
-    return found
+        for key, hubs in found.items()
+        if hubs
+    }
+
+
+def _policies_unwritten(seen: Seen) -> dict[ResourceKey, str]:
+    """Why the run cannot write the business policy of each profile where it cannot."""
+    return {
+        key: found.held[path]
+        for key, found in seen.items()
+        if key.kind == "Profile"
+        and (path := holding("Profile", found.held, "QOS")) is not None
+    }
 
 
 def _in_use_problems(
@@ -203,7 +221,7 @@ def _in_use_problems(
     problems = (
         Problem(
             files.get(used.profile),
-            render_path(("segments", used.segment, "vpn", "hubs")),
+            render_path(("segments", used.lost.segment, "vpn", used.lost.listing)),
             str(used),
         )
         for used in in_use
@@ -311,6 +329,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     complete: bool = False,
     rolled_back: Chosen = NOTHING_CHOSEN,
     stamps_comments: bool = False,
+    takes_roles: Collection[ResourceKey] | None = None,
 ) -> Planned | RunReport:
     """Plan a run of *documents*, or the report that refuses it.
 
@@ -318,7 +337,8 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     its guarded resources' readings as their building files, before planning; the
     store keeps those building files, and forgets the objects no longer managed,
     only when the run is not refused. With *stamps_comments*, a run that adds a
-    comment looks up its author first.
+    comment looks up its author first. Hub role calls are planned only for the profiles
+    in *takes_roles*, or for every profile when it is None.
     """
     renaming: dict[ResourceKey, PendingRename] = {}
     try:
@@ -384,20 +404,24 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
                 seen,
                 snapshot,
                 applied=fields_applied(planned),
-                previous=previous,
             ),
             stranding,
         )
         scheduled = _unblocked(
-            schedule(planned, desired, seen, foreign_references(snapshot, managed)),
+            schedule(
+                planned,
+                desired,
+                seen,
+                foreign_references(snapshot, managed),
+                takes_roles=takes_roles,
+            ),
             found.keys(Life.GUARDED, Life.WAITING),
         )
-        hubs = await rules_in_the_way(
+        hubs = await hubs_in_use(
             client,
             snapshot,
-            _hubs_to_drop(
-                desired, seen, planned, {step.resource for step in scheduled.steps}
-            ),
+            _hubs_to_lose(desired, seen, planned, scheduled.steps),
+            _policies_unwritten(seen),
         )
         if hubs.in_use:
             return RunReport(

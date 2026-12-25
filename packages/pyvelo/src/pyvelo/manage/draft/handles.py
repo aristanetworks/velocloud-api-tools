@@ -624,9 +624,7 @@ class BusinessPolicyRuleHandle(RuleHandle):
 
     @property
     def backhaul_hubs(self) -> tuple[str, ...]:
-        """With internet backhaul: the segment's VPN hubs to backhaul through, by
-        name.
-        """
+        """With internet backhaul: which hubs of the segment's vpn.backhaul, by name."""
         return read(self, "action", "backhaul_hubs")
 
     @backhaul_hubs.setter
@@ -724,8 +722,8 @@ class BusinessPolicyRulesHandle(RulesHandle[BusinessPolicyRuleHandle]):
         priority: The priority the matched traffic gets: high, normal or low.
         service_class: The kind of traffic: transactional, bulk or realtime.
         routes: How the traffic is forwarded to each kind of destination.
-        backhaul_hubs: With internet backhaul: the segment's VPN hubs to backhaul
-            through, by name.
+        backhaul_hubs: With internet backhaul: which hubs of the segment's
+            vpn.backhaul, by name.
         steering: Which links carry the traffic.
         scope: The destinations the rule applies to: any, internet or edge (other
             Edges).
@@ -795,8 +793,8 @@ class BusinessPolicyRulesHandle(RulesHandle[BusinessPolicyRuleHandle]):
         priority: The priority the matched traffic gets: high, normal or low.
         service_class: The kind of traffic: transactional, bulk or realtime.
         routes: How the traffic is forwarded to each kind of destination.
-        backhaul_hubs: With internet backhaul: the segment's VPN hubs to backhaul
-            through, by name.
+        backhaul_hubs: With internet backhaul: which hubs of the segment's
+            vpn.backhaul, by name.
         steering: Which links carry the traffic.
         scope: The destinations the rule applies to: any, internet or edge (other
             Edges).
@@ -867,8 +865,8 @@ class BusinessPolicyRulesHandle(RulesHandle[BusinessPolicyRuleHandle]):
         priority: The priority the matched traffic gets: high, normal or low.
         service_class: The kind of traffic: transactional, bulk or realtime.
         routes: How the traffic is forwarded to each kind of destination.
-        backhaul_hubs: With internet backhaul: the segment's VPN hubs to backhaul
-            through, by name.
+        backhaul_hubs: With internet backhaul: which hubs of the segment's
+            vpn.backhaul, by name.
         steering: Which links carry the traffic.
         scope: The destinations the rule applies to: any, internet or edge (other
             Edges).
@@ -940,8 +938,8 @@ class BusinessPolicyRulesHandle(RulesHandle[BusinessPolicyRuleHandle]):
         priority: The priority the matched traffic gets: high, normal or low.
         service_class: The kind of traffic: transactional, bulk or realtime.
         routes: How the traffic is forwarded to each kind of destination.
-        backhaul_hubs: With internet backhaul: the segment's VPN hubs to backhaul
-            through, by name.
+        backhaul_hubs: With internet backhaul: which hubs of the segment's
+            vpn.backhaul, by name.
         steering: Which links carry the traffic.
         scope: The destinations the rule applies to: any, internet or edge (other
             Edges).
@@ -1008,9 +1006,7 @@ class DefaultRuleActionHandle(Handle):
 
     @property
     def backhaul_hubs(self) -> tuple[str, ...]:
-        """With internet backhaul: the segment's VPN hubs to backhaul through, by
-        name.
-        """
+        """With internet backhaul: which hubs of the segment's vpn.backhaul, by name."""
         return read(self, "backhaul_hubs")
 
     @backhaul_hubs.setter

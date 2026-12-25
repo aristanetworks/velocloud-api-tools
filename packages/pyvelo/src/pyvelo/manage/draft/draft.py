@@ -2,7 +2,6 @@
 
 from collections.abc import (
     AsyncGenerator,
-    Collection,
     Generator,
     Mapping,
     Sequence,
@@ -53,7 +52,6 @@ from pyvelo.manage.model import (
 )
 from pyvelo.manage.model.profile import Vpn
 from pyvelo.manage.observe import ObserveError
-from pyvelo.manage.operations.roles import is_hub_role
 from pyvelo.manage.own_rules import edges_on
 from pyvelo.manage.plan import resource_order
 from pyvelo.manage.plan_run import Planned, plan_run, unix_ms
@@ -64,7 +62,6 @@ from pyvelo.manage.run_report import RunReport
 from pyvelo.manage.schedule import Schedule
 from pyvelo.manage.state import State, StateError, StateSaveError
 from pyvelo.manage.state_store import Store
-from pyvelo.manage.steps import Call
 from pyvelo.manage.validate import validate
 
 _NAME: Final = "draft"
@@ -108,19 +105,6 @@ class _Run(NamedTuple):
     schedule: Schedule
     context: Context
     store: Store
-
-
-def _of_edited(schedule: Schedule, edited: Collection[ResourceKey]) -> Schedule:
-    """*schedule* without the hub role calls of profiles the draft did not open."""
-    return replace(
-        schedule,
-        steps=tuple(
-            step
-            for step in schedule.steps
-            if step.resource in edited
-            or not (isinstance(step, Call) and is_hub_role(step.operation))
-        ),
-    )
 
 
 def _replanned(shown: DraftPlan, plan: DraftPlan) -> str:
@@ -375,7 +359,12 @@ class Draft:
         except StateError as error:
             raise DraftError(str(error)) from error
         planned = await plan_run(
-            documents, self._client, store, version=unix_ms, stamps_comments=sends
+            documents,
+            self._client,
+            store,
+            version=unix_ms,
+            stamps_comments=sends,
+            takes_roles=values.keys(),
         )
         if isinstance(planned, RunReport):
             found = planned.plan
@@ -387,7 +376,7 @@ class Draft:
             why = why or tuple(f"{label_of(u.profile)}: {u}" for u in planned.in_use)
             refused = why or (planned.refused or "the engine refused the plan",)
             return values, DraftPlan(refused=refused), None
-        schedule = _of_edited(full_schedule(planned), values)
+        schedule = full_schedule(planned)
         plan = draft_plan(planned.plan, schedule, self._readings(values))
         if plan.changes:
             plan = await self._with_edges(plan, values, planned, names=not sends)

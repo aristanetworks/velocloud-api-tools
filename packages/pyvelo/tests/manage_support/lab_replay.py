@@ -9,7 +9,7 @@ from typing import Any, Final, cast
 from lab_stages import LAB, application_categories, applications, categories
 from lab_vco import VERSION_READ
 from pyvelo.core.json import Json, is_dict, is_list
-from pyvelo.manage.bindings.helpers import as_object, rows_at
+from pyvelo.manage.bindings.helpers import as_list, as_object, rows_at
 from pyvelo.manage.snapshot import (
     EDGE_MODULES,
     EDGE_MODULES_IF_PRESENT,
@@ -328,6 +328,20 @@ def _service_group_read(exchange: Exchange) -> bool:
     return (exchange.method, exchange.params.get("type")) == SERVICE_GROUP_READ
 
 
+def _hub_usage_read(exchange: Exchange) -> bool:
+    return "edgeQOSUsage" in as_list(exchange.params.get("with"))
+
+
+def _other_edges_read(exchange: Exchange) -> bool:
+    # Made only beside edges no file states; the lab has some, recordings omit them.
+    return exchange.method == "enterprise/getEnterpriseEdgeList" and (
+        "configuration" in as_list(exchange.params.get("with"))
+    )
+
+
+ADDED_READS: Final = (_service_group_read, _hub_usage_read)
+
+
 def _sent(exchange: Exchange) -> Json:
     # The client sorts every edge-list read by ID; the recordings were made without.
     unsorted = exchange.method == "enterprise/getEnterpriseEdgeList"
@@ -378,11 +392,11 @@ def _conditional_write_differences(
 def exchange_differences(
     ids: Ids, lab: tuple[Exchange, ...], fake: list[Exchange], label: str
 ) -> list[str]:
-    recorded_with_service_groups = any(_service_group_read(e) for e in lab)
+    unrecorded = [added for added in ADDED_READS if not any(map(added, lab))]
 
     def compared(exchange: Exchange) -> bool:
-        return exchange.method not in UNRECORDED and (
-            recorded_with_service_groups or not _service_group_read(exchange)
+        return exchange.method not in UNRECORDED and not any(
+            left_out(exchange) for left_out in (_other_edges_read, *unrecorded)
         )
 
     lab = tuple(e for e in lab if compared(e))
