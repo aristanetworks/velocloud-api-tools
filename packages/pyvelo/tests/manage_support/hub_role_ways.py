@@ -1,10 +1,18 @@
-import copy
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
-from typing import Any, Final, Protocol
+from typing import Any, Final, Literal, Protocol
 
-from execute_helpers import U1, configuration_named, run, sent_since, writes
+from execute_helpers import (
+    U1,
+    configuration_named,
+    prepared,
+    record_in,
+    run,
+    sent_since,
+    writes,
+)
 from fake_vco import (
     DISABLE_BACKHAUL,
     ENABLE_BACKHAUL,
@@ -14,6 +22,8 @@ from fake_vco import (
     held,
 )
 from fake_vco_seed import Row
+from lab_stages import SPOKE_EDGES_STAGE
+from pyvelo.core.json import copy_json
 from pyvelo.manage.bindings.backhaul_refs import BACKHAUL_REF
 from pyvelo.manage.bindings.vpn_get import HUB_REF
 from pyvelo.manage.draft import ApplyStoppedError, edit
@@ -189,6 +199,28 @@ async def at(fake: FakeVco, way: Way, wanted: Wanted) -> None:
     )
 
 
+type WayName = Literal["files", "draft"]
+type Start = Callable[[Wanted], Awaitable[tuple[FakeVco, Way]]]
+
+
+async def started(name: WayName, root: Path, wanted: Wanted) -> tuple[FakeVco, Way]:
+    def way(fake: FakeVco) -> Way:
+        return Files(fake, root) if name == "files" else Draft(fake)
+
+    async def prepare() -> FakeVco:
+        fake = FakeVco(SPOKE_EDGES_STAGE)
+        if name == "files":
+            await record_in(fake, DOCS, root)
+        await at(fake, way(fake), wanted)
+        return fake
+
+    fake = await prepared((name, wanted), root, prepare)
+    return fake, way(fake)
+
+
+files_at: Final = partial(started, "files")
+
+
 def _rule_hubs(rows: Sequence[dict[str, Any]]) -> Iterator[str]:
     for row in rows:
         route = row["action"].get("edge2CloudRouteAction") or {}
@@ -227,7 +259,7 @@ def own_rule(fake: FakeVco, edge: str, **settings: Any) -> Row:
     store = fake.store
     (number,) = (n for n, row in store.edges.items() if row["name"] == edge)
     config, profile = store.stacks[number]
-    module = copy.deepcopy(store.module_row(profile, "QOS"))
+    module = copy_json(store.module_row(profile, "QOS"))
     module |= {"id": max(store.rows) + 1, "configurationId": config}
     (segment,) = module["data"]["segments"]
     segment["rules"], segment["defaults"] = segment["rules"][:1], []

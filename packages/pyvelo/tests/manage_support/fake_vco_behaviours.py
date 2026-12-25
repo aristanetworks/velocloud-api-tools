@@ -1,4 +1,3 @@
-import copy
 import functools
 import uuid
 from collections.abc import Callable, Mapping
@@ -9,7 +8,7 @@ from lab_stages import FIXTURES, entries, stage_json
 from manage_testing import ModuleStore
 from manage_testing.answers import ERRORS, RpcError
 from manage_testing.object_store import ConfigurationStack
-from pyvelo.core.json import Json, is_dict, is_list
+from pyvelo.core.json import Json, copy_json, is_dict, is_list
 from pyvelo.manage.bindings.helpers import as_object, module_refs, rows_at
 from pyvelo.manage.bindings.rules_get import GROUP_REFS, SIDE_KEYS
 from pyvelo.wire.families import block_key
@@ -20,7 +19,7 @@ type Row = dict[str, Any]
 PROVISIONED: Final = "04-hub-edge-provisioned"
 SETTINGS: Final = "deviceSettings"
 QOS: Final = "QOS"
-UNSET_DEPLOYMENT: Final = {"location": {}, "mtgreSite": {}, "subLocations": []}
+UNSET_DEPLOYMENT: Final[Json] = {"location": {}, "mtgreSite": {}, "subLocations": []}
 VNF: Final = "securityVnf"
 VNF_REF: Final = "deviceSettings:vnfs:edge"
 INSERT: Final = "configuration/insertConfigurationModule"
@@ -117,7 +116,7 @@ def _rewrite_lan(
 def _edge_row(profile_row: Row, model: Row, held: Row | None = None) -> Row:
     kept = {k: held[k] for k in EDGE_KEPT if k in held} if held else {}
     vlan = profile_row["vlanId"]
-    return {**copy.deepcopy(profile_row), **kept, "interfaces": _ports(model, vlan)}
+    return {**copy_json(profile_row), **kept, "interfaces": _ports(model, vlan)}
 
 
 def _rewritten(
@@ -148,7 +147,7 @@ def _keep_edge_fill(rows: list[Row], held: Mapping[int, Row]) -> None:
         if not row.get("override"):
             old = held.get(row["vlanId"], {})
             row.update(
-                {k: copy.deepcopy(old[k]) for k in VLAN_FILL - row.keys() if k in old}
+                {k: copy_json(old[k]) for k in VLAN_FILL - row.keys() if k in old}
             )
 
 
@@ -203,7 +202,7 @@ def _refreshed_routed(held: list[Row], change: _ModelChange) -> list[Row]:
         if kept is not None and before == change.filled_now[name]:
             out.append(kept)
         elif kept is None or _filled(kept) == before:
-            out.append(copy.deepcopy(row))
+            out.append(copy_json(row))
         else:
             raise NotModelled(
                 f"a profile write changing interface {name!r} that an edge changed:"
@@ -248,7 +247,7 @@ def _edge_configurations(store: ModuleStore) -> dict[int, int]:
 
 def _recorded(condition: str) -> Row:
     (answer,) = (e.answer for e in ERRORS if e.condition == condition)
-    return cast("Row", copy.deepcopy(answer))
+    return cast("Row", copy_json(answer))
 
 
 def _refusal(vlans: list[object]) -> RpcError:
@@ -535,8 +534,8 @@ def _vnf(store: ModuleStore, edge_id: int) -> Row:
 def _settings(store: ModuleStore, template: Row, edge: Row, profile: int) -> Row:
     profile_data = store.module_row(profile, SETTINGS)["data"]
     model = _model(profile_data, edge)
-    data = copy.deepcopy(template["data"])
-    data["routedInterfaces"] = copy.deepcopy(model["routedInterfaces"])
+    data = copy_json(template["data"])
+    data["routedInterfaces"] = copy_json(model["routedInterfaces"])
     data["lan"]["networks"] = [_edge_row(r, model) for r in _networks(profile_data)]
     return data
 
@@ -566,10 +565,10 @@ def _on_provision(fake: Fake, params: dict[str, Any], result: Any) -> None:
     store.configurations[config_id].update({k: held[k] for k in PROFILE_KEPT})
     service = _vnf(store, edge_id)
     for name, template in (_provisioned() | {"WAN": PROVISIONED_WAN}).items():
-        data = copy.deepcopy(template["data"])
+        data = copy_json(template["data"])
         if name == SETTINGS:
             data = _settings(store, template, store.edges[edge_id], profile)
-            data["zscaler"]["deployment"] = copy.deepcopy(UNSET_DEPLOYMENT)
+            data["zscaler"]["deployment"] = copy_json(UNSET_DEPLOYMENT)
             data["vnfs"]["edge"]["logicalId"] = service["logicalId"]
         stored = cast(
             "Row",
@@ -585,7 +584,7 @@ def _on_provision(fake: Fake, params: dict[str, Any], result: Any) -> None:
             ),
         )
         row = store.rows[stored["id"]]
-        row.update({k: copy.deepcopy(template[k]) for k in TEMPLATE_KEPT})
+        row.update({k: copy_json(template[k]) for k in TEMPLATE_KEPT})
 
 
 def install(fake: Fake) -> None:

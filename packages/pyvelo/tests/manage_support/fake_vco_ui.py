@@ -1,6 +1,5 @@
 """edit = one changed place of a UI save: a path (VLAN rows by ID), value or ABSENT."""
 
-import copy
 import functools
 from collections.abc import Iterable, Sequence
 from typing import Final, NamedTuple
@@ -10,7 +9,7 @@ from fake_vco_behaviours import INSERT, SETTINGS, NotModelled
 from json_strings import object_at
 from lab_stages import LAB, snapshot, stage_json
 from manage_testing import ModuleStore
-from pyvelo.core.json import ABSENT, Absent, Json, Value, is_dict, is_list
+from pyvelo.core.json import ABSENT, Absent, Json, Value, copy_json, is_dict, is_list
 from pyvelo.manage.snapshot import vco_id
 
 UI_EDITS: Final = LAB / "runs" / "ui-edits"
@@ -93,12 +92,12 @@ def _put(parent: Json, key: Key, value: Value) -> None:
         if isinstance(value, Absent):
             _ = parent.pop(key, None)
         else:
-            parent[key] = copy.deepcopy(value)
+            parent[key] = copy_json(value)
         return
     if is_list(parent) and not isinstance(value, Absent):
         index = parent.index(_child(parent, key)) if isinstance(key, VlanRow) else key
         if isinstance(index, int) and 0 <= index < len(parent):
-            parent[index] = copy.deepcopy(value)
+            parent[index] = copy_json(value)
             return
     raise NotModelled(f"a UI save putting {value!r} at {key!r}")
 

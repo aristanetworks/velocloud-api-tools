@@ -191,7 +191,7 @@ class FakeVco:
                 name = self.store.configurations[profile]["name"]
                 row["configuration"] = {"enterprise": {"id": profile, "name": name}}
             if recent:
-                row["recentLinks"] = copy.deepcopy(held.get("recentLinks", []))
+                row["recentLinks"] = copy_json(held.get("recentLinks", []))
         return answer
 
 

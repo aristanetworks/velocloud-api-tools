@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator, Callable
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Final, NamedTuple
@@ -8,7 +8,6 @@ from execute_helpers import (
     configuration_named,
     converged,
     fail_read_after,
-    record_in,
     run,
     run_on,
     shorten_guest_lease,
@@ -27,19 +26,18 @@ from hub_role_ways import (
     OWN,
     THIRD,
     Draft,
-    Files,
+    Start,
     Wanted,
-    Way,
     at,
     backhauled,
     both,
     documents,
     edited,
+    files_at,
     own_rule,
     sent,
     spoke_vpn,
 )
-from lab_stages import SPOKE_EDGES_STAGE
 from pyvelo.manage.compare import compare_resource
 from pyvelo.manage.draft import edit
 from pyvelo.manage.flatten import flatten
@@ -52,7 +50,6 @@ from pyvelo.manage.run_report import render_report
 from pyvelo.manage.state_files import opened_store
 from pyvelo.manage.steps import Write, steps_for
 from pyvelo.manage.write_order import in_valid_order
-from schedule_documents import DOCS
 from schedule_helpers import SPOKE
 
 INTERNET: Final = "Default-Internet-Other"
@@ -162,30 +159,11 @@ def method_of(step: str) -> str:
     return next(m for start, m in METHODS.items() if step.startswith(start))
 
 
-@pytest.fixture(params=["files", "draft"])
-async def way(
-    request: pytest.FixtureRequest, fake: FakeVco, tmp_path: Path
-) -> AsyncIterator[Way]:
-    if request.param == "files":
-        await record_in(fake, DOCS, tmp_path)
-        yield Files(fake, tmp_path)
-    else:
-        yield Draft(fake)
-
-
-async def files_at(root: Path, wanted: Wanted) -> tuple[FakeVco, Files]:
-    fake = FakeVco(SPOKE_EDGES_STAGE)
-    await record_in(fake, DOCS, root)
-    files = Files(fake, root)
-    await at(fake, files, wanted)
-    return fake, files
-
-
 @pytest.mark.parametrize("case", CASES.values(), ids=CASES.keys())
 async def test_a_hub_that_rules_use_is_swapped_in_one_run(
-    fake: FakeVco, way: Way, case: Case
+    start: Start, case: Case
 ) -> None:
-    await at(fake, way, case.before)
+    fake, way = await start(case.before)
     since = len(fake.calls)
     await at(fake, way, case.after)
     assert sent(fake, since) == [*case.steps]
@@ -205,13 +183,12 @@ STOPS: Final = [
 
 @pytest.mark.parametrize(("case", "done", "stop"), STOPS)
 async def test_a_swap_stopped_after_any_step_is_finished_by_the_next_run(
-    fake: FakeVco,
-    way: Way,
+    start: Start,
     case: Case,
     done: int,
     stop: Callable[[FakeVco, str, int], None],
 ) -> None:
-    await at(fake, way, case.before)
+    fake, way = await start(case.before)
     since, methods = len(fake.calls), [method_of(step) for step in case.steps[:done]]
     stop(fake, methods[-1], methods.count(methods[-1]))
     assert await way.apply(case.after) is not None
@@ -336,9 +313,9 @@ async def test_files_changed_back_after_a_stopped_swap_take_the_new_hub_off(
 
 
 async def test_a_profile_edited_between_the_writes_stops_the_swap(
-    fake: FakeVco, way: Way
+    start: Start,
 ) -> None:
-    await at(fake, way, BEFORE)
+    fake, way = await start(BEFORE)
     since, updates = len(fake.calls), 0
 
     def edit_outside(params: object, result: object) -> None:

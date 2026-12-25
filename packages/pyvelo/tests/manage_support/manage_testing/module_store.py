@@ -43,7 +43,6 @@ them; see ``ModuleStore``.
 
 import copy
 import functools
-import itertools
 import json
 import uuid
 from collections.abc import Callable, Mapping
@@ -58,6 +57,7 @@ from pyvelo.client.schemas.configuration import (
     EdgeConfiguration,
     EnterpriseConfigurationProfile,
 )
+from pyvelo.core.json import copy_json
 from pyvelo.wire.families import block_key
 
 from manage_testing.answers import ERRORS, RpcError, stored_as, validation_error
@@ -257,10 +257,10 @@ class ModuleStore:
         self.edges = {}
         self.vpn_check = vpn_check
         self.fail_calls = set()
-        self._ref_ids: itertools.count[int] = itertools.count(1)
+        self._ref_count: int = 0
         self._writes: int = 0
         self._rule_count: int = 0
-        self._versions: itertools.count[int] = itertools.count(_FIRST_VERSION)
+        self._last_version: int = _FIRST_VERSION - 1
         self._methods: dict[str, Callable[[dict[str, Any]], object]] = {
             "configuration/updateConfigurationModule": self._update,
             "configuration/insertConfigurationModule": self._insert,
@@ -300,7 +300,7 @@ class ModuleStore:
         for a module whose ``id`` a module of another configuration holds
         (it would replace that row). Nothing is stored then.
         """
-        stored = copy.deepcopy(dict(row))
+        stored = copy_json(dict(row))
         if "id" not in stored:
             raise ValueError(
                 "a configuration row needs an id; add an 'id' key to the row"
@@ -370,7 +370,7 @@ class ModuleStore:
             "name": name,
             "type": type_,
             "object": object_,
-            "data": copy.deepcopy(data) if data is not None else {},
+            "data": copy_json(data) if data is not None else {},
         }
 
     def add_edge(
@@ -488,7 +488,7 @@ class ModuleStore:
                 code="UPDATE_CONFIGURATION_MODULE_0002",
             )
         stale = self._is_stale(row, params.get("version"))
-        new = copy.deepcopy(row)
+        new = copy_json(row)
         new["data"] = stored_as(row["name"], self._layer(row["configurationId"]), data)
         if self.vpn_check and self._is_profile_device_settings(new):
             self._check_sent_hub_rows(data, update.get("refs"))
@@ -507,7 +507,7 @@ class ModuleStore:
         self.rows[module_id] = new
         self._delete_dropped_edge_hubs(row, new)
         if self._returns_data(params):
-            return copy.deepcopy(new)
+            return copy_json(new)
         return {"rows": 0 if stale else 1}
 
     def _is_stale(self, row: dict[str, Any], version: object) -> bool:
@@ -546,7 +546,7 @@ class ModuleStore:
         self._prepare(row, None)
         self.rows[module_id] = row
         if self._returns_data(params):
-            return copy.deepcopy(row)
+            return copy_json(row)
         return {"id": module_id, "rows": 1}
 
     def _delete(self, params: dict[str, Any]) -> object:
@@ -581,7 +581,7 @@ class ModuleStore:
                 continue
             if names is not None and row.get("name") not in names:
                 continue
-            copied = copy.deepcopy(row)
+            copied = copy_json(row)
             if no_data:
                 _ = copied.pop("data", None)
             answer.append(copied)
@@ -608,7 +608,7 @@ class ModuleStore:
 
     def _get_security_objects(self, params: dict[str, Any]) -> object:
         kind: str = _required(params, "type", "enterprise/getSecurityObjects")
-        return copy.deepcopy(self.security_objects.get(kind, []))
+        return [copy_json(row) for row in self.security_objects.get(kind, [])]
 
     def _get_enterprise_services(self, params: dict[str, Any]) -> object:
         kind = params.get("type")
@@ -743,10 +743,10 @@ class ModuleStore:
             raise validation_error(
                 path, f"configuration not found with ID: {config_id}"
             )
-        answer = copy.deepcopy(config)
+        answer = copy_json(config)
         if with_modules:
             answer["modules"] = [
-                copy.deepcopy(row)
+                copy_json(row)
                 for row in self.rows.values()
                 if row.get("configurationId") == config_id
             ]
@@ -777,7 +777,7 @@ class ModuleStore:
             "type": obj["type"],
             "object": obj["object"],
             "parentGroupId": obj.get("parentGroupId"),
-            "data": copy.deepcopy(obj["data"]),
+            "data": copy_json(obj["data"]),
             "created": _FIXED_TIME,
             "edgeId": obj.get("edgeId"),
             **self._enterprise_key(),
@@ -1187,7 +1187,7 @@ class ModuleStore:
 
         The append-only rows stay.
         """
-        given = copy.deepcopy(self.processor_refs[row["id"]])
+        given = copy_json(self.processor_refs[row["id"]])
         kept = _append_only_rows(row.get("refs"))
         kept += _append_only_rows(given)
         _set_refs(row, kept, base=given)
@@ -1206,9 +1206,9 @@ class ModuleStore:
             return None
         target = self.objects.get(sent["enterpriseObjectId"])
         if target is None:
-            return {**sent, "id": next(self._ref_ids)}
+            return {**sent, "id": self._new_ref_id()}
         stored: dict[str, Any] = {
-            "id": next(self._ref_ids),
+            "id": self._new_ref_id(),
             "configurationId": sent["configurationId"],
             "moduleId": sent["moduleId"],
             "enterpriseObjectId": sent["enterpriseObjectId"],
@@ -1216,7 +1216,7 @@ class ModuleStore:
             "segmentObjectId": sent.get("segmentObjectId"),
         }
         for key in ("logicalId", "name", "type", "object"):
-            stored[key] = copy.deepcopy(target[key])
+            stored[key] = copy_json(target[key])
         stored["data"] = _row_data(target)
         segment_id = sent.get("segmentObjectId")
         segment = self.objects.get(segment_id) if segment_id is not None else None
@@ -1233,7 +1233,7 @@ class ModuleStore:
             if self.issue_rule_ids:
                 self._issue_rule_ids(new, old)
             for hook in self.on_store:
-                hook(new, copy.deepcopy(old))
+                hook(new, copy_json(old))
         except BaseException:
             self._rule_count = issued
             raise
@@ -1278,7 +1278,12 @@ class ModuleStore:
         return self._writes in self.fail_writes
 
     def _new_version(self) -> str:
-        return str(next(self._versions))
+        self._last_version += 1
+        return str(self._last_version)
+
+    def _new_ref_id(self) -> int:
+        self._ref_count += 1
+        return self._ref_count
 
     def _returns_data(self, params: Mapping[str, Any]) -> bool:
         return bool(params.get("returnData")) and self.return_data
@@ -1319,7 +1324,7 @@ def _row_data(obj: dict[str, Any]) -> dict[str, Any]:
     The object's own data, as the VCO does (a cluster's is by configuration and
     then segment).
     """
-    return copy.deepcopy(obj["data"])
+    return copy_json(obj["data"])
 
 
 def _rule_lists(row: dict[str, Any] | None, module: str) -> list[list[dict[str, Any]]]:
@@ -1371,7 +1376,7 @@ def _flatten(refs: object) -> list[dict[str, Any]]:
     if not isinstance(refs, dict):
         return []
     return [
-        copy.deepcopy(cast("dict[str, Any]", entry))
+        copy_json(cast("dict[str, Any]", entry))
         for value in cast("dict[str, Any]", refs).values()
         for entry in (cast("list[Any]", value) if isinstance(value, list) else [value])
         if isinstance(entry, dict)

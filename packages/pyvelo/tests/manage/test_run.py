@@ -11,6 +11,7 @@ from execute_helpers import (
     LEASE_8,
     READ,
     U1,
+    applied_to_an_empty_vco,
     fail_read_after,
     first_network,
     group_folder,
@@ -780,13 +781,13 @@ def state_with(state: State, key: ResourceKey, recorded: Recorded) -> State:
 )
 @pytest.mark.parametrize("kind", RESOURCES)
 async def test_each_cell_of_the_deletion_rule(
-    kind: Kind, recorded: Recorded, listing: str, expected: Outcome
+    kind: Kind, recorded: Recorded, listing: str, expected: Outcome, tmp_path: Path
 ) -> None:
-    fake, applied = FakeVco(), Store()
-    assert (await run_on(fake, EVERY_KIND, applied)).ok
+    fake = await applied_to_an_empty_vco(EVERY_KIND, tmp_path)
+    applied = stored(tmp_path)
     key, delete = DROPPED[kind]
-    made = applied.state.ids[key]
-    store = Store(state_with(applied.state, key, recorded))
+    made = applied.ids[key]
+    store = Store(state_with(applied, key, recorded))
     before, since = store.state, len(fake.calls)
     report = await run_on(fake, LISTINGS[listing](EVERY_KIND, key), store)
     assert report.ok is (expected is not Outcome.REFUSED), render_report(report)

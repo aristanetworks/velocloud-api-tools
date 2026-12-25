@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import copy
 import uuid
 from collections.abc import Callable, Mapping
 from typing import Any, Final, NamedTuple, Protocol, cast
 
-from pyvelo.core.json import is_dict, is_list
+from pyvelo.core.json import Json, copy_json, is_dict, is_list
 
 from manage_testing.answers import RpcError, validation_error
 
@@ -55,7 +54,7 @@ def _logical_id(number: int) -> str:
 
 
 def _derived_dns(data: dict[str, Any]) -> dict[str, Any]:
-    out = copy.deepcopy(data)
+    out = copy_json(data)
     servers = out.get("ipv4Servers")
     held = (
         [s for s in servers if isinstance(s, str)] if isinstance(servers, list) else []
@@ -208,7 +207,7 @@ class ObjectStore:
         )
 
     def _new_object(
-        self, kind: str, type_: str, name: str, data: object, description: object
+        self, kind: str, type_: str, name: str, data: Json, description: object
     ) -> dict[str, Any]:
         object_id = self._new_id()
         row: dict[str, Any] = {
@@ -217,7 +216,7 @@ class ObjectStore:
             "name": name,
             "type": type_,
             "object": kind,
-            "data": copy.deepcopy(data),
+            "data": copy_json(data),
             "version": "0",
             "description": description if isinstance(description, str) else None,
         }
@@ -225,9 +224,9 @@ class ObjectStore:
         return row
 
     @staticmethod
-    def _set_data(row: dict[str, Any], data: object) -> None:
+    def _set_data(row: dict[str, Any], data: Json) -> None:
         if data != row["data"]:
-            row["data"] = copy.deepcopy(data)
+            row["data"] = copy_json(data)
             row["version"] = str(int(row.get("version", "0")) + 1)
 
     @staticmethod
@@ -238,11 +237,7 @@ class ObjectStore:
             row["description"] = update["description"]
 
     def _service_data(self, type_: str, name: str, data: object) -> dict[str, Any]:
-        out = (
-            copy.deepcopy(cast("dict[str, Any]", data))
-            if isinstance(data, dict)
-            else {}
-        )
+        out = copy_json(cast("dict[str, Any]", data)) if isinstance(data, dict) else {}
         if type_ == "dns":
             out = _derived_dns(out)
         if type_ in _NAME_IN_DATA:
@@ -388,7 +383,7 @@ class ObjectStore:
             "version": row["version"],
             "modified": _TIME,
             "description": row["description"],
-            "data": copy.deepcopy(row["data"]),
+            "data": copy_json(row["data"]),
             "edgeId": None,
             "parentGroupId": None,
             **self._enterprise(),
@@ -488,7 +483,7 @@ class ObjectStore:
             "version": row.get("version", "0"),
             "modified": _TIME,
             "description": row.get("description"),
-            "data": copy.deepcopy(row["data"]),
+            "data": copy_json(row["data"]),
             **self._enterprise(),
         }
         if "profileCount" in cast("list[str]", with_):
@@ -521,7 +516,7 @@ class ObjectStore:
             if o["object"] == _SEGMENT
         }
         number = next(n for n in range(len(used) + 1) if n not in used)
-        held = {**copy.deepcopy(data), **_DELEGATED, "segmentId": number}
+        held = {**copy_json(data), **_DELEGATED, "segmentId": number}
         row = self._new_object(_SEGMENT, type_, name, held, params.get("description"))
         return self._segment_row(row, [])
 
@@ -562,7 +557,7 @@ class ObjectStore:
     def _list_profiles(self, params: dict[str, Any]) -> object:
         del params
         return [
-            copy.deepcopy(config)
+            copy_json(config)
             for config in self.store.configurations.values()
             if config.get("name") != _EDGE_CONFIGURATION
         ]
@@ -578,7 +573,7 @@ class ObjectStore:
             raise self._validation("name", "Name must be unique")
         config_id = self._new_id()
         clone = {
-            **copy.deepcopy(template),
+            **copy_json(template),
             "id": config_id,
             "name": name,
             "logicalId": _logical_id(config_id),
@@ -592,7 +587,7 @@ class ObjectStore:
             if r.get("configurationId") == template["id"]
         ]:
             module_id = self._new_id()
-            copied = copy.deepcopy(module)
+            copied = copy_json(module)
             copied.update(id=module_id, configurationId=config_id)
             for row in _flat_refs(copied.get("refs")):
                 row.update(configurationId=config_id, moduleId=module_id)
@@ -651,7 +646,7 @@ class ObjectStore:
             "site": {
                 "id": edge_id,
                 "logicalId": _logical_id(edge_id),
-                **(copy.deepcopy(site) if isinstance(site, dict) else {}),
+                **(copy_json(site) if isinstance(site, dict) else {}),
             },
         }
         config_id = self._new_id()
@@ -682,12 +677,12 @@ class ObjectStore:
             }
         if "licenses" in named:
             row["licenses"] = [
-                copy.deepcopy(held)
+                copy_json(held)
                 for held in self.licenses
                 if held.get("id") == edge.get("edgeLicenseId")
             ]
         if "site" in named:
-            row["site"] = copy.deepcopy(edge.get("site"))
+            row["site"] = copy_json(edge.get("site"))
         return row | self._enterprise()
 
     def _list_edges(self, params: dict[str, Any]) -> object:
@@ -717,4 +712,4 @@ class ObjectStore:
 
     def _list_licenses(self, params: dict[str, Any]) -> object:
         del params
-        return copy.deepcopy(self.licenses)
+        return [copy_json(row) for row in self.licenses]
