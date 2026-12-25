@@ -17,10 +17,13 @@ from pyvelo.manage.bindings.helpers import (
     stored_models,
 )
 from pyvelo.manage.bindings.hub_use import policy_rows
+from pyvelo.manage.bindings.interfaces_put import SWITCHED
 from pyvelo.manage.bindings.policy_action_get import ROUTE_ACTIONS
 from pyvelo.manage.flatten import FieldPath, starts_with
 from pyvelo.manage.model.common import names_of
+from pyvelo.manage.model.profile import SWITCHED_MODES
 from pyvelo.manage.snapshot import ProfileWire
+from pyvelo.wire.families import ports
 
 type _Leaves = Mapping[FieldPath, Json]
 
@@ -63,12 +66,28 @@ class ProfileWrite:
 
     def mode(self, row: PortRow) -> Json:
         """The mode of *row*'s port after the run, or None if the run removes it."""
-        family = ("models", row.family)
-        leaves = () if self.ports_held else (*self.before, *self.after)
-        if not any(starts_with(path, family) for path in leaves):
+        if not self._changes_ports(row.family):
             return "routed" if row.enabled else "disabled"
-        port = self.after.get((*family, "interfaces", row.port))
-        return as_object(port).get("mode")
+        return as_object(self.after.get(row.path)).get("mode")
+
+    def is_switched(self, family: str, port: str) -> bool:
+        """Whether *port* of *family* is stored as switched after the run.
+
+        Disabling a port keeps how it is stored.
+        """
+        if self._changes_ports(family):
+            leaf = self.after.get(("models", family, "interfaces", port))
+            if (mode := as_object(leaf).get("mode")) != "disabled":
+                return mode in SWITCHED_MODES
+        if self.wire is None:
+            return any(p.name == port and p.mode == "SWITCHED" for p in ports(family))
+        block = stored_models(self.wire).get(family)
+        return named_row(rows_at(block, *SWITCHED), port) is not None
+
+    def _changes_ports(self, family: str) -> bool:
+        """Whether the ports of *family* are read and written, not left as stored."""
+        leaves = () if self.ports_held else (*self.before, *self.after)
+        return any(starts_with(path, ("models", family)) for path in leaves)
 
 
 def _port_rows(wire: ProfileWire | None, port: str | None = None) -> Iterator[PortRow]:
@@ -171,7 +190,7 @@ def _taken(use: _Use, write: ProfileWrite) -> Iterator[tuple[FieldPath, str]]:
 def made_switched(write: ProfileWrite) -> Iterator[PortRow]:
     """Each stored routed port that *write* makes switched."""
     for row in _port_rows(write.wire):
-        if write.mode(row) in {"access", "trunk"}:
+        if write.mode(row) in SWITCHED_MODES:
             yield row
 
 

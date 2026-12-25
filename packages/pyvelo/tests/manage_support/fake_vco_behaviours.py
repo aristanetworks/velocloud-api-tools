@@ -378,6 +378,15 @@ def _keep_override_flags(rows: list[Row], held: Mapping[int, Row]) -> None:
                 block["override"] = was["override"]
 
 
+def _drop_switched(data: Row, rows: list[Row]) -> None:
+    switched = {row["name"] for row in rows}
+    data["routedInterfaces"] = [
+        row
+        for row in data.get("routedInterfaces") or []
+        if row.get("override") is True or row["name"] not in switched
+    ]
+
+
 def assign(store: ModuleStore, params: dict[str, Any]) -> Row:
     edge_id = cast("int", params["edgeId"])
     profile = cast("int", params["configurationId"])
@@ -389,6 +398,7 @@ def assign(store: ModuleStore, params: dict[str, Any]) -> Row:
     model = _model(now, store.edges[edge_id])
     _rewrite_networks(lan, _networks(was), _networks(now), model, _keep_override_flags)
     _area(lan["networks"])
+    _drop_switched(data, _switched(now, store.edges[edge_id]))
     _area(data.get("routedInterfaces") or [], 0)
     store.stacks[edge_id] = ConfigurationStack(edge_config, profile)
     return {"affectedRows": 1, "rows": 1}

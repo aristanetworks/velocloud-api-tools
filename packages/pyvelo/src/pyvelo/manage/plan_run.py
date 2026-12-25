@@ -16,6 +16,7 @@ from pyvelo.manage.compare import FieldOutcome, same_at
 from pyvelo.manage.completion import CompletionError
 from pyvelo.manage.edge_subinterfaces import (
     edge_subinterface_problems,
+    move_subinterface_problems,
     override_subinterface_problems,
 )
 from pyvelo.manage.execute_context import Context, PendingRename
@@ -402,6 +403,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
             *await stranding_problems(client, desired, snapshot, planned),
             *await edge_subinterface_problems(client, desired, seen, snapshot, planned),
             *override_subinterface_problems(desired, seen, snapshot, planned),
+            *move_subinterface_problems(desired, seen, snapshot, planned),
         ]
         _refuse_before_any_call(
             desired,

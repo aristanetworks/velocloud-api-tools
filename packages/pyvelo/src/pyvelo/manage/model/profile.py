@@ -175,8 +175,9 @@ _NEEDS: Final[dict[type[UserModel], PortMode]] = {
     Trunk: "SWITCHED",
     Routed: "ROUTED",
 }
+SWITCHED_MODES: Final = ("access", "trunk")
 _MODES: Final[dict[PortMode, tuple[str, ...]]] = {
-    "SWITCHED": ("access", "trunk"),
+    "SWITCHED": SWITCHED_MODES,
     "ROUTED": ("routed",),
 }
 
