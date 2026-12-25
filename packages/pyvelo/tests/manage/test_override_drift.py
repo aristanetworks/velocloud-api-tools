@@ -6,6 +6,7 @@ import pytest
 from drift_helpers import adopted, adopted_converge, lines, rolled
 from execute_helpers import (
     converged,
+    make_vlan_unreadable,
     run,
     u1_applied,
     writes,
@@ -21,6 +22,7 @@ from pyvelo.manage.model.edge_overrides import RoutedOverride
 from pyvelo.manage.run_report import Stuck
 from pyvelo.manage.selection import Named, SelectionRefused
 from schedule_documents import DOCS
+from schedule_edits import SPOKE_FILE
 from schedule_helpers import SPOKE_2, copy_hub_and_spokes, edit, load
 from vlan_override_helpers import edge_device_settings, spoke_profile_family
 
@@ -253,3 +255,67 @@ async def test_taking_over_a_lag_port_is_refused_before_any_call(
         " overriding a LAG port is not supported yet"
     )
     assert len(writes(fake)) == sent
+
+
+def give_own_subinterface(fake: FakeVco, state: Path, port: str) -> None:
+    row = row_named(spoke_2_rows(fake, state), port)
+    row["subinterfaces"] = [
+        {"subinterfaceId": 300, "subinterfaceType": "SUB_INTERFACE", "override": True}
+    ]
+
+
+def own_subinterfaces(fake: FakeVco, state: Path, port: str) -> list[int]:
+    row = row_named(spoke_2_rows(fake, state), port)
+    return [sub["subinterfaceId"] for sub in row["subinterfaces"]]
+
+
+async def test_an_override_that_deletes_the_edge_s_subinterface_is_refused(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    give_own_subinterface(fake, state, "GE3")
+    since = len(fake.calls)
+    documents = overriding_ge3(copy_hub_and_spokes(tmp_path))
+    report = await run(fake, documents, state)
+    assert (report.refused or "").endswith(
+        "overrides.interfaces.GE3: overriding GE3 would delete the edge's own"
+        " subinterfaces on it: 300; delete them in the VCO first"
+    )
+    assert writes(fake, since) == []
+
+
+async def test_an_edge_s_subinterface_does_not_stop_overriding_another_port(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    give_own_subinterface(fake, state, "GE4")
+    documents = overriding_ge3(copy_hub_and_spokes(tmp_path))
+    assert (await run(fake, documents, state)).ok
+    assert own_subinterfaces(fake, state, "GE4") == [300]
+
+
+async def test_an_edge_s_subinterface_on_a_port_given_back_in_the_vco_is_no_refusal(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    documents = overriding_ge3(copy_hub_and_spokes(tmp_path))
+    assert (await run(fake, documents, state)).ok
+    ui_give_back(fake, state, "GE3")
+    give_own_subinterface(fake, state, "GE3")
+    assert (await run(fake, documents, state)).refused is None
+    assert own_subinterfaces(fake, state, "GE3") == [300]
+
+
+async def test_an_edge_s_subinterface_does_not_stop_a_run_that_holds_its_ports(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    give_own_subinterface(fake, state, "GE3")
+    make_vlan_unreadable({"data": edge_device_settings(fake, state)})
+    folder = copy_hub_and_spokes(tmp_path)
+    edit(folder, SPOKE_FILE, "priority: high", "priority: low")
+    since = len(fake.calls)
+    report = await run(fake, overriding_ge3(folder), state)
+    assert report.refused is None
+    assert len(writes(fake, since)) == 1
+    assert own_subinterfaces(fake, state, "GE3") == [300]

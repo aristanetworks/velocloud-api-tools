@@ -14,7 +14,10 @@ from pyvelo.manage.bindings.desired import CommentStamp
 from pyvelo.manage.bindings.switched_rows import override_refusal
 from pyvelo.manage.compare import FieldOutcome, same_at
 from pyvelo.manage.completion import CompletionError
-from pyvelo.manage.edge_subinterfaces import edge_subinterface_problems
+from pyvelo.manage.edge_subinterfaces import (
+    edge_subinterface_problems,
+    override_subinterface_problems,
+)
 from pyvelo.manage.execute_context import Context, PendingRename
 from pyvelo.manage.flatten import FieldPath, Flat, render_path, within
 from pyvelo.manage.guard import Guarded
@@ -398,6 +401,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
         by_edges = [
             *await stranding_problems(client, desired, snapshot, planned),
             *await edge_subinterface_problems(client, desired, seen, snapshot, planned),
+            *override_subinterface_problems(desired, seen, snapshot, planned),
         ]
         _refuse_before_any_call(
             desired,
