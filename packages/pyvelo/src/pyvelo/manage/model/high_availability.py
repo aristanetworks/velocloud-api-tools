@@ -7,7 +7,10 @@ from pydantic import Field
 from pyvelo.manage.model.common import UserModel
 from pyvelo.manage.ownership import Tagged
 
+HIGH_AVAILABILITY_FIELD: Final = "high_availability"
 _MODE: Final = "mode"
+NO_PAIR: Final = (_MODE, "none")
+"""The leaf an Edge reads as when nobody set up a pair."""
 
 
 class ActiveStandby(UserModel):

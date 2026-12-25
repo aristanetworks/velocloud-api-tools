@@ -16,6 +16,10 @@ from pyvelo.manage.adopt import adopt
 from pyvelo.manage.compliance import observed_compliance, render_compliance
 from pyvelo.manage.drift_report import drift_lines, role_lines
 from pyvelo.manage.flatten import render_path
+from pyvelo.manage.high_availability_report import (
+    changed_high_availability,
+    planned_lines,
+)
 from pyvelo.manage.load import Documents, load_documents
 from pyvelo.manage.model import json_schemas
 from pyvelo.manage.observe import ObserveError, observe
@@ -278,6 +282,11 @@ def _drift(documents: Documents, state: Path, client: VcoClientProtocol | None) 
     elif planned.refused is not None:
         lines.insert(0, planned.refused)
         status = _REFUSED
+    if isinstance(planned, Planned):
+        pairs = changed_high_availability(
+            planned.plan, planned.scheduled, planned.context.snapshot
+        )
+        lines += planned_lines(documents.edges, pairs)
     sys.stdout.write("".join(f"{line}\n" for line in lines))
     return status
 

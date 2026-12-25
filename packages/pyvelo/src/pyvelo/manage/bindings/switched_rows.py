@@ -50,6 +50,15 @@ def edge_switched_rows(data: dict[str, Json]) -> list[dict[str, Json]]:
     return rows_at(data, *SWITCHED)
 
 
+def is_access_row(row: Mapping[str, Json] | None) -> bool:
+    """Whether the switched *row* is an enabled access port."""
+    return (
+        row is not None
+        and row.get("portMode") == "access"
+        and row.get("disabled") is not True
+    )
+
+
 def profile_switched_row(
     wire: EdgeWire, family: str, port: str
 ) -> dict[str, Json] | None:

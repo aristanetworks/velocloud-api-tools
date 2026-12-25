@@ -20,6 +20,10 @@ from pyvelo.manage.model.common import (
 )
 from pyvelo.manage.model.edge_overrides import PortOverride, effective_routed
 from pyvelo.manage.model.edge_vlans import VlanOverride
+from pyvelo.manage.model.high_availability import (
+    HIGH_AVAILABILITY_FIELD,
+    ActiveStandby,
+)
 from pyvelo.manage.model.policy import rule_actions
 from pyvelo.manage.model.profile import (
     Access,
@@ -235,6 +239,32 @@ def _wan_link_problems(
         )
 
 
+def _high_availability_problems(
+    file: PurePosixPath | None, edge: Edge, section: ModelSettings
+) -> Iterator[Problem]:
+    """A pair on a port the edge lacks or itself overrides as no access port.
+
+    A port the edge inherits is checked when a run writes the edge, so that a profile
+    can change it.
+    """
+    if not isinstance(edge.high_availability, ActiveStandby):
+        return
+    port = edge.high_availability.interface
+    own = edge.port_overrides.get(port)
+    if own is None and port in section.interfaces:
+        return
+    if own is not None and own.mode == "access":
+        return
+    found = (
+        f"{port} is {own.mode} on this edge" if own else f"{edge.model} has no {port}"
+    )
+    yield Problem(
+        file,
+        render_path((HIGH_AVAILABILITY_FIELD, "interface")),
+        f"{found}; the pair is joined on an enabled access port, with no WAN link",
+    )
+
+
 def _edge_problems(documents: Documents) -> Iterator[Problem]:
     for name, edge in documents.edges.items():
         file = documents.files.get(ResourceKey("Edge", name))
@@ -247,6 +277,7 @@ def _edge_problems(documents: Documents) -> Iterator[Problem]:
             yield from _interface_problems(file, edge, profile, section)
             if section is not None:
                 yield from _wan_link_problems(file, edge, profile, section)
+                yield from _high_availability_problems(file, edge, section)
         if edge.wan_links == {}:
             yield Problem(
                 file,

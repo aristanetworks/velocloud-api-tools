@@ -6,7 +6,14 @@ import yaml
 from drift_helpers import adopted, adopted_converge, lines
 from execute_helpers import converged, run, u1_applied, writes
 from fake_vco import FakeVco, snapshot_of
-from high_availability_helpers import NEW_EDGE, ui_turns_on
+from high_availability_helpers import (
+    NEW_EDGE,
+    ON_GE2,
+    STATED_NONE,
+    STATED_PAIR,
+    make_ge2_access,
+    ui_turns_on,
+)
 from pydantic import ValidationError
 from pyvelo.manage.adopt import Adopted
 from pyvelo.manage.model import Edge
@@ -28,9 +35,6 @@ from vlan_override_helpers import (
 
 FIELD: Final = ("high_availability",)
 NONE: Final = NoHighAvailability(mode="none")
-STATED_NONE: Final = "high_availability:\n  mode: none\n"
-STATED_PAIR: Final = "high_availability:\n  mode: active_standby\n"
-ON_GE2: Final = f"{STATED_PAIR}  interface: GE2\n"
 
 
 async def reading(fake: FakeVco) -> Observation:
@@ -121,6 +125,7 @@ async def test_a_pair_moved_in_the_vco_is_drift_that_adopt_takes(
     fake, state = await u1_applied(tmp_path)
     ui_turns_on(fake, state)
     folder = copy_hub_and_spokes(tmp_path)
+    make_ge2_access(folder)
     docs = stated(folder, add=STATED_PAIR)
     assert (await run(fake, docs, state)).ok
     ui_turns_on(fake, state, "GE2")
@@ -140,6 +145,7 @@ async def test_a_pair_made_in_the_vco_is_drift_that_adopt_takes(
 ) -> None:
     fake, state = await u1_applied(tmp_path)
     folder = copy_hub_and_spokes(tmp_path)
+    make_ge2_access(folder)
     docs = stated(folder, add=STATED_NONE)
     assert (await run(fake, docs, state)).ok
     ui_turns_on(fake, state, "GE2")
@@ -205,17 +211,3 @@ async def test_a_pair_beside_vrrp_reads_as_the_pair(tmp_path: Path) -> None:
     segment = edge_device_settings(fake, state)["segments"][0]
     segment["vrrp"] = {"enabled": True, "data": []}
     assert await value(fake) == parsed({"mode": "active_standby"})
-
-
-async def test_a_change_of_high_availability_is_refused_before_any_write(
-    tmp_path: Path,
-) -> None:
-    fake, state = await u1_applied(tmp_path)
-    folder = copy_hub_and_spokes(tmp_path)
-    assert (await run(fake, stated(folder, add=STATED_NONE), state)).ok
-    sent = len(writes(fake))
-    docs = stated(folder, remove=STATED_NONE, add=STATED_PAIR)
-    report = await run(fake, docs, state)
-    assert report.refused is not None
-    assert "changing high availability is not supported yet" in report.refused
-    assert len(writes(fake)) == sent

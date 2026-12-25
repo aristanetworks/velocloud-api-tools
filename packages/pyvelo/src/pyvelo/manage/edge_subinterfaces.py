@@ -19,7 +19,11 @@ from pyvelo.manage.model.common import names_of
 from pyvelo.manage.own_rules import edges_on
 from pyvelo.manage.plan import Plan, removed_edges
 from pyvelo.manage.problems import Problem
-from pyvelo.manage.profile_refusals import applied_changes, profile_write
+from pyvelo.manage.profile_refusals import (
+    applied_changes,
+    is_moved,
+    profile_writes,
+)
 from pyvelo.manage.read import Seen
 from pyvelo.manage.snapshot import EdgeWire, Snapshot, vco_id, vco_name
 from pyvelo.manage.steps import holding
@@ -79,10 +83,8 @@ async def edge_subinterface_problems(
     }
     problems: list[Problem] = []
     changes = applied_changes(plan)
-    for profile in documents.profiles.values():
-        key = ResourceKey("Profile", profile.name)
-        wire = snapshot.profiles.get(profile.name)
-        write = profile_write(profile, seen.get(key), wire, changes.get(key, []))
+    for name, write in profile_writes(documents, seen, snapshot, changes).items():
+        key = ResourceKey("Profile", name)
         if not (ports := list(made_switched(write))):
             continue
         edges = await edges_on(client, snapshot, key)
@@ -141,22 +143,19 @@ def move_subinterface_problems(
     The profile counts as the run leaves it: its changes are written before the move.
     """
     changes = applied_changes(plan)
+    writes = profile_writes(documents, seen, snapshot, changes)
     for name, file in documents.edges.items():
         key = ResourceKey("Edge", name)
-        edge, profile = snapshot.edges.get(name), documents.profiles.get(file.profile)
-        moves = any(change.path == ("profile",) for change in changes.get(key, []))
-        if edge is None or profile is None or not moves:
+        edge, write = snapshot.edges.get(name), writes.get(file.profile)
+        if edge is None or write is None or not is_moved(changes.get(key, ())):
             continue
-        to = ResourceKey("Profile", profile.name)
-        wire = snapshot.profiles.get(profile.name)
-        write = profile_write(profile, seen.get(to), wire, changes.get(to, []))
         for port, own in _own_subinterfaces(edge).items():
             if write.is_switched(file.model, port):
                 yield Problem(
                     documents.files.get(key),
                     render_path(("profile",)),
                     _would_delete(
-                        f"{port} is switched on profile {profile.name}, so moving"
+                        f"{port} is switched on profile {file.profile}, so moving"
                         " there",
                         own,
                     ),
