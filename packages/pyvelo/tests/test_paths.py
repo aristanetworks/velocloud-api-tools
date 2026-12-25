@@ -5,19 +5,7 @@ import pickle
 import random
 
 import pytest
-from pydantic import MISSING
-from pyvelo.client.models.configuration.device_settings.root import DeviceSettingsData
-from pyvelo.core import named_path
-from pyvelo.core.path import Key, Path, PathPart, key_text, parse_key_text
-from pyvelo.core.rebase import (
-    RawChange,
-    find_lossy_assignments,
-    path_segment,
-    raw_changes,
-    rebase,
-)
-
-from .test_rebase import Root, Rs, item, seg
+from pyvelo.core.path import Key, Path, PathPart, key_text
 
 EXAMPLES: list[tuple[tuple[PathPart, ...], str]] = [
     ((), ""),
@@ -219,11 +207,6 @@ def test_composite_key_renders_and_parses_back() -> None:
     assert Path.parse(str(path)).parts == path.parts
 
 
-@pytest.mark.parametrize("value", [("a", 1), ("a,b", "1"), ("", True)])
-def test_key_text_round_trips(value: tuple[str | int | bool, ...]) -> None:
-    assert parse_key_text(key_text(value)) == value
-
-
 def test_key_text_of_a_composite_key() -> None:
     assert (
         key_text(("10.0.0.0", 24, "192.168.1.1", "GE3"))
@@ -231,12 +214,6 @@ def test_key_text_of_a_composite_key() -> None:
     )
     assert key_text("Global Segment") == '"Global Segment"'
     assert key_text("a") == "a"
-
-
-@pytest.mark.parametrize("text", ["", "a,", ",a", "a b", '"a', "#1", "a]"])
-def test_parse_key_text_rejects_what_key_text_does_not_write(text: str) -> None:
-    with pytest.raises(ValueError, match=r"^malformed key "):
-        _ = parse_key_text(text)
 
 
 def test_a_path_is_its_text_for_comparison_and_hashing() -> None:
@@ -271,124 +248,3 @@ def test_copy_and_pickle_keep_the_structure() -> None:
         assert isinstance(clone, Path)
         assert clone == path
         assert clone.parts == path.parts
-
-
-def test_raw_change_accepts_plain_text_and_equals_a_produced_change() -> None:
-    change = RawChange("segments[A].rules[r1].port", 1, 2)
-    assert isinstance(change.path, Path)
-    assert change.path.parts == ("segments", Key("A"), "rules", Key("r1"), "port")
-    old = {"segments": [seg("A", 0, [{"name": "r1", "port": 1}])]}
-    new = {"segments": [seg("A", 0, [{"name": "r1", "port": 2}])]}
-    assert raw_changes(old, new, Root) == [change]
-
-
-def test_raw_changes_address_a_key_with_special_characters() -> None:
-    name = "Corp.Guest v2"
-    old = {"segments": [seg(name, 0, [{"name": "r1", "port": 1}])]}
-    new = {"segments": [seg(name, 0, [{"name": "r1", "port": 2}, {"name": "r2"}])]}
-    changes = raw_changes(old, new, Root)
-    assert [str(c.path) for c in changes] == [
-        'segments["Corp.Guest v2"].rules[r1].port',
-        'segments["Corp.Guest v2"].rules[r2]',
-    ]
-    assert changes[0].path.parts == (
-        "segments",
-        Key("Corp.Guest v2"),
-        "rules",
-        Key("r1"),
-        "port",
-    )
-    assert changes[1].path.parts == ("segments", Key(name), "rules", Key("r2"))
-
-
-def test_raw_changes_use_a_structured_name_for_odd_object_keys() -> None:
-    (change,) = raw_changes({"a": {"x.y": 1}}, {"a": {"x.y": 2}})
-    assert change.path == 'a."x.y"'
-    assert change.path.parts == ("a", "x.y")
-
-
-def test_lossy_assignments_address_a_key_with_special_characters() -> None:
-    raw = {
-        "segments": [
-            seg("Corp.Guest v2", 0, [{"name": "r1"}]),
-            seg("0", 1, [{"name": "r1"}]),
-        ]
-    }
-    base, cur = Root.model_validate(raw), Root.model_validate(raw)
-    cur.segments[0].rules[0].port = 0
-    cur.segments[1].rules[0].port = 0
-    paths = find_lossy_assignments(
-        base,
-        cur,
-        base.model_dump(mode="json", by_alias=True),
-        cur.model_dump(mode="json", by_alias=True),
-    )
-    assert paths == [
-        'segments["Corp.Guest v2"].rules[r1].port',
-        'segments["0"].rules[r1].port',
-    ]
-    assert paths[0].parts == (
-        "segments",
-        Key("Corp.Guest v2"),
-        "rules",
-        Key("r1"),
-        "port",
-    )
-    assert paths[1].parts == ("segments", Key("0"), "rules", Key("r1"), "port")
-
-
-def test_rename_is_one_change_at_the_old_key() -> None:
-    raw = {"rules": [item("a", "1", x=1)]}
-    before = {"rules": [item("a", "1", port=0)]}
-    after = {"rules": [item("b", "1", port=0)]}
-    payload = rebase(raw, before, after, Rs)
-    assert raw_changes(raw, payload, Rs) == [RawChange("rules[a].name", "a", "b")]
-
-
-def test_change_in_a_repeated_name_is_reported_by_position() -> None:
-    raw = {"rules": [item("a", "1", x=1), item("a", "2", x=2)]}
-    before = {"rules": [item("a", "1", port=0), item("a", "2", port=0)]}
-    after = {"rules": [item("a", "1", port=0), item("a", "2", port=5)]}
-    payload = rebase(raw, before, after, Rs)
-    assert raw_changes(raw, payload, Rs) == [RawChange("rules[#1].port", MISSING, 5)]
-
-
-def test_named_path_names_each_field_as_a_patch_does() -> None:
-    path = Path.parse('segments["Corp.Guest v2"].segment.segmentId')
-    assert named_path(path, Root) == 'segments["Corp.Guest v2"].segment.segment_id'
-    assert named_path(Path.parse("loggingEnabled"), Root) == "logging_enabled"
-    assert named_path(Path.parse("logging_enabled"), Root) == "logging_enabled"
-    assert named_path(Path.parse("segments[#1].rules[r1].port"), Root).parts == (
-        "segments",
-        1,
-        "rules",
-        Key("r1"),
-        "port",
-    )
-
-
-def test_named_path_keeps_a_name_the_model_has_no_field_for() -> None:
-    assert named_path(Path.parse("futureKey.innerKey"), Root) == "futureKey.innerKey"
-    path = Path.parse("segments[A].rules[r1].futureKey")
-    assert named_path(path, Root) == path
-    # Below a list without a key the model is not followed.
-    assert named_path(Path.parse("tags[#0].loggingEnabled"), Root) == (
-        "tags[#0].loggingEnabled"
-    )
-
-
-def test_named_path_goes_through_a_map_of_models() -> None:
-    path = Path.parse("loopbackInterfaces.LO1.disableV4")
-    assert named_path(path, DeviceSettingsData) == (
-        "loopback_interfaces.LO1.disable_ipv4"
-    )
-
-
-def test_path_segment_is_the_name_of_the_leading_segment() -> None:
-    path = Path.parse('segments["Global Segment"].css.provider')
-    assert path_segment(path) == "Global Segment"
-    assert path_segment(Path.parse("segments[Guest]")) == "Guest"
-    assert path_segment(Path.parse("segments[#0].rules")) is None
-    assert path_segment(Path.parse("segments")) is None
-    assert path_segment(Path.parse("refs.segments")) is None
-    assert path_segment(Path(())) is None

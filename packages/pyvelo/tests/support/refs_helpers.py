@@ -134,29 +134,6 @@ def ds_module(
     )
 
 
-def primary_provider_row() -> dict[str, Any]:
-    """The complete row of ``dns-a`` as the primary provider of the Global Segment."""
-    return service_row(PRIMARY, DNS_A, 701, SEG0_OBJECT, SEG0)
-
-
-def primary_provider_module(
-    more_refs: dict[str, Any] | None = None, *, refs_loaded: bool = True
-) -> DeviceSettingsConfigurationModule:
-    """A module whose Global Segment has ``dns-a`` as primary provider, with its row.
-
-    *more_refs* adds refs.
-    """
-    return ds_module(
-        [segment_entry(0, "Global Segment", SEG0, dns=dns(primary=True))],
-        {
-            SEGMENT: segment_row(0, SEG0_OBJECT, SEG0),
-            PRIMARY: primary_provider_row(),
-            **(more_refs or {}),
-        },
-        refs_loaded=refs_loaded,
-    )
-
-
 def unset_provider_module(
     *, refs_loaded: bool = True
 ) -> DeviceSettingsConfigurationModule:

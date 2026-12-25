@@ -49,7 +49,6 @@ from pydantic import (
 from pydantic_core import CoreSchema, core_schema
 
 from .field_kind import Kind, field_kind
-from .identity import SERVICE_TYPES
 
 if TYPE_CHECKING:
     from pydantic.fields import FieldInfo
@@ -227,40 +226,6 @@ def get_ref_only(field_info: FieldInfo) -> RefOnly | None:
     return None
 
 
-def service_type_of(model: BaseModel | type[BaseModel], field_name: str) -> str | None:
-    """The type of network service the field *field_name* of *model* takes.
-
-    ``None`` for a field that is no provider field: one with neither a ``RefOnly``
-    nor an ``OwnsRef`` marker, or whose ref name is not in ``SERVICE_TYPES``. The
-    ref name is the ``ref`` of *model* when it is an instance that has one as
-    text, else the field's ``RefOnly`` default, else its ``OwnsRef`` name. A
-    *field_name* that is no field of *model* raises ``KeyError``.
-    """
-    if isinstance(model, type):
-        return _service_type(model.model_fields[field_name])
-    field_info = type(model).model_fields[field_name]
-    return _service_type(field_info, getattr(model, "ref", None))
-
-
-def _service_type(field_info: FieldInfo, stub_ref: object = None) -> str | None:
-    """``service_type_of`` from a field's *field_info*.
-
-    *stub_ref* is the ``ref`` its model holds, or ``None``.
-    """
-    ref_only = get_ref_only(field_info)
-    owns_ref = get_owns_ref(field_info)
-    if ref_only is None and owns_ref is None:
-        return None
-    name: str | None
-    if isinstance(stub_ref, str) and stub_ref:
-        name = stub_ref
-    elif ref_only is not None:
-        name = ref_only.default
-    else:
-        name = None if owns_ref is None else owns_ref.name
-    return None if name is None else SERVICE_TYPES.get(name)
-
-
 def get_provides(field_info: FieldInfo) -> Provides | None:
     """The ``Provides`` a field is marked with, or None."""
     for m in _markers(field_info):
@@ -328,29 +293,12 @@ CoerceInt = BeforeValidator(_coerce_int)
 # ---------------------------------------------------------------------------
 
 
-def _in_patch(info: ValidationInfo) -> bool:
-    """Whether this validation is of a value from a patch (context ``{"patch": True}``).
-
-    ``merge_patch`` validates the values it assigns with that context. The
-    defaulting markers do not fall back to a default there: a bad value in a
-    patch is an error, not something to tolerate.
-    """
-    return bool((info.context or {}).get("patch"))
-
-
 def Lenient(rewrite: Callable[[Any], Any]) -> BeforeValidator:  # noqa: N802 (an Annotated marker, named like the types it stands beside)
     """Annotated marker: *rewrite* a value on parse, to tolerate a bad one from the VCO.
 
-    Not in a patch (see ``_in_patch``): there the value is left as it is, and
-    the field's type accepts it or raises.
-
     Usage: ``lease: Annotated[int, Lenient(lambda v: 86400 if v is None else v)]``
     """
-
-    def _validator(v: Any, info: ValidationInfo) -> Any:
-        return v if _in_patch(info) else rewrite(v)
-
-    return BeforeValidator(_validator)
+    return BeforeValidator(rewrite)
 
 
 NoneIsMissing = Lenient(_none_to_missing)
@@ -384,7 +332,6 @@ def DefaultingModel[T](  # noqa: N802 (an Annotated marker, named like the types
 
     The default is what *default_factory* returns, else ``model_type()``. The bad
     value is appended to the validation context's ``audit`` list, when it has one.
-    Not in a patch (see ``_in_patch``): there a failure raises.
 
     Usage: ``networks: Annotated[list[BgpNetwork], DefaultingModel(list[BgpNetwork],
     default_factory=list)]``
@@ -395,8 +342,6 @@ def DefaultingModel[T](  # noqa: N802 (an Annotated marker, named like the types
         default_factory = model_type  # pyright: ignore[reportAssignmentType]  # ty: ignore[invalid-assignment]
 
     def _validator(v: Any, info: ValidationInfo) -> Any:
-        if _in_patch(info):
-            return adapter.validate_python(v, context=info.context)
         try:
             return adapter.validate_python(v)
         except ValidationError as e:
@@ -411,16 +356,12 @@ def DefaultingModel[T](  # noqa: N802 (an Annotated marker, named like the types
 def DefaultingScalar(model_type: Any, *, default: Any) -> BeforeValidator:  # noqa: N802 (an Annotated marker, named like the types it stands beside)
     """Annotated marker: fall back to *default* when validation fails.
 
-    Not in a patch (see ``_in_patch``): there a failure raises.
-
     Usage: duplex: Annotated[PortDuplex, DefaultingScalar(PortDuplex,
     default="FULL")] = "FULL"
     """
     adapter = TypeAdapter(model_type)
 
     def _validator(v: Any, info: ValidationInfo) -> Any:
-        if _in_patch(info):
-            return adapter.validate_python(v, context=info.context)
         try:
             return adapter.validate_python(v)
         except ValidationError as e:
@@ -488,12 +429,9 @@ class KeyField:
     Each path is a dotted path of python field names. The key is the value at
     the one path, or the tuple of the values at several (a composite key).
     *alt* names a second field that identifies an item on its own (a stable
-    ID): a selector that is no item's key is tried as it. *label* names a
-    field people use for the item that is not kept unique. *fold_case* is for
-    keys the VCO compares ignoring letter case (a MAC address): two keys that
-    differ only by case are one key wherever keys of the list are compared,
-    and the stored text of a key is never changed. Stored as a ``KeySpec``
-    (``get_key_spec``).
+    ID). *label* names a field people use for the item that is not kept unique.
+    *fold_case* records that the VCO compares the keys ignoring letter case (a
+    MAC address). Stored as a ``KeySpec`` (``get_key_spec``).
     """
 
     __slots__: ClassVar[tuple[str, ...]] = ("alt", "fold_case", "key_paths", "label")
@@ -520,7 +458,7 @@ class KeySpec:
 
     Stored in FieldInfo.metadata by _apply_vco_markers. *paths* are the key's
     paths, one per part; *alt* is the alt key's path and *label* the label's,
-    if the list has them; *fold_case*, whether keys are compared ignoring
+    if the list has them; *fold_case*, whether the VCO compares keys ignoring
     letter case. See ``KeyField``.
     """
 
@@ -539,10 +477,9 @@ class FixedList:
     Usage: ``defaults: Annotated[list[Rule], KeyField("name"),
     FixedList(editable=("action",))]``. Put it beside a ``KeyField``.
 
-    The entries, their keys and their order stay as they are: a patch may
+    The entries, their keys and their order stay as they are: a write may
     change the fields in *editable* (python names) of an entry, and nothing
-    else. ``merge_patch`` refuses any other edit with a ``PatchError`` of kind
-    ``fixed_list`` (``get_fixed_list``).
+    else.
     """
 
     editable: tuple[str, ...]
@@ -551,9 +488,8 @@ class FixedList:
 class OverrideFlag:
     """Annotated marker: this boolean field is an override indicator.
 
-    When the merge engine modifies any non-EdgeLocal sibling field (or
-    descendant) in the containing model, fields marked OverrideFlag are
-    auto-set to True.
+    It is true when the edge overrides the containing object: its own values,
+    but for the ``EdgeLocal`` ones, apply in place of the profile's.
 
     Self-contained: automatically implies EdgeOnly (override fields are
     inherently edge-only) and coerces None → False. Fields using this
@@ -569,10 +505,9 @@ class _ProcessedOverrideFlag:
 class EdgeLocal:
     """Annotated marker: field can be set at edge level without triggering override.
 
-    Changes to EdgeLocal fields do not cause the nearest ancestor
-    OverrideFlag to be set to True. This handles VCO's "whitelisted"
-    fields that can differ per-edge even when the containing object
-    is owned by the profile template.
+    The nearest ancestor ``OverrideFlag`` says nothing about it. This handles VCO's
+    "whitelisted" fields that can differ per-edge even when the containing object is
+    owned by the profile template.
     """
 
 
@@ -582,11 +517,10 @@ class _ProcessedEdgeLocal:
 
 
 class Resolvable[IdentityT]:
-    """Annotated marker: field accepts a name, resolves to a specific ID.
+    """Annotated marker: field holds an ID of an identity, which a name can stand for.
 
-    The merge engine detects when a string is provided where a newtype ID
-    is expected and calls the registered resolver for *identity_type*,
-    reading the ID off the identity it finds with *accessor*.
+    *accessor* reads the ID off an identity of *identity_type*, as the
+    registered resolver of that type gives it.
 
     *accessor* is read once, on a probe that records what it reads, when the
     marker is built: it must read exactly one field of *identity_type* and
@@ -653,7 +587,7 @@ _RESOLVABLE_WORDS: Final = _MarkerWords(
     marker="Resolvable",
     mismatch=(
         "A name resolved through it would give a value the field refuses, and that "
-        "would show only when a name is merged in."
+        "would show only when a name is resolved."
     ),
     fitting="Resolvable({name}, {accessor})",
 )
@@ -663,7 +597,7 @@ _OWNS_REF_WORDS: Final = _MarkerWords(
     marker="OwnsRef",
     mismatch=(
         "A ref row could never be matched to the value the field holds, and that "
-        "would show only when a write derives its refs."
+        "would show only when the refs are read."
     ),
     fitting="by={accessor}",
 )
@@ -780,13 +714,8 @@ def _probe_refusal(
 class NameOf:
     """Annotated marker: this string field holds the name of an identity.
 
-    ``merge_patch`` fills the sibling ``Resolvable(identity_type, ...)`` fields
-    that a new item's patch leaves out from this field's value. A new item that
-    gives an ID of the identity (a ``Resolvable`` field of the type whose values
-    are not a fixed set, as a ``Literal`` is) and not this name takes the name,
-    and the other fields it lacks, from the identity that ID finds. An unknown
-    ID raises ``ResolutionError``. No other string in a patch is tried as a
-    name.
+    The sibling ``Resolvable(identity_type, ...)`` fields hold IDs of the same
+    identity.
 
     Usage: ``name: Annotated[str, NameOf(SegmentIdentity)]``
     """
@@ -798,8 +727,7 @@ class NameOf:
 class Positional:
     """Annotated marker: order is the only identity of this list's items.
 
-    Its items are selected by position (``at(n)``) or the list is replaced
-    whole; no field of an item names it.
+    No field of an item names it.
 
     Usage: ``nodes: Annotated[list[Node], Positional()]``
     """
@@ -809,9 +737,6 @@ class Positional:
 class ServerOwned:
     """Annotated marker: the VCO may store another value than the one sent.
 
-    The response check leaves the field out: a difference there is reported,
-    and is never a write that was not applied.
-
     Usage: ``rule_logical_id: Annotated[str | MISSING, ServerOwned()] = MISSING``
     """
 
@@ -820,8 +745,8 @@ class ServerOwned:
 class NewItemId:
     """Annotated marker: a UUID the library makes when it builds the item.
 
-    That is a patch ``add``, or the model's constructor. A parse leaves the
-    field as read: unset when the document lacks it.
+    The model's constructor makes it. A parse leaves the field as read: unset
+    when the document lacks it.
 
     Usage: ``id: Annotated[uuid.UUID | MISSING, NewItemId()] = MISSING``
     """
@@ -847,7 +772,7 @@ class OwnsRef[IdentityT]:
     """Annotated marker: this data field holds an identity that a ref row goes with.
 
     A row of ref name *name* goes with the identity. *identity* is
-    the identity type, whose resolver gives the ``object_id`` a new row needs;
+    the identity type;
     *by* is an accessor that reads the field of the identity whose value the data
     holds, as ``Resolvable``'s does, and *row* the row field that value is compared
     with (``"logicalId"``, ``"data.segmentId"``). *value* is the path from the
@@ -941,12 +866,9 @@ class HubRole:
     role: Literal["hub", "bridge", "backhaul"]
 
 
-def _ref_only_is_not_read(value: Any, info: ValidationInfo) -> Any:
-    """What a ``RefOnly`` field takes from validated input.
-
-    The input is not read, except from a patch.
-    """
-    return value if _in_patch(info) else MISSING
+def _ref_only_is_not_read(_value: object) -> object:
+    """What a ``RefOnly`` field takes from validated input: the input is not read."""
+    return MISSING
 
 
 @dataclass(frozen=True, slots=True)
@@ -958,8 +880,7 @@ class RefOnly:
     A dump leaves it out, and validation does not read a key of its name: the
     field stays ``MISSING`` and the key is not kept as an extra. That holds
     for validated input (``model_validate``, a parent's validation of its
-    data). A keyword of the constructor, a patch (``merge_patch``) and an
-    attribute assignment do set it, and a patch ``null`` sets ``None``:
+    data). A keyword of the constructor and an attribute assignment do set it.
     ``MISSING`` says the module was read without refs, ``None`` says there is
     no row. The ref name is the value of the sibling ``ref`` field of the same
     model; *default* is the name that a value given in one of those ways gives
@@ -979,11 +900,8 @@ class RefOnly:
     def __get_pydantic_core_schema__(
         self, source: Any, handler: GetCoreSchemaHandler
     ) -> CoreSchema:
-        """The field's schema, after a validator that leaves validated input unread.
-
-        The input is kept only from a patch; otherwise the field is ``MISSING``.
-        """
-        return core_schema.with_info_before_validator_function(
+        """The field's schema, after a validator that leaves validated input unread."""
+        return core_schema.no_info_before_validator_function(
             _ref_only_is_not_read, handler(source)
         )
 

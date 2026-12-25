@@ -85,7 +85,7 @@ def _refuse_effective(_value: object) -> object:
     raise TypeError(
         "the effective view is computed from an edge layer and a profile layer, "
         "not validated from data: validate the model for the Edge or Profile "
-        "layer, and read state.effective for the view"
+        "layer, and compute the view with effective_view"
     )
 
 

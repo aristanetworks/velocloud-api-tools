@@ -12,12 +12,9 @@ from uuid import UUID
 
 import pytest
 from pydantic import MISSING, ConfigDict, Field
-from pyvelo.client.enums.enterprise import EnterpriseServiceType
 from pyvelo.client.models.configuration.device_settings.segment import (
     CssProviderRef,
     DeviceSegment,
-    DnsPrimaryProvider,
-    SegmentAuthentication,
 )
 from pyvelo.client.models.configuration.qos.rule import BackhaulEdge
 from pyvelo.core import (
@@ -32,12 +29,8 @@ from pyvelo.core import (
 )
 from pyvelo.core.base import (
     _REF_FILLING_HOOKS,  # pyright: ignore[reportPrivateUsage]
-    ref_only_fields,
 )
-from pyvelo.core.errors import DetachedObjectError
-from pyvelo.core.fields import service_type_of
-from pyvelo.core.identity import SERVICE_TYPES
-from pyvelo.core.rebase import find_lossy_assignments
+from pyvelo.core.fields import ref_only_defaults
 
 DNS_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 DNS_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
@@ -62,19 +55,8 @@ class RefLess(VcoModel):
     ] = MISSING
 
 
-class RequiredStub(VcoModel):
-    """A model that cannot be built from defaults: a patch is validated whole."""
-
-    name: str
-    ref: str | MISSING = MISSING
-    service: Annotated[
-        uuid.UUID | None | MISSING, RefOnly(default="deviceSettings:authentication")
-    ] = MISSING
-
-
 class Holder(VcoModel):
     stub: Stub | MISSING = MISSING
-    required: RequiredStub | MISSING = MISSING
     stubs: list[Stub] = Field(default_factory=list)
 
 
@@ -136,24 +118,6 @@ def test_a_ref_only_key_of_any_type_is_not_read() -> None:
     # Not even an invalid value is an error: the key is not read.
     assert Stub.model_validate({"service": "not a uuid"}).service is MISSING
     assert Stub.model_validate({"service": None}).service is MISSING
-
-
-def test_merge_patch_sets_a_ref_only_field() -> None:
-    stub = Stub().merge_patch({"service": DNS_A})
-    assert stub.service == UUID(DNS_A)
-
-
-def test_merge_patch_null_clears_a_ref_only_field_to_none_and_leaves_the_ref() -> None:
-    stub = Stub(ref="other", service=UUID(DNS_A))
-    _ = stub.merge_patch({"service": None})
-    assert stub.service is None  # no row, not "read without refs"
-    assert stub.ref == "other"
-
-
-def test_merge_patch_null_on_a_new_ref_only_field_is_none_and_sets_no_ref() -> None:
-    stub = Stub().merge_patch({"service": None})
-    assert stub.service is None
-    assert stub.ref is MISSING
 
 
 def test_a_constructor_keyword_sets_a_ref_only_field_and_fills_the_ref() -> None:
@@ -234,58 +198,18 @@ def test_a_ref_only_field_with_no_default_leaves_the_ref() -> None:
     stub = NoDefaultStub()
     stub.service = UUID(DNS_A)
     assert stub.ref is MISSING
-    assert NoDefaultStub().merge_patch({"service": DNS_A}).ref is MISSING
 
 
 def test_a_model_with_no_ref_field_has_nothing_to_fill() -> None:
     model = RefLess()
     model.service = UUID(DNS_A)
     assert model.service == UUID(DNS_A)
-    assert RefLess().merge_patch({"service": DNS_A}).service == UUID(DNS_A)
-
-
-def test_merge_patch_fills_the_ref_too() -> None:
-    stub = Stub().merge_patch({"service": DNS_A})
-    assert stub.ref == "deviceSettings:authentication"
-
-
-def test_merge_patch_keeps_a_ref_that_is_there() -> None:
-    stub = Stub(ref="other").merge_patch({"service": DNS_A})
-    assert stub.ref == "other"
-
-
-def test_merge_patch_fills_the_ref_of_a_ref_in_the_same_patch() -> None:
-    stub = Stub().merge_patch({"service": DNS_A, "ref": "other"})
-    assert stub.ref == "other"
-
-
-def test_merge_patch_fills_the_ref_of_a_new_sub_model() -> None:
-    holder = Holder().merge_patch({"stub": {"service": DNS_A}})
-    assert isinstance(holder.stub, Stub)
-    assert holder.stub.service == UUID(DNS_A)
-    assert holder.stub.ref == "deviceSettings:authentication"
-
-
-def test_merge_patch_fills_the_ref_of_a_new_sub_model_that_needs_its_fields() -> None:
-    holder = Holder().merge_patch({"required": {"name": "n", "service": DNS_A}})
-    assert isinstance(holder.required, RequiredStub)
-    assert holder.required.service == UUID(DNS_A)
-    assert holder.required.ref == "deviceSettings:authentication"
-
-
-def test_merge_patch_fills_the_ref_of_an_existing_sub_model() -> None:
-    holder = Holder(stub=Stub()).merge_patch({"stub": {"service": DNS_A}})
-    assert isinstance(holder.stub, Stub)
-    assert holder.stub.ref == "deviceSettings:authentication"
 
 
 def test_a_subclass_of_a_model_with_a_ref_only_field_fills_the_ref_too() -> None:
     sub = SubStub()
     sub.service = UUID(DNS_A)
     assert sub.ref == "deviceSettings:authentication"
-    assert SubStub().merge_patch({"service": DNS_A}).ref == (
-        "deviceSettings:authentication"
-    )
     assert "service" not in dump(sub)
 
 
@@ -294,14 +218,6 @@ def test_a_ref_only_field_survives_a_copy_and_a_deep_copy_is_assignable() -> Non
     stub.service = UUID(DNS_A)
     assert copy.deepcopy(stub).service == UUID(DNS_A)
     assert stub.model_copy().service == UUID(DNS_A)
-
-
-def test_a_detached_model_still_refuses_a_ref_only_assignment() -> None:
-    stub = Stub()
-    _ = stub.mark_detached()
-    with pytest.raises(DetachedObjectError):
-        stub.service = UUID(DNS_A)
-    assert stub.ref is MISSING
 
 
 def test_object_setattr_sets_a_ref_only_field_without_the_hook() -> None:
@@ -313,11 +229,11 @@ def test_object_setattr_sets_a_ref_only_field_without_the_hook() -> None:
     assert "ref" not in stub.model_fields_set
 
 
-def test_ref_only_fields_are_known_per_class() -> None:
-    assert dict(ref_only_fields(Stub)) == {"service": "deviceSettings:authentication"}
-    assert dict(ref_only_fields(SubStub)) == dict(ref_only_fields(Stub))
-    assert dict(ref_only_fields(NoDefaultStub)) == {"service": None}
-    assert dict(ref_only_fields(Plain)) == {}
+def test_the_ref_only_defaults_of_a_class() -> None:
+    assert ref_only_defaults(Stub) == {"service": "deviceSettings:authentication"}
+    assert ref_only_defaults(SubStub) == ref_only_defaults(Stub)
+    assert ref_only_defaults(NoDefaultStub) == {"service": None}
+    assert ref_only_defaults(Plain) == {}
 
 
 def test_a_class_with_no_ref_only_field_keeps_the_plain_hooks() -> None:
@@ -506,31 +422,6 @@ def test_the_owns_ref_sites_of_pyvelo_read_these_fields() -> None:
         assert owns.attribute == attribute
 
 
-def test_a_ref_only_assignment_is_not_lossy() -> None:
-    baseline = Stub.model_validate({"ref": "other", "note": "n"})
-    current = Stub.model_validate({"ref": "other", "note": "n"})
-    current.service = UUID(DNS_A)
-    before, after = dump(baseline), dump(current)
-    assert find_lossy_assignments(baseline, current, before, after) == []
-
-
-def test_a_ref_only_assignment_is_not_lossy_inside_a_list() -> None:
-    baseline = Holder.model_validate({"stubs": [{"note": "n"}]})
-    current = Holder.model_validate({"stubs": [{"note": "n"}]})
-    current.stubs[0].service = UUID(DNS_B)
-    before, after = dump(baseline), dump(current)
-    assert find_lossy_assignments(baseline, current, before, after) == []
-
-
-def test_another_lost_assignment_is_still_reported_beside_a_ref_only_one() -> None:
-    baseline = Stub.model_validate({})
-    current = Stub.model_validate({})
-    current.service = UUID(DNS_A)
-    current.note = ""  # the default of an absent key
-    before, after = dump(baseline), dump(current)
-    assert find_lossy_assignments(baseline, current, before, after) == ["note"]
-
-
 def test_a_subclass_validated_from_data_does_not_read_a_ref_only_key() -> None:
     sub = SubStub.model_validate({"service": DNS_A})
     assert sub.service is MISSING
@@ -563,13 +454,3 @@ def test_validated_json_does_not_read_a_ref_only_key() -> None:
 def test_the_constructor_hook_does_not_make_pydantic_validate_through_init() -> None:
     assert not Stub.__pydantic_custom_init__
     assert not SubStub.__pydantic_custom_init__
-
-
-def test_service_type_of_says_what_a_provider_field_takes() -> None:
-    assert service_type_of(CssProviderRef, "logical_id") == "cloudSecurityService"
-    assert service_type_of(DnsPrimaryProvider, "service") == "dns"
-    assert service_type_of(SegmentAuthentication, "service") == "authentication"
-    assert service_type_of(CssProviderRef(), "logical_id") == "cloudSecurityService"
-    assert service_type_of(CssProviderRef, "ref") is None
-    assert service_type_of(DeviceSegment, "segment") is None
-    assert set(SERVICE_TYPES.values()) <= {t.value for t in EnterpriseServiceType}

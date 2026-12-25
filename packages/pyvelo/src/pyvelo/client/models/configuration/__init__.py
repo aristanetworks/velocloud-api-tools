@@ -24,11 +24,8 @@ from .device_settings import (
     WanOverlay,
 )
 from .firewall import (
-    AtpLocal,
     FirewallData,
     FirewallRefs,
-    NetworkProtectionLocal,
-    StatefulLocal,
 )
 from .image_update import (
     FirmwareImageUpdateData,
@@ -44,7 +41,6 @@ from .qos import QosData, QosRefs
 from .wan import WanData, WanRefs
 
 __all__ = [
-    "AtpLocal",
     "ControlPlaneData",
     "DeviceSegment",
     "DeviceSettingsData",
@@ -62,7 +58,6 @@ __all__ = [
     "ManagementPlaneData",
     "ManagementPlaneProxy",
     "ManagementPlaneProxyDetail",
-    "NetworkProtectionLocal",
     "QosData",
     "QosRefs",
     "RoutedInterface",
@@ -76,7 +71,6 @@ __all__ = [
     "RoutedInterfaceSfpStandard",
     "RoutedInterfaceUsb",
     "SegmentMetadata",
-    "StatefulLocal",
     "WanData",
     "WanOverlay",
     "WanRefs",

@@ -11,7 +11,7 @@ from typing import Any, Final, Literal, NamedTuple
 
 import segment_helpers
 from manage_testing import ModuleStore
-from refs_helpers import CONFIG, DS_ID, QOS_ID
+from refs_helpers import CONFIG, DS_ID
 
 
 class Hub(NamedTuple):
@@ -157,36 +157,6 @@ def hub_row(  # noqa: PLR0913 (existing: split it when it next changes)
         "type": hub.type_,
         "object": "NETWORK_SERVICE",
         "data": data,
-        "segmentLogicalId": segment[2],
-    }
-
-
-def backhaul_row(  # noqa: PLR0913 (existing: split it when it next changes)
-    hub: Hub,
-    *,
-    service_id: int,
-    service_logical_id: str,
-    segment: segment_helpers.Segment,
-    configuration_id: int = CONFIG,
-    module_id: int = QOS_ID,
-) -> dict[str, Any]:
-    """A ``deviceSettings:backHaulEdge`` row of a QoS module, as the VCO stores it.
-
-    It points at the hub's service (*service_id*, *service_logical_id*) in
-    *segment*.
-    """
-    return {
-        "id": 7000 + service_id,
-        "configurationId": configuration_id,
-        "moduleId": module_id,
-        "enterpriseObjectId": service_id,
-        "ref": "deviceSettings:backHaulEdge",
-        "segmentObjectId": segment[3],
-        "logicalId": service_logical_id,
-        "name": hub.name,
-        "type": hub.type_,
-        "object": "NETWORK_SERVICE",
-        "data": {"logicalId": hub.logical_id},
         "segmentLogicalId": segment[2],
     }
 

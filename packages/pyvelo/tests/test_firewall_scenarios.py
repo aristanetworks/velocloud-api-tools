@@ -10,24 +10,16 @@ from pyvelo.client.models.configuration import FirewallData
 from pyvelo.client.models.configuration.firewall import (
     FirewallOutboundRule,
     OutboundRuleMatch,
-    StatefulFirewallSettings,
-    StatefulLocal,
 )
+from pyvelo.client.models.configuration.firewall.services import FirewallServices
 from pyvelo.client.models.configuration.qos import QosRuleMatch
 from pyvelo.client.schemas.configuration import FirewallConfigurationModule
-from pyvelo.core import Edge, Profile
+from pyvelo.core import Edge, Profile, wire_name
 from pyvelo.core.effective import effective_view
-from pyvelo.core.errors import GroupOwnershipError
 from pyvelo.core.field_kind import Effective
 from pyvelo.core.resolved import Origin
 
 from .write_helpers import fw
-
-PROFILE_STATEFUL: dict[str, Any] = {
-    "statefulFirewallSettings": {"udpFlowTimeout": 600},
-    "statefulFirewallSettingsV6": {"udpFlowTimeout": 700},
-    "stateful_firewall_enabled": False,
-}
 
 
 def desc(sid: int, name: str) -> dict[str, object]:
@@ -74,23 +66,6 @@ def test_a_stored_null_is_kept_and_does_not_count_as_local() -> None:
         True,
     )
     assert edge.raw_data == {"segments": [], "syslog_forwarding": None}
-
-
-def test_setting_one_stateful_member_while_inherited_refuses() -> None:
-    edge, _ = modules({}, PROFILE_STATEFUL)
-    with pytest.raises(GroupOwnershipError):
-        edge.data.stateful_firewall_enabled.set_local(False)
-    # The group, made local first, is the profile's values.
-    edge.data.stateful.set_local(
-        StatefulLocal(
-            stateful_firewall_settings=StatefulFirewallSettings(udp_flow_timeout=5),
-            stateful_firewall_settings_v6=StatefulFirewallSettings(),
-            stateful_firewall_enabled=False,
-        )
-    )
-    local = edge.data.stateful_firewall_settings.local
-    assert isinstance(local, StatefulFirewallSettings)
-    assert local.udp_flow_timeout == 5
 
 
 def test_a_rule_match_keeps_the_vco_s_vlan_type_key_for_key() -> None:
@@ -152,3 +127,13 @@ def test_a_qos_rule_still_refuses_a_null_group() -> None:
     # No VCO was seen to store one there.
     with pytest.raises(ValidationError, match="sAddressGroup"):
         _ = QosRuleMatch.model_validate({"sAddressGroup": None})
+
+
+@pytest.mark.parametrize("service", ["ssh", "snmp", "local_ui", "console"])
+def test_a_services_stored_null_rule_id_is_kept_as_read(service: str) -> None:
+    key = wire_name(FirewallServices, service)
+    raw = {key: {"enabled": True, "ruleLogicalId": None}}
+    edge, profile = modules({"services": raw}, {"services": raw})
+    for module in (edge, profile):
+        dump = module.data.model_dump(mode="json", by_alias=True)
+        assert dump["services"] == raw

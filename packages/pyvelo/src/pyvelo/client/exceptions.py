@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from typing import Any, Final, Literal, cast
+from typing import Any, Final, cast
 
 from pyvelo.core.errors import VcoError
 
@@ -240,18 +240,6 @@ class VcoCredentialsError(VcoError):
 
     Also raised for a token that is empty or that cannot be sent.
     """
-
-
-type WriteAnswer = Literal["row", "counted", "refused", "stale"]
-"""What the VCO said of a module write.
-
-``"row"``: it answered with a module row. ``"counted"``: it answered with a
-row count of at least one, or an insert's ID, so it says it stored the write.
-``"refused"``: it refused the write's version (its precondition error, or a
-row count of zero). ``"stale"``: nothing was sent, because the module's
-version on the VCO is not the one read (the read before a write that sends
-refs), so the module read now is checked as after a refusal.
-"""
 
 
 class ConfigConflictError(VcoError):

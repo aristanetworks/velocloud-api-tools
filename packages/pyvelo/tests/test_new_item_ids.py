@@ -27,7 +27,6 @@ from pyvelo.core import (
     NewItemId,
     Owned,
     VcoModel,
-    add,
     fill_new_item_ids,
 )
 from pyvelo.core import base as base_module
@@ -49,10 +48,6 @@ class Tree(VcoModel):
         default_factory=list
     )
     one: Leaf | MISSING = MISSING
-
-
-class Plain(VcoModel):
-    plain: list[Leaf] = Field(default_factory=list)
 
 
 class Unmarked(VcoModel):
@@ -190,31 +185,6 @@ def test_copies_make_no_id() -> None:
     for copied in copies:
         for leaf in _leaves(copied):
             assert leaf.id_ is MISSING
-
-
-def test_an_add_makes_an_id_and_so_does_a_new_item_of_a_list_value() -> None:
-    tree = Tree.model_validate({"leaves": [{"name": "a"}, {"name": "b"}]})
-    _ = tree.merge_patch({"leaves": {"c": add({})}})
-    by_name = {leaf.name: leaf for leaf in tree.leaves}
-    assert _is_v4(by_name["c"].id_)
-    assert by_name["a"].id_ is MISSING
-    assert by_name["b"].id_ is MISSING
-
-    valued = Tree.model_validate({"leaves": [{"name": "a"}]})
-    (read,) = valued.leaves
-    _ = valued.merge_patch({"leaves": [{"name": "a"}, {"name": "z"}]})
-    assert [leaf.name for leaf in valued.leaves] == ["a", "z"]
-    # The item that pairs with the read one is it, still without an ID.
-    assert valued.leaves[0] is read
-    assert read.id_ is MISSING
-    assert _is_v4(valued.leaves[1].id_)
-
-
-def test_an_add_into_an_undeclared_list_makes_an_id() -> None:
-    model = Plain.model_validate({"plain": [{"name": "a"}]})
-    _ = model.merge_patch({"plain": {"+": add({"name": "n"})}})
-    assert model.plain[0].id_ is MISSING
-    assert _is_v4(model.plain[1].id_)
 
 
 def test_fill_new_item_ids_is_idempotent() -> None:

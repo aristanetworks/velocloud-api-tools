@@ -60,7 +60,7 @@ def test_keyword_construction_snapshots_its_own_dump() -> None:
         {**make_module_json("firewall", {}), "data": data}
     )
     assert mod.raw_data == data.model_dump(mode="json", by_alias=True)
-    data.firewall_enabled.set_local(False)
+    data.firewall_enabled.stored = False
     assert isinstance(mod.raw_data, dict)
     assert mod.raw_data["firewall_enabled"] is True
 

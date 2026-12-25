@@ -28,7 +28,7 @@ pyvelo = { git = "https://github.com/aristanetworks/velocloud-api-tools.git", su
 | Module | What it provides |
 |---|---|
 | `pyvelo.client` | `VcoClient` (async JSON-RPC), `VcoClientProtocol`, `VcoAuth`, `get_vco_credentials` (reads `VCO_HOST` / `VCO_TOKEN`, optionally from a `.env` file with the `dotenv` extra), `VcoWebSocket` / `PendingDiagnostic`, `ExchangeHook`, request/response schemas, enums, operations, VCO data models |
-| `pyvelo.core` | `VcoModel` base class (with `.merge_patch()`, and with `.named_dump()`, `.named_validate()` and `.vco_document()`, which the end of this row describes), layer models (`Layered`, generic over a layer: `Edge`, `Profile`, `Effective` or `Composed`) and their field kinds (`Inheritable`, `Additive`, `Unconverted`, and `EdgeOnly` / `ProfileOnly` subscripted), `Default` (the display default of an `Inheritable` field), `Owned` with its encodings `ByPresence` and `ByFlag` (`Encoding` is either) and its intents `set_local`, `inherit` and `localize`, coupled groups (`MemberOf`, `OwnedGroup`, `GroupHandle`), `bind_layers` (links an edge layer to its profile, which `localize` copies from), `effective_view` (computes `Data[Effective]` from an edge layer and its profile layer: each value a `Resolved` with its `Origin` `EDGE`, `PROFILE` or `FACTORY` and its `source`, read-only), `effective_dump` (the view as wire JSON, and the `Resolved` of each wire path in it) and `Authority` (marks an `Inheritable` field whose effective value is the profile's whenever a rule on the profile's value holds), `field_kind`, `FieldKind` and `Kind` (what a field of such a model is, and the names of its kinds), `kind_default` (the default of an `EdgeOnly`, `ProfileOnly`, `Additive` or `Unconverted` field), `layer_for` (the stored layer a `ConfigContext` level reads and writes) and `unwrap` (the value an `Owned` stores; any other value as it is), field markers (`KeyField`, `FixedList`, `Resolvable` (an identity type and an accessor of it, checked against the field's type at class creation), `NameOf`, `OverrideFlag`, `Alias`, `Normalizer`, `ConfigContext`, `ContextDefault`), defaulting helpers (`DefaultingModel`, `DefaultingScalar`), `Secret` (marks a field that holds a secret), `OwnsRef` and `RefOnly` (mark the data field a ref row goes with, and a field that stands for a ref row and is never dumped or read from data), `Provides` and `RefersTo` (mark a list whose items a set of names refers to, and a field that holds one of them), `HubRole` (marks a list of hubs by the role it gives), `get_owns_ref`, `get_ref_only`, `get_provides`, `get_refers_to`, `get_hub_role` and `get_fixed_list`, `is_secret` and `hide_secrets(model, path, value)` (the value with its secrets shown as `***`), identity types (`EdgeId`, `SegmentId`, `ProfileId`, …; for a hub `HubIdentity`, `HubName`, `HubLogicalId` and `HubService`, with `HubServiceNotFoundError`); the patch helpers (`add`, `delete`, `move`, `at`), `PatchError` and `PatchErrorKind` (the type of its `kind`); `MendingPatch` and `MendingKind` (a patch that mends an error, as JSON data with the `apply` arguments that send it) and `backhaul_hub_mending` (the patch that makes a hub a backhaul hub of a segment, as `HubServiceNotFoundError` gives it); for a tool that works over patches, `Path` and `Key` (the parts of a change's location), `key_text` and `item_key_text`, `list_kind` and `ListKind`, `select_items` and `item_selector`, `key_selector`, `selector_of` and `patch_key` (the key a patch has for one part of a path), `nest_patch` and `address_path` (the patch an addressed call stands for, and its address as one `Path`), `position_of`, `is_positional` and `get_name_of`; facts about a field for a schema view: `wire_name` (the JSON key it is written under), `python_name` (the field a key names), `field_models` (the model classes its value, its list items or its map values can be), and `Model.context(level)`, whose entries say whether a field exists at edge or at profile level (`is_present`); what pyvelo shows: `named_path` (a path with each field by its attribute name), `named_value` (a JSON value with its declared keys by attribute name), `shown_value` (`named_value` with every secret hidden: the mask `HIDDEN`, `"***"`, stands in place of each; given back in a patch as the whole value of a secret, the mask keeps the stored secret, so the patch plans no change for that field, and where nothing is stored to keep, on a field that is unset or in an object the patch builds, it raises `PatchError` of kind `masked_secret`) and `item_part` (the part of a path that names one item of a list); the way back from what is shown: `vco_keys` (a JSON value written in attribute names, in the VCO's keys), `restore_secrets(model, value, stored)` (a document in the VCO's keys with each mask replaced by what `stored` holds at the same place: a field by its name, an entry of a map by its key, an item of a keyed list by its alt key or its key, an item of any other list by its content with the secrets hidden) and `NamedDocumentError` with `NamedDocumentKind` (the refusal of such a document, with its `path` in attribute names and its `kind`: `vco_key` for a key of the VCO's form, `masked_secret` for a mask with no stored value at its place, `invalid_value` for a value that validation refuses); and on every model the pair that uses them: `model.named_dump()` (its dump as `shown_value` writes it: attribute names, each secret as `HIDDEN`), `Model.named_validate(document, stored=model, context=...)` (the model of such a document, edited or not, with each mask replaced from `stored` before it is validated, so that a module row keeps its `raw_data` in the VCO's keys with the secrets themselves; `NamedDocumentError` for a document it cannot read) and `Model.vco_document(document, stored=model)` (the document in the VCO's keys that `named_validate` validates). `model_dump()` and `model_validate()` stay the VCO's form |
+| `pyvelo.core` | `VcoModel` base class, layer models (`Layered`, generic over a layer: `Edge`, `Profile`, `Effective` or `Composed`) and their field kinds (`Inheritable`, `Additive`, `Unconverted`, and `EdgeOnly` / `ProfileOnly` subscripted), `Default` (the display default of an `Inheritable` field), `Owned` with its encodings `ByPresence` and `ByFlag` (`Encoding` is either), coupled groups (`MemberOf`, `OwnedGroup`, `GroupHandle`), `effective_view` (computes `Data[Effective]` from an edge layer and its profile layer: each value a `Resolved` with its `Origin` `EDGE`, `PROFILE` or `FACTORY` and its `source`, read-only), `effective_dump` (the view as wire JSON, and the `Resolved` of each wire path in it) and `Authority` (marks an `Inheritable` field whose effective value is the profile's whenever a rule on the profile's value holds), `field_kind`, `FieldKind` and `Kind` (what a field of such a model is, and the names of its kinds), `kind_default` (the default of an `EdgeOnly`, `ProfileOnly`, `Additive` or `Unconverted` field) and `unwrap` (the value an `Owned` stores; any other value as it is), field markers (`KeyField`, `FixedList`, `Resolvable` (an identity type and an accessor of it, checked against the field's type at class creation), `NameOf`, `OverrideFlag`, `Alias`, `Normalizer`, `ConfigContext`, `ContextDefault`), input conversions (`NoneIsMissing`, `CoerceInt`, `DefaultingModel`, `DefaultingScalar`), `Secret` (marks a field that holds a secret), `OwnsRef` and `RefOnly` (mark the data field a ref row goes with, and a field that stands for a ref row and is never dumped or read from data), `Provides` and `RefersTo` (mark a list whose items a set of names refers to, and a field that holds one of them), `HubRole` (marks a list of hubs by the role it gives), `get_owns_ref`, `get_ref_only`, `get_provides`, `get_refers_to`, `get_hub_role` and `get_fixed_list`, `is_secret` and `hide_secrets(model, path, value)` (the value with each secret shown as `HIDDEN`, `"***"`), identity types (`EdgeId`, `SegmentId`, `ProfileId`, …; for a hub `HubIdentity`, `HubName`, `HubLogicalId` and `HubService`), `Path` and `Key` (the parts of a location in a document) and `key_text`, `list_kind` and `ListKind`, `is_positional` and `get_name_of`; facts about a field for a schema view: `wire_name` (the JSON key it is written under), `python_name` (the field a key names), `field_models` (the model classes its value, its list items or its map values can be), and `Model.context(level)`, whose entries say whether a field exists at edge or at profile level (`is_present`) |
 | `pyvelo.manage` | The engine for configuration files: it compares the files with a VCO, plans the changes and applies them (`python -m pyvelo.manage`). It does not drop a VPN hub, or take backhaul from it, while a business policy rule still uses it. When only backhaul is taken, an edge's own rule is found only if the VCO lists the edge as using the hub; it does not for a rule that was saved through the API without a reference to the hub. |
 | `pyvelo.view` | Read-only answers about what a tenant's edges are configured to do, in text small enough for a model to read whole; each answer says what it could not show |
 | `pyvelo.resolvers.base` | `Resolver` Protocol (one type parameter, the identity), `BaseResolver`, `ResolverRegistry` (`lookup`, `lookup_by`, `resolve`, `find`, `identities`), `ResolverContext`, `ResolutionError` |
@@ -70,21 +70,20 @@ for any resolver that is not loaded (load it with `resolver.load`), so `None` al
 means that no loaded identity has the name or the ID.
 `registry.identities(SegmentIdentity)` lists the loaded identities of a type.
 
-A model field that takes a name where it holds an ID declares it with
-`Resolvable(SegmentIdentity, lambda i: i.segment_id)`: the identity type and an
-accessor that reads the field of the identity whose value the field holds. The
-accessor is called once, when the marker is built, on a probe that records what
-it reads, so it must read one field of the identity and return it; anything else
+A model field that holds an ID of an identity, which a name can stand for, declares
+it with `Resolvable(SegmentIdentity, lambda i: i.segment_id)`: the identity type and
+an accessor that reads the field of the identity whose value the field holds. The
+accessor is called once, when the marker is built, on a probe that records what it
+reads, so it must read one field of the identity and return it; anything else
 (`lambda i: i.segment_id + 1`, two fields, a name that is not a field, the old
-string form) raises `TypeError` with the accessor to write. At class creation
-the field's type is checked against the field the accessor reads: every type the
+string form) raises `TypeError` with the accessor to write. At class creation the
+field's type is checked against the field the accessor reads: every type the
 identity's field allows apart from `None` must be one the field allows apart from
 `None` and `MISSING` (a type fits a field that holds it or a class it subclasses, so
 a `StrEnum` fits `str`; a `Literal` value fits a `Literal` field that holds it or a
 field of its class, so `Literal["edgeHub"]` fits `str`; a `NewType` counts as its
 supertype; a field typed `Any` or `object` is not checked), so a `uuid.UUID` field
-over `SegmentIdentity.segment_id` is refused with the accessors that would fit,
-instead of failing the first time a name is merged into it.
+over `SegmentIdentity.segment_id` is refused with the accessors that would fit.
 
 An ID the loaded tables do not hold raises `ResolutionError` (a `KeyError`), as an unknown
 name does, with a message such as `No segment has segment_id 99.`. An ID key returns
@@ -93,12 +92,7 @@ registered after it. For `lookup` and `resolve`, a type with no registered resol
 raises `LookupError`, which is not a `ResolutionError`; `lookup_by` raises
 `ResolverNotLoadedError` for it. A lookup that needs a load not yet done raises
 `ResolverNotLoadedError`. A `ResolutionError` has `name`, `identity_type` (always the
-identity class), `candidates` (the names its message lists), `path` (the field, when
-the lookup was for a field of a patch or a plan; else `None`) and `wanted` (the type of
-service a provider field takes; else `None`). When a patch gives a name for a field that
-takes an identity's ID through its resolver, the error starts with the field's path, as a
-`PatchError` does; a name for a field that mirrors an identity's name, and a name used as
-a list key, raise one without a path.
+identity class) and `candidates` (the names its message lists).
 
 ## Reading and writing a configuration module
 
@@ -166,25 +160,15 @@ what the edge holds at the key (a value, `None` for a stored JSON `null`, or
 edge overriding the profile (for the firewall: the key is present and not
 `null`, so `false`, `0` and `{}` are local); `local` is `stored` when it is
 local and `MISSING` otherwise. A `null` is kept as read and does not count as
-local, so an unrelated edit still sends it as it was. An assignment to the
-field (`data.syslog_forwarding = True`) raises `TypeError`, because it would
-lose who owns the value. An `Owned` is not a condition: a test of it
-(`if data.syslog_forwarding:`) raises `TypeError`, as it would be true whatever
-the edge holds, and `data.syslog_forwarding == True` is `False`, as an `Owned`
-equals only another `Owned`. Read `local`, `stored` or `is_local`; the value
-the edge runs with is `effective_view(edge_data, profile_data).syslog_forwarding.value`, and a
-`Resolved` is not a condition either. There are three intents, each with the
-patch a text-only caller sends for it (`data.merge_patch(...)`):
-
-| Python | Patch | What it does |
-|---|---|---|
-| `data.syslog_forwarding.set_local(True)` | `{"syslog_forwarding": true}` | the edge overrides the profile with this value (`false` too); a `null` is refused: it means inherit |
-| `data.syslog_forwarding.inherit()` | `{"syslog_forwarding": null}` | the edge stores nothing, so the profile's value applies |
-| `services = data.services.localize()` | `{"services": {"ssh": {"enabled": true}}}` | the profile's value (or the display default, when the profile stores none) is copied in as the edge's own and returned to be edited in place; a patch into a section the edge inherits does this first, then applies the patch |
-
-`set_local` validates the value as a patch value is validated and stores a
-copy. `localize` needs the profile when it copies (an already-local value, or a kept `presence_wins` flag-off object, needs none), so bind the edge layer to the profile layer first, with
-`bind_layers`. A copy made local carries no server-assigned ID of the profile's object.
+local. An assignment to the field (`data.syslog_forwarding = True`) raises
+`TypeError`, because it would lose who owns the value. An `Owned` is not a
+condition: a test of it (`if data.syslog_forwarding:`) raises `TypeError`, as it
+would be true whatever the edge holds, and `data.syslog_forwarding == True` is
+`False`, as an `Owned` equals only another `Owned`. Read `local`, `stored` or
+`is_local`; the value the edge runs with is `effective_view(edge_data,
+profile_data).syslog_forwarding.value`, and a `Resolved` is not a condition
+either. The models are for reading: a change to a configuration goes through
+`pyvelo.manage`.
 
 ### The firewall
 
@@ -207,33 +191,10 @@ presence. Their wire keys are as they have always been (`firewall_enabled`,
 `firewall_logging_enabled`. A segment's `outbound` is `Additive`: the edge's
 own rules, in the order the caller gives them, with no profile rule copied in.
 
-The fields of a group change ownership together, because a group with some
-members inherited and others local is a state the VCO UI does not recognize.
-On the edge layer `data.stateful`, `data.network_protection` and `data.atp` are
-handles with `is_local` (the group's anchor member is local), `inherit()`,
-`set_local(bundle)` and `localize()`, each for every member at once:
-
-- `data.stateful.inherit()` removes the three keys; the patch is
-  `{"statefulFirewallSettings": null}` (the anchor; the others follow).
-- `data.stateful.set_local(StatefulLocal(...))` makes all three local from a
-  bundle that names every member (`StatefulLocal`, `NetworkProtectionLocal`,
-  `AtpLocal`, from `pyvelo.client.models.configuration`); the patch names every
-  member.
-- `data.stateful.localize()` makes all three local, copied from the profile; a
-  patch that sets one member of a group the edge inherits does the same first,
-  and then sets that member (`{"stateful_firewall_enabled": false}` stores the
-  profile's settings with `stateful_firewall_enabled` false). Other members are
-  then edited through their own `Owned`. Making a group local copies every
-  member from the profile: a member the profile holds `null` for starts from
-  its default, and a member that has neither is refused with
-  `GroupOwnershipError`, with nothing changed. To make such a group local on
-  the edge alone, send one patch that gives that member a value along with the
-  others. This works unless that member is the group's anchor: the group is
-  local only once its anchor is, so only a value in the profile helps then.
-- A member alone refuses `inherit()`, and refuses `set_local()` while the group
-  is inherited, with `GroupOwnershipError`, which says to use the group. Once
-  the group is local, `data.stateful_firewall_enabled.set_local(False)` keeps
-  the settings as they are.
+The fields of a group are local or inherited together: a group with some members
+inherited and others local is a state the VCO UI does not recognize. On the edge
+layer `data.stateful`, `data.network_protection` and `data.atp` are handles whose
+`is_local` says whether the group is the edge's own (its anchor member is local).
 
 The profile layer has plain values and no group handles. A key it does not
 store reads as its display default and is not written: the profile's dump
@@ -249,24 +210,18 @@ value. It comes from the profile template the library ships
 `pyvelo.client.models.configuration.template_defaults`), so an untouched profile
 displays `stateful_firewall_enabled` and `firewall_logging_enabled` as `false`
 and `networkProtectionSettings.icmpBasedAttacks.enablePingOfDeath` as `true`.
-A `FACTORY` value is never written: nothing is sent for a key the caller did
-not set, whatever it displays.
+A `FACTORY` value is never in a dump of the profile layer: nothing stored it.
 
 SSH access (`services.ssh`, an `SshService`) has one allow list,
 `allow_selected_ip`, which holds IPv4 and IPv6 addresses alike. SNMP and the
 local UI have a second list for IPv6, `allow_selected_ip_v6`. `ssh` has no
-`allow_selected_ip_v6`, because the Edge reads none for SSH: a patch that names
-it is refused as an unknown field, so put IPv6 addresses for SSH in
-`allow_selected_ip`. A stored `allowSelectedIpV6` on SSH is kept in
-`raw_data`, like any key the models do not know.
+`allow_selected_ip_v6`, because the Edge reads none for SSH. A stored
+`allowSelectedIpV6` on SSH is kept in `raw_data`, like any key the models do not
+know.
 
 The ICMP service (`services.icmp`) is not modeled, because the Edge does not use
-it. No field reads it and a patch that names it is refused as an unknown field.
-A stored one is kept in `raw_data`, like any key the models do not know. A
-`services` object the library makes itself carries no `icmp`: neither the
-display default nor a copy made local by `localize()` (or by a patch into an
-inherited `services`) has one, even where the template or the profile stores
-one.
+it. A stored one is kept in `raw_data`, like any key the models do not know. The
+display default of `services` carries no `icmp`, even though the template has one.
 
 ### QoS
 
@@ -280,8 +235,7 @@ keys are `serviceRateLimit` and `qoe`.
 | `service_rate_limit` | the template's: disabled, `percent`, `1`. A disabled limit the edge stores is local |
 | `qoe` | the template's latency thresholds |
 
-`qosClientConnector` (an edge's Client Connector settings) is not modeled. No
-field reads it and a patch that names it is refused as an unknown field. A
+`qosClientConnector` (an edge's Client Connector settings) is not modeled. A
 stored one is kept in `raw_data`, like any key the models do not know.
 
 A segment's fields are these kinds:
@@ -289,36 +243,14 @@ A segment's fields are these kinds:
 | Field | Kind | Meaning |
 |---|---|---|
 | `rules` | `Additive` | the edge's own rules, in the order the caller gives them; the profile's are not copied in, and the effective view lists the edge's first, then the profile's |
-| `defaults` | `ProfileOnly` | the profile's four fixed rules; an edge segment holds none. A `merge_patch` naming a `ProfileOnly` field on an edge layer raises `PatchError` (the VCO would add an edge's to the profile's): patch the profile layer |
+| `defaults` | `ProfileOnly` | the profile's four fixed rules; an edge segment holds none |
 | `cos_mapping` | `Inheritable`, by flag | see below |
 | `web_proxy` | `Unconverted` | as it has always been |
 
 `cos_mapping` is stored by its flag, `override`. The object is local when it is
-present and `override` is true, so `set_local(CosMapping(...))` writes it with
-`override: true` (the flag follows the value; a patch that names `override` is
-refused), and `inherit()` removes the object. An edge object stored with
-`override: false` is kept as read and is not local, yet the VCO's composer takes
-a present edge object without reading its flag, so the effective view shows it
-as the edge's (`Origin.EDGE`): `is_local == False` does not mean the edge
-inherits. Remove it with `inherit()` for the profile's
-mapping to apply. To keep it, `localize()` turns its flag on and changes no
-value: it returns the stored object, not the profile's, and a patch into it
-changes only what the patch names. `{"segments": {"Global Segment":
-{"cos_mapping": {}}}}` does the same from text. When the edge stores nothing at
-the key, `localize()` copies the profile segment's mapping (or the display
-default, `CosMapping()`) in with `override: true`.
-
-| Python | Patch |
-|---|---|
-| `segment.cos_mapping.set_local(CosMapping(...))` | `{"segments": {"Global Segment": {"cosMapping": {...}}}}`, when `{...}` is the whole object: a partial patch merges into the object `localize()` gives (the profile's mapping, or the object the edge stores with its flag off), so it keeps every key it does not name |
-| `segment.cos_mapping.inherit()` | `{"segments": {"Global Segment": {"cosMapping": null}}}` |
-| `data.service_rate_limit.localize()` | `{"serviceRateLimit": {"value": 50}}`: the profile's limit, or the display default when the profile stores none, is copied in whole and then edited |
-
-A value made local from a display default is written whole: the edge stores
-every key the template has (`enabled`, `inputType` and `value`), not only the
-one the caller changed. A profile that stores no `serviceRateLimit` reads the
-display default, and a profile layer writes only the keys it read or the caller
-set.
+present and `override` is true. An edge object stored with `override: false` is
+kept as read and is not local, yet the VCO applies a present edge object without
+reading its flag, so the effective view shows it as the edge's (`Origin.EDGE`): `is_local == False` does not mean the edge inherits.
 
 ## Portal list methods
 

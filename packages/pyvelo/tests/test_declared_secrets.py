@@ -3,11 +3,11 @@ import json
 from collections.abc import Iterator
 from typing import Final, NamedTuple
 
+from declared_models import Held, held_by, model_classes
 from pyvelo.client.schemas.configuration import ConfigurationBase
 from pyvelo.core import Path, VcoModel, hide_secrets, wire_name
 from pyvelo.core.fields import get_key_spec, is_secret
-
-from .test_named_keys import Held, held_by, model_classes
+from pyvelo.core.secrets import declares_secret
 
 SECRET: Final = "s3cret"
 
@@ -16,8 +16,8 @@ SECRET: Final = "s3cret"
 def held(cls: type[VcoModel]) -> tuple[Held, ...]:
     """What the fields of *cls* hold (``held_by``), but a configuration's rows.
 
-    A configuration dumps each row of ``modules`` by the row's own class
-    (``ConfigurationBase.named_dump``), and each row class is a root here.
+    The class of a row of ``modules`` is known from its ``name`` alone, and each
+    row class is a root here.
     """
     if issubclass(cls, ConfigurationBase):
         return tuple(h for h in held_by(cls) if h.name != "modules")
@@ -211,3 +211,11 @@ def names_a_secret(classes: set[type[VcoModel]], path: str) -> bool:
 
 def test_no_key_alt_key_or_label_of_a_list_is_a_secret() -> None:
     assert secret_keys() == []
+
+
+def test_only_a_configurations_rows_hold_a_secret_that_is_not_hidden() -> None:
+    for cls in model_classes():
+        for place in held_by(cls):
+            assert not issubclass(place.cls, ConfigurationBase), (cls, place.name)
+            if not place.direct and not issubclass(cls, ConfigurationBase):
+                assert not declares_secret(place.cls), (cls, place.name)

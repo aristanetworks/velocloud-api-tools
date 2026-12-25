@@ -9,10 +9,7 @@ import pytest
 from pydantic import MISSING
 from pyvelo.client.models.configuration import FirewallData
 from pyvelo.client.models.configuration.firewall import (
-    AtpLocal,
     FirewallSegment,
-    NetworkProtectionLocal,
-    StatefulLocal,
 )
 from pyvelo.client.models.configuration.template_defaults import module_template_value
 from pyvelo.core import (
@@ -89,12 +86,12 @@ def test_the_firewall_kinds_are_as_declared() -> None:
     } == {n: k for n, (k, _) in MODULE_TABLE.items()}
 
 
-def test_the_firewall_groups_are_declared_with_their_anchors_and_bundles() -> None:
+def test_the_firewall_groups_are_declared_with_their_anchors() -> None:
     groups = groups_of(FirewallData[Edge])
-    assert {n: (g.anchor, g.bundle) for n, g in groups.items()} == {
-        "stateful": ("stateful_firewall_settings", StatefulLocal),
-        "network_protection": ("network_protection_settings", NetworkProtectionLocal),
-        "atp": ("atp_enabled", AtpLocal),
+    assert {n: g.anchor for n, g in groups.items()} == {
+        "stateful": "stateful_firewall_settings",
+        "network_protection": "network_protection_settings",
+        "atp": "atp_enabled",
     }
     assert {n: g.members(FirewallData[Edge]) for n, g in groups.items()} == {
         "stateful": (

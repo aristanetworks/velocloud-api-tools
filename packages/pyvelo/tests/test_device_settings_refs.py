@@ -1,8 +1,8 @@
 """A ``deviceSettings:clientConnector:config`` ref may arrive with ``data: null``.
 
 The Orchestrator returns it so for an edge whose client connector has no data
-object, and an edge configuration that holds one must still load, be read back
-as it came, and plan nothing when nothing is edited.
+object, and an edge configuration that holds one must still load and be read back
+as it came.
 """
 
 import copy
@@ -22,7 +22,7 @@ from pyvelo.client.schemas.configuration import (
     DeviceSettingsConfigurationModule,
     QosConfigurationModule,
 )
-from pyvelo.core import Edge, field_models, is_secret, shown_value
+from pyvelo.core import Edge, Path, field_models, hide_secrets, is_secret
 from pyvelo.testing import make_module_json
 
 REF_NAME = "deviceSettings:clientConnector:config"
@@ -193,15 +193,10 @@ def test_a_frozen_refs_dump_is_the_json_read(held: Any) -> None:
     assert isinstance(dumped[SEGMENT_REF_NAME], list) == isinstance(held, list)
 
 
-def test_a_module_holding_frozen_refs_is_marked_detached_and_copies_and_pickles() -> (
-    None
-):
+def test_a_module_holding_frozen_refs_copies_and_pickles() -> None:
     module = _module({SEGMENT_REF_NAME: [ROW_A, ROW_B]})
-    module.mark_detached()
-    assert module.is_detached
     assert pickle.loads(pickle.dumps(module)).raw_refs == module.raw_refs
     assert copy.deepcopy(module).raw_refs == module.raw_refs
-    assert not copy.deepcopy(module).is_detached
 
 
 SUB_LOCATION_REF_NAME = "deviceSettings:zscaler:subLocation"
@@ -250,14 +245,12 @@ def test_the_data_of_every_ref_row_is_hidden_when_shown() -> None:
     refs = {
         "deviceSettings:segment": [{"configurationId": 1, "data": {"segmentId": 2}}]
     }
-    assert shown_value(refs, DeviceSettingsRefs) == {
-        "segment": [{"configuration_id": 1, "data": "***"}]
+    assert hide_secrets(DeviceSettingsRefs, Path(()), refs) == {
+        "deviceSettings:segment": [{"configurationId": 1, "data": "***"}]
     }
 
 
 def test_the_data_of_a_ref_row_is_its_only_secret() -> None:
-    # A ref row is matched to its stored row with the secrets of both hidden:
-    # every other field of it takes part, so none of them is one.
     rows = {
         cls
         for info in DeviceSettingsRefs.model_fields.values()

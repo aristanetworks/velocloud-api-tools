@@ -8,7 +8,7 @@ import pyvelo.client.models.configuration as configuration_models
 from pyvelo.client.models.configuration.firewall.root import FirewallData
 from pyvelo.client.models.configuration.firewall.segment import FirewallSegment
 from pyvelo.core import Owned, VcoModel
-from pyvelo.core.base import list_item_type
+from pyvelo.core.base import field_models
 from pyvelo.core.field_kind import Edge, Profile
 from pyvelo.core.fields import get_key_spec
 
@@ -53,9 +53,7 @@ def test_a_keyed_list_of_several_kinds_of_item_is_dumped_by_each_items_kind() ->
         f"{model.__name__}.{name}": field_info.annotation
         for model in _library_models()
         for name, field_info in model.model_fields.items()
-        if get_key_spec(field_info) is not None
-        and (items := list_item_type(field_info)) is not None
-        and len(items.variants) > 1
+        if get_key_spec(field_info) is not None and len(field_models(field_info)) > 1
     }
     assert "DeviceSettingsData.routed_interfaces" in unions
     assert "LanSettings.interfaces" in unions

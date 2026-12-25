@@ -1,20 +1,15 @@
 """Tests for resolution_error() and resolve_name() fuzzy matching helpers."""
 
-import copy
-import pickle
-
 import pytest
 from pyvelo.core.identity import (
     ApplicationIdentity,
     EdgeIdentity,
     HubIdentity,
-    NetworkServiceIdentity,
     ResolutionError,
-    ResolverNotLoadedError,
     SegmentIdentity,
     resolution_error,
 )
-from pyvelo.core.path import Key, Path
+from pyvelo.resolvers.base import ResolutionError as ResolversResolutionError
 from pyvelo.resolvers.base import resolve_name
 
 
@@ -26,7 +21,6 @@ def test_identity_type_is_a_class_and_the_candidates_are_the_names_listed() -> N
     assert close.candidates == ["Branch-NYC"]
     assert str(far) == "Unknown edge: 'zzz'.\nAvailable: Branch-NYC, DC-Primary"
     assert far.candidates == ["Branch-NYC", "DC-Primary"]
-    assert (far.path, far.wanted) == (None, None)
 
 
 def test_the_candidates_are_at_most_the_twenty_names_the_message_shows() -> None:
@@ -36,80 +30,6 @@ def test_the_candidates_are_at_most_the_twenty_names_the_message_shows() -> None
 
     assert error.candidates == names[:20]
     assert "Available (30 total, showing first 20): edge-00, " in str(error)
-
-
-def test_locate_sets_the_path_once_and_puts_it_before_the_message() -> None:
-    error = resolution_error(SegmentIdentity, "Gest", ["Guest"])
-    place = Path(("lan", "segment_id"))
-
-    error.locate(place)
-    error.locate(Path(("elsewhere",)))
-
-    assert error.path == place
-    assert str(error) == f"{place}: Unknown segment: 'Gest'.\nDid you mean:\n  - Guest"
-    for copied in (copy.copy(error), pickle.loads(pickle.dumps(error))):
-        assert (copied.path, copied.wanted, str(copied)) == (place, None, str(error))
-
-
-def test_under_puts_a_parent_before_the_path_of_a_located_error() -> None:
-    error = resolution_error(SegmentIdentity, "Gest", ["Guest"])
-    error.locate(Path(("lan", "segment_id")))
-    full = Path(("segments", Key("Guest"), "lan", "segment_id"))
-
-    under = error.under(Path(("segments", Key("Guest"))))
-
-    assert under is error
-    assert error.path == full
-    assert str(error) == f"{full}: Unknown segment: 'Gest'.\nDid you mean:\n  - Guest"
-    assert (error.name, error.identity_type, error.candidates) == (
-        "Gest",
-        SegmentIdentity,
-        ["Guest"],
-    )
-
-
-def test_under_replaces_the_path_a_message_starts_with() -> None:
-    place = Path(("dns", "primary_provider", "service"))
-    error = ResolutionError(
-        name="dns-x",
-        identity_type=NetworkServiceIdentity,
-        candidates=[],
-        message=f"{place} names the network service dns-x, which the VCO lacks.",
-        path=place,
-    )
-
-    _ = error.under(Path(("segments", Key("Guest"))))
-
-    full = Path(("segments", Key("Guest"), *place.parts))
-    assert error.path == full
-    assert str(error) == f"{full} names the network service dns-x, which the VCO lacks."
-
-
-def test_under_leaves_an_error_with_no_path_as_it_is() -> None:
-    error = resolution_error(SegmentIdentity, "Gest", ["Guest"])
-    not_loaded = ResolverNotLoadedError(NetworkServiceIdentity)
-    texts = (str(error), str(not_loaded))
-
-    _ = error.under(Path(("segments", Key("Guest"))))
-    _ = not_loaded.under(Path(("segments", Key("Guest"))))
-
-    assert (error.path, not_loaded.path) == (None, None)
-    assert (str(error), str(not_loaded)) == texts
-
-
-def test_an_error_built_with_its_place_and_type_keeps_them() -> None:
-    error = ResolutionError(
-        name="radius-1",
-        identity_type=NetworkServiceIdentity,
-        candidates=["dns-a"],
-        message="m",
-        path=Path(("css", "provider")),
-        wanted="dns",
-    )
-
-    assert (error.path, error.wanted) == (Path(("css", "provider")), "dns")
-    error.locate(Path(("elsewhere",)))
-    assert str(error) == "m"  # it had a place already
 
 
 def test_the_default_message_names_the_identity_by_its_label() -> None:
@@ -285,3 +205,8 @@ class TestResolveName:
         name, val = resolve_name("foo", {"foo": 1, "FOO": 2}, EdgeIdentity)
         assert name == "foo"
         assert val == 1
+
+
+def test_resolution_error_is_one_class_on_both_import_paths() -> None:
+    assert ResolversResolutionError is ResolutionError
+    assert issubclass(ResolutionError, KeyError)
