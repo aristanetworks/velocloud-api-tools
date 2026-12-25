@@ -13,7 +13,7 @@ from typing import Final, NamedTuple
 from pydantic import BaseModel
 
 from pyvelo.client.protocol import VcoClientProtocol
-from pyvelo.core.json import ABSENT, Json, Value, dig, is_dict
+from pyvelo.core.json import ABSENT, Absent, Json, Value, dig, is_dict
 from pyvelo.manage.adopt_edits import (
     adopted_edits,
     unlike,
@@ -24,6 +24,7 @@ from pyvelo.manage.flatten import FieldPath, starts_with
 from pyvelo.manage.load import Documents, document_file
 from pyvelo.manage.model import RESOURCES, ResourceKey
 from pyvelo.manage.model.common import NAME, RENAMED_FROM
+from pyvelo.manage.model_path import retagged
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.plan_run import selected, unix_ms
 from pyvelo.manage.renames import Moved, renamed_value
@@ -157,6 +158,10 @@ def _field_edits(
         if any(unit.covers(p) for p in observed):
             observed = {p: v for p, v in observed.items() if not starts_with(p, lost)}
             observed[_emptied(stated, lost)] = ABSENT
+    gone = [p for p, value in observed.items() if isinstance(value, Absent)]
+    for whole in retagged(model, gone):
+        observed = {p: v for p, v in observed.items() if not starts_with(p, whole)}
+        observed[whole] = ABSENT
     edits = adopted_edits(model, stated, observed)
     if wrong := unlike(model, stated, edits, observed):
         raise WriteRefused(file, wrong, _UNLIKE)

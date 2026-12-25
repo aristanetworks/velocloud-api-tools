@@ -22,6 +22,7 @@ from pyvelo.manage.bindings.edge_lan import (
 )
 from pyvelo.manage.bindings.edge_rules_get import own_business_policy, own_firewall
 from pyvelo.manage.bindings.firewall_get import FIREWALL
+from pyvelo.manage.bindings.high_availability_get import HIGH_AVAILABILITY
 from pyvelo.manage.bindings.interfaces_get import INTERFACES
 from pyvelo.manage.bindings.resources_get import (
     ADDRESS_GROUP_DOMAINS,
@@ -98,6 +99,7 @@ EDGE: Final = checked(
         LOCAL_VLANS,
         EDGE_OVERRIDES,
         WAN_LINKS,
+        HIGH_AVAILABILITY,
     ),
     Edge,
     FIXED,

@@ -255,6 +255,7 @@ async def list_objects(
     release: str | None = None,
     edges_with: Sequence[GetEnterpriseEdgeListWith] = (
         GetEnterpriseEdgeListWith.LICENSES,
+        GetEnterpriseEdgeListWith.HIGH_AVAILABILITY,
     ),
 ) -> Listing:
     """What enterprise *enterprise_id* holds; ObserveError if a list fails."""

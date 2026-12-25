@@ -70,6 +70,19 @@ def model_steps(model: type[BaseModel], path: FieldPath) -> tuple[PathStep, ...]
     return tuple(_steps(model, path))
 
 
+def is_tag(steps: Sequence[PathStep]) -> bool:
+    """Whether *steps* end at the field that tells the models of a union apart."""
+    if len(steps) < 2:  # noqa: PLR2004 (a tag and the value that holds it)
+        return False
+    holder = steps[-2].shape
+    return isinstance(holder, Tagged) and holder.key == steps[-1].segment
+
+
+def retagged(model: type[BaseModel], paths: Iterable[FieldPath]) -> list[FieldPath]:
+    """Each union value whose tag is at one of *paths*."""
+    return [path[:-1] for path in paths if is_tag(known_steps(model, path))]
+
+
 def known_steps(model: type[BaseModel], path: FieldPath) -> tuple[PathStep, ...]:
     """The steps of *path* in *model*, up to any part below a value written whole."""
     steps: list[PathStep] = []

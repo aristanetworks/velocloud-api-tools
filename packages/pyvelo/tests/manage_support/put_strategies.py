@@ -35,6 +35,10 @@ from pyvelo.manage.model.edge_overrides import (
     RoutedOverride,
 )
 from pyvelo.manage.model.edge_vlans import VlanOverride
+from pyvelo.manage.model.high_availability import (
+    ActiveStandby,
+    NoHighAvailability,
+)
 from pyvelo.manage.model.profile import CloudSecurity, Interface, Routed, Vpn
 from pyvelo.manage.model.vlan import DhcpServer, PerEdge, Vlan
 from pyvelo.manage.snapshot import EdgeWire, ProfileWire
@@ -202,6 +206,16 @@ def _wan_links(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
     )
 
 
+def _high_availability(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
+    del wire, ctx
+    return st.just(NoHighAvailability(mode="none")) | st.builds(
+        ActiveStandby,
+        mode=st.just("active_standby"),
+        interface=st.sampled_from(("GE1", "GE2")),
+        unique_lan_mac=st.booleans(),
+    )
+
+
 def _bgp(wire: Wire, ctx: Desired) -> st.SearchStrategy[object]:
     del ctx
     return per_segment(wire, "deviceSettings", st.none() | bgp())
@@ -341,6 +355,7 @@ VALUES: Final[dict[tuple[str, str], Values]] = {
     ("Edge", "overrides"): _edge_overrides,
     ("Edge", "local_vlans"): _local_vlans,
     ("Edge", "wan_links"): _wan_links,
+    ("Edge", "high_availability"): _high_availability,
     ("Edge", "bgp"): _bgp,
     ("AddressGroup", "prefixes"): _prefixes,
     ("AddressGroup", "domains"): _domains,

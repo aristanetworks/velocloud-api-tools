@@ -30,7 +30,7 @@ from pyvelo.manage.flatten import (
 from pyvelo.manage.guard import Guarded
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import KIND_WORDS, RESOURCES, ResourceKey, kind_named
-from pyvelo.manage.model_path import PathRefused, model_steps
+from pyvelo.manage.model_path import PathRefused, model_steps, retagged
 from pyvelo.manage.ownership import Kind
 from pyvelo.manage.plan import Plan
 from pyvelo.manage.rule_comments import drops_comments, only_adds_message
@@ -298,7 +298,7 @@ def _compared(
 def _settled_whole(
     one: Named, outside: Sequence[FieldPath], moved: Iterable[Unit]
 ) -> FieldPath | None:
-    """What *one* lies inside that is settled whole: a changed value or a moved unit."""
+    """What *one* lies in that is settled whole: a changed value, unit or mode."""
     whole = next(
         (
             p
@@ -311,8 +311,16 @@ def _settled_whole(
     )
     if whole is not None:
         return whole
+    unit = next((u for u in moved if u.covers(one.path) and one.path not in u), None)
+    if unit is not None:
+        return unit.inherited
     return next(
-        (u.inherited for u in moved if u.covers(one.path) and one.path not in u), None
+        (
+            value
+            for value in retagged(RESOURCES[one.key.kind], outside)
+            if value != one.path and starts_with(one.path, value)
+        ),
+        None,
     )
 
 

@@ -71,6 +71,7 @@ Profile ut1-hub
   segments["Global Segment"].firewall.AllowAny = {"action":"allow","match":{"application":null,"destination":null,"destination_ports":null,"protocol":null,"source":null,"source_ports":null},"name":"AllowAny"}
   version = 1
 Edge ut1-hub-1
+  high_availability.mode = "none"
   interfaces.GE1 = {}
   interfaces.GE2 = {}
   interfaces.GE3 = {}

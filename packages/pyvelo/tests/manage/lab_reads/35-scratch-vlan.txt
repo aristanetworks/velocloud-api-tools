@@ -169,6 +169,7 @@ Profile ut1-spoke
   vlans.voice.segment = "Global Segment"
   vlans.voice.vlan_id = 30
 Edge ut1-hub-1
+  high_availability.mode = "none"
   interfaces.GE1 = {}
   interfaces.GE2 = {}
   interfaces.GE3 = {}
@@ -191,6 +192,7 @@ Edge ut1-hub-1
   segments["Global Segment"].bgp.neighbors["192.0.2.1"].remote_as = 65100
   version = 1
 Edge ut1-spoke-1
+  high_availability.mode = "none"
   interfaces.GE1 = {}
   interfaces.GE2 = {}
   interfaces.GE3 = {}
@@ -212,6 +214,7 @@ Edge ut1-spoke-1
   vlans.guest.address = "10.1.20.1/24"
   vlans.guest.fixed = []
 Edge ut1-spoke-2
+  high_availability.mode = "none"
   interfaces.GE1 = {}
   interfaces.GE2 = {}
   interfaces.GE3 = {}

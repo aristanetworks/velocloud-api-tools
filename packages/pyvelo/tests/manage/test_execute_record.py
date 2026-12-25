@@ -85,11 +85,16 @@ def context_at(
 
 
 def recorded(seen: Seen) -> dict[ResourceKey, Flat]:
-    return {key: without_rules(observed_flat(o)) for key, o in seen.items()}
+    return {key: without_unstated(observed_flat(o)) for key, o in seen.items()}
 
 
-def without_rules(flat: Flat) -> Flat:
-    leaves = {p: v for p, v in flat.leaves.items() if not starts_with(p, RULES)}
+def without_unstated(flat: Flat) -> Flat:
+    unstated = (RULES, ("high_availability",))
+    leaves = {
+        path: value
+        for path, value in flat.leaves.items()
+        if not any(starts_with(path, field) for field in unstated)
+    }
     return Flat(leaves, frozenset())
 
 
@@ -226,7 +231,7 @@ def test_a_converged_resource_without_steps_is_recorded() -> None:
 def test_released_default_rules_leave_the_state() -> None:
     seen = read_snapshot(snapshot(SPOKE_EDGES_STAGE))
     previous = observed_flats(seen)
-    assert without_rules(previous[HUB]) != previous[HUB]
+    assert without_unstated(previous[HUB]) != previous[HUB]
     context, seen = context_at(SPOKE_EDGES_STAGE, DEFAULTED, previous)
     (hub,) = (c for c in context.plan.resources if c.key == HUB)
     rules = {c.outcome for c in hub.changes if starts_with(c.path, RULES)}
@@ -236,7 +241,7 @@ def test_released_default_rules_leave_the_state() -> None:
     record_unstepped(context, store, (), seen)
     stored = store.state.previous[HUB]
     assert stored.leaves
-    assert without_rules(stored) == stored
+    assert without_unstated(stored) == stored
 
 
 def test_only_scheduled_new_resources_get_their_building_reading() -> None:
@@ -529,4 +534,4 @@ def test_released_default_rules_the_read_holds_leave_the_state_after_a_step() ->
     record_step(step, last=True, context=context, store=store, observations=seen)
     stored = store.state.previous[HUB]
     assert stored.leaves
-    assert without_rules(stored) == stored
+    assert without_unstated(stored) == stored

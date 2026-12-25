@@ -164,7 +164,10 @@ def _head(name: str) -> str:
 
 def _edge(row: Row) -> Json:
     licences: list[Json] = [_pick(r, LICENCE) for r in _rows(row, "licenses")]
-    edge: dict[str, Json] = {**as_object(_pick(row, EDGE_RECORD)), "licenses": licences}
+    edge: dict[str, Json] = {
+        **as_object(_pick(row, EDGE_RECORD - {"ha"})),
+        "licenses": licences,
+    }
     return edge
 
 
@@ -343,11 +346,13 @@ ADDED_READS: Final = (_service_group_read, _hub_usage_read)
 
 
 def _sent(exchange: Exchange) -> Json:
-    # The client sorts every edge-list read by ID; the recordings were made without.
-    unsorted = exchange.method == "enterprise/getEnterpriseEdgeList"
-    return comparable(
-        {k: v for k, v in exchange.params.items() if not (unsorted and k == "sortBy")}
-    )
+    # Edge lists are now read by ID and with high availability; the recordings were not.
+    if exchange.method != "enterprise/getEnterpriseEdgeList":
+        return comparable(exchange.params)
+    params = {k: v for k, v in exchange.params.items() if k != "sortBy"}
+    if "with" in params:
+        params["with"] = [w for w in as_list(params["with"]) if w != "ha"]
+    return comparable(params)
 
 
 def _modules_read(exchange: Exchange) -> dict[int, Row]:

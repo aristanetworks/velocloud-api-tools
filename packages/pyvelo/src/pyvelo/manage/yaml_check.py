@@ -15,7 +15,13 @@ from pyvelo.core.json import (
     same_json,
 )
 from pyvelo.manage.flatten import FieldPath, starts_with
-from pyvelo.manage.model_path import PathStep, is_order, item_keys, model_steps
+from pyvelo.manage.model_path import (
+    PathStep,
+    is_order,
+    is_tag,
+    item_keys,
+    model_steps,
+)
 
 type Leaves = Mapping[FieldPath, Json]
 
@@ -43,20 +49,21 @@ def misplaced(
 ) -> tuple[FieldPath, ...]:
     """The paths whose leaves in *after* differ from what *edits* ask.
 
-    A leaf under an edited path must equal *expected*'s, an order leaf its order
-    edit, and any other leaf *before*'s; the order of a list whose items are
-    edited but whose order is not is left unchecked.
+    A leaf under an edited path, or beside an edited tag, must equal *expected*'s,
+    an order leaf its order edit, and any other leaf *before*'s; the order of a list
+    whose items are edited but whose order is not is left unchecked.
     """
     steps = {path: model_steps(model, path) for path in edits}
     orders = {p for p in edits if is_order(steps[p], edits[p])}
     subtrees = [p for p in edits if p not in orders]
     reordered = {p[:-1] for p in subtrees if steps[p][-1].role == "item"}
+    asked = {*subtrees, *(p[:-1] for p in subtrees if is_tag(steps[p]))}
     wrong: list[FieldPath] = []
     for path in sorted(before.keys() | expected.keys() | after.keys() | orders):
         want: Value
         if path in orders:
             want = edits[path]
-        elif any(starts_with(path, p) for p in subtrees):
+        elif any(starts_with(path, p) for p in asked):
             want = expected.get(path, ABSENT)
         elif path in reordered:
             continue

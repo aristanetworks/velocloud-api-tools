@@ -155,6 +155,10 @@ EXPECTED: Final[Mapping[Entry, Json | Mark | Absent]] = {
         (SPOKE_2, ("overrides", "vlans", "guest", field)): value
         for field, value in SPOKE_2_GUEST.items()
     },
+    **{
+        (edge, ("high_availability", "mode")): "none"
+        for edge in (HUB_1, SPOKE_1, SPOKE_2)
+    },
     (HUB_1, ("licence",)): LICENCE,
     (SPOKE_1, ("licence",)): LICENCE,
     (SPOKE_2, ("licence",)): LICENCE,
