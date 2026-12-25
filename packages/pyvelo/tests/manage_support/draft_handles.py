@@ -213,7 +213,7 @@ class _Writer:
                 f"        {method}_entries(self, {{{_values(entries)}}})"
             )
         self._class(
-            f"{model.__name__}Handle", "Handle", _first(model), "\n\n".join(shown)
+            f"{model.__name__}Handle", "GroupHandle", _first(model), "\n\n".join(shown)
         )
 
     def new_groups(self) -> None:
@@ -232,7 +232,8 @@ class _Writer:
                 f"{_docstring(f'{text}\n\n{explained}', '        ')}\n"
                 f'        key = ResourceKey("{kind}", name)\n'
                 f"        return {kind}Handle("
-                f"self._add_group(key, {{{_values(entries)}}}))"
+                f"self._add_group(key, {{{_values(entries)}}}),"
+                " self._group_actions(key))"
             )
         text = "What adds object groups to a draft."
         body = "\n\n".join(shown)
@@ -452,6 +453,7 @@ def source() -> str:
         "from ipaddress import IPv4Address, IPv4Network",
         "from typing import Literal, NotRequired, TypedDict",
         "from pyvelo.manage.draft.handle import AddsGroups, FixedHandle",
+        "from pyvelo.manage.draft.handle import GroupHandle",
         "from pyvelo.manage.draft.handle import Handle, ListHandle",
         "from pyvelo.manage.draft.handle import MapHandle",
         "from pyvelo.manage.draft.handle import RuleHandle, RulesHandle",

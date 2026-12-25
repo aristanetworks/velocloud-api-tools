@@ -81,7 +81,7 @@ async def test_deleting_a_group_a_foreign_rule_uses_stops_with_the_reason(
     assert stopped.executed.stop.rendered == f"delete AddressGroup {GROUP}"
     assert stopped.executed.stop.reason == (
         f"the call failed: address group {GROUP} is still used by a rule"
-        " outside these files; remove that rule first; nothing sent"
+        " that this run does not change; remove that rule first; nothing sent"
     )
     assert not stopped.ok
     spoke = store_text(state)["lab/resources/profiles/ut1-spoke.yaml"]

@@ -67,7 +67,7 @@ async def send_delete(
                 raise OperationError(
                     f"{kind_noun(op.resource.kind)} {op.resource.name} is still"
                     " used by a rule"
-                    " outside these files; remove that rule first"
+                    " that this run does not change; remove that rule first"
                 ) from error
         case _:
             assert_never(op)

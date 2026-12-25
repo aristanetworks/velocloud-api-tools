@@ -18,6 +18,7 @@ from typing import Literal, NotRequired, TypedDict
 from pyvelo.manage.draft.handle import (
     AddsGroups,
     FixedHandle,
+    GroupHandle,
     Handle,
     ListHandle,
     MapHandle,
@@ -1339,7 +1340,7 @@ class EdgeHandle(Handle):
         return EdgeSegmentHandle(segment_of(self, name))
 
 
-class AddressGroupHandle(Handle):
+class AddressGroupHandle(GroupHandle):
     """A named group of IPv4 prefixes and domains; at least one entry in all."""
 
     __slots__: tuple[str, ...] = ()
@@ -1430,7 +1431,7 @@ class IcmpMatchSettings(TypedDict):
     """One code or a range of codes, 0-254; None matches any code of the type."""
 
 
-class ServiceGroupHandle(Handle):
+class ServiceGroupHandle(GroupHandle):
     """A named group of ports and ICMP types; 1 to 256 entries in all."""
 
     __slots__: tuple[str, ...] = ()
@@ -1581,7 +1582,8 @@ class NewGroups(AddsGroups, ABC):
         """
         key = ResourceKey("AddressGroup", name)
         return AddressGroupHandle(
-            self._add_group(key, {"prefixes": prefixes, "domains": domains})
+            self._add_group(key, {"prefixes": prefixes, "domains": domains}),
+            self._group_actions(key),
         )
 
     def new_service_group(
@@ -1616,5 +1618,6 @@ class NewGroups(AddsGroups, ABC):
         return ServiceGroupHandle(
             self._add_group(
                 key, {"tcp": tcp, "udp": udp, "icmp": icmp, "icmpv6": icmpv6}
-            )
+            ),
+            self._group_actions(key),
         )

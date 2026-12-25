@@ -2,7 +2,7 @@
 
 import asyncio
 from collections import Counter
-from collections.abc import Awaitable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
 
@@ -42,6 +42,7 @@ from pyvelo.manage.snapshot import (
     modules_by_name,
     names_by_logical_id,
     object_rows,
+    own_rule_modules,
     profile_wire,
     vco_id,
     vco_name,
@@ -67,6 +68,21 @@ async def checked_read[T](what: str, read: Awaitable[T]) -> T:
         raise ObserveError(f"cannot read {what}: {error}") from error
 
 
+async def _read_stack[T](
+    client: VcoClientProtocol,
+    record: Mapping[str, Json],
+    enterprise_id: int,
+    read: Callable[[Sequence[Mapping[str, Json]]], T],
+) -> T:
+    request = GetEdgeConfigurationStack(
+        edge_id=vco_id(record), enterprise_id=enterprise_id
+    )
+    try:
+        return read(await client.edge.get_edge_configuration_stack_rows(request))
+    except _FAILED as error:
+        raise ObserveError(f"cannot read edge {vco_name(record)!r}: {error}") from error
+
+
 async def read_edge(
     client: VcoClientProtocol,
     record: Mapping[str, Json],
@@ -74,14 +90,19 @@ async def read_edge(
     profiles: Mapping[str, ProfileWire],
 ) -> EdgeWire:
     """The edge *record* names, with its configuration stack."""
-    request = GetEdgeConfigurationStack(
-        edge_id=vco_id(record), enterprise_id=enterprise_id
+    return await _read_stack(
+        client,
+        record,
+        enterprise_id,
+        lambda stack: edge_from_stack(record, stack, profiles),
     )
-    try:
-        stack = await client.edge.get_edge_configuration_stack_rows(request)
-        return edge_from_stack(record, stack, profiles)
-    except _FAILED as error:
-        raise ObserveError(f"cannot read edge {vco_name(record)!r}: {error}") from error
+
+
+async def read_edge_rules(
+    client: VcoClientProtocol, record: Mapping[str, Json], enterprise_id: int
+) -> dict[str, dict[str, Json]]:
+    """The modules with rules that the edge *record* names has of its own."""
+    return await _read_stack(client, record, enterprise_id, own_rule_modules)
 
 
 def _chosen(
@@ -177,6 +198,45 @@ class Listing:
         )
 
 
+async def list_profiles(
+    client: VcoClientProtocol, enterprise_id: int
+) -> list[dict[str, Json]]:
+    """Every profile's row, without its modules; ObserveError if it fails."""
+    return await checked_read(
+        "the profile list",
+        client.enterprise.get_enterprise_configuration_rows(
+            GetEnterpriseConfigurations(enterprise_id=enterprise_id)
+        ),
+    )
+
+
+async def list_edges(
+    client: VcoClientProtocol,
+    enterprise_id: int,
+    with_: Sequence[GetEnterpriseEdgeListWith] = (),
+) -> list[dict[str, Json]]:
+    """Every edge's row, with what *with_* adds; ObserveError if it fails."""
+    return await checked_read(
+        "the edge list",
+        client.enterprise.get_enterprise_edge_list_rows(
+            GetEnterpriseEdgeList(enterprise_id=enterprise_id, with_=[*with_])
+        ),
+    )
+
+
+async def list_object_groups(
+    client: VcoClientProtocol, enterprise_id: int, kind: ObjectGroupKind
+) -> list[dict[str, Json]]:
+    """Every object group of *kind*; ObserveError if it fails."""
+    group_type = OBJECT_GROUP_TYPES[kind]
+    return await checked_read(
+        f"the {KIND_NOUNS[kind][1]}",
+        client.enterprise.get_object_group_rows(
+            GetObjectGroups(enterprise_id=enterprise_id, type_=group_type)
+        ),
+    )
+
+
 async def list_objects(
     client: VcoClientProtocol,
     enterprise_id: int,
@@ -189,27 +249,12 @@ async def list_objects(
     """What enterprise *enterprise_id* holds; ObserveError if a list fails."""
     if release is None:
         release = await read_release(client)
-    profiles = await checked_read(
-        "the profile list",
-        client.enterprise.get_enterprise_configuration_rows(
-            GetEnterpriseConfigurations(enterprise_id=enterprise_id)
-        ),
-    )
-    edges = await checked_read(
-        "the edge list",
-        client.enterprise.get_enterprise_edge_list_rows(
-            GetEnterpriseEdgeList(enterprise_id=enterprise_id, with_=[*edges_with])
-        ),
-    )
+    profiles = await list_profiles(client, enterprise_id)
+    edges = await list_edges(client, enterprise_id, edges_with)
     group_rows = await asyncio.gather(
         *(
-            checked_read(
-                f"the {KIND_NOUNS[kind][1]}",
-                client.enterprise.get_object_group_rows(
-                    GetObjectGroups(enterprise_id=enterprise_id, type_=group_type)
-                ),
-            )
-            for kind, group_type in OBJECT_GROUP_TYPES.items()
+            list_object_groups(client, enterprise_id, kind)
+            for kind in OBJECT_GROUP_TYPES
         )
     )
     services = [

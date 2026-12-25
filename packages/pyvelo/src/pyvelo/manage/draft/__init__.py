@@ -3,6 +3,7 @@
 from pyvelo.manage.changes import Change
 from pyvelo.manage.draft.draft import Applied, ApplyStoppedError, Draft, edit
 from pyvelo.manage.draft.fields import DraftError
+from pyvelo.manage.draft.groups import GroupUsers
 from pyvelo.manage.draft.handles import (
     AddressGroupHandle,
     EdgeHandle,
@@ -21,6 +22,7 @@ __all__ = [
     "DraftError",
     "DraftPlan",
     "EdgeHandle",
+    "GroupUsers",
     "ProfileHandle",
     "ServiceGroupHandle",
     "edit",

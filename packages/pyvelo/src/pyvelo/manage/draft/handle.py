@@ -6,10 +6,11 @@ object has, and the reading and writing are functions here rather than methods.
 """
 
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Iterator, Mapping
-from typing import Any, override
+from collections.abc import Awaitable, Callable, Iterator, Mapping
+from typing import Any, NamedTuple, override
 
 from pyvelo.manage.draft.fields import DraftError
+from pyvelo.manage.draft.groups import GroupUsers
 from pyvelo.manage.draft.nodes import (
     Items,
     Node,
@@ -25,8 +26,19 @@ from pyvelo.manage.draft.nodes import (
 from pyvelo.manage.model.common import GLOBAL_SEGMENT, ResourceKey
 
 
+class GroupActions(NamedTuple):
+    """What the handle of an object group asks of its draft."""
+
+    find_users: Callable[[], Awaitable[GroupUsers]]
+    delete: Callable[[], None]
+
+
 class AddsGroups(ABC):
     """What adds an object group to a draft."""
+
+    @abstractmethod
+    def _group_actions(self, key: ResourceKey) -> GroupActions:
+        """What the handle of the group *key* can ask."""
 
     @abstractmethod
     def _add_group(self, key: ResourceKey, settings: Settings) -> Node:
@@ -74,6 +86,29 @@ class SwitchedHandle(Handle):
     def turn_off(self) -> None:
         """Turn it off and drop its settings."""
         section_at(self.__node__, ()).turn_off()
+
+
+class GroupHandle(Handle):
+    """A view onto an object group."""
+
+    __slots__: tuple[str, ...] = ("__actions__",)
+
+    __actions__: GroupActions
+
+    def __init__(self, node: Node, actions: GroupActions, /) -> None:
+        """View *node*, whose draft offers *actions*."""
+        super().__init__(node)
+        self.__actions__ = actions
+
+    async def used_by(self) -> GroupUsers:
+        """Each rule that uses the group now; this reads every profile and edge."""
+        self.__node__.check_held()
+        return await self.__actions__.find_users()
+
+    def delete(self) -> None:
+        """Delete the group; the plan refuses it while a rule still uses the group."""
+        self.__node__.check_held()
+        self.__actions__.delete()
 
 
 class RuleHandle(Handle):
