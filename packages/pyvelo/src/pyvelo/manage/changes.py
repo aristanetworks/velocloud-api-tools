@@ -71,6 +71,20 @@ class AddedItem(Change):
         return f"+ {self.setting}, {self.place}: {_shown(self.after)}"
 
 
+CREATED: Final = "+ created"
+DELETED: Final = "- deleted"
+
+
+@dataclass(frozen=True)
+class CreatedObject(Change):
+    """A new object, by its name; its settings follow as changes of their own."""
+
+    @override
+    def __str__(self) -> str:
+        """That it is new."""
+        return CREATED
+
+
 @dataclass(frozen=True)
 class MemberChange(Change):
     """A member of a list whose order does not count, added or removed."""

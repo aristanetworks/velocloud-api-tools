@@ -1,7 +1,7 @@
 """Reading the objects a draft edits, and those they refer to, from one enterprise."""
 
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Final, NamedTuple, Self
@@ -21,7 +21,7 @@ from pyvelo.manage.observe import (
     read_own_enterprise,
     read_profile,
 )
-from pyvelo.manage.ownership import Kind, is_object_group
+from pyvelo.manage.ownership import Kind, ObjectGroupKind, is_object_group
 from pyvelo.manage.read import Observation, read_resource
 from pyvelo.manage.snapshot import EdgeWire, ProfileWire, Snapshot, vco_id, vco_name
 from pyvelo.manage.state import StateError
@@ -33,6 +33,25 @@ OPEN_NEW: Final = "open a new draft"
 def label_of(key: ResourceKey) -> str:
     """*key* as a draft's errors and plans name it: profile Branch."""
     return f"{kind_noun(key.kind)} {key.name}"
+
+
+def opener_of(kind: Kind) -> str:
+    """The method of a draft that opens an object of *kind*."""
+    return kind_noun(kind).replace(" ", "_")
+
+
+def group_keys(
+    names: Mapping[ObjectGroupKind, Iterable[str]],
+) -> tuple[ResourceKey, ...]:
+    """The key of each object group, from the *names* of each kind."""
+    return tuple(ResourceKey(kind, name) for kind in names for name in names[kind])
+
+
+def group_named(name: str, keys: Iterable[ResourceKey]) -> ResourceKey | None:
+    """The object group of *keys*, of either kind, that has *name*, ignoring case."""
+    folded = name.casefold()
+    groups = (key for key in keys if is_object_group(key.kind))
+    return next((key for key in groups if key.name.casefold() == folded), None)
 
 
 @dataclass
@@ -65,9 +84,16 @@ class Enterprise:
         """Whether the enterprise has an object of *key*'s kind and name."""
         return any(vco_name(row) == key.name for row in self._rows(key.kind))
 
-    def missing(self, key: ResourceKey) -> str:
-        """That there is no *key*, and which names there are."""
-        names = sorted(vco_name(row) for row in self._rows(key.kind))
+    @property
+    def groups(self) -> tuple[ResourceKey, ...]:
+        """Every address group and service group."""
+        groups = self.listing.groups.items()
+        return group_keys({kind: map(vco_name, rows) for kind, rows in groups})
+
+    def missing(self, key: ResourceKey, new: Iterable[ResourceKey] = ()) -> str:
+        """That there is no *key*, and which names there are, *new* ones included."""
+        added = (each.name for each in new if each.kind == key.kind)
+        names = sorted({*(vco_name(row) for row in self._rows(key.kind)), *added})
         noun = kind_noun(key.kind)
         return f"no {noun} is named {key.name!r}; there is: {some_of(names)}"
 
@@ -77,15 +103,16 @@ class Enterprise:
             self.catalogue, self._profiles, self._edges, self.listing.groups
         )
 
-    def keep(self, read: Snapshot) -> None:
-        """Take the objects of *read*, a later reading, as they are now."""
+    def keep(self, read: Snapshot, ids: Mapping[ResourceKey, int]) -> None:
+        """Take the objects of *read*, a later reading, and *ids*, as they are now."""
+        self.ids.update(ids)
         self._profiles.update(read.profiles)
         self._edges.update(read.edges)
         now = read.object_groups
         self.listing = replace(
             self.listing,
             groups={
-                kind: [now[kind].get(vco_name(row), row) for row in rows]
+                kind: [*{**{vco_name(row): row for row in rows}, **now[kind]}.values()]
                 for kind, rows in self.listing.groups.items()
             },
         )

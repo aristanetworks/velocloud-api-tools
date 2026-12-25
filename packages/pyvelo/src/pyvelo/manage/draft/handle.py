@@ -5,6 +5,7 @@ under a name with double underscores on both sides, which sorts with those every
 object has, and the reading and writing are functions here rather than methods.
 """
 
+from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator, Mapping
 from typing import Any, override
 
@@ -21,7 +22,15 @@ from pyvelo.manage.draft.nodes import (
     section_at,
     segment_node,
 )
-from pyvelo.manage.model.common import GLOBAL_SEGMENT
+from pyvelo.manage.model.common import GLOBAL_SEGMENT, ResourceKey
+
+
+class AddsGroups(ABC):
+    """What adds an object group to a draft."""
+
+    @abstractmethod
+    def _add_group(self, key: ResourceKey, settings: Settings) -> Node:
+        """Add the new group *key* with *settings*."""
 
 
 class Handle:

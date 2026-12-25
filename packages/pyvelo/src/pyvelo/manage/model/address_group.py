@@ -38,7 +38,7 @@ class AddressGroup(UserModel):
     version: Literal[1] = 1
     """The file format version; always 1."""
     name: ObjectName
-    """The group's name, which rules use to refer to it."""
+    """The group's name, which rules use to refer to it; unique ignoring case."""
     renamed_from: RenamedFrom = None
     prefixes: SortedSet[IPv4Network] = ()
     """IPv4 prefixes such as 10.99.0.0/16, each once; none with host bits set."""

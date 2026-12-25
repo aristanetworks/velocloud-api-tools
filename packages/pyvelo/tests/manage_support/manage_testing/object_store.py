@@ -417,9 +417,9 @@ class ObjectStore:
         self._write()
         if type_ not in _GROUP_TYPES:
             raise self._validation("type", f"unknown object group type {type_}")
-        if self._named(_GROUP, type_, name):
+        if any(self._named(_GROUP, held, name) for held in _GROUP_TYPES):
             raise self._refused("Name must be Unique")
-        if type_ == _PORT_GROUP and self._named(_GROUP, type_, name, folded=True):
+        if self._named(_GROUP, type_, name, folded=True):
             raise self._refused("Internal error")
         self._check_rows(type_, data)
         row = self._new_object(_GROUP, type_, name, data, params.get("description"))
