@@ -1,7 +1,10 @@
-"""Refusing a profile port made switched while an edge has its own subinterfaces on it.
+"""Refusing a port change that deletes the subinterfaces only an edge has on the port.
 
-The VCO deletes them without a word, unless the edge overrides the port.
+Making the profile's port switched does, unless the edge overrides it; so does an
+override, whose row is built from the profile's.
 """
+
+from collections.abc import Iterator
 
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.core.json import whole
@@ -11,24 +14,23 @@ from pyvelo.manage.bindings.resources_get import edge_family
 from pyvelo.manage.flatten import render_path
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import ResourceKey
+from pyvelo.manage.model.common import names_of
 from pyvelo.manage.own_rules import edges_on
 from pyvelo.manage.plan import Plan, removed_edges
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.profile_refusals import applied_changes, profile_write
 from pyvelo.manage.read import Seen
 from pyvelo.manage.snapshot import EdgeWire, Snapshot, vco_id, vco_name
+from pyvelo.manage.steps import holding
 from pyvelo.manage.subinterface_refusals import (
-    PortRow,
     deleted_by_switching,
     made_switched,
 )
 
 
-def _own_subinterfaces(edge: EdgeWire, port: PortRow) -> list[int]:
+def _own_subinterfaces(edge: EdgeWire, port: str) -> list[int]:
     """The subinterfaces that only *edge* has on *port*, which it does not override."""
-    if edge_family(edge) != port.family:
-        return []
-    row = named_row(rows_at(module_data(edge, "deviceSettings"), *ROUTED), port.port)
+    row = named_row(rows_at(module_data(edge, "deviceSettings"), *ROUTED), port)
     if row is None or row.get("override") is True:
         return []
     return sorted(
@@ -76,6 +78,33 @@ async def edge_subinterface_problems(
             for port in ports
             for edge in edges
             if vco_id(edge.record) not in removed
-            and (own := _own_subinterfaces(edge, port))
+            and edge_family(edge) == port.family
+            and (own := _own_subinterfaces(edge, port.port))
         ]
     return problems
+
+
+def override_subinterface_problems(
+    documents: Documents, seen: Seen, snapshot: Snapshot, plan: Plan
+) -> Iterator[Problem]:
+    """Each port that *plan* makes an edge override, deleting its own subinterfaces."""
+    for key, changes in applied_changes(plan).items():
+        edge = snapshot.edges.get(key.name) if key.kind == "Edge" else None
+        held = seen[key].held if key in seen else {}
+        if edge is None or holding("Edge", held, "deviceSettings") is not None:
+            continue
+        ports: set[str] = set()
+        for change in changes:
+            match change.path:
+                case ("overrides", "interfaces", port, *_):
+                    ports.add(port)
+                case _:
+                    pass
+        for port in sorted(ports):
+            if own := _own_subinterfaces(edge, port):
+                yield Problem(
+                    documents.files.get(key),
+                    render_path(("overrides", "interfaces", port)),
+                    f"overriding {port} would delete the edge's own subinterfaces on"
+                    f" it: {names_of(map(str, own))}; delete them in the VCO first",
+                )
