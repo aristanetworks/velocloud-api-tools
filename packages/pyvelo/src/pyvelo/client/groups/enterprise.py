@@ -173,6 +173,23 @@ class EnterpriseGroup(Group):
     applies the rest and records the split as the read's ``filter_report``, with
     *quick_search*, which is matched literally."""
 
+    _edge_rows = PagedRead(
+        attributes=read("inventory"),
+        method="enterprise/getEnterpriseEdges",
+        request=GetEnterpriseEdges,
+        item=_Row,
+    )
+
+    @helper(_edge_rows.attributes)
+    def get_enterprise_edge_rows(
+        self, request: GetEnterpriseEdges, filters: Filter | None = None
+    ) -> Paged[dict[str, Any]]:
+        """The ``get_enterprise_edges`` read, each edge as the JSON object it came as.
+
+        The VCO has to apply all of *filters*, as it does ``EVERY_EDGE_STATE``.
+        """
+        return self._edge_rows.where(filters).send(request).map(_row_json)
+
     get_enterprise_edge_links = ExpandedRead(
         attributes=read("inventory"),
         method="enterprise/getEnterpriseEdges",

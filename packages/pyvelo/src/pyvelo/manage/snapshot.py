@@ -154,16 +154,24 @@ def _shown(names: Iterable[Module]) -> str:
     return ", ".join(MODULE_NAMES[name] for name in sorted(names))
 
 
-def _required(
+def _named(
     modules: Mapping[str, dict[str, Json]], names: frozenset[Module]
 ) -> dict[str, dict[str, Json]]:
+    """The modules *names*; ValueError when one is missing."""
     missing: list[Module] = [n for n in names if n not in modules]
     if missing:
         raise ValueError(f"its configuration lacks module {_shown(missing)}")
-    empty: list[Module] = [n for n in names if not is_dict(modules[n].get("data"))]
+    return {name: modules[name] for name in names}
+
+
+def _required(
+    modules: Mapping[str, dict[str, Json]], names: frozenset[Module]
+) -> dict[str, dict[str, Json]]:
+    found = _named(modules, names)
+    empty: list[Module] = [n for n in names if not is_dict(found[n].get("data"))]
     if empty:
         raise ValueError(f"its module {_shown(empty)} holds no data object")
-    return {name: modules[name] for name in names}
+    return found
 
 
 def profile_wire(
@@ -198,28 +206,35 @@ def _listed_modules(configuration: Mapping[str, Json]) -> dict[str, dict[str, Js
     return modules_by_name(_rows(configuration["modules"]))
 
 
-def _own_and_profile(
-    stack: Sequence[Mapping[str, Json]],
-) -> tuple[Mapping[str, Json], Mapping[str, Json]]:
-    match stack:
-        case [own, profile]:
-            return own, profile
-        case _:
-            raise ValueError(
-                f"its configuration stack holds {len(stack)} configurations"
-            )
+def profile_rule_modules(row: Mapping[str, Json]) -> dict[str, dict[str, Json]]:
+    """The modules with rules of a profile listed with its modules and their refs."""
+    modules = _required(_listed_modules(row), frozenset(RULE_MODULES))
+    without: list[Module] = [
+        name for name in RULE_MODULES if not is_dict(modules[name].get("refs"))
+    ]
+    if without:
+        raise ValueError(f"its module {_shown(without)} holds no references")
+    return modules
 
 
-def own_rule_modules(
-    stack: Sequence[Mapping[str, Json]],
-) -> dict[str, dict[str, Json]]:
-    """The modules with rules that an edge has of its own, by name.
+def edge_rule_modules(row: Mapping[str, Json]) -> dict[str, dict[str, Json]]:
+    """The modules with rules that an edge listed with its configuration has of its own.
 
-    One that its configuration does not list is left out: it has no such rules.
+    One that is listed as not the edge's own is left out: it has no such rules.
     """
-    own, _ = _own_and_profile(stack)
-    modules = _listed_modules(own)
-    return _required(modules, frozenset(RULE_MODULES) & modules.keys())
+    configuration = row.get("configuration")
+    listed = configuration.get("enterprise") if is_dict(configuration) else None
+    if not is_dict(listed):
+        raise ValueError("its configuration is not in the answer")
+    modules = _named(_listed_modules(listed), frozenset(RULE_MODULES))
+    own: dict[str, dict[str, Json]] = {}
+    for name in RULE_MODULES:
+        module = modules[name]
+        if is_dict(data := module.get("edgeSpecificData")):
+            own[name] = {"data": data}
+        elif module.get("isEdgeSpecific") != 0:
+            raise ValueError(f"its module {MODULE_NAMES[name]} holds no data object")
+    return own
 
 
 def edge_from_stack(
@@ -231,7 +246,13 @@ def edge_from_stack(
 
     Its profile is the one in *profiles* of that name, else the stack's.
     """
-    own, profile = _own_and_profile(stack)
+    match stack:
+        case [own, profile]:
+            pass
+        case _:
+            raise ValueError(
+                f"its configuration stack holds {len(stack)} configurations"
+            )
     found = profiles.get(vco_name(profile))
     if found is None:
         found = profile_wire(profile, _listed_modules(profile))

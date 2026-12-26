@@ -2,15 +2,19 @@
 
 import asyncio
 from collections import Counter
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
 
 import httpx2
+from pydantic import MISSING
 
-from pyvelo.client.enums.edge import GetEnterpriseEdgeListWith
+from pyvelo.client.enums.edge import GetEdgesWith, GetEnterpriseEdgeListWith
 from pyvelo.client.enums.enterprise import EnterpriseServiceType
-from pyvelo.client.enums.profiles import GetConfigurationWith
+from pyvelo.client.enums.profiles import (
+    GetConfigurationWith,
+    GetEnterpriseConfigurationsWith,
+)
 from pyvelo.client.groups.enterprise import enterprise_identity
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.client.schemas.configuration import (
@@ -19,8 +23,10 @@ from pyvelo.client.schemas.configuration import (
     GetIdentifiableApplications,
 )
 from pyvelo.client.schemas.edge import GetEdgeConfigurationStack
+from pyvelo.client.schemas.edge_filter_spec import EVERY_EDGE_STATE
 from pyvelo.client.schemas.enterprise import (
     GetEnterpriseEdgeList,
+    GetEnterpriseEdges,
     GetEnterpriseServices,
     GetObjectGroups,
 )
@@ -42,7 +48,6 @@ from pyvelo.manage.snapshot import (
     modules_by_name,
     names_by_logical_id,
     object_rows,
-    own_rule_modules,
     profile_wire,
     vco_id,
     vco_name,
@@ -50,6 +55,8 @@ from pyvelo.manage.snapshot import (
 from pyvelo.resolvers.application import category_names
 
 _FAILED: Final = (VcoError, httpx2.HTTPError, ValueError, TypeError)
+_CONFIGURATIONS_A_PAGE: Final = 100
+"""Edges in one answer that holds each one's configuration, often 15 KB or more."""
 _SERVICES: Final = (
     (EnterpriseServiceType.EDGE_HUB, "hub"),
     (EnterpriseServiceType.CLOUD_SECURITY_SERVICE, "cloud security"),
@@ -68,21 +75,6 @@ async def checked_read[T](what: str, read: Awaitable[T]) -> T:
         raise ObserveError(f"cannot read {what}: {error}") from error
 
 
-async def _read_stack[T](
-    client: VcoClientProtocol,
-    record: Mapping[str, Json],
-    enterprise_id: int,
-    read: Callable[[Sequence[Mapping[str, Json]]], T],
-) -> T:
-    request = GetEdgeConfigurationStack(
-        edge_id=vco_id(record), enterprise_id=enterprise_id
-    )
-    try:
-        return read(await client.edge.get_edge_configuration_stack_rows(request))
-    except _FAILED as error:
-        raise ObserveError(f"cannot read edge {vco_name(record)!r}: {error}") from error
-
-
 async def read_edge(
     client: VcoClientProtocol,
     record: Mapping[str, Json],
@@ -90,19 +82,14 @@ async def read_edge(
     profiles: Mapping[str, ProfileWire],
 ) -> EdgeWire:
     """The edge *record* names, with its configuration stack."""
-    return await _read_stack(
-        client,
-        record,
-        enterprise_id,
-        lambda stack: edge_from_stack(record, stack, profiles),
+    request = GetEdgeConfigurationStack(
+        edge_id=vco_id(record), enterprise_id=enterprise_id
     )
-
-
-async def read_edge_rules(
-    client: VcoClientProtocol, record: Mapping[str, Json], enterprise_id: int
-) -> dict[str, dict[str, Json]]:
-    """The modules with rules that the edge *record* names has of its own."""
-    return await _read_stack(client, record, enterprise_id, own_rule_modules)
+    try:
+        stack = await client.edge.get_edge_configuration_stack_rows(request)
+        return edge_from_stack(record, stack, profiles)
+    except _FAILED as error:
+        raise ObserveError(f"cannot read edge {vco_name(record)!r}: {error}") from error
 
 
 def _chosen(
@@ -199,13 +186,17 @@ class Listing:
 
 
 async def list_profiles(
-    client: VcoClientProtocol, enterprise_id: int
+    client: VcoClientProtocol,
+    enterprise_id: int,
+    with_: Sequence[GetEnterpriseConfigurationsWith] = (),
 ) -> list[dict[str, Json]]:
-    """Every profile's row, without its modules; ObserveError if it fails."""
+    """Every profile's row, with what *with_* adds; ObserveError if it fails."""
     return await checked_read(
         "the profile list",
         client.enterprise.get_enterprise_configuration_rows(
-            GetEnterpriseConfigurations(enterprise_id=enterprise_id)
+            GetEnterpriseConfigurations(
+                enterprise_id=enterprise_id, with_=[*with_] or MISSING
+            )
         ),
     )
 
@@ -220,6 +211,26 @@ async def list_edges(
         "the edge list",
         client.enterprise.get_enterprise_edge_list_rows(
             GetEnterpriseEdgeList(enterprise_id=enterprise_id, with_=[*with_])
+        ),
+    )
+
+
+async def list_edge_configurations(
+    client: VcoClientProtocol, enterprise_id: int
+) -> list[dict[str, Json]]:
+    """Every edge's row with its own rules, in few calls; ObserveError if one fails.
+
+    The device settings in it are not complete, and no module has its references.
+    """
+    return await checked_read(
+        "the edges' own rules",
+        client.enterprise.get_enterprise_edge_rows(
+            GetEnterpriseEdges(
+                enterprise_id=enterprise_id,
+                with_=[GetEdgesWith.CONFIGURATION],
+                limit=_CONFIGURATIONS_A_PAGE,
+            ),
+            EVERY_EDGE_STATE,
         ),
     )
 

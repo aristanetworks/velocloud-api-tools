@@ -1,30 +1,28 @@
 """Finding the rules that use an object group, over every profile and edge."""
 
-import asyncio
-import time
-from collections.abc import Awaitable, Callable, Iterator, Mapping
-from dataclasses import dataclass, field
-from typing import Final, NamedTuple
+from collections.abc import Callable, Iterator, Mapping
+from functools import partial
+from typing import NamedTuple
 
+from pyvelo.client.enums.profiles import GetEnterpriseConfigurationsWith
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.core.json import Json
 from pyvelo.manage.bindings.group_use import stored_uses
 from pyvelo.manage.markers import references
 from pyvelo.manage.model import Profile, Resource, ResourceKey, kind_noun
 from pyvelo.manage.model.common import GLOBAL_SEGMENT
-from pyvelo.manage.observe import (
-    ObserveError,
-    list_edges,
-    list_profiles,
-    read_edge_rules,
-    read_profile,
+from pyvelo.manage.observe import list_edge_configurations, list_profiles
+from pyvelo.manage.ownership import is_object_group
+from pyvelo.manage.snapshot import (
+    MODULE_NAMES,
+    RULE_MODULES,
+    RuleModule,
+    edge_rule_modules,
+    profile_rule_modules,
+    vco_name,
 )
-from pyvelo.manage.ownership import Kind, is_object_group
-from pyvelo.manage.snapshot import MODULE_NAMES, RULE_MODULES, RuleModule, vco_name
 
-_AT_ONCE: Final = 4
-_READS_IN_5_SECONDS: Final = 30
-"""Leaves room, under the VCO's limit, for the calls that follow the lookup."""
+type _Modules = Mapping[str, dict[str, Json]]
 
 
 class GroupUse(NamedTuple):
@@ -66,76 +64,47 @@ class FoundUses(NamedTuple):
     not_checked: tuple[NotChecked, ...]
 
 
-_now = time.monotonic
-_pause = asyncio.sleep
-
-
-@dataclass
-class _Pace:
-    """Spaces reads: a few at once, and a limited number in each 5 seconds."""
-
-    _gate: asyncio.Semaphore = field(
-        default_factory=lambda: asyncio.Semaphore(_AT_ONCE)
-    )
-    _next: float = 0.0
-
-    async def run[T](self, read: Callable[[], Awaitable[T]]) -> T:
-        async with self._gate:
-            now = _now()
-            start = max(now, self._next)
-            self._next = start + 5 / _READS_IN_5_SECONDS
-            await _pause(start - now)
-            return await read()
-
-
 async def group_uses(
     client: VcoClientProtocol, enterprise_id: int, groups: Mapping[str, ResourceKey]
 ) -> FoundUses:
     """Each rule that uses one of *groups*, given by logical ID, as stored now.
 
-    It reads every profile and every edge; ObserveError if they cannot be listed.
+    It lists every profile and edge with its rules; ObserveError if that fails. An
+    edge that only lists a group, with no rule that uses it, is not found.
     """
-    pace = _Pace()
-    profiles = await list_profiles(client, enterprise_id)
-    edges = await list_edges(client, enterprise_id)
-
-    async def look(
-        kind: Kind,
-        row: Mapping[str, Json],
-        read: Callable[[], Awaitable[Mapping[str, dict[str, Json]]]],
-    ) -> FoundUses:
-        user = ResourceKey(kind, vco_name(row))
+    profiles = await list_profiles(
+        client,
+        enterprise_id,
+        [
+            GetEnterpriseConfigurationsWith.MODULES,
+            GetEnterpriseConfigurationsWith.REFS,
+        ],
+    )
+    edges = await list_edge_configurations(client, enterprise_id)
+    read: list[tuple[ResourceKey, Callable[[], _Modules]]] = [
+        *(
+            (ResourceKey("Profile", vco_name(row)), partial(profile_rule_modules, row))
+            for row in profiles
+        ),
+        *(
+            (ResourceKey("Edge", vco_name(row)), partial(edge_rule_modules, row))
+            for row in edges
+        ),
+    ]
+    uses: list[GroupUse] = []
+    not_checked: list[NotChecked] = []
+    for user, modules in read:
         try:
-            modules = await pace.run(read)
-        except ObserveError as error:
-            return FoundUses((), (NotChecked(user, str(error)),))
-        found = stored_uses(modules, groups)
-        return FoundUses(
-            tuple(
-                GroupUse(
-                    groups[use.logical_id], user, use.module, use.segment, use.rule
-                )
-                for use in found
-            ),
-            (),
+            stored = stored_uses(modules(), groups)
+        except (ValueError, TypeError) as error:
+            reason = f"cannot read {kind_noun(user.kind)} {user.name!r}: {error}"
+            not_checked.append(NotChecked(user, reason))
+            continue
+        uses += (
+            GroupUse(groups[use.logical_id], user, use.module, use.segment, use.rule)
+            for use in stored
         )
-
-    async def profile_modules(row: Mapping[str, Json]) -> Mapping[str, dict[str, Json]]:
-        return (await read_profile(client, row, enterprise_id)).modules
-
-    def look_at_profile(row: Mapping[str, Json]) -> Awaitable[FoundUses]:
-        return look("Profile", row, lambda: profile_modules(row))
-
-    def look_at_edge(row: Mapping[str, Json]) -> Awaitable[FoundUses]:
-        return look("Edge", row, lambda: read_edge_rules(client, row, enterprise_id))
-
-    found = await asyncio.gather(
-        *map(look_at_profile, profiles), *map(look_at_edge, edges)
-    )
-    return FoundUses(
-        tuple(use for each in found for use in each.uses),
-        tuple(missed for each in found for missed in each.not_checked),
-    )
+    return FoundUses(tuple(uses), tuple(not_checked))
 
 
 def stated_uses(user: ResourceKey, value: Resource) -> Iterator[GroupUse]:

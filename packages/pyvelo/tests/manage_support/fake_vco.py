@@ -12,7 +12,7 @@ from fake_vco_behaviours import assign, install
 from fake_vco_hubs import install as install_hubs
 from fake_vco_renames import RENAME_HANDLERS
 from fake_vco_renames import install as install_renames
-from fake_vco_seed import seed
+from fake_vco_seed import Row, seed
 from lab_stages import FIXTURES
 from lab_vco import ENTERPRISE, LOGICAL_ID, catalogue, enterprise_row
 from manage_testing import (
@@ -30,6 +30,8 @@ from pyvelo.manage.snapshot import Snapshot
 from pyvelo.wire.families import family_of
 
 CALL_CAP: Final = 2000
+EDGES: Final = "enterprise/getEnterpriseEdges"
+PROFILES: Final = "enterprise/getEnterpriseConfigurations"
 EDGE_LIST: Final = "enterprise/getEnterpriseEdgeList"
 CLONE: Final = "configuration/cloneEnterpriseTemplate"
 SECRETS: Final = "edge/setSecureDeviceSecretsOption"
@@ -63,6 +65,7 @@ class FakeVco:
         self._fail: dict[str, set[int]] = {}
         self._unchanged: set[str] = set()
         self._before: dict[str, Callable[[], None]] = {}
+        self._edits: dict[str, tuple[str, Callable[[Row], None]]] = {}
         self.after: dict[str, Callable[[dict[str, Json], Json], None]] = {}
         seed(self.store, stage, root)
         install(self)
@@ -90,6 +93,11 @@ class FakeVco:
     def edit_before_next(self, method: str, edit: Callable[[], None]) -> None:
         self._before[method] = edit
 
+    def edit_in_next_answer(
+        self, method: str, name: str, edit: Callable[[Row], None]
+    ) -> None:
+        self._edits[method] = (name, edit)
+
     def leave_unchanged(self, method: str) -> None:
         self._unchanged.add(method)
 
@@ -111,6 +119,8 @@ class FakeVco:
             answered = self._serve_unchanged(request, method, params)
         else:
             answered = self._serve(request, method, params)
+        if (named := self._edits.pop(method, None)) is not None:
+            answered = _edited(answered, *named)
         if number in self._lose.get(method, ()):
             raise httpx2.ReadTimeout("the answer was lost", request=request)
         return answered
@@ -193,6 +203,18 @@ class FakeVco:
             if recent:
                 row["recentLinks"] = copy_json(held.get("recentLinks", []))
         return answer
+
+
+def _edited(
+    answered: httpx2.Response, name: str, edit: Callable[[Row], None]
+) -> httpx2.Response:
+    """*answered* with *edit* applied to the row that is named *name*."""
+    body = cast("dict[str, Any]", answered.json())
+    result = body["result"]
+    rows = result if isinstance(result, list) else result["data"]
+    (row,) = (row for row in rows if row["name"] == name)
+    edit(row)
+    return httpx2.Response(200, json=body)
 
 
 def held(

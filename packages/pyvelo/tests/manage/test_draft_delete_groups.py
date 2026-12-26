@@ -1,4 +1,3 @@
-import asyncio
 from collections.abc import Callable
 from pathlib import Path
 from typing import Final
@@ -12,11 +11,11 @@ from draft_helpers import (
     replace_group,
     stored_object,
 )
-from execute_helpers import writes
-from fake_vco import EDGE_LIST, UPDATE, FakeVco
+from execute_helpers import edge_configuration_named, writes
+from fake_vco import EDGES, PROFILES, UPDATE, FakeVco, held
 from fake_vco_groups import DELETE_GROUP, INSERT_GROUP
 from fake_vco_renames import UPDATE_GROUP
-from pyvelo.manage import group_use
+from fake_vco_seed import Row
 from pyvelo.manage.draft import (
     AddressGroupHandle,
     ApplyStoppedError,
@@ -31,20 +30,11 @@ from pyvelo.manage.model.rule_match import GroupRef
 PROFILE: Final = "ut1-spoke"
 EDGE: Final = "ut1-spoke-1"
 GROUP: Final = "ut1-dc-servers"
-STACK: Final = "edge/getEdgeConfigurationStack"
 UNREAD: Final = (
     "address group visitors: not deleted, as some of its entries cannot be read"
 )
 GROUPS: Final = [("address_group", "visitors"), ("service_group", "web")]
 """The kind of each new group, as a rule names it, and its name."""
-
-
-@pytest.fixture(autouse=True)
-def _no_waits(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def pass_by(_seconds: float) -> None:
-        await asyncio.sleep(0)
-
-    monkeypatch.setattr(group_use, "_pause", pass_by)
 
 
 async def add_with_rules(fake: FakeVco) -> None:
@@ -171,13 +161,20 @@ async def test_a_rule_of_an_edges_own_blocks_a_delete_even_if_it_cannot_be_read(
     assert writes(fake) == []
 
 
+def lose_configuration(fake: FakeVco) -> None:
+    def lose(row: Row) -> None:
+        del row["configuration"]
+
+    fake.edit_in_next_answer(EDGES, EDGE, lose)
+
+
 async def test_an_edge_that_cannot_be_read_blocks_a_delete(fake: FakeVco) -> None:
     async with edit(fake.client()) as draft:
         spare = draft.new_address_group("spare", prefixes=["10.30.0.0/16"])
         _ = await draft.plan()
         _ = await draft.apply()
         assert str(await spare.used_by()) == "address group spare: no rule uses it"
-        fake.fail_next(STACK)
+        lose_configuration(fake)
         users = await spare.used_by()
         assert (users.uses, len(users.not_checked)) == ((), 1)
         assert (
@@ -185,7 +182,7 @@ async def test_an_edge_that_cannot_be_read_blocks_a_delete(fake: FakeVco) -> Non
             in str(users)
         )
         spare.delete()
-        fake.fail_next(STACK)
+        lose_configuration(fake)
         (why,) = (await draft.plan()).refused
         assert why.startswith(
             "no group is deleted while an object is not checked: cannot read edge 'ut1-"
@@ -193,16 +190,22 @@ async def test_an_edge_that_cannot_be_read_blocks_a_delete(fake: FakeVco) -> Non
         plan = await draft.plan()
         assert plan.refused == ()
         sent = writes(fake)
-        fake.fail_next(STACK)
+        lose_configuration(fake)
         with pytest.raises(DraftError, match="nothing was sent"):
             _ = await draft.apply()
     assert writes(fake) == sent == [INSERT_GROUP]
 
 
-async def test_a_list_that_cannot_be_read_stops_the_lookup(fake: FakeVco) -> None:
+@pytest.mark.parametrize(
+    ("method", "told"),
+    [(PROFILES, "the profile list"), (EDGES, "the edges' own rules")],
+)
+async def test_a_list_that_cannot_be_read_stops_the_lookup(
+    fake: FakeVco, method: str, told: str
+) -> None:
     async with edit(fake.client()) as draft:
-        fake.fail_next(EDGE_LIST)
-        with pytest.raises(DraftError, match="cannot read the edge list"):
+        fake.fail_next(method)
+        with pytest.raises(DraftError, match=f"cannot read {told}"):
             _ = await (await draft.address_group(GROUP)).used_by()
 
 
@@ -269,6 +272,27 @@ async def test_an_edge_without_rules_of_its_own_does_not_block_a_delete(
         _ = await draft.plan()
         _ = await draft.apply()
     assert writes(fake) == [INSERT_GROUP, DELETE_GROUP]
+
+
+async def test_a_group_that_an_edge_lists_in_no_rule_stops_the_delete_with_the_reason(
+    fake: FakeVco,
+) -> None:
+    async with edit(fake.client()) as draft:
+        spare = draft.new_address_group("spare", prefixes=["10.30.0.0/16"])
+        _ = await draft.plan()
+        _ = await draft.apply()
+        made = stored_object(fake, "spare")
+        held(fake, edge_configuration_named(fake, EDGE), "firewall")["refs"] = {
+            "objectGroup:addressGroup": {
+                "enterpriseObjectId": made["id"],
+                "logicalId": made["logicalId"],
+            }
+        }
+        spare.delete()
+        assert (await draft.plan()).refused == ()
+        with pytest.raises(ApplyStoppedError, match="still refers to it although none"):
+            _ = await draft.apply()
+    assert "spare" in {row["name"] for row in fake.store.objects.values()}
 
 
 async def test_a_group_renamed_before_an_unrelated_apply_is_not_lost_sight_of(

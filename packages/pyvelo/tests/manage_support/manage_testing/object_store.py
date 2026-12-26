@@ -46,6 +46,7 @@ _NAME_IN_DATA: Final = frozenset({"netflowCollector", "netflowFilter"})
 _FIRST_ID: Final = 90_000
 _TIME: Final = "2024-01-01T00:00:00.000Z"
 _EDGE_CONFIGURATION: Final = "Edge Specific Profile"
+_EDGE_DATA_LISTED: Final = frozenset({"QOS", "firewall"})
 _DELEGATED: Final = {"delegateToEnterprise": True, "delegateToEnterpriseProxy": True}
 
 
@@ -102,6 +103,17 @@ def _flat_refs(refs: object) -> list[dict[str, Any]]:
             cast("dict[str, Any]", item) for item in items if isinstance(item, dict)
         )
     return found
+
+
+def _state_kept(condition: Mapping[str, Any] | None, state: str) -> bool:
+    """Whether an edge of *state* passes *condition*, which names edge states only."""
+    if condition is None:
+        return True
+    if "or" in condition:
+        return any(_state_kept(part, state) for part in condition["or"])
+    if condition["field"] != "edgeState":
+        raise AssertionError(f"filter on {condition['field']} is not answered")
+    return (state == condition["value"]) is (condition["operator"] == "is")
 
 
 class ObjectStore:
@@ -169,6 +181,7 @@ class ObjectStore:
             "edge/edgeProvision": self._provision_edge,
             "edge/deleteEdge": self._delete_edge,
             "enterprise/getEnterpriseEdgeList": self._list_edges,
+            "enterprise/getEnterpriseEdges": self._page_edges,
             "license/getEnterpriseEdgeLicenses": self._list_licenses,
             "enterprise/decodeEnterpriseKey": self._decode_key,
         }
@@ -555,12 +568,32 @@ class ObjectStore:
         return {"rows": 1}
 
     def _list_profiles(self, params: dict[str, Any]) -> object:
-        del params
-        return [
+        with_ = params.get("with") or ()
+        rows = [
             copy_json(config)
             for config in self.store.configurations.values()
             if config.get("name") != _EDGE_CONFIGURATION
         ]
+        if "modules" in with_:
+            for row in rows:
+                row["modules"] = [
+                    self._listed_module(module, refs="refs" in with_)
+                    for module in self._modules_of(row["id"])
+                ]
+        return rows
+
+    def _modules_of(self, config_id: int) -> list[dict[str, Any]]:
+        return [
+            row
+            for row in self.store.rows.values()
+            if row.get("configurationId") == config_id
+        ]
+
+    @staticmethod
+    def _listed_module(module: Mapping[str, Any], *, refs: bool) -> dict[str, Any]:
+        row = copy_json(dict(module))
+        found = row.pop("refs", None)
+        return {**row, "refs": found or {}} if refs else row
 
     def _clone_template(self, params: dict[str, Any]) -> object:
         path = "configuration/cloneEnterpriseTemplate"
@@ -684,6 +717,46 @@ class ObjectStore:
         if "site" in named:
             row["site"] = copy_json(edge.get("site"))
         return row | self._enterprise()
+
+    def _own_modules(self, stack: ConfigurationStack) -> list[dict[str, Any]]:
+        """Each module of the edge or its profile, with the edge's own rules."""
+        own = {row["name"]: row for row in self._modules_of(stack.edge)}
+        listed = {row["name"] for row in self._modules_of(stack.profile)} | own.keys()
+        return [
+            {
+                "name": name,
+                "type": "ENTERPRISE",
+                "version": own.get(name, {}).get("version"),
+                "isEdgeSpecific": int(name in own),
+            }
+            | (
+                {"edgeSpecificData": copy_json(own[name].get("data"))}
+                if name in own and name in _EDGE_DATA_LISTED
+                else {}
+            )
+            for name in sorted(listed)
+        ]
+
+    def _page_edges(self, params: dict[str, Any]) -> object:
+        with_ = params.get("with") or []
+        rows: list[dict[str, Any]] = []
+        for edge_id, edge in sorted(self.store.edges.items()):
+            state = edge.get("edgeState", "NEVER_ACTIVATED")
+            if not _state_kept(params.get("filters"), state):
+                continue
+            row = self._edge_row(edge, with_) | {"edgeState": state}
+            if "configuration" in row:
+                stack = self.store.stacks[edge_id]
+                row["configuration"]["enterprise"]["modules"] = self._own_modules(stack)
+            rows.append(row)
+        start, limit = int(params.get("nextPageLink") or 0), params["limit"]
+        end = start + limit
+        more = end < len(rows)
+        link = {"nextPageLink": str(end)} if more else {}
+        return {
+            "metaData": {"more": more, "limit": limit, **link},
+            "data": rows[start:end],
+        }
 
     def _list_edges(self, params: dict[str, Any]) -> object:
         with_ = params.get("with") or []
