@@ -74,6 +74,7 @@ Profile ut1-hub
   segments["Global Segment"].vpn.hubs = []
   version = 1
 Edge ut1-hub-1
+  high_availability.mode = "none"
   interfaces.GE1 = {}
   interfaces.GE2 = {}
   interfaces.GE3 = {}

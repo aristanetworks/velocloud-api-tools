@@ -22,6 +22,7 @@ from pyvelo.manage.bindings.puts import (
     EDGE_OVERRIDES_PUT,
     EDGE_PUTS,
     EDGE_VLANS_PUT,
+    HIGH_AVAILABILITY_PUT,
     LOCAL_VLANS_PUT,
     WAN_LINKS_PUT,
 )
@@ -81,6 +82,7 @@ def test_edge_puts_are_registered() -> None:
         LOCAL_VLANS_PUT,
         EDGE_OVERRIDES_PUT,
         WAN_LINKS_PUT,
+        HIGH_AVAILABILITY_PUT,
     )
 
 

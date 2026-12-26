@@ -15,6 +15,7 @@ from put_frames_firewall import (
     without_domains,
     without_prefixes,
 )
+from put_frames_ha import HA_KEYS, ha_rows, without_ha
 from put_frames_lan import (
     EDGE_INTERFACE_KEYS,
     EDGE_VLAN_KEYS,
@@ -155,6 +156,9 @@ PUT_FRAMES: Final[dict[tuple[str, str], Frame]] = {
         without_in_segments("bgp", "routeMapsVersion"),
     ),
     ("Edge", "wan_links"): Frame("WAN", link_rows, WAN_LINK_KEYS, without_links),
+    ("Edge", "high_availability"): Frame(
+        "deviceSettings", ha_rows, HA_KEYS, without_ha
+    ),
     ("AddressGroup", "prefixes"): Frame(
         "object", object_rows, frozenset(), without_prefixes
     ),

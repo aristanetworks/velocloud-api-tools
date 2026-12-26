@@ -31,6 +31,7 @@ from pyvelo.manage.model.edge_overrides import (
     vlans_taken_over,
 )
 from pyvelo.manage.model.edge_vlans import EdgeVlan, LocalVlan, VlanOverride
+from pyvelo.manage.model.high_availability import HighAvailability
 from pyvelo.manage.model.wan_link import WanLink, wan_link_problems
 from pyvelo.manage.ownership import CreateOnly, KeysOf, OwnedWhenStated, Ref
 
@@ -120,6 +121,8 @@ class Edge(UserModel):
     """The Edge's own settings per segment, by segment name."""
     wan_links: Annotated[dict[Name, WanLink] | None, OwnedWhenStated()] = None
     """User-defined WAN links, by name, owned whole when stated; absent leaves them."""
+    high_availability: Annotated[HighAvailability | None, OwnedWhenStated()] = None
+    """A pair of Edges, or none; absent leaves what the VCO has."""
     overrides: Annotated[EdgeOverrides | None, AfterValidator(_nothing_is_absent)] = (
         None
     )

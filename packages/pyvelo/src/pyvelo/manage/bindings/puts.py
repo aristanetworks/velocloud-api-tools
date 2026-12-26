@@ -54,6 +54,8 @@ from pyvelo.manage.bindings.edge_lan import (
 from pyvelo.manage.bindings.edge_lan_put import LanEdit, LanStep, put_lan
 from pyvelo.manage.bindings.firewall_get import FIREWALL
 from pyvelo.manage.bindings.firewall_put import put_firewall
+from pyvelo.manage.bindings.high_availability_get import HIGH_AVAILABILITY
+from pyvelo.manage.bindings.high_availability_put import put_high_availability
 from pyvelo.manage.bindings.interfaces_get import INTERFACES
 from pyvelo.manage.bindings.interfaces_put import put_models
 from pyvelo.manage.bindings.resources_get import (
@@ -144,6 +146,7 @@ EDGE_INTERFACES_PUT: Final = LanPut(EDGE_INTERFACES, LanEdit.interfaces)
 LOCAL_VLANS_PUT: Final = LanPut(LOCAL_VLANS, LanEdit.local)
 EDGE_OVERRIDES_PUT: Final = LanPut(EDGE_OVERRIDES, LanEdit.overrides)
 WAN_LINKS_PUT: Final = Put(WAN_LINKS, put_wan_links)
+HIGH_AVAILABILITY_PUT: Final = Put(HIGH_AVAILABILITY, put_high_availability)
 BGP_PUT: Final = SegmentPut(BGP, put_bgp)
 VPN_PUT: Final = SegmentPut(VPN, put_vpn)
 CLOUD_SECURITY_PUT: Final = SegmentPut(CLOUD_SECURITY, put_cloud_security)
@@ -175,6 +178,7 @@ EDGE_PUTS: Final[tuple[ResourcePut[EdgeWire], ...]] = checked_puts(
         LOCAL_VLANS_PUT,
         EDGE_OVERRIDES_PUT,
         WAN_LINKS_PUT,
+        HIGH_AVAILABILITY_PUT,
     ),
     EDGE,
 )

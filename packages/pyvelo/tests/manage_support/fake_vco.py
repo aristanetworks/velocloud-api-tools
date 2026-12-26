@@ -9,6 +9,7 @@ from typing import Any, Final, cast, final
 import httpx2
 from api_tokens import TOKEN, refused, token_answer
 from fake_vco_behaviours import assign, install
+from fake_vco_ha import with_high_availability
 from fake_vco_hubs import install as install_hubs
 from fake_vco_renames import RENAME_HANDLERS
 from fake_vco_renames import install as install_renames
@@ -200,6 +201,8 @@ class FakeVco:
                 profile = stack.profile
                 name = self.store.configurations[profile]["name"]
                 row["configuration"] = {"enterprise": {"id": profile, "name": name}}
+            asked = "ha" in as_list(params.get("with"))
+            row.update(with_high_availability(self.store, row["id"], block=asked))
             if recent:
                 row["recentLinks"] = copy_json(held.get("recentLinks", []))
         return answer

@@ -22,6 +22,7 @@ from pyvelo.manage.model import Edge
 from pyvelo.manage.model.common import lan_ports
 from pyvelo.manage.model.edge_overrides import EdgeInterface
 from pyvelo.manage.model.edge_vlans import EdgeVlan
+from pyvelo.manage.model.high_availability import NoHighAvailability
 from pyvelo.manage.read import observed_flat, read_edge, read_object_group
 from pyvelo.manage.snapshot import EdgeWire
 
@@ -122,6 +123,7 @@ def test_edge_identity() -> None:
             "guest": EdgeVlan(address=IPv4Interface("10.1.20.1/24")),
         },
         interfaces=dict.fromkeys(lan_ports("edge6X0"), EdgeInterface()),
+        high_availability=NoHighAvailability(mode="none"),
     )
 
 

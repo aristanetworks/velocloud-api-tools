@@ -17,6 +17,7 @@ from pyvelo.manage.bindings.base import (
 from pyvelo.manage.bindings.edge_lan import EDGE_INTERFACES
 from pyvelo.manage.bindings.resources_get import EDGE_LICENCE
 from pyvelo.manage.model import AddressGroup, Edge, Profile, ResourceKey
+from pyvelo.manage.model.high_availability import NoHighAvailability
 from pyvelo.manage.model.profile import Segment
 from pyvelo.manage.model.vlan import PerEdge, Shared, Vlan
 from pyvelo.manage.read import (
@@ -84,6 +85,7 @@ def test_edge_without_an_interfaces_read_holds_interfaces(
         model="edge6X0",
         interfaces={},
         licence=LICENCE,
+        high_availability=NoHighAvailability(mode="none"),
     )
     assert observed_flat(observation).leaves == {
         ("kind",): "Edge",
@@ -92,6 +94,7 @@ def test_edge_without_an_interfaces_read_holds_interfaces(
         ("profile",): "ut1-hub",
         ("model",): "edge6X0",
         ("licence",): LICENCE,
+        ("high_availability", "mode"): "none",
     }
 
 

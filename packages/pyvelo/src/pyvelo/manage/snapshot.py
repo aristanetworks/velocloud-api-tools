@@ -22,8 +22,11 @@ EDGE_RECORD: Final = frozenset(
         "activationState",
         "edgeState",
         "licenses",
+        "ha",
+        "haState",
     }
 )
+HA_BLOCK: Final = frozenset({"type"})
 LICENCE: Final = frozenset({"id", "name"})
 OBJECT_ROW: Final = frozenset(
     {"id", "logicalId", "name", "type", "object", "edgeId", "parentGroupId", "data"}
@@ -192,6 +195,8 @@ def edge_wire(
     kept = _kept(record, EDGE_RECORD)
     if "licenses" in kept:
         kept["licenses"] = [_kept(row, LICENCE) for row in _rows(kept["licenses"])]
+    if is_dict(block := kept.get("ha")):
+        kept["ha"] = _kept(block, HA_BLOCK)
     own = _required(modules, EDGE_MODULES) | {
         name: modules[name] for name in EDGE_MODULES_IF_PRESENT if name in modules
     }

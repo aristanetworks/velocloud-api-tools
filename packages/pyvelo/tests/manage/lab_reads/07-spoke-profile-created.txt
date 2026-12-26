@@ -253,6 +253,7 @@ Profile ut1-spoke
   vlans.Corporate.segment = "Global Segment"
   vlans.Corporate.vlan_id = 1
 Edge ut1-hub-1
+  high_availability.mode = "none"
   interfaces.GE1 = {}
   interfaces.GE2 = {}
   interfaces.GE3 = {}
