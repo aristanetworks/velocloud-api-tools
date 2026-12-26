@@ -2,10 +2,10 @@
 
 Making the profile's port switched does, and so does moving the edge to a profile
 where the port is switched, unless the edge overrides it. So does an override, whose
-row is built from the profile's.
+row is built from the profile's, also when a roll back writes it again.
 """
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.core.json import whole
@@ -29,10 +29,17 @@ from pyvelo.manage.subinterface_refusals import (
 )
 
 
-def _own_subinterfaces(edge: EdgeWire) -> dict[str, list[int]]:
-    """The subinterfaces that only *edge* has, by port; not of a port it overrides."""
+def _own_subinterfaces(
+    edge: EdgeWire, *, on_overridden_ports: bool = False
+) -> dict[str, list[int]]:
+    """The subinterfaces that only *edge* has, by port, of the ports it inherits.
+
+    With *on_overridden_ports*, also of the ports it overrides.
+    """
     found: dict[str, list[int]] = {}
     for row in rows_at(module_data(edge, "deviceSettings"), *ROUTED):
+        if row.get("override") is True and not on_overridden_ports:
+            continue
         numbers = sorted(
             number
             for sub in rows_at(row, "subinterfaces")
@@ -40,9 +47,17 @@ def _own_subinterfaces(edge: EdgeWire) -> dict[str, list[int]]:
             and (number := whole(sub.get("subinterfaceId"))) is not None
         )
         port = row.get("name")
-        if numbers and isinstance(port, str) and row.get("override") is not True:
+        if numbers and isinstance(port, str):
             found[port] = numbers
     return found
+
+
+def _would_delete(what: str, numbers: Iterable[int]) -> str:
+    """Why a run cannot do *what*: it deletes the edge's subinterfaces *numbers*."""
+    return (
+        f"{what} would delete the edge's own subinterfaces on it:"
+        f" {names_of(map(str, numbers))}; delete them in the VCO first"
+    )
 
 
 async def edge_subinterface_problems(
@@ -91,7 +106,11 @@ async def edge_subinterface_problems(
 def override_subinterface_problems(
     documents: Documents, seen: Seen, snapshot: Snapshot, plan: Plan
 ) -> Iterator[Problem]:
-    """Each port that *plan* makes an edge override, deleting its own subinterfaces."""
+    """Each port whose override *plan* writes, deleting the edge's own subinterfaces.
+
+    The edge inherits the port now, or a roll back writes its override whole. Giving
+    the override up is no problem: that removes what only an override carries.
+    """
     for key, changes in applied_changes(plan).items():
         edge = snapshot.edges.get(key.name) if key.kind == "Edge" else None
         held = seen[key].held if key in seen else {}
@@ -104,14 +123,13 @@ def override_subinterface_problems(
                     ports.add(port)
                 case _:
                     pass
-        own_by_port = _own_subinterfaces(edge)
+        own_by_port = _own_subinterfaces(edge, on_overridden_ports=True)
         for port in sorted(ports):
             if own := own_by_port.get(port):
                 yield Problem(
                     documents.files.get(key),
                     render_path(("overrides", "interfaces", port)),
-                    f"overriding {port} would delete the edge's own subinterfaces on"
-                    f" it: {names_of(map(str, own))}; delete them in the VCO first",
+                    _would_delete(f"writing the override of {port}", own),
                 )
 
 
@@ -137,7 +155,9 @@ def move_subinterface_problems(
                 yield Problem(
                     documents.files.get(key),
                     render_path(("profile",)),
-                    f"{port} is switched on profile {profile.name}, so moving there"
-                    " would delete the edge's own subinterfaces on it:"
-                    f" {names_of(map(str, own))}; delete them in the VCO first",
+                    _would_delete(
+                        f"{port} is switched on profile {profile.name}, so moving"
+                        " there",
+                        own,
+                    ),
                 )

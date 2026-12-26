@@ -6,8 +6,11 @@ import pytest
 from drift_helpers import adopted, adopted_converge, lines, rolled
 from execute_helpers import (
     converged,
+    edge_configuration,
+    edit_corp_address,
     make_vlan_unreadable,
     run,
+    store_text,
     u1_applied,
     writes,
 )
@@ -17,6 +20,7 @@ from fill_helpers import row_named
 from pyvelo.manage.adopt import Adopted
 from pyvelo.manage.bindings.override_rows import override_row
 from pyvelo.manage.bindings.put_helpers import fill_absent, stamped
+from pyvelo.manage.flatten import FieldPath, render_path
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model.edge_overrides import RoutedOverride
 from pyvelo.manage.run_report import Stuck
@@ -278,8 +282,8 @@ async def test_an_override_that_deletes_the_edge_s_subinterface_is_refused(
     documents = overriding_ge3(copy_hub_and_spokes(tmp_path))
     report = await run(fake, documents, state)
     assert (report.refused or "").endswith(
-        "overrides.interfaces.GE3: overriding GE3 would delete the edge's own"
-        " subinterfaces on it: 300; delete them in the VCO first"
+        "overrides.interfaces.GE3: writing the override of GE3 would delete the"
+        " edge's own subinterfaces on it: 300; delete them in the VCO first"
     )
     assert writes(fake, since) == []
 
@@ -319,3 +323,115 @@ async def test_an_edge_s_subinterface_does_not_stop_a_run_that_holds_its_ports(
     assert report.refused is None
     assert len(writes(fake, since)) == 1
     assert own_subinterfaces(fake, state, "GE3") == [300]
+
+
+ROLLED_BACK: Final = (
+    "writing the override of GE3 would delete the edge's own subinterfaces on it: 300;"
+    " delete them in the VCO first"
+)
+STATIC_YAML: Final = OVERRIDES_YAML.replace(
+    "addressing: dhcp", "addressing: static, address: 192.0.2.2/30"
+)
+
+
+async def overridden_with_own_subinterface(
+    tmp_path: Path,
+) -> tuple[FakeVco, Path, Path]:
+    fake, state = await u1_applied(tmp_path)
+    folder = copy_hub_and_spokes(tmp_path)
+    assert (await run(fake, overriding_ge3(folder), state)).ok
+    give_own_subinterface(fake, state, "GE3")
+    return fake, state, folder
+
+
+@pytest.mark.parametrize("named", [GE3, OVERRIDE_GE3], ids=render_path)
+async def test_a_roll_back_that_deletes_the_edge_s_subinterface_is_refused(
+    tmp_path: Path, named: FieldPath
+) -> None:
+    fake, state, folder = await overridden_with_own_subinterface(tmp_path)
+    since, stored = len(fake.calls), store_text(state)
+    report = await rolled(fake, load(folder), state, Named(SPOKE_2, named))
+    assert report.refused == (
+        f"refused: {SPOKE_2_FILE}:overrides.interfaces.GE3: {ROLLED_BACK}"
+    )
+    assert writes(fake, since) == []
+    assert store_text(state) == stored
+    assert own_subinterfaces(fake, state, "GE3") == [300]
+
+
+async def test_a_roll_back_to_a_changed_override_is_refused_too(
+    tmp_path: Path,
+) -> None:
+    fake, state, folder = await overridden_with_own_subinterface(tmp_path)
+    edit(folder, SPOKE_2_FILE, OVERRIDES_YAML, STATIC_YAML)
+    since = len(fake.calls)
+    report = await rolled(fake, load(folder), state, Named(SPOKE_2, OVERRIDE_GE3))
+    assert (report.refused or "").endswith(ROLLED_BACK)
+    assert writes(fake, since) == []
+
+
+async def test_a_roll_back_of_a_give_back_that_deletes_the_subinterface_is_refused(
+    tmp_path: Path,
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    documents = overriding_ge3(copy_hub_and_spokes(tmp_path))
+    assert (await run(fake, documents, state)).ok
+    ui_give_back(fake, state, "GE3")
+    give_own_subinterface(fake, state, "GE3")
+    since = len(fake.calls)
+    report = await rolled(fake, documents, state, Named(SPOKE_2, OVERRIDE_GE3))
+    assert (report.refused or "").endswith(ROLLED_BACK)
+    assert writes(fake, since) == []
+    assert own_subinterfaces(fake, state, "GE3") == [300]
+
+
+@pytest.mark.parametrize("applied", [False, True], ids=["inherited", "overridden"])
+async def test_a_roll_back_that_gives_the_override_up_removes_the_subinterface(
+    tmp_path: Path, *, applied: bool
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    if applied:
+        overriding = overriding_ge3(copy_hub_and_spokes(tmp_path))
+        assert (await run(fake, overriding, state)).ok
+    else:
+        ui_take_over(fake, state, "GE3")
+    give_own_subinterface(fake, state, "GE3")
+    assert (await rolled(fake, DOCS, state, Named(SPOKE_2, GE3))).ok
+    assert "subinterfaces" not in ge3_row(fake, state)
+    assert await converged(fake, DOCS, state)
+
+
+@pytest.mark.parametrize("named", [("vlans", "corp", "address"), ()], ids=render_path)
+async def test_a_roll_back_of_something_else_keeps_the_edge_s_subinterface(
+    tmp_path: Path, named: FieldPath
+) -> None:
+    fake, state, folder = await overridden_with_own_subinterface(tmp_path)
+    edit_corp_address(fake, edge_configuration(fake, state, SPOKE_2), "10.2.10.5")
+    since = len(fake.calls)
+    report = await rolled(fake, load(folder), state, Named(SPOKE_2, named))
+    assert report.refused is None
+    assert len(writes(fake, since)) == 1
+    assert own_subinterfaces(fake, state, "GE3") == [300]
+
+
+async def test_a_run_that_does_not_touch_the_overridden_port_is_not_refused(
+    tmp_path: Path,
+) -> None:
+    fake, state, folder = await overridden_with_own_subinterface(tmp_path)
+    edit(folder, SPOKE_2_FILE, "10.2.10.1/24", "10.2.10.9/24")
+    since = len(fake.calls)
+    assert (await run(fake, load(folder), state)).refused is None
+    assert len(writes(fake, since)) == 1
+    assert own_subinterfaces(fake, state, "GE3") == [300]
+
+
+async def test_a_file_change_to_the_overridden_port_is_stuck_and_not_refused(
+    tmp_path: Path,
+) -> None:
+    fake, state, folder = await overridden_with_own_subinterface(tmp_path)
+    edit(folder, SPOKE_2_FILE, OVERRIDES_YAML, STATIC_YAML)
+    since = len(fake.calls)
+    report = await run(fake, load(folder), state)
+    assert report.refused is None
+    assert report.stuck == (Stuck(SPOKE_2, (OVERRIDE_GE3,)),)
+    assert writes(fake, since) == []
