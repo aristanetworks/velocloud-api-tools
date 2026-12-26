@@ -12,7 +12,6 @@ from pyvelo.manage.flatten import FieldPath, render_path
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import Edge, Profile, Resource, ResourceKey
 from pyvelo.manage.model.edge_overrides import PortOverride
-from pyvelo.manage.model.high_availability import ActiveStandby
 from pyvelo.manage.model.profile import Access, Disabled, Interface, Routed, Trunk
 from pyvelo.manage.model.vlan import PerEdge, Shared, prefix_length
 from pyvelo.manage.problems import Problem
@@ -20,9 +19,6 @@ from pyvelo.manage.problems import Problem
 SUPPORTED_VLAN_PREFIXES: Final = range(16, 31)
 SHARED_VLAN_OVERRIDE: Final = "overriding a shared VLAN is not supported yet"
 PORT_KINDS_CHANGEABLE: Final = frozenset({"edge6X0"})
-_HIGH_AVAILABILITY: Final = Problem(
-    None, "high_availability", "changing high availability is not supported yet"
-)
 _UNIT_FIELDS: Final[tuple[FieldPath, ...]] = (("overrides",), ("local_vlans",))
 
 
@@ -161,9 +157,6 @@ def _edge_changes(
                 render_path(("interfaces", port, "address")),
                 f"{port}: removing an edge interface address is not supported yet",
             )
-    stated = desired.high_availability
-    if stated is not None and stated != observed.high_availability:
-        yield _HIGH_AVAILABILITY
     if desired.profile == observed.profile:
         return
     stated_units = (
@@ -205,7 +198,3 @@ def unsupported_changes(
         yield from _profile_changes(desired, observed)
     elif isinstance(desired, Edge) and isinstance(observed, Edge):
         yield from _edge_changes(desired, observed, held)
-    elif isinstance(desired, Edge) and isinstance(
-        desired.high_availability, ActiveStandby
-    ):
-        yield _HIGH_AVAILABILITY

@@ -23,6 +23,10 @@ from pyvelo.manage.execute_context import call_fields
 from pyvelo.manage.execute_record import read_back
 from pyvelo.manage.flatten import FieldPath, render_path
 from pyvelo.manage.guard import Guarded
+from pyvelo.manage.high_availability_report import (
+    StoredHighAvailability,
+    stored_lines,
+)
 from pyvelo.manage.hubs_in_use import HubInUse
 from pyvelo.manage.life import UNDER_CONSTRUCTION, Life
 from pyvelo.manage.lifecycle import Refusal, scheduled_life
@@ -183,6 +187,9 @@ class RunReport:
     removable: tuple[ListEntry, ...] = ()
     """The entries of the target's lists whose object the state no longer holds."""
 
+    high_availability: tuple[StoredHighAvailability, ...] = ()
+    """What is stored for each edge whose high availability the run changed."""
+
     @property
     def ok(self) -> bool:
         """Nothing refused, guarded, drifted or stuck, and every step done."""
@@ -257,7 +264,10 @@ def render_report(report: RunReport, *, show_defaults: bool = False) -> str:
         if report.schedule is None
         else render_schedule(report.schedule, show_defaults=show_defaults)
     )
-    lines = [*_written_lines(report.written)]
+    lines = [
+        *_written_lines(report.written),
+        *stored_lines(report.high_availability),
+    ]
     if report.refused is not None:
         lines.append(report.refused)
     stop = None if report.executed is None else report.executed.stop

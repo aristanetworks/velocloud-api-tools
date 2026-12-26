@@ -19,6 +19,7 @@ from pyvelo.manage.bindings.helpers import (
 from pyvelo.manage.bindings.hub_use import policy_rows
 from pyvelo.manage.bindings.interfaces_put import SWITCHED
 from pyvelo.manage.bindings.policy_action_get import ROUTE_ACTIONS
+from pyvelo.manage.bindings.switched_rows import is_access_row
 from pyvelo.manage.flatten import FieldPath, starts_with
 from pyvelo.manage.model.common import names_of
 from pyvelo.manage.model.profile import SWITCHED_MODES
@@ -83,6 +84,14 @@ class ProfileWrite:
             return any(p.name == port and p.mode == "SWITCHED" for p in ports(family))
         block = stored_models(self.wire).get(family)
         return named_row(rows_at(block, *SWITCHED), port) is not None
+
+    def is_access(self, family: str, port: str) -> bool:
+        """Whether *port* of *family* is an enabled access port after the run."""
+        if self._changes_ports(family):
+            leaf = self.after.get(("models", family, "interfaces", port))
+            return as_object(leaf).get("mode") == "access"
+        block = {} if self.wire is None else stored_models(self.wire).get(family)
+        return is_access_row(named_row(rows_at(block, *SWITCHED), port))
 
     def _changes_ports(self, family: str) -> bool:
         """Whether the ports of *family* are read and written, not left as stored."""

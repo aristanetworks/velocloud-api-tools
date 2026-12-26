@@ -19,6 +19,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Final, Literal, TypeIs, get_args
 
+from pyvelo.core.json import Json
+
 type Kind = Literal["AddressGroup", "ServiceGroup", "Profile", "Edge"]
 type ObjectGroupKind = Literal["AddressGroup", "ServiceGroup"]
 _OBJECT_GROUP_KINDS: Final[frozenset[str]] = frozenset(
@@ -73,6 +75,10 @@ class CreateOnly:
 @dataclass(frozen=True)
 class OwnedWhenStated:
     """Owned while the files state it; absent, the VCO's value is kept, not compared."""
+
+    unset: tuple[str, Json] | None = None
+    """The one leaf the VCO holds where nobody set the field; stating the field over it
+    is a change, not a conflict."""
 
 
 @dataclass(frozen=True)

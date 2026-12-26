@@ -3,6 +3,7 @@ import uuid
 from collections.abc import Callable, Mapping
 from typing import Any, Final, NamedTuple, Protocol, Self, cast
 
+from fake_vco_ha import on_ha_write
 from fill_helpers import completed_settings, rows_by_name
 from lab_stages import FIXTURES, entries, stage_json
 from manage_testing import ModuleStore
@@ -602,6 +603,7 @@ def install(fake: Fake) -> None:
     store.vpn_check = True
     store.on_store.append(functools.partial(_on_profile_write, store))
     store.on_store.append(functools.partial(_on_edge_write, store))
+    store.on_store.append(functools.partial(on_ha_write, store))
     store.on_store.append(functools.partial(_on_backhaul_write, store))
     store.on_store.append(_on_rule_write)
     store.on_store.append(_on_wan_write)

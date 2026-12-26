@@ -25,7 +25,12 @@ from pyvelo.manage.flatten import (
     unwrap,
     within,
 )
-from pyvelo.manage.ownership import Granular, KeyedMap, owned_when_stated
+from pyvelo.manage.ownership import (
+    Granular,
+    KeyedMap,
+    OwnedWhenStated,
+    owned_when_stated,
+)
 
 type Verdict = Literal["compare", "nothing", "released"]
 type _PathPattern = tuple[str | None, ...]
@@ -73,12 +78,39 @@ def owned(
     else:
         before = _previous(previous, left, desired, seen)
     wanted = {} if desired is None else desired.leaves
+    before |= _set_over_nothing(model, before, wanted, seen)
     return Owned(left, before, wanted, seen)
 
 
 def kept(model: type[BaseModel], field: str, value: object) -> bool:
     """Whether a write leaves *model*'s binding *field* as the VCO holds it."""
     return value is None and _marked(model, field)
+
+
+def _set_over_nothing(
+    model: type[BaseModel],
+    before: Mapping[FieldPath, Value],
+    wanted: Mapping[FieldPath, Value],
+    seen: Mapping[FieldPath, Value],
+) -> dict[FieldPath, Value]:
+    """The leaf of each field first stated where the VCO holds what nobody set."""
+    return {
+        path: value
+        for path, value in _unset_leaves(model).items()
+        if not any(p[:1] == path[:1] for p in before)
+        and {p: v for p, v in seen.items() if p[:1] == path[:1]} == {path: value}
+        and wanted.get(path, value) != value
+    }
+
+
+@cache
+def _unset_leaves(model: type[BaseModel]) -> Mapping[FieldPath, Value]:
+    return {
+        (name, mark.unset[0]): mark.unset[1]
+        for name, info in model.model_fields.items()
+        for mark in marked(info.annotation, info.metadata)[1]
+        if isinstance(mark, OwnedWhenStated) and mark.unset is not None
+    }
 
 
 def _marked(model: type[BaseModel], field: str) -> bool:

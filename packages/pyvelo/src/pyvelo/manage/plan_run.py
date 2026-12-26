@@ -22,6 +22,7 @@ from pyvelo.manage.edge_subinterfaces import (
 from pyvelo.manage.execute_context import Context, PendingRename
 from pyvelo.manage.flatten import FieldPath, Flat, render_path, within
 from pyvelo.manage.guard import Guarded
+from pyvelo.manage.high_availability_checks import high_availability_problems
 from pyvelo.manage.hubs_in_use import HubInUse, LostHub, hubs_in_use
 from pyvelo.manage.identity import followed, ids_by_name, locate_all
 from pyvelo.manage.life import Life
@@ -404,6 +405,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
             *await edge_subinterface_problems(client, desired, seen, snapshot, planned),
             *override_subinterface_problems(desired, seen, snapshot, planned),
             *move_subinterface_problems(desired, seen, snapshot, planned),
+            *high_availability_problems(desired, seen, snapshot, planned),
         ]
         _refuse_before_any_call(
             desired,

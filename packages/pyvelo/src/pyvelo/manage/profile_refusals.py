@@ -185,6 +185,27 @@ def profile_write(
     )
 
 
+def profile_writes(
+    documents: Documents,
+    seen: Seen,
+    snapshot: Snapshot,
+    changes: Mapping[ResourceKey, Iterable[FieldChange]],
+) -> dict[str, ProfileWrite]:
+    """The write of each profile of *documents*, by name."""
+    return {
+        name: profile_write(
+            profile, seen.get(key), snapshot.profiles.get(name), changes.get(key, ())
+        )
+        for name, profile in documents.profiles.items()
+        for key in [ResourceKey("Profile", name)]
+    }
+
+
+def is_moved(changes: Iterable[FieldChange]) -> bool:
+    """Whether *changes* put an edge on another profile."""
+    return any(change.path == ("profile",) for change in changes)
+
+
 def lost_hubs(profile: Profile, before: Profile) -> Iterator[LostHub]:
     """Each hub that a list of *before* holds and that list of *profile* does not."""
     for name, old in before.segments.items():

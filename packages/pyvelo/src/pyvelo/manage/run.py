@@ -7,6 +7,10 @@ from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.manage.compliance import completing_steps
 from pyvelo.manage.execute import execute
 from pyvelo.manage.execute_write import put_data
+from pyvelo.manage.high_availability_report import (
+    changed_high_availability,
+    stored_high_availability_of,
+)
 from pyvelo.manage.life import Life
 from pyvelo.manage.load import Documents
 from pyvelo.manage.plan import resource_order
@@ -79,7 +83,9 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
     )
     stuck = stuck_of(planned.scheduled, planned.lives.by_key)
     scheduled = full_schedule(planned)
+    pairs = changed_high_availability(planned.plan, scheduled, planned.context.snapshot)
     executed = await execute(scheduled.steps, planned.context, store, limit=limit)
+    written = written_of(planned.plan, scheduled.steps, executed)
     report = RunReport(
         planned.plan,
         scheduled,
@@ -91,9 +97,17 @@ async def apply(  # noqa: PLR0913 (the run's inputs and test-only knobs)
         stuck,
         planned.renames,
         documents.files,
-        written_of(planned.plan, scheduled.steps, executed),
+        written,
         forgotten=planned.forgotten,
         removable=removable_entries(documents.target, store.id_lines()),
+        high_availability=tuple(
+            stored_high_availability_of(
+                pairs,
+                (done.key for done in written),
+                executed.seen,
+                planned.context.snapshot,
+            )
+        ),
     )
     if report.ok and not same_state(store.state.contents(), before):
         with refusals_as_failed_saves():
