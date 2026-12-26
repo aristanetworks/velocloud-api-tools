@@ -210,7 +210,7 @@ async def test_an_edge_in_a_cluster_takes_no_mode(tmp_path: Path, wanted: str) -
         "GE1: {mode: disabled}",
     ],
 )
-async def test_a_profile_is_saved_whatever_port_joins_a_pair(
+async def test_a_profile_that_disables_or_trunks_a_pair_port_is_saved(
     tmp_path: Path, now: str, pair: str
 ) -> None:
     fake, state = await u1_applied(tmp_path)
@@ -357,6 +357,59 @@ async def test_no_pair_is_made_on_a_port_disabled_in_the_vco(
     docs = stated(copy_hub_and_spokes(tmp_path), add=STATED_PAIR)
     said = await refused(fake, docs, state)
     assert "GE1 would not be an enabled access port after this run" in said
+
+
+def ui_makes_ge1_routed(fake: FakeVco, state: Path, overlay: str) -> None:
+    settings = edge_device_settings(fake, state)
+    ge3 = next(row for row in settings["routedInterfaces"] if row["name"] == "GE3")
+    own = {**ge3, "name": "GE1", "override": True, "wanOverlay": overlay}
+    settings["routedInterfaces"] = [*settings["routedInterfaces"], own]
+
+
+@pytest.mark.parametrize("overlay", ["AUTO_DISCOVERED", "DISABLED"])
+async def test_no_pair_is_made_on_a_port_the_edge_made_routed_in_the_vco(
+    tmp_path: Path, overlay: str
+) -> None:
+    fake, state = await u1_applied(tmp_path)
+    ui_makes_ge1_routed(fake, state, overlay)
+    docs = stated(copy_hub_and_spokes(tmp_path), add=STATED_PAIR)
+    said = await refused(fake, docs, state)
+    assert "GE1 would not be an enabled access port after this run" in said
+
+
+async def test_a_pair_on_a_port_made_routed_later_stops_no_other_write(
+    tmp_path: Path,
+) -> None:
+    fake, state, folder = await with_pair(tmp_path)
+    ui_makes_ge1_routed(fake, state, "DISABLED")
+    before = dict(ha_block(fake, state))
+    edit(folder, SPOKE_2_FILE, "10.2.10.1/24", "10.2.10.9/24")
+    assert (await run(fake, load(folder), state)).ok
+    assert ha_block(fake, state) == before
+
+
+@pytest.mark.parametrize("made_routed", [False, True])
+async def test_an_edge_is_not_written_once_its_profile_disables_the_pair_port(
+    tmp_path: Path, *, made_routed: bool
+) -> None:
+    fake, state, folder = await with_pair(tmp_path)
+    if made_routed:
+        ui_makes_ge1_routed(fake, state, "DISABLED")
+    edit(folder, SPOKE_FILE, GE1, "GE1: {mode: disabled}")
+    edit(folder, SPOKE_2_FILE, "10.2.10.1/24", "10.2.10.9/24")
+    assert (
+        "GE1 joins the edge's high availability pair and would not be an enabled access"
+        " port after this run, so the VCO would refuse the edge's device settings; make"
+        " it one on profile ut1-spoke or in overrides.interfaces"
+    ) in await refused(fake, load(folder), state)
+
+
+async def test_a_state_pyvelo_does_not_know_is_quoted(tmp_path: Path) -> None:
+    fake, state = await u1_applied(tmp_path)
+    fake.store.edges[stored(state).ids[SPOKE_2]]["haState"] = "A_NEWER_STATE"
+    docs = stated(copy_hub_and_spokes(tmp_path), add=STATED_PAIR)
+    (line,) = stated_lines(await run(fake, docs, state))
+    assert line.endswith("the VCO reports A_NEWER_STATE")
 
 
 async def test_no_edge_is_made_whose_pair_has_no_port_in_the_vco(

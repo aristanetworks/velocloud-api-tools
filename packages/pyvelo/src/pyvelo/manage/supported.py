@@ -172,7 +172,7 @@ def _edge_changes(
                 f" is not supported yet; move the edge in a run that states {remedy}",
             )
     overridden = _taken_over(observed) | observed.local_vlans.keys()
-    kept = _taken_over(desired) | desired.local_vlans.keys()
+    stated = _taken_over(desired) | desired.local_vlans.keys()
     if unread := [render_path(p) for p in _UNIT_FIELDS if p in held]:
         yield Problem(
             None,
@@ -180,7 +180,7 @@ def _edge_changes(
             f"moving to profile {desired.profile} while {' and '.join(unread)}"
             " cannot be read is not supported yet",
         )
-    if dropped := sorted((overridden | _held_units(held)) - kept):
+    if dropped := sorted((overridden | _held_units(held)) - stated):
         yield Problem(
             None,
             "profile",

@@ -5,7 +5,7 @@ where the port is switched, unless the edge overrides it. So does an override, w
 row is built from the profile's, also when a roll back writes it again.
 """
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 
 from pyvelo.client.protocol import VcoClientProtocol
 from pyvelo.core.json import whole
@@ -19,15 +19,12 @@ from pyvelo.manage.model.common import names_of
 from pyvelo.manage.own_rules import edges_on
 from pyvelo.manage.plan import Plan, removed_edges
 from pyvelo.manage.problems import Problem
-from pyvelo.manage.profile_refusals import (
-    applied_changes,
-    is_moved,
-    profile_writes,
-)
+from pyvelo.manage.profile_refusals import applied_changes, is_moved
 from pyvelo.manage.read import Seen
 from pyvelo.manage.snapshot import EdgeWire, Snapshot, vco_id, vco_name
 from pyvelo.manage.steps import holding
 from pyvelo.manage.subinterface_refusals import (
+    ProfileWrite,
     deleted_by_switching,
     made_switched,
 )
@@ -67,14 +64,14 @@ def _would_delete(what: str, numbers: Iterable[int]) -> str:
 async def edge_subinterface_problems(
     client: VcoClientProtocol,
     documents: Documents,
-    seen: Seen,
     snapshot: Snapshot,
     plan: Plan,
+    writes: Mapping[str, ProfileWrite],
 ) -> list[Problem]:
     """Each port made switched on which an edge would lose its own subinterfaces.
 
-    Reads a profile's edges only when *plan* makes a routed port of it switched. An
-    edge that the run moves off the profile still counts: the move may come later.
+    Reads a profile's edges only when a routed port of it is made switched. An edge
+    that *plan* moves off the profile still counts: the move may come later.
     """
     removed = {
         vco_id(edge.record)
@@ -82,8 +79,7 @@ async def edge_subinterface_problems(
         if (edge := snapshot.edges.get(name)) is not None
     }
     problems: list[Problem] = []
-    changes = applied_changes(plan)
-    for name, write in profile_writes(documents, seen, snapshot, changes).items():
+    for name, write in writes.items():
         key = ResourceKey("Profile", name)
         if not (ports := list(made_switched(write))):
             continue
@@ -136,14 +132,16 @@ def override_subinterface_problems(
 
 
 def move_subinterface_problems(
-    documents: Documents, seen: Seen, snapshot: Snapshot, plan: Plan
+    documents: Documents,
+    snapshot: Snapshot,
+    plan: Plan,
+    writes: Mapping[str, ProfileWrite],
 ) -> Iterator[Problem]:
     """Each edge that *plan* moves to a profile where it loses its own subinterfaces.
 
-    The profile counts as the run leaves it: its changes are written before the move.
+    The profile counts as *writes* leave it: they are sent before the move.
     """
     changes = applied_changes(plan)
-    writes = profile_writes(documents, seen, snapshot, changes)
     for name, file in documents.edges.items():
         key = ResourceKey("Edge", name)
         edge, write = snapshot.edges.get(name), writes.get(file.profile)

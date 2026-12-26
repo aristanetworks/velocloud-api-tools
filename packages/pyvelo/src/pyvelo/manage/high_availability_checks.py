@@ -1,19 +1,23 @@
 """What a run would write to an edge that its high availability cannot take.
 
-A profile is saved whatever port joins an edge's pair: it never changes that port.
+No edge is checked before a profile is saved. The VCO refuses a profile that makes a
+pair's port routed, and saves one that disables it or makes it a trunk.
 """
 
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from typing import Final
 
 from pyvelo.core.json import Json
-from pyvelo.manage.bindings.helpers import is_enabled, module_data, named_row, rows_at
+from pyvelo.manage.bindings.helpers import is_enabled, module_data, named_row
 from pyvelo.manage.bindings.high_availability_get import (
     other_high_availability,
     stored_high_availability,
 )
-from pyvelo.manage.bindings.interfaces_put import SWITCHED
-from pyvelo.manage.bindings.switched_rows import is_access_row
+from pyvelo.manage.bindings.switched_rows import (
+    edge_routed_overrides,
+    edge_switched_rows,
+    is_access_row,
+)
 from pyvelo.manage.compare import FieldChange
 from pyvelo.manage.flatten import FieldPath, Flat, render_path, starts_with
 from pyvelo.manage.load import Documents
@@ -26,8 +30,8 @@ from pyvelo.manage.plan import Plan
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.profile_refusals import (
     applied_changes,
+    changes_high_availability,
     is_moved,
-    profile_writes,
 )
 from pyvelo.manage.read import Observation, Seen, observed_flat
 from pyvelo.manage.snapshot import EdgeWire, Snapshot
@@ -47,11 +51,6 @@ def _kept_access(port: str) -> str:
     )
 
 
-def _own_row(edge: EdgeWire, port: str) -> dict[str, Json] | None:
-    """*edge*'s row of the switched *port*, which the VCO lays over the profile's."""
-    return named_row(rows_at(module_data(edge, "deviceSettings"), *SWITCHED), port)
-
-
 def _pair_port(edge: EdgeWire) -> str | None:
     """The port that joins *edge*'s pair, or None when it has none."""
     block = stored_high_availability(edge)
@@ -59,24 +58,38 @@ def _pair_port(edge: EdgeWire) -> str | None:
     return port if is_enabled(block) and isinstance(port, str) else None
 
 
+def _own_row_fits(edge: EdgeWire, port: str) -> bool | None:
+    """Whether *edge*'s own row of *port* suits its pair, or None to ask the profile.
+
+    With a pair already on a port that the edge made routed, the VCO takes the edge's
+    other changes for as long as the profile's row of the port suits a pair.
+    """
+    data = module_data(edge, "deviceSettings")
+    if named_row(edge_routed_overrides(data), port) is not None:
+        return None if _pair_port(edge) == port else False
+    row = named_row(edge_switched_rows(data), port)
+    return None if row is None else is_access_row(row)
+
+
 def _pair_port_after(
-    edge: EdgeWire | None, file: Edge, changes: Iterable[FieldChange]
+    edge: EdgeWire | None, file: Edge, changes: Sequence[FieldChange]
 ) -> str | None:
     """The port that joins the edge's pair once *changes* are written, if any does."""
-    if any(change.path[0] == HIGH_AVAILABILITY_FIELD for change in changes):
+    if changes_high_availability(changes):
         value = file.high_availability
         return value.interface if isinstance(value, ActiveStandby) else None
     return None if edge is None else _pair_port(edge)
 
 
-def _is_access_after(
+def _fits_after(
     port: str,
     edge: EdgeWire | None,
     before: Mapping[FieldPath, Json],
     changes: Iterable[FieldChange],
-    inherited: Callable[[], bool],
+    *,
+    inherited: bool,
 ) -> bool:
-    """Whether *port* is an enabled access port of the edge after the run.
+    """Whether *port* suits the edge's pair after the run: an enabled access port.
 
     *inherited* says so for the profile the edge is then on.
     """
@@ -84,10 +97,8 @@ def _is_access_after(
     after = with_changes(Flat(before, frozenset()), changes).leaves
     if mode in after:
         return after[mode] == "access"
-    row = None if edge is None else _own_row(edge, port)
-    if row is not None and mode not in before:
-        return is_access_row(row)
-    return inherited()
+    own = None if edge is None or mode in before else _own_row_fits(edge, port)
+    return inherited if own is None else own
 
 
 def _changed_pairs(
@@ -97,9 +108,7 @@ def _changed_pairs(
     for name, file in documents.edges.items():
         key = ResourceKey("Edge", name)
         wire, reading = snapshot.edges.get(name), seen.get(key)
-        changed = any(
-            change.path[0] == HIGH_AVAILABILITY_FIELD for change in changes.get(key, ())
-        )
+        changed = changes_high_availability(changes.get(key, ()))
         if not changed or wire is None or reading is None or _held(reading):
             continue
         where = documents.files.get(key)
@@ -163,14 +172,12 @@ def _unfit_ports(
         if port is None or not (written or moved) or file.profile not in writes:
             continue
         profile = writes[file.profile]
-        if _is_access_after(
+        if _fits_after(
             port,
             edge,
             {} if reading is None else observed_flat(reading).leaves,
             written,
-            lambda profile=profile, file=file, port=port: profile.is_access(
-                file.model, port
-            ),
+            inherited=profile.is_access(file.model, port),
         ):
             continue
         override = ("overrides", "interfaces", port)
@@ -193,19 +200,27 @@ def _unfit_ports(
         else:
             at = (HIGH_AVAILABILITY_FIELD,)
             message = (
-                f"{port} joins the edge's pair but is no enabled access port in the"
-                " VCO, which refuses every write of the edge's device settings; make"
-                f" it one again, or {_TURN_OFF}"
+                f"{port} joins the edge's high availability pair and would not be an"
+                " enabled access port after this run, so the VCO would refuse the"
+                f" edge's device settings; make it one on profile {file.profile} or in"
+                " overrides.interfaces, settle what drift reports for it, or"
+                f" {_TURN_OFF}"
             )
         yield Problem(documents.files.get(key), render_path(at), message)
 
 
 def high_availability_problems(
-    documents: Documents, seen: Seen, snapshot: Snapshot, plan: Plan
+    documents: Documents,
+    seen: Seen,
+    snapshot: Snapshot,
+    plan: Plan,
+    writes: Mapping[str, ProfileWrite],
 ) -> list[Problem]:
-    """Each change of *plan* that an edge's high availability cannot take."""
+    """Each change of *plan* that an edge's high availability cannot take.
+
+    *writes* are the plan's profile writes, by profile name.
+    """
     changes = applied_changes(plan)
-    writes = profile_writes(documents, seen, snapshot, changes)
     changed = [*_changed_pairs(documents, seen, snapshot, changes)]
     refused = {problem.file for problem in changed}
     return [

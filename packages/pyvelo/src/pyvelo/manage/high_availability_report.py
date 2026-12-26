@@ -6,17 +6,15 @@ The VCO's state is quoted, never read as a pair that is formed.
 from collections.abc import Iterable, Iterator, Mapping
 from typing import Final, NamedTuple
 
-from pyvelo.client.enums.edge import HaState
 from pyvelo.manage.bindings.helpers import is_enabled
 from pyvelo.manage.bindings.high_availability_get import stored_high_availability
 from pyvelo.manage.model import Edge, ResourceKey
-from pyvelo.manage.model.high_availability import (
-    HIGH_AVAILABILITY_FIELD,
-    ActiveStandby,
-    HighAvailability,
-)
+from pyvelo.manage.model.high_availability import ActiveStandby, HighAvailability
 from pyvelo.manage.plan import Plan
-from pyvelo.manage.profile_refusals import applied_changes
+from pyvelo.manage.profile_refusals import (
+    applied_changes,
+    changes_high_availability,
+)
 from pyvelo.manage.read import Seen
 from pyvelo.manage.schedule import Schedule
 from pyvelo.manage.snapshot import Snapshot
@@ -27,8 +25,8 @@ class HighAvailabilityNow(NamedTuple):
     """An edge's high availability in the VCO at one time."""
 
     paired: bool
-    state: HaState | None
-    """The state the VCO reports; None when it reports none."""
+    state: str | None
+    """The state in the VCO's own word; None when it reports none."""
 
 
 NOT_MADE: Final = HighAvailabilityNow(paired=False, state=None)
@@ -51,7 +49,7 @@ def _now(snapshot: Snapshot, edge: ResourceKey) -> HighAvailabilityNow:
     state = wire.record.get("haState")
     return HighAvailabilityNow(
         is_enabled(stored_high_availability(wire)),
-        HaState(state) if state in set(HaState) else None,
+        state if isinstance(state, str) else None,
     )
 
 
@@ -67,8 +65,7 @@ def changed_high_availability(
     return {
         key: _now(snapshot, key)
         for key, changes in applied_changes(plan).items()
-        if key in written
-        and any(change.path[0] == HIGH_AVAILABILITY_FIELD for change in changes)
+        if key in written and changes_high_availability(changes)
     }
 
 
