@@ -3,7 +3,7 @@
 A default made anew per parse (``default_factory=uuid.uuid4``) differs
 between two reads of the same document, so a plan would send it as a change
 nobody made. A client-made ID is filled when the library builds an item
-(``NewItemId``), and an ID the VCO makes is ``ServerOwned``.
+(``NewItemId``), and an ID the VCO makes is read as stored.
 """
 
 from pydantic.fields import FieldInfo

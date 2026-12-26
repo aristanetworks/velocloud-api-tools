@@ -28,25 +28,17 @@ from pyvelo.core import (
     ContextDefault,
     Default,
     Edge,
-    EdgeLocal,
-    FixedList,
-    HubRole,
     Inheritable,
     KeyField,
     Layered,
-    NameOf,
     Normalizer,
     Owned,
-    OwnsRef,
     Path,
     Positional,
     Profile,
-    Provides,
-    RefersTo,
     RefOnly,
     Resolvable,
     Secret,
-    ServerOwned,
     Unconverted,
     VcoModel,
     field_models,
@@ -57,20 +49,12 @@ from pyvelo.core.base import walk_fields
 from pyvelo.core.field_kind import L
 from pyvelo.core.fields import (
     get_context_defaults,
-    get_fixed_list,
-    get_hub_role,
     get_key_spec,
-    get_name_of,
     get_normalizer,
-    get_owns_ref,
-    get_provides,
     get_ref_only,
-    get_refers_to,
     get_resolvable,
-    is_edge_local,
     is_positional,
     is_secret,
-    is_server_owned,
     ref_only_defaults,
 )
 from pyvelo.core.identity import SegmentIdentity
@@ -127,7 +111,7 @@ class _Address(VcoModel):
 
 
 class _Named(VcoModel):
-    name: Annotated[str, NameOf(SegmentIdentity)]
+    name: str
     segment_id: Annotated[int, Resolvable(SegmentIdentity, lambda i: i.segment_id)] = 0
 
 
@@ -167,27 +151,13 @@ class _Marked(Layered[L]):
     contextual: Unconverted[Annotated[int, ContextDefault(edge=1, profile=2)]] = (
         kind_default(0)
     )
-    fixed: Unconverted[
-        Annotated[list[Rule], KeyField("name"), FixedList(editable=("action",))]
-    ] = kind_default(factory=list)
-    local: Unconverted[Annotated[int, EdgeLocal]] = kind_default(0)
+    keyed: Unconverted[Annotated[list[Rule], KeyField("name")]] = kind_default(
+        factory=list
+    )
     positional: Unconverted[Annotated[list[Rule], Positional()]] = kind_default(
         factory=list
     )
-    named: Unconverted[Annotated[str, NameOf(SegmentIdentity)]] = kind_default("")
-    owned_by_the_vco: Unconverted[Annotated[str, ServerOwned()]] = kind_default("")
     secret: Unconverted[Annotated[str, Secret()]] = kind_default("")
-    owns: Unconverted[
-        Annotated[
-            uuid.UUID | None,
-            OwnsRef(
-                "marked:owner",
-                SegmentIdentity,
-                by=lambda i: i.logical_id,
-                row="logicalId",
-            ),
-        ]
-    ] = kind_default(None)
     ref_only: Unconverted[
         Annotated[
             uuid.UUID | None | MISSING,
@@ -195,13 +165,7 @@ class _Marked(Layered[L]):
             Resolvable(SegmentIdentity, lambda i: i.logical_id),
         ]
     ] = kind_default(factory=lambda: MISSING)
-    provides: Unconverted[
-        Annotated[list[Rule], KeyField("name"), Provides("rule", key="name")]
-    ] = kind_default(factory=list)
-    refers: Unconverted[Annotated[int, RefersTo("rule")]] = kind_default(0)
-    hubs: Unconverted[Annotated[list[Rule], HubRole("hub")]] = kind_default(
-        factory=list
-    )
+    bare: Unconverted[list[Rule]] = kind_default(factory=list)
 
 
 @pytest.mark.parametrize(
@@ -209,17 +173,10 @@ class _Marked(Layered[L]):
     [
         ("normalized", get_normalizer),
         ("contextual", get_context_defaults),
-        ("fixed", get_fixed_list),
-        ("local", is_edge_local),
+        ("keyed", get_key_spec),
         ("positional", is_positional),
-        ("named", get_name_of),
-        ("owned_by_the_vco", is_server_owned),
         ("secret", is_secret),
-        ("owns", get_owns_ref),
         ("ref_only", get_ref_only),
-        ("provides", get_provides),
-        ("refers", get_refers_to),
-        ("hubs", get_hub_role),
     ],
 )
 def test_every_getter_of_a_marker_finds_one_inside_a_kind(
@@ -236,11 +193,10 @@ def test_markers_inside_a_kind_act_as_they_do_outside() -> None:
     fields = _Marked[Edge].model_fields
     assert ref_only_defaults(_Marked[Edge]) == {"ref_only": "marked:ref"}
     assert fields["ref_only"].exclude  # a dump leaves it out
-    assert get_key_spec(fields["fixed"]) is not None
-    assert list_kind(fields["fixed"]) == "keyed"
+    assert list_kind(fields["keyed"]) == "keyed"
     assert list_kind(fields["positional"]) == "positional"
-    assert list_kind(fields["hubs"]) == "undeclared"
-    data = _Marked[Edge].model_validate({"secret": "hunter2", "named": "x"})
+    assert list_kind(fields["bare"]) == "undeclared"
+    data = _Marked[Edge].model_validate({"secret": "hunter2"})
     shown = hide_secrets(
         _Marked[Edge], Path(()), data.model_dump(mode="json", by_alias=True)
     )
@@ -364,21 +320,16 @@ def test_an_after_validator_inside_the_kind_refuses_the_same_value_on_every_path
 
 
 class _Hub(VcoModel):
-    hub_id: Annotated[int, RefersTo("hub", none=(-1,))] = -1
+    hub_id: int = -1
 
 
 class _Walked(Layered[L]):
     direct: Annotated[Inheritable[_Hub], ByPresence(), Default(factory=_Hub)] = Field(
         default=...
     )
-    scalar: Annotated[
-        Inheritable[int], RefersTo("hub", none=(-1,)), ByPresence(), Default(-1)
-    ] = Field(default=...)
+    scalar: Annotated[Inheritable[int], ByPresence(), Default(-1)] = Field(default=...)
     owner: Annotated[
         Inheritable[uuid.UUID | None],
-        OwnsRef(
-            "walked:owner", SegmentIdentity, by=lambda i: i.logical_id, row="logicalId"
-        ),
         ByPresence(),
         Default(None),
     ] = Field(default=...)

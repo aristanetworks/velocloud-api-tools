@@ -175,7 +175,7 @@ def test_every_declared_secret_is_hidden_wherever_the_classes_reach_it() -> None
 
 
 def secret_keys() -> list[str]:
-    """Each key path, alt key and label of a keyed list that names a secret.
+    """Each key path and alt key of a keyed list that names a secret.
 
     A path is of python names from an item of the list (``KeySpec``); it
     names a secret where any field on the way is marked ``Secret()``.
@@ -189,7 +189,7 @@ def secret_keys() -> list[str]:
             items = {h.cls for h in held(cls) if h.name == name}
             found.extend(
                 f"{cls.__name__}.{name}: {path}"
-                for path in (*spec.paths, spec.alt, spec.label)
+                for path in (*spec.paths, spec.alt)
                 if path is not None and names_a_secret(items, path)
             )
     return found

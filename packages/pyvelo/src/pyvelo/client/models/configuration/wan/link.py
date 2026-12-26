@@ -6,7 +6,7 @@ from typing import Annotated, Any, Literal
 from pydantic import MISSING, Field, field_validator
 
 from pyvelo.client.models.configuration.common import AddressType
-from pyvelo.core import Alias, NewItemId, ServerOwned, VcoModel
+from pyvelo.core import Alias, NewItemId, VcoModel
 
 from .common import (
     BandwidthMeasurement,
@@ -42,7 +42,7 @@ class WanLinkCos(VcoModel):
 
 class WanLink(VcoModel):
     logical_id: str | None = None
-    internal_id: Annotated[uuid.UUID | MISSING, ServerOwned()] = MISSING
+    internal_id: uuid.UUID | MISSING = MISSING
     addressing_version: AddressType = "IPv4"
     discovery: DiscoveryMode = "AUTO_DISCOVERED"
     mode: WanMode = "PUBLIC"

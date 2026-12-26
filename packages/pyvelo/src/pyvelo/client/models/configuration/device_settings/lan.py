@@ -20,11 +20,9 @@ from pyvelo.core import (
 )
 from pyvelo.core.fields import (
     DefaultingScalar,
-    EdgeLocal,
     KeyField,
     Lenient,
     OverrideFlag,
-    RefersTo,
     Resolvable,
 )
 from pyvelo.core.identity import SegmentIdentity
@@ -172,8 +170,8 @@ def _none_to_default_netmask(v: Any) -> Any:
 
 
 class LanAddressingV6(VcoModel):
-    cidr_ip: Annotated[str | None, EdgeLocal] = None
-    cidr_prefix: Annotated[int | None, EdgeLocal] = 64
+    cidr_ip: str | None = None
+    cidr_prefix: int | None = 64
     interface_address: str | None = None
     netmask: Annotated[str, Lenient(_none_to_default_netmask)] = (
         "ffff:ffff:ffff:ffff:0000:0000:0000:0000"
@@ -200,9 +198,9 @@ class LanDhcpServerV6(VcoModel):
     base_dhcp_address: Annotated[int, Alias("baseDhcpAddr")] = 1
     dhcp_relay: LanDhcpRelayV6 = Field(default_factory=LanDhcpRelayV6)
     enabled: bool = True
-    fixed_ip: Annotated[
-        list[LanFixedIP], EdgeLocal, KeyField("mac_address", fold_case=True)
-    ] = Field(default_factory=list)
+    fixed_ip: Annotated[list[LanFixedIP], KeyField("mac_address")] = Field(
+        default_factory=list
+    )
     lease_time_seconds: int = 86400
     dhcp_address_count: Annotated[int, Alias("numDhcpAddr")] = 10
     options: Annotated[list[DhcpServerOption], Positional()] = Field(
@@ -248,8 +246,8 @@ class LanNetwork(VcoModel):
     angular_update: bool = True
     base_dhcp_address: Annotated[int, Alias("baseDhcpAddr")] = 13
     bind_edge_address: bool = False
-    cidr_ip: Annotated[str | None, EdgeLocal] = None
-    cidr_prefix: Annotated[int | None, EdgeLocal] = None
+    cidr_ip: str | None = None
+    cidr_prefix: int | None = None
     cost: int = 10
     dhcp: EdgeLanDhcp = Field(default_factory=EdgeLanDhcp)
     disable_ipv4: Annotated[bool, Alias("disableV4")] = False
@@ -258,16 +256,15 @@ class LanNetwork(VcoModel):
     fixed_ips: Annotated[
         list[LanFixedIP],
         Alias("fixedIp"),
-        EdgeLocal,
-        KeyField("mac_address", fold_case=True),
+        KeyField("mac_address"),
     ] = Field(default_factory=list)
-    interface_address: Annotated[str | None, EdgeLocal] = None
+    interface_address: str | None = None
     interfaces: list[str] = Field(default_factory=list)
     multicast: Annotated[
         MulticastConfiguration, Lenient(_none_to_default_multicast)
     ] = Field(default_factory=MulticastConfiguration)
     name: str
-    netmask: Annotated[str, EdgeLocal] = "255.255.255.0"
+    netmask: str = "255.255.255.0"
     dhcp_address_count: Annotated[int, Alias("numDhcpAddr")] = 242
     ospf: LanOspf = Field(default_factory=LanOspf)
     override: Annotated[bool, OverrideFlag] = False
@@ -275,9 +272,7 @@ class LanNetwork(VcoModel):
     radius_authentication: RadiusAuthentication = Field(
         default_factory=RadiusAuthentication
     )
-    segment_id: Annotated[
-        int, Resolvable(SegmentIdentity, lambda i: i.segment_id), RefersTo("segment")
-    ] = 0
+    segment_id: Annotated[int, Resolvable(SegmentIdentity, lambda i: i.segment_id)] = 0
     static_reserved: int = 10
     tag_logical_id: uuid.UUID | None = None
     ipv6_details: Annotated[LanV6Details, Alias("v6Detail")] = Field(
@@ -286,12 +281,12 @@ class LanNetwork(VcoModel):
     vlan_id: int
     vnf_insertion: Annotated[bool, Lenient(_none_empty_str_to_false)] = False
     secondary_ips: Annotated[
-        list[LanSecondaryIP] | MISSING, Alias("secondaryIp"), ProfileOnly, EdgeLocal
+        list[LanSecondaryIP] | MISSING, Alias("secondaryIp"), ProfileOnly
     ] = MISSING
 
 
 class LanManagement(VcoModel):
-    cidr_ip: Annotated[str | None, EdgeLocal] = "192.168.1.1"
+    cidr_ip: str | None = "192.168.1.1"
     cidr_prefix: int = 32
 
 
@@ -304,6 +299,6 @@ class LanSettings(VcoModel):
     interfaces: Annotated[
         list[SerializeAsAny[LanInterface]], EdgeOnly, KeyField("name")
     ] = Field(default_factory=list)
-    networks: Annotated[list[LanNetwork], KeyField("vlan_id", label="name")] = Field(
+    networks: Annotated[list[LanNetwork], KeyField("vlan_id")] = Field(
         default_factory=list
     )

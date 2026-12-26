@@ -12,7 +12,7 @@ from pydantic import MISSING
 
 from pyvelo.client.enums.enterprise import NetworkSegmentType
 from pyvelo.core import Alias, VcoModel
-from pyvelo.core.fields import NameOf, Resolvable
+from pyvelo.core.fields import Resolvable
 from pyvelo.core.identity import (
     AddressGroupIdentity,
     SegmentIdentity,
@@ -40,7 +40,7 @@ ServiceGroupRef = Annotated[
 
 class SegmentMetadata(VcoModel):
     segment_id: Annotated[int, Resolvable(SegmentIdentity, lambda i: i.segment_id)] = 0
-    name: Annotated[str, NameOf(SegmentIdentity)]
+    name: str
     type_: Annotated[
         NetworkSegmentType,
         Alias("type"),

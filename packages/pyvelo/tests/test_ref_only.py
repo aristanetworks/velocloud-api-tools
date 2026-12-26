@@ -17,7 +17,6 @@ from pyvelo.client.models.configuration import (
 )
 from pyvelo.client.models.configuration.device_settings.segment import (
     CssProviderRef,
-    DeviceSegment,
     DnsBackupProvider,
     DnsPrimaryProvider,
     DnsProvider,
@@ -37,10 +36,10 @@ from pyvelo.client.schemas.configuration import (
     InsertFirewallConfigurationModule,
     UpdateConfigurationModule,
 )
-from pyvelo.core import ConfigContext, OwnsRef, RefOnly
+from pyvelo.core import ConfigContext, RefOnly
 from pyvelo.core.field_kind import Profile
-from pyvelo.core.fields import get_owns_ref, get_ref_only, get_resolvable
-from pyvelo.core.identity import NetworkServiceIdentity, SegmentIdentity
+from pyvelo.core.fields import get_ref_only, get_resolvable
+from pyvelo.core.identity import NetworkServiceIdentity
 from pyvelo.testing import MockVcoClientFactory
 from refs_helpers import (
     AUTH,
@@ -63,7 +62,6 @@ from refs_helpers import (
 PRIMARY = "deviceSettings:dns:primaryProvider"
 BACKUP = "deviceSettings:dns:backupProvider"
 AUTHENTICATION = "deviceSettings:authentication"
-CSS_PROVIDER = "deviceSettings:css:provider"
 
 
 def primary_row(logical_id: str = DNS_A, object_id: int = 701) -> dict[str, Any]:
@@ -321,21 +319,6 @@ def test_the_data_is_dumped_as_it_was_read() -> None:
 
 
 def test_the_declarations_are_the_specs() -> None:
-    assert get_owns_ref(DeviceSegment.model_fields["segment"]) == OwnsRef(
-        "deviceSettings:segment",
-        SegmentIdentity,
-        by=lambda i: i.segment_id,
-        value="segment_id",
-        row="data.segmentId",
-        level=ConfigContext.PROFILE,
-    )
-    assert get_owns_ref(CssProviderRef.model_fields["logical_id"]) == OwnsRef(
-        CSS_PROVIDER,
-        NetworkServiceIdentity,
-        by=lambda i: i.logical_id,
-        row="logicalId",
-        per_segment=True,
-    )
     css_resolvable = get_resolvable(CssProviderRef.model_fields["logical_id"])
     assert css_resolvable is not None
     assert css_resolvable.identity_type is NetworkServiceIdentity

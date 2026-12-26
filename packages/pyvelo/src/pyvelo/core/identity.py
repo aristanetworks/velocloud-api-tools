@@ -682,20 +682,3 @@ class HubLogicalId(IdentityKey[HubIdentity]):
     """The key of a hub by the Edge's or the cluster's logical ID."""
 
     value: uuid.UUID
-
-
-@dataclass(frozen=True)
-class HubService:
-    """The network service that stands for a hub in one profile and segment.
-
-    *object_id* and *logical_id* are the service's own; *data_logical_id* is
-    the logical ID its data holds, when that differs, and *segment_object_id*
-    the segment it is kept for. *kind* and *name* are the hub's.
-    """
-
-    object_id: int
-    logical_id: uuid.UUID
-    data_logical_id: uuid.UUID | None
-    segment_object_id: int | None
-    kind: Literal["edge", "cluster"]
-    name: str

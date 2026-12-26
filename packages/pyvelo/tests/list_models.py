@@ -69,6 +69,6 @@ class Root(VcoModel):
     routes: Annotated[list[Route], KeyField("dest", "prefix", "gw", "intf")] = Field(
         default_factory=list
     )
-    links: Annotated[list[Link], KeyField("internal_id", "family", label="name")] = (
-        Field(default_factory=list)
+    links: Annotated[list[Link], KeyField("internal_id", "family")] = Field(
+        default_factory=list
     )

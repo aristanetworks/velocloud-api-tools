@@ -23,13 +23,10 @@ from pydantic import (
 from pyvelo.client.models.configuration.common import SegmentMetadata
 from pyvelo.core import (
     Alias,
-    ConfigContext,
     EdgeOnly,
     GatewayLogicalId,
-    NameOf,
     NewItemId,
     NoneIsFalse,
-    OwnsRef,
     Positional,
     RefOnly,
     Secret,
@@ -38,15 +35,13 @@ from pyvelo.core import (
 from pyvelo.core.fields import (
     DefaultingModel,
     DefaultingScalar,
-    HubRole,
     KeyField,
     Lenient,
     NoneIsTrue,
     OverrideFlag,
-    Provides,
     Resolvable,
 )
-from pyvelo.core.identity import HubIdentity, NetworkServiceIdentity, SegmentIdentity
+from pyvelo.core.identity import HubIdentity, NetworkServiceIdentity
 from pyvelo.core.layers import ProfileOnly
 from pyvelo.core.narrowing import is_int
 
@@ -138,7 +133,7 @@ SegmentVrrp = RootModel[dict[str, Any] | None]
 
 
 class VpnHub(VcoModel):
-    name: Annotated[str, NameOf(HubIdentity)]
+    name: str
     type_: Annotated[
         Literal["edgeHub", "edgeHubCluster"],
         Alias("type"),
@@ -165,9 +160,9 @@ class EdgeToEdgeDetail(VcoModel):
         "GROUP_IPSEC"
     )
     dynamic: DynamicVpnConfig = Field(default_factory=DynamicVpnConfig)
-    vpn_hubs: Annotated[
-        list[VpnHub], KeyField("logical_id", label="name"), HubRole("bridge")
-    ] = Field(default_factory=list)
+    vpn_hubs: Annotated[list[VpnHub], KeyField("logical_id")] = Field(
+        default_factory=list
+    )
     auto_select_vpn_hubs: bool = False
     isolation_group_id: None = None
     isolation_groups: list[Any] = Field(default_factory=list)
@@ -176,9 +171,9 @@ class EdgeToEdgeDetail(VcoModel):
 class EdgeToEdgeHub(VcoModel):
     enabled: bool = False
     ref: DeviceSettingsRef = "deviceSettings:vpn:edgeHub"
-    vpn_hubs: Annotated[
-        list[VpnHub], KeyField("logical_id", label="name"), HubRole("hub")
-    ] = Field(default_factory=list)
+    vpn_hubs: Annotated[list[VpnHub], KeyField("logical_id")] = Field(
+        default_factory=list
+    )
 
 
 class SegmentVpn(VcoModel):
@@ -194,9 +189,7 @@ class SegmentVpn(VcoModel):
     backhaul_edges: Annotated[
         list[VpnHub],
         Alias("backHaulEdges"),
-        KeyField("logical_id", label="name"),
-        HubRole("backhaul"),
-        Provides("backhaul_hub", key="logical_id", per_segment=True),
+        KeyField("logical_id"),
     ] = Field(default_factory=list)
 
 
@@ -258,7 +251,7 @@ class SegmentOspfArea(VcoModel):
 class SegmentOspfBase(VcoModel):
     aggregation: list[OspfAggregation] = Field(default_factory=list)
     enabled: bool = False
-    areas: Annotated[list[SegmentOspfArea], KeyField("id_", label="name")] = Field(
+    areas: Annotated[list[SegmentOspfArea], KeyField("id_")] = Field(
         default_factory=list
     )
     default_routes: AdvertiseDefaultRoutes = "NONE"
@@ -663,9 +656,9 @@ class NetflowCollectorFilter(VcoModel):
 
 class NetflowCollector(VcoModel):
     allow_all_segment: bool = False
-    filter_list: Annotated[
-        list[NetflowCollectorFilter], KeyField("logical_id", label="name")
-    ] = Field(default_factory=list)
+    filter_list: Annotated[list[NetflowCollectorFilter], KeyField("logical_id")] = (
+        Field(default_factory=list)
+    )
     logical_id: uuid.UUID
     name: str
     source_interface: str = ""
@@ -689,9 +682,9 @@ class SegmentNetflow(VcoModel):
     enabled: bool
     override: Annotated[bool, OverrideFlag] = True
     version: int = 10
-    collectors: Annotated[
-        list[NetflowCollector], KeyField("logical_id", label="name")
-    ] = Field(default_factory=list)
+    collectors: Annotated[list[NetflowCollector], KeyField("logical_id")] = Field(
+        default_factory=list
+    )
     intervals: SegmentNetflowIntervals = Field(default_factory=SegmentNetflowIntervals)
 
     @model_validator(mode="after")
@@ -809,13 +802,6 @@ class CssProviderRef(VcoModel):
 
     logical_id: Annotated[
         uuid.UUID | Literal[""],
-        OwnsRef(
-            "deviceSettings:css:provider",
-            NetworkServiceIdentity,
-            by=lambda i: i.logical_id,
-            row="logicalId",
-            per_segment=True,
-        ),
         Resolvable(NetworkServiceIdentity, lambda i: i.logical_id),
     ] = ""
     ref: DeviceSettingsRef = "deviceSettings:css:provider"
@@ -943,17 +929,7 @@ class DeviceSegment(VcoModel):
     handoff_gateways: Annotated[
         SegmentHandoffGateways | MISSING, Alias("handOffGateways")
     ] = MISSING
-    segment: Annotated[
-        SegmentMetadata,
-        OwnsRef(
-            "deviceSettings:segment",
-            SegmentIdentity,
-            by=lambda i: i.segment_id,
-            value="segment_id",
-            row="data.segmentId",
-            level=ConfigContext.PROFILE,
-        ),
-    ]
+    segment: SegmentMetadata
     vrrp: SegmentVrrp | MISSING = MISSING
     vpn: Annotated[SegmentVpn, ProfileOnly] = Field(default_factory=SegmentVpn)
     multicast: SegmentMulticast | MISSING = MISSING

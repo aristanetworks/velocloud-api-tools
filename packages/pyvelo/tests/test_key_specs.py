@@ -24,9 +24,7 @@ def test_keyfield_needs_a_path() -> None:
 class Keyed(VcoModel):
     one: Annotated[list[Rule], KeyField("a")] = Field(default_factory=list)
     two: Annotated[list[Rule], KeyField("a", "b")] = Field(default_factory=list)
-    alt: Annotated[list[Rule], KeyField("a", alt="i", label="n")] = Field(
-        default_factory=list
-    )
+    alt: Annotated[list[Rule], KeyField("a", alt="i")] = Field(default_factory=list)
     none: list[Rule] = Field(default_factory=list)
 
 
@@ -39,7 +37,6 @@ def test_key_spec() -> None:
     alt_spec = get_key_spec(fields["alt"])
     assert alt_spec is not None
     assert alt_spec.alt == "i"
-    assert alt_spec.label == "n"
     assert get_key_spec(fields["none"]) is None
 
 
