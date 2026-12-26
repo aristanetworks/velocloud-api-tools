@@ -42,8 +42,10 @@ from pyvelo.manage.plan import Plan
 from pyvelo.manage.problems import Problem
 from pyvelo.manage.profile_refusals import (
     ProfileRefusal,
+    applied_changes,
     lost_hubs,
     profile_refusals,
+    profile_writes,
 )
 from pyvelo.manage.profile_vlan_refusals import (
     edges_on_their_profile,
@@ -325,6 +327,24 @@ def _refuse_before_any_call(
         raise ScheduleRefused("refused", refused)
 
 
+async def _edge_problems(
+    client: VcoClientProtocol,
+    documents: Documents,
+    seen: Seen,
+    snapshot: Snapshot,
+    plan: Plan,
+) -> list[Problem]:
+    """What *plan* cannot do because of what its edges hold."""
+    writes = profile_writes(documents, seen, snapshot, applied_changes(plan))
+    return [
+        *await stranding_problems(client, documents, snapshot, plan),
+        *await edge_subinterface_problems(client, documents, snapshot, plan, writes),
+        *override_subinterface_problems(documents, seen, snapshot, plan),
+        *move_subinterface_problems(documents, snapshot, plan, writes),
+        *high_availability_problems(documents, seen, snapshot, plan, writes),
+    ]
+
+
 async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     documents: Documents,
     client: VcoClientProtocol,
@@ -400,13 +420,7 @@ async def plan_run(  # noqa: PLR0913 (the run's inputs and what it rolls back)
     managed = stated | {*state.ids, *renames.moved}
     try:
         check_comments(planned.resources)
-        by_edges = [
-            *await stranding_problems(client, desired, snapshot, planned),
-            *await edge_subinterface_problems(client, desired, seen, snapshot, planned),
-            *override_subinterface_problems(desired, seen, snapshot, planned),
-            *move_subinterface_problems(desired, seen, snapshot, planned),
-            *high_availability_problems(desired, seen, snapshot, planned),
-        ]
+        by_edges = await _edge_problems(client, desired, seen, snapshot, planned)
         _refuse_before_any_call(
             desired,
             snapshot,

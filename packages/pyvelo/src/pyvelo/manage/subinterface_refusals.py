@@ -69,17 +69,16 @@ class ProfileWrite:
         """The mode of *row*'s port after the run, or None if the run removes it."""
         if not self._changes_ports(row.family):
             return "routed" if row.enabled else "disabled"
-        return as_object(self.after.get(row.path)).get("mode")
+        return self._written_mode(row.family, row.port)
 
     def is_switched(self, family: str, port: str) -> bool:
         """Whether *port* of *family* is stored as switched after the run.
 
         Disabling a port keeps how it is stored.
         """
-        if self._changes_ports(family):
-            leaf = self.after.get(("models", family, "interfaces", port))
-            if (mode := as_object(leaf).get("mode")) != "disabled":
-                return mode in SWITCHED_MODES
+        written = self._changes_ports(family)
+        if written and (mode := self._written_mode(family, port)) != "disabled":
+            return mode in SWITCHED_MODES
         if self.wire is None:
             return any(p.name == port and p.mode == "SWITCHED" for p in ports(family))
         block = stored_models(self.wire).get(family)
@@ -88,10 +87,14 @@ class ProfileWrite:
     def is_access(self, family: str, port: str) -> bool:
         """Whether *port* of *family* is an enabled access port after the run."""
         if self._changes_ports(family):
-            leaf = self.after.get(("models", family, "interfaces", port))
-            return as_object(leaf).get("mode") == "access"
+            return self._written_mode(family, port) == "access"
         block = {} if self.wire is None else stored_models(self.wire).get(family)
         return is_access_row(named_row(rows_at(block, *SWITCHED), port))
+
+    def _written_mode(self, family: str, port: str) -> Json:
+        """The mode the run's settings give *port*, or None without the port."""
+        leaf = self.after.get(("models", family, "interfaces", port))
+        return as_object(leaf).get("mode")
 
     def _changes_ports(self, family: str) -> bool:
         """Whether the ports of *family* are read and written, not left as stored."""

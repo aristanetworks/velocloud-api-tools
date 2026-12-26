@@ -39,8 +39,22 @@ def _profile_block(profile: Row, model: str) -> Row:
 
 
 def _own(settings: Row, port: str) -> Row | None:
-    row = named_row(rows_at(settings, "lan", "interfaces"), port)
+    return named_row(rows_at(settings, "lan", "interfaces"), port)
+
+
+def _made_routed(settings: Row, port: str) -> Row | None:
+    row = named_row(rows_at(settings, "routedInterfaces"), port)
     return row if row is not None and row.get("override") is True else None
+
+
+def _routed_refusal(row: Row, port: str) -> RpcError | None:
+    if row.get("wanOverlay") == "DISABLED":
+        return None
+    return validation_error(
+        "ha.interface",
+        f"Invalid interface [{port}] specified for ACTIVE_STANDBY HA",
+        code="HA00000001",
+    )
 
 
 def _port_refusal(row: Row | None) -> RpcError | None:
@@ -93,8 +107,10 @@ def _on_edge(settings: Row, was: Row, profile: Row, model: str) -> None:
             code="HA00000005",
         )
     inherited = rows_at(_profile_block(profile, model), "lan", "interfaces")
+    routed = _made_routed(settings, port)
+    refusal = None if routed is None else _routed_refusal(routed, port)
     row = _own(settings, port) or named_row(inherited, port)
-    if (refusal := _port_refusal(row)) is not None:
+    if (refusal := refusal or _port_refusal(row)) is not None:
         raise refusal
     settings["ha"] = {**COMPLETED, **block}
 

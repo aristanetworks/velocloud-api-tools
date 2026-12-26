@@ -50,6 +50,11 @@ def edge_switched_rows(data: dict[str, Json]) -> list[dict[str, Json]]:
     return rows_at(data, *SWITCHED)
 
 
+def edge_routed_overrides(data: dict[str, Json]) -> list[dict[str, Json]]:
+    """The routed port rows that take over a profile port in an edge's *data*."""
+    return [row for row in rows_at(data, *ROUTED) if row.get("override") is True]
+
+
 def is_access_row(row: Mapping[str, Json] | None) -> bool:
     """Whether the switched *row* is an enabled access port."""
     return (

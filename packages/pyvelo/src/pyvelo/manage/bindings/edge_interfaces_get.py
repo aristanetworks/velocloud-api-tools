@@ -33,6 +33,7 @@ from pyvelo.manage.bindings.override_rows import (
 from pyvelo.manage.bindings.resources_get import edge_family
 from pyvelo.manage.bindings.switched_rows import (
     capability_refusal,
+    edge_routed_overrides,
     edge_switched_rows,
     port_vlan_names,
     profile_switched_row,
@@ -133,7 +134,7 @@ def override_ports(wire: EdgeWire) -> PerKey[PortOverride]:
     if isinstance(family, Unrepresentable):
         return family
     data = module_data(wire, "deviceSettings")
-    routed = [row for row in rows_at(data, *ROUTED) if row.get("override") is True]
+    routed = edge_routed_overrides(data)
     switched = edge_switched_rows(data)
     segments = segment_ids(wire)
     at = RowContext(port_vlan_names(wire), {})

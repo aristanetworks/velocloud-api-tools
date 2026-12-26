@@ -32,6 +32,7 @@ from pyvelo.manage.hubs_in_use import LostHub
 from pyvelo.manage.load import Documents
 from pyvelo.manage.model import Profile, ResourceKey
 from pyvelo.manage.model.common import names_of
+from pyvelo.manage.model.high_availability import HIGH_AVAILABILITY_FIELD
 from pyvelo.manage.model.policy import DefaultRuleAction, rule_actions
 from pyvelo.manage.model.profile import Segment, Vpn
 from pyvelo.manage.plan import Plan
@@ -204,6 +205,11 @@ def profile_writes(
 def is_moved(changes: Iterable[FieldChange]) -> bool:
     """Whether *changes* put an edge on another profile."""
     return any(change.path == ("profile",) for change in changes)
+
+
+def changes_high_availability(changes: Iterable[FieldChange]) -> bool:
+    """Whether *changes* write an edge's high availability."""
+    return any(change.path[0] == HIGH_AVAILABILITY_FIELD for change in changes)
 
 
 def lost_hubs(profile: Profile, before: Profile) -> Iterator[LostHub]:
