@@ -11,18 +11,13 @@ from pydantic import MISSING, Discriminator, Field, SerializeAsAny, Tag
 
 from pyvelo.core import (
     Alias,
-    EdgeOnly,
     NoneIsFalse,
-    Positional,
-    ProfileOnly,
     Secret,
     VcoModel,
 )
 from pyvelo.core.fields import (
     DefaultingScalar,
-    KeyField,
     Lenient,
-    OverrideFlag,
     Resolvable,
 )
 from pyvelo.core.identity import SegmentIdentity
@@ -39,13 +34,13 @@ VisibilityMode = Literal["IP", "MAC"]
 
 
 class EdgeManagementTraffic(VcoModel):
-    override: Annotated[bool, OverrideFlag] = True
-    source_interface: Annotated[str, EdgeOnly] = ""
+    override: bool = True
+    source_interface: str = ""
 
 
 class EdgeClientVisibility(VcoModel):
     mode: VisibilityMode = "MAC"
-    override: Annotated[bool, OverrideFlag] = True
+    override: bool = True
 
 
 DropUntagged = Literal["drop"]
@@ -57,7 +52,7 @@ LanInterfaceType = Literal["wired", "wireless"]
 
 
 class LanInterfaceBase(VcoModel):
-    override: Annotated[bool, OverrideFlag] = True
+    override: Annotated[bool, NoneIsFalse] = True
     name: str
     cwp: bool = False
     disabled: bool = False
@@ -75,9 +70,7 @@ class AllowedMac(VcoModel):
 
 class MacAllowList(VcoModel):
     enabled: bool = False
-    allowed_macs: Annotated[list[AllowedMac], KeyField("mac_address")] = Field(
-        default_factory=list
-    )
+    allowed_macs: list[AllowedMac] = Field(default_factory=list)
     enable_mac_filtering_for_ap_probes: Annotated[
         bool, Alias("enableMACFilteringForAPProbes")
     ] = False
@@ -134,15 +127,10 @@ class EdgeLanDhcp(VcoModel):
     dhcp_relay: EdgeLanDhcpRelay = Field(default_factory=EdgeLanDhcpRelay)
     enabled: bool = True
     lease_time_seconds: Annotated[int, Lenient(_none_to_default_lease_time)] = 86400
-    options: Annotated[list[DhcpServerOption], Positional()] = Field(
-        default_factory=list
-    )
-    override: Annotated[bool, OverrideFlag] = True
+    options: list[DhcpServerOption] = Field(default_factory=list)
+    override: bool = True
 
 
-# A reservation is its MAC. Its IP is a value, so two reservations can exchange
-# IPs, and a reservation with another MAC is another reservation. The VCO
-# matches a MAC whatever its letter case, so its lists fold case (KeyField).
 class LanFixedIP(VcoModel):
     mac_address: str
     lan_ip: str
@@ -155,7 +143,7 @@ def _none_empty_str_to_true(v: Any) -> Any:
 
 class LanOspf(VcoModel):
     enabled: bool = False
-    override: Annotated[bool, OverrideFlag] = True
+    override: bool = True
     passive_interface: Annotated[bool, Lenient(_none_empty_str_to_true)] = True
     area: int | str = ""
 
@@ -198,14 +186,10 @@ class LanDhcpServerV6(VcoModel):
     base_dhcp_address: Annotated[int, Alias("baseDhcpAddr")] = 1
     dhcp_relay: LanDhcpRelayV6 = Field(default_factory=LanDhcpRelayV6)
     enabled: bool = True
-    fixed_ip: Annotated[list[LanFixedIP], KeyField("mac_address")] = Field(
-        default_factory=list
-    )
+    fixed_ip: list[LanFixedIP] = Field(default_factory=list)
     lease_time_seconds: int = 86400
     dhcp_address_count: Annotated[int, Alias("numDhcpAddr")] = 10
-    options: Annotated[list[DhcpServerOption], Positional()] = Field(
-        default_factory=list
-    )
+    options: list[DhcpServerOption] = Field(default_factory=list)
     prefix_delegation: LanPrefixDelegation = Field(default_factory=LanPrefixDelegation)
     static_reserved: int = 10
 
@@ -216,7 +200,7 @@ class LanV6Details(VcoModel):
     bind_edge_address: Literal[False] = False
     dhcp_server: LanDhcpServerV6 = Field(default_factory=LanDhcpServerV6)
     ospf: LanOspf = Field(default_factory=LanOspf)
-    override: Annotated[bool, OverrideFlag] = True
+    override: bool = True
 
 
 class LanSecondaryIpAddress(VcoModel):
@@ -253,11 +237,9 @@ class LanNetwork(VcoModel):
     disable_ipv4: Annotated[bool, Alias("disableV4")] = False
     disable_ipv6: Annotated[bool, Alias("disableV6")] = True
     dns_proxy: bool = True
-    fixed_ips: Annotated[
-        list[LanFixedIP],
-        Alias("fixedIp"),
-        KeyField("mac_address"),
-    ] = Field(default_factory=list)
+    fixed_ips: Annotated[list[LanFixedIP], Alias("fixedIp")] = Field(
+        default_factory=list
+    )
     interface_address: str | None = None
     interfaces: list[str] = Field(default_factory=list)
     multicast: Annotated[
@@ -267,7 +249,7 @@ class LanNetwork(VcoModel):
     netmask: str = "255.255.255.0"
     dhcp_address_count: Annotated[int, Alias("numDhcpAddr")] = 242
     ospf: LanOspf = Field(default_factory=LanOspf)
-    override: Annotated[bool, OverrideFlag] = False
+    override: Annotated[bool, NoneIsFalse] = False
     ping_response: bool | None = True
     radius_authentication: RadiusAuthentication = Field(
         default_factory=RadiusAuthentication
@@ -280,9 +262,9 @@ class LanNetwork(VcoModel):
     )
     vlan_id: int
     vnf_insertion: Annotated[bool, Lenient(_none_empty_str_to_false)] = False
-    secondary_ips: Annotated[
-        list[LanSecondaryIP] | MISSING, Alias("secondaryIp"), ProfileOnly
-    ] = MISSING
+    secondary_ips: Annotated[list[LanSecondaryIP] | MISSING, Alias("secondaryIp")] = (
+        MISSING
+    )
 
 
 class LanManagement(VcoModel):
@@ -296,9 +278,5 @@ class LanSettings(VcoModel):
         default_factory=EdgeManagementTraffic
     )
     visibility: EdgeClientVisibility | MISSING = MISSING
-    interfaces: Annotated[
-        list[SerializeAsAny[LanInterface]], EdgeOnly, KeyField("name")
-    ] = Field(default_factory=list)
-    networks: Annotated[list[LanNetwork], KeyField("vlan_id")] = Field(
-        default_factory=list
-    )
+    interfaces: list[SerializeAsAny[LanInterface]] = Field(default_factory=list)
+    networks: list[LanNetwork] = Field(default_factory=list)

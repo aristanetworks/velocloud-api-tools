@@ -5,7 +5,6 @@ from typing import Annotated
 from pyvelo.client.models.configuration.common import SegmentMetadata
 from pyvelo.core import Additive, Alias, Layered, Unconverted, kind_default
 from pyvelo.core.field_kind import L
-from pyvelo.core.fields import KeyField
 
 from .rules import FirewallOutboundRule
 
@@ -15,7 +14,4 @@ class FirewallSegment(Layered[L]):
     firewall_logging_enabled: Annotated[
         Unconverted[bool | None], Alias("firewall_logging_enabled")
     ] = kind_default(None)
-    outbound: Annotated[
-        Additive[list[FirewallOutboundRule]],
-        KeyField("name", alt="rule_logical_id"),
-    ] = kind_default(factory=list)
+    outbound: Additive[list[FirewallOutboundRule]] = kind_default(factory=list)

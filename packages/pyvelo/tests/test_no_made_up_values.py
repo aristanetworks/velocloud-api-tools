@@ -1,9 +1,7 @@
 """No model field makes a new value on each parse.
 
-A default made anew per parse (``default_factory=uuid.uuid4``) differs
-between two reads of the same document, so a plan would send it as a change
-nobody made. A client-made ID is filled when the library builds an item
-(``NewItemId``), and an ID the VCO makes is read as stored.
+A default made anew per parse (``default_factory=uuid.uuid4``) differs between
+two reads of the same document. An item read without an ID has none.
 """
 
 from pydantic.fields import FieldInfo

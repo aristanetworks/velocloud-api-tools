@@ -15,14 +15,12 @@ from pyvelo.client.models.configuration.device_settings.segment import (
     BgpNeighbor,
     CssGreSite,
     CssIpsecSite,
-    DnsPrimaryProvider,
     DnsProvider,
     SegmentCss,
     SegmentDns,
 )
 from pyvelo.client.models.configuration.firewall.root import FirewallData
 from pyvelo.core import (
-    ConfigContext,
     field_models,
     python_name,
     wire_name,
@@ -74,12 +72,4 @@ def test_field_models_are_the_classes_a_field_can_hold() -> None:
         RoutedInterfaceUsb,
     )
     assert models(SegmentCss, "sites") == (CssIpsecSite, CssGreSite)
-    assert models(SegmentDns, "primary_provider") == (DnsPrimaryProvider, DnsProvider)
-
-
-def test_whether_a_field_exists_at_a_level_is_in_the_context_view() -> None:
-    edge = DeviceSettingsData.context(ConfigContext.EDGE)
-    profile = DeviceSettingsData.context(ConfigContext.PROFILE)
-    assert edge.loopback_interfaces.is_present is True
-    assert profile.loopback_interfaces.is_present is False
-    assert (edge.models.is_present, profile.models.is_present) == (False, True)
+    assert models(SegmentDns, "primary_provider") == (DnsProvider,)

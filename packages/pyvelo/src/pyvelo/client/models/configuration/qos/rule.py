@@ -16,8 +16,8 @@ from pyvelo.client.models.configuration.common import (
     ServiceGroupRef,
     VlanType,
 )
-from pyvelo.core import Alias, Normalizer, VcoModel
-from pyvelo.core.fields import KeyField, Resolvable
+from pyvelo.core import Alias, VcoModel
+from pyvelo.core.fields import Resolvable
 from pyvelo.core.identity import ApplicationIdentity, HubIdentity
 
 from .common import (
@@ -29,10 +29,6 @@ from .common import (
     WANLinkServiceGroup,
 )
 from .scheduler import QosSettings
-
-
-def _subnet_mask_normalizer(v: Any) -> Any:
-    return "any" if isinstance(v, str) and v == "255.255.255.255" else v
 
 
 class QosRuleMatch(VcoModel):
@@ -79,12 +75,8 @@ class QosRuleMatch(VcoModel):
             self.destination_ip_pre_nat_enabled = MISSING
 
     # Subnet masks
-    source_subnet_mask: Annotated[
-        str, Alias("ssm"), Normalizer(_subnet_mask_normalizer)
-    ] = "255.255.255.255"
-    destination_subnet_mask: Annotated[
-        str, Alias("dsm"), Normalizer(_subnet_mask_normalizer)
-    ] = "255.255.255.255"
+    source_subnet_mask: Annotated[str, Alias("ssm")] = "255.255.255.255"
+    destination_subnet_mask: Annotated[str, Alias("dsm")] = "255.255.255.255"
 
     # Port ranges
     source_port_low: Annotated[int, Alias("sport_low")] = -1
@@ -146,10 +138,7 @@ class RouteConfig(VcoModel):
     name: str | None = None
     logical_id: uuid.UUID | None = None
     bypass_gateway: bool = False
-    backhaul_edges: Annotated[
-        list[BackhaulEdge] | MISSING,
-        KeyField("edge_logical_id", alt="logical_id"),
-    ] = MISSING
+    backhaul_edges: list[BackhaulEdge] | MISSING = MISSING
     backhaul_edges_auto_selection: bool = False
 
 

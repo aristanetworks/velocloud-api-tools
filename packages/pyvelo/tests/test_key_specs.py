@@ -4,14 +4,14 @@ from typing import Annotated
 import pytest
 from pydantic import Field, ValidationError
 from pyvelo.client.models.configuration.device_settings.segment import (
+    SegmentOspf,
     StaticRoute,
 )
 from pyvelo.core import (
     KeyField,
-    KeySpec,
     VcoModel,
 )
-from pyvelo.core.fields import get_key_spec
+from pyvelo.core.fields import get_key_field
 
 from .list_models import Rule
 
@@ -28,16 +28,22 @@ class Keyed(VcoModel):
     none: list[Rule] = Field(default_factory=list)
 
 
-def test_key_spec() -> None:
-    fields = Keyed.model_fields
-    assert get_key_spec(fields["one"]) == KeySpec(("a",))
-    two_spec = get_key_spec(fields["two"])
-    assert two_spec is not None
-    assert two_spec.paths == ("a", "b")
-    alt_spec = get_key_spec(fields["alt"])
-    assert alt_spec is not None
-    assert alt_spec.alt == "i"
-    assert get_key_spec(fields["none"]) is None
+def test_the_key_field_of_a_list_is_found() -> None:
+    found = {
+        name: get_key_field(field_info)
+        for name, field_info in Keyed.model_fields.items()
+    }
+    assert {name: key and (key.key_paths, key.alt) for name, key in found.items()} == {
+        "one": (("a",), None),
+        "two": (("a", "b"), None),
+        "alt": (("a",), "i"),
+        "none": None,
+    }
+
+
+def test_an_ospf_area_stored_without_a_name_reads_as_the_empty_text() -> None:
+    ospf = SegmentOspf.model_validate({"areas": [{"id": 1, "name": "Corp"}, {"id": 2}]})
+    assert [area.name for area in ospf.areas] == ["Corp", ""]
 
 
 def static_route(destination: str, prefix: object) -> dict[str, object]:

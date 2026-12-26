@@ -61,18 +61,6 @@ if TYPE_CHECKING:
     from pyvelo.core.errors import VcoError
 
 
-def _level_context(
-    level: ConfigContext | None, *, refs_loaded: bool = True
-) -> dict[str, object] | None:
-    """Set the validation level and whether the response includes refs."""
-    context: dict[str, object] = {}
-    if level is not None:
-        context["config_level"] = level
-    if not refs_loaded:
-        context["refs_loaded"] = False
-    return context or None
-
-
 def _require_level_for_a_firewall_row(
     request: InsertConfigurationModule, level: ConfigContext | None
 ) -> None:
@@ -145,7 +133,6 @@ _INSERT: Final = "configuration/insertConfigurationModule"
 
 _MODULES: Final = "configuration/getConfigurationModules"
 _UPDATE: Final = "configuration/updateConfigurationModule"
-_ROWS_NOT_LOADED: Final = _level_context(None, refs_loaded=False)
 
 
 def _without_data(request: GetConfigurationModules) -> GetConfigurationModules:
@@ -233,7 +220,6 @@ class ConfigurationGroup(Group):
         method=_MODULES,
         request=GetConfigurationModules,
         result=ConfigurationModuleList[Edge],
-        validation_context=_ROWS_NOT_LOADED,
     )
     """An edge configuration's modules."""
 
@@ -242,7 +228,6 @@ class ConfigurationGroup(Group):
         method=_MODULES,
         request=GetConfigurationModules,
         result=ConfigurationModuleList[Profile],
-        validation_context=_ROWS_NOT_LOADED,
     )
     """A profile configuration's modules."""
 
@@ -273,7 +258,6 @@ class ConfigurationGroup(Group):
         method=_UPDATE,
         request=UpdateConfigurationModule,
         result=UpdateConfigurationModuleResult[Edge],
-        validation_context=_level_context(ConfigContext.EDGE),
         refuse=_stale_version,
     )
     """Update an edge's module, answered with the row as stored (or a row count)."""
@@ -283,7 +267,6 @@ class ConfigurationGroup(Group):
         method=_UPDATE,
         request=UpdateConfigurationModule,
         result=UpdateConfigurationModuleResult[Profile],
-        validation_context=_level_context(ConfigContext.PROFILE),
         refuse=_stale_version,
     )
     """Update a profile's module, answered with the row as stored (or a row count)."""
@@ -293,7 +276,6 @@ class ConfigurationGroup(Group):
         method=_UPDATE,
         request=UpdateConfigurationModule,
         result=UnleveledAnswer,
-        validation_context=_level_context(None),
         refuse=_stale_version,
     )
     """Update a module of an unknown level; a firewall row stays raw JSON."""
@@ -368,7 +350,6 @@ class ConfigurationGroup(Group):
         request=InsertConfigurationModuleBase,
         result=InsertedConfigurationModule[Edge],
         attributes=OperationAttributes(kind="configuration", effect="create"),
-        validation_context=_level_context(ConfigContext.EDGE, refs_loaded=False),
     )
 
     _insert_profile = RootCall(
@@ -376,7 +357,6 @@ class ConfigurationGroup(Group):
         request=InsertConfigurationModuleBase,
         result=InsertedConfigurationModule[Profile],
         attributes=OperationAttributes(kind="configuration", effect="create"),
-        validation_context=_level_context(ConfigContext.PROFILE, refs_loaded=False),
     )
 
     _insert_unleveled = RootCall(
@@ -384,7 +364,6 @@ class ConfigurationGroup(Group):
         request=InsertConfigurationModuleBase,
         result=InsertedConfigurationModule[Edge],
         attributes=OperationAttributes(kind="configuration", effect="create"),
-        validation_context=_level_context(None, refs_loaded=False),
     )
 
     _insert_confirmation = Call(
@@ -419,8 +398,8 @@ class ConfigurationGroup(Group):
         raw = await self._configuration_record.send(request)
         text = json.dumps(raw.root)
         if raw.root.get("name") == "Edge Specific Profile":
-            return EdgeConfiguration.model_validate_json(text).for_edge()
-        return EnterpriseConfigurationProfile.model_validate_json(text).for_profile()
+            return EdgeConfiguration.model_validate_json(text)
+        return EnterpriseConfigurationProfile.model_validate_json(text)
 
     @helper(_module_rows.attributes)
     async def get_configuration_rows(
@@ -463,10 +442,9 @@ class ConfigurationGroup(Group):
         """Insert a new module into a profile or edge-specific configuration.
 
         With ``return_data`` the result is the module row as stored, validated
-        as a module at config level *level* and of the layer it names. A
-        firewall module needs *level* then (``TypeError`` before anything is
-        sent); otherwise, or from a VCO that ignores ``returnData``, the result
-        is the new module's ID.
+        as a module of the layer *level* names. A firewall module needs *level*
+        then (``TypeError`` before anything is sent); otherwise, or from a VCO
+        that ignores ``returnData``, the result is the new module's ID.
         """
         _require_level_for_a_firewall_row(request, level)
         result: InsertConfigurationModuleResult | AnyStoredModule

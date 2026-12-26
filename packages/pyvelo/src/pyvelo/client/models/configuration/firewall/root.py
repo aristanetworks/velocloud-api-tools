@@ -58,14 +58,9 @@ class FirewallData(Layered[L]):
         Default(True),
         Authority(profile_false_wins),
     ] = Field(default=...)
-    inbound: Annotated[
-        Unconverted[list[FirewallInboundRule]],
-        KeyField("name", alt="rule_logical_id"),
-    ] = kind_default(factory=list)
+    inbound: Unconverted[list[FirewallInboundRule]] = kind_default(factory=list)
     inbound_v6: Annotated[
-        Unconverted[list[FirewallInboundRuleV6]],
-        Alias("inboundV6"),
-        KeyField("name", alt="rule_logical_id"),
+        Unconverted[list[FirewallInboundRuleV6]], Alias("inboundV6")
     ] = kind_default(factory=list)
     segments: Annotated[
         list[FirewallSegment[L]], KeyField("segment.name", alt="segment.segment_id")

@@ -23,26 +23,19 @@ from pydantic import (
 from pyvelo.client.models.configuration.common import SegmentMetadata
 from pyvelo.core import (
     Alias,
-    EdgeOnly,
     GatewayLogicalId,
-    NewItemId,
     NoneIsFalse,
-    Positional,
-    RefOnly,
     Secret,
     VcoModel,
 )
 from pyvelo.core.fields import (
     DefaultingModel,
     DefaultingScalar,
-    KeyField,
     Lenient,
     NoneIsTrue,
-    OverrideFlag,
     Resolvable,
 )
 from pyvelo.core.identity import HubIdentity, NetworkServiceIdentity
-from pyvelo.core.layers import ProfileOnly
 from pyvelo.core.narrowing import is_int
 
 from .common import (
@@ -71,13 +64,9 @@ class BfdRuleNsd(BfdRuleBase):
 
 class SegmentBfd(VcoModel):
     enabled: bool = False
-    override: Annotated[bool, OverrideFlag] = True
-    rules: Annotated[list[BfdRuleBase], KeyField("peer_address")] = Field(
-        default_factory=list
-    )
-    rules_v6: Annotated[list[BfdRuleBase], KeyField("peer_address")] = Field(
-        default_factory=list
-    )
+    override: bool = True
+    rules: list[BfdRuleBase] = Field(default_factory=list)
+    rules_v6: list[BfdRuleBase] = Field(default_factory=list)
 
 
 class SegmentEdgeDirectProviderConfig(VcoModel):
@@ -92,7 +81,7 @@ class SegmentEdgeDirectProvider(VcoModel):
 
 class SegmentEdgeDirect(VcoModel):
     enabled: bool = False
-    override: Annotated[bool, OverrideFlag] = True
+    override: bool = True
     provider: ProviderRef = Field(
         default_factory=lambda: ProviderRef(ref="deviceSettings:edgeDirectNvs:provider")
     )
@@ -120,13 +109,9 @@ class HandoffGatewayRow(VcoModel):
 
 class SegmentHandoffGateways(VcoModel):
     auto_select: bool = False
-    gateway_list: Annotated[list[GatewayListItem], KeyField("logical_id")] = Field(
-        default_factory=list
-    )
-    override: Annotated[bool, OverrideFlag] = True
-    gateways: Annotated[list[HandoffGatewayRow], KeyField("logical_id")] = Field(
-        default_factory=list
-    )
+    gateway_list: list[GatewayListItem] = Field(default_factory=list)
+    override: bool = True
+    gateways: list[HandoffGatewayRow] = Field(default_factory=list)
 
 
 SegmentVrrp = RootModel[dict[str, Any] | None]
@@ -160,9 +145,7 @@ class EdgeToEdgeDetail(VcoModel):
         "GROUP_IPSEC"
     )
     dynamic: DynamicVpnConfig = Field(default_factory=DynamicVpnConfig)
-    vpn_hubs: Annotated[list[VpnHub], KeyField("logical_id")] = Field(
-        default_factory=list
-    )
+    vpn_hubs: list[VpnHub] = Field(default_factory=list)
     auto_select_vpn_hubs: bool = False
     isolation_group_id: None = None
     isolation_groups: list[Any] = Field(default_factory=list)
@@ -171,9 +154,7 @@ class EdgeToEdgeDetail(VcoModel):
 class EdgeToEdgeHub(VcoModel):
     enabled: bool = False
     ref: DeviceSettingsRef = "deviceSettings:vpn:edgeHub"
-    vpn_hubs: Annotated[list[VpnHub], KeyField("logical_id")] = Field(
-        default_factory=list
-    )
+    vpn_hubs: list[VpnHub] = Field(default_factory=list)
 
 
 class SegmentVpn(VcoModel):
@@ -186,11 +167,9 @@ class SegmentVpn(VcoModel):
     )
     edge_to_edge: bool = False
     edge_to_edge_detail: EdgeToEdgeDetail = Field(default_factory=EdgeToEdgeDetail)
-    backhaul_edges: Annotated[
-        list[VpnHub],
-        Alias("backHaulEdges"),
-        KeyField("logical_id"),
-    ] = Field(default_factory=list)
+    backhaul_edges: Annotated[list[VpnHub], Alias("backHaulEdges")] = Field(
+        default_factory=list
+    )
 
 
 class SegmentStaticGroup(VcoModel):
@@ -200,9 +179,7 @@ class SegmentStaticGroup(VcoModel):
 
 class MulticastRp(VcoModel):
     type_: Annotated[Literal["STATIC"], Alias("type")] = "STATIC"
-    static_groups: Annotated[list[SegmentStaticGroup], Positional()] = Field(
-        default_factory=list
-    )
+    static_groups: list[SegmentStaticGroup] = Field(default_factory=list)
 
 
 class PimOnWanOverlay(VcoModel):
@@ -224,7 +201,7 @@ class SegmentMulticast(VcoModel):
     ] = 5
     igmp_host_query_interval_seconds: None = None
     igmp_max_query_response: None = None
-    override: Annotated[bool, OverrideFlag] = True
+    override: bool = True
 
 
 class OspfAggregation(VcoModel):
@@ -251,9 +228,7 @@ class SegmentOspfArea(VcoModel):
 class SegmentOspfBase(VcoModel):
     aggregation: list[OspfAggregation] = Field(default_factory=list)
     enabled: bool = False
-    areas: Annotated[list[SegmentOspfArea], KeyField("id_")] = Field(
-        default_factory=list
-    )
+    areas: list[SegmentOspfArea] = Field(default_factory=list)
     default_routes: AdvertiseDefaultRoutes = "NONE"
     default_prefixes: bool = False
     bgp: OspfBgpConfig = Field(default_factory=OspfBgpConfig)
@@ -297,9 +272,7 @@ class BgpFilterActionValue(VcoModel):
 
 class BgpFilterAction(VcoModel):
     type_: Annotated[BgpFilterActionType, Alias("type")] = "DENY"
-    values: Annotated[list[BgpFilterActionValue], Positional()] = Field(
-        default_factory=list
-    )
+    values: list[BgpFilterActionValue] = Field(default_factory=list)
 
 
 class BgpFilterRule(VcoModel):
@@ -308,10 +281,10 @@ class BgpFilterRule(VcoModel):
 
 
 class BgpFilter(VcoModel):
-    id_: Annotated[uuid.UUID | MISSING, Alias("id"), NewItemId()] = MISSING
+    id_: Annotated[uuid.UUID | MISSING, Alias("id")] = MISSING
     name: str
-    is_locked_by_profile: Annotated[bool, ProfileOnly] = False
-    rules: Annotated[list[BgpFilterRule], Positional()] = Field(default_factory=list)
+    is_locked_by_profile: bool = False
+    rules: list[BgpFilterRule] = Field(default_factory=list)
     version: str | MISSING = MISSING
 
 
@@ -342,7 +315,7 @@ class BgpNeighbor(VcoModel):
     connect: str = "120"
     enable_md5: bool = False
     md5_password: Annotated[str, Secret()] = ""
-    id_: Annotated[uuid.UUID | MISSING, Alias("id"), NewItemId()] = MISSING
+    id_: Annotated[uuid.UUID | MISSING, Alias("id")] = MISSING
 
 
 class BgpDefaultRoute(VcoModel):
@@ -371,9 +344,7 @@ def _none_to_empty_object(value: Any) -> Any:
 
 
 class BgpBase(VcoModel):
-    aggregation: Annotated[
-        list[BgpAggregation], KeyField("prefix", "prefix_length")
-    ] = Field(default_factory=list)
+    aggregation: list[BgpAggregation] = Field(default_factory=list)
     propagate_uplink: Annotated[bool, NoneIsFalse] = False
     overlay_prefix: Annotated[bool, NoneIsTrue] = True
     connected_routes: Annotated[bool, NoneIsTrue] = True
@@ -386,26 +357,20 @@ class BgpBase(VcoModel):
     default_route: Annotated[BgpDefaultRoute, Lenient(_none_to_empty_object)] = Field(
         default_factory=BgpDefaultRoute
     )
-    neighbors: Annotated[list[BgpNeighbor], KeyField("neighbor_ip", alt="id_")] = Field(
-        default_factory=list
-    )
-    filters: Annotated[list[BgpFilter], KeyField("name", alt="id_")] = Field(
-        default_factory=list
-    )
+    neighbors: list[BgpNeighbor] = Field(default_factory=list)
+    filters: list[BgpFilter] = Field(default_factory=list)
     networks: Annotated[
-        list[BgpNetwork],
-        DefaultingModel(list[BgpNetwork], default_factory=list),
-        Positional(),
+        list[BgpNetwork], DefaultingModel(list[BgpNetwork], default_factory=list)
     ] = Field(default_factory=list)
 
 
 class SegmentBgp(BgpBase):
     enabled: bool = False
-    override: Annotated[bool, OverrideFlag] = True
+    override: Annotated[bool, NoneIsFalse] = True
     asn: Annotated[str | None, Alias("ASN")] = None
     router_id: str | None = None
     uplink_community: str | None = None
-    is_edge: Annotated[bool, EdgeOnly] = True
+    is_edge: bool = True
     keepalive: Annotated[str, DefaultingScalar(str, default="60")] = "60"
     holdtime: Annotated[str, DefaultingScalar(str, default="180")] = "180"
     enable_graceful_restart: bool = False
@@ -427,7 +392,7 @@ class EcmpLoadSharing(VcoModel):
 
 
 class SegmentEcmp(VcoModel):
-    override: Annotated[bool, OverrideFlag] = True
+    override: Annotated[bool, NoneIsFalse] = True
     enabled_for_nsd: Annotated[bool, Alias("enabledForNSD")] = False
     enabled_for_interface: bool = False
     maximum_paths: int = 2
@@ -538,7 +503,7 @@ class NsdEdgeRoute(NsdRouteBase):
 
 class NsdVcgRoute(NsdRouteBase):
     nsd_type: Literal["dataCenter"] = "dataCenter"
-    next_hop: Annotated[list[str], Positional()] = Field(default_factory=list)
+    next_hop: list[str] = Field(default_factory=list)
     gateway_logical_id: GatewayLogicalId | None = None
     gateway_name: str | MISSING = MISSING
 
@@ -562,21 +527,12 @@ NsdRoute = Annotated[
 class SegmentRoutes(VcoModel):
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="allow")
 
-    icmp_probes: Annotated[list[ICMPProbe], KeyField("name", alt="logical_id")] = Field(
+    icmp_probes: list[ICMPProbe] = Field(default_factory=list)
+    icmp_responders: list[ICMPResponder] = Field(default_factory=list)
+    static: list[StaticRoute] = Field(default_factory=list)
+    static_v6: Annotated[list[StaticRoute], Alias("staticV6")] = Field(
         default_factory=list
     )
-    icmp_responders: Annotated[
-        list[ICMPResponder], KeyField("name", alt="logical_id")
-    ] = Field(default_factory=list)
-    static: Annotated[
-        list[StaticRoute],
-        KeyField("destination", "cidr_prefix", "gateway", "wan_interface"),
-    ] = Field(default_factory=list)
-    static_v6: Annotated[
-        list[StaticRoute],
-        Alias("staticV6"),
-        KeyField("destination", "cidr_prefix", "gateway", "wan_interface"),
-    ] = Field(default_factory=list)
     nsd: list[NsdRoute] = Field(default_factory=list)
     nsd_v6: Annotated[list[NsdRoute], Alias("nsdV6")] = Field(default_factory=list)
 
@@ -585,21 +541,13 @@ class SegmentAuthentication(VcoModel):
     """A segment's authentication settings.
 
     The data holds a stub (``ref``) and nothing that says which authentication
-    service it is: the ``deviceSettings:authentication`` row of the segment
-    says it, and ``service`` is that row's service (a ``RefOnly`` field, not
-    part of the data on the wire).
+    service it is: the ``deviceSettings:authentication`` row of the segment, in
+    the module's ``refs``, says it.
     """
 
-    # Effective configurations use an empty object when no authentication
-    # service is resolved. Keep that object round-trippable instead of
-    # converting it to MISSING, because this model is also used for updates.
+    # The VCO composes an empty object when no authentication service is resolved.
     ref: DeviceSettingsRef | MISSING = MISSING
     source_interface: str = ""
-    service: Annotated[
-        uuid.UUID | None | MISSING,
-        RefOnly(default="deviceSettings:authentication"),
-        Resolvable(NetworkServiceIdentity, lambda i: i.logical_id),
-    ] = MISSING
 
 
 class NatRule(VcoModel):
@@ -643,9 +591,9 @@ class NatDualRule(VcoModel):
 
 
 class SegmentNat(VcoModel):
-    override: Annotated[bool, OverrideFlag] = True
-    rules: Annotated[list[NatRule], Positional()] = Field(default_factory=list)
-    dual_rules: Annotated[list[NatDualRule], Positional()] = Field(default_factory=list)
+    override: bool = True
+    rules: list[NatRule] = Field(default_factory=list)
+    dual_rules: list[NatDualRule] = Field(default_factory=list)
 
 
 class NetflowCollectorFilter(VcoModel):
@@ -656,9 +604,7 @@ class NetflowCollectorFilter(VcoModel):
 
 class NetflowCollector(VcoModel):
     allow_all_segment: bool = False
-    filter_list: Annotated[list[NetflowCollectorFilter], KeyField("logical_id")] = (
-        Field(default_factory=list)
-    )
+    filter_list: list[NetflowCollectorFilter] = Field(default_factory=list)
     logical_id: uuid.UUID
     name: str
     source_interface: str = ""
@@ -680,11 +626,9 @@ class SegmentNetflowIntervals(VcoModel):
 
 class SegmentNetflow(VcoModel):
     enabled: bool
-    override: Annotated[bool, OverrideFlag] = True
+    override: bool = True
     version: int = 10
-    collectors: Annotated[list[NetflowCollector], KeyField("logical_id")] = Field(
-        default_factory=list
-    )
+    collectors: list[NetflowCollector] = Field(default_factory=list)
     intervals: SegmentNetflowIntervals = Field(default_factory=SegmentNetflowIntervals)
 
     @model_validator(mode="after")
@@ -713,9 +657,7 @@ SyslogRole = Literal["EDGE EVENT", "FIREWALL EVENT", "EDGE AND FIREWALL EVENT"]
 class SyslogCollector(VcoModel):
     host: str
     port: int = 514
-    roles: Annotated[list[str], Positional()] = Field(
-        default_factory=lambda: ["EDGE AND FIREWALL EVENT"]
-    )
+    roles: list[str] = Field(default_factory=lambda: ["EDGE AND FIREWALL EVENT"])
     all_segments: bool = True
     source_interface: str = ""
     protocol: Literal["UDP", "TCP"] = "UDP"
@@ -726,10 +668,8 @@ class SyslogCollector(VcoModel):
 class SegmentSyslog(VcoModel):
     facility_code: str = "local0"
     enabled: bool = False
-    collectors: Annotated[
-        list[SyslogCollector], KeyField("host", "protocol", "port")
-    ] = Field(default_factory=list)
-    override: Annotated[bool, OverrideFlag] = True
+    collectors: list[SyslogCollector] = Field(default_factory=list)
+    override: bool = True
 
 
 class DnsProvider(VcoModel):
@@ -738,36 +678,6 @@ class DnsProvider(VcoModel):
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="allow")
 
     ref: DeviceSettingsRef | MISSING = MISSING
-
-
-class DnsPrimaryProvider(DnsProvider):
-    """The primary DNS provider of a segment.
-
-    ``service`` is the network service of the ``deviceSettings:dns:primaryProvider``
-    row of the segment (a ``RefOnly`` field, not part of the data on the wire).
-    The row's name is the stub's ``ref`` when it has one.
-    """
-
-    service: Annotated[
-        uuid.UUID | None | MISSING,
-        RefOnly(default="deviceSettings:dns:primaryProvider"),
-        Resolvable(NetworkServiceIdentity, lambda i: i.logical_id),
-    ] = MISSING
-
-
-class DnsBackupProvider(DnsProvider):
-    """The backup DNS provider of a segment.
-
-    ``service`` is the network service of the ``deviceSettings:dns:backupProvider``
-    row of the segment (a ``RefOnly`` field, not part of the data on the wire).
-    The row's name is the stub's ``ref`` when it has one.
-    """
-
-    service: Annotated[
-        uuid.UUID | None | MISSING,
-        RefOnly(default="deviceSettings:dns:backupProvider"),
-        Resolvable(NetworkServiceIdentity, lambda i: i.logical_id),
-    ] = MISSING
 
 
 class LocalDomainItem(VcoModel):
@@ -779,17 +689,16 @@ class LocalDomainItem(VcoModel):
 class SegmentDns(VcoModel):
     """A segment's DNS settings.
 
-    A primary or backup provider given as an object owns the ref row of its
-    segment (``service``); one given as a list owns none.
+    Which service is the primary or backup provider is in the module's ``refs``.
     """
 
-    primary_provider: DnsPrimaryProvider | list[DnsProvider]
-    backup_provider: DnsBackupProvider | list[DnsProvider]
+    primary_provider: DnsProvider | list[DnsProvider]
+    backup_provider: DnsProvider | list[DnsProvider]
     private_providers: DnsProvider | list[DnsProvider]
     source_interface: str = ""
-    override: Annotated[bool, OverrideFlag] = True
-    local_dns: Annotated[list[LocalDomainItem], Alias("localDNS"), KeyField("fqdn")] = (
-        Field(default_factory=list)
+    override: Annotated[bool, NoneIsFalse] = True
+    local_dns: Annotated[list[LocalDomainItem], Alias("localDNS")] = Field(
+        default_factory=list
     )
 
 
@@ -860,7 +769,7 @@ CssConfigIpsec = CssConfigZscalerIpsec | CssConfigGenericIpsec
 class CssGreProp(VcoModel):
     keepalive_interval_secs: int = 5
     keepalive_retries: int = 3
-    links: Annotated[list[str], Positional()] = Field(default_factory=list)
+    links: list[str] = Field(default_factory=list)
 
 
 class CssConfigGre(CssConfigBase):
@@ -905,12 +814,10 @@ class CssGreSite(VcoModel):
 
 class SegmentCss(VcoModel):
     enabled: bool | MISSING = MISSING
-    override: Annotated[bool, OverrideFlag] = False
+    override: bool = False
     provider: CssProviderRef | MISSING = MISSING
     config: CssConfig | MISSING = MISSING
-    sites: Annotated[list[CssIpsecSite] | list[CssGreSite], EdgeOnly] = Field(
-        default_factory=list
-    )
+    sites: list[CssIpsecSite] | list[CssGreSite] = Field(default_factory=list)
 
 
 class DeviceSegment(VcoModel):
@@ -931,7 +838,7 @@ class DeviceSegment(VcoModel):
     ] = MISSING
     segment: SegmentMetadata
     vrrp: SegmentVrrp | MISSING = MISSING
-    vpn: Annotated[SegmentVpn, ProfileOnly] = Field(default_factory=SegmentVpn)
+    vpn: SegmentVpn = Field(default_factory=SegmentVpn)
     multicast: SegmentMulticast | MISSING = MISSING
     ospf: SegmentOspf | MISSING = MISSING
     bgp: SegmentBgp | MISSING = MISSING

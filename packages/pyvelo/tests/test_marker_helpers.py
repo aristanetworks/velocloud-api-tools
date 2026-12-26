@@ -2,39 +2,26 @@
 
 from typing import Annotated
 
-from pydantic import MISSING, Field
+import pytest
+from pydantic import MISSING
+from pyvelo.client.models.configuration.device_settings.segment import (
+    BgpFilter,
+    BgpNeighbor,
+)
 from pyvelo.client.models.configuration.firewall.rules import FirewallOutboundRule
 from pyvelo.client.models.configuration.qos.rule import QosRule
+from pyvelo.client.models.configuration.wan.link import WanLinkCosEntry
 from pyvelo.core import VcoModel
 from pyvelo.core.fields import (
-    KeyField,
     Resolvable,
-    get_key_spec,
     get_resolvable,
 )
 from pyvelo.core.identity import SegmentIdentity
 
 
-class Item(VcoModel):
-    name: str
-
-
 class MarkedModel(VcoModel):
-    items: Annotated[list[Item], KeyField("name")] = Field(default_factory=list)
     segment_id: Annotated[int, Resolvable(SegmentIdentity, lambda i: i.segment_id)] = 0
     plain: str = ""
-
-
-class TestGetKeySpec:
-    def test_returns_key_path_for_keyfield(self) -> None:
-        fi = MarkedModel.model_fields["items"]
-        spec = get_key_spec(fi)
-        assert spec is not None
-        assert spec.paths == ("name",)
-
-    def test_returns_none_for_non_keyfield(self) -> None:
-        fi = MarkedModel.model_fields["plain"]
-        assert get_key_spec(fi) is None
 
 
 class TestGetResolvable:
@@ -50,8 +37,17 @@ class TestGetResolvable:
         assert get_resolvable(fi) is None
 
 
-def test_a_new_firewall_rule_and_a_new_qos_rule_have_no_id() -> None:
-    for model in (FirewallOutboundRule, QosRule):
-        rule_id = model.model_fields["rule_logical_id"]
-        assert rule_id.default is MISSING
-        assert rule_id.default_factory is None
+@pytest.mark.parametrize(
+    ("model", "name"),
+    [
+        (FirewallOutboundRule, "rule_logical_id"),
+        (QosRule, "rule_logical_id"),
+        (BgpFilter, "id_"),
+        (BgpNeighbor, "id_"),
+        (WanLinkCosEntry, "id"),
+    ],
+)
+def test_an_item_given_no_id_has_none(model: type[VcoModel], name: str) -> None:
+    field_info = model.model_fields[name]
+    assert field_info.default is MISSING
+    assert field_info.default_factory is None

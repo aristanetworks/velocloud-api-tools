@@ -55,7 +55,6 @@ class Kind(StrEnum):
 
     STRUCTURAL = "structural"
     INHERITABLE = "inheritable"
-    EDGE_ONLY = "edge_only"
     PROFILE_ONLY = "profile_only"
     ADDITIVE = "additive"
     UNCONVERTED = "unconverted"
@@ -113,20 +112,12 @@ class Carrier(Generic[L, T]):  # noqa: UP046 (one shared constrained L, as a Typ
             )
         if layer is Edge:
             return cls._edge_schema(inner, handler)
-        if layer is Profile:
-            return cls._profile_schema(inner, handler)
         return handler.generate_schema(
             inner
-        )  # Composed, or a class not yet parametrized
+        )  # Profile, Composed, or a class not yet parametrized
 
     @classmethod
     def _edge_schema(cls, inner: object, handler: GetCoreSchemaHandler) -> CoreSchema:
-        return handler.generate_schema(inner)
-
-    @classmethod
-    def _profile_schema(
-        cls, inner: object, handler: GetCoreSchemaHandler
-    ) -> CoreSchema:
         return handler.generate_schema(inner)
 
 

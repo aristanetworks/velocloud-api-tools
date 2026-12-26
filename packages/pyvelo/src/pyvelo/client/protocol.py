@@ -392,11 +392,10 @@ class VcoClientProtocol(Protocol):
         response: httpx2.Response,
         *,
         result_type: type,
-        context: dict[str, Any] | None = None,
     ) -> M:
         """*response* validated as *model*; the exchange hook sees it either way."""
         try:
-            validated = model.model_validate_json(response.content, context=context)
+            validated = model.model_validate_json(response.content)
         except ValidationError as exc:
             self._notify_exchange(
                 content, response, result_type=result_type, validation_error=exc
@@ -533,14 +532,11 @@ class VcoClientProtocol(Protocol):
         method: str,
         request: VcoModel,
         result_type: type[T],
-        *,
-        validation_context: dict[str, Any] | None = None,
     ) -> T:
         """The result of one portal request for *method*, validated as *ResultType*.
 
-        *validation_context* is passed to the validation. A status that is not
-        2xx raises ``VcoHttpError``, a JSON-RPC error ``VcoOperationError`` and
-        an empty result ``VcoEmptyResultError``.
+        A status that is not 2xx raises ``VcoHttpError``, a JSON-RPC error
+        ``VcoOperationError`` and an empty result ``VcoEmptyResultError``.
         """
         self._refuse_writes(method)
         rpc_request = JsonRpcRequest(method=method, params=request)
@@ -557,7 +553,6 @@ class VcoClientProtocol(Protocol):
             content,
             response,
             result_type=result_type,
-            context=validation_context,
         )
         return self._check_rpc_result(method, validated_response)
 

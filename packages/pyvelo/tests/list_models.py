@@ -6,8 +6,6 @@ from pydantic import MISSING, Field
 from pyvelo.core import (
     DefaultingModel,
     DefaultingScalar,
-    KeyField,
-    Positional,
     VcoModel,
 )
 
@@ -31,20 +29,6 @@ class Hop(VcoModel):
     cost: int = 0
 
 
-class Route(VcoModel):
-    dest: str
-    prefix: int | str
-    gw: str
-    intf: str = ""
-    cost: int = 0
-
-
-class Link(VcoModel):
-    internal_id: str | MISSING = MISSING
-    family: str = "IPv4"
-    name: str
-
-
 class Root(VcoModel):
     flag: bool = False
     count: int = 0
@@ -56,19 +40,10 @@ class Root(VcoModel):
     hops_safe: Annotated[
         list[Hop], DefaultingModel(list[Hop], default_factory=list)
     ] = Field(default_factory=list)
-    rules: Annotated[list[Rule], KeyField("name", alt="rule_id")] = Field(
-        default_factory=list
-    )
+    rules: list[Rule] = Field(default_factory=list)
     ports: list[int] = Field(default_factory=list)
     names: list[str] = Field(default_factory=list)
     hops: list[Hop] = Field(default_factory=list)
     blobs: list[dict[str, Any]] = Field(default_factory=list)
     by_name: dict[str, Sub] = Field(default_factory=dict)
     labels: dict[str, str] = Field(default_factory=dict)
-    seq: Annotated[list[str], Positional()] = Field(default_factory=list)
-    routes: Annotated[list[Route], KeyField("dest", "prefix", "gw", "intf")] = Field(
-        default_factory=list
-    )
-    links: Annotated[list[Link], KeyField("internal_id", "family")] = Field(
-        default_factory=list
-    )

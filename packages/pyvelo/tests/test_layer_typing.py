@@ -36,7 +36,7 @@ from pyvelo.core.layers import GroupHandle
 from pyvelo.core.resolved import Resolved
 
 
-def _cases(e: Mod[Edge], p: Mod[Profile], v: Mod[Effective], c: Mod[Composed]) -> None:  # noqa: PLR0915 (existing: split it when it next changes)
+def _cases(e: Mod[Edge], p: Mod[Profile], v: Mod[Effective], c: Mod[Composed]) -> None:
     # structural
     assert_type(e.segments, list[Seg[Edge]])
     assert_type(p.segments, list[Seg[Profile]])
@@ -66,12 +66,6 @@ def _cases(e: Mod[Edge], p: Mod[Profile], v: Mod[Effective], c: Mod[Composed]) -
     _ = p.pair  # pyright: ignore[reportAttributeAccessIssue]
     _ = v.pair  # pyright: ignore[reportAttributeAccessIssue]
     _ = c.pair  # pyright: ignore[reportAttributeAccessIssue]
-
-    # EdgeOnly
-    assert_type(e.edge_note, str)
-    assert_type(v.edge_note, Resolved[str])
-    assert_type(c.edge_note, str)
-    _ = p.edge_note  # pyright: ignore[reportAttributeAccessIssue]
 
     # ProfileOnly
     assert_type(p.profile_note, str)
@@ -104,8 +98,9 @@ def _cases(e: Mod[Edge], p: Mod[Profile], v: Mod[Effective], c: Mod[Composed]) -
     _ = Mod[Profile](enabled=True)
     _ = Mod[Edge](enabled=Owned(True))
     _ = Mod[Edge]()
-    _ = Mod[Edge](edge_note="x")  # a kind_default field is optional, and takes its type
-    _ = Mod[Edge](edge_note=1)  # pyright: ignore[reportArgumentType]
+    # A kind_default field is optional, and takes its type.
+    _ = Mod[Profile](profile_note="x")
+    _ = Mod[Profile](profile_note=1)  # pyright: ignore[reportArgumentType]
     _ = Mod[Profile](enabled="x")  # pyright: ignore[reportArgumentType]
 
 

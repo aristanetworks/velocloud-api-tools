@@ -28,7 +28,7 @@ pyvelo = { git = "https://github.com/aristanetworks/velocloud-api-tools.git", su
 | Module | What it provides |
 |---|---|
 | `pyvelo.client` | `VcoClient` (async JSON-RPC), `VcoClientProtocol`, `VcoAuth`, `get_vco_credentials` (reads `VCO_HOST` / `VCO_TOKEN`, optionally from a `.env` file with the `dotenv` extra), `VcoWebSocket` / `PendingDiagnostic`, `ExchangeHook`, request/response schemas, enums, operations, VCO data models |
-| `pyvelo.core` | `VcoModel` base class, layer models (`Layered`, generic over a layer: `Edge`, `Profile`, `Effective` or `Composed`) and their field kinds (`Inheritable`, `Additive`, `Unconverted`, and `EdgeOnly` / `ProfileOnly` subscripted), `Default` (the display default of an `Inheritable` field), `Owned` with its encodings `ByPresence` and `ByFlag` (`Encoding` is either), coupled groups (`MemberOf`, `OwnedGroup`, `GroupHandle`), `effective_view` (computes `Data[Effective]` from an edge layer and its profile layer: each value a `Resolved` with its `Origin` `EDGE`, `PROFILE` or `FACTORY` and its `source`, read-only), `effective_dump` (the view as wire JSON, and the `Resolved` of each wire path in it) and `Authority` (marks an `Inheritable` field whose effective value is the profile's whenever a rule on the profile's value holds), `field_kind`, `FieldKind` and `Kind` (what a field of such a model is, and the names of its kinds), `kind_default` (the default of an `EdgeOnly`, `ProfileOnly`, `Additive` or `Unconverted` field) and `unwrap` (the value an `Owned` stores; any other value as it is), field markers (`KeyField`, `Resolvable` (an identity type and an accessor of it, checked against the field's type at class creation), `OverrideFlag`, `Alias`, `Normalizer`, `ConfigContext`, `ContextDefault`), input conversions (`NoneIsMissing`, `CoerceInt`, `DefaultingModel`, `DefaultingScalar`), `Secret` (marks a field that holds a secret), `RefOnly` (marks a field that stands for a ref row and is never dumped or read from data) and `get_ref_only`, `is_secret` and `hide_secrets(model, path, value)` (the value with each secret shown as `HIDDEN`, `"***"`), identity types (`EdgeId`, `SegmentId`, `ProfileId`, …; for a hub `HubIdentity`, `HubName` and `HubLogicalId`), `Path` and `Key` (the parts of a location in a document) and `key_text`, `list_kind` and `ListKind`, and `is_positional`; facts about a field for a schema view: `wire_name` (the JSON key it is written under), `python_name` (the field a key names), `field_models` (the model classes its value, its list items or its map values can be), and `Model.context(level)`, whose entries say whether a field exists at edge or at profile level (`is_present`) |
+| `pyvelo.core` | `VcoModel` base class, layer models (`Layered`, generic over a layer: `Edge`, `Profile`, `Effective` or `Composed`) and their field kinds (`Inheritable`, `Additive`, `Unconverted` and `ProfileOnly`), `Default` (the display default of an `Inheritable` field), `Owned` with its encodings `ByPresence` and `ByFlag` (`Encoding` is either), coupled groups (`MemberOf`, `OwnedGroup`, `GroupHandle`), `effective_view` (computes `Data[Effective]` from an edge layer and its profile layer: each value a `Resolved` with its `Origin` `EDGE`, `PROFILE` or `FACTORY` and its `source`, read-only) and `Authority` (marks an `Inheritable` field whose effective value is the profile's whenever a rule on the profile's value holds), `field_kind`, `FieldKind` and `Kind` (what a field of such a model is, and the names of its kinds), `kind_default` (the default of a `ProfileOnly`, `Additive` or `Unconverted` field) and `unwrap` (the value an `Owned` stores; any other value as it is), field markers (`KeyField` (the fields that identify an item of a layered list), `Resolvable` (an identity type and an accessor of it, checked against the field's type at class creation), and `Alias`), `ConfigContext`, input conversions (`NoneIsMissing`, `CoerceInt`, `DefaultingModel`, `DefaultingScalar`), `Secret` (marks a field that holds a secret), `is_secret` and `hide_secrets(model, path, value)` (the value with each secret shown as `HIDDEN`, `"***"`), identity types (`EdgeId`, `SegmentId`, `ProfileId`, …; for a hub `HubIdentity`, `HubName` and `HubLogicalId`), `Path` and `Key` (the parts of a location in a document) and `key_text`; facts about a field for a schema view: `wire_name` (the JSON key it is written under), `python_name` (the field a key names) and `field_models` (the model classes its value, its list items or its map values can be) |
 | `pyvelo.manage` | The engine for configuration files: it compares the files with a VCO, plans the changes and applies them (`python -m pyvelo.manage`). It does not drop a VPN hub, or take backhaul from it, while a business policy rule still uses it. When only backhaul is taken, an edge's own rule is found only if the VCO lists the edge as using the hub; it does not for a rule that was saved through the API without a reference to the hub. |
 | `pyvelo.view` | Read-only answers about what a tenant's edges are configured to do, in text small enough for a model to read whole; each answer says what it could not show |
 | `pyvelo.resolvers.base` | `Resolver` Protocol (one type parameter, the identity), `BaseResolver`, `ResolverRegistry` (`lookup`, `lookup_by`, `resolve`, `find`, `identities`), `ResolverContext`, `ResolutionError` |
@@ -107,29 +107,23 @@ has the `module_id`, the `version`, the VCO's `detail`, and `skipped`, which is
 `True` when the VCO answered that it changed no row: it kept its data, but
 stored the refs it was sent.
 
-### Device settings fields read from ref rows
+### Ref rows
 
 A ref row sits beside a module's `data`, keyed by ref name, and associates the
-module (usually one of its segments) with an enterprise object.
-`SegmentAuthentication.service`, `DnsPrimaryProvider.service` and
-`DnsBackupProvider.service` hold a value only such a row says: the data has a
-stub (`{"ref": "deviceSettings:dns:primaryProvider"}`) and nothing that names the
-provider. That `service` is the network service of the row of the stub's ref
-name for the segment the provider sits in (`deviceSettings:authentication`,
-`deviceSettings:dns:primaryProvider` or `deviceSettings:dns:backupProvider` when
-the stub has none). It is never part of `data` on the wire, and a `service` key
-in the data is not read.
-
-A module is filled when it is validated with both its data and its refs: `None`
-means the segment has no row. A module from `getConfigurationModules` or from an
-insert's `returnData` was not read with its refs (`module.refs_loaded` is
-`False`), and its `service` fields are `MISSING`; a module from
-`getConfiguration`, the edge stack or an update's `returnData` is loaded, and an
-absent `refs` key means no rows.
+module (usually one of its segments) with an enterprise object. Which service is
+a segment's DNS provider or its authentication service is only in such a row: the
+data has a stub (`{"ref": "deviceSettings:dns:primaryProvider"}`) that does not
+name it.
 
 `module.refs` is read-only. `module.refs = ...` raises a `ValidationError`, and
 the rows (`ConfigurationRef` and its subclasses) and the device settings refs
 container are frozen: a ref name that holds several rows holds a tuple of them.
+
+### Dumps
+
+`module.raw_data` is what the VCO sent. `model_dump(exclude_unset=True)` gives the
+fields a model read, in the VCO's keys. A plain `model_dump()` also writes each
+default, and `null` for a value the edge does not store.
 
 ## Layers and ownership
 
@@ -151,7 +145,7 @@ such a model has a kind, which says what it is at each layer:
 | none (structural) | the value | the value | the same at both layers (`segments`, a segment's `segment`) |
 | `Inheritable[T]` | `Owned[T]` | `T` | the edge may override what the profile provides |
 | `Additive[list[T]]` | `list[T]` | `list[T]` | the edge's items come ahead of the profile's, which are not copied into the edge |
-| `EdgeOnly[T]`, `ProfileOnly[T]` | `T` or absent | absent or `T` | the field belongs to one layer |
+| `ProfileOnly[T]` | absent | `T` | only a profile has the field |
 | `Unconverted[T]` | `T` | `T` | inheritance not declared yet: as the field has always been |
 
 `Owned[T]` is what an `Inheritable` field holds on the edge layer. `stored` is
@@ -197,10 +191,7 @@ layer `data.stateful`, `data.network_protection` and `data.atp` are handles whos
 `is_local` says whether the group is the edge's own (its anchor member is local).
 
 The profile layer has plain values and no group handles. A key it does not
-store reads as its display default and is not written: the profile's dump
-writes a field only when it was read from data, assigned, or changed in place
-to something other than the default. So `profile.data.atp_enabled = False`
-on a profile whose raw data lacks the key writes `"atp_enabled": false`.
+store reads as its display default and is not in `model_fields_set`.
 
 A display default is what a value is when nothing stores it: the profile
 layer's reading of an absent key, and the `FACTORY` origin of an effective
@@ -210,7 +201,6 @@ value. It comes from the profile template the library ships
 `pyvelo.client.models.configuration.template_defaults`), so an untouched profile
 displays `stateful_firewall_enabled` and `firewall_logging_enabled` as `false`
 and `networkProtectionSettings.icmpBasedAttacks.enablePingOfDeath` as `true`.
-A `FACTORY` value is never in a dump of the profile layer: nothing stored it.
 
 SSH access (`services.ssh`, an `SshService`) has one allow list,
 `allow_selected_ip`, which holds IPv4 and IPv6 addresses alike. SNMP and the

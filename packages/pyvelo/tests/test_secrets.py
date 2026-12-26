@@ -28,7 +28,6 @@ from pyvelo.core import (
     Key,
     KeyField,
     Path,
-    Positional,
     Secret,
     VcoModel,
     hide_secrets,
@@ -430,7 +429,7 @@ class Vault(VcoModel):
     logins: Annotated[list[Login], KeyField("user_name")] = Field(default_factory=list)
     spare_logins: list[Login] = Field(default_factory=list)
     by_site: dict[str, Login] = Field(default_factory=dict)
-    words: Annotated[list[str], Positional(), Secret()] = Field(default_factory=list)
+    words: Annotated[list[str], Secret()] = Field(default_factory=list)
     free_form: dict[str, Any] = Field(default_factory=dict)
 
 

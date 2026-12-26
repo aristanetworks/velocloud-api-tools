@@ -22,11 +22,11 @@ from typing import (
     cast,
     get_args,
     overload,
-    override,
 )
 
 from pydantic import (
     MISSING,
+    BaseModel,
     ConfigDict,
     Discriminator,
     Field,
@@ -58,10 +58,8 @@ from pyvelo.client.models.configuration import (
 from pyvelo.client.models.configuration.control_plane.root import (
     ControlPlaneData,
 )
-from pyvelo.client.models.configuration.ref_only import fill_ref_only
 from pyvelo.core import (
     Alias,
-    ConfigContext,
     NoneIsMissing,
     NoneIsZero,
     RowsModifiedConfirmation,
@@ -86,15 +84,19 @@ def capture_key(
     ``MISSING`` if the key is absent or explicitly ``MISSING`` (``refs`` is
     declared ``... | MISSING``, and ``dict(module)`` carries it). JSON-mode
     input is already pure JSON and is deep-copied. Python-mode input may hold
-    models at any depth, so it is converted with ``to_jsonable_python`` (models
-    dumped by alias). Either way the snapshot shares no containers with the
-    caller's objects, so later edits to those cannot change what was captured.
+    models: a model given as the value is dumped with the fields that were set,
+    and anything else is converted with ``to_jsonable_python``. Either way the
+    snapshot shares no containers with the caller's objects, so later edits to
+    those cannot change what was captured. In a model an edge value set to an
+    ``Owned`` that stores nothing is captured as ``null``.
     """
     value = source.get(key, MISSING)
     if value is MISSING:
         return MISSING
     if mode == "json":
         return copy.deepcopy(value)
+    if isinstance(value, BaseModel):
+        return value.model_dump(mode="json", exclude_unset=True)
     return to_jsonable_python(value, by_alias=True)
 
 
@@ -113,7 +115,6 @@ class ConfigurationModuleBase(VcoModel):
     _raw_data: object = PrivateAttr(default=MISSING)
     _raw_refs: object = PrivateAttr(default=MISSING)
     _raw_mode: Literal["python", "json"] = PrivateAttr(default="python")
-    _refs_loaded: bool = PrivateAttr(default=True)
 
     @model_validator(mode="wrap")
     @classmethod
@@ -140,12 +141,6 @@ class ConfigurationModuleBase(VcoModel):
         module._raw_data = raw_data
         module._raw_refs = raw_refs
         module._raw_mode = info.mode
-        context: object = info.context
-        loaded = context.get("refs_loaded", True) if is_mapping(context) else True
-        module._refs_loaded = loaded is not False
-        data: object = getattr(module, "data", None)
-        if module._refs_loaded and isinstance(data, VcoModel):
-            fill_ref_only(data, raw_refs)
         return module
 
     @property
@@ -162,17 +157,6 @@ class ConfigurationModuleBase(VcoModel):
     def raw_mode(self) -> Literal["python", "json"]:
         """How the module was first validated."""
         return self._raw_mode
-
-    @property
-    def refs_loaded(self) -> bool:
-        """Whether the read that produced this module promised its refs.
-
-        A module from ``getConfigurationModules`` or an insert's ``returnData``
-        is not loaded, and its ``RefOnly`` fields are ``MISSING``; any other
-        is, and an absent ``refs`` key then means no rows. It is the
-        validation context key ``"refs_loaded"``, ``True`` when absent.
-        """
-        return self._refs_loaded
 
 
 class ControlPlaneConfigurationModule(ConfigurationModuleBase):
@@ -196,28 +180,10 @@ class QosConfigurationModule(ConfigurationModuleBase, Generic[L]):  # noqa: UP04
     data: QosData[L]
     refs: dict[str, Any] | MISSING = Field(default=MISSING, frozen=True)
 
-    @property
-    @override
-    def config_context(self) -> ConfigContext | None:
-        """The level of the layer this module is for.
-
-        ``EDGE`` or ``PROFILE``, none for the others.
-        """
-        return self.data.config_context
-
 
 class FirewallConfigurationModule(ConfigurationModuleBase, Generic[L]):  # noqa: UP046 (one shared constrained L, as a TypeVar)
     name: Literal["firewall"] = "firewall"
     data: FirewallData[L]
-
-    @property
-    @override
-    def config_context(self) -> ConfigContext | None:
-        """The level of the layer this module is for.
-
-        ``EDGE`` or ``PROFILE``, none for the others.
-        """
-        return self.data.config_context
 
 
 class GenericConfigurationModule(ConfigurationModuleBase):
@@ -384,11 +350,11 @@ class ConfigurationBase(VcoModel, Generic[L]):  # noqa: UP046 (one shared constr
 
 
 class EdgeConfiguration(ConfigurationBase[Edge]):
-    _config_context: ConfigContext | None = PrivateAttr(default=ConfigContext.EDGE)
+    """An edge's own configuration."""
 
 
 class EnterpriseConfigurationProfile(ConfigurationBase[Profile]):
-    _config_context: ConfigContext | None = PrivateAttr(default=ConfigContext.PROFILE)
+    """A profile's configuration."""
 
 
 class OperatorConfigurationModule(VcoModel):

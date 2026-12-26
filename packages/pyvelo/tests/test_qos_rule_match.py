@@ -9,10 +9,8 @@ from typing import Any
 import pytest
 from pyvelo.client.models.configuration.qos.rule import QosRuleMatch
 from pyvelo.client.schemas.configuration import QosConfigurationModule
-from pyvelo.core import ConfigContext, Edge
+from pyvelo.core import Edge
 from pyvelo.testing import make_module_json
-
-EDGE = ConfigContext.EDGE
 
 V4_KEYS = {"sip", "dip", "sip_prenat_enabled", "dip_prenat_enabled"}
 V6_KEYS = {"sipV6", "dipV6", "sip_prenat_enabledV6", "dip_prenat_enabledV6"}
@@ -56,14 +54,6 @@ def test_the_fields_of_the_family_it_has_are_read_as_given() -> None:
     assert (match.source_ip, match.source_ip_pre_nat_enabled) == ("10.0.0.1", 1)
     other = QosRuleMatch.model_validate({"ipVersion": "IPv6", "dipV6": "2001:db8::1"})
     assert other.destination_ip_v6 == "2001:db8::1"
-
-
-def test_the_config_level_of_the_validation_context_is_kept() -> None:
-    match = QosRuleMatch.model_validate(
-        {"ipVersion": "IPv4"}, context={"config_level": EDGE}
-    )
-    assert match.config_context is EDGE
-    assert address_keys(match) == V4_KEYS
 
 
 def rule(name: str, match: dict[str, Any]) -> dict[str, Any]:

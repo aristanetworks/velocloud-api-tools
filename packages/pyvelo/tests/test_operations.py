@@ -17,7 +17,6 @@ from pyvelo.client.schemas.configuration import (
     InsertConfigurationModuleResult,
 )
 from pyvelo.core import RowsModifiedConfirmation
-from pyvelo.core.fields import ConfigContext
 from pyvelo.testing import MockVcoClientFactory
 
 
@@ -83,7 +82,6 @@ class TestGetConfiguration:
 
         config = await client.configuration.get_configuration(GetConfiguration(id_=10))
         assert type(config) is EdgeConfiguration
-        assert config.config_context is ConfigContext.EDGE
 
     async def test_profile_name_is_a_profile_configuration(
         self, mock_vco_client: MockVcoClientFactory
@@ -94,7 +92,6 @@ class TestGetConfiguration:
 
         config = await client.configuration.get_configuration(GetConfiguration(id_=20))
         assert type(config) is EnterpriseConfigurationProfile
-        assert config.config_context is ConfigContext.PROFILE
 
 
 class TestDeleteEdgeErrors:

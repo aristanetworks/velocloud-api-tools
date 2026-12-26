@@ -26,6 +26,7 @@ from pyvelo.client.exceptions import (
     VcoOperationError,
     is_version_conflict,
 )
+from pyvelo.client.models.configuration import FirewallData
 from pyvelo.client.schemas.configuration import (
     ConfigurationModuleUpdate,
     FirewallConfigurationModule,
@@ -35,7 +36,7 @@ from pyvelo.client.schemas.configuration import (
     QosConfigurationModule,
     UpdateConfigurationModule,
 )
-from pyvelo.core import ConfigContext
+from pyvelo.core import ConfigContext, Edge
 from pyvelo.testing import MockVcoClientFactory, make_jsonrpc_response, make_module_json
 
 from ._type_support import JsonObject
@@ -129,7 +130,7 @@ def test_return_data_is_sent_as_returnData() -> None:  # noqa: N802 (the VCO key
     assert "returnData" not in qos_insert().model_dump(by_alias=True)
 
 
-async def test_returned_row_is_a_module_with_its_raw_data_and_level(
+async def test_returned_row_is_a_module_with_its_raw_data_and_layer(
     mock_vco_client: MockVcoClientFactory,
 ) -> None:
     store = firewall_store()
@@ -140,7 +141,7 @@ async def test_returned_row_is_a_module_with_its_raw_data_and_level(
     assert isinstance(module, FirewallConfigurationModule)
     assert module.raw_data == store.rows[7]["data"] == EDITED
     assert module.raw_mode == "json"
-    assert module.data.config_context is ConfigContext.EDGE
+    assert type(module.data) is FirewallData[Edge]
     assert module.version == store.rows[7]["version"] != "1700"
 
 
